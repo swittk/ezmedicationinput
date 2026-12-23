@@ -2002,3 +2002,4 @@ function resolvePrimaryLintResult(
   issues.push(...buildSemanticLintIssues(result, input, undefined, options));
   return { result, issues };
 }
+export type {MedicationDateLexicon,MedicationDateRelation,MedicationNamedDatePart} from "./date-interpretation";
