@@ -1,4 +1,4 @@
-import {fromLeft} from "../../bounded";
+import {fromLeft,fromRight,literal} from "../../bounded";
 import {headLayout,openHeadLayout,actionLayout} from "./certified-ports";
 /** Identity equations come from the one installed live layout. A new
  * independent argument refines its own field; no old selector must learn
@@ -8,4 +8,6 @@ function preserve<T extends object>(layout:T,from:typeof fromLeft){
 }
 export const forwardHead=(from=fromLeft)=>preserve(headLayout,from);
 export const forwardOpenHead=(from=fromLeft)=>preserve(openHeadLayout,from);
-export const forwardSlots=(from=fromLeft)=>preserve(actionLayout,from);
+// A further complement on the right closes the immediate per-target count slot.
+export const forwardSlots=(from=fromLeft)=>({...preserve(actionLayout,from),
+ targetCountEligible:from===fromRight?from("targetCountEligible"):literal(false)});

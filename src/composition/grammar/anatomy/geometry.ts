@@ -33,9 +33,9 @@ function placed(l:Location,base?:LocalNominal):LocalNominal{
  return {source:src,argument,site};
 }
 export function spatialFamily(core:Port<Noun,LocalNominal>,bare:Port<Noun,LocalNominal>,nominal:Port<Noun,LocalNominal>,clinical:Port<SiteFacet,LocalNominal>){
- const location=boundedPort<Noun&{use:LocationUse},Location>("anatomy.locative-phrase",{origin,compartment:registeredRoute,hint:registeredRoute,anchored:flag,spatialOpen:flag,use:usage});
+ const location=boundedPort<Noun&{use:LocationUse},Location>("anatomy.locative-phrase",{origin,compartment:registeredRoute,hint:registeredRoute,anchored:flag,targetCountEligible:flag,spatialOpen:flag,use:usage});
  const source=deriveBinary({id:"anatomy.preposition-selects-landmark",left:op,right:nominal,out:location,
-  assign:{use:fromLeft("use"),hint:fromRight("hint"),origin:fromRight("origin"),compartment:fromRight("compartment"),anchored:fromRight("anchored"),spatialOpen:fromRight("spatialOpen")},selectedInputs:"both",realize:(_f,g,t)=>landmark(g.value,t.value)});
+  assign:{targetCountEligible:fromRight("targetCountEligible"),use:fromLeft("use"),hint:fromRight("hint"),origin:fromRight("origin"),compartment:fromRight("compartment"),anchored:fromRight("anchored"),spatialOpen:fromRight("spatialOpen")},selectedInputs:"both",realize:(_f,g,t)=>landmark(g.value,t.value)});
  const openHead=is(slot(core,"spatialOpen"),true),openTarget=is(slot(location,"spatialOpen"),true);
  // The original head and the landmark have different owners. The relation
  // closes exactly one location slot and cannot overwrite or recursively
@@ -43,11 +43,11 @@ export function spatialFamily(core:Port<Noun,LocalNominal>,bare:Port<Noun,LocalN
  const site=(id:string,head:"locus"|"coded")=>deriveBinary({id:"anatomy."+id,left:core,right:location,out:bare,weight:1,
   leftRequires:[openHead,head==="locus"?isOneOf(slot(core,"origin"),"locus","coded-locus"):isOneOf(slot(core,"origin"),"coded")],
   rightRequires:head==="coded"?[openTarget,isOneOf(slot(location,"origin"),"coded","coded-locus")]:[openTarget],
-  assign:{spatialOpen:literal(false),origin:fromLeft("origin"),hint:fromLeft("hint"),compartment:fromLeft("compartment"),anchored:fromLeft("anchored")},selectedInputs:"both",realize:(_f,h,l)=>placed(l.value,h.value)});
+  assign:{targetCountEligible:literal(false),spatialOpen:literal(false),origin:fromLeft("origin"),hint:fromLeft("hint"),compartment:fromLeft("compartment"),anchored:fromLeft("anchored")},selectedInputs:"both",realize:(_f,h,l)=>placed(l.value,h.value)});
  const argument=(use:"interior"|"exterior")=>deriveUnary({id:"anatomy.locative-government/"+use,input:location,out:clinical,
-  requires:[is(slot(location,"use"),use)],assign:{hint:fromLeft("hint"),compartment:use==="interior"?fromLeft("compartment"):literal(null),anchored:literal(true)},selectedInputs:"left",
+  requires:[is(slot(location,"use"),use)],assign:{targetCountEligible:fromLeft("targetCountEligible"),hint:fromLeft("hint"),compartment:use==="interior"?fromLeft("compartment"):literal(null),anchored:literal(true)},selectedInputs:"left",
   realize:(_f,l)=>{const {target,operator,source}=l.value;return {...target,source,governor:operator.source,argument:{...target.argument,relation:operator.governor}};}});
  return {lexicalPorts:[op],phraseRules:[source,argument("interior"),argument("exterior"),
-  deriveUnary({id:"anatomy.standalone-placement",input:location,out:bare,requires:[openTarget,is(slot(location,"use"),"spatial")],assign:{spatialOpen:literal(false),origin:fromLeft("origin"),hint:literal(null),compartment:literal(null),anchored:literal(true)},selectedInputs:"left",realize:(_f,l)=>placed(l.value)}),
+  deriveUnary({id:"anatomy.standalone-placement",input:location,out:bare,requires:[openTarget,is(slot(location,"use"),"spatial")],assign:{targetCountEligible:literal(false),spatialOpen:literal(false),origin:fromLeft("origin"),hint:literal(null),compartment:literal(null),anchored:literal(true)},selectedInputs:"left",realize:(_f,l)=>placed(l.value)}),
   site("locate-declared-locus","locus"),site("locate-known-anatomy","coded")]};
 }

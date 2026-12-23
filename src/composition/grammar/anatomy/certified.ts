@@ -3,7 +3,7 @@ import {agree,is,isOneOf} from "../../kernel";
 import {boundedPort,deriveBinary,deriveUnary,fromLeft,fromRight,literal,slot} from "../../bounded";
 import {AdviceArgumentRole as R,type ParseOptions,type RouteCode} from "../../../types";
 import {SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR} from "../../../hpsg/lexical-classes";
-import {actionSlots,registeredRoute,siteSlots,type SiteSlot} from "../action/certified-ports";
+import {actionSlots,flag,registeredRoute,siteSlots,type SiteSlot} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import {bindSelectedSite} from "../action/site";
 import {compartmentRoutes} from "./compartment";
@@ -11,23 +11,23 @@ import {ROUTE_TEXT} from "../../../maps";
 import {siteSourceFamily,anatomicalPhrase} from "./certified-nominal";
 import type {LocalNominal} from "../action/terms";
 
-type Receiver={wants:SiteSlot;hint:RouteCode|null};
-const offered=boundedPort<Receiver,LocalNominal>("anatomy.licensed-complement",{wants:siteSlots,hint:registeredRoute});
+type Receiver={wants:SiteSlot;targetCountEligible:boolean;hint:RouteCode|null};
+const offered=boundedPort<Receiver,LocalNominal>("anatomy.licensed-complement",{wants:siteSlots,targetCountEligible:flag,hint:registeredRoute});
 const roles=["direct","med-site","destination","locative","compartment"] as const;
 const offer=roles.map(wants=>{
  const needsLocation=wants==="locative"||wants==="compartment",medication=wants==="med-site"||needsLocation;
  return deriveUnary({id:"anatomy.offer/"+wants,input:anatomicalPhrase,out:offered,
    requires:[...(needsLocation?[is(slot(anatomicalPhrase,"anchored"),true)]:[]),
     ...(wants==="compartment"?[is(slot(anatomicalPhrase,"compartment"),null)]:[])],
-   assign:{wants:literal(wants),hint:medication?fromLeft("hint"):literal(null)},
+   assign:{targetCountEligible:medication?fromLeft("targetCountEligible"):literal(false),wants:literal(wants),hint:medication?fromLeft("hint"):literal(null)},
    selectedInputs:"left",realize:(_f,n)=>n.value});
 });
 const internal=deriveUnary({id:"anatomy.internal-compartment",input:anatomicalPhrase,out:offered,
-  requires:[isOneOf(slot(anatomicalPhrase,"compartment"),...compartmentRoutes)],assign:{wants:literal("compartment"),hint:fromLeft("compartment")},selectedInputs:"left",realize:(_f,n)=>n.value});
+  requires:[isOneOf(slot(anatomicalPhrase,"compartment"),...compartmentRoutes)],assign:{targetCountEligible:fromLeft("targetCountEligible"),wants:literal("compartment"),hint:fromLeft("compartment")},selectedInputs:"left",realize:(_f,n)=>n.value});
 const selected=agree(slot(actionSlots,"siteSlot"),slot(offered,"wants"));
 const qualified=isOneOf(slot(offered,"hint"),...SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR,...compartmentRoutes);
 const unfilled=is(slot(actionSlots,"selectedSite"),false);
-const assign={...forwardSlots(),selectedSite:literal(true)};
+const assign={...forwardSlots(),targetCountEligible:fromRight("targetCountEligible"),selectedSite:literal(true)};
 function bind(f:{readonly siteSlot:SiteSlot;readonly route:RouteCode|null},a:{value:Parameters<typeof bindSelectedSite>[0]["action"]},n:{value:LocalNominal}){
  const h=a.value,action=f.route&&h.route?.code!==f.route?{...h,route:{code:f.route,text:ROUTE_TEXT[f.route],sourceRange:n.value.source.range}}:h;
  return bindSelectedSite({action},n.value,f.siteSlot==="destination"?R.Destination:R.Site);

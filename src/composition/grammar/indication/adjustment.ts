@@ -36,6 +36,6 @@ export function adjustIndication(out:Port<{},Indication>){return [
  // Exactly the same selected nonmedication action is also legal on its own
  // and can be signed or explicitly sequenced without claiming a dose.
  deriveUnary({id:"indication.adjustment-action",input:adjusted,out:actionSlots,assign:{...forwardOpenHead(),
-   selectedIndication:literal(false),selectedTime:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},
+   selectedIndication:literal(false),selectedTime:literal(false),targetCountEligible:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},
    selectedInputs:"left",realize:(_f,x)=>x.value.action})
 ];}

@@ -2,7 +2,9 @@ import {certifiedCareRules} from "./certified-care";
 import {publishMeasuredMember} from "../program/completion";
 import {deriveBinary,deriveUnary,slot,literal,fromLeft,fromRight} from "../../bounded";
 import {is,isOneOf,type Lexeme} from "../../kernel";
-import type {ParseOptions} from "../../../types";
+import {occurrenceCount} from "../quantity/occurrence-count";
+import {DEFAULT_UNIT_BY_ROUTE} from "../../../maps";
+import {AdviceArgumentRole, type ParseOptions} from "../../../types";
 import {actionHeadVocabulary} from "./head-vocabulary";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
@@ -34,11 +36,19 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
       rightRequires:[isOneOf(slot(unmarkedQuantifiedNominal,"basis"),"ordinary","infusion")],
       assign:{quantity:fromRight("quantity"),basis:fromRight("basis")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
-      assign:{...forwardOpenHead(),selectedIndication:literal(false),selectedTime:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
+      assign:{...forwardOpenHead(),selectedIndication:literal(false),selectedTime:literal(false),targetCountEligible:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
     deriveBinary({id:"action.discharge-measured-quantity",left:actionSlots,right:quantifiedNominal,out:actionSlots,
       leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),false)],
       assign:{...forwardSlots(),selectedAmount:literal(true),basis:fromRight("basis")},
       selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")}),
+    // In this word order the licensed unit belongs to the actual original
+    // selected recipient, not to the count noun or a neighboring administration.
+    deriveBinary({id:"action.discharge-classified-recipient-count",left:actionSlots,right:occurrenceCount,out:actionSlots,
+      leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"targetCountEligible"),true)],
+      rightRequires:[is(slot(occurrenceCount,"integral"),true),is(slot(occurrenceCount,"countNoun"),true)],
+      assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("ordinary")},selectedInputs:"both",
+      realize:(_f,h,count)=>{const {source,n}=count.value,unit=DEFAULT_UNIT_BY_ROUTE[h.value.site!.routeHint!]!,dose={value:n,unit};
+        return bindSelectedQuantity({action:h.value},{source,dose,argument:{role:AdviceArgumentRole.Amount,text:source.text,span:source.range,normalized:unit,quantity:dose}},"medication");}}),
     ...nominateRoutes(routes),...routeEquations,
     deriveUnary({id:"action.complete-measured",input:actionSlots,out:measuredMemberPort,
       requires:completedOrdinaryAmount,
