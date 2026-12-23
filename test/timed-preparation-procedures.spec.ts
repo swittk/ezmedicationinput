@@ -46,6 +46,11 @@ it("does not give the tablet a topical route or the washing procedure a dose", (
     expect(rows[1].amounts?.length ?? 0).toBe(0);
     expect(rows[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
     expect(rows[1].syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["wash", "rinse"]);
+    const [wash, rinse] = rows[1].syntax!.instructionGraph!.actions;
+    expect(wash.args).toContainEqual(expect.objectContaining({ role: "site", text: "the arm" }));
+    expect(rinse.args).toContainEqual(expect.objectContaining({ role: "substance", text: "water" }));
+    expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 7, unit: "tab" });
   }
 });
 

@@ -19667,7 +19667,10 @@ function join(
       const owner = amount && donor && donor.sourceRange.start <= amount.start && amount.end <= donor.sourceRange.end &&
         donor.synsem.head.dose === medication && donor.synsem.head.method === predecessor.synsem.head.method
         ? donor.synsem : predecessor.synsem;
+      // An adjunct may retain its own local route; it cannot replace the
+      // selected administration route of the dose that receives it.
       if (attached && closed(attached, false, owner) &&
+          (!owner.head.route || attached.synsem.head.route === owner.head.route) &&
           attached.synsem.head.dose === medication && attached.synsem.head.schedule === predecessor.synsem.head.schedule) {
         const members = a.members.slice();
         members[members.length - 1] = changedMember(predecessor, attached.synsem, attached);
