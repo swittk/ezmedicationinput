@@ -4,6 +4,8 @@ import { importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosage
 it.each([
   ["Take 2 puffs intranasally", ["46713006"]],
   ["Take 2 puffs via inhalation", ["447694001"]],
+  ["Take 2 puffs by inhalation", ["447694001"]],
+  ["Give 2 puffs by inhalation", ["447694001"]],
   ["Take 2 puffs by mouth", ["26643006"]],
   ["Take 2 puffs by mouth then take 2 puffs intranasally", ["26643006", "46713006"]]
 ] as const)("keeps each authored route on its own administration in %s", (source, routes) => {
