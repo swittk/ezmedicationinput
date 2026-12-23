@@ -1,10 +1,11 @@
-import {boundedPort,declaredLexical,deriveBinary,lexicalVocabulary,literal,slot,tokenText} from "../../bounded";
+import {boundedPort,declaredLexical,deriveUnary,lexRead,deriveBinary,lexicalVocabulary,literal,slot,tokenText} from "../../bounded";
 import {is} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
 import {listAdviceRelationDefinitions} from "../../../relation-terminology";
 import {lexInput} from "../../../lexer/lex";
 import type {Token} from "../../../parser-state";
-import {AdviceArgumentRole as R,type AdviceRelation} from "../../../types";
+import {AdviceArgumentRole as R,type AdviceRelation,type ParseOptions,type MedicationInstructionConceptDefinition} from "../../../types";
+import {originalInstructionConceptForms,argumentFromConceptDefinition} from "../../../instruction-concept-terminology";
 import {unclassifiedWords} from "./source";
 import {actionSlots} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
@@ -26,11 +27,23 @@ const table=lexicalVocabulary<Row,Token>(rows,r=>r.words,tokenText<Token>("lower
 const gov=boundedPort<{},{source:Source;relation:AdviceRelation}>("activity.nominal-governor",{},declaredLexical<typeof table,{},Source,{source:Source;relation:AdviceRelation}>(table,{},
  {realize:({match,source})=>({source,relation:match.row.relation})},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true})}));
 const argument=boundedPort<{},LocalNominal>("activity.governed-literal",{});
-export const originalActivity={lexicalPorts:[gov],phraseRules:[
- deriveBinary({id:"activity.govern-local-nominal",left:gov,right:unclassifiedWords,out:argument,assign:{},selectedInputs:"both",
-  realize:(_f,g,n)=>{const h=g.value.source,s=n.value,range={start:h.range.start,end:s.range.end};
-   return {source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},governor:h,argument:{role:R.Activity,relation:g.value.relation,text:s.text,span:s.range}};}}),
+export function originalActivity(options?:ParseOptions){
+ const rows:{surface:string;words:string[];definition:MedicationInstructionConceptDefinition}[]=[];
+ for(const x of originalInstructionConceptForms(options))if(x.definition.role===R.Activity&&!x.definition.impliedArgument){
+   const words=lexInput(x.surface).map(t=>t.lower);if(words.length)rows.push({...x,words});}
+ const vocab=lexicalVocabulary<typeof rows[number],Token>(rows,x=>x.words,tokenText<Token>("lower"));
+ const named=boundedPort<{},LocalNominal>("activity.original-noun",{},declaredLexical<typeof vocab,{},Source,LocalNominal>(vocab,{},
+  {realize:({match,source})=>({source,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range}})},
+  {source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true}),preference:lexRead("row","definition","code")}));
+ const noun=boundedPort<{},LocalNominal>("activity.local-noun",{});
+ return {lexicalPorts:[gov,named],phraseRules:[
+ deriveUnary({id:"activity.registered-noun",input:named,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"activity.unclassified-noun",input:unclassifiedWords,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>({source:n.value,argument:{role:R.Activity,text:n.value.text,span:n.value.range}})}),
+ deriveBinary({id:"activity.govern-local-nominal",left:gov,right:noun,out:argument,assign:{},selectedInputs:"both",
+  realize:(_f,g,n)=>{const h=g.value.source,s=n.value.source,range={start:h.range.start,end:s.range.end};
+   return {...n.value,source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},governor:h,argument:{...n.value.argument,relation:g.value.relation}};}}),
  deriveBinary({id:"action.select-local-activity",left:actionSlots,right:argument,out:actionSlots,
   leftRequires:[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedActivity"),false)],assign:{...forwardSlots(),selectedActivity:literal(true)},selectedInputs:"both",
   realize:(_f,h,n)=>discharge({action:h.value},n.value,R.Activity).action})
 ]};
+}

@@ -1,4 +1,5 @@
 import {expect,it} from "vitest";
+import {AdviceArgumentRole} from "../../src/types";
 import {calculateTotalUnits,formatSig,importCanonicalCourse,parseSig,toFhirR5Dosages} from "../../src";
 const q={orderedAt:"2027-01-04",from:"2027-01-04",durationValue:2,durationUnit:"d" as const,timeZone:"UTC"};
 function wires(s:string,locale?:string){const p=parseSig(s,{locale});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(x=>structuredClone(x));}
@@ -22,4 +23,19 @@ it("does not make a medication or schedule out of the Activity, transfer it past
  for(const text of ["Take 1 tablet before breakfast.","Take 1 tablet after 6 hours.","1 tablet before surgery."]){
   const acts=importCanonicalCourse(wires(text)[0]).stages.flatMap(x=>x.administrations).flatMap(a=>a.syntax?.instructionGraph?.actions??[]);
   expect(acts.flatMap(a=>a.args).some(x=>x.role==="activity")).toBe(false);}
+});
+it("uses exactly the registered named Activity, not a cap under a longer clinical name or an uncoded substitute",()=>{
+ const note="max 3-5 doses in 24 hours",short="care review",whole=short+" "+note;
+ for(const text of [short,whole]){
+  const instructionConceptMap={[text]:{code:"care-review",display:text,role:AdviceArgumentRole.Activity}};
+  const parse=(s:string,locale?:string)=>{const p=parseSig(s,{locale,instructionConceptMap});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)];};
+  const initial=parse("Take 1 tablet before "+whole),labels=new Map<string,string>();
+  for(const w of initial)for(const l of ["en","th"])labels.set(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l);
+  for(const w of [...initial,...Array.from(labels,([s,l])=>parse(s,l)).flat()]){
+   const med=importCanonicalCourse(structuredClone(w)).stages.flatMap(x=>x.administrations).find(a=>a.amounts?.[0].quantity?.value===1)!;
+   const frame=med.syntax?.instructionGraph?.actions.find(f=>f.predicate.lemma==="take");
+   expect(frame?.args).toContainEqual(expect.objectContaining({role:"activity",relation:"before",text,coding:expect.objectContaining({code:"care-review"})}));
+   expect(med.limits?.map(l=>l.text)??[]).toEqual(text===short?[note]:[]);
+  }
+ }
 });
