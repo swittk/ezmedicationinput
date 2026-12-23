@@ -1,4 +1,4 @@
-import { STOCK_SHARED_MEDICATION_WORDS } from "./th-lexical-tables";
+import { THAI_LEXEME_ALIASES, DECLARATIVE_THAI_CANONICAL } from "./th-lexical-tables";
 import { getRelationLocalePhrases, resolveActionRelationSurface } from "../../relation-terminology";
 import type { ParseOptions } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
@@ -119,7 +119,8 @@ export function applyEnglishLocaleLexicon(tokens: readonly LexToken[], input: st
     const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower, tokens[cursor + 1]);
     // The stock bilingual form register licenses an exact local occurrence,
     // not a different tokenizer, calendar, language pack, or grammar.
-    const shared=!token.canonical && token.kind===LexKind.Word ? STOCK_SHARED_MEDICATION_WORDS.get(token.lower) : undefined;
+    const shared=!token.canonical && token.kind===LexKind.Word && /[\u0e00-\u0e7f]/u.test(token.lower) && !/\s/u.test(token.lower)
+      ? THAI_LEXEME_ALIASES[token.lower] ?? DECLARATIVE_THAI_CANONICAL[token.lower] : undefined;
     result.push(clock ? { ...token, canonical: clock, kind: LexKind.TimeLike, index: result.length }
       : shared ? { ...token,canonical:shared,index:result.length } : { ...token,index:result.length });
   }
