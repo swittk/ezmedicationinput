@@ -35,7 +35,7 @@ function excludedSite(a:ClinicalAction,marker:Source,site:LocalNominal):AdviceFr
 }
 export const negativeSiteEllipsis:GrammarFamily={lexicalPorts:[negativeLocativeMarker],phraseRules:[
  deriveUnary({id:"directive-scope.site-contrast",input:connectivePort,out:link,requires:[is(slot(connectivePort,"kind"),"and")],assign:{},selectedInputs:"left",realize:(_f,o)=>o.value}),
- deriveUnary({id:"directive-scope.site-list",input:punctuationPort,out:link,requires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,o)=>({kind:"and",listDelimiter:true,sourceRange:{start:o.value.sourceStart,end:o.value.sourceEnd},key:[o.value]})}),
+ deriveUnary({id:"directive-scope.site-list",input:punctuationPort,out:link,requires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,o):ControlMarker=>({kind:"and",listDelimiter:true,sourceRange:{start:o.value.sourceStart,end:o.value.sourceEnd},key:[o.value]})}),
  deriveBinary({id:"directive-scope.retain-applied-predicate",left:actionSlots,right:link,out:marked,fromRegion:clinicalSourceRegion.prefix,
   leftRequires:[...completedOrdinaryAmount,is(slot(actionSlots,"method"),true),is(slot(actionSlots,"selectedSite"),true),isOneOf(slot(actionSlots,"siteSlot"),"med-site","locative","compartment")],
   assign:{timed:fromLeft("selectedTime"),qualified:fromLeft("selectedIndication")},selectedInputs:"both",realize:(_f,a,c)=>({action:a.value,link:c.value,span:{start:a.start,end:a.end}})}),
