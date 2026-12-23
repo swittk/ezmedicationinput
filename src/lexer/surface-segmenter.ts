@@ -1,3 +1,4 @@
+import {isColonClockSurface} from "./clock-reading";
 import { changeProvider } from "../native-callbacks";
 export interface MedicationSurfaceSegment {
   segment: string;
@@ -105,15 +106,20 @@ export function splitMedicationScriptRuns(value: string): Array<{
   let start = 0;
   let segmenter = segmenterForChar(value[0]);
   let previous = scriptClass(value[0], segmenter);
+  let hasScript=!!previous;
   for (let index = 1; index < value.length; index += 1) {
     const provider = segmenterForChar(value[index]);
     const current = scriptClass(value[index], provider);
-    if (previous && current && previous !== current) {
+    // A neutral clock and a following word in a segmented script have
+    // distinct original extents even without a space. Test only when the
+    // very first script starts; never rescan a long suffix at each letter.
+    if (previous && current && previous !== current || !hasScript&&provider&&isColonClockSurface(value.slice(start,index))) {
       runs.push({ text: value.slice(start, index), offset: start, segmenter });
       start = index;
       segmenter = provider;
     }
     // A neutral character interrupts adjacency but keeps the run's original provider.
+    if(current)hasScript=true;
     previous = current;
   }
   runs.push({ text: value.slice(start), offset: start, segmenter });

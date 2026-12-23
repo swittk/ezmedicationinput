@@ -27,6 +27,10 @@ export interface ClockReading<T extends LexToken> {
   explicitMeridiem?: true;
 }
 
+const clockFields=/^([0-9]{1,2})[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?$/;
+/** Physical extent for a colon-delimited number at a registered script
+ * boundary. Its actual numeric clock reading is resolved only below. */
+export function isColonClockSurface(text:string){return text.indexOf(":")>=0&&clockFields.test(text[0]==="@"?text.slice(1):text);}
 export function parseClockToken<T extends LexToken>(
   token: T | undefined,
   meridiemToken?: T | undefined
@@ -68,7 +72,7 @@ export function parseClockToken<T extends LexToken>(
       secondsSpecified: compactMeridiem[3] !== undefined, explicitMeridiem: true
     };
   }
-  const clock = lower.match(/^([0-9]{1,2})[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?$/);
+  const clock = lower.match(clockFields);
   if (clock) {
     hour = parseInt(clock[1], 10);
     minute = parseInt(clock[2], 10);

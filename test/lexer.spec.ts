@@ -17,6 +17,15 @@ describe("surface tokenization", () => {
     expect(tokens.map((token) => input.slice(token.start, token.end))).toEqual(["มี", "อาการ", "dizzy"]);
   });
 
+  it("lets a complete numeric colon field end before a registered segmented script without consuming that instruction",()=>{
+    for(const clock of ["08:00","08:00:00","08:00:00.125"]){
+      const s="เวลา "+clock+"วันละครั้งถ้าเวียนศีรษะ",t=lexInput(s,{locale:"th"});
+      const c=t.find(t=>t.original===clock)!;expect(c.original).toBe(clock);
+      expect(s.slice(c.sourceStart,c.sourceEnd)).toBe(clock);expect(t.some(w=>w.canonical==="daily")).toBe(true);
+    }
+    const x=lexInput("เวลา 29:99วันละครั้ง",{locale:"th"});
+    expect(parseClockAt(x,1)).toBeUndefined();
+  });
   it("preserves exact source spans and separators", () => {
     const input = "OD q2h; apply to scalp";
     const tokens = scanSurfaceTokens(input);
