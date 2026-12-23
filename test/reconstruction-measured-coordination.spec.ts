@@ -31,3 +31,15 @@ it("retains standalone parentheses and source order on two independent administr
   expect(p.meta.canonical.course!.stages.flatMap(s=>s.administrations).map(a=>[a.amounts[0]?.quantity?.value,a.choice]))
     .toEqual([[1,undefined],[2,undefined]]);
 });
+
+it.each([
+ "Take 1 tablet at 08:00, take 2 tablets at 12:00, take 4 tablets at 22:00.",
+ "รับประทาน 1 เม็ด เวลา 08:00, รับประทาน 2 เม็ด เวลา 12:00, รับประทาน 4 เม็ด เวลา 22:00."
+])("licenses a comma between two actual measured treatments, without making any optional: %s",text=>{
+ const p=parseSig(text);for(const value of [p.meta.canonical.course!,p.fhir,p.fhirNext]){
+  const rows=importCanonicalCourse(value).stages.flatMap(s=>s.administrations);
+  expect(rows.map(r=>[r.amounts[0]?.quantity?.value,r.schedule?.recurrence?.clocks,r.choice])).toEqual([
+   [1,["08:00:00"],undefined],[2,["12:00:00"],undefined],[4,["22:00:00"],undefined]]);
+  expect(calculateTotalUnits({dosage:value,from:day+"T00:00:00Z",orderedAt:day+"T00:00:00Z",timeZone:"UTC",durationValue:1,durationUnit:"d"}).totalUnits).toBe(7);
+ }
+});

@@ -33,7 +33,7 @@ export const positiveCoordination=[
       const b=h.value.prefix;return b?appendGroup(b.program,t.value,{kind:"independent",implicit:true,sourceRange:b.marker.sourceRange},b.marker.key):t.value;}}),
   unary({id:"coordinate.continue-domain",input:joined,out:open,apply:j=>j.value.header,realize:(_f,j)=>j.value}),
   binary({id:"coordinate.conjunction",left:open,right:markerPort,out:marked,scopes:preserveScope,
-    apply:(o,m)=>m.value.kind==="and"||m.value.kind==="or"?{marker:m.value,header:o.value}:undefined,
+    apply:(o,m)=>m.value.kind==="and"||m.value.kind==="or"||m.value.kind==="boundary"&&m.value.listDelimiter?{marker:m.value,header:o.value}:undefined,
     realize:(f,l)=>({local:l.value,marker:f.marker})}),
   binary({id:"coordinate.bind-conjunct",left:marked,right:term,out:joined,scopes:preserveScope,rightRequires:[positive],
     apply:m=>({header:m.value.header,exclusive:m.value.marker.kind==="or"}),
