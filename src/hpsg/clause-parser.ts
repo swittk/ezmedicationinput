@@ -26132,7 +26132,7 @@ function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: Le
   const terminal = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
   const stop = terminal?.span.start ?? context.limit, choices: HpsgSign[] = [], boundaries: HpsgSign[] = [];
   let start = 0, group: HpsgSign | undefined, alternative: HpsgSign | undefined, header: HpsgSign | undefined;
-  let argument: AdviceArgument | undefined;
+  let argument: AdviceArgument | undefined, elidedAmount = false, labelledGroups = 0;
   const positions: { amount: AdviceArgument; value: string }[] = [];
   for (let i = 0; i <= stop; i++) {
     if (i === start && !group && !alternative) {
@@ -26155,6 +26155,7 @@ function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: Le
       if (operand?.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
       argument = binding.argument;
     } else if (alternative && group) {
+      elidedAmount = true;
       operand = sole(starts[start], s => s.type === "schedule-sign" && s.span.end === i &&
         s.synsem.head.schedule?.timeOfDay?.length === 1 && !!unboundConjunctiveClockPositions(s.synsem));
     }
@@ -26172,6 +26173,7 @@ function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: Le
     }
     if (closedExplicitChoice(group) !== group.span.start) return;
     if (header) {
+      labelledGroups++;
       group = registeredNativeDaughter(CHOICE_HEADER_RULE, { ...context, limit: group.span.end }, header, group);
       if (!group) return;
     }
@@ -26181,7 +26183,11 @@ function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: Le
     argument = undefined;
     start = edge?.span.end ?? stop;
   }
-  if (choices.length < 2 || choices.length !== boundaries.length + 1) return;
+  // Only an actually elided Amount needs its Time tied back to a
+  // preceding measured head. Fully independent Actions retain their
+  // original association unless each choice has an explicit header.
+  if (choices.length < 2 || choices.length !== boundaries.length + 1 ||
+      !elidedAmount && labelledGroups !== choices.length) return;
   let result = joinIndependentOperands(choices.slice(), (left, at, right) =>
     joinMeasuredChoice(context, left, boundaries[at - 1], right));
   if (result && terminal) result = registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal);
