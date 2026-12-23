@@ -12,9 +12,9 @@ import {clinicalSourceRegion as region} from "../program/source-region";
 import {punctuationPort} from "../program/terminal";
 
 type Member=CompositionMember;
-type Role="medication"|"instruction"|"unmeasured-treatment"|"dose-reference";
+type Role="medication"|"instruction"|"unmeasured-treatment"|"dose-reference"|"subset-reference";
 type Facet={role:Role};
-const roleDomain=oneOf("medication","instruction","unmeasured-treatment","dose-reference");
+const roleDomain=oneOf("medication","instruction","unmeasured-treatment","dose-reference","subset-reference");
 const subject=boundedPort<Facet,Member>("directive-scope.eligible-owner",{role:roleDomain});
 type Governed=Member&{readonly governingGuard:HpsgInstructionConditionDaughter};
 export const qualified=boundedPort<Facet,Governed>("directive-scope.governed-member",{role:roleDomain});
@@ -26,7 +26,7 @@ export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role,reading
 function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Governed {
   const range={start:g.sourceStart,end:g.sourceEnd};
   const p=g.clinicalCondition!;
-  const result=role!=="instruction" && role!=="dose-reference"?withClinicalPredicate(m,
+  const result=role!=="instruction" && role!=="dose-reference" && role!=="subset-reference"?withClinicalPredicate(m,
     g.relation===AdviceRelation.Unless?{kind:"not",condition:p}:p,range):withInstructionGuard(m,g);
   return {...result,governingGuard:g,key:[...keyParts(result.key),g],sourceRange:{
     start:Math.min(m.sourceRange.start,g.sourceStart),end:Math.max(m.sourceRange.end,g.sourceEnd)}};

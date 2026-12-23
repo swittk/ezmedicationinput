@@ -2091,6 +2091,7 @@
       "semanticClass": "withhold-administration",
       "display": "Withhold administration",
       "i18n": { "th": "งดการให้ยา" },
+      "localeAliases": { "th": ["งดการให้ยา"] },
       "aliases": [
         "omit", "skip", "withhold", "งดยา", "งดให้ยา", "ไม่ต้องให้ยา"
       ],

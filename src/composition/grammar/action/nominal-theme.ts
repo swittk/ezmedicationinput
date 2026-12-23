@@ -14,8 +14,9 @@ import {initialAction} from "./initial";
 import {discharge} from "./discharge";
 import {freshActionSlots} from "./slot-projection";
 const roles=oneOf("product","medication-dose");
+type MedicationNoun=LocalNominal&{readonly definition:MedicationInstructionConceptDefinition};
 type Facet={concept:"product"|"medication-dose"};
-export const medicationNominal=boundedPort<Facet,LocalNominal>("action.product-noun-phrase",{concept:roles});
+export const medicationNominal=boundedPort<Facet,MedicationNoun>("action.product-noun-phrase",{concept:roles});
 const modifiers=[...MEDICATION_OBJECT_MODIFIERS].map(s=>({words:lexInput(s).map(t=>t.lower)}));
 const mt=lexicalVocabulary<typeof modifiers[number],Token>(modifiers,r=>r.words,tokenText<Token>("lower"));
 const sameDrug=boundedPort<{},Source>("nominal.original-medication-anaphor",{},declaredLexical(mt,{},lexRead("source"),{source:"occurrence"}));
@@ -27,8 +28,8 @@ export function medicationTheme(options?:ParseOptions){
    if(!(definition.role===R.Theme&&definition.code==="product" || definition.role===R.Object&&definition.code==="medication-dose"))continue;
    const tokens=lexInput(surface);if(tokens.length)rows.push({surface,definition,words:tokens.map(t=>t.lower)});}
  const table=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.words,tokenText<Token>("lower"));
- const noun=boundedPort<Facet,LocalNominal>("action.original-product-noun",{concept:roles},declaredLexical<typeof table,Facet,Source,LocalNominal>(table,{concept:lexRead("row","definition","code")},
-  {realize:({match,source})=>({source,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range}})},
+ const noun=boundedPort<Facet,MedicationNoun>("action.original-product-noun",{concept:roles},declaredLexical<typeof table,Facet,Source,MedicationNoun>(table,{concept:lexRead("row","definition","code")},
+  {realize:({match,source})=>({source,definition:match.row.definition,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range}})},
   {source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
  return {lexicalPorts:[noun,sameDrug],phraseRules:[
   deriveUnary({id:"action.bare-product-nominal",input:noun,out:medicationNominal,assign:{concept:fromLeft("concept")},selectedInputs:"left",realize:(_f,n)=>n.value}),

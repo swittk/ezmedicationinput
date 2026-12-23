@@ -1,14 +1,14 @@
 import type {Port} from "./kernel";
 type P=Port<any,any>;
 type Mode="suffix"|"prefix"|"enclosedPrefix"|"through"|"exact";
-export interface Region {readonly boundary:P;readonly enclosures:readonly P[];readonly starts:readonly P[];readonly ends:readonly P[]}
+export interface Region {readonly boundary:P;readonly enclosures:readonly P[];readonly starts:readonly P[];readonly ends:readonly P[];readonly endFences:readonly object[]}
 export interface RegionTest {readonly region:Region;readonly mode:Mode}
 const tests=new WeakSet<object>();
 export function sourceRegion(boundary:P,...enclosures:P[]){
  return registeredRegion(boundary,enclosures,[],[]);
 }
 function registeredRegion(boundary:P,enclosures:readonly P[],starts:readonly P[],ends:readonly P[]){
- const region=Object.freeze({boundary,enclosures:Object.freeze(enclosures.slice()),starts:Object.freeze(starts.slice()),ends:Object.freeze(ends.slice())});
+ const region=Object.freeze({boundary,enclosures:Object.freeze(enclosures.slice()),starts:Object.freeze(starts.slice()),ends:Object.freeze(ends.slice()),endFences:Object.freeze(ends.map(()=>Object.freeze({})))});
  function make(mode:Mode){const t=Object.freeze({region,mode});tests.add(t);return t;}
  return Object.freeze({withStarts:(...more:P[])=>registeredRegion(boundary,enclosures,[...starts,...more],ends),withEnds:(...more:P[])=>registeredRegion(boundary,enclosures,starts,[...ends,...more]),suffix:make("suffix"),prefix:make("prefix"),enclosedPrefix:make("enclosedPrefix"),through:make("through"),exact:make("exact")});
 }
@@ -38,7 +38,7 @@ function domains(ivals:readonly Extent[],hardEnds:readonly number[]|Int32Array,l
 }
 export function compileRegions(regions:Set<Region>,bounds:Map<P,Int32Array>,covered:Map<P,Extent[]>,limit:number,
  hardEvidence:Map<P,Extent[]>=new Map(),suffixes:Set<Region>=new Set(),endSource:ReadonlyMap<P,Uint8Array>=new Map()){
- const data=new Map<Region,Domain>(),reverse=new Map<Region,Domain>(),offered=new Map<Region,Domain>();
+ const data=new Map<Region,Domain>(),reverse=new Map<Region,Domain>(),offered=new Map<Region,Domain[]>();
  for(const r of regions){const intervals:Extent[]=[];
    for(const p of r.enclosures)for(const e of covered.get(p)??[])intervals.push(e);
    let marked:Uint8Array|undefined;if(r.starts.length){marked=new Uint8Array(limit+1);for(const p of r.starts)for(const e of covered.get(p)??[])marked[e.i]=1;}
@@ -50,9 +50,12 @@ export function compileRegions(regions:Set<Region>,bounds:Map<P,Int32Array>,cove
     // The optional nearest overt site and the full original domain coexist.
     // A fixed start gets at most one from each overlay, independent of the
     // number of nested boxes, marked sites, or signal derivations.
-    if(r.ends.length){let marked:Uint8Array|undefined;for(const p of r.ends){const hits=endSource.get(p);if(!hits)continue;
-      if(!marked)marked=new Uint8Array(limit+1);for(let i=0;i<limit;i++)if(hits[i])marked[limit-i]=1;}
-      if(marked)offered.set(r,domains(inv,revHard,limit,marked));}
+    // Keep claim classes independent: a nearer auxiliary cue must not
+    // erase the genuine next external command witnessed by a different rule.
+    for(const p of r.ends){const hits=endSource.get(p);if(!hits)continue;
+      const marked=new Uint8Array(limit+1);let any=false;for(let i=0;i<limit;i++)if(hits[i]){marked[limit-i]=1;any=true;}
+      if(any){let ds=offered.get(r);if(!ds)offered.set(r,ds=[]);ds.push(domains(inv,revHard,limit,marked));}}
+
    }
  }
  return(q:RegionTest,start:number,end:number)=>{const suffix=q.mode==="suffix",d=(suffix?reverse:data).get(q.region)!;
@@ -60,6 +63,6 @@ export function compileRegions(regions:Set<Region>,bounds:Map<P,Int32Array>,cove
    function admits(d:Domain){const hard=d.boundary[end];if(start<hard||start<d.lo[end]||end>d.hi[start]||q.mode==="enclosedPrefix"&&!d.inside[end])return false;
    const exact=d.exact.get(start)?.has(end)??false;
    return q.mode==="exact"?exact:start===Math.max(hard,d.lo[end])||q.mode==="through"&&exact;}
-   return admits(d)||!!(suffix&&offered.has(q.region)&&admits(offered.get(q.region)!));
+   return admits(d)||!!(suffix&&offered.get(q.region)?.some(admits));
  };
 }

@@ -18,7 +18,7 @@ import {alternativeLead} from "./alternative-source";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromRight,fromLeft} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import {positiveCareMember} from "../action/certified-care";
-import {doseReferenceRules} from "./dose-reference";
+import {doseReferenceRules,doseTargetCount} from "./dose-reference";
 import {scopeHolder,scopeAttachmentRules} from "./scope-attachment";
 import {timedMeasuredMemberPort} from "../temporal/certified";
 import {publishMember} from "../program/completion";
@@ -79,7 +79,7 @@ const signedElapsed=[
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
   const {conditionLeadPort,consequentPort,findingPort,conditionRules}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
   const alt=alternativeLead(catalog);
-  return {lexicalPorts:[possibility,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
+  return {lexicalPorts:[doseTargetCount,possibility,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
     scopeHolder(unmeasuredTreatment,"unmeasured-treatment"),scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(consequentPort,alt),...doseReferenceRules(),offerInstruction(signedMember),publishMember(signedMember)]};
 }

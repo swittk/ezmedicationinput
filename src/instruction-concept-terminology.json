@@ -112,6 +112,10 @@
     },
     {
       "code": "medication-dose",
+      "quantifiedLabels": {
+        "all": { "en": "all doses", "th": "ทุกโดส" },
+        "both": { "en": "both doses", "th": "ทั้งสองโดส" }
+      },
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "medication-dose", "display": "medication dose", "i18n": {"th": "ขนาดยาที่ให้"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C25488", "display": "Dose"}],
       "role": "object",
@@ -119,7 +123,7 @@
       "i18n": { "th": "ขนาดยาที่ให้" },
       "aliases": [
         "dose", "doses", "dosage", "drug dose", "medication dose",
-        "ขนาดยา", "ขนาดยาที่ให้", "ยามื้อนี้"
+        "ขนาดยา", "ขนาดยาที่ให้", "ยามื้อนี้", "โดส"
       ]
     },
     {

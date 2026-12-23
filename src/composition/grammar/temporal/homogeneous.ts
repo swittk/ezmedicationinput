@@ -1,4 +1,4 @@
-import {overtNextMedication,overtCommandRegion} from "../coordination/overt-command";
+import {overtNextMedication,overtWithholdingRules,overtCommandRegion} from "../coordination/overt-command";
 import {physicalEnclosures} from "../coordination/enclosures";
 import {fencedCalendarOperands} from "./exception";
 import {boundedPort,pairedSeries,deriveUnary,deriveBinary,slot,oneOf,literal,fromLeft,fromRight,finiteMeet} from "../../bounded";
@@ -24,7 +24,7 @@ const flag=oneOf(false,true);
 // source extension direction differs; neither loop can start at every token.
 export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeValue>){
  const layout={...roleLayout,kind:positionalDomain,choice:flag},op=oneOf("and","or","then"),rules:RegisteredRule[]=[];
- rules.push(overtNextMedication);
+ rules.push(overtNextMedication,...overtWithholdingRules);
  const region=overtCommandRegion;
  const separator=boundedPort<{op:string},ControlMarker>("time.original-list-connector",{op});
  rules.push(deriveUnary({id:"time.list-marker",input:connectivePort,out:separator,requires:[isOneOf(slot(connectivePort,"kind"),"and","or")],
@@ -56,12 +56,30 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    // Its true neighbor may complete that boundary using the ordinary installed
    // slot intersection. Carry the entire neighbor as one deferred adjunct;
    // an incompatible position cannot enter this continuation at all.
-   const scopedSeed=(f:Axes,h:import("../../kernel").Selected<TimeValue>,s:import("../../kernel").Selected<TimeValue>):TimeList=>
+   type PositionedValue=Pick<import("../../kernel").Selected<TimeValue>,"start"|"end"|"value">;
+   const scopedSeed=(f:Axes,h:PositionedValue,s:PositionedValue):TimeList=>
       ({head:h.value,sort:f.kind,position:{start:h.start,end:h.end},fringe:{time:s.value,position:{start:s.start,end:s.end},before:front}});
    rules.push(front?deriveBinary({id:name+"-shared-adjunct",left:standingTime,right:positionalTime,out:tail,...scope,compatibleOperandsOf:independentTimeSlots,
      assign:{...unionRoles,kind:fromRight("kind"),choice:literal(false)},selectedInputs:"both",realize:(f,s,h)=>scopedSeed(f,h,s)}):
     deriveBinary({id:name+"-shared-adjunct",left:positionalTime,right:standingTime,out:tail,...scope,compatibleOperandsOf:independentTimeSlots,
      assign:{...unionRoles,kind:fromLeft("kind"),choice:literal(false)},selectedInputs:"both",realize:(f,h,s)=>scopedSeed(f,h,s)}));
+   // A conjunctive series is also one filled position/calendar operand.
+   // Its last source position is known from the same registered boundary.
+   // Accept it with an orthogonal actual position, never reinterpret its OR
+   // branches as mandatory visits or replace an already occupied role.
+   const boundJoint=(s:import("../../kernel").Selected<TimeList>,forward:boolean):PositionedValue=>{
+    const list=forward?inOrder(s.value):s.value;
+    return {start:s.start,end:s.end,value:withNeighbors(jointPositions(list.sort,list),list)};
+   };
+   const jointOnly=[is(slot(group,"choice"),false)];
+   rules.push(front?deriveBinary({id:name+"-compatible-joint",left:group,right:positionalTime,out:tail,...scope,
+    leftRequires:jointOnly,compatibleOperandsOf:independentTimeSlots,
+    assign:{...unionRoles,kind:fromRight("kind"),choice:literal(false)},selectedInputs:"both",
+    realize:(f,g,h)=>scopedSeed(f,h,boundJoint(g,true))}):
+   deriveBinary({id:name+"-compatible-joint",left:positionalTime,right:group,out:tail,...scope,
+    rightRequires:jointOnly,compatibleOperandsOf:independentTimeSlots,
+    assign:{...unionRoles,kind:fromLeft("kind"),choice:literal(false)},selectedInputs:"both",
+    realize:(f,h,g)=>scopedSeed(f,h,boundJoint(g,false))}));
    const markerAssign={...(front?leftRoles:rightRoles),op:(front?fromRight:fromLeft)("op"),kind:(front?fromLeft:fromRight)("kind"),choice:(front?fromLeft:fromRight)("choice")};
    rules.push(front?deriveBinary({id:name+"-edge",left:tail,right:separator,out:marked,...scope,assign:markerAssign,
     selectedInputs:"both",realize:(_f,t,m)=>({marker:m.value,tail:t.value})}):

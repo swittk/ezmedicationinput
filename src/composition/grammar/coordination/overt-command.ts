@@ -1,7 +1,8 @@
-import {boundedPort,deriveBinary,slot} from "../../bounded";
+import {boundedPort,deriveUnary,deriveBinary,slot} from "../../bounded";
 import {is} from "../../kernel";
 import {lexicalMeasuredHead} from "../action/certified-ports";
 import {connectivePort} from "../program/markers";
+import {punctuationPort} from "../program/terminal";
 import {clinicalSourceRegion} from "../program/source-region";
 // A selected operator immediately followed by a genuine, medication-licensed
 // original head can provide local exterior evidence. Only normal clinical
@@ -9,4 +10,10 @@ import {clinicalSourceRegion} from "../program/source-region";
 export const overtNextMedicationPort=boundedPort<{},undefined>("coordinate.overt-next-medication",{});
 export const overtNextMedication=deriveBinary({id:"coordinate.overt-medication-boundary",left:connectivePort,right:lexicalMeasuredHead,out:overtNextMedicationPort,
  rightRequires:[is(slot(lexicalMeasuredHead,"use"),"medication")],assign:{},selectedInputs:"none",realize:()=>undefined});
-export const overtCommandRegion=clinicalSourceRegion.withEnds(overtNextMedicationPort);
+// A genuine withholding predicate can begin a following target instruction.
+// A cue (with or without its punctuation) never certifies a reference or dose.
+const withholding=boundedPort<{},undefined>("directive-reference.exterior-head",{}),withholdingBoundary=boundedPort<{},undefined>("directive-reference.exterior-mark",{});
+export const overtWithholdingRules=[deriveUnary({id:"directive-reference.exterior-head",input:lexicalMeasuredHead,out:withholding,requires:[is(slot(lexicalMeasuredHead,"use"),"withholding")],assign:{},selectedInputs:"none",realize:()=>undefined}),
+ deriveUnary({id:"directive-reference.unmarked-source",input:withholding,out:withholdingBoundary,assign:{},selectedInputs:"none",realize:()=>undefined}),
+ deriveBinary({id:"directive-reference.punctuated-source",left:punctuationPort,right:withholding,out:withholdingBoundary,assign:{},selectedInputs:"none",realize:()=>undefined})];
+export const overtCommandRegion=clinicalSourceRegion.withEnds(overtNextMedicationPort,withholdingBoundary);
