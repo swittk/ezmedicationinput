@@ -57,9 +57,9 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
       const state=expr?.kind==="predicate" && expr.value.kind==="state"?{...expr.value,
         ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}:undefined;
       return {facet:{known:!!state,source:evidence as object},value:{argument,range,state}};
-    },{accept:(m,c,evidence:ReturnType<typeof sourceOccurrence>)=>
-      c.options?.symptomMap===catalog?.symptomMap && c.options?.prnReasonMap===catalog?.prnReasonMap &&
-      normalizeSymptomKey(evidence.text)===m.row.surface}));
+    },{accept:(m,local)=>
+      local.options?.symptomMap===catalog?.symptomMap && local.options?.prnReasonMap===catalog?.prnReasonMap &&
+      normalizeSymptomKey(local.text)===m.row.surface}));
   return {conditionRules:registeredConditionRules(findingPort),findingPort,vocabulary};
 }
 export const stockConditionVocabulary=registeredConditionVocabulary();

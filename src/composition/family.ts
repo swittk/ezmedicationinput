@@ -8,6 +8,8 @@ export interface GrammarFamily {
    * forms. Specialization happens once per immutable catalog revision, before
    * deduction, and every configured installation is checked by the same compiler. */
   readonly configured?: {
+    /** Uses the original effective locale and native vocabulary revision. */
+    readonly byLocale?:true;
     readonly catalogKeys: readonly (keyof ParseOptions)[];
     readonly using: (options:ParseOptions)=>GrammarFamily;
   };

@@ -1,3 +1,6 @@
+import {inferMedicationLocale} from "../locale-detection";
+import {providerRevision} from "../native-callbacks";
+import type {ParseOptions} from "../types";
 import {catalogSnapshot} from "./catalog-snapshot";
 import {originalReceipts} from "./registered-source";
 import {assertOriginalLexicalSources} from "./source-certificate";
@@ -38,12 +41,19 @@ export function install(declarations:readonly GrammarFamily[], roots?:Grammar["l
   if(!configured.length)return stock;
   type Cache={byCatalog:WeakMap<object,Cache>;parse?:typeof stock};
   const root:Cache={byCatalog:new WeakMap()},absent={};
+  const useLocale=configured.some(f=>f.configured!.byLocale);
+  let locales=new Map<string,Cache>(),revision=providerRevision;
   return (ctx:CompositionSourceContext)=>{
     const opts=ctx.options;
-    if(!opts)return stock(ctx);
-    let cursor=root,resolved:typeof opts|undefined;
+    let cursor=root,resolved:ParseOptions|undefined;
+    if(useLocale){
+      if(revision!==providerRevision){revision=providerRevision;locales=new Map();}
+      const locale=opts?.locale??inferMedicationLocale(ctx.state.input)??"en";
+      let entry=locales.get(locale);if(!entry)locales.set(locale,entry={byCatalog:new WeakMap()});
+      cursor=entry;resolved={...opts,locale};
+    }
     for(const family of configured)for(const key of family.configured!.catalogKeys){
-      const ref=opts[key];
+      const ref=opts?.[key];
       if(ref!==undefined && (ref===null || typeof ref!=="object"))throw TypeError("The configured lexical catalog must be an object: "+key);
       const id=ref===undefined?absent:catalogSnapshot(ref);
       if(ref!==undefined){
@@ -56,7 +66,7 @@ export function install(declarations:readonly GrammarFamily[], roots?:Grammar["l
     }
     if(!resolved)return stock(ctx);
     if(!cursor.parse)cursor.parse=compileInstallation(declarations.map(f=>
-      f.configured?.catalogKeys.some(key=>opts[key]!==undefined)?f.configured.using(resolved!):f),roots);
+      f.configured&&(f.configured.byLocale||f.configured.catalogKeys.some(key=>opts?.[key]!==undefined))?f.configured.using(resolved!):f),roots);
     return cursor.parse({...ctx,options:resolved});
   };
 }

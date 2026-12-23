@@ -5,14 +5,18 @@ type Any=any;
 type View<I,R>={readonly facet:I;readonly value:R;readonly score?:number;readonly preference?:string};
 type MatchOf<V>=V extends {at(...a:any[]):infer M}?NonNullable<M> extends readonly (infer E)[]?E:NonNullable<M>:never;
 type Scope={readonly tokens:readonly unknown[]};
-type Physical<M,C>={readonly source?:"match"|"first"|((m:M,c:C)=>object);readonly accept?:(m:M,c:C,source:any)=>boolean};
+type Local<C extends Scope>={readonly text:string;readonly options:C extends {options?:infer O}?O|undefined:undefined;readonly nearby:readonly (C["tokens"][number]|undefined)[]};
+type Physical<M,C extends Scope>={readonly source?:"match"|"first"|"row.source";readonly offsets?:readonly number[];readonly accept?:(m:M,local:Local<C>)=>boolean};
 const mappings=new WeakMap<object,{v:Vocabulary;read:(m:any,c:any,s:any)=>View<any,any>;physical:Physical<any,any>}>(), portMappings=new WeakMap<object,object>();
 const stamps=new WeakMap<object,{fact:Lexeme<any>;scope:Scope}>();
 /** The table chooses the exact original row; its installed mapping is the
  * only function allowed to construct that row's source facet and result.
  * Fact builders do not accept a second, potentially substituted payload. */
 export function mappedLexical<V extends Vocabulary,I,R,C extends Scope,S extends object>(v:V,read:(match:MatchOf<V>,context:C,original:S)=>View<I,R>,physical:Physical<MatchOf<V>,C>={}){
- const options=Object.freeze({lexical:v});mappings.set(options,{v,read,physical:Object.freeze({...physical})});return options;
+ if(physical.accept&&v.maxWidth===null)throw TypeError("A physical spelling restriction requires a finite lexical span");
+ const offsets=Object.freeze((physical.offsets??[]).slice());
+ if(offsets.some(n=>!Number.isSafeInteger(n)))throw TypeError("Invalid original lexical incidence");
+ const options=Object.freeze({lexical:v});mappings.set(options,{v,read,physical:Object.freeze({...physical,offsets})});return options;
 }
 export function bindLexicalMapping(p:object,options?:object){if(options&&mappings.has(options))portMappings.set(p,options);}
 /** The exact vocabulary and row mapper installed on this port. No family
@@ -21,14 +25,22 @@ export function lexicalDeclaration(port:object){
  const key=portMappings.get(port);return key?mappings.get(key):undefined;
 }
 export function hasLexicalMapping(p:object){return portMappings.has(p);}
+export function storedOriginal(row:unknown):object{
+ const d=row&&typeof row==="object"?Object.getOwnPropertyDescriptor(row,"source"):undefined;
+ if(!d||!("value" in d)||!d.value||typeof d.value!=="object")throw TypeError("Expected original source on the registered row");
+ return d.value;
+}
 export function readAdmittedMatch<I,R>(port:Port<I,R>,match:object,context:Scope,source:object):Lexeme<I>|undefined{
  const opt=portMappings.get(port),mapping=opt&&mappings.get(opt);if(!mapping)throw TypeError("No installed lexical row mapping at "+port.id);
  const m=match as VocabularyMatch<unknown,unknown>,{start,end}=m;
  verifyVocabulary(mapping.v,match,context.tokens,start,end,context);
  const rule=mapping.physical;
  if(rule.source==="first"&&source!==m.first || rule.source==="match"&&source!==m ||
-    typeof rule.source==="function"&&source!==rule.source(m,context))throw TypeError("Wrong original row source: "+port.id);
- if(rule.accept&&!rule.accept(m,context,source))return;
+    rule.source==="row.source"&&source!==storedOriginal(m.row))throw TypeError("Wrong original row source: "+port.id);
+ if(rule.accept){
+   const local={text:(source as {text?:string}).text??"",options:(context as {options?:any}).options,nearby:(rule.offsets??[]).map(n=>context.tokens[start+n])};
+   if(!rule.accept(m,local))return;
+ }
  const {facet,value,score=0,preference}=mapping.read(match,context,source);
  const reading=Object.freeze(Object.create(null)) as object;
  const fact=Object.freeze({port,start,end,value:Object.freeze(facet),source,score,preference,vocabularyMatch:match,mappedReading:reading,selectedResult:Object.freeze({value})});

@@ -1,6 +1,6 @@
 import type {Lexeme,Grammar} from "./kernel";
 import type {VocabularyMatch} from "./vocabulary";
-import {lexicalDeclaration} from "./lexical-reading";
+import {lexicalDeclaration,storedOriginal} from "./lexical-reading";
 import {issueAdmittedMatch,sourceOccurrence} from "./original-source";
 import type {CompositionSourceContext as Context} from "./source-context";
 
@@ -18,7 +18,7 @@ export function originalReceipts(ports:Grammar["lexicalPorts"],context:Context) 
    const emit=(m:Match)=>{
      if(m.end>context.limit)return;
      const source=physical.source==="match"?m:physical.source==="first"?m.first:
-       typeof physical.source==="function"?physical.source(m,context):
+       physical.source==="row.source"?storedOriginal(m.row):
        sourceOccurrence(context,port.id,m.start,m.end);
      const fact=issueAdmittedMatch(context,port,m,source);if(fact)result.push({...fact,producer:port});
    };
