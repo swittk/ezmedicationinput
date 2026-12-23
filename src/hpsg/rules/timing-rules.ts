@@ -1,3 +1,4 @@
+import { isExactTreatmentDayCadence } from "../../timing-summary";
 import { preserveSelectedActionOrigin } from "../../action-origin";
 import {
   timingCodeForDailyFrequency, mapIntervalUnit, normalizePeriodRange, normalizePeriodValue,
@@ -176,6 +177,7 @@ import { resolveActionRelationSurface, resolveAdviceRelationSurface } from "../.
 import lexicalClasses, {
   openEndedContinuationTokens as fixedLexicalOpenEndedContinuationTokens,
   clinicalWeekdayAbbreviations as fixedLexicalClinicalWeekdayAbbreviations,
+  treatmentDayFrequencyMarkers,
   treatmentPeriodRestrictors as fixedLexicalTreatmentPeriodRestrictors,
   treatmentPeriodBoundLeads as fixedLexicalTreatmentPeriodBoundLeads,
   treatmentPeriodStartLeads as fixedLexicalTreatmentPeriodStartLeads,
@@ -838,6 +840,25 @@ export function cadenceFirstImplicitSingleDoseRule(): HpsgLexicalRule<HpsgClause
   });
 }
 
+/** A count on treatment days modifies only those days of the selected interval.
+ * A count without the local-day marker still distributes over the whole interval. */
+function treatmentDayCadence(context: QuantityLexicalContext, from: number, frequency: number): CadenceNominal | undefined {
+  if (frequency < 1 || !quantityTokenAvailable(context, from)) return;
+  for (const phrase of treatmentDayFrequencyMarkers) {
+    if (phrase[0] !== context.tokens[from].lower) continue;
+    let at = from + 1;
+    while (at - from < phrase.length && quantityTokenAvailable(context, at) &&
+        context.tokens[at].lower === phrase[at - from]) at++;
+    if (at - from !== phrase.length) continue;
+    if (quantityTokenAvailable(context, at) && context.tokens[at].original === ",") at++;
+    const interval = separatedIntervalAt(context, at);
+    if (!interval || interval.eventStart !== undefined || interval.unresolved) continue;
+    const schedule = { ...interval.schedule, frequency, frequencyWithinDay: true as const, timingCode: undefined };
+    if (isExactTreatmentDayCadence(schedule)) return { end: interval.end,
+      rule: "hpsg.lex.schedule.treatmentDayFrequency", score: interval.score + 13, schedule };
+  }
+}
+
 /**
  * Parses languages and clinical shorthand that place the cadence adverb before
  * the count, e.g. `daily 2 times`. Thai `วันละ 2 ครั้ง` is normalized by the
@@ -878,6 +899,8 @@ function cadenceFirstFrequencyAt(context: QuantityLexicalContext, start: number)
   }
   const frequency = exactCountCardinalValue(count);
   if (frequency === undefined) return undefined;
+  const local = periodUnit === FhirPeriodUnit.Day && treatmentDayCadence(context, start + 3, frequency);
+  if (local) return local;
   return {
     end: start + 3, rule: "hpsg.lex.schedule.cadenceFirstFrequency", score: 13,
     schedule: {
@@ -1034,6 +1057,10 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
   let score = 10;
   while (quantityTokenAvailable(context, cursor)) {
     const surface = normalizeTokenLower(context.tokens[cursor]);
+    if (sawCue && valueMax === undefined) {
+      const local = treatmentDayCadence(context, cursor, value);
+      if (local) return local;
+    }
     if (sawCue && repeatedWeekdayAt(context, cursor, surface)) {
       cadence = { period: 1, periodUnit: FhirPeriodUnit.Day };
       break;

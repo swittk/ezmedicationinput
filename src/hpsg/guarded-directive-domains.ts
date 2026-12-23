@@ -3196,10 +3196,17 @@ function standaloneDivisionAmount(amount: HpsgSign, action: AdviceFrame, context
       dose.attachmentClass === "procedure" || dose.value === undefined && !dose.range ||
       schedule || amount.span.start || action.polarity || action.modality ||
       selectedActionOrigin(binding.frame) !== selectedActionOrigin(action)) return false;
-  const end = context.tokens.length;
-  return (action.span.end === context.tokens[end - 1].sourceEnd ||
-    end > 1 && action.span.end === context.tokens[end - 2].sourceEnd && afterSentenceBoundary(context, end)) &&
-    !action.args.some(a => a.role === AdviceArgumentRole.Time);
+  // An exact period following the complete division belongs to the amount
+  // iff the unifier can select that single period, not an independent count.
+  if (action.args.some(a => a.role === AdviceArgumentRole.Time)) return false;
+  const end = context.tokens.length - (afterSentenceBoundary(context, context.tokens.length) ? 1 : 0);
+  const next = exactSourceTokenIndex(context.tokens, "ends", action.span.end) + 1;
+  if (next === end) return true;
+  if (!next || next > end) return false;
+  const cadence = cadenceBoundaryNominalAt(context, next);
+  return !!cadence && cadence.end === end && !cadence.unresolved && cadence.eventStart === undefined &&
+    !!cadence.schedule.periodUnit && (cadence.schedule.frequency ?? 1) === 1 &&
+    cadence.schedule.frequencyMax === undefined && cadence.schedule.periodMax === undefined;
 }
 
 function isPeriodAmount(synsem: HpsgSynsem): boolean {
