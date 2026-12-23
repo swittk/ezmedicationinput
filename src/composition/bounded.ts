@@ -159,7 +159,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    if(lex.has(p)){
      if(isVocabulary(shape?.lexical))n=start?shape.lexical.perStart:shape.lexical.perEnd;
      else if(shape?.lexical==="unit"){
-       const fs:number[]=[];for(const k of Object.keys(shape.layout)){const d=shape.layout[k];if(f.has(k)||d.kind==="token")continue;
+       const fs:number[]=[];for(const k of Object.keys(shape.layout)){const d=shape.layout[k];if(!unionRanks.has(p)&&f.has(k)||d.kind==="token")continue;
          if(d.kind!=="finite"){n=null;break;}fs.push(d.values.length);}
        if(n!==null)n=product(fs);
      }else n=null;
