@@ -19,6 +19,14 @@ it.each([
  for(const w of wires(parseSig(text))){check(w);for(const locale of ["en","th"]){const label=formatSig(w,"long",{locale,realizationMode:"normalized"});
    for(const d of wires(parseSig(label,{locale})))check(d);}}
 });
+it("a meal abbreviation is not a freely governed elapsed duration",()=>{
+ for(const text of ["Rinse mouth PC 30 minutes.","Rinse mouth AC 30 minutes.","Rinse mouth with 30 minutes."]){
+  const p=parseSig(text);for(const w of wires(p)){
+   expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations.flatMap(a=>a.syntax?.instructionGraph?.actions??[]))
+    .some(f=>f.args.some(a=>a.role==="duration"&&a.relation==="after"))).toBe(false);
+  }
+ }
+});
 it("an unanchored relative instruction, competing interval or unrelated noun cannot mint a definite medication visit",()=>{
  for(const text of ["Take 1 tablet after 2 hours.","Rinse mouth after 15 to 30 minutes.","After 30 tablets rinse mouth.","After 6 Jan 2027 rinse mouth.","Rinse mouth after."]){
   for(const w of wires(parseSig(text))){expect(nextDueDoses(w,q)).toEqual([]);}

@@ -20,7 +20,7 @@ function local(m:CompositionMember,t:TimeValue):CompositionMember{
 export function elapsedPointRules(duration:Port<DurationFacet,TimeValue>){
  return [
   deriveBinary({id:"time.govern-elapsed-point",left:eventGovernor,right:duration,out:elapsedPoint,
-   leftRequires:[is(slot(eventGovernor,"role"),"after")],rightRequires:[is(slot(duration,"precision"),"point")],
+   leftRequires:[is(slot(eventGovernor,"elapsed"),true)],rightRequires:[is(slot(duration,"precision"),"point")],
    assign:{precision:literal("point")},selectedInputs:"both",realize:(_f,g,m)=>{
     const {source:s,value,unit}=m.value.magnitude!,h=g.value.source,range={start:h.range.start,end:s.range.end},
       source={...h,last:s.last,range,text:h.input.slice(range.start,range.end)},schedule={relativeAdministrationInterval:{value,unit},sourceRanges:[range]};

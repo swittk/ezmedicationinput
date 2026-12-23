@@ -5,6 +5,7 @@ import {is,isOneOf,agree} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {Token} from "../../../parser-state";
 import {EN_EVENT_POSITION_TERMS,TH_EVENT_POSITION_TERMS} from "../../../locales/event-terms";
+import {getAdviceRelationSurfaceForms} from "../../../relation-terminology";
 import {lexInput} from "../../../lexer/lex";
 import {EVENT_TIMING_TOKENS} from "../../../maps";
 import {FIXED_EVENT_PHRASES,MEAL_RELATION_BY_TOKEN,SLEEP_EVENT_ALIASES,WAKE_EVENT_ALIASES,
@@ -53,12 +54,17 @@ for(const table of [EN_EVENT_POSITION_TERMS,TH_EVENT_POSITION_TERMS])for(const c
 }
 const fields=tokenText<Token>("canonical","lower");
 const events=lexicalVocabulary<Word,Token>(entries,r=>r.words,fields);
-const relations=lexicalVocabulary<[string,Relation],Token>(Array.from(MEAL_RELATION_BY_TOKEN),r=>[r[0]],fields);
+// PC/AC are complete meal-timing abbreviations, not productive governors of
+// an arbitrary elapsed Duration. Both uses still share the very same row.
+const afterHeads=new Set(getAdviceRelationSurfaceForms(AdviceRelation.After));
+const relations=lexicalVocabulary<{token:string;role:Relation;elapsed:boolean},Token>(Array.from(MEAL_RELATION_BY_TOKEN,([token,role])=>({
+ token,role,elapsed:role==="after"&&afterHeads.has(token)
+})),r=>[r.token],fields);
 const articles=lexicalVocabulary<string,Token>(Array.from(INSTRUCTION_NOMINAL_ARTICLES),s=>[s],fields);
 const word=boundedPort<{role:License;meal:MealRole},Event>("event.original-noun",{role:roles,meal:mealRoles},declaredLexical(events,{role:lexRead("row","license"),meal:lexRead("row","meal")},
  {realize:({match,source})=>({source:source as Source,when:match.row.when})},{source:"occurrence"}));
-export const eventGovernor=boundedPort<{role:Relation},{source:Source;relation:Relation}>("event.original-relation",{role:roles},declaredLexical(relations,{role:lexRead("row","1")},
- {realize:({match,source})=>({source:source as Source,relation:match.row[1]})},{source:"occurrence"}));
+export const eventGovernor=boundedPort<{role:Relation;elapsed:boolean},{source:Source;relation:Relation}>("event.original-relation",{role:roles,elapsed:oneOf(false,true)},declaredLexical(relations,{role:lexRead("row","role"),elapsed:lexRead("row","elapsed")},
+ {realize:({match,source})=>({source:source as Source,relation:match.row.role})},{source:"occurrence"}));
 const article=boundedPort<{original:true},Source>("event.article",{original:yes},declaredLexical(articles,{original:lexConst(true)},lexRead("source"),{source:"occurrence"}));
 const np=boundedPort<{role:License;meal:MealRole},Event>("event.nominal",{role:roles,meal:mealRoles});
 export const bareEvent=boundedPort<{meal:MealRole},TimeValue>("event.positive-position",{meal:mealRoles});
