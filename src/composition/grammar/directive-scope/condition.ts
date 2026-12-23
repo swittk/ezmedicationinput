@@ -3,6 +3,7 @@ import type { HpsgClauseContext } from "../../../hpsg/rule-context";
 import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../../medication-condition";
 import { resolveSymptomDefinition, symptomSurfaceState } from "../../../symptom-terminology";
+import { getInstructionActionLocaleAdapter } from "../../../instruction-locale-providers";
 import { inferMedicationLocale } from "../../../locale-detection";
 import { LexKind } from "../../../lexer/token-types";
 import { binary, lexeme, port, type Lexeme } from "../../kernel";
@@ -10,6 +11,7 @@ import { binary, lexeme, port, type Lexeme } from "../../kernel";
 export interface Lead { readonly relation: AdviceRelation; readonly range: TextRange; readonly restrictive?: true }
 export interface Finding { readonly argument: AdviceArgument; readonly range: TextRange }
 export const conditionLeadPort = port<Lead>("directive-scope.condition-lead", v => [v]);
+export const consequentPort=port<object>("directive-scope.consequent-operator",s=>[s]);
 export const findingPort = port<Finding>("directive-scope.registered-finding", v => [v.argument]);
 export const guardPort = port<HpsgInstructionConditionDaughter>("directive-scope.guard",
   v => [v.relation, v.predicate!, v.sourceStart, v.sourceEnd, !!v.restrictive]);
@@ -24,13 +26,16 @@ export const conditionRules = [
 ];
 
 export function conditionLexicalReceipts(c:HpsgClauseContext) {
-  const out:(Lexeme<Lead>|Lexeme<Finding>)[]=[];
+  const out:(Lexeme<Lead>|Lexeme<Finding>|Lexeme<object>)[]=[];
   const {tokens,limit}=c, input=c.state.input;
-  const language=medicationConditionLexicalFeatures(c.options?.locale??inferMedicationLocale(input));
+  const locale=c.options?.locale??inferMedicationLocale(input)??"en";
+  const language=medicationConditionLexicalFeatures(locale);
+  const overt=getInstructionActionLocaleAdapter(locale)?.affirmativeAlternativePrefix?.trim();
   const ends=new Map<number,number>();
   for(let i=0;i<limit;i++) ends.set(tokens[i].sourceEnd,i+1);
   for(let i=0;i<limit;i++) {
     const first=tokens[i], start=first.sourceStart;
+    if(overt && first.original.toLowerCase()===overt.toLowerCase()) out.push(lexeme<object>(consequentPort,i,i+1,first,first));
     const marker=medicationGuardLeadLexeme(input.slice(start),true,language,"prefix");
     if(marker && marker.start===0) {
       let end=start+marker.end;

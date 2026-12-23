@@ -5,7 +5,7 @@ import {selectedActionOrigin} from "../src/action-origin";
 import {compileGrammar,lexeme} from "../src/composition/kernel";
 import {clinicalActionPort,type ClinicalAction} from "../src/composition/grammar/action";
 import {negativePort,signedPort,ownedActionRules} from "../src/composition/grammar/directive-scope/owned-action";
-import {formatSig,parseSig,importCanonicalCourse,toFhirR5Dosages} from "../src";
+import {calculateTotalUnits, nextDueDoses, formatSig,parseSig,importCanonicalCourse,toFhirR5Dosages} from "../src";
 
 describe("registered directive ownership",()=>{
   const def=resolveMedicationInstructionAction("crush")!;
@@ -45,6 +45,8 @@ describe("registered directive ownership",()=>{
   });
 });
 describe("authored signed scope at the public boundary",()=>{
+  const time={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",
+    timeZone:"UTC",eventClock:{HS:"22:00",NOON:"12:00"}};
   const course=(s:string)=>parseSig(s).meta.canonical.course!;
   const views=(p:ReturnType<typeof parseSig>)=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)];
   it.each([2,4,8,16])("keeps %i negative occurrences and predicate ownership in raw and both generated languages",n=>{
@@ -61,6 +63,40 @@ describe("authored signed scope at the public boundary",()=>{
       expect(actual.map(([id])=>id)).toEqual(warnings.map(w=>w.authoredOccurrenceId));
       expect(actual.every(([,predicate])=>!!predicate)).toBe(true);
       expect(members.flatMap(m=>m.amounts??[]).length).toBe(1);
+      expect(calculateTotalUnits({...time,dosage:v,durationValue:7,durationUnit:"d"}).totalUnits).toBe(7);
+      expect(nextDueDoses(v,{...time,limit:2})).toEqual(["2027-01-04T22:00:00+00:00","2027-01-05T22:00:00+00:00"]);
+    }
+  });
+  it.each([
+    ["Do not take 3 tablets at 08:00.","signed"],["If irritated, wash face.","positive"]
+  ] as const)("keeps the Action in %s separate from the real noon dose in both orders and languages",(instruction,kind)=>{
+    const positive="Take 1 tablet at noon.";
+    for(const source of [instruction+" "+positive,positive+" "+instruction]) {
+      const p=parseSig(source);
+      for(const language of ["raw","en","th"] as const) {
+        const read=language==="raw"?p:parseSig(formatSig(p.meta.canonical.course!,"long",{locale:language,realizationMode:"normalized"}),{locale:language});
+        for(const original of views(read)) {
+          const v=JSON.parse(JSON.stringify(original));
+          const rows=importCanonicalCourse(v).stages.flatMap(s=>s.administrations);
+          expect(rows.flatMap(r=>r.amounts??[]).map(q=>q.quantity)).toEqual([expect.objectContaining({value:1,unit:"tab"})]);
+          const graphs=rows.flatMap(r=>r.syntax?.instructionGraph?[r.syntax.instructionGraph]:[]);
+          const acts=graphs.flatMap(g=>g.actions);
+          expect(acts.length).toBe(1);
+          if(kind==="signed") {
+            expect(acts[0].polarity).toBe(AdvicePolarity.Negate);
+            expect(acts[0].args.find(a=>a.role===AdviceArgumentRole.Amount)?.quantity?.value).toBe(3);
+            expect(acts[0].args.find(a=>a.role===AdviceArgumentRole.Time)?.normalized).toMatch(/^08:00/);
+          } else {
+            expect(acts[0].predicate.lemma).toBe("wash");
+            expect(acts[0].polarity).not.toBe(AdvicePolarity.Negate);
+            expect(acts[0].args.some(a=>a.role===AdviceArgumentRole.Site&&a.coding?.code==="89545001")).toBe(true);
+            const scope=graphs.flatMap(g=>(g.relations??[]).filter(e=>e.kind==="if").map(e=>[g.actions[e.toActionIndex],e.condition]));
+            expect(scope).toEqual([[acts[0],expect.objectContaining({coding:expect.objectContaining({code:"257553007"})})]]);
+          }
+          expect(nextDueDoses(v,{...time,limit:2})).toEqual(["2027-01-04T12:00:00+00:00","2027-01-05T12:00:00+00:00"]);
+          expect(calculateTotalUnits({...time,dosage:v,durationValue:2,durationUnit:"d"}).totalUnits).toBe(2);
+        }
+      }
     }
   });
   it.each(["; ",". "])("does not drag an independent warning under the earlier IF (%s)",separator=>{

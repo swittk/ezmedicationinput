@@ -3,11 +3,13 @@ import type { HpsgInstructionConditionDaughter, HpsgConditionFeature, HpsgSynsem
 import type { TextRange } from "../../../types";
 import { binary, field, is, recordPort, unary, port, type SemanticKey } from "../../kernel";
 import { keyParts, memberPort, markerPort, type CompositionMember, type ControlMarker } from "../../domain";
-import {conditionRules,conditionLeadPort,findingPort,guardPort,conditionLexicalReceipts} from "./condition";
-import {signedPort,negativePort,ownedActionRules,negativeLexicalReceipts,type SignedAction} from "./owned-action";
+import {conditionRules,conditionLeadPort,findingPort,consequentPort,guardPort,conditionLexicalReceipts} from "./condition";
+import {clinicalActionPort} from "../action";
+import {negativeTimeRule,independentTarget} from "./target";
+import {directiveReading,signedPort,negativePort,ownedActionRules,negativeLexicalReceipts,type SignedAction} from "./owned-action";
 
 interface Scope {
-  readonly condition:HpsgInstructionConditionDaughter;
+  readonly condition?:HpsgInstructionConditionDaughter;
   readonly last:SignedAction;
   readonly prior?:Scope;
   readonly link?:ControlMarker;
@@ -22,7 +24,7 @@ const measuredEdge=port<{medication:CompositionMember; marker:ControlMarker}>("d
   v=>[v.medication,v.marker]);
 const openedGuard=port<HpsgInstructionConditionDaughter>("directive-scope.preposed-condition",guardPort.key);
 const markedScope=port<{scope:Scope; marker:ControlMarker}>("directive-scope.exterior-edge",s=>[s.scope,s.marker]);
-function firstScope(condition:HpsgInstructionConditionDaughter,action:SignedAction):Scope {
+function firstScope(condition:HpsgInstructionConditionDaughter|undefined,action:SignedAction):Scope {
   return {condition,first:action,last:action,count:1,proceduralOnly:!action.amount && (!action.target || !!action.target.adviceOnly)};
 }
 function memberOf(actions:readonly SignedAction[],sourceRange:TextRange,key:SemanticKey,
@@ -52,14 +54,15 @@ function scopeMember(scope:Scope):CompositionMember {
   for(let i=scope.count-1;current;--i,current=current.prior){
     actions[i]=current.last;if(i)links[i-1]=current.link!;
   }
-  const start=Math.min(scope.condition.sourceStart,scope.first.start);
-  const end=Math.max(scope.condition.sourceEnd,scope.last.end);
+  const start=Math.min(scope.condition?.sourceStart??scope.first.start,scope.first.start);
+  const end=Math.max(scope.condition?.sourceEnd??scope.last.end,scope.last.end);
   return memberOf(actions,{start,end},[scope.condition,...actions.map(a=>a.frame),...links],scope.condition,links);
 }
 
 /** The scope closes ONLY over the actual signed daughter(s). The selected
  * independent member remains the sole source of clinical amount/time. */
 function attachScope(scope:Scope,marker:ControlMarker,standing:CompositionMember):CompositionMember|undefined {
+  if(!scope.proceduralOnly && (scope.count!==1 || !independentTarget(scope.first,standing)))return;
   const warning=scopeMember(scope),w=warning.synsem,s=standing.synsem;
   return { ...standing,key:[...keyParts(warning.key),...keyParts(marker.key),...keyParts(standing.key)],
     sourceRange:{start:Math.min(warning.sourceRange.start,standing.sourceRange.start),end:Math.max(warning.sourceRange.end,standing.sourceRange.end)},synsem:{...s,
@@ -67,26 +70,33 @@ function attachScope(scope:Scope,marker:ControlMarker,standing:CompositionMember
        instructionDirectives:[...w.valence.instructionDirectives!,...(s.valence.instructionDirectives??[])],
        instructions:[...w.valence.instructions!,...(s.valence.instructions??[])],
        instructionCoordinations:[...(w.valence.instructionCoordinations??[]),...(s.valence.instructionCoordinations??[])]},
-      cont:{...s.cont,scopedAdministrations:[...w.cont.scopedAdministrations!,...(s.cont.scopedAdministrations??[])]}}};
+      cont:{...s.cont,scopedAdministrations:[...(w.cont.scopedAdministrations??[]),...(s.cont.scopedAdministrations??[])]}}};
 }
 const isComma=field(markerPort,"list-delimiter",m=>!!m.listDelimiter);
 const separateEdge=field(markerPort,"separate-action",m=>m.kind==="then" || m.kind==="boundary"&&!m.listDelimiter);
 const isSequence=field(markerPort,"sequence",m=>m.kind==="then");
 const listLink=field(markerPort,"list-coordinator",m=>!!m.listDelimiter||m.kind==="and");
-const isPreposed=field(scopePort,"fronted",s=>s.condition.sourceEnd<=s.first.start);
+const isPreposed=field(scopePort,"fronted",s=>!!s.condition && s.condition.sourceEnd<=s.first.start);
 const pendingComma=field(pendingScope,"valence.list-delimiter",s=>!!s.marker.listDelimiter);
-const exteriorWarning=field(markedScope,"complement.procedural-only",s=>s.scope.proceduralOnly);
+const scopeTarget=port<SignedAction>("directive-scope.target",signedPort.key);
+const positiveCare=field(clinicalActionPort,"guardable-nondosing-action",a=>
+  (a.attachmentClass==="procedure" || !!a.site && a.site.actionOwner===a.frame) && !!a.definition.procedural && !a.frame.polarity && !a.frame.modality && !a.withholding && !a.amount && !a.repeatAmount &&
+  a.directive.frame===a.frame && !a.directive.dependent && a.directive.activityForm!=="nonfinite");
 const executable=field(memberPort,"selected-medication",m=>!!m.synsem.head.dose &&
   m.synsem.head.dose.attachmentClass!=="procedure"&&!m.synsem.cont.utterance);
 export const directiveScopeRules=[
-  ...conditionRules,...ownedActionRules,
+  ...conditionRules,...ownedActionRules,negativeTimeRule,
+  unary({id:"directive-scope.signed-target",input:signedPort,out:scopeTarget,apply:s=>s.value}),
+  unary({id:"directive-scope.procedural-target",input:clinicalActionPort,out:scopeTarget,requires:[is(positiveCare,true)],
+    apply:({value:a})=>directiveReading(a,a.directive,a.frame.span.start)}),
+  binary({id:"directive-scope.overt-consequent",left:guardPort,right:consequentPort,out:openedGuard,apply:g=>g.value}),
   binary({id:"directive-scope.predicate-comma",left:guardPort,right:markerPort,out:openedGuard,
     rightRequires:[is(isComma,true)],apply:g=>g.value}),
-  binary({id:"directive-scope.fronted",left:guardPort,right:signedPort,out:scopePort,
+  binary({id:"directive-scope.fronted",left:guardPort,right:scopeTarget,out:scopePort,
     apply:(g,a)=>firstScope(g.value,a.value)}),
-  binary({id:"directive-scope.delimited-fronted",left:openedGuard,right:signedPort,out:scopePort,
+  binary({id:"directive-scope.delimited-fronted",left:openedGuard,right:scopeTarget,out:scopePort,
     apply:(g,a)=>firstScope(g.value,a.value)}),
-  binary({id:"directive-scope.postposed",left:signedPort,right:guardPort,out:scopePort,
+  binary({id:"directive-scope.postposed",left:scopeTarget,right:guardPort,out:scopePort,
     apply:(a,g)=>firstScope(g.value,a.value)}),
   binary({id:"directive-scope.list-edge",left:scopePort,right:markerPort,out:pendingScope,
     leftRequires:[is(isPreposed,true)],rightRequires:[is(listLink,true)],apply:(s,m)=>({scope:s.value,marker:m.value})}),
@@ -101,20 +111,19 @@ export const directiveScopeRules=[
     // This exact typed attachment leaves one medication; generic coordination
     // is less informative than an actual independently guarded advice adjunct.
     weight:1,
-    leftRequires:[is(exteriorWarning,true)],rightRequires:[is(executable,true)],
+    rightRequires:[is(executable,true)],
     apply:({value:{scope,marker}},right)=>attachScope(scope,marker,right.value)}),
   binary({id:"directive-scope.measured-marker",left:memberPort,right:markerPort,out:measuredEdge,
     leftRequires:[is(executable,true)],rightRequires:[is(separateEdge,true)],
     apply:(m,e)=>({medication:m.value,marker:e.value})}),
   binary({id:"directive-scope.trailing-nondosing-adjunct",left:measuredEdge,right:scopePort,out:memberPort,
-    rightRequires:[is(field(scopePort,"scope.procedural-only",s=>s.proceduralOnly),true)],weight:1,
+    weight:1,
     apply:({value:{medication,marker}},s)=>attachScope(s.value,marker,medication)}),
-  unary({id:"directive-scope.advice-member",input:signedPort,out:memberPort,
-    apply:({value:a})=>memberOf([a],{start:a.start,end:a.end},[a.frame,a.target??null,a.operator])}),
+  unary({id:"directive-scope.signed-advice",input:signedPort,out:scopePort,apply:a=>firstScope(undefined,a.value)}),
   unary({id:"directive-scope.scoped-member",input:scopePort,out:memberPort,
     apply:({value:s})=>scopeMember(s)})
 ];
-export const directiveScopeLexicalPorts=[conditionLeadPort,findingPort,negativePort];
+export const directiveScopeLexicalPorts=[conditionLeadPort,findingPort,consequentPort,negativePort];
 export function directiveScopeLexicalReceipts(c:HpsgClauseContext) {
   return [...conditionLexicalReceipts(c),...negativeLexicalReceipts(c)];
 }
