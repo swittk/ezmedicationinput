@@ -23541,15 +23541,27 @@ function retainsCounselScopes(initial: HpsgSynsem, advice: HpsgSynsem, current: 
  * closes before the independently authored condition sees that Action. */
 function pendingScopedPreparationClock(sign: HpsgSign) {
   const { head, valence, cont } = sign.synsem, action = valence.instructionActions?.[0];
-  const time = action?.args[1], end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  if (sign.type !== "head-adjunct-phrase" || sign.warnings?.length || head.dose || head.method || head.schedule ||
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (sign.warnings?.length || head.dose || head.method || head.schedule ||
       valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
       valence.instructionActions?.length !== 1 || !action || action.polarity || action.modality ||
-      action.force !== AdviceForce.Sequence || action.predicate.semanticClass !== "prepare" ||
-      action.args.length !== 2 || action.args[0].quantity || action.args[0].span?.end !== end ||
-      !time?.span || time.span.start <= end || time.span.end !== action.span.end || !isClockTimeArgument(time) ||
-      cont.eventSelections?.length !== 1 || selectedMaterialEvent(cont.eventSelections[0], action)?.arguments?.[0] !== action.args[0]) return;
-  return { action, time };
+      action.force !== AdviceForce.Sequence || action.predicate.semanticClass !== "prepare") return;
+  const n = action.args.length, time = action.args[n - 1], participant = action.args[n - 2];
+  if (!participant?.span || participant.span.end !== end || participant.quantity ||
+      !time?.span || time.span.start <= end || time.span.end !== action.span.end || !isClockTimeArgument(time)) return;
+  for (let i = 0; i < n - 2; i++) {
+    const arg = action.args[i];
+    if (arg.role !== AdviceArgumentRole.Theme || !arg.span || arg.span.end > participant.span.start || arg.quantity) return;
+  }
+  const selectedMaterial = sign.type === "head-adjunct-phrase" &&
+    cont.eventSelections?.length === 1 && selectedMaterialEvent(cont.eventSelections[0], action)?.arguments?.[0] === participant;
+  // A declared instrument is selected by the complete lexical directive,
+  // not by the Material Event port. Both provide the same local Time owner.
+  const selectedInstrument = n === 2 && sign.type === "instruction-sign" && !cont.eventSelections?.length &&
+    participant.role === AdviceArgumentRole.Object && participant.relation === AdviceRelation.With &&
+    !!participant.coding?.code && intrinsicActionDirective(action)?.frame === action &&
+    valence.instructionDirectives?.length === 1 && valence.instructionDirectives[0].frame === action;
+  return selectedMaterial || selectedInstrument ? { action, time } : undefined;
 }
 
 function closedScopedPreparationClock(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {

@@ -730,7 +730,7 @@ function splitThaiClockConnectors(tokens: readonly LexToken[], input: string): r
  * the shared clock reader validate the complete canonical token. */
 function thaiDigitClockAt(
   tokens: readonly LexToken[], start: number, input: string
-): { clock: LexToken; end: number; suffix?: LexToken } | undefined {
+): { clock: LexToken; end: number; suffix?: LexToken; condition?: LexToken[] } | undefined {
   const first = tokens[start];
   if (!/^[0-9๐-๙]/u.test(first.original) || first.canonical || first.invalidFraction) return;
   const at = first.sourceStart;
@@ -738,7 +738,13 @@ function thaiDigitClockAt(
   // digits or fields. Only the clock reader licenses a time value.
   const matched = /^[0-9๐-๙]{1,2}(?::[0-9๐-๙]+|\.[0-9๐-๙]{2})(?::[0-9๐-๙]+)*(?:\.[0-9๐-๙]+)?(?![0-9๐-๙:]|\.[0-9๐-๙])/u.exec(input.slice(at));
   if (!matched) return;
-  if (!/[๐-๙]/u.test(matched[0])) {
+  const stop = at + matched[0].length;
+  // Thai's clock and the following predicate may be one surface token
+  // with ASCII digits, or several surface fragments with Thai digits.
+  const tail = matched[0].includes(":") && /[ก-ฮ]/u.test(input[stop] ?? "");
+  const ascii = !/[๐-๙]/u.test(matched[0]);
+  const joinedAscii = ascii && tail && first.sourceEnd > stop;
+  if (ascii && !joinedAscii) {
     const previous = tokens[start - 1];
     if (!previous || previous.sourceEnd !== at) return;
     // A word breaker can split the individual digits of an hour after
@@ -751,14 +757,13 @@ function thaiDigitClockAt(
     } else if (!first.derived || !previous.derived || first.sourceEnd !== hourEnd ||
         !previous.surfaceIndices.some(i => first.surfaceIndices.indexOf(i) >= 0)) return;
   }
-  const stop = at + matched[0].length;
   let end = start;
   while (end < tokens.length && tokens[end].sourceEnd < stop) end++;
   for (let index = start + 1; index <= end && index < tokens.length; index++)
     if (tokens[index].canonical || tokens[index].invalidFraction || tokens[index].sourceStart !== tokens[index - 1].sourceEnd) return;
   const last = tokens[end];
   if (!last || last.sourceStart >= stop) return;
-  let suffix: LexToken | undefined;
+  let suffix: LexToken | undefined, condition: LexToken[] | undefined;
   const attached = last.sourceEnd > stop;
   if (attached || !matched[0].includes(":")) {
     const cursor = attached ? end : end + 1;
@@ -768,9 +773,17 @@ function thaiDigitClockAt(
     const ledPoint = !attached && lead !== undefined && CLOCK_LEAD_TOKENS.has(lead);
     const connector = attached && matched[0].includes(":") && unit &&
       ACTION_COORDINATION_CONNECTORS.has(canonicalLocaleLexeme(unit.lower) ?? unit.lower);
-    if (!ledPoint && (!unit || !connector && !fixedLexicalClockSuffixSequences.some(parts =>
+    if (tail && attached && unit) {
+      const words = scanSurfaceTokens(unit.original);
+      if (words.length && relationHasGrammarFeature(resolveActionRelationSurface(words[0].lower), "conditionalTail")) {
+        condition = [];
+        for (const part of words) condition.push(fragmentToken(last, input, stop + part.start, stop + part.end));
+      }
+    }
+    if (joinedAscii && !condition) return;
+    if (!condition && !ledPoint && (!unit || !connector && !fixedLexicalClockSuffixSequences.some(parts =>
         clockSuffixMatches(tokens, cursor, unit, parts)))) return;
-    if (attached) suffix = unit;
+    if (attached && !condition) suffix = unit;
   }
   const clock = fragmentToken(first, input, at, stop);
   clock.canonical = matched[0].replace(/[๐-๙]/gu, digit => String(digit.charCodeAt(0) - 0x0e50));
@@ -779,12 +792,12 @@ function thaiDigitClockAt(
   // A colon-delimited numeral is one lexical item even if its time
   // value is invalid. Only parseClockAt licenses a clock reading. Dotted
   // decimals retain their quantity reading unless a full clock is licensed.
-  if (!matched[0].includes(":") && !parseClockAt([clock], 0)) return;
+  if ((condition || !matched[0].includes(":")) && !parseClockAt([clock], 0)) return;
   for (let index = start + 1; index <= end; index++) {
     for (const surface of tokens[index].surfaceIndices)
       if (clock.surfaceIndices.indexOf(surface) < 0) clock.surfaceIndices.push(surface);
   }
-  return { clock, suffix, end: end + 1 };
+  return { clock, suffix, condition, end: end + 1 };
 }
 
 // A numeral can keep the whole clock and later words in one surface
@@ -866,6 +879,7 @@ function splitThaiQuantityTokens(
     if (selected) {
       result.push(selected.clock);
       if (selected.suffix) result.push(selected.suffix);
+      else if (selected.condition) result.push(...selected.condition);
       index = selected.end - 1;
       continue;
     }
