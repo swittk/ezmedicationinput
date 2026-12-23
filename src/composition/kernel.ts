@@ -1,3 +1,4 @@
+import { verifyMappedReading } from "./lexical-reading";
 import { isVocabulary, verifyVocabulary } from "./vocabulary";
 import { shapes,sourceAtoms } from "./shape";
 /** The generic composition kernel knows only ports, registered deductions, token
@@ -71,11 +72,11 @@ export interface Constituent<R> extends Selected<R> {
 }
 export interface Support<R> {readonly score:number; readonly proof:Proof; readonly value:R}
 
-export type Proof = { readonly kind: "lexical"; readonly source: object; readonly producer?: object } |
+export type Proof = { readonly kind: "lexical"; readonly source: object; readonly producer?: object; readonly vocabularyMatch?:object } |
   { readonly kind: "unary"; readonly rule: string; readonly input: Constituent<unknown> } |
   { readonly kind: "binary"; readonly rule: string; readonly left: Constituent<unknown>; readonly right: Constituent<unknown> };
 export interface Lexeme<T> extends Operand<T> {
-  readonly source: object; readonly producer?: object; readonly score: number; readonly preference?:string; readonly vocabularyMatch?:object; readonly selectedResult?: {readonly value:unknown};
+  readonly source: object; readonly producer?: object; readonly score: number; readonly preference?:string; readonly vocabularyMatch?:object; readonly mappedReading?:object; readonly selectedResult?: {readonly value:unknown};
 }
 export function lexeme<T>(p: Port<T>, start: number, end: number, value: T, source: object, score = 0, producer?: object): Lexeme<T> {
   return { port: p, start, end, value, source, score, producer };
@@ -250,7 +251,7 @@ export function compileGrammar(grammar: Grammar) {
       if(!cell){endCells.set(start,cell=new Map());(spans[end]??=new Order()).push(-start);metrics.spans++;}
       let states=cell.get(p);if(!states)cell.set(p,states=new Map());
       const shape=shapes.get(p);
-      if(shape)value=projectOrigin(shape.layout,value as Record<string,unknown>,proof.kind==="lexical"?{source:proof.source,producer:proof.producer,start,end}:undefined) as T;
+      if(shape)value=projectOrigin(shape.layout,value as Record<string,unknown>,proof.kind==="lexical"?{source:proof.source,producer:proof.producer,reading:proof.vocabularyMatch,start,end}:undefined) as T;
       const proposal=p.key(value),semantic=key(proposal), slots=recordSlots.get(p);
       if(slots){
         const obj=value as object;
@@ -293,13 +294,15 @@ export function compileGrammar(grammar: Grammar) {
       if(!lexical.has(e.port))throw TypeError("Unregistered lexical port identity: "+e.port.id);
       const shape=shapes.get(e.port);if(shape){
         if(!shape.lexical||!e.selectedResult)throw TypeError("Missing licensed lexical facet/result: "+e.port.id);
-        if(isVocabulary(shape.lexical)){const match=e.vocabularyMatch??e.source;verifyVocabulary(shape.lexical,match,sourceTokens,e.start,e.end,sourceContextsByIssuer ? e.producer && sourceContextsByIssuer.get(e.producer) : sourceContext);
+        if(isVocabulary(shape.lexical)){const match=e.vocabularyMatch??e.source;
+          const scope=sourceContextsByIssuer ? e.producer && sourceContextsByIssuer.get(e.producer) : sourceContext;
+          verifyVocabulary(shape.lexical,match,sourceTokens,e.start,e.end,scope);verifyMappedReading(e,scope);
           let used=seenVocabulary.get(e.port);if(!used)seenVocabulary.set(e.port,used=new WeakSet());
           if(used.has(match))throw TypeError("Duplicate installed vocabulary occurrence at "+e.port.id);
           used.add(match);}
         if(shape.lexical==="unit"&&e.end!==e.start+1)throw TypeError("Lexical unit must cover its one original token: "+e.port.id);
       }
-      metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id),preference:e.preference},e.selectedResult?()=>e.selectedResult!.value:undefined);
+      metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.vocabularyMatch?{vocabularyMatch:e.vocabularyMatch}:isVocabulary(shape?.lexical)?{vocabularyMatch:e.source}:{}),...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id),preference:e.preference},e.selectedResult?()=>e.selectedResult!.value:undefined);
       if(observed.has(e.port)){let row=evidence.get(e.port);if(!row)evidence.set(e.port,row={starts:new Map(),ends:new Map()});
         append(row.starts,e.start,state);append(row.ends,e.end,state);}
       if(enclosures.has(e.port))append(covered,e.port,{i:e.start,j:e.end});

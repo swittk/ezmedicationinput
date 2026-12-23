@@ -28,7 +28,7 @@ export function sourceAtoms(){
   const handles=new WeakMap<object,Map<Domain,Map<string,Map<object|undefined,object>>>>(),issued=new WeakMap<object,Domain>();
   const scalars=new Map<Domain,Map<string|number,object>>(),tokens=new Map<Domain,Map<number,object>>();
   const fresh=(d:Domain)=>{const a=Object.freeze(Object.create(null)) as object;issued.set(a,d);return a;};
-  return (layout:Layout,raw:Record<string,unknown>,lexical?:{source:object;producer?:object;start:number;end:number})=>{
+  return (layout:Layout,raw:Record<string,unknown>,lexical?:{source:object;producer?:object;reading?:object;start:number;end:number})=>{
     if(!raw||Object.getPrototypeOf(raw)!==Object.prototype)throw TypeError("Active facet is not a plain record");
     const own=Reflect.ownKeys(raw),names=Object.keys(layout);
     if(own.length!==names.length)throw TypeError("Unexpected or missing active facet slot");
@@ -44,7 +44,7 @@ export function sourceAtoms(){
           if(v!==source)throw TypeError("Origin is not the licensed original lexical receipt: "+name);
           if(d.kind==="token"){if(end!==start+1)throw TypeError("A token origin requires its one original coordinate");
             let table=tokens.get(d);if(!table)tokens.set(d,table=new Map());let a=table.get(start);if(!a){a=fresh(d);table.set(start,a);}v=a;}
-          else{let byDomain=handles.get(source);if(!byDomain)handles.set(source,byDomain=new Map());
+          else{const occurrence=lexical.reading??source;let byDomain=handles.get(occurrence);if(!byDomain)handles.set(occurrence,byDomain=new Map());
             let spans=byDomain.get(d);if(!spans)byDomain.set(d,spans=new Map());const extent=start+":"+end;
             let issuers=spans.get(extent);if(!issuers)spans.set(extent,issuers=new Map());
             let atom=issuers.get(producer);if(!atom){atom=fresh(d);issuers.set(producer,atom);}v=atom;}

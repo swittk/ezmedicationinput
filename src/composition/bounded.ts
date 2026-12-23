@@ -4,6 +4,8 @@
 import { binary, unary, field, factoredPort, compileGrammar, type Port, type Grammar, type RegisteredRule,
   type Unary, type Binary, type Field, type KeyPart, type Lexeme } from "./kernel";
 import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
+import { bindLexicalMapping } from "./lexical-reading";
+export { mappedLexical,readMatched,hasLexicalMapping } from "./lexical-reading";
 import { isVocabulary } from "./vocabulary";
 export { lexicalVocabulary,functionalSource,tokenText,type VocabularyMatch } from "./vocabulary";
 export { oneOf,original,tokenOccurrence,observedScalar };
@@ -11,7 +13,7 @@ type Any=any;type P=Port<Any,Any>;type RecordValue=Record<string,Any>;
 const slotNames=new WeakMap<object,string>(),eq=new WeakSet<object>(),assignmentInfo=new WeakMap<object,Record<string,Ref>>(),slots=new WeakMap<P,Map<string,Field<Any>>>();
 export function boundedPort<I extends object,R>(id:string,layout:{readonly [K in keyof Required<I>]:Domain},options?:{lexical:LexicalExtent}):Port<I,R>{
  const names=Object.keys(layout),fields:Record<string,true>={};for(const key of names)fields[key]=true;
- const p=factoredPort<I,R>(id,fields as never);setShape(p,layout as Layout,options?.lexical);return Object.freeze(p);
+ const p=factoredPort<I,R>(id,fields as never);setShape(p,layout as Layout,options?.lexical);bindLexicalMapping(p,options);return Object.freeze(p);
 }
 export function lexicalFact<I,R>(p:Port<I,R>,start:number,end:number,facet:I,source:object,value:R,score=0,preference?:string):Lexeme<I>{
  return {port:p,start,end,value:facet,source,score,preference,selectedResult:{value}};

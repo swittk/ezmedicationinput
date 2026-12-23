@@ -1,4 +1,4 @@
-import {functionalSource,lexicalVocabulary,tokenText} from "../src/composition/bounded";
+import {mappedLexical,readMatched,functionalSource,lexicalVocabulary,tokenText} from "../src/composition/bounded";
 import {it,expect} from "vitest";
 import {is,agree,unary,binary,port,lexeme,compileGrammar} from "../src/composition/kernel";
 import {boundedPort,oneOf,original,observedScalar,tokenOccurrence,slot,deriveBinary,deriveUnary,fromLeft,fromRight,literal,lexicalFact,checkBoundedGrammar,compileBoundedGrammar} from "../src/composition/bounded";
@@ -177,4 +177,17 @@ it("derives true oriented posting multiplicity through both original compound-ar
  const input=["owner","from","now"],x={},m=fn.at(input,1)!,n=word.at(input,2)[0];
  const chart=g.parse(3,[lexicalFact(raw,0,1,{o:x},x,1),lexicalFact(a,1,2,{o:m},m,42),lexicalFact(b,2,3,{o:n},n,1)],[out],input);
  expect(chart.best(out)?.value).toBe(44);
+});
+
+it("retains the actual registered alias row and refuses substituting another true same-surface reading",()=>{
+ const rows=[{t:["A"],code:"authored"},{t:["A"],code:"fallback"}],table=lexicalVocabulary(rows,r=>r.t);
+ const opts=mappedLexical(table,(m,ctx:{tokens:readonly string[]},origin:{})=>({facet:{o:origin},value:m.row.code,preference:m.row.code}));
+ const p=boundedPort<{o:object},string>("actual-row",{o},opts),g=compileBoundedGrammar({lexicalPorts:[p],phraseRules:[]});
+ const tokens=["A"],ctx={tokens},origin={},[a,b]=table.at(tokens,0),x=readMatched(p,a,ctx,origin),y=readMatched(p,b,ctx,origin);
+ const chart=g.parse(1,[x,y],[p],tokens,ctx);
+ expect(chart.at(p,0,1).map(v=>v.value).sort()).toEqual(["authored","fallback"]);
+ const proof=chart.best(p)!.proof;expect(proof.kind==="lexical"&&proof.vocabularyMatch).toBe(a);
+ for(const forged of [{...x,selectedResult:y.selectedResult},{...x,value:y.value},{...x,vocabularyMatch:b},{...x,preference:"X"}])
+   expect(()=>g.parse(1,[forged],[p],tokens,ctx)).toThrow(/Substituted registered lexical row/);
+ expect(()=>g.parse(1,[x],[p],tokens,{tokens})).toThrow(/issuer context/);
 });
