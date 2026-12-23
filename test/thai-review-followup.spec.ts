@@ -1354,11 +1354,22 @@ describe("Thai selected action directive ownership", () => {
         expect(actions).toHaveLength(1);
         expect(actions[0]).toMatchObject({ predicate: { lemma: "double" }, polarity: "negate" });
         expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
-        if (id !== "missed-en-control") {
-          expect(graph?.relations?.find(relation => relation.kind === "if")?.condition)
-            .toMatchObject({ conceptId: "missed-medication-dose" });
-          expect(en).toContain("If you miss a dose, do not double.");
-        } else expect(en).toContain("Do not double the dose if you forget to take a dose.");
+        expect(graph?.relations?.find(relation => relation.kind === "if")?.condition)
+          .toMatchObject({ conceptId: "missed-medication-dose" });
+        if (id !== "missed-en-control") expect(en).toContain("If you miss a dose, do not double.");
+        else for (const [locale, label] of [["en", en], ["th", th]] as const) {
+          const own = parsePublicSig(label, { locale }).meta.canonical.course!;
+          const rows = own.stages.flatMap(stage => stage.administrations);
+          expect(rows).toContainEqual(expect.objectContaining({
+            amounts: [expect.objectContaining({ quantity: expect.objectContaining({ value: 1, unit: "tab" }) })],
+            schedule: expect.objectContaining({ recurrence: expect.objectContaining({ frequency: 3, anchors: ["AC"], offset: 30 }) }),
+            syntax: expect.objectContaining({ instructionGraph: expect.objectContaining({
+              actions: [expect.objectContaining({ predicate: expect.objectContaining({ lemma: "double" }), polarity: "negate" })],
+              relations: expect.arrayContaining([expect.objectContaining({ kind: "if", toActionIndex: 0,
+                condition: expect.objectContaining({ conceptId: "missed-medication-dose", coding: expect.objectContaining({ code: "1269470004" }) }) })])
+            }) })
+          }));
+        }
         if (id === "missed-formal" || id === "missed-en-control")
           expect(member.schedule?.recurrence).toMatchObject({ anchors: ["AC"], offset: 30 });
         expect(en).not.toMatch(/unless|then double/i);

@@ -119,7 +119,7 @@
       "i18n": { "th": "ขนาดยาที่ให้" },
       "aliases": [
         "dose", "doses", "dosage", "drug dose", "medication dose",
-        "ขนาดยา", "ยามื้อนี้"
+        "ขนาดยา", "ขนาดยาที่ให้", "ยามื้อนี้"
       ]
     },
     {
@@ -1395,6 +1395,7 @@
         "you miss a dose",
         "a dose is missed",
         "you forget a dose",
+        "you forget to take a dose",
         "ลืมใช้ยา",
         "ลืมกินยา",
         "ลืมรับประทานยา",
