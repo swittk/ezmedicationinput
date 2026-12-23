@@ -15,7 +15,7 @@ import type { MedicationDateListMatch } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme, negatesConditionLead } from "./medication-condition";
 import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, longestResultStateSuffix, sequenceConnectorEnd, isPerDoseMarker, DURATION_COMPLETION_LEADS, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
-import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
+import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, registeredMedicationMaterialReference, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
   siteAbbreviationEnd, suffixedSiteAt, resolveBodySiteLexemeMeaning, isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
   buildBodySiteCoding, formBodySiteRestriction, lookupBodySiteDefinition, withoutBodySiteNominalArticles,
@@ -12752,7 +12752,10 @@ export function instructionActionLexicalCandidates(
               parts[nominalEnd - 1].sourceEnd === opaqueObject.span.end) {
             const left = argumentFromParts(parts, argumentStart, boundary, sourceText, undefined, options);
             const right = argumentFromParts(parts, boundary + 1, nominalEnd, sourceText, undefined, options);
-            if (left && hasAdviceArgumentFacts(left) && right?.role === AdviceArgumentRole.Object &&
+            // A registered reference is a complete authored operand, not a
+            // proof that it and the following unknown words form one Object.
+            const reference = left && registeredMedicationMaterialReference(left);
+            if (left && (hasAdviceArgumentFacts(left) || reference) && right?.role === AdviceArgumentRole.Object &&
                 !hasAdviceArgumentFacts(right)) {
               const opaque = { ...right, span: rangeFor(parts, boundary + 1, nominalEnd, 0) };
               const wholeOperand: NonNullable<HpsgInstructionDirective["directObjectCoordinations"]>[number] = {
@@ -12760,7 +12763,7 @@ export function instructionActionLexicalCandidates(
                 left: { ...left, span: rangeFor(parts, argumentStart, boundary, 0) },
                 right: opaque, coordination, sourceRange: rangeFor(parts, boundary, boundary + 1, 0)
               };
-              directObjectCoordinations = [...(directObjectCoordinations ?? []), wholeOperand];
+              if (!reference) directObjectCoordinations = [...(directObjectCoordinations ?? []), wholeOperand];
               // A single complete nominal also licenses the head before this
               // actual coordinator. Its opaque right daughter remains separate;
               // an already compound Object keeps its own internal coordination.
@@ -12773,7 +12776,8 @@ export function instructionActionLexicalCandidates(
                 const complete = buildActionFrame(parts, start, completeEnd, argumentStart, sourceText, 0, 0,
                   options, prefix, undefined, undefined, undefined, match);
                 const operand = complete?.frame.args[0];
-                if (complete && complete.frame.args.length === 1 && operand && hasAdviceArgumentFacts(operand) &&
+                if (complete && complete.frame.args.length === 1 && operand &&
+                    (hasAdviceArgumentFacts(operand) || reference && registeredMedicationMaterialReference(operand)) &&
                     (!operand.span || operand.span.start === parts[argumentStart].sourceStart &&
                       operand.span.end === parts[completeEnd - 1].sourceEnd)) {
                   // Registered nominal facts may not carry a source range. This
@@ -12789,7 +12793,7 @@ export function instructionActionLexicalCandidates(
                     // its article or the governing valence licensed a nominal.
                     // A measure inside a registered Activity can make the whole
                     // span opaque without releasing that Activity from scope.
-                    ...(nominalRight
+                    ...(nominalRight && !reference
                       ? { directObjectCoordinations: [{
                         argument: opaqueObject, left: frame.args[0], right: opaque, coordination,
                         sourceRange: rangeFor(parts, boundary, boundary + 1, 0)
