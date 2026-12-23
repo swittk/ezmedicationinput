@@ -3,7 +3,7 @@ import {registerMedicationLanguagePack,parseSig,calculateTotalUnits,importCanoni
 import {recognize} from "../../src/composition/registry";
 import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";
 const locale="qmk",env={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const,eventClock:{NOON:"12:00"}};
-const bare:MedicationLanguagePack={locale,lexicon:{tokenization:"surface-words",words:[{form:"teku",lexeme:"take"},{form:"du",number:2},{form:"un",number:1},{form:"pilu",unit:"tab"}]},rendering:{words:[]}};
+const bare:MedicationLanguagePack={locale,lexicon:{tokenization:"surface-words",words:[{form:"teku",lexeme:"take"},{form:"du",number:2},{form:"un",number:1},{form:"pilu",unit:"tab"}]},rendering:{words:[{field:"method",forms:[{system:"http://snomed.info/sct",code:"738990001",text:"teku"}]},{field:"quantity",digits:true},{field:"unit",forms:{tab:{one:"pilu",other:"pilu"}}}]}};
 const installed={...bare,prohibitions:[{surface:"naka ve"}],indicationLeads:[{surface:"ava mor",kind:"plain" as const,standalone:true},{surface:"tem",kind:"onset" as const}]};
 function views(s:string,loc=locale){const p=parseSig(s,{locale:loc});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(w=>JSON.parse(JSON.stringify(w)));}
 const rows=(w:ReturnType<typeof views>[number])=>importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
