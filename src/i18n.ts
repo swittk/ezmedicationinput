@@ -2071,7 +2071,11 @@ function formatLongThai(
     "th"
   );
   const methodLocale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale;
-  const baseVerb = resolveThaiMethodVerb(clause, grammar, resolvedMethod, methodLocale);
+  const selectedVerb = resolveThaiMethodVerb(clause, grammar, resolvedMethod, methodLocale);
+  // A stock localized display can be shared between actual Methods. Only
+  // replace that exact default, never a different edited/authored translation.
+  const baseVerb = options?.realizationMode==="normalized" && methodDefinition?.roundtripI18n?.th &&
+    selectedVerb===methodDefinition.i18n?.th ? methodDefinition.roundtripI18n.th : selectedVerb;
   const integratedQualifiers = new Map<
     NonNullable<CanonicalSigClause["additionalInstructions"]>[number],
     string

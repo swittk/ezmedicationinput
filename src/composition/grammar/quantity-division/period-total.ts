@@ -12,11 +12,11 @@ import {dimension,type PeriodDose} from "./numeric-values";
 import type {GrammarFamily} from "../../family";
 export interface PeriodTotal extends LocalNominal{readonly dose:PeriodDose}
 interface Unit{source:Source;unit:CompactUnitQuotient}
-type UF=Pick<CompactUnitQuotient,"periodUnit"|"multiplierKind"|"sort">;
+type UF=Pick<CompactUnitQuotient,"dimension"|"periodUnit"|"multiplierKind"|"sort">;
 const v=storedToken<Token,CompactUnitQuotient>("originalUnitQuotient");
-const axes={sort:oneOf("visits","amount"),periodUnit:oneOf(P.Second,P.Minute,P.Hour,P.Day,P.Week,P.Month,P.Year),multiplierKind:oneOf("one","twenty-four","other")};
+const axes={dimension:oneOf("mass","volume","biologic-activity","administration-unit"),sort:oneOf("visits","amount"),periodUnit:oneOf(P.Second,P.Minute,P.Hour,P.Day,P.Week,P.Month,P.Year),multiplierKind:oneOf("one","twenty-four","other")};
 const u=boundedPort<UF,Unit>("quantity.original-unit-quotient",axes,
- declaredLexical<typeof v,UF,Source,Unit>(v,{sort:lexRead("row","sort"),periodUnit:lexRead("row","periodUnit"),multiplierKind:lexRead("row","multiplierKind")},
+ declaredLexical<typeof v,UF,Source,Unit>(v,{dimension:lexRead("row","dimension"),sort:lexRead("row","sort"),periodUnit:lexRead("row","periodUnit"),multiplierKind:lexRead("row","multiplierKind")},
  {realize:({match,source})=>({unit:match.row,source})},{source:"occurrence"}));
 /** Local quantity/period, not yet a dose ceiling, administered amount or daily total. */
 export const measuredQuotient=boundedPort<UF&{precision:"point"|"range";integral:"yes"|"no"|"unproved"},{n:NumberValue;u:Unit}>("quantity.selected-original-quotient",
@@ -34,7 +34,7 @@ function total(n:{value?:number;range?:{low:number;high:number};source:Source},u
 }
 export const periodTotalGrammar:GrammarFamily={lexicalPorts:[u],phraseRules:[
  deriveBinary({id:"quantity.number-and-unit-quotient",left:magnitude,right:u,out:measuredQuotient,leftRequires:[is(slot(magnitude,"upperPositive"),true)],
-  assign:{sort:fromRight("sort"),periodUnit:fromRight("periodUnit"),multiplierKind:fromRight("multiplierKind"),precision:fromLeft("precision"),integral:fromLeft("integral")},selectedInputs:"both",
+  assign:{dimension:fromRight("dimension"),sort:fromRight("sort"),periodUnit:fromRight("periodUnit"),multiplierKind:fromRight("multiplierKind"),precision:fromLeft("precision"),integral:fromLeft("integral")},selectedInputs:"both",
   realize:(_f,n,u)=>({n:n.value,u:u.value})}),
  ...([[P.Day,"one"],[P.Hour,"twenty-four"]] as const).map(([period,multiplier])=>deriveUnary({id:"quantity.dimension-period/"+period,input:measuredQuotient,out:compact,
  requires:[is(slot(measuredQuotient,"sort"),"amount"),is(slot(measuredQuotient,"periodUnit"),period),is(slot(measuredQuotient,"multiplierKind"),multiplier)],

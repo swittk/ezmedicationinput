@@ -20,6 +20,7 @@ export interface Governor { readonly source:Source; readonly relation:AdviceRela
 export interface ClinicalAction {
   readonly selectedQuantity?:LocalNominal;
   readonly occurrenceTime?:TimeValue;
+  readonly pendingRuntime?:TimeValue;
   readonly manner?:LocalNominal;
   readonly procedureObject?:LocalNominal;
   readonly selectedMaterial?:{readonly operand:LocalNominal; readonly dietary:boolean};

@@ -52,7 +52,7 @@ import {magnitudeGrammar} from "../../src/composition/grammar/quantity/magnitude
 import {unitGrammar} from "../../src/composition/grammar/quantity/unit";
 it("certifies real registered dimensional words and projects original measured unit/precision without eager callbacks",()=>{
  const words=requireLexicalWork(dimensionalGrammar);
- expect(words.ports.map(p=>p.id).sort()).toEqual(["dimensional.in","dimensional.runtime-governor","dimensional.rate-label","dimensional.rate-per"].sort());
+ expect(words.ports.map(p=>p.id).sort()).toEqual(["dimensional.in","dimensional.runtime-governor","dimensional.rate-label","dimensional.rate-per","dimensional.rate-marker"].sort());
  for(const p of requireLexicalWork({lexicalPorts:[...magnitudeGrammar.lexicalPorts,...unitGrammar.lexicalPorts]}).ports)expect(p.activeProjectionSteps).toBeGreaterThan(0);
 });
 
@@ -76,4 +76,22 @@ it.each([["Infuse 500 mL IV over 2 hours","764794000",500,500,2],["Give 20 mg in
 it("keeps a homographic generic administration generic without its registered method-specific route",()=>{
  for(const rows of members("ให้ยา 500 มิลลิลิตร")){const a=rows[0];expect(a.method?.coding?.[0]?.code).not.toBe("764794000");expect(a.route).toBeUndefined();}
  for(const rows of members("Take 1 tablet ทางหลอดเลือดดำแบบหยด"))expect(rows.flatMap(m=>m.amounts??[])).toHaveLength(0);
+});
+
+it.each([
+ ["Infuse at 100 mL/hr IV for 2 hours",100,"mL/h",2,"h","47625008",undefined],
+ ["Infuse at 80 mL/min for 30 minutes",80,"mL/min",30,"min",undefined,undefined],
+ ["Infuse IV at 0.5 L/h for 3 hours",0.5,"L/h",3,"h","47625008",undefined],
+ ["Infuse 0.5 mg/kg/min IV for 20 minutes every 4 hours",0.5,"mg/kg/min",20,"min","47625008",4]
+] as const)("never promotes an elapsed physical flow to a dose: %s",(s,value,unit,elapsed,elapsedUnit,route,period)=>{
+ const prior=parseSig(s);for(const w of [prior.meta.canonical.course!,prior.fhir,prior.fhirNext,toFhirR5Dosages(prior.fhir,prior.course)]){
+  for(const text of [s,...["en","th"].map(locale=>formatSig(w,"long",{locale,realizationMode:"normalized"}))])for(const rows of members(text)){
+   const m=rows.find(r=>r.amounts?.length)!;expect(m.method?.coding?.[0].code).toBe("764794000");expect(m.route?.coding?.[0].code).toBe(route);
+   const a=m.amounts![0];expect(a.rate).toMatchObject({value,unit});expect(a.quantity).toBeUndefined();expect(a.rateRatio).toBeUndefined();
+   expect(m.schedule?.recurrence).toMatchObject({occurrenceDuration:elapsed,occurrenceDurationUnit:elapsedUnit});expect(m.schedule?.recurrence?.period).toBe(period);
+  }
+ }
+});
+it.each(["Take 2 mg/h","Infuse 5 tablets/h","Infuse 2 doses/h","Infuse 2 mg/day","Infuse over 2 hours 1 tablet"])("does not treat a time/dose total or unsupported Method as infusion flow: %s",s=>{
+ for(const rows of members(s))expect(rows.flatMap(m=>m.amounts??[]).some(a=>a.rate||a.rateRatio)).toBe(false);
 });

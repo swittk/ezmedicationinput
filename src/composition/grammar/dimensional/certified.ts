@@ -1,3 +1,8 @@
+import {measuredQuotient} from "../quantity-division/period-total";
+import {quantityExtent} from "../quantity/magnitude";
+import {dimension} from "../quantity-division/numeric-values";
+import {courseSpan} from "../temporal/treatment-cycle";
+import {bindSelectedQuantity} from "../action/quantity";
 import type {CourseLanguage} from "../../../localization";
 import {getRegisteredSigLocalizations} from "../../../localization-registry";
 import {bareInstructionActionVocabulary} from "../../../instruction-action-terminology";
@@ -17,11 +22,11 @@ import {timeSlots,type TimeValue} from "../temporal/values";
 import type {LocalNominal,Source} from "../action/terms";
 import type {CompositionMember} from "../../domain";
 import {getAdviceRelationSurfaceForms} from "../../../relation-terminology";
-import {AdviceArgumentRole,AdviceRelation} from "../../../types";
+import {AdviceArgumentRole,AdviceRelation,FhirPeriodUnit} from "../../../types";
 import {INFUSION_DURATION_LEADS} from "../../../hpsg/lexical-classes";
 import type {Token} from "../../../parser-state";
 import type {HpsgClinicalQuantityFeature as Clinical} from "../../../hpsg/signature";
-import {clinicalMassTerm} from "../../../hpsg/quantity-lexicon";
+import {doseUnit,runtimeOf} from "./meaning";
 
 type Empty=Record<never,never>;
 function word(id:string,surfaces:readonly string[]){
@@ -37,7 +42,7 @@ for(const {definition:d} of bareInstructionActionVocabulary())if(d.administratio
 const overWord=word("dimensional.runtime-governor",durationWords),label=word("dimensional.rate-label",languages.map(l=>l.rateLabel)),slash=word("dimensional.rate-per",["/"]);
 
 const vehicle=boundedPort<Empty,LocalNominal>("dimensional.carrier-complement",{});
-type Fluid={readonly drug:LocalNominal;readonly volume?:LocalNominal};
+
 
 const runtime=boundedPort<Empty,TimeValue>("dimensional.occurrence-duration",{});
 const done=boundedPort<{qualified:boolean},CompositionMember>("dimensional.measured-infusion",{qualified:oneOf(false,true)});
@@ -45,22 +50,10 @@ const rateMeasure=boundedPort<Empty,LocalNominal>("dimensional.labelled-fluid",{
 const rateDivider=boundedPort<Empty,TimeValue>("dimensional.rate-period",{});
 type Rate={volume:LocalNominal;denominator:TimeValue};
 const rate=boundedPort<Empty,Rate>("dimensional.rate-ratio",{}),appendRate=boundedPort<Empty,Rate>("dimensional.marked-rate",{});
-const lexicalPorts=[inWord,overWord,label,slash];
-/** A mass in a carrier is not a single scalar fluid dose. The original active
- * Amount remains the head. Only the carrier supplies a rate numerator and only
- * the separately governed occurrence duration supplies its denominator. */
-function infusate({drug,volume}:Fluid,elapsed:TimeValue):LocalNominal{
- const d=drug.dose!,v=volume?.dose;
- const active=doseUnit(d.unit!),carrier=v?{value:v.value!,unit:v.unit!,...(v.comparator?{comparator:v.comparator}:{})}:undefined;
- const denominator={value:elapsed.magnitude!.value,unit:elapsed.magnitude!.unit,dimension:"time" as const};
- const clinical:Clinical={status:"resolved",representation:carrier?"dose-with-rate-ratio":"dose",
-   numerator:carrier?{...carrier,dimension:"volume"}:d.range?{range:d.range,unit:active,dimension:clinicalMassTerm(1,active)?.dimension??"mass"}:{value:d.value!,unit:active,dimension:clinicalMassTerm(1,active)?.dimension??"mass"},denominators:carrier?[denominator]:[],
-   ...(d.range?{}:{projectedDose:{value:d.value!,unit:active,...(d.comparator?{comparator:d.comparator}:{})}}),
-   ...(carrier&&drug!==volume?{rateNumerator:carrier}:{}),administrationDuration:{value:denominator.value,unit:denominator.unit}};
- const source:Source={...drug.source,last:elapsed.origins[elapsed.origins.length-1] as Token,
-   range:{start:drug.source.range.start,end:elapsed.range.end},get text(){return this.input.slice(this.range.start,this.range.end)}};
- return {source,argument:drug.argument,dose:{...d,unit:active,clinicalQuantity:clinical}};
-}
+const atRate=word("dimensional.rate-marker",["at","@"]);
+const lexicalPorts=[inWord,overWord,label,slash,atRate];
+const trailingLabel=boundedPort<Empty,Source>("dimensional.trailing-rate-marker",{});
+const flow=boundedPort<Empty,LocalNominal>("dimensional.stated-physical-flow",{}),explicitFlow=boundedPort<Empty,LocalNominal>("dimensional.marked-physical-flow",{});
 /** A labelled rate states a ratio, NOT the actual occurrence duration. Only
  * a separately attached runtime can supply the latter, even if numbers match. */
 function attachLabel(a:ClinicalAction,r:Rate):CompositionMember{
@@ -72,8 +65,25 @@ function attachLabel(a:ClinicalAction,r:Rate):CompositionMember{
    ...(unit!==carrier.unit?{rateNumerator:carrier}:{}),...(timer?{administrationDuration:timer}:{})};
  const m=publishActionMember({...a,amount:{...old,clinicalQuantity:clinical}});return {...m,key:[...keyParts(m.key),r.volume.source.first,r.denominator.origins[r.denominator.origins.length-1]],sourceRange:{start:m.sourceRange.start,end:r.denominator.range.end}};
 }
-const doseUnit=(u:string)=>clinicalMassTerm(1,u)?.unit??u;
+
 export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
+ deriveUnary({id:"dimensional.quantified-flow",input:measuredQuotient,out:flow,requires:[is(slot(measuredQuotient,"sort"),"amount"),
+   isOneOf(slot(measuredQuotient,"dimension"),"mass","volume","biologic-activity"),isOneOf(slot(measuredQuotient,"periodUnit"),FhirPeriodUnit.Minute,FhirPeriodUnit.Hour)],assign:{},selectedInputs:"left",realize:(_f,m)=>{
+    const {n,u}=m.value,source=quantityExtent(n.source,u.source.last,"quantity-per-time"),unit=u.unit.unit,weight=unit.endsWith("/kg"),num=weight?unit.slice(0,-3):unit,d=doseUnit(num);
+    const numerator=n.range?{range:n.range,unit:d,dimension:dimension(d)}:{value:n.value!,unit:d,dimension:dimension(d)};
+    const clinical:Clinical={status:"resolved",representation:"rate-quantity",numerator,denominators:[...(weight?[{value:1,unit:"kg",dimension:"patient-mass" as const}]:[]),{value:u.unit.period,unit:u.unit.periodUnit,dimension:"time"}],...(weight?{requiresPatientWeight:true as const}:{})};
+    return {source,argument:{role:AdviceArgumentRole.Amount,text:source.text,span:source.range},dose:{clinicalQuantity:clinical}};
+   }}),
+ deriveBinary({id:"dimensional.rate-marker-selects-flow",left:atRate,right:flow,out:explicitFlow,assign:{},selectedInputs:"right",realize:(_f,_h,r)=>r.value}),
+ deriveBinary({id:"dimensional.local-labelled-rate",left:hardBoundaryPort,right:label,out:trailingLabel,leftRequires:[is(slot(hardBoundaryPort,"kind"),"semicolon")],assign:{},selectedInputs:"right",realize:(_f,_b,l)=>l.value}),
+ deriveBinary({id:"dimensional.label-selects-flow",left:trailingLabel,right:flow,out:explicitFlow,assign:{},selectedInputs:"right",realize:(_f,_l,r)=>r.value}),
+ ...[flow,explicitFlow].map(input=>deriveBinary({id:"dimensional.select-flow/"+input.id,left:actionSlots,right:input,out:actionSlots,
+   leftRequires:[is(slot(actionSlots,"carrierRuntime"),true),isOneOf(slot(actionSlots,"use"),"medication","route-dependent"),is(slot(actionSlots,"selectedAmount"),false)],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("rate")},
+   selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")})),
+ deriveBinary({id:"dimensional.flow-elapsed-course",left:actionSlots,right:courseSpan,out:actionSlots,weight:1,
+   leftRequires:[is(slot(actionSlots,"elapsedFor"),true),is(slot(actionSlots,"basis"),"rate"),is(slot(actionSlots,"selectedRuntime"),false)],
+   rightRequires:[is(slot(courseSpan,"basis"),"elapsed"),is(slot(courseSpan,"precision"),"point")],
+   assign:{...forwardSlots(),selectedRuntime:literal(true)},selectedInputs:"both",realize:(_f,a,r)=>runtimeOf(a.value,r.value)}),
  deriveBinary({id:"dimensional.govern-carrier",left:inWord,right:bareMeasure,out:vehicle,
    rightRequires:[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"point")],assign:{},selectedInputs:"right",realize:(_f,_g,v)=>v.value}),
  deriveBinary({id:"dimensional.active-in-vehicle",left:bareMeasure,right:vehicle,out:unmarkedQuantifiedNominal,
@@ -92,14 +102,14 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
  // The original administration owns its own runtime. Route, other arguments
  // and Amount remain individually selected; no route-specific word order or
  // duplicate owner can intervene between the eligible Amount and its timer.
+ deriveBinary({id:"dimensional.runtime-before-quantity",left:actionSlots,right:runtime,out:actionSlots,
+   leftRequires:[is(slot(actionSlots,"selectedRuntime"),false),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"carrierRuntime"),true),isOneOf(slot(actionSlots,"use"),"medication","route-dependent")],
+   assign:{...forwardSlots(),selectedRuntime:literal(true)},selectedInputs:"both",realize:(_f,a,t)=>runtimeOf(a.value,t.value)}),
  deriveBinary({id:"dimensional.fluid-over-time",left:actionSlots,right:runtime,out:actionSlots,
    leftRequires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"selectedRuntime"),false),is(slot(actionSlots,"carrierRuntime"),true),isOneOf(slot(actionSlots,"basis"),"ordinary","carrier")],
-   assign:{...forwardSlots(),selectedRuntime:literal(true),basis:literal("ordinary")},selectedInputs:"both",realize:(_f,h,r)=>{
-    const a=h.value,drug=a.selectedQuantity!,volume=drug.infusionVehicle??(drug.volumeMeasure?drug:undefined);
-    const value=infusate({drug,volume},r.value);
-    const m=r.value.magnitude!,range=r.value.range,schedule={administrationDuration:m.value,administrationDurationUnit:m.unit};
-    const occurrenceTime:TimeValue={range,slots:timeSlots(schedule),schedule,origins:r.value.origins,
-      daughters:[{sourceRange:range,value:schedule,argument:{role:AdviceArgumentRole.Duration,span:range,text:m.source.input.slice(range.start,range.end),quantity:{value:m.value,unit:m.unit}}}]};
-    return {...a,amount:{...a.amount!,clinicalQuantity:value.dose!.clinicalQuantity},occurrenceTime,receipts:[...a.receipts??[],value.source]};}}),
+   assign:{...forwardSlots(),selectedRuntime:literal(true),basis:literal("ordinary")},selectedInputs:"both",realize:(_f,h,r)=>runtimeOf(h.value,r.value)}),
+ deriveBinary({id:"dimensional.flow-over-time",left:actionSlots,right:runtime,out:actionSlots,
+   leftRequires:[is(slot(actionSlots,"basis"),"rate"),is(slot(actionSlots,"selectedRuntime"),false)],assign:{...forwardSlots(),selectedRuntime:literal(true)},
+   selectedInputs:"both",realize:(_f,h,r)=>runtimeOf(h.value,r.value)}),
  publishMeasuredMember(done,fromLeft("qualified"))
 ]};
