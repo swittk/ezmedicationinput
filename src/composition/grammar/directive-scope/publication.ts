@@ -31,12 +31,15 @@ export function careAsInstruction(m:CompositionMember):CompositionMember {
 }
 /** A scoped non-administering Action or action-group retains every original
  * signed/positive frame; never select another action by serialized wording. */
-export function withInstructionGuard(m:CompositionMember,g:HpsgInstructionConditionDaughter):CompositionMember{
- const syn=m.synsem,frames=syn.valence.instructionActions!;
- const condition:HpsgConditionFeature={relation:g.relation,text:g.text,fullText:g.text,
+export function selectedInstructionCondition(frames:AdviceFrame[],g:HpsgInstructionConditionDaughter):HpsgConditionFeature{
+ return {relation:g.relation,text:g.text,fullText:g.text,
    predicateDaughter:g,predicate:g.predicate,predicateTiming:g.predicateTiming,
    sourceStart:g.sourceStart,sourceEnd:g.sourceEnd,targetStart:frames[0].span.start,
    targetEnd:frames[frames.length-1].span.end,targetRanges:frames.map(f=>f.span),frames,safety:true};
+}
+export function withInstructionGuard(m:CompositionMember,g:HpsgInstructionConditionDaughter):CompositionMember{
+ const syn=m.synsem,frames=syn.valence.instructionActions!;
+ const condition=selectedInstructionCondition(frames,g);
  return {...m,synsem:{...syn,cont:{...syn.cont,scopedAdministrations:[
    ...syn.cont.scopedAdministrations??[],{head:{},instructions:syn.valence.instructions,condition}]}}};
 }

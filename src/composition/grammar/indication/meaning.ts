@@ -1,9 +1,21 @@
 import type {HpsgPrnFeature,HpsgInstructionDirective} from "../../../hpsg/signature";
-import type {AdviceArgument,TextRange,PrnReasonLookupRequest} from "../../../types";
+import {AdviceArgumentRole,type AdviceArgument,type TextRange,type PrnReasonLookupRequest} from "../../../types";
+import {defaultSymptomForWording} from "../../../symptom-terminology";
+import {localAsNeededLabels} from "../../../locale-realization";
 import {keyParts,type CompositionMember} from "../../domain";
 import type {Finding} from "../finding";
 export interface Indication {readonly range:TextRange;readonly phase?:"onset";readonly conditional?:true;
  readonly adjustment?:HpsgInstructionDirective;readonly finding?:Finding;readonly next?:Indication;readonly join?:"or"|"and";readonly inherited?:true}
+/** A local instruction's own indication has no claim on its host's dispensed medicine. */
+export function localIndicationArgument(need:Indication,input:string):AdviceArgument{
+ const text=input.slice(need.range.start,need.range.end),f=need.finding;
+ const single=!need.next&&!need.phase&&!need.adjustment;
+ const original=single&&f?.argument.coding?defaultSymptomForWording(f.argument.coding.system,f.argument.coding.code,f.argument.text):undefined;
+ const reason=original?.i18n??f?.argument.i18n;
+ const labels=single?(f?(reason?localAsNeededLabels(reason,original?.text??f.normalized,f.argument.text):undefined):localAsNeededLabels()):undefined;
+ return {role:AdviceArgumentRole.Manner,asNeeded:true,...(labels?{i18n:labels}:{authoredPhrase:true}),span:need.range,text,
+  ...(f&&single?{components:[{role:"head" as const,text:f.argument.text,coding:f.argument.coding}]}:{})};
+}
 export function realizeIndication(first:Indication):HpsgPrnFeature{
  const requests:PrnReasonLookupRequest[]=[],reasons:NonNullable<HpsgPrnFeature["reasons"]>=[];
  let observedFrequency:TextRange|undefined,conditional:boolean|undefined;

@@ -40,6 +40,7 @@ const forMarker=boundedPort<{},Physical>("indication.for",{ },declaredLexical(fo
 requiresComplement(marker);requiresComplement(forMarker);requiresComplement(adjustmentBasis);
 
 const completed=boundedPort<{before:boolean},Indication>("indication.licensed",{before:flag});
+export {completed as completedIndication};
 const neutral=deriveUnary({id:"indication.nominal",selectedInputs:"left",input:clinicalFindingPort,out:nominalFinding,assign:{},realize:(_f,n)=>n.value});
 const bare=deriveUnary({id:"indication.unmarked-reason",input:nominalFinding,out:reason,assign:{},selectedInputs:"left",realize:(_f,r)=>r.value});
 const governed=deriveBinary({id:"indication.for-nominal",selectedInputs:"right",left:forMarker,right:nominalFinding,out:reason,assign:{},realize:(_f,l,r)=>({...r.value,explicitNominal:true as const})});

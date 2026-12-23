@@ -1,6 +1,11 @@
+import {completedIndication} from "../indication";
+import {localIndicationArgument,type Indication} from "../indication/meaning";
 import {possibility,type Possibility} from "../directive-scope/possibility";
 import {fixedIntervalMinutes} from "../../../timing-period";
-import type {HpsgDoseFeature} from "../../../hpsg/signature";
+import {guardPort} from "../directive-scope/condition";
+import {selectedInstructionCondition} from "../directive-scope/publication";
+import type {TextRange} from "../../../types";
+import type {HpsgInstructionConditionDaughter,HpsgDoseFeature} from "../../../hpsg/signature";
 import {occurrenceRange} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,disjointUnion,literal,oneOf,fromLeft,fromRight,slot} from "../../bounded";
@@ -12,6 +17,8 @@ import type {Transition} from "./phase-reference";
 import type {CompositionMember} from "../../domain";
 import {lexicalMeasuredHead,quantifiedNominal} from "../action/certified-ports";
 import {bindSelectedQuantity} from "../action/quantity";
+import {medicationNominal} from "../action/nominal-theme";
+import {discharge} from "../action/discharge";
 import {initialAction} from "../action/initial";
 import {elapsedPoint} from "./elapsed-point";
 import type {LexicalHead} from "../action/terms";
@@ -32,8 +39,13 @@ const head=boundedPort<{},LexicalHead>("repeat.elided-argument",{});
 type RelativeFields={point:boolean;ceiling:boolean};
 const relativeFields=boundedPort<RelativeFields,TimeValue>("repeat.elapsed-argument-fields",{point:oneOf(false,true),ceiling:oneOf(false,true)});
 const relative=boundedPort<{},TimeValue>("repeat.local-elapsed",{});
-type RepeatHead=LexicalHead&{repeatQuantity?:HpsgDoseFeature};
+interface Qualifier {readonly range:TextRange;readonly indication?:Indication;readonly guard?:HpsgInstructionConditionDaughter}
+const qualification=boundedPort<{},Qualifier>("repeat.local-qualification",{});
+type RepeatHead=LexicalHead&{repeatQuantity?:HpsgDoseFeature;qualification?:Qualifier};
 const measured=boundedPort<{},RepeatHead>("repeat.selected-quantity-head",{});
+const positiveHead=boundedPort<{},RepeatHead>("repeat.complete-head",{});
+const indicatedHead=boundedPort<{},RepeatHead>("repeat.qualified-head",{});
+function withNeed(h:RepeatHead,q:Qualifier):RepeatHead {return {...h,qualification:q};}
 type Tail={tail:"single"|"nonpositive"};
 const outcomes={tail:oneOf("single","nonpositive")};
 const cadence=boundedPort<Tail,TimeValue>("repeat.authored-timing",outcomes);
@@ -49,8 +61,8 @@ function qualifyPossibility(op:Possibility,v:FollowUp):FollowUp{
  return {...v,head:{...h,source,frame,directive:{...h.directive,frame}}};
 }
 const limited=boundedPort<{},TimeValue>("repeat.elapsed-review",{});
-function retained(m:CompositionMember|undefined,h:LexicalHead,t:TimeValue,marker:Transition):CompositionMember{
- const span={start:h.source.range.start,end:t.range.end},text=h.source.input.slice(span.start,span.end);
+function retained(m:CompositionMember|undefined,h:RepeatHead,t:TimeValue,marker:Transition):CompositionMember{
+ const span={start:h.source.range.start,end:Math.max(t.range.end,h.qualification?.range.end??0)},text=h.source.input.slice(span.start,span.end);
  const args=[...h.frame.args];for(const c of t.daughters??[]){
   // Here a counted visit is an argument of the instruction, not a new
   // administration, time-of-day or a quantity of medicinal product.
@@ -65,15 +77,18 @@ function retained(m:CompositionMember|undefined,h:LexicalHead,t:TimeValue,marker
   }else args.push(visits!==undefined&&a.quantity?{...a,role:AdviceArgumentRole.Amount,normalized:"dose",quantity:{...a.quantity,unit:"dose"}}:
     c.value.period!==undefined?cadenceTimeArgument(c.value,c.sourceRange,a.text):a);
  }
+ if(h.qualification?.indication)args.push(localIndicationArgument(h.qualification.indication,h.source.input));
  const frame=preserveSelectedActionOrigin(h.frame,{...h.frame,span,sourceText:text,args}),directive={...h.directive,frame};
- const elapsed=!!t.schedule.relativeAdministrationInterval,unresolved=elapsed||h.frame.modality?{unresolvedFollowUpAmount:frame}:{};
+ const elapsed=!!t.schedule.relativeAdministrationInterval,unresolved=elapsed||h.frame.modality||h.qualification?{unresolvedFollowUpAmount:frame}:{};
  const instruction={frames:[frame],text,...(!elapsed?{wordingIntent:"selected-action-or-source" as const}:{}),attachment:"independent" as const};
+ const guard=h.qualification?.guard;
+ const scopes=guard?[{head:{},instructions:[instruction],condition:selectedInstructionCondition([frame],guard)}]:[];
  if(!m)return {key:[frame],sourceRange:span,synsem:{head:{},valence:{instructionActions:[frame],instructionOnlyActions:[frame],
-  instructionDirectives:[directive],instructions:[instruction]},cont:marker.kind==="then"?{instructionRelationMarkers:[{kind:AdviceRelation.Then,sourceRange:marker.sourceRange}]}:{}}};
- const v=m.synsem.valence;
- return {...m,key:[m,frame],temporalBoundary:{before:m.temporalBoundary?.before},sourceRange:{start:m.sourceRange.start,end:span.end},synsem:{...m.synsem,cont:marker.kind==="then"?{...m.synsem.cont,
+  instructionDirectives:[directive],instructions:[instruction]},cont:{...(scopes.length?{scopedAdministrations:scopes}:{}),...(marker.kind==="then"?{instructionRelationMarkers:[{kind:AdviceRelation.Then,sourceRange:marker.sourceRange}]}:{})}}};
+ const v=m.synsem.valence,cont=scopes.length?{...m.synsem.cont,scopedAdministrations:[...(m.synsem.cont.scopedAdministrations??[]),...scopes]}:m.synsem.cont;
+ return {...m,key:[m,frame],temporalBoundary:{before:m.temporalBoundary?.before},sourceRange:{start:m.sourceRange.start,end:span.end},synsem:{...m.synsem,cont:marker.kind==="then"?{...cont,
   instructionRelations:[...(m.synsem.cont.instructionRelations??[]),{kind:AdviceRelation.Then,
-    from:{administration:true,sourceRange:occurrenceRange(m.administration!)},to:{action:frame,sourceRange:span},sourceRange:marker.sourceRange}]}:m.synsem.cont,valence:{...v,...unresolved,
+    from:{administration:true,sourceRange:occurrenceRange(m.administration!)},to:{action:frame,sourceRange:span},sourceRange:marker.sourceRange}]}:cont,valence:{...v,...unresolved,
   instructionActions:[...(v.instructionActions??[]),frame],instructionDirectives:[...(v.instructionDirectives??[]),directive],
   instructions:[...(v.instructions??[]),instruction]}}};
 }
@@ -100,7 +115,17 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
   assign:{tail:literal("single")},selectedInputs:"left",realize:(_f,s)=>s.value}),
  deriveUnary({id:"repeat.nonstanding-timing",input:standingTime,out:cadence,requires:[is(slot(standingTime,"cadence"),false)],
   assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,s)=>s.value}),
- deriveBinary({id:"repeat.select-local-timing",left:head,right:cadence,out:localDemand,assign:{tail:fromRight("tail")},selectedInputs:"both",
+ deriveBinary({id:"repeat.selected-dose-reference",left:head,right:medicationNominal,out:positiveHead,rightRequires:[is(slot(medicationNominal,"concept"),"medication-dose")],
+  assign:{},selectedInputs:"both",realize:(_f,h,n)=>{const a=discharge({action:initialAction(h.value)},n.value,n.value.argument.role).action;
+    return {...h.value,frame:a.frame,directive:a.directive};}}),
+ ...[head,measured].map(p=>deriveUnary({id:"repeat.complete-nominal/"+p.id,input:p,out:positiveHead,assign:{},selectedInputs:"left",realize:(_f,h)=>h.value})),
+ deriveUnary({id:"repeat.original-need",input:completedIndication,out:qualification,assign:{},selectedInputs:"left",realize:(_f,q)=>({range:q.value.range,indication:q.value})}),
+ deriveUnary({id:"repeat.original-guard",input:guardPort,out:qualification,assign:{},selectedInputs:"left",realize:(_f,q)=>({range:{start:q.value.sourceStart,end:q.value.sourceEnd},guard:q.value})}),
+ deriveBinary({id:"repeat.indicated-nominal",left:positiveHead,right:qualification,out:indicatedHead,assign:{},selectedInputs:"both",
+  realize:(_f,h,q)=>withNeed(h.value,q.value)}),
+ deriveBinary({id:"repeat.indicated-timing",left:indicatedHead,right:standingTime,out:demand,assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,h,t)=>({head:h.value,time:t.value})}),
+ deriveBinary({id:"repeat.final-indication",left:localDemand,right:qualification,out:demand,assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,t,q)=>({...t.value,head:withNeed(t.value.head,q.value)})}),
+ deriveBinary({id:"repeat.select-local-timing",left:positiveHead,right:cadence,out:localDemand,assign:{tail:fromRight("tail")},selectedInputs:"both",
   realize:(_f,h,t)=>({head:h.value,time:t.value})}),
  deriveUnary({id:"repeat.unmarked-obligation",input:localDemand,out:demand,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,v)=>v.value}),
  deriveBinary({id:"directive.possible-dependent-action",left:possibility,right:localDemand,out:demand,assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,p,v)=>qualifyPossibility(p.value,v.value)}),
@@ -134,9 +159,10 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
   leftRequires:[isOneOf(slot(introducedPredecessor,"tail"),"single","immediate")],rightRequires:[isOneOf(slot(demand,"tail"),"single","nonpositive")],assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(f,b,r)=>{
     const {previous,marker}=b.value,{head:h,time:t}=r.value,prior=lastProgramMember(previous),d=prior.administration!;
     if(f.tail==="nonpositive")return replaceTerminalUnit(previous,retained(prior,h,t,marker));
-    const local:CompositionMember={key:[h,d.owner,d.quantity],sourceRange:h.source.range,
-      administration:{owner:h.frame,quantity:d.quantity},temporalBoundary:{before:h.frame,after:h.frame},
-      synsem:{head:{dose:d.quantity,method:prior.synsem.head.method,route:prior.synsem.head.route},
+    const dose=h.repeatQuantity?{...h.repeatQuantity,attachmentClass:"administration" as const}:d.quantity;
+    const local:CompositionMember={key:[h,d.owner,dose],sourceRange:h.source.range,
+      administration:{owner:h.frame,quantity:dose},temporalBoundary:{before:h.frame,after:h.frame},
+      synsem:{head:{dose,method:prior.synsem.head.method,route:prior.synsem.head.route},
        valence:{site:prior.synsem.valence.site},cont:{}}};
     const selected=realizeOwnedTime(local,t,h.frame,"administration");
     return selectedStep(previous,{key:selected.key,members:[selected],links:[]},marker,h.frame);

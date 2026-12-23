@@ -63,3 +63,28 @@ it.each(["Take 1 tablet now then may repeat 2 tablets after 6 hours.","1 tablet 
   expect(nextDueDoses(w,cfg)).toEqual(["2027-01-04T00:00:00+00:00"]);
   expect(()=>calculateTotalUnits({...cfg,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));});
 });
+
+it.each([
+ ["Take 1 tablet now, repeat 2 tablets PRN daily at 08:00","08:00",true],
+ ["Take 1 tablet now then repeat 2 tablets daily at 08:00 if dizzy","08:00",true],
+ ["กิน 1 เม็ดทันที แล้วกินซ้ำ 2 เม็ด วันละครั้ง ก่อนนอน PRN","HS",true],
+ ["Take 1 tablet now, repeat twice daily on 2 January 2027 PRN","2027-01-02",false],
+ ["Take 1 tablet now, repeat the dose at 08:00 daily if dizzy","08:00",false],
+ ["Take 1 tablet now, repeat 2 tablets daily at bedtime as needed for pain","HS",true]
+] as const)("preserves genuine local eligibility, quantity and temporal operands on the Repeat, not the prior order: %s",(s,pos,explicit)=>{
+ publicCases(s,w=>{const m=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);expect(m).toHaveLength(1);
+  const a=m[0];expect(a.amounts[0].quantity).toMatchObject({value:1,unit:"tab"});expect(a.schedule?.recurrence?.anchors).toEqual(["IMD"]);expect(a.asNeeded).toBeFalsy();
+  const graph=a.syntax?.instructionGraph!,k=graph.actions.findIndex(f=>f.predicate.semanticClass==="repeat"),frame=graph.actions[k];
+  if(explicit)expect(frame.args.find(arg=>arg.role==="amount")?.quantity).toMatchObject({value:2,unit:"tab"});
+  expect(frame.args.some(q=>q.role==="time"&&(q.normalized??q.text).includes(pos))).toBe(true);
+  expect(frame.args.some(q=>q.role==="time"&&["BID","QD"].indexOf(q.coding?.code??"")>=0)).toBe(true);
+  const need=frame.args.find(arg=>arg.role==="manner"&&arg.asNeeded),guard=graph.relations?.find(r=>r.kind==="if"&&r.toActionIndex===k);
+  expect(!!need||!!guard).toBe(true);if(s.includes("dizzy")||s.includes("pain"))expect(need?.components?.[0]?.coding?.code??guard?.condition?.coding?.code).toBe(s.includes("dizzy")?"404640003":"22253000");
+  expect(nextDueDoses(w,cfg)).toEqual(["2027-01-04T00:00:00+00:00"]);expect(()=>calculateTotalUnits({...cfg,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));
+ });
+});
+it("an unconditional explicitly measured recurrence uses its own quantity, unlike the genuinely elided one",()=>{
+ for(const [s,d] of [["Take 1 tablet now then repeat 2 tablets every 6 hours",2],["Take 1 tablet now then repeat every 6 hours",1]] as const)
+ publicCases(s,w=>{const m=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);expect(m.map(a=>a.amounts[0].quantity?.value)).toEqual([1,d]);
+ expect(calculateTotalUnits({...cfg,dosage:w}).totalUnits).toBe(1+d*7);});
+});
