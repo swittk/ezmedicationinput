@@ -6,7 +6,9 @@
 export type KeyPart = string | number | bigint | symbol | boolean | null | undefined | object;
 export type SemanticKey = string | readonly KeyPart[];
 export type JoinKey = string | number | object;
-export interface Port<T> {
+declare const resultType: unique symbol;
+export interface Port<T,Result=T> {
+  readonly [resultType]?: Result;
   readonly id: string;
   readonly key: (value: T) => SemanticKey;
 }
@@ -24,10 +26,18 @@ export function recordPort<T extends object>(name: string, layout: { readonly [K
   return p;
 }
 
-export interface Field<T,V extends KeyPart=KeyPart> {
-  readonly port: Port<T>; readonly id: string; readonly read: (v:T)=>V;
+/** Only the declared facet flows into grammar operations. The result is
+ * reconstructed from one selected packed proof and cannot license a join. */
+const deferred = new WeakSet<object>();
+export function factoredPort<I,R>(name:string, layout:((v:I)=>SemanticKey)|{readonly [K in keyof Required<I>]:true}):Port<I,R> {
+  const p=typeof layout==="function"?port<I>(name,layout as (v:I)=>SemanticKey):recordPort(name,layout as never);
+  deferred.add(p);return p as unknown as Port<I,R>;
 }
-export function field<T,V extends KeyPart>(port:Port<T>, id:string, read:(v:T)=>V):Field<T,V> {
+
+export interface Field<T,V extends KeyPart=KeyPart> {
+  readonly port: Port<T,any>; readonly id: string; readonly read: (v:T)=>V;
+}
+export function field<T,V extends KeyPart>(port:Port<T,any>, id:string, read:(v:T)=>V):Field<T,V> {
   return {port,id,read};
 }
 type Requirement<T> = { readonly kind:"present"; readonly field:Field<T> } |
@@ -40,11 +50,19 @@ export function agree<L,R,V extends KeyPart>(left:Field<L,V>, right:Field<R,V>) 
 /** Rules observe their original daughters' typed values and intervals, not
  * alternative parse scores or a particular exotic derivation of an equal value. */
 export interface Operand<T> {
-  readonly port: Port<T>; readonly start: number; readonly end: number; readonly value: T;
+  readonly port: Port<T,any>; readonly start: number; readonly end: number; readonly value: T;
 }
-export interface Constituent<T> extends Operand<T> {
+export interface Selected<R> {
+  readonly port: Port<any,R>; readonly start:number; readonly end:number; readonly value:R;
+}
+export interface Constituent<R> extends Selected<R> {
   readonly score: number; readonly proof: Proof;
+  /** Each incoming deduction links to shared child cells. May encode an
+   * exponential number of distinct histories without enumerating them. */
+  readonly supports:readonly Support<R>[];
 }
+export interface Support<R> {readonly score:number; readonly proof:Proof; readonly value:R}
+
 export type Proof = { readonly kind: "lexical"; readonly source: object; readonly producer?: object } |
   { readonly kind: "unary"; readonly rule: string; readonly input: Constituent<unknown> } |
   { readonly kind: "binary"; readonly rule: string; readonly left: Constituent<unknown>; readonly right: Constituent<unknown> };
@@ -56,20 +74,22 @@ export function lexeme<T>(p: Port<T>, start: number, end: number, value: T, sour
 }
 
 interface Boundaries { readonly atStart?: true; readonly atEnd?: true }
-interface BaseRule<O> extends Boundaries { readonly id: string; readonly out: Port<O>; readonly weight?: number }
-export interface Unary<I,O> extends BaseRule<O> {
-  readonly input: Port<I>; readonly requires?: readonly Requirement<I>[]; readonly apply: (i: Operand<I>) => O | undefined;
+interface BaseRule<O,OR=O> extends Boundaries { readonly id: string; readonly out: Port<O,OR>; readonly weight?: number }
+export interface Unary<I,O,IR=I,OR=O> extends BaseRule<O,OR> {
+  readonly input: Port<I,IR>; readonly requires?: readonly Requirement<I>[]; readonly apply: (i: Operand<I>) => O | undefined;
+  readonly realize?: (facet:O,input:Selected<IR>)=>OR;
 }
-export interface Binary<L,R,O> extends BaseRule<O> {
-  readonly left: Port<L>; readonly right: Port<R>;
+export interface Binary<L,R,O,LR=L,RR=R,OR=O> extends BaseRule<O,OR> {
+  readonly left: Port<L,LR>; readonly right: Port<R,RR>;
   readonly leftRequires?: readonly Requirement<L>[]; readonly rightRequires?: readonly Requirement<R>[];
   readonly unify?: readonly { readonly left:Field<L>; readonly right:Field<R> }[];
   readonly index?: { readonly left: (left: Operand<L>) => JoinKey | undefined;
     readonly right: (right: Operand<R>) => JoinKey | undefined };
   readonly apply: (left: Operand<L>, right: Operand<R>) => O | undefined;
+  readonly realize?: (facet:O,left:Selected<LR>,right:Selected<RR>)=>OR;
 }
-export function unary<I,O>(definition: Unary<I,O>) { return { kind: "unary" as const, ...definition }; }
-export function binary<L,R,O>(definition: Binary<L,R,O>) { return { kind: "binary" as const, ...definition }; }
+export function unary<I,O,IR=I,OR=O>(definition: Unary<I,O,IR,OR>) { return { kind: "unary" as const, ...definition }; }
+export function binary<L,R,O,LR=L,RR=R,OR=O>(definition: Binary<L,R,O,LR,RR,OR>) { return { kind: "binary" as const, ...definition }; }
 
 // Heterogeneous ports erase the carrier only inside the compiler after the
 // typed rule factories have connected the operands and result.
@@ -84,7 +104,7 @@ export interface Metrics {
   spans: number; states: number; lexicalOffers: number; unaryAttempts: number; binaryAttempts: number;
   accepted: number; packed: number; indexedLookups: number; indexedPostings: number; maxCellWidth: number;
 }
-interface State { fact: Constituent<Any>; input: Operand<Any>; meaning: string; tie: string; reads?:Map<Field<Any>,KeyPart> }
+interface State { fact: Constituent<Any>; selected:Selected<Any>; input: Operand<Any>; meaning: string; tie: string; reads?:Map<Field<Any>,KeyPart> }
 type Cell = Map<P,Map<string,State>>;
 function append<K,V>(map: Map<K,V[]>, key: K, value: V) {
   const bucket=map.get(key); if(bucket)bucket.push(value); else map.set(key,[value]);
@@ -125,11 +145,12 @@ export function compileGrammar(grammar: Grammar) {
     for(const r of req??[]){bind(p,r.field);if(r.kind==="same")bind(p,r.other);}
   }
   const lexical = new Set<P>(grammar.lexicalPorts);
-  for(const p of lexical)register(p);
+  for(const p of lexical){if(deferred.has(p))throw TypeError("Deferred port cannot be a lexical source: "+p.id);register(p);}
   const installed=[...grammar.phraseRules].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
   for(const rule of installed) {
     if(rules.has(rule.id))throw TypeError("Duplicate composition rule: "+rule.id);
     if(!Number.isFinite(rule.weight??0))throw TypeError("Invalid composition rule weight: "+rule.id);
+    if(deferred.has(rule.out)!==!!rule.realize)throw TypeError("Deferred output requires its own realization: "+rule.id);
     rules.add(rule.id);register(rule.out);
     if(rule.kind==="unary"){register(rule.input);requirements(rule.input,rule.requires);append(unaryBy,rule.input,rule);
       incoming.set(rule.out,incoming.get(rule.out)!+1);}
@@ -163,7 +184,7 @@ export function compileGrammar(grammar: Grammar) {
         else result+=typeof v==="string"?"s"+part(v):typeof v==="boolean"?(v?"t":"f"):"d"+(Object.is(v,-0)?"-0":v)+";";
       }return result;
     }
-    function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,tie:string){
+    function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,tie:string,realize?:(v:T)=>Any){
       const endCells=charts[end]??=new Map();let cell=endCells.get(start);
       if(!cell){endCells.set(start,cell=new Map());(spans[end]??=new Order()).push(-start);metrics.spans++;}
       let states=cell.get(p);if(!states)cell.set(p,states=new Map());
@@ -183,10 +204,17 @@ export function compileGrammar(grammar: Grammar) {
       // downstream apply may inspect must survive even when its key is lossy.
       const exact=key([value as KeyPart]), meaning=id(semantic)+exact+
         (proof.kind==="lexical"?key([proof.source,proof.producer]):""),old=states.get(meaning);
+      const facet=value;
+      let realized:Any,done=false;
+      const arm:Support<Any>={score,proof,get value(){if(!realize)return facet;
+        if(!done){realized=realize(facet);done=true;}return realized;}};
+      const supports=old?.fact.supports as Support<Any>[]|undefined??[];
+      supports.push(arm);
       if(old){metrics.packed++;if(old.fact.score>score||old.fact.score===score&&old.tie<=tie)return;}
       else metrics.states++;
       const input={port:p,start,end,value};
-      states.set(meaning,{input,fact:{...input,score,proof},meaning,tie});
+      const selected={port:p,start,end,get value(){return arm.value;}};
+      states.set(meaning,{input,selected,fact:{port:p,start,end,get value(){return arm.value;},score,proof,supports},meaning,tie});
       if(states.size>metrics.maxCellWidth)metrics.maxCellWidth=states.size;
     }
     for(const e of entries) {
@@ -227,7 +255,7 @@ export function compileGrammar(grammar: Grammar) {
             for(const a of cell.get(p)!.values()){if(!satisfies(a,r.requires))continue;metrics.unaryAttempts++;
               const value=r.apply(a.input);if(value===undefined)continue;metrics.accepted++;
               offer(r.out,start,end,value,a.fact.score+(r.weight??0),{kind:"unary",rule:r.id,input:a.fact},
-                "1"+id(r.id)+id(a.meaning));
+                "1"+id(r.id)+id(a.meaning),r.realize ? facet=>r.realize!(facet,a.selected):undefined);
               if(unaryBy.has(r.out)&&!seen.has(r.out)){todo.push(rank.get(r.out)!);seen.add(r.out);}
             }
           }}
@@ -241,7 +269,7 @@ export function compileGrammar(grammar: Grammar) {
                 const value=r.apply(left.input,right.input);if(value===undefined)continue;metrics.accepted++;
                 offer(r.out,left.fact.start,end,value,left.fact.score+right.fact.score+(r.weight??0),
                   {kind:"binary",rule:r.id,left:left.fact,right:right.fact},
-                  "2"+id(r.id)+start+":"+id(left.meaning)+id(right.meaning));
+                  "2"+id(r.id)+start+":"+id(left.meaning)+id(right.meaning),r.realize ? facet=>r.realize!(facet,left.selected,right.selected):undefined);
               }
             }
           }
@@ -253,12 +281,12 @@ export function compileGrammar(grammar: Grammar) {
         }
       }
     }
-    function at<T>(p:Port<T>,start:number,end:number): readonly Constituent<T>[] {
+    function at<T,R>(p:Port<T,R>,start:number,end:number): readonly Constituent<R>[] {
       const states=charts[end]?.get(start)?.get(p);if(!states)return [];
       const values=[...states.values()];values.sort((a,b)=>b.fact.score-a.fact.score||
         (a.tie<b.tie?-1:a.tie>b.tie?1:a.meaning<b.meaning?-1:a.meaning>b.meaning?1:0));
       return values.map(s=>s.fact);
     }
-    return {metrics, at, best<T>(p:Port<T>):Constituent<T>|undefined {return at(p,0,tokenCount)[0];}};
+    return {metrics, at, best<T,R>(p:Port<T,R>):Constituent<R>|undefined {return at(p,0,tokenCount)[0];}};
   }};
 }

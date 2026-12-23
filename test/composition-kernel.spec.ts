@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { port, recordPort, field, is, same, present, agree, unary, binary, lexeme, compileGrammar } from "../src/composition/kernel";
+import { port, recordPort, factoredPort, field, is, same, present, agree, unary, binary, lexeme, compileGrammar } from "../src/composition/kernel";
 
 describe("installed typed composition rules", () => {
   it("lets every complete registered deduction compete, independently of installation order", () => {
@@ -89,4 +89,51 @@ it("interns complete declared records, never undeclared fields or original neste
   expect(result.at(rec,0,1)).toHaveLength(1);expect(result.best(rec)?.value.origin).toBe(owner);
   const invalid=unary({id:"bad",input:leaf,out:rec,apply:x=>({n:x.value,origin:owner,hidden:"ownership"})});
   expect(()=>compileGrammar({lexicalPorts:[leaf],phraseRules:[invalid]}).parse(1,[lexeme(leaf,0,1,1,{})])).toThrow(/Undeclared record slot/);
+});
+
+it("keeps independent alternatives as a packed product, realizes only the global optimum and retains original marginals", () => {
+  type Facet = { readonly lastOwner:object };
+  type Atom = {readonly owner:object;readonly label:string};
+  const word=port<Atom>("word",v=>[v.owner,v.label]),program=factoredPort<Facet,string>("program",{lastOwner:true});
+  let realizations=0;
+  const begin=unary({id:"begin",input:word,out:program,atStart:true,apply:a=>({lastOwner:a.value.owner}),
+    realize:(_f,a)=>{realizations++;return a.value.label;}});
+  const append=binary({id:"append",left:program,right:word,out:program,atStart:true,
+    apply:(prior,a)=>{
+      expect(Object.keys(prior.value)).toEqual(["lastOwner"]);
+      expect("proof" in prior || "supports" in prior || "score" in prior).toBe(false);
+      return {lastOwner:a.value.owner};
+    },realize:(_f,l,r)=>{realizations++;return l.value+r.value.label;}});
+  for(const n of [1,2,4,8,16,32]){
+    const lexical=[], originals=new Set<object>();
+    for(let i=0;i<n;i++){const owner={i};for(const [label,rank] of [["A",0],["B",1]] as const){
+      const src={i,label};originals.add(src);lexical.push(lexeme(word,i,i+1,{owner,label},src,rank));}}
+    const chart=compileGrammar({lexicalPorts:[word],phraseRules:[append,begin]}).parse(n,lexical);
+    const best=chart.best(program)!;expect(best.score).toBe(n);expect(realizations).toBe(0);
+    const counts=new Map<object,bigint>(),receipts=new Set<object>();
+    const count=(f:typeof best|any):bigint=>{
+      if(counts.has(f))return counts.get(f)!;
+      let total=0n;for(const arm of f.supports){const q=arm.proof;if(q.kind==="lexical"){receipts.add(q.source);total++;}
+        else if(q.kind==="unary")total+=count(q.input);else total+=count(q.left)*count(q.right);}
+      counts.set(f,total);return total;};
+    expect(count(best)).toBe(2n**BigInt(n));expect(receipts).toEqual(originals);
+    expect(chart.metrics.binaryAttempts).toBe(2*(n-1));expect(chart.metrics.states).toBe(3*n);
+    expect(realizations).toBe(0);expect(best.value).toBe("B".repeat(n));expect(best.value).toBe("B".repeat(n));
+    expect(realizations).toBe(n);realizations=0;
+  }
+});
+it("retains a nonwinning prefix needed by a later exact-owner relation and refuses a deferred result as a lexical offer", () => {
+  const prefix=port<{owner:object;label:string}>("p",v=>[v.owner]);
+  const state=factoredPort<object,string>("past",v=>[v]), suffix=port<object>("dependent",v=>[v]);
+  const out=port<string>("joined",String),x={},y={};
+  const enter=unary({id:"enter",input:prefix,out:state,apply:p=>p.value.owner,realize:(_f,p)=>p.value.label});
+  const l=field(state,"last-owner",x=>x),r=field(suffix,"requires-owner",x=>x);
+  const link=binary({id:"bind-original",left:state,right:suffix,out,unify:[agree(l,r)],apply:()=> "bound"});
+  const chart=compileGrammar({lexicalPorts:[prefix,suffix],phraseRules:[enter,link]}).parse(2,[
+    lexeme(prefix,0,1,{owner:x,label:"wrong"},{},30),lexeme(prefix,0,1,{owner:y,label:"right"},{}),lexeme(suffix,1,2,y,{})]);
+  expect(chart.at(state,0,1).map(c=>c.value)).toEqual(["wrong","right"]);
+  expect(chart.metrics.binaryAttempts).toBe(1);
+  const proof=chart.best(out)!.proof;expect(proof.kind==="binary"&&proof.left.value).toBe("right");
+  expect(()=>compileGrammar({lexicalPorts:[state],phraseRules:[]})).toThrow(/cannot be a lexical/);
+  expect(()=>compileGrammar({lexicalPorts:[prefix],phraseRules:[unary({id:"bad",input:prefix,out:state,apply:x=>x.value.owner})]})).toThrow(/requires its own realization/);
 });
