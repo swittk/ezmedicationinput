@@ -47,7 +47,7 @@ import { doseNumberValue, hasPrecedingMedicationAmount, medicationAmountAt, quan
 import { actionArgumentsAt, actionArgumentSpan, coveringFrames, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
   RELATIONAL_MEAL_HEADS, RECURRING_EVENT_RESTRICTORS, CALENDAR_EVENT_DETERMINERS, EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
-  ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
+  ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, sequenceConnectorEnd, HARD_SEGMENT_BOUNDARY_TOKENS, ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
   distinctPositionOffsets, eventOffsetMinutes, eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation, MEAL_ANCHOR_BY_DAYPART,
@@ -1593,13 +1593,18 @@ function acceptsNominal(head: HpsgEventHead, nominal: HpsgEventNominal): boolean
 }
 /** The native head's necessary nominal valence: only a still-open opaque
  * predicate can be selected without the ordinary governed noun features. */
-export function eventNominalValence(heads: readonly HpsgEventHead[], nominal: HpsgEventNominal): "condition" | "complement" | undefined {
+export function eventNominalValence(context: HpsgClauseContext, heads: readonly HpsgEventHead[], nominal: HpsgEventNominal): "condition" | "complement" | undefined {
   const head = heads[0];
   if (heads.length === 1 && (head.relation === "before" || head.relation === "after") &&
     !head.quantity && !head.recurring && !head.cadence && !head.unresolved &&
     nominal.kind === "opaque" && !nominal.argument && !nominal.adjuncts?.length &&
     !nominal.action && !nominal.actionSynsem && !nominal.locations?.length &&
-    !nominal.siteValence && !nominal.administrationRange) return "condition";
+    !nominal.siteValence && !nominal.administrationRange) {
+    // An entire registered sequencer supplies no opaque Activity noun.
+    // Longer and independently recognized complements keep their valence.
+    if (sequenceConnectorEnd(context.tokens, head.start) === nominal.end) return;
+    return "condition";
+  }
   for (const governor of heads) if (!acceptsNominal(governor, nominal)) return;
   return "complement";
 }
@@ -3748,7 +3753,7 @@ function deduceEvent(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign
   }
   if (l.kind === "head" && r.kind === "nominal") {
     const head = l.heads[0];
-    const valence = eventNominalValence(l.heads, r.nominal);
+    const valence = eventNominalValence(context, l.heads, r.nominal);
     if (!valence) return;
     if (l.heads.length === 1 && head.relation === "with" && splitsFixedMeal(context, r.nominal)) return undefined;
     // A registered headed nominal (for example AFTER + the first dose)

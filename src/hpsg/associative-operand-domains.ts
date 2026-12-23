@@ -479,7 +479,7 @@ function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: Hpsg
           if (noun) return;
           noun = sign;
         } else if (i === head.span.end) {
-          const receipt = eventNominalValence(syntaxHead.heads, syntax.nominal);
+          const receipt = eventNominalValence(context, syntaxHead.heads, syntax.nominal);
           if (receipt === "complement" || receipt === "condition" && !prefixes?.delete(syntax.nominal)) return;
         }
       } else if (syntax?.kind !== "modifier" || syntax.article) return;

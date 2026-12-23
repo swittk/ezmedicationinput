@@ -40,3 +40,18 @@ it("keeps a separate signed Activity off the preceding daily dose", () => {
       conditionTiming: { role: "activity", conceptId: "swimming" } }]);
   }
 });
+
+it.each([
+  ["Take 1 tablet after that do not eat for 30 minutes", "eat-food", 30, "min"],
+  ["Take 1 tablet after that do not drive for 8 hours", "drive", 8, "h"]
+] as const)("keeps the sequenced prohibition and its duration separate from the tablet in %s",
+  (source, lemma, value, unit) => {
+    for (const row of members(source)) {
+      expect(row.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(row.schedule).toBeUndefined();
+      const graph = row.syntax?.instructionGraph;
+      expect(graph?.actions).toMatchObject([{ predicate: { lemma }, polarity: "negate",
+        args: [{ role: "duration", quantity: { value, unit } }] }]);
+      expect(graph?.relations?.some(relation => relation.conditionTiming)).toBeFalsy();
+    }
+  });
