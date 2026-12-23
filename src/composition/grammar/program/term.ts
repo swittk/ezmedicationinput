@@ -7,6 +7,9 @@ export const boundary=factoredPort<ControlMarker,IndependentLeft>("clinical.inde
 // is licensed only by every selected original administration receipt.
 export interface LocalTerm {readonly last:CompositionMember|null; readonly measured:boolean;readonly exclusive:boolean}
 export const term=factoredPort<LocalTerm,CompositionProgram>("clinical.independent-term",{last:true,measured:true,exclusive:true});
+/** Grammars accepting a whole local prescription request this port. Internal
+ * unparenthesized conjunction operands use term so associativity is finite. */
+export const completeTerm=factoredPort<LocalTerm,CompositionProgram>("clinical.complete-local-term",{last:true,measured:true,exclusive:true});
 export const termFrontier=(t:LocalTerm):ProgramFrontier=>({last:t.last,carry:null});
 
 // A heading applies to a whole local disjunction, not merely the presence of

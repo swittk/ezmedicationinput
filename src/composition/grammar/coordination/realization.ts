@@ -1,17 +1,15 @@
 import type { CompositionMember, CompositionProgram, ControlMarker } from "../../domain";
 import type { CanonicalChoice } from "../../../canonical/course";
 import type { HpsgUtteranceLink } from "../../../hpsg/utterance-model";
-import type { IndependentLeft } from "../program/term";
-import { appendGroup } from "../program/sequence";
 export type Expr = CompositionProgram | {readonly left:Expr;readonly marker:ControlMarker;readonly right:CompositionProgram};
-export interface Local { readonly prefix?:IndependentLeft; readonly expr:Expr }
+export interface Local { readonly expr:Expr }
 interface Path {readonly groupId:string;readonly branchId:string;readonly outer?:Path}
 function withChoice(old:CanonicalChoice|undefined,path:Path):CanonicalChoice {
   let next=old;
   for(let p:Path|undefined=path;p;p=p.outer)next={groupId:p.groupId,branchId:p.branchId,...(next?{nested:next}:{})};
   return next!;
 }
-export function materialize({expr,prefix}:Local):CompositionProgram {
+export function materialize({expr}:Local):CompositionProgram {
   const members:CompositionMember[]=[],links:HpsgUtteranceLink[]=[];
   type Job={expr:Expr;path?:Path}|{edge:ControlMarker};
   const stack:Job[]=[{expr}];
@@ -36,6 +34,5 @@ export function materialize({expr,prefix}:Local):CompositionProgram {
       stack.push({expr:left,path:{groupId,branchId:"branch-1",outer:path}});
     }
   }
-  const local={key:[expr],members,links};
-  return prefix?appendGroup(prefix.program,local,{kind:"independent",implicit:true,sourceRange:prefix.marker.sourceRange},prefix.marker.key):local;
+  return {key:[expr],members,links};
 }

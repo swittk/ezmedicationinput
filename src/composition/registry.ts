@@ -1,4 +1,5 @@
 import {procedureRules} from "./grammar/procedure";
+import { programPort } from "./domain";
 import { compileGrammar, type Grammar, type Lexeme } from "./kernel";
 import type { CompositionSourceContext } from "./source-context";
 import { actionLexicalPorts, actionLexicalReceipts, actionRules } from "./grammar/action";
@@ -23,7 +24,7 @@ const families: readonly GrammarFamily[] = [
   { lexicalPorts: coordinationPorts, lexicalReceipts: coordinationReceipts, phraseRules: positiveCoordination },
   { lexicalPorts: programLexicalPorts, lexicalReceipts: markerLexicalReceipts, phraseRules: programRules }
 ];
-export function install(families: readonly GrammarFamily[]) {
+export function install(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];
   for (const family of families) { lexicalPorts.push(...family.lexicalPorts); phraseRules.push(...family.phraseRules); }
@@ -39,7 +40,7 @@ export function install(families: readonly GrammarFamily[]) {
       if (!ports.has(receipt.port)) throw TypeError("Undeclared provider output port: " + receipt.port.id);
       facts.push({ ...receipt, producer });
     }
-    return grammar.parse(context.limit, facts);
+    return grammar.parse(context.limit, facts, roots);
   };
 }
-export const recognize = install(families);
+export const recognize = install(families,[programPort]);

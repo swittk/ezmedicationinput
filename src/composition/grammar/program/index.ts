@@ -1,6 +1,6 @@
 import { tokenBoundaryAtOrAfter } from "../../../lexer/lex";
 import { paired,preserveScope,type Enclosure } from "./delimiters";
-import { boundary, term, termFrontier, localGroup } from "./term";
+import { boundary, term, completeTerm, termFrontier, localGroup } from "./term";
 import { appendGroup } from "./sequence";
 import { lexeme, unary, binary } from "../../kernel";
 import { memberPort, markerPort, programPort, closedProgramPort, type ControlMarker } from "../../domain";
@@ -46,11 +46,12 @@ export const programRules = [
     apply:m=>({last:m.value,measured:!!m.value.administration,exclusive:false}),realize:(_f,m)=>({key:m.value.key,members:[m.value],links:[]})}),
   unary({id:"program.closed-group",input:closedProgramPort,out:term,
     apply:p=>localGroup(p.value),realize:(_f,p)=>p.value}),
-  unary({id:"program.local-term",input:term,out:programPort,apply:t=>termFrontier(t.value),realize:(_f,t)=>t.value}),
+  unary({id:"program.seal-local-atom",input:term,out:completeTerm,apply:t=>t.value,realize:(_f,t)=>t.value}),
+  unary({id:"program.local-term",input:completeTerm,out:programPort,apply:t=>termFrontier(t.value),realize:(_f,t)=>t.value}),
   binary({id:"program.independent-marker",left:programPort,right:markerPort,out:boundary,atStart:true,scopes:preserveScope,
     apply:(_p,m)=> m.value.kind==="boundary"&&!m.value.listDelimiter?m.value:undefined,
     realize:(_facet,p,m)=>({program:p.value,marker:m.value})}),
-  binary({id:"program.independent-term",left:boundary,right:term,out:programPort,atStart:true,scopes:preserveScope,
+  binary({id:"program.independent-term",left:boundary,right:completeTerm,out:programPort,atStart:true,scopes:preserveScope,
     apply:(_b,t)=>termFrontier(t.value),
     realize:(_facet,{value:{program,marker}},t)=>appendGroup(program,t.value,{kind:"independent",implicit:true,sourceRange:marker.sourceRange},marker.key)}),
   binary({id:"program.terminal-delimiter",left:programPort,right:markerPort,out:programPort,atEnd:true,
