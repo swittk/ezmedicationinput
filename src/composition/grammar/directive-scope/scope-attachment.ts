@@ -1,12 +1,13 @@
-import {AdviceRelation} from "../../../types";
+import {AdviceRelation,type TextRange} from "../../../types";
 import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRight} from "../../bounded";
 import {is,type Port} from "../../kernel";
-import {keyParts,type CompositionMember} from "../../domain";
-import {publishMember} from "../program/completion";
+import {keyParts,type CompositionMember,type CompositionProgram} from "../../domain";
+import {publishMember,completeCourse} from "../program/completion";
 import {withClinicalPredicate} from "./eligibility";
 import {withInstructionGuard} from "./publication";
 import {guardPort} from "./condition";
+import {clinicalSourceRegion as region} from "../program/source-region";
 import {punctuationPort} from "../program/terminal";
 
 type Member=CompositionMember;
@@ -14,23 +15,25 @@ type Role="medication"|"instruction";
 type Facet={role:Role};
 const roleDomain=oneOf("medication","instruction");
 const subject=boundedPort<Facet,Member>("directive-scope.eligible-owner",{role:roleDomain});
-const qualified=boundedPort<Facet,Member>("directive-scope.governed-member",{role:roleDomain});
+type Governed=Member&{readonly governingGuard:HpsgInstructionConditionDaughter};
+const qualified=boundedPort<Facet,Governed>("directive-scope.governed-member",{role:roleDomain});
 /** An already selected original owner may expose this valence. This bridge
  * does not discover a medication in an arbitrary completed program. */
 export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role,reading?:(m:Member)=>Member){
   return deriveUnary({id:"directive-scope.offer/"+p.id,input:p,out:subject,assign:{role:literal(role)},selectedInputs:"left",realize:(_f,x)=>reading?reading(x.value):x.value});
 }
-function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Member {
+function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Governed {
   const range={start:g.sourceStart,end:g.sourceEnd};
   const p=g.clinicalCondition!;
   const result=role==="medication"?withClinicalPredicate(m,
     g.relation===AdviceRelation.Unless?{kind:"not",condition:p}:p,range):withInstructionGuard(m,g);
-  return {...result,key:[...keyParts(result.key),g],sourceRange:{
+  return {...result,governingGuard:g,key:[...keyParts(result.key),g],sourceRange:{
     start:Math.min(m.sourceRange.start,g.sourceStart),end:Math.max(m.sourceRange.end,g.sourceEnd)}};
 }
 const known=is(slot(guardPort,"known"),true);
 const lead=boundedPort<{overt:boolean},HpsgInstructionConditionDaughter>("directive-scope.introduced-predicate",{overt:oneOf(false,true)});
-export const scopeAttachmentRules=(consequentPort:Port<{},object>)=>[
+export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Port<{},TextRange>)=>[
+ ...oppositeRules(alternative),
  // An unpunctuated or comma-delimited antecedent, optionally followed by
  // an overt consequent introducer. These transports have no clinical say.
  deriveUnary({id:"directive-scope.bare-guard",input:guardPort,out:lead,requires:[known],
@@ -46,3 +49,25 @@ export const scopeAttachmentRules=(consequentPort:Port<{},object>)=>[
     assign:{role:fromLeft("role")},selectedInputs:"both",realize:(f,m,g)=>realizeScope(m.value,g.value,f.role)}),
  publishMember(qualified)
 ];
+
+/** An explicit alternative is a reference to the original *adjacent* governed
+ * condition, not an independent medicine or an invitation to reuse an earlier
+ * condition across another action. No marker means no complement. */
+function oppositeRules(lexical:Port<{},TextRange>){
+ const previous=boundedPort<{},Governed>("directive-scope.else-antecedent",{});
+ const branch=boundedPort<{}, {recipient:Member;marker:TextRange}>("directive-scope.alternative-consequent",{});
+ return [
+  deriveUnary({id:"directive-scope.else-bare",input:qualified,out:previous,assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
+  deriveBinary({id:"directive-scope.else-delimited",left:qualified,right:punctuationPort,out:previous,assign:{},selectedInputs:"left",realize:(_f,a,_p)=>a.value}),
+  deriveBinary({id:"directive-scope.else-reference",left:lexical,right:subject,out:branch,
+    fromRegion:region.suffix,rightRequires:[is(slot(subject,"role"),"medication")],assign:{},selectedInputs:"both",
+    realize:(_f,m,r)=>({recipient:r.value,marker:m.value})}),
+  deriveBinary({id:"directive-scope.opposite-consequent",left:previous,right:branch,out:completeCourse,
+    assign:{positiveTail:literal(false)},selectedInputs:"both",realize:(_f,l,r):CompositionProgram=>{
+     const {recipient,marker}=r.value,a=l.value,g=a.governingGuard,p=g.clinicalCondition!;
+     const b=withClinicalPredicate(recipient,g.relation===AdviceRelation.Unless?p:{kind:"not",condition:p},marker);
+     return {key:[a,b,marker],members:[a,{...b,sourceRange:{start:marker.start,end:b.sourceRange.end}}],links:[
+       {from:0,to:1,kind:"independent",sourceRange:marker}]};
+    }})
+ ];
+}
