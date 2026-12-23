@@ -28,11 +28,16 @@ export function actionLexicalReceipts(ctx:HpsgClauseContext) {
   for(let i=0;i<limit;i++){
     const token=tokens[i],lower=normalizeTokenLower(token),raw=token.original;
     const max=actionPhraseSpan(lower,options,tokens,i,limit);
-    let canonical="";
+    let canonical="",canonicalComplete=true;
     for(let n=1;n<=max;n++){
-      canonical+=(n===1?"":" ")+normalizeTokenLower(tokens[i+n-1]);
+      const part=normalizeTokenLower(tokens[i+n-1]);
+      // Canonical normalization may erase punctuation. A missing lexical
+      // token cannot silently extend this head into an adjacent sentence.
+      // Exact authored multi-token aliases, including punctuation, still work.
+      canonicalComplete &&= !!part;
+      canonical+=(n===1?"":" ")+part;
       const source=src("action-vocabulary",i,i+n), seen=new Set<string>();
-      for(const surface of [source.text,canonical]){
+      for(const surface of canonicalComplete?[source.text,canonical]:[source.text]){
         const def=resolveMedicationInstructionAction(surface,options);
         if(!def || seen.has(def.code)) continue;
         seen.add(def.code);
@@ -65,11 +70,13 @@ export function actionLexicalReceipts(ctx:HpsgClauseContext) {
       }
     }
     const cn=Math.max(medicationInstructionConceptSpanLimit(lower,options),medicationInstructionConceptSpanLimit(raw.toLowerCase(),options));
-    let spelling="";
+    let spelling="",conceptComplete=true;
     for(let n=1;n<=cn&&i+n<=limit;n++){
-      spelling+=(n===1?"":" ")+normalizeTokenLower(tokens[i+n-1]);
+      const part=normalizeTokenLower(tokens[i+n-1]);conceptComplete &&= !!part;
+      spelling+=(n===1?"":" ")+part;
       const source=src("instruction-concept-vocabulary",i,i+n);
-      const defs=new Set([resolveMedicationInstructionConcept(source.text,options),resolveMedicationInstructionConcept(spelling,options)]);
+      const defs=new Set([resolveMedicationInstructionConcept(source.text,options)]);
+      if(conceptComplete)defs.add(resolveMedicationInstructionConcept(spelling,options));
       for(const def of defs)if(def){
         const argument={...argumentFromConceptDefinition(def,source.text),span:source.range};
         out.push(lexeme<LocalNominal>(nominalPort,i,i+n,{source,argument},source));
