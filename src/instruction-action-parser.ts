@@ -319,7 +319,10 @@ function actionCandidateIsPerPeriodGrammar(parts: Lexeme[], index: number): bool
 export function isInstructionConditionActivity(
   parts: Lexeme[], index: number, definition: ActionDefinition, surface: string
 ): boolean {
-  if (!isMedicationInstructionActivityOnlyAlias(definition, surface) ||
+  // A governed infinitive is nonfinite even when its Action lexeme is
+  // also an imperative alias. The existing conditional boundary owns it.
+  const infinitive = parts[index - 1]?.original.toLowerCase() === "to";
+  if ((!infinitive && !isMedicationInstructionActivityOnlyAlias(definition, surface)) ||
       actionDirectiveLicenseAt(parts, index)) return false;
   for (let cursor = index - 1; cursor >= 0; cursor--) {
     const token = parts[cursor];
