@@ -136,7 +136,7 @@ export function actionLexicalReceipts(context: HpsgClauseContext): Receipt[] {
     // original head. A free lexical action reading is also retained.
     submit(sourceHead,frame,0);
     for(const sign of methodLexicalRule(selection).match(context,start)) {
-      if(sign.span.end!==end || !sign.synsem.head.method || !sign.synsem.valence.instructionActions?.includes(frame)) continue;
+      if(sign.span.end!==end || !sign.synsem.head.method || (sign.synsem.valence.instructionActions?.indexOf(frame) ?? -1) < 0) continue;
       const withholding=sign.synsem.valence.instructionWithholding?.find(h=>h.frame===frame);
       submit({...sourceHead,method:sign.synsem.head.method,route:sign.synsem.head.route,withholding},sign,1);
     }
