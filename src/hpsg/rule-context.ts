@@ -1,5 +1,5 @@
 import { mapIntervalUnit } from "../timing-period";
-import type { HpsgChartContext } from "./chart";
+import type { HpsgChartContext } from "./chart-contracts";
 import type { NativeUnificationSource } from "./unification";
 import type { HpsgMotherAcceptance } from "./signature";
 import { isPunctuation, clinicalDurationNumber, clinicalDurationAt, clinicalDurationRangeAfter, elapsedDurationInUnit, type ClinicalDurationMatch } from "./lexical-classes";

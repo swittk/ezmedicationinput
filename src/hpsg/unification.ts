@@ -9,8 +9,8 @@ import {
 import { lateralizesBodySite, bodySiteSelectionIncludes } from "../body-site-selection";
 
 import { mergeMethodFields, methodWithSourceRanges, procedureMethodSource, type ProcedureMethodSource } from "./procedure-method-source";
-import type { ProcedureMethodInputConstraint, ProcedureAtomConstraint, ProcedureMethodOccurrence } from "./procedure-method-domains";
-import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains";
+import type { ProcedureMethodInputConstraint, ProcedureAtomConstraint, ProcedureMethodOccurrence } from "./procedure-method-domains-contracts";
+import type { ProcedureSequenceConstraint, ProcedureSequenceMarkerConstraint } from "./procedure-sequence-domains-contracts";
 import { procedureSequenceSource, joinDisjointProcedureSequenceSources, materializeProcedureSequenceSource,
   type ProcedureSequenceSource, type MaterializedProcedureSequence } from "./procedure-sequence-source";
 import { conditionCommandStart, conditionEvidenceSource, recordConditionInput, recordConditionSource } from "./condition-source";
@@ -93,7 +93,7 @@ import {
 import { combineSignFeatureStructures, deferSelectedSynsem } from "./feature-structure";
 import { selectPositionBesideReminder, selectedUndosedContainer, selectedLexicalActionDefinition, selectedMaterialEvent, selectedElapsedManipulation, procedureWithoutSelectedDose, refineSelectedAction, selectedCalendarArgument, selectedDoseObjectEnd, retainsExplicitProcedureNominalRoute } from "./action-binding";
 import { selectHpsgConstruction, selectNativeActionConstruction, selectSchema, signTraits, SIGN_TRAIT_BITS } from "./constructions";
-import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint, ScalarUnificationConstraint, ScopePredicateConstraint, GuardedScalarConstraint } from "./guarded-directive-domains";
+import type { IndependentActionConstraint, MarkedIndependentActionConstraint, PreparedTransferConstraint, ProcedureEventInputConstraint, ScalarUnificationConstraint, ScopePredicateConstraint, GuardedScalarConstraint } from "./guarded-directive-domains-contracts";
 import { eventOffsetQuantityAt, licensesTrailingEventOffset, qualifiesDaypartEvent } from "./event-lexicon";
 import { AdviceForce, AdviceArgumentRole, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirCoding, FhirPeriodUnit, PrnReasonLookupRequest, RouteCode, TextRange } from "../types";
 

@@ -1,4 +1,4 @@
-import type { HpsgChartContext } from "./chart";
+import type { HpsgChartContext } from "./chart-contracts";
 import type { NativeUnificationSource } from "./unification";
 import { nativeSourceMeaning, nativeSourceIdentity, completeCoverage } from "./source-history";
 import { evidenceLength } from "./evidence-history";

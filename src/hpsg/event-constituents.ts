@@ -9,11 +9,9 @@ import { containingRanges, exactSourceTokenIndex, tokenSpanForSource } from "./s
 import { compileDaughterPlan, overlapKeys, type CompiledDaughterPlan } from "./daughter-relation";
 import { NativePortIndex, observedOwners, type NativeObservedPort, type NativePortClass } from "./native-relation-admission";
 import { canPlanNativeUnification } from "./native-unification-context";
-import type { UtteranceCurrent, UtteranceCurrentConstraint } from "./utterance";
 import { closedCadenceNominalEnd, countFrequencyNominalAt, boundedAuthoredActivity, timeOfDayRule } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { closedInstructionEventSource, opaqueWorkflowArgument, selectedVerbalActivitySite } from "./action-binding";
-import type { HpsgLexicalClosure } from "./chart";
 import { equalStructuredValues } from "../stable-structure";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirPeriodUnit,
@@ -3920,140 +3918,6 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgNativePhraseRule<HpsgClauseConte
   }
 };
 
-
-/** Bind the ordinary Event receiver to the existing current relation.
- * A certified independent group has no eligible Event supply. The proved
- * pending-member stage has no selected output synsem at all. Other current
- * producing stages stay unknown until their native equations are represented. */
-export function eventConstituentPhraseRule(
-  current: (context: HpsgClauseContext) => HpsgCurrentDaughterQuery<UtteranceCurrent>,
-  adjacent?: () => object
-): HpsgNativePhraseRule<HpsgClauseContext> {
-  return {
-    ...EVENT_CONSTITUENT_PHRASE_RULE,
-    daughterRelation(context) {
-      const join = eventDaughterRelation(context);
-      // The original procedure-sequence publisher emits selected Events
-      // and links but never eventSyntax. That is exactly the zero left
-      // Event demand, not an exclusion from another position or provider.
-      join.constructedTerm = (producer, active, left) => left && producer === adjacent?.() &&
-        "kind" in active && active.kind === "procedure-sequence" ? 0 : undefined;
-      return join;
-    },
-    currentQuery(context): HpsgCurrentDaughterQuery<UtteranceCurrent> {
-      const query = current(context);
-      return {
-        ...query,
-        operation: deduceEvent,
-        project(producer, active, input, start, end) {
-          const state = input as UtteranceCurrentConstraint;
-          if (state.stage !== "independent-source" && state.stage !== "pending-member") return null;
-          // The existing relation checks the original producer, exact source
-          // interface, and actual current stage. Its positive source proof is
-          // an exclusion for this receiving Event equation, not for another
-          // producer or an arbitrary pending native constituent.
-          return query.project(producer, active, input, start, end) ? undefined : null;
-        }
-      };
-    }
-  };
-}
-
-/** Settle an actual lexical ambiguity before its Event is used by the
- * procedure grammar. All ordinary later lexical and phrasal alternatives
- * still enter the chart. The phrases and their witnesses come from the
- * registered construction on the same live native daughter objects. */
-export const lexicalSubstanceClosure: HpsgLexicalClosure<HpsgClauseContext> = {
-  rule: EVENT_CONSTITUENT_PHRASE_RULE,
-  apply(modifiers, lexicalEnd, starting, ending, offer, context) {
-    if (!modifiers.length) return;
-    type Entry = typeof modifiers[number];
-    type Endpoint = { material: boolean; origins?: Set<Entry[]>; ordered?: Entry[] };
-    type Row = { noun: Entry; end: Endpoint }[];
-    const rows = new Map<number, Map<number, Row>>();
-    function eligible(start: number, split: number): Row {
-      const adjacent = starting(split), whole = starting(start), preceding = ending(start);
-      if (!adjacent || !whole || !preceding) return [];
-      // Whole lexical nominals and phrases are existential witnesses.
-      // Index their endpoints before pairing any modifier with a noun.
-      const ends = new Map<number, Endpoint>();
-      for (const entry of whole) {
-        if (entry.agendaIndex >= lexicalEnd) break;
-        const sign = entry.sign, syntax = sign?.synsem.cont.eventSyntax;
-        if (!sign || syntax?.kind !== "nominal") continue;
-        const material = syntax.nominal.kind === "material" &&
-          syntax.nominal.argument?.role === AdviceArgumentRole.Material && canPlanNativeUnification(context.deps);
-        if (!material && syntax.nominal.kind !== "substance") continue;
-        const prior = ends.get(sign.span.end);
-        if (!prior) ends.set(sign.span.end, { material });
-        else if (material) prior.material = true;
-      }
-      if (!ends.size) return [];
-      const nouns: Entry[] = [];
-      for (const entry of adjacent) {
-        if (entry.agendaIndex >= lexicalEnd) break;
-        const noun = entry.sign, syntax = noun?.synsem.cont.eventSyntax;
-        if (!noun || syntax?.kind !== "nominal") continue;
-        const end = ends.get(noun.span.end);
-        if (end && (syntax.nominal.kind === "substance" ||
-            end.material && syntax.nominal.kind === "material")) nouns.push(entry);
-      }
-      if (!nouns.length) return [];
-      const heads: Entry[] = [];
-      for (const entry of preceding) {
-        if (entry.agendaIndex >= lexicalEnd) break;
-        if (entry.sign?.synsem.cont.eventSyntax?.kind === "head") heads.push(entry);
-      }
-      if (!heads.length) return [];
-      // A whole phrase licenses its governor's origin. Link the row
-      // once, even if several lexical proofs support that same span.
-      const origins = new Map<number, Entry[]>();
-      for (const entry of offer.representatives(heads, true)) {
-        const origin = entry.sign!.span.start;
-        let group = origins.get(origin);
-        if (!group) {
-          origins.set(origin, group = []);
-          for (const phrase of starting(origin) ?? []) {
-            if (phrase.agendaIndex >= lexicalEnd) break;
-            const sign = phrase.sign;
-            if (sign?.synsem.cont.eventSyntax?.kind !== "phrase") continue;
-            const end = ends.get(sign.span.end);
-            if (end) (end.origins ??= new Set()).add(group);
-          }
-        }
-        group.push(entry);
-      }
-      const row: Row = [];
-      for (const noun of offer.representatives(nouns, false)) {
-        const end = ends.get(noun.sign!.span.end)!;
-        if (end.origins) row.push({ noun, end });
-      }
-      return row;
-    }
-    for (const { sign: modifier } of modifiers) {
-      if (!modifier) continue;
-      const { start, end } = modifier.span;
-      let bySplit = rows.get(start);
-      if (!bySplit) rows.set(start, bySplit = new Map());
-      let row = bySplit.get(end);
-      if (!row) bySplit.set(end, row = eligible(start, end));
-      for (const { noun, end: target } of row) {
-        if (!noun.sign) continue;
-        const nominal = offer(modifier, noun.sign);
-        if (nominal?.synsem.cont.eventSyntax?.kind !== "nominal") continue;
-        // Only an admitted nominal demands these live heads. Preserve
-        // lexical order when more than one governor length is licensed.
-        if (!target.ordered) {
-          const ordered: Entry[] = [];
-          for (const group of target.origins!) for (const head of group) ordered.push(head);
-          if (target.origins!.size > 1) ordered.sort((a, b) => a.agendaIndex - b.agendaIndex);
-          target.ordered = ordered;
-        }
-        for (const { sign: head } of target.ordered) if (head) offer(head, nominal);
-      }
-    }
-  }
-};
 
 /** The same lexical head and nominal can be requested by several
  * constructions. The signed complement includes its resolved arguments
