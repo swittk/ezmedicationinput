@@ -2602,6 +2602,16 @@ export function directIngestionObject(type: HpsgSign["type"], sourceEnd: number,
     : action.span.end === object.span.end;
 }
 
+/** Resolve only the already selected anatomical Destination. Its own
+ * code and the registered route must agree before transferring a measure. */
+function anatomicalDestinationRoute(destination: AdviceArgument, siteMap?: ParseOptions["siteCodeMap"]) {
+  if (!destination.conceptId) return;
+  const anatomy = resolveBodySiteAnatomyDefinition(destination.conceptId, siteMap);
+  if (!anatomy || (destination.coding?.code || anatomy.coding?.code) &&
+      !codingEquivalent(destination.coding, anatomy.coding)) return;
+  return routeHintFromAnatomy(anatomy, destination.conceptId);
+}
+
 /** The preparation/use mother selects its actual consumable nominal and
  * adjacent consuming head. Unknown gaps and another measured administration
  * cannot supply this complement. */
@@ -2694,10 +2704,7 @@ export function preparationUseDaughters(
       // a conflicting provider Time, Manner, or other non-location nominal.
       if (source === AdviceArgumentRole.Container || selectedMaterialNominal(destination)) continue;
       if (source !== AdviceArgumentRole.Destination && source !== AdviceArgumentRole.Site) return;
-      if (!destination.coding?.code || !destination.conceptId) continue;
-      const anatomy = resolveBodySiteAnatomyDefinition(destination.conceptId, siteMap);
-      if (!codingEquivalent(destination.coding, anatomy?.coding)) continue;
-      const from = routeHintFromAnatomy(anatomy, destination.conceptId);
+      const from = destination.coding?.code && anatomicalDestinationRoute(destination, siteMap);
       if (!from) continue;
       // A Method prefix can already own the original positive Apply and
       // its Site before a separate locative sign is attached. A conflicting
@@ -3172,6 +3179,64 @@ export function doseBindingAcceptsMethod(
   if (!dose?.actionBinding || !method?.sourceRange) return true;
   const owner = dose.actionBinding.administration ?? dose.actionBinding.frame;
   return owner.span.start <= method.sourceRange.start && method.sourceRange.end <= owner.span.end;
+}
+
+/** Identical repeated presentation of one standing schedule can close once.
+ * Only source locations and attachment metadata are not clinical facts. */
+export function sameStandingApplicationSchedule(a?: HpsgScheduleFeature, b?: HpsgScheduleFeature): boolean {
+  if (!a || !b) return false;
+  const { sourceRanges: aRanges, attachmentClass: aClass, ...first } = a;
+  const { sourceRanges: bRanges, attachmentClass: bClass, ...second } = b;
+  return !!aRanges?.length && !!bRanges?.length && aClass !== "procedure" && bClass !== "procedure" &&
+    equalStructuredValues(first, second);
+}
+
+/** A measured general administration can name its actual patient Method
+ * through an original unmeasured transfer. Do not let a second Amount,
+ * schedule, provisional destination or signed/nonlocal instruction rebind it. */
+export function measuredSupportTransferDaughter(left: HpsgSynsem, right: HpsgSynsem,
+  siteMap?: ParseOptions["siteCodeMap"]): HpsgInstructionAmount | undefined {
+  const dose = left.head.dose, binding = dose?.actionBinding, support = left.head.method;
+  const method = right.head.method, site = right.valence.site, source = left.valence.instructionActions;
+  let local = left.head.schedule;
+  if (local?.attachmentClass === "procedure" && local.activityTiming?.length && local.sourceRanges?.length &&
+      Object.keys(local).every(key => key === "attachmentClass" || key === "sourceRanges" || key === "activityTiming") &&
+      local.sourceRanges.every(range => left.cont.eventSelections?.some(event =>
+        event.representation === "instruction" && event.owner?.predicate.semanticClass === "prepare" &&
+        equalStructuredValues(event.source, range) && source?.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(event.owner!))))) {
+    // The preparation's own retained "before use" is not another
+    // administration schedule competing with the patient's cadence.
+    local = undefined;
+  }
+  if (!dose || !binding || binding.preparation || binding.administration || dose.attachmentClass === "procedure" ||
+      !support?.supportVerb || !method?.applicationVerb || !method.sourceRange ||
+      !local && !right.head.schedule || local && right.head.schedule &&
+        !sameStandingApplicationSchedule(local, right.head.schedule) ||
+      !site?.actionOwner || !declaredApplicationSite(site, siteMap) || !site.range || site.destination ||
+      site.locationOnly || site.coordination || !source || source.length < 2 || right.head.dose ||
+      left.valence.prn || right.valence.prn || left.cont.guard || right.cont.guard ||
+      left.cont.utterance || right.cont.utterance || left.cont.condition || right.cont.condition ||
+      left.valence.instructionCondition || right.valence.instructionCondition ||
+      right.valence.instructionActions?.length !== 1) return;
+  const head = selectedActionOrigin(binding.frame), patient = right.valence.instructionActions[0];
+  if (selectedActionOrigin(source[0]) !== head || head.args.indexOf(binding.argument) < 0 ||
+      !selectedActionOwnsMethod(head, support) || !selectedActionOwnsMethod(patient, method) ||
+      selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(patient) ||
+      patient.force !== AdviceForce.Sequence || patient.polarity || patient.modality ||
+      patient.args.some(a => a.role !== AdviceArgumentRole.Site && a.role !== AdviceArgumentRole.Time) ||
+      !patient.args.some(a => a.role === AdviceArgumentRole.Site && a.span?.end === site.range!.end)) return;
+  const transfer = source[source.length - 1], destination = transfer.args[0];
+  if (transfer.predicate.semanticClass !== "transfer" || transfer.args.length !== 1 ||
+      destination.role !== AdviceArgumentRole.Destination || !destination.span || transfer.span.end > patient.span.start ||
+      selectedDestinationSource(destination) !== AdviceArgumentRole.Container &&
+        (!site.routeHint || anatomicalDestinationRoute(destination, siteMap) !== site.routeHint)) return;
+  for (let i = 0; i < source.length; i++) {
+    const action = source[i];
+    if (action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
+        i > 0 && i < source.length - 1 && (action.predicate.semanticClass !== "prepare" ||
+          action.args.some(arg => !!arg.quantity))) return;
+  }
+  return { method, dose: { ...dose, attachmentClass: "administration", actionBinding: { ...binding, administration: patient } } };
 }
 
 /** A selected medication-reference daughter may discharge a prior measured

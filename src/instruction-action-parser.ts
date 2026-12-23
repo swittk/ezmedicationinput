@@ -1068,7 +1068,8 @@ function argumentFromParts(
       relationHasSemanticClass(resolveActionRelationSurface(key(parts[start])), "locative")) {
     const nominal = sourceFor(parts, start + 1, endExclusive, input);
     const site = resolveInstructionSite(nominal, options);
-    if (site?.coding?.code) resolvedSite = argumentFromResolvedSite(site, text, options);
+    // Deliberately uncoded registered anatomy is still the governed nominal.
+    if (site?.coding?.code || site?.definition) resolvedSite = argumentFromResolvedSite(site, text, options);
   }
   if (!resolvedSite && isBodySiteNominalModifier(key(parts[start]))) {
     const nominal = bodySiteModifierNominalAt(parts, start, options?.siteCodeMap, {

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 function views(source: string) {
   const result = parseSig(source);
@@ -88,6 +88,24 @@ it.each([
       "2027-01-04T08:00:00+00:00", "2027-01-04T" + second + ":00+00:00"
     ]);
     expect(calculateTotalUnits({ ...week, dosage: input })).toMatchObject({ totalUnits: 28, unit: "mL" });
+    // The presentation can put the standing Time on Apply, or repeat it on
+    // both Use and Apply. Either way the original transfer is not a dose.
+    for (const locale of ["en", "th"] as const) {
+      const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      for (const cold of views(label)) {
+        const rows = importCanonicalCourse(cold).stages.flatMap(s => s.administrations);
+        const actions = rows.flatMap(m => m.syntax?.instructionGraph?.actions ?? []);
+        expect(actions.map(a => a.predicate.lemma)).toEqual(members[0].syntax!.instructionGraph!.actions.map(a => a.predicate.lemma));
+        expect(actions.find(a => a.predicate.lemma === "pour")?.args).toMatchObject([
+          { role: "destination", conceptId: transfer.args[0].conceptId }
+        ]);
+        expect(rows.filter(m => m.amounts?.length).map(m => [m.amounts![0].quantity?.value, m.amounts![0].quantity?.unit, m.target?.text])).toEqual([
+          [2, "mL", "wound"]
+        ]);
+        expect(nextDueDoses(cold, { ...week, limit: 2 })).toEqual(nextDueDoses(input, { ...week, limit: 2 }));
+        expect(calculateTotalUnits({ ...week, dosage: cold })).toMatchObject({ totalUnits: 28, unit: "mL" });
+      }
+    }
   }
 });
 

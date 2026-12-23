@@ -73,7 +73,7 @@ import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule, isInstructionSeparator } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
-import { declaredApplicationSite, selectedUndosedContainer, selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
+import { sameStandingApplicationSchedule, declaredApplicationSite, selectedUndosedContainer, selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, previousTimeConcept } from "./lexical-classes";
 import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, preposedActivityRelation, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
 import { clockAlternativeSelection, ownsClockAlternative, directAvoidanceNominal, selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
@@ -9678,20 +9678,10 @@ function selectedAdjacentActivityPositions(context: HpsgClauseContext, starts: L
   return foldGroundedSentencePrograms(context, members, [], true, terminal, "juxtaposed");
 }
 
-/** Receive the actual complete located Method before discharging the original
- * preparation Amount. The same local Time/Site may be on either side of
- * the other; neither turns the preparer’s Destination into the treatment Site. */
-function closedPreparedApplication(context: HpsgClauseContext, starts: LexicalBoundaries,
-  from: number, end: number, transfer = preparedTransfer(context, starts, from, UNIFY_ADJACENT)) {
-  const bare = transfer?.head ?? selectedPreparedMethod(starts, from);
-  const original = bare?.synsem.valence.instructionActions?.[0], consumer = original && selectedActionOrigin(original);
-  if (!bare?.synsem.head.method?.applicationVerb || !consumer || consumer.polarity || consumer.modality ||
-      consumer.force !== AdviceForce.Sequence || transfer && (transfer.binding.administration ||
-        transfer.preparer.args.every(a => a.role !== AdviceArgumentRole.Destination)) ||
-      consumer.args.some(a => a.role !== AdviceArgumentRole.Site && a.role !== AdviceArgumentRole.Time &&
-        (transfer || a.role !== AdviceArgumentRole.Amount))) return;
-  const head = transfer ? bare : witnessedFiniteAdministrationAmount(context, starts, bare, consumer, end);
-  if (!head) return;
+/** Receive a complete positive application on the original located Method;
+ * Time and the governed Site may occur in either order. */
+function receivedLocatedMethod(context: HpsgClauseContext, starts: LexicalBoundaries,
+  head: HpsgSign, consumer: AdviceFrame, end: number) {
   const at = head.span.end;
   const siteAt = (i: number) => sole(starts[i], s => {
     const site = s.synsem.valence.site;
@@ -9712,13 +9702,34 @@ function closedPreparedApplication(context: HpsgClauseContext, starts: LexicalBo
   const combine = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
   const target = leading ? combine(head, leading) : head, stop = trailing?.span.start ?? end;
   const scheduled = target && target.span.end < stop ?
-    completeLocalSchedule(context, starts, target, stop, false, undefined, true) : undefined;
+    completeLocalSchedule(context, starts, target, stop, false, undefined, true) : target;
   const recipient = scheduled && (trailing ? combine(scheduled, trailing) : scheduled);
-  const schedule = recipient?.synsem.head.schedule, locus = recipient?.synsem.valence.site;
-  if (!recipient || !schedule || !locus?.range || !locus.actionOwner || selectedActionOrigin(locus.actionOwner) !== consumer ||
+  const locus = recipient?.synsem.valence.site;
+  if (!recipient || !locus?.range || !locus.actionOwner || selectedActionOrigin(locus.actionOwner) !== consumer ||
       !equalStructuredValues(locus.range, site.synsem.valence.site?.range) ||
       !equalStructuredValues(locus.coding, site.synsem.valence.site?.coding) ||
       recipient.span.end !== end || recipient.synsem.valence.prn || recipient.synsem.cont.guard) return;
+  return recipient;
+}
+
+/** Receive the actual complete located Method before discharging the original
+ * preparation Amount. The same local Time/Site may be on either side of
+ * the other; neither turns the preparer’s Destination into the treatment Site. */
+function closedPreparedApplication(context: HpsgClauseContext, starts: LexicalBoundaries,
+  from: number, end: number, transfer = preparedTransfer(context, starts, from, UNIFY_ADJACENT)) {
+  const bare = transfer?.head ?? selectedPreparedMethod(starts, from);
+  const original = bare?.synsem.valence.instructionActions?.[0], consumer = original && selectedActionOrigin(original);
+  if (!bare?.synsem.head.method?.applicationVerb || !consumer || consumer.polarity || consumer.modality ||
+      consumer.force !== AdviceForce.Sequence || transfer && (transfer.binding.administration ||
+        transfer.preparer.args.every(a => a.role !== AdviceArgumentRole.Destination)) ||
+      consumer.args.some(a => a.role !== AdviceArgumentRole.Site && a.role !== AdviceArgumentRole.Time &&
+        (transfer || a.role !== AdviceArgumentRole.Amount))) return;
+  const head = transfer ? bare : witnessedFiniteAdministrationAmount(context, starts, bare, consumer, end);
+  if (!head) return;
+  const recipient = receivedLocatedMethod(context, starts, head, consumer, end);
+  const schedule = recipient?.synsem.head.schedule, locus = recipient?.synsem.valence.site;
+  if (!recipient || !schedule || !locus) return;
+  const combine = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
   if (!transfer) {
     const dose = recipient.synsem.head.dose?.actionBinding;
     if (dose && !dose.preparation && dose.argument === head.synsem.head.dose?.actionBinding?.argument &&
@@ -10528,6 +10539,109 @@ function measuredProcedureSteps(context: HpsgClauseContext, starts: LexicalBound
   if ((vehicle >= 0 || warning) && !completeRinse) return;
   if (recipient < 0 || recipient + 1 >= steps.length) return;
   return { steps, recipient, at, extended: completeRinse, warning };
+}
+
+/** A measured support Method may introduce an undosed preparation and its
+ * located consuming Method. Close the standing schedule on its original
+ * Amount first. Each procedure keeps its own full argument, irrespective of
+ * whether the original boundary is a marked or adjacent one. */
+function measuredTransferApplication(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const support = selectedPreparedMethod(starts, 0);
+  if (!support?.synsem.head.method?.supportVerb) return;
+  const actor = selectedActionOrigin(support.synsem.valence.instructionActions![0]);
+  if (actor.force !== AdviceForce.Sequence || actor.polarity || actor.modality) return;
+  const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const stop = terminal?.span.start ?? context.limit;
+  const amount = witnessedFiniteAdministrationAmount(context, starts, support, actor, stop);
+  if (!amount || !amount.synsem.head.dose?.actionBinding) return;
+  const A = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  const linkAt = (at: number) => sole(starts[at], sign => {
+    const link = utteranceLink(sign);
+    return !!link && !link.condition && (link.kind === "sequence" || link.kind === "independent" || link.kind === "coordination");
+  });
+  const realStep = (at: number) => {
+    const base = sole(starts[at], sign => {
+      const frames = sign.synsem.valence.instructionActions, action = frames?.[0];
+      return sign.type === "instruction-sign" && frames?.length === 1 && !!action &&
+        (action.predicate.semanticClass === "transfer" || action.predicate.semanticClass === "prepare") &&
+        action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
+        !sign.synsem.head.dose && !sign.synsem.head.schedule && !sign.synsem.valence.prn &&
+        !sign.warnings?.length && selectedDirectiveClosure(sign).closed &&
+        action.span.start === context.tokens[at].sourceStart && action.span.end === context.tokens[sign.span.end - 1].sourceEnd;
+    });
+    if (!base) return;
+    const event = localActivity(starts, base.span.end);
+    if (!event || event.event.representation !== "instruction") return base;
+    const complete = A(base, event.phrase), owner = selectedActionOrigin(base.synsem.valence.instructionActions![0]);
+    if (complete?.synsem.cont.eventSelections?.some(e => e.owner && selectedActionOrigin(e.owner) === owner &&
+        e.daughters === event.event.daughters)) return complete;
+  };
+  let boundary = amount.span.end, term: HpsgSign | undefined, mark: HpsgSign | undefined;
+  for (; boundary < stop; boundary++) {
+    mark = linkAt(boundary);
+    term = realStep(mark?.span.end ?? boundary);
+    if (term) break;
+  }
+  if (!term) return;
+  const original = boundary === amount.span.end ? amount :
+    completeLocalSchedule(context, starts, amount, boundary, false, undefined, true);
+  if (!original || original.span.end !== boundary ||
+      original.synsem.valence.prn || original.synsem.cont.guard ||
+      original.synsem.head.dose?.actionBinding?.argument !== amount.synsem.head.dose.actionBinding.argument) return;
+  let body = original, transfer: AdviceFrame | undefined;
+  const terms = [original];
+  function receive(right: HpsgSign, edge: HpsgSign | undefined) {
+    if (!edge) return A(body, right);
+    const placed = A(edge, right);
+    if (placed) {
+      const resolved = A(body, placed);
+      if (resolved) return resolved;
+    }
+    const prior = A(body, edge);
+    return prior && A(prior, right);
+  }
+  let at: number;
+  do {
+    const frame = selectedActionOrigin(term.synsem.valence.instructionActions![0]);
+    if (frame.predicate.semanticClass === "transfer") {
+      const destination = frame.args.find(a => a.role === AdviceArgumentRole.Destination);
+      if (transfer || frame.args.length !== 1 || !destination?.span) return;
+      transfer = frame;
+    } else if (transfer) return;
+    const next = receive(term, mark);
+    if (!next || next.synsem.cont.utterance || next.warnings?.length) return;
+    body = next;
+    terms.push(term);
+    at = term.span.end; mark = linkAt(at);
+    at = mark?.span.end ?? at;
+    term = at < stop ? realStep(at) : undefined;
+  } while (term);
+  const method = transfer && at < stop ? selectedPreparedMethod(starts, at) : undefined;
+  if (!method?.synsem.head.method?.applicationVerb) return;
+  const consumer = selectedActionOrigin(method.synsem.valence.instructionActions![0]);
+  if (consumer.force !== AdviceForce.Sequence || consumer.polarity || consumer.modality ||
+      consumer.args.some(arg => arg.role !== AdviceArgumentRole.Site && arg.role !== AdviceArgumentRole.Time)) return;
+  const located = receivedLocatedMethod(context, starts, method, consumer, stop);
+  const schedule = original.synsem.head.schedule ?? located?.synsem.head.schedule;
+  if (!located || located.synsem.head.dose || !schedule) return;
+  const result = receive(located, mark), target = result?.synsem.valence.site;
+  if (!result || result.synsem.cont.utterance || result.warnings?.length || result.span.end !== stop ||
+      result.consumedTokenIndices.length !== stop || !target?.actionOwner ||
+      selectedActionOrigin(target.actionOwner) !== consumer ||
+      !equalStructuredValues(target.range, located.synsem.valence.site?.range) ||
+      result.synsem.head.dose?.actionBinding?.argument !== amount.synsem.head.dose.actionBinding.argument ||
+      !result.synsem.head.dose.actionBinding.administration ||
+      selectedActionOrigin(result.synsem.head.dose.actionBinding.administration) !== consumer ||
+      !equalStructuredValues(result.synsem.head.schedule, schedule) &&
+        !sameStandingApplicationSchedule(result.synsem.head.schedule, schedule)) return;
+  terms.push(located);
+  const actual = result.synsem.valence.instructionActions;
+  if (actual?.length !== terms.length) return;
+  for (let i = 0; i < terms.length; i++) {
+    const source = terms[i].synsem.valence.instructionActions![0];
+    if (selectedActionOrigin(actual[i]) !== selectedActionOrigin(source) || !equalStructuredValues(actual[i].args, source.args)) return;
+  }
+  return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) : result;
 }
 
 /** A measured support or application can govern its preparation and the
@@ -38172,7 +38286,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const held = heldAlternatives(context, starts)?.select();
         if (held) return held;
       }
-      const option = measuredOptionProduct(context, starts);
+      const option = measuredTransferApplication(context, starts) ?? measuredOptionProduct(context, starts);
       if (option) return option;
     }
     if (native && canPlanNativeUnification(context.deps)) {
