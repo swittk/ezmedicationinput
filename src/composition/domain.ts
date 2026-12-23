@@ -1,4 +1,4 @@
-import { port, type KeyPart, type SemanticKey } from "./kernel";
+import { factoredPort, port, type KeyPart, type SemanticKey } from "./kernel";
 import type { HpsgSynsem } from "../hpsg/signature";
 import type { HpsgUtteranceLink } from "../hpsg/utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
@@ -23,7 +23,11 @@ export interface ControlMarker {
   readonly listDelimiter?: true;
 }
 export const memberPort = port<CompositionMember>("clinical.member", member => member.key);
-export const programPort = port<CompositionProgram>("clinical.program", program => program.key);
+/** Only live continuation obligations may be inspected by a following production.
+ * Earlier independent history is retained in a packed result, never nominated again. */
+export interface ProgramFrontier { readonly last: CompositionMember|null; readonly carry: object|null }
+export const closedProgramPort = port<CompositionProgram>("clinical.complete-group", program => program.key);
+export const programPort = factoredPort<ProgramFrontier,CompositionProgram>("clinical.program",{last:true,carry:true});
 export const markerPort = port<ControlMarker>("clinical.marker", marker => marker.key);
 export const keyParts = (key: SemanticKey): readonly KeyPart[] => typeof key === "string" ? [key] : key;
 

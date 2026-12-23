@@ -1,5 +1,5 @@
 import { binary, port, unary, type KeyPart } from "../../kernel";
-import { memberPort, programPort, markerPort, keyParts, type CompositionMember, type CompositionProgram, type ControlMarker } from "../../domain";
+import { memberPort, closedProgramPort, markerPort, keyParts, type CompositionMember, type CompositionProgram, type ControlMarker } from "../../domain";
 import { eventTimingForRelation } from "../../../hpsg/lexical-classes";
 import type { AdviceRelation, TextRange } from "../../../types";
 import { TimeSlot,timeSlots, timeMeet, timeConjunct, type TimeValue } from "./values";
@@ -90,6 +90,6 @@ export const temporalRules=[
       {members:[...times.members,r.value],markers:[...times.markers,marker],key:[...times.key,...keyParts(marker.key),...r.value.origins]}:undefined}),
   binary({id:"time.postposed",left:memberPort,right:timePort,out:memberPort,apply:(m,t)=>bindTime(m.value,t.value)}),
   binary({id:"time.fronted",left:timePort,right:memberPort,out:memberPort,apply:(t,m)=>bindTime(m.value,t.value)}),
-  binary({id:"time.postposed-choice",left:memberPort,right:choices,out:programPort,apply:(m,t)=>bindChoices(m.value,t.value)}),
-  binary({id:"time.fronted-choice",left:choices,right:memberPort,out:programPort,apply:(t,m)=>bindChoices(m.value,t.value)})
+  binary({id:"time.postposed-choice",left:memberPort,right:choices,out:closedProgramPort,apply:(m,t)=>bindChoices(m.value,t.value)}),
+  binary({id:"time.fronted-choice",left:choices,right:memberPort,out:closedProgramPort,apply:(t,m)=>bindChoices(m.value,t.value)})
 ];
