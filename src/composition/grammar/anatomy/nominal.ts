@@ -6,7 +6,7 @@ import type {CompositionSourceContext} from "../../source-context";
 import {nominalPort,type LocalNominal,type Source} from "../action/terms";
 
 /** A selected surface, not a bilateral coding, licenses distribution. */
-function distributes(d:BodySiteDefinition,text:string):true|undefined {
+export function distributes(d:BodySiteDefinition,text:string):true|undefined {
   const key=normalizeBodySiteKey(text);
   if(d.perTargetText && key===normalizeBodySiteKey(d.perTargetText))return true;
   if(d.perTargetI18n)for(const lang in d.perTargetI18n)if(key===normalizeBodySiteKey(d.perTargetI18n[lang]))return true;
