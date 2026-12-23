@@ -1,4 +1,4 @@
-import {boundedPort,declaredLexical,deriveUnary,lexRead,deriveBinary,lexicalVocabulary,literal,slot,tokenText} from "../../bounded";
+import {boundedPort,declaredLexical,deriveUnary,fromRight,lexRead,deriveBinary,lexicalVocabulary,literal,slot,tokenText} from "../../bounded";
 import {is} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
 import {listAdviceRelationDefinitions} from "../../../relation-terminology";
@@ -7,8 +7,10 @@ import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole as R,type AdviceRelation,type ParseOptions,type MedicationInstructionConceptDefinition} from "../../../types";
 import {originalInstructionConceptForms,argumentFromConceptDefinition} from "../../../instruction-concept-terminology";
 import {unclassifiedWords} from "./source";
-import {actionSlots} from "../action/certified-ports";
-import {forwardSlots} from "../action/slot-projection";
+import {punctuationPort} from "../program/terminal";
+import {initialAction} from "../action/initial";
+import {actionSlots,lexicalMeasuredHead} from "../action/certified-ports";
+import {freshActionSlots,forwardSlots} from "../action/slot-projection";
 import {discharge} from "../action/discharge";
 import type {ClinicalAction,Source,LocalNominal} from "../action/terms";
 
@@ -37,7 +39,15 @@ export function originalActivity(options?:ParseOptions){
   {realize:({match,source})=>({source,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range}})},
   {source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true}),preference:lexRead("row","definition","code")}));
  const noun=boundedPort<{},LocalNominal>("activity.local-noun",{});
+ const front=boundedPort<{},LocalNominal>("activity.fronted-argument",{});
  return {lexicalPorts:[gov,named],phraseRules:[
+ deriveUnary({id:"activity.original-verbal-noun",input:lexicalMeasuredHead,out:noun,requires:[is(slot(lexicalMeasuredHead,"verbalActivity"),true)],assign:{},selectedInputs:"left",
+  realize:(_f,h)=>{const {definition:d,source,frame}=h.value;return {source,argument:{role:R.Activity,normalized:d.code,text:source.text,span:source.range,
+   i18n:{...frame.predicate.i18n,...d.activityI18n,...source.sourceLocale?{[source.sourceLocale]:source.text}:{}}}};}}),
+ deriveUnary({id:"activity.fronted",input:activityArgument,out:front,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"activity.fronted-comma",left:activityArgument,right:punctuationPort,out:front,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"action.select-fronted-activity",left:front,right:lexicalMeasuredHead,out:actionSlots,rightRequires:[is(slot(lexicalMeasuredHead,"standingTimeEligible"),true)],
+  assign:{...freshActionSlots(fromRight),selectedActivity:literal(true)},selectedInputs:"both",realize:(_f,n,h)=>bindActivity(initialAction(h.value),n.value)}),
  deriveUnary({id:"activity.registered-noun",input:named,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"activity.unclassified-noun",input:unclassifiedWords,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>({source:n.value,argument:{role:R.Activity,text:n.value.text,span:n.value.range}})}),
  deriveBinary({id:"activity.govern-local-nominal",left:gov,right:noun,out:activityArgument,assign:{},selectedInputs:"both",

@@ -39,3 +39,20 @@ it("uses exactly the registered named Activity, not a cap under a longer clinica
   }
  }
 });
+it("a registered verbal Activity can modify a care or measured predicate without becoming a second administered action",()=>{
+ for(const [s,owner,qty,total] of [
+  ["After spraying, wash hands.","wash",undefined,0],["ก่อนพ่น ล้างมือ","wash",undefined,0],
+  ["After spraying, apply 1 g to the wound daily.","apply",1,2],
+  ["Spray 2 puffs twice daily. After spraying, rinse mouth with water.","rinse",2,8],
+ ] as const){
+  for(const w of views(s)){const all=importCanonicalCourse(w).stages.flatMap(x=>x.administrations);
+   const target=all.flatMap(a=>a.syntax?.instructionGraph?.actions??[]).find(f=>f.predicate.lemma===owner)!;
+   expect(target.args).toContainEqual(expect.objectContaining({role:"activity",normalized:"spray",relation:s.startsWith("ก่อน")?"before":"after"}));
+   expect(all.flatMap(a=>a.amounts?.map(n=>n.quantity?.value)??[])).toEqual(qty===undefined?[]:[qty]);
+   expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(total);
+  }
+ }
+ for(const s of ["Before spraying.","After taking 2 tablets, wash hands."]){
+  const p=parseSig(s);expect(importCanonicalCourse(p.fhir).stages.flatMap(g=>g.administrations).flatMap(r=>r.amounts??[])).toEqual([]);
+ }
+});

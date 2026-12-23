@@ -24,6 +24,7 @@
         "driving",
         "ขับรถ"
       ],
+      "activityI18n": { "en": "driving", "th": "ขับรถ" },
       "activityAliases": ["driving"],
       "adviceClauseHead": true,
       "argumentParser": "default",
@@ -237,7 +238,9 @@
         "shaking",
         "เขย่า"
       ],
-      "activityAliases": ["shaking"],
+      "activityI18n": { "en": "shaking", "th": "เขย่า" },
+      "activityAliases": ["shaking", "เขย่า"],
+      "dualUseActivityAliases": ["เขย่า"],
       "procedural": true,
       "argumentParser": "container-activity",
       "realizer": "container-activity"
@@ -472,6 +475,7 @@
         "ล้างออก",
         "ล้างด้วย"
       ],
+      "activityI18n": { "en": "rinsing", "th": "ล้างออก" },
       "activityAliases": ["rinsing", "ล้างออก", "ล้างด้วย"],
       "dualUseActivityAliases": ["ล้างออก", "ล้างด้วย"],
       "procedural": true,
@@ -920,6 +924,7 @@
         "crushing",
         "บด"
       ],
+      "activityI18n": { "en": "crushing", "th": "บด" },
       "activityAliases": ["crushing", "บด"],
       "dualUseActivityAliases": ["บด"],
       "procedural": true,
@@ -967,6 +972,7 @@
         "chewing",
         "เคี้ยว"
       ],
+      "activityI18n": { "en": "chewing", "th": "เคี้ยว" },
       "activityAliases": ["chewing", "เคี้ยว"],
       "dualUseActivityAliases": ["เคี้ยว"],
       "procedural": true,
@@ -1011,6 +1017,7 @@
         "swallowing",
         "กลืน"
       ],
+      "activityI18n": { "en": "swallowing", "th": "กลืน" },
       "activityAliases": ["swallowing", "กลืน"],
       "dualUseActivityAliases": ["กลืน"],
       "procedural": true,
@@ -1283,6 +1290,7 @@
         "rotating",
         "สลับ"
       ],
+      "activityI18n": { "en": "rotating", "th": "สลับ" },
       "activityAliases": ["rotating", "สลับ"],
       "dualUseActivityAliases": ["สลับ"],
       "procedural": true,
@@ -1473,6 +1481,7 @@
         "use",
         "ใช้"
       ],
+      "activityI18n": { "en": "using", "th": "ใช้" },
       "activityAliases": ["using"],
       "procedural": false,
       "supportVerb": true,
@@ -1505,6 +1514,7 @@
         "ทาน",
         "ทานยา"
       ],
+      "activityI18n": { "en": "taking", "th": "รับประทาน" },
       "activityAliases": ["taking", "รับประทาน", "รับประทานยา", "กิน", "กินยา", "ทาน", "ทานยา"],
       "dualUseActivityAliases": ["รับประทาน", "รับประทานยา", "กิน", "กินยา", "ทาน", "ทานยา"],
       "procedural": false,
@@ -1549,6 +1559,7 @@
         "ดื่ม",
         "drinking"
       ],
+      "activityI18n": { "en": "drinking", "th": "ดื่ม" },
       "activityAliases": ["drinking", "ดื่ม"],
       "dualUseActivityAliases": ["ดื่ม"],
       "procedural": false,
@@ -1584,6 +1595,7 @@
         "หยอด",
         "หยอดยา"
       ],
+      "activityI18n": { "en": "instilling", "th": "หยอด" },
       "activityAliases": ["instilling", "หยอด", "หยอดยา"],
       "dualUseActivityAliases": ["หยอด", "หยอดยา"],
       "procedural": false,
@@ -1650,7 +1662,7 @@
         "พ่น",
         "พ่นยา"
       ],
-      "activityI18n": { "en": "spraying" },
+      "activityI18n": { "en": "spraying", "th": "พ่น" },
       "activityAliases": ["spraying", "พ่น", "พ่นยา"],
       "dualUseActivityAliases": ["พ่น", "พ่นยา"],
       "procedural": false,
@@ -1687,6 +1699,7 @@
         "สูดพ่น",
         "สูดพ่นยา"
       ],
+      "activityI18n": { "en": "inhaling", "th": "สูด" },
       "activityAliases": ["inhaling", "สูด", "สูดยา", "สูดพ่น", "สูดพ่นยา"],
       "dualUseActivityAliases": ["สูด", "สูดยา", "สูดพ่น", "สูดพ่นยา"],
       "procedural": false,
@@ -1728,7 +1741,7 @@
         "ฉีด",
         "ฉีดยา"
       ],
-      "activityI18n": { "en": "injecting" },
+      "activityI18n": { "en": "injecting", "th": "ฉีด" },
       "activityAliases": ["injecting", "ฉีด", "ฉีดยา"],
       "dualUseActivityAliases": ["ฉีด", "ฉีดยา"],
       "procedural": false,
@@ -1770,6 +1783,7 @@
         "เหน็บ",
         "เหน็บยา"
       ],
+      "activityI18n": { "en": "inserting", "th": "สอด" },
       "activityAliases": ["inserting", "สอด", "สอดยา", "เหน็บ", "เหน็บยา"],
       "dualUseActivityAliases": ["สอด", "สอดยา", "เหน็บ", "เหน็บยา"],
       "procedural": false,
@@ -2459,6 +2473,7 @@
         "wearing",
         "ติดไว้"
       ],
+      "activityI18n": { "en": "wearing", "th": "ติดไว้" },
       "activityAliases": ["wearing", "ติดไว้"],
       "dualUseActivityAliases": ["ติดไว้"],
       "procedural": true,
@@ -2748,6 +2763,7 @@
         "กินอาหาร",
         "รับประทานอาหาร"
       ],
+      "activityI18n": { "en": "eating", "th": "รับประทานอาหาร" },
       "activityAliases": ["eating", "ทานอาหาร", "กินอาหาร", "รับประทานอาหาร"],
       "dualUseActivityAliases": ["ทานอาหาร", "กินอาหาร", "รับประทานอาหาร"],
       "argumentParserConfig": { "implicitComplement": true },
@@ -2784,9 +2800,11 @@
       "aliases": [
         "place",
         "placing",
-        "put"
+        "put",
+        "การวาง"
       ],
-      "activityAliases": ["placing"],
+      "activityI18n": { "en": "placing", "th": "การวาง" },
+      "activityAliases": ["placing", "การวาง"],
       "procedural": false,
       "acceptsAmount": true,
       "definesDose": true,
@@ -2808,9 +2826,11 @@
         "nebulize",
         "nebulise",
         "nebulizing",
-        "nebulising"
+        "nebulising",
+        "การพ่นละอองยา"
       ],
-      "activityAliases": ["nebulizing", "nebulising"],
+      "activityI18n": { "en": "nebulizing", "th": "การพ่นละอองยา" },
+      "activityAliases": ["nebulizing", "nebulising", "การพ่นละอองยา"],
       "procedural": false,
       "acceptsAmount": true,
       "definesDose": true,

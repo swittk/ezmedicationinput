@@ -8,7 +8,7 @@ import type {sourceOccurrence} from "../../original-source";
 import {initialAction} from "../action/initial";
 import {forwardOpenHead,freshActionSlots} from "../action/slot-projection";
 import type {ClinicalAction} from "../action/terms";
-import {lexicalMeasuredHead,openHeadLayout,actionSlots,type HeadFacet} from "../action/certified-ports";
+import {lexicalMeasuredHead,openHeadLayout,actionSlots,type OpenHeadFacet} from "../action/certified-ports";
 import {clinicalFindingPort} from "../finding";
 import type {Indication} from "./meaning";
 type Physical=ReturnType<typeof sourceOccurrence>;
@@ -17,8 +17,7 @@ type Physical=ReturnType<typeof sourceOccurrence>;
 const surfaces=lexicalVocabulary(SYMPTOM_ADJUSTMENT_BASIS_SURFACES,v=>v,tokenText<LexToken>("lower"));
 export const adjustmentBasis=boundedPort<{},Physical>("indication.original-adjustment-basis",{},declaredLexical(surfaces,{},lexRead("source"),{source:"occurrence"}));
 const qualified=boundedPort<{},Indication>("indication.adjustment-finding",{});
-type Original=Omit<HeadFacet,"adjustment"|"courseOperator"|"procedureObject">;
-const adjusted=boundedPort<Original,{action:ClinicalAction;need:Indication}>("indication.authored-change",openHeadLayout);
+const adjusted=boundedPort<OpenHeadFacet,{action:ClinicalAction;need:Indication}>("indication.authored-change",openHeadLayout);
 export function adjustIndication(out:Port<{},Indication>){return [
  deriveBinary({id:"indication.adjustment-basis",left:adjustmentBasis,right:clinicalFindingPort,out:qualified,assign:{},selectedInputs:"both",
    realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},finding:r.value})}),

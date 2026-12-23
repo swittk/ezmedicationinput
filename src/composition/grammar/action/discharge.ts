@@ -18,7 +18,7 @@ export const openRules=[
 export const quantity=field(nominalPort,"quantity",n=>!!n.dose);
 export const anatomy=field(nominalPort,"anatomy",n=>!!n.site);
 export function discharge(o:Open,n:LocalNominal,role:Role) {
-  const a=o.action,arg=n.argument,original=a.frame,span={start:original.span.start,end:n.source.range.end};
+  const a=o.action,arg=n.argument,original=a.frame,span={start:Math.min(original.span.start,n.source.range.start),end:Math.max(original.span.end,n.source.range.end)};
   const selected:AdviceArgument=role===arg.role?arg:{...arg,role};
   const frame=preserveSelectedActionOrigin(original,{...original,args:[...original.args,selected],span,sourceText:n.source.input.slice(span.start,span.end)});
   const dose=a.amount,b=dose?.actionBinding;
