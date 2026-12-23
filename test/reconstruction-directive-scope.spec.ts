@@ -99,6 +99,31 @@ describe("authored signed scope at the public boundary",()=>{
       }
     }
   });
+  it.each(["or","and"])("one original prohibitive operator licenses its unmarked %s conjunct without inventing a second source operator",op=>{
+    const source="If dizzy, do not crush "+op+" chew. Take 1 tablet at noon.",p=parseSig(source);
+    for(const locale of ["raw","en","th"] as const){
+      const parsed=locale==="raw"?p:parseSig(formatSig(p.meta.canonical.course!,"long",{locale,realizationMode:"normalized"}),{locale});
+      for(const v of views(parsed)){
+        const rows=importCanonicalCourse(JSON.parse(JSON.stringify(v))).stages.flatMap(s=>s.administrations);
+        const gs=rows.flatMap(r=>r.syntax?.instructionGraph?[r.syntax.instructionGraph]:[]);
+        const operators=gs.flatMap(g=>g.actions).filter(a=>a.polarity===AdvicePolarity.Negate);
+        expect(operators.map(a=>a.predicate.lemma)).toEqual(["crush","chew"]);
+        if(locale==="raw")expect(operators.map(a=>a.polaritySource)).toEqual([undefined,"shared"]);
+        const guarded=gs.flatMap(g=>(g.relations??[]).filter(e=>e.kind==="if").map(e=>g.actions[e.toActionIndex].authoredOccurrenceId));
+        expect(guarded).toEqual(operators.map(a=>a.authoredOccurrenceId));
+        expect(calculateTotalUnits({...time,dosage:v,durationValue:7,durationUnit:"d"}).totalUnits).toBe(7);
+      }
+    }
+  });
+  it("keeps a bare list negative across an overt coordinator, but never across an independent full stop",()=>{
+    const s="Do not crush, chew or dissolve. Take 1 tablet daily.";
+    const rows=course(s).stages.flatMap(r=>r.administrations);
+    const neg=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).filter(a=>a.polarity===AdvicePolarity.Negate);
+    expect(neg.map(a=>[a.predicate.lemma,a.polaritySource])).toEqual([["crush",undefined],["chew","shared"],["dissolve","shared"]]);
+    const stop=course("Do not crush. Chew. Take 1 tablet daily.").stages.flatMap(r=>r.administrations);
+    expect(stop.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).filter(a=>a.polarity===AdvicePolarity.Negate).map(a=>a.predicate.lemma)).toEqual(["crush"]);
+    expect(stop.some(r=>r.method?.text?.toLowerCase()==="chew" || r.syntax?.instructionGraph?.actions.some(a=>a.predicate.lemma==="chew"&&!a.polarity))).toBe(true);
+  });
   it.each([
     ["If dizzy, do not crush, take 1 capsule at bedtime.",["crush:404640003"],7],
     ["Take 1 capsule at bedtime, if dizzy, do not crush.",["crush:404640003"],7],

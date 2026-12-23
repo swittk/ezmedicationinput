@@ -55,6 +55,13 @@ function markNegative(m:NegativeOperator,a:ClinicalAction):SignedAction {
   }
   return {...directiveReading(a,m.occurrence,m.range.start),frame};
 }
+/** A syntactically bound bare conjunct keeps its own source frame and every
+ * argument. Only directive polarity is shared with the original overt marker. */
+export function inheritOperator(witness:object,a:ClinicalAction):SignedAction {
+  const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,
+    force:AdviceForce.Warning,polarity:AdvicePolarity.Negate,polaritySource:"shared"});
+  return {...directiveReading(a,witness,a.frame.span.start),frame};
+}
 const originalOwner=[same(head,director),same(head,holder),same(head,doseOwner)];
 
 export function directiveReading(a:ClinicalAction,operator:object,start:number):SignedAction {
