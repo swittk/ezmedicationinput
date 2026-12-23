@@ -40,12 +40,13 @@ it("publishes a period independent of its numerator",()=>{
 
 import {parseSig,nextDueDoses,calculateTotalUnits,toFhirR5Dosages,formatSig} from "../../src";
 it.each([["Take 1 tablet at noon",2,12],["Take 1 tablet every 8 hours",6,0],["Take 1 tablet twice every 24 hours",4,9],
- ["Take 1 tablet at 8:00 pm",2,20]] as const)("strict public projection and independently tokenized Thai normalized wording: %s",(s,supply,_hour)=>{
+ ["Take 1 tablet at 8:00 pm",2,20]] as const)("strict public projection and independently tokenized English/Thai normalized wording: %s",(s,supply,_hour)=>{
  const p=parseSig(s),e={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:4};
  const due=nextDueDoses(p.meta.canonical.course!,e);expect(due.length).toBeGreaterThan(0);
  for(const raw of [p.meta.canonical.course,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)]){
    const d=JSON.parse(JSON.stringify(raw));expect(calculateTotalUnits({...e,dosage:d}).totalUnits).toBe(supply);expect(nextDueDoses(d,e)).toEqual(due);
-   const cold=parseSig(formatSig(d,"long",{locale:"th",realizationMode:"normalized"}),{locale:"th"});expect(cold.meta.leftoverText).toBeFalsy();
-   expect(calculateTotalUnits({...e,dosage:cold.fhirNext}).totalUnits).toBe(supply);expect(nextDueDoses(cold.fhirNext,e)).toEqual(due);
+   for(const locale of ["en","th"] as const){
+   const cold=parseSig(formatSig(d,"long",{locale,realizationMode:"normalized"}),{locale});expect(cold.meta.leftoverText).toBeFalsy();
+   expect(calculateTotalUnits({...e,dosage:cold.fhirNext}).totalUnits).toBe(supply);expect(nextDueDoses(cold.fhirNext,e)).toEqual(due); }
  }
 });

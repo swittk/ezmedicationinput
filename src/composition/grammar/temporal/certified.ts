@@ -5,7 +5,7 @@ import {agree,is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
 import type {CompositionMember} from "../../domain";
-import {measuredMemberPort} from "../action/certified";
+import {measuredMemberPort,negativeLicense,ownerOccurrence,type MeasuredFrontier} from "../action/certified";
 import {sourceOf} from "../action/head-source";
 import type {Source as SourceOf} from "../action/terms";
 import {normalizeTokenLower,parseClockToken,MERIDIEM_TOKENS,eventTimingExpressionAt,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
@@ -43,9 +43,9 @@ const measuredDuration=boundedPort<Pick<Period,"precision">,TimeValue>("time.mea
 const count=boundedPort<Single,NumberValue>("time.frequency-numerator",{original:yes});
 export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:period,precision});
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});
-export interface TimedFrontier{readonly kind:"measured";readonly before:true;readonly after:true;readonly timing:TK}
+export interface TimedFrontier extends MeasuredFrontier{readonly timing:TK}
 export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{
- kind:oneOf("measured"),before:yes,after:yes,timing:kinds});
+ kind:oneOf("measured"),before:yes,after:yes,owner:ownerOccurrence,negative:negativeLicense,timing:kinds});
 function time(source:SourceOf,s:HpsgScheduleFeature,clock?:string):TimeValue{
  const range=source.range,schedule={...s,sourceRanges:[range]};return {range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
   ...(clock?{daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,normalized:clock,span:range,text:source.text}}]}:{})};
@@ -124,9 +124,9 @@ export const certifiedTemporalGrammar:GrammarFamily={
   deriveBinary({id:"time.period-with-frequency",left:periodPort,right:count,out:certifiedTimePort,assign:{kind:literal("cadence")},
    realize:(_f,t,n)=>frequency(n.value,t.value,false)}),
   deriveBinary({id:"time.positive-holder-postposed",left:measuredMemberPort,right:certifiedTimePort,out:timedMeasuredMemberPort,
-   leftRequires:[is(slot(measuredMemberPort,"after"),true)],assign:{kind:fromLeft("kind"),before:fromLeft("before"),after:fromLeft("after"),timing:fromRight("kind")},
+   leftRequires:[is(slot(measuredMemberPort,"after"),true)],assign:{kind:fromLeft("kind"),before:fromLeft("before"),after:fromLeft("after"),owner:fromLeft("owner"),negative:fromLeft("negative"),timing:fromRight("kind")},
    realize:(_f,m,t)=>realizeOwnedTime(m.value,t.value,m.value.administration!.owner,"administration")}),
   deriveBinary({id:"time.positive-holder-fronted",left:certifiedTimePort,right:measuredMemberPort,out:timedMeasuredMemberPort,
-   rightRequires:[is(slot(measuredMemberPort,"before"),true)],assign:{kind:fromRight("kind"),before:fromRight("before"),after:fromRight("after"),timing:fromLeft("kind")},
+   rightRequires:[is(slot(measuredMemberPort,"before"),true)],assign:{kind:fromRight("kind"),before:fromRight("before"),after:fromRight("after"),owner:fromRight("owner"),negative:fromRight("negative"),timing:fromLeft("kind")},
    realize:(_f,t,m)=>realizeOwnedTime(m.value,t.value,m.value.administration!.owner,"administration")})
  ]};
