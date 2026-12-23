@@ -30,6 +30,7 @@ export type OriginalNumber = {readonly positive:boolean;readonly integral:"yes"|
 
 export interface LexToken {
   /** Original positive numeric positions; no Event or frequency supplied at this lexical boundary. */
+  originalUnitQuotient?: import("./quantity-quotient").CompactUnitQuotient;
   originalDoseUnit?: OriginalDoseUnit;
   dottedDoseUnit?: OriginalDoseUnit;
   originalNumber?: OriginalNumber;
