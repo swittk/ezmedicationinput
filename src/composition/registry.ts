@@ -1,3 +1,4 @@
+import {uncodedSentenceGrammar} from "./grammar/program/opaque";
 import {magnitudeGrammar} from "./grammar/quantity/magnitude";
 import {dimensionalGrammar} from "./grammar/dimensional/certified";
 import {certifiedAnatomyGrammar} from "./grammar/anatomy/certified";
