@@ -20112,14 +20112,23 @@ function resolvedReplacementPrograms(context: HpsgClauseContext, starts: Lexical
 
 /** A restriction is one original local weekday daughter, not a day
  * inferred from selected times or from an adjacent instruction. */
-function selectedLocalWeekdayExclusion(sign: HpsgSign) {
+function selectedLocalCalendarExclusion(sign: HpsgSign, context?: HpsgClauseContext) {
   const restriction = sign.synsem.cont.clinicalAdjunct, range = restriction?.localRanges[0];
-  if (sign.type === "clinical-adjunct-sign" && restriction?.excludedWeekdays?.length &&
-      !restriction.excludedDates?.length && !restriction.condition && !restriction.conditionTarget && !restriction.unresolved &&
+  if (sign.type === "clinical-adjunct-sign" &&
+      (restriction?.excludedWeekdays?.length || restriction?.excludedDates?.length) && !restriction.condition && !restriction.conditionTarget && !restriction.unresolved &&
       !restriction.withholding && restriction.localRanges.length === 1 && range?.start === sign.tokens[0].sourceStart &&
-      range.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+      (range.end === sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        // The provider may own the gap before a following coordinator.
+        // No part of either neighboring token belongs to this occurrence.
+        context && range.end >= sign.tokens[sign.tokens.length - 1].sourceEnd &&
+          range.end <= (context.tokens[sign.span.end]?.sourceStart ?? context.state.input.length)) &&
       restriction.evidence.length === 1 && restriction.evidence[0].kind === "calendar-exclusion" &&
       sign.consumedTokenIndices.length === sign.span.end - sign.span.start) return restriction;
+}
+
+function selectedLocalWeekdayExclusion(sign: HpsgSign) {
+  const restriction = selectedLocalCalendarExclusion(sign);
+  if (restriction?.excludedWeekdays?.length && !restriction.excludedDates?.length) return restriction;
 }
 
 /** A provider's whole nominal can be shared by two quantified governors.
@@ -25018,6 +25027,125 @@ function selectedClockWeekdayChoice(context: HpsgClauseContext, starts: LexicalB
   return proof;
 }
 
+/** Local calendar adjuncts are original signed daughters of each timed
+ * position. A conjunction inside an exclusion belongs to its selected
+ * provider span; only a connector between two complete positions links
+ * administrations. The installed rules still own ellipsis and course scope. */
+function restrictedPositionProgram(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, stop: number) {
+  const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+  const frame = method?.synsem.valence.instructionActions?.[0];
+  if (!method || !frame || frame.polarity || frame.modality) return;
+  const restrictions: HpsgSign[] = [];
+  for (let i = method.span.end; i < stop; i++) {
+    const sign = sole(starts[i], s => !s.warnings?.length && !!selectedLocalCalendarExclusion(s, context));
+    if (sign && sign.span.end <= stop) { restrictions.push(sign); i = sign.span.end - 1; }
+  }
+  if (!restrictions.length) return;
+  const measureMarker = sole(starts[method.span.end], s => s.type === "connector-sign" &&
+    !s.synsem.cont.coordinationMarker && !s.synsem.cont.instructionRelationMarkers && !s.warnings?.length);
+  const entered = measureMarker ? registeredNativeDaughter(UNIFY_ADJACENT, context, method, measureMarker) : method;
+  const amount = sole(starts[measureMarker?.span.end ?? method.span.end],
+    s => s.type === "dose-sign" && s.synsem.head.dose?.actionBinding?.frame === frame);
+  const host = entered && amount && witnessedSentenceAmount(context, entered, amount, selectedActionOrigin(frame), false);
+  const binding = host?.synsem.head.dose?.actionBinding;
+  if (!host || !binding || binding.preparation) return;
+  let program: HpsgSign | undefined, prev: HpsgSign | undefined;
+  for (const restriction of restrictions) {
+    const edge = prev && sole(starts[prev.span.end], s => s.type === "connector-sign" &&
+      s.synsem.cont.coordinationMarker?.coordination === "conjunction" && !s.synsem.cont.coordinationMarker.implicit);
+    if (prev && !edge) return;
+    const begin = edge?.span.end ?? host.span.end, end = restriction.span.start;
+    if (begin >= end) return;
+    let point: HpsgSign | undefined, rival = false;
+    const receive = (sign: HpsgSign) => {
+      if (sign.span.end > end) return false;
+      const schedule = sign.synsem.head.schedule;
+      if (!(schedule?.when?.length || schedule?.timeOfDay?.length) || sign.synsem.valence.instructionActions?.length ||
+          schedule.eventAlternatives?.length || sign.synsem.cont.coordinationMarker || sign.warnings?.length) return false;
+      const timed = prev ? sign : registeredNativeDaughter(UNIFY_ADJACENT, context, host, sign);
+      let bound = timed;
+      if (bound && bound.span.end < end) {
+        const days = governedWeekdays(starts, bound.span.end, end);
+        if (days) {
+          const governed = governedWeekdayOperand(context, starts, bound.span.end, days.last, UNIFY_ADJACENT);
+          if (governed) bound = registeredNativeDaughter(UNIFY_ADJACENT, context, bound, governed);
+        }
+      }
+      const full = bound && (bound.span.end === end ? bound : completeLocalSchedule(context, starts, bound, end));
+      const result = full && registeredNativeDaughter(UNIFY_ADJACENT, context, full, restriction);
+      if (!result || !full || full.span.end !== end || result.synsem.cont.utterance || result.synsem.head.dose?.actionBinding !== full.synsem.head.dose?.actionBinding ||
+          !equalStructuredValues(result.synsem.cont.clinicalAdjunct, restriction.synsem.cont.clinicalAdjunct)) return false;
+      if (point && !equalSynsemMeaning(point.synsem, result.synsem)) return rival = true;
+      if (!point || result.score > point.score) point = result;
+      return false;
+    };
+    localScheduleDaughters(context, starts, begin, end, source => {
+      if (source.type === "event-complement-phrase" && source.span.end < end) {
+        let quantified = false;
+        for (const { sign: amount } of starts[source.span.end] ?? []) {
+          if (amount?.type !== "event-measure-sign" || amount.span.end > end) continue;
+          const event = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, source, amount);
+          if (!event?.synsem.cont.eventSelections?.[0]?.daughters.some(d => d.quantity ===
+              (amount.synsem.cont.eventSyntax?.kind === "measure" ? amount.synsem.cont.eventSyntax.quantity : undefined))) continue;
+          quantified = true;
+          receive(event);
+        }
+        if (quantified) return rival;
+      }
+      return receive(source);
+    });
+    for (const { sign } of starts[begin] ?? []) if (sign?.type === "event-measure-sign") {
+      const origin = displacedTime(starts, begin, sign);
+      const event = origin && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, origin.modifier, origin.phrase);
+      if (event) receive(event);
+    }
+    if (!point && !prev && !rival) {
+      const full = completeLocalSchedule(context, starts, host, end, true);
+      const schedule = full?.synsem.head.schedule;
+      if (full && full.span.end === end && (schedule?.when?.length || schedule?.timeOfDay?.length) &&
+          full.synsem.head.dose?.actionBinding?.argument === binding.argument)
+        point = registeredNativeDaughter(UNIFY_ADJACENT, context, full, restriction);
+    }
+    if (rival || !point) return;
+    if (restriction === restrictions[restrictions.length - 1] && point.span.end < stop) {
+      const finished = completeLocalSchedule(context, starts, point, stop);
+      if (!finished) return;
+      point = finished;
+    }
+    program = program && edge ? joinMeasuredChoice(context, program, edge, point) : point;
+    if (!program) return;
+    prev = restriction;
+  }
+  if (!program || !prev) return;
+  if (program.span.start !== start || program.span.end !== stop || program.consumedTokenIndices.length !== stop - start ||
+      program.warnings?.length || program.synsem.cont.utterance?.pending) return;
+  const rows = program.synsem.cont.utterance?.members ?? [{ synsem: program.synsem }];
+  if (rows.length !== restrictions.length) return;
+  for (let i = 0; i < rows.length; i++) {
+    const { head, cont } = rows[i].synsem, source = restrictions[i].synsem.cont.clinicalAdjunct;
+    if (head.dose?.actionBinding?.argument !== binding.argument ||
+        !equalStructuredValues(cont.clinicalAdjunct?.excludedDates, source?.excludedDates) ||
+        !equalStructuredValues(cont.clinicalAdjunct?.excludedWeekdays, source?.excludedWeekdays)) return;
+  }
+  return program;
+}
+
+function restrictedPositionPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const marks = authoredSentenceDelimiters(context, starts, true, true, false, undefined, undefined,
+    (_begin, at) => !!starts[at + 1]?.some(row => row.sign?.type === "method-sign")) ?? [];
+  const last = marks[marks.length - 1]?.span.end === context.limit ? marks.pop() : undefined;
+  let start = 0;
+  const groups: HpsgSign[] = [];
+  for (let i = 0; i <= marks.length; i++) {
+    const end = marks[i]?.span.start ?? last?.span.start ?? context.limit;
+    const local = restrictedPositionProgram(context, starts, start, end);
+    if (!local) return;
+    groups.push(local);
+    start = marks[i]?.span.end ?? end;
+  }
+  return foldGroundedSentencePrograms(context, groups, marks, true, last);
+}
+
 function groundedWeekdayExclusionPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
   if (!context.clinicalCache.explicitConjunction) return;
   const groups: HpsgSign[] = [], markers: HpsgSign[] = [];
@@ -27776,6 +27904,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (clockRestrictions) return clockRestrictions;
   const window = groundedStandingWindows(context, starts);
   if (window) return window;
+  const localRestrictions = restrictedPositionPrograms(context, starts);
+  if (localRestrictions) return localRestrictions;
   const weekdays = groundedWeekdayExclusionPrograms(context, starts);
   if (weekdays) return weekdays;
   const headedTime = groundedHeadedTimePrograms(context, starts);

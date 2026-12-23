@@ -43,13 +43,16 @@ export function calendarExclusionOwnsWeekdayDisplay(clause: CanonicalSigClause):
   const schedule = clause.schedule, days = schedule?.dayOfWeek;
   const excluded = clause.clinicalAdjuncts?.excludedWeekdays;
   if (!schedule || !days?.length || !excluded?.length || schedule.weekdayOrdinal !== undefined) return false;
-  // Unqualified clocks recur on each eligible civil day. A typed period or
-  // cadence still owns its weekday positions independently of the exclusion.
-  const implicitClocks = Boolean(schedule.timeOfDay?.length) && !schedule.when?.length &&
-    schedule.frequency === undefined &&
-    schedule.frequencyMax === undefined && schedule.period === undefined && schedule.periodMax === undefined &&
-    schedule.periodUnit === undefined && schedule.timingCode === undefined && schedule.timingText === undefined;
-  if (!implicitClocks && (schedule.periodUnit !== FhirPeriodUnit.Day || (schedule.period ?? 1) !== 1 ||
+  // An actual daily event (including a displaced meal) has the same
+  // civil-day domain as an unqualified clock. A different period, or a
+  // named activity without daily positions, still needs the positive days.
+  const dailyPosition = schedule.when?.length ? namedDailyEventCount(schedule.when) :
+    schedule.timeOfDay?.length;
+  const implicitDaily = !!dailyPosition && schedule.frequency === undefined &&
+    schedule.frequencyMax === undefined && (schedule.period === undefined || schedule.period === 1) &&
+    schedule.periodMax === undefined && (schedule.periodUnit === undefined || schedule.periodUnit === FhirPeriodUnit.Day) &&
+    schedule.timingCode === undefined && schedule.timingText === undefined && !schedule.eventAlternatives?.length;
+  if (!implicitDaily && (schedule.periodUnit !== FhirPeriodUnit.Day || (schedule.period ?? 1) !== 1 ||
       (schedule.periodMax ?? 1) !== 1 || !(schedule.frequency && schedule.frequency > 0))) return false;
   const allowedSet = new Set(days), excludedSet = new Set(excluded);
   return allowedSet.size + excludedSet.size === 7 &&

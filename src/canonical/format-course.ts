@@ -2281,6 +2281,12 @@ export function formatCanonicalCourse(
       }
     }
     let carriedStageStart = false;
+    const sameWindow = !customFormatter && style === "long" && options?.realizationMode === "normalized" &&
+      !cycleStart && !oneOrCourse.cycleInterval && oneOrCourse.cycleCount === undefined && !oneOrCourse.cycleCountUnresolved &&
+      !oneOrCourse.trackCycles?.length && oneOrCourse.stages.length === 1 && !step.start && !datedStart && !datedEnd &&
+      step.end?.anchor === "treatment-start" && step.count === undefined && !step.countUnresolved &&
+      endDays !== undefined && endDays > 0 && step.administrations.length > 1 && commonCourseDays(step) === endDays;
+    let renderedWindowMembers = 0;
     let rendered = formatCourseChoices(
       step.administrations,
       (component, sharedCountAlreadyDisplayed) => {
@@ -2638,6 +2644,13 @@ export function formatCanonicalCourse(
             if (opening) memberTiming += " (" + opening + ")";
             if (closing && closing !== opening) memberTiming += " (" + closing + ")";
           }
+          // Only the actual long-form renderer can establish that a single
+          // stage's finite window was already stated on each concurrent dose.
+          if (sameWindow && style === "long" && body && !memberTiming && !component.choice && !component.delayMinutes &&
+              !component.qualifiedDelay && !component.anchoredLength && !component.phasePredecessors?.length &&
+              !component.onsetReference && component.onsetDays === undefined && !component.cycleDays &&
+              !hasOffsets && !component.schedule?.explicitEvents?.length && display.schedule?.recurrence?.courseLength === length)
+            renderedWindowMembers++;
           return memberTiming ? memberTiming + ": " + body : body;
         };
         const rendered = formatCanonicalClause(clause, style, environment.localization, options, nativeDefault);
@@ -2687,7 +2700,7 @@ export function formatCanonicalCourse(
     if (localAllowance?.sharedPreambles.length)
       rendered = localAllowance.sharedPreambles.join(" ") + " " + rendered;
     const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment,
-      cycleStart, customFormatter, contextualSequence, carriedStageStart);
+      cycleStart, customFormatter, contextualSequence, carriedStageStart || renderedWindowMembers === step.administrations.length && renderedWindowMembers > 0);
     if (scoped) stages.push(contextualSequence && stages.length
       ? words.sequentialPhase!(scoped, style, generatedPrimary) : scoped);
   }

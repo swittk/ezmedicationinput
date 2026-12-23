@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const start = "2026-12-05T00:00:00+07:00";
 const query = { orderedAt: start, from: start, timeZone: "Asia/Bangkok", limit: 12,
@@ -71,5 +71,31 @@ it("keeps the last weekday on its own measured dose when an exception follows", 
       [first, "10T18:30"].map(point => "2026-12-" + point + ":00+07:00"));
     expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 3, unit: "tab" });
+  }
+});
+
+it("reparses each member's normalized calendar, time, and dose without adding a phase", () => {
+  const carriers = (source: string) => {
+    const p = parseSig(source);
+    const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+    return [p.meta.canonical.course!, clone(toFhirR5Dosages(p.fhir, p.course)),
+      clone(p.fhirNext), clone(toFhirR5Dosages(clone(p.fhirNext)))];
+  };
+  const deadline = { ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  const cases: [string, string[]][] = [
+    ["Take 1 tablet 30 minutes before breakfast except 2026-12-05 and with dinner except Sunday for 2 days",
+      ["05T18:30", "06T07:30"]],
+    ["Take 1 tablet at 08:00 except 2026-12-05 and 2026-12-06 for 7 days",
+      ["07T08:00", "08T08:00", "09T08:00", "10T08:00", "11T08:00"]]
+  ];
+  for (const [source, times] of cases) {
+    const labels = new Set<string>();
+    for (const view of carriers(source)) for (const locale of ["en", "th"] as const)
+      labels.add(formatSig(view, "long", { locale, realizationMode: "normalized" }));
+    for (const label of labels) for (const fresh of carriers(label)) {
+      expect(nextDueDosesDetailed(fresh, query).map(d => [d.time, d.administration.amounts?.[0]?.quantity?.value]))
+        .toEqual(times.map(time => ["2026-12-" + time + ":00+07:00", 1]));
+      expect(calculateTotalUnits({ ...deadline, dosage: fresh })).toMatchObject({ totalUnits: times.length, unit: "tab" });
+    }
   }
 });
