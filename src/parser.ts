@@ -418,8 +418,15 @@ export function clauseProjectionPresentation(options?: ParseOptions, state?: Par
         } : condition), explicitProhibition, scope),
     renderSelectedInstruction: (frame: AdviceFrame, locale = "en", useAdviceWording = true) =>
       realizeSelectedInstructionAction(argumentWording.frame(frame), locale, undefined, useAdviceWording),
-    renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => realizeAdviceFramesText([argumentWording.frame(frame)], "en",
-      argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel }),
+    renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => {
+      const selected = argumentWording.frame(frame);
+      // Amount and its Time modifiers are not alternatives of a generic
+      // argument list. Let the selected Action renderer realize its valence.
+      if (argumentLabel === undefined && selected.args.some(a => a.role === "amount" && a.quantity) &&
+          selected.args.some(a => a.role === "time"))
+        return realizeSelectedInstructionAction(selected, "en");
+      return realizeAdviceFramesText([selected], "en", argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel });
+    },
     localizeSelectedSource: (text: string) => withMedicationSourceI18n(text, undefined, true),
     renderSelectedTime: (argument, locale) => {
       const selected = argumentWording.argument(argument);

@@ -266,3 +266,25 @@ it("still owns a definite guarded Monday exclusion on its measured target", () =
     });
   }
 });
+
+
+it("keeps both original weekday alternatives on the prohibition through normalized instruction lists", () => {
+  for (const [tail, expected] of [["on Mondays or Wednesdays", 7], ["on Mondays", 6]] as const) {
+    const source = "Take 1 tablet daily. No alcohol or taking 1 tablet daily " + tail + ".";
+    const original = parseSig(source);
+    const parses = [original, ...(["en", "th"] as const).map(locale =>
+      parseSig(formatSig(original.meta.canonical.course!, "long", { locale, realizationMode: "normalized" }), { locale }))];
+    for (const p of parses) for (const input of views(p)) {
+      const wire = JSON.parse(JSON.stringify(input));
+      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      const acts = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+      expect(acts.some(a => a.predicate.lemma === "drink" && a.polarity === "negate" ||
+        a.predicate.semanticClass === "avoidance")).toBe(true);
+      const taking = acts.find(a => a.predicate.lemma === "take" && a.polarity === "negate");
+      expect(taking?.args.some(a => a.role === "time" && /Monday|จันทร์/i.test(a.text))).toBe(true);
+      if (expected === 7) expect(taking?.args.some(a => a.role === "time" && /Wednesday|พุธ/i.test(a.text))).toBe(true);
+      expect(nextDueDoses(wire, query)[0]).toBe(expected === 7 ? "2027-01-04T08:00:00+00:00" : "2027-01-05T08:00:00+00:00");
+      expect(calculateTotalUnits({ dosage: wire, ...query, ...week }).totalUnits).toBe(expected);
+    }
+  }
+});

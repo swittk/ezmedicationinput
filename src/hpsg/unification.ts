@@ -5325,6 +5325,14 @@ export function procedureRecurrence(
       ? schedule.sourceRanges[0] : undefined;
 }
 
+/** Locale wording for a choice whose actual weekday daughters and OR
+ * were already selected. They are not a conjunction of exclusions. */
+function weekdayChoiceLabels(left: readonly string[], right: readonly string[]) {
+  return composeLocalizedRecords([weekdayListLabels(left),
+    { en: "or", ...ACTION_COORDINATION_CONNECTOR_I18N.or }, weekdayListLabels(right)],
+    (words, locale) => joinLocalizedTokens(locale, words));
+}
+
 function procedureDuration(
   schedule: HpsgScheduleFeature, span: TextRange, text: string, relation?: AdviceArgument["relation"]
 ): AdviceArgument {
@@ -6209,10 +6217,15 @@ function selectedActionCalendarDaughters(
       const text = context.sourceText?.(span.start, span.end) ??
         tokens.filter(token => span.start <= token.sourceStart && token.sourceEnd <= span.end)
           .map(token => token.original).join(" ");
+      const weekdayLabels = alternatives && link && weekdays && constraints?.length === 2 &&
+        constraints[0].value.dayOfWeek?.length && constraints[1].value.dayOfWeek?.length
+        ? weekdayChoiceLabels(constraints[0].value.dayOfWeek, constraints[1].value.dayOfWeek) : undefined;
       const labels = count && occurrenceCountLabels(count);
       const selected: AdviceArgument | undefined = count && labels
         ? { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true, quantity: { value: count },
           i18n: labels, normalized: labels.en }
+        : weekdayLabels ? { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true,
+            normalized: weekdayLabels.en, i18n: weekdayLabels }
         : timeRange ? selectedCadenceTimeArgument(calendar, span, action.args, text) : undefined;
       // A locale token can express a complete coded cadence with wording
       // different from its display label. Never translate an unowned suffix.
@@ -11402,9 +11415,7 @@ export function localPreparationSchedule(
     const groups: [string[], string[]] = [[], []];
     for (let i = 0; i < choice.days.length; i++)
       for (const day of choice.days[i].value.dayOfWeek!) groups[i < choice.split ? 0 : 1].push(day);
-    const labels = composeLocalizedRecords([weekdayListLabels(groups[0]),
-      { en: "or", ...ACTION_COORDINATION_CONNECTOR_I18N.or }, weekdayListLabels(groups[1])],
-      (words, locale) => joinLocalizedTokens(locale, words));
+    const labels = weekdayChoiceLabels(groups[0], groups[1]);
     const day: AdviceArgument = { role: AdviceArgumentRole.Time, span,
       text: sourceText(span.start, span.end), authoredPhrase: true, normalized: labels?.en, i18n: labels };
     const source = { start: owner.span.start, end: span.end };

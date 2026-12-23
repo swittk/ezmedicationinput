@@ -27476,7 +27476,11 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
       sign?.synsem.head.dose?.actionBinding?.preparation && !sign.synsem.head.dose.actionBinding.administration);
     const separateWarning = (frame: AdviceFrame) => frame.polarity === AdvicePolarity.Negate &&
       frame.force === AdviceForce.Warning && !!intrinsicActionDirective(frame)?.explicit;
-    if (!hasPostposedAuthoredText(context) && !groups?.size &&
+    // The same marked receiver can carry a fully selected unresolved
+    // calendar. A narrower initial weekday is not its dose exclusion.
+    const dayChoice = hasInteriorDirectiveBoundary(context) && starts.some(row =>
+      row?.some(({ sign }) => authoredSignedCadenceMarker(sign)));
+    if (!dayChoice && !hasPostposedAuthoredText(context) && !groups?.size &&
         (!hasInteriorDirectiveBoundary(context) ||
           !prepareInstructionCandidates(context).actions.some(({ frame }) =>
             literalWarning(frame) || !!directAvoidanceNominal(frame) || startsPreparation && separateWarning(frame)))) return;
@@ -27577,8 +27581,9 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
       if (!group) while (to < end && !boundaryAt(to)) to++;
       const prohibition = selectedAuthoredProhibitionAt(context, marker.span.end);
       const authoredBody = prohibition?.span.end === to ? prohibition : undefined;
-      let body = group ?? authoredBody ?? local(marker.span.end, to);
-      if (group || authoredBody) carriedAuthoredAdvice = true;
+      const days = !group && dayChoice ? localSignedWeekdayChoice(context, starts, marker.span.end, to, marker) : undefined;
+      let body = group ?? days ?? authoredBody ?? local(marker.span.end, to);
+      if (group || days || authoredBody) carriedAuthoredAdvice = true;
       if (!body) body = localScoped(marker.span.end, to, marker);
       if (!body) return;
       carriedAuthoredAdvice ||= !!body.synsem.valence.instructionActions?.some(frame =>
