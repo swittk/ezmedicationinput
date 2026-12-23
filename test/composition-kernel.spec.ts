@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { port, unary, binary, lexeme, compileGrammar } from "../src/composition/kernel";
+import { port, recordPort, field, is, same, present, agree, unary, binary, lexeme, compileGrammar } from "../src/composition/kernel";
 
 describe("installed typed composition rules", () => {
   it("lets every complete registered deduction compete, independently of installation order", () => {
@@ -51,4 +51,42 @@ describe("installed typed composition rules", () => {
       expect(c.best(program)?.score).toBe(0);
     }
   });
+});
+
+it("uses registered feature equations for admission and postings rather than rechecking them in apply", () => {
+  type D = {head:object; directive:object; negative:boolean};
+  const signed=recordPort<D>("signed",{head:true,directive:true,negative:true});
+  const host=recordPort<{head:object}>("host",{head:true}), out=port<string>("accepted",String);
+  const sx=field(signed,"head",s=>s.head), dx=field(signed,"directive",s=>s.directive),
+    neg=field(signed,"negative",s=>s.negative), hx=field(host,"head",s=>s.head);
+  let invocations=0;const rule=binary({id:"signed-owner",left:signed,right:host,out,
+    leftRequires:[is(neg,true),same(sx,dx),present(dx)],unify:[agree(dx,hx)],
+    apply(){invocations++;return "accepted";}});
+  const owner={}, other={};
+  const rows=[lexeme(signed,0,1,{head:owner,directive:owner,negative:true},{}),
+    lexeme(signed,0,1,{head:owner,directive:other,negative:true},{}),
+    lexeme(signed,0,1,{head:owner,directive:owner,negative:false},{}),
+    lexeme(host,1,2,{head:other},{}),lexeme(host,1,2,{head:owner},{})];
+  const c=compileGrammar({lexicalPorts:[signed,host],phraseRules:[rule]}).parse(2,rows);
+  expect([c.metrics.binaryAttempts,invocations,c.best(out)?.value]).toEqual([1,1,"accepted"]);
+});
+
+it("cannot lose a later legal continuation when a derived opaque carrier proposed a lossy key", () => {
+  const seed=port<{owner:object}>("seed",v=>[v.owner]),opaque=port<{owner:object}>("opaque",()=>"same");
+  const tail=port<object>("tail",()=>""),out=port<string>("out",String),wanted={},other={};
+  const parents=unary({id:"owner",input:seed,out:opaque,apply:s=>({owner:s.value.owner})});
+  const attach=binary({id:"late",left:opaque,right:tail,out,apply:(l,r)=>l.value.owner===r.value?"attached":undefined});
+  const result=compileGrammar({lexicalPorts:[seed,tail],phraseRules:[parents,attach]}).parse(2,[
+    lexeme(seed,0,1,{owner:other},{},8),lexeme(seed,0,1,{owner:wanted},{}),lexeme(tail,1,2,wanted,{})]);
+  expect(result.at(opaque,0,1)).toHaveLength(2); expect(result.best(out)?.value).toBe("attached");
+});
+
+it("interns complete declared records, never undeclared fields or original nested owners", () => {
+  const leaf=port<number>("n",String),rec=recordPort<{n:number;origin:object}>("r",{origin:true,n:true}),owner={};
+  const a=unary({id:"a",input:leaf,out:rec,apply:x=>({n:x.value,origin:owner})}),
+    b=unary({id:"b",input:leaf,out:rec,apply:x=>({n:x.value,origin:owner})});
+  const result=compileGrammar({lexicalPorts:[leaf],phraseRules:[a,b]}).parse(1,[lexeme(leaf,0,1,1,{})]);
+  expect(result.at(rec,0,1)).toHaveLength(1);expect(result.best(rec)?.value.origin).toBe(owner);
+  const invalid=unary({id:"bad",input:leaf,out:rec,apply:x=>({n:x.value,origin:owner,hidden:"ownership"})});
+  expect(()=>compileGrammar({lexicalPorts:[leaf],phraseRules:[invalid]}).parse(1,[lexeme(leaf,0,1,1,{})])).toThrow(/Undeclared record slot/);
 });
