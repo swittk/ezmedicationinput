@@ -52,12 +52,6 @@ export function selectedPreparationVehicle(action: AdviceFrame, amountEnd: numbe
   if (extent === action.span.end) return selected;
 }
 
-/** The independently selected affirmative command and a permission share
- * the same original medication and meal argument evidence. */
-export function mealCounselAction(action: AdviceFrame): boolean {
-  return !action.modality && !action.polarity && action.force === AdviceForce.Sequence && sameMedicationMeal(action);
-}
-
 /** A permission offers an action; it does not require a change to a regimen. */
 export function permissiveAction(action: AdviceFrame): boolean {
   if (action.polarity === AdvicePolarity.Negate) return false;
@@ -68,21 +62,6 @@ export function permissiveAction(action: AdviceFrame): boolean {
     case AdviceModality.Could: return true;
     default: return false;
   }
-}
-
-/** This Action's sole qualifier is WITH the meal; an optional direct
- * Object refers to the same medicine, not to a separately selected drug,
- * procedure Site, material, opaque Object or another timing. */
-export function sameMedicationMeal(action: AdviceFrame): boolean {
-  if (action.predicate.semanticClass !== "administration" || !action.args.length || action.args.length > 2) return false;
-  let meal = false;
-  for (const argument of action.args) {
-    if (argument.role === AdviceArgumentRole.Object && registeredMedicationMaterialReference(argument)) continue;
-    if (meal || argument.role !== AdviceArgumentRole.Time || argument.relation !== AdviceRelation.With ||
-        argumentEventTiming(argument) !== EventTiming.Meal) return false;
-    meal = true;
-  }
-  return meal;
 }
 
 /** The registered separable operation has already selected an elapsed
@@ -113,58 +92,11 @@ export function affirmativeProcedure(frame: AdviceFrame, definition?: Medication
     frame.predicate.semanticClass !== "withhold-administration";
 }
 
-/** A procedure can close on its own clock, registered Event or selected object
- * duration. Both chart receivers use the original frame, not its wording. */
-export function closedProcedureTimeFrame(action: AdviceFrame, options?: ParseOptions): boolean {
-  const range = action.span;
-  const def = frameActionDefinition(action, options);
-  if (!def || !affirmativeProcedure(action, def) || def.definesDose || def.primaryAdministrationHead || !action.args.length)
-    return false;
-  let localTime = false, duration = false;
-  for (let i = 0; i < action.args.length; i++) {
-    const arg = action.args[i];
-    if (!arg.span || arg.span.start < range.start || arg.span.end > range.end ||
-        arg.role === AdviceArgumentRole.Amount || arg.medicationReferenceI18n || arg.administrationSiteReference)
-      return false;
-    if (arg.role === AdviceArgumentRole.Duration && arg.quantity) duration = true;
-    else if (arg.role === AdviceArgumentRole.Time &&
-        (argumentEventTiming(arg) || isClockTimeArgument(arg) || arg.authoredPhrase && arg.normalized)) localTime = true;
-  }
-  // A complete object-duration procedure selects its own interval,
-  // just as it can select its own clock after an independent boundary.
-  return localTime || duration && def.argumentParser === "object-duration" && action.args[0].role === AdviceArgumentRole.Object;
-}
-
 /** A selected companion is already an argument of the same Action.
  * Its local row is evidence, not another Action or medication occurrence. */
 export function selectedMaterialEvent(event: HpsgEventSelection | undefined, owner: AdviceFrame | undefined,
   acceptsExclusion = false): HpsgEventSelection | undefined {
   return selectedCompanionEvent(event, owner, acceptsExclusion, false);
-}
-
-/** A registered With argument may be literal when no provider supplies
- * its Material concept. It remains advice owned by the same Action. */
-export function selectedApplicationCompanionEvent(event: HpsgEventSelection | undefined,
-  owner: AdviceFrame | undefined): HpsgEventSelection | undefined {
-  return selectedCompanionEvent(event, owner, false, true);
-}
-
-/** One original application keeps its explicitly selected Site, one
- * companion and a separate complete cadence. No participant supplies an Amount. */
-export function selectedCadencedApplication(s: HpsgSynsem, end: number) {
-  const { head, valence, cont } = s;
-  const action = valence.instructionActions?.length === 1 && valence.instructionActions[0];
-  const timing = valence.temporal?.recurrenceRanges, source = head.schedule?.sourceRanges;
-  if (!action || !head.method?.applicationVerb || head.method.requiresPreparation || head.method.doseReference ||
-      head.dose || valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
-      cont.utterance || cont.condition || cont.guard || cont.coordinationMarker || cont.clinicalAdjunct ||
-      valence.site?.actionOwner !== action || valence.site.coordination || action.polarity || action.modality ||
-      action.force !== AdviceForce.Sequence || action.args.length !== 2 || action.args[0].role !== AdviceArgumentRole.Site ||
-      !selectedActionOwnsMethod(action, head.method) || !valence.temporal?.independentCadence ||
-      timing?.length !== 1 || source?.length !== 1 || !equalStructuredValues(timing[0], source[0]) ||
-      action.span.end > timing[0].start || timing[0].end !== end || cont.eventSelections?.length !== 1) return;
-  const event = selectedApplicationCompanionEvent(cont.eventSelections[0], action);
-  if (event && !event.arguments![0].quantity) return event;
 }
 
 function selectedCompanionEvent(event: HpsgEventSelection | undefined, owner: AdviceFrame | undefined,
@@ -185,33 +117,6 @@ function selectedCompanionEvent(event: HpsgEventSelection | undefined, owner: Ad
   return event;
 }
 
-/** A closed independent Site row may select a separately measured With
- * participant. The typed medium and optional intrinsic elapsed argument are
- * local procedure arguments, not an authored medication Amount or cadence. */
-export function selectedLocatedMaterialProcedure(source: HpsgSynsem, action: AdviceFrame): AdviceArgument | undefined {
-  const rows = source.valence.instructions, row = rows?.[0];
-  const [site, medium, elapsed] = action.args;
-  const origin = intrinsicActionDirective(action)?.frame;
-  if (!row || row.attachment !== "independent" || row.frames?.length !== 1 || row.frames[0] !== action ||
-      source.head.method || source.head.dose || source.head.schedule || action.force !== AdviceForce.Sequence ||
-      action.polarity || action.modality || action.args.length !== (elapsed ? 3 : 2) ||
-      !site?.span || site.span.start < action.span.start || site.role !== AdviceArgumentRole.Site || site.relation ||
-      site.medicationReferenceI18n || site.administrationSiteReference || selectedActionDoseArgument(action) ||
-      !medium?.span || !medium.quantity || !selectedMaterialNominal(medium) ||
-      medium.relation !== AdviceRelation.With || site.span.end > medium.span.start ||
-      medium.medicationReferenceI18n || medium.administrationSiteReference ||
-      !origin || selectedActionOrigin(origin) !== selectedActionOrigin(action) ||
-      selectedActionAttachment(action, undefined, undefined, medium) !== "procedure") return;
-  if (elapsed ? !elapsed.span || elapsed.span.start < medium.span.end || elapsed.span.end !== action.span.end ||
-      elapsed !== selectedActionLocalDuration(action) : medium.span.end !== action.span.end) return;
-  const events = source.cont.eventSelections;
-  if (events?.length) {
-    const event = events.length === 1 && selectedMaterialEvent(events[0], action);
-    if (!event || event.arguments?.[0] !== medium || rows?.length !== 2 || rows[1] !== event.instruction) return;
-  } else if (rows?.length !== 1) return;
-  return medium;
-}
-
 /** The affirmative preparation selected a direct substance or container. Its identity
  * is not a dose or a reference to one, and no preposition is required. */
 export function directPreparationNominal(action: AdviceFrame, arg: AdviceArgument | undefined, options?: ParseOptions): boolean {
@@ -225,78 +130,6 @@ export function directPreparationNominal(action: AdviceFrame, arg: AdviceArgumen
   const definition = frameActionDefinition(action, options);
   return !!definition?.procedural && !definition.definesDose && !definition.acceptsAmount &&
     !definition.primaryAdministrationHead && !definition.administrationMethod;
-}
-
-/** A complete selected participant belongs to its own Action, not to the
- * medication's Amount. A selected local Time qualifies the same material
- * Action; time alone, an open nominal or a reference is not this proof. */
-export function selectedMaterialAdvice(source: HpsgSynsem, action: AdviceFrame, options?: ParseOptions): boolean {
-  if (selectedLocatedMaterialProcedure(source, action)) return true;
-  let owned = false;
-  for (const row of source.valence.instructions ?? []) {
-    if (row.attachment === "independent" && row.frames?.length === 1 && row.frames[0] === action) {
-      owned = true;
-      break;
-    }
-  }
-  // The finite ingestion directive may have selected a complete but
-  // uncoded Object. Its independently emitted advice row and locally
-  // selected Time still belong to that Action, not the neighboring dose.
-  if (owned && action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
-      action.predicate.semanticClass === "ingest" && action.args.length === 2 &&
-      !source.head.dose && !source.head.method && !source.head.schedule &&
-      source.valence.instructionDirectives?.length === 1) {
-    const directive = source.valence.instructionDirectives[0];
-    const [object, time] = action.args;
-    if (directive.frame === action && intrinsicActionDirective(action)?.frame === action &&
-        directive.activityForm !== "nonfinite" &&
-        !directive.dependent && !directive.complementRelation &&
-        object.role === AdviceArgumentRole.Object && object.span && object.span.start > action.span.start &&
-        !hasAdviceArgumentFacts(object) && !object.medicationReferenceI18n &&
-        !object.administrationSiteReference && !registeredMedicationMaterialReference(object) &&
-        !selectedActionDoseArgument(action) &&
-        time.role === AdviceArgumentRole.Time && time.span && object.span.end <= time.span.start &&
-        time.span.end === action.span.end && (argumentEventTiming(time) || isClockTimeArgument(time))) return true;
-  }
-  // An independent lexical Action's direct material cannot select the
-  // medication. Its typed local arguments retain the scope already assigned
-  // by that same Action; the receiver need not reimplement their grammar.
-  const direct = action.args[0];
-  const governor = direct?.relation === AdviceRelation.With ? frameActionDefinition(action, options) : undefined;
-  const selected = direct && (!direct.relation || governor?.procedural && !governor.primaryAdministrationHead) && !direct.quantity &&
-    selectedMaterialNominal(direct) &&
-    intrinsicActionDirective(action)?.frame === action && !selectedActionDoseArgument(action);
-  // A registered procedural head can own its WITH material and local
-  // complements without emitting a separate display instruction.
-  if (!owned && !(selected && (governor || directPreparationNominal(action, direct, options)) && !source.valence.instructions?.length &&
-      source.valence.instructionDirectives?.length === 1 && source.valence.instructionDirectives[0].frame === action)) return false;
-  // A single independent row can locate the Action at a Site and
-  // select its WITH material before the same head's intrinsic Duration.
-  // The registered role owns that complement even without a coded noun.
-  const medium = action.args[1], elapsed = action.args[2];
-  const located = owned && source.valence.instructions?.length === 1 && action.args.length === 3 &&
-    !source.head.method && !source.head.dose && !source.head.schedule &&
-    direct.role === AdviceArgumentRole.Site && !direct.relation && direct.span &&
-    medium.relation === AdviceRelation.With && !medium.quantity && medium.span &&
-    (medium.role === AdviceArgumentRole.Substance || medium.role === AdviceArgumentRole.Material) &&
-    elapsed.quantity && elapsed.span && elapsed.span.end === action.span.end &&
-    direct.span.end <= medium.span.start && medium.span.end <= elapsed.span.start &&
-    elapsed === selectedActionLocalDuration(action) && intrinsicActionDirective(action)?.frame === action &&
-    selectedActionAttachment(action, undefined, undefined, medium) === "procedure";
-  let material = !!located;
-  for (const arg of action.args) {
-    if (!arg.span || arg.span.start < action.span.start || action.span.end < arg.span.end ||
-        arg.medicationReferenceI18n || arg.administrationSiteReference) return false;
-    if (located) continue;
-    if (selected && arg !== direct && arg.role !== AdviceArgumentRole.Amount &&
-        (hasAdviceArgumentFacts(arg) || arg.normalized || arg.authoredPhrase) &&
-        selectedActionAttachment(action, source.head.dose, source.head.method, arg) === "procedure") continue;
-    if (arg.role === AdviceArgumentRole.Time &&
-        (argumentEventTiming(arg) || isClockTimeArgument(arg) || isCadenceArgument(arg))) continue;
-    if (!selectedMaterialNominal(arg)) return false;
-    material = true;
-  }
-  return material;
 }
 
 type RetainedClinicalSource = IndependentActionSource | NativeProcedureSequenceSource;
@@ -453,36 +286,6 @@ export function sourceEventMatches(source: NativeUnificationSource, start: numbe
   return someSourceEvents(sourceValue(sourceValue(row?.extents, start), end), matches);
 }
 
-/** Original Event source character range; token extents remain a separate key. */
-export function sourceEventRangeMatches(source: NativeUnificationSource, start: number, end: number,
-  accepts?: (event: HpsgEventSelection) => unknown): boolean {
-  const matches = (event: HpsgEventSelection) => event.source.start === start && event.source.end === end &&
-    (!accepts || accepts(event));
-  if (source.nativeSign) return !!source.nativeSign.synsem.cont.eventSelections?.some(matches);
-  if ("semantic" in source) return !!source.semantic.cont.eventSelections?.some(matches);
-  const row = sourceEventRow(source);
-  return someSourceEvents(sourceValue(sourceValue(row?.ranges, end), start), matches);
-}
-
-
-/** Original character-end query with the selected argument's latest start. */
-export function sourceEventEndsAt(source: NativeUnificationSource, end: number, latestStart: number): boolean {
-  const matches = (event: HpsgEventSelection) => event.source.end === end && event.source.start <= latestStart;
-  if (source.nativeSign) return !!source.nativeSign.synsem.cont.eventSelections?.some(matches);
-  if ("semantic" in source) return !!source.semantic.cont.eventSelections?.some(matches);
-  const starts = sourceValue(sourceEventRow(source)?.ranges, end);
-  if (!starts) return false;
-  // Every occupied leaf is a nonempty actual Event bucket. Its least numeric
-  // key answers the inequality without enumerating Events or retaining a query.
-  let node = starts.root, start = 0, width = starts.size;
-  while (width > 1) {
-    width /= 2;
-    if (node.lower) node = node.lower;
-    else { node = node.upper!; start += width; }
-  }
-  return start <= latestStart;
-}
-
 type SourceActionBucket = SourceVector<AdviceFrame>;
 type SourceActionRow = SourceKeyIndex<SourceKeyIndex<SourceActionBucket>>;
 const sourceActionRows = new WeakMap<object, SourceActionRow>();
@@ -534,21 +337,6 @@ export function sourceHasAction(source: HpsgSynsem | NativeUnificationSource, fr
   const row = sourceEventRow(actual);
   return someSourceEvents(sourceValue(row?.owners, selectedActionOrigin(frame).span.start),
     event => event.owner === frame);
-}
-
-/** The independent producer pairs every Action with one owned Event. The
- * Procedure producer instead retains its own complete Action column. */
-export function sourceHasActionOrigin(source: NativeUnificationSource, owner: AdviceFrame | undefined): boolean {
-  if (!owner) return false;
-  if (source.nativeSign)
-    return !!source.nativeSign.synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner);
-  if ("semantic" in source)
-    return !!source.semantic.valence.instructionActions?.some(action => selectedActionOrigin(action) === owner);
-  if ("procedure" in source)
-    return procedureActionMatches(source, owner, action => selectedActionOrigin(action) === owner);
-  const row = sourceEventRow(source);
-  return someSourceEvents(sourceValue(row?.owners, owner.span.start),
-    event => selectedActionOrigin(event.owner!) === owner);
 }
 
 
@@ -725,13 +513,6 @@ export function procedureWithoutSelectedDose(frame: AdviceFrame, definition: Med
   return true;
 }
 
-/** An earlier preparation can retain its selected Amount even
- * after the primary dose has been filled by a later Action. */
-export function selectedPreparationArgument(frame: AdviceFrame): AdviceArgument | undefined {
-  const binding = actionLexicalValences.get(selectedActionOrigin(frame))?.dose?.actionBinding;
-  if (binding?.preparation && !binding.administration && frame.args.indexOf(binding.argument) >= 0) return binding.argument;
-}
-
 /** A lexical Dose only belongs to this selected Action if its
  * actual Amount is still present after complement selection. */
 export function selectedActionDoseArgument(frame: AdviceFrame): AdviceArgument | undefined {
@@ -794,141 +575,6 @@ function selectedMethodOccurrence(actions: readonly AdviceFrame[], method: HpsgM
     selected = action;
   }
   return selected;
-}
-
-/** The bare Method's original Action selects one local Time beyond its
- * current lexical extent. An already selected nominal, prepared reference or
- * separate Amount is not discharged by a coincidentally adjacent Time. */
-export function selectedBareMethodTime(sign: HpsgSign) {
-  const { head, valence } = sign.synsem;
-  const actions = valence.instructionActions, method = head.method;
-  const owner = actions?.length === 1 ? actions[0] : undefined;
-  const argument = owner?.args.length === 1 ? owner.args[0] : undefined;
-  const from = sign.tokens[0]?.sourceStart, end = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
-  if (sign.type !== "method-sign" || !method?.sourceRange || method.headClass !== "administration" ||
-      method.doseReference || head.dose || head.schedule || sign.selectedNominalDaughter ||
-      !owner || owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence ||
-      !selectedActionOwnsMethod(owner, method) || from === undefined || end === undefined ||
-      method.sourceRange.start !== from || method.sourceRange.end !== end ||
-      argument?.role !== AdviceArgumentRole.Time || !argument.span || argument.quantity ||
-      argument.span.start < end || argument.span.end !== owner.span.end) return;
-  return { owner, argument, range: argument.span, after: end };
-}
-
-/** Carry the complete selected original Event daughter before a consumer
- * decides which Method argument it can discharge. A Time and a Substance
- * may use the same surface governor; their original daughters stay distinct. */
-export function directUnownedEventSelection(sign: HpsgSign) {
-  const events = sign.synsem.cont.eventSelections, event = events?.length === 1 ? events[0] : undefined;
-  if (!event || event.owner || event.start !== sign.span.start || event.end !== sign.span.end ||
-      event.source.start !== sign.tokens[0]?.sourceStart || event.source.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
-      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
-  if (event.kind === "complement") {
-    if (sign.type !== "event-complement-phrase" || event.coordination || event.daughters.length !== 1) return;
-  } else if (event.kind === "relation-coordination") {
-    if (sign.type !== "event-coordination-phrase" || !event.coordination || event.daughters.length < 2) return;
-  } else return;
-  // Keep the actual lexical daughters and coverage rather than taking a
-  // structurally similar argument from an overlapping Event reading.
-  if (sign.tokens.length !== sign.consumedTokenIndices.length) return;
-  for (let i = 0; i < sign.tokens.length; i++)
-    if (sign.tokens[i].index !== sign.span.start + i || sign.consumedTokenIndices[i] !== sign.tokens[i].index) return;
-  return event;
-}
-
-export function directUnownedEventDaughter(sign: HpsgSign) {
-  const event = directUnownedEventSelection(sign);
-  if (event?.kind === "complement") return { event, daughter: event.daughters[0] };
-}
-
-/** A recommendation's marked Method still selects its own Time. The
- * instruction-only sibling names the same event but cannot license the
- * medication's schedule. Match the original argument, including coding and
- * source, before publishing the registered Method + Event deduction. */
-export function selectedRecommendationEvent(left: HpsgSign, right: HpsgSign) {
-  const { head, valence } = left.synsem;
-  if (left.type !== "head-marker-phrase" || head.method?.headClass !== "administration" || head.method.doseReference ||
-      head.dose || head.schedule || valence.instructionActions?.length !== 1) return;
-  const owner = valence.instructionActions[0], expected = owner.args[0];
-  if (owner.modality !== AdviceModality.Should || owner.polarity || !selectedActionOwnsMethod(owner, head.method) ||
-      owner.args.length !== 1 || expected.role !== AdviceArgumentRole.Time || !expected.span || expected.quantity) return;
-  const point = directUnownedEventDaughter(right);
-  if (!point || point.daughter.unresolved) return;
-  const { event } = point, arg = event.timing?.arguments.length === 1 && event.timing.arguments[0];
-  if (event.representation === "schedule" && !event.condition && !event.initialActivity && !event.administration &&
-      arg && sameCoordinatedTime(arg, expected)) return { owner, event };
-}
-
-/** The selected registered meal Event, not a similarly worded Material.
- * This is a single unbound Time daughter; conditioned and quantified Events
- * retain their own ordinary attachments. */
-export function selectedUnboundMealTime(sign: HpsgSign): AdviceArgument | undefined {
-  const selected = directUnownedEventDaughter(sign);
-  if (!selected) return;
-  const { event, daughter } = selected;
-  if (event.condition || event.initialActivity || event.immediateBase ||
-      event.administration || event.representation !== "schedule") return;
-  const timing = event.timing, anchors = timing?.anchors;
-  const arg = timing?.arguments.length === 1 ? timing.arguments[0] : undefined;
-  if (!daughter.quantity && !daughter.cadence && !daughter.recurring && !daughter.unresolved && !daughter.immediateSource &&
-      arg?.span && !arg.quantity && arg.role === AdviceArgumentRole.Time &&
-      arg.relation === daughter.relation && arg.normalized === EventTiming.Meal &&
-      daughter.nominal.event?.timing === EventTiming.Meal &&
-      (daughter.relation === AdviceRelation.With || daughter.relation === AdviceRelation.Before ||
-        daughter.relation === AdviceRelation.After) &&
-      anchors?.length === 1 && anchors[0].relation === daughter.relation && anchors[0].nominalEvent === EventTiming.Meal &&
-      sign.synsem.head.schedule?.when?.length === 1 && sign.synsem.head.schedule.when[0] === anchors[0].event) return arg;
-}
-
-/** Match the retained source argument, not merely a schedule value. These
- * daughters are the original registered Meal Event or absolute Clock. */
-export function matchesBareMethodTime(port: NonNullable<ReturnType<typeof selectedBareMethodTime>>, right: HpsgSign): boolean {
-  const { argument: expected, range, after } = port;
-  const start = right.tokens[0]?.sourceStart, end = right.tokens[right.tokens.length - 1]?.sourceEnd;
-  if (start === undefined || start < after || range.start < start || range.end !== end ||
-      right.synsem.cont.coordinationMarker || right.synsem.valence.instructionCondition ||
-      right.consumedTokenIndices.length !== right.span.end - right.span.start) return false;
-  const meal = selectedUnboundMealTime(right);
-  if (meal) return meal.role === expected.role && meal.relation === expected.relation &&
-    meal.normalized === expected.normalized && meal.span!.start === range.start && meal.span!.end === range.end;
-  const schedule = right.synsem.head.schedule, clocks = right.synsem.valence.temporal?.clocks;
-  const clock = clocks?.length === 1 ? clocks[0] : undefined;
-  if (right.type !== "schedule-sign" || !clock || clock.owner || clock.relation ||
-      expected.relation !== AdviceRelation.On || clock.values.length !== 1 || schedule?.timeOfDay?.length !== 1 ||
-      expected.normalized !== clock.values[0] || schedule.timeOfDay[0] !== clock.values[0] ||
-      clock.sourceRange.start !== start || clock.sourceRange.end !== end) return false;
-  const actual = clock.arguments?.length === 1 ? clock.arguments[0] : undefined;
-  return actual?.role === expected.role && actual.relation === expected.relation &&
-    actual.normalized === expected.normalized && actual.span?.start === range.start && actual.span.end === range.end;
-}
-
-/** An explicitly declared primary Method can wait for its own Amount
- * even if its registered Action concept is in the broader procedure class. */
-export function lexicalMethodAmountOwner(sign: HpsgSign, method: HpsgMethodFeature,
-  actions: readonly AdviceFrame[] | undefined, options?: ParseOptions): boolean {
-  return sign.type === "method-sign" && actions?.length === 1 &&
-    actions[0].span.start === sign.tokens[0]?.sourceStart &&
-    actions[0].span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd &&
-    selectedActionOwnsMethod(actions[0], method) &&
-    frameActionDefinition(actions[0], options)?.primaryAdministrationHead === true;
-}
-
-/** A transfer ends inside one alternative when both applications
- * select their own measured arguments on opposite sides of the link. */
-export function independentApplicationChoice(left: HpsgSynsem, right: HpsgSynsem, link: TextRange): boolean {
-  const a = left.head.dose?.actionBinding, b = right.head.dose?.actionBinding;
-  const first = a?.administration, second = b?.frame;
-  if (!a?.preparation || !first || !b || b.preparation || b.administration || !second ||
-      !a.argument.quantity || !b.argument.quantity || a.argument === b.argument ||
-      !a.argument.span || !b.argument.span || a.argument.span.end > first.span.start ||
-      first.span.end > link.start || second.span.start < link.end || b.argument.span.start < second.span.start ||
-      a.frame.args.indexOf(a.argument) < 0 || second.args.indexOf(b.argument) < 0 ||
-      first.polarity || second.polarity || first.modality || second.modality) return false;
-  const x = left.valence.site, y = right.valence.site;
-  return !!(x?.range && y?.range && x.actionOwner === first && y.actionOwner === second &&
-    x.range.end <= link.start && link.end <= y.range.start &&
-    left.head.method?.applicationVerb && selectedActionOwnsMethod(first, left.head.method) &&
-    right.head.method?.applicationVerb && selectedActionOwnsMethod(second, right.head.method));
 }
 
 /** The native factor certifies positive, disjoint Action and origin spans.
@@ -1100,23 +746,6 @@ export function selectedActionAttachment(
  * its PRN daughter even after projection into a measured member. */
 export function ownsProcedureIndication(frame: AdviceFrame, manner: AdviceArgument): boolean {
   return selectedActionBinding(frame)?.localPrn === manner;
-}
-
-/** A selected procedure owns two adjacent complements. Its cadence
- * constraint points at the actual Time, and the indication is the
- * independently bound Manner on that very same Action. */
-export function procedureIndicationAfter(
-  action: AdviceFrame, cadence: HpsgScheduleConstraintDaughter
-): TextRange | undefined {
-  const time = cadence.argument;
-  if (cadence.selectedScope !== "procedure" || cadence.owner !== action ||
-      time?.role !== AdviceArgumentRole.Time || time.span?.start !== cadence.sourceRange.start ||
-      time.span.end !== cadence.sourceRange.end) return;
-  const index = action.args.indexOf(time);
-  if (index < 0) return;
-  const manner = action.args[index + 1];
-  if (manner?.role === AdviceArgumentRole.Manner && manner.span &&
-      time.span.end <= manner.span.start && ownsProcedureIndication(action, manner)) return manner.span;
 }
 
 /** A trailing indication can select a procedure's direct complement
@@ -1868,51 +1497,6 @@ export function localSignedMeasure(s: HpsgSynsem, selectedList = false): AdviceF
   if (!present) return;
   const owner = selectedActionOccurrences(actions).current(binding.frame);
   return owner?.polarity === AdvicePolarity.Negate && owner.args.indexOf(binding.argument) >= 0 ? owner : undefined;
-}
-
-
-
-/** Exact source parameters of the current selected Site/Action reading.
- * The carrier retains their correlated original support separately. */
-export interface SelectedSiteOwnerView {
-  readonly site?: HpsgSiteFeature;
-  readonly tail?: AdviceFrame;
-  readonly ownerAtTail: boolean;
-}
-
-/** Observe actual current native owners, never a same-origin substitute.
- * No Site owner or no current Action is an explicit negative observation. */
-export function selectedSiteOwnerView(
-  valence: Pick<HpsgSynsem["valence"], "site" | "instructionActions">
-): SelectedSiteOwnerView {
-  const site = valence.site, actions = valence.instructionActions;
-  const tail = actions?.[actions.length - 1];
-  const ownerAtTail = Boolean(site?.actionOwner && tail &&
-    selectedActionOccurrences(actions!).current(site.actionOwner) === tail);
-  return { site, tail, ownerAtTail };
-}
-
-/** The caller proves the existing independent-Action AND certificate:
- * nonempty ordered/disjoint Actions, no Method, and local Site owners.
- * This advances only that source view; later scope/Amount refinements
- * require their actual current operation. No Action prefix is rebuilt. */
-export function appendIndependentSiteOwnerViews(
-  left: SelectedSiteOwnerView & { readonly tail: AdviceFrame },
-  right: SelectedSiteOwnerView & { readonly tail: AdviceFrame }
-): SelectedSiteOwnerView & { readonly tail: AdviceFrame } {
-  return { site: right.site ?? left.site, tail: right.tail, ownerAtTail: !!right.site && right.ownerAtTail };
-}
-
-/** The selected weekday must still supply the scheduled Calendar field. */
-export function scheduledWeekday(s: HpsgSynsem): TextRange | undefined {
-  const days = s.head.schedule?.dayOfWeek;
-  if (!days?.length) return undefined;
-  // A weekday can already fill the explicit administration’s own Time
-  // slot. A different action cannot lend its calendar to this choice.
-  const binding = s.head.dose?.actionBinding;
-  return s.valence.temporal?.constraints?.find(day =>
-    day.value.dayOfWeek === days && (!day.owner || day.selectedScope === "administration" &&
-      day.owner === (binding?.administration ?? binding?.frame)))?.sourceRange;
 }
 
 /** Read the one existing weekday Time owned by this selected occurrence.
@@ -3935,116 +3519,11 @@ export function publishSelectedActionOccurrences(
       ...(technique ? { administrationTechnique: selectedTechnique } : {}) } };
 }
 
-/** Only actual authored Site tokens license nominal source coverage. */
-function coordinatedSiteRange(sign: HpsgSign, expectedOwner?: AdviceFrame): TextRange | undefined {
-  const site = sign.synsem.valence.site, source = site?.range;
-  const boundOwner = site?.administrationOwner ?? site?.actionOwner;
-  if (!site || !source || site.lateralComplement || site.lateralComplementRequired ||
-      site.attachmentClass === "procedure" || expectedOwner && boundOwner &&
-      selectedActionOrigin(boundOwner) !== selectedActionOrigin(expectedOwner)) return undefined;
-  let hasStart = false, hasEnd = false;
-  for (let i = 0; i < sign.tokens.length; i++) {
-    const token = sign.tokens[i];
-    if (token.sourceStart === source.start) hasStart = true;
-    if (token.sourceEnd === source.end) hasEnd = true;
-    if (hasStart && hasEnd) return source;
-  }
-  return undefined;
-}
-
-/** Return the actual trailing Course daughter of this selected Event schedule.
- * The caller still proves the owner, order of arguments and full token coverage. */
-export function selectedEventCourseRange(synsem: HpsgSynsem, event: HpsgEventSelection): TextRange | undefined {
-  const schedule = synsem.head.schedule, durations = synsem.valence.temporal?.durations;
-  if (!durations?.length || schedule?.duration === undefined || !schedule.durationUnit ||
-      schedule.attachmentClass === "procedure" || event.representation !== "schedule" ||
-      (synsem.cont.eventSelections?.indexOf(event) ?? -1) < 0) return undefined;
-  let range: TextRange | undefined;
-  for (const daughter of durations) {
-    const source = daughter.sourceRange;
-    if (daughter.kind !== "duration" || daughter.phaseOrigin || daughter.treatmentOrigin ||
-        daughter.followsCourse || source.start < event.source.end ||
-        !schedule.sourceRanges?.some(value => value.start === source.start && value.end === source.end)) continue;
-    if (range && range !== source) return undefined;
-    range = source;
-  }
-  return range;
-}
-
-export function coordinatedTokensCovered(
-  left: readonly HpsgSign["tokens"][number][], connective: readonly HpsgSign["tokens"][number][],
-  right: readonly HpsgSign["tokens"][number][], span: TextRange, owners: readonly TextRange[]
-): boolean {
-  let found = false, firstStart = 0, lastEnd = 0;
-  for (let part = 0; part < 3; part++) {
-    const tokens = part === 0 ? left : part === 1 ? connective : right;
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i];
-      if (!(span.start <= token.sourceStart && token.sourceEnd <= span.end)) continue;
-      if (!found) { found = true; firstStart = token.sourceStart; }
-      lastEnd = token.sourceEnd;
-      let covered = false;
-      for (let j = 0; j < owners.length; j++) {
-        const range = owners[j];
-        if (range.start <= token.sourceStart && token.sourceEnd <= range.end) { covered = true; break; }
-      }
-      if (!covered) return false;
-    }
-  }
-  return found && firstStart === span.start && lastEnd === span.end;
-}
-
-function coordinatedSiteNominal(
-  argument: AdviceArgument, siteCoordination: boolean, ownSite: TextRange | undefined,
-  link: TextRange, coordinatedAmount: TextRange | undefined, locativeGovernor: AdviceRelation | undefined,
-  left: HpsgSign, connective: HpsgSign, right: HpsgSign,
-  ownAmount: TextRange | undefined, rightSite: TextRange | undefined
-): boolean {
-  return Boolean(siteCoordination && argument.span &&
-    argument.span.start <= ownSite!.start && coordinatedAmount!.end <= argument.span.end &&
-    (argument.relation
-      ? argument.relation === locativeGovernor && coordinatedTokensCovered(
-        left.tokens, connective.tokens, right.tokens, argument.span, [ownSite!, link, coordinatedAmount!])
-      // The actual conjunction exhausts this direct Site/Amount nominal.
-      : ownAmount && rightSite && argument.span.start <= ownAmount.start && rightSite.end <= argument.span.end &&
-        ownAmount.end <= link.start && link.end <= rightSite.start && coordinatedTokensCovered(
-          left.tokens, connective.tokens, right.tokens, argument.span,
-          [ownSite!, ownAmount, link, rightSite, coordinatedAmount!])));
-}
-
-/** A necessary argument shape only; the selected daughters still prove coverage. */
-/** A closed selected relation choice retains each governor in its actual
- * Event daughters; its one authored Time has no single summary relation. */
-function coordinatedRelationChoice(
-  argument: AdviceArgument, isDisjunction: boolean, events: readonly HpsgEventSelection[]
-): boolean {
-  return Boolean(
-    argument.role === AdviceArgumentRole.Time && argument.relation && argument.span &&
-    isDisjunction &&
-    events.some(event => event.kind === "relation-coordination" && event.coordination === "disjunction" &&
-      event.timing!.schedule.eventAlternatives?.length &&
-      event.source.start <= argument.span!.start && argument.span!.start < event.source.end &&
-      event.timing!.arguments.some(time => time.authoredPhrase &&
-        time.span?.start === event.source.start && time.span.end === event.source.end) &&
-      event.daughters.some(daughter => daughter.nominal.kind === "event" && daughter.nominal.event &&
-        daughter.relation === argument.relation)));
-}
-
 /** A preceding direct Object belongs to the same lexical occurrence as
  * its independently selected Amount. Preserve the exact nominal edge. */
 export function selectedDoseObjectEnd(frame: AdviceFrame, amount: AdviceArgument): number | undefined {
   const selection = intrinsicActionDirective(frame)?.directDoseNominal;
   return selection?.amount === amount ? selection.object.span?.end : undefined;
-}
-
-/** A head already extended beyond its Method can receive the adjacent
- * Amount. The native join must still match the covered left daughter and
- * the pending Action that selected this Amount. */
-export function coveredDoseComplementEnd(frame: AdviceFrame, amount: AdviceArgument,
-  previousEnd: number | undefined): number | undefined {
-  if (previousEnd === undefined || !amount.span || frame.span.end < amount.span.end) return;
-  const head = intrinsicActionDirective(frame)?.head;
-  if (head && head.end < previousEnd) return previousEnd;
 }
 
 /** The lexical Amount is contained in a larger, single measured noun.
@@ -4055,71 +3534,6 @@ export function nominalContainsSelectedAmount(nominal: AdviceArgument, amount: A
     measuredParticipantRole(nominal.role) &&
     extent.start <= span.start && span.end <= extent.end && (extent.start < span.start || span.end < extent.end) &&
     equalStructuredValues(nominal.quantity, amount.quantity);
-}
-
-/** A measured Method can preserve a declared nominal while another
- * deduction skips its interior source. That deduction does not own the
- * selected Object merely because it selected its later Amount. */
-export function owesSelectedMeasuredNominal(sign: HpsgSign, tokens: readonly Token[]): boolean {
-  if (sign.consumedTokenIndices.length >= sign.span.end - sign.span.start) return false;
-  const { head, valence } = sign.synsem, binding = head.dose?.actionBinding;
-  const amount = binding?.argument;
-  const owner = valence.instructionActions?.length === 1 ? valence.instructionActions[0] : undefined;
-  if (!binding || binding.nominal || binding.administration || binding.preparation || !amount?.span ||
-      amount.role !== AdviceArgumentRole.Amount || !head.method || !owner || owner.polarity || owner.modality ||
-      selectedActionOrigin(binding.frame) !== selectedActionOrigin(owner) || !selectedActionOwnsMethod(owner, head.method)) return false;
-  const start = amount.span.start;
-  const coverage = sign.consumedTokenIndices;
-  for (const argument of owner.args) {
-    const range = argument.span;
-    if (!range || range.start >= start || range.end !== amount.span.end ||
-        !nominalContainsSelectedAmount(argument, amount)) continue;
-    let at = 0;
-    for (let index = sign.span.start; index < sign.span.end; index++) {
-      const token = tokens[index];
-      while (at < coverage.length && coverage[at] < index) at++;
-      if (token.sourceStart >= start) break;
-      if (range.start <= token.sourceStart && token.sourceEnd <= start &&
-          token.kind !== LexKind.Separator && coverage[at] !== index) return true;
-    }
-  }
-  return false;
-}
-
-const pairedMeasuredNominals = new WeakSet<HpsgSign>();
-export function registerPairedMeasuredNominal(sign: HpsgSign): void {
-  pairedMeasuredNominals.add(sign);
-}
-export function isSelectedPairedMeasuredNominal(sign: HpsgSign): boolean {
-  return pairedMeasuredNominals.has(sign);
-}
-
-/** Keep the actual Amount and Method extents on their original measured nominal. */
-export function selectedMeasuredAmountNominal(sign: HpsgSign):
-  { extent: TextRange; headEnd: number } | undefined {
-  const { head: selected, valence, cont } = sign.synsem;
-  const dose = selected.dose, binding = dose?.actionBinding, nominal = binding?.nominal;
-  const amount = binding?.argument, span = amount?.span;
-  if (!binding || binding.preparation || binding.administration ||
-      amount?.role !== AdviceArgumentRole.Amount || !span || !amount.quantity) return;
-  const start = sign.tokens[0]?.sourceStart, end = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
-  const head = intrinsicActionDirective(binding.frame)?.head;
-  if (!head || head.end > start) return;
-  const extent = nominal?.span;
-  if (pairedMeasuredNominals.has(sign) && head.end === start && start < span.start && span.end < end)
-    return { extent: { start, end }, headEnd: head.end };
-  if (sign.type === "head-complement-phrase" && extent && nominal?.quantity &&
-      extent.start === start && extent.end === end && extent.start <= span.start && span.end <= extent.end &&
-      binding.frame.args.indexOf(nominal) >= 0 && equalStructuredValues(nominal.quantity, amount.quantity))
-    return { extent, headEnd: head.end };
-  // A registered nominal marker contributes provenance, not another
-  // Amount or a coordinator. Both receivers observe the very same daughter.
-  const rule = sign.construction, amounts = valence.instructionAmounts;
-  if (sign.type === "head-marker-phrase" && rule?.kind === "head-marker" && rule.operation === "unify" &&
-      rule.headSide === "right" && rule.leftType === "connector-sign" && rule.rightType === "dose-sign" &&
-      !cont.coordinationMarker && !valence.instructionActions?.length &&
-      amounts?.length === 1 && amounts[0].dose === dose && start < span.start && span.end === end)
-    return { extent: { start, end }, headEnd: head.end };
 }
 
 /** The Object repeats the selected Amount without a separate typed noun.
@@ -4133,33 +3547,6 @@ export function provisionalAmountObject(
     !!amount.quantity && argument.quantity === amount.quantity && !argument.relation &&
     !!amount.span && argument.span?.start === amount.span.start && amount.span.end < argument.span.end &&
     unannotatedCoordinatedArgument(argument);
-}
-
-function candidateCoordinatedArgument(
-  argument: AdviceArgument, isDisjunction: boolean, link: TextRange, relationChoice: boolean,
-  binding?: NonNullable<HpsgDoseFeature["actionBinding"]>
-): boolean {
-  const span = argument.span;
-  if (!span) return false;
-  const nominal = argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme;
-  const disjunctiveTime = argument.role === AdviceArgumentRole.Time && isDisjunction &&
-    span.start < link.start && link.end < span.end;
-  const maybeActivity = argument.role === AdviceArgumentRole.Activity &&
-    span.start < link.start && link.end < span.end &&
-    (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After);
-  if (!nominal && !disjunctiveTime && !maybeActivity && !relationChoice) return false;
-  if (!argument.quantity) return unannotatedCoordinatedArgument(argument);
-  return !!binding && !isDisjunction && !binding.nominal &&
-    span.start < link.start && link.end < span.end && provisionalAmountObject(binding, argument);
-}
-
-/** A lexical Time can keep its display while its selected Event uses
- * a timing code. Require the same event and preserve every other
- * field, including the source span and provider coding. */
-export function sameCoordinatedTime(time: AdviceArgument, argument: AdviceArgument): boolean {
-  if (time.normalized === argument.normalized) return equalStructuredValues(time, argument);
-  return !!time.normalized && time.normalized === argumentEventTiming(argument) &&
-    equalStructuredValues(time, { ...argument, normalized: time.normalized });
 }
 
 export function unannotatedCoordinatedArgument(argument: AdviceArgument): boolean {
@@ -4186,543 +3573,6 @@ function selectedOffsetArgument(
   const start = amount.next > part.nominal.end ? part.nominal.end : part.start;
   return tokens.find(token => token.index === start)?.sourceStart === span.start &&
     tokens.find(token => token.index === amount.next - 1)?.sourceEnd === span.end;
-}
-
-// A coordinated schedule may distribute identical lexical arguments over
-// multiple members. Require the same Amount and actual argument objects.
-// A provisional Activity also needs complete coverage of its nominal tail.
-export function sharedEventArguments(
-  left: HpsgSign, right: HpsgSign, connector: HpsgSign
-): readonly AdviceArgument[] | undefined {
-  const first = left.synsem, second = right.synsem, method = first.head.method;
-  const binding = first.head.dose?.actionBinding, other = second.head.dose?.actionBinding;
-  const marker = connector.synsem.cont.coordinationMarker, link = marker?.sourceRange;
-  if (!binding || !other || binding.preparation || other.preparation || other.argument !== binding.argument ||
-      !method || method !== second.head.method || marker?.coordination !== "conjunction" || !link ||
-      first.cont.eventSelections?.length !== 1 || second.cont.eventSelections?.length !== 1) return undefined;
-  const a = first.cont.eventSelections[0], b = second.cont.eventSelections[0];
-  if (a.owner !== binding.frame || b.owner !== other.frame || !a.timing || !b.timing ||
-      a.representation !== "schedule" || b.representation !== "schedule" ||
-      a.daughters.length !== 1 || b.daughters.length !== 1 || a.source.end > link.start || b.source.start < link.end ||
-      !a.daughters[0].nominal.event || !b.daughters[0].nominal.event ||
-      a.daughters[0].unresolved || b.daughters[0].unresolved ||
-      !a.timing.arguments.some(arg => binding.frame.args.indexOf(arg) >= 0) ||
-      !b.timing.arguments.some(arg => other.frame.args.indexOf(arg) >= 0)) return undefined;
-  const head = a.daughters[0], next = b.daughters[0];
-  const args = binding.frame.args;
-  const duration = args.find(arg => arg.role === AdviceArgumentRole.Duration &&
-    other.frame.args.indexOf(arg) >= 0 && (selectedOffsetArgument(arg, head, left.tokens) ||
-      selectedOffsetArgument(arg, next, right.tokens)));
-  if (!head.quantity || head.quantity.bound || head.quantity.comparator || head.quantity.ranged ||
-      !head.relation) return duration ? [duration] : [];
-  // The left Event may already have discharged the provisional Activity
-  // on a preceding join. Its sibling can still carry the same lexical head.
-  const activity = other.frame.args.find(arg => arg.role === AdviceArgumentRole.Activity &&
-    arg.relation === head.relation && candidateCoordinatedArgument(arg, false, link, false));
-  if (!activity?.span || args.indexOf(activity) < 0 && selectedActionOrigin(binding.frame) !== selectedActionOrigin(other.frame) ||
-      left.tokens.find(token => token.index === head.nominal.start)?.sourceStart !== activity.span.start)
-    return duration ? [duration] : [];
-  const ranges = [a.source, link, b.source];
-  if (activity.span.end !== b.source.end) {
-    const course = selectedEventCourseRange(second, b);
-    if (course?.end !== activity.span.end) return duration ? [duration] : [];
-    ranges.push(course);
-  }
-  if (!coordinatedTokensCovered(left.tokens, connector.tokens, right.tokens, activity.span, ranges))
-    return duration ? [duration] : [];
-  return duration ? [duration, activity] : [activity];
-}
-
-/** A selected relation-choice head owns this provisional, untyped Time.
- * Actual nominal arguments and annotated/unknown facts are not discharged. */
-export function selectedEventChoiceHeadArgument(
-  argument: AdviceArgument, event: HpsgEventSelection, tokens: HpsgSign["tokens"],
-  selected: HpsgSynsem, owner: AdviceFrame
-): boolean {
-  const span = argument.span;
-  if (!span || !event.timing || !coordinatedRelationChoice(argument, true, [event]) ||
-      !candidateCoordinatedArgument(argument, true, event.source, true) ||
-      event.daughters.some(daughter => daughter.unresolved)) return false;
-  if (event.alternativeDaughters?.length &&
-      event.daughters.every(daughter => span.end <= tokens[daughter.nominal.start].sourceStart)) return true;
-  // A provisional Time may cover the rest of the choice and its Course.
-  // Never discharge an uncovered token or a different governor's bound.
-  if (event.owner !== owner || event.timing.schedule.eventAlternatives !== selected.head.schedule?.eventAlternatives ||
-      span.end <= event.source.end) return false;
-  const course = selectedEventCourseRange(selected, event);
-  return !!course && span.end === course.end && tokens[event.end]?.sourceStart === course.start;
-}
-
-function coordinatedDoseOwner(
-  dose: HpsgDoseFeature | undefined, origin: AdviceFrame, frame: AdviceFrame
-): HpsgDoseFeature | undefined {
-  const value = dose?.actionBinding;
-  if (!dose || !value) return dose;
-  const prepared = selectedActionOrigin(value.frame) === origin ? frame : value.frame;
-  const administration = value.administration && selectedActionOrigin(value.administration) === origin
-    ? frame : value.administration;
-  return prepared === value.frame && administration === value.administration ? dose : {
-    ...dose, actionBinding: { ...value, frame: prepared, administration }
-  };
-}
-
-function coordinatedSynsemOwner(
-  synsem: HpsgSynsem, firstDose: HpsgDoseFeature | undefined, primaryDose: HpsgDoseFeature | undefined,
-  origin: AdviceFrame, frame: AdviceFrame
-): HpsgSynsem {
-  const dose = synsem.head.dose === firstDose ? primaryDose : coordinatedDoseOwner(synsem.head.dose, origin, frame);
-  let amounts: HpsgInstructionAmount[] | undefined;
-  const previousAmounts = synsem.valence.instructionAmounts;
-  if (previousAmounts) for (let index = 0; index < previousAmounts.length; index++) {
-    const member = previousAmounts[index];
-    const selected = (member.dose === firstDose ? primaryDose : coordinatedDoseOwner(member.dose, origin, frame))!;
-    if (selected !== member.dose) {
-      amounts ??= previousAmounts.slice();
-      amounts[index] = { ...member, dose: selected };
-    }
-  }
-  let directives: HpsgInstructionDirective[] | undefined;
-  const previousDirectives = synsem.valence.instructionDirectives;
-  if (previousDirectives) for (let index = 0; index < previousDirectives.length; index++) {
-    const directive = previousDirectives[index];
-    if (directive.frame !== frame && selectedActionOrigin(directive.frame) === origin) {
-      directives ??= previousDirectives.slice();
-      directives[index] = { ...directive, frame };
-    }
-  }
-  return dose === synsem.head.dose && !amounts && !directives ? synsem : {
-    ...synsem, head: dose === synsem.head.dose ? synsem.head : { ...synsem.head, dose },
-    valence: !amounts && !directives ? synsem.valence : { ...synsem.valence,
-      ...(amounts ? { instructionAmounts: amounts } : {}),
-      ...(directives ? { instructionDirectives: directives } : {}) }
-  };
-}
-
-/** Actual coordinated complements disambiguate provisional argument spans.
- * Only these selected Clock/Event/Amount/link daughters can discharge their tokens. */
-export function selectCoordinatedAdministrationComplements(
-  left: HpsgSign, right: HpsgSign, connective: HpsgSign,
-  sourceText?: (start: number, end: number) => string
-): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
-  const first = left.synsem, second = right.synsem, method = first.head.method;
-  const binding = first.head.dose?.actionBinding, actions = first.valence.instructionActions;
-  const marker = connective.synsem.cont.coordinationMarker;
-  if (!method?.sourceRange || method.headClass === "procedure" || !actions?.length || !marker) return undefined;
-  // An exact clock can select a primary action even without an Amount.
-  // The bare alternative discharges the same provisional Time.
-  const point = !first.head.dose && marker.coordination === "disjunction" && !marker.implicit &&
-    !second.head.dose && !second.head.method && !second.valence.instructionActions?.length &&
-    second.head.schedule?.timeOfDay?.length && first.valence.temporal?.clocks?.[0];
-  // A fronted Clock can lie in the preceding Action's provisional
-  // lexical extent. Its actual Method recipient and delimiter determine
-  // which Time to discharge, even when neither Method has an Amount.
-  const next = second.head.method, cue = marker.sourceRange;
-  const fronted = marker.implicit && cue && next?.sourceRange && actions.length === 1 &&
-    method.sourceRange.end <= cue.start && actions[0].span.end > cue.end &&
-    second.valence.temporal?.clocks?.find(clock =>
-      cue.end <= clock.sourceRange.start && clock.sourceRange.end <= next.sourceRange!.start &&
-      (clock.owner ? selectedActionOwnsMethod(clock.owner, next) : clock.selectedScope === "administration"));
-  const frontedTime = fronted && actions[0].args.find(arg => arg.span && !arg.quantity && !arg.clockAlternatives?.length &&
-    isClockTimeArgument(arg) && unannotatedCoordinatedArgument(arg) &&
-    fronted.sourceRange.start <= arg.span.start && arg.span.end <= fronted.sourceRange.end &&
-    fronted.values.some(value => value === arg.normalized));
-  const head = binding ? binding.administration ?? binding.frame : frontedTime ? actions[0] :
-    point && point.selectedScope === "administration" && !point.relation && point.owner;
-  if (!head) return undefined;
-  const origin = selectedActionOrigin(head);
-  let index = -1;
-  for (let i = 0; i < actions.length; i++) {
-    if (selectedActionOrigin(actions[i]) === origin) { index = i; break; }
-  }
-  if (index < 0 || actions[index].polarity === AdvicePolarity.Negate) return undefined;
-  const originalOwner = actions[index], link = marker.sourceRange;
-  let owner = originalOwner;
-  if (!link || !selectedActionOwnsMethod(owner, method)) return undefined;
-  const rightBinding = second.head.dose?.actionBinding;
-  const sameHead = binding && second.head.method === method && !second.valence.instructionActions?.length &&
-    rightBinding && rightBinding.argument === binding.argument &&
-    selectedActionOrigin(rightBinding.administration ?? rightBinding.frame) === origin;
-  const isDisjunction = marker.coordination === "disjunction";
-  const separateDose = !!binding && (isDisjunction || marker.coordination === "conjunction") &&
-    right.consumedTokenIndices.length === right.span.end - right.span.start &&
-    !marker.implicit &&
-    second.head.dose?.unit && !second.head.dose.defaulted && !second.valence.instructionActions?.length &&
-    second.valence.temporal?.doseRanges?.length === 1 && second.valence.temporal.doseRanges[0].start >= link.end;
-  // The first Event can have discharged the entire provisional Object
-  // before coordination. In that case the original Action span still
-  // reaches across the second Amount. Require full coverage below.
-  const priorObject = separateDose && owner.args.length === 1 && owner.args[0] === binding.argument &&
-    owner.span.end > link.end && origin.args.some(a => a.role === AdviceArgumentRole.Object &&
-      a.span?.start === binding.argument.span?.start && a.span?.end === owner.span.end &&
-      !a.quantity && unannotatedCoordinatedArgument(a));
-  // A duration can close all arguments of this Action while its
-  // provisional span still covers a further measured position.
-  const localBound = separateDose && owner.span.end > link.end &&
-    first.valence.temporal?.durations?.length === 1 &&
-    owner.args.every(a => a.span && a.span.end <= link.start) &&
-    owner.args.find(a => a.role === AdviceArgumentRole.Duration);
-  if (!sameHead && !priorObject && !localBound && !frontedTime) {
-    let candidate = false;
-    for (const argument of owner.args) {
-      if (separateDose && argument.role === AdviceArgumentRole.Time && argument.span && argument.span.start >= link.end ||
-          candidateCoordinatedArgument(argument, isDisjunction, link,
-          isDisjunction && argument.role === AdviceArgumentRole.Time && Boolean(argument.relation), binding)) {
-        candidate = true; break;
-      }
-    }
-    if (!candidate) return undefined;
-  }
-  const clocks: NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["clocks"]>[number][] = [];
-  const firstClocks = first.valence.temporal?.clocks;
-  if (firstClocks) for (let i = 0; i < firstClocks.length; i++) {
-    const clock = firstClocks[i];
-    if (clock.sourceRange.end <= link.start && clock.selectedScope === "administration" &&
-        (!clock.owner || selectedActionOrigin(clock.owner) === origin)) clocks.push(clock);
-  }
-  const events: HpsgEventSelection[] = [];
-  const firstEvents = first.cont.eventSelections;
-  if (firstEvents) for (let i = 0; i < firstEvents.length; i++) {
-    const event = firstEvents[i];
-    if (event.timing && event.source.end <= link.start && event.representation === "schedule" &&
-        event.owner && selectedActionOrigin(event.owner) === origin) events.push(event);
-  }
-  const actualTime: AdviceArgument[] = [];
-  for (const clock of clocks) for (const argument of clock.arguments ?? []) actualTime.push(argument);
-  for (const event of events) for (const argument of event.timing!.arguments) actualTime.push(argument);
-  // The right Activity may still await this OR mother's inherited head.
-  // Its complete timing daughter supplies source coverage; join closes ownership.
-  const rightEvents: HpsgEventSelection[] = [];
-  const secondEvents = second.cont.eventSelections;
-  if (secondEvents) for (let i = 0; i < secondEvents.length; i++) {
-    const event = secondEvents[i];
-    if (event.timing && (event.representation === "schedule" || !event.owner)) rightEvents.push(event);
-  }
-  // The shared Amount is this head's antecedent, not authored right coverage.
-  const rightAmount = sameHead ? undefined : rightBinding?.argument.span;
-  const rightRanges: TextRange[] = [];
-  if (rightAmount) rightRanges.push(rightAmount);
-  else for (const range of second.valence.temporal?.doseRanges ?? []) rightRanges.push(range);
-  const route = second.head.route;
-  const explicitRoute = separateDose && route?.code && route.code === first.head.route?.code &&
-    route.sourceRange && route.sourceRange.start >= link.end ? route.sourceRange : undefined;
-  const secondClocks = second.valence.temporal?.clocks;
-  if (secondClocks) for (let i = 0; i < secondClocks.length; i++) rightRanges.push(secondClocks[i].sourceRange);
-  for (let i = 0; i < rightEvents.length; i++) rightRanges.push(rightEvents[i].source);
-  // Preserve source order: all Clock/Event ranges precede their argument spans.
-  if (secondClocks) for (let i = 0; i < secondClocks.length; i++) {
-    for (const argument of secondClocks[i].arguments ?? []) if (argument.span) rightRanges.push(argument.span);
-  }
-  for (let i = 0; i < rightEvents.length; i++) {
-    for (const argument of rightEvents[i].timing!.arguments) if (argument.span) rightRanges.push(argument.span);
-  }
-  if (!rightRanges.length) return undefined;
-  for (let i = 0; i < rightRanges.length; i++) if (rightRanges[i].start < link.end) return undefined;
-  // The actual inherited-head Event selects this exact Immediate occurrence as
-  // its zero-offset modifier. It has no governor of its own; the meal retains
-  // its selected Before/After relation and the lexical head remains the origin.
-  if (sameHead && owner.args.indexOf(binding.argument) >= 0) {
-    for (const event of rightEvents) {
-      if (event.representation !== "schedule") continue;
-      for (const daughter of event.daughters) {
-        const immediate = daughter.immediateSource;
-        if (!immediate || !daughter.nominal.event || daughter.quantity?.minutes !== 0) continue;
-        for (const argument of owner.args) {
-          if (argument.role !== AdviceArgumentRole.Time || !argument.relation ||
-              argument.span?.start !== immediate.start || argument.span.end !== immediate.end ||
-              argument.conceptId !== "immediacy" && argumentEventTiming(argument) !== EventTiming.Immediate) continue;
-          owner = selectActionArgument(owner, { ...argument, relation: undefined });
-        }
-      }
-    }
-  }
-  const ownSite = coordinatedSiteRange(left, owner), ownAmount = binding?.argument.span;
-  const coordinatedAmount = second.head.dose?.unit ? rightAmount ??
-    (second.valence.temporal?.doseRanges?.length === 1 ? second.valence.temporal.doseRanges[0] : undefined) : undefined;
-  const siteCoordination = ownSite && coordinatedAmount &&
-    marker.coordination === "conjunction" &&
-    !marker.implicit && ownSite.end <= link.start &&
-    link.end <= coordinatedAmount.start;
-  // Two independently authored Amounts and their connective can exhaust a
-  // provisional Object. A local bare Time is optional; only its actual
-  // recipient can contribute coverage. Never discard residual wording.
-  const anchors = first.valence.temporal?.eventAnchors;
-  const anchor = anchors?.length === 1 ? anchors[0] : undefined;
-  const localAnchor = anchor?.bare && !anchor.relation && anchor.selectedScope === "administration" &&
-    anchor.owner && selectedActionOrigin(anchor.owner) === origin && ownAmount &&
-    ownAmount.end <= anchor.sourceRange.start && anchor.sourceRange.end <= link.start ? anchor.sourceRange : undefined;
-  const bareObject = separateDose && ownAmount && coordinatedAmount &&
-    owner.args.find(a => {
-      if (a.role !== AdviceArgumentRole.Object || a.relation || a.quantity || !a.span ||
-          a.span.end !== coordinatedAmount.end || !unannotatedCoordinatedArgument(a)) return false;
-      const amount = a.span.start === ownAmount.start ? ownAmount : introducedAmountRange(left, ownAmount);
-      return a.span.start === amount.start && coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
-        a.span, localAnchor ? [amount, localAnchor, link, coordinatedAmount] : [amount, link, coordinatedAmount]);
-    });
-  if (!actualTime.length && !siteCoordination && !localBound && !bareObject && !frontedTime) return undefined;
-  const rightSite = coordinatedSiteRange(right);
-  const ranges: TextRange[] = [];
-  for (let i = 0; i < clocks.length; i++) ranges.push(clocks[i].sourceRange);
-  for (let i = 0; i < events.length; i++) ranges.push(events[i].source);
-  if (explicitRoute && ownAmount) {
-    ranges.push(ownAmount, explicitRoute);
-    for (const range of first.head.route?.sourceRanges ?? [])
-      if (range.start >= ownAmount.end && range.end <= link.start) ranges.push(range);
-  }
-  ranges.push(link);
-  for (let i = 0; i < rightRanges.length; i++) ranges.push(rightRanges[i]);
-  if (rightSite && rightSite.start >= link.end) ranges.push(rightSite);
-  const rightAnchors = second.valence.temporal?.eventAnchors;
-  if (rightAnchors) for (let i = 0; i < rightAnchors.length; i++) {
-    const anchor = rightAnchors[i];
-    if (anchor.selectedScope !== "administration" || !(anchor.sourceRange.start >= link.end)) continue;
-    let hasStart = false, hasEnd = false;
-    for (let t = 0; t < right.tokens.length; t++) {
-      const token = right.tokens[t];
-      if (token.sourceStart === anchor.sourceRange.start) hasStart = true;
-      if (token.sourceEnd === anchor.sourceRange.end) hasEnd = true;
-      if (hasStart && hasEnd) { ranges.push(anchor.sourceRange); break; }
-    }
-  }
-  // A weekday can be the Object of a provisional governor while
-  // the final Time argument names the other measured recipient's day.
-  const day = separateDose && events.length === 1 && rightEvents.length === 1 ? scheduledWeekday(first) : undefined;
-  const nextDay = day && scheduledWeekday(second);
-  const weekdayTime = day && nextDay && events[0].source.end <= day.start && day.end <= link.start &&
-    rightEvents[0].source.start >= link.end && rightEvents[0].source.end <= nextDay.start &&
-    second.head.schedule?.dayOfWeek?.length === 1 &&
-    owner.args.find(a => a.role === AdviceArgumentRole.Time && a.span?.start === nextDay.start &&
-      a.span.end === nextDay.end && a.relation === AdviceRelation.On && !a.quantity &&
-      unannotatedCoordinatedArgument(a) && a.normalized === second.head.schedule?.dayOfWeek?.[0]);
-  const nextBounds = second.valence.temporal?.durations;
-  const trailing = separateDose && coordinatedAmount && clocks.length === 1 && secondClocks?.length === 1 &&
-    secondClocks[0].selectedScope === "administration" && !secondClocks[0].owner &&
-    secondClocks[0].sourceRange.start >= coordinatedAmount.end && nextBounds?.length === 1 &&
-    nextBounds[0].kind === "duration" && nextBounds[0].sourceRange.start >= secondClocks[0].sourceRange.end &&
-    nextBounds[0].sourceRange.end === owner.span.end ? nextBounds[0].sourceRange : undefined;
-  const locativeGovernor = first.valence.site?.locativeGovernor;
-  let boundAnchor: AdviceArgument | undefined;
-  const discharged: AdviceArgument[] = [];
-  for (let i = 0; i < owner.args.length; i++) {
-    const argument = owner.args[i];
-    if (argument === bareObject || argument === frontedTime) {
-      discharged.push(argument);
-      continue;
-    }
-    // An exact Clock and its signed course exhaust this provisional
-    // Time only when every intervening token belongs to the pair.
-    if (trailing && ownAmount && argument.role === AdviceArgumentRole.Time && argument.span &&
-        argument.span.end === trailing.end && !argument.quantity && unannotatedCoordinatedArgument(argument) &&
-        secondClocks?.[0].arguments?.some(time => time.role === argument.role &&
-          time.span?.start === argument.span!.start && time.relation === argument.relation &&
-          time.span.end === secondClocks[0].sourceRange.end) &&
-        coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
-          { start: ownAmount.start, end: trailing.end }, ranges.concat(ownAmount, trailing))) {
-      discharged.push(argument);
-      continue;
-    }
-    // Binding the first Event can already have consumed the Object
-    // crossing the coordinator while its final weekday still points at
-    // this Action. Both selected weekday constraints must survive.
-    if (day && weekdayTime === argument && binding && ownAmount && owner.args.length === 2 && owner.args.indexOf(binding.argument) >= 0 &&
-        origin.args.some(a =>
-        a.role === AdviceArgumentRole.Object && !a.quantity && unannotatedCoordinatedArgument(a) &&
-        a.span?.start === ownAmount.start && a.span.end > link.end && a.span.end <= argument.span!.start &&
-        coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens, a.span, ranges.concat(ownAmount, day)))) {
-      discharged.push(argument);
-      continue;
-    }
-    // Binding the first Event can already have consumed the provisional
-    // nominal crossing the conjunction. Its trailing Time belongs to the
-    // second Dose only if its selected Event supplies precisely that argument
-    // and the coordinated daughters account for the entire intervening source.
-    if (separateDose && (events.length || bareObject) && coordinatedAmount && argument.role === AdviceArgumentRole.Time &&
-        argument.span && coordinatedAmount.end <= argument.span.start && !argument.quantity &&
-        rightEvents.some(event => event.representation === "schedule" && event.timing!.arguments.some(time =>
-          time.role === argument.role && time.relation === argument.relation &&
-          time.span?.start === argument.span!.start && time.span?.end === argument.span!.end &&
-          (unannotatedCoordinatedArgument(argument) || sameCoordinatedTime(time, argument))))) {
-      const coverage = rightRanges.slice();
-      if (explicitRoute) coverage.push(explicitRoute);
-      for (const manner of second.valence.instructionManners ?? []) {
-        if (manner.argument.span && selectedActionOrigin(manner.frame) === origin)
-          coverage.push(manner.argument.span);
-      }
-      if (coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
-          { start: coordinatedAmount.start, end: argument.span.end }, coverage)) {
-        discharged.push(argument); continue;
-      }
-    }
-    // A bare Event can realize that same Time without a governor.
-    // Retain the actual lexical argument on its selected anchor.
-    if (separateDose && (events.length || bareObject) && coordinatedAmount && argument.role === AdviceArgumentRole.Time &&
-        argument.span && argument.span.start >= coordinatedAmount.end && !argument.quantity &&
-        !argument.relation && !boundAnchor && rightAnchors?.length === 1) {
-      const anchor = rightAnchors[0];
-      if (anchor.bare && !anchor.owner && !anchor.relation && !anchor.lexicalArgument &&
-          anchor.selectedScope === "administration" && anchor.sourceRange.start === argument.span.start &&
-          anchor.sourceRange.end === argument.span.end && anchor.event === argumentEventTiming(argument) &&
-          coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
-            { start: coordinatedAmount.start, end: argument.span.end }, [coordinatedAmount, anchor.sourceRange])) {
-        discharged.push(argument);
-        boundAnchor = argument;
-        continue;
-      }
-    }
-    const relationChoice = coordinatedRelationChoice(argument, isDisjunction, events);
-    if (!candidateCoordinatedArgument(argument, isDisjunction, link, relationChoice, binding)) continue;
-    const span = argument.span!;
-    // A selected registered Event can close a provisional Activity at this
-    // same governor/nominal occurrence. Its remaining source must belong to
-    // the actual coordinated daughters, never an unknown Activity residue.
-    if (argument.role === AdviceArgumentRole.Activity) {
-      let coordinatedActivity = false;
-      for (let e = 0; e < events.length && !coordinatedActivity; e++) {
-        const event = events[e];
-        if (event.daughters.length !== 1 || event.daughters[0].nominal.kind !== "event" ||
-            event.daughters[0].relation !== argument.relation) continue;
-        for (const time of event.timing!.arguments) {
-          if (time.span?.start === span.start && time.span.end <= link.start && time.relation === argument.relation) {
-            coordinatedActivity = true; break;
-          }
-        }
-      }
-      if (!coordinatedActivity) continue;
-    }
-    const nominal = argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme;
-    // This locative nominal is exhausted by the actual Site, AND and a
-    // separate medication Amount. Its governor belongs to the selected Site.
-    if (nominal && coordinatedSiteNominal(argument, Boolean(siteCoordination), ownSite, link, coordinatedAmount,
-        locativeGovernor, left, connective, right, ownAmount, rightSite)) {
-      discharged.push(argument); continue;
-    }
-    // A local weekday can start the provisional Object before a
-    // separately measured Event. Retain it on the first recipient.
-    if (nominal && day && events[0].source.end <= day.start && !nextDay && argument.relation === AdviceRelation.On && !argument.quantity &&
-        span.start === day.start && day.end <= link.start && span.end === rightEvents[0].source.end &&
-        span.end === owner.span.end && unannotatedCoordinatedArgument(argument) &&
-        coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens, span, ranges.concat(day))) {
-      discharged.push(argument);
-      continue;
-    }
-    if (nominal && day && weekdayTime && argument.relation === weekdayTime.relation && !argument.quantity &&
-        span.start === day.start && span.end > link.end && coordinatedTokensCovered(
-          left.tokens, connective.tokens, right.tokens, span, ranges.concat(day))) {
-      discharged.push(argument, weekdayTime);
-      continue;
-    }
-    // A measured Object needs both explicit Site/Amount pairs, not just a Time.
-    if (argument.quantity) continue;
-    // These two actual complements exhaust the same provisional direct nominal.
-    // Its authored Site and Amount remain in their selected typed daughters.
-    if (nominal && !argument.relation && ownSite && ownAmount &&
-        span.start <= ownSite.start && ownSite.end <= span.end &&
-        span.start <= ownAmount.start && ownAmount.end <= span.end &&
-        coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens, span, [ownSite, ownAmount])) {
-      discharged.push(argument); continue;
-    }
-    let overlapsTime = false;
-    if (!relationChoice) for (const time of actualTime) {
-      if (time.span && overlaps(time.span, span) && (!argument.relation || time.relation === argument.relation)) {
-        overlapsTime = true; break;
-      }
-    }
-    if ((relationChoice || overlapsTime) && coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens, span, ranges))
-      discharged.push(argument);
-  }
-  const firstBound = localBound ? first.valence.temporal?.durations?.[0] : undefined;
-  const bounded = localBound && ownAmount && firstBound?.kind === "duration" &&
-    firstBound.sourceRange.start === localBound.span?.start && firstBound.sourceRange.end === localBound.span.end &&
-    (nextBounds?.length ? nextBounds.length === 1 && nextBounds[0].kind === "duration" &&
-      nextBounds[0].sourceRange.start >= link.end && nextBounds[0].sourceRange.end === owner.span.end :
-      secondClocks?.some(c => c.selectedScope === "administration" && c.sourceRange.end === owner.span.end));
-  if (bounded) {
-    ranges.push(ownAmount, firstBound.sourceRange);
-    if (nextBounds?.length) ranges.push(nextBounds[0].sourceRange);
-  }
-  const covered = ownAmount && (priorObject && explicitRoute && events.length && rightEvents.length || bounded) &&
-    coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
-      { start: ownAmount.start, end: owner.span.end }, ranges);
-  if (!discharged.length && owner === originalOwner && !covered) return undefined;
-  let selectedSite: TextRange | undefined;
-  for (let i = 0; i < discharged.length; i++) {
-    if (coordinatedSiteNominal(discharged[i], Boolean(siteCoordination), ownSite, link, coordinatedAmount,
-        locativeGovernor, left, connective, right, ownAmount, rightSite)) { selectedSite = ownSite; break; }
-  }
-  let frame = owner;
-  if (discharged.length || covered) {
-    const toDrop: AdviceArgument[] = [];
-    for (let i = 0; i < owner.args.length; i++) {
-      const argument = owner.args[i];
-      if (discharged.indexOf(argument) >= 0) { toDrop.push(argument); continue; }
-      if (argument.span) for (let r = 0; r < rightRanges.length; r++) {
-        if (rightRanges[r].start === argument.span.start && rightRanges[r].end === argument.span.end) {
-          toDrop.push(argument); break;
-        }
-      }
-    }
-    const refined = selectActionArguments(owner, toDrop);
-    const args = refined.args.slice();
-    const weekday = day && day.end <= link.start && events[0].source.end <= day.start &&
-      (!nextDay || weekdayTime && discharged.indexOf(weekdayTime) >= 0) ? day : undefined;
-    for (const argument of actualTime) {
-      if (weekday && events.some(e => e.timing!.arguments.indexOf(argument) >= 0 &&
-          args.some(a => a.role === AdviceArgumentRole.Time && a.span?.start === e.source.start &&
-            a.span.end === e.source.end && a.normalized === e.timing?.anchors?.[0]?.event))) continue;
-      let exists = false;
-      for (let a = 0; a < args.length; a++) {
-        const value = args[a];
-        if (value.role === argument.role && value.span?.start === argument.span?.start &&
-            value.span?.end === argument.span?.end) { exists = true; break; }
-      }
-      if (!exists) args.push(argument);
-    }
-    let end = selectedSite ? Math.max(method.sourceRange.end, selectedSite.end) : method.sourceRange.end;
-    if (weekday) end = Math.max(end, weekday.end);
-    for (const argument of args) end = Math.max(end, argument.span?.end ?? end);
-    const span = { start: owner.span.start, end };
-    const relation = refined.relation && discharged.some(argument => argument.relation === refined.relation &&
-      (argument === frontedTime || coordinatedRelationChoice(argument, isDisjunction, events))) && !args.some(argument => argument.relation === refined.relation)
-      ? undefined : refined.relation;
-    frame = selectedTimeAction(owner, refined, { ...refined, args, span,
-      ...(relation !== refined.relation ? { relation } : {}),
-      ...(sourceText ? { sourceText: sourceText(span.start, span.end) } : {}) }, actualTime[0], toDrop);
-  }
-  const selected = actions.slice();
-  selected[index] = frame;
-  let nextCont = first.cont;
-  if (events.length) {
-    const previous = first.cont.eventSelections!;
-    const selections = new Array<HpsgEventSelection>(previous.length);
-    for (let i = 0; i < previous.length; i++) {
-      const event = previous[i];
-      selections[i] = events.indexOf(event) >= 0 ? { ...event, owner: frame } : event;
-    }
-    nextCont = { ...first.cont, eventSelections: selections };
-  }
-  const nextValence = { ...first.valence, instructionActions: selected };
-  if (first.valence.temporal?.clocks) {
-    const previous = first.valence.temporal.clocks;
-    const selections = new Array<typeof previous[number]>(previous.length);
-    for (let i = 0; i < previous.length; i++) {
-      const clock = previous[i];
-      selections[i] = clocks.indexOf(clock) >= 0 ? { ...clock, owner: frame } : clock;
-    }
-    nextValence.temporal = { ...first.valence.temporal, clocks: selections };
-  }
-  let firstSelected: HpsgSynsem = { ...first, cont: nextCont, valence: nextValence };
-  if (selectedSite || frame !== originalOwner)
-    firstSelected = publishSelectedAdministrationAction(firstSelected, method, frame, selected);
-  const recipient = boundAnchor && rightAnchors ? { ...second, valence: { ...second.valence,
-    temporal: { ...second.valence.temporal, eventAnchors: [{ ...rightAnchors[0], lexicalArgument: boundAnchor }] }
-  } } : second;
-  if (owner === originalOwner) return { left: firstSelected, right: recipient };
-  // Publish the selected reading through the actual Amount/head references.
-  // Original lexical daughters remain reachable as derivation provenance.
-  const primaryDose = coordinatedDoseOwner(firstSelected.head.dose, origin, frame);
-  return {
-    left: coordinatedSynsemOwner(firstSelected, first.head.dose, primaryDose, origin, frame),
-    right: coordinatedSynsemOwner(recipient, first.head.dose, primaryDose, origin, frame)
-  };
 }
 
 /** One actual unresolved instruction owns the final authored source of its daughter. */
@@ -5101,24 +3951,6 @@ export function preposedActivityRelation(event: HpsgEventSelection): AdviceRelat
     return relation;
 }
 
-/** A complete selected local Activity on an undosed, located Method
- * supplies its authored scope but never a schedule or an open reference. */
-export function closedPreposedLocatedActivity(sign: HpsgSign): HpsgEventSelection | undefined {
-  const { head, valence, cont } = sign.synsem, events = cont.eventSelections;
-  const frame = valence.instructionActions?.[0], event = events?.[0], method = head.method;
-  if (!frame || events?.length !== 1 || valence.instructionActions?.length !== 1 || event?.owner !== frame ||
-      !preposedActivityRelation(event) || method?.headClass !== "administration" || !method.sourceRange ||
-      head.dose || head.schedule || valence.prn || valence.instructionCondition ||
-      valence.instructionConditionAntecedents?.length || cont.guard || cont.condition || cont.clinicalAdjunct ||
-      cont.utterance || cont.coordinationMarker || cont.instructionRelationMarkers?.length ||
-      frame.polarity || frame.modality || !selectedActionOwnsMethod(frame, method)) return;
-  const before = selectedActionOrigin(frame), site = before.args[0], activity = event.arguments![0];
-  if (before.args.length === 1 && site?.role === AdviceArgumentRole.Site && site.span &&
-      frame.args.length === 2 && frame.args.indexOf(site) >= 0 && frame.args.indexOf(activity) >= 0 &&
-      event.source.start === sign.tokens[0]?.sourceStart && event.source.end <= method.sourceRange.start &&
-      site.span.end === sign.tokens[sign.tokens.length - 1]?.sourceEnd) return event;
-}
-
 /** A Site can already belong to the head, or arrive as the first
  * constituent of [Site Event]. Both associations require the same Site. */
 function adjacentSiteHead(
@@ -5188,33 +4020,6 @@ function frontedAdviceComplement(event: HpsgEventSelection): boolean {
     (args[0].role === AdviceArgumentRole.Activity ||
       args[0].role === AdviceArgumentRole.Time && !!event.daughters[0].nominal.event && !args[0].quantity) &&
     (args[0].relation === AdviceRelation.Before || args[0].relation === AdviceRelation.After);
-}
-
-/** A sole selected verbal reference supplies its original local relation
- * without also providing an executable administration or elapsed limit. */
-export function selectedVerbalAdviceReference(event: HpsgEventSelection): AdviceFrame | undefined {
-  const timing = event.timing;
-  // A marked verbal Activity can expose the same intrinsic temporal
-  // daughter as a candidate schedule. Its instruction reading still
-  // names one undosed local event; no executable positional fact closes.
-  const intrinsic = timing && event.initialActivity && timing.arguments.length === 1 &&
-    timing.arguments[0] === event.arguments?.[0] && timing.schedule.activityTiming?.length === 1 &&
-    timing.schedule.activityTiming[0].offset === undefined &&
-    timing.schedule.activityTiming[0].offsetMin === undefined && timing.schedule.activityTiming[0].offsetMax === undefined &&
-    Object.keys(timing.schedule).every(key => key === "activityTiming" ||
-      key === "sourceRanges" || timing.schedule[key as keyof HpsgScheduleFeature] === undefined);
-  if (event.administration || event.condition || timing && !intrinsic || !selectedVerbalActivity(event) ||
-      !frontedAdviceComplement(event)) return;
-  const part = event.daughters[0], nominal = part.nominal, source = nominal.actionSynsem!;
-  const actions = source.valence.instructionActions, directive = source.valence.instructionDirectives?.[0];
-  const action = actions?.[0], argument = event.arguments?.[0];
-  if (actions?.length !== 1 || !action || !directive?.activityForm ||
-      selectedActionOrigin(directive.frame) !== selectedActionOrigin(action) ||
-      source.head.dose || source.head.schedule || source.valence.instructionCondition || source.cont.condition ||
-      source.cont.guard || source.nonlocal?.scopeRequirements?.length || action.polarity || action.modality ||
-      !argument?.span || argument.span.start !== action.span.start || argument.span.end !== action.span.end ||
-      !argument.normalized || argument.span.end !== event.source.end) return;
-  return selectedActionOrigin(action);
 }
 
 /** Only an adjacent, overtly selected recipient can require local scope.
@@ -5391,24 +4196,6 @@ export function selectedRepeatedApplicationActivity(left: HpsgSynsem, right: Hps
   }
   if (owner.args[1].role === owner.args[2].role) return;
   return method;
-}
-
-/** Observe only the same selected Event on the now typed reapplication
- * Method. This receipt does not promote a procedural leaf or fill a Dose. */
-export function measuredMaterialReapplication(synsem: HpsgSynsem, options?: ParseOptions): HpsgEventSelection | undefined {
-  const { head, valence, cont } = synsem, method = head.method;
-  const owner = valence.instructionActions?.[0], material = owner?.args[0];
-  const event = cont.eventSelections?.[0], daughter = event?.daughters[0];
-  if (!method || method.headClass !== "administration" || !method.applicationVerb ||
-      !head.schedule?.activityTiming?.length || head.dose || !owner || valence.instructionActions?.length !== 1 ||
-      owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence || !selectedActionOwnsMethod(owner, method) ||
-      !isRepeatedAdministrationAction(frameActionDefinition(owner, options)) ||
-      material?.role !== AdviceArgumentRole.Material || material.relation || !material.span ||
-      !event?.owner || cont.eventSelections?.length !== 1 || event.representation !== "schedule" ||
-      selectedActionOrigin(event.owner) !== selectedActionOrigin(owner) || event.source.start < material.span.end ||
-      event.condition || event.daughters.length !== 1 || !daughter?.quantity ||
-      (daughter.relation !== AdviceRelation.Before && daughter.relation !== AdviceRelation.After)) return;
-  return event;
 }
 
 
@@ -6569,14 +5356,6 @@ function eventHasActionDaughter(event: HpsgEventSelection): boolean {
   return false;
 }
 
-function eventHasAdministrationDaughter(event: HpsgEventSelection): boolean {
-  const daughters = event.daughters;
-  for (let i = 0, length = daughters.length; i < length; i++) {
-    if (i in daughters && daughters[i].nominal.administrationRange) return true;
-  }
-  return false;
-}
-
 function eventHasOnlyWithoutOrAdministrationDaughters(event: HpsgEventSelection): boolean {
   const daughters = event.daughters;
   for (let i = 0, length = daughters.length; i < length; i++) {
@@ -6669,42 +5448,6 @@ function directAvoidanceArgument(frame: AdviceFrame, argument: AdviceArgument, e
 export function directAvoidanceNominal(frame: AdviceFrame, acceptsActivity = false): AdviceArgument | undefined {
   if (frame.args.length === 1)
     return directAvoidanceArgument(frame, frame.args[0], frame.span.end, acceptsActivity);
-}
-
-/** Use the selected Action's own Duration, not the surrounding time envelope
- * or the Duration of an independently authored Action. */
-export function selectedBoundedAvoidanceNominal(frame: AdviceFrame): AdviceArgument | undefined {
-  if (frame.args.length !== 2) return;
-  const [nominal, duration] = frame.args;
-  const high = nominal.span?.end;
-  if (high === undefined || duration.role !== AdviceArgumentRole.Duration ||
-      duration.relation && duration.relation !== AdviceRelation.For ||
-      !duration.quantity || !duration.span || duration.span.start < high ||
-      duration.span.start >= duration.span.end || duration.span.end !== frame.span.end) return;
-  return directAvoidanceArgument(frame, nominal, high, false, duration.relation);
-}
-
-/** Selected anatomical complements of a warning stay on that directive;
- * an Amount, Time or unowned Site still requires a separate recipient. */
-export function standaloneWarningArguments(frame: AdviceFrame): boolean {
-  let object = false, substance = false, localTime = false, allClocks = true;
-  for (const arg of frame.args) {
-    if (arg.role === AdviceArgumentRole.Amount ||
-        arg.role === AdviceArgumentRole.Site && selectedWarningSite(frame) !== arg && directAvoidanceNominal(frame) !== arg) return false;
-    if (arg.role === AdviceArgumentRole.Object) object = true;
-    if (arg.role === AdviceArgumentRole.Substance && !arg.relation && arg.span &&
-        (arg.conceptId || arg.coding?.code) && arg.span.start > frame.span.start && arg.span.end < frame.span.end)
-      substance = true;
-    if (arg.role === AdviceArgumentRole.Time) {
-      if (frame.polarity || frame.modality || frame.predicate.semanticClass !== "avoidance" ||
-          !arg.span || arg.span.start < frame.span.start || arg.span.end > frame.span.end) return false;
-      localTime = true;
-      if (!isClockTimeArgument(arg)) allClocks = false;
-    }
-  }
-  // A timed avoidance keeps its Object, or an actual coded Substance and
-  // only its authored Clock, on its own warning instead of the earlier Dose.
-  return !localTime || object || substance && allClocks;
 }
 
 export function selectedActionEventsCompatible(
@@ -7489,74 +6232,6 @@ export function clockAlternativeSelection(operand: HpsgSynsem) {
 
 export function clockAlternativeOwner(operand: HpsgSynsem): AdviceFrame | undefined {
   return clockAlternativeSelection(operand)?.owner;
-}
-
-/** An overt count can coincide with the end of a registered noun.
- * Prefer the whole nominal only when the same governing Action also
- * closes exactly the same recurrence after the nominated complement. */
-export function ownsDeclaredAccompaniment(s: HpsgSynsem, other: HpsgSynsem): boolean {
-  const a = s.cont.eventSelections, b = other.cont.eventSelections;
-  if (a?.length !== 1 || b?.length !== 1 || a[0] === b[0] ||
-      a[0].kind !== "complement" || b[0].kind !== "complement" ||
-      a[0].representation !== "instruction" || b[0].representation !== "instruction" ||
-      a[0].start !== b[0].start || a[0].end <= b[0].end ||
-      a[0].daughters.length !== 1 || b[0].daughters.length !== 1) return false;
-  const complete = a[0].daughters[0], shorter = b[0].daughters[0];
-  const noun = complete.nominal, term = noun.argument;
-  if (noun.specificity !== 4 || !term || complete.relation !== shorter.relation ||
-      noun.start !== shorter.nominal.start || noun.end <= shorter.nominal.end ||
-      term.role !== AdviceArgumentRole.Material && term.role !== AdviceArgumentRole.Substance &&
-      term.role !== AdviceArgumentRole.Object) return false;
-  const left = a[0].owner, right = b[0].owner;
-  if (!left || !right || selectedActionOrigin(left) !== selectedActionOrigin(right) ||
-      !s.valence.temporal?.independentCadence || !other.valence.temporal?.independentCadence) return false;
-  const x = s.head.schedule, y = other.head.schedule;
-  if (!x?.frequency || !x.period || !x.periodUnit || y?.frequency !== x.frequency ||
-      x.period !== y.period || x.periodUnit !== y.periodUnit) return false;
-  const after = x.sourceRanges, before = y.sourceRanges;
-  return after?.length === 1 && before?.length === 1 && before[0].end === after[0].end &&
-    before[0].start >= b[0].source.end && before[0].start < a[0].source.end && a[0].source.end <= after[0].start;
-}
-
-/** A fully resolved anatomical nominal can precede its Action's Amount.
- * A coordinated Site resolves each head; it cannot use one pooled code. */
-export function typedMeasuredSiteArgument(argument: AdviceArgument): boolean {
-  if (argument.role !== AdviceArgumentRole.Site) return false;
-  if (argument.coding?.code) return true;
-  const parts = argument.components;
-  if (!parts || parts.length < 3 || parts.length % 2 === 0) return false;
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (i % 2 ? part.role !== "qualifier" || coordinationConnectorKind(part.text) !== "conjunction"
-      : part.role !== "head" || !part.coding?.code) return false;
-  }
-  return true;
-}
-
-/** The measured Method owns its original Site and Manner in
- * either order after its own measured Amount has closed. */
-export function measuredSiteManner(owner: AdviceFrame, amount: AdviceArgument, openThrough?: AdviceRelation): {
-  readonly site: AdviceArgument & { readonly span: TextRange };
-  readonly manner: AdviceArgument & { readonly span: TextRange };
-} | undefined {
-  if (owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence ||
-      amount.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit || !amount.span ||
-      owner.args.length !== 3) return;
-  let site: (AdviceArgument & { readonly span: TextRange }) | undefined;
-  let manner: typeof site;
-  let selectedAmount = false;
-  for (const argument of owner.args) {
-    if (argument === amount) { selectedAmount = true; continue; }
-    if (!argument.span || amount.span.end > argument.span.start || argument.span.end > owner.span.end) return;
-    if (argument.role === AdviceArgumentRole.Site && !site && (openThrough ? argument.relation === openThrough :
-        typedMeasuredSiteArgument(argument) && !!argument.relation && relationHasSemanticClass(argument.relation, "locative")))
-      site = argument as AdviceArgument & { readonly span: TextRange };
-    else if (argument.role === AdviceArgumentRole.Manner && !argument.relation && !manner)
-      manner = argument as AdviceArgument & { readonly span: TextRange };
-    else return;
-  }
-  if (selectedAmount && site && manner && (site.span.end <= manner.span.start || manner.span.end <= site.span.start))
-    return { site, manner };
 }
 
 export function ownsProcedureSite(argument: AdviceFrame["args"][number], site: NonNullable<HpsgSynsem["valence"]["site"]>): boolean {
