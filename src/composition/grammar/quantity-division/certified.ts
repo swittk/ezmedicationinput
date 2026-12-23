@@ -1,8 +1,8 @@
-import {boundedPort,deriveBinary,deriveUnary,functionalSource,slot,oneOf,literal} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,functionalSource,mappedLexical,slot,literal} from "../../bounded";
 import {is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
-import {originalReading,sourceOccurrence} from "../../original-source";
+import {originalMatch,sourceOccurrence} from "../../original-source";
 import {dividedDoseCountAt} from "../../../hpsg/quantity-lexicon";
 import type {Token} from "../../../parser-state";
 import type {CompositionMember} from "../../domain";
@@ -27,8 +27,8 @@ const divisors=functionalSource<Token,Division,CompositionSourceContext>((_token
 });
 const totals=functionalSource<Token,PeriodTotal,CompositionSourceContext>((_tokens,start,c)=>compactPeriodTotalAt(c,start));
 type Empty=Record<never,never>;
-const divisor=boundedPort<Empty,Division>("quantity.original-cardinality",{}, {lexical:divisors});
-const compact=boundedPort<Empty,PeriodTotal>("quantity.original-period-total",{}, {lexical:totals});
+const divisor=boundedPort<Empty,Division>("quantity.original-cardinality",{},mappedLexical(divisors,m=>({facet:{},value:m.row})));
+const compact=boundedPort<Empty,PeriodTotal>("quantity.original-period-total",{},mappedLexical(totals,m=>({facet:{},value:m.row})));
 interface Distribution{readonly period:TimeValue;readonly divisor:Division}
 const modifier=boundedPort<Empty,Distribution>("quantity.distribution-period",{});
 const done=boundedPort<Empty,CompositionMember>("quantity.allocated-member",{});
@@ -48,9 +48,9 @@ export const certifiedDivisionGrammar:GrammarFamily={
    const out:Lexeme<any>[]=[];
    for(let i=0;i<c.limit;i++){
      const count=divisors.at(c.tokens,i,c);
-     if(count)out.push(originalReading(c,divisor,i,count.end,{},count.row,0,count));
+     if(count)out.push(originalMatch(c,divisor,count,count.row.source));
      const total=totals.at(c.tokens,i,c);
-     if(total)out.push(originalReading(c,compact,i,total.end,{},total.row,0,total));
+     if(total)out.push(originalMatch(c,compact,total,total.row.source));
    }return out;
  },
  phraseRules:[
