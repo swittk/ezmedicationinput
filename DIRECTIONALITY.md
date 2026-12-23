@@ -24,6 +24,8 @@ This section governs 0.3.3. Older design and migration notes below are backgroun
 
 ### One registered authority, bounded execution
 
+Use `npm run audit:composition-work -- --json` for the actual default registered cohort: every port reports original-source authentication, recognizer cost, complete lexical-to-active-facet cost, issues and deferred payload status. `--require-work` exits nonzero while any installed source is missing either proof. This is not a certificate for arbitrary tokenizer/provider options, selected clinical payload implementation, or rendering. Reinstall configured grammars under the same checks.
+
 - Score ties use the exact lexicographic order of persistent proof descriptions (authored preference, local rule/feature key, left, right). A parse-local balanced ordered interner compares previously ranked children by their current in-order positions; rotations cannot change their relative order. With R distinct descriptions, insertion takes O(log²(R+1)) tree steps and comparisons take O(log(R+1)), plus local key/string bytes. No comparison traverses selected histories, drops tied supports or realizes a clinical value. Lexical matching, chart admission, rank bookkeeping and selected output work are separate bounds.
 - Reading the winning result evaluates only the declared selected daughter values, once per node in an iterative postorder. A relation that needs a right-hand value but only the left-hand extent declares `selectedInputs:"right"`; reading the hidden left value is invalid. Hard punctuation, a heading and a scope introducer need not be realized. The engine charges O(V+E) on this selected dependency DAG, excluding the work of individual clinical result builders and the size of actual output.
 
