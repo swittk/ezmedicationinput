@@ -1,3 +1,4 @@
+import {compatibleDomains,timeDomain} from "./domain";
 import type { HpsgScheduleFeature } from "../../../hpsg/signature";
 import type { AdviceArgument, TextRange } from "../../../types";
 import {port,type KeyPart} from "../../kernel";
@@ -40,10 +41,8 @@ export function timeSlots(t: HpsgScheduleFeature): number {
   return m;
 }
 export function timeMeet(a: TimeValue,b: TimeValue): TimeValue | undefined {
-  if (a.slots & b.slots) return;
   const x=a.schedule, y=b.schedule;
-  if (x.attachmentClass && y.attachmentClass && x.attachmentClass !== y.attachmentClass) return;
-  if (x.timingReference === "previous-weekday-complement" && y.dayOfWeek || y.timingReference === "previous-weekday-complement" && x.dayOfWeek) return;
+  if (!compatibleDomains(timeDomain(x,a.slots),timeDomain(y,b.slots)))return;
   // Unresolved temporal references bind only after the predecessor is selected.
   // Never flatten a completed dated clock into another unrelated dated group.
   const schedule={...x};
