@@ -3,7 +3,7 @@ import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRight} from "../../bounded";
 import {is,type Port} from "../../kernel";
 import {keyParts,type CompositionMember,type CompositionProgram} from "../../domain";
-import {publishMember,completeCourse} from "../program/completion";
+import {publishMember,publishMeasuredMember,completeCourse} from "../program/completion";
 import {withClinicalPredicate} from "./eligibility";
 import {withInstructionGuard} from "./publication";
 import {guardPort} from "./condition";
@@ -47,7 +47,10 @@ export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Po
    assign:{role:fromRight("role")},selectedInputs:"both",realize:(f,g,m)=>realizeScope(m.value,g.value,f.role)}),
  deriveBinary({id:"directive-scope.postposed",left:subject,right:guardPort,out:qualified,rightRequires:[known],
     assign:{role:fromLeft("role")},selectedInputs:"both",realize:(f,m,g)=>realizeScope(m.value,g.value,f.role)}),
- publishMember(qualified)
+ // A guard refines the admitted subject. Guarding a measured prescription
+ // does not turn it into a warning; guarding a warning does not make it a dose.
+ publishMember(qualified,[is(slot(qualified,"role"),"instruction")]),
+ publishMeasuredMember(qualified,[is(slot(qualified,"role"),"medication")])
 ];
 
 /** An explicit alternative is a reference to the original *adjacent* governed

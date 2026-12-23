@@ -149,3 +149,20 @@ it("an actual local care owner, not the neighboring medication, receives the reg
    }
  }
 });
+
+it("publishes the original guarded positive as a real regimen in either position of a sequence, leaving only its own dose conditional",()=>{
+ for(const [s,absent] of [
+  ["If dizzy, take 1 tablet at noon then take 2 tablets at bedtime.",2],
+  ["Take 1 tablet at noon then if dizzy take 2 tablets at bedtime.",1]
+ ] as const){const raw=parseSig(s),c=raw.meta.canonical.course!;
+  for(const p of [raw,...(["en","th"] as const).map(locale=>parseSig(formatSig(c,"long",{locale,realizationMode:"normalized"}),{locale}))]){
+   for(const d of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)]){
+    const rows=importCanonicalCourse(d).stages.flatMap(s=>s.administrations);
+    expect(rows.flatMap(r=>r.amounts?.map(a=>a.quantity.value)??[])).toEqual([1,2]);
+    expect(rows.filter(r=>r.predicate?.kind==="state").map(r=>r.amounts![0].quantity.value)).toEqual([3-absent]);
+    for(const present of [true,false])expect(calculateTotalUnits({dosage:d,from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",
+      timeZone:"UTC",eventClock:{NOON:"12:00",HS:"22:00"},durationValue:1,durationUnit:"d",evaluateCondition:()=>present}).totalUnits).toBe(present?3:absent);
+   }
+  }
+ }
+});
