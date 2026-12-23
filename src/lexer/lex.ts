@@ -1388,10 +1388,15 @@ function invalidFractionEnd(tokens: LexToken[], start: number, options?: ParseOp
 function completeNumericLexemes(tokens: LexToken[], input: string, options?: ParseOptions, hasCompactRange = false): LexToken[] {
   if (!hasCompactRange && !/[./]/u.test(input)) return tokens;
   const slash = input.includes("/");
+  // All lexical reads refer to this original vector. A separate output
+  // retains the rewritten predecessor without mutating unread/source slots.
+  // The shared quantity index therefore remains valid after compaction too.
+  const emitted:LexToken[]=[];
+  const quantityContext={tokens,options};
   let output = 0;
   for (let cursor = 0; cursor < tokens.length; cursor += 1) {
     let token = tokens[cursor];
-    const whole = tokens[output - 1];
+    const whole = emitted[output - 1];
     if (slash && (token.lower.includes("/") || tokens[cursor + 1]?.lower.startsWith("/") || DOSE_COMPARATOR_SYMBOLS[token.lower]) &&
         token.lower !== "/" && !whole?.lower.endsWith("/")) {
       const end = invalidFractionEnd(tokens, cursor, options);
@@ -1414,8 +1419,8 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
         // both bounds. Only a measured dose licenses the compact extension.
         const scale = millionDoseNumberAt(tokens, upper.numericIndex, tokens.length, upper.value);
         const unitIndex = (scale?.numericIndex ?? upper.numericIndex) + 1;
-        if (directDoseUnitAfter({ tokens, options }, unitIndex)) {
-          tokens[output - 1] = completeDoseLexeme(whole, tokens, cursor, upper.numericIndex, input, upper.value);
+        if (directDoseUnitAfter(quantityContext, unitIndex)) {
+          emitted[output - 1] = completeDoseLexeme(whole, tokens, cursor, upper.numericIndex, input, upper.value);
           cursor = upper.numericIndex;
           continue;
         }
@@ -1425,15 +1430,15 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
       if (numeralsSeparatedBySpace(whole, token.sourceStart, input)) {
         const word = whole.canonical ?? whole.lower;
         const qualified = whole.kind === LexKind.Word
-          ? doseComparatorNumberAt(tokens, output - 1, output, word) : undefined;
+          ? doseComparatorNumberAt(emitted, output - 1, output, word) : undefined;
         const rangeUpper = whole.kind === LexKind.NumberRange ? whole.high : undefined;
         const cardinal = whole.kind === LexKind.Number ? whole.value : rangeUpper ??
           qualified?.value ?? (!INSTRUCTION_NOMINAL_ARTICLES.has(word) ? DOSE_NUMBER_WORDS.get(word) : undefined);
         if (cardinal !== undefined && Number.isInteger(cardinal) && cardinal > 0 &&
             !qualified?.rawUnit && (rangeUpper === undefined
-              ? mixedDoseUnitFollows(tokens, cursor + 1, tokens[output - 2], input, options)
-              : directDoseUnitAfter({ tokens, options }, cursor + 1))) {
-          tokens[output - 1] = completeDoseLexeme(whole, tokens, cursor, cursor, input,
+              ? mixedDoseUnitFollows(tokens, cursor + 1, emitted[output - 2], input, options)
+              : directDoseUnitAfter(quantityContext, cursor + 1))) {
+          emitted[output - 1] = completeDoseLexeme(whole, tokens, cursor, cursor, input,
             cardinal + token.value, qualified?.comparator);
           continue;
         }
@@ -1466,7 +1471,7 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
         eventTimingExpressionAt(tokens, timeStart) || clockContinuation);
       // Only an explicitly dotted lexical unit can carry its punctuation into a
       // division. A plain written unit can end a distinct sentence here.
-      const division = token.dottedCanonical && canonical && lead && dividedDoseCountAt({ tokens, options }, cursor + 2);
+      const division = token.dottedCanonical && canonical && lead && dividedDoseCountAt(quantityContext, cursor + 2);
       if (canonical && (timeContinuation || division ||
           duration && (duration.kind === LexKind.Number || duration.kind === LexKind.NumberRange) &&
           durationUnit && INSTRUCTION_DURATION_UNITS.has(durationUnit.canonical ?? durationUnit.lower) &&
@@ -1480,11 +1485,10 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
         cursor += 1;
       }
     }
-    token.index = output;
-    tokens[output++] = token;
+    emitted[output]=token.index===output?token:{...token,index:output};
+    output++;
   }
-  tokens.length = output;
-  return tokens;
+  return emitted;
 }
 
 /** Detected source language takes precedence; the selected locale fills undetected input. */

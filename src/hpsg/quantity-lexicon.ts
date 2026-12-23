@@ -136,17 +136,17 @@ export function plainClinicalNumberAt(context: QuantityLexicalContext, start: nu
 // The original token vector is stable for a lexical pass. Suffix endpoints
 // depend only on its lexical connector membership, not the current parse
 // limit or consumed-token state. Index the vector at most once, on demand.
-const doseConnectorEnds=new WeakMap<QuantityLexicalContext,Uint32Array>();
+const doseConnectorEnds=new WeakMap<readonly LexToken[],Uint32Array>();
 function afterDoseConnectors(context:QuantityLexicalContext,start:number):number {
   const tokens=context.tokens;
   if(!tokens[start] || !DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(tokens[start])))return start;
-  let ends=doseConnectorEnds.get(context);
+  let ends=doseConnectorEnds.get(tokens);
   if(!ends){
     ends=new Uint32Array(tokens.length+1);
     ends[tokens.length]=tokens.length;
     for(let i=tokens.length-1;i>=0;i--)
       ends[i]=DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(tokens[i]))?ends[i+1]:i;
-    doseConnectorEnds.set(context,ends);
+    doseConnectorEnds.set(tokens,ends);
   }
   return ends[start];
 }

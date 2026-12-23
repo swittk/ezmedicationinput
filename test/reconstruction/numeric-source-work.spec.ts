@@ -15,3 +15,15 @@ it("indexes the complete original amount connector run once without shortening i
     expect(doseUnitIndexAfter(ctx,1)).toBe(n+1);
   }
 });
+
+it("reuses connector work across all transient numeral contexts in the physical lexical pass",()=>{
+ for(const n of [8,64,256]){
+  const src=Array(n).fill("1 of tablet").join("; "),terms=tokenize(src);let indexed=0;
+  const tokens=new Proxy(terms,{get(target,k,receiver){if(typeof k==="string"&&/^[0-9]+$/u.test(k))indexed++;
+    return Reflect.get(target,k,receiver);}});
+  for(let i=1;i<terms.length;i+=4)expect(doseUnitIndexAfter({tokens,limit:tokens.length},i)).toBe(i+1);
+  expect(indexed).toBeLessThan(terms.length*12);
+  const invalid=tokenize(Array(n).fill("Take 1/0 of tablet").join(". "));expect(invalid.filter(x=>x.invalidFraction).length).toBe(n);
+  expect(invalid.every((t,i)=>t.index===i)).toBe(true);
+ }
+});
