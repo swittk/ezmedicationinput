@@ -1,3 +1,4 @@
+import {originalWindow,eventWindowRules} from "./event-window";
 import {elapsedPointRules} from "./elapsed-point";
 import {calendarOperands,calendarExceptionHead,calendarExclusion} from "./exception";
 import {occurrenceCount as count,type OccurrenceCount as NumberValue} from "../quantity/occurrence-count";
@@ -125,8 +126,8 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
   ...(["weekday","date-event"] as const).map(kind=>deriveUnary({id:"calendar.restrictable/"+kind,input:certifiedTimePort,out:calendarOperands,requires:[is(slot(certifiedTimePort,"kind"),kind)],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,d)=>d.value})),
 ]};
 export const certifiedTemporalGrammar:GrammarFamily={
- lexicalPorts:[...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
+ lexicalPorts:[originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
+ phraseRules:[...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
   deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,requires:[is(slot(bareEvent,"immediate"),false)],assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.intrinsic-immediate",input:bareEvent,out:position,requires:[is(slot(bareEvent,"immediate"),true)],assign:{kind:literal("immediate")},selectedInputs:"left",realize:(_f,t)=>t.value}),

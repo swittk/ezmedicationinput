@@ -1,3 +1,4 @@
+import {namedWindowText} from "./locales/administration-windows";
 import {TH_EVENT_POSITION_TERMS as WHEN_TEXT_THAI} from "./locales/event-terms";
 import { REGISTERED_LOCALIZATIONS, NATIVE_CLAUSE_RENDERING, type NativeClauseRendering, type NativeLocalization,
   registeredLocalization, registeredNativeClauseRendering, registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
@@ -1079,6 +1080,7 @@ function summarizeMealTimingGroupThai(group: MealTimingGroup): string {
 
 function describeEventWindowThai(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage): string | undefined {
   const window = schedule?.eventWindow;
+  if(window&&words.eventWindow===THAI_COURSE.eventWindow){const label=namedWindowText(window,"th");if(label)return label;}
   return window ? words.eventWindow(WHEN_TEXT_THAI[window.start] ?? window.start, WHEN_TEXT_THAI[window.end] ?? window.end) : undefined;
 }
 

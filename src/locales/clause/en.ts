@@ -1,3 +1,4 @@
+import {namedWindowText} from "../../locales/administration-windows";
 import {EN_EVENT_POSITION_TERMS as WHEN_TEXT} from "../event-terms";
 import type { NativePrimaryDirections } from "../../format";
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
@@ -534,6 +535,7 @@ function summarizeMealTimingGroup(group: MealTimingGroup): string {
 
 function describeEventWindowEnglish(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage): string | undefined {
   const window = schedule?.eventWindow;
+  if(window&&words.eventWindow===ENGLISH_COURSE.eventWindow){const label=namedWindowText(window,"en");if(label)return label;}
   return window ? words.eventWindow(WHEN_TEXT[window.start] ?? window.start, WHEN_TEXT[window.end] ?? window.end) : undefined;
 }
 

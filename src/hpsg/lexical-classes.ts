@@ -993,23 +993,7 @@ export const ALTERNATE_EVENT_CADENCES = (source.alternateEventCadences ?? [])
 /** Day-membership adjuncts around registered activity nouns; never calendar inference. */
 export const ACTIVITY_DAY_ADJUNCTS = source.activityDayAdjuncts;
 
-export const ADMINISTRATION_WINDOW_INSTRUCTIONS = (source.administrationWindowInstructions ?? [])
-  .map((entry) => ({
-    parts: [...entry.parts],
-    text: entry.text,
-    offsetOnly: (entry as { offsetOnly?: boolean }).offsetOnly === true,
-    i18n: entry.i18n ? { ...entry.i18n } : undefined,
-    relation: entry.relation as "before" | "after" | undefined,
-    activity: entry.activity as string | undefined,
-    eventWindow: (
-      (entry as { when?: keyof typeof EventTiming }).when &&
-      (entry as { windowEnd?: keyof typeof EventTiming }).windowEnd
-    ) ? {
-      start: EventTiming[(entry as { when: keyof typeof EventTiming }).when],
-      end: EventTiming[(entry as { windowEnd: keyof typeof EventTiming }).windowEnd]
-    } : undefined
-  }))
-  .sort((left, right) => right.parts.length - left.parts.length);
+export {ADMINISTRATION_WINDOW_INSTRUCTIONS} from "../locales/administration-windows";
 export const SITE_TRAILING_INSTRUCTION_WORDS = setOf(source.siteTrailingInstructionWords);
 export const WORKFLOW_CONTINUATION_LICENSES = setOf(source.workflowContinuationLicenses);
 export const WORKFLOW_ACTION_RELATION_LEADS =
