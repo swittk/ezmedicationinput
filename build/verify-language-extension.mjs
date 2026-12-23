@@ -1,8 +1,9 @@
 // Independent installed-package clinical probe. No imports of source, private
 // grammar ports, or providers. Run in a new Node process for each package.
 import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {mkdtempSync,readFileSync,mkdirSync,symlinkSync,rmSync} from "node:fs";
+import {mkdtempSync,readFileSync,writeFileSync,mkdirSync,symlinkSync,rmSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {tmpdir} from "node:os";
 import {createRequire} from "node:module";
@@ -96,6 +97,14 @@ try{
     seen.push(a.path);return {path:name,external:true};
   })}}]});
  assert.ok(seen.length>0);assert.equal(Object.keys(packed.metafile.inputs).length,1);
+ // Compile the independent source against the published declarations, not repository source.
+ // esbuild already rejected every import except this package entry point.
+ const externalSource=readFileSync(pack,"utf8").replace(/(["'])\.\.\/\.\.\/src\1/g,JSON.stringify(name));
+ writeFileSync(join(consumer,"package.json"),'{"type":"module"}');
+ writeFileSync(join(consumer,"external-language-pack.ts"),externalSource);
+ writeFileSync(join(consumer,"tsconfig.json"),JSON.stringify({compilerOptions:{strict:true,target:"ES2020",module:"NodeNext",moduleResolution:"NodeNext",noEmit:true,skipLibCheck:false,types:[],lib:["ES2022","DOM"]},include:["external-language-pack.ts"]}));
+ const devRequire=createRequire(import.meta.url);
+ execFileSync(process.execPath,[devRequire.resolve("typescript/bin/tsc"),"-p",join(consumer,"tsconfig.json")],{cwd:consumer,stdio:"pipe"});
  const {spanish}=scopedRequire(built);assert.equal(spanish.locale,"es");
  const verified=await auditSpanish(publicAPI,c=>c.registerMedicationLanguagePack(spanish));
  // A date-only presentation cannot silently discard a time/offset on an
