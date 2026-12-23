@@ -1,6 +1,6 @@
-import { appendMember } from "./sequence";
+import { appendGroup } from "./sequence";
 import { lexeme, unary, binary, factoredPort } from "../../kernel";
-import { memberPort, markerPort, programPort, closedProgramPort, type ControlMarker, type CompositionProgram } from "../../domain";
+import { memberPort, markerPort, programPort, closedProgramPort, type ProgramFrontier, type ControlMarker, type CompositionProgram } from "../../domain";
 import type { HpsgClauseContext } from "../../../hpsg/rule-context";
 import { coordinationConnectorKind, sequenceConnectorEnd, HARD_SEGMENT_BOUNDARY_TOKENS, normalizeTokenLower } from "../../../hpsg/lexical-classes";
 export const programLexicalPorts = [markerPort];
@@ -30,17 +30,22 @@ export function markerLexicalReceipts(context: HpsgClauseContext) {
 // is external to the optimal prefix. Keep the winning prefix as its proof.
 const boundary = factoredPort<ControlMarker,{program:CompositionProgram;marker:ControlMarker}>(
   "clinical.independent-left", value => value.key);
+// A local term may be one selected member or a sealed registered group,
+// never another independently appended prefix. Its original frontier is
+// also what a following dependent operation is licensed to observe.
+const term=factoredPort<ProgramFrontier,CompositionProgram>("clinical.independent-term",{last:true,carry:true});
 export const programRules = [
-  unary({id:"program.member",input:memberPort,out:programPort,
+  unary({id:"program.member",input:memberPort,out:term,
     apply:m=>({last:m.value,carry:null}),realize:(_f,m)=>({key:m.value.key,members:[m.value],links:[]})}),
-  unary({id:"program.closed-group",input:closedProgramPort,out:programPort,
+  unary({id:"program.closed-group",input:closedProgramPort,out:term,
     apply:()=>({last:null,carry:null}),realize:(_f,p)=>p.value}),
+  unary({id:"program.local-term",input:term,out:programPort,apply:t=>t.value,realize:(_f,t)=>t.value}),
   binary({id:"program.independent-marker",left:programPort,right:markerPort,out:boundary,atStart:true,
     apply:(_p,m)=> m.value.kind==="boundary"?m.value:undefined,
     realize:(_facet,p,m)=>({program:p.value,marker:m.value})}),
-  binary({id:"program.independent-member",left:boundary,right:memberPort,out:programPort,atStart:true,
-    apply:(_b,m)=>({last:m.value,carry:null}),
-    realize:(_facet,{value:{program,marker}},m)=>appendMember(program,m.value,{kind:"independent",implicit:true,sourceRange:marker.sourceRange},marker.key)}),
+  binary({id:"program.independent-term",left:boundary,right:term,out:programPort,atStart:true,
+    apply:(_b,t)=>t.value,
+    realize:(_facet,{value:{program,marker}},t)=>appendGroup(program,t.value,{kind:"independent",implicit:true,sourceRange:marker.sourceRange},marker.key)}),
   binary({id:"program.terminal-delimiter",left:programPort,right:markerPort,out:programPort,atEnd:true,
     apply:(p,m)=>m.value.terminal?p.value:undefined,realize:(_facet,p)=>p.value})
 ];
