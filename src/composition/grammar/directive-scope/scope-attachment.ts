@@ -12,12 +12,12 @@ import {clinicalSourceRegion as region} from "../program/source-region";
 import {punctuationPort} from "../program/terminal";
 
 type Member=CompositionMember;
-type Role="medication"|"instruction"|"unmeasured-treatment";
+type Role="medication"|"instruction"|"unmeasured-treatment"|"dose-reference";
 type Facet={role:Role};
-const roleDomain=oneOf("medication","instruction","unmeasured-treatment");
+const roleDomain=oneOf("medication","instruction","unmeasured-treatment","dose-reference");
 const subject=boundedPort<Facet,Member>("directive-scope.eligible-owner",{role:roleDomain});
 type Governed=Member&{readonly governingGuard:HpsgInstructionConditionDaughter};
-const qualified=boundedPort<Facet,Governed>("directive-scope.governed-member",{role:roleDomain});
+export const qualified=boundedPort<Facet,Governed>("directive-scope.governed-member",{role:roleDomain});
 /** An already selected original owner may expose this valence. This bridge
  * does not discover a medication in an arbitrary completed program. */
 export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role,reading?:(m:Member)=>Member){
@@ -26,7 +26,7 @@ export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role,reading
 function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Governed {
   const range={start:g.sourceStart,end:g.sourceEnd};
   const p=g.clinicalCondition!;
-  const result=role!=="instruction"?withClinicalPredicate(m,
+  const result=role!=="instruction" && role!=="dose-reference"?withClinicalPredicate(m,
     g.relation===AdviceRelation.Unless?{kind:"not",condition:p}:p,range):withInstructionGuard(m,g);
   return {...result,governingGuard:g,key:[...keyParts(result.key),g],sourceRange:{
     start:Math.min(m.sourceRange.start,g.sourceStart),end:Math.max(m.sourceRange.end,g.sourceEnd)}};
@@ -62,8 +62,8 @@ function oppositeRules(lexical:Port<{},TextRange>){
  const previous=boundedPort<{},Governed>("directive-scope.else-antecedent",{});
  const branch=boundedPort<{}, {recipient:Member;marker:TextRange}>("directive-scope.alternative-consequent",{});
  return [
-  deriveUnary({id:"directive-scope.else-bare",input:qualified,out:previous,assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
-  deriveBinary({id:"directive-scope.else-delimited",left:qualified,right:punctuationPort,out:previous,assign:{},selectedInputs:"left",realize:(_f,a,_p)=>a.value}),
+  deriveUnary({id:"directive-scope.else-bare",input:qualified,out:previous,requires:[isOneOf(slot(qualified,"role"),"medication","instruction","unmeasured-treatment")],assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
+  deriveBinary({id:"directive-scope.else-delimited",left:qualified,right:punctuationPort,out:previous,leftRequires:[isOneOf(slot(qualified,"role"),"medication","instruction","unmeasured-treatment")],assign:{},selectedInputs:"left",realize:(_f,a,_p)=>a.value}),
   deriveBinary({id:"directive-scope.else-reference",left:lexical,right:subject,out:branch,
     fromRegion:region.suffix,rightRequires:[is(slot(subject,"role"),"medication")],assign:{},selectedInputs:"both",
     realize:(_f,m,r)=>({recipient:r.value,marker:m.value})}),

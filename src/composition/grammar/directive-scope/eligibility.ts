@@ -13,3 +13,17 @@ export function withClinicalPredicate(m:CompositionMember,p:MedicationCondition,
  return {...m,key:[...keyParts(m.key),p],synsem:{...m.synsem,cont:{...m.synsem.cont,clinicalAdjunct:{
    ...prior,condition,localRanges:[...prior?.localRanges??[],range],evidence:[...prior?.evidence??[],{kind:"condition",rule:"directive-scope.qualify",ranges:[range]}]}}}};
 }
+
+/** The original scoped directive has exactly one authorized dose target.
+ * Preserve its own frame, original condition occurrence and selected predicate
+ * on the bound receiver. Selection precedes realization. */
+export function withBoundWithholding(restricted:CompositionMember,warning:CompositionMember):CompositionMember {
+ const w=warning.synsem,v=w.valence,scope=w.cont.scopedAdministrations![0],frame=v.instructionActions![0];
+ const syn=restricted.synsem,mv=syn.valence;
+ return {...restricted,key:[...keyParts(restricted.key),frame,scope.condition.predicateDaughter!],
+   sourceRange:{start:Math.min(restricted.sourceRange.start,warning.sourceRange.start),end:Math.max(restricted.sourceRange.end,warning.sourceRange.end)},
+   synsem:{...syn,valence:{...mv,instructionActions:[...mv.instructionActions??[],frame],
+     instructionDirectives:[...mv.instructionDirectives??[],...v.instructionDirectives!],
+     instructionWithholding:[...mv.instructionWithholding??[],...v.instructionWithholding!]},
+    cont:{...syn.cont,scopedAdministrations:[...syn.cont.scopedAdministrations??[],{...scope,condition:{...scope.condition,boundWithholdingActions:[frame]}}]}}};
+}

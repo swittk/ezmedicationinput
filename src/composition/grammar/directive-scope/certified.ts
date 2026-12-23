@@ -17,6 +17,7 @@ import {alternativeLead} from "./alternative-source";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromRight,fromLeft} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import {positiveCareMember} from "../action/certified-care";
+import {doseReferenceRules} from "./dose-reference";
 import {scopeHolder,scopeAttachmentRules} from "./scope-attachment";
 import {timedMeasuredMemberPort} from "../temporal/certified";
 import {publishMember} from "../program/completion";
@@ -79,7 +80,7 @@ export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily
   const alt=alternativeLead(catalog);
   return {lexicalPorts:[...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
     scopeHolder(unmeasuredTreatment,"unmeasured-treatment"),scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
-    ...scopeAttachmentRules(consequentPort,alt),offerInstruction(signedMember),publishMember(signedMember)]};
+    ...scopeAttachmentRules(consequentPort,alt),...doseReferenceRules(),offerInstruction(signedMember),publishMember(signedMember)]};
 }
 export const certifiedDirectiveGrammar:GrammarFamily={...createDirectiveScopeGrammar(),configured:{
   catalogKeys:["symptomMap","prnReasonMap","i18n"],byLocale:true,using:createDirectiveScopeGrammar

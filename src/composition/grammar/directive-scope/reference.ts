@@ -1,4 +1,4 @@
-import {withClinicalPredicate} from "./eligibility";
+import {withClinicalPredicate,withBoundWithholding} from "./eligibility";
 /** A reference is an unsatisfied argument, not an instruction to find a
  * similar-looking row after a parse wins. Enumerate original adjacent members
  * on both sides and close the obligation only at a complete outer boundary. */
@@ -49,21 +49,6 @@ function addCandidate(s:Reference,m:M):Reference {
 }
 const exclusion=(m:M,c:MedicationCondition,r:{start:number;end:number}):M=>
   withClinicalPredicate(m,{kind:"not",condition:c},r);
-/** Project the proven binding onto the chosen original advice occurrence. */
-function realizedOwner(restricted:M,signed:NonNullable<Scope["singleton"]>,w:M,g:HpsgInstructionConditionDaughter):M{
-  const warning=w.synsem;
-  const source=warning.cont.scopedAdministrations![0];
-  const boundScope={...source,condition:{...source.condition,boundWithholdingActions:[signed.frame]}};
-  const syn=restricted.synsem;
-  const bound:M={...restricted,key:[...keyParts(restricted.key),signed.frame,g],
-    sourceRange:{start:Math.min(w.sourceRange.start,restricted.sourceRange.start),end:Math.max(w.sourceRange.end,restricted.sourceRange.end)},
-    synsem:{...syn,valence:{...syn.valence,
-      instructionActions:[...syn.valence.instructionActions??[],signed.frame],instructionDirectives:[
-        ...syn.valence.instructionDirectives??[],signed.directive],instructionWithholding:[
-        ...syn.valence.instructionWithholding??[],signed.target!]},
-      cont:{...syn.cont,scopedAdministrations:[...syn.cont.scopedAdministrations??[],boundScope]}}};
-  return bound;
-}
 /** Materialize an already-bound exact constituent. No matching, target
  * inference, or clinical classification of a preceding program is allowed. */
 function materialize(f:Allocation,path:Path):CompositionProgram {
@@ -79,8 +64,7 @@ function materialize(f:Allocation,path:Path):CompositionProgram {
     // Admission already selected this occurrence. Realization only decorates
     // its original (potentially independently qualified) winning reading.
     return f.owner && selectedScope && p.member.administration?.owner===f.owner.administration!.owner?
-      realizedOwner(exclusion(p.member,selectedScope.clinicalCondition!,{start:selectedScope.sourceStart,end:selectedScope.sourceEnd}),
-        f.source.singleton!,center.member,selectedScope):p.member;
+      withBoundWithholding(exclusion(p.member,selectedScope.clinicalCondition!,{start:selectedScope.sourceStart,end:selectedScope.sourceEnd}),center.member):p.member;
   });
   return {key:[f.source,...members],members,links:members.slice(1).map((_m,i)=>({
     kind:"independent",implicit:true,from:i,to:i+1,

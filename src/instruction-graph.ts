@@ -2779,8 +2779,15 @@ export function canonicalWithholdingOccurrence(
   const prohibitedAdministration = frame.polarity === AdvicePolarity.Negate &&
     (frame.predicate.semanticClass === "administration" || frame.predicate.semanticClass === "ingest") &&
     (definition?.primaryAdministrationHead || definition?.definesDose && definition.administrationMethod);
+  // With an explicitly selected medication dose, a registered conditional
+  // Hold/Avoid sense can express the same guard. A physical Object, an
+  // independent Avoid, or a merely similar imported edge does not qualify.
+  const selectedMedicationTarget = frame.args.length === 1 && !frame.args[0].relation &&
+    (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme) &&
+    (frame.predicate.semanticClass === "withhold-administration" ||
+      !!definition?.argumentParserConfig?.medicationConditionEffect && frame.args[0].conceptId === "medication-dose");
   if (!prohibitedAdministration && (frame.polarity === AdvicePolarity.Negate ||
-      frame.predicate.semanticClass !== "withhold-administration")) return undefined;
+      frame.predicate.semanticClass !== "withhold-administration" && !selectedMedicationTarget)) return undefined;
   const incoming: CanonicalInstructionRelation[] = [];
   for (const relation of graph.relations ?? []) {
     // Punctuation can retain source order while the exact guard shares its
@@ -2796,9 +2803,6 @@ export function canonicalWithholdingOccurrence(
   // The source condition grammar identifies a medication nominal, but the
   // regimen binder must prove the whole nominal, not just its matched subset.
   // That action-scoped proof follows the incoming condition through wire.
-  const selectedMedicationTarget = frame.predicate.semanticClass === "withhold-administration" &&
-    frame.args.length === 1 && !frame.args[0].relation &&
-    (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme);
   if ((!frame.args.length || selectedMedicationTarget) &&
       currentCondition && incoming.length && incoming.every(relation => {
     if (selectedMedicationTarget && relation.targetBindingComplete !== true) return false;
