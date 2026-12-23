@@ -95,8 +95,15 @@ const extraOriginal={baseCondition:"CONDITION_RULE",procedureDurationExtension:"
 for(const [role,name] of Object.entries(extraOriginal)){const a=namedVar(sfFor(oldParser),name);
   const file=a?oldParser:"src/hpsg/rules/instruction-rules.ts",n=a??namedVar(sfFor(file),name);
   if(n)staticRow(oldParser+"#buildGrammar","["+name+"]",n,{declaredIn:file,registrationRole:role});}
+// Type-only source commitments are verified against actual declarations but never counted as runtime-reachable.
+const typeAnchors=new Map();for(const sf of program.getSourceFiles())if(sf.fileName.endsWith(".ts")){
+  function walk(n,context=""){if(ts.isInterfaceDeclaration(n)||ts.isTypeAliasDeclaration(n)||ts.isEnumDeclaration(n)){
+    const id=sf.fileName.slice(root.length)+"#"+(context?context+".":"")+n.name.text;
+    typeAnchors.set(id,sf.getLineAndCharacterOfPosition(n.getStart()).line+1);return;}
+    const owner=owners.get(n);ts.forEachChild(n,c=>walk(c,owner?owner.split("#")[1]:context));}walk(sf);
+}
 const entries=new Map(),invalid=[],duplicate=[];
-const ledger=path.join(dir,"docs/composition-migration");
+const ledger=process.argv[4]?path.resolve(process.argv[4]):path.join(dir,"docs/composition-migration");
 for(const file of fs.existsSync(ledger)?fs.readdirSync(ledger).filter(n=>n.endsWith(".jsonl")).sort():[]){
   for(const [i,line] of fs.readFileSync(path.join(ledger,file),"utf8").split("\n").entries()){
     if(!line.trim())continue;
@@ -111,7 +118,7 @@ const map=new Map(),unresolved=[],unknownTargetPaths=[];
 for(const e of entries.values())for(const ref of [...e.target??[],...e.witness??[]]){const file=ref.split("#")[0];if(file.includes("/")&&!fs.existsSync(path.join(dir,file)))unknownTargetPaths.push([e.id,ref]);}
 for(const e of entries.values())for(const v of e.source??[]){
   const hits=anchors.has(v)?[v]:(byShort.get(v)??[]);
-  if(!hits.length){unresolved.push([e.id,v]);continue;} // a file/whole directory or substring never covers every child
+  if(!hits.length){if(typeAnchors.has(v)){if(!map.has(v))map.set(v,[]);map.get(v).push(e.id);continue;}unresolved.push([e.id,v]);continue;} // a file/whole directory or substring never covers every child
   if(hits.length>1){unresolved.push([e.id,v,"ambiguous short anchor"]);continue;}
   if(!map.has(hits[0]))map.set(hits[0],[]);map.get(hits[0]).push(e.id);
 }
@@ -129,10 +136,11 @@ const details=queue.filter(id=>retired(anchors.get(id).file)).sort().map(id=>{co
 const counts={};for(const r of details){const file=r.id.split("#")[0],s=counts[file]??={reachable:0,linked:0};s.reachable++;if(r.reviewedBy.length)s.linked++;}
 const physical={};for(const a of details){const c=physical[a.disposition]??={reachable:0,unlinked:0};c.reachable++;if(!a.reviewedBy.length)c.unlinked++;}
 const unreachable=Array.from(anchors.values()).filter(a=>retired(a.file)&&!seen.has(a.id));
+const typeOnlyReviewed=[...map].filter(([id])=>typeAnchors.has(id)&&!anchors.has(id)).map(([id,classes])=>({id,classes,line:typeAnchors.get(id)}));
 const status={};for(const e of entries.values())status[e.status]=(status[e.status]??0)+1;
 const report={reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
   rootCount:roots.length,unresolvedRoots:seed.filter(v=>!byShort.has(v)),allLocalDeclarations:anchors.size,reachableAcrossSource:queue.length,hpsgReachable:details.length,
   hpsgReachableUnlinked:details.filter(x=>!x.reviewedBy.length).length,reachableHpsgWithUnresolvedDispatch:details.filter(x=>x.unresolvedDispatch.length).length,
-  physical,structuralInfrastructureReasons:Object.fromEntries(infrastructure),unreachedHpsgByStaticWalk:unreachable.map(a=>a.id).sort(),unknownTargetPaths,ledgerKnowledgeClasses:status,ledgerClasses:entries.size,invalid,duplicate,unresolvedLedgerAnchors:unresolved,byFile:counts,anchors:details};
+  physical,structuralInfrastructureReasons:Object.fromEntries(infrastructure),unreachedHpsgByStaticWalk:unreachable.map(a=>a.id).sort(),unknownTargetPaths,typeOnlyReviewed,ledgerReportedKnowledgeClasses:status,ledgerClasses:entries.size,invalid,duplicate,unresolvedLedgerAnchors:unresolved,byFile:counts,anchors:details};
 if(out)fs.writeFileSync(out,JSON.stringify(report,null,2));else console.log(JSON.stringify(report,null,2));
 if(invalid.length||duplicate.length||report.unresolvedRoots.length)process.exitCode=1;
