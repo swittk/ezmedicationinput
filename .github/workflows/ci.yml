@@ -30,6 +30,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Validate registered composition and packed ownership
+        run: npm run check:composition && npm run check:composition-contract
+
       - name: Run source tests
         run: npm test
 
