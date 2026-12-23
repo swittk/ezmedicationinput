@@ -5,8 +5,8 @@ type Any=any;
 type View<I,R>={readonly facet:I;readonly value:R;readonly score?:number;readonly preference?:string};
 type MatchOf<V>=V extends {at(...a:any[]):infer M}?NonNullable<M> extends readonly (infer E)[]?E:NonNullable<M>:never;
 type Scope={readonly tokens:readonly unknown[]};
-type Local<C extends Scope>={readonly text:string;readonly options:C extends {options?:infer O}?O|undefined:undefined;readonly nearby:readonly (C["tokens"][number]|undefined)[]};
-type Physical<M,C extends Scope>={readonly source?:"match"|"first"|"row.source";readonly offsets?:readonly number[];readonly accept?:(m:M,local:Local<C>)=>boolean};
+type Local<C extends Scope>={readonly text:string;readonly options:C extends {options?:infer O}?O|undefined:undefined;readonly nearby:readonly (C["tokens"][number]|undefined)[];readonly following:readonly (C["tokens"][number]|undefined)[]};
+type Physical<M,C extends Scope>={readonly source?:"match"|"first"|"row.source";readonly offsets?:readonly number[];readonly endOffsets?:readonly number[];readonly accept?:(m:M,local:Local<C>)=>boolean};
 const mappings=new WeakMap<object,{v:Vocabulary;read:(m:any,c:any,s:any)=>View<any,any>;physical:Physical<any,any>}>(), portMappings=new WeakMap<object,object>();
 const stamps=new WeakMap<object,{fact:Lexeme<any>;scope:Scope}>();
 /** The table chooses the exact original row; its installed mapping is the
@@ -14,9 +14,9 @@ const stamps=new WeakMap<object,{fact:Lexeme<any>;scope:Scope}>();
  * Fact builders do not accept a second, potentially substituted payload. */
 export function mappedLexical<V extends Vocabulary,I,R,C extends Scope,S extends object>(v:V,read:(match:MatchOf<V>,context:C,original:S)=>View<I,R>,physical:Physical<MatchOf<V>,C>={}){
  if(physical.accept&&v.maxWidth===null)throw TypeError("A physical spelling restriction requires a finite lexical span");
- const offsets=Object.freeze((physical.offsets??[]).slice());
- if(offsets.some(n=>!Number.isSafeInteger(n)))throw TypeError("Invalid original lexical incidence");
- const options=Object.freeze({lexical:v});mappings.set(options,{v,read,physical:Object.freeze({...physical,offsets})});return options;
+ const offsets=Object.freeze((physical.offsets??[]).slice()),endOffsets=Object.freeze((physical.endOffsets??[]).slice());
+ if(offsets.some(n=>!Number.isSafeInteger(n))||endOffsets.some(n=>!Number.isSafeInteger(n)))throw TypeError("Invalid original lexical incidence");
+ const options=Object.freeze({lexical:v});mappings.set(options,{v,read,physical:Object.freeze({...physical,offsets,endOffsets})});return options;
 }
 export function bindLexicalMapping(p:object,options?:object){if(options&&mappings.has(options))portMappings.set(p,options);}
 /** The exact vocabulary and row mapper installed on this port. No family
@@ -38,7 +38,7 @@ export function readAdmittedMatch<I,R>(port:Port<I,R>,match:object,context:Scope
  if(rule.source==="first"&&source!==m.first || rule.source==="match"&&source!==m ||
     rule.source==="row.source"&&source!==storedOriginal(m.row))throw TypeError("Wrong original row source: "+port.id);
  if(rule.accept){
-   const local={text:(source as {text?:string}).text??"",options:(context as {options?:any}).options,nearby:(rule.offsets??[]).map(n=>context.tokens[start+n])};
+   const local={text:(source as {text?:string}).text??"",options:(context as {options?:any}).options,nearby:(rule.offsets??[]).map(n=>context.tokens[start+n]),following:(rule.endOffsets??[]).map(n=>context.tokens[end+n])};
    if(!rule.accept(m,local))return;
  }
  const {facet,value,score=0,preference}=mapping.read(match,context,source);
