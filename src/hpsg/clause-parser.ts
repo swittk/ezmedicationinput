@@ -43156,7 +43156,9 @@ function independentActionBoundPayload(context: HpsgClauseContext,
             crossesGuardedAction(context, leftInput, selectedRightInput)) return;
         return combineAdjacentNativeOperands(context, left, right, accept,
           (completeSourceLimit, temporal, projectClosedProgram) => {
-            const leftPredicate = (left.producing as ScalarScopeConstraint).kind === "scope-predicate";
+            const prior = left.producing as ScalarScopeConstraint;
+            const leftPredicate = prior.kind === "scope-predicate" ||
+              prior.kind === "scalar-unification" && !!prior.frontedLocalActivity;
             const rightPredicate = (right.producing as ScalarScopeConstraint).kind === "scope-predicate";
             const closesScope = scalar.kind === "guarded-scalar" && (leftPredicate || rightPredicate);
             const source = closesScope

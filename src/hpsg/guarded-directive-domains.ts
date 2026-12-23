@@ -22,7 +22,7 @@ import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { unmeasuredRuntimeArgument, bindAdministrationDuration, civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
 import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
-import { frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal, measuredRepeatBinding, completeClinicalFinding, positionedRepeatCadence, repeatEventPosition, repeatClockPosition } from "./action-scope";
+import { adjacentProhibitionStart, frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal, measuredRepeatBinding, completeClinicalFinding, positionedRepeatCadence, repeatEventPosition, repeatClockPosition } from "./action-scope";
 import { isPreparedProductUse, measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -1677,7 +1677,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
     vehicle?: { identity: string; end: number };
     eventOnly?: true;
   };
-  readonly frontedLocalActivity?: true;
+  readonly frontedLocalActivity?: ScopePredicateConstraint;
   readonly localMaterialNeed?: "open" | "closed";
   readonly postposedMedicationAdvice?: "activity" | "duration" | "bound";
   readonly briefPhysicalRetention?: true;
@@ -4874,7 +4874,7 @@ function localProcedureActivity(sign: HpsgSign, context?: HpsgClauseContext): Sc
     (id ? "|product-activity:" + id : "");
   const activity = { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" as const,
     ...(id ? { productActivityIdentity: id } : {}),
-    frontedLocalActivity: frontedLocalActivity ? true as const : undefined,
+    frontedLocalActivity: frontedLocalActivity ? activityPredicate(sign, owned) : undefined,
     preparationActivity, postposedMedicationAdvice, lexicalMaterialActivity: openNominal ? "open-nominal" as const : undefined };
   // One Event can be both procedure-local and a reference to another
   // source Action. Receiving the first role must not hide the second.
@@ -8580,6 +8580,20 @@ function receivesTimedProcedureActivity(value: ScalarConstraintFields): boolean 
     (value.procedureCadence === "bound" || value.procedureCadence === "owner" && value.directiveCoordination === "ancillary");
 }
 
+/** The same original Event can be a procedure adjunct or the predicate
+ * of an explicit prohibition. Only scope reads its condition traits. */
+function activityPredicate(sign: HpsgSign, owned: number): ScopePredicateConstraint {
+  const traits = signTraits(sign, true), sourceWidth = sign.tokens.length;
+  const key = "activity-predicate:" + traits + ":" + sourceWidth + ":" + owned;
+  return { kind: "scope-predicate", type: sign.type, traits, localPredicate: true,
+    members: 0, features: 0, sourceWidth, owned, key, countFreeKey: key };
+}
+
+function receivesActivityCondition(value: ScalarConstraintFields): boolean {
+  return value.members === 1 && signedConjunct(value) && !!value.signedNegative &&
+    (value.displacedClock === "signed-recipient" || !!value.measuredProhibition);
+}
+
 function receivesFrontedLocalActivity(value: ScalarConstraintFields): boolean {
   return value.members === 1 && !value.schedule && !value.prn && !value.signedNegative && !value.directiveScope &&
     !value.signedAlternative && !value.localProcedureActivity && !value.preparationBinding &&
@@ -8847,7 +8861,9 @@ export function composeScopePredicateConstraint(
   if (advice && !nominalNeed && !safety && !predicate.executable && !frontedProcedure && !localFollowUp && !localWarning &&
       !(target.declaredSafetyScope && target.directiveCoordination === "coordinated")) return;
   if (target.warningPredicateTarget && !predicate.executable && !localWarning) return;
-  if (!nominalNeed && (directive || advice || procedure ? !predicate.clinical : predicate.clinical && !predicate.executable)) return;
+  const activity = predicate.type === "event-complement-phrase";
+  if (activity && (!leftPredicate || !receivesActivityCondition(target))) return;
+  if (!activity && !nominalNeed && (directive || advice || procedure ? !predicate.clinical : predicate.clinical && !predicate.executable)) return;
   const markerPrecedes = target.scopeCoordination === "leading" && predicate.localPredicate ? !leftPredicate : undefined;
   const scopePossible = conditionCanCloseMarker(!predicate.clinical, markerPrecedes);
   const selected = selectSchema(left.traits, right.traits, undefined, undefined, scopePossible);
@@ -10989,6 +11005,12 @@ function localPreparationMealOperand(sign: HpsgSign, context: HpsgClauseContext 
 }
 
 function independentActionInput(sign: HpsgSign, options: ParseOptions | undefined, context?: HpsgClauseContext): IndependentActionInput | undefined {
+  // An opaque nominal has just one port, the adjacent prohibition
+  // licensed by selectedActivityCondition. It cannot time an administration.
+  if (sign.type === "event-complement-phrase" && adjacentProhibitionStart(sign) !== undefined) {
+    const owned = scalarSourceOwned(sign);
+    if (owned !== undefined) return activityPredicate(sign, owned);
+  }
   const pendingMeal = localPreparationMealOwner(sign, options);
   if (pendingMeal) return pendingMeal;
   const raw = scalarScopeConstraint(sign, options, context);
@@ -11654,6 +11676,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           state.kind === "scalar-unification" && state.applicationProduct?.state === "bound" && state.schedule
           ? NativeScopeRole : 0);
       if (state.kind === "scope-predicate") {
+        if (state.type === "event-complement-phrase") return { left: LocalProcedureActivityRole, right: 0 };
         if (state.indicationCoordination === "marked") return { left: 0, right: scalar };
         if (state.leadingDelimiter && state.clinical) return { left: 0, right: RepeatModifier };
         return { left: scalar | RepeatPredicateRole | (!state.marked ? PredicateBoundaryRole : 0),
@@ -11748,7 +11771,8 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
         const activityGovernor = governedActivityReceiver(state, !!pendingGovernedActivity(state));
         const guardedSequel = guardedSequenceAdvice(state);
         const forwards = state.kind === "scalar-unification" && state.frontedLocalActivity ? LocalProcedureActivityRole : 0;
-        const receivesFronted = state.kind === "scalar-unification" && receivesFrontedLocalActivity(state) ? LocalProcedureActivityRole : 0;
+        const receivesFronted = state.kind === "scalar-unification" &&
+          (receivesFrontedLocalActivity(state) || receivesActivityCondition(state)) ? LocalProcedureActivityRole : 0;
         const onsite = state.localSiteCoordination === "marked-successor" ? MeasuredSuccessor :
           state.localSiteCoordination || state.kind === "scalar-unification" && state.ownsProcedureActivities && !marked ||
           state.selectedProcedureSite === "closed" && state.siteBoundary?.cleansing &&
@@ -11867,6 +11891,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
     classify(context, sign) { return input(context, sign); },
     compose(context, left, right, start, _split, end, packed) {
       const a = left as IndependentActionInput, b = right as IndependentActionInput;
+      // An opaque predicate has no adjunct reading. A known temporal
+      // nominal retains both readings until the right head selects one.
+      if (a.kind === "scope-predicate" && a.type === "event-complement-phrase")
+        return b.kind === "scalar-unification" ? composeScopePredicateConstraint(a, b) : undefined;
       if (a.kind === "guarded-scalar" && a.signedNeedTime &&
           b.kind === "scalar-unification" && b.proceduralElapsedComplement &&
           !b.members && !b.prn && !b.directiveScope) {
@@ -11964,6 +11992,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           b.clause, 0, a.owned + b.owned, b.scopeOwner, end - start, false);
         return weekdayExclusionSource(calendarExclusionSource(marked), "marked");
       }
+      if (a.kind === "scalar-unification" && a.frontedLocalActivity &&
+          b.kind === "scalar-unification" && receivesActivityCondition(b))
+        return composeScopePredicateConstraint(a.frontedLocalActivity, b);
       // The actual right-hand advice owns this Activity; no clinical
       // schedule or new medication is created by the fronted constituent.
       if (a.kind === "scalar-unification" && a.frontedLocalActivity && b.kind === "scalar-unification" &&

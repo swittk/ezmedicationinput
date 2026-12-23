@@ -1,0 +1,42 @@
+import { expect, it } from "vitest";
+import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+
+function members(source: string) {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  return [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]
+    .map(wire => {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      return rows[0];
+    });
+}
+
+it.each([
+  ["Before swimming do not take 1 tablet", "before", "swimming", "swimming"],
+  ["After swimming do not take 1 tablet", "after", "swimming", "swimming"],
+  ["ก่อนว่ายน้ำ ห้ามรับประทาน 1 เม็ด", "before", "ว่ายน้ำ", "swimming"],
+  ["Before unlisted care do not take 1 tablet", "before", "unlisted care", undefined]
+] as const)("keeps the amount inside the prohibition in %s", (source, kind, text, concept) => {
+  for (const row of members(source)) {
+    expect(row.amounts ?? []).toEqual([]);
+    expect(row.schedule).toBeUndefined();
+    const graph = row.syntax?.instructionGraph;
+    expect(graph?.actions).toMatchObject([{ predicate: { lemma: "take" }, polarity: "negate",
+      args: [{ role: "amount", quantity: { value: 1, unit: "tab" } }] }]);
+    expect(graph?.relations).toMatchObject([{ kind, toActionIndex: 0,
+      conditionTiming: { role: "activity", relation: kind, text } }]);
+    expect(graph?.relations?.[0].conditionTiming?.conceptId).toBe(concept);
+  }
+});
+
+it("keeps a separate signed Activity off the preceding daily dose", () => {
+  for (const row of members("Take 1 tablet daily. Before swimming do not take")) {
+    expect(row.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+    expect(row.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(row.schedule?.recurrence?.activityTiming).toBeUndefined();
+    expect(row.syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "take" }, polarity: "negate", args: [] }]);
+    expect(row.syntax?.instructionGraph?.relations).toMatchObject([{ kind: "before", toActionIndex: 0,
+      conditionTiming: { role: "activity", conceptId: "swimming" } }]);
+  }
+});
