@@ -14723,7 +14723,12 @@ function closeUndosedIndication(member: HpsgUtteranceMember, context: HpsgClause
   const need = prn?.instructionArguments?.length === 1 ? prn.instructionArguments[0] : undefined;
   const when = temporal?.recurrenceRanges?.length === 1 ? temporal.recurrenceRanges[0] : undefined;
   const schedule = s.head.schedule, span = prn?.sourceRange, source = context.deps.sourceText;
+  // Defaults can close a procedure's own treatment-locus receipt (e.g. wound
+  // care), not convert an independently scheduled anatomical regimen into
+  // untimed graph-only advice. A real outer composition still owns its local
+  // qualifiers through the original non-default equation.
   if (!definition?.procedural || definition.definesDose || !action || !source || !need || !when || !schedule || !span ||
+      selected && !s.valence.site?.treatmentLocus ||
       s.head.dose || s.head.method || s.head.route || selectedLocalSite(s, selected) !== action || prn?.conditional || prn?.reasonText ||
       prn?.reasons?.length || prn?.lookupRequest || need.role !== AdviceArgumentRole.Manner ||
       need.span?.start !== span.start || need.span.end !== span.end ||

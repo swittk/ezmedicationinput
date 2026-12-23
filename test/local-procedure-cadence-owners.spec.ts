@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, AdviceRelation, calculateTotalUnits, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { AdviceArgumentRole, AdviceRelation, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 it.each([
   ["Rub into the scalp", "rub"],
@@ -9,18 +9,37 @@ it.each([
 ])("keeps the actual anatomical Action and its independently selected cadence: %s", (instruction, lemma) => {
   const parsed = parseSig(instruction + " twice daily as needed");
   expect(parsed.meta.leftoverText).toBeUndefined();
-  for (const view of [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
-    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view)) as typeof view)
-      .stages.flatMap(stage => stage.administrations);
-    expect(rows).toHaveLength(1);
-    expect(rows[0].amounts?.length ?? 0).toBe(0);
-    expect(rows[0].asNeeded).toBe(true);
-    expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-    const actions = rows[0].syntax?.instructionGraph?.actions ?? [];
-    expect(actions.map(action => action.predicate.lemma)).toEqual([lemma]);
-    expect(actions[0].args).toContainEqual(expect.objectContaining({
-      role: "site", coding: expect.objectContaining({ code: "41695006" })
-    }));
+  const views = (p: typeof parsed) => [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)];
+  const readings = [{ result: parsed, locale: "original" }];
+  for (const locale of ["en", "th"]) {
+    const labels = new Set(views(parsed).map(wire => formatSig(wire, "long", { locale, realizationMode: "normalized" })));
+    for (const label of labels) readings.push({ result: parseSig(label, { locale }), locale });
+  }
+  for (const { result, locale } of readings) {
+    expect(result.meta.leftoverText).toBeFalsy();
+    for (const view of views(result)) {
+      const fresh = JSON.parse(JSON.stringify(view));
+      const rows = importCanonicalCourse(fresh).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.length ?? 0).toBe(0);
+      expect(rows[0].asNeeded).toBe(true);
+      expect(rows[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const actions = rows[0].syntax?.instructionGraph?.actions ?? [];
+      expect(actions).toHaveLength(1);
+      // Thai ล้าง denotes both wash and rinse. Preserve the actual anatomical action.
+      const choices = locale === "th" && lemma === "rinse" ? ["rinse", "wash"] : [lemma];
+      expect(choices).toContain(actions[0].predicate.lemma);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({
+        role: "site", coding: expect.objectContaining({ code: "41695006" })
+      }));
+      const q = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2,
+        frequencyDefaults: { byCode: { BID: ["08:00", "20:00"] } } };
+      expect(nextDueDosesDetailed(fresh, q).map(d => d.time)).toEqual([
+        "2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"
+      ]);
+      expect(() => calculateTotalUnits({ dosage: fresh, ...q, durationValue: 2, durationUnit: "d" }))
+        .toThrow(expect.objectContaining({ code: "missing-dose" }));
+    }
   }
 });
 
