@@ -1,0 +1,38 @@
+import { signFeatureStructure } from "../hpsg/feature-structure";
+import { memberSigns, type HpsgUtteranceMember } from "../hpsg/utterance-model";
+import type { HpsgSign, HpsgSynsem } from "../hpsg/signature";
+import type { HpsgClauseContext } from "../hpsg/rule-context";
+import type { Constituent } from "./kernel";
+import type { CompositionProgram } from "./domain";
+
+/** Mechanical adapter for the existing canonical/FHIR boundary. Only an
+ * actually selected complete program reaches here. No grammar, reparsing or
+ * choice of semantic owners occurs while converting the carrier. */
+export function projectProgram(context: HpsgClauseContext, selected: Constituent<CompositionProgram>): HpsgSign {
+  function carrier(synsem: HpsgSynsem, start: number, end: number, type: HpsgSign["type"]): HpsgSign {
+    const tokens = context.tokens.slice(start, end);
+    return { type, span: {start,end}, tokens, synsem, fs: signFeatureStructure(type,synsem),
+      consumedTokenIndices: tokens.map(token=>token.index), evidence: [], score: selected.score };
+  }
+  const {members,links} = selected.value;
+  if (members.length === 1 && !links.length && !members[0].choice && !members[0].phase)
+    return carrier(members[0].synsem, selected.start, selected.end, "clause-sign");
+  const output: HpsgUtteranceMember[] = [];
+  const tokens = context.tokens;
+  // Alternatives may share source tokens. Each member retains its own receipt.
+  function lowerBound(offset: number, byEnd: boolean) {
+    let lo = selected.start, hi = selected.end;
+    while (lo < hi) {
+      const mid = lo + ((hi - lo) >>> 1);
+      if (byEnd ? tokens[mid].sourceEnd <= offset : tokens[mid].sourceStart < offset) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  for (const item of members) {
+    const start = lowerBound(item.sourceRange.start, true), end = lowerBound(item.sourceRange.end, false);
+    const member: HpsgUtteranceMember = { synsem: item.synsem, sourceRange:item.sourceRange, phase:item.phase ?? 0, choice:item.choice };
+    output.push(member); memberSigns.set(member, carrier(item.synsem,start,end,"clause-sign"));
+  }
+  return carrier({head:{},valence:{},cont:{ utterance:{members:output,links} }},selected.start,selected.end,"utterance-phrase");
+}

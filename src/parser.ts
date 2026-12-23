@@ -8,11 +8,10 @@ import { realizeAdviceFramesText } from "./advice";
 import { formatCycleScheduleWarning, resolveCourseLanguage, resolveSigLocalization } from "./i18n";
 import { nativeUnificationContext } from "./hpsg/native-unification-context";
 import { selectedInstructionOnlyCare } from "./hpsg/operand-closure";
-import { terminalInstructionBody } from "./hpsg/utterance";
 import { selectedActionOccurrences, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { selectedInstructionActions } from "./hpsg/instruction-relations";
 import type { CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
-import { parseHpsgClause } from "./hpsg/clause-parser";
+import { parseComposition } from "./composition/parse";
 import { projectHpsgSignToState, type HpsgProjectionPresentation } from "./hpsg/projection";
 import type { HpsgSign } from "./hpsg/signature";
 import type { HpsgClauseContext } from "./hpsg/rule-context";
@@ -289,7 +288,7 @@ function finalizeClause(
       relations: state.selectedInstructionRelations,
       coordinationValence: state.selectedHpsgSign?.synsem.valence,
       localCareStep: state.selectedHpsgSign &&
-        (elapsedCare ?? selectedInstructionOnlyCare(terminalInstructionBody(state.selectedHpsgSign))),
+        (elapsedCare ?? selectedInstructionOnlyCare(state.selectedHpsgSign)),
       coordinationEvents: state.selectedHpsgSign?.synsem.cont.eventSelections,
       administrationSpans: state.selectedAdministrationHeadRanges,
       clocks: state.temporalValence?.clocks
@@ -373,20 +372,12 @@ function parseTypedClauseSign(
   inheritedSite?: CanonicalSiteExpr
 ) {
   const deps = clauseProjectionDependencies(state, options);
-  const selected = parseHpsgClause({
+  const selected = parseComposition({
     state,
     tokens: state.tokens,
     rawTokens,
     options,
-    dateSpans: scanMedicationDateListSpans(state.input, options, false, () => {
-      const edges = new Map<number, number>(), tokens = state.tokens;
-      for (let i = 1; i + 1 < tokens.length; i++) {
-        if (coordinationConnectorKind(tokens[i].original) !== "disjunction") continue;
-        const from = tokens[i - 1].sourceEnd, to = tokens[i + 1].sourceStart;
-        if (coordinationConnectorKind(state.input.slice(from, to)) === "disjunction") edges.set(from, to);
-      }
-      return edges;
-    }),
+    dateSpans: scanMedicationDateListSpans(state.input, options, false),
     limit: state.tokens.length,
     clinicalCache: {},
     inheritedAdministration,
