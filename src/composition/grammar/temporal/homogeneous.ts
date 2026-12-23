@@ -8,7 +8,7 @@ import {keyParts,type CompositionMember,type CompositionProgram,type ControlMark
 import {availableStandingTime} from "./open-action";
 import {actionSlots,completedOrdinaryAmount,measuredMemberPort} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
-import {positiveMeasuredTerm} from "../program/completion";
+import {positiveLocalTerm} from "../program/completion";
 import {realizeOwnedTime} from "./owned-time";
 import type {TimeValue} from "./values";
 import type {TimingAtom} from "./intersection";
@@ -46,7 +46,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
   deriveUnary({id:"time.choice-external-medication",input:measuredMemberPort,out:activeOwner,requires:[
     is(slot(measuredMemberPort,"timeAuthority"),"external-member"),is(slot(measuredMemberPort,"after"),true)],
     assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
-  deriveBinary({id:"time.select-alternatives",left:activeOwner,right:group,out:positiveMeasuredTerm,
+  deriveBinary({id:"time.select-alternatives",left:activeOwner,right:group,out:positiveLocalTerm,
     rightRequires:[is(slot(group,"choice"),true)],assign:{},selectedInputs:"both",realize:(_f,a,t)=>alternatives(a.value,t.value)})
  ];
  return {rules,ordinary,group};

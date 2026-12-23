@@ -1,4 +1,4 @@
-import {boundedPort,declaredLexical,deriveUnary} from "../../bounded";
+import {boundedPort,declaredLexical,deriveUnary,literal} from "../../bounded";
 import {originalSegments,type VocabularyMatch} from "../../vocabulary";
 import type {Token} from "../../../parser-state";
 import type {CompositionProgram} from "../../domain";
@@ -12,4 +12,4 @@ const segments=originalSegments(hardBoundaryVocabulary,terminalDelimiters,connec
 const unknown=boundedPort<{},CompositionProgram>("program.original-uncoded-sentence",{},declaredLexical(segments,{},{realize:({match}:{match:VocabularyMatch<Token,boolean>})=>{
  const sourceRange={start:match.first.sourceStart,end:match.last.sourceEnd};return {key:[match],members:[{key:[match],sourceRange,uncoded:true,synsem:{head:{},valence:{},cont:{}}}],links:[]};
 }}));
-export const uncodedSentenceGrammar:GrammarFamily={lexicalPorts:[unknown],phraseRules:[deriveUnary({id:"program.retain-uncoded-sentence",input:unknown,out:completeCourse,assign:{},selectedInputs:"left",realize:(_s,m)=>m.value})]};
+export const uncodedSentenceGrammar:GrammarFamily={lexicalPorts:[unknown],phraseRules:[deriveUnary({id:"program.retain-uncoded-sentence",input:unknown,out:completeCourse,assign:{positiveTail:literal(false)},selectedInputs:"left",realize:(_s,m)=>m.value})]};
