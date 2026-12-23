@@ -410,3 +410,14 @@ export {
   KNOWN_THAI_DOMAIN_TERMS,
   THAI_EVENT_NOMINAL_PREFIXES
 };
+
+/** Stock English and Thai SIGs may mix individually registered Thai form
+ * words (e.g. a clock governor) with an English date. Only published original
+ * one-word forms are shared. No foreign whole-sentence analyzer is installed. */
+export const STOCK_SHARED_MEDICATION_WORDS:ReadonlyMap<string,string>=(()=>{
+ const forms=new Map<string,string>();
+ for(const table of [THAI_LEXEME_ALIASES,DECLARATIVE_THAI_CANONICAL])for(const surface of Object.keys(table)){
+   if(!forms.has(surface)&&/[\u0e00-\u0e7f]/u.test(surface)&&!(/\s/u.test(surface)))forms.set(surface,table[surface]);
+ }
+ return forms;
+})();
