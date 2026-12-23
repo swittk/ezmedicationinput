@@ -1,5 +1,6 @@
 // Dev-only: follow symbol-resolved source references against frozen Git objects; never load the old parser.
 import ts from "typescript";
+import {retiredChartDelegation} from "./retired-chart-delegation.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {execFileSync} from "node:child_process";
@@ -389,7 +390,15 @@ for(const row of entries.values())for(const use of row.retiredHookUses??[]){
  }
  (site.useReviewedBy??=[]).push(row.id);
 }
-const report={otherInstalledHooks,ownershipCandidateSites:ownershipSites,originalHookInstallations:admissionSites,publicationCallbacks,dispatcherSummary,closureHooks,closureWrapperSources,reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
+const chartDelegation=retiredChartDelegation(ts,checker,byOriginal.get("src/hpsg/chart.ts#runChartAgenda"),closureHooks,otherInstalledHooks);
+for(const row of entries.values())for(const use of row.chartDelivery??[]){
+ const d=chartDelegation.find(s=>s.line===use.line&&s.operation===use.operation);
+ const named=d?.candidateRegisteredFields.map(f=>f.hook+"."+f.field).sort();
+ if(!d||d.unknown.length||!use.disposition||!row.source.includes("src/hpsg/chart.ts#runChartAgenda")||
+    JSON.stringify(named)!==JSON.stringify([...use.fields].sort()))invalid.push([row.id,use.line,"unverified original chart delivery"]);
+ else (d.deliveryReviewedBy??=[]).push(row.id);
+}
+const report={chartDelegation,otherInstalledHooks,ownershipCandidateSites:ownershipSites,originalHookInstallations:admissionSites,publicationCallbacks,dispatcherSummary,closureHooks,closureWrapperSources,reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
   rootCount:roots.length,unresolvedRoots:seed.filter(v=>!byShort.has(v)),allLocalDeclarations:anchors.size,reachableAcrossSource:queue.length,hpsgReachable:details.length,
   hpsgReachableUnlinked:details.filter(x=>!x.reviewedBy.length).length,reachableHpsgWithUnresolvedDispatch:details.filter(x=>x.unresolvedDispatch.length).length,
   physical,inventoryRecords,inventoryOnlyLinkedRuntimeAnchors:details.filter(a=>!a.reviewedBy.length&&a.inventoryOnly.length).length,reviewedSemanticRows:entries.size-inventoryRecords.length,installedTaxonomy,prototypeTaxonomy,structuralInfrastructureReasons:Object.fromEntries(infrastructure),unreachedHpsgByStaticWalk:unreachable.map(a=>a.id).sort(),unknownTargetPaths,typeOnlyReviewed,dataOnly,ledgerReportedKnowledgeClasses:status,ledgerClasses:entries.size,invalid,duplicate,unresolvedLedgerAnchors:unresolved,byFile:counts,anchors:details};
