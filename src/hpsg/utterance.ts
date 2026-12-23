@@ -24500,7 +24500,7 @@ export function certifyAuthoredText(
             // that an independently selected signed owner never existed.
             if (body && body.synsem.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
                 d.frame.polarity === AdvicePolarity.Negate && d.frame.span.start === body.tokens[0].sourceStart &&
-                body.synsem.valence.instructionActions?.includes(d.frame)) && selectedDirectiveClosure(body).closed)
+                (body.synsem.valence.instructionActions?.indexOf(d.frame) ?? -1) >= 0) && selectedDirectiveClosure(body).closed)
               typedWarnings.add(sign.span.end);
             if (body?.synsem.valence.instructionCondition?.predicate) predicate = true;
             // The original registered whole opaque prohibition stays
