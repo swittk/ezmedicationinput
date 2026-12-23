@@ -127,6 +127,11 @@ export function getCycleDayConstraint(dosage: FhirDosage | FhirR6Dosage): Canoni
   const child = (url: string) => extension.extension?.find(item => item.url === url);
   const days = extension.extension?.filter(item => item.url === "day")
     .map(item => item.valueInteger).filter((day): day is number => typeof day === "number") ?? [];
+  let dayRanges:CanonicalCycleDayConstraint["dayRanges"];
+  for(const item of extension.extension??[]) if(item.url==="dayRange"){
+    const low=item.valueRange?.low?.value,high=item.valueRange?.high?.value;
+    if(low!==undefined&&high!==undefined)(dayRanges??=[]).push({low,high});
+  }
   const periodDays = child("periodDays")?.valueInteger;
   const cycles = child("cycles")?.valueInteger;
   const anchor = child("anchor")?.valueString;
@@ -136,7 +141,7 @@ export function getCycleDayConstraint(dosage: FhirDosage | FhirR6Dosage): Canoni
   const dayOneEvent = child("dayOneEvent")?.valueCoding;
   const dayOneSourceText = child("dayOneSource")?.valueString;
   return {
-    days,
+    days,...(dayRanges?{dayRanges}:{}),
     ...(cycleConcept ? { cycleConcept } : {}),
     ...(startDay !== undefined ? { startDay } : {}),
     ...(maxTreatmentDays !== undefined ? { maxTreatmentDays } : {}),
@@ -161,6 +166,7 @@ export function cycleDayConstraintExtension(
     url: CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,
     extension: [
       ...constraint.days.map(day => ({ url: "day", valueInteger: day })),
+      ...(constraint.dayRanges??[]).map(({low,high})=>({url:"dayRange",valueRange:{low:{value:low},high:{value:high}}})),
       // The enclosing adapter projects Coding annotations for the requested wire version.
       ...(constraint.cycleConcept ? [{ url: "cycleConcept", valueCoding: constraint.cycleConcept as FhirCoding }] : []),
       ...(constraint.startDay !== undefined ? [{ url: "startDay", valueInteger: constraint.startDay }] : []),
@@ -183,18 +189,18 @@ export function cycleDayConstraintExtension(
     const entries = owned.get(child.url);
     if (entries) entries.push(child); else owned.set(child.url, [child]);
   }
-  // Day metadata belongs to that ordinal, not its old array position.
-  const dayOwners = new Map<number, { values: FhirExtension[]; cursor: number }>();
-  for (const child of previous.extension ?? []) if (child.url === "day" && typeof child.valueInteger === "number") {
-    const owners = dayOwners.get(child.valueInteger);
-    if (owners) owners.values.push(child);
-    else dayOwners.set(child.valueInteger, { values: [child], cursor: 0 });
+  // Both a numbered point and a closed interval own their annotations
+  // by position(s), never by order of appearance in a rewritten set.
+  function positionKey(child:FhirExtension):string|undefined {
+    if(child.url==="day"&&typeof child.valueInteger==="number")return "d"+child.valueInteger;
+    if(child.url==="dayRange"&&typeof child.valueRange?.low?.value==="number"&&typeof child.valueRange?.high?.value==="number")
+      return "r"+child.valueRange.low.value+":"+child.valueRange.high.value;
   }
-  const days = owned.get("day")?.map(child => {
-    const owners = dayOwners.get(child.valueInteger!);
-    return owners?.values[owners.cursor++] ?? child;
-  });
-  if (days) owned.set("day", days);
+  const dayOwners=new Map<string,{values:FhirExtension[];cursor:number}>();
+  for(const child of previous.extension??[]){const key=positionKey(child);if(key===undefined)continue;
+    const group=dayOwners.get(key);if(group)group.values.push(child);else dayOwners.set(key,{values:[child],cursor:0});}
+  for(const kind of ["day","dayRange"]){const rows=owned.get(kind);if(!rows)continue;
+    owned.set(kind,rows.map(c=>{const group=dayOwners.get(positionKey(c)!);return group?.values[group.cursor++]??c;}));}
   const positions = new Map<string, number>();
   const children: FhirExtension[] = [];
   let changed = false;
@@ -206,13 +212,13 @@ export function cycleDayConstraintExtension(
       (child.url === "cycleConcept" || child.url === "dayOneEvent") && child.valueCoding === undefined ||
       (child.url === "anchor" || child.url === "source" || child.url === "dayOneSource" || child.url === "sourceBaseline") && child.valueString === undefined ||
       child.url === "reason" && child.valueCode === undefined;
-    if (child.url === "day" && typeof child.valueInteger !== "number" ||
+    if ((child.url === "day" || child.url === "dayRange") && positionKey(child)===undefined ||
         annotationOnly && (child.url === "source" && !constraint.sourceText ||
           child.url === "reason" && constraint.reason === "unresolved-cycle-eligibility" ||
           !owned.get(child.url)?.[positions.get(child.url) ?? 0])) {
       children.push(child); continue;
     }
-    if (child.url !== "day" && child.url !== "periodDays" && child.url !== "cycles" &&
+    if (child.url !== "day" && child.url !== "dayRange" && child.url !== "periodDays" && child.url !== "cycles" &&
         child.url !== "anchor" && child.url !== "reason" && child.url !== "source" && child.url !== "sourceBaseline" &&
         child.url !== "cycleConcept" && child.url !== "startDay" && child.url !== "maxTreatmentDays" &&
         child.url !== "dayOneEvent" && child.url !== "dayOneSource") {
@@ -224,10 +230,10 @@ export function cycleDayConstraintExtension(
     if (!next) {
       // Removed days are archived by their ordinal owners below. Other known
       // scalar children retain their annotations here without staying active.
-      if (child.url !== "day") children.push({ url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [child] });
+      if (child.url !== "day" && child.url !== "dayRange") children.push({ url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [child] });
       changed = true; continue;
     }
-    if (child.url === "day") {
+    if (child.url === "day" || child.url === "dayRange") {
       children.push(next);
       if (next !== child) changed = true;
     } else if (annotationOnly && child.extension !== undefined) {

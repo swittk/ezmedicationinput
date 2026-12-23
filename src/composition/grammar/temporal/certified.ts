@@ -113,7 +113,7 @@ function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
 }
 export const certifiedAbsoluteDates=absoluteDateGrammar(certifiedTimePort);
 const bounds=courseBoundFamily(certifiedTimePort,number,unit,measuredDuration);
-export const certifiedTreatmentCycles=treatmentCycleFamily(number,courseBoundOperator,measuredDuration,periodPort);
+export const certifiedTreatmentCycles=treatmentCycleFamily(number,courseBoundOperator,measuredDuration,periodPort,certifiedTimePort);
 export const certifiedWeeklyGrammar=weeklyFamily(certifiedTimePort,position,weekdaySource.port,unit,every,periodPort);
 export const certifiedMonthlyGrammar=monthlyFamily(certifiedTimePort,weekdaySource.port,every,governors[2].port);
 const lists=registeredTimeLists();

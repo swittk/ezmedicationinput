@@ -25,6 +25,13 @@ export interface MedicationLocaleLexeme {
  * interval relations are shared. Missing terminology grants no surface form. */
 /** Local nouns referring to one complete program, its repetitions, and whether the first one is included. */
 export interface TreatmentCycleLexicon {
+ /** An ordinary day ordinal requires an overt cycle frame. A named head
+  * already supplies that domain; starting day is not a list of visits. */
+ readonly dayHeads?:readonly {words:readonly string[];self:boolean;onset?:boolean}[];
+ readonly domainFrames?:readonly {words:readonly string[];concept?:string}[];
+ readonly quantifiedFrames?:readonly (readonly string[])[];
+ readonly intervalDayNouns?:readonly (readonly string[])[];
+ readonly reviewQualifiers?:readonly (readonly string[])[];
  readonly countNouns?:readonly (readonly string[])[];
  readonly programInstruction?:readonly (readonly string[])[];
  readonly intervalHeads?:readonly (readonly string[])[];
@@ -201,7 +208,15 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 // Stock clinical notes and editable unresolved source may mix these two
 // terminologies. Both packs license the same original terms; external packs
 // retain their own declared vocabulary.
-const stockCycle:TreatmentCycleLexicon={countNouns:[["cycle"],["cycles"],["รอบ"]],
+const stockCycle:TreatmentCycleLexicon={dayHeads:[
+ ...[["cycle","day"],["cycle","days"],["on","cycle","day"],["on","cycle","days"],["วัน","ที่","ของ","รอบ"]].map(words=>({words,self:true})),
+ ...[["on","day"],["on","days"],["วัน","ที่"],["ใช้","ใน","วัน","ที่"]].map(words=>({words,self:false})),
+ ...[["starting","on","day"],["เริ่ม","วัน","ที่"]].map(words=>({words,self:false,onset:true}))],
+ domainFrames:[...[["of","each","cycle"],["of","the","cycle"],["ของ","รอบ"]].map(words=>({words})),
+ ...[["of","the","menstrual","cycle"],["of","each","menstrual","cycle"],["ของ","รอบเดือน"]].map(words=>({words,concept:"menstrual-cycle"}))],
+ quantifiedFrames:[["of","every"],["of","each"]],intervalDayNouns:[["-day","cycle"],["day","cycle"],["days","cycle"]],
+ reviewQualifiers:[["unresolved","cycle","timing"],["ยัง","ระบุ","เวลา","ใน","รอบ","ไม่","ได้"]],
+ countNouns:[["cycle"],["cycles"],["รอบ"]],
  programInstruction:[["perform","this","schedule"],["perform","this","regimen"],["ใช้","แผนการ","ใช้","ยา","นี้"]],
  intervalHeads:[["cycle","interval:"],["cycle","interval"],["ระยะ","รอบ","การ","ใช้","ยา",":"]],
  countIntroducers:[["รวม"],["จำนวน"]],selfReference:[["this","schedule"],["this","regimen"],["this","course"],["แผนการ","ใช้","ยา","นี้"]],

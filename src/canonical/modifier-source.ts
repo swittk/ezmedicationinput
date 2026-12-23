@@ -12,5 +12,5 @@ export function cycleSourceAgreement(c:CanonicalCycleDayConstraint):boolean|unde
 }
 export function selectedCycleSource(c:CanonicalCycleDayConstraint):string {
   return selectedModifierSource([c.days,c.startDay,c.maxTreatmentDays,c.periodDays,c.cycles,c.anchor,
-    c.reason,c.cycleConcept,c.dayOneEvent,c.dayOneSourceText],c.sourceText);
+    c.reason,c.cycleConcept,c.dayOneEvent,c.dayOneSourceText,...(c.dayRanges?[c.dayRanges]:[])],c.sourceText);
 }

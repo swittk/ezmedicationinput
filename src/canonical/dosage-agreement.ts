@@ -506,6 +506,24 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
   });
 }
 
+/** External enumerations and a compact ordinal interval name the same
+ * calendar membership. Only authored terms are visited, never every integer
+ * inside a represented numeric range. */
+function sameCycleMembership(a:NonNullable<CanonicalAdministration["cycleDays"]>,b:NonNullable<CanonicalAdministration["cycleDays"]>):boolean {
+  if(!a.dayRanges?.length&&!b.dayRanges?.length)return sameSet(a.days,b.days);
+  const intervals=(c:typeof a)=>{
+    const all:{low:number;high:number}[]=[];
+    for(const n of c.days)all.push({low:n,high:n});
+    for(const s of c.dayRanges??[])all.push({low:s.low,high:s.high});
+    all.sort((x,y)=>x.low-y.low||x.high-y.high);
+    let length=0;
+    for(const v of all){const last=all[length-1];
+      if(last&&v.low<=last.high+1){if(v.high>last.high)last.high=v.high;}
+      else all[length++]=v;}
+    all.length=length;return all;
+  };
+  return equalStructuredValues(intervals(a),intervals(b));
+}
 function sameCycleDays(left: CanonicalAdministration["cycleDays"], right: CanonicalAdministration["cycleDays"]): boolean {
   return equivalent(left, right, (a, b) => {
     const domain = a.cycleConcept, other = b.cycleConcept;
@@ -514,7 +532,7 @@ function sameCycleDays(left: CanonicalAdministration["cycleDays"], right: Canoni
       first.system === second.system && first.code === second.code && first.version === second.version &&
       (Boolean(first.system && first.code) || equalStructuredValues(first, second)));
     return domain.system === other.system && domain.code === other.code && domain.version === other.version &&
-      sameSet(a.days, b.days) && a.periodDays === b.periodDays && a.cycles === b.cycles && a.anchor === b.anchor &&
+      sameCycleMembership(a,b) && a.periodDays === b.periodDays && a.cycles === b.cycles && a.anchor === b.anchor &&
       a.startDay === b.startDay && a.maxTreatmentDays === b.maxTreatmentDays && a.reason === b.reason &&
       matchingDayOne && (Boolean(a.dayOneEvent?.system && a.dayOneEvent?.code) || a.dayOneSourceText === b.dayOneSourceText);
   });

@@ -999,7 +999,8 @@ export function formatSharedAdministration(
     body, count === undefined ? undefined : words.administrations(count));
 }
 
-function cycleDayLabels(days: readonly number[]): string {
+function cycleDayLabels(cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>): string {
+  const days=cycle.days;
   let labels = "";
   for (let index = 0; index < days.length;) {
     const first = days[index++];
@@ -1007,6 +1008,7 @@ function cycleDayLabels(days: readonly number[]): string {
     while (index < days.length && days[index] === last + 1) last = days[index++];
     labels += (labels ? ", " : "") + first + (last === first ? "" : "-" + last);
   }
+  for (const span of cycle.dayRanges??[]) labels+=(labels?", ":"")+span.low+(span.high===span.low?"":"-"+span.high);
   return labels;
 }
 
@@ -1017,7 +1019,7 @@ export function retainedNamedCycleText(
   cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>,
   named = cycle.cycleConcept?.code
     ? getMedicationInstructionConcept(cycle.cycleConcept.code, cycle.cycleConcept.system) : undefined,
-  days = cycleDayLabels(cycle.days)
+  days = cycleDayLabels(cycle)
 ): string | undefined {
   const authored = cycle.sourceText.trim();
   let source = authored;
@@ -1148,7 +1150,7 @@ export function formatNativeCanonicalClause(
         sharedCountAlreadyDisplayed, administrationTimingNote, displayedWarnings);
       let qualifier = "";
       if (namedTiming || !sourceQualifier) {
-        const days = cycleDayLabels(cycle.days);
+        const days = cycleDayLabels(cycle);
         if (namedTiming && named) {
           const label = localizedValue(named.i18n, localization?.locale ?? "en") ?? named.display;
           qualifier = namedTiming(label, days, cycle.startDay, cycle.maxTreatmentDays);

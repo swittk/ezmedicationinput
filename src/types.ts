@@ -2101,6 +2101,9 @@ export interface CanonicalCalendarEventExpr {
  */
 export interface CanonicalCycleDayConstraint {
   days: number[];
+  /** Closed numbered positions in the cycle. This is not an active-course
+   * duration or a treatment maximum; never enumerate a numeric interval. */
+  dayRanges?: {low:number;high:number}[];
   cycleConcept?: FhirR6Coding;
   /** An authored treatment start ordinal, distinct from a day of eligibility. */
   startDay?: number;
