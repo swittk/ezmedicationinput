@@ -1,12 +1,12 @@
 import {boundedPort,deriveBinary,literal,slot} from "../../bounded";
 import {is} from "../../kernel";
 import {courseBody,positiveLocalTerm} from "../program/completion";
-import {connectivePort} from "../program/markers";
+import {transition,type Transition} from "./phase-reference";
 import {appendAtPhase,terminalGroup,replaceTerminalUnit} from "../program/sequence";
 import {DOSE_TARGET_DAYPART_CLOCK_RANGES} from "../../../timing-period";
 import {EventTiming} from "../../../types";
 import {timeSlots,TimeSlot} from "./values";
-import type {CompositionMember,CompositionProgram,ControlMarker} from "../../domain";
+import type {CompositionMember,CompositionProgram} from "../../domain";
 /** A pair of selected, independently authored ordinary day positions can order
  * visits within the day. An elapsed course, cap, calendar, PRN or relative
  * onset is not a routine position. A weekday, inferred clock or another
@@ -41,7 +41,20 @@ function intraday(a:NonNullable<ReturnType<typeof ordinaryPosition>>,b:NonNullab
   if(!range||range.startHour>=range.endHour||(a.last?hour>=range.startHour:hour<range.endHour))return false;
  }return true;
 }
-function selectedStep(previous:CompositionProgram,group:CompositionProgram,marker:ControlMarker){
+function selectedStep(previous:CompositionProgram,group:CompositionProgram,marker:Transition){
+ // A named previous phase is a true dependency even if both endpoints
+ // happen to look like ordinary clocks. Never infer the prior completion.
+ if(marker.reference){
+  const {anchor,source}=marker.reference,range=source.range,delta={phaseStartReference:anchor,sourceRanges:[range]};
+  const members=group.members.map(m=>{
+   const s=m.synsem,temporal=s.valence.temporal,owner=m.administration!.owner;
+   const value={value:delta,sourceRange:range,owner,selectedScope:"administration" as const};
+   return {...m,key:[m,marker],synsem:{...s,head:{...s.head,schedule:{...s.head.schedule,phaseStartReference:anchor,
+    sourceRanges:[...(s.head.schedule?.sourceRanges??[]),range]}},
+    valence:{...s.valence,temporal:{...temporal,constraints:[...(temporal?.constraints??[]),value]}}}};
+  });
+  return appendAtPhase(previous,{key:group.key,members,links:group.links},{kind:"sequence",phaseBoundary:true,sourceRange:marker.sourceRange},marker.key,true);
+ }
  const priorGroup=terminalGroup(previous),a=priorGroup.members.length===1?priorGroup.members[0]:undefined,
   b=group.members.length===1?group.members[0]:undefined;
  const x=a&&ordinaryPosition(a),y=b&&ordinaryPosition(b);
@@ -59,10 +72,10 @@ function selectedStep(previous:CompositionProgram,group:CompositionProgram,marke
  * participant, and no earlier sibling is available as a fallback antecedent.
  * This is the same anchored course spine as ordinary independent membership.
  * At most one live yes/no per end, with zero historic offsets in admission. */
-const open=boundedPort<{}, {previous:CompositionProgram;marker:ControlMarker}>("phase.positive-predecessor",{});
+const open=boundedPort<{}, {previous:CompositionProgram;marker:Transition}>("phase.positive-predecessor",{});
 export const positivePhaseRules=[
- deriveBinary({id:"phase.overt-transition",left:courseBody,right:connectivePort,out:open,atStart:true,
-  leftRequires:[is(slot(courseBody,"positiveTail"),true)],rightRequires:[is(slot(connectivePort,"kind"),"then")],
+ deriveBinary({id:"phase.overt-transition",left:courseBody,right:transition,out:open,atStart:true,
+  leftRequires:[is(slot(courseBody,"positiveTail"),true)],
   assign:{},selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
  deriveBinary({id:"phase.positive-successor",left:open,right:positiveLocalTerm,out:courseBody,atStart:true,
   assign:{positiveTail:literal(true)},selectedInputs:"both",realize:(_f,p,g)=>{
