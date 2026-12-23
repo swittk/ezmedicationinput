@@ -35970,6 +35970,25 @@ function offerScopedPositionConjuncts(context: HpsgClauseContext, starts: Lexica
       !s.synsem.cont.instructionRelationMarkers?.length);
     if (!link) return;
     const comma = sole(starts[link.span.end], implicitCoordinationDelimiter);
+    // A closed located administration can itself be the only consequent.
+    // The overt link introduces its final indication, not another dose.
+    // Check the lexical right edge before issuing any source operations.
+    const need = !comma && sole(starts[link.span.end], s => s.type === "medication-guard-phrase" &&
+      s.span.end === end && !!s.synsem.valence.instructionCondition?.prnReading?.conditional);
+    const local = need && completeLocatedApplication(context, starts, head, hi);
+    const receipt = local && need && localUnmeasuredApplicationNeed(context, local, need);
+    if (need && local && receipt) {
+      const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, local, link);
+      const selected = marked && receivedApplicationNeed(context, marked, need, receipt);
+      if (selected && selected.synsem.valence.site === local.synsem.valence.site &&
+          selected.synsem.head.schedule === local.synsem.head.schedule &&
+          selected.span.end === end && !selected.warnings?.length) {
+        remember(selected, start, end);
+        if (!stop) break;
+        start = stop.span.end;
+        continue;
+      }
+    }
     const guards = guardReadings(starts, comma?.span.end ?? link.span.end, true);
     if (!guards) return;
     // A speculative native Amount join can disturb an unrelated chart.
@@ -36011,10 +36030,7 @@ function offerScopedPositionConjuncts(context: HpsgClauseContext, starts: Lexica
       }
     }
     if (!whole) return;
-    if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true,
-        undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-        { sign: whole, receives: selectedLocalConnectives(whole) })) grounded = false;
-    groups.push(whole);
+    remember(whole, start, end);
     if (!stop) break;
     start = stop.span.end;
   }
@@ -36025,6 +36041,12 @@ function offerScopedPositionConjuncts(context: HpsgClauseContext, starts: Lexica
   if (grounded && preservesIndependentScopedGroups(context, result, groups, marks, last, false)) return result;
   offer(result);
 
+  function remember(whole: HpsgSign, start: number, end: number) {
+    if (!groundedSentenceRegion(context, starts, start, end, true, true, true, true,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        { sign: whole, receives: selectedLocalConnectives(whole) })) grounded = false;
+    groups.push(whole);
+  }
   function medicationHead(at: number) {
     const method = sole(starts[at], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
     const action = method?.synsem.valence.instructionActions?.[0];
@@ -43817,6 +43839,20 @@ function localUnmeasuredApplicationNeed(context: HpsgClauseContext, left: HpsgSi
   return { frame, p };
 }
 
+/** Both the contiguous and overtly linked indication use the original
+ * conditional producer and the identity of its one actual recipient. */
+function receivedApplicationNeed(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
+  receipt: NonNullable<ReturnType<typeof localUnmeasuredApplicationNeed>>, acceptMother?: HpsgMotherAcceptance) {
+  const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+  const result = selected?.synsem, guard = result?.valence.instructionConditionAntecedents?.[0];
+  if (result && result.head.method === left.synsem.head.method && !result.head.dose && (!result.head.schedule || !!left.synsem.head.schedule) &&
+      result.valence.prn?.sourceRange === receipt.p.prnReading?.sourceRange &&
+      guard?.prnReading === receipt.p.prnReading &&
+      guard && guard.predicate === receipt.p.predicate && guard.frames.length === 1 &&
+      selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(receipt.frame))
+    return selected;
+}
+
 /** A complete local Event group and the following finite course belong to
  * the same explicitly measured Action. Fragmented scalar views can carry
  * the two Event positions but do not open the final duration receiver. */
@@ -44492,13 +44528,8 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
         return registeredNativeDaughter(courseEventReceiver(context, right), context, left, right, acceptMother);
       const applicationNeed = localUnmeasuredApplicationNeed(context, left, right);
       if (applicationNeed) {
-        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
-        const result = selected?.synsem, guard = result?.valence.instructionConditionAntecedents?.[0];
-        if (result && result.head.method === left.synsem.head.method && !result.head.dose && (!result.head.schedule || !!left.synsem.head.schedule) &&
-            result.valence.prn?.reasonText === applicationNeed.p.prnReading?.reasonText &&
-            guard && guard.predicate === applicationNeed.p.predicate && guard.frames.length === 1 &&
-            selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(applicationNeed.frame))
-          return selected;
+        const selected = receivedApplicationNeed(context, left, right, applicationNeed, acceptMother);
+        if (selected) return selected;
       }
       const eventCourse = ownsAdjacentGroupedEventCourse(left, right);
       if (eventCourse) {
