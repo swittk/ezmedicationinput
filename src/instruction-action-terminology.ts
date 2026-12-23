@@ -19,6 +19,9 @@ import {
   ParseOptions
 } from "./types";
 
+export const ACTION_WORD_SEPARATORS=Object.freeze(["{","}"]);
+const actionWordSeparators=new RegExp("[\\s"+ACTION_WORD_SEPARATORS.join("")+"]+","g");
+
 export const MEDICATION_INSTRUCTION_ACTION_SYSTEM = source.system;
 
 export function definitionCanRepresentPrimaryAdministration(
@@ -385,7 +388,7 @@ export function actionPhraseSpan(
 export function normalizeActionSurface(value: string): string {
   return value
     .toLowerCase()
-    .replace(/[{}\s]+/g, " ")
+    .replace(actionWordSeparators, " ")
     .trim();
 }
 

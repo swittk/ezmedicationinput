@@ -6,11 +6,12 @@ import {ownData} from "./vocabulary";
  * available. A variable gap can contain many bytes but is traversed at most
  * once; string comparison is linear in this narrow evidence, never in the
  * number of possible phrase interpretations. */
-export type SpellingMode="literal"|"fold-whitespace"|"optional-whitespace"|"loose-phrase";
+export type SpellingMode="literal"|"fold-whitespace"|"optional-whitespace"|"loose-phrase"|"separated-words";
 type Path=readonly string[];
 type Field={readonly field:Path};
 export interface SpellingDeclaration {
  readonly text:Path;readonly mode:SpellingMode|Field;readonly caseFold?:true;
+ readonly extraWordSeparators?:readonly string[];readonly comparison?:"equal"|"different";
  readonly requireFollowingGap?:Field;readonly followingPrefix?:Field;
 }
 export interface FollowingSpelling {readonly gap:string;readonly token?:object}
@@ -18,22 +19,24 @@ declare const type:unique symbol;
 export interface LiteralSpelling {readonly [type]:true}
 interface Work {readonly steps:number;readonly needsFollowing:boolean;
  readonly bytes:"linear in the nominated spelling, row literal and declared physical gap/lookahead"}
-const plans=new WeakMap<LiteralSpelling,{declaration:SpellingDeclaration;work:Work}>();
+const plans=new WeakMap<LiteralSpelling,{declaration:SpellingDeclaration;extra:ReadonlySet<string>;work:Work}>();
 function path(keys:Path){
  if(!Array.isArray(keys)||keys.some(k=>typeof k!=="string"))throw TypeError("A stored lexical row field path is required");
  return Object.freeze(keys.slice());
 }
-const recognized=(mode:unknown):mode is SpellingMode=>mode==="literal"||mode==="fold-whitespace"||mode==="optional-whitespace"||mode==="loose-phrase";
+const recognized=(mode:unknown):mode is SpellingMode=>mode==="literal"||mode==="fold-whitespace"||mode==="optional-whitespace"||mode==="loose-phrase"||mode==="separated-words";
 export function literalSpelling(d:SpellingDeclaration):LiteralSpelling{
  if(typeof d.mode==="string"&&!recognized(d.mode))throw TypeError("Unknown lexical spelling mode");
  const field=(f:Field)=>Object.freeze({field:path(f.field)});
  const mode=typeof d.mode==="string"?d.mode:field(d.mode);
- const declaration=Object.freeze({text:path(d.text),mode,caseFold:d.caseFold,
+ const extra=new Set(d.extraWordSeparators??[]);
+ for(const ch of extra)if(typeof ch!=="string"||ch.length!==1)throw TypeError("A one-unit explicit word separator is required");
+ const declaration=Object.freeze({text:path(d.text),mode,caseFold:d.caseFold,comparison:d.comparison,
    requireFollowingGap:d.requireFollowingGap&&field(d.requireFollowingGap),followingPrefix:d.followingPrefix&&field(d.followingPrefix)});
  const p=Object.freeze(Object.create(null)) as LiteralSpelling;
  const steps=7+declaration.text.length+(typeof mode==="string"?0:mode.field.length)+
    (declaration.requireFollowingGap?.field.length??0)+(declaration.followingPrefix?.field.length??0);
- plans.set(p,{declaration,work:Object.freeze({steps,needsFollowing:!!(d.requireFollowingGap||d.followingPrefix),
+ plans.set(p,{declaration,extra,work:Object.freeze({steps,needsFollowing:!!(d.requireFollowingGap||d.followingPrefix),
    bytes:"linear in the nominated spelling, row literal and declared physical gap/lookahead"})});
  return p;
 }
@@ -42,12 +45,12 @@ export const spellingWork=(p:LiteralSpelling)=>registered(p).work;
 // ECMAScript WhiteSpace + LineTerminator (including non-breaking spaces).
 function space(s:string,i:number){const n=s.charCodeAt(i);return n>=9&&n<=13||n===32||n===160||n===0x1680||
   n>=0x2000&&n<=0x200a||n===0x2028||n===0x2029||n===0x202f||n===0x205f||n===0x3000||n===0xfeff;}
-function equal(left:string,right:string,mode:SpellingMode):boolean{
+function equal(left:string,right:string,mode:SpellingMode,extra:ReadonlySet<string>):boolean{
  if(mode==="literal")return left===right;
- if(mode==="loose-phrase"){
+ if(mode==="loose-phrase"||mode==="separated-words"){
    // The original terminology normalizer treats punctuation and space as
    // one separator. Compare its word sequence without constructing strings.
-   let i=0,j=0;const sep=(s:string,k:number)=>k<s.length&&isLoosePhraseSeparatorChar(s[k]);
+   let i=0,j=0;const sep=(s:string,k:number)=>k<s.length&&(mode==="loose-phrase"?isLoosePhraseSeparatorChar(s[k]):space(s,k)||extra.has(s[k]));
    while(sep(left,i))i++;while(sep(right,j))j++;
    while(i<left.length&&j<right.length){
      if(left.charCodeAt(i)!==right.charCodeAt(j))return false;
@@ -68,10 +71,10 @@ function equal(left:string,right:string,mode:SpellingMode):boolean{
  return i===left.length;
 }
 export function checkSpelling(p:LiteralSpelling,row:unknown,physicalText:string,following?:FollowingSpelling):boolean{
- const d=registered(p).declaration,target=ownData(row,d.text);
+ const plan=registered(p),d=plan.declaration,target=ownData(row,d.text);
  const mode=typeof d.mode==="string"?d.mode:ownData(row,d.mode.field);
  if(typeof target!=="string"||!recognized(mode))return false;
- if(!equal(d.caseFold?physicalText.toLowerCase():physicalText,d.caseFold?target.toLowerCase():target,mode))return false;
+ if(equal(d.caseFold?physicalText.toLowerCase():physicalText,d.caseFold?target.toLowerCase():target,mode,plan.extra)===(d.comparison==="different"))return false;
  const needsGap=d.requireFollowingGap&&ownData(row,d.requireFollowingGap.field);
  if(needsGap!==undefined&&typeof needsGap!=="boolean")return false;
  if(needsGap&&(!following?.gap.length||!space(following.gap,0)))return false;

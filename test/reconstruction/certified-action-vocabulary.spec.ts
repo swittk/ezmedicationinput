@@ -2,7 +2,7 @@ import {originalReceipts} from "../../src/composition/registered-source";
 import {it,expect} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages} from "../../src";
 import type {ParseOptions} from "../../src/types";
-import {compileBoundedGrammar} from "../../src/composition/bounded";
+import {checkLexicalWork,compileBoundedGrammar} from "../../src/composition/bounded";
 import {measuredActionGrammar,measuredMemberPort} from "../../src/composition/grammar/action/certified";
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
@@ -43,4 +43,10 @@ it("prefers the exact caller's authorized lexical reading independent of posting
  const tokens=tokenize(s,options),ctx={tokens,options,state:new ParserState(s,tokens),dateSpans:[],limit:tokens.length};
  const family=measuredActionGrammar.configured!.using(options),facts=originalReceipts(family.lexicalPorts,ctx),g=compileBoundedGrammar(family);
  for(const fs of [facts,[...facts].reverse()])expect(g.parse(tokens.length,fs,[measuredMemberPort],tokens,ctx).best(measuredMemberPort)?.value.selectedAction?.definition.code).toBe("z-configured-method");
+});
+
+it("certifies actual dictionary recognition and defers original head construction, not numeric endpoint inference",()=>{
+ const {ports}=checkLexicalWork(measuredActionGrammar),heads=ports.filter(p=>p.id.startsWith("action.vocabulary."));
+ expect(heads).toHaveLength(2);for(const p of heads){expect(p.issues).toEqual([]);expect(p.selected).toBe("deferred");expect(p.work?.basis).toBe("immutable-trie");}
+ expect(ports.find(p=>p.id==="action.per-dose-atom")?.issues).toEqual([]);
 });

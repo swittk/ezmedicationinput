@@ -1,4 +1,4 @@
-import {boundedPort,oneOf,original,mappedLexical} from "../../bounded";
+import {boundedPort,oneOf,original,mappedLexical,declaredLexical,lexConst,lexRead} from "../../bounded";
 import type {CompositionMember} from "../../domain";
 import {originalQuantity,dottedQuantity,perDoseVocabulary} from "./quantity-source";
 import type {CompositionSourceContext} from "../../source-context";
@@ -26,10 +26,10 @@ export const registeredRoute=oneOf(null,...Object.keys(ROUTE_TEXT)),measured=one
 export interface HeadFacet {readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
 export const headLayout={owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
-export const lexicalMeasure=boundedPort<{quantity:true},LocalNominal>("action.quantity-atom",{quantity:yes},mappedLexical(originalQuantity,m=>({facet:{quantity:true as const},value:m.row}),{source:"row.source"}));
-export const lexicalDottedMeasure=boundedPort<{quantity:true},LocalNominal>("action.dotted-quantity-atom",{quantity:yes},mappedLexical(dottedQuantity,m=>({facet:{quantity:true as const},value:m.row}),{source:"row.source"}));
+export const lexicalMeasure=boundedPort<{quantity:true},LocalNominal>("action.quantity-atom",{quantity:yes},declaredLexical(originalQuantity,{quantity:lexConst(true)},lexRead("row"),{source:"row.source"}));
+export const lexicalDottedMeasure=boundedPort<{quantity:true},LocalNominal>("action.dotted-quantity-atom",{quantity:yes},declaredLexical(dottedQuantity,{quantity:lexConst(true)},lexRead("row"),{source:"row.source"}));
 export const bareMeasure=boundedPort<{quantity:true},LocalNominal>("action.bare-measure",{quantity:yes});
-export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},mappedLexical(perDoseVocabulary,(_m,_ctx:CompositionSourceContext,source:Source)=>({facet:{marker:true as const},value:source})));
+export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},declaredLexical(perDoseVocabulary,{marker:lexConst(true)},lexRead("source"),{source:"occurrence"}));
 export const quantifiedNominal=boundedPort<{quantity:true;basis:QuantityBasis},LocalNominal>("action.measured-complement",{quantity:yes,basis});
 export const routeAtom=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.explicit-route",{route:registeredRoute},mappedLexical(originalRoute,m=>({facet:{route:m.row.route.code},value:m.row}),{source:"row.source"}));
 export const routePhrase=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-phrase",{route:registeredRoute},mappedLexical(routeVocabulary,(m,ctx:CompositionSourceContext,source:Source)=>{

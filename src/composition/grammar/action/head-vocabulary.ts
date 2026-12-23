@@ -1,8 +1,7 @@
-import {boundedPort,deriveUnary,lexicalVocabulary,mappedLexical,tokenText} from "../../bounded";
-import {originalMatch,sourceOccurrence} from "../../original-source";
-import type {Lexeme} from "../../kernel";
-import type {CompositionSourceContext} from "../../source-context";
-import {bareInstructionActionVocabulary,normalizeActionSurface} from "../../../instruction-action-terminology";
+import {boundedPort,declaredLexical,deriveUnary,lexicalVocabulary,lexRead,tokenText} from "../../bounded";
+import {literalSpelling} from "../../lexical-spelling";
+import type {LexicalFields} from "../../lexical-equations";
+import {ACTION_WORD_SEPARATORS,bareInstructionActionVocabulary} from "../../../instruction-action-terminology";
 import {lexInput} from "../../../lexer/lex";
 import type {Token} from "../../../parser-state";
 import type {MedicationInstructionActionDefinition,ParseOptions} from "../../../types";
@@ -12,30 +11,49 @@ import {headFromOriginal} from "./head-source";
 import {witnessedHead} from "./head-facet";
 import type {LexicalHead,Source} from "./terms";
 
-interface HeadRow {readonly surface:string;readonly definition:MedicationInstructionActionDefinition;readonly words:readonly string[]}
-/** Direct and canonical views of the one registered vocabulary. No parser
- * look-around: a row licenses just its finite source extent and original
- * intrinsic valence, not the object, guard or any downstream recipient. */
+type OriginalRow={readonly surface:string;readonly definition:MedicationInstructionActionDefinition};
+interface HeadRow extends OriginalRow {readonly words:readonly string[];readonly intrinsic:Omit<HeadFacet,"owner">;readonly preference:string}
+type Authority="authored"|"normalized";
+
+/** The dictionary entry has its own actual spelling and intrinsic lexical
+ * valence. Evaluate the shared registered head definition at installation,
+ * never when scanning a patient's source. Neither a catalog occurrence nor
+ * a clinical frame escapes the dictionary into an active chart key. */
+function intrinsicRow(row:OriginalRow,tokens:readonly Token[]):HeadRow["intrinsic"]{
+ const source:Source={first:tokens[0],last:tokens[tokens.length-1],input:row.surface,
+  range:{start:0,end:row.surface.length},text:row.surface,provider:"registered-action-alias"};
+ const {owner,...intrinsic}=witnessedHead(headFromOriginal(row.definition,source,row.surface,tokens.length,"authored"));
+ return Object.freeze(intrinsic);
+}
+function fields(){
+ const projections={} as {-readonly [K in keyof HeadFacet]:LexicalFields<HeadFacet>[K]};
+ for(const key of Object.keys(headLayout) as (keyof HeadFacet)[])
+  projections[key]=key==="owner"?lexRead("source"):lexRead("row","intrinsic",key);
+ return projections;
+}
+/** Exact and canonical views of one installed provider. Recognition reads
+ * finite dictionary slots, the authoritative original spelling, and a source
+ * occurrence only. A clinical frame/amount is never created for a loser. */
 export function actionHeadVocabulary(options?:ParseOptions) {
  const authored:HeadRow[]=[],normalized:HeadRow[]=[];
  const catalog=options?.instructionActionMap?{instructionActionMap:options.instructionActionMap}:undefined;
  for(const row of bareInstructionActionVocabulary(options)){
-   const words=lexInput(row.surface,catalog).map(t=>t.lower);
-   if(words.length&&words.every(Boolean))authored.push({...row,words});
-   const terms=row.surface.split(" ");if(terms.length&&terms.every(Boolean))normalized.push({...row,words:terms});
+  const tokens=lexInput(row.surface,catalog);if(!tokens.length)continue;
+  const intrinsic=intrinsicRow(row,tokens),words=tokens.map(t=>t.lower);
+  if(words.every(Boolean))authored.push({...row,words,intrinsic,preference:"0:"+row.definition.code});
+  const terms=row.surface.split(" ");if(terms.length&&terms.every(Boolean))normalized.push({...row,words:terms,intrinsic,preference:"1:"+row.definition.code});
  }
- const make=(rows:HeadRow[],keys:readonly (keyof Token & string)[],authority:"authored"|"normalized")=>{
-   const table=lexicalVocabulary<HeadRow,Token>(rows,r=>r.words,keys);
-   const port=boundedPort<HeadFacet,LexicalHead>("action.vocabulary."+authority,headLayout,
-     mappedLexical(table,(m,_ctx:CompositionSourceContext,source:Source)=>{
-       const row=m.row,head=headFromOriginal(row.definition,source,row.surface,m.end-m.start,authority);
-       return {facet:witnessedHead(head),value:head,preference:(authority==="authored"?"0:":"1:")+row.definition.code};
-     },{accept:(m,local)=> (normalizeActionSurface(local.text)===m.row.surface)===(authority==="authored")}));
-   return {port,table,authority};
+ const make=(rows:HeadRow[],keys:readonly (keyof Token & string)[],authority:Authority)=>{
+  const table=lexicalVocabulary<HeadRow,Token>(rows,r=>r.words,keys);
+  const spelling=literalSpelling({text:["surface"],mode:"separated-words",caseFold:true,
+    extraWordSeparators:ACTION_WORD_SEPARATORS,comparison:authority==="authored"?"equal":"different"});
+  const port=boundedPort<HeadFacet,LexicalHead>("action.vocabulary."+authority,headLayout,
+   declaredLexical<typeof table,HeadFacet,Source,LexicalHead>(table,fields(),{realize:({match:m,source})=>
+    headFromOriginal(m.row.definition,source,m.row.surface,m.end-m.start,authority)},
+    {source:"occurrence",spelling,preference:lexRead("row","preference")}));
+  return {port,table};
  };
  const sources=[make(authored,tokenText<Token>("lower"),"authored"),make(normalized,tokenText<Token>("canonical","lower"),"normalized")];
- return {ports:sources.map(x=>x.port),
-   rules:sources.map(({port:input})=>deriveUnary({id:"action.original-head/"+input.id,input,out:lexicalMeasuredHead,
-     assign:forwardHead(),selectedInputs:"left",realize:(_f,h)=>h.value}))
- };
+ return {ports:sources.map(x=>x.port),rules:sources.map(({port:input})=>deriveUnary({id:"action.original-head/"+input.id,input,out:lexicalMeasuredHead,
+   assign:forwardHead(),selectedInputs:"left",realize:(_f,h)=>h.value}))};
 }

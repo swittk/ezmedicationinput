@@ -23,3 +23,11 @@ it("compares only nominated physical spellings, with explicit per-original white
  expect(()=>check(p,{get written(){throw Error("invoked")},space:"literal"},"only if")).toThrow("computed");
  expect(()=>spellingWork({} as never)).toThrow("registered");
 });
+
+it("can distinguish a registered word boundary from unrelated punctuation in either polarity",()=>{
+ const d={text:["surface"],mode:"separated-words" as const,caseFold:true as const,extraWordSeparators:["{","}"]};
+ const exact=literalSpelling(d),other=literalSpelling({...d,comparison:"different"}),row={surface:"suck on"};
+ for(const [s,yes] of [["Suck on",true],["{Suck}{on}",true],["  Suck \t on  ",true],["suck-on",false],["suckon",false],["suck.on",false]] as const){
+   expect(check(exact,row,s)).toBe(yes);expect(check(other,row,s)).toBe(!yes);
+ }
+});
