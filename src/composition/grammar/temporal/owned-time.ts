@@ -1,3 +1,4 @@
+import {selectCalendarRestriction} from "../../../hpsg/calendar-restriction";
 import {type CompositionMember,keyParts} from "../../domain";
 import type {AdviceFrame,AdviceArgument} from "../../../types";
 import {bindProcedureArguments} from "../procedure/local-time";
@@ -30,7 +31,7 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
  // A selected procedural duration is a real argument of its original care
  // Action. A duration on an administered drug remains a regimen constraint.
  // Only move the typed daughters if they describe the complete selected scope.
- if(selectedScope==="procedure"&&m.selectedAction?.frame===owner&&t.daughters?.length){
+ if(!t.calendarRestriction&&selectedScope==="procedure"&&m.selectedAction?.frame===owner&&t.daughters?.length){
    let covered=0;for(const d of t.daughters)covered|=timeSlots(d.value);
    if(covered===t.slots){
      const local=bindProcedureArguments(m,t.daughters.map(d=>d.argument),{start,end},schedule);
@@ -39,7 +40,10 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
  }
  const selected="predicate" in owner?{owner}:{nominalOwner:owner};
  const constraints=t.daughters?.map(d=>({...d,...selected,selectedScope}))??[{value:t.schedule,sourceRange:t.range,...selected,selectedScope}];
+ const r=t.calendarRestriction,prior=m.synsem.cont.clinicalAdjunct;
+ const adjunct=r?{...prior,...r,localRanges:[...prior?.localRanges??[],...r.localRanges],evidence:[...prior?.evidence??[],...r.evidence]}:prior;
+ if(r&&selectedScope==="administration")schedule=selectCalendarRestriction(schedule,r,constraints)??schedule;
  return {...m,key:[...keyParts(m.key),...t.origins],sourceRange:{start,end},synsem:{...m.synsem,
-  head:{...head,schedule:selectedScope==="administration"?schedule:{...schedule,attachmentClass:"procedure"}},valence:{...valence,
+  cont:{...m.synsem.cont,clinicalAdjunct:adjunct},head:{...head,schedule:selectedScope==="administration"?schedule:{...schedule,attachmentClass:"procedure"}},valence:{...valence,
    temporal:{...temporal,constraints:[...(temporal?.constraints??[]),...constraints]}}}};
 }

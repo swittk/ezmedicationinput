@@ -1,3 +1,4 @@
+import {fencedCalendarOperands} from "./exception";
 import {boundedPort,deriveUnary,deriveBinary,slot,oneOf,literal,fromLeft,fromRight} from "../../bounded";
 import {agree,is,isOneOf,type Port,type RegisteredRule} from "../../kernel";
 import type {Domain} from "../../shape";
@@ -57,6 +58,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    return offered;
  }
  const after=spine(false),before=spine(true);
+ for(const kind of ["weekday","date-event"] as const)rules.push(deriveUnary({id:"calendar.restrictable-series/"+kind,input:after,out:fencedCalendarOperands,fromRegion:region.suffix,requires:[is(slot(after,"kind"),kind),is(slot(after,"choice"),false)],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,t)=>jointPositions(kind,t.value)}));
  const activeOwner=boundedPort<{before:boolean;after:boolean},CompositionMember>("time.alternative-recipient",{before:flag,after:flag});
  rules.push(deriveUnary({id:"time.choice-open-medication",input:actionSlots,out:activeOwner,requires:[...availableStandingTime,...completedOrdinaryAmount],
    assign:{before:literal(true),after:literal(true)},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}),

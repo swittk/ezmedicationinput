@@ -1,0 +1,38 @@
+import {boundedPort,declaredLexical,deriveBinary,deriveUnary,lexRead,literal,oneOf,slot} from "../../bounded";
+import {is,requiresComplement,type Port} from "../../kernel";
+import {CALENDAR_EXCLUSION_TOKENS} from "../../../hpsg/lexical-classes";
+import {activityDayAdjuncts} from "../../../hpsg/lexical-classes.json";
+import type {Source} from "../action/terms";
+import {TimeSlot,type TimeValue} from "./values";
+import {postposedTime,standingTime,selectedUnion,type TimingAtom} from "./intersection";
+import {clinicalSourceRegion} from "../program/source-region";
+import {wordTable} from "./word-ports";
+// Original operators can also be supplied by a registered lexeme normalization.
+// A following actual civil position is mandatory: an Except-if clause isn't a date.
+const forms=new Set(CALENDAR_EXCLUSION_TOKENS);
+for(const frame of activityDayAdjuncts.frames)if(frame.exclude&&frame.parts.length===1)forms.add(frame.parts[0]);
+const table=wordTable([...forms],s=>s);
+export const calendarExceptionHead=requiresComplement(boundedPort<{},Source>("calendar.exception-governor",{},
+ declaredLexical<typeof table,{},Source,Source>(table,{},lexRead("source"),{source:"occurrence"})));
+export const calendarOperands=boundedPort<{kind:TimingAtom},TimeValue>("calendar.restrictable-positions",{kind:oneOf("date-event","weekday")});
+export const fencedCalendarOperands=boundedPort<{kind:TimingAtom},TimeValue>("calendar.right-bound-positions",{kind:oneOf("date-event","weekday")});
+const closedException=boundedPort<{},TimeValue>("calendar.right-bound-exception",{});
+function restrict(h:Source,t:TimeValue):TimeValue{
+ const range={start:h.range.start,end:t.range.end},s=t.schedule;
+ const restriction=s.dayOfWeek?{excludedWeekdays:s.dayOfWeek}:{excludedDates:s.calendarEvents!.map(e=>e.isoDate)};
+ return {range,slots:TimeSlot.Exclusion,schedule:{sourceRanges:[range]},origins:[h.first,...t.origins],daughters:[],
+  calendarRestriction:{...restriction,localRanges:[range],evidence:[{rule:"calendar.excluded-positions",kind:"calendar-exclusion",ranges:[range]}]}};
+}
+export function calendarExclusion(out:Port<{readonly kind:TimingAtom},TimeValue>):import("../../family").GrammarFamily["phraseRules"]{
+ const suffix=clinicalSourceRegion.suffix;
+ return [deriveBinary({id:"calendar.excluded-positions",left:calendarExceptionHead,right:calendarOperands,out,
+  assign:{kind:literal("calendar-exception")},selectedInputs:"both",realize:(_f,h,d)=>restrict(h.value,d.value)}),
+  // A right-closed list cannot return as a free interior modifier. Its real
+  // boundary permits a prefix Time followed by this qualified end, not an
+  // unrestricted Cartesian product with another arbitrary-length modifier.
+  deriveBinary({id:"calendar.excluded-closed-positions",left:calendarExceptionHead,right:fencedCalendarOperands,out:closedException,
+   fromRegion:suffix,assign:{},selectedInputs:"both",realize:(_f,h,d)=>restrict(h.value,d.value)}),
+  deriveUnary({id:"calendar.closed-exception-time",input:closedException,out:postposedTime,fromRegion:suffix,assign:{},selectedInputs:"left",realize:(_f,r)=>r.value}),
+  deriveBinary({id:"calendar.time-with-closed-exception",left:standingTime,right:closedException,out:postposedTime,fromRegion:suffix,
+   leftRequires:[is(slot(standingTime,"exclusion"),false)],assign:{},selectedInputs:"both",realize:(_f,t,r)=>selectedUnion(t.value,r.value)})];
+}

@@ -9,10 +9,11 @@ export const timedMemberPort=port<CompositionMember>("time.bound-member",m=>m.ke
 export const enum TimeSlot {
   Cadence=1, Clock=2, Anchor=4, Calendar=8, Count=16, Course=32,
   OccurrenceDuration=64, OccurrenceLimit=128, DoseLimit=256, Window=512,
-  Relative=1024, Reference=2048, Cycle=4096, Start=8192, End=16384
+  Relative=1024, Reference=2048, Cycle=4096, Start=8192, End=16384, Exclusion=32768
 }
 export interface TimeDaughter { readonly value:HpsgScheduleFeature; readonly sourceRange:TextRange; readonly argument:AdviceArgument }
 export interface TimeValue {
+  readonly calendarRestriction?:import("../../../hpsg/signature").HpsgClinicalAdjunctFeature;
   /** Source-qualified selector supplies this cadence only in the absence of
    * a separately authored frequency. It is not an occupied cadence slot. */
   readonly defaultCadence?:HpsgScheduleFeature;
