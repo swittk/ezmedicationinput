@@ -14,7 +14,7 @@ type Sealed = Record<never,never>;
 export const completeCourse = boundedPort<Sealed,CompositionProgram>("program.complete-course",{});
 export const completedUtterance = boundedPort<Sealed,CompositionProgram>("program.utterance",{});
 const punctuation=lexicalVocabulary<string,Token>([...terminalDelimiters,";"],s=>[s],tokenText<Token>("original"));
-const stop = boundedPort<{terminal:boolean},Token>("program.stop",{terminal:oneOf(true,false)}, {lexical:punctuation});
+export const hardBoundaryPort = boundedPort<{terminal:boolean},Token>("program.stop",{terminal:oneOf(true,false)}, {lexical:punctuation});
 const body = boundedPort<Sealed,CompositionProgram>("program.body",{});
 const pending = boundedPort<Sealed,{previous:CompositionProgram;marker:Token}>("program.boundary",{});
 
@@ -26,13 +26,13 @@ export function publishMember<I extends object>(input:Port<I,CompositionMember>)
 }
 
 export const completionGrammar:GrammarFamily={
-  lexicalPorts:[stop],
+  lexicalPorts:[hardBoundaryPort],
   lexicalReceipts:ctx=>{
     const facts=[];
     for(let i=0;i<ctx.limit;i++){
       const token=ctx.tokens[i];
       for(const match of punctuation.at(ctx.tokens,i))facts.push(
-        originalFact(ctx,stop,i,i+1,{terminal:isTerminalDelimiter(match.row)},token,token,0,match));
+        originalFact(ctx,hardBoundaryPort,i,i+1,{terminal:isTerminalDelimiter(match.row)},token,token,0,match));
     }
     return facts;
   },
@@ -40,12 +40,12 @@ export const completionGrammar:GrammarFamily={
     // The root spine begins at input start. Its local daughters are available
     // at every true position. Growing histories have no live slots.
     deriveUnary({id:"program.start",input:completeCourse,out:body,atStart:true,assign:{},realize:(_f,p)=>p.value}),
-    deriveBinary({id:"program.boundary",left:body,right:stop,out:pending,assign:{},
+    deriveBinary({id:"program.boundary",left:body,right:hardBoundaryPort,out:pending,assign:{},
       realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
     deriveBinary({id:"program.independent",left:pending,right:completeCourse,out:body,assign:{},
       realize:(_f,p,g)=>{const {previous,marker}=p.value;return appendGroup(previous,g.value,{kind:"independent",implicit:true,
         sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker]);}}),
     deriveUnary({id:"program.complete",input:body,out:completedUtterance,assign:{},realize:(_f,p)=>p.value}),
-    deriveBinary({id:"program.final-punctuation",left:body,right:stop,out:completedUtterance,rightRequires:[is(slot(stop,"terminal"),true)],assign:{},realize:(_f,p)=>p.value})
+    deriveBinary({id:"program.final-punctuation",left:body,right:hardBoundaryPort,out:completedUtterance,rightRequires:[is(slot(hardBoundaryPort,"terminal"),true)],assign:{},realize:(_f,p)=>p.value})
   ]
 };
