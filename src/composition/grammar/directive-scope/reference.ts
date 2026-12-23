@@ -15,7 +15,8 @@ const ref=factoredPort<Reference,Path>("directive-reference.live",{scope:true,ow
 const leftEdge=factoredPort<Reference,MarkedPath>("directive-reference.left-edge",{scope:true,owner:true,many:true});
 const rightEdge=factoredPort<Reference,MarkedPath>("directive-reference.right-edge",{scope:true,owner:true,many:true});
 const terminated=factoredPort<Reference,Path>("directive-reference.terminal",{scope:true,owner:true,many:true});
-const resolved=factoredPort<{readonly owner:M; readonly bound:M;readonly source:Scope},CompositionProgram>(
+export interface Allocation {readonly owner:M|null; readonly bound:M|null;readonly source:Scope}
+const resolved=factoredPort<Allocation,CompositionProgram>(
   "directive-reference.resolved",{owner:true,bound:true,source:true});
 const edge=field(markerPort,"independent-reference",m=>m.kind==="boundary" && !m.listDelimiter);
 const usable=field(memberPort,"reference.candidate",m=>!!m.administration &&
@@ -23,13 +24,18 @@ const usable=field(memberPort,"reference.candidate",m=>!!m.administration &&
   !m.administration.owner.polarity && !m.administration.owner.modality && !m.choice &&
   !m.administration.quantity.actionBinding.preparation && !m.synsem.valence.instructionWithholding?.length &&
   !m.synsem.cont.utterance);
+// A complete nondosing neighbor may separate the reference and its selected
+// medication. It contributes its own meaning, never a candidate dose.
+const neighbor=field(memberPort,"completed-reference-neighbor",m=>usable.read(m) ||
+  !m.administration && !m.synsem.head.dose && !m.synsem.cont.utterance && !m.choice &&
+  !!m.synsem.valence.instructionActions?.length && !m.synsem.valence.instructionWithholding?.length);
 const unless=field(guardPort,"medication-exception",g=>g.relation===AdviceRelation.Unless && g.clinicalCondition?.kind==="state");
 const rightOwner=field(memberPort,"exterior.medication",m=>!!m.administration && m.temporalBoundary?.after===m.administration.owner);
 const unique=field(ref,"unique",s=>!!s.owner&&!s.many);
 const terminalUnique=field(terminated,"unique",s=>!!s.owner&&!s.many);
 
 function addCandidate(s:Reference,m:M):Reference {
-  if(s.many)return s;
+  if(s.many||!m.administration)return s;
   const target=s.scope.first.target!.target,a=m.administration!,amount=target.dose;
   if(amount && (amount.comparator||amount.range||!amount.unit || amount.value===undefined ||
     a.quantity.range || a.quantity.comparator || a.quantity.value!==amount.value || a.quantity.unit!==amount.unit))return s;
@@ -75,26 +81,29 @@ function close(s:Reference,scopeMember:(scope:Scope)=>M) {
 }
 /** Materialize an already-bound exact constituent. No matching, target
  * inference, or clinical classification of a preceding program is allowed. */
-function materialize(f:{owner:M;bound:M;source:Scope},path:Path):CompositionProgram {
+function materialize(f:Allocation,path:Path):CompositionProgram {
   const front:Path[]=[],tail:Path[]=[];
+  let center=path;
   for(let p:Path|undefined=path;p?.previous;p=p.previous) {
+    center=p.previous;
     (p.before?front:tail).push(p);
   }
   tail.reverse();
-  const ordered=front.concat(tail), members=ordered.map(p=>p.member===f.owner?f.bound:p.member);
+  const ordered=front.concat(f.owner?[]:[center],tail), members=ordered.map(p=>p.member===f.owner?f.bound!:p.member);
   return {key:[f.source,...members],members,links:members.slice(1).map((_m,i)=>({
     kind:"independent",implicit:true,from:i,to:i+1,
-    sourceRange:(ordered[i+1].before?ordered[i].marker!:ordered[i+1].marker!).sourceRange
+    sourceRange:(ordered[i+1].before||ordered[i+1]===center?ordered[i].marker!:ordered[i+1].marker!).sourceRange
   }))};
 }
-export function referenceRules(scopePort:Port<Scope>,scopeMember:(scope:Scope)=>M) {
-  const held=field(scopePort,"original-guarded-medication-selector",s=>{
+export function openMedicationReference(s:Scope):boolean {
     const a=s.first,t=a.target;
     return s.count===1 && s.condition?.relation===AdviceRelation.If && !!s.condition.clinicalCondition &&
       !!t?.targetComplete && !!t.targetSource?.length && a.frame.args.every(arg=>!!arg.span &&
         t.targetSource!.some(range=>range.start<=arg.span!.start && arg.span!.end<=range.end)) && !t.adviceOnly && !t.calendarAdviceOnly && !t.target.hasUnconsumedSource &&
       (!t.requiresNegation || a.frame.polarity===AdvicePolarity.Negate);
-  });
+}
+export function referenceRules(scopePort:Port<Scope>,scopeMember:(scope:Scope)=>M) {
+  const held=field(scopePort,"original-guarded-medication-selector",openMedicationReference);
   return [
     binary({id:"directive-reference.local-unless",left:memberPort,right:guardPort,out:memberPort,
       leftRequires:[is(usable,true),is(rightOwner,true)],rightRequires:[is(unless,true)],
@@ -107,12 +116,12 @@ export function referenceRules(scopePort:Port<Scope>,scopeMember:(scope:Scope)=>
     binary({id:"directive-reference.preceding-marker",left:markerPort,right:ref,out:leftEdge,
       leftRequires:[is(edge,true)],apply:(_m,s)=>s.value,realize:(_f,m,s)=>({path:s.value,marker:m.value})}),
     binary({id:"directive-reference.preceding-candidate",left:memberPort,right:leftEdge,out:ref,
-      leftRequires:[is(usable,true)],apply:(m,s)=>addCandidate(s.value,m.value),
+      leftRequires:[is(neighbor,true)],apply:(m,s)=>addCandidate(s.value,m.value),
       realize:(_f,m,s)=>({member:m.value,previous:s.value.path,marker:s.value.marker,before:true as const})}),
     binary({id:"directive-reference.following-marker",left:ref,right:markerPort,out:rightEdge,atStart:true,
       rightRequires:[is(edge,true)],apply:(s,_m)=>s.value,realize:(_f,s,m)=>({path:s.value,marker:m.value})}),
     binary({id:"directive-reference.following-candidate",left:rightEdge,right:memberPort,out:ref,atStart:true,
-      rightRequires:[is(usable,true)],apply:(s,m)=>addCandidate(s.value,m.value),
+      rightRequires:[is(neighbor,true)],apply:(s,m)=>addCandidate(s.value,m.value),
       realize:(_f,s,m)=>({member:m.value,previous:s.value.path,marker:s.value.marker})}),
     binary({id:"directive-reference.trailing-stop",left:ref,right:markerPort,out:terminated,atStart:true,atEnd:true,
       rightRequires:[is(field(markerPort,"terminal",m=>!!m.terminal),true)],apply:s=>s.value,realize:(_f,s)=>s.value}),
@@ -120,9 +129,11 @@ export function referenceRules(scopePort:Port<Scope>,scopeMember:(scope:Scope)=>
       requires:[is(unique,true)],apply:({value:s})=>close(s,scopeMember),realize:(f,s)=>materialize(f,s.value)}),
     unary({id:"directive-reference.saturate-stop",input:terminated,out:resolved,atStart:true,atEnd:true,
       requires:[is(terminalUnique,true)],apply:({value:s})=>close(s,scopeMember),realize:(f,s)=>materialize(f,s.value)}),
+    unary({id:"directive-reference.unallocated",input:ref,out:resolved,atStart:true,atEnd:true,
+      requires:[is(unique,false)],apply:({value:s})=>({owner:null,bound:null,source:s.scope}),realize:(f,s)=>materialize(f,s.value)}),
+    unary({id:"directive-reference.unallocated-stop",input:terminated,out:resolved,atStart:true,atEnd:true,
+      requires:[is(terminalUnique,false)],apply:({value:s})=>({owner:null,bound:null,source:s.scope}),realize:(f,s)=>materialize(f,s.value)}),
     unary({id:"directive-reference.complete",input:resolved,out:programPort,atStart:true,atEnd:true,
-      // A proved reference is more informative than two independent statements
-      // with an unbound medication target. Different targets cannot both close.
-      weight:1,apply:()=>({last:null,carry:null}),realize:(_f,s)=>s.value})
+      apply:()=>({last:null,carry:null}),realize:(_f,s)=>s.value})
   ];
 }

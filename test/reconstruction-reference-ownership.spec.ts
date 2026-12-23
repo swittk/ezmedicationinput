@@ -49,6 +49,21 @@ describe("registered guarded medication references",()=>{
       }
     }
   });
+  it("retains an unallocated original reference and excludes a retained physical object, even with a medication nearby",()=>{
+    for(const original of ["If dizzy, hold the bottle. Take 1 tablet at noon.","If dizzy, hold breath. Take 1 tablet at noon.",
+        "If dizzy, do not take 2 tablets. Take 1 tablet at noon.","If dizzy, withhold the dose."]) {
+      const rows=parseSig(original).meta.canonical.course!.stages.flatMap(s=>s.administrations);
+      expect(rows.every(r=>!r.predicate)).toBe(true);
+      const relations=rows.flatMap(r=>r.syntax?.instructionGraph?.relations??[]);
+      expect(relations.some(e=>e.kind==="if")).toBe(true);
+      expect(relations.every(e=>!e.targetBindingComplete)).toBe(true);
+    }
+    const separated=parseSig("If dizzy, withhold the dose. Wash face. Take 1 tablet at noon.").meta.canonical.course!;
+    const a=separated.stages.flatMap(s=>s.administrations);
+    expect(a.filter(x=>x.amounts?.length).map(x=>x.predicate?.kind)).toEqual(["not"]);
+    expect(a.some(x=>!x.amounts?.length && x.method?.coding?.some(c=>c.code==="785900008") &&
+      x.target?.coding?.some(c=>c.code==="89545001"))).toBe(true);
+  });
   it("requires the same original administration operation, not an equal number alone",()=>{
     for(const source of ["If dizzy, do not inject 1 mL. Drink 1 mL at noon.","Drink 1 mL at noon. If dizzy, do not inject 1 mL."]){
       const rows=parseSig(source).meta.canonical.course!.stages.flatMap(s=>s.administrations);

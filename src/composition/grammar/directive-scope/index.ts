@@ -4,7 +4,7 @@ import type { TextRange } from "../../../types";
 import { binary, field, is, recordPort, unary, port, type SemanticKey } from "../../kernel";
 import { keyParts, closedProgramPort, memberPort, markerPort, type CompositionMember, type ControlMarker } from "../../domain";
 import {conditionRules,conditionLeadPort,findingPort,consequentPort,guardPort,conditionLexicalReceipts} from "./condition";
-import { referenceRules } from "./reference";
+import { referenceRules,openMedicationReference } from "./reference";
 import {clinicalActionPort} from "../action";
 import {negativeTimeRule,independentTarget} from "./target";
 import {directiveReading,signedPort,negativePort,ownedActionRules,negativeLexicalReceipts,type SignedAction} from "./owned-action";
@@ -65,6 +65,7 @@ function scopeMember(scope:Scope):CompositionMember {
 /** The scope closes ONLY over the actual signed daughter(s). The selected
  * independent member remains the sole source of clinical amount/time. */
 function attachScope(scope:Scope,marker:ControlMarker,standing:CompositionMember):CompositionMember|undefined {
+  if(openMedicationReference(scope))return;
   if(!scope.proceduralOnly && (scope.count!==1 || !independentTarget(scope.first,standing)))return;
   const warning=scopeMember(scope),w=warning.synsem,s=standing.synsem;
   // The signed/guarded constituent occupies its own exterior edge. Its
@@ -93,8 +94,9 @@ const executable=field(memberPort,"selected-medication",m=>!!m.synsem.head.dose 
   m.synsem.head.dose.attachmentClass!=="procedure"&&!m.synsem.cont.utterance);
 const frontDose=field(memberPort,"original-measured-front",m=>!!m.administration && m.temporalBoundary?.before===m.administration.owner);
 const backDose=field(memberPort,"original-measured-back",m=>!!m.administration && m.temporalBoundary?.after===m.administration.owner);
-const guardedLeft=field(listedScope,"first-guard",s=>!!s.scope.condition);
-const guardedRight=field(scopePort,"second-guard",s=>!!s.condition);
+const awaitsTarget=field(scopePort,"open-medication-selector",openMedicationReference);
+const guardedLeft=field(listedScope,"first-guard",s=>!!s.scope.condition && !openMedicationReference(s.scope));
+const guardedRight=field(scopePort,"second-guard",s=>!!s.condition && !openMedicationReference(s));
 export const directiveScopeRules=[
   binary({id:"directive-scope.authored-list-edge",left:scopePort,right:markerPort,out:listedScope,
     rightRequires:[is(isComma,true)],apply:(s,m)=>({scope:s.value,marker:m.value})}),
@@ -145,7 +147,7 @@ export const directiveScopeRules=[
     weight:1,
     apply:({value:{medication,marker}},s)=>attachScope(s.value,marker,medication)}),
   unary({id:"directive-scope.signed-advice",input:signedPort,out:scopePort,apply:a=>firstScope(undefined,a.value)}),
-  unary({id:"directive-scope.scoped-member",input:scopePort,out:memberPort,
+  unary({id:"directive-scope.scoped-member",input:scopePort,out:memberPort,requires:[is(awaitsTarget,false)],
     apply:({value:s})=>scopeMember(s)})
 ];
 export const directiveScopeLexicalPorts=[conditionLeadPort,findingPort,consequentPort,negativePort];

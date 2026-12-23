@@ -1,3 +1,4 @@
+import {medicationInstructionActionTypedWithholdingTarget} from "../../../instruction-action-terminology";
 import {binary,is} from "../../kernel";
 import {clinicalActionPort,nominalPort,governorPort,articlePort,perDosePort,type Source} from "./terms";
 import {openPort,quantity,anatomy,discharge} from "./discharge";
@@ -33,6 +34,12 @@ export const nominalRules=[
         else if(!def.procedural && role!==R.Object && role!==R.Theme && role!==R.Manner || role===R.Result && profile!=="result")return;
       }
       if(a.frame.args.some(x=>x.role===role&&x.relation===arg.relation))return;
-      return discharge(o,n,role).action;
+      const {action,selected}=discharge(o,n,role);
+      if(!arg.relation && selected.conceptId==="medication-dose" && selected.span && (role===R.Object||role===R.Theme) &&
+          medicationInstructionActionTypedWithholdingTarget(def,action.frame.args)===true) {
+        return {...action,withholding:{frame:action.frame,targetComplete:true as const,targetSource:[selected.span],
+          target:{sourceActionRanges:[action.frame.span]}}};
+      }
+      return action;
     }})
 ];
