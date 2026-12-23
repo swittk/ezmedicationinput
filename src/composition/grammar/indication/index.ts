@@ -1,6 +1,7 @@
 import {distributionForms} from "./observation-period";
 import {observationGrammar} from "./observation";
 import {markedIndication as markedFinding,reasonOperand as reason,nominalFinding,measuredConditional} from "./observation-ports";
+import {punctuationPort} from "../program/terminal";
 import {adjustmentBasis,adjustIndication} from "./adjustment";
 import {requiresComplement} from "../../kernel";
 import {onsetSources,pairedOnset} from "./onset";
@@ -61,9 +62,16 @@ function attachRight<I extends object>(p:Port<I,Indication>,id:string,verbal=fal
    is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"explicitRoute"),false)]:[unsigned,open],
  assign:{...forwardSlots(),selectedIndication:literal(true),...(verbal?{negative:literal("none")}:{})},
  realize:(_f,a,r)=>({...a.value,indication:r.value})});}
+// A comma may close a preposed modifier; it cannot make an indication
+// into an independent order, or shift a terminal-only series to the front.
+const beforeAction=boundedPort<{},Indication>("indication.preposed-modifier",{});
+const frontable=is(slot(completed,"before"),true);
 const local=[
+ deriveUnary({id:"indication.frontable-operand",input:completed,out:beforeAction,requires:[frontable],assign:{},selectedInputs:"left",realize:(_f,i)=>i.value}),
+ deriveBinary({id:"indication.comma-closes-preposed-operand",left:completed,right:punctuationPort,out:beforeAction,
+  leftRequires:[frontable],rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,i)=>i.value}),
  attachRight(completed,"indication.postposed"),attachRight(verbalNeed,"indication.medication-verbal-complement",true),
- deriveBinary({id:"indication.fronted",selectedInputs:"both",left:completed,right:actionSlots,out:actionSlots,leftRequires:[is(slot(completed,"before"),true)],rightRequires:[unsigned,open],
+ deriveBinary({id:"indication.fronted",selectedInputs:"both",left:beforeAction,right:actionSlots,out:actionSlots,rightRequires:[unsigned,open],
    assign:{...forwardSlots(fromRight),negative:literal("none"),selectedIndication:literal(true)},realize:(_f,r,a)=>({...a.value,indication:r.value})})
 ];
 const baseIndication:GrammarFamily={lexicalPorts:[...observationGrammar.lexicalPorts,marker,forMarker,verbalSuffix,adjustmentBasis,...onsetSources],phraseRules:[
