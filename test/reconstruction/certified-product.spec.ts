@@ -1,3 +1,4 @@
+import {recipientSourceEnvelope} from "./recipient-source-envelope";
 import {expect,it} from "vitest";
 import {parseSig,importCanonicalCourse,formatSig,toFhirR5Dosages,nextDueDoses,calculateTotalUnits} from "../../src";
 import {install,families} from "../../src/composition/registry";
@@ -47,19 +48,7 @@ it("packs the product recipient on its true original owner, not every unrelated 
  const {checkBoundedGrammar}=await import("../../src/composition/bounded");
  const g={lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)};
  const c=checkBoundedGrammar(g),r=c.rows.find(r=>r.id==="product.fill-open-recipient")!;
- // Recompute from the actual installed head sources, not observed runtime
- // width: only these real per-start head readings can donate owner+sign.
- const heads=g.lexicalPorts.filter(p=>p.id.startsWith("action.vocabulary."));
- const {lexicalDeclaration}=await import("../../src/composition/lexical-reading");
- const origins=heads.reduce((n,p)=>n+lexicalDeclaration(p)!.v.perStart!,0);
- const w=c.global.find(x=>x.port==="product.open-recipient")!.via.match(/W=(\d+)/);
- const pre=c.global.find(x=>x.port==="indication.licensed")?.via.match(/W=(\d+)/);
- // A selected fronted indication can genuinely put the medication head
- // at a finite nonzero offset, unlike already-timed or unrelated clauses.
- const verbal=g.phraseRules.some(x=>x.id==="indication.medication-verbal-complement")?1:0;
- // The immediate affirmative verbal Need may also narrow negative licensing
- // to none at the same original head; it adds no shifted far owner.
- expect(Number(r.pairFactor)).toBeLessThanOrEqual(origins*(1+Number(pre?.[1]??0)+verbal)*Number(w![1]));
+ expect(Number(r.pairFactor)).toBeLessThanOrEqual(recipientSourceEnvelope(g,c).upper);
  expect(r.rightBucket).toBe(r.pairFactor);
 });
 

@@ -1,7 +1,7 @@
 import {expect,it} from "vitest";
 import {families} from "../../src/composition/registry";
 import {checkBoundedGrammar,boundedPort,deriveBinary,fromLeft,fromRight} from "../../src/composition/bounded";
-import {lexicalDeclaration} from "../../src/composition/lexical-reading";
+import {recipientSourceEnvelope} from "./recipient-source-envelope";
 import {ownerOccurrence,negativeLicense,type NegativeLicense} from "../../src/composition/grammar/action/certified-ports";
 import type {ClinicalAction} from "../../src/composition/grammar/action/terms";
 import {compileBoundedGrammar} from "../../src/composition/bounded";
@@ -20,20 +20,8 @@ function actual(fs:readonly GrammarFamily[]){
 function measure(fs:readonly GrammarFamily[],options:ParseOptions,text:string){
  const {g,port}=actual(fs),c=checkBoundedGrammar(g),r=c.rows.find(r=>r.id==="product.fill-open-recipient")!;
  const upper=Number(r.rightBucket);expect(Number.isFinite(upper)).toBe(true);
- const headInputs=g.lexicalPorts.filter(p=>p.id.startsWith("action.vocabulary."));
- const originalPerStart=headInputs.reduce((t,p)=>t+lexicalDeclaration(p)!.v.perStart!,0);
- const x=c.global.find(x=>x.port===port.id)!.via.match(/W=(\d+)/);expect(x).toBeTruthy();
- const width=Number(x![1]);const pre=g.phraseRules.find(r=>r.id==="indication.fronted");
- const prefix=pre?.kind==="binary"?Number(c.global.find(x=>x.port===pre.left.id)?.via.match(/W=(\d+)/)?.[1]):0;
- const ordinaryPostposed=g.phraseRules.some(r=>r.id==="indication.postposed")?1:0;
- const narrowed=g.phraseRules.some(r=>r.id==="indication.medication-verbal-complement")?1:0;
- // Prefix at most once; its spelling shifts the actual head right, not its
- // provenance. A post-verbal affirmative complement can replace intrinsic
- // polarity with none at its own initial endpoint. The ordinary postposed
- // indication preserves original polarity but sets qualified; that is a
- // separate possible endpoint reading. Neither postposed class can coexist with
- // the prefix because both discharge the same previously unoccupied slot.
- expect(upper).toBeLessThanOrEqual(originalPerStart*(1+prefix+ordinaryPostposed+narrowed)*width);
+ const envelope=recipientSourceEnvelope(g,c),{width,prefix,originalPerStart}=envelope;
+ expect(upper).toBeLessThanOrEqual(envelope.upper);
  const t=tokenize(text,options),ctx={state:new ParserState(text,t),tokens:t,dateSpans:[],limit:t.length,options};
  const run=compileBoundedGrammar(g).parse(t.length,originalReceipts(g.lexicalPorts,ctx),undefined,t,ctx);
  // Compare true chart states at every original start ALL the way to end; not
