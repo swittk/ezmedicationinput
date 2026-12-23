@@ -1,3 +1,4 @@
+import {wordWindow,windowMatches} from "../utils/lexical-window";
 import {normalizeTokenLower,parseClockToken,pad2,ANTE_MERIDIEM_TOKENS,POST_MERIDIEM_TOKENS,MERIDIEM_TOKENS,type ClockReading} from "../lexer/clock-reading";
 export {normalizeTokenLower,parseClockToken,ANTE_MERIDIEM_TOKENS,POST_MERIDIEM_TOKENS,MERIDIEM_TOKENS} from "../lexer/clock-reading";
 import { INTERVAL_UNIT_TOKENS_DATA, FIXED_TIMING_PERIOD_SECONDS, mapIntervalUnit } from "../timing-period";
@@ -887,14 +888,13 @@ function sequenceLexeme(token: LexToken | undefined): string {
 
 /** Original lexical governor of "for [the] next week"; a bounded local
  * contrast between a course noun and a subsequent-phase connector. */
-export function sequenceOwnedByDuration(first:LexToken|undefined,second:LexToken|undefined,
- previous:LexToken|undefined,previous2:LexToken|undefined):boolean{
- return sequenceLexeme(first)==="next"&&sequenceLexeme(second)==="week"&&
-   DURATION_LEAD_TOKENS.has(sequenceLexeme(sequenceLexeme(previous)==="the"?previous2:previous));
-}
+export const durationSequenceWindow=wordWindow(["canonical","lower"],".,;:",[
+ [{offset:0,words:["next"]},{offset:1,words:["week"]},{offset:-1,words:["the"],not:true},{offset:-1,words:DURATION_LEAD_TOKENS}],
+ [{offset:0,words:["next"]},{offset:1,words:["week"]},{offset:-1,words:["the"]},{offset:-2,words:DURATION_LEAD_TOKENS}],
+]);
 export function sequenceConnectorEnd(tokens: readonly LexToken[], start: number): number | undefined {
   const initial = sequenceLexeme(tokens[start]);
-  if(sequenceOwnedByDuration(tokens[start],tokens[start+1],tokens[start-1],tokens[start-2]))return;
+  if(windowMatches(durationSequenceWindow,tokens,start))return;
   if (ACTION_SEQUENCE_MARKERS.has(initial)) return start + 1;
   const canonicalCandidates = PHRASE_SEQUENCERS_BY_FIRST.get(initial);
   const surface = tokens[start]?.lower;

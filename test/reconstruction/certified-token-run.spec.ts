@@ -19,3 +19,13 @@ it("indexes immutable connector runs once, retains every start without claiming 
  expect(source.maxWidth).toBeNull();expect(source.perEnd).toBeNull();expect(source.perStart).toBe(1);
  expect(sourceWork(source)?.basis).toBe("indexed-token-run");
 });
+
+import {wordWindow,windowMatches,wordWindowSteps} from "../../src/utils/lexical-window";
+it("matches only declared fixed neighboring original fields, never functions, getters or the rest of the input",()=>{
+ const allowed=new Set(["first"]);const r=wordWindow(["canonical","lower"],",.",[[{offset:-1,words:allowed},{offset:0,words:["term"]}]]);
+ const t=[{canonical:".first,"},{lower:"term"},{get lower(){throw Error("distant term read");}}];
+ expect(windowMatches(r,t,1)).toBe(true);allowed.clear();expect(windowMatches(r,t,1)).toBe(true);
+ expect(windowMatches(r,[{lower:"other"},{lower:"term"}],1)).toBe(false);
+ expect(()=>windowMatches(r,[{get lower(){throw Error("executed")}},t[1]],1)).toThrow("must be stored");
+ expect(()=>wordWindowSteps({...r})).toThrow();expect(()=>wordWindow(["x"],"",[[{offset:Infinity,words:["x"]}]])).toThrow();
+});

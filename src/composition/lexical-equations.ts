@@ -1,10 +1,11 @@
+import {wordWindowSteps,windowMatches,type WordWindow} from "../utils/lexical-window";
 import {mappedLexical,lexicalDeclaration} from "./lexical-reading";
 import {ownData,sourceWork,type Vocabulary} from "./vocabulary";
 import {spellingWork,type LiteralSpelling} from "./lexical-spelling";
 import type {Grammar} from "./kernel";
 import type {Literal} from "./shape";
 type Root="row"|"first"|"last"|"source";
-type EV={row:unknown;first:unknown;last:unknown;source:object};
+type EV={row:unknown;first:unknown;last:unknown;source:object;tokens:readonly unknown[];start:number};
 interface E {readonly cost:number;readonly evaluate:(e:EV)=>unknown}
 const expressions=new WeakSet<object>(),reads=new WeakMap<object,{steps:number;selected:"projected"|"deferred"}>();
 function express(cost:number,evaluate:(e:EV)=>unknown):E{const x=Object.freeze({cost,evaluate});expressions.add(x);return x;}
@@ -16,6 +17,7 @@ export function lexRead(root:Root,...path:string[]):E{
  if(["row","first","last","source"].indexOf(root)<0||path.some(k=>typeof k!=="string"))throw TypeError("Invalid original lexical field");
  const keys=Object.freeze(path.slice());return express(1+keys.length,e=>ownData(e[root],keys));
 }
+export function lexWindow(plan:WordWindow):E{return express(wordWindowSteps(plan),e=>windowMatches(plan,e.tokens,e.start));}
 function checked(x:E){if(!x||!expressions.has(x))throw TypeError("Unlicensed lexical expression");return x;}
 /** An actual closed table may discriminate a finite position kind or assign
  * a stable grammar priority. No compiled callback can scan beyond the row. */
@@ -37,7 +39,7 @@ export function declaredLexical<V extends Vocabulary,I extends object,S extends 
  const where=physical?.where&&checked(physical.where),score=physical?.score??0,pref=physical?.preference&&checked(physical.preference);if(!Number.isFinite(score))throw TypeError("Invalid fixed lexical score");
  const callback="realize" in selected?selected.realize:undefined,sel=callback?undefined:checked(selected as E);
  const reader=(match:Match<V>,_context:{tokens:readonly unknown[]},source:S)=>{
-   const m=match as unknown as {row:unknown;first:unknown;last:unknown},e={row:m.row,first:m.first,last:m.last,source};
+   const m=match as unknown as {row:unknown;first:unknown;last:unknown;start:number},e={row:m.row,first:m.first,last:m.last,source,tokens:_context.tokens,start:m.start};
    if(where){const accept=where.evaluate(e);if(typeof accept!=="boolean")throw TypeError("Lexical applicability must be a boolean");if(!accept)return;}
    const shell:Record<string,unknown>={};for(const [k,x] of assignments)shell[k]=x.evaluate(e);
    const preference=pref?.evaluate(e);if(preference!==undefined&&typeof preference!=="string")throw TypeError("Lexical tie preference must be a string");
