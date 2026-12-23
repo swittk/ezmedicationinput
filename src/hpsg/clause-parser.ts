@@ -1,3 +1,4 @@
+import { dependentModalRecurrence } from "./rules/dependent-modal-recurrence";
 import { selectedDirectionalNominals } from "./directional-event-product";
 import { instructionOccurrenceSpan, recordSoleOpaqueBoundary } from "./instruction-occurrences";
 import { observePositionedCourseInventory, positionedCourseDaughters } from "./positioned-course-receipt";
@@ -23,7 +24,7 @@ import { complementaryAdministrationFlow, procedureSequencePayload, type Procedu
   procedureMethodPayload, procedureEventPayload, nativePreparedTransferSource, markedPreparedTransferSource,
   preparedAdministrationSource, materializePreparedTransferSource, materializeNativeConditionScope,
   nativeScalarSource, composeNativeScalarSource, composeNativeCoordinatedIndication, composeNativeConditionScope, materializeNativeScalarSource,
-  independentModalAdviceAction, unheadedAdviceAction, permissiveSafetyAdvice, measuredModalCadenceSource, selectedActionRecurrence, selectedActionElapsedComplement,
+  independentModalAdviceAction, unheadedAdviceAction, permissiveSafetyAdvice, selectedActionRecurrence, selectedActionElapsedComplement,
   type ProcedureMethodInputSource, type BoundProcedureMethodSource, type ProcedureEventInputSource, type BoundProcedureEventSource } from "./unification";
 import { detachedInstructionSource, closedAuthoredAdministrationAdjunct, ownsAdministrationNote, scalarMealStateAdvice, procedureEventInputConstraint, type IndependentActionConstraint,
   type PreparedTransferConstraint, type ProcedureEventInputConstraint,
@@ -43,7 +44,7 @@ import { amountDaughterRelation } from "./amount-relation";
 import { eventPositionRelation, scheduleDaughterRelation } from "./schedule-relation";
 import { getDoseUnitKind } from "../unit-lexicon";
 import { previousTimeOfAmount } from "../instruction-action-parser";
-import { measuredModalRepeat, modalRepeat, configuredInstructionConcept, isDirectElapsedRepeat, isElapsedRepeatReference, repeatMedicationReference } from "../instruction-concept-terminology";
+import { modalRepeat, configuredInstructionConcept, isDirectElapsedRepeat, isElapsedRepeatReference, repeatMedicationReference } from "../instruction-concept-terminology";
 import { dependentRepeatLimit, isCadenceArgument, repeatCourse } from "./cadence-argument";
 import { equalSynsemMeaning, nativeDaughterPorts, NativePortIndex, rankedInterfaceWitnesses, sourceDaughterPorts } from "./native-relation-admission";
 import { closedOwnerIncidence, earlierSequenceLink, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier, soleSequenceLink } from "./signed-dependency-domain";
@@ -45561,12 +45562,7 @@ const COURSE_CONDITION_PORT = {
  * receipt; the receiver, not the lexical index, decides clinical ownership. */
 function selectedRepeatDaughter(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign): boolean {
   const receipt = context.clinicalCache.repeatDaughters;
-  const actual = left.synsem.valence.instructionActions?.[0], local = left.synsem;
-  if (left.span.start && context.clinicalCache.localRepeatHeads?.has(left.span.start) &&
-      actual && local.valence.instructionActions?.length === 1 && !local.valence.prn && !local.cont.guard &&
-      (measuredModalRepeat(actual) && selectedActionRecurrence(local, right.synsem, context.options) ||
-       measuredModalCadenceSource(local) && right.synsem.head.schedule?.countMax &&
-         right.synsem.valence.temporal?.constraints?.length === 1)) return true;
+  if (dependentModalRecurrence.localDaughter(context, left, right)) return true;
   if (!context.clinicalCache.immediateSuccessors?.has(left.span.start)) return false;
   const value = left.synsem, adjacent = right.synsem;
   const actions = value.valence.instructionActions;

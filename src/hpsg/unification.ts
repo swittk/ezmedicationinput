@@ -12858,22 +12858,36 @@ function repeatLimitArgument(limit: HpsgScheduleConstraintDaughter): AdviceArgum
   return { ...original, i18n, normalized: i18n.en, quantity: maximum ? { value: count, comparator: "<=" } : { value: count } };
 }
 
+/** The measured modal's registered cadence and optional bound. No other
+ * schedule, condition, alternative or temporal owner can spend these slots. */
+export function selectedModalCadenceOperand(local: HpsgSynsem) {
+  const source = measuredModalCadenceSource(local);
+  if (!source || local.cont.coordinationMarker || local.cont.instructionRelationMarkers?.length ||
+      local.valence.instructionCoordinations?.length || local.cont.eventSelections?.length) return;
+  const schedule = local.head.schedule;
+  if (!schedule) return { source };
+  const limits = local.valence.temporal?.constraints, limit = limits?.[0];
+  if (!schedule.countMax || limits?.length !== 1 || !limit) return;
+  const range = limit.sourceRange;
+  if (limit.owner || limit.selectedScope || limit.value.countMax !== schedule.countMax ||
+      !equalStructuredValues(limit.argument?.span, range) || source.cadence.span!.end > range.start ||
+      schedule.sourceRanges?.length !== 1 || !equalStructuredValues(schedule.sourceRanges[0], range) ||
+      Object.keys(schedule).some(k => k !== "sourceRanges" && k !== "countMax" && k !== "attachmentClass" &&
+        schedule[k as keyof HpsgScheduleFeature] !== undefined)) return;
+  const argument = repeatLimitArgument(limit);
+  return argument ? { source, limit, argument } : undefined;
+}
+
 /** A separately scheduled administration cannot inherit a local modal ceiling.
  * Both original combination operations use exactly the same selected occurrence. */
 export function scheduledModalBound(prior: HpsgSynsem, local: HpsgSynsem, context: HpsgUnificationContext, link?: TextRange) {
-  const standing = prior.head.schedule, marker = prior.cont.coordinationMarker, schedule = local.head.schedule;
+  const standing = prior.head.schedule, marker = prior.cont.coordinationMarker;
   const boundary = link ?? (marker?.implicit && marker.coordination === "conjunction" ? marker.sourceRange :
     prior.cont.instructionRelationMarkers?.find(r => r.implicit && r.kind === AdviceRelation.Then)?.sourceRange);
-  if (!standing || standing.when?.some(t => t === EventTiming.Immediate) || !prior.head.dose?.unit || !boundary ||
-      !schedule?.countMax || local.valence.temporal?.constraints?.length !== 1 || !context.sourceText) return;
-  const source = measuredModalCadenceSource(local), limit = local.valence.temporal.constraints[0], range = limit.sourceRange;
-  if (!source || limit.owner || limit.selectedScope || limit.value.countMax !== schedule.countMax ||
-      !equalStructuredValues(limit.argument?.span, range) || boundary.end > source.frame.span.start ||
-      source.cadence.span!.end > range.start || schedule.sourceRanges?.length !== 1 ||
-      !equalStructuredValues(schedule.sourceRanges[0], range) || Object.keys(schedule).some(k =>
-        k !== "sourceRanges" && k !== "countMax" && k !== "attachmentClass" && schedule[k as keyof HpsgScheduleFeature] !== undefined)) return;
-  const argument = repeatLimitArgument(limit);
-  if (!argument) return;
+  if (!standing || standing.when?.some(t => t === EventTiming.Immediate) || !prior.head.dose?.unit || !boundary || !context.sourceText) return;
+  const operand = selectedModalCadenceOperand(local);
+  if (!operand?.argument || !operand.limit || boundary.end > operand.source.frame.span.start) return;
+  const { source, argument, limit } = operand, range = limit.sourceRange;
   const frame = selectLocalActionAdjuncts(source.frame, [argument], range.end, context.sourceText, undefined);
   const current = publishSelectedActionOccurrences(local, local.head.method, [frame]);
   const constraints = [{ ...limit, owner: frame, argument, selectedScope: "procedure" as const }];
