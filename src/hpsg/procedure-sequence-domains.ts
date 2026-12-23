@@ -25,7 +25,7 @@ import { completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperand
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame } from "../types";
-import { selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedResultativePreparation, selectedSiteOwnerView, selectedLexicalActionDefinition, ownsProcedureSite } from "./action-binding";
+import { hasSeparatePreparationMaterial, elapsedPreparationPause, selectedMeasuredComplement, selectedTimeAction, selectActionArguments, publishSelectedActionOccurrences, unannotatedCoordinatedArgument, directIngestionObject, intrinsicActionDirective, selectedActionOwnsMethod, selectedPreparedUseImmediateArgument, selectedReciprocalPreparation, selectedResultativePreparation, selectedSiteOwnerView, selectedLexicalActionDefinition, ownsProcedureSite } from "./action-binding";
 import { prepareInstructionCandidates } from "./procedural-context";
 import { procedureRecurrence, selectedDirectiveClosure, selectsHoldCalendar, selectedBareWithholdingTime } from "./unification";
 import { exactSourceTokenIndex } from "./source-ranges";
@@ -3957,6 +3957,63 @@ function closePreparedWeekdayPredicate(context: HpsgClauseContext, utterance: Hp
   if (restricted === 1) return proof.closed;
 }
 
+/** A measured preparation can have intervening closed procedural Actions
+ * before its final consumption direction. The lexical Amount and vehicle
+ * belong to the preparer throughout; each step retains its original arguments. */
+function preparedActionSequence(context: HpsgClauseContext, starts: Inventory, prep: HpsgSign,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>) {
+  const binding = prep.synsem.head.dose?.actionBinding, owner = binding?.frame;
+  if (!binding?.preparation || binding.administration || !owner || owner.force !== AdviceForce.Sequence ||
+      owner.polarity || owner.modality || !selectedDirectiveClosure(prep).closed ||
+      !hasSeparatePreparationMaterial(owner, binding.argument)) return;
+  const terminal = sole(starts[context.limit - 1], terminalDelimiter);
+  const end = terminal?.span.start ?? context.limit;
+  const members = [owner], plan = orderedRightOperands(adjacent, context, "ordinal");
+  let local = prep;
+  while (local.span.end < end) {
+    const link = sole(starts[local.span.end], s => s.type === "connector-sign" &&
+      (s.synsem.cont.coordinationMarker?.coordination === "conjunction" ||
+       !!s.synsem.cont.instructionRelationMarkers?.some(m => m.kind === AdviceRelation.Then)));
+    if (!link || link.span.end >= end) return;
+    const next = sole(starts[link.span.end], s => {
+      const sem = s.synsem, actors = sem.valence.instructionActions, frame = actors?.[0];
+      if (s.type !== "instruction-sign" || !frame || actors!.length !== 1 || frame.polarity || frame.modality ||
+          frame.force !== AdviceForce.Sequence || frame.span.start !== context.tokens[s.span.start].sourceStart ||
+          frame.span.end !== context.tokens[s.span.end - 1].sourceEnd || s.span.end > end ||
+          sem.head.dose || sem.head.method || sem.head.schedule || sem.valence.prn || sem.cont.guard ||
+          !selectedDirectiveClosure(s).closed) return false;
+      if (s.span.end === end) return members.length > 1 && frame.predicate.semanticClass === "ingest" &&
+        !frame.args.length && !!selectedPreparedMethod(starts, link.span.end);
+      const definition = frameActionDefinition(frame, context.options);
+      return !!definition?.procedural && !definition.administrationMethod && !definition.primaryAdministrationHead &&
+        (frame.predicate.semanticClass === "prepare" && !frame.args.length || elapsedPreparationPause(frame));
+    });
+    if (!next) return;
+    const frame = next.synsem.valence.instructionActions![0];
+    const method = next.span.end === end && prep.synsem.head.dose?.attachmentClass === "procedure"
+      ? selectedPreparedMethod(starts, link.span.end) : undefined;
+    if (method && selectedActionOrigin(method.synsem.valence.instructionActions![0]) !== selectedActionOrigin(frame)) return;
+    const edge = plan.combine(link, method ?? next), composed = edge && plan.combine(local, edge);
+    if (!composed || composed.warnings?.length || composed.span.end !== next.span.end ||
+        composed.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
+    members.push(frame); local = composed;
+  }
+  const result = terminal ? registeredNativeDaughter(utterance, context, local, terminal) : local;
+  const program = result?.synsem.cont.utterance;
+  if (program && (program.members.length !== 1 || program.pending || program.members[0].choice)) return;
+  const sem = program?.members[0].synsem ?? result?.synsem;
+  const actual = sem?.head.dose?.actionBinding, rows = sem?.valence.instructionActions;
+  const consumes = prep.synsem.head.dose?.attachmentClass === "procedure";
+  if (!result || !sem || members.length < 3 || !actual || (consumes ? !actual.administration ||
+      selectedActionOrigin(actual.administration) !== selectedActionOrigin(members[members.length - 1]) : !!actual.administration) ||
+      actual.argument !== binding.argument ||
+      selectedActionOrigin(actual.frame) !== selectedActionOrigin(owner) || rows?.length !== members.length ||
+      !closedRoot(result, context.limit) || result.consumedTokenIndices.length !== context.limit || result.warnings?.length ||
+      !rows.every((row, i) => selectedActionOrigin(row) === selectedActionOrigin(members[i]) &&
+        equalStructuredValues(row.args, members[i].args))) return;
+  return result;
+}
+
 /** The separator introduces the vehicle step. Its unmeasured Material
  * closes on that step before the same Amount reaches the consuming head. */
 function measuredVehicleTransfer(context: HpsgClauseContext, starts: Inventory,
@@ -4033,6 +4090,8 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     const chain = measuredVehicleTransfer(context, starts, source, adjacent);
     if (chain) return chain;
   }
+  const sequence = source && preparedActionSequence(context, starts, source, adjacent, utterance);
+  if (sequence) return sequence;
   const opening = source && preparedTransfer(context, starts, 0, adjacent, source);
   const initial = opening?.priorCadence ? undefined : opening;
   if (initial) {

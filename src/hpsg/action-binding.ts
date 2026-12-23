@@ -2604,6 +2604,24 @@ export interface PreparationUseBoundary {
   readonly rightType: HpsgSign["type"];
 }
 
+/** The product and its final preparation material must be distinct
+ * selected constituents even when the material itself is not measured. */
+export function hasSeparatePreparationMaterial(owner: AdviceFrame, amount: AdviceArgument): boolean {
+  const span = amount.span;
+  return !!span && owner.args.some(a => a !== amount && a.span && a.span.start >= span.end &&
+    a.span.end === owner.span.end && a.relation && selectedMaterialNominal(a));
+}
+
+/** An elapsed Wait with only its own original Duration cannot consume a
+ * medication or change the identity of a prepared product. */
+export function elapsedPreparationPause(frame: AdviceFrame): boolean {
+  const arg = frame.args[0];
+  return frame.predicate.semanticClass === "wait" && frame.force === AdviceForce.Sequence &&
+    !frame.polarity && !frame.modality && frame.args.length === 1 && arg.role === AdviceArgumentRole.Duration &&
+    !!arg.quantity && !!arg.span && arg.span.end === frame.span.end &&
+    selectedActionOrigin(frame).args.indexOf(arg) >= 0;
+}
+
 export function preparationUseDaughters(
   leftSynsem: HpsgSynsem, rightSynsem: HpsgSynsem, boundary: PreparationUseBoundary, nativeExtent = false,
   siteMap?: ParseOptions["siteCodeMap"]
@@ -2621,13 +2639,17 @@ export function preparationUseDaughters(
   const preparation = selectedActionOrigin(preparationOwner);
   const useActions = rightSynsem.valence.instructionActions;
   const use = method?.sourceRange && useActions && selectedMethodOccurrence(useActions, method);
+  const preparedIngestion = !binding.administration && method?.headClass === "administration" &&
+    !method.applicationVerb && !method.supportVerb && !method.doseReference && !rightSynsem.head.dose &&
+    use?.predicate.semanticClass === "ingest" && use.force === AdviceForce.Sequence &&
+    !use.modality && !use.polarity && !use.args.length && hasSeparatePreparationMaterial(preparation, binding.argument);
   if (nativeExtent && !binding.administration && preparationActions) {
     const extent = preparationExtent(preparationActions, preparation);
     const locus = rightSynsem.valence.site;
     const end = use?.span.start ?? Infinity;
     const dynamicLocal = method?.supportVerb || method?.applicationVerb && locus?.treatmentLocus &&
       locus.administrationOwner === use && locus.actionOwner?.force === AdviceForce.Sequence;
-    if (!extent.ownsAmount || extent.unconditionalEnd < end || !dynamicLocal && extent.plainConsumerEnd < end)
+    if (!extent.ownsAmount || extent.unconditionalEnd < end || !dynamicLocal && !preparedIngestion && extent.plainConsumerEnd < end)
       return undefined;
   }
   // The direct object of a consuming head may refer to this prepared
@@ -2724,6 +2746,7 @@ export function preparationUseDaughters(
   // An intervening unmeasured action retains its own arguments.
   const continuesPreparation = (action: AdviceFrame): boolean =>
     (action === local || action === application || action.predicate.semanticClass === "prepare" ||
+      preparedIngestion && elapsedPreparationPause(action) ||
       // An intervening resultative process can still govern the prepared
       // amount. Its result provides no independent application recipient.
       method?.applicationVerb &&

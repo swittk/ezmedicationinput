@@ -3348,6 +3348,28 @@ describe("adversarial independent graph quantity and dose-owner edits", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
+  it("carries only the prepared product through intervening procedures to the consuming head", () => {
+    const input = parsePublicSig("Mix 3 sachets in 75 mL water, stir, then wait 5 minutes, then drink");
+    const displays = (["en", "th"] as const).map(locale =>
+      formatSig(input.meta.canonical.course!, "long", { locale, realizationMode: "normalized" }));
+    for (const p of [input, ...displays.map(text => parsePublicSig(text))]) {
+      expect(p.meta.leftoverText).toBeFalsy();
+      for (const wire of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+        const rows = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages.flatMap(s => s.administrations);
+        expect(rows.flatMap(r => r.amounts ?? []).map(a => [a.quantity?.value, a.quantity?.unit]))
+          .toEqual([[3, "sachet"]]);
+        const actions = rows.flatMap(r => r.syntax?.instructionGraph?.actions ?? []);
+        expect(actions.map(a => a.predicate.lemma)).toEqual(["mix", "stir", "wait", "drink"]);
+        expect(actions[0].args.find(a => a.role === AdviceArgumentRole.Substance)?.quantity)
+          .toEqual({ value: 75, unit: "mL" });
+        expect(actions[2].args.find(a => a.role === AdviceArgumentRole.Duration)?.quantity)
+          .toEqual({ value: 5, unit: "min" });
+        const time = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+        expect(nextDueDoses(wire, time)).toEqual([]);
+      }
+    }
+  });
+
   it("retains the selected preparation dose owner beside a later amountless Drink", () => {
     const source = "Dissolve 3 tablets in 100 mL water, wait 5 minutes, then drink";
     const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
