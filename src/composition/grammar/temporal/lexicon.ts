@@ -12,11 +12,11 @@ import { compactIntervalParts, mapIntervalUnit } from "../../../timing-period";
 import { resolveActionRelationSurface } from "../../../relation-terminology";
 import { AdviceArgumentRole as R,AdviceRelation,type AdviceArgument, type EventTiming } from "../../../types";
 import { TimeSlot,timeSlots,type TimeValue } from "./values";
-import { timeAtomPort,positionMarkerPort,type PositionMarker } from "./productions";
+import { timeAtomPort,positionMarkerPort,countIntroduction,type PositionMarker } from "./productions";
 import { directDoseUnitAfter } from "../../../hpsg/quantity-lexicon";
 
-export const temporalLexicalPorts=[timeAtomPort,positionMarkerPort,calendarDatePort];
-type Receipt=Lexeme<TimeValue>|Lexeme<PositionMarker>|ReturnType<typeof calendarLexicalReceipts>[number];
+export const temporalLexicalPorts=[timeAtomPort,positionMarkerPort,calendarDatePort,countIntroduction];
+type Receipt=Lexeme<{readonly source:object;readonly range:{start:number;end:number}}>|Lexeme<TimeValue>|Lexeme<PositionMarker>|ReturnType<typeof calendarLexicalReceipts>[number];
 /** Publish only a local vocabulary reading: the registered lexical pack,
  * dates, numbers and units. No action candidate lookup or whole-clause grammar. */
 export function temporalLexicalReceipts(c:CompositionSourceContext):Receipt[] {
@@ -75,6 +75,7 @@ export function temporalLexicalReceipts(c:CompositionSourceContext):Receipt[] {
     if(compact&&!timing){const u=mapIntervalUnit(compact.unitSurface);
       if(u)emit(i+1,"interval",{...buildPeriodScheduleFeature(compact.period,u),periodMax:compact.periodMax});}
     if(rel===AdviceRelation.For || COUNT_MARKER_TOKENS.has(w)) {
+      out.push(lexeme(countIntroduction,i,i+1,{source:first,range:{start:pos,end:first.sourceEnd}},first));
       const d=clinicalDurationAt(c,i+1,true);
       if(d)emit(d.end,"course",{duration:d.value,durationMax:d.maximum,durationUnit:d.unit,durationComparator:d.comparator},undefined,
         rel===AdviceRelation.For ? arg(i+1,d.end,{role:R.Duration,relation:rel,quantity:d.maximum===undefined?
@@ -100,7 +101,8 @@ export function temporalLexicalReceipts(c:CompositionSourceContext):Receipt[] {
             emit(after+denom.tokens.length,"limit",q?{maxDosePerPeriod:[{amount:count,unit:q.unit,period,periodUnit}]}:{occurrenceCap:{max:count,period,periodUnit}});
           }else if(denom && "administration" in denom && q)
             emit(after+denom.tokens.length,"dose-limit",{maxDosePerAdministration:[{amount:count,unit:q.unit}]});
-          else if(!denom && isOccurrence)emit(after,"upper-total",{countMax:count});
+          else if(!denom && isOccurrence)emit(after,"upper-total",{countMax:count},undefined,
+            arg(i,after,{role:R.Time,quantity:{value:count,unit:"1",comparator:"<="}}));
         }
       }
     }

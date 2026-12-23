@@ -7,6 +7,7 @@ import type { HpsgScheduleFeature } from "../../../hpsg/signature";
 
 export interface PositionMarker { readonly source:object; readonly range:TextRange; readonly accepts:number; readonly relation?:AdviceRelation.Before|AdviceRelation.After|AdviceRelation.With }
 export const positionMarkerPort=port<PositionMarker>("time.position-preposition", p=>[p.source,p.accepts,p.relation??null]);
+export const countIntroduction=port<{readonly source:object;readonly range:TextRange}>("time.count-introducer",x=>[x.source]);
 export const timeAtomPort=port<TimeValue>("time.atom", t=>t.origins);
 export const termPort=port<TimeValue>("time.term",t=>t.origins);
 export const timePort=port<TimeValue>("time.expression", t=>t.origins);
@@ -63,6 +64,9 @@ function bindChoices(m:CompositionMember,c:ExclusiveTimes,side:Side):Composition
   return {key:[...keyParts(m.key),"time-choice",...c.key],members,links};
 }
 export const temporalRules=[
+  binary({id:"time.introduced-count-limit",left:countIntroduction,right:timeAtomPort,out:termPort,
+    apply:({value:i},{value:t})=>t.schedule.countMax!==undefined && t.slots===TimeSlot.Count?
+      {...t,range:{start:i.range.start,end:t.range.end},origins:[i.source,...t.origins]}:undefined}),
   unary({id:"time.lexical-term",input:timeAtomPort,out:termPort,apply:t=>t.value}),
   // A punctuation-separated ceiling is an adjunct, not an independent
   // administration and not a second clock or an ordinary interval.

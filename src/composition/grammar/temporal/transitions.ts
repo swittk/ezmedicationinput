@@ -1,3 +1,4 @@
+import { elapsedPoint } from "./recurrence";
 import { binary, factoredPort, port, unary, type RegisteredRule } from "../../kernel";
 import { markerPort, memberPort, programPort, keyParts, type ControlMarker, type CompositionMember, type CompositionProgram } from "../../domain";
 import type { HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature } from "../../../hpsg/signature";
@@ -29,9 +30,12 @@ interface Binding {
 const binding=factoredPort<Binding,BoundTransition>("phase.binding",{member:true,dose:true,method:true,route:true,
   timeOwner:true,clocks:true,events:true,days:true,activity:true,offset:true,offsetMin:true,offsetMax:true});
 
-function selectedSlots(prior:CompositionMember, member:CompositionMember):Binding {
+function selectedSlots(prior:CompositionMember, member:CompositionMember):Binding|undefined {
   const {head,valence}=member.synsem, from=prior.synsem.head;
   let slots:Binding={member};
+  // A temporal phase is a regimen boundary, never a reason to terminate
+  // the prescription before a timed Wash or to turn an upper limit into doses.
+  if(!prior.administration || head.schedule && elapsedPoint(head.schedule) && (head.schedule.countMax!==undefined || !!head.schedule.occurrenceCap || from.schedule?.countMax!==undefined || !!from.schedule?.occurrenceCap)) return;
   const ref=head.schedule?.timingReference, prev=from.schedule;
   if(ref && !prior.choice && prev){
     const owner=prior.synsem.valence.instructionActions?.[0] ?? from.dose?.actionBinding?.frame;
@@ -42,16 +46,20 @@ function selectedSlots(prior:CompositionMember, member:CompositionMember):Bindin
         offset:prev.offset,offsetMin:prev.offsetMin,offsetMax:prev.offsetMax};
   }
   const frame=valence.instructionActions?.length===1 && valence.instructionActions[0];
-  const antecedent=from.dose;
+  const antecedent=prior.administration?.quantity;
   if(!frame || frame.predicate.semanticClass!=="repeat" || frame.polarity || frame.modality ||
      valence.instructionWithholding?.length || valence.prn || member.choice || prior.choice ||
      !antecedent || antecedent.defaulted || antecedent.attachmentClass==="procedure" || antecedent.actionBinding?.preparation ||
-     head.dose || !head.schedule || prior.synsem.valence.instructionActions?.some(a=>a.polarity||a.modality)) return slots;
+     head.dose || !head.schedule || prior.synsem.valence.instructionActions?.some(a=>a.polarity||a.modality)) return member.administration ? slots:undefined;
   const local=valence.instructionAmounts?.length===1 && valence.instructionAmounts[0].dose;
   const amount=!frame.args.length ? antecedent :
     local && frame.args.length===1 && local.actionBinding?.frame===frame && !local.actionBinding.preparation &&
     local.actionBinding.argument===frame.args[0] && !!local.unit && local.unit===antecedent.unit && !local.defaulted ? local:undefined;
-  return amount ? {...slots,dose:amount,method:head.method??from.method,route:head.route??from.route}:slots;
+  // An explicitly authored but incompatible repeat is still a sequenced
+  // instruction. Keep the real prior prescription without dispensing the
+  // other amount; the selected program does not acquire a regimen boundary.
+  if(!amount) return local && local.actionBinding?.frame===frame && local.unit!==antecedent.unit ? slots:undefined;
+  return {...slots,dose:amount,method:head.method??from.method,route:head.route??from.route};
 }
 const week=(Object.keys(FhirDayOfWeek) as (keyof typeof FhirDayOfWeek)[]).map(k=>FhirDayOfWeek[k]);
 function bindSelected(b:Binding):CompositionMember{
@@ -69,7 +77,8 @@ function bindSelected(b:Binding):CompositionMember{
   }
   if(!b.dose && next===r) return member;
   const amount=b.dose, dose=amount && (amount.attachmentClass==="administration" ? amount : {...amount,attachmentClass:"administration" as const});
-  return {...member,key:[...keyParts(member.key),"phase-binding",amount,b.method,b.route,b.timeOwner,b.clocks,b.events,b.days,b.activity,b.offset,b.offsetMin,b.offsetMax],
+  const repeat=dose && valence.instructionActions?.[0];
+  return {...member,...(repeat && dose ? {administration:{owner:repeat,quantity:dose},selectedAction:undefined}:{}),key:[...keyParts(member.key),"phase-binding",amount,b.method,b.route,b.timeOwner,b.clocks,b.events,b.days,b.activity,b.offset,b.offsetMin,b.offsetMax],
     synsem:{...member.synsem,head:{...head,...(next?{schedule:dose?{...next,attachmentClass:"administration"}:next}:{}),
       ...(dose?{dose,method:b.method,route:b.route}:{})},
       // Repeat owns the phase edge. Do not project another independent repeat instruction.
@@ -77,11 +86,11 @@ function bindSelected(b:Binding):CompositionMember{
 }
 export const transitionRules:readonly RegisteredRule[]=[
   unary({id:"phase.marker",input:markerPort,out:cue,apply:m=>m.value.kind==="then"?m.value:undefined}),
-  binary({id:"phase.punctuated-marker",left:markerPort,right:markerPort,out:cue,
-    apply:(l,r)=>l.value.kind==="boundary" && r.value.kind==="then" ? {...r.value,sourceRange:{start:l.value.sourceRange.start,end:r.value.sourceRange.end},
+  binary({id:"phase.sentence-initial-transition",left:markerPort,right:markerPort,out:cue,
+    apply:(l,r)=>l.value.terminal && r.value.kind==="then" ? {...r.value,sourceRange:{start:l.value.sourceRange.start,end:r.value.sourceRange.end},
       key:[...keyParts(l.value.key),...keyParts(r.value.key)]}:undefined}),
   binary({id:"phase.predecessor",left:programPort,right:cue,out:open,atStart:true,
-    apply:(p,r)=>p.value.last && !p.value.carry ? {prior:p.value.last,marker:r.value}:undefined,
+    apply:(p,r)=>p.value.last?.administration && !p.value.carry ? {prior:p.value.last,marker:r.value}:undefined,
     realize:(_facet,p,r)=>({before:p.value,marker:r.value})}),
   binary({id:"phase.select-successor",left:open,right:memberPort,out:binding,atStart:true,
     apply:(p,m)=>selectedSlots(p.value.prior,m.value),
@@ -91,9 +100,10 @@ export const transitionRules:readonly RegisteredRule[]=[
     realize:({last},p)=>{
       // Ordinal is output geometry, not an admission right. The live last
       // member and its original owners never change solely for this ordinal.
-      const out={...last!,phase:(lastProgramMember(p.value.before).phase??0)+1};
+      const measured=!!last!.administration, before=lastProgramMember(p.value.before);
+      const out={...last!,phase:(before.phase??0)+(measured?1:0)};
       const frame=p.value.repeat;
-      return appendMember(p.value.before,out,{kind:"sequence",phaseBoundary:true,sourceRange:p.value.marker.sourceRange,
+      return appendMember(p.value.before,out,{kind:"sequence",...(measured?{phaseBoundary:true}:{}),sourceRange:p.value.marker.sourceRange,
         ...(frame?{repeatedAdministration:frame}:{})},p.value.marker.key);
     }})
 ];
