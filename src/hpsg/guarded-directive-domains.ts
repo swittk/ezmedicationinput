@@ -1736,6 +1736,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly localUnresolvedPoint?: { role: "required" | "operand"; source: TextRange };
   /** The original disjunctive Time is either waiting for its other Clock or closed. */
   readonly clockChoiceOperand?: "open" | "closed";
+  /** The registered disjunctive Clock edge, carried unchanged through a delimiter. */
+  readonly clockChoiceLink?: TextRange;
   readonly clockArgumentGroup?: true;
   readonly directionalClockLinkSide?: "left" | "right";
   readonly objectClockRecipient?: "open" | "closed" | "marked";
@@ -3235,6 +3237,11 @@ export function completeRelativeClockOperand(sign: HpsgSign): boolean {
     range.start === sign.tokens[0].sourceStart && range.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
 }
 
+function withClockChoiceEdge(state: ScalarUnificationConstraint, port: "open" | "closed", link?: TextRange): ScalarUnificationConstraint {
+  const suffix = "|clock-choice:" + port + (link ? ":" + link.start + ":" + link.end : "");
+  return { ...state, clockChoiceOperand: port, clockChoiceLink: link, key: state.key + suffix, countFreeKey: state.countFreeKey + suffix };
+}
+
 function clockSourceRole(source: ScalarUnificationConstraint, role: NonNullable<ScalarUnificationConstraint["displacedClock"]>) {
   const key = source.key + "|clock:" + role;
   return { ...source, displacedClock: role, key, countFreeKey: key };
@@ -4601,8 +4608,9 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
   if (timing?.eventAlternatives && !result.members) {
     const choice = closedClockChoiceOperand(sign.synsem.head.schedule);
     if (choice && choice.start === firstSource && choice.end === lastSource) {
-      const suffix = "|clock-choice";
-      result = { ...result, clockChoiceOperand: "closed", key: result.key + suffix, countFreeKey: result.countFreeKey + suffix };
+      const edges = sign.synsem.valence.temporal?.coordinationRanges;
+      const link = edges?.length === 1 && edges[0].coordination === "disjunction" ? edges[0] : undefined;
+      result = withClockChoiceEdge(result, "closed", link);
     }
   }
   // A single completed Event can have several selected nominals. Publish
@@ -13082,8 +13090,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           value = { ...value, clockRecipientScope: "administration", key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
         }
         if (a.clockChoiceOperand !== "closed") return value;
-        const suffix = "|clock-choice:closed";
-        return { ...value, clockChoiceOperand: "closed", key: value.key + suffix, countFreeKey: value.countFreeKey + suffix };
+        return withClockChoiceEdge(value, "closed", a.clockChoiceLink);
       }
 
       if (a.kind === "predicate-boundary" && a.localDelimiter && a.scalar?.kind === "scalar-unification" &&
@@ -13362,8 +13369,10 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
             const closed = (role === "point" || role === "argument") && (leftScalar.clockChoiceOperand === "open" ||
               rightScalar.clockChoiceOperand === "open");
             if (open || closed) {
-              const port = open ? "open" : "closed", suffix = "|clock-choice:" + port;
-              return { ...original, clockChoiceOperand: port, key: original.key + suffix, countFreeKey: original.countFreeKey + suffix };
+              const marker = open && (leftScalar.originalCoordinationMarker ?? rightScalar.originalCoordinationMarker);
+              const link = marker && !marker.implicit && marker.coordination === "disjunction" ? marker.sourceRange :
+                closed ? leftScalar.clockChoiceLink ?? rightScalar.clockChoiceLink : undefined;
+              return withClockChoiceEdge(original, open ? "open" : "closed", link);
             }
             return original;
           }

@@ -18,6 +18,7 @@ describe("preposed exact clocks and their recipients", () => {
   it.each([
     ["At 8 am or 8 pm, gargle 5 mL for 30 seconds.", 5, 5, "mL"],
     ["At 8 am or 8 pm, take 1 tablet daily.", 1, 1, "tab"],
+    ["เวลา 08:00 หรือ 20:00 รับประทาน 1 เม็ด วันละครั้ง.", 1, 1, "tab"],
     ["At 8 am, take 1 tablet or at 8 pm, take 2 tablets.", 1, 2, "tab"],
     ["เวลา 08:00, รับประทาน 1 เม็ด หรือ เวลา 20:00, รับประทาน 2 เม็ด", 1, 2, "tab"],
     ["At 8 am or 8 pm, take 8 tablets.", 8, 8, "tab"]
