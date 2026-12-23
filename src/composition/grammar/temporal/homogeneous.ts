@@ -16,7 +16,7 @@ import {publishActionMember} from "../action/member";
 import {positiveLocalTerm} from "../program/completion";
 import {realizeOwnedTime} from "./owned-time";
 import type {TimeValue} from "./values";
-import {preposedTime,postposedTime,occupiedTimeAtoms,independentTimeSlots,positionalTime,standingTime,selectedUnion,positionalDomain,positionalSorts,occupiedRoleNames,roleLayout,roleEquations,type Occupancy,type TimingAtom} from "./intersection";
+import {preposedTime,openPostposedTime,postposedTime,occupiedTimeAtoms,independentTimeSlots,positionalTime,standingTime,selectedUnion,positionalDomain,positionalSorts,occupiedRoleNames,roleLayout,roleEquations,type Occupancy,type TimingAtom} from "./intersection";
 type Extent={readonly start:number;readonly end:number};
 interface Fringe {readonly time:TimeValue;readonly position:SelectedTokenSpan;readonly before:boolean}
 export interface TimeList {readonly cycle?:{n:number;source:Source;position:SelectedTokenSpan};readonly exterior?:Fringe;readonly fringe?:Fringe;readonly sort:TimingAtom;readonly head:TimeValue;readonly position:SelectedTokenSpan;readonly marker?:ControlMarker;readonly next?:TimeList}
@@ -109,27 +109,28 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
      assign,selectedInputs:"left",realize:(_f,t)=>inOrder(t.value)}));
    return offered;
  }
+ const extended=boundedPort<{choice:boolean},TimeList>("time.closed-list-with-adjunct",{choice:flag});
  function completed(front:boolean,source:ReturnType<typeof spine>){
    const name=front?"time.fronted-list":"time.list",scope={fromRegion:front?region.prefix:region.suffix};
    // Once the list-internal source is closed, the ordinary exterior slot
    // relation observes only occupied roles, not which physical spelling
    // produced them. Keep internal sort and witnesses deferred on the group.
    const sealed=boundedPort<Occupancy&{choice:boolean},TimeList>(name+".adjunct-recipient",{...roleLayout,choice:flag});
-   const out=boundedPort<{choice:boolean},TimeList>(name+".local-term",{choice:flag});
+   const out=boundedPort<Occupancy&{choice:boolean},TimeList>(name+".local-term",{...roleLayout,choice:flag});
    const merge=(g:import("../../kernel").Selected<TimeList>,s:import("../../kernel").Selected<TimeValue>):TimeList=>
       ({...g.value,exterior:{time:s.value,position:{start:s.start,end:s.end},before:!front}});
    rules.push(deriveUnary({id:name+"-seal",input:source,out:sealed,...scope,assign:{...leftRoles,choice:fromLeft("choice")},selectedInputs:"left",realize:(_f,g)=>g.value}),
-    deriveUnary({id:name+"-local",input:sealed,out,...scope,assign:{choice:fromLeft("choice")},selectedInputs:"left",realize:(_f,g)=>g.value}),
+    deriveUnary({id:name+"-local",input:sealed,out,...scope,assign:{...leftRoles,choice:fromLeft("choice")},selectedInputs:"left",realize:(_f,g)=>g.value}),
     front?deriveBinary({id:name+"-outer-adjunct",left:sealed,right:standingTime,out,...scope,compatibleOperandsOf:independentTimeSlots,
-       assign:{choice:fromLeft("choice")},selectedInputs:"both",realize:(_f,g,s)=>merge(g,s)}):
+       assign:{...unionRoles,immediate:literal(false),choice:fromLeft("choice")},selectedInputs:"both",realize:(_f,g,s)=>merge(g,s)}):
     deriveBinary({id:name+"-outer-adjunct",left:standingTime,right:sealed,out,...scope,compatibleOperandsOf:independentTimeSlots,
-       assign:{choice:fromRight("choice")},selectedInputs:"both",realize:(_f,s,g)=>merge(g,s)}));
+       assign:{...unionRoles,immediate:literal(false),choice:fromRight("choice")},selectedInputs:"both",realize:(_f,s,g)=>merge(g,s)}));
    // A complete list can end at one physical boundary, while an independently
    // licensed following Time absorbs that punctuation (e.g. a local maximum).
    // Do not require the combined span to fit the *former* list region. The
    // left constituent is already region-closed; only disjoint original slots
    // on its immediately adjacent right can now participate.
-   if(!front)rules.push(deriveBinary({id:"time.closed-series-following-adjunct",left:sealed,right:standingTime,out,compatibleOperandsOf:independentTimeSlots,
+   if(!front)rules.push(deriveBinary({id:"time.closed-series-following-adjunct",left:sealed,right:standingTime,out:extended,compatibleOperandsOf:independentTimeSlots,
     assign:{choice:fromLeft("choice")},selectedInputs:"both",realize:(_f,g,s)=>({...g.value,exterior:{time:s.value,position:{start:s.start,end:s.end},before:false}})}));
    // A selected week domain distributes over the original closed day
    // group, never over an independent prescription or a group of clocks.
@@ -149,13 +150,27 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    assign:{before:literal(true),after:literal(true)},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}),
    deriveUnary({id:"time.choice-external-medication",input:measuredMemberPort,out:activeOwner,requires:[isOneOf(slot(measuredMemberPort,"timeAuthority"),"external-member","postposed-action")],
    assign:{before:fromLeft("before"),after:fromLeft("after")},selectedInputs:"left",realize:(_f,a)=>a.value}));
- for(const [input,out,id,scope] of [[after,postposedTime,"time.joint-postposition",region.suffix],[before,preposedTime,"time.joint-preposition",region.prefix]] as const)
-   rules.push(deriveUnary({id,input,out,...(input===before?{fromRegion:scope}:{}),requires:[is(slot(input,"choice"),false)],assign:{singularImmediate:literal(false)},selectedInputs:"left",
-     realize:(_f,t)=>withNeighbors(jointPositions(t.value.sort,t.value),t.value)}));
- rules.push(deriveBinary({id:"time.select-alternatives",left:activeOwner,right:after,out:positiveLocalTerm,
-    leftRequires:[is(slot(activeOwner,"after"),true)],rightRequires:[is(slot(after,"choice"),true)],assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,a,t)=>alternatives(a.value,{start:a.start,end:a.end},t.value)}),
-   deriveBinary({id:"time.fronted-alternatives",left:before,right:activeOwner,out:positiveLocalTerm,
-    leftRequires:[is(slot(before,"choice"),true)],rightRequires:[is(slot(activeOwner,"before"),true)],assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,t,a)=>alternatives(a.value,{start:a.start,end:a.end},t.value)}));
+ // A noun whose own region is closed can transfer its precise occupied
+ // roles to the open Action. Subsequent Time now meets that Action directly:
+ // never build the full product of list masks and exterior Time masks here.
+ const joint=(_f:unknown,t:import("../../kernel").Selected<TimeList>)=>withNeighbors(jointPositions(t.value.sort,t.value),t.value);
+ rules.push(deriveUnary({id:"time.joint-postposition",input:after,out:openPostposedTime,fromRegion:region.suffix,requires:[is(slot(after,"choice"),false)],assign:{...leftRoles,immediate:literal(false),sourceClosed:literal(true),singularImmediate:literal(false)},selectedInputs:"left",realize:joint}),
+  deriveUnary({id:"time.joint-preposition",input:before,out:preposedTime,fromRegion:region.prefix,requires:[is(slot(before,"choice"),false)],assign:{...leftRoles,immediate:literal(false),singularImmediate:literal(false)},selectedInputs:"left",realize:joint}),
+  deriveUnary({id:"time.completed-exterior-joint",input:extended,out:postposedTime,requires:[is(slot(extended,"choice"),false)],assign:{singularImmediate:literal(false)},selectedInputs:"left",realize:joint}));
+ // An authentic choice completes the parent, so its earlier temporal mask
+ // is no longer live after that fact. Do not carry nine dead axes into
+ // the medication/choice join or conflate the resulting positive measures.
+ function chosen(g:typeof after,id:string){
+  const out=boundedPort<{},TimeList>(id,{});
+  rules.push(deriveUnary({id:id+"/close",input:g,out,requires:[is(slot(g,"choice"),true)],assign:{},selectedInputs:"left",realize:(_f,x)=>x.value}));
+  return out;
+ }
+ const rightChoice=chosen(after,"time.postposed-choices"),leftChoice=chosen(before,"time.preposed-choices");
+ rules.push(deriveUnary({id:"time.completed-exterior-choice",input:extended,out:rightChoice,requires:[is(slot(extended,"choice"),true)],assign:{},selectedInputs:"left",realize:(_f,t)=>t.value}));
+ rules.push(deriveBinary({id:"time.select-alternatives",left:activeOwner,right:rightChoice,out:positiveLocalTerm,
+    leftRequires:[is(slot(activeOwner,"after"),true)],assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,a,t)=>alternatives(a.value,{start:a.start,end:a.end},t.value)}),
+   deriveBinary({id:"time.fronted-alternatives",left:leftChoice,right:activeOwner,out:positiveLocalTerm,
+    rightRequires:[is(slot(activeOwner,"before"),true)],assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,t,a)=>alternatives(a.value,{start:a.start,end:a.end},t.value)}));
  return rules;
 }
 // The prefix grew from the opposite boundary. Reverse its chosen persistent

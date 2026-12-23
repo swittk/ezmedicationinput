@@ -1,10 +1,12 @@
+import {fromLeft} from "../../bounded";
+import {roleEquations} from "./role-layout";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,lexRead,literal,oneOf,slot} from "../../bounded";
 import {is,requiresComplement,type Port} from "../../kernel";
 import {CALENDAR_EXCLUSION_TOKENS} from "../../../hpsg/lexical-classes";
 import {activityDayAdjuncts} from "../../../hpsg/lexical-classes.json";
 import type {Source} from "../action/terms";
 import {TimeSlot,type TimeValue} from "./values";
-import {postposedTime,standingTime,selectedUnion,type TimingAtom} from "./intersection";
+import {openPostposedTime,standingTime,selectedUnion,type TimingAtom} from "./intersection";
 import {clinicalSourceRegion} from "../program/source-region";
 import {wordTable} from "./word-ports";
 // Original operators can also be supplied by a registered lexeme normalization.
@@ -32,7 +34,7 @@ export function calendarExclusion(out:Port<{readonly kind:TimingAtom},TimeValue>
   // unrestricted Cartesian product with another arbitrary-length modifier.
   deriveBinary({id:"calendar.excluded-closed-positions",left:calendarExceptionHead,right:fencedCalendarOperands,out:closedException,
    fromRegion:suffix,assign:{},selectedInputs:"both",realize:(_f,h,d)=>restrict(h.value,d.value)}),
-  deriveUnary({id:"calendar.closed-exception-time",input:closedException,out:postposedTime,fromRegion:suffix,assign:{singularImmediate:literal(false)},selectedInputs:"left",realize:(_f,r)=>r.value}),
-  deriveBinary({id:"calendar.time-with-closed-exception",left:standingTime,right:closedException,out:postposedTime,fromRegion:suffix,
-   leftRequires:[is(slot(standingTime,"exclusion"),false)],assign:{singularImmediate:literal(false)},selectedInputs:"both",realize:(_f,t,r)=>selectedUnion(t.value,r.value)})];
+  deriveUnary({id:"calendar.closed-exception-time",input:closedException,out:openPostposedTime,fromRegion:suffix,assign:{...roleEquations(k=>literal(k==="exclusion")),sourceClosed:literal(true),singularImmediate:literal(false)},selectedInputs:"left",realize:(_f,r)=>r.value}),
+  deriveBinary({id:"calendar.time-with-closed-exception",left:standingTime,right:closedException,out:openPostposedTime,fromRegion:suffix,
+   leftRequires:[is(slot(standingTime,"exclusion"),false)],assign:{...roleEquations(fromLeft),immediate:literal(false),exclusion:literal(true),sourceClosed:literal(true),singularImmediate:literal(false)},selectedInputs:"both",realize:(_f,t,r)=>selectedUnion(t.value,r.value)})];
 }

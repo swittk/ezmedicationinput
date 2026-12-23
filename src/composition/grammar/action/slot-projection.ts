@@ -1,3 +1,4 @@
+import {roleEquations} from "../temporal/role-layout";
 import {fromLeft,fromRight,literal} from "../../bounded";
 import {headLayout,openHeadLayout,actionLayout} from "./certified-ports";
 /** Identity equations come from the one installed live layout. A new
@@ -10,8 +11,9 @@ export const forwardHead=(from=fromLeft)=>preserve(headLayout,from);
 export const forwardOpenHead=(from=fromLeft)=>preserve(openHeadLayout,from);
 // A further complement on the right closes the immediate per-target count slot.
 export const forwardSlots=(from=fromLeft)=>({...preserve(actionLayout,from),
+ temporalFringe:from===fromLeft?from("selectedTime"):from("temporalFringe"),
  targetCountEligible:from===fromRight?from("targetCountEligible"):literal(false)});
 
 /** Fresh Action occurrences start with the same unsatisfied arguments,
  * whether the predicate itself was lexical or already selected a finding. */
-export const freshActionSlots=(source=fromLeft)=>({...forwardOpenHead(source),selectedRuntime:literal(false),singularImmediate:literal(false),ocularPermit:literal(true),selectedManner:literal(false),selectedActivity:literal(false),namedMedication:literal(false),selectedMaterial:literal(false),selectedIndication:literal(false),selectedTime:literal(false),targetCountEligible:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")});
+export const freshActionSlots=(source=fromLeft)=>({...forwardOpenHead(source),...roleEquations(()=>literal(false)),temporalFringe:literal(false),selectedRuntime:literal(false),singularImmediate:literal(false),ocularPermit:literal(true),selectedManner:literal(false),selectedActivity:literal(false),namedMedication:literal(false),selectedMaterial:literal(false),selectedIndication:literal(false),selectedTime:literal(false),targetCountEligible:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")});
