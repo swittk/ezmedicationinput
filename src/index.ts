@@ -1302,7 +1302,7 @@ export function formatSigBatch(
   const separator=options?.separator??", ";
   const sequence=dosages[0]?.sequence??1;
   let hasCourse=false,hasChoice=false;
-  let groupedText=false,calendar=false;
+  let groupedText=false,calendar=false,groupOnlyText=false;
   // One classification walk. Do not format through an R6 intermediary or
   // repeat a whole-array scan for each independent classification flag.
   for(const dosage of dosages){
@@ -1313,6 +1313,11 @@ export function formatSigBatch(
     }
     const member: EzDosage = dosage;
     if(member.excludedDates?.length)calendar=true;
+    // A later narrated row may retain its source baseline only on the
+    // group header. Render the group through its usual verified importer
+    // instead of treating that isolated row as newly edited directions.
+    if(!groupOnlyText && dosage!==dosages[0] && dosage.text && options?.realizationMode!=="roundtrip" &&
+        style==="long" && getDosageSourceTextFingerprint(dosage)===undefined)groupOnlyText=true;
     // Structured instruction occurrences can be shared even by same-sequence
     // members. The native course owns that display, not independent row joins.
     if(!hasCourse && (options?.realizationMode==="roundtrip" || style==="long" && dosages.length>1))
@@ -1334,7 +1339,7 @@ export function formatSigBatch(
       }
     if(!hasChoice&&getDosageAlternativeChoice(dosage))hasChoice=true;
   }
-  if(groupedText && calendar && dosages.length>1 && style==="long" &&
+  if(groupedText && (calendar || groupOnlyText) && dosages.length>1 && style==="long" &&
       options?.realizationMode!=="roundtrip")hasCourse=true;
   if(hasCourse||hasChoice) {
     // The complete native group owns choice wording; individual row previews
