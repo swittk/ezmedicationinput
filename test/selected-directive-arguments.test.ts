@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 function views(source: string) {
   const result = parseSig(source);
@@ -88,12 +88,30 @@ it.each([
 
 it("retains the measured morning and evening use before a distinct wound application", () => {
   const source = "ใช้ครั้งละ 2 มล. เช้าเย็น เขย่าขวดก่อนใช้ เทลงฝ่ามือ แล้วทาที่แผล";
-  for (const view of views(source)) {
-    const course = importCanonicalCourse(JSON.parse(JSON.stringify(view)));
-    const member = course.stages[0].administrations[0];
-    expect(member.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
-    expect(member.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
-    expect(member.syntax?.instructionGraph?.actions[1].args[0]).toMatchObject({ role: "destination", text: "ฝ่ามือ" });
+  const start = "2027-01-04T00:00:00Z";
+  const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 14,
+    eventClock: { MORN: "07:15", EVE: "18:20" }, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  const expected = Array.from({ length: 7 }, (_, day) => ["07:15", "18:20"].map(time =>
+    "2027-01-" + String(day + 4).padStart(2, "0") + "T" + time + ":00+00:00")).flat();
+  function requireOwners(view: ReturnType<typeof views>[number]) {
+    const wire = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    const measured = rows.filter(row => row.amounts?.length);
+    expect(measured.map(row => row.amounts![0].quantity)).toMatchObject([{ value: 2, unit: "mL" }]);
+    expect(measured[0].target?.text).toBe("wound");
+    const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+    const pour = actions.find(action => action.predicate.lemma === "pour");
+    expect(pour?.args).toContainEqual(expect.objectContaining({ role: "destination", conceptId: "palm" }));
+    const apply = actions.find(action => action.predicate.lemma === "apply");
+    expect(apply?.args.some(arg => arg.role === "site" && (arg.conceptId === "wound" || arg.text === "wound"))).toBe(true);
+    expect(nextDueDosesDetailed(wire, query).map(visit => visit.time)).toEqual(expected);
+    expect(calculateTotalUnits({ ...query, dosage: wire })).toMatchObject({ totalUnits: 28, unit: "mL" });
+  }
+  const origins = views(source);
+  for (const origin of origins) requireOwners(origin);
+  for (const locale of ["en", "th"] as const) {
+    const labels = new Set(origins.map(view => formatSig(view, "long", { locale, realizationMode: "normalized" })));
+    for (const label of labels) for (const fresh of views(label)) requireOwners(fresh);
   }
 });
 
