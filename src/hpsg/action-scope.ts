@@ -2635,7 +2635,7 @@ export function selectedActivityCondition(
       (!open || frame.polarity === AdvicePolarity.Negate && !directive.dependent &&
         eventSign.span.end === targetSign.span.start);
   });
-  if (!owner) return undefined;
+  if (!owner || typeof port === "object" && selectedActionOrigin(owner) !== port.subsequent) return undefined;
   const scope = selectedActionScope(event.source, actions, targetSign.synsem.head.dose,
     targetSign.synsem.head.method, owner);
   if (scope.attachmentClass !== "procedure") return undefined;

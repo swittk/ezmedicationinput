@@ -1,4 +1,3 @@
-import { afterSentenceBoundary } from "./procedural-context";
 import { orderedRightOperands } from "./selected-operands";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { selectNativeAdditionalInstruction } from "./instruction-wording";
@@ -45,7 +44,7 @@ import { joinLocalizedTokens, localeRealizationProfile } from "../locale-realiza
 import { activityEventNominalAt, clinicalDurationAt, recordProcedureDependency, type HpsgClauseContext, type PendingActivity } from "./rule-context";
 import { isMedicationAdministrationMethod } from "./method-lexicon";
 import { doseNumberValue, hasPrecedingMedicationAmount, medicationAmountAt, quantityTokenAvailable } from "./quantity-lexicon";
-import { actionArgumentsAt, actionArgumentSpan, coveringFrames, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
+import { afterSentenceBoundary, actionValencesEndingAtSource, framesStartingAt, actionArgumentsAt, actionArgumentSpan, coveringFrames, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
   RELATIONAL_MEAL_HEADS, RECURRING_EVENT_RESTRICTORS, CALENDAR_EVENT_DETERMINERS, EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
   ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, sequenceConnectorEnd, HARD_SEGMENT_BOUNDARY_TOKENS, ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
@@ -1179,7 +1178,7 @@ interface EventSelectionProposal {
   synsem: HpsgSynsem;
   material?: AdviceArgument;
 }
-type ActivityPredicatePort = "opaque" | "temporal";
+type ActivityPredicatePort = "opaque" | "temporal" | { readonly subsequent: AdviceFrame };
 // A projection may copy the Event while retaining its original source and
 // daughters. Equal coordinates, or a different nominal at the same span,
 // cannot reconstruct this ownership receipt.
@@ -1192,6 +1191,41 @@ function registerActivityPredicatePort(event: HpsgEventSelection, port: Activity
   if (!operands) predicatePorts.set(event.source, operands = new WeakMap());
   operands.set(event.daughters, port);
 }
+/** Without punctuation, an independently instructed care action can follow
+ * an Activity that names the immediately preceding medication Method. Bind
+ * the original directive, not any later action sharing a word or position. */
+function repeatedMethodCare(context: HpsgClauseContext, event: HpsgEventSelection, nominal: HpsgEventNominal): AdviceFrame | undefined {
+  const targetStart = context.tokens[event.end]?.sourceStart, first = context.tokens[nominal.start]?.sourceStart;
+  if (targetStart === undefined || first === undefined || !nominal.temporalActivity?.coding?.code) return;
+  const reference = actionValencesEndingAtSource(context, event.source.end).find(v =>
+    v.frame.span.start === first && v.definition?.administrationMethod && !v.frame.args.length &&
+    !v.frame.polarity && !v.frame.modality);
+  if (!reference) return;
+  let target: AdviceFrame | undefined;
+  for (const f of framesStartingAt(context, targetStart)) {
+    const directive = intrinsicActionDirective(f);
+    if (!directive?.explicit || directive.head.start <= f.span.start || !frameActionDefinition(f, context.options)?.procedural ||
+        f.args.some(a => !!a.quantity)) continue;
+    if (target) return;
+    target = f;
+  }
+  if (!target) return;
+  // Walk only the gap up to the immediately preceding original head.
+  // An intervening independent Action prevents a later repeated word
+  // from borrowing its earlier namesake's authority.
+  for (let at = event.start - 1; at >= 0; at--) {
+    let found = false;
+    for (const f of framesStartingAt(context, context.tokens[at].sourceStart)) {
+      if (f.span.end > event.source.start) continue;
+      if (f.polarity || f.modality || !f.args.length ||
+          frameActionDefinition(f, context.options) !== reference.definition ||
+          coveringFrames(context, f.span.start, f.span.end).some(wider => wider.span.start < f.span.start &&
+            (wider.polarity || wider.modality))) return;
+      found = true;
+    }
+    if (found) return target;
+  }
+}
 function selectionProposal(context: HpsgClauseContext, selection: HpsgEventSelection,
   distinctOffsets = false): EventSelectionProposal {
   const part = selection.kind === "complement" && selection.daughters.length === 1 ? selection.daughters[0] : undefined;
@@ -1200,6 +1234,9 @@ function selectionProposal(context: HpsgClauseContext, selection: HpsgEventSelec
       if (selection.start === 0) registerActivityPredicatePort(selection, "opaque");
     } else if (part.nominal.temporalActivity && (!selection.start || afterSentenceBoundary(context, selection.start))) {
       registerActivityPredicatePort(selection, "temporal");
+    } else if (part.nominal.temporalActivity) {
+      const target = repeatedMethodCare(context, selection, part.nominal);
+      if (target) registerActivityPredicatePort(selection, { subsequent: selectedActionOrigin(target) });
     }
   }
   if (selection.representation === "condition")
@@ -2050,7 +2087,14 @@ function combineEventLeftWithClinicalRight(
           !(site.locativeGovernor && site.lookupRequest?.nominalModifiers?.length) &&
           !site.spatialRelation?.targetCoding && site.administrationTargetCount === undefined &&
           !administrationSiteHead(context.tokens[right.span.start], context.options));
-      if (!site.actionOwner && (site.attachmentClass === "procedure" || localSite) && selectedNominal &&
+      // A larger nominal span records words, not a new attachment port.
+      // Once a procedural Activity has selected its own complements a
+      // separately introduced Site must be licensed by that original Action.
+      const completed = selectedNominal?.actionSynsem?.valence.instructionActions?.[0];
+      const selectedSite = !completed?.args.length || !site.nominalRange || completed.args.some(arg =>
+        arg.role === AdviceArgumentRole.Site && arg.span && arg.span.end === site.range!.end &&
+        (arg.span.start === site.range!.start || arg.span.start === site.nominalRange!.start));
+      if (selectedSite && !site.actionOwner && (site.attachmentClass === "procedure" || localSite) && selectedNominal &&
           selectedNominal.siteValence !== "action" &&
           (selectedNominal.kind === "activity" ||
             selectedNominal.kind === "opaque" && (selectedNominal.adjuncts?.length || withoutBody))) {

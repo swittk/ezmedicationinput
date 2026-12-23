@@ -186,3 +186,21 @@ it("keeps independently selected anatomy and Event polarity through its own bili
     }
   }
 });
+
+it("does not move an independently authored treatment Site inside the completed saline preparation", () => {
+  for (const [name, options] of [["ใบหน้า", {}], ["แผล", {}],
+    ["แก้มซ้าย", {}], ["ด้านทดสอบ", { siteCodeMap: { "ด้านทดสอบ": { text: "clinic site",
+      coding: { system: "urn:clinic:test", code: "left-test" } } } }]] as const) {
+    const suffix = "บริเวณ" + name + " วันละ 2 ครั้ง";
+    const simple = parseSig("ทาบางๆ " + suffix, { locale: "th", ...options });
+    const prepared = parseSig("ทาบางๆ หลังล้างด้วยน้ำเกลือ " + suffix, { locale: "th", ...options });
+    expect(simple.fhir[0].site).toBeDefined();
+    for (const carrier of [prepared.meta.canonical.course!, prepared.fhir, prepared.fhirNext,
+      toFhirR5Dosages(prepared.fhir, prepared.course)]) {
+      const rows = importCanonicalCourse(structuredClone(carrier)).stages.flatMap(s => s.administrations);
+      const expected = simple.fhir[0].site!;
+      expect(rows.map(m => [m.target?.text, m.target?.coding?.map(c => [c.system, c.code]), m.schedule?.recurrence?.frequency]))
+        .toEqual([[expected.text, expected.coding?.map(c => [c.system, c.code]), 2]]);
+    }
+  }
+});

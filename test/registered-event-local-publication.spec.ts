@@ -15,7 +15,7 @@ import { UNIFY_ADJACENT, UTTERANCE_RULE } from "../src/hpsg/clause-parser";
 import { registeredNativeDaughter } from "../src/hpsg/daughter-relation";
 import { connectorLexicalRule, methodLexicalRule } from "../src/hpsg/rules/core-rules";
 import { bareSiteLexicalRule } from "../src/hpsg/rules/site-rules";
-import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
+import { instructionLexicalRule, proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
 import { intrinsicConditionCandidatesAt } from "../src/hpsg/constructions";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 import type { HpsgPhraseRule, HpsgSign } from "../src/hpsg/signature";
@@ -310,5 +310,33 @@ it.each([
     expect(scopes.some(scope => scope.predicateTiming?.role === AdviceArgumentRole.Activity &&
       scope.frames.length === 1 && scope.frames[0].polarity === AdvicePolarity.Negate &&
       selectedActionOrigin(scope.frames[0]) === selectedActionOrigin(signed.synsem.valence.instructionActions![0]))).toBe(true);
+  }
+});
+
+it("takes a postposed repeated Method on the original care directive, never a same-position substitute", () => {
+  const activity = "หลังทา", consequent = "ให้ล้างมือ";
+  for (const [prefix, accepts] of [["ทา 1 กรัม เช้าเย็น ", true], ["กิน 1 เม็ด เช้าเย็น ", false]] as const) {
+    const { context, tokens } = lexical(prefix + activity + consequent, "th");
+    const at = tokens.findIndex(t => t.sourceStart === prefix.length);
+    const target = tokens.findIndex(t => t.sourceStart === prefix.length + activity.length);
+    const head = signAt(eventLex.match(context, at), at + 1, "event-head-sign");
+    const signed = signAt(instructionLexicalRule().match(context, target), tokens.length, "instruction-sign");
+    for (const compiled of [false, true]) {
+      const combine = operation(context, compiled);
+      let owns = false;
+      for (const noun of eventLex.match(context, head.span.end)) {
+        const event = combine(Event, head, noun);
+        if (!event || event.span.end !== target) continue;
+        const scope = selectedActivityCondition(event, signed);
+        if (!scope) continue;
+        const original = signed.synsem.valence.instructionActions![0];
+        expect(selectedActionOrigin(scope.frames[0])).toBe(selectedActionOrigin(original));
+        const copy = { ...signed, synsem: { ...signed.synsem, valence: { ...signed.synsem.valence,
+          instructionActions: [{ ...original }] } } };
+        expect(selectedActivityCondition(event, copy)).toBeUndefined();
+        owns = true;
+      }
+      expect(owns).toBe(accepts);
+    }
   }
 });
