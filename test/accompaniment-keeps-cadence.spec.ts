@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { importCanonicalCourse, parseSig } from "../src/index";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src/index";
 
 const read = (input: string) => {
   const result = parseSig(input), dosage = result.fhir[0];
@@ -108,32 +108,42 @@ it.each([
   ["Take 1 tablet with water on an empty stomach daily; wait 30 minutes before food",
     ["Take with water", "Take on an empty stomach"]],
   ["Take 1 tablet daily on an empty stomach with water; wait 30 minutes before food",
-    ["Take on an empty stomach", "Take with water"]],
+    ["Take on an empty stomach", "Take with water"], 7],
   ["Take 1 tablet orally daily on an empty stomach with water; wait 30 minutes before food",
-    ["Take on an empty stomach", "Take with water"]],
+    ["Take on an empty stomach", "Take with water"], 7],
   ["รับประทาน 1 เม็ด ขณะท้องว่าง กับน้ำ วันละครั้ง",
     ["Take on an empty stomach", "Take with water"]]
-] as const)("retains each selected advice on the same measured dose in %s", (input, advice) => {
+] as const)("retains each selected advice on the same measured dose in %s", (input, advice, expectedSupply) => {
   const parsed = parseSig(input);
   expect(parsed.meta.leftoverText).toBeUndefined();
   const first = parsed.meta.canonical.clauses[0];
   expect(first.dose).toMatchObject({ value: 1, unit: "tab" });
   expect(first.schedule?.frequency).toBe(1);
   expect(first.additionalInstructions?.map(item => item.text)).toEqual(advice);
-  if (input.includes(";")) {
-    const following = parsed.meta.canonical.clauses[1];
-    expect(following.dose).toBeUndefined();
-    expect(following.instructionGraph?.actions).toEqual([expect.objectContaining({
-      predicate: expect.objectContaining({ lemma: "wait" }),
-      args: [expect.objectContaining({ role: "duration", quantity: { value: 30, unit: "min" } }),
-        expect.objectContaining({ text: "food" })]
-    })]);
-  }
-  for (const order of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
-    const course = importCanonicalCourse(JSON.parse(JSON.stringify(order)));
-    const first = course.stages[0]?.administrations[0];
-    expect(first?.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
-    expect(first?.additionalInstructions?.map(item => item.text)).toEqual(advice);
+  const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const orderedAt = "2027-01-01T00:00:00Z";
+  const query = { orderedAt, from: orderedAt, timeZone: "UTC", limit: 7 };
+  for (const order of [parsed.meta.canonical.course!, clone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+    clone(parsed.fhirNext), clone(toFhirR5Dosages(clone(parsed.fhirNext)))]) {
+    const course = importCanonicalCourse(order), members = course.stages.flatMap(stage => stage.administrations);
+    const measured = members.filter(member => member.amounts?.length);
+    expect(measured.map(m => m.amounts?.[0]?.quantity)).toEqual([expect.objectContaining({ value: 1, unit: "tab" })]);
+    expect(measured[0].schedule?.recurrence?.frequency).toBe(1);
+    expect(measured[0].additionalInstructions?.map(item => item.text)).toEqual(advice);
+    if (expectedSupply !== undefined)
+      expect(calculateTotalUnits({ ...query, dosage: order, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: expectedSupply, unit: "tab" });
+    if (input.includes(";")) {
+      // A Wait can be a separate direction or attached to its medication.
+      // It keeps its own duration and meal, never another medication dose.
+      const instructions = members.flatMap(m => m.syntax?.instructionGraph?.actions ?? []);
+      expect(instructions.filter(a => a.predicate.lemma === "wait")).toEqual([expect.objectContaining({
+        args: [expect.objectContaining({ role: "duration", quantity: { value: 30, unit: "min" } }),
+          expect.objectContaining({ role: "time", relation: "before", normalized: "C" })]
+      })]);
+      expect(nextDueDosesDetailed(order, query).map(d => [d.time, d.administration.amounts?.[0]?.quantity?.value]))
+        .toEqual([1, 2, 3, 4, 5, 6, 7].map(day => ["2027-01-0" + day + "T09:00:00+00:00", 1]));
+    }
   }
 });
 
