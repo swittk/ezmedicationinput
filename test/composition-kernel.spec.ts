@@ -168,3 +168,12 @@ it("never ranks original ownership by source interning or provider arrival order
    const c=compileGrammar({lexicalPorts:[owner],phraseRules:[read]}).parse(1,tags.map(tag=>lexeme(owner,0,1,{tag},{})));
    expect(c.best(hidden)?.value).toBe("B");expect(c.best(hidden)?.supports).toHaveLength(2);}
 });
+
+it("treats empty and absent preferences alike before inspecting stable semantic distinctions",()=>{
+ const source=port<{tag:string}>("in",v=>v.tag,v=>v.tag==="A"?undefined:"");
+ const shared=factoredPort<true,string>("out",String);
+ const same=unary({id:"common",input:source,out:shared,apply:()=>true as const,realize:(_f,s)=>s.value.tag});
+ for(const tags of [["A","B"],["B","A"]]){
+   const c=compileGrammar({lexicalPorts:[source],phraseRules:[same]}).parse(1,tags.map(tag=>lexeme(source,0,1,{tag},{})));
+   expect(c.at(source,0,1).map(x=>x.value.tag)).toEqual(["A","B"]);expect(c.best(shared)?.value).toBe("A");}
+});

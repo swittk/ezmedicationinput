@@ -12,10 +12,13 @@ export interface Port<T,Result=T> {
   readonly id: string;
   readonly key: (value: T) => SemanticKey;
   /** Stable grammar preference for otherwise equal-score readings. Objects are
-   * identities for packing, never an implicit declaration of preference. */
-  readonly preference?: (value:T)=>string;
+   * identities for packing, never an implicit declaration of preference.
+   * A provider with opaque distinguishable readings but no stable surface key
+   * must declare this discriminator if its selected identity matters. Truly
+   * indistinguishable ties have no order independent of source allocation. */
+  readonly preference?: (value:T)=>string|undefined;
 }
-export function port<T>(id: string, key: (value: T) => SemanticKey, preference?:(value:T)=>string): Port<T> { return { id, key, preference }; }
+export function port<T>(id: string, key: (value: T) => SemanticKey, preference?:(value:T)=>string|undefined): Port<T> { return { id, key, preference }; }
 
 /** Opaque object carriers never pack on a shortened key alone. A grammar may
  * instead declare a record's *complete* immutable carrier as named slots.
@@ -219,7 +222,7 @@ export function compileGrammar(grammar: Grammar) {
       const todo:[Rank|undefined,Rank|undefined][]=[[a,b]];
       while(todo.length){const [x,y]=todo.pop()!;if(x===y)continue;
         if(!x||!y)return x?1:-1;
-        if(x.preference!==y.preference)return (x.preference??"")<(y.preference??"")?-1:1;
+        const xp=x.preference??"",yp=y.preference??"";if(xp!==yp)return xp<yp?-1:1;
         if(x.local!==y.local)return x.local<y.local?-1:1;
         todo.push([x.right,y.right],[x.left,y.left]);
       }return 0;
