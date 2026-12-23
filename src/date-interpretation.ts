@@ -351,8 +351,8 @@ function defaultCalendars(locale: string): string[] {
   return getMedicationLexerLocalePack(locale)?.defaultCalendars?.slice() ?? ["gregory"];
 }
 
-function effectiveDateOrder(options?: ParseOptions): MedicationDateOrder {
-  return options?.datePolicy?.dateOrder ?? "DMY";
+function effectiveDateOrder(locale:string,options?: ParseOptions): MedicationDateOrder {
+  return options?.datePolicy?.dateOrder ?? getMedicationLexerLocalePack(locale)?.dateOrder ?? "DMY";
 }
 
 function dateFields(
@@ -553,7 +553,7 @@ function resolveDatePart(
     };
   }
 
-  const order = effectiveDateOrder(options);
+  const order = effectiveDateOrder(locale,options);
   const fields = dateFields(source.day, source.month, part.namedMonth ? "DMY" : order);
   if (!fields) return undefined;
 

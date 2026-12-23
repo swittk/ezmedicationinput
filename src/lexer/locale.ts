@@ -51,6 +51,7 @@ export interface MedicationLexerLocalePack {
   /** Word boundaries require this pack before advice can select lexical heads. */
   requiresWordSegmentation?: boolean;
   defaultCalendars?: string[];
+  dateOrder?:import("../types").MedicationDateOrder;
   /** Declarative lexical slots for the existing structural date grammar.
    * Omitting both date fields retains prior capabilities; explicit undefined clears them. */
   dateLexicon?: MedicationDateLexicon;
@@ -99,6 +100,7 @@ function installLexer(pack:MedicationLexerLocalePack,replacing:boolean):void {
     joinedMethodAuxiliaries,
     requiresWordSegmentation: pack.requiresWordSegmentation ?? previous?.requiresWordSegmentation,
     defaultCalendars: pack.defaultCalendars ?? previous?.defaultCalendars,
+    dateOrder:pack.dateOrder ?? previous?.dateOrder,
     dateLexicon: pack.dateLexicon ?? (retainDates ? previous?.dateLexicon : undefined),
     dateLexicalFeatures: pack.dateLexicon
       ? compileMedicationDateLexicon(pack.dateLexicon)

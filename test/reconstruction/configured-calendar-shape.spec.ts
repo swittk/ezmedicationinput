@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {parseSig,registerMedicationLexerLocalePack,nextDueDoses,calculateTotalUnits} from "../../src";
+import {parseSig,registerMedicationLanguagePack,registerMedicationLexerLocalePack,nextDueDoses,calculateTotalUnits} from "../../src";
 import {tokenize} from "../../src/parser";
 it("a registered original date layout, not a new parser or scheduler, supplies physical words and field positions",()=>{
  const locale="qcv", config={locale,apply:(tokens:Parameters<import("../../src/lexer/locale").MedicationLexerLocalePack["apply"]>[0])=>[...tokens],dateLexicon:{
@@ -16,4 +16,11 @@ it("a registered original date layout, not a new parser or scheduler, supplies p
  expect(rows[0].originalCalendar?.layout0?.event.sourceText).toBe("6 ofish sunmonth inyear 2027");
  for(const bad of ["33 ofish sunmonth inyear 2027","6 other sunmonth inyear 2027","6 ofish sunmonth missing 2027"])
   expect(tokenize(bad,options)[0].originalCalendar?.layout0).toBeUndefined();
+});
+it("a language registration owns numeric-date interpretation unless the caller requests another order",()=>{
+ const locale="qdw",rendering={words:[{field:"method",forms:[]},{field:"quantity",digits:true},{field:"unit",forms:{}}]} as const;
+ function iso(options?:import("../../src/types").ParseOptions){return tokenize("06/01/2027",{locale,...options})[0].originalCalendar?.[1]?.event.isoDate;}
+ registerMedicationLanguagePack({locale,rendering,lexicon:{dateOrder:"MDY"}});expect(iso()).toBe("2027-06-01");
+ expect(iso({datePolicy:{dateOrder:"DMY"}})).toBe("2027-01-06");
+ registerMedicationLanguagePack({locale,rendering,lexicon:{dateOrder:"DMY"}});expect(iso()).toBe("2027-01-06");
 });
