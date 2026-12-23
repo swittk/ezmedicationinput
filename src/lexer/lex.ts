@@ -1223,31 +1223,30 @@ function isListedEventWord(word: string): boolean {
 }
 
 function pushTextToken(output: LexToken[], surface: SurfaceToken, input: string): void {
-  // A slash attached to its right daughter is the same separator as a spaced
-  // slash. Reuse ordinary compact-token expansion for the remaining term.
-  if (surface.original.startsWith("/") && surface.original.length > 1 &&
-      fixedLexicalHardSegmentBoundaryTokens.indexOf(surface.lower) < 0) {
-    output.push(buildToken("/", [surface], input, surface.start, surface.start + 1, true));
-    pushTextToken(output, { ...surface, original: surface.original.slice(1),
-      lower: surface.lower.slice(1), start: surface.start + 1 }, input);
-    return;
+  const {original,lower,start}=surface;
+  let at=0,tagTail=false;
+  // Advance within the original surface; never construct/reinterpret the
+  // entire remaining compound once for every listed position.
+  while(at<original.length) {
+    if(original[at]==="/" && original.length-at>1 &&
+       !fixedLexicalHardSegmentBoundaryTokens.some(key=>key.length===lower.length-at&&lower.startsWith(key,at))){
+      const slash=buildToken("/",[surface],input,start+at,start+at+1,true);
+      if(tagTail)slash.compactEventCoordination=true;
+      output.push(slash);at++;tagTail=false;continue;
+    }
+    const split=lower.indexOf("/",at);
+    if(split<=at||!isListedEventWord(lower.slice(at,split)))break;
+    const next=lower.indexOf("/",split+1);
+    if(!isListedEventWord(lower.slice(split+1,next<0?lower.length:next)))break;
+    const head=buildToken(original.slice(at,split),[surface],input,start+at,start+split,true);
+    head.compactEventCoordination=true;output.push(head,buildToken("/",[surface],input,start+split,start+split+1,true));
+    at=split+1;tagTail=true;
   }
-  // A slash between two registered Event words lists both of them, as it does
-  // between written clocks. Locale providers license their own surfaces.
-  const slash = surface.lower.indexOf("/");
-  if (slash > 0 && isListedEventWord(surface.lower.slice(0, slash)) &&
-      isListedEventWord(surface.lower.slice(slash + 1).split("/", 1)[0])) {
-    const head = buildToken(surface.original.slice(0, slash), [surface], input,
-      surface.start, surface.start + slash, true);
-    head.compactEventCoordination = true;
-    output.push(head);
-    output.push(buildToken("/", [surface], input, surface.start + slash, surface.start + slash + 1, true));
-    const next = output.length;
-    pushTextToken(output, { ...surface, original: surface.original.slice(slash + 1),
-      lower: surface.lower.slice(slash + 1), start: surface.start + slash + 1 }, input);
-    if (output[next]) output[next].compactEventCoordination = true;
-    return;
-  }
+  const first=output.length;
+  pushTextAtom(output,at?{...surface,original:original.slice(at),lower:lower.slice(at),start:start+at}:surface,input);
+  if(tagTail&&output[first])output[first].compactEventCoordination=true;
+}
+function pushTextAtom(output:LexToken[],surface:SurfaceToken,input:string):void {
   const slashUnitMatch = surface.original.match(
     PER_SLASH_QUANTITY
   );
