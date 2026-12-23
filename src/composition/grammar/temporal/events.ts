@@ -1,5 +1,5 @@
 import {boundedPort,deriveUnary,deriveBinary,oneOf,slot,fromLeft,fromRight,
- lexicalVocabulary,mappedLexical,tokenText} from "../../bounded";
+ lexicalVocabulary,declaredLexical,lexRead,lexConst,tokenText} from "../../bounded";
 import {originalMatch,sourceOccurrence} from "../../original-source";
 import {is,isOneOf,agree} from "../../kernel";
 import type {GrammarFamily} from "../../family";
@@ -21,12 +21,12 @@ const mealRoles=oneOf("none","before","after","with");
 function genericMeal(when:EventTiming):MealRole {
  return when===EventTiming["Before Meal"]?"before":when===EventTiming["After Meal"]?"after":when===EventTiming.Meal?"with":"none";
 }
-type Word={words:readonly string[];license:License;when:EventTiming};
+type Word={words:readonly string[];license:License;when:EventTiming;meal:MealRole};
 type Event={source:Source;when:EventTiming};
 const roles=oneOf("unmarked","before","after","with"),yes=oneOf(true);
 const entries:Word[]=[],registered=new Set<string>();
 function row(words:readonly string[],license:License,when:EventTiming){
- const key=JSON.stringify([words,license,when]);if(registered.has(key))return;registered.add(key);entries.push({words,license,when});
+ const key=JSON.stringify([words,license,when]);if(registered.has(key))return;registered.add(key);entries.push({words,license,when,meal:genericMeal(when)});
 }
 function nominal(words:readonly string[],when?:EventTiming){
  if(when)row(words,"unmarked",when);
@@ -55,11 +55,11 @@ const fields=tokenText<Token>("canonical","lower");
 const events=lexicalVocabulary<Word,Token>(entries,r=>r.words,fields);
 const relations=lexicalVocabulary<[string,Relation],Token>(Array.from(MEAL_RELATION_BY_TOKEN),r=>[r[0]],fields);
 const articles=lexicalVocabulary<string,Token>(Array.from(INSTRUCTION_NOMINAL_ARTICLES),s=>[s],fields);
-const word=boundedPort<{role:License;meal:MealRole},Event>("event.original-noun",{role:roles,meal:mealRoles},mappedLexical(events,(m,_c,source:Source)=>({
- facet:{role:m.row.license,meal:genericMeal(m.row.when)},value:{source,when:m.row.when}})));
-const marker=boundedPort<{role:Relation},{source:Source;relation:Relation}>("event.original-relation",{role:roles},mappedLexical(relations,(m,_c,s:Source)=>({
- facet:{role:m.row[1]},value:{source:s,relation:m.row[1]}})));
-const article=boundedPort<{original:true},Source>("event.article",{original:yes},mappedLexical(articles,(_m,_c,s:Source)=>({facet:{original:true},value:s})));
+const word=boundedPort<{role:License;meal:MealRole},Event>("event.original-noun",{role:roles,meal:mealRoles},declaredLexical(events,{role:lexRead("row","license"),meal:lexRead("row","meal")},
+ {realize:({match,source})=>({source:source as Source,when:match.row.when})},{source:"occurrence"}));
+const marker=boundedPort<{role:Relation},{source:Source;relation:Relation}>("event.original-relation",{role:roles},declaredLexical(relations,{role:lexRead("row","1")},
+ {realize:({match,source})=>({source:source as Source,relation:match.row[1]})},{source:"occurrence"}));
+const article=boundedPort<{original:true},Source>("event.article",{original:yes},declaredLexical(articles,{original:lexConst(true)},lexRead("source"),{source:"occurrence"}));
 const np=boundedPort<{role:License;meal:MealRole},Event>("event.nominal",{role:roles,meal:mealRoles});
 export const bareEvent=boundedPort<{meal:MealRole},TimeValue>("event.positive-position",{meal:mealRoles});
 export const governedEvent=boundedPort<{meal:MealRole},TimeValue>("event.governed-position",{meal:mealRoles});

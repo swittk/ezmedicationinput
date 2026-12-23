@@ -1,3 +1,4 @@
+import {originalPositiveCardinal} from "../lexer/positive-cardinal";
 import { Token } from "../parser-state";
 import { LexKind } from "../lexer/token-types";
 import { FREQUENCY_NUMBER_WORDS, mapFrequencyAdverb } from "./timing-lexicon";
@@ -174,11 +175,5 @@ export function maximumDosePeriodAt(
 
 /** Counts are exact positive integers; unlike durations and frequencies they cannot be ranges. */
 export function exactCountCardinalValue(token: Token | undefined): number | undefined {
-  if (!token || token.kind === LexKind.NumberRange) return undefined;
-  const value = token.kind === LexKind.Number
-    ? token.value
-    : FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)];
-  return value !== undefined && Number.isFinite(value) && Number.isInteger(value) && value > 0
-    ? value
-    : undefined;
+  return token && originalPositiveCardinal(token);
 }

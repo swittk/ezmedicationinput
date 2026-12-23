@@ -1,6 +1,6 @@
 import {originalReceipts} from "../../src/composition/registered-source";
 import {expect,it} from "vitest";
-import {hasLexicalMapping,compileBoundedGrammar} from "../../src/composition/bounded";
+import {hasLexicalMapping,compileBoundedGrammar,requireLexicalWork} from "../../src/composition/bounded";
 import {certifiedTemporalGrammar,periodPort} from "../../src/composition/grammar/temporal/certified";
 import {measuredActionGrammar} from "../../src/composition/grammar/action/certified";
 import {install} from "../../src/composition/registry";
@@ -25,4 +25,20 @@ it("cannot substitute a different numeric interval or claim a point reading on a
   const grammar=compileBoundedGrammar(certifiedTemporalGrammar);
   expect(()=>grammar.parse(ctx.limit,bad,[periodPort],ctx.tokens,ctx)).toThrow(/Substituted registered lexical row/);
  }
+});
+
+it("every original Time source has bounded real recognition and finite preselection equations, not only output density",()=>{
+ const report=requireLexicalWork(certifiedTemporalGrammar);
+ expect(report.ports).toHaveLength(certifiedTemporalGrammar.lexicalPorts.length);
+ expect(report.ports.every(p=>p.issues.length===0&&p.activeProjectionSteps!>0)).toBe(true);
+ expect(report.ports.filter(p=>p.work?.basis==="token-record").map(p=>p.id).sort()).toEqual([
+ "time.lexical-period","time.original-abbreviation","time.original-clock","time.original-weekday","time.positive-cardinal","time.twelve-hour-operand"]);
+ const m=inputs("Take 1 tablet Q6–8h before the evening meal");
+ const receipts=originalReceipts(certifiedTemporalGrammar.lexicalPorts,m);
+ const clock=receipts.find(f=>f.port.id==="time.lexical-period")!;
+ expect(clock.value).toMatchObject({precision:"range"});
+ expect(clock.selectedResult?.value).toMatchObject({schedule:{period:6,periodMax:8,periodUnit:"h"}});
+ const row=receipts.find(f=>f.port.id==="event.original-relation"&&(f.source as {text:string}).text==="before")!;
+ expect((row.source as {text:string;range:{start:number;end:number}}).text).toBe("before");
+ expect(row.selectedResult!.value).toMatchObject({relation:"before"});
 });

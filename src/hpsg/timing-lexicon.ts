@@ -1,9 +1,9 @@
-import { mapPeriodUnitLabel, mapIntervalUnit, INTERVAL_UNIT_TOKENS_DATA, normalizePeriodRange, normalizePeriodValue } from "../timing-period";
+import { mapPeriodUnitLabel, mapFrequencyAdverb, mapIntervalUnit, INTERVAL_UNIT_TOKENS_DATA, normalizePeriodRange, normalizePeriodValue } from "../timing-period";
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { TIMING_ABBREVIATIONS } from "../maps";
 import { ParserState } from "../parser-state";
 import { AdviceRelation, EventTiming, FhirPeriodUnit } from "../types";
-import { COUNT_CONNECTOR_WORDS_DATA, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, COURSE_CONTINUATION_MODIFIERS, COURSE_INITIAL_MODIFIERS, COURSE_DURATION_UNITS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES, EVENT_OFFSET_UNRESOLVED_CONNECTORS, TEMPORAL_RELATION_LEAD_WORDS, AS_NEEDED_LEAD_PHRASES, coordinationConnectorKind, OCCURRENCE_COUNT_MODIFIERS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower, doseRangeNumberAt, COUNT_MARKER_TOKENS_DATA, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA } from "./lexical-classes";
+import { COUNT_CONNECTOR_WORDS_DATA, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, COURSE_CONTINUATION_MODIFIERS, COURSE_INITIAL_MODIFIERS, COURSE_DURATION_UNITS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES, EVENT_OFFSET_UNRESOLVED_CONNECTORS, TEMPORAL_RELATION_LEAD_WORDS, AS_NEEDED_LEAD_PHRASES, coordinationConnectorKind, OCCURRENCE_COUNT_MODIFIERS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower, doseRangeNumberAt, COUNT_MARKER_TOKENS_DATA, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA } from "./lexical-classes";
 import { resolveActionRelationSurface } from "../relation-terminology";
 import { HpsgScheduleFeature } from "./signature";
 
@@ -15,11 +15,7 @@ export const FREQUENCY_NUMBER_WORDS: Record<string, number> = FREQUENCY_NUMBER_W
 export const FREQUENCY_TIMES_WORDS = FREQUENCY_TIMES_WORDS_DATA;
 export const FREQUENCY_CONNECTOR_WORDS = FREQUENCY_CONNECTOR_WORDS_DATA;
 
-const FREQUENCY_ADVERB_UNITS = new Map<string, FhirPeriodUnit>(
-  Array.from(FREQUENCY_ADVERB_UNITS_DATA.entries())
-    .map(([token, label]) => [token, mapPeriodUnitLabel(label)] as const)
-    .filter((entry): entry is readonly [string, FhirPeriodUnit] => Boolean(entry[1]))
-);
+export {mapFrequencyAdverb} from "../timing-period";
 
 const FIXED_PERIOD_SECONDS: Partial<Record<FhirPeriodUnit, number>> = {
   [FhirPeriodUnit.Second]: 1,
@@ -257,9 +253,6 @@ export function interiorFollowingCourseHeader(tokens: readonly LexToken[], start
   return !!course?.prospective && start < course.valueIndex && course.tokenEnd === end;
 }
 
-export function mapFrequencyAdverb(token: string): FhirPeriodUnit | undefined {
-  return FREQUENCY_ADVERB_UNITS.get(token);
-}
 
 export function parseNumericRange(
   token: string

@@ -1,3 +1,7 @@
+import {normalizeTokenLower,parseClockToken} from "./clock-reading";
+import {compactIntervalParts,mapIntervalUnit,mapFrequencyAdverb} from "../timing-period";
+import {originalPositiveCardinal} from "./positive-cardinal";
+import type {FhirPeriodUnit} from "../types";
 import {
   DAY_OF_WEEK_TOKENS,
   DEFAULT_ROUTE_SYNONYMS,
@@ -232,7 +236,14 @@ export interface RouteMeaningCandidate extends RouteSynonym {
   source: string;
 }
 
+interface PeriodWord {readonly n:number;readonly high?:number;readonly unit:FhirPeriodUnit;readonly precision:"point"|"range"}
+interface CardinalWord {readonly n:number;readonly high?:number;readonly precision:"point"|"range"}
 export interface TokenAnnotations {
+  clockValue?: string;
+  twelveHour?: true;
+  periodWord?: PeriodWord;
+  positiveCardinal?: CardinalWord;
+  standingAbbreviation?: {readonly kind:"cadence"|"anchored-cadence";readonly descriptor:FrequencyDescriptor};
   eventTiming?: EventTiming;
   timingAbbreviation?: FrequencyDescriptor;
   dayOfWeek?: FhirDayOfWeek[];
@@ -244,6 +255,7 @@ export interface TokenAnnotations {
 }
 
 export interface AnnotatedLexToken extends LexToken {
+  grammarText?:string;
   annotations?: TokenAnnotations;
 }
 
@@ -352,6 +364,26 @@ export function annotateLexToken(token: LexToken): AnnotatedLexToken {
     annotations.dayOfWeek = dayOfWeek;
   }
 
+  // Read each original temporal morphology once at the ordinary lexical
+  // boundary. No neighbor, pending Action, schedule or grammar is consulted.
+  const word=normalizeTokenLower(token);
+  const clock=parseClockToken(token);
+  const hour=clock?Number(clock.value.slice(0,2)):token.value;
+  if(clock)(annotations??={}).clockValue=clock.value;
+  if(hour!==undefined&&hour>=1&&hour<=12&&(clock?!clock.explicitMeridiem:/^[0-9]{1,2}$/.test(word)&&!token.derived))
+    (annotations??={}).twelveHour=true;
+  const count=originalPositiveCardinal(token,word);
+  if(count!==undefined)
+    (annotations??={}).positiveCardinal={n:count,precision:"point"};
+  else if(token.low!==undefined&&token.low>0&&token.high!==undefined&&token.high>=token.low)
+    (annotations??={}).positiveCardinal={n:token.low,high:token.high,precision:"range"};
+  const adverb=mapFrequencyAdverb(word),compact=adverb?undefined:compactIntervalParts(word);
+  const periodUnit=adverb??(compact&&mapIntervalUnit(compact.unitSurface));
+  if(periodUnit)(annotations??={}).periodWord={n:adverb?1:compact!.period,high:compact?.periodMax,unit:periodUnit,
+    precision:compact?.periodMax===undefined?"point":"range"};
+  const abbr=timingAbbreviation??TIMING_ABBREVIATIONS[word];
+  if(abbr&&!adverb&&!compact&&!(EVENT_TIMING_TOKENS[word]&&abbr.frequency===undefined&&abbr.period===undefined))
+    (annotations??={}).standingAbbreviation={kind:abbr.when?.length?"anchored-cadence":"cadence",descriptor:abbr};
   const routeSynonym = DEFAULT_ROUTE_SYNONYMS[normalized];
   if (routeSynonym) {
     annotations = annotations || {};
@@ -469,12 +501,13 @@ export function annotateLexToken(token: LexToken): AnnotatedLexToken {
     );
   }
 
-  if (!annotations) {
+  if (!annotations&&word===(token.canonical??token.lower)) {
     return token;
   }
 
   return {
     ...token,
+    ...(word!==(token.canonical??token.lower)?{grammarText:word}:{}),
     annotations
   };
 }
