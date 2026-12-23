@@ -30,4 +30,4 @@ function total(n:{value?:number;range?:{low:number;high:number};source:Source},u
 export const periodTotalGrammar:GrammarFamily={lexicalPorts:[u],phraseRules:([
  [P.Day,"one"],[P.Hour,"twenty-four"]
 ] as const).map(([period,multiplier])=>deriveBinary({id:"quantity.dimension-period/"+period,left:magnitude,right:u,out:compact,
- rightRequires:[is(slot(u,"periodUnit"),period),is(slot(u,"multiplierKind"),multiplier)],assign:{},selectedInputs:"both",realize:(_f,n,unit)=>total(n.value,unit.value)}))};
+ leftRequires:[is(slot(magnitude,"upperPositive"),true)],rightRequires:[is(slot(u,"periodUnit"),period),is(slot(u,"multiplierKind"),multiplier)],assign:{},selectedInputs:"both",realize:(_f,n,unit)=>total(n.value,unit.value)}))};

@@ -8,12 +8,12 @@ function selected(text:string,locale:"th"|"en"="en") {
  const options={locale},tokens=tokenize(text,options),ctx={tokens,options,state:new ParserState(text,tokens),limit:tokens.length,dateSpans:[]};
  return install(families,[divisor])(ctx).best(divisor)?.value;
 }
-it.each([["divided into 17 equal doses",17],["in three divided doses",3],["แบ่งเป็น 3 ครั้ง",3],
+it.each([["divided into 17 equal doses",17],["in three divided doses",3],["in seventeen doses",17],["แบ่งเป็น 3 ครั้ง",3],
  ["divide in 2 to 3 doses",undefined],["in two or four equal doses",undefined],["divided into between 3 and 5 doses",undefined],
- ["divided into 4-6 doses",undefined]] as const)("discharges only matching original classifier around point/range/alternative: %s",(s,count)=>{
+ ["divided into 4-6 doses",undefined],["in seventeen through twenty doses",undefined],["in two or seventeen doses",undefined]] as const)("discharges only matching original classifier around point/range/alternative: %s",(s,count)=>{
  const r=selected(s,s.startsWith("แบ่ง")?"th":"en");expect(r).toBeDefined();expect(r!.count).toBe(count);expect(r!.source.range).toEqual({start:0,end:s.length});expect(r!.source.text).toBe(s);
 });
-it.each(["in 0 doses","in 2.5 doses","in three times","แบ่งเป็น 3 doses","divided three doses","in 3 days","in six or two tablets"])("rejects a wrong count, missing required connector or foreign classifier: %s",s=>{
+it.each(["in 0 doses","in 2.5 doses","in three times","แบ่งเป็น 3 doses","divided three doses","in 3 days","in six or two tablets","in 3 to 2 doses","in between 3 and 1 doses","in 2 to 3.5 doses","in 0-2 doses","in 2 and 3 doses"])("rejects a wrong count, missing required connector or foreign classifier: %s",s=>{
  expect(selected(s,s.startsWith("แบ่ง")?"th":"en")).toBeUndefined();
 });
 it("physically certifies all new lexical connectors and roles through the same original positive number source",()=>{
