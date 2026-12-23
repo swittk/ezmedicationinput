@@ -17,8 +17,8 @@ const subject=boundedPort<Facet,Member>("directive-scope.eligible-owner",{role:r
 const qualified=boundedPort<Facet,Member>("directive-scope.governed-member",{role:roleDomain});
 /** An already selected original owner may expose this valence. This bridge
  * does not discover a medication in an arbitrary completed program. */
-export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role){
-  return deriveUnary({id:"directive-scope.offer/"+p.id,input:p,out:subject,assign:{role:literal(role)},selectedInputs:"left",realize:(_f,x)=>x.value});
+export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role,reading?:(m:Member)=>Member){
+  return deriveUnary({id:"directive-scope.offer/"+p.id,input:p,out:subject,assign:{role:literal(role)},selectedInputs:"left",realize:(_f,x)=>reading?reading(x.value):x.value});
 }
 function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Member {
   const range={start:g.sourceStart,end:g.sourceEnd};

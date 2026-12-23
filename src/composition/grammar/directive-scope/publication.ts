@@ -1,9 +1,12 @@
 import type {HpsgSynsem,HpsgConditionFeature,HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
-import type {TextRange} from "../../../types";
+import type {AdviceFrame,TextRange} from "../../../types";
 import type {SemanticKey} from "../../kernel";
 import type {CompositionMember,ControlMarker} from "../../domain";
-import type {SignedAction} from "./signed-result";
+import {directiveReading,type SignedAction} from "./signed-result";
 import type {ScopeTrace} from "./index";
+
+const originalInstructions=(frames:readonly AdviceFrame[]):NonNullable<HpsgSynsem["valence"]["instructions"]>=>
+  frames.map(frame=>({frames:[frame],attachment:"independent",text:frame.sourceText,wordingIntent:"selected-action-or-source"}));
 
 export function instructionMember(actions:readonly SignedAction[],sourceRange:TextRange,key:SemanticKey,
     scope?:HpsgInstructionConditionDaughter,links?:readonly ControlMarker[]):CompositionMember {
@@ -11,13 +14,20 @@ export function instructionMember(actions:readonly SignedAction[],sourceRange:Te
   const holding:NonNullable<HpsgSynsem["valence"]["instructionWithholding"]>[number][]=[];
   for(const a of actions)if(a.target)holding.push(a.target);
   const valence:HpsgSynsem["valence"]={instructionActions:frames,instructionOnlyActions:frames,instructionDirectives:directives,
-    instructions:frames.map(frame=>({frames:[frame],attachment:"independent",text:frame.sourceText,wordingIntent:"selected-action-or-source"}))};
+    instructions:originalInstructions(frames)};
   if(holding.length)valence.instructionWithholding=holding;
   if(links?.length) valence.instructionCoordinations=links.map((link,i)=>({left:frames[i],right:frames[i+1],
     coordination:link.kind==="or"?"disjunction":"conjunction",sourceRange:link.sourceRange,...(link.listDelimiter?{implicit:true as const}:{})}));
   const synsem:HpsgSynsem={head:{},valence,cont:{}};
   const member={key,sourceRange,synsem};
   return scope?withInstructionGuard(member,scope):member;
+}
+/** The positive care production has already established the original finite
+ * nondosing Action. Publish its semantic arguments in one instruction graph
+ * when accepted as a directive target, not again as a medication Method. */
+export function careAsInstruction(m:CompositionMember):CompositionMember {
+ const a=m.selectedAction!;
+ return instructionMember([directiveReading(a,a.frame,a.frame.span.start)],m.sourceRange,m.key);
 }
 /** A scoped non-administering Action or action-group retains every original
  * signed/positive frame; never select another action by serialized wording. */

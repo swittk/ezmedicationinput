@@ -131,3 +131,20 @@ it("proves original source work for every signed, guard and finding port in the 
  const lead=proof.ports.find(p=>p.id==="directive-scope.condition-lead")!;
  expect(lead.physicalSpelling?.needsFollowing).toBe(true);expect(lead.physicalSpelling?.followingMultiplicity).toBeGreaterThan(0);
 });
+
+it("an actual local care owner, not the neighboring medication, receives the registered clinical guard",()=>{
+ const raw=parseSig("If irritated, wash both eyes. Take 1 tablet at noon."),c=raw.meta.canonical.course!;
+ for(const p of [raw,...(["en","th"] as const).map(locale=>parseSig(formatSig(c,"long",{locale,realizationMode:"normalized"}),{locale}))]){
+   for(const w of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)]){
+     const rows=importCanonicalCourse(w).stages.flatMap(stage=>stage.administrations),m=rows.find(a=>a.amounts?.length);
+     expect(m?.amounts?.[0].quantity).toMatchObject({value:1,unit:"tab"});expect(m?.predicate).toBeUndefined();
+     const g=rows.map(a=>a.syntax?.instructionGraph).find(g=>g?.relations?.some(r=>r.kind==="if"));
+     const rel=g?.relations?.find(r=>r.kind==="if");
+     const care=g?.actions[rel!.toActionIndex!];
+     expect(care?.predicate.lemma).toBe("wash");expect(rel?.condition?.coding?.code).toBe("257553007");
+     expect(care?.args.some(a=>a.role==="site" && a.coding?.code==="40638003")).toBe(true);
+     expect(calculateTotalUnits({dosage:w,orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",
+       timeZone:"UTC",eventClock:{NOON:"12:00"},durationValue:2,durationUnit:"d"}).totalUnits).toBe(2);
+   }
+ }
+});
