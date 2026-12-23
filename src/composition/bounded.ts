@@ -90,13 +90,31 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  const atStart=anchored(true),atEnd=anchored(false);
  // Acyclic finite unit-derived widths give a finite interval range. A
  // recursive width is unknown; having only finitely many rules is not a bound.
- const widths=new Map<P,number|null>(),visiting=new Set<P>();
- const width=(p:P):number|null=>{if(widths.has(p))return widths.get(p)!;if(visiting.has(p))return null;
-   visiting.add(p);const origin=shapes.get(p)?.lexical;let max:number|null=lex.has(p)?(origin==="unit"?1:isVocabulary(origin)?origin.maxWidth:null):0;
-   for(const r of producers.get(p)??[]){if(max===null)break;
-     let n=width(r.kind==="binary"?r.left:r.input);if(n!==null&&r.kind==="binary"){const right=width(r.right);n=right===null||n>Number.MAX_SAFE_INTEGER-right?null:n+right;}
-     if(n===null){max=null;break;}if(n>max)max=n;
-   }visiting.delete(p);widths.set(p,max);return max;};
+ type Filters=ReadonlyMap<string,Literal>;const empty:Filters=new Map();
+ const valid=(p:P,name:string,v:unknown)=>{const d=shapes.get(p)?.layout[name];return d?.kind==="finite"&&d.values.indexOf(v as Literal)!==-1;};
+ function imposed(p:P,rs?:readonly any[]){const m=new Map<string,Literal>();for(const c of rs??[]){
+   const k=slotNames.get(c.field);if(c.kind==="is"&&k&&valid(p,k,c.value))m.set(k,c.value as Literal);
+ }return m;}
+ const filterId=(p:P,f:Filters)=>JSON.stringify([p.id,[...f].sort((x,y)=>x[0]<y[0]?-1:1)]);
+ // Back-propagate only genuine finite equality conditions through the same
+ // immutable slot substitutions consumed by runtime. A missing constraint
+ // over-approximates possible producers; it never licenses a shortcut.
+ function dependencies(r:RegisteredRule,want:Filters):[P,Filters][]|null{
+   const operands=r.kind==="binary"?[r.left,r.right]:[r.input];
+   const filters=r.kind==="binary"?[imposed(r.left,r.leftRequires),imposed(r.right,r.rightRequires)]:[imposed(r.input,r.requires)];
+   const plan=assignmentInfo.get(r);
+   if(plan)for(const [name,v] of want){const a=plan[name];if(!a)continue;
+     if("literal" in a){if(a.literal!==v)return null;}
+     else {const f=filters[a.from];if(!valid(operands[a.from],a.name,v)||f.has(a.name)&&f.get(a.name)!==v)return null;f.set(a.name,v);}
+   }return operands.map((p,i)=>[p,filters[i]]);
+ }
+ const widths=new Map<string,number|null>(),visiting=new Set<string>();
+ const width=(p:P,f:Filters=empty):number|null=>{const tag=filterId(p,f);if(widths.has(tag))return widths.get(tag)!;if(visiting.has(tag))return null;
+   visiting.add(tag);const origin=shapes.get(p)?.lexical;let max:number|null=lex.has(p)?(origin==="unit"?1:isVocabulary(origin)?origin.maxWidth:null):0;
+   for(const r of producers.get(p)??[]){if(max===null)break;const deps=dependencies(r,f);if(!deps)continue;
+     let n=0;for(const [q,cond] of deps){const v=width(q,cond);if(v===null||n>Number.MAX_SAFE_INTEGER-v){max=null;break;}n+=v;}
+     if(max!==null&&n>max)max=n;
+   }visiting.delete(tag);widths.set(tag,max);return max;};
  const cycle=new Set<string>(),color=new Map<P,number>(),path:P[]=[];
  const visit=(p:P)=>{if(color.get(p)===2)return;if(color.get(p)===1){for(const q of path.slice(path.indexOf(p)))cycle.add(q.id);return;}
    color.set(p,1);path.push(p);for(const r of producers.get(p)??[])if(r.kind!=="binary")visit(r.input);path.pop();color.set(p,2);};
@@ -118,15 +136,15 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      for(const pair of r.unify??[]){const l=slotNames.get(pair.left),q=slotNames.get(pair.right);
        if(!l||!q||pair.left.port!==r.left||pair.right.port!==r.right||shapes.get(r.left)?.layout[l]!==shapes.get(r.right)?.layout[q])issues.push("unproven axis equality");
        else{L.add(l);R.add(q);}}
-     function bucket(p:P,bound:Set<string>,left:boolean){const shape=shapes.get(p);if(!shape)return null;
+     function bucket(p:P,bound:Set<string>,left:boolean,f:Filters){const shape=shapes.get(p);if(!shape)return null;
        const direct=lex.has(p)&&!producers.get(p)?.length;
        if(direct&&isVocabulary(shape.lexical))return left?shape.lexical.perEnd:shape.lexical.perStart;
-       const extent=(left?atStart:atEnd).get(p)?1:width(p);if(extent===null)return null;
-       const factors:number[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)){const d=shape.layout[k];
-         if(direct&&shape.lexical==="unit"&&d.kind==="token")continue;
+       const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:w;if(extent===null)return null;
+       const factors:number[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)&&!f.has(k)){const d=shape.layout[k];
+         if(d.kind==="token"&&w!==null){factors.push(w);continue;}
          if(d.kind!=="finite")return null;factors.push(d.values.length);}
        const result=product(factors);return Number.isFinite(result)?result:null;}
-     const bl=bucket(r.left,L,true),br=bucket(r.right,R,false);
+     const bl=bucket(r.left,L,true,imposed(r.left,r.leftRequires)),br=bucket(r.right,R,false,imposed(r.right,r.rightRequires));
      row.leftBucket=bl===null?"unbounded":String(bl);row.rightBucket=br===null?"unbounded":String(br);
      if(bl===null&&br===null)issues.push("both actual endpoint/key buckets may multiply (unfixed live origin or remote span)");
    }return row;
@@ -164,6 +182,17 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    if(rs.length&&rs.every(r=>r.kind==="binary"?pop.has(r.left)&&pop.has(r.right):pop.has(r.input))){
      pop.set(p,"acyclic original-source incidence through certified local operations");promoted=true;}
  }}
+ // Finite-height valences may be cyclic at the *port* but acyclic at
+ // its actual requirements. Check dependencies at those original finite
+ // slot conditions, not a hardcoded ordinal or user-asserted recursion cap.
+ const closed=new Map<string,boolean>(),stack=new Set<string>();
+ function stratified(p:P,f:Filters):boolean{
+   if(pop.has(p))return true;const k=filterId(p,f);if(closed.has(k))return closed.get(k)!;if(stack.has(k))return false;
+   const rs=producers.get(p)??[];if(!rs.length)return lex.has(p);stack.add(k);
+   const ok=rs.every(r=>{const ds=dependencies(r,f);return !ds||ds.every(([q,c])=>stratified(q,c));});
+   stack.delete(k);closed.set(k,ok);return ok;
+ }
+ for(const p of ps)if(!pop.has(p)&&shapes.has(p)&&stratified(p,empty))pop.set(p,"finite-height source-incidence DAG from actual valence slot equations");
  const global=[...pop].map(([p,via])=>({port:p.id,via})),unboundedExtents=[...ps].filter(p=>shapes.has(p)&&!pop.has(p)).map(p=>p.id);
  for(const entry of ports)if(unboundedExtents.indexOf(entry.id)!==-1)entry.issues.push("unbounded recursive extent/live origin neighborhood: no certified source incidence");
  return {supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle],global,unboundedExtents};

@@ -1,6 +1,6 @@
-import {lexicalVocabulary,tokenOccurrence} from "../src/composition/bounded";
+import {lexicalVocabulary} from "../src/composition/bounded";
 import {it,expect} from "vitest";
-import {agree,unary,binary,port,lexeme,compileGrammar} from "../src/composition/kernel";
+import {is,agree,unary,binary,port,lexeme,compileGrammar} from "../src/composition/kernel";
 import {boundedPort,oneOf,original,observedScalar,tokenOccurrence,slot,deriveBinary,deriveUnary,fromLeft,fromRight,literal,lexicalFact,checkBoundedGrammar,compileBoundedGrammar} from "../src/composition/bounded";
 const one=oneOf(true),role=oneOf("active","other"),o=original(),q=original();
 it("certifies a true source diagonal independently of lexical candidate population; selected result is still deferred",()=>{
@@ -122,4 +122,24 @@ it("separates genuine unit coordinate from a reading and uses authored preferenc
  expect(g.certificate.rows[0].leftBucket).toBe("1");
  const x={},y={},z={},entries=[lexicalFact(a,0,1,{owner:x},x,"authored",0,"0"),lexicalFact(a,0,1,{owner:y},y,"normalized",0,"1")],amount=lexicalFact(b,1,2,{owner:z},z," NP");
  for(const e of [entries,entries.slice().reverse()])expect(g.parse(2,[...e,amount],[out]).best(out)?.value).toBe("authored NP");
+});
+
+it("proves monotone open-role filling in either order from original slot equations without registering permutations",()=>{
+ const bit=oneOf(false,true),origin=tokenOccurrence();
+ const head=boundedPort<{owner:object},string>("source.head",{owner:origin},{lexical:"unit"});
+ const quantity=boundedPort<{owner:object},string>("source.quantity",{owner:o},{lexical:"span"});
+ const route=boundedPort<{yes:boolean},string>("source.route",{yes:one},{lexical:"unit"});
+ const act=boundedPort<{owner:object;measured:boolean;routed:boolean},string>("Action",{owner:origin,measured:bit,routed:bit});
+ const seed=deriveUnary({id:"seed",input:head,out:act,assign:{owner:fromLeft("owner"),measured:literal(false),routed:literal(false)},realize:(_f,h)=>h.value});
+ const amount=deriveBinary({id:"amount",left:act,right:quantity,out:act,leftRequires:[is(slot(act,"measured"),false)],assign:{owner:fromLeft("owner"),measured:literal(true),routed:fromLeft("routed")},realize:(_f,a,q)=>a.value+q.value});
+ const withRoute=deriveBinary({id:"route",left:act,right:route,out:act,leftRequires:[is(slot(act,"routed"),false)],assign:{owner:fromLeft("owner"),measured:fromLeft("measured"),routed:literal(true)},realize:(_f,a,q)=>a.value+q.value});
+ const g={lexicalPorts:[head,quantity,route],phraseRules:[seed,amount,withRoute]},c=compileBoundedGrammar(g);
+ expect(c.certificate.global.find(x=>x.port==="Action")?.via).toMatch(/finite-height/);
+ expect(c.certificate.rows[1].leftBucket).not.toBe("unbounded");
+ for(const order of [true,false]){const src={},q={},i=order?2:1,j=order?1:3;
+   const spans=[lexicalFact(head,0,1,{owner:src},src,"H"),lexicalFact(quantity,i,i+2,{owner:q},q,"Q"),lexicalFact(route,j,j+1,{yes:true},{},"R")];
+   expect(c.parse(4,spans,[act]).best(act)?.value).toBe(order?"HRQ":"HQR");
+ }
+ const reset=deriveBinary({id:"reset",left:act,right:route,out:act,assign:{owner:fromLeft("owner"),measured:literal(false),routed:literal(false)},realize:(_f,a)=>a.value});
+ expect(checkBoundedGrammar({...g,phraseRules:[...g.phraseRules,reset]}).supported).toBe(false);
 });
