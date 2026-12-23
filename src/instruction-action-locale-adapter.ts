@@ -37,7 +37,7 @@ import { getQuantityDurationUnit } from "./unit-lexicon";
 import { inferMedicationLocale } from "./locale-detection";
 import { hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
 import { joinLocalizedTokens, localizedTimeArgument, registeredTimeArgument, registeredCadenceArgument, matchesCadenceArgument, localizedCadenceArgument, localeRealizationProfile } from "./locale-realization";
-import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, medicationDoseSlotQualifier, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
 import { ENGLISH_COURSE } from "./locales/course/en";
 import { THAI_COURSE } from "./locales/course/th";
 import {
@@ -2811,8 +2811,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     if (input.frame.predicate.semanticClass === "withhold-administration" && input.theme &&
         input.label === localizedValue(getMedicationInstructionAction("withhold-administration")?.i18n, input.locale)) {
       const target = input.selectedObject ?? input.frame.args.find(arg => arg.role === AdviceArgumentRole.Object);
-      if (target?.conceptId === "medication-dose" && !target.relation && !target.quantity && !target.components?.length) {
-        if (input.theme === localizedValue(getMedicationInstructionConcept("medication-dose")?.i18n, input.locale))
+      if (target?.conceptId === "medication-dose" && !target.relation && !target.quantity &&
+          (!target.components?.length || medicationDoseSlotQualifier(target))) {
+        if (!target.components?.length && input.theme === localizedValue(getMedicationInstructionConcept("medication-dose")?.i18n, input.locale))
           return { ...input, theme: undefined };
         // A Thai dose nominal headed by ยา supplies the head of the object itself.
         if (input.theme.startsWith("ยา")) return { ...input, label: "งดการให้" };

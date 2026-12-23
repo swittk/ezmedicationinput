@@ -25,6 +25,15 @@ export function isReciprocalManner(argument: AdviceArgument): boolean {
     argument.coding?.system === MEDICATION_INSTRUCTION_CONCEPT_SYSTEM && argument.coding.code === "together";
 }
 
+/** A single registered Event qualifies this medication-dose noun, not the action's timetable. */
+export function medicationDoseSlotQualifier(target: AdviceArgument) {
+  if (target.conceptId !== "medication-dose" || target.relation || target.quantity ||
+      target.components?.length !== 1) return;
+  const qualifier = target.components[0], coding = qualifier.coding;
+  const term = qualifier.role === "qualifier" && coding?.code && getMedicationInstructionConcept(coding.code, coding.system);
+  return term && term.role === AdviceArgumentRole.Time ? term.eventTiming : undefined;
+}
+
 export function isAuthoredMeasuredTime(argument: AdviceArgument): boolean {
   return argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.After &&
     argument.quantity !== undefined && argument.conceptId === undefined &&

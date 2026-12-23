@@ -68,7 +68,7 @@ import {
   ACTION_SEQUENCE_RELATION_TOKENS
 } from "./hpsg/lexical-classes";
 import { isAuthoredMeasuredTime, isFirstAdministrationReference, resolveMedicationInstructionConcept,
-  getMedicationInstructionConcept, instructionConceptDefinitionForWording, modalRepeat } from "./instruction-concept-terminology";
+  getMedicationInstructionConcept, medicationDoseSlotQualifier, instructionConceptDefinitionForWording, modalRepeat } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
@@ -2839,12 +2839,12 @@ export function canonicalWithholdingOccurrence(
   // A registered dose-slot Object can qualify the weekday Hold. Only
   // the same selected Event, with its own complete set of excluded
   // weekdays, is already expressed by this administration's timetable.
-  const slot = frame.args[0], qualifier = slot?.components?.length === 1 ? slot.components[0] : undefined;
-  const term = qualifier?.role === "qualifier" && qualifier.coding?.code &&
-    getMedicationInstructionConcept(qualifier.coding.code, qualifier.coding.system);
-  const position = term && term.role === AdviceArgumentRole.Time && term.eventTiming;
-  if (!incoming.length && days?.length && frame.args.length > 1 && slot.role === AdviceArgumentRole.Object &&
-      slot.conceptId === "medication-dose" && !slot.relation && !slot.quantity && position &&
+  const slot = frame.args[0], position = slot && medicationDoseSlotQualifier(slot);
+  const allowed = clause.schedule?.dayOfWeek;
+  // A recurring all-week schedule has no positive weekday restriction to
+  // express the selected warning. Leave its authored Hold in the label.
+  if (!incoming.length && days?.length && allowed?.length && frame.predicate.semanticClass === "withhold-administration" &&
+      new Set([...allowed, ...days]).size < 7 && frame.args.length > 1 && slot.role === AdviceArgumentRole.Object && position &&
       clause.schedule?.when?.length === 1 && clause.schedule.when[0] === position &&
       frame.relation === AdviceRelation.On && frame.args.slice(1).every(argument =>
         argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.On && !argument.quantity &&
