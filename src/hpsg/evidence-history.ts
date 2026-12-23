@@ -164,36 +164,6 @@ export function evidenceLength(sign: HpsgSign): number {
   return histories.get(sign)?.proof.length ?? sign.evidence.length;
 }
 
-// Direct first-item predicates need no flattened history. Later
-// ordinal reads descend the retained segments in their original order.
-export function evidenceAt(sign: HpsgSign | EvidenceSource, index: number): HpsgEvidence | undefined {
-  let history: EvidenceSource;
-  if ("proof" in sign) history = sign;
-  else {
-    const original = histories.get(sign);
-    if (!original) return sign.evidence[index];
-    history = original;
-  }
-  if (!index) {
-    const first = history.firstItem;
-    return first instanceof NativeRuleTail ? first.read() : first;
-  }
-  if (index < 0 || index >= history.proof.length) return;
-  let part: Proof = history.proof;
-  while (!Array.isArray(part) && !(part instanceof NativeRuleTail)) {
-    if (index < part.left.length) part = part.left;
-    else {
-      index -= part.left.length;
-      if (index < part.right.length) part = part.right;
-      else {
-        index -= part.right.length;
-        part = part.tail!;
-      }
-    }
-  }
-  return part instanceof NativeRuleTail ? part.read(index) : part[index];
-}
-
 // Adjunct equations observe membership, not derivation order. A compressed
 // binary trie uses the smallest aligned power-of-two interval containing
 // its ordinals. Thus equal sets have the same ordered children regardless
@@ -670,57 +640,4 @@ class RouteEvidenceIndex extends SourceEvidenceIndex<RouteOwnership> {
   readHistory(history: ReturnType<typeof source>, route: NonNullable<HpsgEvidence["routeLexeme"]> | undefined, start: number, end: number) {
     return this.selected(history.active, route, start, end);
   }
-}
-
-const prefixes = new WeakMap<object, RouteEvidenceIndex>();
-const suffixes = new WeakMap<object, RouteEvidenceIndex>();
-
-function routeGroup(scope: object, sign: HpsgSign | NativeUnificationSource, left: boolean) {
-  const plans = left ? prefixes : suffixes;
-  let index = plans.get(scope);
-  if (!index) plans.set(scope, index = new RouteEvidenceIndex(left));
-  if (!("producing" in sign)) return index.read(sign);
-  if (sign.nativeSign) return index.read(sign.nativeSign);
-  const meaning = nativeSourceMeaning(sign);
-  const route = ("procedure" in meaning ? meaning.procedure.head : meaning.head)?.route;
-  return index.readHistory(sign.history, route?.code, sign.span.start, sign.span.end);
-}
-
-export function routeMembership(scope: object, sign: HpsgSign, left: boolean) {
-  return routeGroup(scope, sign, left)?.tokens.id;
-}
-
-/** The native source retains the same ordered active proof and exact
- * lexical route code. Read the existing RouteEvidenceIndex at its source
- * boundary without manufacturing a Sign or flattening the proof. */
-export function routeHistoryMembership(scope: object, history: ReturnType<typeof source>,
-  route: NonNullable<HpsgEvidence["routeLexeme"]> | undefined, start: number, end: number, left: boolean) {
-  const plans = left ? prefixes : suffixes;
-  let index = plans.get(scope);
-  if (!index) plans.set(scope, index = new RouteEvidenceIndex(left));
-  return index.readHistory(history, route, start, end)?.tokens.id;
-}
-
-const emptyRanks: ReadonlyMap<number, number> = new Map();
-const orderedRanks = new WeakMap<SourceGroup, ReadonlyMap<number, number>>();
-
-export function routeEndpoints(scope: object, sign: HpsgSign | NativeUnificationSource, left: boolean): ReadonlyMap<number, number> {
-  const group = routeGroup(scope, sign, left);
-  if (!group) return emptyRanks;
-  const prior = orderedRanks.get(group);
-  if (prior) return prior;
-  const ranks = new Map<number, number>();
-  const pending = [group.order!];
-  const seen = new Set<RouteOrder>();
-  while (pending.length) {
-    const part = pending.pop()!;
-    if (typeof part === "number") {
-      if (!ranks.has(part)) ranks.set(part, ranks.size);
-    } else if (!seen.has(part)) {
-      seen.add(part);
-      pending.push(part[1], part[0]);
-    }
-  }
-  orderedRanks.set(group, ranks);
-  return ranks;
 }

@@ -100,13 +100,6 @@ export function recordPhaseAppend<T>(result: readonly T[], left: readonly T[], r
     joinedPhaseColumns.get(right) as JoinedVector<T> | undefined ?? right));
 }
 
-export function phaseArray<T>(source: JoinedVector<T>): T[] {
-  if (source.values) return source.values;
-  const items = materialize(source);
-  phasePrefixes.set(items, source.left);
-  return items;
-}
-
 // Retain each actual immutable branch once per observational namespace.
 // append and compose implement the same ordered fold. Empty branches are
 // identities; false retains the original absorbing necessary-predicate result.
@@ -276,16 +269,6 @@ export function nativeSourceMeaning(value: HpsgSign | HpsgSynsem | NativeUnifica
   // record is authoritative before any independent-Action shape observation.
   if ("semantic" in value) return value.semantic;
   return value;
-}
-
-// Ordinary leaf signs already store both arrays. For an utterance
-// mother, neither a count nor an exact interval needs a flat copy.
-export function consumedCount(sign: HpsgSign): number {
-  if (sign.type === "utterance-phrase" || sign.type === "utterance-coordination-tail") {
-    const source = motherSources.get(sign);
-    if (source) return source.coverage.length;
-  }
-  return sign.consumedTokenIndices.length;
 }
 
 // Ascending index vectors contain distinct token ordinals. The two

@@ -2,13 +2,6 @@ import type { HpsgUnificationContext } from "./unification-contracts";
 
 const nativeContexts = new WeakSet<object>();
 
-/** Only a context constructed by the parser carries its complete typed
- * dependencies. Its curated language pack is stable for this operation. */
-export function nativeUnificationContext<T extends HpsgUnificationContext>(context: T): T {
-  nativeContexts.add(context);
-  return context;
-}
-
 export function isNativeUnificationContext(context: HpsgUnificationContext): boolean {
   return nativeContexts.has(context);
 }
