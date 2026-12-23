@@ -1,12 +1,12 @@
 import {it,expect} from "vitest";
-import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages} from "../../src";
+import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,evaluateMedicationCondition} from "../../src";
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
 import {checkBoundedGrammar} from "../../src/composition/bounded";
 import {install,families} from "../../src/composition/registry";
 import {createDirectiveScopeGrammar,certifiedDirectiveGrammar} from "../../src/composition/grammar/directive-scope/certified";
 import {guardPort} from "../../src/composition/grammar/directive-scope/condition";
-import type {ParseOptions} from "../../src/types";
+import type {MedicationCondition,ParseOptions} from "../../src/types";
 
 it("certifies finding and polarity joins from immutable original vocabulary rather than an asserted maximum",()=>{
   const g={phraseRules:families.flatMap(f=>f.phraseRules),lexicalPorts:families.flatMap(f=>f.lexicalPorts)};
@@ -54,4 +54,39 @@ it("accepts registered long multi-token findings with the configured definition 
    expect(recognize(ctx).best(guardPort)?.value.predicate.coding?.code).toBe(code);
  }
  expect(family).not.toBe(certifiedDirectiveGrammar);
+});
+
+
+it("qualifies the original positive or signed owner, never the independently timed sibling",()=>{
+ const epoch="2027-01-04T00:00:00Z";
+ for(const [s,meaning] of [
+   ["Take 1 tablet at noon unless dizzy.","exclude"],
+   ["Take 1 tablet at noon only if dizzy.","require"],
+   ["Do not take 3 tablets if dizzy. Take 1 tablet at noon.","warning"],
+   ["Take 1 tablet at noon. Do not take 3 tablets if dizzy.","warning"],
+   ["Take 1 tablet at noon. Do not take 3 tablets if dizzy. Take 2 tablets at 08:00.","multi"]
+ ] as const){
+  const raw=parseSig(s),c=raw.meta.canonical.course!;
+  for(const p of [raw,...(["en","th"] as const).map(locale=>parseSig(formatSig(c,"long",{locale,realizationMode:"normalized"}),{locale}))]){
+    for(const wire of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)]){
+      const dosage=JSON.parse(JSON.stringify(wire)),rows=importCanonicalCourse(dosage).stages.flatMap(s=>s.administrations);
+      const administered=rows.filter(a=>a.amounts?.some(x=>x.quantity.value===1));
+      expect(administered).toHaveLength(1);
+      if(meaning==="warning"||meaning==="multi"){
+        expect(administered[0].predicate).toBeUndefined();
+        const g=rows.find(a=>a.syntax?.instructionGraph?.actions.some(a=>a.polarity==="negate"))?.syntax?.instructionGraph;
+        expect(g?.relations?.some(e=>e.kind==="if" && g.actions[e.toActionIndex!]?.polarity==="negate")).toBe(true);
+      }else{
+        const predicate=administered[0].predicate!;
+        expect(predicate.kind).toBe(meaning==="exclude"?"not":"state");
+        expect((predicate.kind==="not"?predicate.condition:predicate)).toMatchObject({kind:"state",finding:{code:"404640003"}});
+      }
+      for(const present of [true,false]){
+        const evaluateCondition=(q:MedicationCondition)=>evaluateMedicationCondition(q,{dizzy:present,dizziness:present,"เวียนศีรษะ":present});
+        const x=calculateTotalUnits({dosage,from:epoch,orderedAt:epoch,timeZone:"UTC",eventClock:{NOON:"12:00"},durationValue:2,durationUnit:"d",evaluateCondition});
+        expect(x.totalUnits).toBe(meaning==="multi"?6:meaning==="warning" || (meaning==="require")===present?2:0);
+      }
+    }
+  }
+ }
 });

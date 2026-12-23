@@ -8,7 +8,7 @@ import { inferMedicationLocale } from "../../../locale-detection";
 import {lexInput} from "../../../lexer/lex";
 import type {LexToken} from "../../../lexer/token-types";
 import type {ParseOptions} from "../../../types";
-import {boundedPort,lexicalVocabulary,tokenText,oneOf,original,deriveBinary,fromLeft,fromRight} from "../../bounded";
+import {boundedPort,functionalSource,lexicalVocabulary,tokenText,oneOf,original,deriveBinary,fromLeft,fromRight} from "../../bounded";
 import {originalFact,sourceOccurrence} from "../../original-source";
 import { type Lexeme } from "../../kernel";
 
@@ -18,7 +18,21 @@ export interface LeadFacet {readonly relation:AdviceRelation.If|AdviceRelation.U
 export interface FindingFacet {readonly known:boolean; readonly source:object}
 export interface GuardFacet extends LeadFacet,FindingFacet {}
 const relation=oneOf(AdviceRelation.If,AdviceRelation.Unless),known=oneOf(false,true),source=original();
-export const conditionLeadPort=boundedPort<LeadFacet,Lead>("directive-scope.condition-lead",{relation},{lexical:"span"});
+const sourceEnds=new WeakMap<CompositionSourceContext,Map<number,number>>();
+const leadSource=functionalSource<LexToken,Lead,CompositionSourceContext>((tokens,i,c)=>{
+  const input=c.state.input,start=tokens[i].sourceStart,locale=c.options?.locale??inferMedicationLocale(input)??"en";
+  // The original position recognizer returns one complete governed prefix or
+  // none; custom providers need not be finite-width and there is no per-end
+  // claim. Source scanning cost is distinct from the compiled chart bound.
+  const marker=medicationGuardLeadLexeme(input.slice(start),true,medicationConditionLexicalFeatures(locale),"prefix");
+  if(!marker||marker.start!==0)return;
+  let end=start+marker.end;while(end>start&&/\s/u.test(input[end-1]))end--;
+  let ends=sourceEnds.get(c);if(!ends){ends=new Map();for(let j=0;j<c.limit;j++)ends.set(tokens[j].sourceEnd,j+1);sourceEnds.set(c,ends);}
+  const j=ends.get(end);if(j===undefined||j<=i)return;
+  return {end:j,row:{relation:marker.marker==="unless"?AdviceRelation.Unless:AdviceRelation.If,range:{start,end},
+    ...(marker.marker==="only-if"?{restrictive:true as const}:{})}};
+});
+export const conditionLeadPort=boundedPort<LeadFacet,Lead>("directive-scope.condition-lead",{relation},{lexical:leadSource});
 export const consequentPort=boundedPort<{},object>("directive-scope.consequent-operator",{},{lexical:"unit"});
 
 export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>("directive-scope.guard",{relation,known,source});
@@ -53,22 +67,12 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
   const locale=c.options?.locale??inferMedicationLocale(input)??"en";
   const language=medicationConditionLexicalFeatures(locale);
   const overt=getInstructionActionLocaleAdapter(locale)?.affirmativeAlternativePrefix?.trim();
-  const ends=new Map<number,number>();
-  for(let i=0;i<limit;i++) ends.set(tokens[i].sourceEnd,i+1);
   for(let i=0;i<limit;i++) {
-    const first=tokens[i], start=first.sourceStart;
-    if(overt && first.original.toLowerCase()===overt.toLowerCase()) out.push(originalFact<{},object>(c,consequentPort,i,i+1,{},first,first));
-    const marker=medicationGuardLeadLexeme(input.slice(start),true,language,"prefix");
-    if(marker && marker.start===0) {
-      let end=start+marker.end;
-      while(end>start && /\s/u.test(input[end-1])) end--;
-      const j=ends.get(end);
-      if(j!==undefined && j>i){
-        const relation=marker.marker==="unless"?AdviceRelation.Unless:AdviceRelation.If;
-        out.push(originalFact(c,conditionLeadPort,i,j,{relation},sourceOccurrence(c,"guard-lead",i,j),{relation,range:{start,end},
-          ...(marker.marker==="only-if"?{restrictive:true as const}:{})}));
-      }
-    }
+    const first=tokens[i],start=first.sourceStart;
+    if(overt && first.original.toLowerCase()===overt.toLowerCase())out.push(originalFact<{},object>(c,consequentPort,i,i+1,{},first,first));
+    const lead=leadSource.at(tokens,i,c);
+    if(lead){const relation=lead.row.relation as LeadFacet["relation"];
+      out.push(originalFact(c,conditionLeadPort,i,lead.end,{relation},sourceOccurrence(c,"guard-lead",i,lead.end),lead.row,0,lead));}
     for(const match of vocabulary.at(tokens,i)){
       if(match.end>limit)continue;
       const end=tokens[match.end-1].sourceEnd,text=input.slice(start,end);

@@ -1,3 +1,4 @@
+import {withClinicalPredicate} from "./eligibility";
 /** A reference is an unsatisfied argument, not an instruction to find a
  * similar-looking row after a parse wins. Enumerate original adjacent members
  * on both sides and close the obligation only at a complete outer boundary. */
@@ -46,19 +47,8 @@ function addCandidate(s:Reference,m:M):Reference {
   if(target.when?.length && (schedule?.when?.length!==1 || target.when.length!==1 || schedule.when[0]!==target.when[0]))return s;
   return s.owner?{scope:s.scope,owner:null,many:true}:{...s,owner:m};
 }
-function sameState(a:MedicationCondition,b:MedicationCondition) {
-  return a.kind==="state" && b.kind==="state" && a.expected===b.expected &&
-    (a.name===b.name || !!a.finding && !!b.finding && a.finding.system===b.finding.system && a.finding.code===b.finding.code);
-}
-function exclusion(m:M,c:MedicationCondition,range:{start:number;end:number}):M {
-  const prior=m.synsem.cont.clinicalAdjunct;
-  if(prior?.condition?.kind==="not" && sameState(prior.condition.condition,c))return m;
-  const not:MedicationCondition={kind:"not",condition:c};
-  const pred:MedicationCondition=prior?.condition?{kind:"all",conditions:[prior.condition,not]}:not;
-  return {...m,key:[...keyParts(m.key),c],synsem:{...m.synsem,cont:{...m.synsem.cont,
-    clinicalAdjunct:{...prior,condition:pred,localRanges:[...prior?.localRanges??[],range],evidence:[
-      ...prior?.evidence??[],{rule:"directive-reference.exclusion",kind:"condition",ranges:[range]}]}}}};
-}
+const exclusion=(m:M,c:MedicationCondition,r:{start:number;end:number}):M=>
+  withClinicalPredicate(m,{kind:"not",condition:c},r);
 /** Project the proven binding onto the chosen original advice occurrence. */
 function realizedOwner(restricted:M,signed:NonNullable<Scope["singleton"]>,w:M,g:HpsgInstructionConditionDaughter):M{
   const warning=w.synsem;
