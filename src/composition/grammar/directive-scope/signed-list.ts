@@ -3,7 +3,7 @@ import {is,isOneOf,type Port} from "../../kernel";
 import type {CompositionMember,ControlMarker} from "../../domain";
 import {connectivePort} from "../program/markers";
 import {punctuationPort} from "../program/terminal";
-import {lexicalMeasuredHead} from "../action/certified-ports";
+import {lexicalMeasuredHead,actionSlots} from "../action/certified-ports";
 import {initialAction} from "../action/initial";
 import type {ClinicalAction} from "../action/terms";
 import {governedSuffix,type OvertLicense,type SuffixOperator} from "../coordination/governed-suffix";
@@ -32,6 +32,9 @@ export function signedList(marked:Port<SignedValence,SignedAction>,out:Port<{},C
  deriveUnary({id:"directive-scope.additive-scope",input:connectivePort,out:additive,requires:[is(slot(connectivePort,"kind"),"and")],
   assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
  deriveUnary({id:"directive-scope.list-marked",input:marked,out:operand,assign:{licensed:literal(true)},selectedInputs:"left",realize:(_f,s)=>({head:{signed:s.value}})}),
+ deriveUnary({id:"directive-scope.governed-activity-conjunct",input:actionSlots,out:operand,
+  requires:[is(slot(actionSlots,"use"),"dependent-medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],
+  assign:{licensed:literal(false)},selectedInputs:"left",realize:(_f,a)=>({head:{bare:a.value}})}),
  deriveUnary({id:"directive-scope.list-unmarked",input:lexicalMeasuredHead,out:operand,requires:[isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable")],
   assign:{licensed:literal(false)},selectedInputs:"left",realize:(_f,h)=>({head:{bare:initialAction(h.value)}})}),
  deriveUnary({id:"directive-scope.list-disjunction",input:connectivePort,out:connector,requires:[is(slot(connectivePort,"kind"),"or")],

@@ -827,6 +827,24 @@ export function* bareInstructionActionVocabulary(options?:ParseOptions){
   }
 }
 
+/** Noun-form valence belongs to the original Action declaration. A configured
+ * spelling shadows a stock reading even when the replacement is not an
+ * activity. Activity-only spellings never become ordinary imperatives. */
+export function* instructionActivityVocabulary(options?:ParseOptions){
+  const map=options?.instructionActionMap,ordinary=map&&actionPostings(map).ordinary.exact;
+  const supplied=new Set<string>();
+  if(map)for(const key of Object.keys(map)){
+    const d=normalizeCustomDefinition(key,map[key]);
+    for(const surface of d.activityAliases??[]){
+      const winner=ordinary?.get(surface);
+      if(winner && winner.input!==map[key])continue;
+      supplied.add(surface);yield {surface,definition:d};
+    }
+  }
+  for(const d of DEFAULT_ACTIONS)for(const surface of d.activityAliases??[])
+    if(!supplied.has(surface)&&!ordinary?.has(surface))yield {surface,definition:d};
+}
+
 /** Only the finite lexical production with the following typed nominal
  * can admit an object-licensed alias. Other lookups must not create a bare
  * Action, including the opaque instruction fallback and renderer. */

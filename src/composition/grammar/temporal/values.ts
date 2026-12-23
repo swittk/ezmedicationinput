@@ -1,3 +1,4 @@
+import {cadenceTimeArgument} from "../../../hpsg/cadence-argument";
 import {compatibleDomains,timeDomain} from "./domain";
 import type { HpsgScheduleFeature } from "../../../hpsg/signature";
 import type { AdviceArgument, TextRange } from "../../../types";
@@ -12,6 +13,14 @@ export const enum TimeSlot {
   Relative=1024, Reference=2048, Cycle=4096, Start=8192, End=16384, Exclusion=32768
 }
 export interface TimeDaughter { readonly value:HpsgScheduleFeature; readonly sourceRange:TextRange; readonly argument:AdviceArgument }
+/** A cadence attached to a local instruction is still its complete original
+ * recurrence, not a point Event. Construct the same typed argument used for
+ * lexical and composed cadences without reading the patient's text again. */
+export function selectedLocalTimeArgument(d:TimeDaughter):AdviceArgument{
+ const a=d.argument;
+ return timeSlots(d.value)===TimeSlot.Cadence&&!a.relation&&!a.quantity&&!a.normalized
+   ?cadenceTimeArgument(d.value,d.sourceRange,a.text):a;
+}
 export interface TimeValue {
   readonly calendarRestriction?:import("../../../hpsg/signature").HpsgClinicalAdjunctFeature;
   /** Source-qualified selector supplies this cadence only in the absence of

@@ -13,7 +13,15 @@ import {isMedicationWithholdingHeadCandidate,definitionCanRepresentPrimaryAdmini
 export function witnessedHead(h:LexicalHead):HeadFacet {
   const d=h.definition,finite=h.directive.activityForm!=="nonfinite" && h.directive.frame===h.frame &&
     !h.frame.polarity && !h.frame.modality && !h.directive.dependent;
-  const use:HeadUse=!finite ? "nonfinite" : quantityLicense(d);
+  // A bare Activity alias must not be an unfinished incorporated governor
+  // (e.g. the equivalent of "rinsing with"). A full such verbal clause can
+  // still retain its own separately selected material.
+  const originalMaterial=materialRights(d,h.source.text);
+  const verbalActivity=!h.requiredConcepts?.length&&originalMaterial!=="incorporated"&&
+    (d.activityAliases?.indexOf(normalizeActionSurface(h.source.text))??-1)>=0;
+  const quantity=quantityLicense(d),dependent=verbalActivity && h.directive.activityForm==="nonfinite" && quantity==="medication" &&
+    definitionCanRepresentPrimaryAdministration(d) && isMedicationWithholdingHeadCandidate(d,true);
+  const use:HeadUse=finite?quantity:dependent?"dependent-medication":"nonfinite";
   const care=finite && affirmativeProcedure(h.frame,d) && !h.directive.explicit && !h.directive.complementRelation && use!=="withholding" && d.semanticClass!=="repeat";
   const product=productLicenseForOriginalHead(h),licensedUse=use!=="medication" || definitionCanRepresentPrimaryAdministration(d) && !h.requiredConcepts?.length ? use:"none";
   // A lexical Object right is not a claim that an unknown word is a drug.
@@ -25,13 +33,7 @@ export function witnessedHead(h:LexicalHead):HeadFacet {
     d.semanticClass==="avoidance"&&d.defaultForce==="warning"&&d.argumentParser==="object-duration"?"avoidance":
     !cfg?.medicationConditionEffect&&!cfg?.implicitComplement&&!cfg?.directObjectCategory&&
       (cfg?.directObjectRole==="object"||d.argumentParser==="object-duration"||d.argumentParser==="object-time"||d.argumentParser==="object-amount-material")?"direct":"none";
-  // A bare Activity alias must not be an unfinished incorporated governor
-  // (e.g. the equivalent of "rinsing with"). A full such verbal clause can
-  // still retain its own separately selected material.
-  const originalMaterial=materialRights(d,h.source.text);
-  const verbalActivity=!h.requiredConcepts?.length&&originalMaterial!=="incorporated"&&
-    (d.activityAliases?.indexOf(normalizeActionSurface(h.source.text))??-1)>=0;
-  return {verbalActivity,methodManners:finite?methodMannerClass(d):"",procedureObject,material:finite?originalMaterial:'none',courseOperator:!finite?"none":d.semanticClass==="stop"||d.argumentParserConfig?.medicationConditionEffect==="withhold"?"pause":d.semanticClass==="repeat"?"repeat":"none",adjustment:finite && d.procedural===true && SYMPTOM_ADJUSTMENT_PATIENT_INSTRUCTION_LEADS.has(d.code),carrierRuntime:finite && (d.administrationDurationIntroducers!==undefined?licensesAdministrationDuration(d,"over"):CLINICAL_RATE_ADMINISTRATION_HEADS.has(d.code)),standingTimeEligible:licensedUse==="medication"||care&&product!=="supply",siteSlot:finite?siteSelectionRole(d,h.method):"none",owner:h.source,productSlot:product,method:!!h.method,route:h.route?.code??null,
+  return {verbalActivity,methodManners:finite?methodMannerClass(d):"",procedureObject,material:finite?originalMaterial:'none',courseOperator:!finite?"none":d.semanticClass==="stop"||d.argumentParserConfig?.medicationConditionEffect==="withhold"?"pause":d.semanticClass==="repeat"?"repeat":"none",adjustment:finite && d.procedural===true && SYMPTOM_ADJUSTMENT_PATIENT_INSTRUCTION_LEADS.has(d.code),carrierRuntime:finite && (d.administrationDurationIntroducers!==undefined?licensesAdministrationDuration(d,"over"):CLINICAL_RATE_ADMINISTRATION_HEADS.has(d.code)),standingTimeEligible:licensedUse==="medication"||dependent||care&&product!=="supply",siteSlot:finite?siteSelectionRole(d,h.method):"none",owner:h.source,productSlot:product,method:!!h.method,route:h.route?.code??null,
     use:licensedUse,
     guard:care?(procedureWithoutSelectedDose(h.frame,d)?"care":"requires-local-complement"):"none",
     negative:!finite?"none":use==="withholding"?"intrinsic":isMedicationWithholdingHeadCandidate(d,true)?"switchable":"finite"};

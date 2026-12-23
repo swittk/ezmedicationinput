@@ -1,4 +1,4 @@
-import {TimeSlot,type TimeValue} from "../temporal/values";
+import {TimeSlot,selectedLocalTimeArgument,type TimeValue} from "../temporal/values";
 import {boundedPort,oneOf} from "../../bounded";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {AdviceArgumentRole,AdviceForce,AdvicePolarity,type AdviceArgument,type AdviceFrame,type TextRange} from "../../../types";
@@ -22,7 +22,7 @@ export const originalSigned=boundedPort<SignedValence,SignedAction>("directive-s
 function scopedReading(a:ClinicalAction,operator:object,start:number,shared:boolean,markerText?:string):SignedAction {
   const input=a.head?.source.input,t=a.standingTime,need=a.indication;
   const args:AdviceArgument[]=a.frame.args.slice();
-  if(t?.daughters)for(const d of t.daughters)args.push(d.argument);
+  if(t?.daughters)for(const d of t.daughters)args.push(selectedLocalTimeArgument(d));
   if(need && input!==undefined)args.push({role:AdviceArgumentRole.Manner,asNeeded:true,authoredPhrase:true,
     text:input.slice(need.range.start,need.range.end),span:need.range});
   const end=Math.max(a.frame.span.end,t?.range.end??0,need?.range.end??0);
@@ -55,7 +55,7 @@ function signedTemporalTarget(target:SignedAction["target"],frame:AdviceFrame,t?
  * an executable medication or an independently selected dose. */
 export function withSignedArguments(a:SignedAction,t:TimeValue):SignedAction{
  const span={start:Math.min(a.start,t.range.start),end:Math.max(a.end,t.range.end)};
- const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args:[...a.frame.args,...t.daughters?.map(d=>d.argument)??[]],
+ const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args:[...a.frame.args,...t.daughters?.map(selectedLocalTimeArgument)??[]],
   sourceText:a.input?.slice(span.start,span.end)??a.frame.sourceText});
  return {...a,...span,frame,directive:{...a.directive,frame},
   target:signedTemporalTarget(a.target,frame,t)};

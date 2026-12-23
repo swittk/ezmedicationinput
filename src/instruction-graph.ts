@@ -1127,8 +1127,8 @@ export function buildInstructionGraph(
 function projectActionCoordinations(
   graph: CanonicalInstructionGraph, clause: CanonicalSigClause, valence?: HpsgSynsem["valence"]
 ): void {
-  const spans = graph.connectorSpans, edges = valence?.instructionCoordinations;
-  if (!spans?.length || !valence || !edges?.length &&
+  const edges=valence?.instructionCoordinations,spans=graph.connectorSpans??[];
+  if (!valence || !edges?.length &&
       !valence.instructionDirectives?.some(item => item.unresolvedCoordinationTail?.instruction)) return;
   const occurrences = selectedActionOccurrences(graph.actions.slice());
   // Preserve the first typed marker for a repeated occurrence. Endpoint
@@ -1165,13 +1165,21 @@ function projectActionCoordinations(
     if (edge.implicit) continue;
     const leftActionIndex = occurrences.get(edge.left), rightActionIndex = occurrences.get(edge.right);
     if (leftActionIndex === undefined || rightActionIndex === undefined || leftActionIndex === rightActionIndex) continue;
-    const position = positions.get(edge.coordination + ":" + edge.sourceRange.start + ":" + edge.sourceRange.end);
-    if (position === undefined) continue;
+    const range=edge.sourceRange,key=edge.coordination+":"+range.start+":"+range.end;
+    let position=positions.get(key);
+    if(position===undefined){
+      // The selected typed marker and both live original endpoints are the
+      // authority. A second lexical evidence row is not required.
+      if(range.start<0 || range.end<=range.start || range.end>clause.rawText.length)continue;
+      position=spans.length;positions.set(key,position);
+      spans.push({...range,text:clause.rawText.slice(range.start,range.end),coordination:edge.coordination});
+    }
     const explicit = explicitActions.has(rightActionIndex);
     // Connector evidence is still owned by the selected clause.
     spans[position] = { ...spans[position], actionEndpoints: { leftActionIndex, rightActionIndex,
       ...(explicit ? { explicitRight: true as const } : {}) } };
   }
+  if(spans.length)graph.connectorSpans=spans;
 }
 
 function adviceOwnsAction(clause: CanonicalSigClause, action: AdviceFrame): boolean {

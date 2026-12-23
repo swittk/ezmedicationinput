@@ -19,12 +19,12 @@ import type {HpsgRouteFeature} from "../../../hpsg/signature";
 /** Original lexical identity is a token incidence, with its actual alias row, not a predicate code or a
  * license to peek at the selected output. Distinct reading capabilities stay
  * live as explicit finite dimensions when another registered rule needs them. */
-export type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite";
+export type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite"|"dependent-medication";
 export type Guardability="care"|"requires-local-complement"|"none";
 export type NegativeLicense="intrinsic"|"switchable"|"finite"|"none";
 export type QuantityBasis="ordinary"|"periodTotal"|"infusion";
 const product=oneOf("supply","receive","neither"),basis=oneOf("ordinary","periodTotal","infusion"),emptyOrBasis=oneOf("none","ordinary","periodTotal","infusion");
-const uses=oneOf("medication","withholding","repeat","preparation","none","nonfinite");
+const uses=oneOf("medication","withholding","repeat","preparation","none","nonfinite","dependent-medication");
 export const ownerOccurrence=original(),yes=oneOf(true),flag=oneOf(false,true),
   negativeLicense=oneOf("intrinsic","switchable","finite","none"),guardability=oneOf("care","requires-local-complement","none");
 export const registeredRoute=oneOf(null,...Object.keys(ROUTE_TEXT)),measured=oneOf("measured");
@@ -70,4 +70,4 @@ export const measuredMemberPort=boundedPort<MeasuredFrontier,CompositionMember>(
 
 /** Ordinary measured completion and structure-preserving choice lifts must
  * observe the same original dose valence, not their own interpretation. */
-export const completedOrdinaryAmount=[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")];
+export const completedOrdinaryAmount=[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")];

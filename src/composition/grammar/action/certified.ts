@@ -44,7 +44,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
       assign:freshActionSlots(),selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
     deriveBinary({id:"action.discharge-measured-quantity",left:actionSlots,right:quantifiedNominal,out:actionSlots,
-      leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),false)],
+      leftRequires:[isOneOf(slot(actionSlots,"use"),"medication","dependent-medication"),is(slot(actionSlots,"selectedAmount"),false)],
       assign:{...forwardSlots(),selectedAmount:literal(true),basis:fromRight("basis")},
       selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")}),
     // In this word order the licensed unit belongs to the actual original

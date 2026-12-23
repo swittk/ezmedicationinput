@@ -2,7 +2,7 @@ import {selectCalendarRestriction} from "../../../hpsg/calendar-restriction";
 import {type CompositionMember,keyParts} from "../../domain";
 import type {AdviceFrame,AdviceArgument} from "../../../types";
 import {bindProcedureArguments} from "../procedure/local-time";
-import {TimeSlot,timeSlots,type TimeValue} from "./values";
+import {TimeSlot,selectedLocalTimeArgument,timeSlots,type TimeValue} from "./values";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
 /** A numeric date membership can filter arbitrary cadence. An ordinal weekday
@@ -34,7 +34,7 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
  if(!t.calendarRestriction&&selectedScope==="procedure"&&m.selectedAction?.frame===owner&&t.daughters?.length){
    let covered=0;for(const d of t.daughters)covered|=timeSlots(d.value);
    if(covered===t.slots){
-     const local=bindProcedureArguments(m,t.daughters.map(d=>d.argument),{start,end},schedule);
+     const local=bindProcedureArguments(m,t.daughters.map(selectedLocalTimeArgument),{start,end},schedule);
      if(local)return local;
    }
  }

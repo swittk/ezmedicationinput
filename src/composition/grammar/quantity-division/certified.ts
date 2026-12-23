@@ -44,7 +44,7 @@ export const certifiedDivisionGrammar:GrammarFamily={
    // The counter is on the compact period noun's own clinical head; source-only
    // totals are deliberately not an executable member of the public course.
    deriveBinary({id:"quantity.compact-total-divisor",left:actionSlots,right:divisor,out:done,
-     leftRequires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"periodTotal")],
+     leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"periodTotal")],
      assign:{},selectedInputs:"both",realize:(_f,a,d)=>finish(publishActionMember(a.value),d.value)}),
    publishMember(done)
  ]};

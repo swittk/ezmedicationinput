@@ -2,7 +2,7 @@ import {requiresComplement} from "../../kernel";
 import {boundedPort,declaredLexical,deriveUnary,lexicalVocabulary,lexRead,tokenText} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
 import type {LexicalFields} from "../../lexical-equations";
-import {ACTION_WORD_SEPARATORS,bareInstructionActionVocabulary,configuredInstructionActionSurfaces} from "../../../instruction-action-terminology";
+import {ACTION_WORD_SEPARATORS,bareInstructionActionVocabulary,instructionActivityVocabulary,isMedicationInstructionActivityOnlyAlias,configuredInstructionActionSurfaces} from "../../../instruction-action-terminology";
 import {lexInput} from "../../../lexer/lex";
 import type {Token} from "../../../parser-state";
 import type {MedicationInstructionActionDefinition,ParseOptions} from "../../../types";
@@ -12,7 +12,7 @@ import {headFromOriginal} from "./head-source";
 import {witnessedHead} from "./head-facet";
 import type {LexicalHead,Source} from "./terms";
 
-type OriginalRow={readonly surface:string;readonly definition:MedicationInstructionActionDefinition};
+type OriginalRow={readonly surface:string;readonly definition:MedicationInstructionActionDefinition;readonly activityForm?:true};
 interface HeadRow extends OriginalRow {readonly words:readonly string[];readonly intrinsic:Omit<HeadFacet,"owner">;readonly preference:string}
 type Authority="authored"|"normalized";
 
@@ -23,7 +23,7 @@ type Authority="authored"|"normalized";
 function intrinsicRow(row:OriginalRow,tokens:readonly Token[]):HeadRow["intrinsic"]{
  const source:Source={first:tokens[0],last:tokens[tokens.length-1],input:row.surface,
   range:{start:0,end:row.surface.length},text:row.surface,provider:"registered-action-alias"};
- const {owner,...intrinsic}=witnessedHead(headFromOriginal(row.definition,source,row.surface,tokens.length,"authored"));
+ const {owner,...intrinsic}=witnessedHead(headFromOriginal(row.definition,source,row.surface,tokens.length,"authored",row.activityForm));
  return Object.freeze(intrinsic);
 }
 function fields(){
@@ -38,11 +38,20 @@ function fields(){
 export function actionHeadVocabulary(options?:ParseOptions) {
  const authored:HeadRow[]=[],normalized:HeadRow[]=[];
  const catalog=options?.instructionActionMap?{instructionActionMap:options.instructionActionMap}:undefined;
- for(const row of bareInstructionActionVocabulary(options)){
-  const tokens=lexInput(row.surface,catalog);if(!tokens.length)continue;
+ function add(row:OriginalRow){
+
+  const tokens=lexInput(row.surface,catalog);if(!tokens.length)return;
   const intrinsic=intrinsicRow(row,tokens),words=tokens.map(t=>t.lower);
+  if(row.activityForm&&!intrinsic.verbalActivity)return;
   if(words.every(Boolean))authored.push({...row,words,intrinsic,preference:"0:"+row.definition.code});
   const terms=row.surface.split(" ");if(terms.length&&terms.every(Boolean))normalized.push({...row,words:terms,intrinsic,preference:"1:"+row.definition.code});
+ }
+ const nominalOnly=new Set<string>();
+ for(const row of bareInstructionActionVocabulary(options)){
+  add(row);if(isMedicationInstructionActivityOnlyAlias(row.definition,row.surface))nominalOnly.add(row.surface+"\0"+row.definition.code);
+ }
+ for(const row of instructionActivityVocabulary(options)){
+  if(!nominalOnly.has(row.surface+"\0"+row.definition.code))add({...row,activityForm:true});
  }
  const make=(rows:HeadRow[],keys:readonly (keyof Token & string)[],authority:Authority)=>{
   const table=lexicalVocabulary<HeadRow,Token>(rows,r=>r.words,keys);
@@ -52,7 +61,7 @@ export function actionHeadVocabulary(options?:ParseOptions) {
     comparison:authority==="authored"?"equal":"different"});
   const port=boundedPort<HeadFacet,LexicalHead>("action.vocabulary."+authority,headLayout,
    declaredLexical<typeof table,HeadFacet,Source,LexicalHead>(table,fields(),{realize:({match:m,source})=>
-    headFromOriginal(m.row.definition,source,m.row.surface,m.end-m.start,authority)},
+    headFromOriginal(m.row.definition,source,m.row.surface,m.end-m.start,authority,m.row.activityForm)},
     {source:"occurrence",spelling,preference:lexRead("row","preference")}));
   // A reference or stop has an outstanding medication owner. A physical
   // gap that never resolved it is not proof of an independent free sentence.

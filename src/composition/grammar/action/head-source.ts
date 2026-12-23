@@ -33,13 +33,13 @@ export function lexicalActionHeadsAt(ctx:CompositionSourceContext,i:number,src:R
 }
 
 /** Interpret only this actual registered reading and its original extent. */
-export function headFromOriginal(def:MedicationInstructionActionDefinition,source:Source,surface:string,n:number,authority:"authored"|"normalized"):LexicalHead{
+export function headFromOriginal(def:MedicationInstructionActionDefinition,source:Source,surface:string,n:number,authority:"authored"|"normalized",activityForm?:true):LexicalHead{
   const frame:AdviceFrame={predicate:{lemma:def.code,semanticClass:def.semanticClass,display:def.display,i18n:def.i18n,
     realizer:def.realizer,realizerConfig:def.realizerConfig,codings:medicationInstructionActionCodings(def),semanticComponents:def.semanticComponents},
     coding:medicationInstructionActionCoding(def),force:def.defaultForce??AdviceForce.Sequence,args:[],span:source.range,
     sourceText:source.text,origin:"grammar"};
   const directive=registerIntrinsicActionDirective(frame,{head:source.range,
-    ...(isMedicationInstructionActivityOnlyAlias(def,surface)?{activityForm:"nonfinite" as const}:{}),
+    ...(activityForm||isMedicationInstructionActivityOnlyAlias(def,surface)?{activityForm:"nonfinite" as const}:{}),
     ...(def.safetyScopeTarget?{safetyScopeTarget:true as const}:{})});
   const method=def.administrationMethod ? {...registeredMethodFeature(def,def.code,
     definitionCanRepresentPrimaryAdministration(def)?"administration":"procedure",undefined,n),
