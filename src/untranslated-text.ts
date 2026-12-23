@@ -91,7 +91,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
         label === getPrimitiveTranslation(value._text, locale) || compatibleLocale(getPrimitiveLanguage(value._text) ?? sourceLocale, locale)))
       return false;
   }
-  const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value)
+  const coding = (selectedCoding ?? (kind === "advice" ? selectAdditionalInstructionCoding(value.coding)
+    : kind === "site" ? selectPreferredSiteCoding(value)
     : kind === "method" ? selectMedicationInstructionMethodCoding(value.coding)
     : kind === "route" ? routeCodingForDisplay(value.coding, locale, routeCodeFromCodings(value.coding)) : undefined) ?? value.coding?.[0]) as FhirCoding | undefined;
   const system = codingSystemWithSnomedDefault(coding);
@@ -99,7 +100,8 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   let complete = false;
   let prnWhole: Readonly<SymptomDefinition> | null | undefined;
   if (kind === "advice") {
-    complete = adviceUsesStockWording(!text && coding?.display ? { ...value, text: coding.display } : value);
+    const adviceRow = coding && value.coding ? { ...value, coding: [coding] } : value;
+    complete = adviceUsesStockWording(!text && coding?.display ? { ...adviceRow, text: coding.display } : adviceRow);
     const stock = coding?.code && system ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
     definition = stock;
     // The preview keeps a qualified concept translation over stock wording.

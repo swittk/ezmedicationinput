@@ -632,8 +632,8 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
             sameRegisteredActivity(arg, timing.activity)) &&
           timing.activity.coding?.code === arg.coding?.code &&
           timing.activity.coding?.system === arg.coding?.system && timing.activity.coding?.version === arg.coding?.version &&
-          Object.keys(arg.i18n ?? {}).every(locale =>
-            arg.i18n![locale] === localizedInstructionConceptText(timing.activity, locale)))) {
+          Object.keys({ ...arg.coding?.i18n, ...arg.i18n }).every(locale =>
+            localizedInstructionConceptText(arg, locale) === localizedInstructionConceptText(timing.activity, locale)))) {
       changed = true;
       if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;
       if (arg === frameRelationOwner) removedFrameRelationOwner = true;

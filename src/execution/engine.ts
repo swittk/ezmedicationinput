@@ -11240,7 +11240,9 @@ function calculateTotalUnitsSingle(
     const concrete = measureRangedSchedule(maximalTiming.frequencyMaximum ? concreteSupplyCadence(dosage) : dosage,
       options, countFrom, endDay, baseTime, historyOrigin, timeZone, lifetimeMaximum);
     let selected = concrete;
-    if (maximalTiming.maximumRecurrence && dosage.schedule?.recurrence) {
+    const rangeAllowanceExhausted =
+      lifetimeMaximum !== undefined && concrete.quantity >= lifetimeMaximum - 1e-9;
+    if (!rangeAllowanceExhausted && maximalTiming.maximumRecurrence && dosage.schedule?.recurrence) {
       const maximum: CanonicalAdministration = { ...dosage, schedule: {
         ...dosage.schedule, code: undefined,
         recurrence: maximumSupplyOpportunities(maximalTiming.maximumRecurrence!, maximalTiming.frequencyMaximum),
@@ -11378,14 +11380,22 @@ function calculateTotalUnitsSingle(
       patientInstruction: undefined,
       schedule: { ...dosage.schedule, explicitEvents: undefined, code: undefined, recurrence: maximumRepeat },
     };
-    const upperBoundTimes = optionalUpperPlan(() => dueTimes(maximumDosage, {
+    const finiteCap = repeatOccurrenceCap(dosage.schedule.recurrence);
+    const usedCount = options.priorCount !== undefined
+      ? Math.floor(options.priorCount)
+      : recordedUseInWindow(options.priorDoseTimes, effectiveOrderedAt ?? boundsStart, countFrom)?.count ?? 0;
+    const fixedDose = dosage.amounts?.[0]?.quantity?.value;
+    const finiteAllowanceExhausted = (finiteCap !== undefined && count + usedCount >= finiteCap) ||
+      (lifetimeMaximum !== undefined && fixedDose !== undefined && fixedDose > 0 &&
+        count * fixedDose * getAdministrationTargetMultiplier(dosage, context) >= lifetimeMaximum - 1e-9);
+    const upperBoundTimes = finiteAllowanceExhausted ? [] : (optionalUpperPlan(() => dueTimes(maximumDosage, {
       ...options,
       quantityEstimation: true,
       from: countFrom,
       orderedAt: effectiveOrderedAt ?? options.orderedAt,
       evaluateCondition: options.evaluateCondition ?? (() => true),
       limit: 10000,
-    } as PhaseCountOptions), (options as PhaseCountOptions).shortfall) ?? [];
+    } as PhaseCountOptions), (options as PhaseCountOptions).shortfall) ?? []);
     const upperCount = upperBoundTimes.filter((date) => Date.parse(date) < endDay.getTime()).length;
     if (upperCount > count) {
       count = upperCount;
