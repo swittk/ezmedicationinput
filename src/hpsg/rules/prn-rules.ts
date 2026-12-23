@@ -1,3 +1,4 @@
+import { localAsNeededLabels } from "../../locale-realization";
 import { publishLexicalWithholdingDaughters } from "./condition-rules";
 import { selectedSymptomOnset, symptomOnsetLead } from "../symptom-onset-lexicon";
 import { mapIntervalUnit } from "../../timing-period";
@@ -1443,6 +1444,10 @@ function markedReasonSeries(context: HpsgClauseContext, start: number, link: num
   }
 }
 
+// A complete localized indication can share its first word with a
+// broader temporal guard. The complete wording is already registered.
+const LOCAL_INDICATION_LABELS = localAsNeededLabels();
+const LOCAL_INDICATIONS = new Set(Object.keys(LOCAL_INDICATION_LABELS).map(locale => LOCAL_INDICATION_LABELS[locale].toLowerCase()));
 function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -1454,7 +1459,15 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // guard merely because a later, separate occurrence cap contains a
     // numerical maximum ("when pain, no more than 3 doses daily").
     const contextualLead = matchContextualPrnReasonLead(context, start);
-    const guarded = isMedicationGuardMarker(context, start) && !hasSymptomOnsetPrnAt(context, start);
+    const guardMarker = isMedicationGuardMarker(context, start);
+    const next = context.tokens[start + 1], after = start + 2;
+    const localEnd = next && after <= context.limit &&
+      LOCAL_INDICATIONS.has(context.state.input.slice(lead.sourceStart, next.sourceEnd).toLowerCase()) &&
+      !(start > 0 && AS_NEEDED_LEAD_PHRASES.has(normalizeTokenLower(context.tokens[start - 1]) + " " + normalizeTokenLower(lead))) &&
+      resolveMedicationInstructionConcept(next.original, context.options)?.code === "needed" &&
+      (after === context.limit || endsPrnReasonAt(context, after, true) ||
+        closedCadenceNominalEnd(context, after) !== undefined) ? next.sourceEnd : undefined;
+    const guarded = guardMarker && !localEnd && !hasSymptomOnsetPrnAt(context, start);
     const operand = guarded && (independentNeedOperand(context, start) ?? stateBeforeMeasurement(context, start));
     if (guarded && !operand) return [];
     const leadLower = contextualLead?.canonical ?? normalizeTokenLower(lead);
@@ -1745,7 +1758,8 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       });
       const primaryRequest = reasonAtoms[0]?.request;
       const canonical = normalizeSymptomKey(reasonText);
-      const conditional = relationHasGrammarFeature(resolveActionRelationSurface(leadLower), "conditionalTail");
+      const conditional = relationHasGrammarFeature(resolveActionRelationSurface(leadLower), "conditionalTail") &&
+        !(selectedNeed && !reasonTokens.length && tokens[tokens.length - 1].sourceEnd === localEnd);
       const sourceRange = rangeFromTokens(tokens)!;
       const components: InstructionConceptComponent[] = [];
       if (!conditional) for (const atom of reasonAtoms) {
