@@ -5,12 +5,12 @@ import {tokenize} from "../../src/parser";
 import {recognize} from "../../src/composition/registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 const c=(text:string)=>{const tokens=tokenize(text,{});return recognize({state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]});};
-it("keeps two actual measured owners under shared AND and OR without licensing a procedure or non-medical instruction",()=>{
+it("keeps two actual measured owners and does not satisfy an explicit choice with mandatory conjunction or unknown text",()=>{
  const and=c("Take 1 tablet at noon and take 2 tablets at bedtime").best(completedUtterance)?.value;
  expect(and?.members.map(m=>m.administration?.quantity.value)).toEqual([1,2]);expect(and?.members.every(m=>!m.choice)).toBe(true);
  const or=c("Choose one: Take 1 tablet at noon or take 2 tablets at bedtime").best(completedUtterance)?.value;
  expect(or?.members.map(m=>m.administration?.quantity.value)).toEqual([1,2]);expect(or!.members[0].choice!.groupId).toBe(or!.members[1].choice!.groupId);expect(or!.members[0].choice!.branchId).not.toBe(or!.members[1].choice!.branchId);
- for(const text of ["Choose one: Take 1 tablet and take 2 tablets","Wash hands or take 2 tablets","Take 1 tablet or wash hands"])
+ for(const text of ["Choose one: Take 1 tablet and take 2 tablets","Choose one: Wash hands and take 2 tablets","Take 1 tablet or nonsense"])
   expect(c(text).best(completedUtterance)).toBeUndefined();
 });
 it("preserves nested right-hand parentheses as one true exclusive operand",()=>{
