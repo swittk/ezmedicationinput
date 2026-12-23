@@ -17,7 +17,8 @@ export function asActionMember(a:ClinicalAction):CompositionMember|undefined{
 }
 export function publishActionMember(a:ClinicalAction,reading?:"material-instruction"|"unmeasured-medication"):CompositionMember {
     const carried=a.carrier?.synsem;
-    const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions: [a.frame], instructionDirectives: [a.directive] };
+    const frames=[a.frame];
+    const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions:frames, instructionDirectives: [a.directive] };
     if (reading==="material-instruction"||reading!=="unmeasured-medication"&&selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
 
     if(a.selectedMaterial){
@@ -26,7 +27,7 @@ export function publishActionMember(a:ClinicalAction,reading?:"material-instruct
       // and Material. A separately coded local qualifier can annotate it;
       // an uncoded material frame must not replace the whole instruction.
       if(!valence.instructionOnlyActions)valence.instructions=[...valence.instructions??[],instruction];
-      else if(instruction.coding)valence.instructions=[...valence.instructions??[],{...instruction,frames:valence.instructionOnlyActions,text:a.frame.sourceText}];
+      else if(instruction.coding)valence.instructions=[...valence.instructions??[],{...instruction,frames,text:a.frame.sourceText}];
     }
     if (a.repeatAmount) valence.instructionAmounts = [{dose:a.repeatAmount.amount}];
     const head: HpsgSynsem["head"] = {...carried?.head};
