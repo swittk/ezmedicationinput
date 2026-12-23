@@ -19,10 +19,8 @@ import {getMedicationLexerLocalePack,type TreatmentCycleLexicon} from "../../../
 import {FhirPeriodUnit,AdviceArgumentRole} from "../../../types";
 import type {Token} from "../../../parser-state";
 
-export type UnitBasis="elapsed"|"fixed-civil"|"calendar";
-export const unitBasis=oneOf("elapsed","fixed-civil","calendar");
-export interface DurationFacet {precision:"point"|"range";basis:UnitBasis;integral:"yes"|"no"|"unproved"}
-export const durationLayout={precision:oneOf("point","range"),basis:unitBasis,integral:oneOf("yes","no","unproved")};
+import {durationLayout,type DurationFacet,unitBasis,type UnitBasis} from "./period-port";
+export {durationLayout,type DurationFacet,unitBasis,type UnitBasis} from "./period-port";
 export const courseSpan=boundedPort<DurationFacet,TimeValue>("course.governed-duration",durationLayout);
 type Fixed={source:Source;value:number;unit:FhirPeriodUnit};
 type CycleArguments={end:Source;period?:TimeValue;count?:number};

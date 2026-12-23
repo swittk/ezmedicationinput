@@ -1857,6 +1857,10 @@ function formatAsNeededThai(
   // administration material, make the PRN clause explicit ("... ใช้เมื่อปวด").
   // If the administration verb itself is immediately followed by the condition,
   // omit the redundant ใช้ ("ทาเมื่อคัน", "ใช้เมื่อปวด").
+  // The ordinary “use when [nominal]” form also expresses a bare PRN.
+  // Keep a selected finite IF distinct without guessing from its wording.
+  if (reason && clause.prn.reasons?.length && clause.prn.reasons.every(r => !!r.predicate))
+    return `${lead}จำเป็น หาก${reason}`;
   return reason ? `${lead}${reason}` : `${lead}จำเป็น`;
 }
 

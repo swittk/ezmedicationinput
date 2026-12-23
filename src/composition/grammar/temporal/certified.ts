@@ -91,7 +91,8 @@ const sources=[...positions,weekdaySource,hourSource,meridiemSource,...governors
 export const positiveCardinal=numberSource.port;
 const hour=hourSource.port,meridiem=meridiemSource.port,barePeriod=periodSource.port,unit=unitSource.port,number=numberSource.port,
  every=everySource.port,times=timesSource.port,exactCount=exactSource.port;
-export const measuredDuration=boundedPort<DurationFacet,TimeValue>("time.measured-period",durationLayout);
+import {measuredDuration} from "./period-port";
+export {measuredDuration} from "./period-port";
 export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:period,precision});
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});
 export type TimedFrontier=MeasuredFrontier;

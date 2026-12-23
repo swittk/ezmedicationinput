@@ -329,7 +329,7 @@ const MEASUREMENT_CHANGE = new RegExp(
   String.raw`^(.+?)\s+${conditionLexicon.changeLead}\s*${NUMBER}\s*${MEASUREMENT_UNIT}$`, "iu"
 );
 const OBSERVATION_WINDOW = new RegExp(
-  String.raw`^(.+?)\s+${conditionLexicon.observationLead}\s+${NUMBER}\s*${conditionLexicon.observationUnits}$`, "iu"
+  String.raw`^(.+?)\s+(?:${conditionLexicon.observationLeadWords.join("|")})\s+${NUMBER}\s*${conditionLexicon.observationUnits}$`, "iu"
 );
 const ALTERNATE_CUE = new RegExp(conditionLexicon.alternative, "iu");
 

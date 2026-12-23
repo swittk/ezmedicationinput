@@ -1,6 +1,6 @@
 import {boundedPort,deriveUnary,literal,oneOf,slot} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
-import {clinicalFindingPort} from "../finding";
+import {reasonOperand} from "./observation-ports";
 import {connectivePort} from "../program/markers";
 import {governedSuffix,type OvertLicense,type SuffixOperator} from "../coordination/governed-suffix";
 import type {Indication} from "./meaning";
@@ -15,7 +15,7 @@ const spine=governedSuffix("indication.reason-series",item,marker,(l,m,r)=>({...
  * another medication before their authored right boundary. */
 export function coordinatedReasons(marked:Port<{},Indication>,out:Port<{before:boolean},Indication>){return [
  deriveUnary({id:"indication.marked-operand",input:marked,out:item,assign:{licensed:literal(true)},selectedInputs:"left",realize:(_f,x)=>x.value}),
- deriveUnary({id:"indication.bare-operand",input:clinicalFindingPort,out:item,assign:{licensed:literal(false)},selectedInputs:"left",
+ deriveUnary({id:"indication.bare-operand",input:reasonOperand,out:item,assign:{licensed:literal(false)},selectedInputs:"left",
   realize:(_f,x)=>({range:x.value.range,finding:x.value,inherited:true as const})}),
  deriveUnary({id:"indication.coordinating-operator",input:connectivePort,out:marker,requires:[isOneOf(slot(connectivePort,"kind"),"and","or")],
   assign:{requiresOvert:literal(false)},selectedInputs:"left",realize:(_f,c)=>c.value}),

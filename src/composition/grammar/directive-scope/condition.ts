@@ -1,3 +1,6 @@
+import {is} from "../../kernel";
+import {slot} from "../../bounded";
+import {observedFinding,measuredConditional} from "../indication/observation-ports";
 import {requiresComplement} from "../../kernel";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type TextRange, type MedicationCondition } from "../../../types";
 import {clinicalFindingPort,findingLayout,type Finding,type FindingFacet} from "../finding";
@@ -15,14 +18,17 @@ import {sourceOccurrence} from "../../original-source";
 
 
 export interface Lead { readonly relation: AdviceRelation; readonly range: TextRange; readonly restrictive?: true }
-export interface LeadFacet {readonly relation:AdviceRelation.If|AdviceRelation.Unless}
-export interface GuardFacet extends LeadFacet,FindingFacet {}
+export interface LeadFacet {readonly restrictive:boolean;readonly relation:AdviceRelation.If|AdviceRelation.Unless}
+export interface GuardFacet extends Pick<LeadFacet,"relation">,FindingFacet {}
 const relation=oneOf(AdviceRelation.If,AdviceRelation.Unless),{known,source}=findingLayout;
 export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>("directive-scope.guard",{relation,known,source});
 /** The live result contains only a finite relation/state class and the
  * authenticated original predicate occurrence. Code, wording, span and
  * observation payload can be recovered only from the selected daughters. */
 function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<FindingFacet,Finding>>) {return [
+  deriveBinary({id:"indication.observed-condition",left:conditionLeadPort,right:observedFinding,out:measuredConditional,
+    leftRequires:[is(slot(conditionLeadPort,"relation"),AdviceRelation.If),is(slot(conditionLeadPort,"restrictive"),false)],
+    assign:{},selectedInputs:"both",realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},conditional:true as const,finding:r.value})}),
   deriveUnary({id:"finding.original",selectedInputs:"left",input:findingPort,out:clinicalFindingPort,assign:{known:fromLeft("known"),source:fromLeft("source")},realize:(_f,n)=>n.value}),
   deriveBinary({id:"directive-scope.condition",left:conditionLeadPort,right:clinicalFindingPort,out:guardPort,
     assign:{relation:fromLeft("relation"),known:fromRight("known"),source:fromRight("source")},

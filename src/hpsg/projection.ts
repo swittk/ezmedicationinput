@@ -608,6 +608,8 @@ function projectPrnToState(prn: NonNullable<HpsgSign["synsem"]["valence"]["prn"]
     state.asNeededReasonTriggerPhase = prn.triggerPhase;
   }
   if (prn.reasons?.length) {
+    for (const reason of prn.reasons) if (reason.selectedPredicate && reason.lookupRequest)
+      (state.prnReasonPredicates ??= new Map()).set(reason.lookupRequest,reason.selectedPredicate);
     for (const reason of prn.reasons) if (reason.conjuncts && reason.lookupRequest &&
         !state.prnReasonConjunctions?.has(reason.lookupRequest))
       (state.prnReasonConjunctions ??= new Map()).set(reason.lookupRequest, { members: reason.conjuncts,selectedConjunction:reason.selectedConjunction });

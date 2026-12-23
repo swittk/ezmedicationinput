@@ -6,10 +6,12 @@ export interface Indication {readonly range:TextRange;readonly phase?:"onset";re
  readonly adjustment?:HpsgInstructionDirective;readonly finding?:Finding;readonly next?:Indication;readonly join?:"or"|"and";readonly inherited?:true}
 export function realizeIndication(first:Indication):HpsgPrnFeature{
  const requests:PrnReasonLookupRequest[]=[],reasons:NonNullable<HpsgPrnFeature["reasons"]>=[];
+ let observedFrequency:TextRange|undefined,conditional:boolean|undefined;
  let phase:"onset"|undefined,joint:PrnReasonLookupRequest[]|undefined,leaves:AdviceArgument[]|undefined;
  for(let p:Indication|undefined=first;p;p=p.next){
-   if(!p.inherited)phase=p.phase;
+   if(!p.inherited){phase=p.phase;conditional=p.conditional;}
    const f=p.finding;if(!f)continue;
+   if(f.observation)observedFrequency??=f.observation;
    const text=f.argument.text,request:PrnReasonLookupRequest={originalText:text,text,normalized:f.normalized,canonical:f.normalized,
      range:f.range,inputText:f.input,sourceText:text,isProbe:false,...(phase?{triggerPhase:phase}:{})};
    if(p.join==="and"){(joint??=[]).push(request);(leaves??=[]).push(f.argument);continue;}
@@ -19,9 +21,9 @@ export function realizeIndication(first:Indication):HpsgPrnFeature{
        triggerPhase:joint.every(j=>j.triggerPhase==="onset")?"onset" as const:undefined};
      requests.push(phrase);reasons.push({text,lookupRequest:phrase,triggerPhase:phrase.triggerPhase,conjuncts:joint,
        selectedConjunction:{operator:"all",operands:leaves!,text,span:range}});joint=undefined;leaves=undefined;
-   }else {requests.push(request);reasons.push({text,lookupRequest:request,...(phase?{triggerPhase:phase}:{})});}
+   }else {requests.push(request);reasons.push({text,lookupRequest:request,...(f.observation?{observed:true as const,...(conditional&&!f.explicitNominal?{selectedPredicate:f.argument}:{})}:{}),...(phase?{triggerPhase:phase}:{})});}
  }
- return {enabled:true,sourceRange:first.range,...(first.conditional?{conditional:true}:{}),
+ return {enabled:true,sourceRange:first.range,...(observedFrequency?{observedFrequency}:{}),...(first.conditional?{conditional:true}:{}),
    ...(reasons.length?{reasonText:reasons[0].text,lookupRequests:requests,reasons,
      ...(requests.length===1?{lookupRequest:requests[0]}:{}),
      ...(reasons.every(r=>r.triggerPhase==="onset")?{triggerPhase:"onset" as const}:{})}:{})};

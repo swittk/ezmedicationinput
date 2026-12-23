@@ -10,6 +10,7 @@ import { getRelationLocaleSuggestionLexemes } from "../relation-terminology";
 import { LexToken } from "./token-types";
 import lexicalSource from "../hpsg/lexical-classes.json";
 import { setMedicationScriptBoundaries,intlMedicationWordSegmenter,type MedicationSurfaceSegmenter } from "./surface-segmenter";
+import {THAI_PHRASES} from "./locales/th-lexical-tables";
 import { applyEnglishLocaleLexicon, englishScriptBoundary } from "./locales/en";
 import {
   applyThaiLocaleLexicon,
@@ -57,6 +58,8 @@ export interface PeriodMultiplierTerm {readonly words:readonly string[];readonly
 export interface MedicationLexerLocalePack {
   treatmentCycle?:TreatmentCycleLexicon;
   readonly periodMultipliers?:readonly PeriodMultiplierTerm[];
+  /** Original distributive-period words which may remain separate tokens in mixed-language text. */
+  readonly distributivePeriodForms?:readonly (readonly string[])[];
   monthlyCalendar?: MonthlyCalendarLexicon;
   /** A registered script can delimit adjacent words without an ICU segmenter. */
   scriptBoundary?: RegExp;
@@ -120,6 +123,7 @@ function installLexer(pack:MedicationLexerLocalePack,replacing:boolean):void {
   const scriptBoundary = "scriptBoundary" in pack ? pack.scriptBoundary : previous?.scriptBoundary;
   LOCALE_PACKS.set(locale, { ...pack, locale, scriptBoundary,
     treatmentCycle:"treatmentCycle" in pack?pack.treatmentCycle:previous?.treatmentCycle,
+    distributivePeriodForms:"distributivePeriodForms" in pack?pack.distributivePeriodForms:previous?.distributivePeriodForms,
     periodMultipliers:"periodMultipliers" in pack?pack.periodMultipliers:previous?.periodMultipliers,
     monthlyCalendar:"monthlyCalendar" in pack?pack.monthlyCalendar:previous?.monthlyCalendar,
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
@@ -212,6 +216,7 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 // Stock clinical notes and editable unresolved source may mix these two
 // terminologies. Both packs license the same original terms; external packs
 // retain their own declared vocabulary.
+const originalDistributiveForms=THAI_PHRASES.filter(r=>r.distributivePeriod).map(r=>r.parts);
 const stockCycle:TreatmentCycleLexicon={perDomain:[["per"],["in","each"],["ต่อ"],["ใน","แต่ละ"]],strictExcess:[["more","than"],["longer","than"],["เกิน"]],dayHeads:[
  ...[["cycle","day"],["cycle","days"],["on","cycle","day"],["on","cycle","days"],["วัน","ที่","ของ","รอบ"]].map(words=>({words,self:true})),
  ...[["on","day"],["on","days"],["วัน","ที่"],["ใช้","ใน","วัน","ที่"]].map(words=>({words,self:false})),
@@ -226,7 +231,7 @@ const stockCycle:TreatmentCycleLexicon={perDomain:[["per"],["in","each"],["ต�
  countIntroducers:[["รวม"],["จำนวน"]],selfReference:[["this","schedule"],["this","regimen"],["this","course"],["แผนการ","ใช้","ยา","นี้"]],
  inclusiveCountTails:[["total"],["total",",","including","the","first","cycle"],["นับ","รวม","รอบ","แรก"]]};
 registerMedicationLexerLocalePack({
-  locale: "en",treatmentCycle:stockCycle,periodMultipliers:[
+  locale: "en",treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:[
     ...lexicalSource.alternateIntervalQuantities.map(w=>({words:[w],scope:"governed" as const,multiplier:2})),
     ...lexicalSource.alternateIntervalLeads.map(w=>({words:[w],scope:"standalone" as const,multiplier:2}))
   ], monthlyCalendar:{
@@ -236,7 +241,7 @@ registerMedicationLexerLocalePack({
 });
 
 registerMedicationLexerLocalePack({
-  locale: "th",treatmentCycle:stockCycle,periodMultipliers:lexicalSource.alternateEventCadences
+  locale: "th",treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:lexicalSource.alternateEventCadences
     .filter(r=>lexicalSource.everyIntervalTokens.indexOf(r.parts[0])<0).map(r=>({words:r.parts,scope:"standalone",
       multiplier:r.period,position:{when:EventTiming[r.when as keyof typeof EventTiming],unit:r.periodUnit as FhirPeriodUnit}})),monthlyCalendar:{
     dayHeads:[["วัน","ที่"],["วันที่"]],monthFrames:[["ของ","ทุกเดือน"],["ทุกเดือน"],["ของ","แต่ละ","เดือน"]],

@@ -483,7 +483,8 @@ export const MAXIMUM_COUNT_LEAD_SEQUENCES = (source.maximumCountLeadSequences ??
 export const MAXIMUM_COUNT_LEAD_FIRST_TOKENS = new Set(
   MAXIMUM_COUNT_LEAD_SEQUENCES.map((parts) => parts[0]).filter(Boolean)
 );
-export const OBSERVATION_PERIOD_LEAD = new RegExp("^(?:" + source.medicationConditionLexicon.observationLead + ")$", "iu");
+export const OBSERVATION_PERIOD_LEAD_WORDS=source.medicationConditionLexicon.observationLeadWords;
+export const OBSERVATION_PERIOD_LEAD = new RegExp("^(?:" + OBSERVATION_PERIOD_LEAD_WORDS.join("|") + ")$", "iu");
 export const OBSERVATION_PERIOD_MODIFIERS = source.observationPeriodModifiers;
 export const OBSERVATION_EPISODE_WORDS = setOf(source.observationEpisodeWords);
 export const OCCURRENCE_COUNT_WORDS = setOf(source.occurrenceCountWords ?? []);

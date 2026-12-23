@@ -85,7 +85,7 @@ const scopedMaximum=boundedPort<{basis:Denominator["basis"];sort:Sort;precision:
  * medicine quantity. The original bound and its witnesses are not re-read. */
 export const occurrenceCeiling=boundedPort<{scope:"total"|"period"},TimeValue>("bound.selected-occurrence-ceiling",{scope:oneOf("total","period")});
 const civilRolling=boundedPort<{},BoundPeriod>("bound.rolling-calendar-window",{});
-const denominator=boundedPort<Record<never,never>,{n:number;unit:FhirPeriodUnit;source:Source}>("bound.per-period",{});
+import {originalDenominator as denominator} from "./period-port";
 function through(a:Source,b:Source):Source{const range={start:a.range.start,end:b.range.end};
  return {...a,last:b.last,range,text:a.input.slice(range.start,range.end)};}
 function receipt(h:Source,quant:Quantity,s:HpsgScheduleFeature,argument:Partial<AdviceArgument>,end=quant.source):TimeValue{

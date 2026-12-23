@@ -492,6 +492,8 @@ export interface HpsgPrnFeature {
     nominalState?: true;
     /** This operand owns an observed count, even in a list of alternatives. */
     observed?: true;
+    /** Predicate contributed by this original, quantified IF reason only. */
+    selectedPredicate?: import("../types").AdviceArgument;
     /** The selected symptoms are jointly required by one indication. */
     conjuncts?: PrnReasonLookupRequest[];
     /** Actual original coordinated finding, independent of any resolved display wording. */

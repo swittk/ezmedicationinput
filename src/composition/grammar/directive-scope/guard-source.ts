@@ -26,13 +26,13 @@ export function registeredGuardHeads(locale:string){
  const language=medicationConditionLexicalFeatures(locale),rows=finiteConditionGuardSurfaces(language);
  const prefix=getInstructionActionLocaleAdapter(locale)?.affirmativeAlternativePrefix?.trim();
  const variants=(rows??[]).map(r=>({...r,relation:r.marker==="unless"?AdviceRelation.Unless:AdviceRelation.If,
-   spellingMode:r.optionalSpaces?"optional-whitespace" as const:"fold-whitespace" as const,requiredGap:!!r.english&&r.marker==="if"}));
+   restrictive:r.marker==="only-if",spellingMode:r.optionalSpaces?"optional-whitespace" as const:"fold-whitespace" as const,requiredGap:!!r.english&&r.marker==="if"}));
  const heads=vocabulary(variants,r=>r.optionalSpaces?[r.text,r.text.replace(/ /g,"")]:[r.text],locale);
  const consequent=vocabulary(prefix?[prefix]:[],text=>[text],locale);
  type Physical=ReturnType<typeof sourceOccurrence>;
  const conditionLeadPort=boundedPort<LeadFacet,Lead>("directive-scope.condition-lead",{
-   relation:oneOf(AdviceRelation.If,AdviceRelation.Unless)
- },declaredLexical<typeof heads,LeadFacet,Physical,Lead>(heads,{relation:lexRead("row","row","relation")},
+   relation:oneOf(AdviceRelation.If,AdviceRelation.Unless),restrictive:oneOf(false,true)
+ },declaredLexical<typeof heads,LeadFacet,Physical,Lead>(heads,{relation:lexRead("row","row","relation"),restrictive:lexRead("row","row","restrictive")},
    {realize:({match,source})=>({relation:match.row.row.relation,range:source.range,
      ...(match.row.row.marker==="only-if"?{restrictive:true as const}:{})})},
    {source:"occurrence",spelling:literalSpelling({text:["row","text"],mode:{field:["row","spellingMode"]},caseFold:true,
