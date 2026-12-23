@@ -869,7 +869,8 @@ describe("procedural instruction graph", () => {
     } };
     for (const [source, relation, dose] of [
       ["หมุนวนขวดหลังใช้", "after", false],
-      ["Take 2 tablets at 22:00. Twirl bottle before use.", "before", true]
+      ["Take 2 tablets at 22:00. Twirl bottle before use.", "before", true],
+      ["Twirl bottle before use. Take 2 tablets at 22:00.", "before", true]
     ] as const) {
       const parsed = parsePublicSig(source, options);
       const when = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };

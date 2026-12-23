@@ -29,7 +29,7 @@ import { methodlessScheduledDose, closedSignedSequencePair, ownsOpenMeasuredAmou
 import { JoinedVector, SourceCursor, sourceLast, phaseArray, phaseSequences, type PhaseList, phasePrefixes, foldPhaseRow, nativeSourceMeaning, type SourceVector, type SourceToken, type JoinedCoverage, joinedTokens, joinedCoverage,
   isStrictlyAscending, motherSources, materialize, nativeSourceIdentity } from "./source-history";
 import { ArgumentEvidenceIndex, EvidenceHistory, evidenceAt, evidenceLength } from "./evidence-history";
-import { refineSelectedEvent, mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, selectedPreparationArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, ownsClockAlternative, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, owesSelectedMeasuredNominal, measuredMaterialReapplication, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
+import { refineSelectedEvent, selectedUndosedContainer, mealCounselAction, sameMedicationMeal, permissiveAction, closedProcedureTimeFrame, selectedActionDoseArgument, selectedPreparationArgument, directPreparationNominal, selectedMaterialAdvice, standaloneWarningArguments, localSignedMeasure, ownsClockAlternative, applicationSupportDaughters, inheritedOrderedEvents, selectedSiteOwnerView, appendIndependentSiteOwnerViews, selectedMeasuredAmountNominal, owesSelectedMeasuredNominal, measuredMaterialReapplication, selectedDoseObjectEnd, coveredDoseComplementEnd, typedMeasuredSiteArgument, retainsExplicitProcedureNominalRoute, type SelectedSiteOwnerView } from "./action-binding";
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { medicationLimit } from "./condition-source";
 import { signedAdministrationClocks } from "./signed-clock-support";
@@ -20974,8 +20974,8 @@ function completeAffirmedPreparation(sign: HpsgSign): boolean {
       s.head.schedule && s.head.schedule.attachmentClass !== "procedure" || !actions?.length) return false;
   for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
-    if ((action.predicate.semanticClass !== "prepare" && action.predicate.semanticClass !== "prepare_device") ||
-        action.polarity === AdvicePolarity.Negate ||
+    if ((action.predicate.semanticClass !== "prepare" && action.predicate.semanticClass !== "prepare_device" &&
+        !selectedUndosedContainer(action)) || action.polarity === AdvicePolarity.Negate ||
         action.modality || action.force === AdviceForce.Warning || action.force === AdviceForce.Caution) return false;
   }
   return true;

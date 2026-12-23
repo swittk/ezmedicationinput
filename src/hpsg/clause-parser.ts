@@ -73,7 +73,7 @@ import { hardConditionDelimiter } from "./condition-source";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule, isInstructionSeparator } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
-import { selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
+import { selectedUndosedContainer, selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, previousTimeConcept } from "./lexical-classes";
 import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, preposedActivityRelation, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
 import { clockAlternativeSelection, selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
@@ -29637,8 +29637,9 @@ function offerClosedProcedureSequence(context: HpsgClauseContext, starts: Lexica
     for (const { sign } of starts[from] ?? []) {
       if (!sign || sign.span.end > limit || sign.synsem.head.schedule ||
           selectedElapsed && sign.span.end < selectedElapsed.span.end) continue;
-      const preparer = !predicate && !leaves.length &&
-        sign.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "prepare" &&
+      const initial = sign.synsem.valence.instructionActions?.[0];
+      const preparer = !predicate && !leaves.length && initial &&
+        (initial.predicate.semanticClass === "prepare" || selectedUndosedContainer(initial)) &&
         selectedFiniteRecommendation(sign, context);
       if (preparer)
         visitLocalProcedureActivity(context, starts, sign, at => {

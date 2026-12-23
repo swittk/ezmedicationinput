@@ -647,6 +647,16 @@ export function selectedLexicalActionDefinition(frame: AdviceFrame): MedicationI
   return actionLexicalValences.get(selectedActionOrigin(frame))?.definition;
 }
 
+/** A provider selected a real, unmeasured Container on a procedure
+ * that cannot define an independent medication administration. */
+export function selectedUndosedContainer(frame: AdviceFrame): boolean {
+  const first = frame.args[0];
+  if (first?.role !== AdviceArgumentRole.Container || !first.span || !(first.conceptId || first.coding?.code)) return false;
+  const head = selectedLexicalActionDefinition(frame);
+  return !!head?.procedural && head.argumentParser === "container-activity" && !head.primaryAdministrationHead &&
+    !head.administrationMethod && !head.definesDose && !head.acceptsAmount;
+}
+
 /** A quantified Event can be bounded without a For governor.
  * The bare duration must follow that actual Event on this Repeat. */
 function eventCourseAt(frame: AdviceFrame, index: number): boolean {
