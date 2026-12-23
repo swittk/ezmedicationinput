@@ -1821,6 +1821,9 @@ export interface MedicationDateResolver {
   calendarYearFromIsoYear?(isoYear: number): number | undefined;
 }
 
+/** Terminology maps and their nested entries are immutable by contract. To
+ * change terms, provide a replacement map; registered providers are replaced
+ * through registration. Parsing does not scan catalogs to detect mutations. */
 export interface ParseOptions extends FormatOptions {
   /**
    * Optional medication context that assists with default unit inference.

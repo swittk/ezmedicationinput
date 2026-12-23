@@ -386,13 +386,16 @@ function argumentWordingForState(state: ParserState) {
 
 export function clauseProjectionPresentation(options?: ParseOptions, state?: ParserState): HpsgProjectionPresentation {
   const argumentWording = state ? argumentWordingForState(state) : selectedArgumentPresenter();
+  // The unlocalized display field uses the registered default presentation,
+  // not the input language. Language-specific labels use their explicit locale.
+  const defaultDisplayLocale=resolveSigLocalization()!.locale;
   return {
     renderOpaqueInstructionScope: (instruction, owner, argument, conditions, explicitProhibition, scope) =>
       renderOpaqueInstructionScope(instruction, argumentWording.frame(owner), argumentWording.argument(argument),
         conditions?.map(condition => condition.predicate ? {
           ...condition, predicate: argumentWording.condition(condition.predicate)
         } : condition), explicitProhibition, scope),
-    renderSelectedInstruction: (frame: AdviceFrame, locale = "en", useAdviceWording = true) =>
+    renderSelectedInstruction: (frame: AdviceFrame, locale = defaultDisplayLocale, useAdviceWording = true) =>
       realizeSelectedInstructionAction(argumentWording.frame(frame), locale, undefined, useAdviceWording),
     renderSelectedAdvice: (frame: AdviceFrame, argumentLabel?: string) => {
       const selected = argumentWording.frame(frame);
@@ -400,8 +403,8 @@ export function clauseProjectionPresentation(options?: ParseOptions, state?: Par
       // argument list. Let the selected Action renderer realize its valence.
       if (argumentLabel === undefined && selected.args.some(a => a.role === "amount" && a.quantity) &&
           selected.args.some(a => a.role === "time"))
-        return realizeSelectedInstructionAction(selected, "en");
-      return realizeAdviceFramesText([selected], "en", argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel });
+        return realizeSelectedInstructionAction(selected, defaultDisplayLocale);
+      return realizeAdviceFramesText([selected], defaultDisplayLocale, argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel });
     },
     localizeSelectedSource: (text: string) => withMedicationSourceI18n(text, undefined, true),
     renderSelectedTime: (argument, locale) => {
@@ -409,9 +412,9 @@ export function clauseProjectionPresentation(options?: ParseOptions, state?: Par
       return realizeTimeArgument({ locale, selectedTime: selected, timeRelation: selected.relation,
         time: translatedArgument(selected, locale) });
     },
-    renderDefaultAccompaniment: (frame: AdviceFrame) => defaultAccompanimentWording(argumentWording.frame(frame), "en"),
+    renderDefaultAccompaniment: (frame: AdviceFrame) => defaultAccompanimentWording(argumentWording.frame(frame), defaultDisplayLocale),
     renderSelectedModality: (text: string, frame: AdviceFrame) =>
-      getInstructionActionLocaleAdapter("en").applyPositiveModality(text, argumentWording.frame(frame)),
+      getInstructionActionLocaleAdapter(defaultDisplayLocale).applyPositiveModality(text, argumentWording.frame(frame)),
     renderUnresolvedCycle: (reason: string) => formatCycleScheduleWarning(reason,
       resolveCourseLanguage(options?.locale, options?.i18n, resolveSigLocalization(options?.locale, options?.i18n)))
   };

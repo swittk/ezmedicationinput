@@ -8,7 +8,7 @@ import {certifiedAnatomyGrammar} from "./grammar/anatomy/certified";
 import {inferMedicationLocale} from "../locale-detection";
 import {providerRevision} from "../native-callbacks";
 import type {ParseOptions} from "../types";
-import {catalogSnapshot} from "./catalog-snapshot";
+import {medicationGrammarFamilies} from "./language-families";
 import {originalReceipts} from "./registered-source";
 import {assertOriginalLexicalSources} from "./source-certificate";
 import {compileBoundedGrammar} from "./bounded";
@@ -46,43 +46,46 @@ function compileInstallation(families: readonly GrammarFamily[], roots?:Grammar[
     return {...grammar.parse(context.limit,facts,roots,context.tokens,context),sourceCertificate};
   };
 }
-/** One compiled registry per combination of actual terminology sources. The
- * weak keys are catalog objects, never the input SIG or emitted values. */
-export function install(declarations:readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]){
+/** The published grammar and every explicitly registered language share this
+ * compile/admit/realize path. Catalog identity is the revision contract; a warm
+ * parse never serializes/checksums/freezes/enumerates configuration content. */
+export function install(declarations:readonly GrammarFamily[],roots?:Grammar["lexicalPorts"],
+  getExtensions?:(locale:string)=>readonly GrammarFamily[]){
   const stock=compileInstallation(declarations,roots);
-  const configured=declarations.filter(f=>f.configured);
+  const configured=declarations.some(f=>f.configured);
   const expose=(select:typeof stock)=>Object.assign((ctx:CompositionSourceContext)=>select(ctx),{
     withSourceCertificate:(ctx:CompositionSourceContext)=>select(ctx,true)});
-  if(!configured.length)return expose(stock);
+  if(!configured&&!getExtensions)return expose(stock);
   type Cache={byCatalog:WeakMap<object,Cache>;parse?:typeof stock};
-  const root:Cache={byCatalog:new WeakMap()},absent={};
-  const useLocale=configured.some(f=>f.configured!.byLocale);
-  let locales=new Map<string,Cache>(),revision=providerRevision;
+  const absent={},newCache=():Cache=>({byCatalog:new WeakMap()});
+  const useLocale=!!getExtensions||declarations.some(f=>f.configured?.byLocale);
+  type Env={all:readonly GrammarFamily[];keys:readonly(keyof ParseOptions)[];root:Cache};
+  const envs=new Map<string,Env>();let revision=providerRevision;
   return expose((ctx:CompositionSourceContext,withProof=false)=>{
-    const opts=ctx.options;
-    let cursor=root,resolved:ParseOptions|undefined;
-    if(useLocale){
-      if(revision!==providerRevision){revision=providerRevision;locales=new Map();}
-      const locale=opts?.locale??inferMedicationLocale(ctx.state.input)??"en";
-      let entry=locales.get(locale);if(!entry)locales.set(locale,entry={byCatalog:new WeakMap()});
-      cursor=entry;resolved={...opts,locale};
+    if(revision!==providerRevision){revision=providerRevision;envs.clear();}
+    const opts=ctx.options,locale=useLocale?(opts?.locale??inferMedicationLocale(ctx.state.input)):"";
+    let env=envs.get(locale);
+    if(!env){
+      const extra=getExtensions?.(locale),all=extra?.length?[...declarations,...extra]:declarations;
+      const keys=new Set<keyof ParseOptions>();for(const f of all)for(const key of f.configured?.catalogKeys??[])keys.add(key);
+      env={all,keys:[...keys],root:newCache()};envs.set(locale,env);
     }
-    for(const family of configured)for(const key of family.configured!.catalogKeys){
-      const ref=opts?.[key];
-      if(ref!==undefined && (ref===null || typeof ref!=="object"))throw TypeError("The configured lexical catalog must be an object: "+key);
-      const id=ref===undefined?absent:catalogSnapshot(ref);
-      if(ref!==undefined){
-        if(!resolved)resolved={...opts};
-        Object.defineProperty(resolved,key,{value:id,configurable:true,enumerable:true});
-      }
-      let next=cursor.byCatalog.get(id);
-      if(!next){next={byCatalog:new WeakMap()};cursor.byCatalog.set(id,next);}
-      cursor=next;
+    let cursor=env.root;
+    for(const key of env.keys){
+      const id=opts?.[key]??absent;
+      let next=cursor.byCatalog.get(id as object);if(!next){next=newCache();cursor.byCatalog.set(id as object,next);}cursor=next;
     }
-    if(!resolved)return stock(ctx,withProof);
-    if(!cursor.parse)cursor.parse=compileInstallation(declarations.map(f=>
-      f.configured&&(f.configured.byLocale||f.configured.catalogKeys.some(key=>opts?.[key]!==undefined))?f.configured.using(resolved!):f),roots);
-    return cursor.parse({...ctx,options:resolved},withProof);
+    if(!cursor.parse){
+      const resolved=useLocale?{...opts,locale}:opts??{};
+      let changed=env.all!==declarations;
+      const families=env.all.map(f=>{
+        if(!f.configured||!(f.configured.byLocale||f.configured.catalogKeys.some(key=>opts?.[key]!==undefined)))return f;
+        changed=true;return f.configured.using(resolved);
+      });
+      cursor.parse=changed?compileInstallation(families,roots):stock;
+    }
+    const effectiveCtx=useLocale&&opts?.locale!==locale?{...ctx,options:{...opts,locale}}:ctx;
+    return cursor.parse(effectiveCtx,withProof);
   });
 }
-export const recognize = install(families,[completedUtterance]);
+export const recognize=install(families,[completedUtterance],medicationGrammarFamilies);

@@ -1,3 +1,5 @@
+export {registerMedicationGrammarFamilies} from "./composition/language-families";
+export type {GrammarFamily as MedicationGrammarFamily} from "./composition/family";
 import { selectedUtteranceClauseSigns, selectedUtteranceSourceMembers, memberSigns } from "./hpsg/utterance-model";
 import { normalizedPrnReasonText } from "./prn";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";

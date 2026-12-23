@@ -51,9 +51,9 @@ it("accepts registered long multi-token findings with the configured definition 
  expect(recognize(base).best(guardPort)).toBeUndefined();
  expect(recognize({...base,options}).best(guardPort)?.value.predicate.coding?.code).toBe("configured");
  const entry=options.symptomMap![custom];
- entry.aliases![0]="changed caller alias";entry.coding!.code="revised";
+ const revised={...options,symptomMap:{...options.symptomMap,[custom]:{...entry,aliases:["changed caller alias"],coding:{...entry.coding!,code:"revised"}}}};
  for(const [label,code] of [["if changed caller alias","revised"],["if custom extended ocular irritation",undefined],["if "+custom,"revised"]] as const){
-   const tokens=tokenize(label,options),ctx={state:new ParserState(label,tokens),tokens,limit:tokens.length,dateSpans:[],options};
+   const tokens=tokenize(label,revised),ctx={state:new ParserState(label,tokens),tokens,limit:tokens.length,dateSpans:[],options:revised};
    expect(recognize(ctx).best(guardPort)?.value.predicate.coding?.code).toBe(code);
  }
  expect(family).not.toBe(certifiedDirectiveGrammar);

@@ -1498,10 +1498,6 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
 export function lexInput(input: string, options?: ParseOptions): LexToken[] {
   const inputOptions=options;
   const locale = inferMedicationLocale(input, options?.locale ?? "en");
-  // The catalog is immutable for this parse; bounded compound unit lookups
-  // in locale expansion and final source annotation use the same trie.
-  if(options?.unitMap&&!Object.isFrozen(options.unitMap))
-    options={...options,unitMap:Object.freeze({...options.unitMap})};
   const surfaces = scanSurfaceTokens(input);
   const output: LexToken[] = [];
   let parentheses: { surface: number; token: number }[] | undefined;
