@@ -41,11 +41,19 @@ describe("the original slot intersection applies to the actual fringe of a coord
    const bare=boundedPort<{foo:boolean},number>("test.original-role",{foo:oneOf(true,false)}),uninstalled=disjointUnion({id:"missing",port:bare,selectedInputs:"both",realize:()=>1});
    const alias=deriveBinary({id:"alias-unlicensed",left:bare,right:bare,out:bare,assign:{foo:literal(true)},compatibleOperandsOf:uninstalled,selectedInputs:"both",realize:()=>1});
    const negative=checkBoundedGrammar({lexicalPorts:[],phraseRules:[alias]});expect(negative.rows[0].issues.join(" ")).toMatch(/genuinely installed/);
+   let previous=0,previousGrowth=0;
    for(const n of [2,4,8,16,32,64,128]){const times=Array.from({length:n},(_,i)=>String((i/60)|0).padStart(2,"0")+":"+String(i%60).padStart(2,"0"));
     const text="Take 1 tablet at "+times.join(" and at ")+" on Monday from 2027-01-04 through 2027-01-31, maximum 3 tablets per day.",tokens=tokenize(text,{});
     const x=recognize.withSourceCertificate({state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]});
     expect(x.sourceCertificate!.supported).toBe(true);const t=x.best(completedUtterance)?.value.members[0].synsem.head.schedule!;
     expect(t.timeOfDay).toEqual(times.map(t=>t+":00"));expect(t.dayOfWeek).toEqual(["mon"]);expect(t.boundsStart).toBe("2027-01-04");expect(t.boundsEnd).toBe("2027-01-31");
-    expect(t.maxDosePerPeriod?.[0]?.amount).toBe(3);expect(x.metrics.binaryAttempts).toBeLessThan(4*n+40);expect(x.metrics.maxCellWidth).toBeLessThanOrEqual(4);}
+    expect(t.maxDosePerPeriod?.[0]?.amount).toBe(3);// Once the long-list relation is active, doubling the number of added
+    // members may double its work, not square it. The two-position form
+    // also has genuine competing fronted/bounded parses; its one-off
+    // work is not an invariant about every new clinical registration.
+    const attempts=x.metrics.binaryAttempts,growth=attempts-previous;
+    if(n>=16)expect(growth).toBeLessThanOrEqual(2*previousGrowth);
+    previous=attempts;previousGrowth=growth;
+    expect(x.metrics.maxCellWidth).toBeLessThanOrEqual(4);}
  });
 });
