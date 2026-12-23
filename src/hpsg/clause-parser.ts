@@ -9938,9 +9938,13 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
       coordinated.coordination === "conjunction";
     recipient = reading?.end === stop ? reading.assemble() : written
       ? nominatedBareMeasured(context, starts, edge.span.end, stop) : undefined;
-    if (!recipient && vehicle && (exterior || terminalDelimiter(edge)))
-      recipient = measuredPhaseDomains({ ...context, limit: stop }, starts, UTTERANCE_RULE, UNIFY_ADJACENT,
-        edge.span.end)?.product ?? originalRoutedAdministration(context, starts, edge.span.end, stop);
+    // A routed sentence starts after a terminal. Across a written link
+    // the measured phase owns its relation to the prepared product.
+    if (!recipient && vehicle) {
+      if (exterior) recipient = measuredPhaseDomains({ ...context, limit: stop }, starts,
+        UTTERANCE_RULE, UNIFY_ADJACENT, edge.span.end)?.product;
+      else if (terminalDelimiter(edge)) recipient = originalRoutedAdministration(context, starts, edge.span.end, stop);
+    }
     const signed = !recipient && vehicle &&
       (terminalDelimiter(edge) || coordinated?.coordination === "conjunction" && !coordinated.implicit) &&
       sole(starts[edge.span.end], sign => sign.span.end === stop &&
