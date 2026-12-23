@@ -179,7 +179,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  const localStartCount=new Map<P,number>(),localRegionPopulation=new Set<P>();for(const p of ps){
    const rs=producers.get(p)??[];if(lex.has(p)||!rs.length)continue;
    if(rs.every(r=>r.atStart||r.fromBoundary||r.fromRegion))localRegionPopulation.add(p);
-   if(rs.every(r=>r.fromBoundary||r.atStart||r.fromRegion?.mode==="prefix"))
+   if(rs.every(r=>r.fromBoundary||r.atStart||r.fromRegion?.mode==="prefix"||r.fromRegion?.mode==="enclosedPrefix"))
      localStartCount.set(p,new Set(rs.map(r=>r.atStart?null:r.fromBoundary??r.fromRegion?.region)).size);
  }
  const cycle=new Set<string>(),color=new Map<P,number>(),path:P[]=[];
