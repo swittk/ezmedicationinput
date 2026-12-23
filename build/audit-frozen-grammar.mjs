@@ -1,0 +1,138 @@
+// Dev-only: follow symbol-resolved source references against frozen Git objects; never load the old parser.
+import ts from "typescript";
+import fs from "node:fs";
+import path from "node:path";
+import {execFileSync} from "node:child_process";
+const SHA="96516d7aadc814c2f303e5edddf2d40185f9ea83",dir=path.resolve(process.argv[2]??"."), out=process.argv[3],root="/ezmed-frozen-ref/";
+const git=(args,opts={})=>execFileSync("git",["-C",dir,...args],{maxBuffer:96<<20,...opts});
+const objects=git(["ls-tree","-r",SHA,"src"],{encoding:"utf8"}).trim().split("\n").map(line=>{const [info,file]=line.split("\t");return [info.split(" ")[2],file];}).filter(([,file])=>/\.(ts|json)$/.test(file));
+const batch=git(["cat-file","--batch"],{input:objects.map(([id])=>id).join("\n")+"\n"}),files=new Map();
+let at=0;for(const [,file] of objects){const nl=batch.indexOf(10,at),len=Number(batch.toString("utf8",at,nl).split(" ")[2]);files.set(root+file,batch.toString("utf8",nl+1,nl+1+len));at=nl+len+2;}
+const config={target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,moduleResolution:ts.ModuleResolutionKind.NodeJs,resolveJsonModule:true,noLib:true,types:[],skipLibCheck:true};
+const host=ts.createCompilerHost(config,true),dirs=new Set();for(const name of files.keys()){let p=path.dirname(name);while(!dirs.has(p)){dirs.add(p);if(p==="/")break;p=path.dirname(p);}}
+Object.assign(host,{readFile:n=>files.get(n),fileExists:n=>files.has(n),directoryExists:n=>dirs.has(n),realpath:x=>x,
+  getSourceFile:(n,t)=>files.has(n)?ts.createSourceFile(n,files.get(n),t,true,n.endsWith(".json")?ts.ScriptKind.JSON:ts.ScriptKind.TS):undefined});
+const program=ts.createProgram([...files.keys()].filter(n=>n.endsWith(".ts")),config,host),checker=program.getTypeChecker(),anchors=new Map(),bindings=new Map(),owners=new Map(),byShort=new Map();
+function anchor(n,scope){
+  if(!n.name)return;
+  const name=n.name.getText();
+  if(ts.isFunctionDeclaration(n)&&n.body || ts.isMethodDeclaration(n)&&n.body || ts.isGetAccessor(n)&&n.body || ts.isSetAccessor(n)&&n.body)
+    return [name,"callable"];
+  if(ts.isVariableDeclaration(n)&&n.initializer){
+    if(ts.isArrowFunction(n.initializer)||ts.isFunctionExpression(n.initializer)) return [name,"callable"];
+    if(!scope || ts.isObjectLiteralExpression(n.initializer)||ts.isArrayLiteralExpression(n.initializer))return [name,"data"];
+  }
+  if(ts.isPropertyAssignment(n)&&(ts.isArrowFunction(n.initializer)||ts.isFunctionExpression(n.initializer)))return [name,"callable"];
+  if(ts.isClassDeclaration(n))return [name,"class"];
+}
+function enlist(sf,n,scope){
+  if(ts.isTypeNode(n)||ts.isInterfaceDeclaration(n)||ts.isTypeAliasDeclaration(n)||ts.isImportDeclaration(n))return;
+  const pair=anchor(n,scope);let owner=scope;
+  if(pair){
+    const [name,kind]=pair,file=sf.fileName.slice(root.length),parent=scope?scope.split("#")[1]+".":"";
+    let id=file+"#"+parent+name;const line=sf.getLineAndCharacterOfPosition(n.getStart(sf)).line+1;
+    if(anchors.has(id))id+="@"+line;
+    const a={id,file,name,line,kind,children:[],edges:new Set(),uncertain:new Set()};anchors.set(id,a);owners.set(n,id);
+    if(n.name)bindings.set(n,id);if(n.initializer)bindings.set(n.initializer,id);
+    if(scope)anchors.get(scope).children.push(id);
+    const short=file+"#"+name;if(!byShort.has(short))byShort.set(short,[]);byShort.get(short).push(id);owner=id;
+  }
+  ts.forEachChild(n,c=>enlist(sf,c,owner));
+}
+for(const sf of program.getSourceFiles())if(sf.fileName.endsWith(".ts"))enlist(sf,sf,undefined);
+function declId(n){if(bindings.has(n))return bindings.get(n);if(n.parent&&bindings.has(n.parent))return bindings.get(n.parent);}
+function referenced(n){
+  let sym=checker.getSymbolAtLocation(n);if(!sym)return [];
+  if(sym.flags&ts.SymbolFlags.Alias)sym=checker.getAliasedSymbol(sym);
+  return (sym.declarations??[]).map(declId).filter(Boolean);
+}
+function scan(n,scope){
+  if(ts.isTypeNode(n)||ts.isInterfaceDeclaration(n)||ts.isTypeAliasDeclaration(n)||ts.isImportDeclaration(n))return;
+  const nested=owners.get(n);const parent=scope?anchors.get(scope):undefined;
+  if(nested){ // Registered object methods and callbacks are eligible, not necessarily called.
+    if(parent && (!ts.isFunctionDeclaration(n)&&!ts.isVariableDeclaration(n)||ts.isClassDeclaration(n)))parent.edges.add(nested);
+    scope=nested;
+  }
+  const a=anchors.get(scope);
+  if(a&&ts.isIdentifier(n)&&!(n.parent?.name===n&&!ts.isPropertyAccessExpression(n.parent))){
+    for(const id of referenced(n))if(a.id!==id)a.edges.add(id);
+  }
+  if(a&&ts.isCallExpression(n)){
+    const fn=n.expression,key=ts.isPropertyAccessExpression(fn)?fn.name:fn;
+    if(ts.isElementAccessExpression(fn)||(!referenced(key).length&&ts.isPropertyAccessExpression(fn)&&
+      /(?:apply|combine|match|prepare|register|provide|select|nominate|admit|classify|project|operate|construct|native|realize|compile|deduce|publish)/i.test(key.getText())))
+      a.uncertain.add(fn.getText().slice(0,135));
+  }
+  ts.forEachChild(n,c=>scan(c,scope));
+}
+for(const sf of program.getSourceFiles())if(sf.fileName.endsWith(".ts"))scan(sf,undefined);
+const seed=["src/hpsg/clause-parser.ts#parseHpsgClause","src/hpsg/chart.ts#parseHpsgChart","src/hpsg/clause-parser.ts#lexicalClosure",
+  "src/hpsg/clause-parser.ts#UNIFY_ADJACENT","src/hpsg/clause-parser.ts#UTTERANCE_RULE","src/hpsg/clause-parser.ts#LEXICAL_RULES","src/hpsg/clause-parser.ts#PHRASE_RULES",
+  "src/hpsg/constructions.ts#CONSTRUCTION_SCHEMAS","src/hpsg/unification.ts#combineSigns","src/hpsg/rules/phrase-registry.ts#installedClausePhrases"];
+const roots=seed.flatMap(v=>byShort.get(v)??[]),seen=new Map(roots.map(v=>[v,null])),queue=[...roots];
+for(let i=0;i<queue.length;i++){const id=queue[i];for(const to of anchors.get(id).edges)if(!seen.has(to)){seen.set(to,id);queue.push(to);}}
+// Source-table rows are semantic declarations in their own right, not implementation function names.
+const sfFor=p=>program.getSourceFile(root+p);
+const namedVar=(sf,name)=>{let result;function visit(n){if(ts.isVariableDeclaration(n)&&n.name.getText()===name)result=n;else ts.forEachChild(n,visit);}visit(sf);return result;};
+const schemasFile="src/hpsg/constructions.ts",oldParser="src/hpsg/clause-parser.ts",phraseReg="src/hpsg/rules/phrase-registry.ts";
+const orig=n=>n.getText().replace(/\s+/g," ").trim();
+function staticRow(parent,suffix,n,knowledge){
+  const id=parent+suffix,line=n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line+1,file=parent.split("#")[0];
+  anchors.set(id,{id,file,name:suffix,line,kind:"registered-source-row",children:[],edges:new Set(),uncertain:new Set(),knowledge});
+  if(seen.has(parent)&&!seen.has(id)){seen.set(id,parent);queue.push(id);}
+}
+// Stable IDs refer to the FROZEN declaration table, not to ordinals in the replacement engine.
+for(const [i,n] of namedVar(sfFor(schemasFile),"CONSTRUCTION_SCHEMAS").initializer.elements.entries()){
+  const row=Object.fromEntries(n.properties.map(p=>[p.name.getText(),orig(p.initializer)]));
+  staticRow(schemasFile+"#CONSTRUCTION_SCHEMAS","["+i+"]",n,row);
+}
+const lexDecl=namedVar(sfFor(oldParser),"LEXICAL_RULES");
+for(const n of lexDecl.initializer.elements)staticRow(oldParser+"#LEXICAL_RULES","["+orig(n).split("(")[0]+"]",n,{provider:orig(n)});
+const pnode=sfFor(phraseReg),ret=[];function collectReturns(n){if(ts.isReturnStatement(n)&&n.expression&&ts.isArrayLiteralExpression(n.expression))ret.push(...n.expression.elements);else ts.forEachChild(n,collectReturns);}collectReturns(pnode);
+for(const n of ret)staticRow(phraseReg+"#installedClausePhrases","["+orig(n).replace(/^core\./,"").split("(")[0]+"]",n,{provider:orig(n)});
+const extraOriginal={baseCondition:"CONDITION_RULE",procedureDurationExtension:"PROCEDURE_DURATION_RULE",optionalMealDash:"MEAL_PATTERN_RULE",optionalCalendarExclusion:"CALENDAR_EXCLUSION_RULE",optionalWeekdayComplement:"BOUND_WEEKDAY_COMPLEMENT_RULE"};
+// Dynamically installed declarations: cite their original registration/bindings, not the generated candidates.
+for(const [role,name] of Object.entries(extraOriginal)){const a=namedVar(sfFor(oldParser),name);
+  const file=a?oldParser:"src/hpsg/rules/instruction-rules.ts",n=a??namedVar(sfFor(file),name);
+  if(n)staticRow(oldParser+"#buildGrammar","["+name+"]",n,{declaredIn:file,registrationRole:role});}
+const entries=new Map(),invalid=[],duplicate=[];
+const ledger=path.join(dir,"docs/composition-migration");
+for(const file of fs.existsSync(ledger)?fs.readdirSync(ledger).filter(n=>n.endsWith(".jsonl")).sort():[]){
+  for(const [i,line] of fs.readFileSync(path.join(ledger,file),"utf8").split("\n").entries()){
+    if(!line.trim())continue;
+    let e;try{e=JSON.parse(line);}catch{invalid.push([file,i+1,"invalid JSON"]);continue;}
+    if(entries.has(e.id))duplicate.push(e.id);
+    if(!e.id||!Array.isArray(e.source)||!["covered","partial","discarded","unmigrated"].includes(e.status)||!e.constraint||!e.owner||
+      (e.status==="covered"&&(!e.target?.length||!e.witness?.length))||((e.status==="partial"||e.status==="unmigrated"||e.status==="discarded")&&!e.pending))invalid.push([file,i+1,"missing classification/evidence"]);
+    entries.set(e.id,e);
+  }
+}
+const map=new Map(),unresolved=[],unknownTargetPaths=[];
+for(const e of entries.values())for(const ref of [...e.target??[],...e.witness??[]]){const file=ref.split("#")[0];if(file.includes("/")&&!fs.existsSync(path.join(dir,file)))unknownTargetPaths.push([e.id,ref]);}
+for(const e of entries.values())for(const v of e.source??[]){
+  const hits=anchors.has(v)?[v]:(byShort.get(v)??[]);
+  if(!hits.length){unresolved.push([e.id,v]);continue;} // a file/whole directory or substring never covers every child
+  if(hits.length>1){unresolved.push([e.id,v,"ambiguous short anchor"]);continue;}
+  if(!map.has(hits[0]))map.set(hits[0],[]);map.get(hits[0]).push(e.id);
+}
+const retired=n=>n.startsWith("src/hpsg/");
+const unchanged=new Set();for(const [p,contents] of files){const rel=p.slice(root.length),current=path.join(dir,rel);if(fs.existsSync(current)&&fs.readFileSync(current,"utf8")===contents)unchanged.add(rel);}
+const retainedLexicalFiles=new Set(["src/hpsg/quantity-lexicon.ts","src/hpsg/method-lexicon.ts","src/hpsg/lexical-classes.ts","src/hpsg/lexical-classes.json","src/hpsg/timing-lexicon.ts","src/hpsg/event-lexicon.ts","src/hpsg/symptom-onset-lexicon.ts"]);
+// Independently read whole units limited to positional indexes/transport. Do not give them grammar credit.
+const infrastructure=new Map([["src/hpsg/source-ranges.ts","Index exact authored token/range positions; the caller supplies clinical predicates."],
+  ["src/hpsg/evidence-history.ts","Store/project exact source and typed evidence histories; does not decide which grammar relation owns an amount, date or site."]]);
+const classify=a=>a.kind==="registered-source-row"?"registered-knowledge-row":infrastructure.has(a.file)?"generic-evidence-transport":
+  unchanged.has(a.file)&&retainedLexicalFiles.has(a.file)?"unchanged-lexical-provider-source (not proof of active use)":
+  a.file.includes("/rules/")||["src/hpsg/constructions.ts","src/hpsg/unification.ts","src/hpsg/utterance.ts","src/hpsg/clause-parser.ts"].includes(a.file)?"composition-orchestrator-or-domain-source":"other-reachable-source";
+const details=queue.filter(id=>retired(anchors.get(id).file)).sort().map(id=>{const a=anchors.get(id);
+  return {id,line:a.line,kind:a.kind,disposition:classify(a),...(a.knowledge?{declaration:a.knowledge}:{}),parentInWalk:seen.get(id),reviewedBy:map.get(id)??[],unresolvedDispatch:[...a.uncertain]};});
+const counts={};for(const r of details){const file=r.id.split("#")[0],s=counts[file]??={reachable:0,linked:0};s.reachable++;if(r.reviewedBy.length)s.linked++;}
+const physical={};for(const a of details){const c=physical[a.disposition]??={reachable:0,unlinked:0};c.reachable++;if(!a.reviewedBy.length)c.unlinked++;}
+const unreachable=Array.from(anchors.values()).filter(a=>retired(a.file)&&!seen.has(a.id));
+const status={};for(const e of entries.values())status[e.status]=(status[e.status]??0)+1;
+const report={reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
+  rootCount:roots.length,unresolvedRoots:seed.filter(v=>!byShort.has(v)),allLocalDeclarations:anchors.size,reachableAcrossSource:queue.length,hpsgReachable:details.length,
+  hpsgReachableUnlinked:details.filter(x=>!x.reviewedBy.length).length,reachableHpsgWithUnresolvedDispatch:details.filter(x=>x.unresolvedDispatch.length).length,
+  physical,structuralInfrastructureReasons:Object.fromEntries(infrastructure),unreachedHpsgByStaticWalk:unreachable.map(a=>a.id).sort(),unknownTargetPaths,ledgerKnowledgeClasses:status,ledgerClasses:entries.size,invalid,duplicate,unresolvedLedgerAnchors:unresolved,byFile:counts,anchors:details};
+if(out)fs.writeFileSync(out,JSON.stringify(report,null,2));else console.log(JSON.stringify(report,null,2));
+if(invalid.length||duplicate.length||report.unresolvedRoots.length)process.exitCode=1;
