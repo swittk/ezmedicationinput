@@ -98,6 +98,31 @@ try{
  assert.ok(seen.length>0);assert.equal(Object.keys(packed.metafile.inputs).length,1);
  const {spanish}=scopedRequire(built);assert.equal(spanish.locale,"es");
  const verified=await auditSpanish(publicAPI,c=>c.registerMedicationLanguagePack(spanish));
+ // A date-only presentation cannot silently discard a time/offset on an
+ // imported native timestamp or a second authored standing clock.
+ const original=publicAPI.parseSig(rawCases[0][0],{locale:"es"}).fhir[0];let timestampChecks=0;
+ for(const d of ["2027-01-06T13:37:00Z","2027-01-06T20:37:00+07:00","2027-01-06T09:37:00-04:00"]){
+  for(const repeat of [undefined,{timeOfDay:["08:00"]}]){
+   const row={route:original.route,method:original.method,doseAndRate:original.doseAndRate,timing:{event:[d],...(repeat?{repeat}:{})}};
+   const label=publicAPI.formatSig(row,"long",{locale:"es",realizationMode:"normalized"});
+   assert.ok(label.includes(d),label);if(repeat)assert.match(label,/08:00|8:00/);timestampChecks++;
+  }
+ }
+ const options={locale:"es",datePolicy:{dateOrder:"MDY"}},reordered=publicAPI.parseSig("Tome dos comprimidos por vía oral a las ocho el 06/01/2027.",options);
+ const across=r=>[r.meta.canonical.course,r.fhir,r.fhirNext,publicAPI.toFhirR5Dosages(r.fhirNext)].map(clone);
+ const components=w=>publicAPI.importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+ for(const w of across(reordered))assert.ok(components(w).some(a=>a.schedule?.explicitEvents?.includes("2027-06-01")),"caller did not override pack DMY");
+ // Register the two extra terms as an external consumer; the 35-line demo
+ // itself is a positive scalar pack, not a claim of complete Spanish.
+ publicAPI.registerMedicationLanguagePack({...spanish,prohibitions:[{surface:"no"}],indicationLeads:[{surface:"si es necesario",kind:"plain",standalone:true}]});
+ const signed=publicAPI.parseSig("No tome dos comprimidos por vía oral a las ocho. Tome un comprimido por vía oral a la una.",{locale:"es"});
+ for(const w of across(signed)){
+  const rows=components(w),warnings=rows.flatMap(a=>a.syntax?.instructionGraph?.actions??[]).filter(a=>a.polarity==="negate");
+  assert.deepEqual(warnings.map(a=>[a.predicate.lemma,a.args.flatMap(x=>x.quantity?[x.quantity.value]:[])]),[["take",[2]]]);
+  assert.deepEqual(rows.flatMap(a=>a.amounts??[]).map(x=>x.quantity.value),[1]);assert.equal(publicAPI.calculateTotalUnits({...q,dosage:w}).totalUnits,2);
+  assert.deepEqual(publicAPI.nextDueDoses(w,q).map(t=>new Date(t).getUTCHours()),[1,1]);
+ }
+ for(const w of across(publicAPI.parseSig("Tome un comprimido si es necesario.",{locale:"es"})))assert.ok(components(w).some(a=>a.asNeeded));
  const source=rawCases[0][0],clinical=(s,l)=>{const p=publicAPI.parseSig(s,{locale:l}),a=p.meta.canonical.course.stages.flatMap(t=>t.administrations);return {amounts:a.flatMap(r=>(r.amounts??[]).map(x=>x.quantity.value)),clocks:a.flatMap(r=>r.schedule?.recurrence?.clocks??[])};};
  const stock=()=>[clinical("Take 1 tablet at noon.","en"),clinical("กิน 2 เม็ด ตอนเที่ยง","th")],stable=stock();
  let callbacks=0;
@@ -111,5 +136,5 @@ try{
  publicAPI.registerMedicationLanguagePack({...spanish,lexicon:{...spanish.lexicon,words:spanish.lexicon.words.map(w=>w.form==="dos"?{...w,number:3}:w)}});
  const revised=clinical(source,"es");assert.deepEqual(revised.amounts,[3]);assert.ok(revised.clocks.some(x=>/^08:00(?::00)?$/.test(x)));
  assert.deepEqual(stock(),stable);assert.equal(callbacks,0);assert.equal(fingerprint(),before);
- console.log(JSON.stringify({...verified,publicHostSHA256:before,knockoutRules:removed,legacyCallbacksExecuted:callbacks,registrationRefresh:true}));
+ console.log(JSON.stringify({...verified,timestampChecks,callerDateOrderViews:4,signedViews:4,prnViews:4,publicHostSHA256:before,knockoutRules:removed,legacyCallbacksExecuted:callbacks,registrationRefresh:true}));
 }finally{rmSync(consumer,{recursive:true,force:true});}
