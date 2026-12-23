@@ -1,0 +1,22 @@
+import {expect,it} from "vitest";
+import {checkSpelling as check,literalSpelling,spellingWork} from "../src/composition/lexical-spelling";
+it("compares only nominated physical spellings, with explicit per-original whitespace incidence",()=>{
+ const text=["written"],p=literalSpelling({text,mode:{field:["space"]},caseFold:true,requireFollowingGap:{field:["gap"]},followingPrefix:{field:["following"]}});
+ text[0]="replaced";
+ expect(spellingWork(p).needsFollowing).toBe(true);
+ const row={written:"only if",space:"fold-whitespace"};
+ for(const spelling of ["ONLY IF","Only       IF","only\u00a0If"])expect(check(p,row,spelling)).toBe(true);
+ for(const wrong of ["onlyif","on ly if","only, if","x only if","only if "])expect(check(p,row,wrong)).toBe(false);
+ const compact={written:"ยกเว้น กรณีที่",space:"optional-whitespace"};
+ expect(check(p,compact,"ยกเว้นกรณีที่")).toBe(true);
+ expect(check(p,compact,"ยกเว้น     กรณีที่")).toBe(true);
+ expect(check(p,compact,"ยก เว้นกรณีที่")).toBe(false);
+ expect(check(p,{written:"if",space:"literal",gap:true},"If",{gap:"[",token:{original:"dizzy"}})).toBe(false);
+ expect(check(p,{written:"if",space:"literal",gap:true},"If",{gap:" ",token:{original:"dizzy"}})).toBe(true);
+ const prefix={written:"เฉพาะวันที่",space:"literal",following:"มี"};
+ for(const gap of [""," ","   \t"])expect(check(p,prefix,"เฉพาะวันที่",{gap,token:{original:"มียา"}})).toBe(true);
+ for(const gap of ["["," [","!]"])expect(check(p,prefix,"เฉพาะวันที่",{gap,token:{original:"มียา"}})).toBe(false);
+ expect(check(p,prefix,"เฉพาะวันที่",{gap:" ",token:{original:"ของ"}})).toBe(false);
+ expect(()=>check(p,{get written(){throw Error("invoked")},space:"literal"},"only if")).toThrow("computed");
+ expect(()=>spellingWork({} as never)).toThrow("registered");
+});
