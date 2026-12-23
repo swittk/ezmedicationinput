@@ -21,8 +21,8 @@ import { isClockTimeArgument, isWeekdayTimeArgument, measuredParticipantRole, ow
 import { plainClinicalNumberAt } from "./quantity-lexicon";
 import { exactSourceTokenIndex } from "./source-ranges";
 import { unmeasuredRuntimeArgument, bindAdministrationDuration, civilPhaseIntervalDaughter, selectedElapsedStart, fixedElapsedStartUnit, intrinsicElapsedPoint, elapsedPointSelects, type NativeElapsedPoint } from "./duration-valence";
-import { actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
-import { adjacentProhibitionStart, frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal, measuredRepeatBinding, completeClinicalFinding, positionedRepeatCadence, repeatEventPosition, repeatClockPosition } from "./action-scope";
+import { afterSentenceBoundary, actionValencesEndingAtHead, actionValencesEndingAtSource, coveringActionValences, framesStartingAt, selectedActionValenceAt, soleActionArgumentOwner, actionArgumentsAt } from "./procedural-context";
+import { selectedActivityPredicatePort, frontedEventAtComma, frontedEventAcceptsOwner, qualifiedMealAlternative, closedAdviceAmount, ownsLocalActionDose, conditionTargetToken, hardConditionDelimiter, implicitCoordinationDelimiter, unlocatedCleansingAction, unboundConjunctiveClockPositions, unownedMeasuredClockBound, directRepeatNominal, measuredRepeatBinding, completeClinicalFinding, positionedRepeatCadence, repeatEventPosition, repeatClockPosition } from "./action-scope";
 import { isPreparedProductUse, measuredModalRepeat, modalRepeat, modalRepeatNominal, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, isMedicationOccurrenceCondition } from "../instruction-concept-terminology";
 import { equalStructuredValues } from "../stable-structure";
 import { directiveSurfaceLicensed, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt } from "../instruction-action-parser";
@@ -49,7 +49,7 @@ import { argumentEventTiming, codingEquivalent, frameActionDefinition, terminalD
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, selectedActivityProductNominal, selectsWithoutActivity, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
-import { MEAL_TIMING_BY_RELATION, terminalClockStop, parseClockToken, isSentenceSeparator, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker, sequenceConnectorEnd } from "./lexical-classes";
+import { MEAL_TIMING_BY_RELATION, terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker, sequenceConnectorEnd } from "./lexical-classes";
 import { closesCoordinatedIndication, measuredRepeatEventContinuation, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnNominalOwnsUnresolvedToken, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
 import { hasIndependentEventTime, hasCadenceOrLimit, authoredOccurrenceMaximumAt, closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
@@ -1697,7 +1697,8 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
     vehicle?: { identity: string; end: number };
     eventOnly?: true;
   };
-  readonly frontedLocalActivity?: ScopePredicateConstraint;
+  /** true is a procedure-local receipt; only the original Event can also publish an independent predicate. */
+  readonly frontedLocalActivity?: true | ScopePredicateConstraint;
   readonly localMaterialNeed?: "open" | "closed";
   readonly postposedMedicationAdvice?: "activity" | "duration" | "bound";
   readonly briefPhysicalRetention?: true;
@@ -4899,14 +4900,15 @@ function localProcedureActivity(sign: HpsgSign, context?: HpsgClauseContext): Sc
   const frontedLocalActivity = event.kind === "complement" && !!schedule && !!argument?.span &&
     !!nominal.temporalActivity && !nominal.action && !nominal.actionSynsem && !event.daughters[0].quantity &&
     !openNominal;
+  const predicate = frontedLocalActivity && activityPredicate(sign, owned);
   const id = argument && directionalActivityIdentity(argument);
   const key = scalar.key + "|local-procedure-activity:" + event.daughters.length +
     (openNominal ? ":open-material-nominal" : "") + (preparationActivity ? ":consumption" : "") +
-    (postposedMedicationAdvice ? ":medication-reference" : "") + (frontedLocalActivity ? ":fronted" : "") +
+    (postposedMedicationAdvice ? ":medication-reference" : "") + (predicate ? ":fronted-predicate" : frontedLocalActivity ? ":fronted" : "") +
     (id ? "|product-activity:" + id : "");
   const activity = { ...scalar, key, countFreeKey: key, localProcedureActivity: "open" as const,
     ...(id ? { productActivityIdentity: id } : {}),
-    frontedLocalActivity: frontedLocalActivity ? activityPredicate(sign, owned) : undefined,
+    frontedLocalActivity: predicate || (frontedLocalActivity ? true as const : undefined),
     preparationActivity, postposedMedicationAdvice, lexicalMaterialActivity: openNominal ? "open-nominal" as const : undefined };
   // One Event can be both procedure-local and a reference to another
   // source Action. Receiving the first role must not hide the second.
@@ -8663,7 +8665,8 @@ function receivesTimedProcedureActivity(value: ScalarConstraintFields): boolean 
 
 /** The same original Event can be a procedure adjunct or the predicate
  * of an explicit prohibition. Only scope reads its condition traits. */
-function activityPredicate(sign: HpsgSign, owned: number): ScopePredicateConstraint {
+function activityPredicate(sign: HpsgSign, owned: number): ScopePredicateConstraint | undefined {
+  if (!selectedActivityPredicatePort(sign)) return;
   const traits = signTraits(sign, true), sourceWidth = sign.tokens.length;
   const key = "activity-predicate:" + traits + ":" + sourceWidth + ":" + owned;
   return { kind: "scope-predicate", type: sign.type, traits, localPredicate: true,
@@ -8790,18 +8793,6 @@ function frontedConsequentMarker(context: HpsgClauseContext, start: number, pred
   for (const owner of coveringActionValences(context, next.sourceStart, next.sourceEnd))
     if (owner.frame.span.start === next.sourceStart && owner.attachmentClass === "administration" && owner.dose) return true;
   return false;
-}
-
-function afterSentenceBoundary(context: HpsgClauseContext, start: number): boolean {
-  const before = context.tokens[start - 1];
-  // A selected scalar clock owns its dotted unit. A coordinated Time
-  // can instead close before an independently guarded follow-up.
-  if (before?.original === "." && context.tokens[start - 2]?.clockSuffixLength === 2) {
-    const unit = context.tokens[start - 2];
-    const owner = selectedActionValenceAt(context, unit.sourceStart, unit.sourceEnd);
-    if (owner?.frame.args.some(arg => arg.span?.end === unit.sourceEnd && isClockTimeArgument(arg))) return false;
-  }
-  return isSentenceSeparator(before);
 }
 
 export function guardedSequenceAdvice(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {
@@ -11121,9 +11112,11 @@ function localPreparationMealOperand(sign: HpsgSign, context: HpsgClauseContext 
 function independentActionInput(sign: HpsgSign, options: ParseOptions | undefined, context?: HpsgClauseContext): IndependentActionInput | undefined {
   // Only a leading opaque nominal can select the adjacent prohibition
   // as a condition. Interior nominals have no independent temporal head.
-  if (!sign.span.start && sign.type === "event-complement-phrase" && adjacentProhibitionStart(sign) !== undefined) {
+  if (sign.type === "event-complement-phrase" && sign.synsem.cont.eventSyntax?.kind === "phrase" &&
+      sign.synsem.cont.eventSyntax.selection.representation === "condition") {
     const owned = scalarSourceOwned(sign);
-    if (owned !== undefined) return activityPredicate(sign, owned);
+    const predicate = owned === undefined ? undefined : activityPredicate(sign, owned);
+    if (predicate) return predicate;
   }
   const pendingMeal = localPreparationMealOwner(sign, options);
   if (pendingMeal) return pendingMeal;
@@ -12109,7 +12102,7 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
       }
       // A known temporal Activity can also open a new sentence. Within an
       // administration its ordinary attachment must remain available.
-      if (a.kind === "scalar-unification" && a.frontedLocalActivity && (!start || afterSentenceBoundary(context, start)) &&
+      if (a.kind === "scalar-unification" && a.frontedLocalActivity && a.frontedLocalActivity !== true &&
           b.kind === "scalar-unification" && receivesActivityCondition(b))
         return composeScopePredicateConstraint(a.frontedLocalActivity, b);
       // The actual right-hand advice owns this Activity; no clinical

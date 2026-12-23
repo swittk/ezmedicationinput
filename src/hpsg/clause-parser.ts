@@ -43438,7 +43438,7 @@ function independentActionBoundPayload(context: HpsgClauseContext,
           (completeSourceLimit, temporal, projectClosedProgram) => {
             const prior = left.producing as ScalarScopeConstraint;
             const leftPredicate = prior.kind === "scope-predicate" ||
-              prior.kind === "scalar-unification" && !!prior.frontedLocalActivity;
+              prior.kind === "scalar-unification" && !!prior.frontedLocalActivity && prior.frontedLocalActivity !== true;
             const rightPredicate = (right.producing as ScalarScopeConstraint).kind === "scope-predicate";
             const closesScope = scalar.kind === "guarded-scalar" && (leftPredicate || rightPredicate);
             const source = closesScope

@@ -6,7 +6,7 @@ import { joinIndependentOperands } from "./closed-native-product";
 import { equalStructuredValues } from "../stable-structure";
 import { selectHpsgConstruction } from "./constructions";
 import { eventDaughterRelation, eventNominalValence, fixedMealOperand, lexicalEventComplement, localPositionBoundary, type HpsgEventNominal } from "./event-constituents";
-import { adjacentProhibitionStart, unboundConjunctiveClockPositions } from "./action-scope";
+import { unboundConjunctiveClockPositions } from "./action-scope";
 import type { scalarEventAt as scalarEventLookup } from "./utterance";
 import type { ForestSpanAdmission } from "./constraint-forest";
 import { scalarUnificationConstraint, type PredicateBoundaryConstraint, type PreparedConjunctionConstraint, type ScalarUnificationConstraint } from "./guarded-directive-domains";
@@ -263,7 +263,10 @@ export function witnessedSiteArgument(context: HpsgClauseContext, rows: Rows,
             context.tokens[sign.span.end - 1].sourceEnd === islandEnd &&
             closedPlainEvent(scalarEventAt, context, rows, at, sign.span.end, "terminal")?.term === sign) adjunct = sign;
         else if (sign?.type !== "event-head-sign") {
-          if (!sign || !eventRule || adjacentProhibitionStart(sign) === undefined) return;
+          // This is an unresolved lexical competitor, not a licensed
+          // independent predicate on an exterior prohibition.
+          const syntax = sign?.synsem.cont.eventSyntax;
+          if (!eventRule || syntax?.kind !== "phrase" || syntax.selection.representation !== "condition") return;
           open = true;
         }
       }
@@ -426,7 +429,7 @@ function closedPlainEvent(scalarEventAt: typeof scalarEventLookup, context: Hpsg
     else if (syntax?.kind === "phrase" && syntax.selection.kind === "complement" &&
         (syntax.selection.representation === "schedule" || allowUnowned && syntax.selection.representation === "instruction") &&
         syntax.selection.daughters.length === 1 && syntax.selection.timing?.arguments.length === 1 && !term) term = sign;
-    else if (allowUnowned && syntax?.kind === "phrase" && adjacentProhibitionStart(sign) !== undefined &&
+    else if (allowUnowned && syntax?.kind === "phrase" && syntax.selection.representation === "condition" &&
         syntax.selection.daughters.length === 1 && sign.span.end < hi && !sign.warnings?.length &&
         !sign.selectedScheduleDaughters?.length && only(sign.synsem.head) && only(sign.synsem.valence) &&
         only(sign.synsem.cont, "eventSyntax") && (!sign.synsem.nonlocal || only(sign.synsem.nonlocal))) {

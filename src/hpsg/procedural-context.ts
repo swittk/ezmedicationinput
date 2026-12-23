@@ -23,7 +23,7 @@ import { precedingConditionHead, conditionalDirectiveBoundaryAt, guardHasMeasure
 import { LexKind } from "../lexer/token-types";
 import { isSentenceBoundaryChar } from "../lexer/surface";
 import { exactSourceTokenIndex } from "./source-ranges";
-import { INSTRUCTION_LEADING_SEPARATORS, LIST_SEPARATORS, FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
+import { isSentenceSeparator, INSTRUCTION_LEADING_SEPARATORS, LIST_SEPARATORS, FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd, explicitRouteEnd } from "./rules/core-rules";
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, cycleSchedulesForContext } from "./rules/timing-rules";
 import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, knownPrnNominalEndBefore, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
@@ -474,4 +474,16 @@ export function preposedProcedureTime(context: HpsgClauseContext, start: number,
   }
   return selected.frame.args.some(arg => arg.role === AdviceArgumentRole.Time && !arg.relation &&
     arg.conceptId === code && arg.span?.start === token.sourceStart && arg.span.end === token.sourceEnd);
+}
+
+export function afterSentenceBoundary(context: HpsgClauseContext, start: number): boolean {
+  const before = context.tokens[start - 1];
+  // A selected scalar clock owns its dotted unit. A coordinated Time
+  // can instead close before an independently guarded follow-up.
+  if (before?.original === "." && context.tokens[start - 2]?.clockSuffixLength === 2) {
+    const unit = context.tokens[start - 2];
+    const owner = selectedActionValenceAt(context, unit.sourceStart, unit.sourceEnd);
+    if (owner?.frame.args.some(arg => arg.span?.end === unit.sourceEnd && isClockTimeArgument(arg))) return false;
+  }
+  return isSentenceSeparator(before);
 }

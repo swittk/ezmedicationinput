@@ -1,3 +1,4 @@
+import { afterSentenceBoundary } from "./procedural-context";
 import { orderedRightOperands } from "./selected-operands";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { selectNativeAdditionalInstruction } from "./instruction-wording";
@@ -1176,8 +1177,29 @@ interface EventSelectionProposal {
   synsem: HpsgSynsem;
   material?: AdviceArgument;
 }
+type ActivityPredicatePort = "opaque" | "temporal";
+// A projection may copy the Event while retaining its original source and
+// daughters. Equal coordinates, or a different nominal at the same span,
+// cannot reconstruct this ownership receipt.
+const predicatePorts = new WeakMap<TextRange, WeakMap<readonly HpsgEventComplement[], ActivityPredicatePort>>();
+export function registeredActivityPredicatePort(event: HpsgEventSelection): ActivityPredicatePort | undefined {
+  return predicatePorts.get(event.source)?.get(event.daughters);
+}
+function registerActivityPredicatePort(event: HpsgEventSelection, port: ActivityPredicatePort) {
+  let operands = predicatePorts.get(event.source);
+  if (!operands) predicatePorts.set(event.source, operands = new WeakMap());
+  operands.set(event.daughters, port);
+}
 function selectionProposal(context: HpsgClauseContext, selection: HpsgEventSelection,
   distinctOffsets = false): EventSelectionProposal {
+  const part = selection.kind === "complement" && selection.daughters.length === 1 ? selection.daughters[0] : undefined;
+  if (part && !part.quantity && (part.relation === "before" || part.relation === "after")) {
+    if (selection.representation === "condition") {
+      if (selection.start === 0) registerActivityPredicatePort(selection, "opaque");
+    } else if (part.nominal.temporalActivity && (!selection.start || afterSentenceBoundary(context, selection.start))) {
+      registerActivityPredicatePort(selection, "temporal");
+    }
+  }
   if (selection.representation === "condition")
     return { synsem: { head: {}, valence: {}, cont: { eventSyntax: { kind: "phrase", selection } } } };
   const cont: HpsgSynsem["cont"] = { clauseKind: "administration",

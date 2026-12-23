@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { AdviceArgumentRole, AdvicePolarity, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 import { selectedActionDescendsFrom, selectedActionOrigin } from "../src/action-origin";
+import { selectedActivityCondition } from "../src/hpsg/action-scope";
 import { selectedEventRecipient } from "../src/hpsg/action-binding";
 import type { ParseOptions } from "../src/types";
 import { tokenize } from "../src/parser";
@@ -262,5 +263,52 @@ it("keeps a complete provider Material distinct from the overlapping authored Th
       expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
       expect(nextDueDosesDetailed(wire, isolationQuery)).toEqual([]);
     }
+  }
+});
+
+it.each([
+  ["", "after unlisted care", true],
+  ["Take 1 tablet ", "after unlisted care", false],
+  ["", "before swimming", true],
+  ["Take 1 tablet ", "before swimming", false],
+  ["Take 1 tablet. ", "before swimming", true],
+  ["Take 1 tablet; ", "after application", true]
+] as const)("binds an independent signed recipient only from its original Activity: %s%s", (prefix, activity, permitted) => {
+  const source = prefix + activity + " do not take 1 tablet";
+  const { context, tokens } = lexical(source, "en");
+  const start = tokens.findIndex(t => t.sourceStart === prefix.length);
+  const target = tokens.findIndex(t => t.sourceStart === prefix.length + activity.length + 1);
+  const head = signAt(eventLex.match(context, start), start + 1, "event-head-sign");
+  const signed = signAt(careLex.match(context, target), tokens.length, "instruction-sign");
+  for (const compiled of [false, true]) {
+    const combine = operation(context, compiled);
+    const readings = eventLex.match(context, head.span.end).flatMap(noun => {
+      const operand = combine(Event, head, noun);
+      if (!operand || operand.span.end !== target) return [];
+      const original = operand.synsem.cont.eventSyntax;
+      if (permitted && original?.kind === "phrase" && selectedActivityCondition(operand, signed)) {
+        const target = signed.synsem.valence.instructionActions![0];
+        const detached = { ...signed, synsem: { ...signed.synsem, valence: { ...signed.synsem.valence,
+          instructionActions: [{ ...target }] } } };
+        expect(selectedActivityCondition(operand, detached)).toBeUndefined();
+        // Identical text and geometry cannot authorize another nominal.
+        for (const selection of [{ ...original.selection, source: { ...original.selection.source } },
+          { ...original.selection, daughters: original.selection.daughters.slice() }]) {
+          const copied = { ...operand, synsem: { ...operand.synsem, cont: { ...operand.synsem.cont,
+            eventSyntax: { ...original, selection } } } };
+          expect(selectedActivityCondition(copied, signed)).toBeUndefined();
+        }
+      }
+      return [combine(Adjacent, operand, signed)];
+    });
+    expect(readings.length).toBeGreaterThan(0);
+    const scopes = readings.flatMap(sign => sign?.synsem.cont.scopedAdministrations?.map(s => s.condition) ?? []);
+    if (!permitted) {
+      expect(scopes).toEqual([]);
+      continue;
+    }
+    expect(scopes.some(scope => scope.predicateTiming?.role === AdviceArgumentRole.Activity &&
+      scope.frames.length === 1 && scope.frames[0].polarity === AdvicePolarity.Negate &&
+      selectedActionOrigin(scope.frames[0]) === selectedActionOrigin(signed.synsem.valence.instructionActions![0]))).toBe(true);
   }
 });

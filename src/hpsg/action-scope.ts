@@ -22,7 +22,7 @@ import { actionMatchAt } from "../instruction-action-parser";
 import { clinicalDurationAt, TIMED_COUNSEL_OBJECTS, normalizeTokenLower, coordinationConnectorKind, sequenceConnectorEnd, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope, isFollowUpAction } from "./action-directives";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import type { HpsgEventComplement, HpsgEventSelection } from "./event-constituents";
+import { registeredActivityPredicatePort, type HpsgEventComplement, type HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { namedDailyEventCount } from "../timing-summary";
 import { equalStructuredValues } from "../stable-structure";
@@ -2584,11 +2584,18 @@ export function isSafetyScopeTarget(frame: AdviceFrame): boolean {
     intrinsicActionDirective(frame)?.safetyScopeTarget === true;
 }
 
-/** An unresolved Event predicate can take only an explicit prohibition at
- * its following token boundary. No Action to its left can satisfy that port. */
-export function adjacentProhibitionStart(sign: HpsgConditionInput): number | undefined {
-  const event = sign.synsem.cont.eventSyntax;
-  return event?.kind === "phrase" && event.selection.representation === "condition" ? sign.span.end : undefined;
+/** An independent predicate port is published by the original Event.
+ * The same signed daughter, not an enclosing phrase with a copied Event,
+ * must still occupy both the original token and source boundaries. */
+export function selectedActivityPredicatePort(sign: HpsgConditionInput) {
+  const syntax = sign.synsem.cont.eventSyntax;
+  if (syntax?.kind !== "phrase") return;
+  const event = syntax.selection;
+  if (sign.type === "event-complement-phrase" &&
+      event.start === sign.span.start && event.end === sign.span.end &&
+      conditionInputToken(sign.tokens, 0)?.sourceStart === event.source.start &&
+      conditionInputToken(sign.tokens, sign.tokens.length - 1)?.sourceEnd === event.source.end)
+    return registeredActivityPredicatePort(event);
 }
 
 /** A closed fronted Activity and its actual following procedural head form a
@@ -2600,7 +2607,8 @@ export function selectedActivityCondition(
   const syntax = eventSign.synsem.cont.eventSyntax;
   if (syntax?.kind !== "phrase" || syntax.selection.daughters.length !== 1) return undefined;
   const event = syntax.selection, daughter = event.daughters[0];
-  const following = adjacentProhibitionStart(eventSign), open = following !== undefined;
+  const port = selectedActivityPredicatePort(eventSign), open = event.representation === "condition";
+  if (open && port !== "opaque") return undefined;
   if ((!daughter.nominal.temporalActivity && !open) || daughter.quantity ||
       (daughter.relation !== "before" && daughter.relation !== "after")) return undefined;
   const actions = targetSign.synsem.valence.instructionActions;
@@ -2610,8 +2618,14 @@ export function selectedActivityCondition(
   const first = conditionInputToken(targetSign.tokens, 0),
     last = conditionInputToken(targetSign.tokens, targetSign.tokens.length - 1);
   if (!source || !first || !last || event.source.end > first.sourceStart) return undefined;
-  const local = open ? undefined : actions?.find(frame => frame.args.some(argument =>
-    argument.role === AdviceArgumentRole.Activity && argument.span && sameRange(argument.span, source)));
+  const argument = event.timing?.arguments[0] ?? daughter.nominal.argument;
+  // A prebound predicate stays with its original occurrence. An unrelated
+  // Action presenting the same Activity text/range has no such authority.
+  const recipient = event.owner && actions ? selectedEventRecipient(event, actions) : undefined;
+  if (event.owner && !recipient) return;
+  const local = recipient ? actions![recipient.index] : !open && argument?.role === AdviceArgumentRole.Activity
+    ? actions?.find(frame => frame.args.indexOf(argument) >= 0) : undefined;
+  if (!local && !port) return;
   const owner = local ?? actions?.find(frame => {
     const directive = intrinsicActionDirective(frame);
     // A bare following action cannot steal an earlier head's Activity.
@@ -2619,7 +2633,7 @@ export function selectedActivityCondition(
     return frame.span.start === first.sourceStart && frame.span.end <= last.sourceEnd &&
       directive?.explicit && directive.head.start > frame.span.start &&
       (!open || frame.polarity === AdvicePolarity.Negate && !directive.dependent &&
-        following === targetSign.span.start);
+        eventSign.span.end === targetSign.span.start);
   });
   if (!owner) return undefined;
   const scope = selectedActionScope(event.source, actions, targetSign.synsem.head.dose,
@@ -2629,7 +2643,7 @@ export function selectedActivityCondition(
   if (!text) return undefined;
   const timing = open
     ? { role: AdviceArgumentRole.Activity, text: event.sourceText.slice(source.start - event.source.start) }
-    : event.timing?.arguments[0] ?? daughter.nominal.argument!;
+    : argument!;
   return { relation: daughter.relation as HpsgConditionFeature["relation"], text,
     fullText: sourceText?.(event.source.start, last.sourceEnd) ?? text + " " + owner.sourceText,
     sourceStart: event.source.start, sourceEnd: event.source.end,
