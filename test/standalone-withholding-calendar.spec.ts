@@ -1,3 +1,4 @@
+import { expectFrontedHoldReading } from "./helpers/fronted-unspecified-hold";
 import { expect, it } from "vitest";
 import { AdvicePolarity, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages } from "../src";
 
@@ -45,13 +46,14 @@ it.each(["Hold on Monday or Wednesday", "Avoid milk on Monday and Wednesday"])("
 
 it.each([
   ["Take 1 tablet daily for 7 days. Hold on Monday and Wednesday.", 5, 1, "tab"],
-  ["Hold on Monday and Wednesday. Take 3 capsules at 06:00 daily for 7 days.", 7, 3, "cap"]
+  ["Hold on Monday and Wednesday. Take 3 capsules at 06:00 daily for 7 days.", null, 3, "cap"]
 ] as const)("retains the original measured recipient outside standalone warning completion: %s", (source, count, amount, unit) => {
   const parsed = parseSig(source);
   for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext),
     toFhirR5Dosages(structuredClone(parsed.fhirNext))]) {
     const due = nextDueDoses(input, query).filter(day => day < "2027-01-11");
-    expect(due).toHaveLength(count);
+    if (count === null) expectFrontedHoldReading(input);
+    else expect(due).toHaveLength(count);
     const rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
     expect(rows.some(row => row.doseAndRate?.[0]?.doseQuantity?.value === amount &&
       row.doseAndRate[0].doseQuantity?.unit === unit)).toBe(true);

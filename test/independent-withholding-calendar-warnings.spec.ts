@@ -1,3 +1,4 @@
+import { expectFrontedHoldReading } from "./helpers/fronted-unspecified-hold";
 import { expect, it } from "vitest";
 import { importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse, toFhirR5Dosages } from "../src";
 
@@ -34,5 +35,5 @@ it("does not interpret an unrelated affirmative reminder or measured sibling as 
     expect(nextDueDoses(input, query).filter(t => t < "2027-01-11").map(t => t.slice(0, 10))).toEqual(["2027-01-07", "2027-01-09"]);
   for (const input of [medication.meta.canonical.course!, structuredClone(medication.fhir), structuredClone(medication.fhirNext),
     toFhirR5Dosages(structuredClone(medication.fhirNext))])
-    expect(nextDueDoses(input, query).filter(t => t < "2027-01-11")).toHaveLength(7);
+    expectFrontedHoldReading(input);
 });
