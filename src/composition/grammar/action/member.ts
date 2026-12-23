@@ -1,3 +1,4 @@
+import {materialInstruction} from "../material/meaning";
 import {withSelectedIndication} from "../indication/meaning";
 import {realizeOwnedTime} from "../temporal/owned-time";
 import { selectedQuantityFreeCare } from "./care";
@@ -14,15 +15,16 @@ export function asActionMember(a:ClinicalAction):CompositionMember|undefined{
     if (a.frame.polarity || a.frame.modality || a.withholding && !a.withholding.requiresNegation || a.directive.activityForm === "nonfinite") return;
     return publishActionMember(a);
 }
-export function publishActionMember(a:ClinicalAction):CompositionMember {
+export function publishActionMember(a:ClinicalAction,reading?:"material-instruction"):CompositionMember {
     const carried=a.carrier?.synsem;
     const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions: [a.frame], instructionDirectives: [a.directive] };
-    if (selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
+    if (selectedQuantityFreeCare(a)||reading==="material-instruction") valence.instructionOnlyActions = valence.instructionActions;
 
+    if(a.selectedMaterial){const instruction=materialInstruction(a);valence.instructions=[...valence.instructions??[],instruction];}
     if (a.repeatAmount) valence.instructionAmounts = [{dose:a.repeatAmount.amount}];
     const head: HpsgSynsem["head"] = {...carried?.head};
-    if (a.method) head.method = a.method;
-    if (a.route) head.route = a.route;
+    if (a.method && !reading) head.method = a.method;
+    if (a.route && !reading) head.route = a.route;
     if (a.amount && a.attachmentClass === "administration" && !a.amount.actionBinding?.preparation) head.dose = a.amount;
     if(a.site)valence.site=a.site;
     const retained=head.dose?.divisionInstruction;

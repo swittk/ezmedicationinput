@@ -307,6 +307,7 @@
     },
     {
       "code": "plenty-of-water",
+      "dietaryMaterial": true,
       "components": [{"role": "head", "text": "water", "coding": {"system": "http://snomed.info/sct", "code": "11713004", "display": "Water"}}, {"role": "amount", "text": "plenty"}],
       "role": "substance",
       "display": "plenty of water",
@@ -314,7 +315,7 @@
       "aliases": [
         "plenty of water", "lots of water", "ample water",
         "น้ำมากๆ", "น้ำมาก ๆ", "น้ำเยอะๆ", "น้ำเยอะ ๆ",
-        "น้ำตามมากๆ", "น้ำตามมาก ๆ", "น้ำตามเยอะๆ"
+        "น้ำตามมากๆ", "น้ำตามมาก ๆ", "น้ำตามเยอะๆ", "น้ำดื่มจำนวนมาก"
       ]
     },
     {
@@ -449,6 +450,7 @@
     },
     {
       "code": "food",
+      "dietaryMaterial": true,
       "role": "substance",
       "coding": { "system": "http://snomed.info/sct", "code": "255620007", "display": "Food" },
       "display": "food",
@@ -552,6 +554,7 @@
     },
     {
       "code": "water",
+      "dietaryMaterial": true,
       "role": "substance",
       "display": "water",
       "i18n": {
@@ -571,6 +574,7 @@
     },
     {
       "code": "clean_water",
+      "dietaryMaterial": true,
       "components": [{"role": "head", "text": "water", "coding": {"system": "http://snomed.info/sct", "code": "11713004", "display": "Water"}}, {"role": "qualifier", "text": "clean"}],
       "role": "substance",
       "display": "clean water",
@@ -1751,6 +1755,7 @@
     },
     {
       "code": "milk",
+      "dietaryMaterial": true,
       "role": "substance",
       "display": "milk",
       "i18n": {
@@ -1768,6 +1773,7 @@
     },
     {
       "code": "tea",
+      "dietaryMaterial": true,
       "role": "substance",
       "display": "tea",
       "i18n": {
@@ -1785,6 +1791,7 @@
     },
     {
       "code": "coffee",
+      "dietaryMaterial": true,
       "role": "substance",
       "display": "coffee",
       "i18n": {

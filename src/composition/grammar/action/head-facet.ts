@@ -1,3 +1,4 @@
+import {materialRights} from "../material/rights";
 import {SYMPTOM_ADJUSTMENT_PATIENT_INSTRUCTION_LEADS,CLINICAL_RATE_ADMINISTRATION_HEADS} from "../../../hpsg/lexical-classes";
 import {licensesAdministrationDuration} from "../../../instruction-action-terminology";
 import {siteSelectionRole} from "../anatomy/recipient";
@@ -13,7 +14,7 @@ export function witnessedHead(h:LexicalHead):HeadFacet {
   const use:HeadUse=!finite ? "nonfinite" : quantityLicense(d);
   const care=finite && affirmativeProcedure(h.frame,d) && !h.directive.explicit && !h.directive.complementRelation && use!=="withholding" && d.semanticClass!=="repeat";
   const product=productLicenseForOriginalHead(h),licensedUse=use!=="medication" || definitionCanRepresentPrimaryAdministration(d) && !h.requiredConcepts?.length ? use:"none";
-  return {courseOperator:!finite?"none":d.semanticClass==="stop"||d.argumentParserConfig?.medicationConditionEffect==="withhold"?"pause":d.semanticClass==="repeat"?"repeat":"none",adjustment:finite && d.procedural===true && SYMPTOM_ADJUSTMENT_PATIENT_INSTRUCTION_LEADS.has(d.code),carrierRuntime:finite && (d.administrationDurationIntroducers!==undefined?licensesAdministrationDuration(d,"over"):CLINICAL_RATE_ADMINISTRATION_HEADS.has(d.code)),standingTimeEligible:licensedUse==="medication"||care&&product!=="supply",siteSlot:finite?siteSelectionRole(d,h.method):"none",owner:h.source,productSlot:product,method:!!h.method,route:h.route?.code??null,
+  return {material:finite?materialRights(d,h.source.text):'none',courseOperator:!finite?"none":d.semanticClass==="stop"||d.argumentParserConfig?.medicationConditionEffect==="withhold"?"pause":d.semanticClass==="repeat"?"repeat":"none",adjustment:finite && d.procedural===true && SYMPTOM_ADJUSTMENT_PATIENT_INSTRUCTION_LEADS.has(d.code),carrierRuntime:finite && (d.administrationDurationIntroducers!==undefined?licensesAdministrationDuration(d,"over"):CLINICAL_RATE_ADMINISTRATION_HEADS.has(d.code)),standingTimeEligible:licensedUse==="medication"||care&&product!=="supply",siteSlot:finite?siteSelectionRole(d,h.method):"none",owner:h.source,productSlot:product,method:!!h.method,route:h.route?.code??null,
     use:licensedUse,
     guard:care?(procedureWithoutSelectedDose(h.frame,d)?"care":"requires-local-complement"):"none",
     negative:!finite?"none":use==="withholding"?"intrinsic":isMedicationWithholdingHeadCandidate(d,true)?"switchable":"finite"};

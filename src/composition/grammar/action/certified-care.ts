@@ -11,6 +11,8 @@ import {publishActionMember} from "./member";
 export const positiveCareMember=boundedPort<{owner:object},CompositionMember>("action.positive-care",{owner:ownerOccurrence});
 const undosed=is(slot(actionSlots,"selectedAmount"),false);
 export const certifiedCareRules=[
+ deriveUnary({id:"action.complete-nondosing-material-direction",input:actionSlots,out:positiveCareMember,requires:[undosed,is(slot(actionSlots,"explicitRoute"),false),isOneOf(slot(actionSlots,"material"),"dietary","accompaniment")],
+  assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_f,h)=>publishActionMember(h.value,"material-instruction")}),
  ...(["care","requires-local-complement"] as const).map(kind=>deriveUnary({
   id:"action.complete-care/"+kind,input:actionSlots,out:positiveCareMember,
   requires:[undosed,is(slot(actionSlots,"guard"),kind),

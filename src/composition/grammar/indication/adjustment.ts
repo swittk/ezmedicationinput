@@ -6,7 +6,7 @@ import {AdviceArgumentRole} from "../../../types";
 import type {LexToken} from "../../../lexer/token-types";
 import type {sourceOccurrence} from "../../original-source";
 import {initialAction} from "../action/initial";
-import {forwardOpenHead} from "../action/slot-projection";
+import {forwardOpenHead,freshActionSlots} from "../action/slot-projection";
 import type {ClinicalAction} from "../action/terms";
 import {lexicalMeasuredHead,openHeadLayout,actionSlots,type HeadFacet} from "../action/certified-ports";
 import {clinicalFindingPort} from "../finding";
@@ -35,7 +35,6 @@ export function adjustIndication(out:Port<{},Indication>){return [
  deriveUnary({id:"indication.selected-adjustment",input:adjusted,out,assign:{},selectedInputs:"left",realize:(_f,x)=>x.value.need}),
  // Exactly the same selected nonmedication action is also legal on its own
  // and can be signed or explicitly sequenced without claiming a dose.
- deriveUnary({id:"indication.adjustment-action",input:adjusted,out:actionSlots,assign:{...forwardOpenHead(),
-   selectedIndication:literal(false),selectedTime:literal(false),targetCountEligible:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},
+ deriveUnary({id:"indication.adjustment-action",input:adjusted,out:actionSlots,assign:freshActionSlots(),
    selectedInputs:"left",realize:(_f,x)=>x.value.action})
 ];}

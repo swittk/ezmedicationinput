@@ -1,3 +1,4 @@
+import {materialGrammar} from "../material";
 import {certifiedCareRules} from "./certified-care";
 import {publishMeasuredMember} from "../program/completion";
 import {deriveBinary,deriveUnary,slot,literal,fromLeft,fromRight} from "../../bounded";
@@ -11,7 +12,7 @@ import type {CompositionSourceContext} from "../../source-context";
 import {bindSelectedQuantity} from "./quantity";
 import {publishActionMember} from "./member";
 import {initialAction} from "./initial";
-import {forwardOpenHead,forwardSlots} from "./slot-projection";
+import {freshActionSlots,forwardSlots} from "./slot-projection";
 import {routeEquations,nominateRoutes} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {originalRoute} from "./route-source";
@@ -24,10 +25,10 @@ export * from "./certified-ports";
  * entities stay in the sealed payload. No raw text, accumulating argument list,
  * or unique head/amount IDs flow through Cartesian chart buckets. */
 const stockHeads=actionHeadVocabulary();
-function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase):GrammarFamily{return {
-  configured:{catalogKeys:["instructionActionMap","routeMap"],using:(options:ParseOptions)=>family(options.instructionActionMap?actionHeadVocabulary(options):stockHeads,options.routeMap?routePhrasePort(options.routeMap):routePhrase)},
-  lexicalPorts:[...heads.ports,lexicalPerDose,routeAtom,routes],
-  phraseRules:[...heads.rules,...certifiedCareRules,
+function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase,material=materialGrammar()):GrammarFamily{return {
+  configured:{catalogKeys:["instructionActionMap","routeMap","instructionConceptMap"],using:(options:ParseOptions)=>family(options.instructionActionMap?actionHeadVocabulary(options):stockHeads,options.routeMap?routePhrasePort(options.routeMap):routePhrase,options.instructionConceptMap?materialGrammar(options):material)},
+  lexicalPorts:[...material.lexicalPorts,...heads.ports,lexicalPerDose,routeAtom,routes],
+  phraseRules:[...material.phraseRules,...heads.rules,...certifiedCareRules,
     ...nominalRegimens,publishMeasuredMember(measuredMemberPort,fromLeft("qualified")),
     deriveUnary({id:"quantity.bare",input:bareMeasure,out:unmarkedQuantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:fromLeft("basis")},selectedInputs:"left",realize:(_f,n)=>n.value}),
@@ -37,7 +38,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
       rightRequires:[isOneOf(slot(unmarkedQuantifiedNominal,"basis"),"ordinary","infusion")],
       assign:{quantity:fromRight("quantity"),basis:fromRight("basis")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
-      assign:{...forwardOpenHead(),selectedIndication:literal(false),selectedTime:literal(false),targetCountEligible:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
+      assign:freshActionSlots(),selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
     deriveBinary({id:"action.discharge-measured-quantity",left:actionSlots,right:quantifiedNominal,out:actionSlots,
       leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),false)],
       assign:{...forwardSlots(),selectedAmount:literal(true),basis:fromRight("basis")},

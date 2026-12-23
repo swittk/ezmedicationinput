@@ -1727,6 +1727,8 @@ export interface MedicationInstructionActionInput
 }
 
 export interface MedicationInstructionConceptDefinition {
+  /** A dietary material can be an independent ingestive direction without a measured medication. */
+  dietaryMaterial?: true;
   /** An instruction-owned Object retains its own temporal complements. */
   localInstructionObject?: true;
   /** Event code a Time argument selecting this concept denotes. */

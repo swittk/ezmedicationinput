@@ -18,6 +18,7 @@ export interface LocalNominal { readonly source:Source; readonly argument:Advice
   readonly site?:HpsgSiteFeature; readonly governor?:Source }
 export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
 export interface ClinicalAction {
+  readonly selectedMaterial?:{readonly operand:LocalNominal; readonly dietary:boolean};
   readonly indication?:Indication;
   readonly standingTime?:TimeValue;
   /** Immutable envelope of an already selected adjunct; no source is re-read to regain this Action. */

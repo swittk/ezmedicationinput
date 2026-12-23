@@ -1,0 +1,62 @@
+import {boundedPort,declaredLexical,deriveBinary,fromRight,lexicalVocabulary,lexRead,literal,oneOf,slot,tokenText} from "../../bounded";
+import {isOneOf,is,requiresComplement} from "../../kernel";
+import {literalSpelling} from "../../lexical-spelling";
+import {lexInput} from "../../../lexer/lex";
+import type {Token} from "../../../parser-state";
+import {AdviceArgumentRole as R, type AdviceRelation, type MedicationInstructionConceptDefinition,type ParseOptions} from "../../../types";
+import {originalInstructionConceptForms,argumentFromConceptDefinition} from "../../../instruction-concept-terminology";
+import {getAdviceRelationSurfaceForms,getUniqueAdviceRelationByGrammarFeature,listAdviceRelationDefinitions} from "../../../relation-terminology";
+import {actionSlots} from "../action/certified-ports";
+import {forwardSlots} from "../action/slot-projection";
+import type {LocalNominal,Source} from "../action/terms";
+import {selectMaterial} from "./meaning";
+import type {GrammarFamily} from "../../family";
+
+type Kind="dietary"|"other";
+const kinds=oneOf("dietary","other"),shape={material:kinds};
+type Row={surface:string;words:string[];definition:MedicationInstructionConceptDefinition;material:Kind};
+type Nominal=LocalNominal&{dietary:boolean};
+type Mark={source:Source;relation:AdviceRelation};
+const spelling=literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true});
+const keys=tokenText<Token>("lower");
+function originalNoun(o?:ParseOptions){
+ const rows:Row[]=[];
+ for(const {surface,definition} of originalInstructionConceptForms(o)){
+  if((definition.role!==R.Substance&&definition.role!==R.Material)||definition.impliedArgument)continue;
+  const words=lexInput(surface).map(x=>x.lower);if(words.length)rows.push({surface,words,definition,material:definition.dietaryMaterial?"dietary":"other"});
+ }
+ const t=lexicalVocabulary<Row,Token>(rows,r=>r.words,keys);
+ return boundedPort<{material:Kind},Nominal>("material.original-substance",shape,
+  declaredLexical<typeof t,{material:Kind},Source,Nominal>(t,{material:lexRead("row","material")},{realize:({match,source})=>({
+   source,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range},dietary:match.row.material==="dietary"
+  })},{source:"occurrence",spelling,preference:lexRead("row","definition","code")}));
+}
+const withRelation=getUniqueAdviceRelationByGrammarFeature("accompanimentComplement")!;
+const rels:{surface:string;words:string[];relation:AdviceRelation}[]=[];
+for(const d of listAdviceRelationDefinitions())if(d.grammar.accompanimentComplement)
+ for(const surface of getAdviceRelationSurfaceForms(d.relation)){const words=lexInput(surface).map(x=>x.lower);if(words.length)rels.push({surface,words,relation:d.relation});}
+const rt=lexicalVocabulary<typeof rels[number],Token>(rels,r=>r.words,keys);
+const governor=boundedPort<{},Mark>("material.accompaniment-governor",{},declaredLexical<typeof rt,{},Source,Mark>(rt,{},
+ {realize:({match,source})=>({source,relation:match.row.relation})},{source:"occurrence",spelling,score:-1}));
+// An original lexical event (e.g. with meals) is more specific than a freely
+// composed accompaniment of the same words. Neither reading invents a time.
+requiresComplement(governor);
+const governed=boundedPort<{material:Kind},Nominal>("material.governed-substance",shape);
+const unfilled=is(slot(actionSlots,"selectedMaterial"),false);
+const both=[unfilled,isOneOf(slot(actionSlots,"material"),"governed","direct-or-governed")];
+export function materialGrammar(o?:ParseOptions):GrammarFamily{
+ const noun=originalNoun(o),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
+ return {lexicalPorts:[noun,governor],phraseRules:[
+  deriveBinary({id:"material.govern-substance",left:governor,right:noun,out:governed,assign:{material:fromRight("material")},selectedInputs:"both",
+   realize:(_f,g,n)=>{const s=n.value.source,h=g.value.source,range={start:h.range.start,end:s.range.end};return {...n.value,governor:h,
+    source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},argument:{...n.value.argument,relation:g.value.relation}};}}),
+  deriveBinary({id:"action.select-material-oblique",left:actionSlots,right:governed,out:actionSlots,leftRequires:both,assign:{...assignment,material:literal("accompaniment")},
+    selectedInputs:"both",realize:(_f,a,n)=>selectMaterial(a.value,n.value,n.value.dietary)}),
+  deriveBinary({id:"action.select-incorporated-material",left:actionSlots,right:noun,out:actionSlots,
+    leftRequires:[unfilled,is(slot(actionSlots,"material"),"incorporated")],assign:{...assignment,material:literal("accompaniment")},selectedInputs:"both",
+    realize:(_f,a,n)=>selectMaterial(a.value,{...n.value,governor:a.value.head!.source,argument:{...n.value.argument,relation:withRelation}},n.value.dietary)}),
+  deriveBinary({id:"action.select-material-object",left:actionSlots,right:noun,out:actionSlots,
+    leftRequires:[unfilled,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"material"),"direct-or-governed")],assign:{...assignment,use:literal("none"),productSlot:literal("neither")},selectedInputs:"both",
+    realize:(_f,a,n)=>selectMaterial(a.value,n.value,n.value.dietary)})
+ ]};
+}
