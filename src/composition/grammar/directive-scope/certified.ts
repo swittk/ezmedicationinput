@@ -1,3 +1,4 @@
+import {alternativeLead} from "./alternative-source";
 import {boundedPort,deriveBinary,slot} from "../../bounded";
 import {isOneOf} from "../../kernel";
 import {positiveCareMember} from "../action/certified-care";
@@ -25,10 +26,10 @@ const signedAction=deriveBinary({id:"directive-scope.explicit-negative-head",lef
   }});
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
   const {conditionLeadPort,consequentPort,findingPort,conditionRules}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
-  return {lexicalPorts:[conditionLeadPort,consequentPort,findingPort,negativeOperator],phraseRules:[...conditionRules,signedAction,
+  return {lexicalPorts:[conditionLeadPort,consequentPort,findingPort,negativeOperator,alternativeLead(catalog)],phraseRules:[...conditionRules,signedAction,
     scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(consequentPort),publishMember(signedMember)]};
 }
 export const certifiedDirectiveGrammar:GrammarFamily={...createDirectiveScopeGrammar(),configured:{
-  catalogKeys:["symptomMap","prnReasonMap"],byLocale:true,using:createDirectiveScopeGrammar
+  catalogKeys:["symptomMap","prnReasonMap","i18n"],byLocale:true,using:createDirectiveScopeGrammar
 }};

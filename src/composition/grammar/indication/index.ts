@@ -1,3 +1,4 @@
+import {requiresComplement} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {sourceOccurrence} from "../../original-source";
 import {is} from "../../kernel";
@@ -28,6 +29,7 @@ const marker=boundedPort<Pick<Mark,"kind"|"standalone"|"conditional">,Mark>("ind
   {realize:({match,source})=>({...match.row,range:source.range})},{source:"occurrence"}));
 const forTable=lexicalVocabulary<string,LexToken>(["for"],w=>[w],wordFields);
 const forMarker=boundedPort<{},Physical>("indication.for",{ },declaredLexical(forTable,{},lexRead("source"),{source:"occurrence"}));
+requiresComplement(marker);requiresComplement(forMarker);
 const reason=boundedPort<{},Finding>("indication.symptom",{});
 const completed=boundedPort<{},Indication>("indication.licensed",{});
 const neutral=deriveUnary({id:"indication.nominal",selectedInputs:"left",input:clinicalFindingPort,out:reason,assign:{},realize:(_f,n)=>n.value});

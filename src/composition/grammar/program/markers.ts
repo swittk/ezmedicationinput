@@ -1,3 +1,4 @@
+import {requiresComplement} from "../../kernel";
 import {boundedPort,lexicalVocabulary,tokenText,oneOf,declaredLexical,lexRead,lexCase,lexConst,deriveUnary,deriveBinary,fromLeft,fromRight,slot} from "../../bounded";
 import {sourceOccurrence} from "../../original-source";
 import {isOneOf} from "../../kernel";
@@ -18,12 +19,13 @@ for(const s of CONJUNCTIVE_COORDINATION_SURFACES)entry(s.split(/\s+/u),"and");
 for(const s of DISJUNCTIVE_COORDINATION_SURFACES)entry(s.split(/\s+/u),"or");
 for(const s of ACTION_SEQUENCE_MARKERS)entry([s],"then");
 for(const parts of REGIMEN_SEQUENCE_CONNECTOR_PHRASES)entry(parts,"then");
-const vocab=lexicalVocabulary<Entry,Token>(rows,r=>r.words,tokenText<Token>("canonical","lower"));
+export const connectiveVocabulary=lexicalVocabulary<Entry,Token>(rows,r=>r.words,tokenText<Token>("canonical","lower"));
 type Source=ReturnType<typeof sourceOccurrence>;
-const original=boundedPort<{kind:Kind},ControlMarker>("program.connective-atom",{kind:oneOf("and","or","then")},declaredLexical(vocab,
+const original=boundedPort<{kind:Kind},ControlMarker>("program.connective-atom",{kind:oneOf("and","or","then")},declaredLexical(connectiveVocabulary,
  {kind:lexRead("row","kind")},{realize:({match,source}:{match:import("../../vocabulary").VocabularyMatch<Token,Entry>;source:Source})=>({
  kind:match.row.kind,sourceRange:source.range,key:[match.row.kind,source.first,source.last]
  })},{source:"occurrence",where:lexCase(lexRead("row","kind"),[["then",lexCase(lexWindow(durationSequenceWindow),[[true,lexConst(false)]],lexConst(true))]],lexConst(true))}));
+requiresComplement(original);
 export const connectivePort=boundedPort<{kind:Kind},ControlMarker>("program.original-connective",{kind:oneOf("and","or","then")});
 /** Original connective dictionary, not a command to join. The same selected
  * operator is available to temporal, product, and clinical coordination.

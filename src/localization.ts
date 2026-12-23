@@ -183,6 +183,10 @@ export interface CourseLanguage {
   readonly exceptDates: string;
   readonly exceptWeekdays: string;
   readonly choicePrefix: string;
+  /** Other original correlatives that open this same disjunctive phrase;
+   * a real OR is still required. Never emitted instead of choicePrefix. */
+  readonly choiceIntroducers?:readonly string[];
+  readonly alternativeIntroducers?: readonly string[];
   /** An unconditional choice can also apply within a branch. */
   readonly sharedSelectionFor?: string;
   readonly stageSeparator: string;

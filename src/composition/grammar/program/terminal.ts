@@ -12,10 +12,10 @@ import type {Token} from "../../../parser-state";
 
 type HardKind="sentence"|"semicolon";
 type PunctKind=HardKind|"comma";
-const hard=lexicalVocabulary<string,Token>([...terminalDelimiters,";"],s=>[s],tokenText<Token>("original"));
+export const hardBoundaryVocabulary=lexicalVocabulary<string,Token>([...terminalDelimiters,";"],s=>[s],tokenText<Token>("original"));
 const list=lexicalVocabulary<string,Token>([",","，"],s=>[s],tokenText<Token>("original"));
 export const hardBoundaryPort=boundedPort<{kind:HardKind},Token>("program.stop",{kind:oneOf("sentence","semicolon")},
-  declaredLexical(hard,{kind:lexCase(lexRead("row"),[[";",lexConst("semicolon")]],lexConst("sentence"))},lexRead("first"),{source:"first"}));
+  declaredLexical(hardBoundaryVocabulary,{kind:lexCase(lexRead("row"),[[";",lexConst("semicolon")]],lexConst("sentence"))},lexRead("first"),{source:"first"}));
 const commaPort=boundedPort<{kind:"comma"},Token>("program.comma",{kind:oneOf("comma")},
   declaredLexical(list,{kind:lexConst("comma")},lexRead("first"),{source:"first"}));
 /** A consumer that accepts punctuation may select its licensed subdomain.

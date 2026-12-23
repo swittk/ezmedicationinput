@@ -1,3 +1,4 @@
+import {requiresComplement} from "../../kernel";
 import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,fromLeft,literal,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {is} from "../../kernel";
 import {clinicalSourceRegion as region} from "../program/source-region";
@@ -16,9 +17,9 @@ import {resolveCourseLanguage} from "../../../localization-registry";
 import type {ParseOptions} from "../../../types";
 
 function originalHeading(options?:ParseOptions){
- const label=resolveCourseLanguage(options?.locale??"en",options?.i18n).choicePrefix.trim();
- const words=lexInput(label,options).map(t=>t.lower);
- const table=lexicalVocabulary<{label:string;words:readonly string[]},Token>(label&&words.length?[{label,words}]:[],r=>r.words,tokenText<Token>("lower"));
+ const language=resolveCourseLanguage(options?.locale??"en",options?.i18n),rows:{label:string;words:string[]}[]=[];
+ for(const spelling of new Set([language.choicePrefix,...(language.choiceIntroducers??[])])){const label=spelling.trim(),words=lexInput(label,options).map(t=>t.lower);if(label&&words.length)rows.push({label,words});}
+ const table=lexicalVocabulary<{label:string;words:readonly string[]},Token>(rows,r=>r.words,tokenText<Token>("lower"));
  return boundedPort<{},string>("coordinate.original-choice-heading",{},declaredLexical(table,{},lexRead("row","label"),{
    spelling:literalSpelling({mode:"literal",text:["label"],caseFold:true})}));
 }
@@ -32,7 +33,7 @@ const transport=(f:Requirements,x:{value:Local})=>x.value;
 const base=(p:CompositionProgram):Local=>({expr:p});
 const punctuation=(t:Token):ControlMarker=>({kind:"boundary",sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
 function installedCoordination(options?:ParseOptions):GrammarFamily{
- const heading=originalHeading(options);
+ const heading=requiresComplement(originalHeading(options));
  return {configured:{byLocale:true,catalogKeys:["i18n"],using:installedCoordination},
  lexicalPorts:[heading,pair,firstPair],
  phraseRules:[

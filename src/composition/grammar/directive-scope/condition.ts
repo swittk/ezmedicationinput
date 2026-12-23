@@ -1,3 +1,4 @@
+import {requiresComplement} from "../../kernel";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type TextRange, type MedicationCondition } from "../../../types";
 import {clinicalFindingPort,findingLayout,type Finding,type FindingFacet} from "../finding";
 import {literalSpelling} from "../../lexical-spelling";
@@ -34,6 +35,7 @@ type CatalogOptions=Pick<ParseOptions,"symptomMap"|"prnReasonMap"|"locale">;
  * length. Immutable trie receipts bound incidence of arbitrary-length leads. */
 export function registeredConditionVocabulary(catalog?:CatalogOptions) {
   const {conditionLeadPort,consequentPort,language}=registeredGuardHeads(catalog?.locale??"en");
+  requiresComplement(conditionLeadPort);requiresComplement(consequentPort);
   const keys=new Set(symptomVocabularySurfaces());
   for(const map of [catalog?.symptomMap,catalog?.prnReasonMap])if(map)for(const key of symptomVocabularySurfaces(map))keys.add(key);
   type Entry={tokens:string[];surface:string;definition:SymptomDefinition;known:boolean;state?:Extract<MedicationCondition,{kind:"state"}>};

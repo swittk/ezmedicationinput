@@ -64,6 +64,7 @@ export const THAI_COURSE: CourseLanguage = {
   anySeparator: " หรือ ",
   onlyIf: "เฉพาะเมื่อ",
   otherwise: "มิฉะนั้น",
+  alternativeIntroducers:["ไม่เช่นนั้น"],
   unless: "เว้นแต่",
   exceptDates: "ยกเว้นวันที่",
   exceptWeekdays: "ยกเว้น",

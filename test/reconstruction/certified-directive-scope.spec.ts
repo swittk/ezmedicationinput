@@ -126,7 +126,8 @@ it("offers overlapping original guard heads rather than choosing the longest bef
 it("proves original source work for every signed, guard and finding port in the actual locale family",()=>{
  const family=createDirectiveScopeGrammar({locale:"th",symptomMap:{"dry eye":{coding:{system:"urn:test",code:"D"}}}});
  const proof=requireLexicalWork(family);
- expect(proof.ports).toHaveLength(4);
+ expect(proof.ports.map(p=>p.id)).toEqual(family.lexicalPorts.map(p=>p.id));
+ expect(proof.ports.some(p=>p.id==="directive-scope.alternative-introducer")).toBe(true);
  for(const row of proof.ports){expect(row.issues).toEqual([]);expect(row.work?.basis).toBe("immutable-trie");}
  const lead=proof.ports.find(p=>p.id==="directive-scope.condition-lead")!;
  expect(lead.physicalSpelling?.needsFollowing).toBe(true);expect(lead.physicalSpelling?.followingMultiplicity).toBeGreaterThan(0);

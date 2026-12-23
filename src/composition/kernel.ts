@@ -3,13 +3,18 @@ import {proofOrder, Rank, RankInput, RankWork} from "./kernel/proof-order";
 import { compileRegions,genuineRegion,type Region,type RegionTest } from "./region";
 export {sourceRegion} from "./region";
 import { verifyMappedReading } from "./lexical-reading";
-import { isVocabulary, verifyVocabulary } from "./vocabulary";
+import { isVocabulary, verifyVocabulary,opaqueCoverageSource } from "./vocabulary";
 import { shapes,sourceAtoms } from "./shape";
 /** The generic composition kernel knows only ports, registered deductions, token
  * intervals and native witness identity. It cannot establish a clinical owner.
  * A port's semantic key names exactly the information its successors observe.
  * Include original owner/occurrence objects in a compound key when identity
  * matters; identical text, coding or source offsets are not an owner key. */
+const unresolvedOpeners=new WeakMap<object,true|WeakSet<object>>();
+/** Declare the lexical head of a genuine still-open constituent. A source
+ * interval containing such a head cannot be offered as a wholly uncoded,
+ * independent sentence; only its real grammatical discharge can close it. */
+export function requiresComplement<P extends object>(p:P,originalRows?:readonly object[]):P{unresolvedOpeners.set(p,originalRows?new WeakSet(originalRows):true);return p;}
 export type KeyPart = string | number | bigint | symbol | boolean | null | undefined | object;
 export type SemanticKey = string | readonly KeyPart[];
 export type JoinKey = string | number | object;
@@ -71,7 +76,7 @@ export interface Selected<R> {
   readonly port: Port<any,R>; readonly start:number; readonly end:number; readonly value:R;
 }
 export interface Constituent<R> extends Selected<R> {
-  readonly score: number; readonly proof: Proof;
+  readonly score: number; readonly unanalysed?: number; readonly proof: Proof;
   /** Each incoming deduction links to shared child cells. May encode an
    * exponential number of distinct histories without enumerating them. */
   readonly supports:readonly Support<R>[];
@@ -282,14 +287,16 @@ export function compileGrammar(grammar: Grammar) {
       const facet=value;
       const result:ResultNode<Any>=realize?{done:false,value:undefined,run:()=>{metrics.realizationCalls++;return realize(facet);},
         left:select==="right"||select==="none"?undefined:left?.result,right:select==="left"||select==="none"?undefined:right?.result}:{done:true,value:facet};
+      // Observations add evidence over an existing interval; never charge its coverage twice.
+      const missing=proof.kind==="lexical"?(opaqueCoverageSource(shape?.lexical)?end-start:0):(left?.fact.unanalysed??0)+(right&&right.fact.start===left?.fact.end?(right.fact.unanalysed??0):0);
       const arm:Support<Any>={score,proof,get value(){return readResult(result);}};
       const supports=old?.fact.supports as Support<Any>[]|undefined??[];
       supports.push(arm);
-      if(old){metrics.packed++;if(old.fact.score>score||old.fact.score===score&&compare(old.tie,tie)<=0)return old;}
+      if(old){metrics.packed++;if((old.fact.unanalysed??0)<missing||old.fact.unanalysed===missing&&(old.fact.score>score||old.fact.score===score&&compare(old.tie,tie)<=0))return old;}
       else metrics.states++;
       const input={port:p,start,end,value};
       const selected={port:p,start,end,get value(){return arm.value;}};
-      const state={input,selected,result,fact:{port:p,start,end,get value(){return arm.value;},score,proof,supports},meaning,tie};
+      const state={input,selected,result,fact:{port:p,start,end,get value(){return arm.value;},score,unanalysed:missing,proof,supports},meaning,tie};
       states.set(meaning,state);
       if(states.size>metrics.maxCellWidth)metrics.maxCellWidth=states.size;return state;
     }
@@ -298,6 +305,15 @@ export function compileGrammar(grammar: Grammar) {
     const hardEvidence=new Map<P,{i:number;j:number}[]>();
     const localStarts=new Map<P,Int32Array>();for(const p of partitions)localStarts.set(p,new Int32Array(tokenCount+1));
     const seenVocabulary=new Map<P,WeakSet<object>>();
+    // O(N+L) occupancy from authentic lexical postings. No spelling list,
+    // clinical payload read, second chart, or partial clause recognition.
+    let blocked:Int32Array|undefined;
+    if(entries.some(e=>opaqueCoverageSource(shapes.get(e.port)?.lexical))){
+      blocked=new Int32Array(tokenCount+1);
+      for(const e of entries){const required=unresolvedOpeners.get(e.port);
+        if(required===true||required&&e.vocabularyMatch&&required.has((e.vocabularyMatch as {row:object}).row)){blocked[e.start]++;blocked[e.end]--;}}
+      let open=0,total=0;for(let i=0;i<tokenCount;i++){open+=blocked[i];blocked[i]=total;if(open)total++;}blocked[tokenCount]=total;
+    }
     for(const e of entries) {
       if(!Number.isInteger(e.start)||!Number.isInteger(e.end)||e.start<0||e.end>tokenCount||e.start>=e.end)
         throw RangeError("Invalid lexical composition interval");
@@ -313,6 +329,7 @@ export function compileGrammar(grammar: Grammar) {
           used.add(match);}
         if(shape.lexical==="unit"&&e.end!==e.start+1)throw TypeError("Lexical unit must cover its one original token: "+e.port.id);
       }
+      if(blocked&&opaqueCoverageSource(shape?.lexical)&&blocked[e.end]!==blocked[e.start])continue;
       metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.vocabularyMatch?{vocabularyMatch:e.vocabularyMatch}:isVocabulary(shape?.lexical)?{vocabularyMatch:e.source}:{}),...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id),preference:e.preference},e.selectedResult?()=>e.selectedResult!.value:undefined);
       if(observed.has(e.port)){let row=evidence.get(e.port);if(!row)evidence.set(e.port,row={starts:new Map(),ends:new Map()});
         append(row.starts,e.start,state);append(row.ends,e.end,state);}
@@ -408,7 +425,7 @@ export function compileGrammar(grammar: Grammar) {
     }
     function at<T,R>(p:Port<T,R>,start:number,end:number): readonly Constituent<R>[] {
       const states=charts[end]?.get(start)?.get(p);if(!states)return [];
-      const values=[...states.values()];values.sort((a,b)=>b.fact.score-a.fact.score||
+      const values=[...states.values()];values.sort((a,b)=>(a.fact.unanalysed??0)-(b.fact.unanalysed??0)||b.fact.score-a.fact.score||
         compare(a.tie,b.tie));
       return values.map(s=>s.fact);
     }

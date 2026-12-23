@@ -1,3 +1,4 @@
+import {requiresComplement} from "../../kernel";
 import {boundedPort,declaredLexical,lexicalVocabulary,tokenText} from "../../bounded";
 import {sourceOccurrence} from "../../original-source";
 import {AdvicePolarity} from "../../../types";
@@ -13,3 +14,5 @@ export const negativeOperator=boundedPort<{},NegativeOperator>("directive-scope.
       let next=source.range.end;while(next<source.input.length && /\s/u.test(source.input[next]))next++;
       return {range:source.range,occurrence:source,next,prefixText:source.input.slice(source.range.start,next)};
    }},{source:"occurrence"}));
+
+requiresComplement(negativeOperator);

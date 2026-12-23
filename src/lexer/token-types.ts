@@ -15,6 +15,8 @@ export enum LexKind {
 }
 
 export interface SurfaceToken {
+  /** Original hard sentence stop outside physical grouped text. */
+  exteriorSentenceStop?:true;
   original: string;
   lower: string;
   index: number;
@@ -29,6 +31,7 @@ export type OriginalNumber = {readonly positive:boolean;readonly integral:"yes"|
   {readonly precision:"range";readonly numberKind:"other";readonly range:{readonly low:number;readonly high:number}});
 
 export interface LexToken {
+  exteriorSentenceStop?:true;
   /** Original positive numeric positions; no Event or frequency supplied at this lexical boundary. */
   originalUnitQuotient?: import("./quantity-quotient").CompactUnitQuotient;
   originalDoseUnit?: OriginalDoseUnit;

@@ -177,6 +177,28 @@ export function isSentenceBoundaryChar(input: string, index: number): boolean {
 }
 
 
+/** Grouping is a physical constraint, not a rule to interpret any words.
+ * Unmatched opening punctuation protects the rest of the source; unmatched
+ * closing punctuation leaves its left boundary unknown, so do not expose it.
+ * Iterate original source code units once, including brackets discarded by
+ * locale normalization. ASCII apostrophes remain ordinary word characters. */
+const physicalEnclosureRight:Record<string,string>={"(":")","[":"]","{":"}","（":"）","［":"］","｛":"｝","「":"」","『":"』","【":"】","“":"”","‘":"’","«":"»"};
+const physicalEnclosureClosers=new Set(Object.keys(physicalEnclosureRight).map(k=>physicalEnclosureRight[k]));
+function markExteriorSentenceStops(input:string,tokens:SurfaceToken[]){
+ const right=physicalEnclosureRight,closers=physicalEnclosureClosers,stack:string[]=[],candidates:SurfaceToken[]=[];
+ let position=0,lastForeignClose=-1;
+ for(let i=0;i<input.length;i++){
+   while(position<tokens.length&&tokens[position].end<=i)position++;
+   const c=input[i];
+   if(c==="'"||c==="’"){const letter=/[\p{L}\p{N}\p{M}]/u;if(i>0&&i+1<input.length&&letter.test(input[i-1])&&letter.test(input[i+1]))continue;}
+   if(c==='"'||c==="'"){if(stack[stack.length-1]===c)stack.pop();else stack.push(c);continue;}
+   if(right[c]){stack.push(right[c]);continue;}
+   if(closers.has(c)){if(stack[stack.length-1]===c)stack.pop();else lastForeignClose=i;continue;}
+   if(stack.length||c!=="."&&c!=="!"&&c!=="?")continue;
+   const t=tokens[position];if(t?.kind===SurfaceTokenKind.Separator&&t.start===i&&t.end===i+1)candidates.push(t);
+ }
+ for(const t of candidates)if(t.start>lastForeignClose)t.exteriorSentenceStop=true;
+}
 export function scanSurfaceTokens(input: string): SurfaceToken[] {
   const tokens: SurfaceToken[] = [];
   let cursor = 0;
@@ -230,6 +252,7 @@ export function scanSurfaceTokens(input: string): SurfaceToken[] {
     pushTextRun(tokens, original, start);
   }
 
+  if(tokens.some(t=>t.kind===SurfaceTokenKind.Separator&&(t.original==="."||t.original==="!"||t.original==="?")))markExteriorSentenceStops(input,tokens);
   return tokens;
 }
 

@@ -439,6 +439,9 @@ export function parseInstructionActionProgram(
   const sign = parseClauseSign(sourceText, options);
   if (!sign) return { frames: [] };
   const frames = projectInstructionActions(sign, sourceText, baseOffset);
+  if(sign.uncodedSourceRanges?.length)return {frames,opaqueSpans:sign.uncodedSourceRanges.map(r=>({
+    start:r.start+baseOffset,end:r.end+baseOffset,text:sourceText.slice(r.start,r.end)
+  }))};
   // A wholly opaque workflow is already an authored lexical daughter.
   // No action or partial coverage can be inferred from the empty list.
   const instruction = sign.synsem.valence.patientInstruction;

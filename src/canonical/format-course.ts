@@ -2262,6 +2262,22 @@ export function formatCanonicalCourse(
     const displayEnd = datedEnd ? undefined : step.end;
     let beforeAuthoredSentence: Set<CanonicalAdministration> | undefined;
     const source = oneOrCourse.instruction;
+    // A wholly unparsed original sentence has no semantic relation to invent.
+    // Keep its authored exterior sentence stops instead of rewriting either
+    // one as a semicolon that could make the opaque wording a modifier.
+    let opaqueSentenceEnds:Map<CanonicalAdministration,string>|undefined;
+    if(style==="long"&&!customFormatter&&options?.separator===undefined&&source){
+      for(let i=0;i<step.administrations.length;i++){
+        const m=step.administrations[i],g=m.syntax?.instructionGraph,r=g?.opaqueSpans;
+        if(m.choice||g?.sourceText!==source||g.actions.length||r?.length!==1)continue;
+        const part=r[0];if(part.text!==m.text||source.slice(part.start,part.end)!==part.text)continue;
+        let a=part.start-1,b=part.end;
+        while(a>=0&&/\s/u.test(source[a]))a--;while(b<source.length&&/\s/u.test(source[b]))b++;
+        const previous=step.administrations[i-1],next=step.administrations[i+1];
+        if(previous&&!previous.choice&&a>=0&&/[.!?]/u.test(source[a]))(opaqueSentenceEnds??=new Map()).set(previous,source[a]);
+        if(next&&!next.choice&&b<source.length&&/[.!?]/u.test(source[b]))(opaqueSentenceEnds??=new Map()).set(m,source[b]);
+      }
+    }
     if (style === "long" && options?.separator === undefined && source &&
         oneOrCourse.provenance?.sourceTextAgreed === true) {
       for (let i = 1; i < step.administrations.length; i++) {
@@ -2660,7 +2676,9 @@ export function formatCanonicalCourse(
         const text = style === "short" && !customFormatter && component.choice &&
           !rendered.trim() && clause.instructionGraph?.actions.length
           ? nativeDefault("long") : rendered;
-        return sharedLabel === undefined ? text : "(" + sharedLabel + ") " + text;
+        const stop=opaqueSentenceEnds?.get(component);
+        const joined=stop&&!/[.!?]$/u.test(text)?text+stop:text;
+        return sharedLabel === undefined ? joined : "(" + sharedLabel + ") " + joined;
       },
       (member) => member.choice,
       words,
@@ -2686,7 +2704,7 @@ export function formatCanonicalCourse(
         // patient field; this comparison changes punctuation only.
         const patient = getPrimitiveTranslation(member.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined,
           environment.locale) ?? member.patientInstruction;
-        return Boolean(patient?.trim() && text.endsWith(patient.trim()) ||
+        return Boolean(opaqueSentenceEnds?.has(member) || patient?.trim() && text.endsWith(patient.trim()) ||
           (beforeAuthoredSentence?.has(member) || postInstructions && !cycleInstructions && retainsLocalDirectionOrder(member)) &&
             /[.!?]$/u.test(text));
       } : undefined,

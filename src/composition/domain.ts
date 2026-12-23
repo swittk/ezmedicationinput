@@ -10,6 +10,7 @@ export interface CompositionMember {
   readonly synsem: HpsgSynsem;
   /** An original Action still available for its own registered complements. */
   readonly selectedAction?:ClinicalAction;
+  readonly uncoded?:true;
   /** Actual original measured occurrence, never inferred from output shape. */
   readonly administration?: {readonly owner:AdviceFrame; readonly quantity:HpsgDoseFeature};
   /** The exact local Action that still has temporal valence on each exterior

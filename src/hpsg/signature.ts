@@ -1000,6 +1000,8 @@ export interface HpsgSelectedScheduleDaughter {
 export type HpsgWarning = string | { kind: "unresolved-cycle"; reason: string };
 
 export interface HpsgSign {
+  /** Original wholly uncoded components of the selected program, never executable owners. */
+  uncodedSourceRanges?: TextRange[];
   type: HpsgType;
   span: { start: number; end: number };
   tokens: Token[];

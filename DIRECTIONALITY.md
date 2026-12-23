@@ -11,6 +11,9 @@ Technical improvements here are accepted only if they help advertised or plausib
 
 This section governs 0.3.3. Older design and migration notes below are background, not alternate execution paths or proof of completion. [AGENTS.md](AGENTS.md) owns the product contract.
 
+### Partial interpretation
+Only a complete original source interval outside physical grouping can be offered as an uncoded sentence beside an independently saturated clause. An original unresolved scope operator prevents its opaque interval from acting as an independent clause. Missing clinical roles stay absent, the original words remain editable, and a verified interpretation of more original tokens outranks opaque coverage regardless of ordinary preferences. Do not rerun the parser, extract a dose from an unresolved clause or widen an administration across it. When safe separation cannot be proved, retain the whole ambiguous region uncoded.
+
 ### Layer ownership
 
 | Layer | Owns | Does not own |

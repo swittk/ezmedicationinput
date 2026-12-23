@@ -67,6 +67,7 @@ function buildToken(
 
   return {
     original: text,
+    ...(surfaces.length===1 && first.exteriorSentenceStop && sourceStart===first.start && sourceEnd===first.end?{exteriorSentenceStop:true as const}:{}),
     // Punctuation equivalents share lexical lookup identity, never source text.
     lower: text.toLowerCase().replace(TYPOGRAPHIC_APOSTROPHES, "'"),
     index: -1,

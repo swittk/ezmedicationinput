@@ -61,10 +61,12 @@ export const ENGLISH_COURSE: CourseLanguage = {
   anySeparator: " or ",
   onlyIf: "only if",
   otherwise: "otherwise",
+  alternativeIntroducers:["else"],
   unless: "unless",
   exceptDates: "except",
   exceptWeekdays: "except ",
   choicePrefix: "Choose one: ",
+  choiceIntroducers:["either"],
   stageSeparator: " then ",
   sequentialPhase(text, style, generatedPrimary) {
     if (style === "short" || this.stageSeparator !== " then ") return this.stageSeparator + text;

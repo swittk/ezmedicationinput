@@ -1,3 +1,4 @@
+import {requiresComplement} from "../../kernel";
 import {boundedPort,declaredLexical,deriveUnary,lexicalVocabulary,lexRead,tokenText} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
 import type {LexicalFields} from "../../lexical-equations";
@@ -53,6 +54,9 @@ export function actionHeadVocabulary(options?:ParseOptions) {
    declaredLexical<typeof table,HeadFacet,Source,LexicalHead>(table,fields(),{realize:({match:m,source})=>
     headFromOriginal(m.row.definition,source,m.row.surface,m.end-m.start,authority)},
     {source:"occurrence",spelling,preference:lexRead("row","preference")}));
+  // A reference or stop has an outstanding medication owner. A physical
+  // gap that never resolved it is not proof of an independent free sentence.
+  requiresComplement(port,rows.filter(r=>r.intrinsic.use==="withholding"||r.intrinsic.use==="repeat"||r.definition.semanticClass==="stop"));
   return {port,table};
  };
  const sources=[make(authored,tokenText<Token>("lower"),"authored"),make(normalized,tokenText<Token>("canonical","lower"),"normalized")];

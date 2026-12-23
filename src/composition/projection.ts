@@ -9,14 +9,15 @@ import type { CompositionProgram } from "./domain";
  * actually selected complete program reaches here. No grammar, reparsing or
  * choice of semantic owners occurs while converting the carrier. */
 export function projectProgram(context: CompositionSourceContext, selected: Constituent<CompositionProgram>): HpsgSign {
-  function carrier(synsem: HpsgSynsem, start: number, end: number, type: HpsgSign["type"]): HpsgSign {
+  function carrier(synsem: HpsgSynsem, start: number, end: number, type: HpsgSign["type"],uncoded=false): HpsgSign {
     const tokens = context.tokens.slice(start, end);
     return { type, span: {start,end}, tokens, synsem, fs: signFeatureStructure(type,synsem),
-      consumedTokenIndices: tokens.map(token=>token.index), evidence: [], score: selected.score };
+      ...(uncoded&&tokens.length?{uncodedSourceRanges:[{start:tokens[0].sourceStart,end:tokens[tokens.length-1].sourceEnd}]}:{}),
+      consumedTokenIndices: uncoded?[]:tokens.map(token=>token.index), evidence: [], score: selected.score };
   }
   const {members,links} = selected.value;
   if (members.length === 1 && !links.length && !members[0].choice && !members[0].phase)
-    return carrier(members[0].synsem, selected.start, selected.end, "clause-sign");
+    return carrier(members[0].synsem, selected.start, selected.end, "clause-sign",!!members[0].uncoded);
   const output: HpsgUtteranceMember[] = [];
   const tokens = context.tokens;
   // Alternatives may share source tokens. Each member retains its own receipt.
@@ -32,7 +33,15 @@ export function projectProgram(context: CompositionSourceContext, selected: Cons
   for (const item of members) {
     const start = lowerBound(item.sourceRange.start, true), end = lowerBound(item.sourceRange.end, false);
     const member: HpsgUtteranceMember = { synsem: item.synsem, sourceRange:item.sourceRange, phase:item.phase ?? 0, choice:item.choice };
-    output.push(member); memberSigns.set(member, carrier(item.synsem,start,end,"clause-sign"));
+    output.push(member); memberSigns.set(member, carrier(item.synsem,start,end,"clause-sign",!!item.uncoded));
   }
-  return carrier({head:{},valence:{},cont:{ utterance:{members:output,links} }},selected.start,selected.end,"utterance-phrase");
+  const whole=carrier({head:{},valence:{},cont:{ utterance:{members:output,links} }},selected.start,selected.end,"utterance-phrase");
+  // Original partitions are disjoint. Exclude their raw positions from
+  // clinical evidence on the root as well as on each individual member.
+  const ranges=members.filter(m=>m.uncoded).map(m=>m.sourceRange);
+  if(ranges.length){whole.uncodedSourceRanges=ranges;let k=0;whole.consumedTokenIndices=[];
+    for(const t of whole.tokens){while(k<ranges.length&&t.sourceStart>=ranges[k].end)k++;
+      if(k===ranges.length||t.sourceEnd<=ranges[k].start)whole.consumedTokenIndices.push(t.index);}
+  }
+  return whole;
 }
