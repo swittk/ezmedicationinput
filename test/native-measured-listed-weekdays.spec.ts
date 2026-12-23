@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src/index";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src/index";
 
 const q = { from: "2026-09-28T00:00:00Z", orderedAt: "2026-09-28T00:00:00Z", timeZone: "UTC",
   durationValue: 7, durationUnit: FhirPeriodUnit.Day };
@@ -21,6 +21,17 @@ describe("measured administrations selecting compound weekday arguments", () => 
       expect(nextDueDoses(dosage, { ...q, limit: 3 })).toEqual(["2026-09-28T00:00:00+00:00",
         "2026-09-30T00:00:00+00:00", "2026-10-02T00:00:00+00:00"]);
       expect(calculateTotalUnits({ dosage, ...q }).totalUnits).toBe(3);
+    }
+  });
+  it("retains a measured compound locative weekday list through its own bilingual labels", () => {
+    const source = "กิน 1 เม็ด ในวันจันทร์ วันพุธ และวันศุกร์.";
+    const labels = new Set<string>();
+    for (const wire of views(source)) for (const locale of ["en", "th"] as const)
+      labels.add(formatSig(wire, "long", { locale, realizationMode: "normalized" }));
+    for (const label of labels) for (const wire of views(label)) {
+      expect(nextDueDoses(wire, { ...q, limit: 3 })).toEqual(["2026-09-28T00:00:00+00:00",
+        "2026-09-30T00:00:00+00:00", "2026-10-02T00:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: wire, ...q })).toMatchObject({ totalUnits: 3, unit: "tab" });
     }
   });
   it.each([

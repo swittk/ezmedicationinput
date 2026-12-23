@@ -233,6 +233,11 @@ export function listedWeekdayAdministrations(context: HpsgClauseContext, starts:
     !row[0].sign.synsem.cont.coordinationMarker && !row[0].sign.synsem.cont.instructionRelationMarkers &&
     action.args.some(a => a.role === AdviceArgumentRole.Time && a.relation === AdviceRelation.In) ? row[0].sign : undefined;
   const governor = gov ?? locative;
+  // Read the registered governor itself. Its presence no longer implies
+  // On: a locative In can select exactly the same original Day daughters.
+  const syntax = gov?.synsem.cont.eventSyntax;
+  const relation = syntax?.kind === "head" ? syntax.heads[0].argumentRelation :
+    locative ? AdviceRelation.In : AdviceRelation.On;
   selectedWeekdayEnd(starts, governor?.span.end ?? at, context.limit, (day, link) => members.push({ day, link }));
   if (members.length < 2 || !members.some((m, i) => !m.link && i + 1 < members.length)) return;
   // All of the head's obligations must be the physical Amount and its own
@@ -241,7 +246,7 @@ export function listedWeekdayAdministrations(context: HpsgClauseContext, starts:
   for (const arg of action.args) {
     if (arg === dose.actionBinding!.argument) continue;
     const day = members[d]?.day;
-    if (arg.role !== AdviceArgumentRole.Time || arg.relation !== (locative ? AdviceRelation.In : AdviceRelation.On) || !arg.span || !day ||
+    if (arg.role !== AdviceArgumentRole.Time || arg.relation !== relation || !arg.span || !day ||
         arg.conceptId || arg.quantity || arg.span.start !== day.tokens[0].sourceStart) return;
     const begin = d;
     while (d < members.length && members[d].day.tokens[0].sourceStart < arg.span.end) d++;
