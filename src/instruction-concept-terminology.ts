@@ -201,6 +201,7 @@ export function isClinicalContact(argument: AdviceArgument): boolean {
 const DEFAULT_BY_CODE = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_BY_CODING = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionConceptDefinition>();
+const DEFAULT_SURFACES_BY_ROLE = new Map<AdviceArgumentRole, string[]>();
 const DEFAULT_SPAN_BY_LEAD = new Map<string, number>();
 const DEFAULT_SPAN_BY_END = new Map<string, number>();
 
@@ -218,6 +219,9 @@ for (const definition of DEFAULT_CONCEPTS) {
     const normalized = normalizeConceptSurface(alias);
     if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) {
       DEFAULT_BY_ALIAS.set(normalized, definition);
+      let terms = DEFAULT_SURFACES_BY_ROLE.get(definition.role);
+      if (!terms) DEFAULT_SURFACES_BY_ROLE.set(definition.role, terms = []);
+      terms.push(normalized);
       const words = normalized.split(" ");
       // Both edges already default to one for an absent stock anchor.
       if (words.length === 1) continue;
@@ -227,6 +231,8 @@ for (const definition of DEFAULT_CONCEPTS) {
     }
   }
 }
+
+for (const terms of DEFAULT_SURFACES_BY_ROLE.values()) terms.sort();
 
 export function normalizeConceptSurface(value: string): string {
   return value.trim().toLowerCase().replace(/[{}]/g, " ").replace(/\s+/g, " ").trim();
@@ -385,37 +391,35 @@ function normalizeCustomDefinition(
 const customConceptSurfaces = new WeakMap<CustomConceptMap, string[]>();
 const customConceptSurfacesByRole = new WeakMap<CustomConceptMap, ReadonlyMap<AdviceArgumentRole, readonly string[]>>();
 
-/** Key, display and declared aliases for a typed lexical lookup. Compile
- * once per immutable dictionary rather than scan irrelevant entries at
- * every source boundary. A role without entries has no matching prefix. */
-export function hasRegisteredConceptRolePrefix(normalizedPrefix: string, role: AdviceArgumentRole,
+/** Reachability and exact selection observe the same winning rows. A
+ * caller's display is not a lexical alias, and an overridden stock role
+ * cannot nominate the caller's occurrence. */
+export function hasRegisteredConceptRolePrefix(surface: string, role: AdviceArgumentRole,
   options?: ParseOptions): boolean {
-  const map = options?.instructionConceptMap;
-  if (!map) return false;
-  let compiled = customConceptSurfacesByRole.get(map);
-  if (!compiled) {
-    const byRole = new Map<AdviceArgumentRole, Set<string>>();
-    for (const key of Object.keys(map)) {
-      const concept = map[key];
-      if (!concept.role) continue;
-      let surfaces = byRole.get(concept.role);
-      if (!surfaces) byRole.set(concept.role, surfaces = new Set());
-      const add = (source: string) => surfaces!.add(normalizeConceptSurface(source));
-      add(key);
-      add(concept.code ?? "");
-      add(concept.display ?? "");
-      for (const alias of concept.aliases ?? []) add(alias);
-      for (const alias of flattenLocaleAliases(concept.localeAliases)) add(alias);
+  const prefix = normalizeConceptSurface(surface);
+  if (!prefix) return false;
+  const map = options?.instructionConceptMap, supplied = map && conceptPostings(map);
+  if (map && supplied) {
+    let compiled = customConceptSurfacesByRole.get(map);
+    if (!compiled) {
+      const roles = new Map<AdviceArgumentRole, string[]>();
+      for (const [key, row] of supplied.exact) {
+        if (!key) continue;
+        const role = row.input.role ?? AdviceArgumentRole.Free;
+        let terms = roles.get(role);
+        if (!terms) roles.set(role, terms = []);
+        terms.push(key);
+      }
+      for (const terms of roles.values()) terms.sort();
+      customConceptSurfacesByRole.set(map, compiled = roles);
     }
-    const ordered = new Map<AdviceArgumentRole, readonly string[]>();
-    for (const [key, surfaces] of byRole) ordered.set(key, [...surfaces].sort());
-    compiled = ordered;
-    customConceptSurfacesByRole.set(map, compiled);
+    const terms = compiled.get(role);
+    if (terms?.[conceptSurfaceLowerBound(terms, prefix)]?.startsWith(prefix)) return true;
   }
-  const ordered = compiled.get(role);
-  if (!ordered) return false;
-  const index = conceptSurfaceLowerBound(ordered, normalizedPrefix);
-  return index < ordered.length && ordered[index].startsWith(normalizedPrefix);
+  const stock = DEFAULT_SURFACES_BY_ROLE.get(role);
+  if (stock) for (let i = conceptSurfaceLowerBound(stock, prefix); stock[i]?.startsWith(prefix); i++)
+    if (!supplied?.exact.has(stock[i])) return true;
+  return false;
 }
 
 function conceptSurfaceLowerBound(ordered: readonly string[], key: string): number {

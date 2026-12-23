@@ -13,7 +13,7 @@ export {
   quantityTokenAvailable, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
   compoundDoseUnitAt, compoundDoseUnitsForHead, directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount
 } from "./quantity-lexicon";
-import { hasRegisteredConceptRolePrefix, listMedicationInstructionConcepts, medicationInstructionConceptCodings, normalizeConceptSurface, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
+import { hasRegisteredConceptRolePrefix, medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "../maps";
 import { lookupBodySiteDefinition } from "../body-site-grammar";
@@ -624,46 +624,6 @@ export function administrationWindowTemplateAt(
   return undefined;
 }
 
-const ACTIVITY_NOUN_SURFACES: string[] = [];
-for (const concept of listMedicationInstructionConcepts()) {
-  if (concept.role !== AdviceArgumentRole.Activity) continue;
-  const surfaces = [concept.code, concept.display, ...(concept.aliases ?? [])];
-  for (const locale of Object.keys(concept.localeAliases ?? {})) {
-    surfaces.push(...concept.localeAliases![locale]);
-  }
-  for (const surface of surfaces) {
-    const normalized = normalizeConceptSurface(surface);
-    if (normalized) ACTIVITY_NOUN_SURFACES.push(normalized);
-  }
-}
-
-ACTIVITY_NOUN_SURFACES.sort();
-
-// All spellings beginning with a prefix form one interval in UTF-16
-// order. Only its first possible member is needed for this stock test.
-function hasActivitySurfacePrefix(prefix: string): boolean {
-  if (!prefix) return false;
-  let low = 0;
-  let high = ACTIVITY_NOUN_SURFACES.length;
-  while (low < high) {
-    const middle = Math.floor((low + high) / 2);
-    if (ACTIVITY_NOUN_SURFACES[middle] < prefix) low = middle + 1;
-    else high = middle;
-  }
-  return low < ACTIVITY_NOUN_SURFACES.length && ACTIVITY_NOUN_SURFACES[low].startsWith(prefix);
-}
-
-/** Stop noun matching as soon as neither the built-in nor caller lexicon
- * can extend the observed source prefix.
- * @param surface Source-preserving or canonicalized candidate noun text.
- * @param context Clause containing the optional caller concept dictionary.
- */
-function isRegisteredActivityPrefix(surface: string, context: QuantityLexicalContext): boolean {
-  const prefix = normalizeConceptSurface(surface);
-  return hasActivitySurfacePrefix(prefix) ||
-    hasRegisteredConceptRolePrefix(prefix, AdviceArgumentRole.Activity, context.options);
-}
-
 /** Read the longest registered activity noun while retaining original tokens.
  * @param context Shared clause and caller vocabulary.
  * @param start First noun token, after any separate nominal modifier.
@@ -682,8 +642,8 @@ export function activityConceptAt(
     // Reuse the source-aware join instead of translating each morpheme first.
     const sourceSurface = joinTokenText(tokens).slice(prefixLength);
     const canonicalSurface = tokens.map(normalizeTokenLower).join(" ").slice(prefixLength);
-    if (!isRegisteredActivityPrefix(sourceSurface, context) &&
-        !isRegisteredActivityPrefix(canonicalSurface, context)) break;
+    if (!hasRegisteredConceptRolePrefix(sourceSurface, AdviceArgumentRole.Activity, context.options) &&
+        !hasRegisteredConceptRolePrefix(canonicalSurface, AdviceArgumentRole.Activity, context.options)) break;
     const concept = resolveMedicationInstructionConcept(sourceSurface, context.options)
       ?? resolveMedicationInstructionConcept(canonicalSurface, context.options);
     if (concept?.role !== AdviceArgumentRole.Activity) continue;

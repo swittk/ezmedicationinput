@@ -4,6 +4,7 @@ import {
   getMedicationInstructionAction,
   resolveMedicationInstructionActionByMethod,
 } from "../src/instruction-action-terminology";
+import { hasRegisteredConceptRolePrefix, resolveMedicationInstructionConcept } from "../src/instruction-concept-terminology";
 import { AdviceArgumentRole, type ParseOptions } from "../src/types";
 
 describe("Actual source incidence controls lexical dependencies", () => {
@@ -16,6 +17,21 @@ describe("Actual source incidence controls lexical dependencies", () => {
     } });
     expect(configured).toEqual(stock);
     expect(configured.meta.canonical!.clauses[0].instructionGraph!.actions).toHaveLength(8);
+  });
+
+  it("admits activity noun prefixes only for a reachable registered Activity", () => {
+    const options: ParseOptions = { instructionConceptMap: {
+      "local place": { role: AdviceArgumentRole.Site, aliases: ["taking the medication"] },
+      "first term": { role: AdviceArgumentRole.Object, aliases: ["zindle shared"] },
+      "other term": { role: AdviceArgumentRole.Activity, aliases: ["zindle shared", "clinic stretch"],
+        display: "spurious display", localeAliases: { th: ["กิจกรรมคลินิก"] } }
+    } };
+    for (const blocked of ["taking the medicat", "zindle shar", "spurious disp", ""])
+      expect(hasRegisteredConceptRolePrefix(blocked, AdviceArgumentRole.Activity, options)).toBe(false);
+    for (const admitted of ["taking the medicin", "clinic str", "กิจกรรมค"])
+      expect(hasRegisteredConceptRolePrefix(admitted, AdviceArgumentRole.Activity, options)).toBe(true);
+    expect(resolveMedicationInstructionConcept("taking the medication", options)?.role).toBe(AdviceArgumentRole.Site);
+    expect(resolveMedicationInstructionConcept("zindle shared", options)?.role).toBe(AdviceArgumentRole.Object);
   });
 
   it("still admits a source-matched alias that selects material", () => {
