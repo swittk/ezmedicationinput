@@ -254,6 +254,9 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      }
      for(const r of producers.get(q)??[]){
        const ds=dependencies(r,condition);if(!ds)continue;
+       // Impossibility of either original daughter excludes this producer;
+       // no pruning by score, and unknown widths remain fully eligible.
+       if(input&&ds.some(([kid,v])=>width(kid,v)===0))continue;
        const near=r.kind==="binary"&&!start?1:0,plan=assignmentInfo.get(r);if(!plan){failed=true;break;}
        const b:Axis[]=[];let carrier:number|undefined;
        for(const e of a){if("literal" in e){b.push(e);continue;}const x=plan[e.field];
@@ -474,6 +477,9 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    const axes=keep.filter(k=>!f.has(k)).sort(),tag=(start?"s":"e")+filterId(p,f)+JSON.stringify(axes);
    if(densities.has(tag))return densities.get(tag)!;if(densityStack.has(tag))return null;
    densityStack.add(tag);const shape=shapes.get(p),w=width(p,f),u=unionRanks.get(p);
+   // No positive-width constituent can exist if its certified maximum
+   // physical width on this original tape is zero.
+   if(input&&w===0){densityStack.delete(tag);densities.set(tag,0);return 0;}
    let geometry:Capacity|null=input?originalPoints(p,f,!start):w;
    if(input&&w!==null)geometry=cap.min(geometry!,w);
    if(geometry!==null)for(const k of axes){const d=shape?.layout[k];
