@@ -1,3 +1,5 @@
+import { trimSemanticText } from "./utils/text";
+export { trimSemanticText } from "./utils/text";
 import { withholdingFindingLead } from "./withholding-finding-lead";
 import { selectedSymptomOnset } from "./hpsg/symptom-onset-lexicon";
 import { selectQualifiedMaterial, selectMeasuredMaterialGroup, selectedMeasuredMaterialGroup, isSelectedProductPurpose, selectProductPurpose, selectAuthoredClockWindow } from "./action-origin";
@@ -736,12 +738,7 @@ function semanticArgumentBounds(
   return { start: first, endExclusive: end };
 }
 
-export function trimSemanticText(value: string): string {
-  return value
-    .replace(/^[\s([{]+/u, "")
-    .replace(/[\s)\]}.!,;:]+$/u, "")
-    .trim();
-}
+
 
 function trimActionRange(input: string, range: TextRange, offset: number): TextRange {
   let start = range.start;

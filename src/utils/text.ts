@@ -77,3 +77,10 @@ export function joinLocalizedList(parts: readonly string[], conjunction: string)
   for (let index = 1; index < parts.length - 1; index++) text += ", " + parts[index];
   return text + " " + conjunction + " " + parts[parts.length - 1];
 }
+
+export function trimSemanticText(value: string): string {
+  return value
+    .replace(/^[\s([{]+/u, "")
+    .replace(/[\s)\]}.!,;:]+$/u, "")
+    .trim();
+}

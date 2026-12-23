@@ -1,3 +1,4 @@
+import { trimSemanticText } from "./utils/text";
 import { dailyEventCountConflict } from "./timing-summary";
 import { preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin } from "./action-origin";
 import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "./timing-period";
@@ -101,8 +102,7 @@ import {
 import { definitionCanRepresentPrimaryAdministration } from "./instruction-action-terminology";
 import {
   type ActionDefinition,
-  type InstructionActionProgram,
-  trimSemanticText
+  type InstructionActionProgram
 } from "./instruction-action-parser";
 import {
   isMedicationAdministrationAdvice, isSupplementalHydrationInstruction, frameActionDefinition,
@@ -137,7 +137,7 @@ import {
 } from "./instruction-graph-ownership";
 import { resolveCourseLanguage } from "./i18n";
 import { getPrimitiveTranslation } from "./fhir-translations";
-export { actionMatchAt, parseQuantityArgument, actionFrameHasEmbeddedModal } from "./instruction-action-parser";
+
 export {
   frameActionDefinition,
   sameTypedWarning,
