@@ -14,6 +14,15 @@ Object.assign(host,{readFile:n=>files.get(n),fileExists:n=>files.has(n),director
   getSourceFile:(n,t)=>files.has(n)?ts.createSourceFile(n,files.get(n),t,true,n.endsWith(".json")?ts.ScriptKind.JSON:ts.ScriptKind.TS):undefined});
 const program=ts.createProgram([...files.keys()].filter(n=>n.endsWith(".ts")),config,host),checker=program.getTypeChecker(),anchors=new Map(),bindings=new Map(),owners=new Map(),byShort=new Map();
 function anchor(n,scope){
+  if(ts.isArrowFunction(n)&&!n.name){
+    const assign=n.parent;
+    if(ts.isBinaryExpression(assign)&&assign.right===n&&assign.operatorToken.kind===ts.SyntaxKind.EqualsToken&&ts.isPropertyAccessExpression(assign.left)&&["completeProduct","coversArguments","admitsMother","admitsDaughters"].includes(assign.left.name.text))
+       return [assign.left.name.text+"@"+(n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line+1),"callable"];
+    let q=n.parent; // Anonymous conditional installation is a real callable.
+    while(q&&(ts.isConditionalExpression(q)||ts.isParenthesizedExpression(q)||ts.isBinaryExpression(q)))q=q.parent;
+    if(q&&ts.isPropertyAssignment(q)&&q.initializer!==n&&["completeProduct","coversArguments","admitsMother","admitsDaughters"].includes(q.name.getText()))
+      return [q.name.getText()+"@"+(n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line+1),"callable"];
+  }
   if(!n.name)return;
   const name=n.name.getText();
   if(ts.isFunctionDeclaration(n)&&n.body || ts.isMethodDeclaration(n)&&n.body || ts.isGetAccessor(n)&&n.body || ts.isSetAccessor(n)&&n.body)
@@ -253,7 +262,62 @@ for(const a of anchors.values()){
   const i=owner.lastIndexOf(".");if(i<owner.indexOf("#"))break;owner=owner.slice(0,i);
  }
 }
-const report={publicationCallbacks,dispatcherSummary,closureHooks,closureWrapperSources,reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
+// Interfaces in the retired chart took either a named daughter predicate or
+// an independently installed native callback on that function. Resolve the
+// physical object binding (including conditional installation); do not give
+// a whole producer credit because a property happens to share its name.
+const admissionSites=[];const byOriginal=new Map([...owners].map(([n,id])=>[id,n]));
+for(const candidate of provedDispatch){
+ const producer=byOriginal.get(candidate.id);if(!producer)continue;
+ const followed=new Set();
+ function follow(n,ids,gaps){
+  if(!n||followed.has(n))return;followed.add(n);
+  if(ts.isParenthesizedExpression(n)||ts.isAsExpression(n)||ts.isNonNullExpression(n)){follow(n.expression,ids,gaps);return;}
+  if(ts.isConditionalExpression(n)){follow(n.whenTrue,ids,gaps);follow(n.whenFalse,ids,gaps);return;}
+  if(ts.isBinaryExpression(n)&&[ts.SyntaxKind.AmpersandAmpersandToken,ts.SyntaxKind.BarBarToken,ts.SyntaxKind.QuestionQuestionToken].includes(n.operatorToken.kind)){
+   if(n.operatorToken.kind!==ts.SyntaxKind.AmpersandAmpersandToken)follow(n.left,ids,gaps);follow(n.right,ids,gaps);return;
+  }
+  if(ts.isCallExpression(n)&&n.expression.getText()==="Object.assign"){follow(n.arguments[0],ids,gaps);for(const opts of n.arguments.slice(1)){
+   if(ts.isObjectLiteralExpression(opts))for(const p of opts.properties)if(p.name?.getText()==="native")follow(p.initializer??p.name,ids,gaps);
+   else if(ts.isSpreadAssignment(p))gaps.add(p.expression.getText());}return;}
+  if(ts.isIdentifier(n)&&n.text==="undefined")return;
+  let links=owners.has(n)?[owners.get(n)]:referenced(ts.isPropertyAccessExpression(n)?n.name:n);
+  links=links.filter(s=>anchors.get(s)?.kind==="callable");if(links.length){for(const id of links)ids.add(id);return;}
+  if(ts.isArrowFunction(n)&&owners.has(n.parent)){ids.add(owners.get(n.parent));return;}
+  if(ts.isPropertyAccessExpression(n)){
+   const prop=checker.getSymbolAtLocation(n.name)??checker.getTypeAtLocation(n.expression).getProperty(n.name.text);
+   const defs=(prop?.declarations??[]).filter(v=>v.initializer&&v!==n.parent&&v.getSourceFile().fileName.startsWith(root));
+   if(defs.length){for(const d of defs)follow(d.initializer,ids,gaps);return;}
+  }
+  gaps.add(orig(n).slice(0,140));
+ }
+ function visit(n){
+  // A separately dispatched nested producer is independently auditable.
+  if(n!==producer&&dispatchCandidates.has(owners.get(n)))return;
+  const operations=["admitsMother","admitsDaughters","completeProduct","coversArguments"];
+  const field=n.parent&&ts.isObjectLiteralExpression(n.parent)&&n.name?n.name.getText():undefined,
+    lhs=ts.isBinaryExpression(n)&&n.operatorToken.kind===ts.SyntaxKind.EqualsToken&&ts.isPropertyAccessExpression(n.left)?n.left.name.text:undefined,
+    key=field??lhs;
+  if(key&&operations.includes(key)){
+   const value=lhs?n.right:ts.isMethodDeclaration(n)?n:n.initializer??n.name;
+   const ids=new Set(),gaps=new Set();followed.clear();follow(value,ids,gaps);
+   admissionSites.push({producer:candidate.id,operation:key,installation:lhs?"write":"property",line:n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line+1,
+    expression:value===n?undefined:orig(value).slice(0,170),bindings:[...ids].map(id=>({id,sourceClasses:map.get(id)??[]})),unresolved:[...gaps]});
+  }
+  ts.forEachChild(n,visit);
+ }visit(producer);
+}
+const sitesByKey=new Map(admissionSites.map(x=>[x.producer+":"+x.line+":"+x.operation,x]));
+for(const row of entries.values())for(const use of row.retiredHookUses??[]){
+ const site=sitesByKey.get(use.producer+":"+use.line+":"+use.operation),ids=site?.bindings.map(x=>x.id).sort();
+ if(!site||site.installation!==use.installation||site.unresolved.length||!use.constraint||
+     JSON.stringify(ids)!==JSON.stringify([...use.bindings].sort())||
+     (ids.length?!ids.every(id=>row.source.includes(id)):(!/^undefined(?:$| as )/.test(site.expression??"")||row.status!=="discarded"))){
+   invalid.push([row.id,use.line,"unverified frozen callback use"]);continue;
+ }
+ (site.useReviewedBy??=[]).push(row.id);
+}
+const report={originalHookInstallations:admissionSites,publicationCallbacks,dispatcherSummary,closureHooks,closureWrapperSources,reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
   rootCount:roots.length,unresolvedRoots:seed.filter(v=>!byShort.has(v)),allLocalDeclarations:anchors.size,reachableAcrossSource:queue.length,hpsgReachable:details.length,
   hpsgReachableUnlinked:details.filter(x=>!x.reviewedBy.length).length,reachableHpsgWithUnresolvedDispatch:details.filter(x=>x.unresolvedDispatch.length).length,
   physical,inventoryRecords,inventoryOnlyLinkedRuntimeAnchors:details.filter(a=>!a.reviewedBy.length&&a.inventoryOnly.length).length,reviewedSemanticRows:entries.size-inventoryRecords.length,installedTaxonomy,prototypeTaxonomy,structuralInfrastructureReasons:Object.fromEntries(infrastructure),unreachedHpsgByStaticWalk:unreachable.map(a=>a.id).sort(),unknownTargetPaths,typeOnlyReviewed,dataOnly,ledgerReportedKnowledgeClasses:status,ledgerClasses:entries.size,invalid,duplicate,unresolvedLedgerAnchors:unresolved,byFile:counts,anchors:details};
