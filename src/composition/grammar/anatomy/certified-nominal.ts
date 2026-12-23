@@ -1,3 +1,5 @@
+import {op} from "./locations";
+import {isOneOf} from "../../kernel";
 import {siteFocus,siteFocusLead,focusedSite} from "./focus";
 import {registeredSiteAbbreviations} from "../../../lexer/meaning";
 import {OCULAR_ROUTE_CODES,EYE_SITE_ABBREVIATIONS} from "../../../hpsg/lexical-classes";
@@ -6,7 +8,7 @@ import {productRouteHint} from "../../../hpsg/rules/product-route";
 import {nominalDeterminer as det,determined} from "../nominal/determiner";
 import {spatialFamily,origin,type SiteOrigin} from "./geometry";
 import {relativeClause,relativeGrammar,restricted} from "./relative";
-import {boundedPort,deriveBinary,deriveUnary,fromRight,fromLeft,literal,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,fromRight,fromLeft,literal,slot,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
 import {DEFAULT_BODY_SITE_SNOMED,DEFAULT_UNIT_BY_ROUTE} from "../../../maps";
 import {registeredBodySiteSurfaces,resolveBodySiteLexemeMeaning,routeHintFromAnatomy} from "../../../body-site-grammar";
@@ -24,13 +26,20 @@ const layout={ocularPermit:flag,targetCountEligible:flag,hint:registeredRoute,co
 type OriginFacet=SiteFacet&{origin:SiteOrigin;spatialOpen:boolean};
 const originLayout={...layout,origin,spatialOpen:flag};
 const bare=boundedPort<OriginFacet,LocalNominal>("anatomy.noun",originLayout);
+const derivedNoun=boundedPort<OriginFacet,LocalNominal>("anatomy.spatially-composed-noun",originLayout);
+const originalNP=boundedPort<OriginFacet,LocalNominal>("anatomy.lexical-noun-phrase",originLayout);
+/** Evidence of a genuine exterior onset, not authorization to assign a target. */
+export const originalSiteOnset=boundedPort<{},undefined>("anatomy.governed-lexical-noun-onset",{});
 const coreNoun=boundedPort<OriginFacet,LocalNominal>("anatomy.core-noun-phrase",originLayout);
 const nominal=boundedPort<OriginFacet,LocalNominal>("anatomy.noun-phrase",originLayout);
 export const anatomicalPhrase=boundedPort<SiteFacet,LocalNominal>("anatomy.argument",layout);
 /** An actual locative governor and selected noun, not a bare site code. */
 export const governedAnatomicalSite=boundedPort<SiteFacet,LocalNominal>("anatomy.governed-site",layout);
-const geometry=spatialFamily(coreNoun,bare,nominal,anatomicalPhrase,governedAnatomicalSite);
+const geometry=spatialFamily(coreNoun,derivedNoun,nominal,anatomicalPhrase,governedAnatomicalSite);
 const copy=(f:typeof fromLeft)=>({ocularPermit:f("ocularPermit"),targetCountEligible:f("targetCountEligible"),hint:f("hint"),compartment:f("compartment"),anchored:f("anchored")});
+function nominalForm(input:typeof bare,out:typeof originalNP,scope:string){return [
+ deriveUnary({id:"anatomy."+scope+"bare-noun-phrase",input,out,assign:{...copy(fromLeft),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+    deriveBinary({id:"anatomy."+scope+"determined-noun-phrase",left:det,right:input,out,assign:{...copy(fromRight),spatialOpen:fromRight("spatialOpen"),origin:fromRight("origin")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)})];}
 export function siteSourceFamily(options?:ParseOptions){
  const map=options?.siteCodeMap,values=new Set(registeredBodySiteSurfaces(DEFAULT_BODY_SITE_SNOMED));
  if(map)for(const n of registeredBodySiteSurfaces(map))values.add(n);
@@ -67,8 +76,13 @@ export function siteSourceFamily(options?:ParseOptions){
    assign:{...copy(fromLeft),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value});
  return {lexicalPorts:[words,short,siteFocus,siteFocusLead,det,...relativeGrammar.lexicalPorts,...geometry.lexicalPorts],phraseRules:[...relativeGrammar.phraseRules,...geometry.phraseRules,
    noun(words,"anatomy.original-noun"),noun(short,"anatomy.abbreviated-noun"),
-   deriveUnary({id:"anatomy.bare-noun-phrase",input:bare,out:coreNoun,assign:{...copy(fromLeft),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value}),
-   deriveBinary({id:"anatomy.determined-noun-phrase",left:det,right:bare,out:coreNoun,assign:{...copy(fromRight),spatialOpen:fromRight("spatialOpen"),origin:fromRight("origin")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
+   ...nominalForm(bare,originalNP,""),...nominalForm(derivedNoun,coreNoun,"spatial-"),
+   deriveUnary({id:"anatomy.select-lexical-noun-phrase",input:originalNP,out:coreNoun,assign:{...copy(fromLeft),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+   // This is a finite, real start of the same Site constituent used by the
+   // complete grammar, even if further spatial qualifications follow. It
+   // contains neither a guessed 'in' nor a recursive all-Site prepass.
+   deriveBinary({id:"anatomy.original-locative-onset",left:op,right:originalNP,out:originalSiteOnset,
+    leftRequires:[isOneOf(slot(op,"use"),"interior","exterior")],assign:{},selectedInputs:"none",realize:()=>undefined}),
    deriveUnary({id:"anatomy.unrestricted-nominal",input:coreNoun,out:nominal,assign:{...copy(fromLeft),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value}),
    deriveBinary({id:"anatomy.focus-nominal",left:coreNoun,right:siteFocus,out:nominal,
     assign:{...copy(fromLeft),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"both",realize:(_f,n,r)=>focusedSite(n.value,r.value)}),

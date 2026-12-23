@@ -1,6 +1,8 @@
 import {overtNextMedication,overtWithholdingRules,overtCommandRegion} from "../coordination/overt-command";
 import {periodMultiplier} from "./period-multiplier";
 import {weeklyPositions} from "./weekly";
+import {originalDaypart} from "./events";
+import {originalSiteOnset} from "../anatomy/certified-nominal";
 import type {Source} from "../action/terms";
 import {physicalEnclosures} from "../coordination/enclosures";
 import {fencedCalendarOperands} from "./exception";
@@ -28,7 +30,10 @@ const flag=oneOf(false,true);
 export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeValue>){
  const layout={...roleLayout,kind:positionalDomain,choice:flag},op=oneOf("and","or","then"),rules:RegisteredRule[]=[];
  rules.push(overtNextMedication,...overtWithholdingRules);
- const region=overtCommandRegion;
+ // A complete governed anatomical complement is also a possible exterior
+ // boundary. It is not assigned to the medication by the list: the head
+ // must still discharge its own independent, route-compatible Site slot.
+ const region=overtCommandRegion.withEnds(originalSiteOnset);
  const separator=boundedPort<{op:string},ControlMarker>("time.original-list-connector",{op});
  rules.push(deriveUnary({id:"time.list-marker",input:connectivePort,out:separator,requires:[isOneOf(slot(connectivePort,"kind"),"and","or")],
    assign:{op:fromLeft("kind")},selectedInputs:"left",realize:(_f,m)=>m.value}),
@@ -55,6 +60,20 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
      assign:{...leftRoles,kind:fromLeft("kind"),choice:literal(false)},selectedInputs:"left",realize:(f,h)=>({head:h.value,sort:f.kind,position:{start:h.start,end:h.end}})}),
     deriveUnary({id:name+"-interior-tail",input:group,out:tail,...scope,
      assign:{...leftRoles,kind:fromLeft("kind"),choice:fromLeft("choice")},selectedInputs:"left",realize:(_f,t)=>t.value}));
+   // The original chart also authorizes asyndetic coordination of *bare
+   // daypart nominals*. Not generic adjacency of two Times (nor an
+   // implicit AND after an OR). One anchored endpoint, two finite length
+   // classes; retain each selected leaf once in the same position spine.
+   const serial=boundedPort<{plural:boolean},TimeList>(name+".dayparts",{plural:flag});
+   const day=(v:import("../../kernel").Selected<TimeValue>,next?:TimeList):TimeList=>({sort:"event",head:v.value,position:{start:v.start,end:v.end},next});
+   rules.push(deriveUnary({id:name+"-daypart",input:originalDaypart,out:serial,...scope,assign:{plural:literal(false)},
+     selectedInputs:"left",realize:(_f,d)=>day(d)}),
+    front?deriveBinary({id:name+"-adjacent-daypart",left:serial,right:originalDaypart,out:serial,...scope,assign:{plural:literal(true)},
+     selectedInputs:"both",realize:(_f,t,d)=>day(d,t.value)}):
+     deriveBinary({id:name+"-adjacent-daypart",left:originalDaypart,right:serial,out:serial,...scope,assign:{plural:literal(true)},
+     selectedInputs:"both",realize:(_f,d,t)=>day(d,t.value)}),
+    deriveUnary({id:name+"-joint-dayparts",input:serial,out:group,...scope,requires:[is(slot(serial,"plural"),true)],
+     assign:{...roleEquations(k=>literal(k==="position")),kind:literal("event"),choice:literal(false)},selectedInputs:"left",realize:(_f,s)=>s.value}));
    // At a front edge the same original week selector is consumed first.
    // Its operand is still the whole completed list, not merely its first day.
    if(front)rules.push(deriveBinary({id:"calendar.fronted-week-list-head",left:periodMultiplier,right:positionalTime,out:tail,...scope,
