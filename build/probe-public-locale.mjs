@@ -26,6 +26,13 @@ export function probePublicLocale(api,spanish,assertIsolated=true){
  examine("explicit-ES",es,"es",[2]);examine("region-ES",es,"es-MX",[2]);examine("inferred-EN","Take 1 tablet at noon.",undefined,[1]);
  examine("inferred-TH","กิน 2 เม็ด ตอนเที่ยง",undefined,[2]);
  examine("explicit-relative","Apply 1 g to skin below the left knee where itchy at noon.","en",[1]);
+ // The original medication terms can be bilingual without changing the
+ // selected regional calendar or invoking an outside detector.
+ for(const [text,dateOrder,expected] of [["Oct 5 2026","MDY","2026-10-05"],["06/10/2026","MDY","2026-06-10"],["06/10/2026","DMY","2026-10-06"]]){
+  const label="stock-mixed-"+text+"-"+dateOrder;
+  const a=examine(label,"รับประทาน 1 เม็ด on "+text+" เวลา 08:00","en-US",[1],{datePolicy:{dateOrder,referenceDate:"2026-09-27"}})[0];
+  assert.deepEqual(a.day,[expected],label);assert.deepEqual(a.clock,["08:00:00"],label);
+ }
  // Re-registering the detector and reusing an already compiled input must not
  // smuggle its callback into a later parse, source annotation, or formatting.
  reg();examine("warm-ES",es,"es",[2]);examine("warm-inferred-TH","กิน 2 เม็ด ตอนเที่ยง",undefined,[2]);
