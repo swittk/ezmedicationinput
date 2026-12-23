@@ -4,7 +4,7 @@ import { selectedSymptomOnset, symptomOnsetLead } from "../symptom-onset-lexicon
 import { mapIntervalUnit } from "../../timing-period";
 import { conditionInputToken, type HpsgConditionInput } from "../condition-input";
 import { isRepeatTime } from "../cadence-argument";
-import { framesStartingAt, licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
+import { actionValencesEndingAtSource, framesStartingAt, licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
 import { medicationAmountAt, precedingMedicationAmountEnd, quantityTokenAvailable } from "../quantity-lexicon";
 import { eventOffsetQuantityAt } from "../event-lexicon";
 import { argumentFromConceptDefinition, getMedicationInstructionConcept, hasNeedRecipient, isElapsedRepeatReference,
@@ -1448,6 +1448,22 @@ function markedReasonSeries(context: HpsgClauseContext, start: number, link: num
 // broader temporal guard. The complete wording is already registered.
 const LOCAL_INDICATION_LABELS = localAsNeededLabels();
 const LOCAL_INDICATIONS = new Set(Object.keys(LOCAL_INDICATION_LABELS).map(locale => LOCAL_INDICATION_LABELS[locale].toLowerCase()));
+function localProcedureIndication(context: HpsgClauseContext, start: number): boolean {
+  if (!start) return false;
+  // Only the adjunct of an original unmeasured procedure can acquire
+  // this local Manner. A medication guard retains its original reading.
+  for (let i = start; i > 0; i--) {
+    for (const original of actionValencesEndingAtSource(context, context.tokens[i - 1].sourceEnd)) {
+      if (!original.definition?.procedural || original.definition.definesDose || original.dose ||
+          original.frame.polarity || original.frame.modality ||
+          !original.frame.args.some(arg => arg.role === AdviceArgumentRole.Site)) continue;
+      if (i === start || closedCadenceNominalEnd(context, i) === start) return true;
+    }
+    if (isPunctuation(normalizeTokenLower(context.tokens[i - 1]))) break;
+  }
+  return false;
+}
+
 function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -1466,7 +1482,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       !(start > 0 && AS_NEEDED_LEAD_PHRASES.has(normalizeTokenLower(context.tokens[start - 1]) + " " + normalizeTokenLower(lead))) &&
       resolveMedicationInstructionConcept(next.original, context.options)?.code === "needed" &&
       (after === context.limit || endsPrnReasonAt(context, after, true) ||
-        closedCadenceNominalEnd(context, after) !== undefined) ? next.sourceEnd : undefined;
+        closedCadenceNominalEnd(context, after) !== undefined) && localProcedureIndication(context, start) ? next.sourceEnd : undefined;
     const guarded = guardMarker && !localEnd && !hasSymptomOnsetPrnAt(context, start);
     const operand = guarded && (independentNeedOperand(context, start) ?? stateBeforeMeasurement(context, start));
     if (guarded && !operand) return [];
