@@ -3134,22 +3134,32 @@ export function isAuthoredActionDiscourseNote(sign: HpsgSign): boolean {
   return authoredActionDiscourseNotes.has(sign);
 }
 
+/** The original typed Site occurrence eligible for an overt directive.
+ * Both native nomination and the registered daughter use this authority. */
+export function overtDirectiveSiteDaughter(frame: AdviceFrame) {
+  const directive = intrinsicActionDirective(frame);
+  const argument = frame.args.length === 1 ? frame.args[0] : undefined;
+  if (directive?.explicit && !directive.dependent && !frame.polarity && !frame.modality &&
+      frame.span.start < directive.head.start && argument?.role === AdviceArgumentRole.Site &&
+      argument.span?.end === frame.span.end && argument.coding?.code)
+    return { directive, span: argument.span, coding: argument.coding };
+}
+
 /** A directive retains its actual bare Site daughter even when an overt
  * imperative marker precedes its procedure head. */
 export function overtDirectiveSite(context: HpsgClauseContext, sign: HpsgSign): HpsgSign | undefined {
   const actions = sign.synsem.valence.instructionActions, frame = actions?.[0], last = sign.tokens[sign.tokens.length - 1];
   if (!frame || actions?.length !== 1 || !last || sign.type !== "instruction-sign" || sign.synsem.valence.site) return;
-  const directive = intrinsicActionDirective(frame), argument = frame.args[0];
-  if (directive?.explicit && !directive.dependent && !frame.polarity && !frame.modality &&
-      frame.span.start < directive.head.start && frame.args.length === 1 && argument.role === AdviceArgumentRole.Site &&
-      argument.span?.end === last.sourceEnd && argument.coding?.code) {
-    const start = sign.tokens.findIndex(token => token.sourceStart === argument.span!.start);
+  const selected = overtDirectiveSiteDaughter(frame);
+  if (selected && selected.span.end === last.sourceEnd) {
+    const { directive, span, coding } = selected;
+    const start = sign.tokens.findIndex(token => token.sourceStart === span.start);
     if (start > 0 && sign.tokens[start - 1].sourceEnd === directive.head.end) {
       for (const daughter of bareSiteLexicalRule().match(context, sign.tokens[start].index)) {
         const site = daughter.synsem.valence.site;
-        if (daughter.span.end !== sign.span.end || site?.range?.start !== argument.span.start ||
-            site.range.end !== argument.span.end || site.coding?.code !== argument.coding.code ||
-            site.coding.system !== argument.coding.system) continue;
+        if (daughter.span.end !== sign.span.end || site?.range?.start !== span.start ||
+            site.range.end !== span.end || site.coding?.code !== coding.code ||
+            site.coding?.system !== coding.system) continue;
         const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens: sign.tokens.slice(0, start),
           synsem: sign.synsem, score: sign.score - (sign.tokens.length - start) });
         const linked = combineSigns(head, daughter, context.deps, "hpsg.cx.action.direct-site");

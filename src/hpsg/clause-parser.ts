@@ -122,7 +122,7 @@ import {
   timingLexicalRule
 } from "./rules/timing-rules";
 import { coordinatedIndication, coordinatedIndicationSynsem, prnLexicalRule, purposeBeforeAmount, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
-import { overtDirectiveSite,
+import { overtDirectiveSite, overtDirectiveSiteDaughter,
   completeIndicatedCadence,
   instructionLexicalRule, isAuthoredActionDiscourseNote,
   negativeSiteEllipsisLexicalRule,
@@ -45678,13 +45678,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       if (fronted?.predicate && left.type === "medication-guard-phrase" && right.type === "connector-sign" &&
           right.synsem.cont.coordinationMarker?.implicit && right.synsem.cont.instructionRelationMarkers?.length === 1 &&
           right.synsem.cont.instructionRelationMarkers[0].implicit && right.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
-          right.span.end < context.limit && framesStartingAt(context, context.tokens[right.span.end].sourceStart).some(frame => {
-            const selected = intrinsicActionDirective(frame);
-            const argument = frame.args.length === 1 ? frame.args[0] : undefined;
-            return selected?.explicit && !selected.dependent && !frame.polarity && !frame.modality &&
-              frame.span.start < selected.head.start && argument?.role === AdviceArgumentRole.Site &&
-              !!argument.span && !!argument.coding?.code;
-          })) {
+          right.span.end < context.limit && framesStartingAt(context, context.tokens[right.span.end].sourceStart).some(overtDirectiveSiteDaughter)) {
         const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
         if (marked?.synsem.valence.instructionCondition === fronted &&
             marked.synsem.cont.coordinationMarker === right.synsem.cont.coordinationMarker) return marked;
@@ -45692,9 +45686,7 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       const command = (right.type === "instruction-sign" || right.synsem.valence.site?.attachmentClass === "procedure") && right.synsem.valence.instructionDirectives?.length === 1
         ? right.synsem.valence.instructionDirectives[0] : undefined;
       if (fronted?.predicate && fronted.clinicalCondition && !fronted.alternative && !fronted.antecedent &&
-          command?.explicit && !command.dependent && !command.frame.polarity && !command.frame.modality &&
-          command.frame.span.start < command.head.start &&
-          command.frame.span.start === right.tokens[0].sourceStart &&
+          command && command.frame.span.start === right.tokens[0].sourceStart &&
           command.frame.span.end === right.tokens[right.tokens.length - 1].sourceEnd &&
           right.synsem.valence.instructionActions?.length === 1 && right.synsem.valence.instructionActions[0] === command.frame) {
         // The guard receives the Site-bound projection of this directive.
