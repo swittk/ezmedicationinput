@@ -1,4 +1,3 @@
-import { frontedClockChoice } from "./rules/fronted-clock-choice";
 import { dependentModalOwner, dependentModalRecurrence as modalRecurrence, type MarkedModal } from "./rules/dependent-modal-recurrence";
 import { parseClockParts } from "../civil-clock";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
@@ -23917,7 +23916,6 @@ const enum UtteranceRole {
   BeforeIndependent = 8192,
   AfterPhrase = 16384,
   PreparationUse = 32768,
-  ClockRecipient = 65536,
   BeforeDistant = 131072,
   AfterDistant = 262144,
   BeforeImplicitCoordination = 524288,
@@ -24921,7 +24919,7 @@ function utteranceRightRoles(context: HpsgClauseContext, sign: HpsgSign, marked:
       acceptedUtteranceLinks(sign, false, context) : 8 |
     UtteranceRole.Juxtaposition | UtteranceRole.BeforePhrase |
       (directRecipient(sign, true) ? 0 : UtteranceRole.BeforeDistant);
-  const recipient = consumer | (frontedClockChoice.daughters.right(sign) ? UtteranceRole.ClockRecipient : 0);
+  const recipient = consumer;
   const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
   if (administration(sign)) return administrationRightRoles | recipient | delimiter;
   if (closedMaterialProcedure(sign) || timedSiteProhibition(sign, context))
@@ -24965,7 +24963,6 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       const closedPreparation = preparation && sign.synsem.head.dose?.actionBinding?.preparation &&
         !sign.selectedScheduleDaughters?.length && selectedDirectiveClosure(sign).closed;
       const ports = (bareProcedurePredecessor(sign) ? UtteranceRole.BeforeSequence : 0) |
-        (frontedClockChoice.daughters.left(sign) ? UtteranceRole.ClockRecipient : 0) |
         (link ? markerDomain(link) | UtteranceRole.Link : 0) |
         (preparation ? UtteranceRole.PreparationUse : 0) |
         (closedPreparation ? UtteranceRole.BeforeConjunction | UtteranceRole.BeforeIndependent : 0);
@@ -25048,7 +25045,6 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
   let left = n.connective ? markerDomain(n.connective) | UtteranceRole.Link : 0;
   if (bareProcedurePredecessor(a)) left |= UtteranceRole.BeforeSequence;
   if (preparationDayChoice(a.synsem)) left |= UtteranceRole.PreparationUse;
-  if (frontedClockChoice.daughters.left(a)) left |= UtteranceRole.ClockRecipient;
   if (n.terminalBody) left |= UtteranceRole.Terminal;
   if (n.administration) {
     left |= UtteranceRole.Pending | UtteranceRole.TreatmentIndex;
@@ -25239,7 +25235,6 @@ interface UtteranceConstraint extends HpsgActiveConstraint {
   readonly markedModal?: MarkedModal;
   readonly modalRecipient?: ScalarAdministrationReceivingRead;
   readonly markedRecommendation?: true;
-  readonly frontedClockChoice?: TextRange;
   readonly attachedCourse?: TextRange;
   /** Selected projected Route can constrain an adjacent Amount incidence. */
   readonly detachedRoute?: true;
@@ -27370,7 +27365,6 @@ function ownsPreposedMeasuredIndication(read: ScalarAdministrationReceivingRead,
 }
 
 const administrationTimePorts = daughterRoleMask<ScalarAdministrationReceivingRead>(0,
-  [UtteranceRole.ClockRecipient, read => !read.hasClock],
   [UtteranceRole.TreatmentIndex, read => !!read.independentPhaseOrigin]);
 
 /** A bare cadence can still select displaced Event positions. Once
@@ -28009,8 +28003,7 @@ function scalarAdministrationRead(context: HpsgClauseContext, sign: HpsgSign, gu
     indicationRange: indication,
     left: bound ? left | UtteranceRole.TreatmentIndex : left, right, constraints }, sign.span.start, sign.span.end);
   if (left !== (UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following) ||
-      right !== (8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning |
-        (read.hasClock ? 0 : UtteranceRole.ClockRecipient)) ||
+      right !== (8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning) ||
       constraints.juxtaposition !== read.constraints.juxtaposition) return;
   return read;
 }
@@ -28038,9 +28031,7 @@ function scalarModifierReceivingAt(context: HpsgClauseContext, read: ScalarModif
       ? UtteranceRole.BeforeImplicitCoordination : 0);
   const displaced = closed && read.eventFragment && !!context.clinicalCache.displacedEventGaps?.has(start);
   const left = (read.left & ~(UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination)) | slots;
-  const recipient = read.dimensions & ScalarModifierDimension.Division && !read.hasClock
-    ? UtteranceRole.ClockRecipient : 0;
-  const right = UtteranceRole.AfterPhrase | acceptsMarker | recipient | (displaced ? UtteranceRole.Juxtaposition : 0) |
+  const right = UtteranceRole.AfterPhrase | acceptsMarker | (displaced ? UtteranceRole.Juxtaposition : 0) |
     (marked ? UtteranceRole.Following : 0);
   const constraints = { ...read.constraints, acceptsMarker, frontedPendingRight: slots, juxtaposition: displaced };
   const marker = read.coordinationMarker, lead = read.leadingMarker;
@@ -28508,7 +28499,7 @@ function transferScalarReceiving(context: HpsgClauseContext | undefined,
         guarded: false, indicationEligible: false, timed: false, hasClock: false }),
       directiveClosed: true, boundPrn: right.initialIndicationRange, dimensions: right.dimensions,
       left: administrationLeftRoles | UtteranceRole.TreatmentIndex,
-      right: administrationRightRoles | UtteranceRole.ClockRecipient,
+      right: administrationRightRoles,
       constraints: { administration: true, juxtaposition: false, terminalBody: true, acceptsMarker,
         adjunct: false, terminal: false, frontedPendingRight: 0 }
     }, start, end);
@@ -29440,13 +29431,6 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false, adjunct: false,
         terminal: false, acceptsMarker: 0, frontedPendingRight: 0, closedProcedurePredecessor: true },
       nativeRoles: { left: UtteranceRole.Following, right: 0 } };
-  const clockLink = source.kind === "scalar-unification" && frontedClockChoice.projected(source);
-  if (clockLink)
-    return { key: "foreign-fronted-clock-choice:" + source.key, members: 0, frontedClockChoice: clockLink,
-      ownFull: source.owned, ownCore: source.owned, hasExternalRange: false,
-      nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
-        adjunct: false, terminal: false, acceptsMarker: 0, frontedPendingRight: 0 },
-      nativeRoles: { left: UtteranceRole.ClockRecipient, right: 0 } };
   if (source.independentLimit) return { key: "foreign-indicated-limit:" + source.key, members: 1, rankMode: 12,
     ownCore: source.owned, ownFull: source.owned, featureBound: source.features, hasExternalRange: false,
     nativeConstraints: { administration: false, juxtaposition: false, terminalBody: false,
@@ -30121,9 +30105,15 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly lastSelectedAdministration?: ScalarAdministrationReceivingRead;
 }
 
+/** A complete program permits its terminal and explicit exterior connections.
+ * Its internal modifiers are closed: a new adjunct cannot enter one member. */
+export function closedIndependentUtterance(key: string, members: number): UtteranceConstraint {
+  return { kind: "utterance", key, members, rankMode: 12, hasExternalRange: false,
+    nativeRoles: { left: UtteranceRole.Terminal | UtteranceRole.Pending, right: UtteranceRole.Link } };
+}
 /** Original alternative edge carried by a complete local position group.
  * An exterior link connects to the group, not one of its Clock branches. */
-function closedPositionChoice(link: TextRange, dose?: TextRange): ClosedDirectivePair {
+export function closedPositionChoice(link: TextRange, dose?: TextRange): ClosedDirectivePair {
   return { stage: "closed-directive-pair", localPositionChoice: link, hasAmountSource: dose ? true : undefined,
     key: "closed-directive-pair:position-choice:" + link.start + ":" + link.end +
       (dose ? ":" + dose.start + ":" + dose.end : "") };
@@ -34775,14 +34765,6 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       left.directiveAlternative === "bound" && right.stage === "pending-scalars" &&
       right.hasAmountSource && phaseMemberMarker(right.marker))
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
-  if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
-      left.source.kind === "scalar-unification" && right.stage === "scalar-source") {
-    const link = frontedClockChoice.projected(left.source), read = right.receiving;
-    if (link && state.frontedClockChoice === link && read?.kind === "scalar-administration" && read.bound &&
-        read.directiveClosed && read.doseRange && read.doseRange.start >= context.tokens[split].sourceStart &&
-        read.doseRange.end <= context.tokens[end - 1].sourceEnd && (read.right & UtteranceRole.ClockRecipient))
-      return closedPositionChoice(link, read.doseRange);
-  }
   // A headless temporal alternative inherits the original selected
   // nominal and Method, whether its position is an Event or a Clock.
   if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
@@ -37594,8 +37576,7 @@ export function utteranceCurrentQuery(
               ownCore: source.owned, ownFull: source.owned, hasExternalRange: false,
               nativeConstraints: { administration: false, juxtaposition: observed.constraints.juxtaposition,
                 terminalBody: false, acceptsMarker: 0, adjunct: true, terminal: false, frontedPendingRight: 0 },
-              nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase |
-                (observed.right & UtteranceRole.ClockRecipient) } };
+              nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
         }
         const received = projectScalarReceiving(context, source, query.receiving, start);
         if (received && source.measuredNeedCourse?.stage === "headed")
@@ -37928,13 +37909,6 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       }
     }
     if (a && b && preparationDayChoice(a.synsem) && markedConsumer(b)) return make(undefined, undefined, 2);
-    const clockLink = a && b ? frontedClockChoice.daughters.right(b) && frontedClockChoice.link(a) :
-      !left.members && (utteranceRoles(right).right & UtteranceRole.ClockRecipient) && left.frontedClockChoice;
-    if (clockLink) {
-      const value = make(undefined, undefined, 2), suffix = ":clock-choice:" + clockLink.start + ":" + clockLink.end;
-      return { ...value, frontedClockChoice: clockLink, key: value.key + suffix,
-        countFreeKey: value.countFreeKey && value.countFreeKey + suffix };
-    }
     if (bc?.terminal && end === context.limit && (leftComposed || ac?.terminalBody)) {
       const value = make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
         left.literalDoseRun, Boolean(left.hasLiteralClock), left.position, left.pendingDirectiveAlternative);
@@ -38342,7 +38316,6 @@ export function utterancePhraseRule(
     { left: measuredProcedurePredecessor, right: sign => (sign.type === "head-marker-phrase" || sign.type === "procedure-sequence-phrase") &&
       !!sign.synsem.valence.instructionActions?.length },
     { left: sign => Boolean(preparationDayChoice(sign.synsem)), right: markedConsumer },
-    frontedClockChoice.daughters,
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
     { left: closedTerminalInstruction, right: sign => sign.type === "connector-sign" ||
       sign.synsem.cont.eventSyntax?.kind === "positions" },
@@ -38381,7 +38354,6 @@ export function utterancePhraseRule(
         left: closedDirectivePorts.possible | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination |
           UtteranceRole.Pending | UtteranceRole.Juxtaposition | UtteranceRole.Terminal | UtteranceRole.Following |
           UtteranceRole.TreatmentIndex | UtteranceRole.Warning | UtteranceRole.BeforeSequence | UtteranceRole.BeforeCalendar |
-          (frontedClockChoice.projected(state as ScalarUnificationConstraint | undefined) ? UtteranceRole.ClockRecipient : 0) |
         (state && leadingRepeatChoice(state as ScalarUnificationConstraint) ? UtteranceRole.LeadingChoice : 0) |
           ((state as ScalarUnificationConstraint | undefined)?.scheduledLocalSite ? UtteranceRole.BeforeConjunction | UtteranceRole.LeadingChoice : 0),
         right: administrationTimePorts.possible | UtteranceRole.AfterPhrase | UtteranceRole.Following | UtteranceRole.ImplicitIndependent | 4 | 8 | 1 | 2 | UtteranceRole.Juxtaposition |
@@ -38492,7 +38464,7 @@ export function utterancePhraseRule(
         !utteranceLiveAdmits(context, left, right, acceptMother?.observeLive)) return undefined;
     if (right.synsem.valence.site?.treatmentLocus && detachedVerbalTreatmentSite(left, right)) return undefined;
     if (exclusivelyAdjunct(context, left, right)) return undefined;
-    const alternatives = preparedDayAlternatives(left, right, context) ?? frontedClockChoice.assemble(context, left, right, member, changedMember) ??
+    const alternatives = preparedDayAlternatives(left, right, context) ??
       sharedEventPositions(left, right, context, right.synsem.cont.eventSyntax?.kind === "positions" ?
         courseContinuationAdjunct(right, context) : undefined);
     if (alternatives) return makeMother(left, right, alternatives, context, this.id, acceptMother);
@@ -40794,3 +40766,5 @@ function scalarTimeArgument(context: HpsgClauseContext, starts: ScalarLexicon,
   }
   return { event: value, duration, bound, span, object: prefix ? object : undefined };
 }
+
+export { member as originalUtteranceMember, changedMember as refineUtteranceMember, makeMother as publishUtterance };

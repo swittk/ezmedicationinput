@@ -4,12 +4,15 @@ import ts from "typescript";
 
 const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url));
 const signature = resolve(sourceRoot, "hpsg/signature.ts");
+const compiledPlan = resolve(sourceRoot, "hpsg/daughter-relation.ts");
 
 // Actual mutation-bearing boundaries. Observational project/classify do
 // not publish a value or execute an original constructor.
 const operations = new Map([
   ["HpsgNativePayload", ["compose", "materialize"]],
   ["HpsgCurrentDaughterQuery", ["compose", "transfer"]],
+  ["HpsgResultPort", ["current"]],
+  ["CompiledConstraintPlan", ["publishedCurrent"]],
 ]);
 const members = new Set([...operations.values()].flat());
 const nativeSourceOwner = "hpsg/constraint-forest.ts";
@@ -44,7 +47,7 @@ export function nativeOwnershipPublicationInventory(program) {
       (value.isIntersection() ? value.types.map(part => memberSymbol(part, property)).find(Boolean) : undefined);
   }
   function owner(symbol, property) {
-    const selected = symbol?.declarations?.find(declaration => declaration.getSourceFile().fileName === signature &&
+    const selected = symbol?.declarations?.find(declaration => [signature, compiledPlan].includes(declaration.getSourceFile().fileName) &&
       operations.get(named(declaration.parent.name))?.includes(property));
     return selected && named(selected.parent.name);
   }
@@ -83,7 +86,20 @@ export function nativeOwnershipPublicationInventory(program) {
     const call = node.parent;
     if (!ts.isPropertyAccessExpression(node) || !ts.isCallExpression(call) || call.expression !== node) return false;
     const caller = enclosing(node), receiver = node.expression.getText(file);
+    if (family === "HpsgResultPort" && property === "current")
+      return path === "hpsg/daughter-relation.ts" && caller === "compileDaughterPlan" &&
+        receiver === "constraint.resultPort!" && callMatches(call, ["context", "selected"], file) &&
+        ts.isConditionalExpression(call.parent) && call.parent.whenTrue === call &&
+        sameSyntax(call.parent.condition, "operation === constraint.resultPort!.currentOperation", file);
     if (path === nativeSourceOwner) {
+      if (family === "CompiledConstraintPlan" && property === "publishedCurrent") {
+        if (caller === "constraintCurrentQuery.compose") return receiver === "edge.mother!.producer!.plan.constraint" &&
+          sameSyntax(declaredVariable(call.arguments[1], "active"), "edge.active", file) &&
+          callMatches(call, ["query.operation", "active"], file);
+        if (caller === "constraintCurrentQuery.current") return receiver === "value.row.node.producer!.plan.constraint" &&
+          sameSyntax(declaredVariable(call.arguments[1]?.expression, "edge"), "value.arm!.edge", file) &&
+          callMatches(call, ["value.row.query.operation", "edge.active"], file);
+      }
       if (family === "HpsgNativePayload" && property === "compose" &&
           caller === "constraintForest.buildFamily.buildCoveredFamily.finishFamily.derive" && receiver === "operation") {
         // These consts cannot be replaced by an unrelated payload with the

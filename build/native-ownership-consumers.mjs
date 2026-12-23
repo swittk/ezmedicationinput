@@ -14,6 +14,7 @@ const interfaces = {
     native: "read-original", classify: "observe", compose: "observe",
     transfer: "transport-current", project: "observe"
   },
+  HpsgResultPort: { state: "observe", current: "transport-current" },
   HpsgNativePayload: {
     native: "read-original", compose: "registered-construct",
     materialize: "transport-original", term: "observe"
@@ -42,7 +43,7 @@ const interfaces = {
   HpsgOutsideDaughters: { $call: "admit", native: "admit" },
   HpsgDaughterValueKey: { read: "observe" },
   HpsgPhraseDaughterKeys: { left: "observe", right: "observe", source: "observe" },
-  CompiledConstraintPlan: { classify: "observe", compose: "observe", project: "observe", constructedRoles: "observe" },
+  CompiledConstraintPlan: { publishedCurrent: "transport-current", classify: "observe", compose: "observe", project: "observe", constructedRoles: "observe" },
   CompiledDaughterPlan: { combine: "bound-original" }
 };
 

@@ -1140,7 +1140,18 @@ export interface HpsgNativePayload<TPayload extends object = NativeUnificationSo
   term?(payload: TPayload, relation: HpsgDaughterRelation, left: boolean): object | number | undefined;
 }
 
+/** A construction may publish the result of another registered production.
+ * The original producing edge retains both daughters and their joint support;
+ * this port exposes the already established output and its current observation. */
+export interface HpsgResultPort<TContext> {
+  readonly production: HpsgRestrictedProduction<TContext>;
+  state(context: TContext, original: HpsgActiveConstraint, start: number, end: number): HpsgActiveConstraint | undefined;
+  readonly currentOperation: object;
+  current(context: TContext, original: HpsgActiveConstraint): object | undefined;
+}
+
 export interface HpsgRestrictedProduction<TContext> {
+  readonly resultPort?: HpsgResultPort<TContext>;
   /** Bind the same native operation for this certified pure family once.
    * This does not replace currentQuery or relax ordinary rule admission. */
   nativePayload?(context: TContext, ports: HpsgDaughterPorts | undefined,

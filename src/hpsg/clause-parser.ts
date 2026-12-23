@@ -1,4 +1,5 @@
 import { dependentModalRecurrence } from "./rules/dependent-modal-recurrence";
+import { installedClausePhrases } from "./rules/phrase-registry";
 import { selectedDirectionalNominals } from "./directional-event-product";
 import { instructionOccurrenceSpan, recordSoleOpaqueBoundary } from "./instruction-occurrences";
 import { observePositionedCourseInventory, positionedCourseDaughters } from "./positioned-course-receipt";
@@ -46304,10 +46305,10 @@ function courseEventReceiver(context: HpsgClauseContext, right: HpsgSign): HpsgN
 
 export const UTTERANCE_RULE = { ...utterancePhraseRule(UNIFY_ADJACENT.restricted), outside: outsideBindings };
 const MARKED_ADJUNCT_RULE = markedAdjunctRule(UNIFY_ADJACENT.restricted, UTTERANCE_RULE.restricted);
-const PHRASE_RULES: ClauseGrammar["phraseRules"] = [MARKED_ADJUNCT_RULE, UTTERANCE_RULE, UNIFY_ADJACENT,
+const PHRASE_RULES = installedClausePhrases({ MARKED_ADJUNCT_RULE, UTTERANCE_RULE, UNIFY_ADJACENT,
   MAXIMUM_BOUND_PHRASE_RULE, EVENT_CONSTITUENT_PHRASE_RULE, NEGATIVE_SITE_ELLIPSIS_PHRASE_RULE,
   SELECTED_AMOUNT_DAUGHTER_RULE, SELECTED_SCHEDULE_DAUGHTER_RULE, MEASURED_PRODUCT_SITE_RULE,
-  CONDITION_FRAGMENT_RULE, CHOICE_HEADER_RULE, PARTIAL_CLAUSE_RULE];
+  CONDITION_FRAGMENT_RULE, CHOICE_HEADER_RULE, PARTIAL_CLAUSE_RULE });
 const BASE_LEXICON = [CONDITION_RULE, ...BOUND_LEXICAL_RULES];
 
 // The Duration nominal requires its actual signed head on either reading.

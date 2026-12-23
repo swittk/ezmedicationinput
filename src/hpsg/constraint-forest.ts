@@ -649,7 +649,8 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     const known = rights.get(right);
     if (known !== undefined) return known;
     stats.pairs++;
-    const result = query.compose(producer, active, left.active, right.active,
+    const published = active && edge.mother!.producer!.plan.constraint?.publishedCurrent?.(query.operation, active);
+    const result = published ? query.classify(published) : query.compose(producer, active, left.active, right.active,
       edge.left.start, edge.left.end, edge.right.end);
     const value = result === null ? null : result === undefined ? false :
       term(result, edge.left.start, edge.right.end);
@@ -1658,7 +1659,8 @@ export function constraintCurrentQuery(plan: CompiledDaughterPlan,
     if (left === null || right === null) return value.value = null;
     if (left === undefined || right === undefined) return undefined;
     stats.transfers++;
-    return value.value = value.row.query.transfer(descriptor(value.row.node), edge.active, left, right,
+    const published = edge.active && value.row.node.producer!.plan.constraint?.publishedCurrent?.(value.row.query.operation, edge.active);
+    return value.value = published ?? value.row.query.transfer(descriptor(value.row.node), edge.active, left, right,
       edge.left.start, edge.left.end, edge.right.end);
   }
   function accepts(row: ConstraintQueryRow, proof: Proof) { return Boolean(witness(row, proof)); }

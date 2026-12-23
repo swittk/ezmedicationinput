@@ -106,6 +106,7 @@ const chartPublications = new WeakMap<object, DaughterPublication>();
  * Actual native daughters are used only by classification and realization. */
 export interface CompiledConstraintPlan {
   readonly production: object;
+  readonly publishedCurrent?: (operation: object, selected: HpsgActiveConstraint) => object | undefined;
   readonly nativePayload?: HpsgNativePayload;
   readonly constructedRoles?: (producer: object, state?: HpsgActiveConstraint, end?: number) => { left: number; right: number } | undefined;
   classify(sign: HpsgSign, identity: number, rankFeatureLimit?: number,
@@ -269,12 +270,25 @@ export function compileDaughterPlan<TContext>(
     semantic?: DaughterRelationIndex<Operand>; ordinal?: DaughterRelationIndex<Operand>;
   }>();
   const constraint = rule.restricted;
+  const resultOf = (producer: object) => (producer as HpsgRestrictedProduction<TContext>).resultPort;
+  const query = rule.currentQuery?.(context);
+  const currentQuery: HpsgCurrentDaughterQuery | undefined = query && {
+    ...query,
+    project(producer, active, value, start, end, inputs) {
+      const result = resultOf(producer);
+      const state = result?.state(context, active, start, end);
+      return state && result ? query.project(result.production, state, value, start, end, inputs) :
+        query.project(producer, active, value, start, end, inputs);
+    }
+  };
   const finalEquations = !declared ? [union ?? exhaustive] : union ? [...equations, union] : equations;
   const plan: CompiledDaughterPlan = {
     production: rule.admission === "exhaustive" ? undefined : rule,
-    currentQuery: rule.currentQuery?.(context),
+    currentQuery,
     constraint: constraint && {
       production: constraint,
+      publishedCurrent: constraint.resultPort && ((operation, selected) =>
+        operation === constraint.resultPort!.currentOperation ? constraint.resultPort!.current(context, selected) : undefined),
       nativePayload: constraint.nativePayload?.(context, ports, finalEquations),
       classify(sign, identity, rankFeatureLimit, sharedSources) {
         return constraint.classify(context, sign, identity, rankFeatureLimit, sharedSources);
@@ -282,9 +296,16 @@ export function compileDaughterPlan<TContext>(
       compose(left, right, start, split, end, packed) {
         return constraint.compose(context, left, right, start, split, end, packed);
       },
-      project: constraint.project && ((producer, active, start, end, inputs) =>
-        constraint.project!(context, producer, active, start, end, inputs)),
-      constructedRoles: constraint.constructedRoles && ((producer, state, end) => constraint.constructedRoles!(context, producer, state, end))
+      project: constraint.project && ((producer, active, start, end, inputs) => {
+        const result = resultOf(producer), state = result?.state(context, active, start, end);
+        if (state && result) return constraint === result.production ? state :
+          constraint.project!(context, result.production, state, start, end, inputs);
+        return constraint.project!(context, producer, active, start, end, inputs);
+      }),
+      constructedRoles: constraint.constructedRoles && ((producer, state, end) => {
+        const result = resultOf(producer);
+        return constraint.constructedRoles!(context, result?.production ?? producer, result ? undefined : state, end);
+      })
     },
     equations: finalEquations, named, ports, deductions,
     combine(left, right, acceptMother, observation = "port") {
