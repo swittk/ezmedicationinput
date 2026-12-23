@@ -1,8 +1,9 @@
+import {bindProcedureArguments} from "../procedure/local-time";
 import { binary, port, unary, type KeyPart } from "../../kernel";
 import { memberPort, closedProgramPort, markerPort, keyParts, type CompositionMember, type CompositionProgram, type ControlMarker } from "../../domain";
 import { eventTimingForRelation } from "../../../hpsg/lexical-classes";
 import type { AdviceRelation, TextRange } from "../../../types";
-import { TimeSlot,timeSlots, timeMeet, timeConjunct, type TimeValue } from "./values";
+import { timedMemberPort,TimeSlot,timeSlots, timeMeet, timeConjunct, type TimeValue } from "./values";
 import type { HpsgScheduleFeature } from "../../../hpsg/signature";
 
 export interface PositionMarker { readonly source:object; readonly range:TextRange; readonly accepts:number; readonly relation?:AdviceRelation.Before|AdviceRelation.After|AdviceRelation.With }
@@ -38,13 +39,22 @@ export function bindTime(m:CompositionMember,t:TimeValue,side:Side):CompositionM
   // Relative timing references belong to a selected predecessor, never the
   // preceding token or a nominal schedule nearby.
   let schedule:HpsgScheduleFeature=t.schedule;
-  if (head.schedule) {
-    const current:TimeValue={schedule:head.schedule,slots:timeSlots(head.schedule),
+  const existing=head.schedule??m.selectedAction?.localSchedule;
+  if (existing) {
+    const current:TimeValue={schedule:existing,slots:timeSlots(existing),
       range:m.sourceRange,origins:keyParts(m.key)};
     const both=timeMeet(current,t); if(!both)return;
     schedule=both.schedule;
   }
   const start=Math.min(m.sourceRange.start,t.range.start),end=Math.max(m.sourceRange.end,t.range.end);
+  if(procedural && t.daughters?.length){
+    let covered=0;
+    for(const d of t.daughters)covered|=timeSlots(d.value);
+    if(covered===t.slots){
+      const closed=bindProcedureArguments(m,t.daughters.map(d=>d.argument),{start,end},schedule);
+      if(closed)return closed;
+    }
+  }
   const {temporal}=valence;
   // A procedure time is explicitly selected by that Action. It never lends
   // this schedule to a neighboring drug, even when the frame text is equal.
@@ -101,8 +111,9 @@ export const temporalRules=[
   binary({id:"time.continued-choice",left:moreChoices,right:termPort,out:choices,
     apply:({value:{times,marker}},r)=>times.members[0].slots===r.value.slots?
       {members:[...times.members,r.value],markers:[...times.markers,marker],key:[...times.key,...keyParts(marker.key),...r.value.origins]}:undefined}),
-  binary({id:"time.postposed",left:memberPort,right:timePort,out:memberPort,apply:(m,t)=>bindTime(m.value,t.value,"after")}),
-  binary({id:"time.fronted",left:timePort,right:memberPort,out:memberPort,apply:(t,m)=>bindTime(m.value,t.value,"before")}),
+  unary({id:"time.bound-member",input:timedMemberPort,out:memberPort,apply:m=>m.value}),
+  binary({id:"time.postposed",left:memberPort,right:timePort,out:timedMemberPort,apply:(m,t)=>bindTime(m.value,t.value,"after")}),
+  binary({id:"time.fronted",left:timePort,right:memberPort,out:timedMemberPort,apply:(t,m)=>bindTime(m.value,t.value,"before")}),
   binary({id:"time.postposed-choice",left:memberPort,right:choices,out:closedProgramPort,apply:(m,t)=>bindChoices(m.value,t.value,"after")}),
   binary({id:"time.fronted-choice",left:choices,right:memberPort,out:closedProgramPort,apply:(t,m)=>bindChoices(m.value,t.value,"before")})
 ];

@@ -1,3 +1,4 @@
+import {timedMemberPort} from "../temporal/values";
 import { binary, field, is, port, recordPort, unary } from "../../kernel";
 import { keyParts, markerPort, memberPort, type CompositionMember, type ControlMarker } from "../../domain";
 import { selectedQuantityFreeCare } from "../action/care";
@@ -13,6 +14,7 @@ interface Care { readonly first:ClinicalAction; readonly last:ClinicalAction; re
 const care=recordPort<Care>("procedure.list",{first:true,last:true,link:true,previous:true,size:true});
 const marked=port<{body:Care;link:ControlMarker}>("procedure.connector",v=>[v.body,v.link]);
 const measuredMarker=port<{med:CompositionMember;link:ControlMarker}>("procedure.following",v=>[v.med,v.link]);
+const step=port<ClinicalAction>("procedure.step",a=>[a]);
 const local=field(clinicalActionPort,"procedure.finite",a=>affirmativeProcedure(a.frame,a.definition) &&
   !a.directive.dependent && a.directive.activityForm!=="nonfinite" && (!a.withholding || !!a.withholding.requiresNegation) &&
   !a.repeatAmount && (!a.amount || !!a.amount.actionBinding?.preparation) && a.definition.semanticClass!=="repeat");
@@ -67,11 +69,13 @@ function publish(c:Care, external?:{med:CompositionMember;link:ControlMarker;fir
   return {administration:med.administration,temporalBoundary:first ? {before:med.temporalBoundary?.before,after:c.last.frame} : {before:c.first.frame,after:med.temporalBoundary?.after},key:[c,link,...keyParts(med.key),first],sourceRange:{start:first?med.sourceRange.start:left,end:first?right:med.sourceRange.end},synsem};
 }
 export const procedureRules=[
-  unary({id:"procedure.independent-action",input:clinicalActionPort,out:care,requires:[is(local,true)],
-    apply:({value:a})=>({first:a,last:a,size:1})}),
+  unary({id:"procedure.untimed-step",input:clinicalActionPort,out:step,requires:[is(local,true)],apply:a=>a.value}),
+  unary({id:"procedure.timed-step",input:timedMemberPort,out:step,
+    apply:m=>m.value.selectedAction?.localSchedule?m.value.selectedAction:undefined}),
+  unary({id:"procedure.independent-action",input:step,out:care,apply:({value:a})=>({first:a,last:a,size:1})}),
   binary({id:"procedure.local-link",left:care,right:markerPort,out:marked,rightRequires:[is(listMarker,true)],
     apply:(a,l)=>({body:a.value,link:l.value})}),
-  binary({id:"procedure.local-action",left:marked,right:clinicalActionPort,out:care,rightRequires:[is(local,true)],
+  binary({id:"procedure.local-action",left:marked,right:step,out:care,
     apply:({value:{body,link}},{value:b})=>link.kind==="boundary"&&!link.listDelimiter?undefined:({first:body.first,last:b,size:body.size+1,previous:body,link})}),
   unary({id:"procedure.group-member",input:care,out:memberPort,requires:[is(grouped,true)],
     apply:c=>publish(c.value)}),

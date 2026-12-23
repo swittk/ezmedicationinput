@@ -2,7 +2,7 @@ import type { CompositionMember } from "../../domain";
 import { port, type SemanticKey } from "../../kernel";
 import type { AdviceArgument, AdviceFrame, AdviceRelation, MedicationInstructionActionDefinition, TextRange } from "../../../types";
 import type { HpsgDoseFeature, HpsgInstructionDirective, HpsgInstructionWithholdingDaughter,
-  HpsgMethodFeature, HpsgRouteFeature, HpsgSiteFeature } from "../../../hpsg/signature";
+  HpsgScheduleFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgSiteFeature } from "../../../hpsg/signature";
 import type { CompositionSourceContext } from "../../source-context";
 
 /** The source token objects are the caller's original lexer witnesses. A type
@@ -18,11 +18,13 @@ export interface Governor { readonly source:Source; readonly relation:AdviceRela
 export interface ClinicalAction {
   /** Immutable envelope of an already selected adjunct; no source is re-read to regain this Action. */
   readonly carrier?:CompositionMember;
+  /** Patient instructions, never an independently executable regimen. */
+  readonly localSchedule?:HpsgScheduleFeature;
   readonly frame:AdviceFrame; readonly directive:HpsgInstructionDirective; readonly definition:MedicationInstructionActionDefinition;
   readonly attachmentClass:"procedure"|"administration"; readonly amount?:HpsgDoseFeature; readonly method?:HpsgMethodFeature;
   readonly route?:HpsgRouteFeature; readonly site?:HpsgSiteFeature; readonly withholding?:HpsgInstructionWithholdingDaughter;
   readonly repeatAmount?:{readonly argument:AdviceArgument; readonly amount:HpsgDoseFeature};
-  readonly head?:LexicalHead; readonly receipts?:readonly (Source|LocalNominal|HpsgRouteFeature)[];
+  readonly head?:LexicalHead; readonly receipts?:readonly (Source|LocalNominal|HpsgRouteFeature|AdviceArgument)[];
 }
 export function actionPortKey(a:ClinicalAction):SemanticKey {
   return a.head ? [a.head,a.carrier??null,...a.receipts??[]] : [a.frame,a.directive,a.definition,a.amount??null,a.method??null,a.site??null,a.route??null];

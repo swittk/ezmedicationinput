@@ -1,6 +1,8 @@
 import type { HpsgScheduleFeature } from "../../../hpsg/signature";
 import type { AdviceArgument, TextRange } from "../../../types";
-import type { KeyPart } from "../../kernel";
+import {port,type KeyPart} from "../../kernel";
+import type {CompositionMember} from "../../domain";
+export const timedMemberPort=port<CompositionMember>("time.bound-member",m=>m.key);
 
 /** Independent modifier slots; a dose ceiling is neither a dose nor a frequency. */
 export const enum TimeSlot {
