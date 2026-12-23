@@ -1,3 +1,4 @@
+import {adjustmentBasis,adjustIndication} from "./adjustment";
 import {requiresComplement} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {sourceOccurrence} from "../../original-source";
@@ -29,7 +30,7 @@ const marker=boundedPort<Pick<Mark,"kind"|"standalone"|"conditional">,Mark>("ind
   {realize:({match,source})=>({...match.row,range:source.range})},{source:"occurrence"}));
 const forTable=lexicalVocabulary<string,LexToken>(["for"],w=>[w],wordFields);
 const forMarker=boundedPort<{},Physical>("indication.for",{ },declaredLexical(forTable,{},lexRead("source"),{source:"occurrence"}));
-requiresComplement(marker);requiresComplement(forMarker);
+requiresComplement(marker);requiresComplement(forMarker);requiresComplement(adjustmentBasis);
 const reason=boundedPort<{},Finding>("indication.symptom",{});
 const completed=boundedPort<{},Indication>("indication.licensed",{});
 const neutral=deriveUnary({id:"indication.nominal",selectedInputs:"left",input:clinicalFindingPort,out:reason,assign:{},realize:(_f,n)=>n.value});
@@ -54,10 +55,10 @@ function attachRight(p:typeof completed,id:string,verbal=false){return deriveBin
 const local=[
  attachRight(completed,"indication.postposed"),attachRight(verbalNeed,"indication.medication-verbal-complement",true),
  deriveBinary({id:"indication.fronted",selectedInputs:"both",left:completed,right:actionSlots,out:actionSlots,rightRequires:[unsigned,open],
-   assign:{...forwardSlots(fromRight),selectedIndication:literal(true)},realize:(_f,r,a)=>({...a.value,indication:r.value})})
+   assign:{...forwardSlots(fromRight),negative:literal("none"),selectedIndication:literal(true)},realize:(_f,r,a)=>({...a.value,indication:r.value})})
 ];
-export const indicationGrammar:GrammarFamily={lexicalPorts:[marker,forMarker,verbalSuffix],phraseRules:[
- neutral,governed,phrase,embedded,...local,
+export const indicationGrammar:GrammarFamily={lexicalPorts:[marker,forMarker,verbalSuffix,adjustmentBasis],phraseRules:[
+ neutral,governed,phrase,embedded,...adjustIndication(completed),...local,
  deriveUnary({id:"indication.unqualified-need",selectedInputs:"left",input:marker,out:completed,requires:[is(slot(marker,"standalone"),true)],
   assign:{},realize:(_f,m)=>({range:m.value.range})})
 ]};

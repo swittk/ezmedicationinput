@@ -1,9 +1,9 @@
-import type {HpsgPrnFeature} from "../../../hpsg/signature";
+import type {HpsgPrnFeature,HpsgInstructionDirective} from "../../../hpsg/signature";
 import type {TextRange,PrnReasonLookupRequest} from "../../../types";
 import {keyParts,type CompositionMember} from "../../domain";
 import type {Finding} from "../finding";
 export interface Indication {readonly range:TextRange;readonly phase?:"onset";readonly conditional?:true;
- readonly finding?:Finding;readonly previous?:Indication;readonly inherited?:true}
+ readonly adjustment?:HpsgInstructionDirective;readonly finding?:Finding;readonly previous?:Indication;readonly inherited?:true}
 export function realizeIndication(last:Indication):HpsgPrnFeature{
  const ordered:Indication[]=[];for(let part:Indication|undefined=last;part;part=part.previous)ordered.push(part);
  const requests:PrnReasonLookupRequest[]=[],reasons:NonNullable<HpsgPrnFeature["reasons"]>=[];
@@ -26,5 +26,8 @@ export function realizeIndication(last:Indication):HpsgPrnFeature{
 export function withSelectedIndication(m:CompositionMember,i:Indication|undefined):CompositionMember{
  if(!i)return m;
  return {...m,key:[...keyParts(m.key),i],sourceRange:{start:Math.min(m.sourceRange.start,i.range.start),end:Math.max(m.sourceRange.end,i.range.end)},
-   synsem:{...m.synsem,valence:{...m.synsem.valence,prn:realizeIndication(i)}}};
+   synsem:{...m.synsem,valence:{...m.synsem.valence,prn:realizeIndication(i),...(i.adjustment?{
+    patientInstruction:{text:i.adjustment.frame.sourceText,sourceRange:i.adjustment.frame.span,selectedBy:i.adjustment.head},
+    instructionActions:[...(m.synsem.valence.instructionActions??[]),i.adjustment.frame],
+    instructionDirectives:[...(m.synsem.valence.instructionDirectives??[]),i.adjustment]}:{})}}};
 }

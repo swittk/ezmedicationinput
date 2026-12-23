@@ -1017,6 +1017,7 @@ export const WORKFLOW_ACTION_RELATION_LEADS =
 export const EMBEDDED_VERBAL_NEED=source.embeddedVerbalNeed;
 export const AS_NEEDED_LEAD_PHRASES = setOf(source.asNeededLeadPhrases);
 export const PRN_BREAKING_COORDINATORS = setOf(source.prnBreakingCoordinators);
+export const SYMPTOM_ADJUSTMENT_BASIS_SURFACES=source.symptomAdjustmentBasisSurfaces;
 export const SYMPTOM_ADJUSTMENT_LEADS = setOf(source.symptomAdjustmentLeads);
 export const SYMPTOM_ADJUSTMENT_CONNECTORS = setOf(source.symptomAdjustmentConnectors);
 export const SYMPTOM_ADJUSTMENT_PATIENT_INSTRUCTION_LEADS = setOf(

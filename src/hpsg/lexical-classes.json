@@ -3095,6 +3095,7 @@
       "th": "หรือ"
     }
   },
+  "symptomAdjustmentBasisSurfaces": [["according","to"],["depending","on"],["during"],["ตาม"],["ตาม","อาการ"]],
   "symptomAdjustmentLeads": [
     "adjust",
     "depending",
