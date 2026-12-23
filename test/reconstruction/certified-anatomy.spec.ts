@@ -36,3 +36,11 @@ it("preserves true undosed local ocular care across its actual own labels and re
  for(const s of ["Take 1 tablet orally in each eye","Instill 1 drop in each eye orally"])
   for(const w of views(s))expect(rows(w).filter(a=>a.amounts?.length)).toEqual([]);
 });
+it("qualifies genuine active holder data for every stock and customized anatomical source, deferring actual Site ownership",async()=>{
+ const {checkLexicalWork}=await import("../../src/composition/bounded"),{certifiedAnatomyGrammar:g}=await import("../../src/composition/grammar/anatomy/certified");
+ for(const f of [g,g.configured!.using({siteCodeMap:{"clinic spot":{system:"urn:clinic",code:"spot",display:"Clinic spot"}}})]){
+  const evidence=checkLexicalWork(f);expect(evidence.supported).toBe(true);
+  expect(evidence.ports.map(p=>p.work?.basis)).toEqual(["immutable-trie","immutable-trie","immutable-trie"]);
+  expect(evidence.ports.find(p=>p.id==="anatomy.original")?.selected).toBe("deferred");
+ }
+});

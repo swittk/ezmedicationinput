@@ -18,7 +18,7 @@ export function siteSelectionRole(d:ClinicalAction["definition"],m:ClinicalActio
 
 /** The route of the original selected surface; not every body surface or
  * anatomical landmark is a route of drug administration. */
-export function anatomicalRoute(s:HpsgSiteFeature) {
+export function anatomicalRoute(s:Pick<HpsgSiteFeature,"routeHint"|"spatialRelation">) {
   return s.routeHint && SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR.has(s.routeHint) && !s.spatialRelation
     ? s.routeHint : undefined;
 }

@@ -1,6 +1,7 @@
-import {boundedPort,deriveBinary,deriveUnary,fromRight,fromLeft,literal,mappedLexical,slot,lexicalVocabulary,tokenText} from "../../bounded";
-import {DEFAULT_BODY_SITE_SNOMED,normalizeBodySiteKey} from "../../../maps";
-import {registeredBodySiteSurfaces,resolveBodySiteLexemeMeaning} from "../../../body-site-grammar";
+import {boundedPort,deriveBinary,deriveUnary,fromRight,fromLeft,literal,declaredLexical,lexRead,slot,lexicalVocabulary,tokenText} from "../../bounded";
+import {literalSpelling} from "../../lexical-spelling";
+import {DEFAULT_BODY_SITE_SNOMED} from "../../../maps";
+import {registeredBodySiteSurfaces,resolveBodySiteLexemeMeaning,routeHintFromAnatomy} from "../../../body-site-grammar";
 import {listAdviceRelationDefinitions,resolveActionRelationSurfaceCandidates} from "../../../relation-terminology";
 import {lexInput} from "../../../lexer/lex";
 import {INSTRUCTION_NOMINAL_ARTICLES} from "../../../hpsg/lexical-classes";
@@ -8,7 +9,6 @@ import {BODY_SITE_SOURCE_LEAD_PREFIXES} from "../../../body-site-context-termino
 import type {Token} from "../../../parser-state";
 import {AdviceRelation,type ParseOptions,type RouteCode} from "../../../types";
 import {is} from "../../kernel";
-import type {CompositionSourceContext as C} from "../../source-context";
 import {registeredRoute,flag} from "../action/certified-ports";
 import type {Source,LocalNominal} from "../action/terms";
 import {anatomicalReading} from "./nominal";
@@ -28,34 +28,36 @@ function prefix(s:Source,n:LocalNominal,relation?:AdviceRelation){
 }
 const markers=new Set([...INSTRUCTION_NOMINAL_ARTICLES,...BODY_SITE_SOURCE_LEAD_PREFIXES]);
 const detTable=lexicalVocabulary<{words:string[]},Token>([...markers].map(surface=>({words:lexInput(surface).map(t=>t.lower)})).filter(x=>x.words.length),r=>r.words,tokenText<Token>("lower"));
-const det=boundedPort<{},Source>("anatomy.determiner",{},mappedLexical(detTable,(_m,_ctx:C,source:Source)=>({facet:{},value:source})));
-const locations:{words:string[];relation:AdviceRelation}[]=[],seen=new Set<string>();
+const det=boundedPort<{},Source>("anatomy.determiner",{},declaredLexical(detTable,{},lexRead("source"),{source:"occurrence"}));
+const locations:{words:string[];relation:AdviceRelation;interior:boolean}[]=[],seen=new Set<string>();
 for(const d of listAdviceRelationDefinitions())if(d.semanticClass==="locative"){
  const add=(surface:string)=>{
   if(resolveActionRelationSurfaceCandidates(surface).indexOf(d.relation)<0)return;
   const words=lexInput(surface).map(t=>t.lower),key=JSON.stringify([d.relation,words]);if(!words.length||seen.has(key))return;
-  seen.add(key);locations.push({words,relation:d.relation});
+  seen.add(key);locations.push({words,relation:d.relation,interior:d.relation===AdviceRelation.In||d.relation===AdviceRelation.Into});
  };
  for(const s of d.actionSurfaces)add(s);
  for(const lang in d.localeLexemes)for(const x of d.localeLexemes[lang]??[])if(!x.onlyBefore?.length)add(x.surface);
 }
 const locTable=lexicalVocabulary<typeof locations[number],Token>(locations,r=>r.words,tokenText<Token>("lower"));
 const loc=boundedPort<{interior:boolean}, {source:Source;relation:AdviceRelation}>("anatomy.locative",{interior:flag},
- mappedLexical(locTable,(m,_ctx:C,source:Source)=>({facet:{interior:m.row.relation===AdviceRelation.In||m.row.relation===AdviceRelation.Into},value:{source,relation:m.row.relation},preference:m.row.relation})));
+ declaredLexical<typeof locTable,{interior:boolean},Source,{source:Source;relation:AdviceRelation}>(locTable,{interior:lexRead("row","interior")},{realize:({match,source})=>({source,relation:match.row.relation})},{source:"occurrence",preference:lexRead("row","relation")}));
 export function siteSourceFamily(options?:ParseOptions){
  const map=options?.siteCodeMap,values=new Set(registeredBodySiteSurfaces(DEFAULT_BODY_SITE_SNOMED));
  if(map)for(const n of registeredBodySiteSurfaces(map))values.add(n);
- const rows:{surface:string;words:string[];meaning:NonNullable<ReturnType<typeof resolveBodySiteLexemeMeaning>>}[]=[];
+ const rows:{surface:string;words:string[];facet:SiteFacet;meaning:NonNullable<ReturnType<typeof resolveBodySiteLexemeMeaning>>}[]=[];
  for(const surface of values){
   if(!surface)continue;
   const meaning=resolveBodySiteLexemeMeaning(surface,map,undefined,true);if(!meaning?.definition)continue;
-  const words=lexInput(surface).map(t=>t.lower);if(words.length)rows.push({surface,words,meaning});
+  const words=lexInput(surface).map(t=>t.lower);if(!words.length)continue;
+  const hint=anatomicalRoute({routeHint:routeHintFromAnatomy(meaning.definition,meaning.resolutionCanonical),spatialRelation:meaning.spatialRelation})??null;
+  rows.push({surface,words,meaning,facet:{hint,compartment:compartmentRoute(meaning.coding)??null,anchored:hint!==null}});
  }
  const table=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.words,tokenText<Token>("lower"));
- const site=boundedPort<SiteFacet,LocalNominal>("anatomy.original",layout,mappedLexical(table,(m,_ctx:C,source:Source)=>{
-   const v=m.row.meaning,value=anatomicalReading(v,v.definition!,source),hint=anatomicalRoute(value.site!)??null;
-   return {facet:{hint,compartment:compartmentRoute(value.site!.coding)??null,anchored:hint!==null},value,preference:m.row.surface};
- },{accept:(m,local)=>normalizeBodySiteKey(local.text)===m.row.surface}));
+ const site=boundedPort<SiteFacet,LocalNominal>("anatomy.original",layout,
+  declaredLexical<typeof table,SiteFacet,Source,LocalNominal>(table,{hint:lexRead("row","facet","hint"),compartment:lexRead("row","facet","compartment"),anchored:lexRead("row","facet","anchored")},
+   {realize:({match,source})=>anatomicalReading(match.row.meaning,match.row.meaning.definition!,source)},
+   {source:"occurrence",preference:lexRead("row","surface"),spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
  return {lexicalPorts:[site,det,loc],phraseRules:[
    deriveUnary({id:"anatomy.original-noun",input:site,out:bare,assign:copy(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
    deriveUnary({id:"anatomy.bare-noun-phrase",input:bare,out:nominal,assign:copy(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
