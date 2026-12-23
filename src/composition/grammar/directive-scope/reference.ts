@@ -1,7 +1,7 @@
 /** A reference is an unsatisfied argument, not an instruction to find a
  * similar-looking row after a parse wins. Enumerate original adjacent members
  * on both sides and close the obligation only at a complete outer boundary. */
-import type {Scope} from "./index";
+import type {Scope,ScopeTrace} from "./index";
 import {guardPort} from "./condition";
 import {AdvicePolarity,AdviceRelation,type MedicationCondition} from "../../../types";
 import {field,is,unary,binary,factoredPort,type Port} from "../../kernel";
@@ -33,11 +33,11 @@ const rightOwner=field(memberPort,"exterior.medication",m=>!!m.administration &&
 
 function addCandidate(s:Reference,m:M):Reference {
   if(s.many||!m.administration)return s;
-  const target=s.scope.first.target!.target,a=m.administration!,amount=target.dose;
+  const target=s.scope.singleton!.target!.target,a=m.administration!,amount=target.dose;
   if(amount && (amount.comparator||amount.range||!amount.unit || amount.value===undefined ||
     a.quantity.range || a.quantity.comparator || a.quantity.value!==amount.value || a.quantity.unit!==amount.unit))return s;
-  if(s.scope.first.target!.requiresNegation && s.scope.first.directive.frame.predicate.lemma!==a.owner.predicate.lemma)return s;
-  const route=s.scope.first.route;
+  if(s.scope.singleton!.target!.requiresNegation && s.scope.singleton!.directive.frame.predicate.lemma!==a.owner.predicate.lemma)return s;
+  const route=s.scope.singleton!.route;
   if(route?.code && route.code!==m.synsem.head.route?.code)return s;
   const schedule=m.synsem.head.schedule;
   if(target.timeOfDay?.length && (schedule?.timeOfDay?.length!==1||target.timeOfDay.length!==1 || schedule.timeOfDay[0]!==target.timeOfDay[0]))return s;
@@ -59,11 +59,15 @@ function exclusion(m:M,c:MedicationCondition,range:{start:number;end:number}):M|
     clinicalAdjunct:{...prior,condition:pred,localRanges:[...prior?.localRanges??[],range],evidence:[
       ...prior?.evidence??[],{rule:"directive-reference.exclusion",kind:"condition",ranges:[range]}]}}}};
 }
-function close(s:Reference,scopeMember:(scope:Scope)=>M) {
-  const {scope,owner}=s, signed=scope.first, g=scope.condition!;
+function close(s:Reference) {
+  const {scope,owner}=s, signed=scope.singleton!, g=scope.condition!;
   const restricted=exclusion(owner!,g.clinicalCondition!,{start:g.sourceStart,end:g.sourceEnd});
   if(!restricted)return;
-  const w=scopeMember(scope), warning=w.synsem;
+  return {owner:owner!,bound:restricted,source:scope};
+}
+/** Project the proven binding onto the chosen original advice occurrence. */
+function realizedOwner(restricted:M,signed:NonNullable<Scope["singleton"]>,w:M,g:NonNullable<Scope["condition"]>):M{
+  const warning=w.synsem;
   const source=warning.cont.scopedAdministrations![0];
   const boundScope={...source,condition:{...source.condition,boundWithholdingActions:[signed.frame]}};
   const syn=restricted.synsem;
@@ -74,7 +78,7 @@ function close(s:Reference,scopeMember:(scope:Scope)=>M) {
         ...syn.valence.instructionDirectives??[],signed.directive],instructionWithholding:[
         ...syn.valence.instructionWithholding??[],signed.target!]},
       cont:{...syn.cont,scopedAdministrations:[...syn.cont.scopedAdministrations??[],boundScope]}}};
-  return {owner:owner!,bound,source:scope};
+  return bound;
 }
 /** Materialize an already-bound exact constituent. No matching, target
  * inference, or clinical classification of a preceding program is allowed. */
@@ -86,20 +90,21 @@ function materialize(f:Allocation,path:Path):CompositionProgram {
     (p.before?front:tail).push(p);
   }
   tail.reverse();
-  const ordered=front.concat(f.owner?[]:[center],tail), members=ordered.map(p=>p.member===f.owner?f.bound!:p.member);
+  const bound=f.bound && realizedOwner(f.bound,f.source.singleton!,center.member,f.source.condition!);
+  const ordered=front.concat(f.owner?[]:[center],tail), members=ordered.map(p=>p.member===f.owner?bound!:p.member);
   return {key:[f.source,...members],members,links:members.slice(1).map((_m,i)=>({
     kind:"independent",implicit:true,from:i,to:i+1,
     sourceRange:(ordered[i+1].before||ordered[i+1]===center?ordered[i].marker!:ordered[i+1].marker!).sourceRange
   }))};
 }
 export function openMedicationReference(s:Scope):boolean {
-    const a=s.first,t=a.target;
-    return s.count===1 && s.condition?.relation===AdviceRelation.If && !!s.condition.clinicalCondition &&
+    const a=s.singleton;if(!a)return false;const t=a.target;
+    return s.condition?.relation===AdviceRelation.If && !!s.condition.clinicalCondition &&
       !!t?.targetComplete && !!t.targetSource?.length && a.frame.args.every(arg=>!!arg.span &&
         t.targetSource!.some(range=>range.start<=arg.span!.start && arg.span!.end<=range.end)) && !t.adviceOnly && !t.calendarAdviceOnly && !t.target.hasUnconsumedSource &&
       (!t.requiresNegation || a.frame.polarity===AdvicePolarity.Negate);
 }
-export function referenceRules(scopePort:Port<Scope>,scopeMember:(scope:Scope)=>M) {
+export function referenceRules(scopePort:Port<Scope,ScopeTrace>,scopeMember:(scope:ScopeTrace)=>M) {
   const held=field(scopePort,"original-guarded-medication-selector",openMedicationReference);
   return [
     binary({id:"directive-reference.local-unless",left:memberPort,right:guardPort,out:memberPort,
@@ -125,7 +130,7 @@ export function referenceRules(scopePort:Port<Scope>,scopeMember:(scope:Scope)=>
     // Only this original source-domain close may decide whether the open
     // reference has one compatible recipient; absent/ambiguous keeps advice.
     unary({id:"directive-reference.saturate",input:ref,out:resolved,atStart:true,atEnd:true,
-      apply:({value:s})=>s.owner&&!s.many?close(s,scopeMember):{owner:null,bound:null,source:s.scope},
+      apply:({value:s})=>s.owner&&!s.many?close(s):{owner:null,bound:null,source:s.scope},
       realize:(f,s)=>materialize(f,s.value)}),
     unary({id:"directive-reference.complete",input:resolved,out:programPort,atStart:true,atEnd:true,
       apply:()=>({last:null,carry:null}),realize:(_f,s)=>s.value})
