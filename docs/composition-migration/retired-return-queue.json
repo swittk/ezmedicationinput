@@ -1,0 +1,154 @@
+{
+  "reference": "96516d7aadc814c2f303e5edddf2d40185f9ea83",
+  "purpose": "Assigned independent review queue from actual returned/offered values. Assignment does not imply a reviewed or migrated constraint. Add source anchor to a substantive class only after checking scope, exclusions and ownership. Drop it from this queue once reviewed.",
+  "named": {
+    "architecture": [
+      "src/hpsg/clause-parser.ts#heldAlternatives.select",
+      "src/hpsg/clause-parser.ts#heldAlternatives",
+      "src/hpsg/clause-parser.ts#groundedDelimitedNestedAdvice",
+      "src/hpsg/clause-parser.ts#groundedDatedNeedAlternatives",
+      "src/hpsg/clause-parser.ts#measuredRestrictionScopes",
+      "src/hpsg/clause-parser.ts#selectedFrontedVerbalAdvice",
+      "src/hpsg/clause-parser.ts#offerSharedMeasuredIndication",
+      "src/hpsg/clause-parser.ts#selectedWarningDomains",
+      "src/hpsg/clause-parser.ts#closedMixedDirectiveSequence",
+      "src/hpsg/clause-parser.ts#witnessedUnmarkedSignedContinuation",
+      "src/hpsg/calendar-position-domains.ts#standaloneWithholdingCalendar",
+      "src/hpsg/clause-parser.ts#measuredProhibitions",
+      "src/hpsg/clause-parser.ts#procedureRestriction",
+      "src/hpsg/clause-parser.ts#accompaniedRestriction",
+      "src/hpsg/utterance.ts#guardedMemberDomains",
+      "src/hpsg/directive-domains.ts#directiveDomains",
+      "src/hpsg/guarded-directive-domains.ts#guardedDirectiveDomains",
+      "src/hpsg/clause-parser.ts#terminalClosedDirectiveDomain",
+      "src/hpsg/directive-domains.ts#selectedDirectiveDomains",
+      "src/hpsg/clause-parser.ts#activityBeforeProhibition",
+      "src/hpsg/guarded-directive-domains.ts#postposedConditionDomains"
+    ],
+    "language": [
+      "src/hpsg/clause-parser.ts#groundedMeasuredSiteQualifiers",
+      "src/hpsg/procedure-sequence-domains.ts#procedureSequenceDomains",
+      "src/hpsg/clause-parser.ts#selectedTopicalPositionProduct",
+      "src/hpsg/clause-parser.ts#closedSiteExclusion",
+      "src/hpsg/clause-parser.ts#siteReferencePrograms",
+      "src/hpsg/clause-parser.ts#independentlyIndicatedSites",
+      "src/hpsg/clause-parser.ts#scopedSiteWithAuthoredAdjunct",
+      "src/hpsg/clause-parser.ts#standaloneSiteProcedure",
+      "src/hpsg/clause-parser.ts#groundedMeasuredApplicationsAndCover",
+      "src/hpsg/clause-parser.ts#linkedProcedureActivities",
+      "src/hpsg/clause-parser.ts#closedScheduledManner",
+      "src/hpsg/clause-parser.ts#witnessedProcedureCadencePair",
+      "src/hpsg/clause-parser.ts#retainedProcedureSequence",
+      "src/hpsg/clause-parser.ts#groundedProcedureProducts",
+      "src/hpsg/clause-parser.ts#localProcedurePhases",
+      "src/hpsg/clause-parser.ts#nativeLocalProcedureIndicationDomain",
+      "src/hpsg/clause-parser.ts#separateOvertArgumentOwners",
+      "src/hpsg/clause-parser.ts#disposedOralSequel",
+      "src/hpsg/clause-parser.ts#procedureAfterDose",
+      "src/hpsg/clause-parser.ts#procedureBeforeAdministration",
+      "src/hpsg/directive-domains.ts#completeSelectedActivityCover",
+      "src/hpsg/clause-parser.ts#groundedElapsedDisposalAdvice"
+    ],
+    "repeat": [
+      "src/hpsg/clause-parser.ts#measuredTransferApplication",
+      "src/hpsg/clause-parser.ts#groundedScheduledPreparationCare",
+      "src/hpsg/clause-parser.ts#groundedPostposedQualifiedEvents",
+      "src/hpsg/clause-parser.ts#qualifiedMealVector",
+      "src/hpsg/clause-parser.ts#groundedImmediateIndicatedLimit",
+      "src/hpsg/clause-parser.ts#qualifiedElapsedSuccessor",
+      "src/hpsg/clause-parser.ts#guardedBoundedRepeat",
+      "src/hpsg/clause-parser.ts#closedPreparationDisposition",
+      "src/hpsg/clause-parser.ts#sharedCourseSequence",
+      "src/hpsg/clause-parser.ts#completeSelectedSharedCourse",
+      "src/hpsg/clause-parser.ts#closedPreparedWorkflow",
+      "src/hpsg/clause-parser.ts#groundedSelectedPreparationPrograms",
+      "src/hpsg/clause-parser.ts#interiorPreparationWeekday",
+      "src/hpsg/clause-parser.ts#governedMeasuredActivity",
+      "src/hpsg/clause-parser.ts#groundedMaterialApplications",
+      "src/hpsg/clause-parser.ts#measuredRepeatDomains",
+      "src/hpsg/clause-parser.ts#preparedCalendarRoot",
+      "src/hpsg/clause-parser.ts#boundScheduleDomain"
+    ],
+    "algorithm": [
+      "src/hpsg/clause-parser.ts#groundedCountedAdvice",
+      "src/hpsg/clause-parser.ts#measuredAdjunctProgram",
+      "src/hpsg/clause-parser.ts#offerScopedPositionConjuncts",
+      "src/hpsg/clause-parser.ts#nominalTimeSequence",
+      "src/hpsg/clause-parser.ts#offerScopedTimedSequence",
+      "src/hpsg/calendar-position-domains.ts#calendarPositionRoot",
+      "src/hpsg/clause-parser.ts#groundedUnresolvedWeekdayPrograms",
+      "src/hpsg/clause-parser.ts#groundedContextualNominalCalendars",
+      "src/hpsg/clause-parser.ts#contextualNominalCalendar",
+      "src/hpsg/clause-parser.ts#groundedMeasuredAlternatives",
+      "src/hpsg/clinical-daughter-domains.ts#coordinatedDaughterDomains.domain.complete",
+      "src/hpsg/clinical-daughter-domains.ts#coordinatedDaughterDomains",
+      "src/hpsg/reference-continuation.ts#referencedContinuationProduct",
+      "src/hpsg/clause-parser.ts#nominatedActionDomain"
+    ],
+    "audit": [
+      "src/hpsg/clause-parser.ts#measuredRecommendationMember",
+      "src/hpsg/clause-parser.ts#measuredWithUnresolvedCeiling",
+      "src/hpsg/clause-parser.ts#measuredRegimenRecommendations",
+      "src/hpsg/clause-parser.ts#measuredProcedureProgram",
+      "src/hpsg/clause-parser.ts#independentMeasuredProcedurePrograms",
+      "src/hpsg/clause-parser.ts#independentProcedureRegimen",
+      "src/hpsg/clause-parser.ts#unmarkedProcedureRegimen",
+      "src/hpsg/clause-parser.ts#offerSelectedMeasuredAddition",
+      "src/hpsg/clause-parser.ts#measuredRuntimeMember",
+      "src/hpsg/clause-parser.ts#groundedMeasuredCarePrograms",
+      "src/hpsg/clause-parser.ts#selectedTerminalQualifiers"
+    ],
+    "gate": [
+      "src/hpsg/clause-parser.ts#selectedRecipientProduct",
+      "src/hpsg/daughter-relation.ts#registeredNativeDaughter",
+      "src/hpsg/clause-parser.ts#composeGroundedSentences",
+      "src/hpsg/clause-parser.ts#groundedSentenceProductDomains",
+      "src/hpsg/clause-parser.ts#restrictedMeasuredProgram",
+      "src/hpsg/clause-parser.ts#independentMeasuredMember",
+      "src/hpsg/utterance.ts#admittedMeasuredMembers",
+      "src/hpsg/clause-parser.ts#instructionOccurrences",
+      "src/hpsg/clinical-daughter-domains.ts#clinicalDaughterDomains",
+      "src/hpsg/clause-parser.ts#measuredHeadDomains"
+    ]
+  },
+  "dynamic": {
+    "language": [
+      {
+        "method": "independentMembers",
+        "line": 38507,
+        "expression": "context.clinicalCache.positiveProcedureProgram"
+      }
+    ],
+    "repeat": [
+      {
+        "method": "independentMembers",
+        "line": 38729,
+        "expression": "knownPhases.product"
+      },
+      {
+        "method": "independentMembers",
+        "line": 38789,
+        "expression": "phases.product"
+      }
+    ],
+    "gate": [
+      {
+        "method": "independentMembers",
+        "line": 38756,
+        "expression": "measured.product"
+      },
+      {
+        "method": "independentMembers",
+        "line": 38787,
+        "expression": "restricted.assemble"
+      }
+    ],
+    "architecture": [
+      {
+        "method": "directiveDomains",
+        "line": 38839,
+        "expression": "lexicalClosure.stagedDirectiveDomains"
+      }
+    ]
+  }
+}
