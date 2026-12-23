@@ -4184,7 +4184,6 @@ function siteWithSelectedRelative(starts: LexicalBoundaries, term: HpsgSign, bou
  * the suffix supplies neither an anatomical target nor a medication. */
 function scopedSiteWithAuthoredAdjunct(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const combine = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
-  const utterance = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
   const terminal = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
   const end = terminal?.span.start ?? context.limit;
   const last = authoredTextEndingAt(context, end);
@@ -4242,14 +4241,8 @@ function scopedSiteWithAuthoredAdjunct(context: HpsgClauseContext, starts: Lexic
     if (!link || link.span.end <= at || link.span.end >= end) return;
     marks.push(link); cursor = link.span.end;
   }
-  let selected = joinIndependentOperands(members.slice(), (a, i, b) => {
-    const marked = utterance(marks[i - 1], b);
-    return marked && utterance(a, marked);
-  });
-  if (terminal && selected) selected = utterance(selected, terminal);
-  if (!selected || selected.span.end !== context.limit || selected.consumedTokenIndices.length !== context.limit ||
-      selected.warnings?.length || !retainsGroundedPrograms(selected, members, marks, true, terminal, "sequence")) return;
-  return selected;
+  const root = foldGroundedSentencePrograms(context, members, marks, true, terminal, "sequence");
+  return root && !root.warnings?.length ? root : undefined;
 }
 
 /** The finite Method selects the same direct Site as the lexical
@@ -20705,7 +20698,7 @@ function groundedHeadedTimePrograms(context: HpsgClauseContext, starts: LexicalB
  * same rule and source receipt. */
 function foldGroundedSentencePrograms(context: HpsgClauseContext, members: HpsgSign[],
   boundaries: HpsgSign[], equivalent: boolean, terminal?: HpsgSign,
-  exterior: "independent" | "juxtaposed" | "adjacent-independent" = "independent"): HpsgSign | undefined {
+  exterior: "independent" | "juxtaposed" | "adjacent-independent" | "authored" | "sequence" = "independent"): HpsgSign | undefined {
   let root = joinIndependentOperands(members.slice(), (left, index, right) => {
     const marked = exterior === "juxtaposed" || exterior === "adjacent-independent" ? right :
       registeredNativeDaughter(UTTERANCE_RULE, context, boundaries[index - 1], right);
@@ -21185,14 +21178,22 @@ function localStandingSignedAlternative(context: HpsgClauseContext, starts: Lexi
     return proof.sign;
 }
 
-function witnessedStandingHead(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
-  allowGrouped = false, presented = false) {
+/** The finite Method owns this Amount before its Time closes. A complete
+ * standing action and a clock-elided OR use the same original receipt;
+ * only the latter may have a Time complement still open at its first arm. */
+function standingAmountOwner(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
+  presented: boolean) {
   const method = sole(starts[start], s => s.type === "method-sign");
   const owner = method?.synsem.valence.instructionActions?.[0];
   if (!method || !owner || owner.polarity || owner.modality) return;
   const nominal = selectedMeasure(starts, start, owner);
-  const measured = nominal ? witnessedSentenceAmount(context, method, nominal, selectedActionOrigin(owner), false)
+  return nominal ? witnessedSentenceAmount(context, method, nominal, selectedActionOrigin(owner), false)
     : presented ? witnessedFiniteAdministrationAmount(context, starts, method, selectedActionOrigin(owner), end) : undefined;
+}
+
+function witnessedStandingHead(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number,
+  allowGrouped = false, presented = false) {
+  const measured = standingAmountOwner(context, starts, start, end, presented);
   function completeClockHost(measured: HpsgSign): HpsgSign | undefined {
     const actualAmount = measured.synsem.head.dose?.actionBinding;
     if (!actualAmount) return;
@@ -25223,23 +25224,20 @@ function groundedClockedChoiceSuccessors(context: HpsgClauseContext, starts: Lex
     start = exterior[i]?.span.end ?? end;
   }
   if (!choices || (otherAmount || referencedBreak) && !referencedChoice) return;
-  const combined = joinIndependentOperands(groups.slice(), (left, at, right) =>
-    joinMeasuredChoice(context, left, exterior[at - 1], right));
-  const root = combined && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, combined, terminal) : combined;
-  if (!root || root.span.start || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
-      root.warnings?.length || !retainsGroundedPrograms(root, groups, exterior, true, terminal)) return;
+  const root = foldGroundedSentencePrograms(context, groups, exterior, true, terminal);
+  if (!root || root.warnings?.length) return;
   const members = root.synsem.cont.utterance!.members;
   let at = 0;
   for (const group of groups) {
     const local = group.synsem.cont.utterance;
     if (!local) {
-      if (members[at++].choice) return;
+      at++;
       continue;
     }
     const phaseOffset = members[at].phase - local.members[0].phase;
     for (const member of local.members) {
       const actual = members[at++];
-      if (actual.phase !== member.phase + phaseOffset || !equalStructuredValues(member.choice, actual.choice)) return;
+      if (actual.phase !== member.phase + phaseOffset) return;
     }
   }
   return root;
@@ -25377,16 +25375,8 @@ function groundedProcedureCadenceChoices(context: HpsgClauseContext, starts: Lex
     groups.push(body);
     start = marks[i]?.span.end ?? end;
   }
-  const product = joinIndependentOperands(groups.slice(), (left, at, right) =>
-    joinMeasuredChoice(context, left, marks[at - 1], right));
-  const root = product && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, product, terminal) : product;
-  if (!root || root.span.end !== context.limit || root.consumedTokenIndices.length !== context.limit ||
-      root.warnings?.length || !retainsGroundedPrograms(root, groups, marks, true, terminal)) return;
-  const actual = root.synsem.cont.utterance!.members;
-  let selected = 0;
-  for (const group of groups) for (const member of group.synsem.cont.utterance!.members)
-    if (!equalStructuredValues(member.choice, actual[selected++].choice)) return;
-  return root;
+  const root = foldGroundedSentencePrograms(context, groups, marks, true, terminal);
+  return root && !root.warnings?.length ? root : undefined;
 }
 
 /** Close the original shared Weekday list before consuming its
@@ -26157,6 +26147,7 @@ function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: Le
   const stop = terminal?.span.start ?? context.limit, choices: HpsgSign[] = [], boundaries: HpsgSign[] = [];
   let start = 0, group: HpsgSign | undefined, alternative: HpsgSign | undefined, header: HpsgSign | undefined;
   let argument: AdviceArgument | undefined, elidedAmount = false, labelledGroups = 0;
+  let observed = 0;
   const positions: { amount: AdviceArgument; value: string }[] = [];
   for (let i = 0; i <= stop; i++) {
     if (i === start && !group && !alternative) {
@@ -26168,20 +26159,13 @@ function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: Le
       (s.synsem.cont.coordinationMarker && !s.synsem.cont.coordinationMarker.implicit || terminalDelimiter(s)));
     if (i !== stop && !edge) continue;
     if (i <= start) return;
-    const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
-    const action = method?.synsem.valence.instructionActions?.[0];
-    let operand: HpsgSign | undefined;
-    if (method && action && !action.polarity && !action.modality) {
-      const measured = witnessedFiniteAdministrationAmount(context, starts, method, selectedActionOrigin(action), i);
-      const binding = measured?.synsem.head.dose?.actionBinding;
-      if (!measured || !binding || binding.preparation || selectedActionOrigin(binding.frame) !== selectedActionOrigin(action)) return;
-      operand = completeLocalSchedule(context, starts, measured, i, true);
-      if (operand?.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
-      argument = binding.argument;
-    } else if (alternative && group) {
-      elidedAmount = true;
+    const measured = standingAmountOwner(context, starts, start, i, true);
+    let operand = measured && completeLocalSchedule(context, starts, measured, i, true);
+    if (operand) argument = operand.synsem.head.dose!.actionBinding!.argument;
+    else if (alternative && group) {
       operand = sole(starts[start], s => s.type === "schedule-sign" && s.span.end === i &&
         s.synsem.head.schedule?.timeOfDay?.length === 1 && !!unboundConjunctiveClockPositions(s.synsem));
+      elidedAmount = true;
     }
     const schedule = operand?.synsem.head.schedule, clock = schedule?.timeOfDay;
     if (!operand || operand.span.end !== i || !argument || clock?.length !== 1 || schedule?.when?.length ||
@@ -26201,6 +26185,16 @@ function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: Le
       group = registeredNativeDaughter(CHOICE_HEADER_RULE, { ...context, limit: group.span.end }, header, group);
       if (!group) return;
     }
+    // The local OR alone decides ownership. Joining complete groups below
+    // checks preservation against those original members, rather than
+    // separately nominating their Amount, Clock and branch a second time.
+    const local = group.synsem.cont.utterance;
+    if (!local || local.members.length !== positions.length - observed) return;
+    for (const member of local.members) {
+      const source = positions[observed++];
+      if (member.synsem.head.dose?.actionBinding?.argument !== source.amount ||
+          member.synsem.head.schedule?.timeOfDay?.length !== 1 || member.synsem.head.schedule.timeOfDay[0] !== source.value) return;
+    }
     choices.push(group);
     if (edge) boundaries.push(edge);
     group = alternative = header = undefined;
@@ -26212,23 +26206,8 @@ function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: Le
   // original association unless each choice has an explicit header.
   if (choices.length < 2 || choices.length !== boundaries.length + 1 ||
       !elidedAmount && labelledGroups !== choices.length) return;
-  let result = joinIndependentOperands(choices.slice(), (left, at, right) =>
-    joinMeasuredChoice(context, left, boundaries[at - 1], right));
-  if (result && terminal) result = registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal);
-  const joined = result?.synsem.cont.utterance;
-  if (!result || result.span.start !== 0 || result.span.end !== context.limit || result.warnings?.length ||
-      result.consumedTokenIndices.length !== context.limit || !joined || joined.pending ||
-      joined.members.length !== positions.length ||
-      !retainsGroundedPrograms(result, choices, boundaries, true, terminal, "authored")) return;
-  let n = 0;
-  for (const choice of choices) for (const local of choice.synsem.cont.utterance!.members) {
-    const member = joined.members[n], source = positions[n++];
-    if (!local.choice || !equalStructuredValues(member.choice, local.choice) ||
-        member.synsem.head.dose?.actionBinding?.argument !== source.amount ||
-        member.synsem.head.schedule?.timeOfDay?.length !== 1 || member.synsem.head.schedule.timeOfDay[0] !== source.value ||
-        !equalStructuredValues(member.synsem.head.schedule, local.synsem.head.schedule)) return;
-  }
-  return result;
+  const root = foldGroundedSentencePrograms(context, choices, boundaries, true, terminal, "authored");
+  return root && !root.warnings?.length ? root : undefined;
 }
 
 /** A real authored OR after a sentence delimiter can select a
@@ -26353,12 +26332,7 @@ function groundedBoundedWithholding(context: HpsgClauseContext, starts: LexicalB
     groups.push(joined);
     start = exterior[i]?.span.end ?? context.limit;
   }
-  const root = joinIndependentOperands(groups.slice(), (a, i, b) =>
-    joinMeasuredChoice(context, a, exterior[i - 1], b));
-  const joined = root && terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, root, terminal) : root;
-  if (joined?.span.start === 0 && joined.span.end === context.limit &&
-      joined.consumedTokenIndices.length === context.limit &&
-      retainsGroundedPrograms(joined, groups, exterior, true, terminal)) return joined;
+  return foldGroundedSentencePrograms(context, groups, exterior, true, terminal);
 
   function guardedLocal(from: number, end: number, warning: boolean) {
     const source = guardedSentenceSource(starts, from, end, (at, stop) => {
