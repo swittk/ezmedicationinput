@@ -18,7 +18,7 @@ const headingSource=functionalSource<Token,string,Context>((tokens,i,c)=>{
  if(!prefix)return;const start=tokens[i].sourceStart,end=start+prefix.length;if(c.state.input.slice(start,end).toLowerCase()!==prefix)return;
  const j=tokenBoundaryAtOrAfter(tokens,"sourceEnd",end,i);if(j<c.limit&&tokens[j].sourceEnd===end)return {row:prefix,end:j+1};
 });
-const heading=boundedPort<{},string>("coordinate.original-choice-heading",{},mappedLexical(headingSource,m=>({facet:{},value:m.row})));
+const heading=boundedPort<{},string>("coordinate.original-choice-heading",{},mappedLexical(headingSource,m=>({facet:{},value:m.row}),{source:"match"}));
 type Enclosure=NonNullable<Token["closingParenthesis"]>;
 // The lexer's actual pair is an original source fact even when its opener
 // was moved by locale expansion. Multiple pairs may start on the same term.
@@ -26,7 +26,7 @@ const pairSource=endingSource<Token,Enclosure,Context>((tokens,end,c)=>{
  const pair=tokens[end-1].closingParenthesis;if(!pair||pair.end!==tokens[end-1].sourceEnd)return;
  const start=tokenBoundaryAtOrAfter(tokens,"sourceStart",pair.start);if(start<end&&tokens[start].sourceStart===pair.start)return {row:pair,start};
 });
-const pair=boundedPort<{},Enclosure>("coordinate.original-enclosure",{},mappedLexical(pairSource,m=>({facet:{},value:m.row})));
+const pair=boundedPort<{},Enclosure>("coordinate.original-enclosure",{},mappedLexical(pairSource,m=>({facet:{},value:m.row}),{source:"match"}));
 const bit=oneOf(true,false);type Requirements={readonly needsChoice:boolean};
 const scope={fromBoundary:hardBoundaryPort,scopes:[pair]};
 const opened=boundedPort<Requirements,Local>("coordinate.measured-left",{needsChoice:bit});

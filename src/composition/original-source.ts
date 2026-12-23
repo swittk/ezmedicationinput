@@ -1,4 +1,5 @@
 import {lexicalFact,readMatched,type VocabularyMatch} from "./bounded";
+import {readAdmittedMatch} from "./lexical-reading";
 import type {Lexeme,Port} from "./kernel";
 import type {CompositionSourceContext} from "./source-context";
 
@@ -11,7 +12,8 @@ export function sourceOccurrence(context:CompositionSourceContext,provider:strin
     throw RangeError("Invalid original token extent");
   const first=context.tokens[start],last=context.tokens[end-1],input=context.state.input;
   const range=Object.freeze({start:first.sourceStart,end:last.sourceEnd});
-  const source=Object.freeze({first,last,range,input,text:input.slice(range.start,range.end),provider});
+  let text:string|undefined;
+  const source=Object.freeze({first,last,range,input,get text(){return text??(text=input.slice(range.start,range.end));},provider});
   occurrences.set(source,{context,start,end});
   return source;
 }
@@ -38,6 +40,13 @@ export function originalMatch<I,R>(context:CompositionSourceContext,port:Port<I,
   const fact=readMatched(port,match,context,source??match);
   issued.set(fact,context);
   return fact;
+}
+/** Original candidates may be genuinely homographic; evaluate their own
+ * lexical restriction without admitting any facts from a family callback. */
+export function issueAdmittedMatch<I,R>(context:CompositionSourceContext,port:Port<I,R>,
+ match:VocabularyMatch<unknown,unknown>,source:object):Lexeme<I>|undefined{
+ if(source!==match)checkSource(context,port.id,match.start,match.end,source);
+ const fact=readAdmittedMatch(port,match,context,source);if(fact)issued.set(fact,context);return fact;
 }
 /** A typed provider reading supplies its OWN source; callers do not pass
  * its value separately from the nominal/head's original source receipt. */

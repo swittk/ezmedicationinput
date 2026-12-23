@@ -30,7 +30,7 @@ export function actionHeadVocabulary(options?:ParseOptions) {
      mappedLexical(table,(m,_ctx:CompositionSourceContext,source:Source)=>{
        const row=m.row,head=headFromOriginal(row.definition,source,row.surface,m.end-m.start,authority);
        return {facet:witnessedHead(head),value:head,preference:(authority==="authored"?"0:":"1:")+row.definition.code};
-     }));
+     },{accept:(m,_c,s:Source)=> (normalizeActionSurface(s.text)===m.row.surface)===(authority==="authored")}));
    return {port,table,authority};
  };
  const sources=[make(authored,tokenText<Token>("lower"),"authored"),make(normalized,tokenText<Token>("canonical","lower"),"normalized")];

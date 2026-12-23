@@ -27,8 +27,8 @@ const divisors=functionalSource<Token,Division,CompositionSourceContext>((_token
 });
 const totals=functionalSource<Token,PeriodTotal,CompositionSourceContext>((_tokens,start,c)=>compactPeriodTotalAt(c,start));
 type Empty=Record<never,never>;
-const divisor=boundedPort<Empty,Division>("quantity.original-cardinality",{},mappedLexical(divisors,m=>({facet:{},value:m.row})));
-const compact=boundedPort<Empty,PeriodTotal>("quantity.original-period-total",{},mappedLexical(totals,m=>({facet:{},value:m.row})));
+const divisor=boundedPort<Empty,Division>("quantity.original-cardinality",{},mappedLexical(divisors,m=>({facet:{},value:m.row}),{source:m=>m.row.source}));
+const compact=boundedPort<Empty,PeriodTotal>("quantity.original-period-total",{},mappedLexical(totals,m=>({facet:{},value:m.row}),{source:m=>m.row.source}));
 interface Distribution{readonly period:TimeValue;readonly divisor:Division}
 const modifier=boundedPort<Empty,Distribution>("quantity.distribution-period",{});
 const done=boundedPort<Empty,CompositionMember>("quantity.allocated-member",{});
