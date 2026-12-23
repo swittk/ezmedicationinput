@@ -1,3 +1,7 @@
+import {procedureNoun} from "../nominal/procedure-object";
+import {discharge} from "../action/discharge";
+import type {LexicalHead,LocalNominal} from "../action/terms";
+import {directiveReading} from "./signed-result";
 import {unmeasuredTreatment} from "../action/undosed";
 import {frontedOwnerTime} from "../temporal/fronted-owner";
 import {elapsedPoint} from "../temporal/elapsed-point";
@@ -31,7 +35,19 @@ const signedMember=boundedPort<{},CompositionMember>("directive-scope.warning-me
 // completed Action can be negated but cannot donate polarity across bare AND.
 // Both views feed exactly the same original polarity binder.
 const signable=boundedPort<SignedValence,ClinicalAction>("directive-scope.polarity-bearer",signedValence);
+// The head licenses the noun; the noun alone has no polarity, amount,
+// clinical code, or relationship to another original administration.
+function originalObject(h:LexicalHead,n:LocalNominal){
+ return discharge({action:initialAction(h)},n,n.argument.role).action;
+}
 const signedAction=[
+ deriveBinary({id:"directive-scope.signable-object",left:lexicalMeasuredHead,right:procedureNoun,out:signable,
+  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"direct"),isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable")],
+  assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:literal(false)},
+  selectedInputs:"both",realize:(_f,h,n)=>originalObject(h.value,n.value)}),
+ deriveBinary({id:"directive-scope.original-avoidance-object",left:lexicalMeasuredHead,right:procedureNoun,out:signedMember,
+  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"avoidance")],assign:{},selectedInputs:"both",realize:(_f,h,n)=>{
+   const a=originalObject(h.value,n.value);return warning(directiveReading(a,a.directive,a.frame.span.start));}}),
  deriveUnary({id:"directive-scope.signable-action",input:actionSlots,out:signable,
   requires:[isOneOf(slot(actionSlots,"negative"),"finite","switchable"),isOneOf(slot(actionSlots,"basis"),"none","ordinary")],
   assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:fromLeft("selectedTime")},selectedInputs:"left",realize:(_f,a)=>a.value}),

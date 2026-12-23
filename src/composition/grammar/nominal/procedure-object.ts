@@ -11,16 +11,16 @@ import {discharge} from "../action/discharge";
 
 export const knownProcedureObject=boundedPort<{},LocalNominal>("nominal.original-concrete-object",{});
 const bare=boundedPort<{},LocalNominal>("nominal.procedure-object",{});
-const noun=boundedPort<{},LocalNominal>("nominal.procedure-object-phrase",{});
+export const procedureNoun=boundedPort<{},LocalNominal>("nominal.procedure-object-phrase",{});
 export const procedureObjectRules=[
  deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{},selectedInputs:"left",
   realize:(_f,n)=>({source:n.value,argument:{role:R.Object,text:n.value.text,span:n.value.range}})}),
  deriveUnary({id:"nominal.object-reading/"+knownProcedureObject.id,input:knownProcedureObject,out:bare,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveUnary({id:"nominal.unmarked-object",input:bare,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"nominal.determined-object",left:nominalDeterminer,right:bare,out:noun,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
+ deriveUnary({id:"nominal.unmarked-object",input:bare,out:procedureNoun,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"nominal.determined-object",left:nominalDeterminer,right:bare,out:procedureNoun,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
  // The written finite care head can select a direct ordinary Object
  // before its governed complements. This reading is not a drug recipient.
- deriveBinary({id:"action.select-procedural-object",left:lexicalMeasuredHead,right:noun,out:actionSlots,leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),true)],
+ deriveBinary({id:"action.select-procedural-object",left:lexicalMeasuredHead,right:procedureNoun,out:actionSlots,leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"care")],
   assign:{...freshActionSlots(),use:literal("none"),guard:literal("care"),productSlot:literal("neither"),siteSlot:literal("none"),route:literal(null),method:literal(false),material:literal("governed"),standingTimeEligible:literal(true)},
   selectedInputs:"both",realize:(_f,h,n)=>{const a=discharge({action:initialAction(h.value)},n.value,n.value.argument.role).action;
    return {...a,procedureObject:n.value,method:undefined,route:undefined};}})

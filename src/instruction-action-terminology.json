@@ -2867,7 +2867,8 @@
       },
       "aliases": [
         "open",
-        "แกะ"
+        "แกะ",
+        "เปิด"
       ],
       "procedural": true,
       "argumentParser": "object-duration",
