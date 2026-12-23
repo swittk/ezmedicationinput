@@ -115,6 +115,29 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
      let n=0;for(const [q,cond] of deps){const v=width(q,cond);if(v===null||n>Number.MAX_SAFE_INTEGER-v){max=null;break;}n+=v;}
      if(max!==null&&n>max)max=n;
    }visiting.delete(tag);widths.set(tag,max);return max;};
+ // At a fixed start, each left reading determines exactly one start for
+ // its adjacent right. Thus per-start incidence of a fixed production is
+ // Lstart*Rstart, independent of both widths. At a fixed end the symmetric
+ // argument reads right then left. Different productions are a sum, never
+ // a user supplied cap; a cyclic/unproven side stays unknown.
+ const densities=new Map<string,number|null>(),densityStack=new Set<string>();
+ function density(p:P,f:Filters,start:boolean):number|null{
+   const tag=(start?"s":"e")+filterId(p,f);if(densities.has(tag))return densities.get(tag)!;if(densityStack.has(tag))return null;
+   densityStack.add(tag);let n:number|null=0;const shape=shapes.get(p);
+   if(lex.has(p)){
+     if(isVocabulary(shape?.lexical))n=start?shape.lexical.perStart:shape.lexical.perEnd;
+     else if(shape?.lexical==="unit"){
+       const fs:number[]=[];for(const k of Object.keys(shape.layout)){const d=shape.layout[k];if(f.has(k)||d.kind==="token")continue;
+         if(d.kind!=="finite"){n=null;break;}fs.push(d.values.length);}
+       if(n!==null)n=product(fs);
+     }else n=null;
+   }
+   for(const r of producers.get(p)??[]){if(n===null)break;const ds=dependencies(r,f);if(!ds)continue;
+     let v=1;for(const [q,c] of ds){const m=density(q,c,start);if(m===null){n=null;break;}v=product([v,m]);}
+     if(n!==null){n+=v;if(!Number.isSafeInteger(n))n=null;}
+   }
+   densityStack.delete(tag);densities.set(tag,n);return n;
+ }
  const cycle=new Set<string>(),color=new Map<P,number>(),path:P[]=[];
  const visit=(p:P)=>{if(color.get(p)===2)return;if(color.get(p)===1){for(const q of path.slice(path.indexOf(p)))cycle.add(q.id);return;}
    color.set(p,1);path.push(p);for(const r of producers.get(p)??[])if(r.kind!=="binary")visit(r.input);path.pop();color.set(p,2);};
@@ -138,12 +161,12 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
        else{L.add(l);R.add(q);}}
      function bucket(p:P,bound:Set<string>,left:boolean,f:Filters){const shape=shapes.get(p);if(!shape)return null;
        const direct=lex.has(p)&&!producers.get(p)?.length;
-       if(direct&&isVocabulary(shape.lexical)){const n=left?shape.lexical.perEnd:shape.lexical.perStart;if(n!==null)return n;}
-       const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:w;if(extent===null)return null;
+       const oriented=density(p,f,!left);
+       const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:w;if(extent===null)return oriented;
        const factors:number[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)&&!f.has(k)){const d=shape.layout[k];
          if(d.kind==="token"&&w!==null){factors.push(w);continue;}
-         if(d.kind!=="finite")return null;factors.push(d.values.length);}
-       const result=product(factors);return Number.isFinite(result)?result:null;}
+         if(d.kind!=="finite")return oriented;factors.push(d.values.length);}
+       const result=product(factors);return Number.isFinite(result)?Math.min(result,oriented??Infinity):oriented;}
      const bl=bucket(r.left,L,true,imposed(r.left,r.leftRequires)),br=bucket(r.right,R,false,imposed(r.right,r.rightRequires));
      row.leftBucket=bl===null?"unbounded":String(bl);row.rightBucket=br===null?"unbounded":String(br);
      if(bl===null&&br===null)issues.push("both actual endpoint/key buckets may multiply (unfixed live origin or remote span)");

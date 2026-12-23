@@ -163,3 +163,18 @@ it("cannot reuse an originally genuine vocabulary receipt with changed source te
  const m=v.at(tokens,0)[0],fact=lexicalFact(p,0,3,{},m,1);tokens[1].lower="d";
  expect(()=>g.parse(3,[fact],[p],tokens)).toThrow(/Unlicensed vocabulary occurrence/);
 });
+
+it("derives true oriented posting multiplicity through both original compound-argument orders",()=>{
+ const fn=functionalSource<string,number>((input,i)=>input[i]==="from"?{end:input.length-1,row:42}:undefined);
+ const word=lexicalVocabulary([{t:["now"],v:1},{t:["now","here"],v:2}],x=>x.t);
+ const a=boundedPort<{o:object},number>("original",{o},{lexical:fn}),b=boundedPort<{o:object},number>("phrase",{o},{lexical:word});
+ const compound=boundedPort<{o:object},number>("compound",{o}),raw=boundedPort<{o:object},number>("main",{o},{lexical:"span"});
+ const out=boundedPort<{yes:boolean},number>("done",{yes:one});
+ const seq=(id:string,l:typeof a,r:typeof a)=>deriveBinary({id,left:l,right:r,out:compound,assign:{o:fromLeft("o")},realize:(_f,x,y)=>x.value+y.value});
+ const bind=deriveBinary({id:"bind",left:raw,right:compound,out,assign:{yes:literal(true)},realize:(_f,l,r)=>l.value+r.value});
+ const g=compileBoundedGrammar({lexicalPorts:[a,b,raw],phraseRules:[seq("ab",a,b),seq("ba",b,a),bind]});
+ expect(g.certificate.rows[2]).toMatchObject({leftBucket:"unbounded",rightBucket:"4"});
+ const input=["owner","from","now"],x={},m=fn.at(input,1)!,n=word.at(input,2)[0];
+ const chart=g.parse(3,[lexicalFact(raw,0,1,{o:x},x,1),lexicalFact(a,1,2,{o:m},m,42),lexicalFact(b,2,3,{o:n},n,1)],[out],input);
+ expect(chart.best(out)?.value).toBe(44);
+});
