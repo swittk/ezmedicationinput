@@ -24273,6 +24273,8 @@ export function beginsMeasuredConjunct(context: HpsgClauseContext, start: number
 }
 const localAdjunctStarts = new WeakMap<HpsgClauseContext, Set<number>>();
 const independentDirectiveStarts = new WeakMap<HpsgClauseContext, Map<number, DirectiveBoundary>>();
+/** Measured commands which directly follow a procedure without a connector. */
+const adjacentCommandStarts = new WeakMap<HpsgClauseContext, Set<number>>();
 /** A single original separator can carry a registered independent Then even
  * when it is a scope delimiter rather than sentence-ending punctuation. */
 export function implicitSequenceDelimiter(sign: HpsgSign): boolean {
@@ -24287,6 +24289,55 @@ export function beginsIndependentDirective(context: HpsgClauseContext, start: nu
   return start === 0 || independentDirectiveStarts.get(context)?.get(start)?.sentence === true;
 }
 
+/** A cheap necessary shape. Position, closure and the command's own Method
+ * remain requirements of the registered adjacent-command join. */
+function undosedProcedureDaughter(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, action = valence.instructionActions?.[0];
+  return !!action && !head.dose && !cont.utterance && !action.polarity && !action.modality &&
+    action.force === AdviceForce.Sequence && !!selectedLexicalActionDefinition(action)?.procedural;
+}
+
+function positiveClosedProcedure(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  const actions = sign.synsem.valence.instructionActions;
+  return !!actions?.length && actions.every(action => !action.polarity && !action.modality) &&
+    (sourceClosedProcedure(sign, context) || closedIndependentProcedure(sign, context) ||
+      closedFrontedProcedure(sign, context) || closedActivityProcedure(sign));
+}
+
+/** One Action owns its Object and a final Activity, and together they cover
+ * the whole constituent. Its projected Time belongs to that same Action. */
+function closedActivityProcedure(sign: HpsgSign): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem, frame = valence.instructionActions?.[0];
+  if (valence.instructionActions?.length !== 1 || !frame || !undosedProcedureDaughter(sign) || head.route ||
+      head.method && !head.method.procedureHead || head.schedule && head.schedule.attachmentClass !== "procedure" ||
+      valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      valence.instructionReferences?.length || cont.guard || cont.condition || cont.clinicalAdjunct ||
+      nonlocal?.scopeRequirements?.length || sign.warnings?.length || !closed(sign) ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start || !selectedDirectiveClosure(sign).closed) return false;
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  return frame.span.start === sign.tokens[0].sourceStart && frame.span.end === end &&
+    frame.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.span?.end === end &&
+      (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)) &&
+    frame.args.every(arg => !arg.quantity && !arg.administrationSiteReference && !arg.medicationReferenceI18n);
+}
+
+function endsBeforeAdjacentCommand(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  return !!adjacentCommandStarts.get(context)?.has(sign.span.end) && beginsIndependentDirective(context, sign.span.start) &&
+    !sign.synsem.head.dose && !sign.synsem.cont.utterance && positiveClosedProcedure(sign, context);
+}
+
+/** The closed procedure and the following measured Method are separate
+ * statements even when the author supplied no delimiter between them. The
+ * command keeps its own Amount; the procedure keeps its own Activity. */
+function adjacentProcedureCommand(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext): boolean {
+  if (!adjacentCommandStarts.get(context)?.has(right.span.start) || left.span.end !== right.span.start ||
+      !beginsIndependentDirective(context, left.span.start) || left.synsem.cont.utterance || left.synsem.head.dose) return false;
+  const body = right.synsem.cont.utterance, member = body ? body.members[0].synsem : right.synsem;
+  const owner = !body?.pending && measuredAdministrationOwner(member);
+  if (!owner || owner.span.start !== right.tokens[0].sourceStart) return false;
+  return positiveClosedProcedure(left, context);
+}
+
 /** A raw row has no declared dependencies of its own. That does not prove
  * that its text has no typed owner, or even that it spans the whole sentence.
  * Observe the original registered postings, never the surface vocabulary. */
@@ -24297,12 +24348,25 @@ export function certifyAuthoredText(
   let independent: Map<number, DirectiveBoundary> | undefined, local: Set<number> | undefined;
   let previousStart = 0;
   let coordinatedAmount = false, links: Map<number, number> | undefined;
+  let commands: Set<number> | undefined, procedure = false, linked = false;
   for (let i = 0; i < context.limit; i++) {
     const token = context.tokens[i];
     const sentence = isSentenceBoundaryChar(token.original, 0);
     const hard = sentence || hardConditionDelimiter(token);
+    const opensStatement = i === 0 || independent?.get(i)?.sentence === true;
+    if (opensStatement) procedure = false;
+    const afterLink = linked;
+    linked = hard;
     for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
+      if (sign.type === "connector-sign") linked = true;
+      if (opensStatement && sign.synsem.valence.instructionActions?.length === 1) {
+        const action = sign.synsem.valence.instructionActions[0];
+        procedure ||= !action.polarity && !action.modality && action.force === AdviceForce.Sequence &&
+          !!selectedLexicalActionDefinition(action)?.procedural;
+      } else if (procedure && !afterLink && sign.type === "method-sign" &&
+          sign.synsem.head.method?.headClass === "administration" &&
+          starts[sign.span.end]?.some(next => next.sign?.type === "dose-sign")) (commands ??= new Set()).add(i);
       // Only an overt conjunction selecting another Amount opens the
       // local slot for advice after an elided administration. A complete
       // sentence retains its own independent follow-up construction.
@@ -24349,6 +24413,8 @@ export function certifyAuthoredText(
   else localAdjunctStarts.delete(context);
   if (independent) independentDirectiveStarts.set(context, independent);
   else independentDirectiveStarts.delete(context);
+  if (commands) adjacentCommandStarts.set(context, commands);
+  else adjacentCommandStarts.delete(context);
   if (!sawCandidate) { closedAuthoredSource.delete(context); return; }
   const certified = { signs: new WeakSet<HpsgSign>(), endings: new Map<number, HpsgSign | null>(),
     scopedEndings: new Map<number, HpsgSign | null>() };
@@ -24805,7 +24871,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
         if (guardedRecommendationPredecessor(sign, context)) roles |= UtteranceRole.BeforeIndependent | UtteranceRole.BeforeSequence;
         if (frontedMeasuredWarning(sign, context) || indicatedLimit(sign) || closedIndependentScopedAdvice(sign))
           roles |= UtteranceRole.BeforeIndependent;
-        if (frontedCalendarWarning(sign)) roles |= UtteranceRole.Warning;
+        if (frontedCalendarWarning(sign) || endsBeforeAdjacentCommand(sign, context)) roles |= UtteranceRole.Warning;
         // An open Method may still select an entire meal pattern.
         if (!scopeOperand(sign)) return roles | ports;
         if (selectedDirectiveClosure(sign).closed) {
@@ -24868,6 +24934,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
     if (!n.postposedText) left |= UtteranceRole.BeforePhrase | n.frontedPendingRight;
     if (a.synsem.valence.instructionWithholding?.length) left |= UtteranceRole.Warning;
   }
+  if (n.beforeAdjacentCommand) left |= UtteranceRole.Warning;
   const treatment = n.administration && a.synsem.valence.temporal?.independentPhaseOrigin;
   return { left: n.dependentManner ? 0 : left,
     right: active.nativeRight! | (treatment ? UtteranceRole.TreatmentIndex : 0) };
@@ -24889,6 +24956,8 @@ interface NativeUtteranceConstraints {
   readonly postposedText?: true;
   readonly closedLocalProcedure?: true;
   readonly independentProcedureActivity?: true;
+  /** This closed procedure can precede a measured command without a delimiter. */
+  readonly beforeAdjacentCommand?: true;
   readonly independentLimit?: true;
   readonly scheduledLocalSite?: true;
   readonly pendingPositionChoiceEnd?: number;
@@ -29205,6 +29274,10 @@ function timedAdviceReceiving(source: ScalarUnificationConstraint): UtteranceCon
     nativeRoles: { left: UtteranceRole.BeforePhrase, right: UtteranceRole.AfterPhrase } };
 }
 
+function precedesAdjacentCommand(context: HpsgClauseContext, start: number): true | undefined {
+  return adjacentCommandStarts.has(context) && beginsIndependentDirective(context, start) ? true : undefined;
+}
+
 const closedDirectivePorts = daughterRoleMask<ScalarUnificationConstraint | GuardedScalarConstraint>(
   UtteranceRole.BeforePhrase | UtteranceRole.BeforeIndependent,
   [UtteranceRole.BeforeImplicitCoordination, source => source.directiveScope === "target"],
@@ -29347,24 +29420,34 @@ function projectScalarReceiving(context: HpsgClauseContext, source: ScalarUnific
     // delimiter. It is not a separate procedure in an explicit sequence.
     const marker = UtteranceRole.ImplicitIndependent;
     const mode = UtteranceRole.BeforeIndependent;
+    const beforeAdjacentCommand = precedesAdjacentCommand(context, start);
     return { key: "foreign-independent-procedure-activity:" + source.key, members: 1, rankMode: 12,
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true, adjunct: true,
-        terminal: false, acceptsMarker: marker, frontedPendingRight: mode, independentProcedureActivity: true },
-      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | mode,
+        terminal: false, acceptsMarker: marker, frontedPendingRight: mode, independentProcedureActivity: true, beforeAdjacentCommand },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | mode | (beforeAdjacentCommand ? UtteranceRole.Warning : 0),
         right: UtteranceRole.AfterPhrase | marker } };
   }
   if (source.selectedProcedureSite === "closed" || source.localProcedureActivity === "bound") {
     // The completed Action owns the Site and can take a terminal delimiter
     // or participate as a procedure adjunct. It supplies no Dose or Route.
+    // An independent Action with its own Object and Activity is equally
+    // complete across a statement delimiter; it needs no Site to be closed.
+    const independent = source.localProcedureActivity === "bound" && !!source.ownsProcedureActivities &&
+      !!source.independentAdvice && source.members === 1 && !source.signedNegative && !source.directiveScope &&
+      !source.schedule && !source.prn && !(source.traits & SIGN_TRAIT_BITS.dose);
+    const accepts = 1 | 4 | (independent ? UtteranceRole.ImplicitIndependent : 0);
+    const prior = UtteranceRole.BeforeImplicitCoordination | (independent ? UtteranceRole.BeforeIndependent : 0);
+    const beforeAdjacentCommand = independent ? precedesAdjacentCommand(context, start) : undefined;
     return { key: "foreign-procedure-site:" + source.key, members: 1, rankMode: 12,
       actionCount: 1, featureBound: source.features, ownCore: source.owned, ownFull: source.owned,
       hasExternalRange: false,
       nativeConstraints: { administration: false, juxtaposition: false, terminalBody: true,
-        adjunct: true, terminal: false, acceptsMarker: 1 | 4, frontedPendingRight: UtteranceRole.BeforeImplicitCoordination },
-      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | UtteranceRole.BeforeImplicitCoordination,
-        right: UtteranceRole.AfterPhrase | 1 | 4 } };
+        adjunct: true, terminal: false, acceptsMarker: accepts, frontedPendingRight: prior,
+        independentProcedureActivity: independent || undefined, beforeAdjacentCommand },
+      nativeRoles: { left: UtteranceRole.BeforePhrase | UtteranceRole.Terminal | prior | (beforeAdjacentCommand ? UtteranceRole.Warning : 0),
+        right: UtteranceRole.AfterPhrase | accepts } };
   }
   if (source.kind === "guarded-scalar" && !source.directiveScope &&
       (source.independentAdvice || source.followUp && source.members === 1) &&
@@ -30528,6 +30611,16 @@ function observedFrontedPreparation(sign: HpsgSign, context: HpsgClauseContext):
   return { ...bound, positiveProcedure: true, key: bound.key + ":procedure" };
 }
 
+/** Each selected Event is this Action's own material argument. It adds no
+ * Time, condition or second owner to the closed procedure. */
+function ownsMaterialEvents(sign: HpsgSign, action: AdviceFrame): boolean {
+  const events = sign.synsem.cont.eventSelections;
+  return !!events?.length && events.every(event => event.owner === action && event.representation === "instruction" &&
+    !event.timing && !event.condition && !!event.arguments?.length && event.arguments.every(argument =>
+      argument.relation === AdviceRelation.With && action.args.indexOf(argument) >= 0 &&
+      (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance)));
+}
+
 /** A closed opaque coordinate owns its authored tail without adding
  * a second coded Action. Use the same selected row as the signed list. */
 function terminalActionExtent(sign: HpsgSign, action: AdviceFrame): boolean {
@@ -30601,7 +30694,7 @@ function observedTerminalDirective(sign: HpsgSign, context?: HpsgClauseContext):
       action.force === AdviceForce.Sequence && !action.polarity && !action.modality &&
       action.span.start === sign.tokens[0]?.sourceStart && terminalActionExtent(sign, action) &&
       onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructions"]) &&
-      onlyDefinedFields(cont, ["clauseKind"]) && onlyDefinedFields(nonlocal, []) &&
+      onlyDefinedFields(cont, ownsMaterialEvents(sign, action) ? ["clauseKind", "eventSelections"] : ["clauseKind"]) && onlyDefinedFields(nonlocal, []) &&
       sign.consumedTokenIndices.length === sign.span.end - sign.span.start && selectedDirectiveClosure(sign).closed)
     {
       const bound = terminalDirectiveBound(2 * sign.tokens.length + 4, undefined, undefined,
@@ -33678,6 +33771,12 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
     return { ...bound, outerPending: state.pending, selectedAdministration: right.receiving,
       key: bound.key + ":event-qualifier:" + state.pending.sourceRange.start + ":" + right.receiving.key };
   }
+  if (!state.pending && state.members === 2 && adjacentCommandStarts.get(context)?.has(split) &&
+      beginsIndependentDirective(context, start) && right.stage === "scalar-source" &&
+      right.receiving?.kind === "scalar-administration" && right.receiving.doseRange && right.receiving.directiveClosed)
+    // The ordinary join kept both statements. Only the later one is measured.
+    return { stage: "closed-directive-pair", hasAmountSource: true, memberCount: state.members,
+      lastSelectedAdministration: right.receiving, key: "adjacent-procedure-command:" + right.receiving.key };
   if (!state.pending && right.stage === "shared-event-positions") {
     const amount = scalarAmountRead(left);
     // Each offset selects the same measured head through its own original
@@ -37537,6 +37636,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       terminalBody: isAdministration || terminalDelimiterOperand(sign) ||
         terminalScheduledPreparation(sign, context) !== undefined || closedLiteralInstructionOperand(sign),
       closedLiteralInstruction: closedLiteralInstructionOperand(sign) ? true : undefined,
+      beforeAdjacentCommand: endsBeforeAdjacentCommand(sign, context) ? true : undefined,
       acceptsMarker: acceptedUtteranceLinks(sign, isAdministration, context),
       localAlternateDirective: localTerminalAlternative(sign) ? true : undefined,
       adjunct: guarded || measuredWarning || closedScopeNominal(sign) && sign.type !== "procedure-duration-sign" &&
@@ -37739,6 +37839,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
+    if (ac?.beforeAdjacentCommand && rightAdministration && !right.pending && adjacentCommandStarts.get(context)?.has(_split))
+      return make(undefined, undefined, left.members + right.members);
     if (!left.pending && bc?.detachedCourse && (leftComposed || ac?.administration)) {
       const value = make(undefined, undefined, left.members, left.rankMode), course = bc.detachedCourse;
       return { ...value, attachedCourse: course, key: value.key + ":course:" + course.start + ":" + course.end };
@@ -38099,6 +38201,7 @@ export function utterancePhraseRule(
     { left: sign => independentInstructionBody(sign), right: markedInstructionWarning },
     { left: weekdayProcedure, right: sign => Boolean(eventCalendarTargets(sign)) },
     { left: frontedCalendarWarning, right: administrationDaughter },
+    { left: undosedProcedureDaughter, right: administrationDaughter },
     { left: administrationDaughter, right: sign => closedMaterialProcedure(sign) || timedSiteProhibition(sign) || sign.type === "utterance-adjunct-phrase" ||
       sign.synsem.cont.eventSyntax?.kind === "positions" ||
       !sign.synsem.head.dose && !sign.synsem.head.method && sign.synsem.cont.eventSelections?.length === 1 ||
@@ -38393,6 +38496,13 @@ export function utterancePhraseRule(
         const value = composeUtteranceDaughters(utterance(scope), context, left.span.start === 0 && right.span.end === context.limit);
         if (value) return makeMother(left, right, value, context, this.id, acceptMother);
       }
+    }
+    if (adjacentProcedureCommand(left, right, context)) {
+      const value = join(left, right, { kind: "independent", implicit: true,
+        sourceRange: { start: sourceRange(left).end, end: sourceRange(right).start } }, context);
+      const selected = value && composeUtteranceDaughters(value, context,
+        left.span.start === 0 && right.span.end === context.limit);
+      return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
     if (juxtaposed(left, right, context)) {
       // A marked warning carries the original independent relation.
