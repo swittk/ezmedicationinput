@@ -9,7 +9,7 @@ import {functionalSource,lexicalVocabulary,tokenText} from "../../vocabulary";
 
 // A provider invocation observes one original vector, options and extent.
 const scans=new WeakMap<CompositionSourceContext,QuantityLexicalContext>();
-function originalScan(ctx:CompositionSourceContext):QuantityLexicalContext{
+export function originalScan(ctx:CompositionSourceContext):QuantityLexicalContext{
   let scan=scans.get(ctx);
   if(!scan)scans.set(ctx,scan={tokens:ctx.tokens,options:ctx.options,limit:ctx.limit});
   return scan;
