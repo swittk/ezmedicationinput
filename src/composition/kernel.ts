@@ -1,3 +1,4 @@
+import { shapes,sourceAtoms } from "./shape";
 /** The generic composition kernel knows only ports, registered deductions, token
  * intervals and native witness identity. It cannot establish a clinical owner.
  * A port's semantic key names exactly the information its successors observe.
@@ -73,7 +74,7 @@ export type Proof = { readonly kind: "lexical"; readonly source: object; readonl
   { readonly kind: "unary"; readonly rule: string; readonly input: Constituent<unknown> } |
   { readonly kind: "binary"; readonly rule: string; readonly left: Constituent<unknown>; readonly right: Constituent<unknown> };
 export interface Lexeme<T> extends Operand<T> {
-  readonly source: object; readonly producer?: object; readonly score: number;
+  readonly source: object; readonly producer?: object; readonly score: number; readonly selectedResult?: {readonly value:unknown};
 }
 export function lexeme<T>(p: Port<T>, start: number, end: number, value: T, source: object, score = 0, producer?: object): Lexeme<T> {
   return { port: p, start, end, value, source, score, producer };
@@ -167,7 +168,7 @@ export function compileGrammar(grammar: Grammar) {
   }
   const first=new Map<P,P[]>();
   const lexical = new Set<P>(grammar.lexicalPorts), observed=new Set<P>(), enclosures=new Set<P>();
-  for(const p of lexical){if(deferred.has(p))throw TypeError("Deferred port cannot be a lexical source: "+p.id);register(p);}
+  for(const p of lexical){if(deferred.has(p)&&!shapes.get(p)?.lexical)throw TypeError("Deferred port cannot be a lexical source: "+p.id);register(p);}
   const installed=[...grammar.phraseRules].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
   for(const rule of installed) {
     if(rules.has(rule.id))throw TypeError("Duplicate composition rule: "+rule.id);
@@ -242,10 +243,13 @@ export function compileGrammar(grammar: Grammar) {
         todo.push([x.right,y.right],[x.left,y.left]);
       }return 0;
     }
+    const projectOrigin=sourceAtoms();
     function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,order:Rank,realize?:(v:T)=>Any){
       const endCells=charts[end]??=new Map();let cell=endCells.get(start);
       if(!cell){endCells.set(start,cell=new Map());(spans[end]??=new Order()).push(-start);metrics.spans++;}
       let states=cell.get(p);if(!states)cell.set(p,states=new Map());
+      const shape=shapes.get(p);
+      if(shape)value=projectOrigin(shape.layout,value as Record<string,unknown>,proof.kind==="lexical"?proof.source:undefined) as T;
       const proposal=p.key(value),semantic=key(proposal), slots=recordSlots.get(p);
       if(slots){
         const obj=value as object;
@@ -261,7 +265,7 @@ export function compileGrammar(grammar: Grammar) {
       // A key merely locates proposals. All opaque value distinctions that a
       // downstream apply may inspect must survive even when its key is lossy.
       const exact=key([value as KeyPart]), meaning=id(semantic)+exact+
-        (proof.kind==="lexical"?key([proof.source,proof.producer]):""),old=states.get(meaning);
+        (proof.kind==="lexical"&&!shape?key([proof.source,proof.producer]):""),old=states.get(meaning);
       const tie:Rank={preference:p.preference?.(value),local:part(stable(proposal))+
         part(stable([value as KeyPart]))+order.local,left:order.left,right:order.right};
       const facet=value;
@@ -285,7 +289,11 @@ export function compileGrammar(grammar: Grammar) {
         throw RangeError("Invalid lexical composition interval");
       if(!Number.isFinite(e.score))throw TypeError("Invalid lexical composition score");
       if(!lexical.has(e.port))throw TypeError("Unregistered lexical port identity: "+e.port.id);
-      metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id)});
+      const shape=shapes.get(e.port);if(shape){
+        if(!shape.lexical||!e.selectedResult)throw TypeError("Missing licensed lexical facet/result: "+e.port.id);
+        if(shape.lexical==="unit"&&e.end!==e.start+1)throw TypeError("Lexical unit must cover its one original token: "+e.port.id);
+      }
+      metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id)},e.selectedResult?()=>e.selectedResult!.value:undefined);
       if(observed.has(e.port)){let row=evidence.get(e.port);if(!row)evidence.set(e.port,row={starts:new Map(),ends:new Map()});
         append(row.starts,e.start,state);append(row.ends,e.end,state);}
       if(enclosures.has(e.port))append(covered,e.port,{i:e.start,j:e.end});
