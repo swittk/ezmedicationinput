@@ -61,7 +61,7 @@ return boundedPort<{kind:TimingAtom},{rel:Rel;source:Source}>("calendar.original
 function meaning(v:DateValue,head?:{rel:Rel;source:Source}):TimeValue{
  const s=v.source,range={start:head?.source.range.start??s.range.start,end:s.range.end},text=s.input.slice(range.start,range.end);
  const schedule={...calendarDateSchedule({...range,sourceText:text,events:[v.row.event],relation:head?.rel??"event",unresolved:false})!,sourceRanges:[range]};
- return {range,schedule,slots:timeSlots(schedule),origins:head?[head.source.first,s.first,s.last]:[s.first,s.last],daughters:[{sourceRange:range,value:schedule,argument:{role:Role.Time,span:range,text}}]};
+ return {range,lexicalSource:{...s,range,text,first:head?.source.first??s.first},schedule,slots:timeSlots(schedule),origins:head?[head.source.first,s.first,s.last]:[s.first,s.last],daughters:[{sourceRange:range,value:schedule,argument:{role:Role.Time,span:range,text}}]};
 }
 export function absoluteDateGrammar(out:Port<{readonly kind:TimingAtom},TimeValue>,options?:ParseOptions):GrammarFamily{
  const locale=options?.locale??"en",heads=originalHeads(locale),layouts=dateLexicalFeatures(locale).namedLayouts;
