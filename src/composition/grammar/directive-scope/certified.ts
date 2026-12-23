@@ -1,3 +1,4 @@
+import {possibility} from "./possibility";
 import {substanceOperand} from "../material/operand";
 import {negativeNominal} from "./substance-ellipsis";
 import {procedureNoun} from "../nominal/procedure-object";
@@ -78,7 +79,7 @@ const signedElapsed=[
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
   const {conditionLeadPort,consequentPort,findingPort,conditionRules}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
   const alt=alternativeLead(catalog);
-  return {lexicalPorts:[...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
+  return {lexicalPorts:[possibility,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
     scopeHolder(unmeasuredTreatment,"unmeasured-treatment"),scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(consequentPort,alt),...doseReferenceRules(),offerInstruction(signedMember),publishMember(signedMember)]};
 }

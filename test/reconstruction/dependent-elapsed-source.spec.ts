@@ -52,3 +52,14 @@ it("a changed local period/max on either structured wire overrides stale origina
       .toMatchObject({max:2,period:12,periodUnit:"h"});expect(nextDueDoses(t,cfg)).toHaveLength(1);}}
  }
 });
+
+it.each(["Take 1 tablet now then may repeat 2 tablets after 6 hours.","1 tablet now; could repeat 2 tablets after 6 hours.","กิน 1 เม็ดทันที แล้วอาจกินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง."])("an original possibility selects its own measured Repeat rather than a second visit: %s",s=>{
+ publicCases(s,w=>{const m=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);
+  expect(m).toHaveLength(1);expect(m[0].amounts[0].quantity).toMatchObject({value:1,unit:"tab"});
+  expect(m[0].unresolvedFollowUpDose).toBe(true);
+  const a=m[0].syntax?.instructionGraph?.actions.find(h=>h.predicate.semanticClass==="repeat");
+  expect(["may","might","can","could"]).toContain(a?.modality);
+  expect(a?.args).toMatchObject([{role:"amount",quantity:{value:2,unit:"tab"}},{role:"duration",relation:"after",quantity:{value:6,unit:"h"}}]);
+  expect(nextDueDoses(w,cfg)).toEqual(["2027-01-04T00:00:00+00:00"]);
+  expect(()=>calculateTotalUnits({...cfg,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));});
+});

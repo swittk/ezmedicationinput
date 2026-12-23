@@ -1,8 +1,9 @@
+import {possibility,type Possibility} from "../directive-scope/possibility";
 import {fixedIntervalMinutes} from "../../../timing-period";
 import type {HpsgDoseFeature} from "../../../hpsg/signature";
 import {occurrenceRange} from "../../domain";
 import type {GrammarFamily} from "../../family";
-import {boundedPort,deriveUnary,deriveBinary,disjointUnion,literal,oneOf,fromRight,slot} from "../../bounded";
+import {boundedPort,deriveUnary,deriveBinary,disjointUnion,literal,oneOf,fromLeft,fromRight,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import {occurrenceCountLabels} from "../../../locale-realization";
 import {cadenceTimeArgument} from "../../../hpsg/cadence-argument";
@@ -36,7 +37,17 @@ const measured=boundedPort<{},RepeatHead>("repeat.selected-quantity-head",{});
 type Tail={tail:"single"|"nonpositive"};
 const outcomes={tail:oneOf("single","nonpositive")};
 const cadence=boundedPort<Tail,TimeValue>("repeat.authored-timing",outcomes);
-const demand=boundedPort<{tail:Tail["tail"]|"point"}, {head:RepeatHead;time:TimeValue}>("repeat.requires-original-administration",{tail:oneOf("single","nonpositive","point")});
+type Obligation={tail:Tail["tail"]|"point"};
+interface FollowUp {head:RepeatHead;time:TimeValue}
+const need={tail:oneOf("single","nonpositive","point")};
+const localDemand=boundedPort<Obligation,FollowUp>("repeat.local-recurrence",need);
+const demand=boundedPort<Obligation,FollowUp>("repeat.requires-original-administration",need);
+function qualifyPossibility(op:Possibility,v:FollowUp):FollowUp{
+ const h=v.head,range={start:op.source.range.start,end:h.source.range.end};
+ const source={...h.source,first:op.source.first,range,text:h.source.input.slice(range.start,range.end)};
+ const frame=preserveSelectedActionOrigin(h.frame,{...h.frame,span:{start:range.start,end:h.frame.span.end},force:op.force??h.frame.force,modality:op.modality});
+ return {...v,head:{...h,source,frame,directive:{...h.directive,frame}}};
+}
 const limited=boundedPort<{},TimeValue>("repeat.elapsed-review",{});
 function retained(m:CompositionMember|undefined,h:LexicalHead,t:TimeValue,marker:Transition):CompositionMember{
  const span={start:h.source.range.start,end:t.range.end},text=h.source.input.slice(span.start,span.end);
@@ -55,7 +66,7 @@ function retained(m:CompositionMember|undefined,h:LexicalHead,t:TimeValue,marker
     c.value.period!==undefined?cadenceTimeArgument(c.value,c.sourceRange,a.text):a);
  }
  const frame=preserveSelectedActionOrigin(h.frame,{...h.frame,span,sourceText:text,args}),directive={...h.directive,frame};
- const elapsed=!!t.schedule.relativeAdministrationInterval,unresolved=elapsed?{unresolvedFollowUpAmount:frame}:{};
+ const elapsed=!!t.schedule.relativeAdministrationInterval,unresolved=elapsed||h.frame.modality?{unresolvedFollowUpAmount:frame}:{};
  const instruction={frames:[frame],text,...(!elapsed?{wordingIntent:"selected-action-or-source" as const}:{}),attachment:"independent" as const};
  if(!m)return {key:[frame],sourceRange:span,synsem:{head:{},valence:{instructionActions:[frame],instructionOnlyActions:[frame],
   instructionDirectives:[directive],instructions:[instruction]},cont:marker.kind==="then"?{instructionRelationMarkers:[{kind:AdviceRelation.Then,sourceRange:marker.sourceRange}]}:{}}};
@@ -81,16 +92,18 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  deriveUnary({id:"repeat.receives-elapsed-point",input:relativeFields,out:relative,requires:[is(slot(relativeFields,"point"),true)],assign:{},selectedInputs:"left",realize:(_f,v)=>v.value}),
  deriveUnary({id:"repeat.qualified-elapsed",input:relativeFields,out:limited,requires:[is(slot(relativeFields,"point"),true),is(slot(relativeFields,"ceiling"),true)],assign:{},selectedInputs:"left",realize:(_f,t)=>t.value}),
  deriveUnary({id:"repeat.calendar-relative-point",input:elapsedPoint,out:limited,requires:[isOneOf(slot(elapsedPoint,"basis"),"fixed-civil","calendar")],assign:{},selectedInputs:"left",realize:(_f,t)=>t.value}),
- deriveBinary({id:"repeat.required-measured-elapsed",left:measured,right:elapsedPoint,out:demand,rightRequires:[is(slot(elapsedPoint,"basis"),"elapsed")],assign:{tail:literal("point")},selectedInputs:"both",
+ deriveBinary({id:"repeat.required-measured-elapsed",left:measured,right:elapsedPoint,out:localDemand,rightRequires:[is(slot(elapsedPoint,"basis"),"elapsed")],assign:{tail:literal("point")},selectedInputs:"both",
   realize:(_f,h,t)=>({head:h.value,time:t.value})}),
- ...([[head,relative],[measured,limited]] as const).map(([input,operand])=>deriveBinary({id:"repeat.selected-elapsed/"+input.id,left:input,right:operand,out:demand,
+ ...([[head,relative],[measured,limited]] as const).map(([input,operand])=>deriveBinary({id:"repeat.selected-elapsed/"+input.id,left:input,right:operand,out:localDemand,
   assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,h,t)=>({head:h.value,time:t.value})})),
  deriveUnary({id:"repeat.cadence-license",input:standingTime,out:cadence,requires:[is(slot(standingTime,"cadence"),true)],
   assign:{tail:literal("single")},selectedInputs:"left",realize:(_f,s)=>s.value}),
  deriveUnary({id:"repeat.nonstanding-timing",input:standingTime,out:cadence,requires:[is(slot(standingTime,"cadence"),false)],
   assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,s)=>s.value}),
- deriveBinary({id:"repeat.select-local-timing",left:head,right:cadence,out:demand,assign:{tail:fromRight("tail")},selectedInputs:"both",
+ deriveBinary({id:"repeat.select-local-timing",left:head,right:cadence,out:localDemand,assign:{tail:fromRight("tail")},selectedInputs:"both",
   realize:(_f,h,t)=>({head:h.value,time:t.value})}),
+ deriveUnary({id:"repeat.unmarked-obligation",input:localDemand,out:demand,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,v)=>v.value}),
+ deriveBinary({id:"directive.possible-dependent-action",left:possibility,right:localDemand,out:demand,assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,p,v)=>qualifyPossibility(p.value,v.value)}),
  // The contingent prescription remains visible with its original condition.
  // This is an instruction about that exact participant, never a scheduled
  // transmission of an unconditional amount or cadence.
