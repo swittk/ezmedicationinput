@@ -26,7 +26,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    assign:{op:fromLeft("kind")},selectedInputs:"left",realize:(_f,m)=>m.value}),
   deriveUnary({id:"time.list-comma",input:punctuationPort,out:separator,requires:[is(slot(punctuationPort,"kind"),"comma")],
    assign:{op:literal("and")},selectedInputs:"left",realize:(_f,m)=>({kind:"and" as const,sourceRange:{start:m.value.sourceStart,end:m.value.sourceEnd},key:[m.value]})}));
- const positional=isOneOf(slot(atom,"kind"),"clock","event","weekday");
+ const positional=isOneOf(slot(atom,"kind"),"clock","event","weekday","date-event");
  function spine(front:boolean){
    const name=front?"time.fronted-list":"time.list",scope={fromRegion:front?region.prefix:region.suffix};
    const tail=boundedPort<Axes,TimeList>(name+".operand",layout),group=boundedPort<Axes,TimeList>(name+".group",layout);
@@ -80,15 +80,17 @@ function inOrder(reversed:TimeList):TimeList{let previous:TimeList|undefined,mar
 export function jointPositions(kind:TimingAtom,list:TimeList,end?:TimeList):TimeValue{
  const first=list.head,last={start:first.range.start,end:first.range.end},origins:TimeValue["origins"][number][]=[],daughters:NonNullable<TimeValue["daughters"]>[number][]=[],ranges:Extent[]=[];
  const times=new Set<string>(),days=new Set<NonNullable<TimeValue["schedule"]["dayOfWeek"]>[number]>(),events=new Set<NonNullable<TimeValue["schedule"]["when"]>[number]>();
+ const dates:NonNullable<TimeValue["schedule"]["calendarEvents"]>[number][]=[];
  for(let n:TimeList|undefined=list;n&&n!==end;n=n.next){
    const t=n.head;last.end=t.range.end;for(const origin of t.origins)origins.push(origin);
    for(const d of t.daughters??[])daughters.push(d);for(const r of t.schedule.sourceRanges??[t.range])ranges.push(r);
    if(n.marker&&n.next!==end)origins.push(n.marker);
    if(kind==="clock")for(const x of t.schedule.timeOfDay!)times.add(x);
    else if(kind==="weekday")for(const x of t.schedule.dayOfWeek!)days.add(x);
+   else if(kind==="date-event")for(const d of t.schedule.calendarEvents!)dates.push(d);
    else for(const x of t.schedule.when!)events.add(x);
  }
- const schedule={...(kind==="clock"?{timeOfDay:[...times]}:kind==="weekday"?{dayOfWeek:[...days]}:{when:[...events]}),sourceRanges:ranges};
+ const schedule={...(kind==="clock"?{timeOfDay:[...times]}:kind==="weekday"?{dayOfWeek:[...days]}:kind==="date-event"?{calendarEvents:dates}:{when:[...events]}),sourceRanges:ranges};
  return {slots:first.slots,range:last,origins,daughters,schedule};
 }
 
