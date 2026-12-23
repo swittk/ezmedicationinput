@@ -303,7 +303,10 @@ describe("C40 selected timing and retained clinical meaning", () => {
         expect.soft(en.toLowerCase()).toContain("30 to 45 minutes before breakfast");
         expect.soft(en).toMatch(/do not take 2 tablets/iu);
       } else {
-        const procedure = member.syntax?.instructionGraph?.actions.find(frame => frame.predicate.lemma === "rinse_mouth");
+        // Independent non-medication procedures need not occupy the medication row.
+        const procedure = course.stages.flatMap(stage => stage.administrations)
+          .flatMap(administration => administration.syntax?.instructionGraph?.actions ?? [])
+          .find(frame => frame.predicate.lemma === "rinse_mouth");
         expect.soft(procedure?.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.quantity)
           .toMatchObject({ range: { low: 30, high: 45 }, unit: "min" });
         expect.soft(procedure?.args.find(argument => argument.role === AdviceArgumentRole.Time))
@@ -311,6 +314,28 @@ describe("C40 selected timing and retained clinical meaning", () => {
         expect.soft(en).toMatch(/rinse mouth for 30-45 minutes before breakfast/iu);
         expect.soft(th).toContain("ก่อนอาหารเช้า");
       }
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 08:00. Rinse mouth for 30 seconds before breakfast.",
+    "Rinse mouth for 30 seconds before breakfast. Take 1 tablet at 08:00.",
+    "Take 1 tablet at 08:00. Rinse mouth for 30 seconds after breakfast.",
+    "Rinse mouth for 30 seconds after breakfast. Take 1 tablet at 08:00."
+  ])("keeps a complete lexical directional procedure independent: %s", source => {
+    for (const input of parsedViews(parseSig(source))) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.flatMap(member => member.amounts ?? []).map(amount => ({ value: amount.quantity.value, unit: amount.quantity.unit }))).toEqual([{ value: 1, unit: "tab" }]);
+      const action = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+        .find(frame => frame.predicate.lemma === "rinse_mouth");
+      expect(action?.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.quantity)
+        .toEqual({ value: 30, unit: "s" });
+      expect(action?.args.find(argument => argument.role === AdviceArgumentRole.Time)).toMatchObject({
+        relation: source.includes("after breakfast") ? C38Relation.After : C38Relation.Before, normalized: "CM"
+      });
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
     }
   });
 

@@ -16723,9 +16723,29 @@ function groundedSentenceBoundaries(
     lastClockBreakStart = start;
     return !!displacedClockMember(start, end);
   };
+  // The original finite lexical directional Time receipt is already closed.
+  // Reuse its exact local member through the balanced authored boundary fold.
+  // Never nominate a new Activity, amount or independent administration here.
+  const localTimes = new Map<number, { end: number; sign?: HpsgSign }>();
+  function localTimeAt(start: number, end: number): HpsgSign | undefined {
+    if (!observeOperand || !requireIndependentSupport || retainPhaseDependencies || start >= end) return;
+    const prior = localTimes.get(start);
+    if (prior?.end === end) return prior.sign;
+    const complete: HpsgSign[] = [];
+    for (const { sign } of starts[start] ?? []) {
+      if (!sign || sign.span.end !== end || sign.type !== "instruction-sign") continue;
+      const frame = closedGovernedActivitySeries(sign.synsem);
+      if (!frame || !frame.args.some(arg => arg.role === AdviceArgumentRole.Time) ||
+          !closedIndependentProcedure(sign)) continue;
+      complete.push(sign);
+    }
+    const selected = complete.length === 1 ? complete[0] : uniqueIndependentMaximum(complete);
+    localTimes.set(start, { end, sign: selected });
+    return selected;
+  }
   const marks = selectedMarks ?? authoredSentenceDelimiters(context, starts, false, requireIndependentSupport,
     false, undefined, undefined, observeOperand && !retainPhaseDependencies ? (start, at) =>
-      !!frontedRateEvent(context, starts, start, at) || !!frontedRateEvent(context, starts, at + 1) ||
+      !!localTimeAt(start, at) || !!frontedRateEvent(context, starts, start, at) || !!frontedRateEvent(context, starts, at + 1) ||
       !!measuredRuntimeMember(context, starts, start, at) || !!measuredRuntimeMember(context, starts, at + 1, limit) ||
       !!measuredRecommendationMember(context, starts, start, at) || !!measuredRecommendationMember(context, starts, at + 1, limit) ||
       !!selectedMealAt(start, at) || !!selectedMealAt(at + 1) ||
@@ -16745,6 +16765,11 @@ function groundedSentenceBoundaries(
     // A closed original Event can prove a whole operand even when its
     // nested Material or unresolved Time has no independent scope receipt.
     if (observeOperand && marks.length && !retainPhaseDependencies) {
+      const localTime = localTimeAt(start, end);
+      if (localTime) {
+        observeOperand(localTime, true);
+        continue;
+      }
       const scopedProcedure = guardedRepeatCourseWithLocalProcedure(context, starts, start, end);
       if (scopedProcedure) {
         observeOperand(scopedProcedure, true);

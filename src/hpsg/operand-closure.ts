@@ -390,15 +390,23 @@ export function closedGovernedActivitySeries(synsem: HpsgSynsem): AdviceFrame | 
       head.method || head.dose || head.schedule || head.route || valence.prn || valence.site ||
       valence.instructionReferences?.length || synsem.nonlocal?.scopeRequirements?.length) return;
   const frame = frames[0], definition = selectedLexicalActionDefinition(frame);
-  if (frame.args.length < 2 || frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+  if (!frame.args.length || frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
       !definition?.procedural) return;
   let end = directive.head.end, activity = false, nonActivity = false, material = false;
   const origin = selectedActionOrigin(frame);
+  const lexicalTime = procedureWithoutSelectedDose(frame, definition) &&
+    frame.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+      (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After));
+  let duration = false;
   for (const arg of frame.args) {
     if (!arg.span || arg.span.start < end || arg.span.end <= arg.span.start ||
         arg.medicationReferenceI18n || arg.administrationSiteReference) return;
     if (arg.role === AdviceArgumentRole.Activity && arg.relation) {
       activity = true;
+    } else if (lexicalTime && origin.args.indexOf(arg) >= 0 &&
+        (arg.role === AdviceArgumentRole.Time && (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) ||
+         arg.role === AdviceArgumentRole.Duration && arg.quantity?.unit && (!arg.relation || arg.relation === AdviceRelation.For))) {
+      duration ||= arg.role === AdviceArgumentRole.Duration;
     } else {
       // The originating lexical production can select Material before an
       // Activity without posting a separate Event daughter. Verify all
@@ -411,9 +419,11 @@ export function closedGovernedActivitySeries(synsem: HpsgSynsem): AdviceFrame | 
     }
     end = arg.span.end;
   }
-  if (end === frame.span.end && activity && (!nonActivity || material && procedureWithoutSelectedDose(frame, definition) &&
-      origin.span.start === frame.span.start && origin.span.end === frame.span.end &&
-      frame.args.every(arg => origin.args.indexOf(arg) >= 0) &&
+  const exact = origin.span.start === frame.span.start && origin.span.end === frame.span.end &&
+    frame.args.every(arg => origin.args.indexOf(arg) >= 0);
+  if (end === frame.span.end && lexicalTime && exact && !activity && (!nonActivity || material || duration)) return frame;
+  if (end === frame.span.end && activity && !lexicalTime && frame.args.length > 1 &&
+      (!nonActivity || material && procedureWithoutSelectedDose(frame, definition) && exact &&
       frame.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
         (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)))) return frame;
 }
