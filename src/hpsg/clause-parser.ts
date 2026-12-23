@@ -10,7 +10,7 @@ import { datedAndWeekdayClocks, lexicalCompanionTime, selectedOccurrenceBoundRan
 import { selectedMaterialNominal } from "./nominal-coordination";
 import { associativeArgumentFrontiers, closedArgumentConstituents, closedEventCoordination, witnessedPositionArgument,
   witnessedSiteArgument, witnessedSelectedEventArgument, selectedSiteOperands } from "./associative-operand-domains";
-import { closedAccessoryDevice, closedGovernedActivitySeries, closedIndependentProcedure, closedMedicationCompanionAdvice, closedTimedCounselOperand, selectedElapsedCareSource, selectedOrderedProcedureActions, unmeasuredProcedureRecipient } from "./operand-closure";
+import { finiteUndosedActivityHead, closedFiniteProcedureActivity, closedAccessoryDevice, closedGovernedActivitySeries, closedIndependentProcedure, closedMedicationCompanionAdvice, closedTimedCounselOperand, selectedElapsedCareSource, selectedOrderedProcedureActions, unmeasuredProcedureRecipient } from "./operand-closure";
 import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom, selectedQualifiedMaterialEnd, isSelectedAuthoredClockWindow
 } from "../action-origin";
@@ -27481,7 +27481,7 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
     if (!dayChoice && !hasPostposedAuthoredText(context) && !groups?.size &&
         (!hasInteriorDirectiveBoundary(context) ||
           !prepareInstructionCandidates(context).actions.some(({ frame }) =>
-            literalWarning(frame) || !!directAvoidanceNominal(frame) || startsPreparation && separateWarning(frame)))) return;
+            literalWarning(frame) || !!directAvoidanceNominal(frame) || finiteUndosedActivityHead(frame) || startsPreparation && separateWarning(frame)))) return;
     const adjacent = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
     const utterance = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
     const local = (from: number, to: number, host = false) => {
@@ -27513,13 +27513,30 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
       if (!selected) observe(governedActionCoordination(context, starts, from, to));
       return conflict ? undefined : selected;
     };
+    let guardPlan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>> | undefined;
     const localScoped = (start: number, end: number, marker?: HpsgSign, host = false) =>
       guardedSentenceSource(starts, start, end, (from, until, delimiter, guard) => {
-        if (guard.span.start !== until) return;
         const target = local(from, until, host);
-        const scoped = target && adjacent(target, guard);
-        return scoped && closedScopedInstruction(scoped) ? scoped : undefined;
-      }, marker)?.body;
+        if (!target) return;
+        if (guard.span.start === until) {
+          const scoped = adjacent(target, guard);
+          return scoped && closedScopedInstruction(scoped) ? scoped : undefined;
+        }
+        if (guard.span.start !== start || !closedFiniteProcedureActivity(target)) return;
+        const source = !delimiter || delimiter === guard ? guard : selectedGuardDelimiter(
+          guardPlan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port"), starts, guard, delimiter);
+        const scoped = source && adjacent(source, target);
+        if (!scoped || !closedScopedInstruction(scoped)) return;
+        const condition = scoped.synsem.valence.instructionConditionAntecedents?.[0], bound = condition?.frames?.[0];
+        const owner = target.synsem.valence.instructionActions![0], event = target.synsem.cont.eventSelections![0];
+        const actions = scoped.synsem.valence.instructionActions!, refreshed = selectedActionOccurrences(actions);
+        if (condition?.predicate !== guard.synsem.valence.instructionCondition?.predicate || !bound ||
+            !selectedActionDescendsFrom(bound, owner) || bound.args.length !== owner.args.length ||
+            !bound.args.every((arg, i) => arg === owner.args[i]) ||
+            !scoped.synsem.cont.eventSelections?.some(e => e.source === event.source && e.arguments?.[0] === event.arguments?.[0] &&
+              e.owner && refreshed.current(e.owner) === actions[0])) return;
+        return scoped;
+      }, marker);
     const firstGroup = groups?.get(0);
     let at = firstGroup?.span.end ?? 1;
     if (!firstGroup) while (at < end && !boundaryAt(at)) at++;
@@ -27538,8 +27555,16 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
         prepared = true;
       }
     }
-    const host = standing ?? firstGroup ?? local(0, at, true) ?? localScoped(0, at, undefined, true);
+    const host = standing ?? firstGroup ?? local(0, at, true) ?? localScoped(0, at, undefined, true)?.body;
     if (!host || standing && !standing.synsem.head.dose?.actionBinding) return;
+    if (!standing && closedFiniteProcedureActivity(host) && at < end) {
+      const marker = boundaryAt(at);
+      const recipient = marker && witnessedStandingHead(context, starts, marker.span.end, end, true, true);
+      if (recipient?.synsem.head.dose && recipient.synsem.head.schedule && marker) {
+        const pair = foldGroundedSentencePrograms(context, [host, recipient], [marker], true, stop);
+        if (pair) return pair;
+      }
+    }
     let result = host, carriedAuthoredAdvice = !!firstGroup, previousGroup = firstGroup;
     const expected: HpsgSign[] = [host];
     if (firstGroup) {
@@ -27582,10 +27607,15 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
       const days = !group && dayChoice ? localSignedWeekdayChoice(context, starts, marker.span.end, to, marker) : undefined;
       let body = group ?? days ?? authoredBody ?? local(marker.span.end, to);
       if (group || days || authoredBody) carriedAuthoredAdvice = true;
-      if (!body) body = localScoped(marker.span.end, to, marker);
+      if (!body) {
+        const scoped = localScoped(marker.span.end, to, marker);
+        body = scoped?.body;
+        carriedAuthoredAdvice ||= scoped?.guard.span.start === marker.span.end;
+      }
       if (!body) return;
       carriedAuthoredAdvice ||= !!body.synsem.valence.instructionActions?.some(frame =>
         literalWarning(frame) || !!directAvoidanceNominal(frame) || prepared && separateWarning(frame));
+      carriedAuthoredAdvice ||= closedFiniteProcedureActivity(body);
       let next: HpsgSign | undefined;
       if (continuation && previousGroup) {
         const pending = adjacent(continuation, body);
@@ -28728,10 +28758,10 @@ function governedActionCoordination(context: HpsgClauseContext, starts: LexicalB
     if (!conflict) return chosen;
   }
   let result = body(from);
-  if (!result && until !== undefined) {
+  if (!result) {
     let conflict = false;
     completeAt(from, at => at === end, false, sign => {
-      if (sign.synsem.head.method || !closedIndependentProcedure(sign, context)) return;
+      if (sign.synsem.head.method || !(until !== undefined ? closedIndependentProcedure(sign, context) : closedFiniteProcedureActivity(sign))) return;
       if (result && !equalSynsemMeaning(result.synsem, sign.synsem)) conflict = true;
       else result ??= sign;
     });
@@ -34095,6 +34125,14 @@ function guardedSentenceSource<T>(starts: LexicalBoundaries, start: number, end:
   return witness;
 }
 
+/** Three scope receivers use the same registration for an original
+ * predicate and its exact authored delimiter. Neither may be substituted. */
+function selectedGuardDelimiter(plan: ReturnType<typeof orderedRightOperands<HpsgClauseContext>>,
+  starts: LexicalBoundaries, guard: HpsgSign, delimiter: HpsgSign): HpsgSign | undefined {
+  for (const { sign } of plan(guard, starts[guard.span.end]))
+    if (sign === delimiter) return plan.combine(guard, sign);
+}
+
 /** Both original predicates have already selected the same advice occurrence.
  * A delimiter can join the closed local sources, not supply either guard. */
 function groundedDelimitedNestedAdvice(context: HpsgClauseContext, starts: LexicalBoundaries) {
@@ -34119,10 +34157,6 @@ function groundedDelimitedNestedAdvice(context: HpsgClauseContext, starts: Lexic
 
   const compose = (l: HpsgSign, r: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, l, r);
   const plan = orderedRightOperands(UNIFY_ADJACENT, context, "port");
-  function markGuard(guard: HpsgSign, delimiter: HpsgSign): HpsgSign | undefined {
-    for (const { sign } of plan(guard, starts[guard.span.end]))
-      if (sign === delimiter) return plan.combine(guard, sign);
-  }
   type Guard = NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number];
   const sameOwner = (guard: Guard, action: AdviceFrame) => guard.frames.length === 1 &&
     selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(action);
@@ -34139,7 +34173,7 @@ function groundedDelimitedNestedAdvice(context: HpsgClauseContext, starts: Lexic
       if (guard.span.start !== start) return;
       const front = guard.synsem.valence.instructionCondition;
       if (!front || front.restrictive || !front.predicate || !front.clinicalCondition) return;
-      const marked = delimiter && delimiter !== guard ? markGuard(guard, delimiter) : guard;
+      const marked = delimiter && delimiter !== guard ? selectedGuardDelimiter(plan, starts, guard, delimiter) : guard;
       if (!marked) return;
       let selected: HpsgSign | undefined;
       for (const { sign: head } of starts[from] ?? []) {
@@ -34222,18 +34256,9 @@ function groundedIndependentGuardedChoice(context: HpsgClauseContext, starts: Le
       const original = guard.synsem.valence.instructionCondition;
       if (guard.span.start !== start || original?.relation !== AdviceRelation.If ||
           original.clinicalCondition?.kind !== "state" || !original.predicate) return;
-      let marked: HpsgSign | undefined = guard;
-      if (delimiter && delimiter !== guard) {
-        marked = undefined;
-        scopePlan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port");
-        for (const { sign } of scopePlan(guard, starts[guard.span.end])) {
-          if (sign !== delimiter) continue;
-          marked = scopePlan.combine(guard, sign);
-          break;
-        }
-      }
-      if (!marked) return;
-      const predicate = marked;
+      const predicate = !delimiter || delimiter === guard ? guard : selectedGuardDelimiter(
+        scopePlan ??= orderedRightOperands(UNIFY_ADJACENT, context, "port"), starts, guard, delimiter);
+      if (!predicate) return;
       const selectedObject = (sign: HpsgSign, action: AdviceFrame): boolean =>
         sign.type === "head-complement-phrase" && !sign.synsem.valence.site && !sign.synsem.head.method &&
         !sign.synsem.head.dose && !sign.synsem.head.schedule && !sign.synsem.cont.eventSelections?.length &&

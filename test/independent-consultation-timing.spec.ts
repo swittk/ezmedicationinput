@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 describe("independent consultation timing", () => {
   it("keeps the earlier application twice daily when consultation follows breakfast", () => {
@@ -40,6 +40,42 @@ describe("independent consultation timing", () => {
       expect(en).toBe("Apply a thin layer twice daily to the perineal wound. Consult a doctor after breakfast.");
       expect(th).toBe("ทาบางๆ บริเวณแผลฝีเย็บ วันละ 2 ครั้ง. ปรึกษาแพทย์หลังอาหารเช้า.");
       expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("keeps the finite consultation's Before-use qualifier and any guard off an independent measured dose", () => {
+    const wires = (p: ReturnType<typeof parseSig>) => [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)];
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", durationValue: 2, durationUnit: "d" as const, limit: 2 };
+    for (const [source, guard, doses] of [
+      ["Consult your doctor before use.", false, 0],
+      ["Consult your doctor before use. Take 1 tablet every morning.", false, 2],
+      ["Take 1 tablet every morning. Consult doctor before use.", false, 2],
+      ["Take 1 tablet orally once daily at bedtime. หากตั้งครรภ์หรือสงสัยว่าตั้งครรภ์ ให้ปรึกษาแพทย์ก่อนใช้ยา.", true, 2]
+    ] as const) {
+      const first = parseSig(source), readings = [first];
+      for (const locale of ["en", "th"] as const) {
+        const labels = new Set(wires(first).map(wire => formatSig(structuredClone(wire), "long", { locale, realizationMode: "normalized" })));
+        for (const text of labels) readings.push(parseSig(text, { locale }));
+      }
+      for (const parsed of readings) for (const value of wires(parsed)) {
+        const dosage = structuredClone(value), rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+        let found = false;
+        for (const row of rows) {
+          if (row.amounts?.length) expect(row.schedule?.recurrence?.activityTiming ?? []).toEqual([]);
+          const graph = row.syntax?.instructionGraph;
+          const index = graph?.actions.findIndex(action => action.predicate.lemma === "consult") ?? -1;
+          if (index < 0 || !graph) continue;
+          found = true;
+          if (source.includes("your doctor")) expect(graph.actions[index].args).toContainEqual(
+            expect.objectContaining({ role: "object", coding: expect.objectContaining({ code: "158965000" }) }));
+          expect(graph.actions[index].args).toContainEqual(expect.objectContaining({ role: "activity", relation: "before", conceptId: "use" }));
+          expect(graph.relations?.some(relation => relation.kind === "if" && relation.toActionIndex === index) ?? false).toBe(guard);
+        }
+        expect(found).toBe(true);
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(doses);
+        expect(nextDueDoses(dosage, query)).toHaveLength(doses);
+      }
     }
   });
 });

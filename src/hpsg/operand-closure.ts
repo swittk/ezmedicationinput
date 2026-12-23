@@ -508,10 +508,47 @@ export function onlyProcedureActivityEvents(sign: HpsgSign): boolean {
   return true;
 }
 
+/** Read the original lexical action capability, not the spelling of the verb. */
+export function finiteUndosedActivityHead(frame: AdviceFrame): boolean {
+  const def = selectedLexicalActionDefinition(frame);
+  return !!def?.procedural && frame.force === AdviceForce.Sequence && !frame.polarity && !frame.modality &&
+    procedureWithoutSelectedDose(frame, def);
+}
+/** A finite non-administration head keeps its original direct complements and
+ * its own selected Activity. It owes no additional Object or Site. */
+export function closedFiniteProcedureActivity(sign: HpsgSign, offset = 0): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem, frames = valence.instructionActions;
+  const f = frames?.length === 1 && frames[0], d = valence.instructionDirectives?.[0];
+  if (!f || !d || d.frame !== f || d.activityForm === "nonfinite" || d.dependent ||
+      valence.instructionDirectives?.length !== 1 || cont.utterance || cont.guard || cont.condition ||
+      cont.clinicalAdjunct || valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+      valence.instructionWithholding?.length || valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
+      head.dose || head.method || head.route || valence.site || !finiteUndosedActivityHead(f) ||
+      f.span.start !== sign.tokens[offset]?.sourceStart ||
+      f.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
+      !onlyProcedureActivityEvents(sign) || !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  const event = cont.eventSelections?.[0];
+  if (!event || cont.eventSelections?.length !== 1 || !event.arguments || event.owner !== f ||
+      event.administration || event.inheritedAdministration || event.condition ||
+      event.daughters.some(d => d.unresolved || d.nominal.actionSynsem?.head.dose) || !selectedEventBindingClosed(f, event)) return false;
+  const original = selectedActionOrigin(f);
+  if (f.args.length !== original.args.length + 1 || f.args[original.args.length] !== event.arguments[0]) return false;
+  for (let i = 0; i < original.args.length; i++) {
+    const arg = original.args[i];
+    if (arg !== f.args[i] || (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) ||
+        arg.relation || arg.quantity || arg.medicationReferenceI18n || arg.administrationSiteReference ||
+        !arg.span || arg.span.end > event.source.start) return false;
+  }
+  // A coextensive projection may retain the Event wording alone. An
+  // authored direct Object must also be published on this very head.
+  return !original.args.length || !!valence.instructions?.some(row => (row.frames?.indexOf(f) ?? -1) >= 0);
+}
+
 /** Check the original Event/Action owners; a local procedure remains
  * independent across an authored delimiter, not a medication or scope donor. */
 export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgClauseContext, offset = 0): boolean {
   const { head, valence, cont } = sign.synsem, frames = valence.instructionActions;
+  if (closedFiniteProcedureActivity(sign, offset)) return true;
   // Scope is also used for non-predicate arguments. Only an authored
   // antecedent selecting these very Actions is a guarded procedure.
   const predicate = sign.construction?.operation === "scope" && cont.scopeClosed && cont.scopedAdministrations?.length === 1
