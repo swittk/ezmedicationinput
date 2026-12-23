@@ -142,6 +142,8 @@ export interface InstructionActionLocaleAdapter {
   continuationText(text: string, understood: boolean): string;
   withAuthoredDirections?(current: string, source: string): string;
   /** The end of a Time interval can take a different governor from a predicate. */
+  /** Civil day noun, distinct from the word introducing a clock or activity. */
+  civilDayIntroducer?:string;
   untilPoint?: Readonly<{ clock: string; event: string }>;
   /** Return undefined to retain an explicit relation for an unrecognized Time. */
   directTime?(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale?: string): string | undefined;
@@ -1448,6 +1450,17 @@ export function retainedTimeNeedsSpace(arg: AdviceArgument | undefined, phrase: 
 }
 
 export function realizeTimeArgument(c: SelectedTimeInput, review?: CourseLanguage): string | undefined {
+  const civil=c.selectedTime,relationOfDay=civil?.relation;
+  if(civil?.role===AdviceArgumentRole.Time&&civil.normalized&&/^\d{4}-\d{2}-\d{2}$/.test(civil.normalized)&&
+      (relationOfDay===AdviceRelation.Before||relationOfDay===AdviceRelation.After||relationOfDay===AdviceRelation.On||relationOfDay===AdviceRelation.Until)){
+    const adapter=getInstructionActionLocaleAdapter(c.locale);
+    const governor=relationOfDay===AdviceRelation.On?adapter.civilDayIntroducer:
+      (relationOfDay===AdviceRelation.Until?adapter.untilPoint?.event:undefined)??localizeAdviceRelation(relationOfDay,c.locale,"temporal");
+    if(governor){
+      if(c.timeWasRendered!==undefined)c.timeWasRendered=true;
+      return governor+" "+civil.normalized;
+    }
+  }
   if (c.selectedTime && (c.selectedTime.clockAlternatives?.length || hasRetainedClockOptions(c.selectedTime))) {
     if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
     // The graph already localized the incomplete branch for this action.
@@ -2463,6 +2476,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       : restriction.sourceText.trim() || `${relation} ${restriction.predicate.text}`;
   },
   fallbackConceptDisplay: lowerInitial,
+  civilDayIntroducer:"on",
   directTime: englishDirectTime,
   withAuthoredDirections: ENGLISH_COURSE.withAuthoredDirections,
   directionQualifier(source) {
@@ -2755,6 +2769,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       return translateArgument(argument, locale) === (argument.normalized ?? argument.text);
     });
   },
+  civilDayIntroducer:"วันที่",
   directTime: thaiDirectTime,
   withAuthoredDirections: THAI_COURSE.withAuthoredDirections,
   directionQualifier(source) {

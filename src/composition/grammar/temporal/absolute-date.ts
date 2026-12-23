@@ -12,7 +12,7 @@ import {lexInput} from "../../../lexer/lex";
 import {temporalDateRelations,calendarDateLexicon} from "../../../hpsg/lexical-classes.json";
 import {dateLexicalFeatures} from "../../../date-interpretation";
 import type {MedicationDateRelation as Rel,resolveOriginalDateLiteral} from "../../../date-interpretation";
-import {AdviceArgumentRole as Role,type ParseOptions} from "../../../types";
+import {AdviceArgumentRole as Role,AdviceRelation,type AdviceArgument,type ParseOptions} from "../../../types";
 import {literalSpelling} from "../../lexical-spelling";
 
 type DateReading=NonNullable<ReturnType<typeof resolveOriginalDateLiteral>>;
@@ -64,7 +64,12 @@ return boundedPort<{kind:TimingAtom},{rel:Rel;source:Source}>("calendar.original
 function meaning(v:DateValue,head?:{rel:Rel;source:Source}):TimeValue{
  const s=v.source,range={start:head?.source.range.start??s.range.start,end:s.range.end},text=s.input.slice(range.start,range.end);
  const schedule={...calendarDateSchedule({...range,sourceText:text,events:[v.row.event],relation:head?.rel??"event",unresolved:false})!,sourceRanges:[range]};
- return {range,lexicalSource:{...s,range,text,first:head?.source.first??s.first},schedule,slots:timeSlots(schedule),origins:head?[head.source.first,s.first,s.last]:[s.first,s.last],daughters:[{sourceRange:range,value:schedule,argument:{role:Role.Time,span:range,text}}]};
+ // The lexical governor and the civil point have separate provenance. An
+ // action renderer must not prepend a clock governor to the whole relation.
+ const rel=head?.rel,selector=rel==="start-exclusive"?AdviceRelation.After:rel==="end-exclusive"?AdviceRelation.Before:rel==="end-inclusive"?AdviceRelation.Until:rel==="event"?AdviceRelation.On:undefined;
+ const argument:AdviceArgument=selector&&!v.row.event.fhirDateTime?{role:Role.Time,span:s.range,text:s.text,normalized:v.row.event.isoDate,relation:selector}:
+  {role:Role.Time,span:range,text,...(head?{authoredPhrase:true}:{})};
+ return {range,lexicalSource:{...s,range,text,first:head?.source.first??s.first},schedule,slots:timeSlots(schedule),origins:head?[head.source.first,s.first,s.last]:[s.first,s.last],daughters:[{sourceRange:range,value:schedule,argument}]};
 }
 function continues(date:TimeValue,h:Source):TimeValue{
  const range={start:date.range.start,end:h.range.end},prior=date.schedule;
