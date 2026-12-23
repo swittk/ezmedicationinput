@@ -29,3 +29,16 @@ it("keeps patient mass inside the selected limit and never bills a standalone ce
  }
  for(const w of wires("Maximum 3 doses/day.")){expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length)).toEqual([]);expect(nextDueDoses(w,q)).toEqual([]);}
 });
+it.each(["max 3 to 5 doses in 24 hours","max 3-5 times in 24 hours","max 3 to 5 times a day","max 0-3 doses per day","max daily 3-5 tablets"])("one original numerator and denominator can select a true period without charging either endpoint: %s",max=>{
+ for(const w of wires("1 tab q6h "+max)){const verify=(z:typeof w)=>{const a=importCanonicalCourse(z).stages[0].administrations[0];
+  expect(a.amounts?.[0].quantity).toMatchObject({value:1,unit:"tab"});expect(a.limits?.[0]).toMatchObject({scope:"period",valueAsText:max.includes("tablets")?"quantity":"count",text:max});
+  expect(a.schedule?.recurrence?.occurrenceCap).toBeUndefined();expect(calculateTotalUnits({...q,dosage:z}).totalUnits).toBe(4);};
+  verify(w);for(const loc of ["en","th"])for(const z of wires(formatSig(w,"long",{locale:loc,realizationMode:"normalized"}),loc))verify(z);}
+});
+it("a real counted 24-hour window can bind in either position; an unlicensed pair of denominators cannot silently override",()=>{
+ for(const max of ["maximum 3 doses in 24 hours","maximum per 24 hours 3 doses"]){for(const w of wires("Take 2 tablets every 6 hours, "+max)){
+  const a=importCanonicalCourse(w).stages[0].administrations[0];expect(a.schedule?.recurrence?.occurrenceCap).toEqual({max:3,period:24,periodUnit:"h"});
+  expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(6);}}
+ for(const max of ["maximum per day 3 doses per week","maximum 3 doses in day"]){for(const w of wires("Take 2 tablets every 6 hours, "+max)){
+  expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).some(a=>a.schedule?.recurrence?.occurrenceCap)).toBe(false);}}
+});
