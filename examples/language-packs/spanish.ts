@@ -18,7 +18,7 @@ export function spanishClock():g.GrammarFamily{
 }
 const oral=RouteCode["Oral route"];
 export const spanish:MedicationLanguagePack={
- locale:"es",lexicon:{tokenization:"surface-words",
+ locale:"es",lexicon:{dateOrder:"DMY",tokenization:"surface-words",
   words:[{form:"tome",lexeme:"take"},{form:"tómese",lexeme:"take"},{form:"dos",number:2},{form:"un",number:1},{form:"una",number:1},
    {form:"comprimido",unit:"tab"},{form:"comprimidos",unit:"tab"}],
   months:[{month:1,forms:["enero"]},{month:6,forms:["junio"]}],dateGovernors:[{relation:"event",surface:"el"}],
