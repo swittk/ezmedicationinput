@@ -4,6 +4,7 @@ import type {CompositionProgram,CompositionMember} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import {is,type Port} from "../../kernel";
 import type {Token} from "../../../parser-state";
+import {tokenText} from "../../vocabulary";
 import {appendGroup} from "./sequence";
 import {isTerminalDelimiter,terminalDelimiters} from "./terminal";
 
@@ -12,7 +13,7 @@ type Sealed = Record<never,never>;
 // Families with a complete local course may return that same deferred term.
 export const completeCourse = boundedPort<Sealed,CompositionProgram>("program.complete-course",{});
 export const completedUtterance = boundedPort<Sealed,CompositionProgram>("program.utterance",{});
-const punctuation=lexicalVocabulary<Token,string>([...terminalDelimiters,";"],s=>[s],tok=>tok.original);
+const punctuation=lexicalVocabulary<string,Token>([...terminalDelimiters,";"],s=>[s],tokenText<Token>("original"));
 const stop = boundedPort<{terminal:boolean},Token>("program.stop",{terminal:oneOf(true,false)}, {lexical:punctuation});
 const body = boundedPort<Sealed,CompositionProgram>("program.body",{});
 const pending = boundedPort<Sealed,{previous:CompositionProgram;marker:Token}>("program.boundary",{});

@@ -43,3 +43,16 @@ it("does not let a second provider replay even an intact receipt for a shared al
   const B:GrammarFamily={lexicalPorts:[first],phraseRules:[],lexicalReceipts:()=>[innocent]};
   expect(()=>install([A,B])(context)).toThrow(/Unissued/);
 });
+
+it("checks the authentic scanner match against the actual scope of its issuing provider",async()=>{
+ const {functionalSource}=await import("../../src/composition/vocabulary");
+ const recognizer=functionalSource<C["tokens"][number],object,C>((ts,i,c)=>({row:c.tokens[i],end:i+1}));
+ const local=boundedPort<{},object>("example.functional",{},{lexical:recognizer});
+ const make=(ctx:C,borrow:boolean)=>{
+   const match=recognizer.at(ctx.tokens,0,borrow?{...ctx}:ctx)!;
+   return [originalFact(ctx,local,0,1,{},ctx.tokens[0],match.row,0,match)];
+ };
+ const family=(borrow:boolean):GrammarFamily=>({lexicalPorts:[local],phraseRules:[],lexicalReceipts:c=>make(c,borrow)});
+ expect(install([family(false)])(context).at(local,0,1)[0].value).toBe(a);
+ expect(()=>install([family(true)])(context)).toThrow(/Unlicensed vocabulary occurrence/);
+});

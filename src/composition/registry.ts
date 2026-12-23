@@ -21,17 +21,18 @@ export function install(families: readonly GrammarFamily[], roots?:Grammar["lexi
   }));
   return (context: CompositionSourceContext) => {
     const facts: Lexeme<any>[] = [];
+    const scopes=new Map<object,CompositionSourceContext>();
     // Only the installed original provider issues facts. Another family's
     // output port being valid for the union grammar grants no authority here.
     for (const {producer,ports} of providers) {
-      const scope={...context};
+      const scope={...context};scopes.set(producer,scope);
       for(const receipt of producer(scope)){
         if(!ports.has(receipt.port))throw TypeError("Undeclared provider output port: "+receipt.port.id);
         if(!issuedIn(receipt,scope))throw TypeError("Unissued original lexical reading: "+receipt.port.id);
         facts.push({...receipt,producer});
       }
     }
-    return grammar.parse(context.limit, facts, roots, context.tokens);
+    return grammar.parse(context.limit, facts, roots, context.tokens,undefined,scopes);
   };
 }
 export const recognize = install(families,[completedUtterance]);
