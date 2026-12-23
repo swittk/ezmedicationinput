@@ -6,17 +6,21 @@ describe("an explicit route on the consumer of a measured preparation", () => {
   const from = "2027-01-01T00:00:00Z";
   const query = { from, orderedAt: from, timeZone: "UTC", limit: 4, durationValue: 1, durationUnit: FhirPeriodUnit.Day };
   it("keeps both weekday mornings on the measured oral dose", () => {
-    const p = parseSig("Measure 5 mL and take by mouth on Monday and Wednesday mornings.");
-    expect(p.meta.leftoverText).toBeFalsy();
+    const original = parseSig("Measure 5 mL and take by mouth on Monday and Wednesday mornings.");
     const week = { ...query, durationValue: 7, limit: 2, eventClock: { MORN: "08:00" } };
-    for (const dosage of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
-      const { stages } = importCanonicalCourse(dosage);
-      expect(stages.map(s => s.administrations.length)).toEqual([1]);
-      const dose = stages[0].administrations[0];
-      expect(dose.amounts).toMatchObject([{ quantity: { value: 5, unit: "mL" } }]);
-      expect(dose.route?.coding).toContainEqual(expect.objectContaining({ code: "26643006" }));
-      expect(nextDueDoses(dosage, week)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-06T08:00:00+00:00"]);
-      expect(calculateTotalUnits({ ...week, dosage })).toMatchObject({ totalUnits: 10, unit: "mL" });
+    const labels = (["en", "th"] as const).map(locale =>
+      formatSig(original.meta.canonical.course!, "long", { locale, realizationMode: "normalized" }));
+    for (const p of [original, ...labels.map(label => parseSig(label))]) {
+      expect(p.meta.leftoverText).toBeFalsy();
+      for (const dosage of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+        const { stages } = importCanonicalCourse(dosage);
+        expect(stages.map(s => s.administrations.length)).toEqual([1]);
+        const dose = stages[0].administrations[0];
+        expect(dose.amounts).toMatchObject([{ quantity: { value: 5, unit: "mL" } }]);
+        expect(dose.route?.coding).toContainEqual(expect.objectContaining({ code: "26643006" }));
+        expect(nextDueDoses(dosage, week)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-06T08:00:00+00:00"]);
+        expect(calculateTotalUnits({ ...week, dosage })).toMatchObject({ totalUnits: 10, unit: "mL" });
+      }
     }
   });
 

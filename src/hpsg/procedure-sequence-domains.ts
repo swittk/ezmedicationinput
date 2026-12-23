@@ -1,5 +1,5 @@
 import { dormantMethodWithholding } from "./withholding-source";
-import { codingEquivalent } from "../instruction-graph-ownership";
+import { argumentEventTiming, codingEquivalent } from "../instruction-graph-ownership";
 import { selectedActionOrigin } from "../action-origin";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { closedRoot, uniqueIndependentMaximum } from "./chart";
@@ -12,7 +12,7 @@ import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from ".
 import { orderedRightOperands } from "./selected-operands";
 import { compileDaughterPlan, registeredNativeDaughter } from "./daughter-relation";
 import { selectedUtteranceClauseSigns } from "./utterance-model";
-import { calendarPositions, composeCalendarPositions, governedWeekdays, governedWeekdayOperand, governedWeekdayTimeOperand, standaloneWithholdingCalendar } from "./calendar-position-domains";
+import { calendarPositions, positionTimeAt, composeCalendarPositions, governedWeekdays, governedWeekdayOperand, governedWeekdayTimeOperand, standaloneWithholdingCalendar } from "./calendar-position-domains";
 import { crossesDeclaredProcedureMaterial, EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor, selectedLeadingEventDisplacement } from "./event-constituents";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { selectCalendarRestriction } from "./calendar-restriction";
@@ -4093,6 +4093,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
   const sequence = source && preparedActionSequence(context, starts, source, adjacent, utterance);
   if (sequence) return sequence;
   const opening = source && preparedTransfer(context, starts, 0, adjacent, source);
+
   const initial = opening?.priorCadence ? undefined : opening;
   if (initial) {
     // An exterior connective needs the already closed prepared recipient,
@@ -4254,6 +4255,45 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     if (paths && paths.length > 1) return;
     const selectedRoute = route?.synsem.head.route ?? head.synsem.head.route;
     const suffixStart = route?.span.end ?? head.span.end;
+    // The selected Time can be one "weekdays + daypart" or the original
+    // daypart followed by each weekday. Close the actual routed Method
+    // before transferring the prepared product; neither ordering is a
+    // sequence of independent patients or a new dose on the weekday list.
+    if (!amount && !binding.administration && selectedRoute &&
+        consumer.args.some(a => a.role === AdviceArgumentRole.Time) &&
+        consumer.args.every(a => a.role === AdviceArgumentRole.Time ||
+          a.role === AdviceArgumentRole.Object && !!route && !!a.span &&
+          a.span.start === route.tokens[0].sourceStart && a.span.end === route.tokens[route.tokens.length - 1].sourceEnd)) {
+      const combine = orderedRightOperands(adjacent, context, "ordinal").combine;
+      const routed = route ? combine(head, route) : head;
+      const selected = routed && selectedPreparedCalendarTime(context, starts, consumer, suffixStart, at, adjacent);
+      let method: HpsgSign | undefined, times: HpsgSign[] = [];
+      if (routed && selected?.phrase.span.end === at) {
+        method = combine(routed, selected.phrase); times = [selected.phrase];
+      } else if (routed) {
+        const pos = positionTimeAt(starts, suffixStart), start = pos?.time.span.end;
+        const day = start && start < at ? governedWeekdayOperand(context, starts, start, at, adjacent) : undefined;
+        const anchors = consumer.args.filter(a => a.role === AdviceArgumentRole.Time);
+        const days = day?.synsem.head.schedule?.dayOfWeek, ranges = day?.synsem.head.schedule?.sourceRanges;
+        if (pos?.when && day && days && ranges?.length === days.length && anchors.length === days.length + 1 &&
+            anchors[0].span && anchors[0].span.start >= context.tokens[suffixStart].sourceStart &&
+            anchors[0].span.end === pos.time.tokens[pos.time.tokens.length - 1].sourceEnd &&
+            (anchors[0].normalized === pos.when || argumentEventTiming(anchors[0]) === pos.when) &&
+            days.every((day, i) => anchors[i + 1].normalized === day && anchors[i + 1].span &&
+              anchors[i + 1].span!.start >= ranges[i].start && anchors[i + 1].span!.end === ranges[i].end)) {
+          const timed = combine(routed, pos.time);
+          method = timed && combine(timed, day); times = [pos.time, day];
+        }
+      }
+      if (method) {
+        const marked = combine(preparation, edge), left = marked && combine(marked, method);
+        const right = !left && combine(edge, method), root = left ?? (right && combine(preparation, right));
+        const receipt = { start: leading, end: at, preparer, consumer, binding, edge, route: selectedRoute, times };
+        const owns = (value: HpsgSynsem) => ownsPreparedProcedure(value, receipt);
+        if (root && !root.warnings?.length && root.consumedTokenIndices.length === at - leading &&
+            owns(root.synsem)) return { root, measured: undefined, owns };
+      }
+    }
     const localManner = sequence && !binding.administration && !priorClock && qualifiedIngestionManner(consumer);
     const implicitAmount = !amount && sequence && consumer.args.length === 0 && !binding.administration &&
       sole(starts[suffixStart], s => s.type === "schedule-sign" && s.span.end <= at &&
