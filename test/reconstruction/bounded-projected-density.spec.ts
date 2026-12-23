@@ -37,3 +37,19 @@ it("an opposite-end original is excluded only when that actual operation cannot 
  expect(c.rows.find(r=>r.id==="admit")?.rightBucket).toBe("2");
  expect(c.rows.find(r=>r.id==="reject")?.rightBucket).toBe("unbounded");
 });
+
+it("licenses one original finite preface without licensing a recursively shifting remote head",()=>{
+ const V=lexicalVocabulary(["h","h"],x=>[x]),M=lexicalVocabulary(["first last"],x=>x.split(" ")),source=original(),f=oneOf(false,true);
+ const h=boundedPort<{o:object;b:boolean},string>("shift.head",{o:source,b:f},{lexical:V}),prefix=boundedPort<{},string>("shift.front",{}, {lexical:M});
+ const unit=boundedPort<{o:object;b:boolean},string>("shift.once",{o:source,b:f}),sp=boundedPort<{},string>("shift.unknown",{},{lexical:"span"});
+ const result=boundedPort<{},string>("shift.result",{});
+ const rs=[deriveUnary({id:"seed.shift",input:h,out:unit,assign:{o:fromLeft("o"),b:literal(false)},selectedInputs:"left",realize:(_f,h)=>h.value}),
+ deriveBinary({id:"one.prefix",left:prefix,right:unit,rightRequires:[is(slot(unit,"b"),false)],out:unit,
+   assign:{o:fromRight("o"),b:literal(true)},selectedInputs:"right",realize:(_f,_p,o)=>o.value}),
+ deriveBinary({id:"accept.shift",left:sp,right:unit,out:result,assign:{},selectedInputs:"right",realize:(_f,_p,o)=>o.value})];
+ const base={lexicalPorts:[h,prefix,sp],phraseRules:rs};const good=checkBoundedGrammar(base);
+ expect(good.supported).toBe(true);expect(Number(good.rows.find(x=>x.id==="accept.shift")!.rightBucket)).toBeLessThanOrEqual(18);
+ const infinite=deriveBinary({id:"repeat.prefix",left:prefix,right:unit,out:unit,assign:{o:fromRight("o"),b:fromRight("b")},selectedInputs:"right",realize:(_f,_p,o)=>o.value});
+ const bad=checkBoundedGrammar({...base,phraseRules:[...rs,infinite]});
+ expect(bad.supported).toBe(false);expect(bad.rows.find(x=>x.id==="accept.shift")?.rightBucket).toBe("unbounded");
+});

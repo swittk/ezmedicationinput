@@ -159,32 +159,55 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  // present there. When a whole tuple is carried unchanged (possibly through
  // a recursive valence or a transport), its number of readings is the
  // union of the originating lexical postings, not the sum of all paths.
- // Near daughters inherit the fixed endpoint; a far daughter never does.
+ // A near daughter inherits the endpoint. A far daughter needs a finite
+ // original displacement; recursive positive shifts do not qualify.
  const rootedCache=new Map<string,Capacity|null>();
  function rooted(p:P,f:Filters,start:boolean,keys:readonly string[]):Capacity|null{
    if(!keys.length)return 1;
    const rootTag=JSON.stringify([filterId(p,f),start,keys]);if(rootedCache.has(rootTag))return rootedCache.get(rootTag)!;
    type Axis={field:string}|{literal:Literal};
-   const next:{port:P;f:Filters;a:readonly Axis[]}[]=[{port:p,f,a:keys.map(field=>({field}))}],seen=new Set<string>(),sources=new Map<string,Capacity>();
+   type Point={port:P;f:Filters;a:readonly Axis[]};
+   const pointKey=(x:Point)=>JSON.stringify([x.port.id,x.a,filterId(x.port,x.f)]);
+   const root:Point={port:p,f,a:keys.map(field=>({field}))},next=[root],seen=new Set<string>();
+   const edges:{from:string;to:string;shift:number}[]=[],sinks:{at:string;source:string;per:Capacity;literal:boolean}[]=[];
    let failed=false;
    while(next.length&&!failed){
-     const {port:q,f:condition,a}=next.pop()!,sourceTag=JSON.stringify([q.id,a]),tag=JSON.stringify([sourceTag,filterId(q,condition)]);if(seen.has(tag))continue;seen.add(tag);
-     if(a.every(e=>"literal" in e)){sources.set(JSON.stringify(["literals",a]),1);continue;}
+     const current=next.pop()!,{port:q,f:condition,a}=current,tag=pointKey(current);if(seen.has(tag))continue;seen.add(tag);
+     if(a.every(e=>"literal" in e)){sinks.push({at:tag,source:JSON.stringify(["literals",a]),per:1,literal:true});continue;}
      if(lex.has(q)){
        const sh=shapes.get(q),v=sh?.lexical;let bound:Capacity|null=null;
        if(isVocabulary(v))bound=start?v.perStart:v.perEnd;
        else if(v==="unit"&&sh){const parts:number[]=[];let ok=true;for(const e of a)if("field" in e){
          const d=sh.layout[e.field];if(d.kind==="finite")parts.push(d.values.length);else if(d.kind!=="token"){ok=false;break;}}if(ok)bound=product(parts);}
-       if(bound===null){failed=true;break;}sources.set(sourceTag,bound);
+       if(bound===null){failed=true;break;}sinks.push({at:tag,source:JSON.stringify([q.id,a]),per:bound,literal:false});
      }
      for(const r of producers.get(q)??[]){
        const ds=dependencies(r,condition);if(!ds)continue;
        const near=r.kind==="binary"&&!start?1:0,plan=assignmentInfo.get(r);if(!plan){failed=true;break;}
-       const b:Axis[]=[];for(const e of a){if("literal" in e){b.push(e);continue;}const x=plan[e.field];
-         if(!x){failed=true;break;}if("literal" in x)b.push({literal:x.literal});else if(x.from===near)b.push({field:x.name});else{failed=true;break;}}
-       if(failed)break;next.push({port:ds[near][0],f:ds[near][1],a:b});
+       const b:Axis[]=[];let carrier:number|undefined;
+       for(const e of a){if("literal" in e){b.push(e);continue;}const x=plan[e.field];
+         if(!x){failed=true;break;}if("literal" in x)b.push({literal:x.literal});else{
+           if(carrier!==undefined&&carrier!==x.from){failed=true;break;}carrier=x.from;b.push({field:x.name});}}
+       if(failed)break;const side=carrier??near,other=side!==near?width(ds[near][0],ds[near][1]):0;
+       // A far owner needs a proved local *physical* displacement. Unique
+       // readings per split alone are not a bound on their source distance.
+       if(typeof other!=="number"||!Number.isSafeInteger(other)){failed=true;break;}
+       const child={port:ds[side][0],f:ds[side][1],a:b};edges.push({from:tag,to:pointKey(child),shift:other});next.push(child);
      }
    }
+   // Positive cycles mean a physically remote original may have migrated an
+   // arbitrary distance, even though each *step* has width one. Zero-shift
+   // cycles simply transport the same original evidence. Propagate maximum
+   // possible original displacement per conditioned equation, NOT paths.
+   const longest=new Map<string,number>([[pointKey(root),0]]);
+   if(!failed)for(let pass=0;pass<seen.size;pass++){
+     let changed=false;for(const e of edges){const d=longest.get(e.from);if(d===undefined)continue;
+       const x=d+e.shift;if(!Number.isSafeInteger(x)){failed=true;break;}
+       if(x>(longest.get(e.to)??-1)){longest.set(e.to,x);changed=true;}}
+     if(failed||!changed)break;if(pass+1===seen.size){failed=true;break;}
+   }
+   const sources=new Map<string,Capacity>();
+   if(!failed)for(const h of sinks){const n=h.literal?h.per:product([h.per,cap.add(1,longest.get(h.at)!)]);sources.set(h.source,cap.max(sources.get(h.source)??0,n));}
    let total:Capacity=0;for(const v of sources.values())total=cap.add(total,v);
    const value=failed?null:total;rootedCache.set(rootTag,value);return value;
  }
