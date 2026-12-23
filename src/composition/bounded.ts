@@ -227,13 +227,25 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      ports.find(x=>x.id===p.id)!.issues.push("inconsistent disjoint role schema");
    else if(safe){unionRanks.set(p,roles.length);unionRoles.set(p,roles);}
  }
+ // Unary transport preserves its original interval; binary daughters are
+ // physically adjacent. Therefore no derived interval can cross a token
+ // absent from the union of ALL its potentially contributing lexical spans.
+ // Paired deductions also take their output span from the true opening
+ // demand. Only the authenticated source-tape certificate uses this bound.
+ const coverWidths=new Map<P,number>();
+ function coverWidth(p:P):number{const old=coverWidths.get(p);if(old!==undefined)return old;
+   const todo=[p],seen=new Set<P>(),sources=new Set<P>();while(todo.length){
+    const q=todo.pop()!;if(seen.has(q))continue;seen.add(q);if(lex.has(q))sources.add(q);
+    for(const r of producers.get(q)??[])if(r.kind==="binary")todo.push(r.left,r.right);else todo.push(r.input);}
+   const width=input!.coveredWidth(sources);coverWidths.set(p,width);return width;
+ }
  const widths=new Map<string,Capacity|null>(),visiting=new Set<string>();
  const width=(p:P,f:Filters=empty):Capacity|null=>{const tag=filterId(p,f);if(widths.has(tag))return widths.get(tag)!;if(visiting.has(tag))return null;
    visiting.add(tag);const origin=shapes.get(p)?.lexical;let max:Capacity|null=lex.has(p)?(input?input.reads(p,f).width:origin==="unit"?1:isVocabulary(origin)?origin.maxWidth:null):0;
    for(const r of producers.get(p)??[]){if(max===null)break;if(unionRanks.has(p)&&disjointUnions.has(r))continue;const deps=dependencies(r,unionRanks.has(p)?empty:f);if(!deps)continue;
      let n:Capacity|null=0;for(const [q,cond] of deps){const v=width(q,cond);if(v===0){n=0;break;}n=v===null||n===null?null:cap.add(n,v);}
      if(n===null)max=null;else max=cap.max(max,n);
-   }if(max!==null&&unionRanks.has(p)){max=product([max,unionRanks.get(p)!]);}visiting.delete(tag);if(input)max=max===null?input.tokens:cap.min(input.tokens,max);widths.set(tag,max);return max;};
+   }if(max!==null&&unionRanks.has(p)){max=product([max,unionRanks.get(p)!]);}visiting.delete(tag);if(input){const physical=coverWidth(p);max=max===null?physical:cap.min(physical,max);}widths.set(tag,max);return max;};
  // At a fixed start, each left reading determines exactly one start for
  // its adjacent right. Thus per-start incidence of a fixed production is
  // Lstart*Rstart, independent of both widths. At a fixed end the symmetric
@@ -442,7 +454,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    // not all masks of an installation whose source atoms are absent.
    if(input&&seeds.length){let configurations:Capacity=1;for(const k of values(seeds))if(axes.indexOf(k)>=0&&!f.has(k))configurations=product([2,configurations]);
      if(axes.length===fields.length&&!f.size&&typeof configurations==="number")configurations--;
-     let extent:Capacity=originalPoints(p,f,!start);
+     let extent:Capacity=cap.min(coverWidth(p),originalPoints(p,f,!start));
      // Pick any actually occupied role K. If the final seed carries K,
      // the nearer end of that seed is either the requested starting
      // coordinate or an original end of a NON-K seed, since no role can
