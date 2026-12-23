@@ -192,12 +192,13 @@ class Order {
   }
 }
 
-export function compileGrammar(grammar: Grammar) {
+export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="authoring") {
+  const verify=mode==="authoring";
   const ports = new Map<string,P>(), rules = new Set<string>();
   const unaryBy = new Map<P,URule[]>(), byLeft = new Map<P,BRule[]>(), byRight = new Map<P,BRule[]>();
   const incoming = new Map<P,number>(), rank = new Map<P,number>(), order: P[] = [];
   function register(p:P) {
-    const old=ports.get(p.id);if(old&&old!==p)throw TypeError("Conflicting composition port: "+p.id);
+    const old=ports.get(p.id);if(verify&&(old&&old!==p))throw TypeError("Conflicting composition port: "+p.id);
     if(!old){ports.set(p.id,p);incoming.set(p,0);}
   }
   const fields = new Map<P,Map<string,Field<Any>>>();
@@ -212,24 +213,24 @@ export function compileGrammar(grammar: Grammar) {
   }
   const first=new Map<P,P[]>();
   const lexical = new Set<P>(grammar.lexicalPorts), observed=new Set<P>(), enclosures=new Set<P>(), partitions=new Set<P>(),regions=new Set<Region>(),suffixes=new Set<Region>(),suffixBoundary=new Set<P>();
-  for(const p of lexical){if(deferred.has(p)&&!shapes.get(p)?.lexical)throw TypeError("Deferred port cannot be a lexical source: "+p.id);register(p);}
+  for(const p of lexical){if(verify&&(deferred.has(p)&&!shapes.get(p)?.lexical))throw TypeError("Deferred port cannot be a lexical source: "+p.id);register(p);}
   const installed=[...grammar.phraseRules].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
   for(const rule of installed) {
-    if(rules.has(rule.id))throw TypeError("Duplicate composition rule: "+rule.id);
-    if(!Number.isFinite(rule.weight??0))throw TypeError("Invalid composition rule weight: "+rule.id);
-    if(deferred.has(rule.out)!==!!rule.realize)throw TypeError("Deferred output requires its own realization: "+rule.id);
-    rules.add(rule.id);register(rule.out);append(first,rule.out,rule.kind==="binary"?rule.left:rule.input);
-    if(rule.fromRegion){const q=rule.fromRegion,r=q.region;if(!genuineRegion(q)||!lexical.has(r.boundary)||[...r.enclosures,...r.starts].some(p=>!lexical.has(p)))throw TypeError("Unlicensed source region");
+    if(verify&&(rules.has(rule.id)))throw TypeError("Duplicate composition rule: "+rule.id);
+    if(verify&&(!Number.isFinite(rule.weight??0)))throw TypeError("Invalid composition rule weight: "+rule.id);
+    if(verify&&(deferred.has(rule.out)!==!!rule.realize))throw TypeError("Deferred output requires its own realization: "+rule.id);
+    if(verify)rules.add(rule.id);register(rule.out);append(first,rule.out,rule.kind==="binary"?rule.left:rule.input);
+    if(rule.fromRegion){const q=rule.fromRegion,r=q.region;if(verify&&(!genuineRegion(q)||!lexical.has(r.boundary)||[...r.enclosures,...r.starts].some(p=>!lexical.has(p))))throw TypeError("Unlicensed source region");
       if(q.mode==="suffix"){suffixes.add(r);suffixBoundary.add(r.boundary);}
       partitions.add(r.boundary);for(const p of [...r.enclosures,...r.starts])enclosures.add(p);regions.add(r);}
-    if(rule.fromBoundary){if(!lexical.has(rule.fromBoundary))throw TypeError("Local start is not registered lexical evidence");partitions.add(rule.fromBoundary);}
-    for(const p of rule.scopes??[]){if(!lexical.has(p))throw TypeError("Scope is not registered lexical evidence: "+p.id);enclosures.add(p);}
+    if(rule.fromBoundary){if(verify&&(!lexical.has(rule.fromBoundary)))throw TypeError("Local start is not registered lexical evidence");partitions.add(rule.fromBoundary);}
+    for(const p of rule.scopes??[]){if(verify&&(!lexical.has(p)))throw TypeError("Scope is not registered lexical evidence: "+p.id);enclosures.add(p);}
     if(rule.kind!=="binary"){
-      if(rule.kind==="observe"){if(!lexical.has(rule.evidence))throw TypeError("Observation is not registered lexical evidence: "+rule.evidence.id);observed.add(rule.evidence);}
-      register(rule.input);requirements(rule.input,rule.requires);append(unaryBy,rule.input,rule);
+      if(rule.kind==="observe"){if(verify&&(!lexical.has(rule.evidence)))throw TypeError("Observation is not registered lexical evidence: "+rule.evidence.id);observed.add(rule.evidence);}
+      register(rule.input);if(verify)requirements(rule.input,rule.requires);append(unaryBy,rule.input,rule);
       incoming.set(rule.out,incoming.get(rule.out)!+1);}
-    else {register(rule.left);register(rule.right);requirements(rule.left,rule.leftRequires);requirements(rule.right,rule.rightRequires);
-      for(const pair of rule.unify??[]){bind(rule.left,pair.left);bind(rule.right,pair.right);}
+    else {register(rule.left);register(rule.right);if(verify){requirements(rule.left,rule.leftRequires);requirements(rule.right,rule.rightRequires);
+      for(const pair of rule.unify??[]){bind(rule.left,pair.left);bind(rule.right,pair.right);}}
       append(byLeft,rule.left,rule);append(byRight,rule.right,rule);}
   }
   // Equal-width (unary) closure is a finite declared DAG. Every binary
@@ -237,7 +238,7 @@ export function compileGrammar(grammar: Grammar) {
   const ready: P[]=[];for(const [p,n] of incoming) if(!n)ready.push(p);
   for(let i=0;i<ready.length;i++){const p=ready[i];rank.set(p,order.length);order.push(p);
     for(const r of unaryBy.get(p)??[]){const n=incoming.get(r.out)!-1;incoming.set(r.out,n);if(!n)ready.push(r.out);}}
-  if(order.length!==ports.size)throw TypeError("Cyclic equal-width composition rules");
+  if(verify&&(order.length!==ports.size))throw TypeError("Cyclic equal-width composition rules");
   const boxedPorts=new Map<P,PhysicalBoxes>(),boxProviders=new Set<P>();for(const r of installed){const b=boxedUnions.get(r);if(!b)continue;boxedPorts.set(r.out,b);boxProviders.add(b.opening);boxProviders.add(b.closing);}
   const pairBoxes=new Set<PhysicalBoxes>(boxedPorts.values());for(const r of installed){const c=pairedRelations.get(r);if(!c)continue;pairBoxes.add(c.boxes);boxProviders.add(c.boxes.opening);boxProviders.add(c.boxes.closing);}
   const endHints=new Set<P>();for(const r of suffixes)for(const p of r.ends)endHints.add(p);
@@ -269,7 +270,7 @@ export function compileGrammar(grammar: Grammar) {
         if(set.has(daughter))continue;set.add(daughter);metrics.predictions++;todo.push(daughter);
       }}
     }
-    for(const p of roots??[]){if(ports.get(p.id)!==p)throw TypeError("Unknown requested composition result: "+p.id);expect(0,p);}
+    for(const p of roots??[]){if(verify&&(ports.get(p.id)!==p))throw TypeError("Unknown requested composition result: "+p.id);expect(0,p);}
     const charts: (Map<number,Cell>|undefined)[] = [], spans: (Order|undefined)[] = [];
     const posts: (Map<BRule,Map<JoinKey,State[]>|DisjointPosting<State>>|undefined)[] = [];
     const ids=new WeakMap<object,number>(),symbols=new Map<symbol,number>();let nextIdentity=0;
@@ -312,8 +313,8 @@ export function compileGrammar(grammar: Grammar) {
       const proposal=p.key(value),semantic=key(proposal), slots=recordSlots.get(p);
       if(slots){
         const obj=value as object;
-        if(Object.getPrototypeOf(obj)!==Object.prototype)throw TypeError("Non-record value at "+p.id);
-        for(const own of Reflect.ownKeys(obj))if(typeof own!=="string"||slots.indexOf(own)<0||
+        if(verify&&Object.getPrototypeOf(obj)!==Object.prototype)throw TypeError("Non-record value at "+p.id);
+        if(verify)for(const own of Reflect.ownKeys(obj))if(typeof own!=="string"||slots.indexOf(own)<0||
             !("value" in Object.getOwnPropertyDescriptor(obj,own)!))throw TypeError("Undeclared record slot at "+p.id+": "+String(own));
         let intern=records.get(p);if(!intern)records.set(p,intern=new Map());
         const previous=intern.get(semantic);
@@ -357,9 +358,9 @@ export function compileGrammar(grammar: Grammar) {
       let open=0,total=0;for(let i=0;i<tokenCount;i++){open+=blocked[i];blocked[i]=total;if(open)total++;}blocked[tokenCount]=total;
     }
     const seeded=endHints.size?new Set<P>():undefined,boxesObserved=new Map<P,BoxReceipt[]>();let hasPhysicalNomination=false;
-    const verifyInput=lexicalInputVerifier(lexical,tokenCount,sourceTokens,sourceContext,sourceContextsByIssuer);
+    const verifyInput=verify?lexicalInputVerifier(lexical,tokenCount,sourceTokens,sourceContext,sourceContextsByIssuer):undefined;
     for(const e of entries) {
-      const shape=verifyInput(e);
+      const shape=verifyInput?verifyInput(e):shapes.get(e.port);
       if(blocked&&opaqueCoverageSource(shape?.lexical)&&blocked[e.end]!==blocked[e.start])continue;
       seeded?.add(e.port);if(pairEntrances.has(e.port))hasPhysicalNomination=true;
       if(boxProviders.has(e.port)&&e.vocabularyMatch){const row=(e.vocabularyMatch as {row:object}).row;if(row&&typeof row==="object")append(boxesObserved,e.port,{start:e.start,end:e.end,row});}
