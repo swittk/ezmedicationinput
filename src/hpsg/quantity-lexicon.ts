@@ -133,6 +133,24 @@ export function plainClinicalNumberAt(context: QuantityLexicalContext, start: nu
   return { value: complete?.value ?? value, numericIndex, mixed: Boolean(mixed), fractional: Boolean(mixed || fraction) };
 }
 
+// The original token vector is stable for a lexical pass. Suffix endpoints
+// depend only on its lexical connector membership, not the current parse
+// limit or consumed-token state. Index the vector at most once, on demand.
+const doseConnectorEnds=new WeakMap<QuantityLexicalContext,Uint32Array>();
+function afterDoseConnectors(context:QuantityLexicalContext,start:number):number {
+  const tokens=context.tokens;
+  if(!tokens[start] || !DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(tokens[start])))return start;
+  let ends=doseConnectorEnds.get(context);
+  if(!ends){
+    ends=new Uint32Array(tokens.length+1);
+    ends[tokens.length]=tokens.length;
+    for(let i=tokens.length-1;i>=0;i--)
+      ends[i]=DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(tokens[i]))?ends[i+1]:i;
+    doseConnectorEnds.set(context,ends);
+  }
+  return ends[start];
+}
+
 /** The optional article or partitive belongs to the following medication unit. */
 export function doseUnitIndexAfter(context: QuantityLexicalContext, start: number): number | undefined {
   let cursor = start;
@@ -147,9 +165,13 @@ export function doseUnitIndexAfter(context: QuantityLexicalContext, start: numbe
     const fraction = plainClinicalNumberAt(context, numeral);
     if (fraction && fraction.numericIndex === start - 1 && fraction.value > 0 && fraction.value < 1) cursor += 2;
   }
-  while (quantityTokenAvailable(context, cursor) &&
-      DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
-  return quantityTokenAvailable(context, cursor) ? cursor : undefined;
+  const end=afterDoseConnectors(context,cursor);
+  if(!quantityTokenAvailable(context,end))return undefined;
+  // Legacy callers may exclude tokens in the run. Never jump over such a
+  // token. The original lexical provider has no consumed state.
+  if(context.state?.consumed.size)for(let i=cursor;i<end;i++)
+    if(context.state.consumed.has(context.tokens[i].index))return undefined;
+  return end;
 }
 
 /** Source coverage of a bound Amount and its adjacent lexical introducer.
