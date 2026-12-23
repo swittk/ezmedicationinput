@@ -4,7 +4,7 @@ import type {Domain} from "../../shape";
 import {clinicalSourceRegion as region} from "../program/source-region";
 import {punctuationPort} from "../program/terminal";
 import {connectivePort} from "../program/markers";
-import {keyParts,type CompositionMember,type CompositionProgram,type ControlMarker} from "../../domain";
+import {keyParts,type CompositionMember,type CompositionProgram,type ControlMarker,type SelectedTokenSpan} from "../../domain";
 import {availableStandingTime} from "./open-action";
 import {actionSlots,completedOrdinaryAmount,measuredMemberPort} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
@@ -13,7 +13,7 @@ import {realizeOwnedTime} from "./owned-time";
 import type {TimeValue} from "./values";
 import type {TimingAtom} from "./intersection";
 type Extent={readonly start:number;readonly end:number};
-export interface TimeList {readonly head:TimeValue;readonly marker?:ControlMarker;readonly next?:TimeList}
+export interface TimeList {readonly head:TimeValue;readonly position:SelectedTokenSpan;readonly marker?:ControlMarker;readonly next?:TimeList}
 interface Axes{readonly kind:TimingAtom;readonly choice:boolean}
 const flag=oneOf(false,true);
 // A true source time list is a chain of genuine original positions and
@@ -29,7 +29,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  const activeOwner=boundedPort<{},CompositionMember>("time.alternative-recipient",{});
  const rules:RegisteredRule[]=[
   deriveUnary({id:"time.list-final-position",input:atom,out:tail,...suffix,requires:[positional],
-   assign:{kind:fromLeft("kind"),choice:literal(false)},selectedInputs:"left",realize:(_f,h)=>({head:h.value})}),
+   assign:{kind:fromLeft("kind"),choice:literal(false)},selectedInputs:"left",realize:(_f,h)=>({head:h.value,position:{start:h.start,end:h.end}})}),
   deriveUnary({id:"time.list-interior-tail",input:group,out:tail,...suffix,
    assign:{kind:fromLeft("kind"),choice:fromLeft("choice")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.list-marker",left:connectivePort,right:tail,out:marked,...suffix,leftRequires:[isOneOf(slot(connectivePort,"kind"),"and","or")],
@@ -38,7 +38,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    assign:{op:literal("and"),kind:fromRight("kind"),choice:fromRight("choice")},selectedInputs:"both",realize:(_f,m,t)=>({marker:{kind:"and" as const,sourceRange:{start:m.value.sourceStart,end:m.value.sourceEnd},key:[m.value]},tail:t.value})}),
   ...(["and","or"] as const).map(oper=>deriveBinary({id:"time.list/"+oper,left:atom,right:marked,out:group,...suffix,
    unify:[lawful],rightRequires:[is(slot(marked,"op"),oper)],assign:{kind:fromLeft("kind"),choice:oper==="or"?literal(true):fromRight("choice")},
-   selectedInputs:"both",realize:(_f,h,t)=>({head:h.value,marker:t.value.marker,next:t.value.tail})})),
+   selectedInputs:"both",realize:(_f,h,t)=>({head:h.value,position:{start:h.start,end:h.end},marker:t.value.marker,next:t.value.tail})})),
   deriveUnary({id:"time.additive-list",input:group,out:ordinary,...suffix,requires:[is(slot(group,"choice"),false)],
     assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(f,t)=>jointPositions(f.kind,t.value)}),
   deriveUnary({id:"time.choice-open-medication",input:actionSlots,out:activeOwner,requires:[...availableStandingTime,...completedOrdinaryAmount],
@@ -47,7 +47,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
     is(slot(measuredMemberPort,"timeAuthority"),"external-member"),is(slot(measuredMemberPort,"after"),true)],
     assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
   deriveBinary({id:"time.select-alternatives",left:activeOwner,right:group,out:positiveLocalTerm,
-    rightRequires:[is(slot(group,"choice"),true)],assign:{},selectedInputs:"both",realize:(_f,a,t)=>alternatives(a.value,t.value)})
+    rightRequires:[is(slot(group,"choice"),true)],assign:{},selectedInputs:"both",realize:(_f,a,t)=>alternatives(a.value,{start:a.start,end:a.end},t.value)})
  ];
  return {rules,ordinary,group};
 }
@@ -69,20 +69,25 @@ export function jointPositions(kind:TimingAtom,list:TimeList,end?:TimeList):Time
 /** The selected owner remains the same positive administration on every
  * permitted branch. AND within a branch retains jointly due Events; an OR
  * starts a new clinical alternative, never a second concurrent dose. */
-function alternatives(member:CompositionMember,list:TimeList):CompositionProgram {
+function alternatives(member:CompositionMember,recipient:SelectedTokenSpan,list:TimeList):CompositionProgram {
  const members:CompositionMember[]=[],links:CompositionProgram["links"][number][]=[];
  const kind=list.head.schedule.timeOfDay?"clock":list.head.schedule.dayOfWeek?"weekday":"event";
  let split:ControlMarker|undefined,start=list,groupId:string|undefined;
- function append(end?:TimeList){
+ function append(last:TimeList,end?:TimeList){
    const t=start.next===end?start.head:jointPositions(kind,start,end);
    const m=realizeOwnedTime(member,t,member.administration!.owner,"administration");
    const choice={groupId:groupId!,branchId:"branch-"+(members.length+1),...(member.choice?{nested:member.choice}:{})};
    if(split)links.push({from:members.length-1,to:members.length,kind:"alternative",sourceRange:split.sourceRange});
-   members.push({...m,choice});
+   // The shared recipient and the selected continuous AND arm are original
+   // daughters. Other OR arms lie inside the text envelope but have no claim here.
+   const common=member.tokenSpans??[recipient],arm={start:start.position.start,end:last.position.end};
+   members.push({...m,choice,tokenSpans:arm.end<=recipient.start?[arm,...common]:[...common,arm]});
  }
- for(let n:TimeList|undefined=list;n;n=n.next)if(n.marker?.kind==="or"){
+ let last=list;
+ for(let n:TimeList|undefined=list;n;n=n.next){last=n;if(n.marker?.kind==="or"){
    const edge=n.marker.sourceRange;if(!groupId)groupId="time-choice-"+edge.start+"-"+edge.end;
-   append(n.next);split=n.marker;start=n.next!;
+   append(n,n.next);split=n.marker;start=n.next!;
  }
- append();return {key:[...keyParts(member.key),list],members,links};
+ }
+ append(last);return {key:[...keyParts(member.key),list],members,links};
 }

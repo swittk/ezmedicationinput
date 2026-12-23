@@ -4,7 +4,11 @@ import type { HpsgSynsem, HpsgDoseFeature } from "../hpsg/signature";
 import type { HpsgUtteranceLink } from "../hpsg/utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
 import type { AdviceFrame, TextRange } from "../types";
+/** Half-open positions in the original parse token vector, never character offsets. */
+export interface SelectedTokenSpan {readonly start:number;readonly end:number}
 export interface CompositionMember {
+  /** Exact source daughters in physical order. Their envelope is for display, not ownership. */
+  readonly tokenSpans?:readonly SelectedTokenSpan[];
   readonly key: SemanticKey;
   readonly sourceRange: TextRange;
   readonly synsem: HpsgSynsem;

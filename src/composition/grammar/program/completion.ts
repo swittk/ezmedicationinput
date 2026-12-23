@@ -1,7 +1,7 @@
 import {boundedPort,deriveBinary,deriveUnary,oneOf,literal,fromLeft,fromRight,slot} from "../../bounded";
 import type {CompositionProgram,CompositionMember} from "../../domain";
 import type {GrammarFamily} from "../../family";
-import {is,type Port,type Unary} from "../../kernel";
+import {is,type Port,type Unary,type Selected} from "../../kernel";
 import type {Token} from "../../../parser-state";
 import {appendAtPhase} from "./sequence";
 import {hardBoundaryPort,punctuationRules,punctuationSources} from "./terminal";
@@ -23,17 +23,21 @@ const pending = boundedPort<Sealed,{previous:CompositionProgram;marker:Token}>("
 
 /** A typed output bridge for any registered family that has already selected
  * a complete clinical member. It may not examine its deferred semantics. */
+function selectedMember(m:Selected<CompositionMember>):CompositionProgram {
+  const v=m.value;
+  return {key:v.key,members:[v.tokenSpans?v:{...v,tokenSpans:[{start:m.start,end:m.end}]}],links:[]};
+}
 type MemberRequirements<I extends object>=Unary<I,{},CompositionMember,CompositionProgram>["requires"];
 export function publishMember<I extends object>(input:Port<I,CompositionMember>,requires?:MemberRequirements<I>){
   return deriveUnary({id:"program.publish/"+input.id,input,out:completeCourse,requires,assign:{positiveTail:literal(false)},
-    selectedInputs:"left",realize:(_facet,m)=>({key:m.value.key,members:[m.value],links:[]})});
+    selectedInputs:"left",realize:(_facet,m)=>selectedMember(m)});
 }
 
 /** This connection is installed by a producer that has positively proved
  * an original measured administration. No late action/row inspection. */
 export function publishMeasuredMember<I extends object>(input:Port<I,CompositionMember>,requires?:MemberRequirements<I>){
   return deriveUnary({id:"program.selected-measured/"+input.id,input,out:positiveMeasuredTerm,requires,assign:{},
-    selectedInputs:"left",realize:(_facet,m)=>({key:m.value.key,members:[m.value],links:[]})});
+    selectedInputs:"left",realize:(_facet,m)=>selectedMember(m)});
 }
 export const completionGrammar:GrammarFamily={
   lexicalPorts:punctuationSources,

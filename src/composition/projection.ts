@@ -3,14 +3,15 @@ import { memberSigns, type HpsgUtteranceMember } from "../hpsg/utterance-model";
 import type { HpsgSign, HpsgSynsem } from "../hpsg/signature";
 import type { CompositionSourceContext } from "./source-context";
 import type { Constituent } from "./kernel";
-import type { CompositionProgram } from "./domain";
+import type { CompositionProgram,SelectedTokenSpan } from "./domain";
 
 /** Mechanical adapter for the existing canonical/FHIR boundary. Only an
  * actually selected complete program reaches here. No grammar, reparsing or
  * choice of semantic owners occurs while converting the carrier. */
 export function projectProgram(context: CompositionSourceContext, selected: Constituent<CompositionProgram>): HpsgSign {
-  function carrier(synsem: HpsgSynsem, start: number, end: number, type: HpsgSign["type"],uncoded=false): HpsgSign {
-    const tokens = context.tokens.slice(start, end);
+  function carrier(synsem: HpsgSynsem, start: number, end: number, type: HpsgSign["type"],uncoded=false,positions?:readonly SelectedTokenSpan[]): HpsgSign {
+    const tokens = positions?[]:context.tokens.slice(start,end);
+    if(positions)for(const span of positions)for(let i=span.start;i<span.end;i++)tokens.push(context.tokens[i]);
     return { type, span: {start,end}, tokens, synsem, fs: signFeatureStructure(type,synsem),
       ...(uncoded&&tokens.length?{uncodedSourceRanges:[{start:tokens[0].sourceStart,end:tokens[tokens.length-1].sourceEnd}]}:{}),
       consumedTokenIndices: uncoded?[]:tokens.map(token=>token.index), evidence: [], score: selected.score };
@@ -31,9 +32,11 @@ export function projectProgram(context: CompositionSourceContext, selected: Cons
     return lo;
   }
   for (const item of members) {
-    const start = lowerBound(item.sourceRange.start, true), end = lowerBound(item.sourceRange.end, false);
+    const pos=item.tokenSpans;
+    const start = pos?pos[0].start:lowerBound(item.sourceRange.start,true),
+      end = pos?pos[pos.length-1].end:lowerBound(item.sourceRange.end,false);
     const member: HpsgUtteranceMember = { synsem: item.synsem, sourceRange:item.sourceRange, phase:item.phase ?? 0, choice:item.choice };
-    output.push(member); memberSigns.set(member, carrier(item.synsem,start,end,"clause-sign",!!item.uncoded));
+    output.push(member); memberSigns.set(member, carrier(item.synsem,start,end,"clause-sign",!!item.uncoded,pos));
   }
   const whole=carrier({head:{},valence:{},cont:{ utterance:{members:output,links} }},selected.start,selected.end,"utterance-phrase");
   // Original partitions are disjoint. Exclude their raw positions from
