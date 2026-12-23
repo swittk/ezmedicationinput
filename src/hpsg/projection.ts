@@ -1,4 +1,4 @@
-import { distinctPositionOffsets } from "./event-lexicon";
+import { distinctPositionOffsets } from "./selected-position-offsets";
 import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
 import { getInstructionActionLocaleAdapter } from "../instruction-locale-providers";
 import { selectedSpatialRelation } from "../body-site-spatial-wording";
@@ -16,9 +16,8 @@ import { getAdviceRelationRealizations, resolveActionRelationSurface } from "../
 import { composeLocalizedRecords } from "../localization";
 import { eventChoiceBranch, eventChoiceGroup, type HpsgUtterance } from "./utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
-import { scopeClockSchedule, unownedRelativeClock, unownedMeasuredClockBound, selectedReviewOnlyFollowUp, selectedUnresolvedEventTiming } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
-import { explicitScalarTreatmentCourse, selectedRelativePhaseInterval, singleDurationComplement } from "./duration-valence";
+import { explicitScalarTreatmentCourse, selectedRelativePhaseInterval, singleDurationComplement } from "./selected-duration-values";
 import { mergeSelectedActionReadings, selectedActionOccurrences,
   unannotatedCoordinatedArgument } from "./action-binding";
 import { exactPointSchedule } from "./schedule-recurrence";
@@ -1104,7 +1103,7 @@ export function projectHpsgSignToState(
   // directional Clock. Project the same daughter as a local qualifier.
   const qualifiers: CanonicalAdditionalInstructionExpr[] = [];
   if (sign.synsem.head.dose && !selectedActions.length) for (const clock of state.temporalValence?.clocks ?? []) {
-    if (!unownedMeasuredClockBound(clock)) continue;
+    if (clock.selectedScope !== "procedure" || clock.owner || (clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After)) continue;
     const { start, end } = clock.sourceRange;
     const text = state.input.slice(start, end);
     // The completed Clock already contains the selected interval. A label
@@ -1132,7 +1131,7 @@ export function projectHpsgSignToState(
 
   if (dose && dose.attachmentClass !== "procedure") {
     state.selectedInstructionDoseBinding = dose.actionBinding;
-    if (selectedReviewOnlyFollowUp(sign, selectedActions, deps.options))
+    if (sign.synsem.valence.unresolvedFollowUpAmount)
       state.unresolvedFollowUpDose = true;
     const clinical = dose.clinicalQuantity;
     if (clinical) {
@@ -1179,16 +1178,16 @@ export function projectHpsgSignToState(
 
   // A selected lexical sign need not have passed through binary composition.
   // Project its temporal valence just as the composed mother would.
-  const points = sign.synsem.valence.temporal?.clocks, originalSchedule = sign.synsem.head.schedule;
-  const schedule = originalSchedule?.timeOfDay && points?.some(unownedRelativeClock)
-    ? scopeClockSchedule(originalSchedule, points) : originalSchedule;
+  // Only a schedule already discharged by its original grammar is executable.
+  // The serializer must not read neighboring clocks and assign a fresh owner.
+  const schedule = sign.synsem.head.schedule;
   const rowSchedule = schedule?.attachmentClass !== "procedure" || !!procedureOwner;
   // Keep an unresolved quantity, Clock, or actual preceding administration
   // available for review without publishing that schedule to execution or supply.
   const openSchedule = dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
     schedule?.unresolvedClock || schedule?.unresolvedCalendar || schedule?.unresolvedPhaseStart ||
     singleDurationComplement(sign.synsem.valence.temporal, "relative-interval")?.timingReference === "actual-previous";
-  const openEvent = !openSchedule && schedule && rowSchedule && selectedUnresolvedEventTiming(sign, selectedActions);
+  const openEvent = !openSchedule && schedule && rowSchedule && sign.synsem.valence.unresolvedAdministrationTime;
   const provisional = (openSchedule || openEvent) && schedule && rowSchedule ? new ParserState(state.input, tokens) : undefined;
   if (schedule && provisional) {
     applySchedule(provisional, schedule, deps);

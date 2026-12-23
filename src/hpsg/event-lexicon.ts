@@ -1,3 +1,5 @@
+import { distinctPositionOffsets, type EventOffsetQuantity } from "./selected-position-offsets";
+export { distinctPositionOffsets, type EventOffsetQuantity } from "./selected-position-offsets";
 import { mapIntervalUnit, DOSE_TARGET_EVENT_MEMBERS } from "../timing-period";
 import { EventTiming, FhirPeriodUnit } from "../types";
 import type { Token } from "../parser-state";
@@ -110,28 +112,6 @@ export function eventOffsetMinutes(value: number, unit: FhirPeriodUnit): number 
   const roundedSeconds = Math.round(seconds);
   if (Math.abs(seconds - roundedSeconds) > 1e-9) return undefined;
   return roundedSeconds / 60;
-}
-
-export type EventOffsetQuantity = {
-  value: number;
-  unit: FhirPeriodUnit;
-  bound: "minimum" | "maximum" | undefined;
-  next: number;
-  comparator?: NonNullable<ReturnType<typeof clinicalDurationAt>>["comparator"];
-  ranged?: boolean;
-  minutes?: number;
-};
-
-/** An unshifted Time is one position, not a missing displacement to
- * copy from its sibling. A scalar offset cannot encode distinct positions. */
-export function distinctPositionOffsets(positions: readonly { quantity?: EventOffsetQuantity }[]): boolean {
-  const first = positions[0]?.quantity;
-  let different = false;
-  for (const { quantity } of positions) {
-    if (quantity && quantity.minutes === undefined) return false;
-    if (quantity?.minutes !== first?.minutes || quantity?.bound !== first?.bound) different = true;
-  }
-  return different;
 }
 
 /** An unmarked whole number of days after an event measures the
