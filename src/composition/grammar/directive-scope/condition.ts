@@ -7,7 +7,7 @@ import {clinicalFindingPort,findingLayout,type Finding,type FindingFacet} from "
 import {literalSpelling} from "../../lexical-spelling";
 import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionAtomLexeme } from "../../../medication-condition";
-import { resolveSymptomDefinition, symptomVocabularySurfaces } from "../../../symptom-terminology";
+import { selectedSymptomDefinition, symptomVocabularySurfaces } from "../../../symptom-terminology";
 import {registeredGuardHeads} from "./guard-source";
 
 import {lexInput} from "../../../lexer/lex";
@@ -48,11 +48,15 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
   const entries:Entry[]=[];
   for(const key of keys){
     const tokens=lexInput(key).map(t=>t.lower);
-    const definition=resolveSymptomDefinition(key,catalog?.symptomMap,catalog?.prnReasonMap);
+    const match=selectedSymptomDefinition(key,catalog?.symptomMap,catalog?.prnReasonMap);
+    const definition=match?.definition;
     if(!tokens.length || !tokens.every(t=>!!t) || !definition)continue;
     const expr=medicationConditionAtomLexeme(key,language).expression;
     const state=expr?.kind==="predicate" && expr.value.kind==="state"?expr.value:undefined;
-    entries.push({tokens,surface:key,definition,known:!!state,state});
+    // Only the original stock dictionary declares its canonical name English.
+    // Do not treat a configured term or arbitrary Coding.display as an English label.
+    const wording=match?.stock&&definition.text?{en:definition.text,...definition.i18n}:definition.i18n;
+    entries.push({tokens,surface:key,definition:{...definition,i18n:wording},known:!!state,state});
   }
   const vocabulary=lexicalVocabulary<(typeof entries)[number],LexToken>(entries,s=>s.tokens,tokenText<LexToken>("lower"));
   const findingPort=boundedPort<FindingFacet,Finding>("directive-scope.registered-finding",{known,source},

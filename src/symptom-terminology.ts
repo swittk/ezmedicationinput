@@ -148,16 +148,15 @@ export function readDefaultSymptomDefinition(surface: string): Readonly<SymptomD
   return DEFAULT_SYMPTOM_DEFINITIONS[normalizeSymptomKey(surface)];
 }
 
-export function resolveSymptomDefinition(
-  surface: string,
-  ...customMaps: Array<Record<string, SymptomDefinition> | undefined>
-): SymptomDefinition | undefined {
-  for (const map of customMaps) {
-    const custom = resolveSymptomDefinitionFromMap(surface, map);
-    if (custom) return custom;
-  }
-  const definition = readDefaultSymptomDefinition(surface);
-  return definition ? cloneDefinition(definition) : undefined;
+/** The stock dictionary declares its canonical English names. A caller's
+ * surface or Coding.display has no implicit language or translation. */
+export function selectedSymptomDefinition(surface:string,...customMaps:Array<Record<string,SymptomDefinition>|undefined>):
+ {definition:SymptomDefinition;stock:boolean}|undefined {
+  for(const map of customMaps){const custom=resolveSymptomDefinitionFromMap(surface,map);if(custom)return {definition:custom,stock:false};}
+  const stock=readDefaultSymptomDefinition(surface);return stock?{definition:cloneDefinition(stock),stock:true}:undefined;
+}
+export function resolveSymptomDefinition(surface:string,...customMaps:Array<Record<string,SymptomDefinition>|undefined>):SymptomDefinition|undefined {
+  return selectedSymptomDefinition(surface,...customMaps)?.definition;
 }
 
 /** Internal immutable stock read view; public lookup APIs still return their copies. */

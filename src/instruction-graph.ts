@@ -43,7 +43,7 @@ import { resolveBodySiteAnatomyDefinition, routeHintFromAnatomy, withoutBodySite
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import {
   conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme,
-  medicationConditionLexicalFeatures, medicationGuardClauseBoundary
+  medicationConditionLexicalFeatures, medicationGuardClauseBoundary, medicationGuardLeadLexeme
 } from "./medication-condition";
 import { translatedQuantity, instructionDirectivePrefixCoversSource, matchesNativeNegatedWording, stockSiteObject, hasSelectedActionWording, timedRepeatObject, articleSelectsInstructionObject, selectedConditionalContinuation, instructionArgumentNeedsAuthoredDirections, instructionSiteRelation, instructionFrameMaterialRelation, instructionActionDefinitionForRealization, hasRelativeActivityRealization, conditionTimeSuffix, qualifiedConditionTime, realizeTimeArgument, typedClockWordingCovered, retainedTimeNeedsSpace, realizeArgumentRelationAlternatives, realizeDurationArgument, InstructionActionRealizationInput, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { realizeMedicationMeasurement, measurementComparisonSuffix } from "./measurement-wording";
@@ -3549,6 +3549,20 @@ export function instructionConditionRetainsAuthoredQualifier(
   // condition body can discharge the source wording of this relation.
   if (!("operator" in condition) && (!relation.conditionTiming ||
       (condition.measurement || !condition.span) && !relation.conditionTiming.span)) {
+    const span=relation.span,predicate=condition.span;
+    // An original guard marker may also be an ordinary temporal preposition.
+    // On a selected guard, its exact registered marker AND entire chosen
+    // atomic predicate can license translation; never use a partial noun,
+    // an intervening qualifier, or a conflicting imported relation kind.
+    if (span && predicate && !relation.conditionTiming && !condition.measurement && !condition.aspect &&
+        span.end===predicate.end && span.start<predicate.start &&
+        relation.text.length===span.end-span.start &&
+        relation.text.slice(predicate.start-span.start)===condition.text) {
+      const lead=medicationGuardLeadLexeme(relation.text,true,medicationConditionLexicalFeatures(sourceLocale),"prefix");
+      if (lead?.start===0 && lead.end<=predicate.start-span.start && !relation.text.slice(lead.end,predicate.start-span.start).trim() &&
+          (lead.marker==="unless"?AdviceRelation.Unless:AdviceRelation.If)===relation.kind &&
+          (lead.marker==="only-if")===!!relation.restrictive) return false;
+    }
     const body = conditionRelationBody(relation.text, relation.kind);
     return Boolean(body && !selectedConditionCoversBody(condition, body, sourceLocale));
   }

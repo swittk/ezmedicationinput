@@ -1,4 +1,6 @@
 import {it,expect} from "vitest";
+import {instructionConditionRetainsAuthoredQualifier} from "../../src/instruction-graph";
+import {AdviceRelation} from "../../src/types";
 import {parseSig,formatSig,importCanonicalCourse,calculateTotalUnits,nextDueDoses,toFhirR5Dosages} from "../../src";
 const start="2027-01-04T00:00:00Z",week={from:start,orderedAt:start,timeZone:"UTC",durationValue:7,durationUnit:"d" as const,eventClock:{MORN:"08:00",HS:"20:00"}};
 const wires=(p:ReturnType<typeof parseSig>)=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(v=>JSON.parse(JSON.stringify(v)));
@@ -32,5 +34,18 @@ it("keeps the authored exception on its chosen arm even when another independent
   const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations),a=rows.find(x=>x.amounts?.[0].quantity.value===1)!,b=rows.find(x=>x.amounts?.[0].quantity.value===2)!;
   expect(a.conditionTarget?.excludedWeekdays).toEqual(["mon"]);expect(b.conditionTarget).toBeUndefined();expect(b.predicate).toBeUndefined();
   for(const [m,want] of [[a,1],[b,14]] as const){const c=m.choice!;expect(c).toBeTruthy();const o={...week,dosage:w,alternativeChoices:{[c.groupId]:c.branchId},evaluateCondition:()=>false};expect(calculateTotalUnits(o).totalUnits).toBe(want);}
+ }
+});
+it("translates the original whole registered IF+finding, but not a different imported lead or a partial selected predicate",()=>{
+ const src="ห้ามกิน 3 เม็ดเมื่อเวียนศีรษะ. กิน 1 เม็ดตอนเที่ยง";
+ const x=parseSig(src),g=x.meta.canonical.course!.stages[0].administrations[0].syntax!.instructionGraph!,r=g.relations![0];
+ expect(instructionConditionRetainsAuthoredQualifier(r as Parameters<typeof instructionConditionRetainsAuthoredQualifier>[0],"th","en")).toBe(false);
+ const extra={...r,text:r.text+"ต่อเนื่อง",span:{start:r.span!.start,end:r.span!.end+"ต่อเนื่อง".length}};
+ const foreign={...r,kind:AdviceRelation.Unless};
+ for(const edge of [extra,foreign])expect(instructionConditionRetainsAuthoredQualifier(edge as Parameters<typeof instructionConditionRetainsAuthoredQualifier>[0],"th","en")).toBe(true);
+ for(const w of originals(src)){
+  const ms=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+  expect(ms.flatMap(m=>m.amounts?.map(a=>a.quantity.value)??[])).toEqual([1]);
+  expect(ms.flatMap(m=>m.syntax?.instructionGraph?.relations??[]).find(e=>e.kind==="if")?.condition).toMatchObject({coding:{code:"404640003"}});
  }
 });
