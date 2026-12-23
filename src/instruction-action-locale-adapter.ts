@@ -1996,6 +1996,11 @@ function actionTemporalAdjuncts(input: InstructionActionRealizationInput): strin
   return joinLocalizedTokens(input.locale, [time, localizeAdviceRelation(relation, input.locale) ?? relation, input.activity]);
 }
 
+function selectedAdjustmentReason(c:InstructionActionRealizationInput){
+  if(c.frame.predicate.lemma!=="adjust")return;
+  const arg=c.frame.args.find(a=>a.role===AdviceArgumentRole.Object && !!a.coding);
+  return arg && (localizedValue(arg.i18n,c.locale) ?? localizedValue(arg.coding?.i18n,c.locale) ?? arg.coding?.display ?? c.translateArgumentConcept(arg));
+}
 function renderEnglish(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
   switch (realizer) {
     case "source-faithful": {
@@ -2003,7 +2008,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
         const text = c.frame.sourceText.trim();
         return text ? text.charAt(0).toUpperCase() + text.slice(1) : c.label;
       }
-      return "Adjust use according to symptoms";
+      const basis=selectedAdjustmentReason(c);return basis ? "Adjust according to "+basis : "Adjust use according to symptoms";
     }
     case "container-activity": {
       const container = c.container ?? c.theme;
@@ -2212,8 +2217,9 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
 
 function renderThai(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput & SelectedTimeInput): string | undefined {
   switch (realizer) {
-    case "source-faithful":
-      return /[\u0E00-\u0E7F]/u.test(c.frame.sourceText) ? c.frame.sourceText.trim() : "ปรับการใช้ตามอาการ";
+    case "source-faithful": {
+      const basis=selectedAdjustmentReason(c);return /[\u0E00-\u0E7F]/u.test(c.frame.sourceText) ? c.frame.sourceText.trim() : basis ? "ปรับตามอาการ"+basis : "ปรับการใช้ตามอาการ";
+    }
     case "container-activity": {
       const container = c.container ?? c.theme;
       const relation = c.frame.relation
@@ -2538,6 +2544,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const relationTarget = c.activity ?? c.time;
     const prefix = c.modalityText ? c.modalityText + " not " :
       (c.frame.modality && EN_NEGATED_MODALITY_PREFIX[c.frame.modality]) ?? "Do not ";
+    const basis=selectedAdjustmentReason(c);if(basis)return prefix+"adjust according to "+basis;
     const selectedWording = hasSelectedActionWording(c.frame, c.locale);
     // An authored "avoid" governs a gerund operand ("avoid driving or
     // operating machinery"); a finite "Do not operating" is not English.
@@ -2844,6 +2851,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const prefix = c.modalityText
       ? c.frame.modality === AdviceModality.Must ? c.modalityText + "ไม่" : "ไม่" + c.modalityText
       : thaiNegatedModalityPrefix(c.frame);
+    const basis=selectedAdjustmentReason(c);if(basis)return prefix+"ปรับตามอาการ"+basis;
     if (completeAction) return prefix + completeAction;
     const objectRelation = object ? selectedActionSiteRelation(c.frame) : undefined;
     if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {
