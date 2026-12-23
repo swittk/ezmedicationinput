@@ -2429,11 +2429,27 @@ function combineEventLeftWithClinicalRight(
             l.kind === "head" && l.heads.length === 1) {
           const other = !args.length && method?.supportVerb
             ? context.clinicalCache.supportActivities?.get(right)?.synsem.cont.eventSyntax : undefined;
-          const reference = args.length === 1 && completed === action
-            ? context.clinicalCache.referenceActivities?.get(action) : undefined;
-          const equivalent = other?.kind === "nominal" ? other.nominal :
-            reference?.span.start === left.span.start && reference.span.end === right.span.end
-              ? reference.synsem.cont.eventSelections?.[0].daughters[0].nominal : undefined;
+          let equivalent = other?.kind === "nominal" ? other.nominal : undefined;
+          const theme = args.length === 1 && completed === action ? args[0] : undefined;
+          const route = right.synsem.head.route;
+          if (!equivalent && theme?.role === AdviceArgumentRole.Theme && theme.conceptId && theme.span &&
+              !theme.quantity && !theme.relation && !action.polarity && !action.modality &&
+              (directive?.activityForm === "nonfinite" || method?.supportVerb && method.doseReference?.argument === theme) &&
+              lexicalHead && lexicalHead.end <= theme.span.start && theme.span.end === range.end &&
+              (!route || !route.sourceRanges && !route.productFormKey && route.sourceRange?.start === lexicalHead.start &&
+                route.sourceRange.end === lexicalHead.end) && !right.synsem.head.schedule && !right.synsem.valence.site &&
+              !right.synsem.valence.prn && !right.synsem.valence.instructionCondition && !right.synsem.valence.instructionConditionAntecedents?.length) {
+            // Read the coextensive registered lexical daughter itself. The
+            // enclosing Action's polarity cannot decide whether it exists.
+            for (const word of context.clinicalCache.eventDaughters?.words[right.span.start] ?? []) {
+              const source = word.synsem.cont.eventSyntax;
+              if (word.span.end !== right.span.end || source?.kind !== "nominal" ||
+                  source.nominal.kind !== "activity" || source.nominal.actionSynsem ||
+                  !source.nominal.temporalActivity || eventNominalValence(context, l.heads, source.nominal) !== "complement") continue;
+              if (equivalent) { equivalent = undefined; break; }
+              equivalent = source.nominal;
+            }
+          }
           const governor = l.heads[0];
           if (equivalent && (governor.relation === "before" || governor.relation === "after") &&
               !governor.quantity && !governor.cadence && !governor.recurring && !governor.unresolved &&
@@ -3416,11 +3432,8 @@ function eventEquations(context: HpsgClauseContext) {
       if (!left) {
         if (!syntax) {
           const support = cache.supportActivities?.get(sign);
-          const action = s.valence.instructionActions?.[0];
-          const reference = action && cache.referenceActivities?.get(action);
-          if (support || reference) return (states ??= new NativePortIndex()).intern([{ kind: "nominal", origin: key },
-            support ? { kind: "nominal", origin: support } : { kind: "absent" },
-            reference ? { kind: "nominal", origin: reference } : { kind: "absent" }]);
+          if (support) return (states ??= new NativePortIndex()).intern([
+            { kind: "nominal", origin: key }, { kind: "nominal", origin: support }]);
         } else if (syntax.kind === "tail" && cache.accompanimentCounts) {
           const parts = asComplements(syntax.daughter);
           if (parts?.length === 1 && cache.accompanimentCounts.has(parts[0].nominal))

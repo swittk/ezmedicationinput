@@ -3009,39 +3009,6 @@ function bindCalendarArguments(
   }
 }
 
-/** A closed prohibition can take a lexical Activity which realizes
- * the entire support verb and its product. Keep a fronted condition,
- * a free material and a separately selected recipient independent. */
-function bindReferenceActivity(context: HpsgClauseContext, starts: LexicalBoundaries, at: number) {
-  const row = starts[at];
-  const head = row?.find(d => d.sign?.type === "event-head-sign")?.sign;
-  if (!head || !row) return;
-  let nouns: Map<number, HpsgSign | null> | undefined;
-  for (const { sign } of row) {
-    const activity = selectedActivity(head, sign);
-    if (!activity?.nominal.temporalActivity || activity.event.owner || !activity.event.timing ||
-        activity.event.representation !== "instruction" || activity.nominal.actionSynsem ||
-        activity.nominal.specificity !== 3 || activity.nominal.argument?.span) continue;
-    const end = activity.phrase.span.end;
-    nouns ??= new Map();
-    nouns.set(end, nouns.has(end) ? null : activity.phrase);
-  }
-  if (!nouns) return;
-  for (const { sign } of starts[head.span.end] ?? []) {
-    if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) continue;
-    const noun = nouns.get(sign.span.end), method = sign.synsem.head.method;
-    if (!noun || !method?.supportVerb || !method.sourceRange || method.procedureHead ||
-        !method.doseReference || method.doseReference.unit) continue;
-    const { frame, argument } = method.doseReference;
-    if (frame.args.length !== 1 || frame.args[0] !== argument || frame.polarity || frame.modality ||
-        argument.role !== AdviceArgumentRole.Theme || !argument.span || !argument.conceptId ||
-        argument.quantity || argument.relation || method.sourceRange.end > argument.span.start ||
-        frame.span.start !== sign.tokens[0].sourceStart || frame.span.end !== argument.span.end ||
-        argument.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) continue;
-    (context.clinicalCache.referenceActivities ??= new Map()).set(frame, noun);
-  }
-}
-
 /** A support head and an activity noun must cover exactly the same
  * lexical occurrence. Join by coding within that span. Multiple matching
  * codes on one reading still select that reading, but two matching
@@ -27440,12 +27407,12 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
         const scoped = source && adjacent(source, target);
         if (!scoped || !closedScopedInstruction(scoped)) return;
         const condition = scoped.synsem.valence.instructionConditionAntecedents?.[0], bound = condition?.frames?.[0];
-        const owner = target.synsem.valence.instructionActions![0], event = target.synsem.cont.eventSelections![0];
+        const owner = target.synsem.valence.instructionActions![0], event = target.synsem.cont.eventSelections?.[0];
         const actions = scoped.synsem.valence.instructionActions!, refreshed = selectedActionOccurrences(actions);
         if (condition?.predicate !== guard.synsem.valence.instructionCondition?.predicate || !bound ||
             !selectedActionDescendsFrom(bound, owner) || bound.args.length !== owner.args.length ||
             !bound.args.every((arg, i) => arg === owner.args[i]) ||
-            !scoped.synsem.cont.eventSelections?.some(e => e.source === event.source && e.arguments?.[0] === event.arguments?.[0] &&
+            event && !scoped.synsem.cont.eventSelections?.some(e => e.source === event.source && e.arguments?.[0] === event.arguments?.[0] &&
               e.owner && refreshed.current(e.owner) === actions[0])) return;
         return scoped;
       }, marker);
@@ -40182,8 +40149,6 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     let seenIndication = false;
     for (let end = 1; end < starts.length; end++) {
       const boundary = ends[end];
-      if (boundary?.some(({ sign }) => sign && sign.synsem.valence.instructionActions?.[0]?.polarity ===
-          AdvicePolarity.Negate && completeWarning(sign, end))) bindReferenceActivity(context, starts, end);
       if (!seenIndication && boundary?.length === 1 && boundary[0].sign?.type === "prn-sign") {
         seenIndication = true;
         const link = soleSequenceLink(starts[end]);

@@ -47,8 +47,11 @@ describe("independent consultation timing", () => {
     const wires = (p: ReturnType<typeof parseSig>) => [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)];
     const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
       timeZone: "UTC", durationValue: 2, durationUnit: "d" as const, limit: 2 };
-    for (const [source, guard, doses] of [
+    for (const [source, guard, doses, relation = "before", conceptId = "use"] of [
       ["Consult your doctor before use.", false, 0],
+      ["Consult your doctor before taking the medication.", false, 0, "before", "medication-administration"],
+      ["Take 1 tablet at bedtime. Consult your doctor before taking the medication.", false, 2, "before", "medication-administration"],
+      ["Consult your doctor after taking medicine. Take 1 tablet at bedtime.", false, 2, "after", "medication-administration"],
       ["Consult your doctor before use. Take 1 tablet every morning.", false, 2],
       ["Take 1 tablet every morning. Consult doctor before use.", false, 2],
       ["Take 1 tablet orally once daily at bedtime. หากตั้งครรภ์หรือสงสัยว่าตั้งครรภ์ ให้ปรึกษาแพทย์ก่อนใช้ยา.", true, 2]
@@ -69,12 +72,14 @@ describe("independent consultation timing", () => {
           found = true;
           if (source.includes("your doctor")) expect(graph.actions[index].args).toContainEqual(
             expect.objectContaining({ role: "object", coding: expect.objectContaining({ code: "158965000" }) }));
-          expect(graph.actions[index].args).toContainEqual(expect.objectContaining({ role: "activity", relation: "before", conceptId: "use" }));
+          expect(graph.actions[index].args).toContainEqual(expect.objectContaining({ role: "activity", relation, conceptId }));
           expect(graph.relations?.some(relation => relation.kind === "if" && relation.toActionIndex === index) ?? false).toBe(guard);
         }
         expect(found).toBe(true);
         expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(doses);
-        expect(nextDueDoses(dosage, query)).toHaveLength(doses);
+        const due = nextDueDoses(dosage, query);
+        expect(due).toHaveLength(doses);
+        if (source.includes("at bedtime")) expect(due.every(iso => iso.slice(11, 16) === "22:00")).toBe(true);
       }
     }
   });

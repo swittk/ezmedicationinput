@@ -244,8 +244,6 @@ export interface HpsgClauseContext extends HpsgChartContext {
     boundTemporalFragments?: Set<HpsgSign>;
     /** Unique intrinsic temporal noun for this actual unqualified support Method. */
     supportActivities?: Map<HpsgSign, HpsgSign | null>;
-    /** Temporal noun of the complete support head and its selected object. */
-    referenceActivities?: Map<AdviceFrame, HpsgSign>;
     /** Exact temporal heads whose Activity has a selected governed argument. */
     activityComplements?: Map<HpsgSign, HpsgSign>;
     /** Admitted coordination of the same locally governed temporal endpoint. */

@@ -417,8 +417,12 @@ export function closedGovernedActivitySeries(synsem: HpsgSynsem): AdviceFrame | 
       (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After));
   let duration = false;
   for (const arg of frame.args) {
-    if (!arg.span || arg.span.start < end || arg.span.end <= arg.span.start ||
-        arg.medicationReferenceI18n || arg.administrationSiteReference) return;
+    if (!arg.span || arg.span.end <= arg.span.start || arg.medicationReferenceI18n || arg.administrationSiteReference) return;
+    // A multiword or compound lexical head can include the start of its
+    // own coded direct Object. No later or re-assigned argument can overlap.
+    if (arg.span.start < end && !(arg === frame.args[0] && arg === origin.args[0] &&
+        arg.role === AdviceArgumentRole.Object && arg.conceptId && !arg.relation && !arg.quantity &&
+        arg.span.start >= directive.head.start && arg.span.end >= directive.head.end)) return;
     if (arg.role === AdviceArgumentRole.Activity && arg.relation) {
       activity = true;
     } else if (lexicalTime && origin.args.indexOf(arg) >= 0 &&
@@ -441,7 +445,7 @@ export function closedGovernedActivitySeries(synsem: HpsgSynsem): AdviceFrame | 
     frame.args.every(arg => origin.args.indexOf(arg) >= 0);
   if (end === frame.span.end && lexicalTime && exact && !activity && (!nonActivity || material || duration)) return frame;
   if (end === frame.span.end && activity && !lexicalTime && frame.args.length > 1 &&
-      (!nonActivity || material && procedureWithoutSelectedDose(frame, definition) && exact &&
+      (!nonActivity || procedureWithoutSelectedDose(frame, definition) && exact &&
       frame.args.some(arg => arg.role === AdviceArgumentRole.Activity &&
         (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After)))) return frame;
 }
@@ -525,9 +529,12 @@ export function closedFiniteProcedureActivity(sign: HpsgSign, offset = 0): boole
       valence.instructionWithholding?.length || valence.instructionReferences?.length || nonlocal?.scopeRequirements?.length ||
       head.dose || head.method || head.route || valence.site || !finiteUndosedActivityHead(f) ||
       f.span.start !== sign.tokens[offset]?.sourceStart ||
-      f.span.end !== sign.tokens[sign.tokens.length - 1]?.sourceEnd ||
-      !onlyProcedureActivityEvents(sign) || !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return false;
-  const event = cont.eventSelections?.[0];
+      !closedProcedureSourceEnd(sign, f) || sign.warnings?.length ||
+      !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return false;
+  if (!cont.eventSelections?.length)
+    return closedGovernedActivitySeries(sign.synsem) === f && f.args.some(arg => arg.role === AdviceArgumentRole.Activity);
+  if (!onlyProcedureActivityEvents(sign)) return false;
+  const event = cont.eventSelections[0];
   if (!event || cont.eventSelections?.length !== 1 || !event.arguments || event.owner !== f ||
       event.administration || event.inheritedAdministration || event.condition ||
       event.daughters.some(d => d.unresolved || d.nominal.actionSynsem?.head.dose) || !selectedEventBindingClosed(f, event)) return false;
