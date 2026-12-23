@@ -1,5 +1,5 @@
 import {eventGrammar,bareEvent,governedEvent} from "./events";
-import {originalFact} from "../../original-source";
+import {originalTimeWord} from "./word-ports";
 import {publishMeasuredMember} from "../program/completion";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRight} from "../../bounded";
 import {agree,is,type Lexeme} from "../../kernel";
@@ -7,7 +7,6 @@ import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
 import type {CompositionMember} from "../../domain";
 import {measuredMemberPort,negativeLicense,ownerOccurrence,flag,type MeasuredFrontier} from "../action/certified";
-import {sourceOf} from "../action/head-source";
 import type {Source as SourceOf} from "../action/terms";
 import {normalizeTokenLower,parseClockToken,MERIDIEM_TOKENS,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
 import {mapFrequencyAdverb,buildPeriodScheduleFeature,EVERY_INTERVAL_TOKENS,FREQUENCY_SIMPLE_WORDS,FREQUENCY_TIMES_WORDS} from "../../../hpsg/timing-lexicon";
@@ -29,17 +28,50 @@ interface Period{readonly kind:"period"; readonly precision:"point"|"range"}
 const precision=oneOf("point","range");
 interface NumberValue{readonly n:number;readonly high?:number;readonly source:SourceOf}
 interface PeriodValue{readonly unit:FhirPeriodUnit;readonly source:SourceOf}
-const finiteTime=boundedPort<TF,TimeValue>("time.lexical-position",{kind:kinds},{lexical:"unit"});
 const position=boundedPort<TF,TimeValue>("time.intrinsic-position",{kind:kinds});
-const hour=boundedPort<Single,SourceOf>("time.twelve-hour-operand",{original:yes},{lexical:"unit"});
-const meridiem=boundedPort<Single,SourceOf>("time.meridiem",{original:yes},{lexical:"unit"});
-const governor=boundedPort<TF,SourceOf>("time.position-governor",{kind:kinds},{lexical:"unit"});
-const barePeriod=boundedPort<Period,TimeValue>("time.lexical-period",{kind:period,precision},{lexical:"unit"});
-const unit=boundedPort<Single,PeriodValue>("time.unit-nominal",{original:yes},{lexical:"unit"});
-const number=boundedPort<Pick<Period,"precision">,NumberValue>("time.positive-cardinal",{precision},{lexical:"unit"});
-const every=boundedPort<Single,SourceOf>("time.period-governor",{original:yes},{lexical:"unit"});
-const times=boundedPort<Single,SourceOf>("time.frequency-classifier",{original:yes},{lexical:"unit"});
-const exactCount=boundedPort<Single,NumberValue>("time.simple-frequency",{original:yes},{lexical:"unit"});
+const governor=boundedPort<TF,SourceOf>("time.position-governor",{kind:kinds});
+const singleton={original:true as const};
+const identity=(_row:true,s:SourceOf)=>({facet:singleton,value:s});
+const clockSource=originalTimeWord<TF,TimeValue,string>("time.original-clock",{kind:kinds},t=>{
+ const p=parseClockToken(t);return p?.tokens.length===1?p.value:undefined;
+},(v,s)=>({facet:{kind:"clock"},value:time(s,{timeOfDay:[v]},v)}));
+const weekdaySource=originalTimeWord<TF,TimeValue,NonNullable<ReturnType<typeof getDayOfWeekMeaning>>>("time.original-weekday",{kind:kinds},
+ t=>{const d=getDayOfWeekMeaning(t);return d?.length?d:undefined;},(v,s)=>({facet:{kind:"weekday"},value:time(s,{dayOfWeek:v})}));
+const cadenceSource=originalTimeWord<TF,TimeValue,HpsgScheduleFeature>("time.original-abbreviation",{kind:kinds},t=>{
+ const w=normalizeTokenLower(t),d=t.annotations?.timingAbbreviation??TIMING_ABBREVIATIONS[w];
+ if(!d||mapFrequencyAdverb(w)||compactIntervalParts(w)||EVENT_TIMING_TOKENS[w]&&d.frequency===undefined&&d.period===undefined)return;
+ return {frequency:d.frequency,frequencyMax:d.frequencyMax,period:d.period,periodUnit:d.periodUnit,when:d.when,timingCode:d.code};
+},(v,s)=>({facet:{kind:"cadence"},value:time(s,v)}));
+const hourSource=originalTimeWord<Single,SourceOf,true>("time.twelve-hour-operand",{original:yes},t=>{
+ const p=parseClockToken(t),w=normalizeTokenLower(t),h=p?Number(p.value.slice(0,2)):t.value;
+ return h!==undefined&&h>=1&&h<=12&&(p?!p.explicitMeridiem:/^[0-9]{1,2}$/.test(w)&&!t.derived)?true:undefined;
+},identity);
+const meridiemSource=originalTimeWord<Single,SourceOf,true>("time.meridiem",{original:yes},t=>MERIDIEM_TOKENS.has(normalizeTokenLower(t))?true:undefined,identity);
+const governors=(["clock","event","weekday"] as const).map(kind=>originalTimeWord<TF,SourceOf,true>("time.governor."+kind,{kind:kinds},t=>{
+ const w=normalizeTokenLower(t),clk=CLOCK_LEAD_TOKENS.has(w),rel=resolveActionRelationSurface(w);
+ const eligible=kind==="clock"?clk:kind==="weekday"?rel===AdviceRelation.In||rel===AdviceRelation.On:
+  clk||EVENT_PREPOSITIONS.has(w)&&rel!==AdviceRelation.Before&&rel!==AdviceRelation.After&&rel!==AdviceRelation.With;
+ return eligible?true:undefined;
+},(_v,s)=>({facet:{kind},value:s})));
+const periodSource=originalTimeWord<Period,TimeValue,HpsgScheduleFeature>("time.lexical-period",{kind:period,precision},t=>{
+ const w=normalizeTokenLower(t),a=mapFrequencyAdverb(w);if(a)return buildPeriodScheduleFeature(1,a);
+ const c=compactIntervalParts(w),u=c&&mapIntervalUnit(c.unitSurface);return c&&u?interval(c.period,u,c.periodMax):undefined;
+},(v,s)=>({facet:{kind:"period",precision:v.periodMax!==undefined?"range":"point"},value:time(s,v)}));
+const unitSource=originalTimeWord<Single,PeriodValue,FhirPeriodUnit>("time.unit-nominal",{original:yes},t=>mapIntervalUnit(normalizeTokenLower(t)),
+ (unit,source)=>({facet:singleton,value:{unit,source}}));
+type Numeric=Pick<NumberValue,"n"|"high">;
+const numberSource=originalTimeWord<Pick<Period,"precision">,NumberValue,Numeric>("time.positive-cardinal",{precision},t=>{
+ const n=exactCountCardinalValue(t);if(n)return {n};
+ if(t.low!==undefined&&t.low>0&&t.high!==undefined&&t.high>=t.low)return {n:t.low,high:t.high};
+},(v,source)=>({facet:{precision:v.high===undefined?"point":"range"},value:{...v,source}}));
+const everySource=originalTimeWord<Single,SourceOf,true>("time.period-governor",{original:yes},t=>EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(t))?true:undefined,identity);
+const timesSource=originalTimeWord<Single,SourceOf,true>("time.frequency-classifier",{original:yes},t=>FREQUENCY_TIMES_WORDS.has(normalizeTokenLower(t))?true:undefined,identity);
+const exactSource=originalTimeWord<Single,NumberValue,number>("time.simple-frequency",{original:yes},t=>FREQUENCY_SIMPLE_WORDS[normalizeTokenLower(t)]||undefined,
+ (n,source)=>({facet:singleton,value:{n,source}}));
+const positions=[clockSource,weekdaySource,cadenceSource];
+const sources=[...positions,hourSource,meridiemSource,...governors,periodSource,unitSource,numberSource,everySource,timesSource,exactSource];
+const hour=hourSource.port,meridiem=meridiemSource.port,barePeriod=periodSource.port,unit=unitSource.port,number=numberSource.port,
+ every=everySource.port,times=timesSource.port,exactCount=exactSource.port;
 const measuredDuration=boundedPort<Pick<Period,"precision">,TimeValue>("time.measured-period",{precision});
 const count=boundedPort<Single,NumberValue>("time.frequency-numerator",{original:yes});
 export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:period,precision});
@@ -64,47 +96,17 @@ function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
  const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule};
 }
 export function certifiedTimeReceipts(ctx:CompositionSourceContext):Lexeme<any>[]{
- const out:Lexeme<any>[]=[...eventGrammar.lexicalReceipts(ctx)],src=sourceOf(ctx),{tokens,limit}=ctx;const single={original:true as const};
- for(let i=0;i<limit;i++){
-  const t=tokens[i],w=normalizeTokenLower(t),s=src("time-vocabulary",i,i+1);
-  const point=parseClockToken(t),event=EVENT_TIMING_TOKENS[w],weekday=getDayOfWeekMeaning(t);
-  // Only matching whole registered forms are emitted. Wider vocabulary forms
-  // require the declared lexical maximum, not a truncated point or clipped daypart.
-  const h=point ? Number(point.value.slice(0,2)) : t.value;
-  if(h!==undefined && h>=1 && h<=12 && (point ? !point.explicitMeridiem : /^[0-9]{1,2}$/.test(w) && !t.derived))
-    out.push(originalFact(ctx,hour,i,i+1,single,t,s));
-  if(MERIDIEM_TOKENS.has(w))out.push(originalFact(ctx,meridiem,i,i+1,single,t,s));
-  if(point?.tokens.length===1)out.push(originalFact(ctx,finiteTime,i,i+1,{kind:"clock"},t,time(s,{timeOfDay:[point.value]},point.value)));
-  if(weekday?.length)out.push(originalFact(ctx,finiteTime,i,i+1,{kind:"weekday"},t,time(s,{dayOfWeek:weekday})));
-  const adv=mapFrequencyAdverb(w),compact=compactIntervalParts(w),periodUnit=compact && mapIntervalUnit(compact.unitSurface);
-  if(adv || compact && periodUnit)out.push(originalFact(ctx,barePeriod,i,i+1,{kind:"period",precision:!adv&&compact?.periodMax!==undefined?"range":"point"},t,
-    time(s,adv?buildPeriodScheduleFeature(1,adv):interval(compact!.period,periodUnit!,compact!.periodMax))));
-  const timing=t.annotations?.timingAbbreviation??TIMING_ABBREVIATIONS[w];
-  if(timing && !adv && !compact && (!event || timing.frequency!==undefined || timing.period!==undefined))
-   out.push(originalFact(ctx,finiteTime,i,i+1,{kind:"cadence"},t,time(s,{frequency:timing.frequency,frequencyMax:timing.frequencyMax,
-     period:timing.period,periodUnit:timing.periodUnit,when:timing.when,timingCode:timing.code})));
-  const rel=resolveActionRelationSurface(w),clk=CLOCK_LEAD_TOKENS.has(w);
-  if(clk)out.push(originalFact(ctx,governor,i,i+1,{kind:"clock"},t,s));
-  if(clk || EVENT_PREPOSITIONS.has(w) && rel!==AdviceRelation.Before && rel!==AdviceRelation.After && rel!==AdviceRelation.With)
-    out.push(originalFact(ctx,governor,i,i+1,{kind:"event"},t,s));
-  if(rel===AdviceRelation.In||rel===AdviceRelation.On)out.push(originalFact(ctx,governor,i,i+1,{kind:"weekday"},t,s));
-  const per=mapIntervalUnit(w),n=exactCountCardinalValue(t),simple=FREQUENCY_SIMPLE_WORDS[w];
-  if(per)out.push(originalFact(ctx,unit,i,i+1,single,t,{unit:per,source:s}));
-  if(n && n>0)out.push(originalFact(ctx,number,i,i+1,{precision:"point"},t,{n,source:s}));
-  else if(t.low!==undefined&&t.low>0&&t.high!==undefined&&t.high>=t.low)
-   out.push(originalFact(ctx,number,i,i+1,{precision:"range"},t,{n:t.low,high:t.high,source:s}));
-  if(simple)out.push(originalFact(ctx,exactCount,i,i+1,single,t,{n:simple,source:s}));
-  if(EVERY_INTERVAL_TOKENS.has(w))out.push(originalFact(ctx,every,i,i+1,single,t,s));
-  if(FREQUENCY_TIMES_WORDS.has(w))out.push(originalFact(ctx,times,i,i+1,single,t,s));
- }
+ const out=[...eventGrammar.lexicalReceipts(ctx)];
+ for(let i=0;i<ctx.limit;i++)for(const source of sources)source.emit(ctx,i,out);
  return out;
 }
 export const certifiedTemporalGrammar:GrammarFamily={
- lexicalPorts:[...eventGrammar.lexicalPorts,finiteTime,hour,meridiem,governor,barePeriod,unit,number,every,times,exactCount],lexicalReceipts:certifiedTimeReceipts,
+ lexicalPorts:[...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],lexicalReceipts:certifiedTimeReceipts,
  phraseRules:[...eventGrammar.phraseRules,publishMeasuredMember(timedMeasuredMemberPort),
   deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,assign:{kind:literal("event")},realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.related-event",input:governedEvent,out:certifiedTimePort,assign:{kind:literal("event")},realize:(_f,t)=>t.value}),
-  deriveUnary({id:"time.original-position",input:finiteTime,out:position,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value}),
+  ...positions.map(s=>deriveUnary({id:"time.position/"+s.port.id,input:s.port,out:position,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value})),
+  ...governors.map(s=>deriveUnary({id:"time.governor/"+s.port.id,input:s.port,out:governor,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value})),
   deriveBinary({id:"time.clock-meridiem",left:hour,right:meridiem,out:position,assign:{kind:literal("clock")},
    realize:(_f,h,m)=>{const c=parseClockToken(h.value.first,m.value.first)!;return time(combined(h.value,m.value),{timeOfDay:[c.value]},c.value);}}),
   deriveUnary({id:"time.selected-bare-position",input:position,out:certifiedTimePort,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value}),
