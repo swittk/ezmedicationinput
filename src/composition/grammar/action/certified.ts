@@ -29,6 +29,10 @@ export * from "./certified-ports";
  * offer their lexical valences, not proposed sentence ownerships. The original
  * entities stay in the sealed payload. No raw text, accumulating argument list,
  * or unique head/amount IDs flow through Cartesian chart buckets. */
+function measuredQuantity(pending:boolean){return selectOcularCompatible({id:"action.discharge-measured-quantity"+(pending?"/pending-runtime":""),left:actionSlots,right:quantifiedNominal,out:actionSlots,
+      leftRequires:[isOneOf(slot(actionSlots,"use"),"medication","dependent-medication","route-dependent"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedRuntime"),pending)],rightRequires:pending?[is(slot(quantifiedNominal,"runtime"),true)]:[],
+      assign:{...forwardSlots(),ocularPermit:finiteMeet("ocularPermit","ocularPermit",false,true),selectedAmount:literal(true),basis:fromRight("basis"),carrierRuntime:finiteMeet("carrierRuntime","runtime",false,true)},
+      selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")});}
 const stockHeads=actionHeadVocabulary();
 function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase,material=materialGrammar(),theme=medicationTheme(),manner=mannerGrammar(),activities=originalActivity()):GrammarFamily{return {
   configured:{catalogKeys:["instructionActionMap","routeMap","instructionConceptMap"],using:(options:ParseOptions)=>family(options.instructionActionMap?actionHeadVocabulary(options):stockHeads,options.routeMap?routePhrasePort(options.routeMap):routePhrase,options.instructionConceptMap?materialGrammar(options):material,options.instructionConceptMap?medicationTheme(options):theme,options.instructionActionMap||options.instructionConceptMap?mannerGrammar(options):manner,options.instructionConceptMap?originalActivity(options):activities)},
@@ -51,10 +55,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
       assign:{ocularPermit:fromRight("ocularPermit"),quantity:fromRight("quantity"),basis:fromRight("basis"),runtime:fromRight("runtime")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
       assign:freshActionSlots(),selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
-    ...([false,true] as const).flatMap(pending=>selectOcularCompatible({id:"action.discharge-measured-quantity"+(pending?"/pending-runtime":""),left:actionSlots,right:quantifiedNominal,out:actionSlots,
-      leftRequires:[isOneOf(slot(actionSlots,"use"),"medication","dependent-medication","route-dependent"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedRuntime"),pending)],rightRequires:pending?[is(slot(quantifiedNominal,"runtime"),true)]:[],
-      assign:{...forwardSlots(),ocularPermit:finiteMeet("ocularPermit","ocularPermit",false,true),selectedAmount:literal(true),basis:fromRight("basis"),carrierRuntime:finiteMeet("carrierRuntime","runtime",false,true)},
-      selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")})),
+    ...measuredQuantity(false),...measuredQuantity(true),
     // In this word order the licensed unit belongs to the actual original
     // selected recipient, not to the count noun or a neighboring administration.
     deriveBinary({id:"action.discharge-classified-recipient-count",left:actionSlots,right:occurrenceCount,out:actionSlots,
