@@ -2,6 +2,7 @@ import { compileGrammar, type Grammar, type Lexeme } from "./kernel";
 import type { HpsgClauseContext } from "../hpsg/rule-context";
 import { actionLexicalPorts, actionLexicalReceipts, actionRules } from "./grammar/action";
 import { actionMember } from "./grammar/action/member";
+import { directiveScopeLexicalPorts, directiveScopeLexicalReceipts, directiveScopeRules } from "./grammar/directive-scope";
 import { temporalLexicalPorts, temporalLexicalReceipts, temporalRules } from "./grammar/temporal";
 import { markerLexicalReceipts, programLexicalPorts, programRules } from "./grammar/program";
 
@@ -14,6 +15,7 @@ export interface GrammarFamily {
 }
 const families: readonly GrammarFamily[] = [
   { lexicalPorts: actionLexicalPorts, lexicalReceipts: actionLexicalReceipts, phraseRules: [...actionRules, actionMember] },
+  { lexicalPorts: directiveScopeLexicalPorts, lexicalReceipts: directiveScopeLexicalReceipts, phraseRules: directiveScopeRules },
   { lexicalPorts: temporalLexicalPorts, lexicalReceipts: temporalLexicalReceipts, phraseRules: temporalRules },
   { lexicalPorts: programLexicalPorts, lexicalReceipts: markerLexicalReceipts, phraseRules: programRules }
 ];
