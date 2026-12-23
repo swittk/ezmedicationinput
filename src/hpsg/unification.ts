@@ -1,3 +1,4 @@
+import { getDoseUnitKind } from "../unit-lexicon";
 import type { HpsgSiteCoordinationWording } from "./signature";
 import {
   preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom
@@ -9024,6 +9025,8 @@ export function unifySynsem(
       d.frame.span.end <= rightRoute.sourceRange!.start && selectedActionOwnsMethod(d.frame, leftMethod));
   // An oral hint carried only by the verb yields to a selected Site
   // or a separately authored Route. Retain matching lexical sources.
+  // A stock Site anchor alone is ambiguous. A terminal abbreviation
+  // with a device dose has no following prepositional complement.
   const yieldsToRoute = (verb: HpsgRouteFeature | undefined, other: HpsgRouteFeature | undefined,
     site: HpsgSiteFeature | undefined, otherMethod: HpsgMethodFeature | undefined) =>
     verb?.code === RouteCode["Oral route"] && !verb.sourceRanges && !!other && !!method?.sourceRange &&
@@ -9031,6 +9034,7 @@ export function unifySynsem(
     (other.code === site?.routeHint ||
       !otherMethod && !site && method.headClass === "administration" && verb.attachmentClass !== "procedure" &&
       other.attachmentClass !== "procedure" && !other.productFormKey && other.code !== verb.code &&
+      (!other.ambiguousAnchor || other.ambiguousAnchor === "terminal" && getDoseUnitKind(dose?.unit) === "device_actuation") &&
       !!other.sourceRange && (other.sourceRange.start >= verb.sourceRange.end || other.sourceRange.end <= verb.sourceRange.start));
   let route = yieldsToRoute(leftRoute, rightRoute, rightRouteSite, rightMethod) ? rightRoute
     : yieldsToRoute(rightRoute, leftRoute, leftRouteSite, leftMethod) ? leftRoute

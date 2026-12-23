@@ -926,7 +926,9 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
           head: {
             route: {
               code: route.code,
-              text: route.text
+              text: route.text,
+              ...(span === 1 && !customCode && SITE_ANCHORS.has(normalized)
+                ? { ambiguousAnchor: end === tokens.length ? "terminal" as const : "internal" as const } : {})
             }
           },
           valence: {},
