@@ -1443,12 +1443,16 @@ function finalizeInstructionGraph(
 
 /** Explicit action precedence shared by technique selection and realization.
  * After reverses the relation endpoints; unrelated actions keep source order. */
-function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
+function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph, primary?: CanonicalSigClause) {
   let edges: Map<number, number[]> | undefined;
   let primaryOrders: Map<number, number> | undefined;
   let primaryRelations: Set<CanonicalInstructionRelation> | undefined;
   let primaryHasAction: boolean | undefined;
   let differsFromSource = false;
+  // A dose guard, PRN, or local conditional needs its own emission slot
+  // beside the reference before these nodes can move as one phrase.
+  const unqualified = primary && !primary.prn?.enabled && !primary.clinicalAdjuncts?.condition &&
+    !graph.relations?.some(link => link.condition);
   for (const relation of graph.relations ?? []) {
     if (relation.kind !== AdviceRelation.After && relation.kind !== AdviceRelation.Before &&
         relation.kind !== AdviceRelation.Then) continue;
@@ -1466,7 +1470,7 @@ function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
     }
     // A measured reference of the primary is an argument, not a second
     // administration. Keep it beside its governor for relational wording.
-    if (relation.kind !== AdviceRelation.Then &&
+    if (unqualified && relation.kind !== AdviceRelation.Then &&
         relation.fromActionIndex === graph.primaryOwnership?.administrationActionIndex &&
         graph.actions[relation.toActionIndex]?.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)) continue;
     const from = relation.kind === AdviceRelation.After ? relation.toActionIndex : relation.fromActionIndex;
@@ -5479,7 +5483,7 @@ function realizeInstructionGraphInternal(
       connector: span.coordination === "conjunction" ? "and" : "or" });
   }
   let sourceScopedActions: Set<number> | undefined;
-  const temporalOrder = instructionGraphTemporalOrder(graph);
+  const temporalOrder = instructionGraphTemporalOrder(graph, preview?.clause ?? options?.omitCanonicalAdministration);
   let temporalBeforePrimary: Set<number> | undefined;
   if (sourceLanguage !== targetLanguage) for (const relation of graph.relations ?? []) {
     if (temporalOrder?.primaryRelations?.has(relation)) continue;
