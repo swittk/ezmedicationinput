@@ -2,10 +2,10 @@ import {expect,it} from "vitest";
 import {proofOrder,Rank} from "../../src/composition/kernel/proof-order";
 import {boundedPort,oneOf,original,mappedLexical,lexicalVocabulary,tokenText,deriveUnary,deriveBinary,fromLeft,compileBoundedGrammar} from "../../src/composition/bounded";
 import {originalReceipts} from "../../src/composition/registered-source";
-function verify(n:number,reverse=false){
+function verify(n:number,reverse=false,prefer=true){
  const heads=lexicalVocabulary([{surface:"h",meaning:1},{surface:"h",meaning:2}],a=>[a.surface],tokenText<any>("lower")),tails=lexicalVocabulary(["x"],x=>[x],tokenText<any>("lower"));
  const k=original();
- const head=boundedPort<{o:object},number>("h",{o:k},mappedLexical(heads,(m,c,s:object)=>({facet:{o:s},value:m.row.meaning,preference:String(m.row.meaning)}),{source:"match"}));
+ const head=boundedPort<{o:object},number>("h",{o:k},mappedLexical(heads,(m,c,s:object)=>({facet:{o:s},value:m.row.meaning,preference:prefer?String(m.row.meaning):undefined}),{source:"match"}));
  const unit=boundedPort<{},number>("u",{},mappedLexical(tails,()=>({facet:{},value:1}),{source:"match"}));
  const sequence=boundedPort<{o:object},number>("s",{o:k}),out=boundedPort<{},number>("p",{});
  const g=compileBoundedGrammar({lexicalPorts:[head,unit],phraseRules:[
@@ -22,6 +22,10 @@ it("keeps both original readings and the same preferred complete meaning without
   const h=Math.ceil(1.45*Math.log2(m.rankNodes+2));
   expect(m.rankTreeSteps).toBeLessThan((m.lexicalOffers+m.unaryAttempts+m.binaryAttempts+m.states)*8*(h+1)*(h+1));
  }
+});
+it("never walks equivalent but separately owned proof histories",()=>{
+ for(const n of [8,32,256]){const {m,supports}=verify(n,false,false);
+  expect(supports).toBe(2);expect(m.rankTreeSteps).toBe(0);expect(m.rankComparisons).toBe(n);}
 });
 it("matches recursive lexical order after rotations on distinct mixed left/right proofs, regardless of insertion order",()=>{
  const w={rankNodes:0,rankTreeSteps:0,rankComparisons:0};

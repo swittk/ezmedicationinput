@@ -10,7 +10,7 @@ export interface RankInput {
 }
 export interface Rank extends RankInput {
   readonly id:number; readonly preference:string;
-  lo?:Rank; hi?:Rank; parent?:Rank; height:number; size:number;
+  lo?:Rank; hi?:Rank; parent?:Rank; placed?:true; height:number; size:number;
 }
 export interface RankWork {rankNodes:number;rankComparisons:number;rankTreeSteps:number}
 const height=(x:Rank|undefined)=>x?.height??0;
@@ -23,9 +23,16 @@ export function proofOrder(work:RankWork) {
     while(x.parent){work.rankTreeSteps++;if(x===x.parent.hi)n+=size(x.parent.lo)+1;x=x.parent;}
     return n;
   }
+  function positions(a:Rank|undefined,b:Rank|undefined){
+    return a===b?0:!a?-1:!b?1:ordinal(a)-ordinal(b);
+  }
   function compare(a:Rank|undefined,b:Rank|undefined) {
     work.rankComparisons++;
-    return a===b?0:!a?-1:!b?1:ordinal(a)-ordinal(b);
+    if(a===b||!a||!b)return a===b?0:a?1:-1;
+    if(a.preference!==b.preference)return a.preference<b.preference?-1:1;
+    if(a.local!==b.local)return a.local<b.local?-1:1;
+    const x=a.left!==b.left?a.left:a.right,y=a.left!==b.left?b.left:b.right;
+    ensure(x);ensure(y);return positions(x,y);
   }
   function refresh(x:Rank){x.height=Math.max(height(x.lo),height(x.hi))+1;x.size=size(x.lo)+size(x.hi)+1;}
   function rotate(x:Rank,towardsRight:boolean):Rank{
@@ -41,10 +48,28 @@ export function proofOrder(work:RankWork) {
     const key=(q.left?.id??0)+":"+(q.right?.id??0)+":"+preference.length+":"+preference+q.local;
     const prior=cache.get(key);if(prior)return prior;
     const n:Rank={id:++work.rankNodes,preference,local:q.local,left:q.left,right:q.right,height:1,size:1};
+    cache.set(key,n);return n;
+  }
+  // Most genuinely different meanings compare at the local term, and equal
+  // ranked histories compare by exact interning. Build the order tree only
+  // when distinct child terms genuinely require a positional comparison.
+  // This postorder pass visits at most two child edges per installed node.
+  function ensure(n:Rank|undefined){
+    if(!n||n.placed)return;
+    const pending=[n];
+    while(pending.length){
+      const current=pending[pending.length-1];work.rankTreeSteps++;
+      if(current.placed){pending.pop();continue;}
+      if(current.left&&!current.left.placed){pending.push(current.left);continue;}
+      if(current.right&&!current.right.placed){pending.push(current.right);continue;}
+      place(current);current.placed=true;pending.pop();
+    }
+  }
+  function place(n:Rank){
     let p=root;
     while(p){work.rankTreeSteps++;
-      const delta=preference!==p.preference?(preference<p.preference?-1:1):
-        q.local!==p.local?(q.local<p.local?-1:1):compare(q.left,p.left)||compare(q.right,p.right);
+      const delta=n.preference!==p.preference?(n.preference<p.preference?-1:1):
+        n.local!==p.local?(n.local<p.local?-1:1):positions(n.left,p.left)||positions(n.right,p.right);
       if(delta<0){if(p.lo){p=p.lo;continue;}p.lo=n;}else{if(p.hi){p=p.hi;continue;}p.hi=n;}
       n.parent=p;break;
     }
@@ -59,7 +84,7 @@ export function proofOrder(work:RankWork) {
       }
       p=p.parent;
     }
-    cache.set(key,n);return n;
+
   }
   return {intern,compare};
 }
