@@ -2,13 +2,17 @@ import { factoredPort, port, type KeyPart, type SemanticKey } from "./kernel";
 import type { HpsgSynsem } from "../hpsg/signature";
 import type { HpsgUtteranceLink } from "../hpsg/utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
-import type { TextRange } from "../types";
+import type { AdviceFrame, TextRange } from "../types";
 export interface CompositionMember {
   readonly key: SemanticKey;
   readonly sourceRange: TextRange;
   readonly synsem: HpsgSynsem;
   readonly phase?: number;
   readonly choice?: CanonicalChoice;
+  /** The exact local Action that still has temporal valence on each exterior
+   * side. Retaining a clinical dose in the interior does not expose that
+   * owner through an intervening independent directive. */
+  readonly temporalBoundary?: {readonly before?:AdviceFrame; readonly after?:AdviceFrame};
 }
 export interface CompositionProgram {
   readonly key: SemanticKey;

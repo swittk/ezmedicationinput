@@ -64,7 +64,11 @@ function scopeMember(scope:Scope):CompositionMember {
 function attachScope(scope:Scope,marker:ControlMarker,standing:CompositionMember):CompositionMember|undefined {
   if(!scope.proceduralOnly && (scope.count!==1 || !independentTarget(scope.first,standing)))return;
   const warning=scopeMember(scope),w=warning.synsem,s=standing.synsem;
-  return { ...standing,key:[...keyParts(warning.key),...keyParts(marker.key),...keyParts(standing.key)],
+  // The signed/guarded constituent occupies its own exterior edge. Its
+  // neighbor retains the other original temporal slot, never both.
+  const temporalBoundary=warning.sourceRange.end<=standing.sourceRange.start?
+    {after:standing.temporalBoundary?.after}:{before:standing.temporalBoundary?.before};
+  return { ...standing,temporalBoundary,key:[...keyParts(warning.key),...keyParts(marker.key),...keyParts(standing.key)],
     sourceRange:{start:Math.min(warning.sourceRange.start,standing.sourceRange.start),end:Math.max(warning.sourceRange.end,standing.sourceRange.end)},synsem:{...s,
       valence:{...s.valence, instructionActions:[...w.valence.instructionActions!,...(s.valence.instructionActions??[])],
        instructionDirectives:[...w.valence.instructionDirectives!,...(s.valence.instructionDirectives??[])],
