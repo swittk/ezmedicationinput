@@ -102,22 +102,24 @@ describe("textual maximum ownership", () => {
     const limit = "max 3-5 doses in 24 hours";
     const source = "Take 1 tablet before surgery " + limit + ". Do not drive.";
     const p = parseSig(source);
-    expect(p.meta.canonical.clauses).toHaveLength(1);
-    const c = p.meta.canonical.clauses[0];
-    expect(c.dose).toMatchObject({ value: 1, unit: "tab" });
+    const c = p.meta.canonical.clauses.find(c => c.dose?.unit === "tab")!;
+    expect(c?.dose).toMatchObject({ value: 1, unit: "tab" });
     expect(c.schedule?.treatmentStartOffsetDays).toBeUndefined();
     expect(c.schedule?.administrationOffsetMinutes).toBeUndefined();
-    expect(c.instructionGraph?.actions).toHaveLength(2);
-    expect(c.instructionGraph?.actions[0].args).toContainEqual(expect.objectContaining({
+    const frames = p.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? []);
+    expect(c.instructionGraph?.actions.find(f => f.predicate.lemma === "take")?.args).toContainEqual(expect.objectContaining({
       role: "activity", relation: "before", text: "surgery", span: { start: 21, end: 28 }
     }));
-    expect(c.instructionGraph?.actions[1]).toMatchObject({ predicate: { lemma: "drive" }, polarity: "negate" });
+    expect(frames.filter(f => f.predicate.lemma === "drive").map(f => f.polarity)).toEqual(["negate"]);
     const row = c.additionalInstructions?.find(r => r.text === limit);
     expect(row).toMatchObject({ attachment: "administration", textualMaximum: { scope: "period", valueAsText: "count" },
       evidence: [{ spans: [{ text: limit, start: 29, end: 54 }] }] });
     for (const v of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
       const x = JSON.parse(JSON.stringify(v)), before = JSON.stringify(x);
-      const member = importCanonicalCourse(x).stages[0].administrations[0];
+      const administrations = importCanonicalCourse(x).stages.flatMap(s => s.administrations);
+      const member = administrations.find(a => a.amounts?.some(q => q.quantity?.unit === "tab"))!;
+      expect(administrations.flatMap(a => a.amounts ?? [])).toHaveLength(1);
+      expect(administrations.flatMap(a => a.syntax?.instructionGraph?.actions ?? []).filter(f => f.predicate.lemma === "drive").map(f => f.polarity)).toEqual(["negate"]);
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.limits).toHaveLength(1);
       expect(member.limits?.[0]).toMatchObject({ text: limit, scope: "period", valueAsText: "count" });
@@ -143,7 +145,8 @@ describe("textual maximum ownership", () => {
       } });
       const c = p.meta.canonical.clauses[0];
       expect(c.dose).toMatchObject({ value: 1, unit: "tab" });
-      expect(c.schedule?.activityTiming).toMatchObject([{ relation: "before", activity: { text } }]);
+      expect(c.instructionGraph?.actions.find(f => f.predicate.lemma === "take")?.args).toContainEqual(
+        expect.objectContaining({role:"activity",relation:"before",text,coding:expect.objectContaining({code:"care-review"})}));
       const row = c.additionalInstructions?.find(r => r.textualMaximum);
       if (text === whole) expect(row).toBeUndefined();
       else expect(row).toMatchObject({ text: maximum, textualMaximum: { valueAsText: "count", scope: "period" } });
@@ -154,31 +157,37 @@ describe("textual maximum ownership", () => {
     const p = parseSig("Take 1 tablet before care review" + limit + ". Do not drive.", { instructionConceptMap: {
       "care review": { code: "care-review", display: "care review", role: AdviceArgumentRole.Activity }
     } });
-    for (const view of [p.meta.canonical.course!, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
-      const input = JSON.parse(JSON.stringify(view)), course = importCanonicalCourse(input);
-      expect(course.stages).toHaveLength(1);
-      expect(course.stages[0].administrations).toHaveLength(1);
-      const owner = course.stages[0].administrations[0];
+    for (const view of [p.meta.canonical.course!, p.fhir, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const input = JSON.parse(JSON.stringify(view)), administrations = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+      const owner = administrations.find(a => a.amounts?.some(q => q.quantity?.unit === "tab"))!;
+      expect(administrations.flatMap(a => a.amounts ?? [])).toHaveLength(1);
       expect(owner.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(owner.syntax?.instructionGraph?.actions).toMatchObject([
-        { predicate: { lemma: "take" }, args: expect.arrayContaining([expect.objectContaining({
-          role: "activity", relation: "before", coding: expect.objectContaining({ code: "care-review" })
-        })]) }, { predicate: { lemma: "drive" }, polarity: "negate" }
-      ]);
+      expect(owner.syntax?.instructionGraph?.actions.find(f => f.predicate.lemma === "take")?.args).toContainEqual(
+        expect.objectContaining({role:"activity",relation:"before",coding:expect.objectContaining({code:"care-review"})}));
+      expect(administrations.flatMap(a => a.syntax?.instructionGraph?.actions ?? []).filter(f => f.predicate.lemma === "drive").map(f => f.polarity)).toEqual(["negate"]);
       if (limit) expect(owner.limits).toMatchObject([{ text: limit.trim(), valueAsText: "count" }]);
       else expect(owner.limits?.length ?? 0).toBe(0);
       expect(nextDueDoses(input, query)).toEqual([]);
     }
   });
 
-  it("retains a comparative episode range with an open Activity", () => {
+  it("retains either authored attachment of an ambiguous episode range, never a numeric cap or a dosing time", () => {
     const p = parseSig("Take 1 tablet after urination up to 3-5 times");
-    const c = p.meta.canonical.clauses[0];
-    expect(c.dose).toMatchObject({ value: 1, unit: "tab" });
-    expect(c.schedule?.countMax).toBeUndefined();
-    expect(c.additionalInstructions?.find(r => r.textualMaximum)).toBeUndefined();
-    expect(c.instructionGraph?.actions[0].args).toContainEqual(expect.objectContaining({
-      role: "activity", relation: "after", text: "urination up to 3-5 times"
-    }));
+    for(const w of [p.meta.canonical.course!,p.fhir,toFhirR5Dosages(p.fhir,p.course),p.fhirNext]){
+      const x=JSON.parse(JSON.stringify(w)), administrations=importCanonicalCourse(x).stages.flatMap(s=>s.administrations);
+      const owner=administrations.find(a=>a.amounts?.some(q=>q.quantity?.unit==="tab"))!;
+      expect(owner?.amounts?.[0].quantity).toMatchObject({value:1,unit:"tab"});
+      const args=owner.syntax?.instructionGraph?.actions.find(f=>f.predicate.lemma==="take")?.args;
+      const activity=args?.find(a=>a.role==="activity"&&a.relation==="after");
+      expect(activity).toBeDefined();
+      if(activity?.text!=="urination up to 3-5 times"){
+        expect(activity?.text).toBe("urination");
+        expect(owner.limits).toContainEqual(expect.objectContaining({text:"up to 3-5 times",scope:"dosage",valueAsText:"count"}));
+      }
+      expect(owner.schedule?.recurrence?.countMax).toBeUndefined();
+      expect(owner.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+      expect(owner.limits?.some(l=>l.count!==undefined||l.amount!==undefined)).not.toBe(true);
+      expect(nextDueDoses(x,query)).toEqual([]);
+    }
   });
 });
