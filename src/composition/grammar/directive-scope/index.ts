@@ -2,7 +2,7 @@ import type { CompositionSourceContext } from "../../source-context";
 import type { HpsgInstructionConditionDaughter, HpsgConditionFeature, HpsgSynsem } from "../../../hpsg/signature";
 import type { TextRange } from "../../../types";
 import { binary, field, is, recordPort, unary, port, type SemanticKey } from "../../kernel";
-import { keyParts, memberPort, markerPort, type CompositionMember, type ControlMarker } from "../../domain";
+import { keyParts, closedProgramPort, memberPort, markerPort, type CompositionMember, type ControlMarker } from "../../domain";
 import {conditionRules,conditionLeadPort,findingPort,consequentPort,guardPort,conditionLexicalReceipts} from "./condition";
 import { referenceRules } from "./reference";
 import {clinicalActionPort} from "../action";
@@ -21,6 +21,8 @@ export interface Scope {
 const scopePort=recordPort<Scope>("directive-scope.closed",{condition:true,last:true,prior:true,link:true,first:true,count:true,proceduralOnly:true});
 const pendingScope=port<{scope:Scope; marker:ControlMarker}>("directive-scope.coordination-valence",
   s=>[s.scope,s.marker]);
+const listedScope=port<{scope:Scope;marker:ControlMarker}>("directive-scope.listed-scope",s=>[s.scope,s.marker]);
+const measuredComma=port<{medication:CompositionMember;marker:ControlMarker}>("directive-scope.exposed-before-list",s=>[s.medication,s.marker]);
 const measuredEdge=port<{medication:CompositionMember; marker:ControlMarker}>("directive-scope.measured-adjunct-valence",
   v=>[v.medication,v.marker]);
 const openedGuard=port<HpsgInstructionConditionDaughter>("directive-scope.preposed-condition",guardPort.key);
@@ -89,7 +91,25 @@ const positiveCare=field(clinicalActionPort,"guardable-nondosing-action",a=>
   a.directive.frame===a.frame && !a.directive.dependent && a.directive.activityForm!=="nonfinite");
 const executable=field(memberPort,"selected-medication",m=>!!m.synsem.head.dose &&
   m.synsem.head.dose.attachmentClass!=="procedure"&&!m.synsem.cont.utterance);
+const frontDose=field(memberPort,"original-measured-front",m=>!!m.administration && m.temporalBoundary?.before===m.administration.owner);
+const backDose=field(memberPort,"original-measured-back",m=>!!m.administration && m.temporalBoundary?.after===m.administration.owner);
+const guardedLeft=field(listedScope,"first-guard",s=>!!s.scope.condition);
+const guardedRight=field(scopePort,"second-guard",s=>!!s.condition);
 export const directiveScopeRules=[
+  binary({id:"directive-scope.authored-list-edge",left:scopePort,right:markerPort,out:listedScope,
+    rightRequires:[is(isComma,true)],apply:(s,m)=>({scope:s.value,marker:m.value})}),
+  binary({id:"directive-scope.independently-guarded-conjunct",left:listedScope,right:scopePort,out:closedProgramPort,
+    leftRequires:[is(guardedLeft,true)],rightRequires:[is(guardedRight,true)],apply:(l,r)=>{
+      const {scope,marker}=l.value;if(scope.condition===r.value.condition)return;
+      const a=scopeMember(scope),b=scopeMember(r.value);
+      return {key:[scope,marker,r.value],members:[a,b],links:[{from:0,to:1,kind:"independent" as const,implicit:true,sourceRange:marker.sourceRange}]};
+    }}),
+  binary({id:"directive-scope.comma-measured-sibling",left:listedScope,right:memberPort,out:memberPort,
+    rightRequires:[is(frontDose,true)],apply:(l,r)=>attachScope(l.value.scope,l.value.marker,r.value)}),
+  binary({id:"directive-scope.exposed-medication-comma",left:memberPort,right:markerPort,out:measuredComma,
+    leftRequires:[is(backDose,true)],rightRequires:[is(isComma,true)],apply:(m,e)=>({medication:m.value,marker:e.value})}),
+  binary({id:"directive-scope.comma-scoped-sibling",left:measuredComma,right:scopePort,out:memberPort,
+    rightRequires:[is(guardedRight,true)],apply:(m,s)=>attachScope(s.value,m.value.marker,m.value.medication)}),
   ...conditionRules,...ownedActionRules,negativeTimeRule,...referenceRules(scopePort,scopeMember),
   unary({id:"directive-scope.signed-target",input:signedPort,out:scopeTarget,apply:s=>s.value}),
   unary({id:"directive-scope.procedural-target",input:clinicalActionPort,out:scopeTarget,requires:[is(positiveCare,true)],

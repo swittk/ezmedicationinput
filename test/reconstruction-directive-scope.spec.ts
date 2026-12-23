@@ -99,6 +99,29 @@ describe("authored signed scope at the public boundary",()=>{
       }
     }
   });
+  it.each([
+    ["If dizzy, do not crush, take 1 capsule at bedtime.",["crush:404640003"],7],
+    ["Take 1 capsule at bedtime, if dizzy, do not crush.",["crush:404640003"],7],
+    ["If dizzy, do not crush, if itchy, do not chew.",["crush:404640003","chew:418363000"],0]
+  ] as const)("requires original comma-facing doses or separately authored guards in %s",(source,owners,weekly)=>{
+    const p=parseSig(source);
+    for(const locale of ["raw","en","th"] as const) {
+      const out=locale==="raw"?p:parseSig(formatSig(p.meta.canonical.course!,"long",{locale,realizationMode:"normalized"}),{locale});
+      for(const v of views(out)){
+        const rows=importCanonicalCourse(JSON.parse(JSON.stringify(v))).stages.flatMap(s=>s.administrations);
+        const actual=rows.flatMap(a=>{
+          const g=a.syntax?.instructionGraph;
+          return (g?.relations??[]).filter(e=>e.kind==="if").map(e=>{
+            const c=e.condition;
+            return g!.actions[e.toActionIndex].predicate.lemma+":"+(c&&"coding" in c?c.coding?.code:undefined);
+          });
+        });
+        expect(actual).toEqual(owners);
+        if(weekly)expect(calculateTotalUnits({...time,dosage:v,durationValue:7,durationUnit:"d"}).totalUnits).toBe(weekly);
+        else expect(rows.flatMap(a=>a.amounts??[])).toEqual([]);
+      }
+    }
+  });
   it.each(["; ",". "])("does not drag an independent warning under the earlier IF (%s)",separator=>{
     const c=course("If dizzy, do not crush"+separator+"do not chew.");
     const graphs=c.stages.flatMap(s=>s.administrations).flatMap(a=>a.syntax?.instructionGraph?[a.syntax.instructionGraph]:[]);

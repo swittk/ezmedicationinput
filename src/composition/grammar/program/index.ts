@@ -48,7 +48,7 @@ export const programRules = [
     apply:p=>localGroup(p.value),realize:(_f,p)=>p.value}),
   unary({id:"program.local-term",input:term,out:programPort,apply:t=>termFrontier(t.value),realize:(_f,t)=>t.value}),
   binary({id:"program.independent-marker",left:programPort,right:markerPort,out:boundary,atStart:true,scopes:preserveScope,
-    apply:(_p,m)=> m.value.kind==="boundary"?m.value:undefined,
+    apply:(_p,m)=> m.value.kind==="boundary"&&!m.value.listDelimiter?m.value:undefined,
     realize:(_facet,p,m)=>({program:p.value,marker:m.value})}),
   binary({id:"program.independent-term",left:boundary,right:term,out:programPort,atStart:true,scopes:preserveScope,
     apply:(_b,t)=>termFrontier(t.value),
