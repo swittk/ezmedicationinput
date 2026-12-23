@@ -39061,7 +39061,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const incomplete = coverage.indexOf(0) >= 0;
     if (context.clinicalCache.preparationDestinations && incomplete)
       coordinatedObjectCoverage(context, starts, coverage);
-    const signedOpaqueHeads: HpsgSign[] = [];
+    const signedOpaqueHeads: SignedOpaqueSource[] = [];
     const coordination = actionCoordinationDomain(context, starts, signedOpaqueHeads);
     const region = coordination ? undefined : independentlyObservedActionRegion(context, starts);
     if (coordination && !coordination.membership.continuationOnly) {
@@ -43754,15 +43754,9 @@ function independentlyObservedActionRegion(context: HpsgClauseContext, starts: L
  * terminator. This is a continuation receipt, not a root/cut: the actual
  * predicate and every outside recipient still compete through their original
  * productions. In particular no later Action becomes part of this list. */
-function publishClosedOpaqueContinuations(context: HpsgClauseContext, starts: LexicalBoundaries, heads: readonly HpsgSign[]): void {
-  for (const first of heads) {
-    const initial = first?.synsem.valence.instructionDirectives;
-    if (!first || initial?.length !== 1 || !initial[0].explicit || initial[0].dependent ||
-        initial[0].frame.polarity !== AdvicePolarity.Negate || first.warnings?.length ||
-        first.synsem.head.dose || first.synsem.head.schedule || !selectedDirectiveClosure(first).closed) continue;
-    const marker = sole(starts[first.span.end], sign => sign.type === "connector-sign" &&
-      !!sign.synsem.cont.coordinationMarker?.sourceRange);
-    if (!marker) continue;
+type SignedOpaqueSource = { first: HpsgSign; owner: AdviceFrame; marker: HpsgSign };
+function publishClosedOpaqueContinuations(context: HpsgClauseContext, starts: LexicalBoundaries, heads: readonly SignedOpaqueSource[]): void {
+  for (const { first, owner, marker } of heads) {
     const source = marker.synsem.cont.coordinationMarker!;
     let picked: { members: AdviceFrame[]; sign: HpsgSign; tail: NonNullable<ReturnType<typeof selectedOpaqueActionEnd>> } | undefined;
     let ambiguous = false;
@@ -43781,12 +43775,9 @@ function publishClosedOpaqueContinuations(context: HpsgClauseContext, starts: Le
       const edge = selected?.synsem.valence.instructionCoordinations;
       if (!selected || !actions || actions.length!==2 || !retained ||
           selected.span.end!==peer.span.end || selected.consumedTokenIndices.length!==selected.span.end-first.span.start ||
-          selected.warnings?.length || !selectedDirectiveClosure(selected).closed ||
-          actions.some(action=>action.polarity!==AdvicePolarity.Negate) ||
-          !selectedActionDescendsFrom(actions[0],initial[0].frame) || !selectedActionDescendsFrom(actions[1],directives[0].frame) ||
-          edge?.length!==1 || selectedActionOrigin(edge[0].left)!==selectedActionOrigin(actions[0]) ||
-          selectedActionOrigin(edge[0].right)!==selectedActionOrigin(actions[1]) || !equalStructuredValues(edge[0].sourceRange,source.sourceRange) ||
-          !equalStructuredValues(retained,tail)) continue;
+          selected.warnings?.length || !selectedDirectiveClosure(selected).closed || edge?.length!==1 ||
+          !ownsActionMembership(actions, edge, { members: [owner, directives[0].frame],
+            polarity: AdvicePolarity.Negate, separators: [source] }) || !equalStructuredValues(retained,tail)) continue;
       const members=actions.map(selectedActionOrigin);
       if (picked && (picked.members.some((frame,i)=>frame!==members[i]) ||
           !equalStructuredValues(picked.tail,retained))) { ambiguous=true; break; }
@@ -43800,7 +43791,7 @@ const closedProcedureRegions = new WeakMap<HpsgClauseContext, ClosedActionMember
 
 /** A list has at least three grammatical operands. An already owned
  * opaque terminator fills one operand without becoming an Action. */
-function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBoundaries, signedOpaqueHeads?: HpsgSign[]) {
+function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBoundaries, signedOpaqueHeads?: SignedOpaqueSource[]) {
   let links = 0, actions = 0, opaqueActionEnd = false;
   let opaque: Map<HpsgSign, number> | undefined;
   const signedList = starts[0]?.some(({sign}) => sign?.synsem.valence.instructionDirectives?.some(
@@ -43821,8 +43812,10 @@ function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBou
             directive.frame.polarity === AdvicePolarity.Negate && !sign.synsem.head.dose && !sign.synsem.head.schedule) {
           const next = sole(starts[sign.span.end], candidate => candidate.type === "connector-sign" &&
             !!candidate.synsem.cont.coordinationMarker?.sourceRange);
-          if (next && starts[next.span.end]?.some(({ sign: peer }) => peer?.synsem.valence.instructionDirectives?.some(
-            selected => selected.unresolvedCoordinationTail?.closed))) signedOpaqueHeads.push(sign);
+          if (next && !sign.warnings?.length && selectedDirectiveClosure(sign).closed &&
+              starts[next.span.end]?.some(({ sign: peer }) => peer?.synsem.valence.instructionDirectives?.some(
+                selected => selected.unresolvedCoordinationTail?.closed)))
+            signedOpaqueHeads.push({ first: sign, owner: directive.frame, marker: next });
         }
       }
       if (sign.type !== "instruction-sign") continue;
