@@ -444,17 +444,8 @@ function withLexicalArguments(
             sign.construction?.headSide, synsem)!
           : signFeatureStructure(sign.type, synsem);
         const attached = Object.assign({}, sign, { synsem, fs });
-        if (sign.type === "dose-sign" && dose?.actionBinding && original.head.dose && !original.head.dose.actionBinding) {
-          for (const argument of dose.actionBinding.frame.args) {
-            if (argument.role !== AdviceArgumentRole.Object || !argument.span || argument.span.start >= sourceStart) continue;
-            const at = exactSourceTokenIndex(context.tokens, "starts", argument.span.start);
-            const cue = at >= 0 && otherwiseConditionMarkerAt(context, at);
-            if (cue && cue.span.end === sign.span.start) {
-              unboundLexicalAmounts.set(attached, sign);
-              break;
-            }
-          }
-        }
+        if (sign.type === "dose-sign" && dose?.actionBinding && original.head.dose && !original.head.dose.actionBinding)
+          unboundLexicalAmounts.set(attached, sign);
         return attached;
       });
       const readings = independentAmounts ? bound.concat(independentAmounts) : bound;
@@ -26200,6 +26191,56 @@ function groundedGuardedApplicationPrograms(context: HpsgClauseContext, starts: 
  * alternative as source text. Keep that exact selected instruction when
  * the registered marked receiver takes a separately authored dose. */
 function groundedOpaqueProhibitionPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  function headlessAfterOpaque(source: HpsgSign) {
+    const wording = closedAuthoredAdministrationAdjunct(source), rejected = source.prohibitedAlternative;
+    if (!wording || !rejected) return;
+    const edge = sole(starts[source.span.end], sign => sign.type === "connector-sign" &&
+      sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+      !!sign.synsem.cont.instructionRelationMarkers[0].implicit);
+    if (!edge) return;
+    const marker = edge.synsem.cont.instructionRelationMarkers![0];
+    const terminal = sole(starts[context.limit - 1], mark => mark.span.end === context.limit && terminalDelimiter(mark));
+    const end = terminal?.span.start ?? context.limit;
+    let dose: HpsgSign | undefined;
+    for (const { sign } of starts[edge.span.end] ?? []) {
+      if (!sign || sign.type !== "dose-sign") continue;
+      const bound = sign.synsem.head.dose?.actionBinding;
+      const original = bound ? unboundLexicalAmounts.get(sign) : sign;
+      const amount = original?.synsem.head.dose;
+      if (!original || !amount?.unit || amount.value === undefined || amount.actionBinding || amount.defaulted ||
+          amount.clinicalQuantity || amount.unresolvedAmount || amount.attachmentClass === "procedure" ||
+          original.warnings?.length || original.synsem.valence.instructionActions?.length ||
+          original.consumedTokenIndices.length !== original.span.end - original.span.start) continue;
+      // If the rejected alternative extends through the separator, only
+      // this exact original independent Amount can be restored, not a new
+      // nominal chosen by its value or an already bound positive action.
+      if (bound && (selectedActionOrigin(bound.frame) !== selectedActionOrigin(rejected) ||
+          bound.argument.role !== AdviceArgumentRole.Amount ||
+          bound.argument.span?.start !== original.tokens[0].sourceStart ||
+          bound.argument.span.end !== original.tokens[original.tokens.length - 1].sourceEnd ||
+          marker.sourceRange.end > bound.argument.span.start)) continue;
+      const closed = completeLocalSchedule(context, starts, original, end, true);
+      if (!closed || closed.span.end !== end || closed.synsem.head.dose !== amount ||
+          !closed.synsem.head.schedule || closed.synsem.valence.instructionActions?.length ||
+          closed.synsem.cont.utterance || closed.warnings?.length) continue;
+      if (dose && !equalSynsemMeaning(dose.synsem, closed.synsem)) return;
+      dose = closed;
+    }
+    if (!dose) return;
+    const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, source, edge);
+    if (marked?.synsem.cont.instructionRelationMarkers?.[0] !== marker) return;
+    recordSoleOpaqueBoundary(context.deps, marker, source.synsem.valence.instructions![0]);
+    const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, marked, dose);
+    if (!selected || selected.span.end !== end || selected.consumedTokenIndices.length !== end ||
+        selected.synsem.head.dose !== dose.synsem.head.dose ||
+        !equalStructuredValues(selected.synsem.head.schedule, dose.synsem.head.schedule) ||
+        selected.synsem.valence.instructions?.[0] !== source.synsem.valence.instructions?.[0] ||
+        selected.synsem.cont.instructionRelationMarkers?.length || selected.warnings?.length) return;
+    return terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, selected, terminal) : selected;
+  }
+  const headless = starts[0]?.length === 1 && starts[0][0].sign && headlessAfterOpaque(starts[0][0].sign);
+  if (headless) return headless;
   function original(start: number) {
     const row = starts[start];
     if (row?.length !== 1) return;
