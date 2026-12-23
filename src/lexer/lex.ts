@@ -8,7 +8,7 @@ import { EventTiming } from "../types";
 import lexicalVocabulary, {
   hardSegmentBoundaryTokens as fixedLexicalHardSegmentBoundaryTokens
 } from "../hpsg/lexical-classes.json";
-import { isOriginalVisitClassifier,normalizeTokenLower,DOSE_UNIT_CONNECTORS,compactFrequencyParts, DOSE_COMPARATOR_SYMBOLS, doseComparatorNumberAt, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
+import { FREQUENCY_NUMBER_WORDS_DATA,isOriginalVisitClassifier,normalizeTokenLower,DOSE_UNIT_CONNECTORS,compactFrequencyParts, DOSE_COMPARATOR_SYMBOLS, doseComparatorNumberAt, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
   parseClockToken, parseClockAt, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
@@ -1602,11 +1602,11 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
     const quotient=compactUnitQuotient(t,options);if(quotient)t.originalUnitQuotient=quotient;
     if(t.kind===LexKind.NumberRange){
       if(t.low!==undefined&&t.high!==undefined&&Number.isFinite(t.low)&&Number.isFinite(t.high)&&t.low<=t.high)
-        t.originalNumber={precision:"range",numberKind:"other",positive:t.low>0,integral:Number.isInteger(t.low)&&Number.isInteger(t.high)?"yes":"no",low:t.low,range:{low:t.low,high:t.high}};
+        t.originalNumber={precision:"range",numberKind:"other",upperPositive:t.high>0,positive:t.low>0,integral:Number.isInteger(t.low)&&Number.isInteger(t.high)?"yes":"no",low:t.low,range:{low:t.low,high:t.high}};
     }else{
-      const n=doseNumberValue(t)??DOSE_FRACTION_WORDS.get(normalizeTokenLower(t));
+      const n=doseNumberValue(t)??DOSE_FRACTION_WORDS.get(normalizeTokenLower(t))??FREQUENCY_NUMBER_WORDS_DATA[normalizeTokenLower(t)];
       if(n!==undefined&&Number.isFinite(n))
-        t.originalNumber={precision:"point",positive:n>0,integral:Number.isInteger(n)?"yes":"no",low:n,numberKind:n>0&&Number.isInteger(n)?"whole":n>0&&n<1?"fraction":"other",value:n};
+        t.originalNumber={precision:"point",upperPositive:n>0,positive:n>0,integral:Number.isInteger(n)?"yes":"no",low:n,numberKind:n>0&&Number.isInteger(n)?"whole":n>0&&n<1?"fraction":"other",value:n};
     }
     const u=directDoseUnitAt(unitContext,i);
     if(u){

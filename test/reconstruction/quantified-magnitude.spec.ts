@@ -37,3 +37,31 @@ it.each([["2 to 3 tablets",2,3,"tab"],["2 ถึง 3 เม็ด",2,3,"tab"],[
 it("never accepts reversed bounds or exchanges plain conjunction for the authored range frame",()=>{
  for(const s of ["3 to 2 tablets","2 and 3 tablets","between 2 to 3 tablets","2 to 1.5 mg","3 ถึง 2 เม็ด"])expect(reading(s).q).toBeUndefined();
 });
+it.each([
+ ["1 mg to 3 mg",1,3,"mg"],["between 1 tablet and 2 tablets",1,2,"tab"],
+ ["two and three quarters to three tablets",2.75,3,"tab"],["half to three quarters of a tablet",0.5,0.75,"tab"],
+ ["1 to 2 million units",1e6,2e6,"U"],["500000 to 1 million units",500000,1e6,"U"],
+ ["1 million to 2 million units",1e6,2e6,"U"],["1 mg to 2 million mg",1,2e6,"mg"],
+ ["1.5 mg through 2 mg",1.5,2,"mg"],["หนึ่ง",0,0,undefined]
+] as const)("retains source-owned scalar/unit alternatives and comparison: %s",(s,low,high,unit)=>{
+ const q=reading(s).q;if(unit){expect(q?.source.text).toBe(s);expect(q?.dose).toMatchObject({unit,range:{low,high}});}else expect(q).toBeUndefined();
+});
+it.each(["3 mg to 2 mg","2 mg to 3 mL","1 mg to 3","one third to a quarter of a tablet","two and five quarters of a tablet","1 tablet and 2 tablets"])("requires genuine shared bounds without normalizing an incompatible or missing unit: %s",s=>expect(reading(s).q).toBeUndefined());
+
+it.each([["half of one tablet",0.5],["three quarters of one tablet",0.75],["two of one tablet",undefined],["half of two tablets",undefined]] as const)("requires a true proper fraction to read singular partitive numeral as a determiner: %s",(s,n)=>{
+ expect(reading(s).q?.dose?.value).toBe(n);
+});
+it("retains full pre-migration native value, ordered bounds, canonical unit and actual standard/dotted extents in the original source grid",async()=>{
+ const {originalQuantity,dottedQuantity}=await import("../../src/composition/grammar/action/quantity-source");
+ let compared=0;const problems:string[]=[];
+ const number=["one","0","two","0.5","0.005","1/2","half","one third","three quarters","two and a half","one and one quarter","two and three quarters","one million","half a million","three quarters of a million","0.5 to 2","one third to two thirds","1 to 2 million","1 million to 2 million","between one quarter and a half","1–2","between 1 and 3","between one and two million","2.5M"];
+ for(const m of number)for(const article of [""," of a"," of whole entire"," of one"])for(const u of ["tablet","mg.","มก.","capsules","mg","mL","drops"]){
+   const s=m+article+" "+u,tokens=tokenize(s),ctx={tokens,limit:tokens.length,state:new ParserState(s,tokens),dateSpans:[]};
+   const n=reading(s);
+   for(const old of [originalQuantity,dottedQuantity]){const v=old.at(tokens,0,ctx);if(!v||v.end!==tokens.length)continue;
+     compared++;
+     const a=v.row.dose!,b=n.q?.dose;if(!b||a.unit!==b.unit||a.value!==b.value||a.range?.low!==b.range?.low||a.range?.high!==b.range?.high)problems.push(s+":"+JSON.stringify([a,b]));
+   }
+ }
+ expect(problems).toEqual([]);expect(compared).toBeGreaterThan(100);
+});

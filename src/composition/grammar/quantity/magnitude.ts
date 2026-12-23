@@ -1,68 +1,44 @@
-import {boundedPort,declaredLexical,deriveUnary,deriveBinary,oneOf,fromLeft,fromRight,lexConst,lexRead,literal,slot,observedScalar} from "../../bounded";
-import {is} from "../../kernel";
-import {storedToken,lexicalVocabulary,tokenText} from "../../vocabulary";
+import {boundedPort,declaredLexical,deriveUnary,deriveBinary,fromLeft,fromRight,lexRead,lexConst,literal,slot} from "../../bounded";
+import {is,isOneOf} from "../../kernel";
+import {lexicalVocabulary} from "../../vocabulary";
 import type {GrammarFamily} from "../../family";
 import type {Token} from "../../../parser-state";
-import type {OriginalNumber} from "../../../lexer/token-types";
-import {DOSE_ADDITIVE_QUANTITY_CONNECTORS,DOSE_FRACTION_ARTICLES,DOSE_FRACTION_DENOMINATOR_WORDS,MILLION_DOSE_MULTIPLIER_TOKENS,RANGE_CONNECTORS,RANGE_HEAD_CONNECTORS} from "../../../hpsg/lexical-classes";
+import {DOSE_ADDITIVE_QUANTITY_CONNECTORS,DOSE_FRACTION_ARTICLES,DOSE_FRACTION_DENOMINATOR_WORDS,MILLION_DOSE_MULTIPLIER_TOKENS,DOSE_UNIT_CONNECTORS} from "../../../hpsg/lexical-classes";
 import type {Source} from "../action/terms";
-type Prec={precision:"point"|"range";positive:boolean;integral:"yes"|"no"|"unproved"};
-type Original=Prec & {numberKind:OriginalNumber["numberKind"];low:number};
-interface NumberValue{readonly source:Source;readonly value?:number;readonly range?:{readonly low:number;readonly high:number}}
-const precision=oneOf("point","range"),positive=oneOf(true,false),integral=oneOf("yes","no","unproved"),layout={precision,positive,integral};
-export const witnessedNumber=observedScalar("number");
-const words=tokenText<Token>("grammarText"),numberTable=storedToken<Token,OriginalNumber>("originalNumber");
-const number=boundedPort<Original,NumberValue>("quantity.native-number",{...layout,low:witnessedNumber,numberKind:oneOf("whole","fraction","other")},
- declaredLexical<typeof numberTable,Original,Source,NumberValue>(numberTable,{precision:lexRead("row","precision"),positive:lexRead("row","positive"),integral:lexRead("row","integral"),low:lexRead("row","low"),numberKind:lexRead("row","numberKind")},
- {realize:({source,match})=>match.row.precision==="point"?{source,value:match.row.value}:{source,range:match.row.range}},{source:"occurrence"}));
-/** Join only already selected daughters. No chart/global source scan, source tokens remain the original ones. */
-export function quantityExtent(left:Source,last:Token,provider:string):Source{
- const range={start:left.range.start,end:last.sourceEnd};
- return {first:left.first,last,range,input:left.input,provider,get text(){return left.input.slice(range.start,range.end);}};
-}
-function marker(id:string,entries:ReadonlySet<string>){
- const table=lexicalVocabulary<string,Token>([...entries],s=>[s],words);
- return boundedPort<Record<never,never>,Source>(id,{},declaredLexical(table,{},lexRead("source"),{source:"occurrence"}));
-}
-const and=marker("quantity.additive-connector",DOSE_ADDITIVE_QUANTITY_CONNECTORS),article=marker("quantity.fraction-article",DOSE_FRACTION_ARTICLES),
- scale=marker("quantity.million-multiplier",MILLION_DOSE_MULTIPLIER_TOKENS);
-const denomTable=lexicalVocabulary<{word:string;factor:number},Token>(Array.from(DOSE_FRACTION_DENOMINATOR_WORDS,([word,factor])=>({word,factor})),r=>[r.word],words);
-const denominator=boundedPort<Record<never,never>,{factor:number;source:Source}>("quantity.denominator-morph",{},declaredLexical<typeof denomTable,{},Source,{factor:number;source:Source}>(denomTable,{},
- {realize:({match,source})=>({factor:match.row.factor,source})},{source:"occurrence"}));
-const proper=boundedPort<{},NumberValue>("quantity.proper-fraction",{}),fractionPart=boundedPort<{},NumberValue>("quantity.fraction-part",{}),
- plus=boundedPort<{},NumberValue>("quantity.added-fraction",{}),base=boundedPort<Prec,NumberValue>("quantity.unscaled-magnitude",layout);
-export const magnitude=boundedPort<Prec,NumberValue>("quantity.magnitude",layout);
-// An upper bound belongs to the same original connector frame. Plain
-// 'to' and headed 'between ... and ...' are different licensed incidences.
-const role=(s:string)=>"head:"+s;
-const connectors=[...Array.from(RANGE_CONNECTORS,word=>({word,role:"plain"})),...Array.from(new Set(RANGE_HEAD_CONNECTORS.values()),word=>({word,role:role(word)}))];
-const kind=oneOf("plain",...new Set(connectors.map(r=>r.role)));
-const connectorTable=lexicalVocabulary<{word:string;role:string},Token>(connectors,r=>[r.word],words),
- headTable=lexicalVocabulary<{word:string;role:string},Token>(Array.from(RANGE_HEAD_CONNECTORS,([word,k])=>({word,role:role(k)})),r=>[r.word],words);
-const connector=boundedPort<{role:string},Source>("quantity.range-connector",{role:kind},declaredLexical(connectorTable,{role:lexRead("row","role")},lexRead("source"),{source:"occurrence"})),
- head=boundedPort<{role:string},Source>("quantity.range-head",{role:kind},declaredLexical(headTable,{role:lexRead("row","role")},lexRead("source"),{source:"occurrence"}));
-type Endpoint={low:number;positive:boolean};
-const endpointLayout={low:witnessedNumber,positive};
-const lower=boundedPort<Endpoint & {role:string},NumberValue>("quantity.lower-endpoint",{...endpointLayout,role:kind});
-const open=boundedPort<Endpoint,NumberValue>("quantity.lower-with-connector",endpointLayout);
-export const magnitudeGrammar:GrammarFamily={lexicalPorts:[number,denominator,and,article,scale,connector,head],phraseRules:[
- deriveUnary({id:"range.unmarked-low",input:number,out:lower,requires:[is(slot(number,"precision"),"point")],assign:{low:fromLeft("low"),positive:fromLeft("positive"),role:literal("plain")},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"range.marked-low",left:head,right:number,out:lower,rightRequires:[is(slot(number,"precision"),"point")],
-  assign:{low:fromRight("low"),positive:fromRight("positive"),role:fromLeft("role")},selectedInputs:"both",realize:(_f,h,n)=>({...n.value,source:quantityExtent(h.value,n.value.source.last,"number-phrase")})}),
- deriveBinary({id:"range.own-connector",left:lower,right:connector,out:open,unify:[{left:slot(lower,"role"),right:slot(connector,"role")}],
-  assign:{low:fromLeft("low"),positive:fromLeft("positive")},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"range.ordered-bounds",left:open,right:number,out:base,rightRequires:[is(slot(number,"precision"),"point")],atMost:{lower:"low",upper:"low"},
-  assign:{precision:literal("range"),positive:fromLeft("positive"),integral:literal("unproved")},selectedInputs:"both",realize:(_f,l,r)=>({source:quantityExtent(l.value.source,r.value.source.last,"number-phrase"),range:{low:l.value.value!,high:r.value.value!}})}),
- deriveUnary({id:"number.atomic",input:number,out:base,assign:{precision:fromLeft("precision"),positive:fromLeft("positive"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"number.fractional-numerator",left:number,right:denominator,out:base,leftRequires:[is(slot(number,"precision"),"point")],assign:{precision:literal("point"),positive:fromLeft("positive"),integral:literal("unproved")},selectedInputs:"both",
-  realize:(_f,n,d)=>({source:quantityExtent(n.value.source,d.value.source.last,"number-phrase"),value:n.value.value!*d.value.factor})}),
- deriveUnary({id:"number.proper-fraction",input:number,out:proper,requires:[is(slot(number,"numberKind"),"fraction")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveUnary({id:"number.fraction-part",input:proper,out:fractionPart,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"number.mark-fraction",left:article,right:proper,out:fractionPart,assign:{},selectedInputs:"both",realize:(_f,a,n)=>({...n.value,source:quantityExtent(a.value,n.value.source.last,"number-phrase")})}),
- deriveBinary({id:"number.additive-fraction",left:and,right:fractionPart,out:plus,assign:{},selectedInputs:"both",realize:(_f,a,n)=>({...n.value,source:quantityExtent(a.value,n.value.source.last,"number-phrase")})}),
- deriveBinary({id:"number.mixed",left:number,right:plus,out:base,leftRequires:[is(slot(number,"numberKind"),"whole")],assign:{precision:literal("point"),positive:fromLeft("positive"),integral:literal("unproved")},selectedInputs:"both",
+import {number,point,pointLayout,form,fullValue,marker,words,witnessedNumber,numberRange,magnitude,quantityExtent,type PointFacet,type NumberValue} from "./number-ports";
+import {intervalGrammar} from "./interval";
+export {magnitude,quantityExtent,witnessedNumber} from "./number-ports";
+const and=marker("quantity.additive-connector",DOSE_ADDITIVE_QUANTITY_CONNECTORS),article=marker("quantity.fraction-article",DOSE_FRACTION_ARTICLES),partitive=marker("quantity.scale-partitive",DOSE_UNIT_CONNECTORS);
+const scaleTable=lexicalVocabulary<string,Token>([...MILLION_DOSE_MULTIPLIER_TOKENS],s=>[s],words);
+const scale=boundedPort<{factor:number},Source>("quantity.million-multiplier",{factor:witnessedNumber},declaredLexical(scaleTable,{factor:lexConst(1000000)},lexRead("source"),{source:"occurrence"}));
+const denTable=lexicalVocabulary<{word:string;divisor:number},Token>(Array.from(DOSE_FRACTION_DENOMINATOR_WORDS,([word,x])=>({word,divisor:Math.round(1/x)})),r=>[r.word],words);
+const den=boundedPort<{divisor:number},{divisor:number;source:Source}>("quantity.denominator-morph",{divisor:witnessedNumber},declaredLexical<typeof denTable,{divisor:number},Source,{divisor:number;source:Source}>(denTable,{divisor:lexRead("row","divisor")},{realize:({match,source})=>({divisor:match.row.divisor,source})},{source:"occurrence"}));
+const numberPort=(name:string)=>boundedPort<PointFacet,NumberValue>(name,pointLayout);
+const simple=numberPort("quantity.simple-point"),proper=numberPort("quantity.proper-fraction"),part=numberPort("quantity.fraction-part"),
+ plus=numberPort("quantity.added-fraction"),whole=numberPort("quantity.unscaled-point"),scale1=numberPort("quantity.scale-partitive-once"),scale2=numberPort("quantity.scale-partitive-twice");
+const carry=(side:typeof fromLeft=fromLeft)=>({...form(side),positive:side("positive"),integral:side("integral"),scaled:side("scaled"),scalarUnit:side("scalarUnit")});
+const mark=(p:typeof scale1,out:typeof scale2,id:string)=>deriveBinary({id,left:p,right:partitive,out,assign:carry(),selectedInputs:"both",realize:(_f,v,m)=>({...v.value,source:quantityExtent(v.value.source,m.value.last,"number-phrase")})});
+const scaled=(p:typeof whole,id:string)=>deriveBinary({id,left:p,right:scale,out:point,assign:{...carry(),scale:fromRight("factor"),scaled:literal(true),integral:literal("unproved")},selectedInputs:"both",
+ realize:(_f,n,s)=>({value:n.value.value!*1e6,source:quantityExtent(n.value.source,s.value.last,"number-phrase")})});
+export const magnitudeGrammar:GrammarFamily={lexicalPorts:[number,den,and,article,scale,partitive,...intervalGrammar.lexicalPorts],phraseRules:[
+ deriveUnary({id:"number.atomic",input:number,out:simple,requires:[is(slot(number,"precision"),"point")],assign:{...form(),positive:fromLeft("positive"),integral:fromLeft("integral"),scaled:literal(false),scalarUnit:fromLeft("scalarUnit")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"number.fractional-numerator",left:number,right:den,out:simple,leftRequires:[is(slot(number,"precision"),"point")],
+  assign:{...form(),denominator:fromRight("divisor"),positive:fromLeft("positive"),integral:literal("unproved"),scaled:literal(false),scalarUnit:fromLeft("scalarUnit")},selectedInputs:"both",
+  realize:(_f,n,d)=>({source:quantityExtent(n.value.source,d.value.source.last,"number-phrase"),value:n.value.value!/d.value.divisor})}),
+ deriveUnary({id:"number.proper-fraction",input:simple,out:proper,requires:[is(slot(simple,"positive"),true),isOneOf(slot(simple,"integral"),"no","unproved")],atMost:{lower:fullValue,upper:1,strict:true},assign:carry(),selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"number.fraction-part",input:proper,out:part,assign:carry(),selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"number.mark-fraction",left:article,right:proper,out:part,assign:carry(fromRight),selectedInputs:"both",realize:(_f,a,n)=>({...n.value,source:quantityExtent(a.value,n.value.source.last,"number-phrase")})}),
+ deriveBinary({id:"number.additive-fraction",left:and,right:part,out:plus,assign:carry(fromRight),selectedInputs:"both",realize:(_f,a,n)=>({...n.value,source:quantityExtent(a.value,n.value.source.last,"number-phrase")})}),
+ deriveUnary({id:"number.simple-point",input:simple,out:whole,assign:carry(),selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"number.mixed",left:number,right:plus,out:whole,leftRequires:[is(slot(number,"numberKind"),"whole")],assign:{...carry(fromRight),whole:fromLeft("numerator"),positive:literal(true),integral:literal("no")},selectedInputs:"both",
   realize:(_f,a,b)=>({value:a.value.value!+b.value.value!,source:quantityExtent(a.value.source,b.value.source.last,"number-phrase")})}),
- deriveUnary({id:"number.unscaled",input:base,out:magnitude,assign:{precision:fromLeft("precision"),positive:fromLeft("positive"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"number.million",left:base,right:scale,out:magnitude,assign:{precision:fromLeft("precision"),positive:fromLeft("positive"),integral:literal("unproved")},selectedInputs:"both",
-  realize:(_f,n,s)=>({source:quantityExtent(n.value.source,s.value.last,"number-phrase"),...(n.value.range?{range:{low:n.value.range.low*1e6,high:n.value.range.high*1e6}}:{value:n.value.value!*1e6})})})
+ deriveUnary({id:"number.unscaled",input:whole,out:point,assign:carry(),selectedInputs:"left",realize:(_f,n)=>n.value}),
+ mark(proper,scale1,"number.fraction-scale-introducer"),mark(scale1,scale2,"number.fraction-scale-article"),
+ scaled(whole,"number.million"),scaled(scale1,"number.partitive-scale"),scaled(scale2,"number.partitive-article-scale"),
+ deriveUnary({id:"number.complete-point",input:point,out:magnitude,assign:{precision:literal("point"),positive:fromLeft("positive"),upperPositive:fromLeft("positive"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"range.original-token",input:number,out:numberRange,requires:[is(slot(number,"precision"),"range")],assign:{positive:fromLeft("positive"),upperPositive:fromLeft("upperPositive"),integral:fromLeft("integral"),tailNumerator:fromLeft("numerator"),tailDenominator:fromLeft("denominator"),tailUnscaled:literal(false),scaleClosed:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ ...intervalGrammar.phraseRules,
+ deriveUnary({id:"range.complete",input:numberRange,out:magnitude,assign:{precision:literal("range"),positive:fromLeft("positive"),upperPositive:fromLeft("upperPositive"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"range.shared-multiplier",left:numberRange,right:scale,out:magnitude,leftRequires:[is(slot(numberRange,"scaleClosed"),false)],assign:{precision:literal("range"),positive:fromLeft("positive"),upperPositive:fromLeft("upperPositive"),integral:literal("unproved")},selectedInputs:"both",
+  realize:(_f,n,s)=>({source:quantityExtent(n.value.source,s.value.last,"number-phrase"),range:{low:n.value.range!.low*1e6,high:n.value.range!.high*1e6}})})
 ]};
