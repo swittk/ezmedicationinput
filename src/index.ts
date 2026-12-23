@@ -1250,16 +1250,18 @@ export function formatSigBatch(
       // Do not override its native boundary with the fallback display-list comma.
       defaultFormatOptions(options, !hasCourse && style === "short" ? separator : undefined));
   }
-  const text:string[]=[];
-  let completeSentences=style==="long"&&options?.separator===undefined;
+  // These are complete independent R5 administrations, not a comma-list of
+  // modifiers on the preceding administration. Preserve each row verbatim.
+  // The caller can still choose a separator, including for custom displays.
+  const defaultLong=style==="long"&&options?.separator===undefined;
+  let text="",previousEnded=false;
   for(const dosage of dosages){
     const value=formatSig(dosage,style,options),trimmed=value.trim();
     if(!trimmed)continue;
-    text.push(value);
-    if(completeSentences&&!/[.!?]$/.test(trimmed))completeSentences=false;
+    if(text)text+=defaultLong?(previousEnded?" ":"; "):separator;
+    text+=value;previousEnded=/[.!?]$/u.test(trimmed);
   }
-  // Keep each row's wording intact, including custom fragments and punctuation.
-  return text.join(completeSentences ? " " : separator);
+  return text;
 }
 
 // Retain the native renderer's presentation decision on its immutable result.

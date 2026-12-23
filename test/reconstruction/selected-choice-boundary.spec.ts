@@ -13,3 +13,20 @@ it.each([false,true])("separates an independent schedule from the complete choic
  for(const w of wires(parsed)){check(w);for(const locale of ["en","th"]){const label=formatSig(w,"long",{locale,realizationMode:"normalized"}),q=parseSig(label,{locale});expect(q.meta.leftoverText,label).toBeFalsy();for(const cold of wires(q))check(cold);}}
  const batch=Array.isArray(parsed.fhir)?parsed.fhir:[parsed.fhir];expect(formatSigBatch(batch,"long",{separator:" / "})).toContain(" / ");
 });
+
+it("keeps every independent administration and its own suffix in both detached R5 projections",()=>{
+ const left="Take 1 tablet every 6 hours as needed for pain max 3 tablets per day",right="Take 2 tablets at noon";
+ for(const s of [left+". "+right,right+". "+left]){
+  const p=parseSig(s),rows=[p.fhir,toFhirR5Dosages(p.fhirNext)];
+  for(const listed of rows){const w=JSON.parse(JSON.stringify(listed));
+   for(const locale of ["en","th"] as const){const label=formatSig(w,"long",{locale});const q=parseSig(label,{locale});
+    for(const cold of [q.fhir,q.fhirNext,q.meta.canonical.course!,toFhirR5Dosages(q.fhirNext)]){
+     const meds=importCanonicalCourse(cold).stages.flatMap(x=>x.administrations).filter(x=>x.amounts?.length);
+     expect(meds,label).toHaveLength(2);const a=meds.find(x=>x.amounts![0].quantity.value===1)!,b=meds.find(x=>x.amounts![0].quantity.value===2)!;
+     expect(a.asNeeded).toBe(true);expect(a.schedule?.recurrence?.period).toBe(6);expect(a.limits?.[0].amount?.value).toBe(3);
+     expect(b.schedule?.recurrence?.anchors).toEqual(["NOON"]);expect(b.limits??[]).toHaveLength(0);
+    }
+   }
+  }
+ }
+});
