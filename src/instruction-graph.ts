@@ -103,7 +103,7 @@ import { definitionCanRepresentPrimaryAdministration } from "./instruction-actio
 import {
   type ActionDefinition,
   type InstructionActionProgram
-} from "./instruction-action-parser";
+} from "./instruction-action-parser-contracts";
 import {
   isMedicationAdministrationAdvice, isSupplementalHydrationInstruction, frameActionDefinition,
   argumentEventTiming,

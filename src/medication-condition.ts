@@ -9,7 +9,7 @@ import { isSentenceBoundaryChar } from "./lexer/surface";
 
 // One public entry point, implemented by the HPSG constituent grammar. This
 // module supplies lexical atoms and pure evaluation, never Boolean attachment.
-export type { ParsedMedicationGuard } from "./hpsg/constructions";
+export type { ParsedMedicationGuard } from "./hpsg/constructions-contracts";
 
 export interface CountedAdviceSituation {
   end: number;

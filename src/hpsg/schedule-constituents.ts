@@ -1,5 +1,5 @@
 import type { HpsgChartContext } from "./chart-contracts";
-import type { NativeUnificationSource } from "./unification";
+import type { NativeUnificationSource } from "./unification-contracts";
 import { nativeSourceMeaning, nativeSourceIdentity, completeCoverage } from "./source-history";
 import { evidenceLength } from "./evidence-history";
 import type { HpsgMotherAcceptance, HpsgSign, HpsgType } from "./signature";

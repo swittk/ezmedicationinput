@@ -1,7 +1,7 @@
 import type { CanonicalChoice } from "../canonical/course";
 import type { AdviceArgument, AdviceFrame, CanonicalScheduleExpr, EventTiming, TextRange } from "../types";
 import type { HpsgDoseFeature, HpsgInstructionConditionDaughter, HpsgSign, HpsgScheduleFeature, HpsgSiteFeature, HpsgSynsem } from "./signature";
-import type { HpsgEventSelection } from "./event-constituents";
+import type { HpsgEventSelection } from "./event-constituents-contracts";
 
 /** Retain the same source and branch identity when a calendar or guard
  * partitions an Event choice before canonical projection. */

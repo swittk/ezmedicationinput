@@ -1,7 +1,7 @@
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import type { HpsgEvidence, HpsgSign } from "./signature";
 import { coversInterval, materialize, nativeSourceMeaning } from "./source-history";
-import type { NativeUnificationSource } from "./unification";
+import type { NativeUnificationSource } from "./unification-contracts";
 import type { JoinedCoverage, SourceVector } from "./source-history";
 
 /** Native evidence retains each original rule and its exact source support.

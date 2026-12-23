@@ -29,8 +29,8 @@ import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../inst
 import { registeredMethodFeature } from "./method-lexicon";
 import type { MedicationInstructionActionDefinition, AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, ParseOptions, TextRange } from "../types";
 import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgConditionFeature, HpsgInstructionFeature, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
-import type { HpsgEventComplement, HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
-import type { HpsgUnificationContext, IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
+import type { HpsgEventComplement, HpsgEventNominal, HpsgEventSelection } from "./event-constituents-contracts";
+import type { HpsgUnificationContext, IndependentActionSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification-contracts";
 import { canPlanNativeUnification } from "./native-unification-context";
 import { JoinedVector, SourceCursor, materialize, phasePrefixes, type SourceVector, type PhaseList, foldPhaseRow, nativeSourceMeaning } from "./source-history";
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";

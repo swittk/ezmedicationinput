@@ -1,6 +1,6 @@
 import { realizeTimeArgument } from "./instruction-action-locale-adapter";
 import { selectedArgumentPresenter } from "./selected-argument-wording";
-import type { InstructionActionProgram } from "./instruction-action-parser";
+import type { InstructionActionProgram } from "./instruction-action-parser-contracts";
 import { withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { renderOpaqueInstructionScope } from "./opaque-directive-wording";

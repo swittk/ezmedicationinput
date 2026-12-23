@@ -1,6 +1,6 @@
 import type { HpsgUtterance, HpsgUtteranceMember, HpsgUtteranceLink } from "./utterance-model";
 import type { HpsgSign, HpsgSynsem } from "./signature";
-import type { IndependentActionSource, NativePayloadSource, NativeUnificationSource, NativeProcedureSequenceSource } from "./unification";
+import type { IndependentActionSource, NativePayloadSource, NativeUnificationSource, NativeProcedureSequenceSource } from "./unification-contracts";
 
 // Keep source order on the same binary support as the proof. Reading
 // a root must not force the arrays of every intermediate prefix.

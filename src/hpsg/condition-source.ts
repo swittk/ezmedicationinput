@@ -4,7 +4,7 @@ import { AdviceArgumentRole, type CanonicalInstructionCondition, type AdviceArgu
 import { dottedDoseUnitAt } from "./quantity-lexicon";
 import type { HpsgSign, HpsgSynsem } from "./signature";
 import type { HpsgConditionInput } from "./condition-input";
-import type { NativePayloadSource } from "./unification";
+import type { NativePayloadSource } from "./unification-contracts";
 import { nativeSourceIdentity, SourceCursor, type SourceVector } from "./source-history";
 
 export function collectPredicateRanges(

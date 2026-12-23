@@ -1,15 +1,14 @@
 // Source evidence contracts still consumed by registered lexical primitives. No chart/planner implementation.
 import type { HpsgActiveConstraint, HpsgSynsem, HpsgSign, ProhibitionSlot } from "./signature";
 import type { TextRange, AdviceArgument, AdviceArgumentRole, AdviceFrame, RouteCode, AdviceRelation } from "../types";
-import type { HpsgEventSelection } from "./event-constituents";
+import type { HpsgEventSelection } from "./event-constituents-contracts";
 import type { MaterialValencePort } from "./procedure-method-domains-contracts";
 import type { ProcedureSequenceMarkerConstraint, ProcedureSequenceBoundary, ProcedureSequenceConstraint } from "./procedure-sequence-domains-contracts";
 import type { ExplicitProcedureNominalRoute } from "./action-binding";
-import type { HpsgConstructionSelection } from "./constructions";
-import type { measuredRepeatEventContinuation } from "./rules/prn-rules";
-import type { NativeElapsedPoint } from "./duration-valence";
+import type { HpsgConstructionSelection } from "./constructions-contracts";
+import type { NativeElapsedPoint } from "./duration-valence-contracts";
 import type { IndependentActionTechnique } from "./administration-technique";
-import type { BoundaryRole } from "./unification";
+import type { BoundaryRole } from "./unification-contracts";
 export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   /** The original warning's procedural Repeat order, not an affirmative antecedent. */
   readonly signedBareRepeat?: "marked" | "cadence-open" | "closed";
@@ -184,7 +183,7 @@ export interface ScalarUnificationConstraint extends HpsgActiveConstraint {
   readonly closedPostposedAdvice?: true;
   readonly measuredRepeatEvent?: {
     range: TextRange;
-    continuation: NonNullable<ReturnType<typeof measuredRepeatEventContinuation>>;
+    continuation: "indication" | "cadence" | "terminal";
   };
   readonly pendingRepeatEvent?: true;
   readonly measuredRepeatPosition?: "cadence" | "counted-cadence" | "position" | "related-position" |

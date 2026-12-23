@@ -13,7 +13,7 @@ import { isClinicalContact, isMedicationDosageFormConcept } from "../instruction
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type CanonicalSourceSpan, type TextRange, type CanonicalAdditionalInstructionExpr } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
-import type { HpsgUnificationContext, NativeUnificationSource } from "./unification";
+import type { HpsgUnificationContext, NativeUnificationSource } from "./unification-contracts";
 import { refineSelectedAction, intrinsicActionDirective, originPosition, selectedEventBindingClosed, selectedActionOwnsMethod, selectedActionOccurrences, publishSelectedActionOccurrences, clockAlternativeSelection, type SelectedEventChange } from "./action-binding";
 import { coordinationConnectorKind } from "./lexical-classes";
 import { exactSourceTokenIndex } from "./source-ranges";

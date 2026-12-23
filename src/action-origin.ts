@@ -1,7 +1,7 @@
 /** Shared lineage of an authored instruction Action. Constructors still
  * belong to HPSG; readers use the same recorded data without importing it. */
 import type { AdviceArgument, AdviceFrame, TextRange } from "./types";
-import type { HpsgEventSelection } from "./hpsg/event-constituents";
+import type { HpsgEventSelection } from "./hpsg/event-constituents-contracts";
 
 /** Evidence that a registered Action construction may refine; lineage
  * itself is always provided by that construction's exact predecessor. */

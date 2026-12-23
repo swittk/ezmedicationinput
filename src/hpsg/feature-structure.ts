@@ -1,10 +1,10 @@
 import { guardNominalCount, withoutGuardNominals } from "./guard-support";
 import { JoinedVector, SourceCursor, type PhaseList } from "./source-history";
-import type { IndependentActionSource, NativeProcedureSequenceSource } from "./unification";
+import type { IndependentActionSource, NativeProcedureSequenceSource } from "./unification-contracts";
 type NativeSelectedSource = IndependentActionSource | NativeProcedureSequenceSource;
 import type { AdviceArgument, AdviceFrame } from "../types";
-import type { HpsgEventSyntax, HpsgEventSelection, HpsgEventHead, HpsgEventComplement, HpsgEventNominal } from "./event-constituents";
-import type { EventOffsetQuantity } from "./event-lexicon";
+import type { HpsgEventSyntax, HpsgEventSelection, HpsgEventHead, HpsgEventComplement, HpsgEventNominal } from "./event-constituents-contracts";
+import type { EventOffsetQuantity } from "./selected-position-offsets";
 import type { HpsgSynsem, HpsgInstructionAmount, HpsgType, HpsgInstructionRelation, HpsgInstructionRelationMarker, HpsgInstructionRelationEndpoint, HpsgInstructionDirective, HpsgInstructionCoordination } from "./signature";
 import {
   HPSG_TYPE_SYSTEM,

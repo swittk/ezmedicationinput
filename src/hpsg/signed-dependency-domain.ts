@@ -1,6 +1,6 @@
 import { AdviceForce, AdviceRelation } from "../types";
 import type { HpsgSign } from "./signature";
-import type { NativeUnificationSource } from "./unification";
+import type { NativeUnificationSource } from "./unification-contracts";
 
 type LexicalBoundaries = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 

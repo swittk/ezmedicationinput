@@ -4,7 +4,7 @@ import {
   composeProcedureSequenceTechnique, composeProcedureSequenceTechniquePayload,
   type ProcedureSequenceTechnique
 } from "./administration-technique";
-import type { HpsgEventSelection } from "./event-constituents";
+import type { HpsgEventSelection } from "./event-constituents-contracts";
 import type {
   HpsgAdministrationTechnique, HpsgInstructionDirective, HpsgInstructionFeature, HpsgInstructionRelation,
   HpsgInstructionRelationMarker, HpsgMethodFeature, HpsgSynsem

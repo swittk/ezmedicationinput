@@ -1,4 +1,4 @@
-import type { HpsgUnificationContext } from "./unification";
+import type { HpsgUnificationContext } from "./unification-contracts";
 import type { AdviceFrame, FhirCoding, TextRange } from "../types";
 import type { HpsgInstructionFeature, HpsgInstructionRelationMarker } from "./signature";
 import { JoinedVector, foldPhaseRow, phasePrefixes } from "./source-history";

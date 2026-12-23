@@ -2,7 +2,7 @@ import { selectedActionDescendsFrom, selectedActionOrigin } from "../action-orig
 import { conditionInputCoverage, conditionInputToken, type HpsgConditionInput } from "./condition-input";
 import { JoinedCoverage, SourceCursor } from "./source-history";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import type { NativeUnificationSource } from "./unification";
+import type { NativeUnificationSource } from "./unification-contracts";
 import { isCadenceArgument, isRepeatTime } from "./cadence-argument";
 import { isDirectElapsedRepeat, isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { LexKind } from "../lexer/token-types";

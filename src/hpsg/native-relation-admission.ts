@@ -16,9 +16,9 @@ import type {
   FhirCoding,
   TextRange
 } from "../types";
-import type { HpsgEventComplement, HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
+import type { HpsgEventComplement, HpsgEventNominal, HpsgEventSelection } from "./event-constituents-contracts";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import type { IndependentActionSource, NativePayloadSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification";
+import type { IndependentActionSource, NativePayloadSource, NativeProcedureSequenceSource, NativeUnificationSource } from "./unification-contracts";
 import type { MethodMergeFields, ProcedureMethodSource } from "./procedure-method-source";
 import type {
   HpsgAdministrationTargetFeature,

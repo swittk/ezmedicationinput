@@ -1,12 +1,12 @@
 import type { NominalSiteWording } from "../body-site-nominal-wording";
-import type { NativeUnificationSource } from "./unification";
+import type { NativeUnificationSource } from "./unification-contracts";
 import type { HpsgFeatureValue } from "./type-system";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgUtterance } from "./utterance-model";
 import { ActionArgumentIndex, intrinsicActionDirective } from "./action-binding";
 import { isFirstAdministrationReference } from "../instruction-concept-terminology";
 import type { HpsgSigSegment } from "./segmenter";
-import type { HpsgEventSyntax, HpsgEventSelection } from "./event-constituents";
+import type { HpsgEventSyntax, HpsgEventSelection } from "./event-constituents-contracts";
 import { recordAscendingCoverage } from "./source-history";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import type { CanonicalEvidence, CanonicalSigClause, CanonicalScheduleExpr, ParseOptions } from "../types";

@@ -1,7 +1,7 @@
 import { selectedActionOrigin } from "../action-origin";
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";
 import { nativeSourceMeaning } from "./source-history";
-import type { NativeUnificationSource } from "./unification";
+import type { NativeUnificationSource } from "./unification-contracts";
 
 /** In ordinary Dose unification the two scalar arguments occupy one
  * slot. Two selected Actions may instead retain their own bound Amounts.

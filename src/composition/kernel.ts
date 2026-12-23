@@ -209,7 +209,7 @@ export function compileGrammar(grammar: Grammar) {
       if(typeof k==="string")return "s"+part(k);
       let result="k";for(const v of k){
         if(typeof v==="object"&&v!==null||typeof v==="function")result+="o";
-        else if(typeof v==="symbol")result+="y"+part(Symbol.keyFor(v)??v.description??"");
+        else if(typeof v==="symbol")result+="y"+part(Symbol.keyFor(v)??String(v).slice(7,-1));
         else result+=key([v]);
       }return result;
     }

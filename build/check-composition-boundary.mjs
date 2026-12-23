@@ -7,7 +7,7 @@ import ts from 'typescript';
 import { transformSync } from 'esbuild';
 
 const generic='src/composition/kernel.ts', facade='src/composition/parse.ts', entry='src/index.ts';
-const retired=new Set(['src/hpsg/clause-parser.ts','src/hpsg/utterance.ts','src/hpsg/chart.ts']);
+const retired=new Set(['src/hpsg/clause-parser.ts','src/hpsg/utterance.ts','src/hpsg/chart.ts','src/hpsg/unification.ts','src/hpsg/rule-context.ts','src/instruction-action-parser.ts','src/hpsg/constructions.ts','src/hpsg/event-lexicon.ts']);
 const genericModule=p=>p===generic||p.startsWith('src/composition/kernel/');
 const literal=n=>n&&(ts.isStringLiteral(n)||ts.isNoSubstitutionTemplateLiteral(n));
 function imports(filename,source) {

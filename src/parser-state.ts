@@ -47,7 +47,7 @@ export class ParserState {
   selectedInstructionRelations?: readonly import("./hpsg/signature").HpsgInstructionRelation[];
   selectedInstructionConditions?: readonly import("./hpsg/signature").HpsgClosedInstructionCondition[];
   /** Actual event constituents remain available to bounded source-ownership probes. */
-  selectedEventConstituents?: readonly import("./hpsg/event-constituents").HpsgEventSelection[];
+  selectedEventConstituents?: readonly import("./hpsg/event-constituents-contracts").HpsgEventSelection[];
   /** Actual selected compound head, when its construction supplies the administration. */
   selectedAdministrationHead?: import("./types").AdviceFrame;
   selectedAdministrationHeadRange?: import("./types").TextRange;
@@ -84,8 +84,8 @@ export class ParserState {
   relativePhaseStart?: CanonicalBoundary;
   /** Actual ordered Event daughters retain authored choice identity across
    * phase-local allowance projections; independently authored daughters differ. */
-  eventAlternativeSource?: import("./hpsg/event-constituents").HpsgEventSelection["daughters"] |
-    NonNullable<import("./hpsg/event-constituents").HpsgEventSelection["alternativeDaughters"]>;
+  eventAlternativeSource?: import("./hpsg/event-constituents-contracts").HpsgEventSelection["daughters"] |
+    NonNullable<import("./hpsg/event-constituents-contracts").HpsgEventSelection["alternativeDaughters"]>;
   /** Parse-only identity retained when a named target partitions event options. */
   eventAlternativeProjection?: {
     source: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number];

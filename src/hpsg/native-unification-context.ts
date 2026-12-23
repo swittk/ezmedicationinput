@@ -1,4 +1,4 @@
-import type { HpsgUnificationContext } from "./unification";
+import type { HpsgUnificationContext } from "./unification-contracts";
 
 const nativeContexts = new WeakSet<object>();
 

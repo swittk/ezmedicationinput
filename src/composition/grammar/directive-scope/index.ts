@@ -102,7 +102,7 @@ export const directiveScopeRules=[
     leftRequires:[is(guardedLeft,true)],rightRequires:[is(guardedRight,true)],apply:(l,r)=>{
       const {scope,marker}=l.value;if(scope.condition===r.value.condition)return;
       const a=scopeMember(scope),b=scopeMember(r.value);
-      return {key:[scope,marker,r.value],members:[a,b],links:[{from:0,to:1,kind:"independent" as const,implicit:true,sourceRange:marker.sourceRange}]};
+      return {key:[scope,marker,r.value],members:[a,b],links:[{from:0,to:1,kind:"independent" as const,implicit:true as const,sourceRange:marker.sourceRange}]};
     }}),
   binary({id:"directive-scope.comma-measured-sibling",left:listedScope,right:memberPort,out:memberPort,
     rightRequires:[is(frontDose,true)],apply:(l,r)=>attachScope(l.value.scope,l.value.marker,r.value)}),
