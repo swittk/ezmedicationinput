@@ -1,3 +1,4 @@
+import { appendIndependent } from "./sequence";
 import { lexeme, unary, binary, port } from "../../kernel";
 import { memberPort, markerPort, programPort, keyParts, type ControlMarker, type CompositionProgram } from "../../domain";
 import type { HpsgClauseContext } from "../../../hpsg/rule-context";
@@ -25,17 +26,14 @@ export function markerLexicalReceipts(context: HpsgClauseContext) {
   return result;
 }
 const boundary = port<{ program: CompositionProgram; marker: ControlMarker }>("clinical.independent-left",
-  value => [...keyParts(value.program.key), "boundary", ...keyParts(value.marker.key)]);
+  value => [value.program, "boundary", ...keyParts(value.marker.key)]);
 export const programRules = [
   unary({ id: "program.member", input: memberPort, out: programPort,
     apply: ({value}) => ({ key: value.key, members: [value], links: [] }) }),
   binary({ id: "program.independent-marker", left: programPort, right: markerPort, out: boundary, atStart: true,
     apply: (p, m) => m.value.kind === "boundary" ? { program: p.value, marker: m.value } : undefined }),
   binary({ id: "program.independent-member", left: boundary, right: memberPort, out: programPort, atStart: true,
-    apply: ({value: {program, marker}}, {value: member}) => ({ key: [...keyParts(program.key), "independent",
-      ...keyParts(marker.key), ...keyParts(member.key)], members: [...program.members, member],
-      links: [...program.links, { kind: "independent" as const, implicit: true,
-        from: program.members.length - 1, to: program.members.length, sourceRange: marker.sourceRange }] }) }),
+    apply: ({value: {program, marker}}, {value: member}) => appendIndependent(program, marker, member) }),
   binary({ id: "program.terminal-delimiter", left: programPort, right: markerPort, out: programPort, atEnd: true,
     apply: (p, marker) => marker.value.terminal ? p.value : undefined })
 ];
