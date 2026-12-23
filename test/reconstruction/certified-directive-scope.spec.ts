@@ -11,7 +11,7 @@ import type {MedicationCondition,ParseOptions} from "../../src/types";
 it("certifies finding and polarity joins from immutable original vocabulary rather than an asserted maximum",()=>{
   const g={phraseRules:families.flatMap(f=>f.phraseRules),lexicalPorts:families.flatMap(f=>f.lexicalPorts)};
   const receipt=checkBoundedGrammar(g);expect(receipt.supported).toBe(true);
-  for(const id of ["directive-scope.condition","directive-scope.explicit-negative-quantity"]){
+  for(const id of ["directive-scope.condition","directive-scope.explicit-negative-head"]){
     const r=receipt.rows.find(x=>x.id===id)!;expect(r.issues).toEqual([]);
     const density=id.endsWith("condition")?r.rightBucket:r.leftBucket;
     expect(Number(density)).toBeGreaterThan(0);expect(Number.isFinite(Number(density))).toBe(true);
@@ -62,6 +62,10 @@ it("qualifies the original positive or signed owner, never the independently tim
  for(const [s,meaning] of [
    ["Take 1 tablet at noon unless dizzy.","exclude"],
    ["Take 1 tablet at noon only if dizzy.","require"],
+   ["If dizzy, take 1 tablet at noon.","require"],
+   ["Unless dizzy, take 1 tablet at noon.","exclude"],
+   ["If dizzy, do not take 3 tablets. Take 1 tablet at noon.","warning"],
+   ["If dizzy, do not crush. Take 1 tablet at noon.","warning"],
    ["Do not take 3 tablets if dizzy. Take 1 tablet at noon.","warning"],
    ["Take 1 tablet at noon. Do not take 3 tablets if dizzy.","warning"],
    ["Take 1 tablet at noon. Do not take 3 tablets if dizzy. Take 2 tablets at 08:00.","multi"]
