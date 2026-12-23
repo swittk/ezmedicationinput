@@ -124,7 +124,7 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
    assign:{sort:literal(sort),precision:fromRight("precision")},selectedInputs:"both",realize:(_f,h,v)=>{const {n,u}=v.value;
     return {mode:"upper" as const,sort,governor:h.value,q:{n:n.value??n.range!.low,high:n.range?.high,unit:u.unit.unit,source:through(n.source,u.source)},
      period:{n:u.unit.period,unit:u.unit.periodUnit,source:u.source},end:u.source};}})),
-  ...reviewOnlyLimits(bound,periodBound),
+  ...reviewOnlyLimits(header,bound,periodBound),
   deriveUnary({id:"bound.restricted-visits-per-period",input:periodBound,out:occurrenceCeiling,requires:[is(slot(periodBound,"precision"),"point"),is(slot(periodBound,"sort"),"visits")],
    assign:{scope:literal("period")},selectedInputs:"left",realize:(_f,b)=>{const {q:n,governor:h,period:p,end}=b.value;
     return receipt(h,n,{occurrenceCap:{max:n.n,period:p.n,periodUnit:p.unit}},{quantity:{value:n.n,unit:"1",comparator:"<="}},end);}}),

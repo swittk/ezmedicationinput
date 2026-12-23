@@ -42,3 +42,12 @@ it("a real counted 24-hour window can bind in either position; an unlicensed pai
  for(const max of ["maximum per day 3 doses per week","maximum 3 doses in day"]){for(const w of wires("Take 2 tablets every 6 hours, "+max)){
   expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).some(a=>a.schedule?.recurrence?.occurrenceCap)).toBe(false);}}
 });
+
+it("retains an unregistered upper unit as text without assigning the noun a drug, unit, or administration",()=>{
+ for(const max of ["max 3-5 zorbix","maximum 3 zorbix nodules"]){for(const w of wires("1 tab q6h "+max)){
+  const verify=(z:typeof w)=>{const a=importCanonicalCourse(z).stages.flatMap(s=>s.administrations).find(a=>a.amounts?.length)!;
+   expect(a.amounts?.[0].quantity).toMatchObject({value:1,unit:"tab"});expect(a.limits?.[0]).toMatchObject({text:max,scope:"dosage",valueAsText:"quantity"});
+   expect(a.limits?.[0].amount).toBeUndefined();expect(a.schedule?.recurrence?.occurrenceCap).toBeUndefined();expect(calculateTotalUnits({...q,dosage:z}).totalUnits).toBe(4);};
+  verify(w);for(const loc of ["en","th"])for(const z of wires(formatSig(w,"long",{locale:loc,realizationMode:"normalized"}),loc))verify(z);}}
+ for(const w of wires("Maximum 3 zorbix.")){expect(nextDueDoses(w,q)).toEqual([]);}
+});
