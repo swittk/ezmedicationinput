@@ -1,3 +1,4 @@
+import {occurrenceSource} from "../../domain";
 import {boundedPort,deriveUnary,deriveBinary,disjointUnion,fromLeft,fromRight,literal,oneOf,slot,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
 import type {GrammarFamily} from "../../family";
@@ -88,7 +89,7 @@ export function treatmentCycleFamily(
    const conflicted=old?.duration!==undefined&&(old.duration!==cycle.duration||old.durationUnit!==cycle.durationUnit||old.durationMax!==undefined);
    const schedule=conflicted?{...old,unresolvedCalendar:c.value.range}:{...old,...cycle,
     sourceRanges:[...old?.sourceRanges??[],...cycle.sourceRanges??[c.value.range]]};
-   const owned=realizeOwnedTime(m,c.value,m.administration!.owner,"administration",schedule);
+   const owned=realizeOwnedTime(m,c.value,occurrenceSource(m.administration!),"administration",schedule);
    return {key:[group,owned],members:[{...owned,tokenSpans:[{start:p.start,end:c.end}]}],links:[]};}}),
   deriveUnary({id:"course.governed-rest-length",input:fixed,out:restLength,assign:{},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"course.bare-rest-length",input:duration,out:restLength,requires:[is(slot(duration,"precision"),"point"),is(slot(duration,"integral"),"yes"),is(slot(duration,"fixedCivil"),true)],
