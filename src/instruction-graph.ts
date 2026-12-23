@@ -2205,15 +2205,11 @@ function realizeAction(
   };
   const product = clause?.method && defaultArguments?.objectArg &&
     translatedProductMethod(frame, defaultArguments.objectArg, clause.method, locale);
-  // The selected predicate is a real endpoint, not a generic standalone
-  // display caption. Use its registered unambiguous verb when generating
-  // this conjunct in another language; keep custom translations untouched.
-  const linkedPredicate = !!frame.authoredOccurrenceId && !!definition?.roundtripI18n && !!selectedGraph?.connectorSpans?.some(link => {
-    const ends = link.actionEndpoints;
-    return ends && (selectedGraph.actions[ends.leftActionIndex]?.authoredOccurrenceId === frame.authoredOccurrenceId ||
-      selectedGraph.actions[ends.rightActionIndex]?.authoredOccurrenceId === frame.authoredOccurrenceId);
-  });
-  const label = product ?? actionLabel(frame, locale, definition, roundtripSafe || linkedPredicate);
+  // Generating an instruction from an actually selected graph is semantic
+  // realization even when the presentation is normalized. A provider's
+  // parser-safe label must not depend on having a coordination edge.
+  // actionLabel preserves an explicitly selected distinct custom translation.
+  const label = product ?? actionLabel(frame, locale, definition, roundtripSafe || !!selectedGraph);
   let amount = first(AdviceArgumentRole.Amount);
   const amountArgument = firstArguments[AdviceArgumentRole.Amount];
   // A dose-defining procedure can use the measured companion as its dose.

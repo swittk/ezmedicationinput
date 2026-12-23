@@ -2255,7 +2255,12 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return c.label + direct + tail + companionsText + (time ?? "") + duration;
     }
     case "site-relation": {
-      const object = siteRelationObject(c);
+      const nominal = siteRelationObject(c);
+      // An explicitly disambiguated lexical head must stay independently
+      // segmentable from the following anatomical nominal. No source parse
+      // or clinical decision is made by the Thai presentation adapter.
+      const object = nominal && !c.amount && c.definition?.roundtripI18n?.th===c.label
+        ? " "+nominal : nominal;
       const amount = thaiAsciiSeparated(c.amount);
       const activity = siteRelationActivity(c);
       const relationTarget = c.time ?? activity;
