@@ -2385,13 +2385,13 @@ export function translatedArgument(
       return display ? display.charAt(0).toLowerCase() + display.slice(1) : arg.text;
     }
   }
-  return argumentTextFallback(arg);
+  return translatedArgumentConcept(arg, locale);
 }
 
 export function translatedArgumentConcept(arg: AdviceArgument, locale: string): string {
   const supplied = localizedValue(arg.i18n, locale);
   if (supplied !== undefined) return supplied;
-  if (arg.quantity && arg.normalized && arg.role === AdviceArgumentRole.Material) {
+  if (arg.normalized && arg.role === AdviceArgumentRole.Material) {
     const concept = instructionConceptDefinitionForWording(arg.normalized, arg.coding);
     return localizedValue(concept?.i18n, locale) ?? argumentTextFallback(arg);
   }

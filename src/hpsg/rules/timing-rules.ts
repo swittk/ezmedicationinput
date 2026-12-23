@@ -2842,6 +2842,9 @@ function measuredEventOffsetSign(
   const qualified = qualifiedEventAdviceAt(context, relationIndex);
   if (qualified?.alternative && qualified.start < relationIndex) return undefined;
   if (qualified?.start === relationIndex) {
+    if (sourceRangeAttachmentClass(context, context.tokens[start].sourceStart, context.tokens[qualified.end - 1].sourceEnd) !== "administration") {
+      return undefined;
+    }
     const alternative = !sharedQuantity ? qualified.measuredAlternative : undefined;
     const left = alternative && eventOffsetSchedule(quantity, alternative.left);
     const right = alternative && eventOffsetSchedule(alternative.quantity, alternative.right);
