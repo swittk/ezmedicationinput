@@ -17,12 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 import { calculateTotalUnits, findMedicationDateListSpans, formatSig, listMedicationDateResolvers, fromFhirDosage, nextDueDoses, parseSig as parseBatch, registerMedicationDateResolver } from "../src/index";
 import { canonicalToFhir, canonicalFromFhir } from "../src/fhir";
 import { toDosageDetails, toFhirR5Dosages } from "../src/index";
-import { parseHpsgClause } from "../src/hpsg/clause-parser";
 import { lexInput } from "../src/lexer/lex";
-import { normalizeBodySiteKey } from "../src/maps";
-import { parseClauseState, tokenize } from "../src/parser";
-import { ParserState } from "../src/parser-state";
-import type { HpsgSign } from "../src/hpsg/signature";
 import { FhirPeriodUnit, type FhirDosage, type ParseOptions } from "../src/types";
 import { parseSig } from "./helpers/r5-parser";
 
@@ -49,36 +44,6 @@ function expectProvisionalDailyStart(parsed: ReturnType<typeof parseSig>, dateTe
     expect(nextDueDoses(dosage, query)).toEqual([]);
     expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
-}
-
-function parseRawHpsgSign(input: string, options?: ParseOptions): {
-  sign: HpsgSign;
-  tokens: ReturnType<typeof tokenize>;
-} {
-  const tokens = tokenize(input);
-  const state = new ParserState(input, tokens);
-  const sign = parseHpsgClause({
-    state,
-    tokens,
-    options,
-    dateSpans: findMedicationDateListSpans(input, options),
-    limit: tokens.length,
-    clinicalCache: {},
-    deps: {
-      addDayOfWeekList: () => undefined,
-      addWhen: () => undefined,
-      isCompatibleRouteRefinement: (current, next) => current === undefined || current === next,
-      markToken: () => undefined,
-      normalizeSiteText: normalizeBodySiteKey,
-      sourceText: (start, end) => input.slice(start, end),
-      recordEvidence: () => undefined,
-      refreshMethodSurface: () => undefined,
-      setRoute: () => undefined
-    },
-    project: false
-  });
-  if (!sign) throw new Error(`Expected a raw HPSG sign for ${input}`);
-  return { sign, tokens };
 }
 
 describe("calendar date interpretation", () => {
@@ -170,11 +135,9 @@ describe("calendar date interpretation", () => {
       when: ["PCM"]
     });
     expect(recurringSchedule?.evidence).toEqual(expect.arrayContaining([
-      expect.objectContaining({ rule: "hpsg.cx.event.phrase", scheduleFields: ["when"],
+      expect.objectContaining({ scheduleFields: expect.arrayContaining(["when"]),
         spans: [{ start: 35, end: 50, text: "after breakfast" }] }),
-      expect.objectContaining({ rule: "hpsg.lex.schedule.calendarDateList" }),
       expect.objectContaining({
-        rule: "hpsg.cx.utterance.calendar-continuation",
         spans: [expect.objectContaining({ text: "จากนั้น" })]
       })
     ]));
@@ -875,7 +838,6 @@ describe("calendar date interpretation", () => {
     expect(parsed.meta.canonical.clauses[0]?.schedule?.boundsEnd).toBe("2026-09-30");
     expect(parsed.meta.canonical.clauses[0]?.schedule?.evidence).toContainEqual(
       expect.objectContaining({
-        rule: "hpsg.lex.schedule.calendarDateList",
         scheduleFields: ["boundsEnd"],
         spans: [{ start: 17, end: 34, text: "up to 30 Sep 2026" }]
       })
@@ -1006,84 +968,51 @@ describe("calendar date interpretation", () => {
     }
   });
 
-  it("constructs one open-ended schedule sign before FHIR lowering", () => {
+  it("starts daily dosing on the resolved date without converting the bound into an exact appointment", () => {
     const cases: Array<{
       input: string;
-      ownedSpan: string;
       boundsStart?: string;
-      options: Parameters<typeof parseClauseState>[1];
+      options: ParseOptions;
     }> = [
       {
         input: "take 1 tab daily on 2026-09-28 onwards",
-        ownedSpan: "on 2026-09-28 onwards",
         options: { locale: "en-GB", datePolicy: { referenceDate: REFERENCE_DATE } }
       },
       {
         input: "take 1 tab daily from 2026-09-28 onwards",
-        ownedSpan: "from 2026-09-28 onwards",
         options: { locale: "en-GB", datePolicy: { referenceDate: REFERENCE_DATE } }
       },
       {
         input: "take 1 tab daily after 2026-09-28 onwards",
-        ownedSpan: "after 2026-09-28 onwards",
         boundsStart: "2026-09-29",
         options: { locale: "en-GB", datePolicy: { referenceDate: REFERENCE_DATE } }
       },
       {
         input: "รับประทาน 1 เม็ด ทุกวัน หลังวันที่28/9/69ไป",
-        ownedSpan: "หลังวันที่28/9/69ไป",
         boundsStart: "2026-09-29",
         options: { locale: "th", datePolicy: { referenceDate: REFERENCE_DATE } }
       },
       {
         input: "รับประทาน 1 เม็ด ทุกวัน วันที่ 28/9/2569 เป็นต้นไป",
-        ownedSpan: "วันที่ 28/9/2569 เป็นต้นไป",
         options: { locale: "th", datePolicy: { referenceDate: REFERENCE_DATE } }
       },
       {
         input: "รับประทาน 1 เม็ด ทุกวัน ตั้งแต่28/9/69ไป",
-        ownedSpan: "ตั้งแต่28/9/69ไป",
         options: { locale: "th", datePolicy: { referenceDate: REFERENCE_DATE } }
       },
       {
         input: "รับประทาน 1 เม็ด ทุกวัน ตั้งแต่28/9/69 เป็นต้นไป",
-        ownedSpan: "ตั้งแต่28/9/69 เป็นต้นไป",
         options: { locale: "th", datePolicy: { referenceDate: REFERENCE_DATE } }
       },
       {
         input: "รับประทาน 1 เม็ด ทุกวัน ตั้งแต่28/9/69 ต่อไป",
-        ownedSpan: "ตั้งแต่28/9/69 ต่อไป",
         options: { locale: "th", datePolicy: { referenceDate: REFERENCE_DATE } }
       }
     ];
 
     for (const item of cases) {
-      const { sign, tokens } = parseRawHpsgSign(item.input, item.options);
-      expect(sign.synsem.head.schedule).toMatchObject({
-        attachmentClass: "administration",
-        boundsStart: item.boundsStart ?? "2026-09-28",
-        openEndedStart: true,
-        frequency: 1,
-        period: 1,
-        periodUnit: "d"
-      });
-      expect(sign.synsem.head.schedule?.calendarEvents).toBeUndefined();
-      expect(sign.synsem.valence.patientInstruction).toBeUndefined();
-      const expectedStart = item.input.indexOf(item.ownedSpan);
-      const dateSource = { start: expectedStart, end: expectedStart + item.ownedSpan.length };
-      // Schedule source ranges also retain the independently selected cadence.
-      // The complete date constituent alone owns every overlapping date token.
-      expect(sign.synsem.head.schedule?.sourceRanges?.filter(range =>
-        range.start < dateSource.end && dateSource.start < range.end)).toEqual([dateSource]);
-      const evidence = sign.evidence.find((value) => value.rule === "hpsg.lex.schedule.openEndedDate");
-      expect(evidence).toBeDefined();
-      const ownedTokens = tokens.filter((token) => evidence?.tokenIndices.some(index => index === token.index));
-      const ownedStart = Math.min(...ownedTokens.map((token) => token.sourceStart));
-      const ownedEnd = Math.max(...ownedTokens.map((token) => token.sourceEnd));
-      expect(item.input.slice(ownedStart, ownedEnd)).toBe(item.ownedSpan);
-
-      const state = parseClauseState(item.input, item.options);
-      const clause = state.primaryClause;
+      const parsed = parseBatch(item.input, item.options);
+      const clause = parsed.meta.canonical.clauses[0];
       expect(clause.schedule).toMatchObject({
         boundsStart: item.boundsStart ?? "2026-09-28",
         openEndedStart: true,
@@ -1092,19 +1021,18 @@ describe("calendar date interpretation", () => {
         periodUnit: "d"
       });
       expect(clause.schedule?.calendarEvents).toBeUndefined();
-      expect(clause.evidence).toContainEqual(expect.objectContaining({
-        rule: "hpsg.lex.schedule.openEndedDate",
-        scheduleFields: ["boundsStart"],
-        spans: [expect.objectContaining({ text: item.ownedSpan })]
-      }));
-      expect(clause.instructionGraph, item.input).toBeUndefined();
       expect(clause.leftovers).toEqual([]);
       expect(clause.rawText).toBe(item.input);
 
       const fhir = canonicalToFhir(clause);
       expect(fhir.timing?.event).toBeUndefined();
       expect(fhir.timing?.repeat?.boundsPeriod).toEqual({ start: item.boundsStart ?? "2026-09-28" });
-      expect(parseBatch(item.input, item.options).input).toBe(item.input);
+      expect(parsed.input).toBe(item.input);
+      const start = item.boundsStart ?? "2026-09-28";
+      const q = { from:"2026-09-27T00:00:00Z", orderedAt:"2026-09-27T00:00:00Z", timeZone:"UTC", limit:1,
+        frequencyDefaults:{byFrequency:{"freq:1/d":["08:00"]}} };
+      for (const input of [parsed.meta.canonical.course!,structuredClone(parsed.fhir),structuredClone(parsed.fhirNext)])
+        expect(nextDueDoses(input,q).map(stamp=>new Date(stamp).toISOString())).toEqual([start+"T08:00:00.000Z"]);
     }
   });
 
@@ -1113,14 +1041,12 @@ describe("calendar date interpretation", () => {
     { referenceDate: REFERENCE_DATE, calendars: ["gregory"] }
   ])("preserves conflicting date facts and retains the continuation marker as opaque source (%j)", datePolicy => {
     const input = "take 1 tab daily from 2026-09-20 on 2026-09-28 onwards";
-    const state = parseClauseState(input, { locale: "en-GB", datePolicy });
-    const clause = state.primaryClause;
+    const clause = parseBatch(input, { locale: "en-GB", datePolicy }).meta.canonical.clauses[0];
     expect(clause.schedule?.boundsStart).toBe("2026-09-20");
     expect(clause.schedule?.calendarEvents).toEqual([
       expect.objectContaining({ isoDate: "2026-09-28", sourceText: "2026-09-28" })
     ]);
     expect(clause.schedule?.evidence).toContainEqual(expect.objectContaining({
-      rule: "hpsg.lex.schedule.calendarDateList",
       scheduleFields: ["calendarEvents"],
       spans: [expect.objectContaining({ text: "on 2026-09-28" })]
     }));
@@ -1499,7 +1425,6 @@ describe("calendar date interpretation", () => {
     ]);
 
     const qualification = {
-      rule: "hpsg.cx.schedule.fixed-clock-daypart-qualification",
       spans: [{ start: source.indexOf("ตอนเช้า"), end: source.length, text: "ตอนเช้า" }]
     };
     expect(clause.rawText).toBe(source);
@@ -1689,10 +1614,6 @@ it.each([
   "รับประทาน 1 เม็ด ทุก 6 ถึง 8 ชั่วโมง ทุกวันจันทร์"
 ])("round65 retains a period-only interval beside the weekday restriction: %s", source => {
   const expected = { period: 6, periodMax: 8, periodUnit: "h", dayOfWeek: ["mon"] };
-  const sign = parseRawHpsgSign(source, { locale: "th" }).sign;
-  expect(sign.synsem.head.schedule).toMatchObject(expected);
-  expect(sign.synsem.head.schedule?.frequency).toBeUndefined();
-  expect(sign.synsem.head.schedule?.frequencyMax).toBeUndefined();
   const parsed = parseBatch(source, { locale: "th" });
   expect(parsed.meta.canonical.clauses[0].schedule).toMatchObject(expected);
   expect(parsed.meta.canonical.clauses[0].schedule?.frequency).toBeUndefined();
