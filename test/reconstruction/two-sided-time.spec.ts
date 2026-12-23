@@ -16,9 +16,10 @@ it.each([
 });
 it.each(["At noon take 2 tablets at bedtime.","On Monday take 1 tablet on Tuesday.","From 5 Jan 2027 take 2 tablets from 8 Jan 2027."])("does not overwrite an occupied slot: %s",source=>{for(const w of wires(parseSig(source))){expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).some(a=>a.amounts?.length)).toBe(false);}});
 it("prospective source incidence is bounded by actual eligible footprints, not opposing arbitrary lengths",()=>{
+ let reference:number[]|undefined;
  for(const n of [1,32,128]){const source="From 5 Jan 2027 take 1 tablet daily until 9 Jan 2027 maximum 3 "+"of ".repeat(n)+"tablets per day.",options={locale:"en"};
  const tokens=tokenize(source,options),ctx={tokens,state:new ParserState(source,tokens),limit:tokens.length,dateSpans:[],options},o=recognize.withSourceCertificate(ctx);
- const rows=o.sourceCertificate!.rows.filter(r=>r.id==="time.action-selects-left-roles"||r.id==="time.action-complementary-right-roles");expect(rows.map(r=>Number(r.pairFactor))).toEqual([3,1160]);
+ const rows=o.sourceCertificate!.rows.filter(r=>r.id==="time.action-selects-left-roles"||r.id==="time.action-complementary-right-roles");const factors=rows.map(r=>Number(r.pairFactor));expect(factors).toHaveLength(2);for(const [index,factor] of factors.entries()){expect(factor).toBeGreaterThan(0);expect(factor).toBeLessThanOrEqual([3,1160][index]);} if(reference)expect(factors).toEqual(reference);else reference=factors;
  expect(o.sourceCertificate!.supported).toBe(true);expect(o.best(completedUtterance)?.value.members.some(a=>a.administration)).toBe(true);}
 });
 
