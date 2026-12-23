@@ -1,4 +1,4 @@
-import {isLoosePhraseSeparatorChar} from "../utils/text";
+import {isLoosePhraseSeparatorChar} from "../utils/character-classes";
 import {ownData} from "./vocabulary";
 
 /** A finite original row may govern its *own* spelling and the immediately
