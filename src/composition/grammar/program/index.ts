@@ -1,3 +1,4 @@
+import type {GrammarFamily} from "../../family";
 import { tokenBoundaryAtOrAfter } from "../../../lexer/lex";
 import { paired,preserveScope,type Enclosure } from "./delimiters";
 import { boundary, term, completeTerm, termFrontier, localGroup } from "./term";
@@ -57,3 +58,5 @@ export const programRules = [
   binary({id:"program.terminal-delimiter",left:programPort,right:markerPort,out:programPort,atEnd:true,
     apply:(p,m)=>m.value.terminal?p.value:undefined,realize:(_facet,p)=>p.value})
 ];
+
+export const programGrammar: GrammarFamily = {lexicalPorts:programLexicalPorts, lexicalReceipts:markerLexicalReceipts, phraseRules:programRules};

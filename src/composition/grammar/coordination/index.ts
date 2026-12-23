@@ -1,3 +1,5 @@
+import type {GrammarFamily} from "../../family";
+import {coordinationPorts,coordinationReceipts} from "./lexicon";
 import { binary, factoredPort, field, is, unary, observe } from "../../kernel";
 import { markerPort, type ControlMarker } from "../../domain";
 import { completeTerm, term } from "../program/term";
@@ -48,3 +50,5 @@ export const positiveCoordination=[
   observe({id:"coordinate.close-parentheses",input:parenJoined,evidence:paired,at:"exact",out:term,
     apply:(p,e)=>p.value.fence===e.value?{last:null,measured:true,exclusive:p.value.exclusive}:undefined,realize:(_f,p)=>materialize(p.value)})
 ];
+
+export const coordinationGrammar: GrammarFamily = {lexicalPorts:coordinationPorts, lexicalReceipts:coordinationReceipts, phraseRules:positiveCoordination};

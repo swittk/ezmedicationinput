@@ -1,3 +1,7 @@
+import type {GrammarFamily} from "../../family";
+import { actionMember } from "./member";
+import { actionLexicalReceipts } from "./lexicon";
+import { actionLexicalPorts } from "./terms";
 export {actionLexicalReceipts} from "./lexicon";
 export {clinicalActionPort,actionPortKey,actionLexicalPorts,type ClinicalAction} from "./terms";
 import {binary,unary} from "../../kernel";
@@ -19,3 +23,5 @@ export const actionRules=[
     apply:({value:{action:a,carrier}},{value:r})=>a.method&&(!a.route||a.route.code===r.route.code)?
       {...a,carrier,route:r.route,receipts:[...a.receipts??[],r.route]}:undefined})
 ];
+
+export const actionGrammar: GrammarFamily = {lexicalPorts:actionLexicalPorts, lexicalReceipts:actionLexicalReceipts, phraseRules:[...actionRules,actionMember]};

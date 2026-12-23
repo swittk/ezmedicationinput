@@ -1,3 +1,4 @@
+import type {GrammarFamily} from "../../family";
 import type { CompositionSourceContext } from "../../source-context";
 import type { HpsgInstructionConditionDaughter, HpsgConditionFeature, HpsgSynsem } from "../../../hpsg/signature";
 import type { TextRange } from "../../../types";
@@ -142,3 +143,5 @@ export const directiveScopeLexicalPorts=[conditionLeadPort,findingPort,consequen
 export function directiveScopeLexicalReceipts(c:CompositionSourceContext) {
   return [...conditionLexicalReceipts(c),...negativeLexicalReceipts(c)];
 }
+
+export const directiveScopeGrammar: GrammarFamily = {lexicalPorts:directiveScopeLexicalPorts, lexicalReceipts:directiveScopeLexicalReceipts, phraseRules:directiveScopeRules};

@@ -1,7 +1,7 @@
 import { selectedQuantityFreeCare } from "./care";
 import { unary } from "../../kernel";
 import { memberPort, type CompositionMember } from "../../domain";
-import { clinicalActionPort, actionPortKey } from "./index";
+import { clinicalActionPort, actionPortKey } from "./terms";
 import type { HpsgSynsem } from "../../../hpsg/signature";
 
 /** Publish the patient-facing clause only from the Action's own selected

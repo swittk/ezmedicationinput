@@ -1,3 +1,4 @@
+import type {GrammarFamily} from "../../family";
 import {timedMemberPort} from "../temporal/values";
 import { binary, field, is, port, recordPort, unary } from "../../kernel";
 import { keyParts, markerPort, memberPort, type CompositionMember, type ControlMarker } from "../../domain";
@@ -88,3 +89,5 @@ export const procedureRules=[
   binary({id:"procedure.after-medication",left:measuredMarker,right:care,out:memberPort,
     apply:({value:{med,link}},c)=>publish(c.value,{med,link,first:true})})
 ];
+
+export const procedureGrammar: GrammarFamily = {lexicalPorts:[], lexicalReceipts:()=>[], phraseRules:procedureRules};

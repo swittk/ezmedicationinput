@@ -1,29 +1,16 @@
-import {procedureRules} from "./grammar/procedure";
-import { programPort } from "./domain";
-import { compileGrammar, type Grammar, type Lexeme } from "./kernel";
-import type { CompositionSourceContext } from "./source-context";
-import { actionLexicalPorts, actionLexicalReceipts, actionRules } from "./grammar/action";
-import { actionMember } from "./grammar/action/member";
-import { directiveScopeLexicalPorts, directiveScopeLexicalReceipts, directiveScopeRules } from "./grammar/directive-scope";
-import { temporalLexicalPorts, temporalLexicalReceipts, temporalRules } from "./grammar/temporal";
-import { coordinationPorts, coordinationReceipts, positiveCoordination } from "./grammar/coordination";
-import { markerLexicalReceipts, programLexicalPorts, programRules } from "./grammar/program";
+import {compileGrammar, type Grammar, type Lexeme} from "./kernel";
+import {programPort} from "./domain";
+import type {CompositionSourceContext} from "./source-context";
+import type {GrammarFamily} from "./family";
+export type {GrammarFamily} from "./family";
+import {actionGrammar} from "./grammar/action";
+import {temporalGrammar} from "./grammar/temporal";
+import {programGrammar} from "./grammar/program";
+import {coordinationGrammar} from "./grammar/coordination";
+import {procedureGrammar} from "./grammar/procedure";
+import {directiveScopeGrammar} from "./grammar/directive-scope";
 
-/** A family may supply only registered lexical sources and productions.
- * The generic chart has no family discriminators or post-selection hooks. */
-export interface GrammarFamily {
-  readonly lexicalPorts: Grammar["lexicalPorts"];
-  readonly phraseRules: Grammar["phraseRules"];
-  readonly lexicalReceipts: (context: CompositionSourceContext) => readonly Lexeme<any>[];
-}
-const families: readonly GrammarFamily[] = [
-  {lexicalPorts:[],lexicalReceipts:()=>[],phraseRules:procedureRules},
-  { lexicalPorts: actionLexicalPorts, lexicalReceipts: actionLexicalReceipts, phraseRules: [...actionRules, actionMember] },
-  { lexicalPorts: directiveScopeLexicalPorts, lexicalReceipts: directiveScopeLexicalReceipts, phraseRules: directiveScopeRules },
-  { lexicalPorts: temporalLexicalPorts, lexicalReceipts: temporalLexicalReceipts, phraseRules: temporalRules },
-  { lexicalPorts: coordinationPorts, lexicalReceipts: coordinationReceipts, phraseRules: positiveCoordination },
-  { lexicalPorts: programLexicalPorts, lexicalReceipts: markerLexicalReceipts, phraseRules: programRules }
-];
+export const families: readonly GrammarFamily[] = [procedureGrammar,actionGrammar,directiveScopeGrammar,temporalGrammar,coordinationGrammar,programGrammar];
 export function install(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];

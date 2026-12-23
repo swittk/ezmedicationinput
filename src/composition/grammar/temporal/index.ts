@@ -1,3 +1,5 @@
+import type {GrammarFamily} from "../../family";
+import {temporalLexicalPorts,temporalLexicalReceipts} from "./lexicon";
 import type { RegisteredRule } from "../../kernel";
 import { temporalRules as attachments } from "./productions";
 import { recurrenceRules } from "./recurrence";
@@ -8,3 +10,5 @@ export const temporalRules:readonly RegisteredRule[]=[...attachments,...calendar
 export { timeAtomPort, timePort, bindTime } from "./productions";
 export { temporalLexicalReceipts, temporalLexicalPorts } from "./lexicon";
 export type { TimeValue } from "./values";
+
+export const temporalGrammar: GrammarFamily = {lexicalPorts:temporalLexicalPorts, lexicalReceipts:temporalLexicalReceipts, phraseRules:temporalRules};
