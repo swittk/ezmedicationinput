@@ -11584,11 +11584,11 @@ export function instructionActionLexicalCandidates(
         const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
           options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
         for (const argument of completed?.frame.args ?? []) {
-          // A direct Site can have no intrinsic range until its lexical
-          // Action knows the exact object boundary. Bind straight from
-          // the authored noun, never a partial substring or wider frame.
-          const directSite = !argument.span && completed?.frame.args.length === 1 &&
-            argument.role === AdviceArgumentRole.Site && !argument.relation &&
+          // The same direct Site can already carry its registered source range.
+          // Its exact occurrence, not the absence of provenance, closes it here.
+          const directSite = completed?.frame.args.length === 1 && argument.role === AdviceArgumentRole.Site &&
+            !argument.relation && (!argument.span || argument.span.start === parts[argumentStart].sourceStart &&
+              argument.span.end === parts[index - 1].sourceEnd) &&
             argument.text === sourceFor(parts, argumentStart, index, sourceText);
           if (siteEvent && !directSite) continue;
           if (directSite) {
