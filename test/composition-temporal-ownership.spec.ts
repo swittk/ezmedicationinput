@@ -1,4 +1,4 @@
-import { parseSig, calculateTotalUnits, formatSig, toFhirR5Dosages } from "../src";
+import { parseSig, calculateTotalUnits, nextDueDoses, formatSig, toFhirR5Dosages } from "../src";
 import { describe, expect, it } from "vitest";
 import { compileGrammar, lexeme, port, unary } from "../src/composition/kernel";
 import { memberPort, programPort, type CompositionMember } from "../src/composition/domain";
@@ -113,5 +113,36 @@ describe("temporal attachment consumes the original open exterior side",()=>{
   it("retains a genuinely independent positive morning amount",()=>{
     const p=parseSig("Take 1 tablet at noon. Take 3 tablets at 08:00.");
     expect(calculateTotalUnits({...evaluation,dosage:p.fhirNext}).totalUnits).toBe(8);
+  });
+});
+
+describe("calendar relations keep independent start, end, event and ceiling meanings",()=>{
+  const ten={...evaluation,durationValue:10,limit:12};
+  it.each([
+    ["from January 4, 2027 through January 8, 2027",[4,5,6,7,8]],
+    ["after 2027-01-04 until 2027-01-08",[5,6,7,8]],
+    ["after 2027-01-04 before 2027-01-08",[5,6,7]]
+  ] as const)("uses the authored civil boundaries: %s",(span,dates)=>{
+    const p=parseSig("Take 1 tablet at noon "+span);
+    function check(dosage:Parameters<typeof nextDueDoses>[0]){
+      expect(nextDueDoses(dosage,ten).map(d=>new Date(d).getUTCDate())).toEqual(dates);
+      expect(calculateTotalUnits({...ten,dosage}).totalUnits).toBe(dates.length);
+    }
+    for(const data of [p.meta.canonical.course,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)]){
+      const dosage=JSON.parse(JSON.stringify(data));check(dosage);
+      for(const locale of ["en","th"] as const){
+        const cold=parseSig(formatSig(dosage,"long",{locale,realizationMode:"normalized"}),{locale});
+        expect(cold.meta.leftoverText).toBeFalsy();check(cold.fhirNext);
+      }
+    }
+  });
+  it("a per-day quantity ceiling is not a new order, nor a total-course count",()=>{
+    for(const [s,count] of [["Take 1 tablet every 4 hours",12],["Take 1 tablet every 4 hours maximum 3 tablets per day",6]] as const){
+      const p=parseSig(s);
+      for(const locale of ["en","th"] as const){
+        const cold=parseSig(formatSig(p.fhirNext,"long",{locale,realizationMode:"normalized"}),{locale});
+        expect(cold.meta.leftoverText).toBeFalsy();expect(calculateTotalUnits({...evaluation,dosage:cold.fhirNext}).totalUnits).toBe(count);
+      }
+    }
   });
 });

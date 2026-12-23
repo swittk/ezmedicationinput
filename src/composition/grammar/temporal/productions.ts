@@ -8,7 +8,7 @@ import type { HpsgScheduleFeature } from "../../../hpsg/signature";
 export interface PositionMarker { readonly source:object; readonly range:TextRange; readonly accepts:number; readonly relation?:AdviceRelation.Before|AdviceRelation.After|AdviceRelation.With }
 export const positionMarkerPort=port<PositionMarker>("time.position-preposition", p=>[p.source,p.accepts,p.relation??null]);
 export const timeAtomPort=port<TimeValue>("time.atom", t=>t.origins);
-const termPort=port<TimeValue>("time.term",t=>t.origins);
+export const termPort=port<TimeValue>("time.term",t=>t.origins);
 export const timePort=port<TimeValue>("time.expression", t=>t.origins);
 interface MarkedTime {time:TimeValue; marker:ControlMarker}
 const marked=port<MarkedTime>("time.marked",t=>[...t.time.origins,...keyParts(t.marker.key)]);
@@ -63,6 +63,12 @@ function bindChoices(m:CompositionMember,c:ExclusiveTimes,side:Side):Composition
 }
 export const temporalRules=[
   unary({id:"time.lexical-term",input:timeAtomPort,out:termPort,apply:t=>t.value}),
+  // A punctuation-separated ceiling is an adjunct, not an independent
+  // administration and not a second clock or an ordinary interval.
+  binary({id:"time.separated-ceiling",left:markerPort,right:termPort,out:termPort,
+    apply:(m,t)=>m.value.kind==="boundary" && !m.value.terminal &&
+      (t.value.slots===TimeSlot.OccurrenceLimit || t.value.slots===TimeSlot.DoseLimit) ?
+      {...t.value,range:{start:m.value.sourceRange.start,end:t.value.range.end},origins:[...keyParts(m.value.key),...t.value.origins]}:undefined}),
   binary({id:"time.position-complement",left:positionMarkerPort,right:timeAtomPort,out:termPort,
     apply:({value:p},{value:t})=>{
       if(!t.slots || (t.slots & ~p.accepts))return;

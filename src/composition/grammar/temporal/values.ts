@@ -6,7 +6,7 @@ import type { KeyPart } from "../../kernel";
 export const enum TimeSlot {
   Cadence=1, Clock=2, Anchor=4, Calendar=8, Count=16, Course=32,
   OccurrenceDuration=64, OccurrenceLimit=128, DoseLimit=256, Window=512,
-  Relative=1024, Reference=2048, Cycle=4096
+  Relative=1024, Reference=2048, Cycle=4096, Start=8192, End=16384
 }
 export interface TimeValue {
   readonly schedule: HpsgScheduleFeature;
@@ -23,7 +23,9 @@ export function timeSlots(t: HpsgScheduleFeature): number {
   if (t.when?.length || t.activityTiming?.length || t.offset !== undefined || t.offsetMin !== undefined || t.offsetMax !== undefined) m |= TimeSlot.Anchor;
   if (t.dayOfWeek?.length || t.dayOfMonth?.length || t.calendarEvents?.length || t.weekdayOrdinal || t.unresolvedCalendar) m |= TimeSlot.Calendar;
   if (t.count !== undefined || t.countMax !== undefined) m |= TimeSlot.Count;
-  if (t.duration !== undefined || t.durationMax !== undefined || t.boundsStart || t.boundsEnd || t.openEndedStart) m |= TimeSlot.Course;
+  if (t.duration !== undefined || t.durationMax !== undefined) m |= TimeSlot.Course;
+  if (t.boundsStart || t.openEndedStart) m |= TimeSlot.Start;
+  if (t.boundsEnd) m |= TimeSlot.End;
   if (t.administrationDuration !== undefined || t.administrationDurationMax !== undefined || t.administrationDurationRange) m |= TimeSlot.OccurrenceDuration;
   if (t.occurrenceCap) m |= TimeSlot.OccurrenceLimit;
   if (t.maxDosePerPeriod?.length || t.maxDosePerAdministration) m |= TimeSlot.DoseLimit;
@@ -45,6 +47,7 @@ export function timeMeet(a: TimeValue,b: TimeValue): TimeValue | undefined {
     if (field === "sourceRanges" || y[field] === undefined) continue;
     Object.assign(schedule,{[field]:y[field]});
   }
+  if(schedule.boundsStart && schedule.boundsEnd && schedule.boundsStart>schedule.boundsEnd)return;
   schedule.sourceRanges=[...(x.sourceRanges??[a.range]),...(y.sourceRanges??[b.range])];
   return {schedule,slots:a.slots|b.slots,range:{start:Math.min(a.range.start,b.range.start),end:Math.max(a.range.end,b.range.end)},
     origins:[...a.origins,...b.origins]};

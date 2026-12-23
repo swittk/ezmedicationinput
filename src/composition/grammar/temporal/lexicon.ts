@@ -1,3 +1,4 @@
+import { calendarDatePort, calendarLexicalReceipts } from "./calendar";
 import { lexeme, type Lexeme } from "../../kernel";
 import type { HpsgClauseContext } from "../../../hpsg/rule-context";
 import { exactCountCardinalValue, maximumCountLeadAt, maximumCountValueIndex, maximumDosePeriodAt } from "../../../hpsg/occurrence-quantity-lexicon";
@@ -14,13 +15,13 @@ import { TimeSlot,timeSlots,type TimeValue } from "./values";
 import { timeAtomPort,positionMarkerPort,type PositionMarker } from "./productions";
 import { directDoseUnitAfter } from "../../../hpsg/quantity-lexicon";
 
-export const temporalLexicalPorts=[timeAtomPort,positionMarkerPort];
-type Receipt=Lexeme<TimeValue>|Lexeme<PositionMarker>;
+export const temporalLexicalPorts=[timeAtomPort,positionMarkerPort,calendarDatePort];
+type Receipt=Lexeme<TimeValue>|Lexeme<PositionMarker>|ReturnType<typeof calendarLexicalReceipts>[number];
 /** Publish only a local vocabulary reading: the registered lexical pack,
  * dates, numbers and units. No action candidate lookup or whole-clause grammar. */
 export function temporalLexicalReceipts(c:HpsgClauseContext):Receipt[] {
-  const out:Receipt[]=[], {tokens,limit}=c;
-  const words=tokens.map(normalizeTokenLower), dates=new Map(c.dateSpans.map(d=>[d.start,d]));
+  const out:Receipt[]=calendarLexicalReceipts(c), {tokens,limit}=c;
+  const words=tokens.map(normalizeTokenLower);
   for(let i=0;i<limit;i++){
     const first=tokens[i],w=words[i],next=words[i+1],follow=words[i+2], pos=first.sourceStart;
     function emit(end:number,tag:string,schedule:HpsgScheduleFeature,anchor?:string){
@@ -34,7 +35,7 @@ export function temporalLexicalReceipts(c:HpsgClauseContext):Receipt[] {
     const rel=resolveActionRelationSurface(w), clock=CLOCK_LEAD_TOKENS.has(w),event=EVENT_PREPOSITIONS.has(w);
     const governed=rel===AdviceRelation.Before||rel===AdviceRelation.After||rel===AdviceRelation.With?rel:undefined;
     const accepts=(clock ? TimeSlot.Clock|TimeSlot.Anchor:0)|(event||rel===AdviceRelation.In||governed?TimeSlot.Anchor:0)|
-      (rel===AdviceRelation.On?TimeSlot.Calendar:0);
+      (rel===AdviceRelation.On || rel===AdviceRelation.In?TimeSlot.Calendar:0);
     if(accepts)out.push(lexeme(positionMarkerPort,i,i+1,{source:first,range:{start:pos,end:first.sourceEnd},accepts,relation:governed},first));
     const point=parseClockAt(tokens,i,limit);
     if(point)emit(i+point.tokens.length,"clock",{timeOfDay:[point.value]});
@@ -77,8 +78,10 @@ export function temporalLexicalReceipts(c:HpsgClauseContext):Receipt[] {
       const delay=clinicalDurationAt(c,i+1);
       if(delay && !delay.comparator)emit(delay.end,"delay",{relativeAdministrationInterval:{value:delay.value,unit:delay.unit}});
     }
-    if(MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(w)){
-      const head=maximumCountLeadAt(c,i,w);
+    // Colons attached to registered heading words remain a single lexer token.
+    const heading=w.endsWith(":")?w.slice(0,-1):w;
+    if(MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(heading)){
+      const head=maximumCountLeadAt(c,i,heading);
       if(head && head.headStart===i){
         const at=maximumCountValueIndex(c,head),count=exactCountCardinalValue(tokens[at]);
         if(count){
@@ -98,11 +101,7 @@ export function temporalLexicalReceipts(c:HpsgClauseContext):Receipt[] {
     }
     const complement=weekdayComplementNominalEnd(tokens,i,limit);
     if(complement!==undefined)emit(complement,"complement",{timingReference:"previous-weekday-complement"});
-    const date=dates.get(pos);
-    if(date&&!date.unresolved){
-      let end=i+1;while(end<limit && tokens[end].sourceEnd<=date.end)end++;
-      if(tokens[end-1].sourceEnd===date.end && date.relation==="event")emit(end,"calendar-date",{calendarEvents:date.events});
-    }
+
   }
   return out;
 }
