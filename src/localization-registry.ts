@@ -1,6 +1,6 @@
 import {compileMedicationClauseTemplate,type MedicationClauseTemplate} from "./locales/declared-clause";
 import type { SigLocalization, SigLocalizationConfig } from "./i18n";
-import type { CourseLanguage } from "./localization";
+import {baseLanguageTag,type CourseLanguage} from "./localization";
 import type { RouteCode } from "./types";
 import type { formatLong as formatLongEnglish, formatShort as formatShortEnglish } from "./locales/clause/en";
 import { ENGLISH_COURSE, type ENGLISH_CLAUSE_TIMING } from "./locales/course/en";
@@ -40,7 +40,7 @@ export function isPackPresentation(view:SigLocalization|undefined):boolean{
 }
 const declaredClauseLocales=new Set<string>();
 export function registerSigLocalization(localization: SigLocalization): void {
-  if(declaredClauseLocales.has(localization.locale.toLowerCase()))throw TypeError("This locale uses a declared medication rendering");
+  if(declaredClauseLocales.has(baseLanguageTag(localization.locale)??localization.locale.toLowerCase()))throw TypeError("This locale uses a declared medication rendering");
   installLocalization(localization);
 }
 export function registerDeclaredClauseRendering(locale:string,template:MedicationClauseTemplate):void{
@@ -68,6 +68,10 @@ export function getRegisteredSigLocalizations(): SigLocalization[] {
  * regional compositions are refreshed lazily after explicit registration. */
 export function registeredLocalization(key: string | undefined): SigLocalization | undefined {
   if (!key) return undefined;
+  // A regional name for a declared base selects the same checked template;
+  // an older arbitrary regional formatter is not a member of the new pack.
+  const baseKey=baseLanguageTag(key);
+  if(baseKey&&declaredClauseLocales.has(baseKey))return REGISTERED_LOCALIZATIONS.get(baseKey)?.localization;
   const exact = REGISTERED_LOCALIZATIONS.get(key)?.localization;
   if (exact?.formatShort && exact.formatLong && exact.course && exact.formatDose && exact.doseUnitLabels) return exact;
   const separator = key.indexOf("-");
