@@ -11,7 +11,7 @@ import {magnitude} from "../quantity/magnitude";
 import {objectEntries} from "../../../utils/object";
 import {courseBoundFamily,courseBoundOperator} from "./course-bounds";
 import {openActionTimeRules} from "./open-action";
-import {preposedTime,postposedTime,temporalIntersection,type TimingAtom} from "./intersection";
+import {temporalIntersection,type TimingAtom} from "./intersection";
 import {registeredTimeLists} from "./homogeneous";
 import {eventGrammar,bareEvent,governedEvent} from "./events";
 import {originalTimeWord,tokenReading,wordTable} from "./word-ports";
@@ -21,8 +21,8 @@ import {agree,is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
 import type {CompositionMember} from "../../domain";
-import {occurrenceSource} from "../../domain";
-import {measuredMemberPort,timeAuthority,negativeLicense,flag,type MeasuredFrontier} from "../action/certified";
+import {externalPrescriptionTime} from "./held-prescription";
+import {timeAuthority,negativeLicense,flag,type MeasuredFrontier} from "../action/certified";
 import type {Source as SourceOf} from "../action/terms";
 import {parseClockToken,MERIDIEM_TOKENS,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
 import {buildPeriodScheduleFeature,EVERY_INTERVAL_TOKENS,FREQUENCY_SIMPLE_WORDS,FREQUENCY_TIMES_WORDS} from "../../../hpsg/timing-lexicon";
@@ -34,7 +34,7 @@ import {resolveActionRelationSurface,getAdviceRelationSurfaceForms} from "../../
 import {AdviceArgumentRole as Role,AdviceRelation,FhirPeriodUnit} from "../../../types";
 import {timeSlots,type TimeValue} from "./values";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
-import {realizeOwnedTime} from "./owned-time";
+
 
 type TK=TimingAtom;
 const kinds=oneOf("calendar-exception","clock","event","weekday","periodic-calendar","calendar-member","cadence","anchored-cadence","course","count","limit","date-event","date-start","date-end"),yes=oneOf(true),period=oneOf("period");
@@ -151,10 +151,5 @@ export const certifiedTemporalGrammar:GrammarFamily={
    selectedInputs:"both",realize:(_f,n,t)=>frequency(n.value,t.value,true)}),
   deriveBinary({id:"time.period-with-frequency",left:periodPort,right:count,out:certifiedTimePort,assign:{kind:literal("cadence")},
    selectedInputs:"both",realize:(_f,t,n)=>frequency(n.value,t.value,false)}),
-  deriveBinary({id:"time.positive-holder-postposed",left:measuredMemberPort,right:postposedTime,out:timedMeasuredMemberPort,
-   leftRequires:[is(slot(measuredMemberPort,"after"),true),is(slot(measuredMemberPort,"timeAuthority"),"external-member")],assign:{kind:fromLeft("kind"),qualified:fromLeft("qualified"),timeAuthority:fromLeft("timeAuthority"),before:fromLeft("before"),after:fromLeft("after"),negative:fromLeft("negative")},
-   selectedInputs:"both",realize:(_f,m,t)=>realizeOwnedTime(m.value,t.value,occurrenceSource(m.value.administration!),"administration")}),
-  deriveBinary({id:"time.positive-holder-fronted",left:preposedTime,right:measuredMemberPort,out:timedMeasuredMemberPort,
-   rightRequires:[is(slot(measuredMemberPort,"before"),true),is(slot(measuredMemberPort,"timeAuthority"),"external-member")],assign:{kind:fromRight("kind"),qualified:fromRight("qualified"),timeAuthority:fromRight("timeAuthority"),before:fromRight("before"),after:fromRight("after"),negative:fromRight("negative")},
-   selectedInputs:"both",realize:(_f,t,m)=>realizeOwnedTime(m.value,t.value,occurrenceSource(m.value.administration!),"administration")})
+  ...externalPrescriptionTime(timedMeasuredMemberPort)
  ]};

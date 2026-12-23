@@ -46,3 +46,24 @@ it("source-certified contrasts grow with independent original prescriptions rath
  for(let i=1;i<samples.length;i++)expect(samples[i]).toBeLessThan(samples[i-1]*2.5);
  console.log("separate locative exclusions N1/2/4/8/16",samples);
 });
+
+it.each(["Instill into left eye, not into right eye, at noon.","Instill into left eye at noon, not into right eye."])(
+ "an unquantified original treatment retains its own clock and borrows only its predicate for an excluded site: %s",s=>{
+ const ch=chart(s),m=ch.best(completedUtterance)!.value.members[0],owner=m.selectedAction!.frame;
+ expect(ch.sourceCertificate?.supported).toBe(true);expect(m.administration).toBeUndefined();
+ const val=m.synsem.valence,neg=val.instructionOnlyActions![0];expect(neg.predicate).toBe(owner.predicate);
+ expect(val.site!.actionOwner).toBe(owner);
+ expect(val.temporal?.constraints?.every(t=>t.owner===owner&&t.selectedScope==="administration")).toBe(true);
+ expect(neg.args.map(a=>a.role)).toEqual(["site"]);
+ for(const w of wires(s))for(const [text,locale] of [[s,undefined],...(["en","th"] as const).map(l=>[formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l] as const)] as const){
+  for(const f of wires(text!,locale as ParseOptions["locale"])){const rows=importCanonicalCourse(f).stages.flatMap(st=>st.administrations);
+   expect(rows.flatMap(a=>a.amounts??[]),text).toHaveLength(0);
+   const left=rows.find(a=>a.target?.coding?.some(c=>c.code==="1290031003"));
+   expect(left?.method?.coding?.length,text).toBeGreaterThan(0);expect(left?.schedule?.recurrence?.anchors,text).toEqual(["NOON"]);
+   const negatives=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).filter(a=>a.polarity==="negate");
+   expect(negatives,text).toMatchObject([{predicate:{lemma:"instill"},args:[{role:"site",relation:"into",coding:{code:"1290032005"}}]}]);
+   try{const units=calculateTotalUnits({...env,dosage:f}).totalUnits;throw Error("unexpected supplied "+units);}
+   catch(e){expect((e as {code:string}).code,text).toBe("missing-dose");}
+  }
+ }
+});
