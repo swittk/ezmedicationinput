@@ -328,14 +328,36 @@ it.each([
 it("keeps a registered modal cadence outside the regular breakfast schedule even with a limit", () => {
   const source = "Take 1 tablet after breakfast, may retake 2 tablets every 6 hours up to 3 doses";
   const options = { instructionActionMap: { retake: cadenceProvider } };
-  for (const input of views(source, options)) {
+  const detached = (text: string, locale?: "en" | "th") => {
+    const p = parseSig(text, { ...options, locale });
+    expect(p.meta.leftoverText).toBeFalsy();
+    return [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhirNext)]
+      .map(value => JSON.parse(JSON.stringify(value)));
+  };
+  const times = { ...query, eventClock: { CM: "08:00" } };
+  const days = [21, 22, 23, 24, 25].map(day => `2026-10-${day}T08:00:00+00:00`);
+  const verify = (input: ReturnType<typeof detached>[number]) => {
     const members = importCanonicalCourse(input).stages[0].administrations;
     expect(members).toHaveLength(1);
-    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-    expect(members[0].unresolvedFollowUpDose).toBe(true);
-    expect(nextDueDoses(input, { ...query, limit: 2, eventClock: { CM: "08:00" } }))
-      .toEqual(["2026-10-21T08:00:00+00:00", "2026-10-22T08:00:00+00:00"]);
-    expect(() => calculateTotalUnits({ dosage: input, ...query }))
+    const standing = members[0];
+    expect(standing.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(standing.schedule?.recurrence?.countMax).toBeUndefined();
+    expect(standing.unresolvedFollowUpDose).toBe(true);
+    expect(standing.syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
+      predicate: expect.objectContaining({ semanticClass: "repeat" }), modality: "may",
+      args: [expect.objectContaining({ role: "amount", quantity: expect.objectContaining({ value: 2, unit: "tab" }) }),
+        expect.objectContaining({ role: "time", coding: expect.objectContaining({ code: "Q6H" }) }),
+        expect.objectContaining({ role: "time", quantity: expect.objectContaining({ value: 3, comparator: "<=" }) })]
+    }));
+    expect(nextDueDoses(input, times)).toEqual(days);
+    expect(() => calculateTotalUnits({ dosage: input, ...times }))
       .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  };
+  for (const input of detached(source)) {
+    verify(input);
+    for (const locale of ["en", "th"] as const) {
+      const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      for (const rebuilt of detached(label, locale)) verify(rebuilt);
+    }
   }
 });

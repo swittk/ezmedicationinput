@@ -76,7 +76,7 @@ import {
   HpsgAdministrationTargetFeature,
   HpsgMethodFeature,
   HpsgRouteFeature,
-  HpsgScheduleFeature,
+  HpsgScheduleConstraintDaughter, HpsgScheduleFeature,
   HpsgSign,
   HpsgSiteFeature,
   HpsgPrnFeature,
@@ -12836,6 +12836,52 @@ function independentPreparationTiming(
   return prior;
 }
 
+/** The finite lexical modal action selects its own measured Amount and cadence.
+ * A signed action, remote Amount, external guard or other complement cannot fill it. */
+export function measuredModalCadenceSource(value: HpsgSynsem) {
+  const { head, valence, cont } = value, actions = valence.instructionActions;
+  if (actions?.length !== 1 || valence.prn || valence.instructionCondition || cont.guard || cont.utterance) return;
+  const frame = actions[0], cadence = modalRepeatCadence(frame), amount = frame.args[0], binding = head.dose?.actionBinding;
+  if (frame.args.length !== 2 || cadence !== frame.args[1] || !cadence?.span || frame.span.end !== cadence.span.end ||
+      amount.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit || !amount.span || amount.span.end > cadence.span.start ||
+      binding && (binding.administration || binding.argument !== amount ||
+        selectedActionOrigin(binding.frame) !== selectedActionOrigin(frame))) return;
+  return { frame, cadence, amount };
+}
+
+/** A local numerical limit uses the same occurrence argument for a sequence
+ * Repeat and a permitted Repeat. It does not introduce an administration. */
+function repeatLimitArgument(limit: HpsgScheduleConstraintDaughter): AdviceArgument | undefined {
+  const original = limit.argument, count = limit.value.count ?? limit.value.countMax;
+  if (!count || limit.value.count && limit.value.countMax || original?.role !== AdviceArgumentRole.Time ||
+      original.quantity || original.coding || !original.authoredPhrase) return;
+  const maximum = limit.value.countMax !== undefined, i18n = occurrenceCountLabels(count, maximum ? "maximum" : "bounded");
+  return { ...original, i18n, normalized: i18n.en, quantity: maximum ? { value: count, comparator: "<=" } : { value: count } };
+}
+
+/** A separately scheduled administration cannot inherit a local modal ceiling.
+ * Both original combination operations use exactly the same selected occurrence. */
+export function scheduledModalBound(prior: HpsgSynsem, local: HpsgSynsem, context: HpsgUnificationContext, link?: TextRange) {
+  const standing = prior.head.schedule, marker = prior.cont.coordinationMarker, schedule = local.head.schedule;
+  const boundary = link ?? (marker?.implicit && marker.coordination === "conjunction" ? marker.sourceRange :
+    prior.cont.instructionRelationMarkers?.find(r => r.implicit && r.kind === AdviceRelation.Then)?.sourceRange);
+  if (!standing || standing.when?.some(t => t === EventTiming.Immediate) || !prior.head.dose?.unit || !boundary ||
+      !schedule?.countMax || local.valence.temporal?.constraints?.length !== 1 || !context.sourceText) return;
+  const source = measuredModalCadenceSource(local), limit = local.valence.temporal.constraints[0], range = limit.sourceRange;
+  if (!source || limit.owner || limit.selectedScope || limit.value.countMax !== schedule.countMax ||
+      !equalStructuredValues(limit.argument?.span, range) || boundary.end > source.frame.span.start ||
+      source.cadence.span!.end > range.start || schedule.sourceRanges?.length !== 1 ||
+      !equalStructuredValues(schedule.sourceRanges[0], range) || Object.keys(schedule).some(k =>
+        k !== "sourceRanges" && k !== "countMax" && k !== "attachmentClass" && schedule[k as keyof HpsgScheduleFeature] !== undefined)) return;
+  const argument = repeatLimitArgument(limit);
+  if (!argument) return;
+  const frame = selectLocalActionAdjuncts(source.frame, [argument], range.end, context.sourceText, undefined);
+  const current = publishSelectedActionOccurrences(local, local.head.method, [frame]);
+  const constraints = [{ ...limit, owner: frame, argument, selectedScope: "procedure" as const }];
+  return { ...current, head: { ...current.head, schedule: scopeScheduleConstraints(current.head.schedule, constraints) },
+    valence: { ...current.valence, temporal: { ...current.valence.temporal, constraints } } };
+}
+
 /** Original semantic preparation shared by every complex construction.
  * This stage observes the actual source, independent of its publication form. */
 function prepareCommonCombineDaughters(
@@ -12861,6 +12907,8 @@ function prepareCommonCombineDaughters(
   if (directives === null) return undefined;
   const prepLeft = directives?.left ?? refinement.left;
   let prepRight = directives?.right ?? refinement.right;
+  if (operation === "coordinate-actions" && prepLeft.head.dose && prepRight.head.schedule?.countMax)
+    prepRight = scheduledModalBound(prepLeft, prepRight, context) ?? prepRight;
   const marker = prepLeft.cont.coordinationMarker, delimiter = prepRight.cont.coordinationMarker;
   const front = prepLeft.valence.temporal?.clocks;
   if (right.type === "connector-sign" && delimiter?.implicit && delimiter.sourceRange &&
@@ -13695,13 +13743,8 @@ export function warningRepeatAdjuncts(
   }
   let occurrence: AdviceArgument | undefined;
   if (limit?.argument) {
-    const count = limit.value.count ?? limit.value.countMax;
-    if (!count || limit.value.count && limit.value.countMax || limit.argument.role !== AdviceArgumentRole.Time ||
-        limit.argument.quantity || limit.argument.coding || !limit.argument.authoredPhrase) return value;
-    const maximum = limit.value.countMax !== undefined;
-    const i18n = occurrenceCountLabels(count, maximum ? "maximum" : "bounded");
-    occurrence = { ...limit.argument, i18n, normalized: i18n.en,
-      quantity: maximum ? { value: count, comparator: "<=" } : { value: count } };
+    occurrence = repeatLimitArgument(limit);
+    if (!occurrence) return value;
     args.push(occurrence);
   }
   const indication = prn?.sourceRange;

@@ -54,7 +54,7 @@ import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rul
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, precedingConditionHead, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgDurationComplement, HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues, hashStructuredValue, onlyDefinedFields } from "../stable-structure";
-import { avoidanceObject, localProcedureEventCadenceAction, procedureRecurrence, selectsProcedureSiteArgument, fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
+import { measuredModalCadenceSource, scheduledModalBound, avoidanceObject, localProcedureEventCadenceAction, procedureRecurrence, selectsProcedureSiteArgument, fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { readDefaultSymptomDefinition } from "../symptom-terminology";
@@ -24148,6 +24148,8 @@ function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean, conte
   let accepts = isAdministration || unconditional && scheduledNominalAction(sign) || eventFragment(sign) ||
     timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign)
     ? UtteranceRole.AnyMarker : 0;
+  if ((!link || link.implicit && unconditional && (kind === "coordination" || kind === "independent")) &&
+      measuredModalCadenceSource(sign.synsem)) accepts |= UtteranceRole.ImplicitIndependent | UtteranceRole.ConjunctionMarker;
   if (link && accepts) return accepts;
   if ((!link || kind === "independent" && link.implicit && unconditional) &&
       (!link && (indexedAddition(sign) || openLocatedApplication(sign)) || independentInstructionOperand(sign, context)))
@@ -38287,6 +38289,43 @@ function continuationCourseJoin(
   return selected && makeMother(left, right, selected, context, rule, acceptMother);
 }
 
+export const DEPENDENT_MODAL_RECURRENCE = "hpsg.cx.utterance.dependent-modal-recurrence";
+
+/** A permitted repeat is not an independently scheduled medication. Receive its
+ * actual measured Action and attach the original link between the two owners. */
+function measuredModalContinuation(context: HpsgClauseContext, first: HpsgSign, tail: HpsgSign, accept?: HpsgMotherAcceptance) {
+  const program = tail.synsem.cont.utterance, edge = program?.pending, prior = first.synsem;
+  if (!program || program.members.length !== 1 || !edge?.implicit || edge.condition ||
+      edge.kind !== "coordination" && edge.kind !== "independent" || program.links.length || program.adjuncts?.length ||
+      prior.cont.utterance || !prior.head.dose?.unit || prior.head.dose.defaulted || prior.head.dose.attachmentClass === "procedure" ||
+      !prior.head.schedule || prior.head.schedule.when?.some(t => t === EventTiming.Immediate) ||
+      prior.valence.prn || prior.cont.guard || first.warnings?.length) return;
+  const body = memberSigns.get(program.members[0]), marker = connectiveSigns.get(edge);
+  const source = body && measuredModalCadenceSource(body.synsem);
+  if (!body || !source || !marker || first.span.end !== marker.span.start || marker.span.end !== body.span.start ||
+      body.warnings?.length || source.frame.span.start !== body.tokens[0].sourceStart || !selectedDirectiveClosure(body).closed) return;
+  const local = body.synsem.head.schedule ? scheduledModalBound(prior, body.synsem, context.deps, edge.sourceRange) :
+    source.frame.span.end === body.tokens[body.tokens.length - 1].sourceEnd ? body.synsem : undefined;
+  const joined = local && unifySynsem(prior, local, context.deps);
+  if (!joined || joined.head.dose !== prior.head.dose || !equalStructuredValues(joined.head.schedule, prior.head.schedule) ||
+      !equalStructuredValues(joined.valence.site, prior.valence.site) || !joined.valence.instructionActions) return;
+  const occurrences = selectedActionOccurrences(joined.valence.instructionActions);
+  const owner = prior.head.dose.actionBinding?.administration ?? prior.head.dose.actionBinding?.frame;
+  const primary = owner && occurrences.current(owner), current = occurrences.current(source.frame);
+  if (!primary || !current || !prior.head.method || !selectedActionOwnsMethod(primary, prior.head.method) ||
+      current.args.indexOf(source.amount) < 0 || current.args.indexOf(source.cadence) < 0) return;
+  const owned: HpsgSynsem = edge.kind === "coordination" ? { ...joined, valence: { ...joined.valence,
+    instructionCoordinations: [...(joined.valence.instructionCoordinations ?? []), { left: primary, right: current,
+      coordination: "conjunction", implicit: true, sourceRange: edge.sourceRange }] } } :
+    { ...joined, cont: { ...joined.cont, instructionRelations: [...(joined.cont.instructionRelations ?? []), {
+      kind: AdviceRelation.Then, implicit: true, sourceRange: edge.sourceRange,
+      from: { action: primary, sourceRange: selectedActionOrigin(primary).span },
+      to: { action: current, sourceRange: selectedActionOrigin(current).span }
+    }] } };
+  const selected = clauseMother(first, tail, owned, DEPENDENT_MODAL_RECURRENCE);
+  return selected && makeMother(first, tail, { members: [member(selected)], links: [] }, context, DEPENDENT_MODAL_RECURRENCE, accept);
+}
+
 /** Binary clause coordination and its adjuncts run inside the one main chart. */
 export function utterancePhraseRule(
   independentActions?: HpsgRestrictedProduction<HpsgClauseContext>
@@ -38459,6 +38498,8 @@ export function utterancePhraseRule(
       sharedEventPositions(left, right, context, right.synsem.cont.eventSyntax?.kind === "positions" ?
         courseContinuationAdjunct(right, context) : undefined);
     if (alternatives) return makeMother(left, right, alternatives, context, this.id, acceptMother);
+    const follow = right.synsem.cont.utterance?.pending && measuredModalContinuation(context, left, right, acceptMother);
+    if (follow) return follow;
     const continuation = continuationCourseJoin(left, right, context, acceptMother, this.id);
     if (continuation) return continuation;
     if (right.span.end === context.limit && terminalDelimiter(right)) {
