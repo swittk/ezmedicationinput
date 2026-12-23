@@ -73,7 +73,11 @@ export function lexeme<T>(p: Port<T>, start: number, end: number, value: T, sour
   return { port: p, start, end, value, source, score, producer };
 }
 
-interface Boundaries { readonly atStart?: true; readonly atEnd?: true }
+interface Boundaries { readonly atStart?: true; readonly atEnd?: true;
+  /** Source enclosures which this production may contain or be contained by,
+   * but never straddle. The evidence must come from a registered lexical port. */
+  readonly scopes?:readonly Port<any,any>[];
+}
 interface BaseRule<O,OR=O> extends Boundaries { readonly id: string; readonly out: Port<O,OR>; readonly weight?: number }
 export interface Unary<I,O,IR=I,OR=O> extends BaseRule<O,OR> {
   readonly input: Port<I,IR>; readonly requires?: readonly Requirement<I>[]; readonly apply: (i: Operand<I>) => O | undefined;
@@ -88,15 +92,24 @@ export interface Binary<L,R,O,LR=L,RR=R,OR=O> extends BaseRule<O,OR> {
   readonly apply: (left: Operand<L>, right: Operand<R>) => O | undefined;
   readonly realize?: (facet:O,left:Selected<LR>,right:Selected<RR>)=>OR;
 }
+/** An original lexical certificate may bound a same-width deduction. Its
+ * span covers the selected daughter, rather than consuming its words twice. */
+export interface Observation<I,E,O,IR=I,OR=O> extends BaseRule<O,OR> {
+  readonly input:Port<I,IR>;readonly evidence:Port<E>;readonly at:"start"|"end"|"exact";
+  readonly requires?:readonly Requirement<I>[];
+  readonly apply:(daughter:Operand<I>,evidence:Operand<E>)=>O|undefined;
+  readonly realize?:(facet:O,daughter:Selected<IR>,evidence:Selected<E>)=>OR;
+}
+export function observe<I,E,O,IR=I,OR=O>(d:Observation<I,E,O,IR,OR>){return {kind:"observe" as const,...d};}
 export function unary<I,O,IR=I,OR=O>(definition: Unary<I,O,IR,OR>) { return { kind: "unary" as const, ...definition }; }
 export function binary<L,R,O,LR=L,RR=R,OR=O>(definition: Binary<L,R,O,LR,RR,OR>) { return { kind: "binary" as const, ...definition }; }
 
 // Heterogeneous ports erase the carrier only inside the compiler after the
 // typed rule factories have connected the operands and result.
 type Any = any;
-type Rule = ReturnType<typeof unary<Any,Any>> | ReturnType<typeof binary<Any,Any,Any>>;
+type Rule = ReturnType<typeof observe<Any,Any,Any>> | ReturnType<typeof unary<Any,Any>> | ReturnType<typeof binary<Any,Any,Any>>;
 type BRule = Extract<Rule, { kind: "binary" }>;
-type URule = Extract<Rule, { kind: "unary" }>;
+type URule = Exclude<Rule, { kind: "binary" }>;
 type P = Port<Any>;
 export type RegisteredRule = Rule;
 export interface Grammar { readonly lexicalPorts: readonly Port<Any>[]; readonly phraseRules: readonly Rule[] }
@@ -114,6 +127,7 @@ function id(value: string) { return part(value); }
 class Order {
   private items: number[] = [];
   get size() { return this.items.length; }
+  peek(){return this.items[0];}
   push(value:number) {
     const a=this.items;let i=a.length;a.push(value);
     while(i){const parent=(i-1)>>1;if(a[parent]<=value)break;a[i]=a[parent];i=parent;}a[i]=value;
@@ -144,7 +158,7 @@ export function compileGrammar(grammar: Grammar) {
   function requirements(p:P, req?:readonly Requirement<Any>[]) {
     for(const r of req??[]){bind(p,r.field);if(r.kind==="same")bind(p,r.other);}
   }
-  const lexical = new Set<P>(grammar.lexicalPorts);
+  const lexical = new Set<P>(grammar.lexicalPorts), observed=new Set<P>(), enclosures=new Set<P>();
   for(const p of lexical){if(deferred.has(p))throw TypeError("Deferred port cannot be a lexical source: "+p.id);register(p);}
   const installed=[...grammar.phraseRules].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
   for(const rule of installed) {
@@ -152,7 +166,10 @@ export function compileGrammar(grammar: Grammar) {
     if(!Number.isFinite(rule.weight??0))throw TypeError("Invalid composition rule weight: "+rule.id);
     if(deferred.has(rule.out)!==!!rule.realize)throw TypeError("Deferred output requires its own realization: "+rule.id);
     rules.add(rule.id);register(rule.out);
-    if(rule.kind==="unary"){register(rule.input);requirements(rule.input,rule.requires);append(unaryBy,rule.input,rule);
+    for(const p of rule.scopes??[]){if(!lexical.has(p))throw TypeError("Scope is not registered lexical evidence: "+p.id);enclosures.add(p);}
+    if(rule.kind!=="binary"){
+      if(rule.kind==="observe"){if(!lexical.has(rule.evidence))throw TypeError("Observation is not registered lexical evidence: "+rule.evidence.id);observed.add(rule.evidence);}
+      register(rule.input);requirements(rule.input,rule.requires);append(unaryBy,rule.input,rule);
       incoming.set(rule.out,incoming.get(rule.out)!+1);}
     else {register(rule.left);register(rule.right);requirements(rule.left,rule.leftRequires);requirements(rule.right,rule.rightRequires);
       for(const pair of rule.unify??[]){bind(rule.left,pair.left);bind(rule.right,pair.right);}
@@ -210,19 +227,41 @@ export function compileGrammar(grammar: Grammar) {
         if(!done){realized=realize(facet);done=true;}return realized;}};
       const supports=old?.fact.supports as Support<Any>[]|undefined??[];
       supports.push(arm);
-      if(old){metrics.packed++;if(old.fact.score>score||old.fact.score===score&&old.tie<=tie)return;}
+      if(old){metrics.packed++;if(old.fact.score>score||old.fact.score===score&&old.tie<=tie)return old;}
       else metrics.states++;
       const input={port:p,start,end,value};
       const selected={port:p,start,end,get value(){return arm.value;}};
-      states.set(meaning,{input,selected,fact:{port:p,start,end,get value(){return arm.value;},score,proof,supports},meaning,tie});
-      if(states.size>metrics.maxCellWidth)metrics.maxCellWidth=states.size;
+      const state={input,selected,fact:{port:p,start,end,get value(){return arm.value;},score,proof,supports},meaning,tie};
+      states.set(meaning,state);
+      if(states.size>metrics.maxCellWidth)metrics.maxCellWidth=states.size;return state;
     }
+    const evidence=new Map<P,{starts:Map<number,State[]>;ends:Map<number,State[]>}>();
+    const covered=new Map<P,{i:number;j:number}[]>(),fences=new Map<P,{open:Int32Array;close:Int32Array}>();
     for(const e of entries) {
       if(!Number.isInteger(e.start)||!Number.isInteger(e.end)||e.start<0||e.end>tokenCount||e.start>=e.end)
         throw RangeError("Invalid lexical composition interval");
       if(!Number.isFinite(e.score))throw TypeError("Invalid lexical composition score");
       if(!lexical.has(e.port))throw TypeError("Unregistered lexical port identity: "+e.port.id);
-      metrics.lexicalOffers++;offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.producer?{producer:e.producer}:{})},"0"+id(e.port.id));
+      metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.producer?{producer:e.producer}:{})},"0"+id(e.port.id));
+      if(observed.has(e.port)){let row=evidence.get(e.port);if(!row)evidence.set(e.port,row={starts:new Map(),ends:new Map()});
+        append(row.starts,e.start,state);append(row.ends,e.end,state);}
+      if(enclosures.has(e.port))append(covered,e.port,{i:e.start,j:e.end});
+    }
+    // Sweep once per actually present delimiter type. At a typed boundary,
+    // only the innermost active opening/closing limit can be crossed first.
+    for(const [p,intervals] of covered){
+      intervals.sort((a,b)=>a.i-b.i || b.j-a.j);const openings=new Order(),closings=new Order();
+      const open=new Int32Array(tokenCount+1),close=new Int32Array(tokenCount+1);
+      let k=0;for(let i=0;i<=tokenCount;i++){
+        while(openings.size&&intervals[-openings.peek()].j<=i)openings.pop();
+        while(closings.size&&closings.peek()<=i)closings.pop();
+        open[i]=openings.size?intervals[-openings.peek()].i:0;close[i]=closings.size?closings.peek():tokenCount;
+        while(k<intervals.length&&intervals[k].i===i){openings.push(-k);closings.push(intervals[k++].j);}
+      }
+      fences.set(p,{open,close});
+    }
+    function crosses(scopes:readonly P[]|undefined,start:number,end:number){
+      for(const p of scopes??[]){const f=fences.get(p);if(f&&(end>f.close[start]||start<f.open[end]))return true;}return false;
     }
     const any={};
     function read(state:State,f:Field<Any>):KeyPart {
@@ -251,11 +290,22 @@ export function compileGrammar(grammar: Grammar) {
         if(unaryBy.size){const todo=new Order(),seen=new Set<P>();
           for(const p of cell.keys())if(unaryBy.has(p)){todo.push(rank.get(p)!);seen.add(p);}
           while(todo.size){const p=order[todo.pop()];for(const r of unaryBy.get(p)??[]){
-            if(r.atStart&&start!==0||r.atEnd&&end!==tokenCount)continue;
-            for(const a of cell.get(p)!.values()){if(!satisfies(a,r.requires))continue;metrics.unaryAttempts++;
-              const value=r.apply(a.input);if(value===undefined)continue;metrics.accepted++;
-              offer(r.out,start,end,value,a.fact.score+(r.weight??0),{kind:"unary",rule:r.id,input:a.fact},
-                "1"+id(r.id)+id(a.meaning),r.realize ? facet=>r.realize!(facet,a.selected):undefined);
+            if(r.atStart&&start!==0||r.atEnd&&end!==tokenCount||crosses(r.scopes,start,end))continue;
+            for(const a of cell.get(p)!.values()){if(!satisfies(a,r.requires))continue;
+              if(r.kind==="observe"){
+                const row=evidence.get(r.evidence);if(!row)continue;
+                for(const b of (r.at==="end"?row.ends.get(end):row.starts.get(start))??[]){
+                  if(b.input.start>start||b.input.end<end||r.at==="exact"&&b.input.end!==end)continue;
+                  metrics.unaryAttempts++;const value=r.apply(a.input,b.input);if(value===undefined)continue;metrics.accepted++;
+                  offer(r.out,start,end,value,a.fact.score+(r.weight??0),{kind:"binary",rule:r.id,left:a.fact,right:b.fact},
+                    "3"+id(r.id)+id(a.meaning)+id(b.meaning),r.realize?facet=>r.realize!(facet,a.selected,b.selected):undefined);
+                }
+                if(!cell.has(r.out))continue;
+              }else{
+                metrics.unaryAttempts++;const value=r.apply(a.input);if(value===undefined)continue;metrics.accepted++;
+                offer(r.out,start,end,value,a.fact.score+(r.weight??0),{kind:"unary",rule:r.id,input:a.fact},
+                  "1"+id(r.id)+id(a.meaning),r.realize ? facet=>r.realize!(facet,a.selected):undefined);
+              }
               if(unaryBy.has(r.out)&&!seen.has(r.out)){todo.push(rank.get(r.out)!);seen.add(r.out);}
             }
           }}
@@ -265,7 +315,7 @@ export function compileGrammar(grammar: Grammar) {
             const buckets=posts[start]?.get(r);if(!buckets)continue;
             for(const right of states.values()) {
               const matched=match(r,right,false);if(matched===undefined)continue;metrics.indexedLookups++;
-              for(const left of buckets.get(matched)??[]){metrics.binaryAttempts++;
+              for(const left of buckets.get(matched)??[]){if(crosses(r.scopes,left.input.start,end))continue;metrics.binaryAttempts++;
                 const value=r.apply(left.input,right.input);if(value===undefined)continue;metrics.accepted++;
                 offer(r.out,left.fact.start,end,value,left.fact.score+right.fact.score+(r.weight??0),
                   {kind:"binary",rule:r.id,left:left.fact,right:right.fact},

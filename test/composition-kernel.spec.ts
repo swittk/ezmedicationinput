@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { port, recordPort, factoredPort, field, is, same, present, agree, unary, binary, lexeme, compileGrammar } from "../src/composition/kernel";
+import { port, recordPort, factoredPort, observe, field, is, same, present, agree, unary, binary, lexeme, compileGrammar } from "../src/composition/kernel";
 
 describe("installed typed composition rules", () => {
   it("lets every complete registered deduction compete, independently of installation order", () => {
@@ -136,4 +136,19 @@ it("retains a nonwinning prefix needed by a later exact-owner relation and refus
   const proof=chart.best(out)!.proof;expect(proof.kind==="binary"&&proof.left.value).toBe("right");
   expect(()=>compileGrammar({lexicalPorts:[state],phraseRules:[]})).toThrow(/cannot be a lexical/);
   expect(()=>compileGrammar({lexicalPorts:[prefix],phraseRules:[unary({id:"bad",input:prefix,out:state,apply:x=>x.value.owner})]})).toThrow(/requires its own realization/);
+});
+
+it("observes only an original registered enclosure and never joins a term halfway across its source scope",()=>{
+ const token=port<number>("t",String),pair=port<object>("pair",o=>[o]),opened=port<object>("o",o=>[o]),group=port<object>("g",o=>[o]),word=port<number>("m",String);
+ const open=observe({id:"start",input:token,evidence:pair,at:"start",out:opened,apply:(_t,e)=>e.value});
+ const fill=binary({id:"fill",left:opened,right:token,out:opened,scopes:[pair],apply:(o)=>o.value});
+ const join=binary({id:"test",left:token,right:token,out:word,scopes:[pair],apply:(a,b)=>a.value+b.value});
+ const close=observe({id:"close",input:opened,evidence:pair,at:"exact",out:group,apply:(o,e)=>o.value===e.value?e.value:undefined});
+ const actual={},wrong={},lex=Array.from({length:4},(_,i)=>lexeme(token,i,i+1,i,{}));
+ const g=compileGrammar({lexicalPorts:[token,pair],phraseRules:[open,fill,join,close]});
+ const chart=g.parse(4,[...lex,lexeme(pair,1,3,actual,actual),lexeme(pair,1,2,wrong,wrong)]);
+ expect(chart.at(word,0,2)).toHaveLength(0);expect(chart.at(word,2,4)).toHaveLength(0);expect(chart.at(word,1,3)).toHaveLength(1);
+ const selected=chart.at(group,1,3);expect(selected).toHaveLength(1);expect(selected[0].value).toBe(actual);
+ expect(chart.at(group,1,4)).toHaveLength(0);expect(compileGrammar({lexicalPorts:[token,pair],phraseRules:[open,fill,close]}).parse(4,lex).at(group,1,3)).toHaveLength(0);
+ expect(()=>compileGrammar({lexicalPorts:[token],phraseRules:[open]})).toThrow(/not registered lexical/);
 });
