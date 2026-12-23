@@ -1,7 +1,6 @@
 import {term as localTerm} from "../program/term";
 import {Administration,Procedure,domainLayout,type TimeDomain,timeDomain,alternativeDomain,compatibleDomains} from "./domain";
 import {realizeOwnedTime} from "./owned-time";
-import {bindProcedureArguments} from "../procedure/local-time";
 import { binary, factoredPort, field, agree, is, port, unary } from "../../kernel";
 import { memberPort, markerPort, keyParts, type CompositionMember, type CompositionProgram, type ControlMarker } from "../../domain";
 import { eventTimingForRelation } from "../../../hpsg/lexical-classes";
@@ -43,7 +42,7 @@ function admissible(m:CompositionMember,t:TimeDomain,side:Side){
 }
 export function bindTime(m:CompositionMember,t:TimeValue,side:Side):CompositionMember|undefined {
   const selected=admissible(m,timeDomain(t.schedule,t.slots),side);if(!selected)return;
-  const {owner,measured,procedural,existing}=selected,{head,valence}=m.synsem;
+  const {owner,measured,existing}=selected;
   // Relative timing references belong to a selected predecessor, never the
   // preceding token or a nominal schedule nearby.
   let schedule:HpsgScheduleFeature=t.schedule;
@@ -52,15 +51,6 @@ export function bindTime(m:CompositionMember,t:TimeValue,side:Side):CompositionM
       range:m.sourceRange,origins:keyParts(m.key)};
     const both=timeMeet(current,t); if(!both)return;
     schedule=both.schedule;
-  }
-  const start=Math.min(m.sourceRange.start,t.range.start),end=Math.max(m.sourceRange.end,t.range.end);
-  if(procedural && t.daughters?.length){
-    let covered=0;
-    for(const d of t.daughters)covered|=timeSlots(d.value);
-    if(covered===t.slots){
-      const closed=bindProcedureArguments(m,t.daughters.map(d=>d.argument),{start,end},schedule);
-      if(closed)return closed;
-    }
   }
   return realizeOwnedTime(m,t,owner,measured?"administration":"procedure",schedule);
 }

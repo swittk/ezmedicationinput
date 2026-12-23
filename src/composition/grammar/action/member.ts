@@ -32,6 +32,6 @@ export function publishActionMember(a:ClinicalAction):CompositionMember {
     const administration=head.dose && b?.frame===a.frame && a.frame.args.indexOf(b.argument)>=0
       ? {owner:a.frame,quantity:head.dose} : undefined;
     const member:CompositionMember={ selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange: a.carrier ? {start:a.carrier.sourceRange.start,end:Math.max(a.carrier.sourceRange.end,a.frame.span.end)} : a.frame.span, synsem: { head, valence, cont: carried?.cont??{} } };
-    const selected=withSelectedIndication(member,a.indication);
-    return a.standingTime ? realizeOwnedTime(selected,a.standingTime,a.frame,administration?"administration":"procedure") : selected;
+    const timed=a.standingTime?realizeOwnedTime(member,a.standingTime,a.frame,administration?"administration":"procedure"):member;
+    return withSelectedIndication(timed,a.indication);
 }

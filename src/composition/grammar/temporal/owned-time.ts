@@ -1,6 +1,7 @@
 import {type CompositionMember,keyParts} from "../../domain";
 import type {AdviceFrame} from "../../../types";
-import {TimeSlot,type TimeValue} from "./values";
+import {bindProcedureArguments} from "../procedure/local-time";
+import {TimeSlot,timeSlots,type TimeValue} from "./values";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
 /** A numeric date membership can filter arbitrary cadence. An ordinal weekday
@@ -26,6 +27,16 @@ function selectedSchedule(t:TimeValue):HpsgScheduleFeature{
  * its exact source owner. This cannot admit a branch or inspect another path. */
 export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFrame,selectedScope:"administration"|"procedure",schedule=selectedSchedule(t)):CompositionMember {
  const {head,valence}=m.synsem,{temporal}=valence,start=Math.min(m.sourceRange.start,t.range.start),end=Math.max(m.sourceRange.end,t.range.end);
+ // A selected procedural duration is a real argument of its original care
+ // Action. A duration on an administered drug remains a regimen constraint.
+ // Only move the typed daughters if they describe the complete selected scope.
+ if(selectedScope==="procedure"&&m.selectedAction?.frame===owner&&t.daughters?.length){
+   let covered=0;for(const d of t.daughters)covered|=timeSlots(d.value);
+   if(covered===t.slots){
+     const local=bindProcedureArguments(m,t.daughters.map(d=>d.argument),{start,end},schedule);
+     if(local)return local;
+   }
+ }
  const constraints=t.daughters?.map(d=>({...d,owner,selectedScope}))??[{value:t.schedule,sourceRange:t.range,owner,selectedScope}];
  return {...m,key:[...keyParts(m.key),...t.origins],sourceRange:{start,end},synsem:{...m.synsem,
   head:{...head,schedule:selectedScope==="administration"?schedule:{...schedule,attachmentClass:"procedure"}},valence:{...valence,
