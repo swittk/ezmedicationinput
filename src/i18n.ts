@@ -1684,18 +1684,7 @@ function describeDayOfWeekThai(schedule: CanonicalScheduleExpr | undefined): str
   return days.length ? `ใน${joinWithAndThai(days)}` : undefined;
 }
 
-function describeOccurrenceCapThai(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const cap = schedule?.occurrenceCap;
-  if (!cap) return undefined;
-  const unit = cap.periodUnit === FhirPeriodUnit.Day ? "วัน"
-    : cap.periodUnit === FhirPeriodUnit.Week ? "สัปดาห์"
-      : cap.periodUnit === FhirPeriodUnit.Hour ? "ชั่วโมง"
-        : cap.periodUnit === FhirPeriodUnit.Month ? "เดือน"
-          : cap.periodUnit === FhirPeriodUnit.Year ? "ปี"
-            : cap.periodUnit === FhirPeriodUnit.Minute ? "นาที" : cap.periodUnit;
-  const period = cap.period === 1 ? unit : `${stripTrailingZero(cap.period)} ${unit}`;
-  return `ไม่เกิน ${stripTrailingZero(cap.max)} ครั้งต่อ${period}`;
-}
+
 
 function describeDurationThai(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage): string | undefined {
   return describeDuration(schedule, words, THAI_DURATION_WORDING);
@@ -1981,7 +1970,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (durationShort) {
     parts.push(durationShort);
   }
-  const occurrenceCap = describeOccurrenceCapThai(schedule);
+  const occurrenceCap = schedule?.occurrenceCap && (words.occurrenceCap ?? THAI_COURSE.occurrenceCap!)(schedule.occurrenceCap);
   if (occurrenceCap) parts.push(occurrenceCap);
   const clockWindow = describeClockWindow(schedule, THAI_CLAUSE_TIMING);
   if (clockWindow) parts.push(clockWindow);
@@ -2226,7 +2215,7 @@ function formatLongThai(
     conditionLocale
   );
   const durationPart = describeDurationThai(schedule, words);
-  const occurrenceCapPart = describeOccurrenceCapThai(schedule);
+  const occurrenceCapPart = schedule?.occurrenceCap && (words.occurrenceCap ?? THAI_COURSE.occurrenceCap!)(schedule.occurrenceCap);
 
   const timingParts = {
     frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,

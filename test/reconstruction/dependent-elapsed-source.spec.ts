@@ -1,0 +1,54 @@
+import {expect,it} from "vitest";
+import {parseSig,formatSig,importCanonicalCourse,calculateTotalUnits,nextDueDoses,toFhirR5Dosages} from "../../src";
+const from="2027-01-04T00:00:00Z",cfg={from,orderedAt:from,timeZone:"UTC",limit:4,durationValue:2,durationUnit:"d" as const};
+function wires(p:ReturnType<typeof parseSig>){return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(w=>JSON.parse(JSON.stringify(w)));}
+function publicCases(s:string,check:(w:any)=>void){for(const w of wires(parseSig(s))){check(w);
+ for(const locale of ["en","th"]as const){const label=formatSig(w,"long",{locale,realizationMode:"normalized"}),p=parseSig(label,{locale});
+  expect(p.meta.leftoverText).toBeFalsy();for(const z of wires(p))check(z);}}}
+it.each(["Take 1 tablet now, repeat after 6 hours.","รับประทาน 1 เม็ดทันที แล้วกินซ้ำหลัง 6 ชั่วโมง."])("retains the genuine first administration and an unmeasured elapsed follow-up: %s",s=>{
+ publicCases(s,w=>{const m=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);expect(m).toHaveLength(1);
+  expect(m[0].amounts[0].quantity).toMatchObject({value:1,unit:"tab"});expect(m[0].unresolvedFollowUpDose).toBe(true);
+  expect(m[0].syntax?.instructionGraph?.actions.find(a=>a.predicate.semanticClass==="repeat")?.args).toMatchObject([
+   {role:"duration",relation:"after",quantity:{value:6,unit:"h"}}]);
+  expect(nextDueDoses(w,cfg)).toEqual(["2027-01-04T00:00:00+00:00"]);
+  expect(()=>calculateTotalUnits({...cfg,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));});
+});
+it("does not make an unconditional measured replay from a genuine PRN predecessor",()=>{
+ publicCases("Take 1 tablet as needed for pain, repeat 2 tablets after 6 hours.",w=>{const m=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);
+  expect(m).toHaveLength(1);expect(m[0].amounts[0].quantity).toMatchObject({value:1,unit:"tab"});
+  expect(m[0].syntax?.prn?.enabled).toBe(true);expect(m[0].unresolvedFollowUpDose).toBe(true);
+  expect(m[0].syntax?.instructionGraph?.actions.find(a=>a.predicate.semanticClass==="repeat")?.args).toMatchObject([
+   {role:"amount",quantity:{value:2,unit:"tab"}},{role:"duration",relation:"after",quantity:{value:6,unit:"h"}}]);
+  expect(nextDueDoses(w,cfg)).toEqual([]);expect(()=>calculateTotalUnits({...cfg,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));});
+});
+
+it.each([
+ ["Take 1 tablet now then repeat after 6 hours up to 3 doses.",false,false],
+ ["Take 1 tablet now, repeat 2 tablets after 6 hours up to 3 doses.",true,false],
+ ["Take 1 tablet now, repeat 2 tablets after 6 hours up to 3 doses per day.",true,true]
+] as const)("the optional bound belongs only to the original elapsed Repeat: %s",(s,measured,period)=>{
+ publicCases(s,w=>{const m=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);expect(m).toHaveLength(1);
+  const a=m[0];expect(a.amounts[0].quantity).toMatchObject({value:1,unit:"tab"});expect(a.unresolvedFollowUpDose).toBe(true);
+  const args=a.syntax?.instructionGraph?.actions.find(h=>h.predicate.semanticClass==="repeat")?.args!;
+  const i=measured?1:0;if(measured)expect(args[0]).toMatchObject({role:"amount",quantity:{value:2,unit:"tab"}});
+  expect(args[i]).toMatchObject({role:"duration",relation:"after",quantity:{value:6,unit:"h"}});
+  expect(args[i+1]).toMatchObject(period?{role:"time",occurrenceCap:{max:3,period:1,periodUnit:"d"}}:{role:"time",quantity:{value:3,comparator:"<="}});
+  expect(a.schedule?.recurrence?.occurrenceCap).toBeUndefined();expect(nextDueDoses(w,cfg)).toEqual(["2027-01-04T00:00:00+00:00"]);
+  expect(()=>calculateTotalUnits({...cfg,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));});
+});
+it("a changed local period/max on either structured wire overrides stale original timing words",()=>{
+ const p=parseSig("Take 1 tablet now, repeat 2 tablets after 6 hours up to 3 doses per day.");
+ for(const original of [p.fhir,p.fhirNext]){const wire=JSON.parse(JSON.stringify(original));
+  let edits=0;
+  function edit(v:any){if(!v||typeof v!=="object")return; if(v.url==="urn:ezmedicationinput:StructureDefinition:medication-timing-occurrence-cap"){
+   v.extension.find((a:any)=>a.url==="max").valueInteger=2;
+   const q=v.extension.find((a:any)=>a.url==="period").valueQuantity;q.value=12;q.code=q.unit="h";++edits;return;}
+   for(const x of Object.values(v))edit(x);}
+  edit(wire);expect(edits).toBeGreaterThan(0);
+  for(const locale of ["en","th"] as const){const label=formatSig(wire,"long",{locale,realizationMode:"normalized"});
+   expect(label).toContain(locale==="en"?"maximum 2 doses per 12 hours":"ไม่เกิน 2 ครั้งต่อ 12 ชั่วโมง");
+   const z=parseSig(label,{locale});for(const t of wires(z)){const m=importCanonicalCourse(t).stages.flatMap(x=>x.administrations);
+    expect(m[0].syntax?.instructionGraph?.actions.find(a=>a.predicate.semanticClass==="repeat")?.args.at(-1)?.occurrenceCap)
+      .toMatchObject({max:2,period:12,periodUnit:"h"});expect(nextDueDoses(t,cfg)).toHaveLength(1);}}
+ }
+});

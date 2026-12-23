@@ -96,6 +96,11 @@ export const ENGLISH_COURSE: CourseLanguage = {
   maxAdministrationLabel: "maximum per administration: ",
   maxLifetimeLabel: "maximum lifetime: ",
   maxPeriodLabel: "maximum: ",
+  occurrenceCap: cap => {
+    const u=UNITS[cap.periodUnit];
+    const unit=u?.[cap.period===1?0:1]??cap.periodUnit;
+    return `maximum ${cap.max} doses per ${cap.period===1?unit:cap.period+" "+unit}`;
+  },
   limitPeriod: (value, period, style) =>
     style === "short" ? value + " / " + period : value + " per " + period,
   maxDosageLabel: "maximum per dosage: ",

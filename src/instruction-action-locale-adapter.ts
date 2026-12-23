@@ -1,3 +1,4 @@
+import { resolveCourseLanguage } from "./localization-registry";
 import { hasRegisteredWeekdayForm, isRecurringWeekdayForm, localizedWeekdayArgument } from "./weekday-wording";
 import { realizeMedicationMeasurement } from "./measurement-wording";
 import { mapPeriodUnitLabel, mapIntervalUnit } from "./timing-period";
@@ -1460,6 +1461,10 @@ export function realizeTimeArgument(c: SelectedTimeInput, review?: CourseLanguag
       if(c.timeWasRendered!==undefined)c.timeWasRendered=true;
       return governor+" "+civil.normalized;
     }
+  }
+  if (c.selectedTime?.occurrenceCap) {
+    const wording=(review ?? resolveCourseLanguage(c.locale)).occurrenceCap?.(c.selectedTime.occurrenceCap);
+    if (wording) { if (c.timeWasRendered !== undefined) c.timeWasRendered=true; return wording; }
   }
   if (c.selectedTime && (c.selectedTime.clockAlternatives?.length || hasRetainedClockOptions(c.selectedTime))) {
     if (c.timeWasRendered !== undefined) c.timeWasRendered = true;

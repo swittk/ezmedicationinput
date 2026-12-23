@@ -1,3 +1,4 @@
+import {buildOccurrenceCapExtension,readOccurrenceCapExtension,TIMING_OCCURRENCE_CAP_EXTENSION_URL} from "./fhir-occurrence-cap";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { argumentEventTiming } from "./instruction-graph-ownership";
 import { equalStructuredValues } from "./stable-structure";
@@ -267,6 +268,7 @@ function appendArgumentQuantity(nested: FhirExtension[], argument: Pick<AdviceAr
 function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
   const nested: FhirExtension[] = [];
   add(nested, valueCode("role", argument.role));
+  if(argument.occurrenceCap)nested.push(buildOccurrenceCapExtension(argument.occurrenceCap));
   const sourceRelation = addRelation(nested, "relation", argument.relation, argument.sourceRelationCoding);
   for (const relation of argument.relationAlternatives ?? [])
     add(nested, valueCode("relationAlternative", relation));
@@ -686,6 +688,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     coding:FhirExtension|undefined,administrationTargetCount:FhirExtension|undefined,
     spanStart:FhirExtension|undefined,spanEnd:FhirExtension|undefined,
     quantity:FhirExtension|undefined,authoredPhrase:FhirExtension|undefined,asNeeded:FhirExtension|undefined;
+  let localCap:AdviceArgument["occurrenceCap"];
   const codings:FhirCoding[]=[],components:NonNullable<AdviceArgument["components"]>=[];
   let clockAlternatives: AdviceArgument["clockAlternatives"];
   const relationAlternatives:AdviceRelation[]=[];
@@ -695,6 +698,11 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
   if (fields) for (let index = 0; index < fields.length; index++) {
     const entry = fields[index];
     switch(entry.url){
+    case TIMING_OCCURRENCE_CAP_EXTENSION_URL:{
+      const cap=readOccurrenceCapExtension(entry);
+      if(!localCap&&cap)localCap=cap;else (sourceExtensions??=[]).push(entry);
+      break;
+    }
     case "role":
       if(!role)role=entry;
       if(hasFieldMetadata(entry,"valueCode"))(sourceExtensions??=[]).push(entry);
@@ -853,6 +861,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     relation:firstRelation(relationCoding?.valueCoding,relation?.valueCode),
     normalized:normalized?.valueString,conceptId:concept?.valueString,
     coding:readCoding(coding?.valueCoding),codings};
+  if(localCap)result.occurrenceCap=localCap;
   if(authoredPhrase?.valueBoolean===true)result.authoredPhrase=true;
   if (asNeeded) {
     if (result.role === AdviceArgumentRole.Manner) result.asNeeded = true;

@@ -1,4 +1,4 @@
-import type { FhirR6Quantity } from "./types";
+import type { CanonicalOccurrenceCapExpr, FhirR6Quantity } from "./types";
 import {
   quantityComparatorPrefixes as fixedLexicalQuantityComparatorPrefixes
 } from "./hpsg/lexical-classes.json";
@@ -172,6 +172,8 @@ export function quantityComparatorText(
  * external serialization, or locale checks belong in the canonical course.
  */
 export interface CourseLanguage {
+  /** Upper bound on administrations inside its stated period, not a required frequency. */
+  occurrenceCap?(cap: CanonicalOccurrenceCapExpr): string;
   /** Localized explanation of a recognized but unresolved cycle constraint. */
   cycleScheduleWarning?(reason: string): string;
   readonly notPrefix: string;

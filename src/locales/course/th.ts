@@ -95,6 +95,11 @@ export const THAI_COURSE: CourseLanguage = {
   maxAdministrationLabel: "สูงสุดต่อครั้ง: ",
   maxLifetimeLabel: "สูงสุดตลอดชีวิต: ",
   maxPeriodLabel: "สูงสุด ",
+  occurrenceCap: cap => {
+    const u=UNITS[cap.periodUnit];
+    const unit=u??cap.periodUnit;
+    return `ไม่เกิน ${cap.max} ครั้งต่อ${cap.period===1?unit:" "+cap.period+" "+unit}`;
+  },
   limitPeriod: (value, period, style) =>
     style === "short" ? value + " / " + period : value + "ต่อ " + period,
   maxDosageLabel: "สูงสุดตลอดคำสั่งการใช้ยานี้: ",

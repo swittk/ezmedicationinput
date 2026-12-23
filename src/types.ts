@@ -1243,6 +1243,8 @@ export interface AdviceClockLimit {
 }
 
 export interface AdviceArgument {
+  /** An occurrence ceiling owned by this instruction, not an independent standing prescription. */
+  occurrenceCap?: CanonicalOccurrenceCapExpr;
   /** Registered predicate observes a particular prior medication occurrence, not a symptom. */
   conditionDomain?: "medication-occurrence";
   role: AdviceArgumentRole;

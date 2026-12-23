@@ -1,3 +1,4 @@
+import {buildOccurrenceCapExtension,getTimingOccurrenceCap} from "./fhir-occurrence-cap";
 import { FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
 import { bodySiteCodingTargetCount, doseAllocationForTargets } from "./body-site-selection";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
@@ -962,7 +963,7 @@ export function getTimingEventWindow(
   return { start: start as EventTiming, end: end as EventTiming };
 }
 
-export const TIMING_OCCURRENCE_CAP_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-timing-occurrence-cap";
+export {TIMING_OCCURRENCE_CAP_EXTENSION_URL,getTimingOccurrenceCap} from "./fhir-occurrence-cap";
 /** Internal current recurrence fact; deliberately absent from public index exports. */
 export const TIMING_SHARED_COUNT_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count";
 export const TIMING_EVENT_CALENDAR_SOURCE_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-timing-event-calendar-source";
@@ -1365,45 +1366,6 @@ export function getTimingSharedCount(
   return { groupId, ...(count !== undefined ? { count } : undefined),
     ...(countMax !== undefined ? { countMax } : undefined),
     ...(child("sameAdministration")?.valueBoolean === true ? { sameAdministration: true as const } : undefined) };
-}
-
-function buildOccurrenceCapExtension(cap: CanonicalOccurrenceCapExpr) {
-  return {
-    url: TIMING_OCCURRENCE_CAP_EXTENSION_URL,
-    extension: [
-      { url: "max", valueInteger: cap.max },
-      {
-        url: "period",
-        valueQuantity: {
-          value: cap.period,
-          unit: cap.periodUnit,
-          system: UCUM_SYSTEM,
-          code: cap.periodUnit
-        }
-      }
-    ]
-  };
-}
-
-export function getTimingOccurrenceCap(
-  repeat: FhirR6TimingRepeat | undefined
-): CanonicalOccurrenceCapExpr | undefined {
-  const extension = repeat?.extension?.find(
-    (candidate) => candidate.url === TIMING_OCCURRENCE_CAP_EXTENSION_URL
-  );
-  const child = (url: string) => extension?.extension?.find((candidate) => candidate.url === url);
-  const max = child("max")?.valueInteger;
-  const periodQuantity = child("period")?.valueQuantity;
-  const period = periodQuantity?.value;
-  const periodUnit = periodQuantity?.code ?? periodQuantity?.unit;
-  if (
-    typeof max !== "number" || !Number.isInteger(max) || max < 1 ||
-    typeof period !== "number" || !Number.isFinite(period) || period <= 0 ||
-    !periodUnit
-  ) return undefined;
-  const mappedUnit = periodUnit as FhirPeriodUnit;
-  if (["s", "min", "h", "d", "wk", "mo", "a"].indexOf(mappedUnit) < 0) return undefined;
-  return { max, period, periodUnit: mappedUnit };
 }
 
 function canonicalDosePeriodMaximums(

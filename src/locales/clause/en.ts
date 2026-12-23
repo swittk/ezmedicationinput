@@ -1078,18 +1078,7 @@ function describeDayOfWeek(schedule: CanonicalScheduleExpr | undefined): string 
   return days.length ? `on ${joinWithAnd(days)}` : undefined;
 }
 
-function describeOccurrenceCapEnglish(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const cap = schedule?.occurrenceCap;
-  if (!cap) return undefined;
-  const unit = cap.periodUnit === FhirPeriodUnit.Day ? "day"
-    : cap.periodUnit === FhirPeriodUnit.Week ? "week"
-      : cap.periodUnit === FhirPeriodUnit.Hour ? "hour"
-        : cap.periodUnit === FhirPeriodUnit.Month ? "month"
-          : cap.periodUnit === FhirPeriodUnit.Year ? "year"
-            : cap.periodUnit === FhirPeriodUnit.Minute ? "minute" : cap.periodUnit;
-  const period = cap.period === 1 ? unit : `${stripTrailingZero(cap.period)} ${unit}s`;
-  return `maximum ${stripTrailingZero(cap.max)} doses per ${period}`;
-}
+
 
 const ENGLISH_DURATION_WORDING: DurationWording = {
   locale: "en", coursePrefix: "for", administrationPrefix: ENGLISH_COURSE.occurrenceRuntimePrefix!,
@@ -1310,7 +1299,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   if (durationShort) {
     parts.push(durationShort);
   }
-  const occurrenceCap = describeOccurrenceCapEnglish(schedule);
+  const occurrenceCap = schedule?.occurrenceCap && (words.occurrenceCap ?? ENGLISH_COURSE.occurrenceCap!)(schedule.occurrenceCap);
   if (occurrenceCap) parts.push(occurrenceCap);
   const clockWindow = describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING);
   if (clockWindow) parts.push(clockWindow);
@@ -1581,7 +1570,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const administrationDurationPart = describeAdministrationDuration(schedule, false, words, ENGLISH_DURATION_WORDING,
       undefined, wordingLocale);
     const durationPart = describeDuration(schedule, words, ENGLISH_DURATION_WORDING);
-    const occurrenceCapPart = describeOccurrenceCapEnglish(schedule);
+    const occurrenceCapPart = schedule?.occurrenceCap && (words.occurrenceCap ?? ENGLISH_COURSE.occurrenceCap!)(schedule.occurrenceCap);
     // Shared nominal and finite complements each need only one lead.
     // A mixed list keeps the appropriate complement form for each reason.
     const reasons = clause.prn?.reasons?.length ? clause.prn.reasons : clause.prn?.reason && [clause.prn.reason];

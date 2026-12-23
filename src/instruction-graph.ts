@@ -1521,7 +1521,7 @@ function sourceCoversAction(frame: AdviceFrame, sourceLocale: string): boolean {
 }
 
 export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
-  if (arg.role === AdviceArgumentRole.Time && (arg.clockAlternatives?.length || hasRetainedClockOptions(arg)))
+  if (arg.role === AdviceArgumentRole.Time && (arg.occurrenceCap || arg.clockAlternatives?.length || hasRetainedClockOptions(arg)))
     return realizeTimeArgument({ locale, selectedTime: arg, timeRelation },
       !hasRetainedClockOptions(arg) && arg.clockAlternatives?.every(completeClockWindowWording)
         ? undefined : resolveCourseLanguage(locale)) ?? arg.text;
