@@ -49,7 +49,7 @@ import { argumentEventTiming, codingEquivalent, frameActionDefinition, terminalD
 import { instructionOccurrenceSpan } from "./instruction-occurrences";
 import { unownedQuantifiedDirectionalEvent, alternateNegativeMealNominal, eventComplementCandidatesAt, eventConstituentLexicalRule, lexicalEventComplement, selectedActivityProductNominal, selectsWithoutActivity, type HpsgEventSelection } from "./event-constituents";
 import { eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken, relatedEventTimingExpression } from "./event-lexicon";
-import { MEAL_TIMING_BY_RELATION, terminalClockStop, parseClockToken, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker, sequenceConnectorEnd } from "./lexical-classes";
+import { MEAL_TIMING_BY_RELATION, terminalClockStop, parseClockToken, isSentenceSeparator, coordinationConnectorKind, EVENT_OFFSET_UNRESOLVED_CONNECTORS, normalizeTokenLower, pairedDoseSiteMarker, sequenceConnectorEnd } from "./lexical-classes";
 import { closesCoordinatedIndication, measuredRepeatEventContinuation, pendingRepeatIndication, prnNominalOwnsOpaqueRange, prnNominalOwnsUnresolvedToken, prnAt, MEDICATION_PURPOSE_RULE } from "./rules/prn-rules";
 import { hasIndependentEventTime, hasCadenceOrLimit, authoredOccurrenceMaximumAt, closedCadenceNominalEnd, closedClockChoiceOperand, cadenceBoundaryNominalAt, durationNominalAt, pendingOccurrenceExtent, boundedAuthoredActivity, relativeAdministrationIntervalSign, timeOfDayRule, weekdayNominalAt, closedWeekdayPositionTail } from "./rules/timing-rules";
 
@@ -3194,17 +3194,17 @@ function standaloneDivisionAmount(amount: HpsgSign, action: AdviceFrame, context
   if (!dose || !binding || binding.preparation || binding.administration || !dose.unit ||
       dose.defaulted || dose.clinicalQuantity || dose.unresolvedAmount || dose.divisionCount ||
       dose.attachmentClass === "procedure" || dose.value === undefined && !dose.range ||
-      schedule || amount.span.start || action.polarity || action.modality ||
+      schedule || (amount.span.start > 0 && !afterSentenceBoundary(context, amount.span.start)) || action.polarity || action.modality ||
       selectedActionOrigin(binding.frame) !== selectedActionOrigin(action)) return false;
   // An exact period following the complete division belongs to the amount
   // iff the unifier can select that single period, not an independent count.
   if (action.args.some(a => a.role === AdviceArgumentRole.Time)) return false;
-  const end = context.tokens.length - (afterSentenceBoundary(context, context.tokens.length) ? 1 : 0);
   const next = exactSourceTokenIndex(context.tokens, "ends", action.span.end) + 1;
-  if (next === end) return true;
-  if (!next || next > end) return false;
+  if (!next) return false;
+  const endsMember = (at: number) => at === context.limit || afterSentenceBoundary(context, at + 1);
+  if (endsMember(next)) return true;
   const cadence = cadenceBoundaryNominalAt(context, next);
-  return !!cadence && cadence.end === end && !cadence.unresolved && cadence.eventStart === undefined &&
+  return !!cadence && endsMember(cadence.end) && !cadence.unresolved && cadence.eventStart === undefined &&
     !!cadence.schedule.periodUnit && (cadence.schedule.frequency ?? 1) === 1 &&
     cadence.schedule.frequencyMax === undefined && cadence.schedule.periodMax === undefined;
 }
@@ -8801,7 +8801,7 @@ function afterSentenceBoundary(context: HpsgClauseContext, start: number): boole
     const owner = selectedActionValenceAt(context, unit.sourceStart, unit.sourceEnd);
     if (owner?.frame.args.some(arg => arg.span?.end === unit.sourceEnd && isClockTimeArgument(arg))) return false;
   }
-  return before?.kind === LexKind.Separator && /^[;.!?]$/u.test(before.original);
+  return isSentenceSeparator(before);
 }
 
 export function guardedSequenceAdvice(value: ScalarUnificationConstraint | GuardedScalarConstraint): boolean {

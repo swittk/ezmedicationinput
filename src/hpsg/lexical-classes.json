@@ -778,11 +778,12 @@
     "twelfths": 0.08333333333333333
   },
   "treatmentDayFrequencyMarkers": [["on", "each", "treatment", "day"], ["each", "treatment", "day"], ["ใน", "วัน", "ที่", "ใช้", "ยา"]],
-  "doseDivisionHeads": ["divided", "divide"],
-  "doseDivisionConnectors": ["in", "into"],
+  "doseDivisionFrames": [
+    { "heads": ["divided", "divide"], "connectors": ["in", "into"], "bareConnector": true, "nouns": ["dose", "doses"] },
+    { "heads": ["แบ่ง"], "connectors": ["เป็น"], "bareConnector": false, "nouns": ["times"], "requiresLocalAmount": true }
+  ],
   "doseDivisionModifiers": ["equal", "equally"],
   "doseDivisionParticiples": ["divided"],
-  "doseDivisionNouns": ["dose", "doses"],
   "doseAdditiveQuantityConnectors": [
     "and"
   ],

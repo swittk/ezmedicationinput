@@ -49,7 +49,7 @@ import { Token } from "../../parser-state";
 import { resolveBodySiteLexemeMeaning } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type AdviceArgument, type AdviceFrame, type ParseOptions } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
-import { clockSeparatedMeasuredTimeStart, dottedDoseUnitAt } from "../quantity-lexicon";
+import { clockSeparatedMeasuredTimeStart, dottedDoseUnitAt, dividedDoseCountAt } from "../quantity-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { actionMatchAt, isInstructionConditionActivity, materialAtQuantityBoundary } from "../../instruction-action-parser";
@@ -153,7 +153,7 @@ import {
 import { HpsgLexicalRule, HpsgSign, HpsgDoseFeature, emptySynsem, lexicalSign } from "../signature";
 import { combineSigns } from "../unification";
 import { combineSignFeatureStructures, signFeatureStructure } from "../feature-structure";
-import { clinicalQuantityLexicalRule, dividedDoseCountAt } from "./clinical-quantity-rules";
+import { clinicalQuantityLexicalRule } from "./clinical-quantity-rules";
 import { getInstructionActionLocaleAdapter } from "../../instruction-locale-providers";
 import { productRouteHint } from "./product-route";
 import { baseLanguageTag } from "../../localization";

@@ -367,11 +367,16 @@ export const DOSE_FRACTION_WORDS = new Map<string, number>(
 export const DOSE_FRACTION_DENOMINATOR_WORDS = new Map<string, number>(
   numberEntries(source.doseFractionDenominatorWords as Record<string, number>)
 );
-export const DOSE_DIVISION_HEADS = setOf(source.doseDivisionHeads);
-export const DOSE_DIVISION_CONNECTORS = setOf(source.doseDivisionConnectors);
+/** The head and its counted unit form one locale construction: a Thai
+ * occurrence word is a division count only after its own overt governor. */
+export const DOSE_DIVISION_LEADS = new Map<string, { connectors?: ReadonlySet<string>; nouns: ReadonlySet<string>; requiresLocalAmount?: boolean }>();
+for (const frame of source.doseDivisionFrames) {
+  const connectors = setOf(frame.connectors), nouns = setOf(frame.nouns);
+  for (const head of frame.heads) DOSE_DIVISION_LEADS.set(head, { connectors, nouns, requiresLocalAmount: frame.requiresLocalAmount });
+  if (frame.bareConnector) for (const lead of connectors) DOSE_DIVISION_LEADS.set(lead, { nouns });
+}
 export const DOSE_DIVISION_MODIFIERS = setOf(source.doseDivisionModifiers);
 export const DOSE_DIVISION_PARTICIPLES = setOf(source.doseDivisionParticiples);
-export const DOSE_DIVISION_NOUNS = setOf(source.doseDivisionNouns);
 export const DOSE_ADDITIVE_QUANTITY_CONNECTORS = setOf(source.doseAdditiveQuantityConnectors);
 /** Ordered alternatives for a lexical lead. The consuming rule retains
  * the full declaration and decides its grammar and boundary licenses. */
@@ -1309,6 +1314,10 @@ export function doseComparatorNumberAt(
 
 // Lexical spelling changes create new tokens; consumed instances are immutable.
 const normalizedTokenLowerCache = new WeakMap<LexToken, string>();
+
+export function isSentenceSeparator(token: LexToken | undefined): boolean {
+  return token?.kind === LexKind.Separator && /^[;.!?]$/u.test(token.original);
+}
 
 export function isPunctuation(lower: string): boolean {
   return !lower || /^[;:(),.]+$/.test(lower) || lower === "!" || lower === "?";

@@ -10,7 +10,7 @@ import { compactFrequencyParts, DOSE_COMPARATOR_SYMBOLS, doseComparatorNumberAt,
   parseClockToken, parseClockAt, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
   INSTRUCTION_NOMINAL_ARTICLES, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS, doseRangeNumberAt } from "../hpsg/lexical-classes";
-import { directDoseUnitAfter, dottedDoseUnitAt, doseNumberValue, medicationAmountAt, normalizeClinicalDoseUnit,
+import { directDoseUnitAfter, dottedDoseUnitAt, dividedDoseCountAt, doseNumberValue, medicationAmountAt, normalizeClinicalDoseUnit,
   plainClinicalNumberAt } from "../hpsg/quantity-lexicon";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { classifyLexKind, scanSurfaceTokens } from "./surface";
@@ -1464,7 +1464,10 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
         lead?.kind !== LexKind.Number || clock.tokens.length > 1);
       const timeContinuation = canonical && lead && (eventTimingExpressionAt(tokens, cursor + 2) ||
         eventTimingExpressionAt(tokens, timeStart) || clockContinuation);
-      if (canonical && (timeContinuation ||
+      // Only an explicitly dotted lexical unit can carry its punctuation into a
+      // division. A plain written unit can end a distinct sentence here.
+      const division = token.dottedCanonical && canonical && lead && dividedDoseCountAt({ tokens, options }, cursor + 2);
+      if (canonical && (timeContinuation || division ||
           duration && (duration.kind === LexKind.Number || duration.kind === LexKind.NumberRange) &&
           durationUnit && INSTRUCTION_DURATION_UNITS.has(durationUnit.canonical ?? durationUnit.lower) &&
           !(relativeKey && RELATIVE_INTERVAL_TRAILING_RELATIONS.has(relativeKey)) &&
