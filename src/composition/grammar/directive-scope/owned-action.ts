@@ -6,7 +6,7 @@ import { DIRECTIVES_BY_FIRST, normalizeTokenLower } from "../../../hpsg/lexical-
 import { clinicalActionPort, type ClinicalAction } from "../action";
 import { agree, binary, field, is, present, recordPort, same, unary, lexeme, port, type Lexeme } from "../../kernel";
 
-interface NegativeOperator { readonly range:TextRange; readonly occurrence:object; readonly next:number; readonly prefixText:string }
+export interface NegativeOperator { readonly range:TextRange; readonly occurrence:object; readonly next:number; readonly prefixText:string }
 export interface SignedAction {
   readonly directive:HpsgInstructionDirective; readonly frame:AdviceFrame; readonly start:number; readonly end:number; readonly amount?:HpsgDoseFeature;
   readonly target?:HpsgInstructionWithholdingDaughter; readonly operator:object;

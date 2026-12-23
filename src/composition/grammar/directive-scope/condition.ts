@@ -7,8 +7,8 @@ import { inferMedicationLocale } from "../../../locale-detection";
 import { LexKind } from "../../../lexer/token-types";
 import { binary, lexeme, port, type Lexeme } from "../../kernel";
 
-interface Lead { readonly relation: AdviceRelation; readonly range: TextRange; readonly restrictive?: true }
-interface Finding { readonly argument: AdviceArgument; readonly range: TextRange }
+export interface Lead { readonly relation: AdviceRelation; readonly range: TextRange; readonly restrictive?: true }
+export interface Finding { readonly argument: AdviceArgument; readonly range: TextRange }
 export const conditionLeadPort = port<Lead>("directive-scope.condition-lead", v => [v]);
 export const findingPort = port<Finding>("directive-scope.registered-finding", v => [v.argument]);
 export const guardPort = port<HpsgInstructionConditionDaughter>("directive-scope.guard",
