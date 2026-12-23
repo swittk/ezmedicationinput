@@ -16,6 +16,7 @@ import {getMedicationLexerLocalePack,type MonthlyCalendarLexicon} from "../../..
 import {objectEntries} from "../../../utils/object";
 import {number as nativeNumber,type NumberValue} from "../quantity/number-ports";
 import {interval} from "../quantity/interval";
+import {periodMultiplier} from "./period-multiplier";
 type None=Record<never,never>;type Orig={readonly original:true};type Ordinal=-1|1|2|3|4|5;
 type Selection={source:Source;weekday?:FhirDayOfWeek;ordinal?:Ordinal;reference?:string;days?:number};
 const flag=oneOf(true,false);
@@ -39,7 +40,7 @@ const set=boundedPort<None,{source:Source;days:number}>("calendar.named-day-set"
 const ordDay=boundedPort<None,Selection>("calendar.ordinal-weekday",none);
 const selected=boundedPort<None,Selection>("calendar.original-membership",none);
 const phrase=boundedPort<None,TimeValue>("calendar.qualified-membership",none);
-const ordinalQuantity=boundedPort<None,{n:number;source:Source}>("time.ordinal-interval-count",none);
+
 // A numbered ordinal AFTER a weekday needs an overt ordinal classifier.
 const nword=boundedPort<None,{n:Ordinal;source:Source}>("calendar.ordinal-number",{});
 const through=(a:Source,b:Source):Source=>({...a,last:b.last,range:{start:a.range.start,end:b.range.end},text:a.input.slice(a.range.start,b.range.end)});
@@ -65,13 +66,13 @@ function ordered(o:{n:Ordinal;source:Source},d:TimeValue,pre:boolean):Selection{
  const w=d.lexicalSource!;return {source:pre?through(o.source,w):through(w,o.source),weekday:d.schedule.dayOfWeek![0],ordinal:o.n,reference:w.first.annotations?.calendarReference};
 }
 export function monthlyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,
- unit:Port<Orig,{unit:FhirPeriodUnit;source:Source}>,every:Port<Orig,Source>,period:Port<{readonly kind:"period";readonly precision:"point"|"range"},TimeValue>,
+ every:Port<Orig,Source>,
  governor:Port<{readonly kind:TimingAtom},Source>):GrammarFamily{
  const configure=(pack:MonthlyCalendarLexicon={}):GrammarFamily=>{
  const articles=words("calendar.ordinal-article",pack.ordinalArticles??[]),head=words("calendar.day-set-head",pack.dayHeads??[]),
   scope=words("calendar.monthly-frame",pack.monthFrames??[]),nth=words("calendar.postordinal-marker",pack.postOrdinalMarker??[]),
   last=words("calendar.last-postposition",pack.postLast??[]);
- const rows=objectEntries(pack.ordinalWords??{}).map(([word,value])=>({word,value,withinMonth:value===-1||(value>=1&&value<=5),interval:value>1}));
+ const rows=objectEntries(pack.ordinalWords??{}).map(([word,value])=>({word,value,withinMonth:value===-1||(Number.isInteger(value)&&value>=1&&value<=5),interval:Number.isSafeInteger(value)&&value>1}));
  const namedOrdinal=originalTimeWord<{withinMonth:boolean;interval:boolean},{n:number;source:Source},typeof rows[number]>("calendar.named-ordinal",
   {withinMonth:flag,interval:flag},lexicalVocabulary(rows,r=>[r.word],tokenText<Token>("grammarText","lower")), {withinMonth:lexRead("row","withinMonth"),interval:lexRead("row","interval")},(r,source)=>({n:r.value,source})).port;
  const enclosed={fromRegion:clinicalSourceRegion.withStarts(head).prefix};
@@ -99,10 +100,9 @@ export function monthlyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,wee
   deriveUnary({id:"calendar.qualified-member",input:phrase,out,assign:{kind:literal("calendar-member")},selectedInputs:"left",realize:(_f,s)=>s.value}),
   deriveBinary({id:"calendar.member-governor",left:governor,right:phrase,out,assign:{kind:literal("calendar-member")},selectedInputs:"both",
    realize:(_f,h,s)=>({...receipt(through(h.value,s.value.lexicalSource!),s.value.schedule),defaultCadence:s.value.defaultCadence,calendarBasis:s.value.calendarBasis})}),
-  ...[ordinal,namedOrdinal].map((o,i)=>deriveBinary({id:"time.interval-ordinal/"+i,left:every,right:o,out:ordinalQuantity,rightRequires:[is(slot(o,"interval"),true)],assign:{},selectedInputs:"both",
+  ...[ordinal,namedOrdinal].map((o,i)=>deriveBinary({id:"time.interval-ordinal/"+i,left:every,right:o,out:periodMultiplier,rightRequires:[is(slot(o,"interval"),true)],assign:{unitStep:literal(false)},selectedInputs:"both",
    realize:(_f,h,n)=>({source:through(h.value,n.value.source),n:n.value.n})})),
-  deriveBinary({id:"time.ordinal-period-unit",left:ordinalQuantity,right:unit,out:period,assign:{kind:literal("period"),precision:literal("point")},selectedInputs:"both",
-   realize:(_f,n,u)=>receipt(through(n.value.source,u.value.source),buildPeriodScheduleFeature(n.value.n,u.value.unit))})
+
  ];return {lexicalPorts:[ordinal,namedOrdinal,articles,head,scope,nth,last],phraseRules:ops};
  };
  return {...configure(),configured:{byLocale:true,catalogKeys:[],using:opts=>configure(getMedicationLexerLocalePack(opts.locale!)?.monthlyCalendar)}};

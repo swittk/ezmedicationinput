@@ -3,7 +3,7 @@ import {is,type Port} from "../../kernel";
 import type {TimeValue} from "./values";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
-export type TimingAtom="clock"|"event"|"weekday"|"calendar-member"|"cadence"|"anchored-cadence"|"course"|"count"|"limit"|"date-event"|"date-start"|"date-end";
+export type TimingAtom="clock"|"event"|"weekday"|"periodic-calendar"|"calendar-member"|"cadence"|"anchored-cadence"|"course"|"count"|"limit"|"date-event"|"date-start"|"date-end";
 /** Absolute clock and relative daypart both occupy the basic visit-position
  * role. A second position requires a registered coordination or a compatible
  * refinement, never blind overwrite. A compound coded frequency can occupy
@@ -20,7 +20,7 @@ const ordinaryPreposedTime=deriveUnary({id:"time.ordinary-preposed",input:standi
 export const ordinaryPostposedTime=deriveUnary({id:"time.ordinary-postposed",input:standingTime,out:postposedTime,
  assign:{},selectedInputs:"left",realize:(_f,t)=>t.value});
 const atomRoles:Record<TimingAtom,readonly (keyof Occupancy)[]>={
- clock:["position"],event:["position"],weekday:["calendar"],"calendar-member":["calendar"],cadence:["cadence"],"anchored-cadence":["position","cadence"],
+ clock:["position"],event:["position"],weekday:["calendar"],"periodic-calendar":["calendar","cadence"],"calendar-member":["calendar"],cadence:["cadence"],"anchored-cadence":["position","cadence"],
  "date-event":["calendar"],"date-start":["start"],"date-end":["end"],course:["course"],count:["count"],limit:["limit"]
 };
 function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{

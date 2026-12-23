@@ -10,8 +10,8 @@ import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 function selectedSchedule(t:TimeValue):HpsgScheduleFeature{
  const s=t.schedule,b=t.calendarBasis;
  if(!b)return t.defaultCadence&&!(t.slots&TimeSlot.Cadence)?{...t.defaultCadence,...s}:s;
- const explicit=!!(t.slots&TimeSlot.Cadence);
- const visits=(s.timeOfDay?.length??0)+(s.when?.length??0)||1;
+ const explicit=!b.obligatoryDays&&!!(t.slots&TimeSlot.Cadence);
+ const visits=((s.timeOfDay?.length??0)+(s.when?.length??0)||1)*(b.obligatoryDays??1);
  // A calendar period with two independently selected visits can express
  // those two visits on its one selected day, but cannot invent their clocks.
  const count=s.frequency??1,period=s.period,unit=s.periodUnit;

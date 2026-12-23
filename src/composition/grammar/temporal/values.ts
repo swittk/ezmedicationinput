@@ -18,7 +18,7 @@ export interface TimeValue {
   readonly defaultCadence?:HpsgScheduleFeature;
   /** An ordinal civil position (e.g. last Friday) is relative to its
    * named calendar unit, unlike ordinary weekday or month-day membership. */
-  readonly calendarBasis?:{readonly cadence:HpsgScheduleFeature;readonly firstDate:string};
+  readonly calendarBasis?:{readonly cadence:HpsgScheduleFeature;readonly firstDate?:string;readonly obligatoryDays?:number};
   readonly lexicalSource?:import("../action/terms").Source;
   readonly daughters?:readonly TimeDaughter[];
   /** Original quantified period; a course retains its authored unit, not its frequency-normalized equivalent. */

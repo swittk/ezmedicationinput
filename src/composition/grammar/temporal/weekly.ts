@@ -1,0 +1,61 @@
+import {boundedPort,deriveUnary,deriveBinary,literal,oneOf,slot,lexRead,fromLeft,fromRight,lexCase,lexConst,lexicalVocabulary,tokenText} from "../../bounded";
+import {is,type Port} from "../../kernel";
+import type {GrammarFamily} from "../../family";
+import type {Source} from "../action/terms";
+import {rangeConnector} from "../quantity/interval";
+import {originalTimeWord} from "./word-ports";
+import {periodMultiplier} from "./period-multiplier";
+import {timeSlots,type TimeValue} from "./values";
+import type {TimingAtom} from "./intersection";
+import type {HpsgScheduleFeature} from "../../../hpsg/signature";
+import {AdviceArgumentRole,FhirPeriodUnit} from "../../../types";
+import type {Token} from "../../../parser-state";
+import {getMedicationLexerLocalePack,type PeriodMultiplierTerm} from "../../../lexer/locale";
+import {expandDayMeaningRange} from "../../../lexer/meaning";
+import {buildPeriodScheduleFeature} from "../../../hpsg/timing-lexicon";
+type Orig={readonly original:true};
+const part=boundedPort<{},TimeValue>("calendar.week-range-open",{}),days=boundedPort<{named:boolean},TimeValue>("calendar.week-members",{named:oneOf(true,false)});
+function through(a:Source,b:Source):Source{
+ const input=a.input,range={start:a.range.start,end:b.range.end};
+ return {input,range,first:a.first,last:b.last,provider:a.provider,get text(){return input.slice(range.start,range.end);}};
+}
+function selected(source:Source,s:HpsgScheduleFeature):TimeValue{
+ const range=source.range,schedule={...s,sourceRanges:[range]};
+ return {lexicalSource:source,range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
+   daughters:[{sourceRange:range,value:schedule,argument:{role:AdviceArgumentRole.Time,span:range,text:source.text}}]};
+}
+/** Weekdays are cyclic positions, not quantities. A selected range of
+ * weekdays spills across the week boundary, never into the dose or a civil
+ * date. An original multiplier can select any temporal unit, including
+ * the recurrence week of a selected weekday set. */
+export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,position:Port<{readonly kind:TimingAtom},TimeValue>,
+ weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,unit:Port<Orig,{readonly unit:FhirPeriodUnit;readonly source:Source}>,
+ every:Port<Orig,Source>,period:Port<{readonly kind:"period";readonly precision:"point"|"range"},TimeValue>):GrammarFamily{
+ const configure=(entries:readonly PeriodMultiplierTerm[]=[]):GrammarFamily=>{
+  const table=lexicalVocabulary<PeriodMultiplierTerm,Token>(entries.filter(r=>Number.isSafeInteger(r.multiplier)&&r.multiplier>0),r=>r.words,tokenText<Token>("lower"));
+  const terms=originalTimeWord<{scope:PeriodMultiplierTerm["scope"];unitStep:boolean},{n:number;source:Source},PeriodMultiplierTerm>("time.registered-period-operator",
+    {scope:oneOf("governed","standalone"),unitStep:oneOf(false,true)},table,{scope:lexRead("row","scope"),unitStep:lexCase(lexRead("row","multiplier"),[[1,lexConst(true)]],lexConst(false))},(r,source)=>({n:r.multiplier,source})).port;
+  return {lexicalPorts:[terms],phraseRules:[
+   deriveUnary({id:"time.unmarked-period-distance",input:every,out:periodMultiplier,assign:{unitStep:literal(true)},selectedInputs:"left",realize:(_f,s)=>({n:1,source:s.value})}),
+   deriveUnary({id:"time.lexical-period-distance",input:terms,out:periodMultiplier,requires:[is(slot(terms,"scope"),"standalone")],assign:{unitStep:fromLeft("unitStep")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+   deriveBinary({id:"time.governed-period-distance",left:every,right:terms,out:periodMultiplier,rightRequires:[is(slot(terms,"scope"),"governed")],
+    assign:{unitStep:fromRight("unitStep")},selectedInputs:"both",realize:(_f,h,n)=>({n:n.value.n,source:through(h.value,n.value.source)})}),
+   deriveBinary({id:"time.multiplied-period-unit",left:periodMultiplier,right:unit,out:period,assign:{kind:literal("period"),precision:literal("point")},
+    selectedInputs:"both",realize:(_f,n,u)=>selected(through(n.value.source,u.value.source),buildPeriodScheduleFeature(n.value.n,u.value.unit))}),
+   deriveUnary({id:"calendar.original-week-members",input:weekday,out:days,assign:{named:fromLeft("single")},selectedInputs:"left",realize:(_f,d)=>d.value}),
+   deriveBinary({id:"calendar.week-range-start",left:weekday,right:rangeConnector,out:part,
+    leftRequires:[is(slot(weekday,"single"),true)],rightRequires:[is(slot(rangeConnector,"role"),"plain")],assign:{},selectedInputs:"left",realize:(_f,d)=>d.value}),
+   deriveBinary({id:"calendar.week-range-end",left:part,right:weekday,out:days,rightRequires:[is(slot(weekday,"single"),true)],
+    assign:{named:literal(true)},selectedInputs:"both",realize:(_f,a,b)=>selected(through(a.value.lexicalSource!,b.value.lexicalSource!),
+      {dayOfWeek:expandDayMeaningRange(a.value.schedule.dayOfWeek![0],b.value.schedule.dayOfWeek![0])})}),
+   deriveUnary({id:"calendar.week-positions",input:days,out:position,assign:{kind:literal("weekday")},selectedInputs:"left",realize:(_f,d)=>d.value}),
+   ...[true,false].map(named=>deriveBinary({id:"time.civil-week-recurrence/"+(named?"named":"group"),left:periodMultiplier,right:days,out,
+    rightRequires:[is(slot(days,"named"),named)],leftRequires:named?undefined:[is(slot(periodMultiplier,"unitStep"),true)],assign:{kind:literal("periodic-calendar")},
+    selectedInputs:"both",realize:(_f,n,d)=>{
+     const chosen=d.value.schedule.dayOfWeek!,cadence=buildPeriodScheduleFeature(n.value.n,FhirPeriodUnit.Week);
+     return {...selected(through(n.value.source,d.value.lexicalSource!),{...cadence,dayOfWeek:chosen}),
+      calendarBasis:{cadence,obligatoryDays:chosen.length}};}}))
+  ]};
+ };
+ return {...configure(),configured:{byLocale:true,catalogKeys:[],using:o=>configure(getMedicationLexerLocalePack(o.locale!)?.periodMultipliers)}};
+}

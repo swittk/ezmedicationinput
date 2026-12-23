@@ -15,7 +15,8 @@ function originalRole(id:string,rows:typeof marks){
  const v=lexicalVocabulary<{word:string;role:string},Token>(rows,r=>[r.word],words);
  return boundedPort<{role:string},Source>(id,{role},declaredLexical(v,{role:lexRead("row","role")},lexRead("source"),{source:"occurrence"}));
 }
-const connector=originalRole("quantity.range-connector",marks),head=originalRole("quantity.range-head",heads);
+export const rangeConnector=originalRole("quantity.range-connector",marks);
+const connector=rangeConnector,head=originalRole("quantity.range-head",heads);
 const dim=oneOf("none","mass","volume","biologic-activity","administration-unit");
 type QuantityKind="number"|"measure";type Dim=OriginalDoseUnit["dimension"]|"none";
 type Kind={kind:QuantityKind;unit:string;dimension:Dim;visitClassifier:boolean};
