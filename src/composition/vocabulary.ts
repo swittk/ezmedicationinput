@@ -7,7 +7,7 @@ export interface Vocabulary {
 export interface VocabularyMatch<T,R> {readonly row:R;readonly start:number;readonly end:number;readonly first:T;readonly last:T}
 type Entry<R>={readonly row:R;readonly serial:number};
 type Node<R>={children:Map<string,Node<R>>;leaves:Entry<R>[]};
-export interface SourceWork {readonly basis:"immutable-trie"|"token-record"|"indexed-original-endpoints"|"indexed-token-run"|"original-partition";readonly setupUnitReads:number;readonly maxPointReads:number;readonly maxValidationReads:number}
+export interface SourceWork {readonly basis:"immutable-trie"|"token-record"|"indexed-original-endpoints"|"indexed-token-run"|"original-partition"|"uncovered-original-words";readonly perOrdinaryPostingReads?:number;readonly setupUnitReads:number;readonly maxPointReads:number;readonly maxValidationReads:number}
 const work=new WeakMap<object,SourceWork>();export function sourceWork(v:object){return work.get(v);}
 const tables=new WeakSet<object>(), evidence=new WeakMap<object,{table:Vocabulary;input:readonly unknown[];start:number;end:number;context?:object;valid?:()=>boolean}>();
 /** Choose existing lexical-token fields, never a callback over the utterance.
@@ -198,4 +198,41 @@ export function originalSegments<T extends object>(cuts:ReturnType<typeof lexica
    evidence.set(match,{table,input,start,end,valid:()=>input[start]===first&&input[end-1]===last});return match;
  }});
  tables.add(table);unanalysed.add(table);work.set(table,Object.freeze({basis:"original-partition",setupUnitReads:10+a.maxPointReads+cuts.perStart+b.maxPointReads+2*continuations.perStart,maxPointReads:1,maxValidationReads:2}));return table;
+}
+
+type GapIndex={input:readonly unknown[];matches:Map<number,VocabularyMatch<any,true>>};
+type GapPlan={path:readonly string[];word:string;runs:WeakMap<object,GapIndex>};
+const gaps=new WeakMap<object,GapPlan>();
+const gapSchemas=new WeakMap<object,readonly object[]>(),verifiedSchemas=new WeakMap<object,WeakSet<object>>();
+/** Maximal runs of actual words still uncovered by any installed ordinary
+ * lexical meaning. A run has at most one beginning and one end; there are
+ * no prefix/suffix guesses. No noun, drug, clock or role is inferred here. */
+export function uncoveredOriginalWords<T>(path:readonly (keyof T&string)[],word:string){
+ const runs=new WeakMap<object,GapIndex>();
+ const table=Object.freeze({maxWidth:null,perStart:1,perEnd:1,at(input:readonly T[],start:number,ctx:object):VocabularyMatch<T,true>|undefined{
+   const run=runs.get(ctx);return run?.input===input?run.matches.get(start):undefined;
+ }});
+ gaps.set(table,{path:Object.freeze(path.slice()),word,runs});tables.add(table);
+ work.set(table,Object.freeze({basis:"uncovered-original-words",setupUnitReads:6+path.length,perOrdinaryPostingReads:2,maxPointReads:1,maxValidationReads:2}));return table;
+}
+export const uncoveredWordSource=(v:Vocabulary)=>gaps.has(v);
+/** Internal scanner pass. All ordinary facts were already emitted by their
+ * respective original issuers (not program-level opaque partitions). Two
+ * boundary increments per ordinary posting, then one token-class walk. */
+export function indexUncoveredWords<T>(table:Vocabulary,input:readonly T[],limit:number,ctx:object,ports:readonly object[],covered:Int32Array){
+ const plan=gaps.get(table)!;const matches=new Map<number,VocabularyMatch<T,true>>();let start=-1,active=0;
+ for(let i=0;i<=limit;i++){active+=covered[i];const uncovered=i<limit&&!active&&ownData(input[i],plan.path)===plan.word;
+  if(uncovered){if(start<0)start=i;continue;}if(start<0)continue;
+  const end=i,l=start,first=input[l],last=input[i-1],m=Object.freeze({row:true as const,start:l,end:i,first,last});
+  matches.set(l,m);evidence.set(m,{table,input,context:ctx,start:l,end,valid:()=>input[l]===first&&input[end-1]===last});gapSchemas.set(m,ports);start=-1;}
+ plan.runs.set(ctx,{input,matches});
+}
+/** Lexical absence is relative to an actual installed schema. A narrower
+ * grammar's uncovered evidence cannot be reused after restoring any issuer. */
+export function checkUncoveredSchema(match:object,lexical:ReadonlySet<object>){
+ const src=gapSchemas.get(match);if(!src)return;
+ let known=verifiedSchemas.get(lexical);if(!known)verifiedSchemas.set(lexical,known=new WeakSet());
+ if(known.has(src))return;
+ if(src.length!==lexical.size||src.some(p=>!lexical.has(p)))throw TypeError("Uncovered word occurrence derives from a different registered vocabulary");
+ known.add(src);
 }

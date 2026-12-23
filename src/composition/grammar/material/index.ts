@@ -1,4 +1,6 @@
-import {boundedPort,declaredLexical,deriveBinary,fromRight,lexicalVocabulary,lexRead,literal,oneOf,slot,tokenText} from "../../bounded";
+import {knownProcedureObject,literalProcedureObject,procedureObjectRules} from "../nominal/procedure-object";
+import {nominalDeterminer,determined} from "../nominal/determiner";
+import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,lexicalVocabulary,lexRead,literal,oneOf,slot,tokenText} from "../../bounded";
 import {isOneOf,is,requiresComplement} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
 import {lexInput} from "../../../lexer/lex";
@@ -14,7 +16,9 @@ import type {GrammarFamily} from "../../family";
 
 type Kind="dietary"|"other";
 const kinds=oneOf("dietary","other"),shape={material:kinds};
-type Row={surface:string;words:string[];definition:MedicationInstructionConceptDefinition;material:Kind};
+type OriginalKind=Kind|"object";
+const originalShape={material:oneOf("dietary","other","object")};
+type Row={surface:string;words:string[];definition:MedicationInstructionConceptDefinition;material:OriginalKind};
 type Nominal=LocalNominal&{dietary:boolean};
 type Mark={source:Source;relation:AdviceRelation};
 const spelling=literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true});
@@ -22,12 +26,12 @@ const keys=tokenText<Token>("lower");
 function originalNoun(o?:ParseOptions){
  const rows:Row[]=[];
  for(const {surface,definition} of originalInstructionConceptForms(o)){
-  if((definition.role!==R.Substance&&definition.role!==R.Material)||definition.impliedArgument)continue;
-  const words=lexInput(surface).map(x=>x.lower);if(words.length)rows.push({surface,words,definition,material:definition.dietaryMaterial?"dietary":"other"});
+  if((definition.role!==R.Substance&&definition.role!==R.Material&&definition.role!==R.Object&&definition.role!==R.Container)||definition.impliedArgument)continue;
+  const words=lexInput(surface).map(x=>x.lower);if(words.length)rows.push({surface,words,definition,material:definition.role===R.Object||definition.role===R.Container?"object":definition.dietaryMaterial?"dietary":"other"});
  }
  const t=lexicalVocabulary<Row,Token>(rows,r=>r.words,keys);
- return boundedPort<{material:Kind},Nominal>("material.original-substance",shape,
-  declaredLexical<typeof t,{material:Kind},Source,Nominal>(t,{material:lexRead("row","material")},{realize:({match,source})=>({
+ return boundedPort<{material:OriginalKind},Nominal>("material.original-substance",originalShape,
+  declaredLexical<typeof t,{material:OriginalKind},Source,Nominal>(t,{material:lexRead("row","material")},{realize:({match,source})=>({
    source,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range},dietary:match.row.material==="dietary"
   })},{source:"occurrence",spelling,preference:lexRead("row","definition","code")}));
 }
@@ -45,8 +49,12 @@ const governed=boundedPort<{material:Kind},Nominal>("material.governed-substance
 const unfilled=is(slot(actionSlots,"selectedMaterial"),false);
 const both=[unfilled,isOneOf(slot(actionSlots,"material"),"governed","direct-or-governed")];
 export function materialGrammar(o?:ParseOptions):GrammarFamily{
- const noun=originalNoun(o),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
- return {lexicalPorts:[noun,governor],phraseRules:[
+ const base=originalNoun(o),noun=boundedPort<{material:Kind},Nominal>("material.noun-phrase",shape),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
+ return {lexicalPorts:[base,governor,literalProcedureObject],phraseRules:[
+  ...procedureObjectRules,
+  deriveUnary({id:"nominal.select-original-object",input:base,out:knownProcedureObject,requires:[is(slot(base,"material"),"object")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"material.bare-noun",input:base,out:noun,requires:[isOneOf(slot(base,"material"),"dietary","other")],assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveBinary({id:"material.determined-noun",left:nominalDeterminer,right:base,out:noun,rightRequires:[isOneOf(slot(base,"material"),"dietary","other")],leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{material:fromRight("material")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
   deriveBinary({id:"material.govern-substance",left:governor,right:noun,out:governed,assign:{material:fromRight("material")},selectedInputs:"both",
    realize:(_f,g,n)=>{const s=n.value.source,h=g.value.source,range={start:h.range.start,end:s.range.end};return {...n.value,governor:h,
     source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},argument:{...n.value.argument,relation:g.value.relation}};}}),

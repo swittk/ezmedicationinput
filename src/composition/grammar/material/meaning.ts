@@ -12,8 +12,8 @@ export function selectMaterial(a:ClinicalAction,n:LocalNominal,dietary:boolean):
  * owner. Use the existing typed coding registry, not a second scanner. */
 export function materialInstruction(a:ClinicalAction):HpsgInstructionFeature {
  const n=a.selectedMaterial!.operand,source=n.source,local=preserveSelectedActionOrigin(a.frame,{...a.frame,
-   args:[n.argument],relation:n.argument.relation,span:{start:a.frame.span.start,end:source.range.end},
-   sourceText:n.governor?source.text:n.argument.text});
+   args:a.procedureObject?[a.procedureObject.argument,n.argument]:[n.argument],relation:n.argument.relation,span:{start:a.frame.span.start,end:source.range.end},
+   sourceText:a.procedureObject?a.frame.sourceText:n.governor?source.text:n.argument.text});
  const {instruction}=planAdditionalInstructionFromFrames("",[local]);
  return {...instruction,text:instruction.text||local.sourceText,frames:[local],
    attachment:a.amount?"administration":"independent",wordingIntent:instruction.coding?"selected-action-with-locales":"selected-action-or-source"};

@@ -32,8 +32,8 @@ export type SiteSlot="compartment"|"med-site"|"direct"|"locative"|"destination"|
 export const siteSlots=oneOf("compartment","med-site","direct","locative","destination","none");
 export type MaterialState='none'|'governed'|'direct-or-governed'|'incorporated'|'dietary'|'other'|'accompaniment';
 export const materialState=oneOf('none','governed','direct-or-governed','incorporated','dietary','other','accompaniment');
-export interface HeadFacet {readonly material:MaterialState;readonly courseOperator:"pause"|"repeat"|"none";readonly adjustment:boolean;readonly carrierRuntime:boolean;readonly standingTimeEligible:boolean;readonly siteSlot:SiteSlot;readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
-export const headLayout={material:materialState,courseOperator:oneOf("pause","repeat","none"),adjustment:flag,carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
+export interface HeadFacet {readonly procedureObject:boolean;readonly material:MaterialState;readonly courseOperator:"pause"|"repeat"|"none";readonly adjustment:boolean;readonly carrierRuntime:boolean;readonly standingTimeEligible:boolean;readonly siteSlot:SiteSlot;readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
+export const headLayout={procedureObject:flag,material:materialState,courseOperator:oneOf("pause","repeat","none"),adjustment:flag,carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
 const dimensionDomain=oneOf("mass","volume","biologic-activity","administration-unit"),precision=oneOf("point","range");
 export type MeasureFacet={positive:boolean;visitClassifier:boolean;presentation:boolean;quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
@@ -56,8 +56,8 @@ export function routePhrasePort(map?:import("../../../types").ParseOptions["rout
 }
 export const routePhrase=routePhrasePort();
 export const routeTerm=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-term",{route:registeredRoute});
-export interface ActionSlots extends Omit<HeadFacet,"adjustment"|"courseOperator"> {readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
-const {adjustment:_headOnly,courseOperator:_courseOnly,...openHeadLayout}=headLayout;
+export interface ActionSlots extends Omit<HeadFacet,"adjustment"|"courseOperator"|"procedureObject"> {readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
+const {procedureObject:_objectHeadOnly,adjustment:_headOnly,courseOperator:_courseOnly,...openHeadLayout}=headLayout;
 export {openHeadLayout};
 export const actionLayout={...openHeadLayout,selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);

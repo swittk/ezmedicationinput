@@ -9,7 +9,7 @@ export function selectedQuantityFreeCare(a:ClinicalAction): boolean {
   if(!affirmativeProcedure(a.frame,a.definition) || a.directive.frame!==a.frame ||
      a.directive.dependent || a.directive.activityForm==="nonfinite" || a.definition.semanticClass==="repeat" ||
      a.amount || a.repeatAmount || a.withholding && !a.withholding.requiresNegation)return false;
-  if(procedureWithoutSelectedDose(a.frame,a.definition))return true;
+  if(a.procedureObject||procedureWithoutSelectedDose(a.frame,a.definition))return true;
   return !!a.site && a.site.actionOwner===a.frame && a.frame.args.some(arg=>arg.role===R.Site) ||
     a.frame.args.some(arg=>(arg.role===R.Material||arg.role===R.Substance) && !!arg.relation &&
       !arg.quantity && !arg.administrationSiteReference && !arg.medicationReferenceI18n);

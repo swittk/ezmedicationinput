@@ -6,7 +6,7 @@ import {proofOrder, Rank, RankInput, RankWork} from "./kernel/proof-order";
 import { compileRegions,genuineRegion,type Region,type RegionTest } from "./region";
 export {sourceRegion} from "./region";
 import { verifyMappedReading } from "./lexical-reading";
-import { isVocabulary, verifyVocabulary,opaqueCoverageSource } from "./vocabulary";
+import { checkUncoveredSchema,isVocabulary, verifyVocabulary,opaqueCoverageSource } from "./vocabulary";
 import { shapes,sourceAtoms } from "./shape";
 /** The generic composition kernel knows only ports, registered deductions, token
  * intervals and native witness identity. It cannot establish a clinical owner.
@@ -159,7 +159,7 @@ export function lexicalInputVerifier(lexical:ReadonlySet<Port<any>>,tokenCount:n
         if(!shape.lexical||!e.selectedResult)throw TypeError("Missing licensed lexical facet/result: "+e.port.id);
         if(isVocabulary(shape.lexical)){const match=e.vocabularyMatch??e.source;
           const scope=sourceContextsByIssuer ? e.producer && sourceContextsByIssuer.get(e.producer) : sourceContext;
-          verifyVocabulary(shape.lexical,match,sourceTokens,e.start,e.end,scope);verifyMappedReading(e,scope);
+          verifyVocabulary(shape.lexical,match,sourceTokens,e.start,e.end,scope);checkUncoveredSchema(match,lexical);verifyMappedReading(e,scope);
           let used=seenVocabulary.get(e.port);if(!used)seenVocabulary.set(e.port,used=new WeakSet());
           if(used.has(match))throw TypeError("Duplicate installed vocabulary occurrence at "+e.port.id);
           used.add(match);}

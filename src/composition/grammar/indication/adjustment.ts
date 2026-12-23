@@ -17,7 +17,7 @@ type Physical=ReturnType<typeof sourceOccurrence>;
 const surfaces=lexicalVocabulary(SYMPTOM_ADJUSTMENT_BASIS_SURFACES,v=>v,tokenText<LexToken>("lower"));
 export const adjustmentBasis=boundedPort<{},Physical>("indication.original-adjustment-basis",{},declaredLexical(surfaces,{},lexRead("source"),{source:"occurrence"}));
 const qualified=boundedPort<{},Indication>("indication.adjustment-finding",{});
-type Original=Omit<HeadFacet,"adjustment"|"courseOperator">;
+type Original=Omit<HeadFacet,"adjustment"|"courseOperator"|"procedureObject">;
 const adjusted=boundedPort<Original,{action:ClinicalAction;need:Indication}>("indication.authored-change",openHeadLayout);
 export function adjustIndication(out:Port<{},Indication>){return [
  deriveBinary({id:"indication.adjustment-basis",left:adjustmentBasis,right:clinicalFindingPort,out:qualified,assign:{},selectedInputs:"both",

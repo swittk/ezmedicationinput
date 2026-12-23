@@ -1,3 +1,4 @@
+import {nominalDeterminer as det,determined} from "../nominal/determiner";
 import {spatialFamily,origin,type SiteOrigin} from "./geometry";
 import {relativeClause,relativeGrammar,restricted} from "./relative";
 import {boundedPort,deriveBinary,deriveUnary,fromRight,fromLeft,literal,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
@@ -5,8 +6,6 @@ import {literalSpelling} from "../../lexical-spelling";
 import {DEFAULT_BODY_SITE_SNOMED,DEFAULT_UNIT_BY_ROUTE} from "../../../maps";
 import {registeredBodySiteSurfaces,resolveBodySiteLexemeMeaning,routeHintFromAnatomy} from "../../../body-site-grammar";
 import {lexInput} from "../../../lexer/lex";
-import {INSTRUCTION_NOMINAL_ARTICLES} from "../../../hpsg/lexical-classes";
-import {BODY_SITE_SOURCE_LEAD_PREFIXES} from "../../../body-site-context-terminology";
 import type {Token} from "../../../parser-state";
 import {type ParseOptions,type RouteCode} from "../../../types";
 import {registeredRoute,flag} from "../action/certified-ports";
@@ -27,13 +26,6 @@ export const anatomicalPhrase=boundedPort<SiteFacet,LocalNominal>("anatomy.argum
 export const governedAnatomicalSite=boundedPort<SiteFacet,LocalNominal>("anatomy.governed-site",layout);
 const geometry=spatialFamily(coreNoun,bare,nominal,anatomicalPhrase,governedAnatomicalSite);
 const copy=(f:typeof fromLeft)=>({targetCountEligible:f("targetCountEligible"),hint:f("hint"),compartment:f("compartment"),anchored:f("anchored")});
-function determined(s:Source,n:LocalNominal){
- const tail=n.source,range={start:s.range.start,end:tail.range.end};
- return {...n,source:{...tail,first:s.first,range,text:s.input.slice(range.start,range.end)}};
-}
-const markers=new Set([...INSTRUCTION_NOMINAL_ARTICLES,...BODY_SITE_SOURCE_LEAD_PREFIXES]);
-const detTable=lexicalVocabulary<{words:string[]},Token>([...markers].map(surface=>({words:lexInput(surface).map(t=>t.lower)})).filter(x=>x.words.length),r=>r.words,tokenText<Token>("lower"));
-const det=boundedPort<{},Source>("anatomy.determiner",{},declaredLexical(detTable,{},lexRead("source"),{source:"occurrence"}));
 export function siteSourceFamily(options?:ParseOptions){
  const map=options?.siteCodeMap,values=new Set(registeredBodySiteSurfaces(DEFAULT_BODY_SITE_SNOMED));
  if(map)for(const n of registeredBodySiteSurfaces(map))values.add(n);

@@ -62,7 +62,7 @@ export function checkLexicalWork(g:Pick<Grammar,"lexicalPorts">){
  });
  return {supported:ports.every(p=>!p.issues.length),ports,
   scope:"Original immutable token records and compiled finite dictionaries. Excludes external tokenizer/catalog construction and selected clinical realization. String operations are charged by inspected bytes.",
-  cost:"Per installed source: n*(setupUnitReads + maxPointReads) + L*(2*maxValidationReads + activeProjectionSteps + constant original-source bookkeeping); sum across installed sources. Physical spelling charges original bytes times finite token overlap plus literal row bytes for each emitted match; following gap/lookahead charges bytes times finite ending multiplicity."};
+  cost:"Per installed source: n*(setupUnitReads + maxPointReads) + L*(2*maxValidationReads + activeProjectionSteps + constant original-source bookkeeping); sum across installed sources. An uncovered-word source additionally charges 2 boundary postings per ordinary lexical occurrence and one schema check per installation. Physical spelling charges original bytes times finite token overlap plus literal row bytes for each emitted match; following gap/lookahead charges bytes times finite ending multiplicity."};
 }
 export function requireLexicalWork(g:Pick<Grammar,"lexicalPorts">){
  const w=checkLexicalWork(g);if(!w.supported)throw TypeError("Uncertified original lexical work:\n"+w.ports.filter(p=>p.issues.length).map(p=>p.id+": "+p.issues.join("; ")).join("\n"));return w;
