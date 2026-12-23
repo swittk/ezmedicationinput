@@ -1,3 +1,4 @@
+import {selectOcularCompatible} from "../anatomy/ocular-license";
 import {originalActivity} from "../nominal/activity";
 import {medicationTheme} from "./nominal-theme";
 import {undosedTreatmentRules} from "./undosed";
@@ -5,7 +6,7 @@ import {mannerGrammar} from "../manner";
 import {materialGrammar} from "../material";
 import {certifiedCareRules} from "./certified-care";
 import {publishMeasuredMember} from "../program/completion";
-import {deriveBinary,deriveUnary,slot,literal,fromLeft,fromRight} from "../../bounded";
+import {deriveBinary,finiteMeet,deriveUnary,slot,literal,fromLeft,fromRight} from "../../bounded";
 import {is,isOneOf,type Lexeme} from "../../kernel";
 import {occurrenceCount} from "../quantity/occurrence-count";
 import {DEFAULT_UNIT_BY_ROUTE} from "../../../maps";
@@ -34,18 +35,18 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
   lexicalPorts:[...manner.lexicalPorts,...activities.lexicalPorts,...theme.lexicalPorts,...material.lexicalPorts,...heads.ports,lexicalPerDose,routeAtom,routes],
   phraseRules:[...manner.phraseRules,...activities.phraseRules,...theme.phraseRules,...undosedTreatmentRules,...material.phraseRules,...heads.rules,...certifiedCareRules,
     ...nominalRegimens,publishMeasuredMember(measuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
-    deriveUnary({id:"quantity.bare",input:bareMeasure,out:unmarkedQuantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},selectedInputs:"left",realize:(_f,n)=>n.value}),
-    deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:fromLeft("basis")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+    deriveUnary({id:"quantity.bare",input:bareMeasure,out:unmarkedQuantifiedNominal,assign:{ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:literal("ordinary")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+    deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:quantifiedNominal,assign:{ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:fromLeft("basis")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence
     // already requires true adjacency and prohibits a second per-dose marker.
     deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:unmarkedQuantifiedNominal,out:quantifiedNominal,
       rightRequires:[isOneOf(slot(unmarkedQuantifiedNominal,"basis"),"ordinary","infusion")],
-      assign:{quantity:fromRight("quantity"),basis:fromRight("basis")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
+      assign:{ocularPermit:fromRight("ocularPermit"),quantity:fromRight("quantity"),basis:fromRight("basis")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
       assign:freshActionSlots(),selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
-    deriveBinary({id:"action.discharge-measured-quantity",left:actionSlots,right:quantifiedNominal,out:actionSlots,
+    ...selectOcularCompatible({id:"action.discharge-measured-quantity",left:actionSlots,right:quantifiedNominal,out:actionSlots,
       leftRequires:[isOneOf(slot(actionSlots,"use"),"medication","dependent-medication"),is(slot(actionSlots,"selectedAmount"),false)],
-      assign:{...forwardSlots(),selectedAmount:literal(true),basis:fromRight("basis")},
+      assign:{...forwardSlots(),ocularPermit:finiteMeet("ocularPermit","ocularPermit",false,true),selectedAmount:literal(true),basis:fromRight("basis")},
       selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")}),
     // In this word order the licensed unit belongs to the actual original
     // selected recipient, not to the count noun or a neighboring administration.

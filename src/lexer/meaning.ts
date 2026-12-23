@@ -227,6 +227,12 @@ export enum TokenWordClass {
   CountKeyword = "COUNT_KEYWORD"
 }
 
+/** Registered senses, including a specific route when the original abbreviation
+ * actually names it. Full phrase grammar never guesses a target from spelling. */
+export function* registeredSiteAbbreviations():Iterable<{surface:string;candidate:SiteMeaningCandidate}>{
+ for(const surface of Object.keys(TOKEN_SITE_CANDIDATES))
+  for(const candidate of TOKEN_SITE_CANDIDATES[surface])yield {surface,candidate};
+}
 export interface SiteMeaningCandidate {
   text: string;
   route?: RouteCode;

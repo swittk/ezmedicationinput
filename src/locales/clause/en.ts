@@ -1,4 +1,5 @@
 import {namedWindowText} from "../../locales/administration-windows";
+import {ROUTE_TERMS,type RouteWording} from "../route-terms";
 import {EN_EVENT_POSITION_TERMS as WHEN_TEXT} from "../event-terms";
 import type { NativePrimaryDirections } from "../../format";
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
@@ -96,82 +97,9 @@ const EN_TIMES_PER_DAY: Record<number, string> = {
 
 const SLOWLY_QUALIFIER_CODE = "419443000";
 
-interface RouteGrammar {
-  verb: string;
-  routePhrase?: string | ((context: { hasSite: boolean; clause: CanonicalSigClause }) => string | undefined);
-  sitePreposition?: string;
-}
-
-const DEFAULT_ROUTE_GRAMMAR: RouteGrammar = { verb: "Use" };
-
-
-const ROUTE_GRAMMAR: Partial<Record<RouteCode, RouteGrammar>> = {
-  [RouteCode["Oral route"]]: { verb: "Take", routePhrase: "orally" },
-  [RouteCode["Sublingual route"]]: { verb: "Use", routePhrase: "sublingually" },
-  [RouteCode["Buccal route"]]: { verb: "Use", routePhrase: "buccally" },
-  [RouteCode["Ophthalmic route"]]: {
-    verb: "Instill",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "in the eye"),
-    sitePreposition: "in"
-  },
-  [RouteCode["Intravitreal route (qualifier value)"]]: {
-    verb: "Inject",
-    routePhrase: "intravitreally",
-    sitePreposition: "into"
-  },
-  [RouteCode["Per rectum"]]: {
-    verb: "Use",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "rectally"),
-    sitePreposition: "into"
-  },
-  [RouteCode["Per vagina"]]: {
-    verb: "Insert",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "vaginally"),
-    sitePreposition: "into"
-  },
-  [RouteCode["Topical route"]]: {
-    verb: "Apply",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "topically"),
-    sitePreposition: "to"
-  },
-  [RouteCode["Transdermal route"]]: {
-    verb: "Apply",
-    routePhrase: "transdermally",
-    sitePreposition: "to"
-  },
-  [RouteCode["Subcutaneous route"]]: {
-    verb: "Inject",
-    routePhrase: "subcutaneously",
-    sitePreposition: "into"
-  },
-  [RouteCode["Intramuscular route"]]: {
-    verb: "Inject",
-    routePhrase: ({ hasSite, clause }) => hasSite && injectionSiteConveysRoute(clause, "362876008")
-      ? undefined : "intramuscularly",
-    sitePreposition: "into"
-  },
-  [RouteCode["Intravenous route"]]: {
-    verb: "Inject",
-    routePhrase: ({ hasSite, clause }) => hasSite && injectionSiteConveysRoute(clause, "181367001")
-      ? undefined : "intravenously",
-    sitePreposition: "into"
-  },
-  [RouteCode["Otic route"]]: {
-    verb: "Instill",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "in the ear"),
-    sitePreposition: "in"
-  },
-  [RouteCode["Nasal route"]]: {
-    verb: "Use",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "via nasal route"),
-    sitePreposition: "into"
-  },
-  [RouteCode["Respiratory tract route (qualifier value)"]]: {
-    verb: "Use",
-    routePhrase: ({ hasSite }) => (hasSite ? undefined : "via inhalation"),
-    sitePreposition: "into"
-  }
-};
+type RouteGrammar=RouteWording;
+const DEFAULT_ROUTE_GRAMMAR: RouteGrammar = { verb:"Use" };
+const ROUTE_GRAMMAR=ROUTE_TERMS.en;
 
 function explicitRoundTripRoutePhrase(route: RouteCode | undefined): string | undefined {
   if (!route) return undefined;
@@ -668,8 +596,8 @@ function buildRoutePhrase(
   retained: RetainedRouteDisplay | undefined
 ): string | undefined {
   if (!retained || retained.kind === "qualified") {
-    const phrase = typeof grammar.routePhrase === "function"
-      ? grammar.routePhrase({ hasSite, clause }) : grammar.routePhrase;
+    const conveyed=hasSite&&(grammar.omitPhraseWithSite||grammar.injectionCompartment&&injectionSiteConveysRoute(clause,grammar.injectionCompartment));
+    const phrase=conveyed?undefined:grammar.routePhrase;
     if (retained) {
       const route = phrase ?? (clause.route?.codingDisplay && clause.route.code && ROUTE_TEXT[clause.route.code]);
       if (route) return `${route} (${retained.text})`;

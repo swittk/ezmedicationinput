@@ -79,12 +79,77 @@ const thai: Partial<Record<RouteCode, RouteWording>> = {
   [RouteCode["Intravitreal route (qualifier value)"]]: {
     verb: "ฉีด",
     routePhrase: "เข้าดวงตา",
-    omitPhraseWithSite: true,
     sitePreposition: "ที่"
   }
 };
 
-export const ROUTE_TERMS = { th: thai };
+const english: Partial<Record<RouteCode, RouteWording>> = {
+  [RouteCode["Oral route"]]: { verb: "Take", routePhrase: "orally" },
+  [RouteCode["Sublingual route"]]: { verb: "Use", routePhrase: "sublingually" },
+  [RouteCode["Buccal route"]]: { verb: "Use", routePhrase: "buccally" },
+  [RouteCode["Ophthalmic route"]]: {
+    verb: "Instill",
+    routePhrase: "in the eye", omitPhraseWithSite: true,
+    sitePreposition: "in"
+  },
+  [RouteCode["Intravitreal route (qualifier value)"]]: {
+    verb: "Inject",
+    routePhrase: "intravitreally",
+    sitePreposition: "into"
+  },
+  [RouteCode["Per rectum"]]: {
+    verb: "Use",
+    routePhrase: "rectally", omitPhraseWithSite: true,
+    sitePreposition: "into"
+  },
+  [RouteCode["Per vagina"]]: {
+    verb: "Insert",
+    routePhrase: "vaginally", omitPhraseWithSite: true,
+    sitePreposition: "into"
+  },
+  [RouteCode["Topical route"]]: {
+    verb: "Apply",
+    routePhrase: "topically", omitPhraseWithSite: true,
+    sitePreposition: "to"
+  },
+  [RouteCode["Transdermal route"]]: {
+    verb: "Apply",
+    routePhrase: "transdermally",
+    sitePreposition: "to"
+  },
+  [RouteCode["Subcutaneous route"]]: {
+    verb: "Inject",
+    routePhrase: "subcutaneously",
+    sitePreposition: "into"
+  },
+  [RouteCode["Intramuscular route"]]: {
+    verb: "Inject",
+    routePhrase: "intramuscularly", injectionCompartment: "362876008",
+    sitePreposition: "into"
+  },
+  [RouteCode["Intravenous route"]]: {
+    verb: "Inject",
+    routePhrase: "intravenously", injectionCompartment: "181367001",
+    sitePreposition: "into"
+  },
+  [RouteCode["Otic route"]]: {
+    verb: "Instill",
+    routePhrase: "in the ear", omitPhraseWithSite: true,
+    sitePreposition: "in"
+  },
+  [RouteCode["Nasal route"]]: {
+    verb: "Use",
+    routePhrase: "via nasal route", omitPhraseWithSite: true,
+    sitePreposition: "into"
+  },
+  [RouteCode["Respiratory tract route (qualifier value)"]]: {
+    verb: "Use",
+    routePhrase: "via inhalation", omitPhraseWithSite: true,
+    sitePreposition: "into"
+  }
+};
+
+export const ROUTE_TERMS = { en:english, th:thai };
 
 /** A complete native verb or phrase adds no qualification to its own
  * route. Compare declared labels only, without invoking any renderer. */

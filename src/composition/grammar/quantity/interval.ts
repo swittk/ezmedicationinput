@@ -19,15 +19,15 @@ export const rangeConnector=originalRole("quantity.range-connector",marks);
 const connector=rangeConnector,head=originalRole("quantity.range-head",heads);
 const dim=oneOf("none","mass","volume","biologic-activity","administration-unit");
 type QuantityKind="number"|"measure";type Dim=OriginalDoseUnit["dimension"]|"none";
-type Kind={kind:QuantityKind;unit:string;dimension:Dim;visitClassifier:boolean;presentation:boolean};
+type Kind={ocularPermit:boolean;kind:QuantityKind;unit:string;dimension:Dim;visitClassifier:boolean;presentation:boolean};
 type End=Form & Kind & {scaled:boolean;positive:boolean;integral:"yes"|"no"|"unproved"};
-const meta={kind,unit:unitLayout.unit,dimension:dim,visitClassifier:bits,presentation:bits},layout={...formLayout,...meta,scaled:bits,positive:bits,integral:integers};
+const meta={ocularPermit:bits,kind,unit:unitLayout.unit,dimension:dim,visitClassifier:bits,presentation:bits},layout={...formLayout,...meta,scaled:bits,positive:bits,integral:integers};
 export const endpoint=boundedPort<End,NumberValue>("quantity.range-eligible-point",layout);
-type Interval=Pick<Kind,"kind"|"dimension"|"visitClassifier"|"presentation"> & {positive:boolean;upperPositive:boolean;integral:"yes"|"no"|"unproved";tailNumerator:number;tailDenominator:number;tailUnscaled:boolean;scaleClosed:boolean};
-export const interval=boundedPort<Interval,NumberValue>("quantity.ordered-interval",{kind,dimension:dim,visitClassifier:bits,presentation:bits,positive:bits,upperPositive:bits,integral:integers,tailNumerator:formLayout.numerator,tailDenominator:formLayout.denominator,tailUnscaled:bits,scaleClosed:bits});
+type Interval=Pick<Kind,"ocularPermit"|"kind"|"dimension"|"visitClassifier"|"presentation"> & {positive:boolean;upperPositive:boolean;integral:"yes"|"no"|"unproved";tailNumerator:number;tailDenominator:number;tailUnscaled:boolean;scaleClosed:boolean};
+export const interval=boundedPort<Interval,NumberValue>("quantity.ordered-interval",{ocularPermit:bits,kind,dimension:dim,visitClassifier:bits,presentation:bits,positive:bits,upperPositive:bits,integral:integers,tailNumerator:formLayout.numerator,tailDenominator:formLayout.denominator,tailUnscaled:bits,scaleClosed:bits});
 const lower=boundedPort<End & {role:string},NumberValue>("quantity.lower-endpoint",{...layout,role});
 const open=boundedPort<End,NumberValue>("quantity.lower-with-connector",layout);
-const carry=(side:typeof fromLeft)=>({...form(side),kind:side("kind"),unit:side("unit"),dimension:side("dimension"),visitClassifier:side("visitClassifier"),presentation:side("presentation"),scaled:side("scaled"),positive:side("positive"),integral:side("integral")});
+const carry=(side:typeof fromLeft)=>({...form(side),ocularPermit:side("ocularPermit"),kind:side("kind"),unit:side("unit"),dimension:side("dimension"),visitClassifier:side("visitClassifier"),presentation:side("presentation"),scaled:side("scaled"),positive:side("positive"),integral:side("integral")});
 const match=[{left:slot(open,"kind"),right:slot(endpoint,"kind")},{left:slot(open,"unit"),right:slot(endpoint,"unit")}];
 const asc={lower:fullValue,upper:fullValue};
 const discharge=(id:string,mode:"unscaled"|"measured"|"independent-low"|"magnified-high")=>{
@@ -35,11 +35,11 @@ const discharge=(id:string,mode:"unscaled"|"measured"|"independent-low"|"magnifi
  return deriveBinary({id:"range.ordered-"+id,left:open,right:endpoint,out:interval,unify:match,
   leftRequires:mode==="measured"?[is(slot(open,"kind"),"measure")]:mode==="independent-low"?[is(slot(open,"kind"),"number"),is(slot(open,"scaled"),true)]:mode==="magnified-high"?[is(slot(open,"kind"),"number"),is(slot(open,"scaled"),false)]:undefined,
   rightRequires:[is(slot(endpoint,"scaled"),!first)],atMost:mode==="magnified-high"?[asc,{lower:fullValue,upper:unscaledValue,reverse:true,strict:true}]:asc,
-  assign:{kind:fromRight("kind"),dimension:fromRight("dimension"),visitClassifier:fromRight("visitClassifier"),presentation:fromRight("presentation"),positive:fromLeft("positive"),upperPositive:fromRight("positive"),integral:finiteMeet("integral","integral","no","unproved","yes"),tailNumerator:fromRight("numerator"),tailDenominator:fromRight("denominator"),tailUnscaled:literal(first),scaleClosed:first?fromLeft("scaled"):literal(true)},selectedInputs:"both",
+  assign:{ocularPermit:fromRight("ocularPermit"),kind:fromRight("kind"),dimension:fromRight("dimension"),visitClassifier:fromRight("visitClassifier"),presentation:fromRight("presentation"),positive:fromLeft("positive"),upperPositive:fromRight("positive"),integral:finiteMeet("integral","integral","no","unproved","yes"),tailNumerator:fromRight("numerator"),tailDenominator:fromRight("denominator"),tailUnscaled:literal(first),scaleClosed:first?fromLeft("scaled"):literal(true)},selectedInputs:"both",
   realize:(_f,l,r)=>({source:quantityExtent(l.value.source,r.value.source.last,"number-interval"),range:{low:l.value.value!,high:r.value.value!},selectedUnit:r.value.selectedUnit})});
 };
 export const intervalGrammar:GrammarFamily={lexicalPorts:[head,connector],phraseRules:[
- deriveUnary({id:"range.scalar-operand",input:point,out:endpoint,assign:{...form(),kind:literal("number"),unit:fromLeft("scalarUnit"),dimension:literal("none"),visitClassifier:literal(false),presentation:literal(false),scaled:fromLeft("scaled"),positive:fromLeft("positive"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"range.scalar-operand",input:point,out:endpoint,assign:{...form(),ocularPermit:literal(true),kind:literal("number"),unit:fromLeft("scalarUnit"),dimension:literal("none"),visitClassifier:literal(false),presentation:literal(false),scaled:fromLeft("scaled"),positive:fromLeft("positive"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"range.unmarked-low",input:endpoint,out:lower,assign:{...carry(fromLeft),role:literal(plain)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"range.marked-low",left:head,right:endpoint,out:lower,assign:{...carry(fromRight),role:fromLeft("role")},selectedInputs:"both",realize:(_f,h,n)=>({...n.value,source:quantityExtent(h.value,n.value.source.last,"number-phrase")})}),
  deriveBinary({id:"range.own-connector",left:lower,right:connector,out:open,unify:[{left:slot(lower,"role"),right:slot(connector,"role")}],assign:carry(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),

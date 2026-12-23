@@ -1,6 +1,7 @@
 import {compartmentMethod} from "./compartment";
 import {definitionCanRepresentPrimaryAdministration} from "../../../instruction-action-terminology";
 import {SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR} from "../../../hpsg/lexical-classes";
+import {RouteCode} from "../../../types";
 import {ROUTE_TEXT} from "../../../maps";
 import type {HpsgSiteFeature,HpsgDoseFeature,HpsgRouteFeature} from "../../../hpsg/signature";
 import type {ClinicalAction} from "../action/terms";
@@ -44,3 +45,7 @@ export function completeRecipient(a:ClinicalAction):ClinicalAction{
  const x=selectedRecipient(a,a.amount);
  return x.site===a.site&&x.dose===a.amount&&x.route===a.route?a:{...a,site:x.site,amount:x.dose,route:x.route};
 }
+
+/** A general eye Site is compatible with a separately selected specific
+ * ocular route; the anatomical hint must not erase the vitreous route. */
+export const anatomicalRouteRefinements=Array.from([RouteCode["Ophthalmic route"],RouteCode["Ocular route (qualifier value)"]],general=>({general,specific:RouteCode["Intravitreal route (qualifier value)"]}));

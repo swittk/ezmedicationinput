@@ -97,7 +97,7 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
  deriveBinary({id:"dimensional.runtime",left:overWord,right:measuredDuration,out:runtime,
    rightRequires:[is(slot(measuredDuration,"precision"),"point")],assign:{},selectedInputs:"right",realize:(_f,_g,d)=>d.value}),
  deriveBinary({id:"dimensional.fluid-over-time",left:fluid,right:runtime,out:unmarkedQuantifiedNominal,
-   assign:{quantity:literal(true),basis:literal("infusion")},selectedInputs:"both",realize:(_f,x,t)=>infusate(x.value,t.value)}),
+   assign:{ocularPermit:literal(false),quantity:literal(true),basis:literal("infusion")},selectedInputs:"both",realize:(_f,x,t)=>infusate(x.value,t.value)}),
  deriveUnary({id:"dimensional.complete-infusion",input:actionSlots,out:done,requires:[is(slot(actionSlots,"basis"),"infusion"),
    is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"carrierRuntime"),true)],assign:{qualified:fromLeft("selectedIndication")},selectedInputs:"left",realize:(_f,h)=>complete(h.value)}),
  publishMeasuredMember(done,fromLeft("qualified"))

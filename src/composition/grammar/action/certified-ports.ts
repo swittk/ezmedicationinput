@@ -37,12 +37,12 @@ export interface HeadFacet {readonly verbalActivity:boolean;readonly methodManne
 export const headLayout={verbalActivity:flag,methodManners:mannerClass,procedureObject:oneOf("none","care","direct","avoidance"),material:materialState,courseOperator:oneOf("pause","repeat","none"),adjustment:flag,carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
 const dimensionDomain=oneOf("mass","volume","biologic-activity","administration-unit"),precision=oneOf("point","range");
-export type MeasureFacet={positive:boolean;visitClassifier:boolean;presentation:boolean;quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
-const quantityLayout={positive:flag,visitClassifier:flag,presentation:flag,quantity:yes,dimension:dimensionDomain,precision};
+export type MeasureFacet={ocularPermit:boolean;positive:boolean;visitClassifier:boolean;presentation:boolean;quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
+const quantityLayout={ocularPermit:flag,positive:flag,visitClassifier:flag,presentation:flag,quantity:yes,dimension:dimensionDomain,precision};
 export const bareMeasure=boundedPort<MeasureFacet,LocalNominal>("action.bare-measure",quantityLayout);
 export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},declaredLexical(lexicalVocabulary<string,Token>([PER_DOSE_MARKER],row=>[row],tokenText<Token>("canonical","lower")),{marker:lexConst(true)},lexRead("source"),{source:"occurrence"}));
-export const unmarkedQuantifiedNominal=boundedPort<{quantity:true;basis:QuantityBasis},LocalNominal>("action.unmarked-measured-complement",{quantity:yes,basis});
-export const quantifiedNominal=boundedPort<{quantity:true;basis:QuantityBasis},LocalNominal>("action.measured-complement",{quantity:yes,basis});
+export const unmarkedQuantifiedNominal=boundedPort<{ocularPermit:boolean;quantity:true;basis:QuantityBasis},LocalNominal>("action.unmarked-measured-complement",{ocularPermit:flag,quantity:yes,basis});
+export const quantifiedNominal=boundedPort<{ocularPermit:boolean;quantity:true;basis:QuantityBasis},LocalNominal>("action.measured-complement",{ocularPermit:flag,quantity:yes,basis});
 type RouteFacet={route:RouteCode};type RouteReading={source:Source;route:HpsgRouteFeature};
 const routeFields={route:lexRead("row","code")};
 function selectedRoute(row:{code:RouteCode;text:string},source:Source):RouteReading{
@@ -58,10 +58,10 @@ export function routePhrasePort(map?:import("../../../types").ParseOptions["rout
 export const routePhrase=routePhrasePort();
 export const routeTerm=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-term",{route:registeredRoute});
 export type OpenHeadFacet=Pick<HeadFacet,keyof typeof openHeadLayout>;
-export interface ActionSlots extends OpenHeadFacet {readonly singularImmediate:boolean;readonly selectedManner:boolean;readonly selectedActivity:boolean;readonly namedMedication:boolean;readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
+export interface ActionSlots extends OpenHeadFacet {readonly singularImmediate:boolean;readonly ocularPermit:boolean;readonly selectedManner:boolean;readonly selectedActivity:boolean;readonly namedMedication:boolean;readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
 const {verbalActivity:_nounHeadOnly,procedureObject:_objectHeadOnly,adjustment:_headOnly,courseOperator:_courseOnly,...openHeadLayout}=headLayout;
 export {openHeadLayout};
-export const actionLayout={...openHeadLayout,singularImmediate:flag,selectedManner:flag,selectedActivity:flag,namedMedication:flag,selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
+export const actionLayout={...openHeadLayout,singularImmediate:flag,ocularPermit:flag,selectedManner:flag,selectedActivity:flag,namedMedication:flag,selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);
 export const timeAuthority=oneOf("open-action","external-member","postposed-action");
 export interface MeasuredFrontier {readonly singularImmediate:boolean;readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member"|"postposed-action";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}

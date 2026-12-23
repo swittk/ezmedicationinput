@@ -1,3 +1,5 @@
+import {requiresOcularRoute} from "../anatomy/ocular-license";
+import {anatomicalRouteRefinements} from "../anatomy/recipient";
 import {deriveBinary,deriveUnary,fromLeft,fromRight,literal,slot} from "../../bounded";
 import {agree,is} from "../../kernel";
 import {actionSlots,routeAtom,routePhrase,routeTerm} from "./certified-ports";
@@ -13,12 +15,14 @@ function bindRoute(a:ClinicalAction,r:HpsgRouteFeature):ClinicalAction {
   return {...a,route:r,receipts:[...a.receipts??[],r]};
 }
 const available=[is(slot(actionSlots,"method"),true),is(slot(actionSlots,"explicitRoute"),false)];
-const after={...forwardSlots(),route:fromRight("route"),explicitRoute:literal(true)};
+const after={...forwardSlots(),ocularPermit:literal(true),route:fromRight("route"),explicitRoute:literal(true)};
 export const nominateRoutes=(routePhrases:typeof routePhrase)=>[routeAtom,routePhrases].map(input=>deriveUnary({id:"route.nominal/"+input.id,input,out:routeTerm,assign:{route:fromLeft("route")},selectedInputs:"left",realize:(_f,r)=>r.value}));
+const corroborate=(left:typeof actionSlots,id:string)=>deriveBinary({id,left,right:routeTerm,out:actionSlots,
+    leftRequires:[is(slot(left,"method"),true),is(slot(left,"explicitRoute"),false)],unify:[agree(slot(left,"route"),slot(routeTerm,"route"))],assign:after,selectedInputs:"both",realize:(_f,l,r)=>bindRoute(l.value,r.value.route)});
 export const routeEquations=[
   deriveBinary({id:"action.fill-route",left:actionSlots,right:routeTerm,out:actionSlots,
     leftRequires:[...available,is(slot(actionSlots,"route"),null)],assign:after,selectedInputs:"both",realize:(_f,l,r)=>bindRoute(l.value,r.value.route)}),
-  deriveBinary({id:"action.unify-route",left:actionSlots,right:routeTerm,out:actionSlots,
-    leftRequires:available,unify:[agree(slot(actionSlots,"route"),slot(routeTerm,"route"))],
-    assign:after,selectedInputs:"both",realize:(_f,l,r)=>bindRoute(l.value,r.value.route)})
+  corroborate(actionSlots,"action.unify-route"),corroborate(requiresOcularRoute,"action.satisfy-pending-route"),
+ ...anatomicalRouteRefinements.map(({general,specific})=>deriveBinary({id:"action.refine-selected-site-route/"+general,left:actionSlots,right:routeTerm,out:actionSlots,
+  leftRequires:[...available,is(slot(actionSlots,"selectedSite"),true),is(slot(actionSlots,"route"),general)],rightRequires:[is(slot(routeTerm,"route"),specific)],assign:after,selectedInputs:"both",realize:(_f,l,r)=>bindRoute(l.value,r.value.route)}))
 ];
