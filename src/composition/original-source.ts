@@ -1,4 +1,4 @@
-import {lexicalFact} from "./bounded";
+import {lexicalFact,readMatched,type VocabularyMatch} from "./bounded";
 import type {Lexeme,Port} from "./kernel";
 import type {CompositionSourceContext} from "./source-context";
 
@@ -15,14 +15,27 @@ export function sourceOccurrence(context:CompositionSourceContext,provider:strin
   occurrences.set(source,{context,start,end});
   return source;
 }
-export function originalFact<I,R>(context:CompositionSourceContext,port:Port<I,R>,start:number,end:number,facet:I,source:object,value:R,score=0,vocabularyMatch?:object,preference?:string):Lexeme<I>{
+function checkSource(context:CompositionSourceContext,portId:string,start:number,end:number,source:object){
   const origin=occurrences.get(source);
   if(!(origin?.context===context&&origin.start===start&&origin.end===end)&&
       !(end===start+1&&start>=0&&end<=context.limit&&context.tokens[start]===source))
-    throw TypeError("Lexical reading does not occupy its original token extent: "+port.id);
+    throw TypeError("Lexical reading does not occupy its original token extent: "+portId);
+}
+export function originalFact<I,R>(context:CompositionSourceContext,port:Port<I,R>,start:number,end:number,facet:I,source:object,value:R,score=0,vocabularyMatch?:object,preference?:string):Lexeme<I>{
+  checkSource(context,port.id,start,end,source);
   const basis=lexicalFact(port,start,end,Object.freeze(facet),source,value,score);
   const f=vocabularyMatch||preference!==undefined?{...basis,vocabularyMatch,preference}:basis;
   Object.freeze(f.selectedResult);Object.freeze(f);issued.set(f,context);return f;
+}
+/** The installed row mapping is the sole constructor of facet, hidden value,
+ * score and preference. Retain its exact frozen tuple, never pair it with a
+ * caller-supplied result or a different same-spelling interpretation. */
+export function originalMatch<I,R>(context:CompositionSourceContext,port:Port<I,R>,
+    match:VocabularyMatch<unknown,unknown>,source:object):Lexeme<I>{
+  checkSource(context,port.id,match.start,match.end,source);
+  const fact=readMatched(port,match,context,source);
+  issued.set(fact,context);
+  return fact;
 }
 /** A typed provider reading supplies its OWN source; callers do not pass
  * its value separately from the nominal/head's original source receipt. */
