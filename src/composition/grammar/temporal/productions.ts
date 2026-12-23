@@ -1,5 +1,6 @@
 import {term as localTerm} from "../program/term";
 import {Administration,Procedure,domainLayout,type TimeDomain,timeDomain,alternativeDomain,compatibleDomains} from "./domain";
+import {realizeOwnedTime} from "./owned-time";
 import {bindProcedureArguments} from "../procedure/local-time";
 import { binary, factoredPort, field, agree, is, port, unary } from "../../kernel";
 import { memberPort, markerPort, keyParts, type CompositionMember, type CompositionProgram, type ControlMarker } from "../../domain";
@@ -61,14 +62,7 @@ export function bindTime(m:CompositionMember,t:TimeValue,side:Side):CompositionM
       if(closed)return closed;
     }
   }
-  const {temporal}=valence;
-  // A procedure time is explicitly selected by that Action. It never lends
-  // this schedule to a neighboring drug, even when the frame text is equal.
-  const selectedScope=measured?"administration" as const:"procedure" as const;
-  const constraints=t.daughters?.map(d=>({...d,owner,selectedScope}))??[{value:t.schedule,sourceRange:t.range,owner,selectedScope}];
-  return {...m,key:[...keyParts(m.key),...t.origins],sourceRange:{start,end},
-    synsem:{...m.synsem,head:{...head,schedule:measured?schedule:{...schedule,attachmentClass:"procedure"}},
-      valence:{...valence,temporal:{...temporal,constraints:[...(temporal?.constraints??[]),...constraints]}}}};
+  return realizeOwnedTime(m,t,owner,measured?"administration":"procedure",schedule);
 }
 function realizeChoice(m:CompositionMember,tree:ChoiceEvidence,side:Side):CompositionProgram {
   const reversed:ChoiceEvidence[]=[];let at:ChoiceEvidence|undefined=tree;
