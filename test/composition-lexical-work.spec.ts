@@ -21,7 +21,7 @@ it("admits a certified real table row with no eager hidden computation and no co
  const g=compileBoundedGrammar({lexicalPorts:[p],phraseRules:[]},{requireLexicalWork:true}),ctx={tokens:ts};
  const matches=vocab.at(ts,0);const fs=matches.map(m=>readMatched(p,m,ctx,m));
  expect(selected).toBe(0);const c=g.parse(1,fs,[p],ts,ctx);expect(selected).toBe(0);
- expect(c.best(p)?.value).toBe("A");expect(selected).toBe(1);expect(c.at(p,0,1)).toHaveLength(2);
+ expect(c.best(p)?.value).toBe("A");expect(selected).toBe(1);expect(fs[0].selectedResult!.value).toBe("A");expect(c.best(p)?.value).toBe("A");expect(selected).toBe(1);expect(c.at(p,0,1)).toHaveLength(2);
 });
 it("certifies data-only token and original endpoint lookup with one shared source pass, no remaining-suffix iteration",()=>{
  type T={left:number;right:number;entry?:{start:number;end:number}};

@@ -41,7 +41,12 @@ export function declaredLexical<V extends Vocabulary,I extends object,S extends 
    if(where){const accept=where.evaluate(e);if(typeof accept!=="boolean")throw TypeError("Lexical applicability must be a boolean");if(!accept)return;}
    const shell:Record<string,unknown>={};for(const [k,x] of assignments)shell[k]=x.evaluate(e);
    const preference=pref?.evaluate(e);if(preference!==undefined&&typeof preference!=="string")throw TypeError("Lexical tie preference must be a string");
-   return {facet:shell as I,score,preference:preference as string|undefined,get value(){return callback?callback({match,source}):sel!.evaluate(e) as R;}};
+   // Distinct readings may share spelling; one chosen reading has exactly
+   // one clinical owner even when multiple real projections request it.
+   let chosen=false,value:R;
+   return {facet:shell as I,score,preference:preference as string|undefined,get value(){
+    if(!chosen){value=callback?callback({match,source}):sel!.evaluate(e) as R;chosen=true;}return value;
+   }};
  };
  reads.set(reader,{steps:3+assignments.reduce((n,a)=>n+a[1].cost,0)+(pref?.cost??0)+(where?.cost??0),selected:callback?"deferred":"projected"});
  return mappedLexical(v,reader,{source:physical?.source??"match",spelling:physical?.spelling});
