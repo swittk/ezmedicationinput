@@ -20691,7 +20691,7 @@ function foldGroundedSentencePrograms(context: HpsgClauseContext, members: HpsgS
  * this receipt, rather than separately deriving recipient count/scope. */
 function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], markers: readonly HpsgSign[],
   equivalent: boolean, terminal?: HpsgSign,
-  exterior: "independent" | "coordination" | "sequence" | "juxtaposed" | "adjacent-independent" = "independent"): boolean {
+  exterior: "independent" | "coordination" | "sequence" | "juxtaposed" | "adjacent-independent" | "authored" = "independent"): boolean {
   const originalLinkOrder = exterior === "sequence", directlyAdjacent = exterior === "juxtaposed" || exterior === "adjacent-independent";
   const program = root.synsem.cont.utterance;
   if (!program) return groups.length === 1 && root === groups[0];
@@ -20711,14 +20711,16 @@ function retainsGroundedPrograms(root: HpsgSign, groups: readonly HpsgSign[], ma
     } else if (groupIndex) {
       const marker = markers[groupIndex - 1], link = program.links[originalLinkOrder ? edgeAt : at - 1];
       if (originalLinkOrder) edgeAt++;
-      const selected = exterior !== "coordination" ? marker.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange :
-        marker.synsem.cont.coordinationMarker?.sourceRange;
-      const overt = exterior === "sequence";
-      if (!(overt ? marker.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      const coordinate = marker.synsem.cont.coordinationMarker;
+      const overtAnd = exterior === "authored" && coordinate?.coordination === "conjunction" && !coordinate.implicit;
+      const kind = exterior === "authored" ? coordinate?.coordination === "conjunction" ? "coordination" : "independent" : exterior;
+      const selected = kind !== "coordination" ? marker.synsem.cont.instructionRelationMarkers?.[0]?.sourceRange : coordinate?.sourceRange;
+      const sequence = kind === "sequence";
+      if (!(sequence ? marker.synsem.cont.instructionRelationMarkers?.length === 1 &&
             marker.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
             !marker.synsem.cont.instructionRelationMarkers[0].implicit :
-            exterior === "independent" ? terminalDelimiter(marker) : implicitCoordinationDelimiter(marker)) ||
-          link?.kind !== exterior || !!link.implicit === overt || overt && !link.phaseBoundary || link.condition ||
+            kind === "independent" ? terminalDelimiter(marker) : overtAnd || implicitCoordinationDelimiter(marker)) ||
+          link?.kind !== kind || !!link.implicit === (sequence || overtAnd) || sequence && !link.phaseBoundary || link.condition ||
           link.from !== at - 1 || link.to !== at ||
           link.sourceRange.start !== (selected?.start ?? marker.tokens[0].sourceStart) ||
           link.sourceRange.end !== (selected?.end ?? marker.tokens[marker.tokens.length - 1].sourceEnd)) return false;
@@ -26106,6 +26108,90 @@ function retainsIndependentChoicePair(root: HpsgSign, first: HpsgSign, second: H
     equalSynsemMeaning(left.synsem, first.synsem) && equalSynsemMeaning(right.synsem, second.synsem);
 }
 
+/** Group native Time alternatives only after each measured Action has
+ * received its own clock daughters. In particular its local OR is not
+ * an unfilled temporal argument at the next independent measured Action.
+ * A localized header may name the result, never introduce an alternative. */
+function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!context.clinicalCache.explicitConjunction && !context.clinicalCache.interiorDelimiter &&
+      !CHOICE_HEADER_LEXICON.match(context, 0).length) return;
+  let alternatives = 0;
+  for (let i = 0; i < context.limit && alternatives < 2; i++)
+    for (const { sign } of starts[i] ?? []) if (sign?.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
+        !sign.synsem.cont.coordinationMarker.implicit) { alternatives++; break; }
+  if (alternatives < 2) return;
+  const terminal = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
+  const stop = terminal?.span.start ?? context.limit, choices: HpsgSign[] = [], boundaries: HpsgSign[] = [];
+  let start = 0, group: HpsgSign | undefined, alternative: HpsgSign | undefined, header: HpsgSign | undefined;
+  let argument: AdviceArgument | undefined;
+  const positions: { amount: AdviceArgument; value: string }[] = [];
+  for (let i = 0; i <= stop; i++) {
+    if (i === start && !group && !alternative) {
+      if (i === stop) return;
+      header = CHOICE_HEADER_LEXICON.match(context, i)[0];
+      if (header) { i = start = header.span.end; }
+    }
+    const edge = i === stop ? undefined : sole(starts[i], s => s.type === "connector-sign" &&
+      (s.synsem.cont.coordinationMarker && !s.synsem.cont.coordinationMarker.implicit || terminalDelimiter(s)));
+    if (i !== stop && !edge) continue;
+    if (i <= start) return;
+    const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
+    const action = method?.synsem.valence.instructionActions?.[0];
+    let operand: HpsgSign | undefined;
+    if (method && action && !action.polarity && !action.modality) {
+      const measured = witnessedFiniteAdministrationAmount(context, starts, method, selectedActionOrigin(action), i);
+      const binding = measured?.synsem.head.dose?.actionBinding;
+      if (!measured || !binding || binding.preparation || selectedActionOrigin(binding.frame) !== selectedActionOrigin(action)) return;
+      operand = completeLocalSchedule(context, starts, measured, i, true);
+      if (operand?.synsem.head.dose?.actionBinding?.argument !== binding.argument) return;
+      argument = binding.argument;
+    } else if (alternative && group) {
+      operand = sole(starts[start], s => s.type === "schedule-sign" && s.span.end === i &&
+        s.synsem.head.schedule?.timeOfDay?.length === 1 && !!unboundConjunctiveClockPositions(s.synsem));
+    }
+    const schedule = operand?.synsem.head.schedule, clock = schedule?.timeOfDay;
+    if (!operand || operand.span.end !== i || !argument || clock?.length !== 1 || schedule?.when?.length ||
+        schedule?.eventAlternatives?.length || operand.warnings?.length || operand.synsem.valence.prn ||
+        operand.synsem.valence.instructionCondition || operand.synsem.cont.clinicalAdjunct) return;
+    positions.push({ amount: argument, value: clock[0] });
+    group = alternative && group ? joinMeasuredChoice(context, group, alternative, operand) : operand;
+    if (!group) return;
+    if (edge?.synsem.cont.coordinationMarker?.coordination === "disjunction") {
+      alternative = edge;
+      start = edge.span.end;
+      continue;
+    }
+    if (closedExplicitChoice(group) !== group.span.start) return;
+    if (header) {
+      group = registeredNativeDaughter(CHOICE_HEADER_RULE, { ...context, limit: group.span.end }, header, group);
+      if (!group) return;
+    }
+    choices.push(group);
+    if (edge) boundaries.push(edge);
+    group = alternative = header = undefined;
+    argument = undefined;
+    start = edge?.span.end ?? stop;
+  }
+  if (choices.length < 2 || choices.length !== boundaries.length + 1) return;
+  let result = joinIndependentOperands(choices.slice(), (left, at, right) =>
+    joinMeasuredChoice(context, left, boundaries[at - 1], right));
+  if (result && terminal) result = registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal);
+  const joined = result?.synsem.cont.utterance;
+  if (!result || result.span.start !== 0 || result.span.end !== context.limit || result.warnings?.length ||
+      result.consumedTokenIndices.length !== context.limit || !joined || joined.pending ||
+      joined.members.length !== positions.length ||
+      !retainsGroundedPrograms(result, choices, boundaries, true, terminal, "authored")) return;
+  let n = 0;
+  for (const choice of choices) for (const local of choice.synsem.cont.utterance!.members) {
+    const member = joined.members[n], source = positions[n++];
+    if (!local.choice || !equalStructuredValues(member.choice, local.choice) ||
+        member.synsem.head.dose?.actionBinding?.argument !== source.amount ||
+        member.synsem.head.schedule?.timeOfDay?.length !== 1 || member.synsem.head.schedule.timeOfDay[0] !== source.value ||
+        !equalStructuredValues(member.synsem.head.schedule, local.synsem.head.schedule)) return;
+  }
+  return result;
+}
+
 /** A real authored OR after a sentence delimiter can select a
  * complete independently guarded Amount. The prior Amount and the
  * guard must already have their own original native receivers. */
@@ -28677,6 +28763,8 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (signedRepeat) return signedRepeat;
   const guardedApplications = groundedGuardedApplicationPrograms(context, starts);
   if (guardedApplications) return guardedApplications;
+  const positionChoices = independentlyMeasuredTimeChoices(context, starts);
+  if (positionChoices) return positionChoices;
   const alternative = groundedHardMarkedMeasuredAlternatives(context, starts);
   if (alternative) return alternative;
   const bounded = groundedBoundedWithholding(context, starts);

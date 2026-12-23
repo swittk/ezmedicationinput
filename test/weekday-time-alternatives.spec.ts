@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const start = "2026-12-05T00:00:00Z";
 const query = { orderedAt: start, from: start, timeZone: "UTC", limit: 3,
@@ -35,16 +35,53 @@ it.each([
   }
 });
 
-it("retains the inner time choice when a later alternative borrows the second amount", () => {
-  const result = parseSig("Take 1 tablet at 08:00 or at 10:00 and take 2 tablets at 15:00 or at 20:00.");
-  const dosage = JSON.parse(JSON.stringify(result.fhirNext));
-  const rows = importCanonicalCourse(dosage).stages[0].administrations;
-  const outer = rows[0].choice!, inner = rows[1].choice!.nested!;
-  const due = (alternativeChoices: Record<string, string>) =>
-    nextDueDoses(dosage, { ...query, alternativeChoices })
-      .filter(time => time.startsWith("2026-12-05")).map(time => time.slice(11, 16));
-  expect(due({ [outer.groupId]: outer.branchId, [inner.groupId]: inner.branchId })).toEqual(["10:00", "15:00"]);
-  expect(due({ [outer.groupId]: rows[3].choice!.branchId })).toEqual(["20:00"]);
+// The raw “A or B and C or D” does not uniquely specify grouping. It
+// still specifies four measured clock positions: none may disappear or
+// change Amount. Explicit normalized grouping must preserve the reading.
+it("retains every original clock and its borrowed dose across a mixed coordination", () => {
+  const source = "Take 1 tablet at 08:00 or at 10:00 and take 2 tablets at 15:00 or at 20:00.";
+  const tokens = ["08:00", "10:00", "15:00", "20:00"];
+  const amounts = [1, 1, 2, 2];
+  const observed = (input: string) => {
+    const parsed = parseSig(input);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    const views = [parsed.meta.canonical.course!, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext,
+      toFhirR5Dosages(parsed.fhirNext)];
+    const readings = new Set<string>(), labels = new Set<string>();
+    for (const view of views) {
+      const rows = importCanonicalCourse(view).stages.flatMap(stage => stage.administrations);
+      const groups = new Map<string, Set<string>>();
+      for (const row of rows) for (let c = row.choice; c; c = c.nested) {
+        let group = groups.get(c.groupId);
+        if (!group) groups.set(c.groupId, group = new Set());
+        group.add(c.branchId);
+      }
+      let choices: Record<string, string>[] = [{}];
+      for (const [id, branches] of groups) choices = choices.flatMap(v => [...branches].map(b => ({ ...v, [id]: b })));
+      const patterns = new Set<string>();
+      for (const alternativeChoices of choices) {
+        const q = { ...query, limit: 8, alternativeChoices };
+        const points = nextDueDosesDetailed(view, q).filter(x => x.time.startsWith("2026-12-05"));
+        let pattern = "", units = 0;
+        for (const point of points) {
+          const pos = tokens.indexOf(point.time.slice(11, 16));
+          expect(pos).toBeGreaterThanOrEqual(0);
+          expect(point.administration.amounts?.[0]?.quantity?.value).toBe(amounts[pos]);
+          pattern += "ABCD"[pos];
+          units += amounts[pos];
+        }
+        expect(calculateTotalUnits({ ...q, dosage: view }).totalUnits).toBe(units * 2);
+        patterns.add(pattern);
+      }
+      readings.add([...patterns].sort().join("/"));
+      for (const locale of ["en", "th"] as const) labels.add(formatSig(view, "long", { locale, realizationMode: "normalized" }));
+    }
+    expect(readings.size).toBe(1);
+    return { reading: [...readings][0], labels };
+  };
+  const { reading, labels } = observed(source);
+  expect(["AC/AD/BC/BD", "AC/BC/D", "A/BC/D", "A/BC/BD"]).toContain(reading);
+  for (const label of labels) expect(observed(label).reading).toBe(reading);
 });
 
 it("keeps the last two clocks paired with their own amount after a separate measured choice", () => {
