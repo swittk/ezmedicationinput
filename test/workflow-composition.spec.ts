@@ -951,9 +951,10 @@ describe("032 selected temporal references and procedure PRN", () => {
       }));
       expect(graph?.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time))
         .toMatchObject(row.timing ? [{ text: row.timing }] : []);
-      // The selected sequence daughter owns its exact authored marker. The
-      // conjunction and surrounding whitespace remain separate source tokens.
-      const marker = row.connector === " and then " ? "then" : row.connector.trim();
+      // A provider can select the complete "and then" marker or its "then"
+      // head. Either must bind the same endpoints and its exact source span.
+      const selected = graph?.relations?.find(edge => edge.kind === AdviceRelation.Then)?.text;
+      const marker = row.connector === " and then " && selected === "then" ? "then" : row.connector.trim();
       const connectorStart = source.indexOf(marker, source.indexOf(row.reference) + row.reference.length);
       const expectedRelations = [
         expect.objectContaining({ kind: row.kind, fromActionIndex: 0, toActionIndex: 1, text: row.link }),
@@ -981,6 +982,25 @@ describe("032 selected temporal references and procedure PRN", () => {
       expect(nextDueDoses(input, query)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T20:00:00+00:00"]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: row.amount * 2, unit: "mL", quantityKind: "scheduled" });
+    }
+  });
+
+  it("does not turn a measured reference into an independent prescription in its normalized labels", () => {
+    const parsed = parsePublicSig("Gargle 10 mL BID for 30 seconds after inhaling 2 puffs BID and then spit");
+    const query = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+      timeZone: "UTC", durationValue: 2, durationUnit: FhirPeriodUnit.Day };
+    for (const locale of ["en", "th"]) {
+      const label = formatSig(parsed.fhirNext, "long", { locale, realizationMode: "normalized" });
+      const cold = parsePublicSig(label, { locale });
+      const course = cold.meta.canonical.course!;
+      expect(calculateTotalUnits({ dosage: course, ...query })).toMatchObject({ totalUnits: 40, unit: "mL" });
+      const graph = course.stages.flatMap(stage => stage.administrations)
+        .find(member => member.amounts?.some(amount => amount.quantity?.unit === "mL"))?.syntax?.instructionGraph;
+      const link = graph?.relations?.find(relation => relation.kind === AdviceRelation.After);
+      expect(graph?.actions[link!.toActionIndex]?.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
+        .toMatchObject({ value: 2, unit: "puff" });
+      expect(graph?.relations?.some(relation => relation.kind === AdviceRelation.Then &&
+        graph.actions[relation.toActionIndex]?.predicate.lemma === "spit")).toBe(true);
     }
   });
 
@@ -1320,7 +1340,16 @@ describe("measured procedure sequel ownership", () => {
       }));
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain(locale === "en" ? "gargle 10 mL" : "กลั้วคอ 10");
+        expect(text.toLowerCase()).toContain(locale === "en" ? "gargle 10 ml" : "กลั้วคอ 10");
+        const cold = parsePublicSig(text, { locale }).meta.canonical.course!;
+        const recipients = cold.stages.flatMap(stage => stage.administrations);
+        expect(recipients.flatMap(member => member.amounts?.map(amount => amount.quantity) ?? []))
+          .toEqual([expect.objectContaining({ value: 10, unit: "mL" })]);
+        const rebound = recipients.find(member => member.amounts?.length)?.syntax?.instructionGraph;
+        expect(rebound?.actions.find(action => action.predicate.lemma === "eat-food")?.polarity)
+          .toBe(sequel === "eat" ? undefined : AdvicePolarity.Negate);
+        const referenced = rebound?.relations?.find(link => link.kind === AdviceRelation.After)?.toActionIndex;
+        expect(referenced === undefined ? undefined : rebound?.actions[referenced]?.predicate.lemma).toBe("take");
         expect(text).toContain(locale === "en" ? "30 minutes" : "30 นาที");
         if (sequel !== "eat") expect(text).toContain(locale === "en" ? "do not eat" : "ห้ามรับประทานอาหาร");
       }

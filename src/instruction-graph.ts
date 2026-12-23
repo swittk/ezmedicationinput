@@ -1464,6 +1464,11 @@ function instructionGraphTemporalOrder(graph: CanonicalInstructionGraph) {
       (primaryRelations ??= new Set()).add(relation);
       continue;
     }
+    // A measured reference of the primary is an argument, not a second
+    // administration. Keep it beside its governor for relational wording.
+    if (relation.kind !== AdviceRelation.Then &&
+        relation.fromActionIndex === graph.primaryOwnership?.administrationActionIndex &&
+        graph.actions[relation.toActionIndex]?.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)) continue;
     const from = relation.kind === AdviceRelation.After ? relation.toActionIndex : relation.fromActionIndex;
     const to = relation.kind === AdviceRelation.After ? relation.fromActionIndex : relation.toActionIndex;
     edges ??= new Map();
