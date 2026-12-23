@@ -243,6 +243,23 @@ export function selectedInstructionOnlyCare(sign: HpsgSign): AdviceFrame | undef
   if (elapsed) return elapsed;
   const { head, valence, cont } = s;
   const actions = valence.instructionActions, frame = actions?.[0], directive = valence.instructionDirectives?.[0];
+  // A closed condition keeps the selected action and site inside its
+  // own consequent. That move cannot turn an undosed care step into a
+  // medication administration, or put its guard on the following dose.
+  const scoped = cont.scopeClosed && cont.scopedAdministrations?.length === 1 && cont.scopedAdministrations[0];
+  const site = scoped && scoped.site, condition = scoped && scoped.condition;
+  if (site && condition && frame && actions?.length === 1 && valence.instructionDirectives?.length === 1 &&
+      directive?.frame === frame && !directive.dependent && directive.activityForm !== "nonfinite" &&
+      !head.dose && !head.route && !head.method && !head.schedule && !valence.prn && !cont.clinicalAdjunct &&
+      !scoped.head.dose && !scoped.head.route && !scoped.head.method && !scoped.head.schedule &&
+      condition.frames?.length === 1 && condition.frames[0] === frame && condition.predicateDaughter?.predicate &&
+      condition.targetStart === frame.span.start && condition.targetEnd === frame.span.end &&
+      frame.force === AdviceForce.Sequence && !frame.polarity && !frame.modality &&
+      frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Site && !frame.args[0].quantity &&
+      site.attachmentClass === "procedure" && site.actionOwner === frame && selectsProcedureSiteArgument(frame, site)) {
+    const definition = selectedLexicalActionDefinition(frame);
+    if (definition?.procedural && procedureWithoutSelectedDose(frame, definition)) return frame;
+  }
   if (!frame || actions?.length !== 1 || valence.instructionDirectives?.length !== 1 ||
       !directive || directive.frame !== frame || directive.dependent || directive.activityForm === "nonfinite" ||
       frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||

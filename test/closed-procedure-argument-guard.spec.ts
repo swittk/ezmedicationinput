@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 it.each([
   ["Rinse the mouth with saline if flagstone", "rinse", "the mouth", "saline"],
@@ -94,5 +94,24 @@ it.each(["", ".", "!", ";"])("keeps a final ordered instruction's own recipients
       ["then", 1, undefined], ["if", 1, "stone"]
     ]);
     expect(rows[1].amounts).toBeUndefined();
+  }
+});
+
+it.each(["", " Take 1 tablet at noon."])("keeps an undosed procedure and its condition off an independent supply: %s", rest => {
+  const parsed = parseSig("If irritated, wash face." + rest);
+  const start = "2026-01-05T00:00:00Z";
+  const q = { from: start, orderedAt: start, timeZone: "UTC", eventClock: { NOON: "12:00" }, limit: 2 };
+  const due = rest ? ["2026-01-05T12:00:00+00:00","2026-01-06T12:00:00+00:00"] : [];
+  for (const raw of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const wire = structuredClone(raw);
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    const care = rows.find(row => row.syntax?.instructionGraph?.actions.some(action => action.predicate.lemma === "wash"));
+    const graph = care?.syntax?.instructionGraph;
+    expect(graph?.actions).toMatchObject([{ predicate: { lemma: "wash" }, args: [{ role: "site", conceptId: "face" }] }]);
+    expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0, condition: { coding: { code: "257553007" } } }]);
+    expect(care?.amounts).toBeUndefined();
+    expect(nextDueDoses(wire, q)).toEqual(due);
+    expect(calculateTotalUnits({ ...q, dosage: wire, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+      .toBe(rest ? 2 : 0);
   }
 });
