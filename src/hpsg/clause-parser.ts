@@ -25040,7 +25040,7 @@ function selectedClockWeekdayChoice(context: HpsgClauseContext, starts: LexicalB
  * position. A conjunction inside an exclusion belongs to its selected
  * provider span; only a connector between two complete positions links
  * administrations. The installed rules still own ellipsis and course scope. */
-function restrictedPositionProgram(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, stop: number) {
+function restrictedPositionProgram(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, stop: number, plain = false) {
   const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
   const frame = method?.synsem.valence.instructionActions?.[0];
   if (!method || !frame || frame.polarity || frame.modality) return;
@@ -25049,7 +25049,7 @@ function restrictedPositionProgram(context: HpsgClauseContext, starts: LexicalBo
     const sign = sole(starts[i], s => !s.warnings?.length && !!selectedLocalCalendarExclusion(s, context));
     if (sign && sign.span.end <= stop) { restrictions.push(sign); i = sign.span.end - 1; }
   }
-  if (!restrictions.length) return;
+  if ((!restrictions.length) !== plain) return;
   const measureMarker = sole(starts[method.span.end], s => s.type === "connector-sign" &&
     !s.synsem.cont.coordinationMarker && !s.synsem.cont.instructionRelationMarkers && !s.warnings?.length);
   const entered = measureMarker ? registeredNativeDaughter(UNIFY_ADJACENT, context, method, measureMarker) : method;
@@ -25059,11 +25059,11 @@ function restrictedPositionProgram(context: HpsgClauseContext, starts: LexicalBo
   const binding = host?.synsem.head.dose?.actionBinding;
   if (!host || !binding || binding.preparation) return;
   let program: HpsgSign | undefined, prev: HpsgSign | undefined;
-  for (const restriction of restrictions) {
+  for (const restriction of plain ? [undefined] : restrictions) {
     const edge = prev && sole(starts[prev.span.end], s => s.type === "connector-sign" &&
       s.synsem.cont.coordinationMarker?.coordination === "conjunction" && !s.synsem.cont.coordinationMarker.implicit);
     if (prev && !edge) return;
-    const begin = edge?.span.end ?? host.span.end, end = restriction.span.start;
+    const begin = edge?.span.end ?? host.span.end, end = restriction?.span.start ?? stop;
     if (begin >= end) return;
     let point: HpsgSign | undefined, rival = false;
     const receive = (sign: HpsgSign) => {
@@ -25081,9 +25081,9 @@ function restrictedPositionProgram(context: HpsgClauseContext, starts: LexicalBo
         }
       }
       const full = bound && (bound.span.end === end ? bound : completeLocalSchedule(context, starts, bound, end));
-      const result = full && registeredNativeDaughter(UNIFY_ADJACENT, context, full, restriction);
+      const result = restriction && full ? registeredNativeDaughter(UNIFY_ADJACENT, context, full, restriction) : full;
       if (!result || !full || full.span.end !== end || result.synsem.cont.utterance || result.synsem.head.dose?.actionBinding !== full.synsem.head.dose?.actionBinding ||
-          !equalStructuredValues(result.synsem.cont.clinicalAdjunct, restriction.synsem.cont.clinicalAdjunct)) return false;
+          !equalStructuredValues(result.synsem.cont.clinicalAdjunct, restriction?.synsem.cont.clinicalAdjunct)) return false;
       if (point && !equalSynsemMeaning(point.synsem, result.synsem)) return rival = true;
       if (!point || result.score > point.score) point = result;
       return false;
@@ -25113,10 +25113,10 @@ function restrictedPositionProgram(context: HpsgClauseContext, starts: LexicalBo
       const schedule = full?.synsem.head.schedule;
       if (full && full.span.end === end && (schedule?.when?.length || schedule?.timeOfDay?.length) &&
           full.synsem.head.dose?.actionBinding?.argument === binding.argument)
-        point = registeredNativeDaughter(UNIFY_ADJACENT, context, full, restriction);
+        point = restriction ? registeredNativeDaughter(UNIFY_ADJACENT, context, full, restriction) : full;
     }
     if (rival || !point) return;
-    if (restriction === restrictions[restrictions.length - 1] && point.span.end < stop) {
+    if (restriction && restriction === restrictions[restrictions.length - 1] && point.span.end < stop) {
       const finished = completeLocalSchedule(context, starts, point, stop);
       if (!finished) return;
       point = finished;
@@ -25125,13 +25125,13 @@ function restrictedPositionProgram(context: HpsgClauseContext, starts: LexicalBo
     if (!program) return;
     prev = restriction;
   }
-  if (!program || !prev) return;
+  if (!program || !plain && !prev) return;
   if (program.span.start !== start || program.span.end !== stop || program.consumedTokenIndices.length !== stop - start ||
       program.warnings?.length || program.synsem.cont.utterance?.pending) return;
   const rows = program.synsem.cont.utterance?.members ?? [{ synsem: program.synsem }];
-  if (rows.length !== restrictions.length) return;
+  if (rows.length !== (plain ? 1 : restrictions.length)) return;
   for (let i = 0; i < rows.length; i++) {
-    const { head, cont } = rows[i].synsem, source = restrictions[i].synsem.cont.clinicalAdjunct;
+    const { head, cont } = rows[i].synsem, source = restrictions[i]?.synsem.cont.clinicalAdjunct;
     if (head.dose?.actionBinding?.argument !== binding.argument ||
         !equalStructuredValues(cont.clinicalAdjunct?.excludedDates, source?.excludedDates) ||
         !equalStructuredValues(cont.clinicalAdjunct?.excludedWeekdays, source?.excludedWeekdays)) return;
@@ -25144,13 +25144,20 @@ function restrictedPositionPrograms(context: HpsgClauseContext, starts: LexicalB
     (_begin, at) => !!starts[at + 1]?.some(row => row.sign?.type === "method-sign")) ?? [];
   const last = marks[marks.length - 1]?.span.end === context.limit ? marks.pop() : undefined;
   let start = 0;
-  const groups: HpsgSign[] = [];
+  const groups: HpsgSign[] = [], open: number[] = [];
   for (let i = 0; i <= marks.length; i++) {
     const end = marks[i]?.span.start ?? last?.span.start ?? context.limit;
     const local = restrictedPositionProgram(context, starts, start, end);
-    if (!local) return;
-    groups.push(local);
+    if (local) groups[i] = local;
+    else open.push(i);
     start = marks[i]?.span.end ?? end;
+  }
+  if (!groups.length) return;
+  for (const i of open) {
+    const at = i ? marks[i - 1].span.end : 0, end = marks[i]?.span.start ?? last?.span.start ?? context.limit;
+    const local = restrictedPositionProgram(context, starts, at, end, true);
+    if (!local) return;
+    groups[i] = local;
   }
   return foldGroundedSentencePrograms(context, groups, marks, true, last);
 }

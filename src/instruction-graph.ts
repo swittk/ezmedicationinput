@@ -2836,6 +2836,20 @@ export function canonicalWithholdingOccurrence(
   // Complete weekday daughters share an exclusion only with equivalent relations.
   // No text, object, dose or site is reinterpreted as a calendar/medication target.
   const days = clinical.excludedWeekdays;
+  // A registered dose-slot Object can qualify the weekday Hold. Only
+  // the same selected Event, with its own complete set of excluded
+  // weekdays, is already expressed by this administration's timetable.
+  const slot = frame.args[0], qualifier = slot?.components?.length === 1 ? slot.components[0] : undefined;
+  const term = qualifier?.role === "qualifier" && qualifier.coding?.code &&
+    getMedicationInstructionConcept(qualifier.coding.code, qualifier.coding.system);
+  const position = term && term.role === AdviceArgumentRole.Time && term.eventTiming;
+  if (!incoming.length && days?.length && frame.args.length > 1 && slot.role === AdviceArgumentRole.Object &&
+      slot.conceptId === "medication-dose" && !slot.relation && !slot.quantity && position &&
+      clause.schedule?.when?.length === 1 && clause.schedule.when[0] === position &&
+      frame.relation === AdviceRelation.On && frame.args.slice(1).every(argument =>
+        argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.On && !argument.quantity &&
+        days.some(day => day === argument.normalized)) &&
+      days.every(day => frame.args.some(argument => argument.role === AdviceArgumentRole.Time && argument.normalized === day))) return [];
   if (!incoming.length && days?.length && frame.args.length &&
       (frame.relation === undefined || frame.relation === AdviceRelation.On) &&
       frame.args.every(argument => argument.role === AdviceArgumentRole.Time &&

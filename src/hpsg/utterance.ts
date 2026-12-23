@@ -22334,16 +22334,24 @@ function extendCore(
       // only its uniquely matching share owns the warning occurrence.
       const dated = !conditionalTargets && eventTargets?.length === 1 ? eventTargets[0] : undefined;
       if (headSide === "left" && !value.pending && value.members.length === 1 &&
-          refined.members.length === 2 && schedule && countedDailyPositions(schedule) &&
-          schedule.when?.length === 1 && schedule.timeOfDay?.length === 1 &&
-          dated?.when?.length === 1 && dated.when[0] === schedule.when[0] && dated.excludedWeekdays?.length &&
+          refined.members.length > 1 && schedule &&
+          (countedDailyPositions(schedule) && schedule.when?.length === 1 && schedule.timeOfDay?.length === 1 ||
+           dated?.excludedWeekdays?.length === 1 && schedule.dayOfWeek?.length && (schedule.when?.length ?? 0) > 1 && !schedule.eventAlternatives?.length &&
+           !value.members[0].choice && !value.members[0].allowance && !value.members[0].daughters?.length &&
+           !!value.members[0].synsem.head.dose?.actionBinding) &&
+          dated?.when?.length && (dated.when.length === 1 || singleClockTargetDomain(dated)) &&
+          schedule.when?.some(position => dated.when!.indexOf(position) >= 0) && dated.excludedWeekdays?.length &&
           !dated.site && !dated.dose && !dated.members && !dated.condition && !dated.quantifier &&
           !dated.hasUnconsumedSource && !dated.durationBounded && !dated.allocationUnresolved &&
           dated.sourceActionRanges?.length === 1 && adjunct.synsem.valence.instructionActions?.length === 1 &&
           WithholdingSources.covers(adjunct.synsem.valence.instructionActions, dated.sourceActionRanges)) {
-        const first = eventCalendarTargetMatches(dated, refined.members[0], false, adjunct.synsem);
-        const second = eventCalendarTargetMatches(dated, refined.members[1], false, adjunct.synsem);
-        if (first !== second) measuredCalendarRecipient = first ? 0 : 1;
+        let match: number | undefined;
+        for (let i = 0; i < refined.members.length; i++) {
+          if (!eventCalendarTargetMatches(dated, refined.members[i], false, adjunct.synsem)) continue;
+          if (match !== undefined) { match = undefined; break; }
+          match = i;
+        }
+        if (match !== undefined) measuredCalendarRecipient = match;
       }
       value = refined;
     }

@@ -146,7 +146,7 @@ import {
   resolveMedicationInstructionConcept,
   modalRepeat, isElapsedRepeatReference,
   repeatObject, repeatMedicationReference, isMedicationDosageFormConcept,
-  getMedicationInstructionConcept
+  getMedicationInstructionConcept, listMedicationInstructionConcepts
 } from "./instruction-concept-terminology";
 import {
   isMedicationInstructionActivityOnlyAlias,
@@ -2276,6 +2276,13 @@ function hasDeterminerWording(labels: Readonly<Record<string, string>> | undefin
   return false;
 }
 
+// The original registered Time inside a dose nominal is a qualifier,
+// never a second Event administered to the patient.
+const DOSE_SLOT_CONCEPTS = new Map<EventTiming, NonNullable<AdviceArgument["components"]>[number]>();
+for (const term of listMedicationInstructionConcepts())
+  if (term.role === AdviceArgumentRole.Time && term.eventTiming && term.coding)
+    DOSE_SLOT_CONCEPTS.set(term.eventTiming, { role: "qualifier", text: term.display, coding: term.coding });
+
 function selectedDoseSlotObjectLabels(
   selected: MedicationDoseSlotEventSelection, source: string, preserveSource = true
 ): { labels: Readonly<Record<string, string>>; presentation?: DeterminerPresentation } | undefined {
@@ -3581,6 +3588,8 @@ function refineDefaultDirectObject(
       getMedicationInstructionConcept("medication-dose");
     if (labels && (dose || selectedDoseSlot.restrictive || selectedMeasuredDoseSlot)) object = {
       ...(dose ? argumentFromConceptDefinition(dose, object.text) : object),
+      ...(dose && DOSE_SLOT_CONCEPTS.has(selectedDoseSlot.timing) ?
+        { components: [DOSE_SLOT_CONCEPTS.get(selectedDoseSlot.timing)!] } : {}),
       normalized: object.normalized, i18n: { ...labels },
       ...(wording?.presentation ? { [argumentPresentation]: wording.presentation } : {}),
       span: rangeFor(parts, argumentStart, objectEnd, offset)
@@ -5322,6 +5331,8 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const dose = labels && !selectedDoseSlot.restrictive && getMedicationInstructionConcept("medication-dose");
     if (labels && (dose || selectedDoseSlot.restrictive)) object = {
       ...(dose ? argumentFromConceptDefinition(dose, object.text) : object),
+      ...(dose && DOSE_SLOT_CONCEPTS.has(selectedDoseSlot.timing) ?
+        { components: [DOSE_SLOT_CONCEPTS.get(selectedDoseSlot.timing)!] } : {}),
       normalized: selectedDoseSlot.restrictive ? object.normalized : labels.en ?? object.normalized,
       i18n: { ...labels },
       ...(wording?.presentation ? { [argumentPresentation]: wording.presentation } : {}),

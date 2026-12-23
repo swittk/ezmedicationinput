@@ -99,3 +99,32 @@ it("reparses each member's normalized calendar, time, and dose without adding a 
     }
   }
 });
+
+it.each([
+  ["morning", "Tuesday", "MORN", ["05T22:00", "07T08:00", "07T22:00"]],
+  ["bedtime", "Thursday", "HS", ["05T08:00", "05T22:00", "07T08:00"]]
+] as const)("keeps the original %s restriction on its one measured position across both normalized labels", (slot, day, anchor, due) => {
+  const source = "Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the " + slot + " dose on " + day + ".";
+  const p = parseSig(source), start = "2027-01-04T00:00:00Z";
+  const q = { orderedAt: start, from: start, timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" }, limit: 3 };
+  const carriers = (result: typeof p) => [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhirNext)];
+  for (const sourceWire of carriers(p)) {
+    const wire = JSON.parse(JSON.stringify(sourceWire));
+    const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+    for (const row of rows) {
+      const holds = row.syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "hold") ?? [];
+      expect(holds.length).toBe(row.schedule?.recurrence?.anchors?.includes(anchor) ? 1 : 0);
+    }
+    for (const locale of ["en", "th"] as const) {
+      const label = formatSig(wire, "long", { locale, realizationMode: "normalized" });
+      const cold = parseSig(label, { locale });
+      expect(cold.meta.leftoverText).toBeFalsy();
+      for (const raw of carriers(cold)) {
+        const v = JSON.parse(JSON.stringify(raw));
+        expect(nextDueDoses(v, q)).toEqual(due.map(slot => "2027-01-" + slot + ":00+00:00"));
+        expect(calculateTotalUnits({ ...q, dosage: v, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 6, unit: "cap" });
+      }
+    }
+  }
+});
