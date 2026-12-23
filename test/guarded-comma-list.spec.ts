@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, parseSig } from "../src";
+import { calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 function views(source: string, locale: "en" | "th" = "en") {
   const parsed = parseSig(source, { locale });
@@ -48,28 +48,40 @@ it("retains the independent predicate on the second prohibition", () => {
   }
 });
 
-it("keeps the later measured administration and its phase", () => {
-  for (const stages of views("If dizzy, do not crush, do not chew, then take 1 capsule at bedtime.")) {
-    expect(stages).toHaveLength(2);
-    const graph = stages[0].administrations[0].syntax!.instructionGraph!;
-    expect(graph.relations?.filter(edge => edge.kind === "if").map(edge => edge.toActionIndex)).toEqual([0, 1]);
-    expect(stages[1].administrations[0].amounts?.[0].quantity?.value).toBe(1);
+function checkMeasuredSuccessor(count: number) {
+  const words = Array.from({ length: count }, (_, i) => i % 2 ? "chew" : "crush");
+  const source = "If dizzy, " + words.map(word => "do not " + word).join(", ") + ", then take 1 capsule at bedtime.";
+  const original = parseSig(source);
+  const patients = [{ dizzy: true }, { dizzy: false }];
+  const options = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z",
+    timeZone: "UTC", eventClock: { HS: "22:00" } };
+  const parses = [original, ...(["en", "th"] as const).map(locale =>
+    parseSig(formatSig(original.meta.canonical.course!, "long", { locale, realizationMode: "normalized" }), { locale }))];
+  for (const parsed of parses) {
+    for (const value of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const wire = JSON.parse(JSON.stringify(value));
+      const rows = importCanonicalCourse(wire).stages.flatMap(s => s.administrations);
+      expect(rows.flatMap(row => (row.amounts ?? []).map(amount => amount.quantity)))
+        .toEqual([expect.objectContaining({ value: 1, unit: "cap" })]);
+      const graphs = rows.flatMap(row => row.syntax?.instructionGraph ?? []);
+      expect(graphs.flatMap(graph => graph.actions.map(frame => [frame.predicate.lemma, frame.polarity])))
+        .toEqual(words.map(word => [word, "negate"]));
+      const guardedActions = graphs.flatMap(graph => (graph.relations ?? []).filter(r => r.kind === "if")
+        .map(edge => [edge.condition?.coding?.code, edge.toActionIndex]));
+      expect(guardedActions).toEqual(words.map((_, i) => ["404640003", i]));
+      for (const state of patients) {
+        const evalOptions = { ...options, evaluateCondition: (predicate: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(predicate, state) };
+        expect(nextDueDoses(wire, { ...evalOptions, limit: 2 })).toEqual(
+          ["2027-01-04T22:00:00+00:00", "2027-01-05T22:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: wire, ...evalOptions, durationValue: 7, durationUnit: "d" }).totalUnits).toBe(7);
+      }
+    }
   }
-});
+}
 
-it("retains every original guarded member before the independent measured successor", () => {
-  const signed = Array.from({ length: 16 }, (_, i) => i % 2 ? "do not chew" : "do not crush");
-  const source = "If dizzy, " + signed.join(", ") + ", then take 1 capsule at bedtime.";
-  for (const stages of views(source)) {
-    expect(stages).toHaveLength(2);
-    const graph = stages[0].administrations[0].syntax!.instructionGraph!;
-    expect(graph.actions.map(action => action.predicate.lemma)).toEqual(signed.map((_, i) => i % 2 ? "chew" : "crush"));
-    expect(graph.actions.every(action => action.polarity === "negate")).toBe(true);
-    expect(graph.relations?.filter(edge => edge.kind === "if").map(edge => edge.toActionIndex))
-      .toEqual(Array.from({ length: signed.length }, (_, i) => i));
-    expect(stages[1].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "cap" });
-  }
-});
+it("keeps the later measured administration and its phase", () => checkMeasuredSuccessor(2));
+it("retains every original guarded member before the independent measured successor", () => checkMeasuredSuccessor(16));
 
 it("keeps a scheduled dose before an undelimited Thai warning", () => {
   for (const stages of views("กิน 1 เม็ดวันละครั้ง " + thai, "th")) {

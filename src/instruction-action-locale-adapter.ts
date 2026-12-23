@@ -2932,7 +2932,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       ? text : ` ${text}`;
   },
   sequenceSeparator(sharedGuard, implicit) { return implicit && !sharedGuard ? "; " : " จากนั้น"; },
-  coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? " " : " และ"; },
+  // A shared predicate applies to the whole selected list. Emit a
+  // registered list boundary, not whitespace between independent directives.
+  coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? ", " : " และ"; },
   affirmativeAlternativePrefix: "ให้",
   continuationText(text) { return text; }
 };

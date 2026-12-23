@@ -2709,9 +2709,27 @@ function elapsedMaterialInstruction(sign: HpsgSign, context: HpsgClauseContext):
     finiteMaterialInstruction(sign, context);
 }
 
-function closedSignedSequencePredecessor(sign: HpsgSign): boolean {
-  return closedScopedInstruction(sign) &&
-    sign.synsem.valence.instructionActions!.every(action => action.polarity === AdvicePolarity.Negate);
+/** A signed *procedure group* can finish before a new treatment phase.
+ * A measured withholding is a constraint on its selected target, never a
+ * procedural phase merely because its own condition is already closed. */
+export function closedSignedSequencePredecessor(sign: HpsgSign): boolean {
+  const { valence, cont } = sign.synsem, actions = valence.instructionActions;
+  const edges = valence.instructionCoordinations, scopes = valence.instructionConditionAntecedents;
+  if (!actions || actions.length < 2 || edges?.length !== actions.length - 1 ||
+      scopes?.length !== 1 || !closedScopedInstruction(sign) ||
+      cont.clinicalAdjunct?.conditionTarget || cont.clinicalAdjunct?.withholding ||
+      valence.instructionWithholding?.some(w => !w.adviceOnly)) return false;
+  const scope = scopes[0];
+  if (scope.sourceEnd > scope.targetStart || scope.frames.length !== actions.length) return false;
+  for (let i = 0; i < actions.length; i++) {
+    const frame = actions[i];
+    if (frame.force !== AdviceForce.Warning || frame.polarity !== AdvicePolarity.Negate || frame.modality ||
+        selectedActionOrigin(scope.frames[i]) !== selectedActionOrigin(frame)) return false;
+    if (i && (edges[i - 1].coordination !== "conjunction" ||
+        selectedActionOrigin(edges[i - 1].left) !== selectedActionOrigin(actions[i - 1]) ||
+        selectedActionOrigin(edges[i - 1].right) !== selectedActionOrigin(frame))) return false;
+  }
+  return true;
 }
 function closedSequenceProcedure(sign: HpsgSign, context: HpsgClauseContext): boolean {
   return closedIndependentProcedure(sign) || elapsedMaterialInstruction(sign, context) ||
@@ -18518,6 +18536,26 @@ function join(
       next = rightValue.members[0];
       connective = local;
       selectedRelation = relation;
+    }
+  }
+  // A closed procedure list is advice, not the first treatment interval.
+  // Use the existing selected-adjunct operation on the actual measured
+  // successor, preserving the list's guard without scoping that medication.
+  if (!connective.condition && !prior.choice && !next.choice && !prior.allowance && !next.allowance &&
+      leftValue.members.length === 1 && rightValue.members.length === 1 && !leftValue.pending &&
+      (connective.kind === "sequence" || connective.kind === "independent" && connective.implicit) &&
+      closedSignedSequencePredecessor(left)) {
+    const recipient = memberSigns.get(next), advice = memberSigns.get(prior);
+    const medication = measuredAdministrationOwner(next.synsem);
+    if (recipient && advice && medication && independentlyScheduledRecipient(next.synsem)) {
+      const combined = composeSharedAdjunct(recipient, advice, context, "right");
+      const live = combined?.synsem;
+      if (live && live.head.dose === next.synsem.head.dose && live.head.schedule === next.synsem.head.schedule &&
+          !live.cont.clinicalAdjunct?.condition && !live.cont.clinicalAdjunct?.conditionTarget &&
+          live.valence.instructionConditionAntecedents?.[0]?.frames.length === advice.synsem.valence.instructionActions!.length) {
+        const member = { ...next, sourceRange: { start: prior.sourceRange.start, end: next.sourceRange.end } };
+        return { members: [changedMember(member, live, combined)], links: [], adjuncts: rightValue.adjuncts };
+      }
     }
   }
   // A guarded, undosed instruction and its separately addressed
