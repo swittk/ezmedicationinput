@@ -1,3 +1,4 @@
+import {isLoosePhraseSeparatorChar} from "../utils/text";
 import {ownData} from "./vocabulary";
 
 /** A finite original row may govern its *own* spelling and the immediately
@@ -5,7 +6,7 @@ import {ownData} from "./vocabulary";
  * available. A variable gap can contain many bytes but is traversed at most
  * once; string comparison is linear in this narrow evidence, never in the
  * number of possible phrase interpretations. */
-export type SpellingMode="literal"|"fold-whitespace"|"optional-whitespace";
+export type SpellingMode="literal"|"fold-whitespace"|"optional-whitespace"|"loose-phrase";
 type Path=readonly string[];
 type Field={readonly field:Path};
 export interface SpellingDeclaration {
@@ -22,7 +23,7 @@ function path(keys:Path){
  if(!Array.isArray(keys)||keys.some(k=>typeof k!=="string"))throw TypeError("A stored lexical row field path is required");
  return Object.freeze(keys.slice());
 }
-const recognized=(mode:unknown):mode is SpellingMode=>mode==="literal"||mode==="fold-whitespace"||mode==="optional-whitespace";
+const recognized=(mode:unknown):mode is SpellingMode=>mode==="literal"||mode==="fold-whitespace"||mode==="optional-whitespace"||mode==="loose-phrase";
 export function literalSpelling(d:SpellingDeclaration):LiteralSpelling{
  if(typeof d.mode==="string"&&!recognized(d.mode))throw TypeError("Unknown lexical spelling mode");
  const field=(f:Field)=>Object.freeze({field:path(f.field)});
@@ -43,6 +44,19 @@ function space(s:string,i:number){const n=s.charCodeAt(i);return n>=9&&n<=13||n=
   n>=0x2000&&n<=0x200a||n===0x2028||n===0x2029||n===0x202f||n===0x205f||n===0x3000||n===0xfeff;}
 function equal(left:string,right:string,mode:SpellingMode):boolean{
  if(mode==="literal")return left===right;
+ if(mode==="loose-phrase"){
+   // The original terminology normalizer treats punctuation and space as
+   // one separator. Compare its word sequence without constructing strings.
+   let i=0,j=0;const sep=(s:string,k:number)=>k<s.length&&isLoosePhraseSeparatorChar(s[k]);
+   while(sep(left,i))i++;while(sep(right,j))j++;
+   while(i<left.length&&j<right.length){
+     if(left.charCodeAt(i)!==right.charCodeAt(j))return false;
+     i++;j++;const a=i,b=j;
+     while(sep(left,i))i++;while(sep(right,j))j++;
+     if((a!==i)!==(b!==j)&&i<left.length&&j<right.length)return false;
+   }
+   return i===left.length&&j===right.length;
+ }
  let i=0,j=0;
  while(j<right.length){
    if(space(right,j)){

@@ -7,6 +7,9 @@ it("compares only nominated physical spellings, with explicit per-original white
  const row={written:"only if",space:"fold-whitespace"};
  for(const spelling of ["ONLY IF","Only       IF","only\u00a0If"])expect(check(p,row,spelling)).toBe(true);
  for(const wrong of ["onlyif","on ly if","only, if","x only if","only if "])expect(check(p,row,wrong)).toBe(false);
+ const loose={written:"shortness of breath",space:"loose-phrase"};
+ for(const v of ["shortness of breath","SHORTNESS—of.breath","  (shortness OF breath) "])expect(check(p,loose,v)).toBe(true);
+ for(const v of ["short ness of breath","shortnessofbreath","shortness of breathing"])expect(check(p,loose,v)).toBe(false);
  const compact={written:"ยกเว้น กรณีที่",space:"optional-whitespace"};
  expect(check(p,compact,"ยกเว้นกรณีที่")).toBe(true);
  expect(check(p,compact,"ยกเว้น     กรณีที่")).toBe(true);
