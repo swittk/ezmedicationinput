@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {finiteRational,combineRational,rationalOrder} from "../../src/composition/exact-finite";
+import {finiteRational,combineRational,rationalOrder} from "../../src/composition/kernel/exact-finite";
 import {boundedPort,oneOf,observedScalar,deriveBinary,literal} from "../../src/composition/bounded";
 function checked(n:number){return finiteRational(n)!;}
 const times=(a:number,b:number)=>combineRational("multiply",checked(a),checked(b))!;

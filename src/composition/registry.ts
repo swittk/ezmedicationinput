@@ -33,7 +33,7 @@ function compileInstallation(families: readonly GrammarFamily[], roots?:Grammar[
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];
   for (const family of families) { lexicalPorts.push(...family.lexicalPorts); phraseRules.push(...family.phraseRules); }
-  const grammar = compileBoundedGrammar({lexicalPorts, phraseRules});
+  const grammar = compileBoundedGrammar({lexicalPorts, phraseRules},{requireLexicalWork:true});
   assertOriginalLexicalSources(lexicalPorts);
   if(new Set(lexicalPorts).size!==lexicalPorts.length)throw TypeError("Duplicate original lexical port owner");
   return (context: CompositionSourceContext) => {

@@ -1,4 +1,4 @@
-import {registerOriginalNumber} from "./scalar-order";
+import {registerOriginalNumber} from "./kernel/scalar-order";
 /** Structural declarations have no clinical dependencies. A finite domain is
  * its actual table, not a claimed width. Only issued source atoms can occupy
  * an open axis; their original payload is never placed in the active chart. */

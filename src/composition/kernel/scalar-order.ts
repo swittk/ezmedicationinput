@@ -1,5 +1,5 @@
 import {finiteRational,combineRational,rationalOrder,type Rational} from "./exact-finite";
-import type {Layout,Domain} from "./shape";
+import type {Layout,Domain} from "../shape";
 /** No grammar or clinical code can read an original numeric payload through
  * this interface. Comparisons are immutable finite arithmetic circuits, never
  * comparisons of an expression tree supplied by the input or the chart. */

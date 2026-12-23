@@ -1,4 +1,4 @@
-import {orderedTest,type ScalarExpression} from "./scalar-order";
+import {orderedTest,type ScalarExpression} from "./kernel/scalar-order";
 /** Enforceable supported fragment for registered composition. Admission is
  * a finite substitution of declared live slots. Opaque clinical values only
  * exist in deferred results, never as hidden fields of active operands. */
