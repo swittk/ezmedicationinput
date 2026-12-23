@@ -10117,6 +10117,12 @@ function composeAdjunct(
   linkedCalendar = false, inherited = false, requiredHead?: "administration", requireClosed = false
 ): HpsgSign | undefined {
   if (inherited) adjunct = sharedScheduleContribution(head, adjunct, context);
+  // A bound administration and an independently located procedure cannot
+  // unify their distinct original routes. Leave their ordered members intact.
+  const administration = head.synsem.head, procedure = adjunct.synsem;
+  if (administration.dose?.unit && !administration.dose.defaulted && administration.route && procedure.head.route &&
+      administration.route.code !== procedure.head.route.code && procedure.valence.instructionActions &&
+      procedureOwnsMethodRoute(procedure.head, procedure.valence.instructionActions, procedure.valence.site)) return undefined;
   const conditional = pendingConditionalTarget(adjunct.synsem);
   // A selected-scope modifier does not own an explicit sequence relation.
   // Target selection and plain SYNSEM merge retain this port; only calendar
@@ -19667,10 +19673,7 @@ function join(
       const owner = amount && donor && donor.sourceRange.start <= amount.start && amount.end <= donor.sourceRange.end &&
         donor.synsem.head.dose === medication && donor.synsem.head.method === predecessor.synsem.head.method
         ? donor.synsem : predecessor.synsem;
-      // An adjunct may retain its own local route; it cannot replace the
-      // selected administration route of the dose that receives it.
       if (attached && closed(attached, false, owner) &&
-          (!owner.head.route || attached.synsem.head.route === owner.head.route) &&
           attached.synsem.head.dose === medication && attached.synsem.head.schedule === predecessor.synsem.head.schedule) {
         const members = a.members.slice();
         members[members.length - 1] = changedMember(predecessor, attached.synsem, attached);
