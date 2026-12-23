@@ -6207,6 +6207,8 @@ function signedExplicitPeer(sign: HpsgSign, context: HpsgClauseContext | undefin
 }
 
 function signedAlternativePeer(value: ScalarUnificationConstraint): boolean {
+  // An OR retained inside this operand cannot also mark its governor.
+  if (value.originalCoordinationMarker && value.signedAlternative === "peer") return false;
   return value.signedAlternative === "explicit-peer" || !value.pendingSignedResult && !value.pendingSiteHead && value.selectedProcedureSite !== "pending" &&
     (value.signedAlternative === "action" || value.signedAlternative === "peer") || !!value.localMeasuredAdviceTarget && value.members === 1 && value.pendingEnd === undefined &&
     !value.directiveScope && !value.preparationBinding && value.scopeOwner;
@@ -7740,6 +7742,15 @@ function composeScalarConstraintFields(
   let result = scalarConstraint(selected, traits, left.route || right.route, left.schedule || right.schedule,
     left.prn || right.prn, left.cycle || right.cycle, left.clause ?? right.clause, members, left.owned + right.owned,
     scopeOwner, sourceWidth, owner?.preparationBinding ?? false, pendingStart, pendingEnd);
+  // A recurrence can take the original coordinator before it meets
+  // the signed peer. Neither daughter supplies the missing governor.
+  if (!members && left.procedureCadence === "operand" && right.signedAlternative === "connector" &&
+      selected.construction.kind === "head-marker" && selected.construction.headSide === "left")
+    result = retainOriginalCoordinationMarker(result, right.originalCoordinationMarker);
+  if (!left.members && left.schedule && left.originalCoordinationMarker && !right.scopeOwner &&
+      right.signedAlternative === "peer" && selected.construction.kind === "generic")
+    result = retainOriginalCoordinationMarker(signedAlternativeScope(result, right.signedAlternative),
+      left.originalCoordinationMarker);
   // Time and positive advice retain the marker the original ordinary
   // operation left outstanding. Consume exactly the same coordinator
   // merge as concrete unification, including on further Time refinement.
