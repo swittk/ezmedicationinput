@@ -36,6 +36,9 @@ export function conditionNominalForm(source: string, start: number,
 }
 
 export interface MedicationConditionLexicalFeatures {
+  /** Complete original spellings for providers replacing unbounded regex
+   * morphology. The reconstructed grammar never runs arbitrary suffix scans. */
+  finiteGuardSurfaces?: readonly import("./condition-guard-vocabulary").ConditionMarkerSurface[];
   /** Complete object references; medication meaning still requires a selected action and dose target. */
   medicationTargetReferences?: ReadonlyMap<string, Readonly<Record<string, string>>>;
   /** Nominal in a complete negative condition statement. */

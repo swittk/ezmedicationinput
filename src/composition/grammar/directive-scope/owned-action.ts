@@ -1,6 +1,7 @@
 import {markNegative,directiveReading,type SignedAction,type NegativeOperator} from "./signed-result";
 export {directiveReading,inheritOperator,type SignedAction,type NegativeOperator} from "./signed-result";
-import {operatorReceipts} from "./negative-source";
+import {negativeOperator} from "./negative-source";
+import {originalReceipts} from "../../registered-source";
 import type { CompositionSourceContext } from "../../source-context";
 import { clinicalActionPort, type ClinicalAction } from "../action";
 import { agree, binary, field, is, present, recordPort, same, unary, lexeme, port, type Lexeme } from "../../kernel";
@@ -10,7 +11,7 @@ export const signedPort=recordPort<SignedAction>("directive-scope.signed-head",{
 export function negativeLexicalReceipts(c:CompositionSourceContext) {
   // The retired prototype can inspect an issued operator result, but
   // cannot define which source spans license a second negative reading.
-  return operatorReceipts(c).map(f=>lexeme(negativePort,f.start,f.end,f.selectedResult!.value as NegativeOperator,f.source));
+  return originalReceipts([negativeOperator],c).map(f=>lexeme(negativePort,f.start,f.end,f.selectedResult!.value as NegativeOperator,f.source));
 }
 
 const head=field(clinicalActionPort,"head",a=>a.frame);

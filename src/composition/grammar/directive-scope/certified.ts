@@ -4,11 +4,12 @@ import {scopeHolder,scopeAttachmentRules} from "./scope-attachment";
 import {timedMeasuredMemberPort} from "../temporal/certified";
 import {publishMember} from "../program/completion";
 import {actionSlots,measuredMemberPort} from "../action/certified";
+import {originalReceipts} from "../../registered-source";
 import type {GrammarFamily} from "../../family";
 import type {CompositionMember} from "../../domain";
 import type {ParseOptions} from "../../../types";
 import {conditionLeadPort,consequentPort,registeredConditionVocabulary,stockConditionVocabulary} from "./condition";
-import {operatorReceipts,negativeOperator} from "./negative-source";
+import {negativeOperator} from "./negative-source";
 import {markNegative} from "./signed-result";
 import {instructionMember} from "./publication";
 
@@ -24,7 +25,7 @@ const signedAction=deriveBinary({id:"directive-scope.explicit-negative-head",lef
   }});
 export function createDirectiveScopeGrammar(catalog?:Pick<ParseOptions,"symptomMap"|"prnReasonMap">):GrammarFamily{
   const findings=catalog?.symptomMap || catalog?.prnReasonMap ? registeredConditionVocabulary(catalog) : stockConditionVocabulary;
-  return {lexicalPorts:[conditionLeadPort,consequentPort,findings.findingPort,negativeOperator],
+  const lexicalPorts=[conditionLeadPort,consequentPort,findings.findingPort,negativeOperator];
     phraseRules:[...findings.conditionRules,signedAction,scopeHolder(signedMember,"instruction"),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),...scopeAttachmentRules,publishMember(signedMember)]};
 }
 export const certifiedDirectiveGrammar:GrammarFamily={...createDirectiveScopeGrammar(),configured:{

@@ -1,3 +1,4 @@
+import {originalReceipts} from "../../registered-source";
 import {scopeMember} from "./publication";
 import type {GrammarFamily} from "../../family";
 import type { CompositionSourceContext } from "../../source-context";
@@ -6,7 +7,7 @@ import { AdvicePolarity } from "../../../types";
 import { binary, field, is, factoredPort, unary, port } from "../../kernel";
 import { keyParts, memberPort, markerPort, type CompositionMember, type ControlMarker, type CompositionProgram } from "../../domain";
 import {term as localTerm,type LocalTerm} from "../program/term";
-import {type GuardFacet,conditionRules,conditionLeadPort,findingPort,consequentPort,guardPort,conditionLexicalReceipts} from "./condition";
+import {type GuardFacet,conditionRules,conditionLeadPort,findingPort,consequentPort,guardPort} from "./condition";
 import { referenceRules,openMedicationReference } from "./reference";
 import {clinicalActionPort} from "../action";
 import {negativeTimeRule,independentTarget} from "./target";
@@ -141,7 +142,7 @@ export const directiveScopeRules=[
 ];
 export const directiveScopeLexicalPorts=[conditionLeadPort,findingPort,consequentPort,negativePort];
 export function directiveScopeLexicalReceipts(c:CompositionSourceContext) {
-  return [...conditionLexicalReceipts(c),...negativeLexicalReceipts(c)];
+  return [...originalReceipts([conditionLeadPort,findingPort,consequentPort],c),...negativeLexicalReceipts(c)];
 }
 
 export const directiveScopeGrammar = {lexicalPorts:directiveScopeLexicalPorts, lexicalReceipts:directiveScopeLexicalReceipts, phraseRules:directiveScopeRules};

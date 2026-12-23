@@ -3542,11 +3542,18 @@
     ]
   },
   "medicationConditionLexicon": {
-    "guardLead": "\\bonly\\s+(?:if|during|when)\\b|\\bunless\\b|เฉพาะ(?:เมื่อ|หาก|ช่วงที่|ในช่วงที่|วันที่(?=\\s*มี))|เว้นแต่|ยกเว้น\\s*กรณี(?:ที่)?",
+    "guardHeads": [
+      {"marker":"only-if","surfaces":["only if","only during","only when"],"english":true},
+      {"marker":"unless","surfaces":["unless"],"english":true},
+      {"marker":"only-if","surfaces":["เฉพาะเมื่อ","เฉพาะหาก","เฉพาะช่วงที่","เฉพาะในช่วงที่"]},
+      {"marker":"only-if","surfaces":["เฉพาะวันที่"],"following":"มี"},
+      {"marker":"unless","surfaces":["เว้นแต่"]},
+      {"marker":"unless","surfaces":["ยกเว้น กรณีที่","ยกเว้น กรณี"],"optionalSpaces":true}
+    ],
     "otherwiseHold": "(?:[,;]\\s*|\\s+)\\b(?:otherwise|else)(?:\\s*[:,]\\s*|\\s+)(?:hold|do\\s+not\\s+take|skip)\\b(?=\\s*(?:$|[.,;!?])|\\s+(?:and|then)\\b)|(?:มิฉะนั้น|ไม่เช่นนั้น)(?:\\s*[:,])?\\s*(?:งด|หยุด|ไม่ต้อง)(?:ยา|กิน|รับประทาน)?(?=\\s*(?:$|[.,;!?]|และ|แล้ว|จากนั้น))",
     "bareGuardHeads": [
-      {"lead": "\\bif\\s+", "contextDayAhead": "(?:(?:it\\s+is\\s+)?(?:an?|the)\\s+)?(?!(?:[\\p{L}-]+\\s+)?(?:every|each)\\s+days?\\b)(?:[\\p{L}-]+\\s+){1,2}days?\\b\\s*(?:[,;.!?]|$)"},
-      {"lead": "(?:หาก|ถ้า|เมื่อ)\\s*", "contextDayAhead": "(?:เป็น)?วัน[^\\d,;.!?]+(?:[,;.!?]|$)"}
+      {"surfaces":["if"],"english":true, "contextDayAhead": "(?:(?:it\\s+is\\s+)?(?:an?|the)\\s+)?(?!(?:[\\p{L}-]+\\s+)?(?:every|each)\\s+days?\\b)(?:[\\p{L}-]+\\s+){1,2}days?\\b\\s*(?:[,;.!?]|$)"},
+      {"surfaces":["หาก","ถ้า","เมื่อ"], "contextDayAhead": "(?:เป็น)?วัน[^\\d,;.!?]+(?:[,;.!?]|$)"}
     ],
     "contextDayNominal": "^(?:(?:(?:it\\s+is\\s+)?(?:an?|the)\\s+)?(?!(?:[\\p{L}-]+\\s+)?(?:every|each)\\s+days?\\b)(?:[\\p{L}-]+\\s+){1,2}days?|(?:เป็น)?วัน[^\\d,;.!?]+)$",
     "alternative": "(?:(?:[,;]\\s*|\\s+)\\b(?:otherwise|else)\\b|(?:มิฉะนั้น|ไม่เช่นนั้น))(?:\\s*[:,])?",
@@ -3555,7 +3562,6 @@
     "changeLead": "\\b(?:increases?|decreases?|rises?|falls?|gains?|drops?)\\s+by",
     "observationLead": "(?:in|over|within|during|for)",
     "observationUnits": "(?:hours?|hrs?|h|days?|d|weeks?|wk|minutes?|mins?|min)",
-    "unlessLead": "^(?:unless|เว้นแต่|ยกเว้น\\s*กรณี)",
     "registeredStateLeads": [
       "^(?:(?:(?:the\\s+)?patient\\s+|you\\s+)?(?:has|have|having|(?:is\\s+|are\\s+)?experiencing|is|are|experiences?|develops?)|(?:(?:the\\s+)?patient\\s+|you\\s+)(?:feels?|gets?)|there\\s+(?:is|are))\\s+(?:(?:a|an)\\s+)?",
       "^เกิด(?:อาการ)?\\s*",

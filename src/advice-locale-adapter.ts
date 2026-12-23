@@ -1,3 +1,4 @@
+import {explicitGuardExpression,unlessExpression,bareGuardGroups,registeredGuardSurfaces,type ConditionMarkerSurface} from "./condition-guard-vocabulary";
 import { hasRegisteredInstructionActionWording } from "./instruction-locale-providers";
 import { changeProvider } from "./native-callbacks";
 import { stockLetterClass } from "./unicode-patterns";
@@ -281,13 +282,13 @@ const MEASUREMENT_COPULA = new RegExp(conditionLexicon.measurementCopula, "iu");
 const STATE_NOISE = new RegExp(conditionLexicon.stateNoise, "iu");
 const APPROVAL_PREDICATE = new RegExp(conditionLexicon.approvalPredicate, "u");
 const NEGATION_PREFIX = new RegExp(conditionLexicon.negationPrefix, "iu");
-const UNLESS_LEAD = new RegExp(conditionLexicon.unlessLead, "iu");
+const UNLESS_LEAD = new RegExp(unlessExpression, "iu");
 const CONDITION_DISJUNCTION = new RegExp(conditionLexicon.disjunction, "iu");
 const MEDICATION_GUARD_TOKEN_CUE = new RegExp(conditionLexicon.tokenCue, "iu");
 
 // Bare "if" is a guard when its clause contains an explicit numeric
 // measurement comparison. Bare "if pain" retains the existing PRN grammar.
-const GUARD_LEAD = new RegExp(conditionLexicon.guardLead, "iu");
+const GUARD_LEAD = new RegExp(explicitGuardExpression, "iu");
 // A no-dose consequent may be followed by another coordinated instruction.
 // Only the hold/skip constituent belongs to the guard's source ownership;
 // later advice remains available to the shared procedural grammar.
@@ -297,9 +298,9 @@ const OPERATOR = conditionLexicon.operator;
 // The guard lead and its measurement daughter share one comparison grammar.
 // Otherwise a valid operator (e.g. "under") can be consumed as mere advice.
 // A PRN lead cannot borrow a comparison from a later registered guard.
-const bareLead = conditionLexicon.bareGuardHeads.map(entry => entry.lead).join("|");
+const bareLead = bareGuardGroups.map(entry => entry.lead).join("|");
 const BARE_CONDITIONAL_LEAD = new RegExp(bareLead, "iu");
-const GUARD_BOUNDARY = `(?:${conditionLexicon.guardLead}|${bareLead})`;
+const GUARD_BOUNDARY = `(?:${explicitGuardExpression}|${bareLead})`;
 const NUMERIC_IF_GUARD = new RegExp(
   String.raw`(?:${bareLead})(?=(?:(?!${GUARD_BOUNDARY})[^,;])*?(?:${OPERATOR}|${conditionLexicon.changeLead})\s*${NUMBER})`, "iu"
 );
@@ -308,7 +309,7 @@ const NUMERIC_IF_GUARD = new RegExp(
 // The caller supplies membership; this lexical constituent invents no dates.
 // Daily recurrence is not a named calendar-day condition. This applies
 // regardless of whether a PRN reason precedes the cadence ("if pain each day").
-const contextDay = conditionLexicon.bareGuardHeads.map(entry => entry.lead + "(?=" + entry.contextDayAhead + ")").join("|");
+const contextDay = bareGuardGroups.map(entry => entry.lead + "(?=" + entry.contextDayAhead + ")").join("|");
 const CONTEXT_DAY_IF_GUARD = new RegExp(stockLetterClass(contextDay), "iu");
 requiredGuardHeads.set(NUMERIC_IF_GUARD, BARE_CONDITIONAL_LEAD);
 requiredGuardHeads.set(CONTEXT_DAY_IF_GUARD, BARE_CONDITIONAL_LEAD);
@@ -413,6 +414,17 @@ const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
       alternative: ALTERNATE_CUE, noDoseConsequent: OTHERWISE_HOLD }
   };
 })();
+
+/** A caller replacing raw expression semantics cannot implicitly inherit a
+ * certificate for the stock terms. An explicitly registered finite spelling
+ * inventory may instead be supplied by that locale. */
+export function finiteConditionGuardSurfaces(features:MedicationConditionLexicalFeatures):readonly ConditionMarkerSurface[]|undefined{
+ if(features.finiteGuardSurfaces)return features.finiteGuardSurfaces;
+ const stock=STOCK_MEDICATION_CONDITIONS;
+ return features.guardLead===stock.guardLead && features.unlessLead===stock.unlessLead &&
+  features.bareLead===stock.bareLead && features.circumstantialGuard===stock.circumstantialGuard &&
+  features.numericGuard===stock.numericGuard && features.contextDayGuard===stock.contextDayGuard?registeredGuardSurfaces:undefined;
+}
 
 const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May",
