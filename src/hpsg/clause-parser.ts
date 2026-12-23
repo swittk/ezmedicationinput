@@ -96,7 +96,7 @@ import { explicitScalarTreatmentCourse, selectClauseDurationValence, elapsedComp
 import { eventTimingExpressionAt } from "../event-timing-expression";
 import { HpsgGrammar, lexicalSign, HpsgLexicalRule, HpsgNativePhraseRule, HpsgDaughterJoin, HpsgDaughterRelation, HpsgSign, HpsgSynsem, HpsgInstructionManner, HpsgTemporalValence, ProhibitionSlot } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { governedCalendarArguments, deferredMeasuredWindow, nominalRepeatTarget, measuredIndication, measuredPendingWindow, sameScalarTargetDose, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, independentElapsedAction, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsMethodRoute, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign, selectedWithholdingOccurrence } from "./unification";
+import { governedCalendarArguments, deferredMeasuredWindow, nominalRepeatTarget, measuredIndication, measuredPendingWindow, sameScalarTargetDose, selectsHoldCalendar, independentActionPayload, retainsPreposedAdministrationClock, independentGovernedDurationAction, durationProcedure, procedureRecurrence, selectsProcedureSiteArgument, independentNominalDirective, independentProcedureNominal, nativeMarkerSource, leadingIndependentActionSource, unificationDaughterPorts, qualifiesDaypartEvent, procedureOwnsMethodRoute, procedureOwnsScopedHead, selectedAdviceCadenceSource, combineSigns, selectedGovernedMaterialPair, detachedProcedureActivity, incompatibleProcedureSites, generalConstructionDaughter, selectedDirectiveClosure, selectedBareWithholdingTime, selectedSignedNominalCalendar, selectedNegativeNecessityCalendar, fixedCoordinationSource, measuredIndicationRelation, selectedCourseEndResult, selectedConditionPredicateSign, selectedWithholdingOccurrence } from "./unification";
 import { selectHpsgConstruction, constructionDaughterJoin, generalEventOperandClosed, otherwiseConditionMarkerAt } from "./constructions";
 import {
   compactIntervalRule,
@@ -10290,7 +10290,7 @@ function measuredOptionProduct(context: HpsgClauseContext, starts: LexicalBounda
   const start = header?.span.end ?? 0;
   const prepared = starts[start]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation);
   const elapsed = (at: number) => header && sole(starts[at], s => s.type === "instruction-sign" &&
-    !!independentElapsedAction(s.synsem) && selectedDirectiveClosure(s).closed);
+    !!independentGovernedDurationAction(s.synsem) && selectedDirectiveClosure(s).closed);
   let withCare = !prepared && !!elapsed(start);
   if (!prepared && (!header || !withCare && !starts[start]?.some(({ sign }) => sign?.type === "method-sign"))) return;
   const exclusions = new Map<number, HpsgSign>();

@@ -26,7 +26,7 @@ import { closedIndicatedProcedureSequence } from "./utterance";
 import { exactPointSchedule } from "./schedule-recurrence";
 export { hasEventScheduleAnchor, hasRecurringSchedule, hasRecurringAdministrationSchedule } from "./schedule-recurrence";
 import { equalStructuredValues } from "../stable-structure";
-import { independentElapsedAction, instructionOccurrenceSpan } from "./unification";
+import { independentGovernedDurationAction, instructionOccurrenceSpan } from "./unification";
 import { ParserState, Token } from "../parser-state";
 import {
   AdviceArgumentRole,
@@ -1450,7 +1450,7 @@ export function utteranceProjectionOwners(value: HpsgUtterance) {
         !binding || binding.preparation || !dose?.unit || dose.unresolvedAmount || dose.defaulted ||
         binding.frame.polarity || binding.frame.modality || binding.frame.force !== AdviceForce.Sequence ||
         !binding.argument.quantity) return;
-    const frame = independentElapsedAction(local);
+    const frame = independentGovernedDurationAction(local);
     if (frame) (care ??= new Map()).set(index, frame);
   }
 

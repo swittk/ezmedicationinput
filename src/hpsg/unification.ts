@@ -4806,12 +4806,13 @@ export function independentNominalDirective(value: HpsgSynsem, options?: ParseOp
       opaqueApplication(frame, options)) return frame;
 }
 
-/** A finite independent step selected only its own intrinsic For+Duration.
- * Neither an unfilled drug dose nor an offset from another event qualifies. */
-export function independentElapsedAction(value: HpsgSynsem): AdviceFrame | undefined {
+/** A complete independent step can own an elapsed length or a before/after
+ * offset. Preserve the actual relation on its intrinsic Duration; neither
+ * the offset nor the independent measured peer supplies a procedure dose. */
+export function independentGovernedDurationAction(value: HpsgSynsem): AdviceFrame | undefined {
   const frame = durationProcedure(value);
   if (frame && frame.args.length === 1 && frame.args[0] === selectedActionLocalDuration(frame) &&
-      frame.args[0].relation === AdviceRelation.For && independentNominalDirective(value) === frame) return frame;
+      frame.args[0].relation && independentNominalDirective(value) === frame) return frame;
 }
 
 /** The actual selected Time or bound extends this occurrence. Retain
