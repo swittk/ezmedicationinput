@@ -1338,7 +1338,10 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
   if (opening?.original === "," && start > 0 && quantityTokenAvailable(context, start)) {
     // A comma can separate the Site from the measured Amount it follows
     // ("Apply 1 patch, left arm daily"). The Site daughter then owns it.
-    const inner = coordinatedRightSiteTokens(context, start - 1) ? [] : closedBareSite(context, start + 1);
+    // After a coordinator this comma is not an Amount-to-Site separator.
+    // Looking up the right Site of that coordinator would re-enter this sign.
+    if (siteCoordinatorSpan(context, start - 1)) return [];
+    const inner = closedBareSite(context, start + 1);
     return inner.filter(sign => sign.synsem.valence.site?.range && !sign.synsem.valence.site.lateralComplementRequired)
       .map(sign => lexicalSign({ type: "site-sign", rule: "hpsg.lex.site.bare", tokens: [opening, ...sign.tokens],
         synsem: sign.synsem, siteTokenIndices: sign.siteTokenIndices, score: sign.score }));
