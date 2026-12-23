@@ -1,58 +1,49 @@
 import {expect,it} from "vitest";
-import {boundedPort,deriveBinary} from "../../src/composition/bounded";
-import {originalFact,sourceOccurrence} from "../../src/composition/original-source";
+import {boundedPort,compileBoundedGrammar,deriveBinary,functionalSource,mappedLexical} from "../../src/composition/bounded";
 import {install,type GrammarFamily} from "../../src/composition/registry";
+import {originalReceipts} from "../../src/composition/registered-source";
+import {originalMatch,sourceOccurrence} from "../../src/composition/original-source";
 import {tokenize} from "../../src/parser";
-import {ParserState} from "../../src/parser-state";
+import {ParserState,type Token} from "../../src/parser-state";
 import type {CompositionSourceContext as C} from "../../src/composition/source-context";
-const first=boundedPort<{},object>("example.first",{},{lexical:"unit"}),second=boundedPort<{},object>("example.second",{},{lexical:"unit"});
-const conclusion=boundedPort<{},string>("example.conclusion",{});
-const pair=deriveBinary({id:"example.pair",left:first,right:second,out:conclusion,assign:{},realize:()=>"joined"});
 const text="Take Take",tokens=tokenize(text,{}),context:C={state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]};
 const [a,b]=tokens;
-it("binds lexical authority to its original installed provider and port, not the union of declared inputs",()=>{
-  const unauthorized:GrammarFamily={lexicalPorts:[first],phraseRules:[pair],lexicalReceipts:c=>[originalFact(c,second,1,2,{},b,b)]};
-  const other:GrammarFamily={lexicalPorts:[second],phraseRules:[],lexicalReceipts:()=>[]};
-  expect(()=>install([unauthorized,other])(context)).toThrow(/Undeclared provider output port/);
+const make=(id:string,at:number)=>{
+ const table=functionalSource<Token,Token,C>((ts,i,c)=>i===at&&ts[i]===c.tokens[i]?{row:ts[i],end:i+1}:undefined);
+ return {table,p:boundedPort<{},Token>(id,{},mappedLexical(table,m=>({facet:{},value:m.row}),{source:"first"}))};
+};
+const left=make("example.left",0),right=make("example.right",1),out=boundedPort<{},string>("example.out",{});
+const join=deriveBinary({id:"example.join",left:left.p,right:right.p,out,assign:{},realize:()=>"joined"});
+const A:GrammarFamily={lexicalPorts:[left.p],phraseRules:[join]},B:GrammarFamily={lexicalPorts:[right.p],phraseRules:[]};
+it("ignores an injected whole-family emitter; it cannot suppress the other original matched source",()=>{
+ let calls=0;const injected={...A,lexicalReceipts(){calls++;throw Error("not an original source");}};
+ expect(install([injected,B],[out])(context).best(out)?.value).toBe("joined");expect(calls).toBe(0);
 });
-it("records the actual provider and original token occurrences even if spellings are identical",()=>{
-  const issueA=(c:C)=>[originalFact(c,first,0,1,{},a,a)],issueB=(c:C)=>[originalFact(c,second,1,2,{},b,b)];
-  const A:GrammarFamily={lexicalPorts:[first],phraseRules:[pair],lexicalReceipts:issueA};
-  const B:GrammarFamily={lexicalPorts:[second],phraseRules:[],lexicalReceipts:issueB};
-  const r=install([B,A])(context).best(conclusion)!;
-  if(r.proof.kind!=="binary")throw Error("missing original join");
-  for(const [p,source,producer] of [[r.proof.left,a,issueA],[r.proof.right,b,issueB]] as const){
-    expect(p.proof.kind).toBe("lexical");if(p.proof.kind!=="lexical")throw Error("missing original lexical witness");
-    expect(p.proof.source).toBe(source);expect(p.proof.producer).toBe(producer);
-  }
+it("identifies each issuer by its actual unique port and retains original same-spelling occurrences",()=>{
+ const r=install([B,A],[out])(context).best(out)!;
+ if(r.proof.kind!=="binary")throw Error("missing original join");
+ for(const [p,source,issuer] of [[r.proof.left,a,left.p],[r.proof.right,b,right.p]] as const){
+  if(p.proof.kind!=="lexical")throw Error("missing original lexical witness");
+  expect(p.proof.source).toBe(source);expect(p.proof.producer).toBe(issuer);
+ }
 });
-it("rejects forged coordinates, unrelated token/span lookalikes, and a substituted selected payload",()=>{
-  for(const bad of [
-    (c:C)=>originalFact(c,first,0,1,{},c.tokens[1],a),
-    (c:C)=>originalFact(c,first,0,1,{},sourceOccurrence(c,"word",1,2),a),
-    (c:C)=>originalFact(c,first,0,1,{},Object.freeze({...sourceOccurrence(c,"word",0,1)}),a),
-    (c:C)=>({...originalFact(c,first,0,1,{},a,a),selectedResult:{value:b}}),
-    (c:C)=>({...originalFact(c,first,0,1,{},a,a),producer:{}})
-  ]){
-    expect(()=>install([{lexicalPorts:[first],phraseRules:[],lexicalReceipts:c=>[bad(c)]}])(context)).toThrow(/original|Unissued/);
-  }
+it("refuses an unmapped registered raw port and a port owned by two families",()=>{
+ const naked=boundedPort<{},Token>("example.unmapped",{},{lexical:"unit"});
+ expect(()=>install([{lexicalPorts:[naked],phraseRules:[]}])(context)).toThrow();
+ expect(()=>install([A,B,{lexicalPorts:[left.p],phraseRules:[]}])(context)).toThrow();
 });
-it("does not let a second provider replay even an intact receipt for a shared allowed port",()=>{
-  let innocent:ReturnType<typeof originalFact>;
-  const A:GrammarFamily={lexicalPorts:[first],phraseRules:[],lexicalReceipts:c=>[innocent=originalFact(c,first,0,1,{},a,a)]};
-  const B:GrammarFamily={lexicalPorts:[first],phraseRules:[],lexicalReceipts:()=>[innocent]};
-  expect(()=>install([A,B])(context)).toThrow(/Unissued/);
+it("refuses copied or displaced source witnesses even if original token spellings are identical",()=>{
+ const m=left.table.at(tokens,0,context)!;
+ for(const source of [b,{...a},sourceOccurrence(context,"example",1,2),{...sourceOccurrence(context,"example",0,1)}])
+  expect(()=>originalMatch(context,left.p,m,source)).toThrow();
+ const f=originalReceipts([left.p],context)[0];
+ expect(f.selectedResult?.value).toBe(a);expect(f.source).toBe(a);
 });
-
-it("checks the authentic scanner match against the actual scope of its issuing provider",async()=>{
- const {functionalSource}=await import("../../src/composition/vocabulary");
- const recognizer=functionalSource<C["tokens"][number],object,C>((ts,i,c)=>({row:c.tokens[i],end:i+1}));
- const local=boundedPort<{},object>("example.functional",{},{lexical:recognizer});
- const make=(ctx:C,borrow:boolean)=>{
-   const match=recognizer.at(ctx.tokens,0,borrow?{...ctx}:ctx)!;
-   return [originalFact(ctx,local,0,1,{},ctx.tokens[0],match.row,0,match)];
- };
- const family=(borrow:boolean):GrammarFamily=>({lexicalPorts:[local],phraseRules:[],lexicalReceipts:c=>make(c,borrow)});
- expect(install([family(false)])(context).at(local,0,1)[0].value).toBe(a);
- expect(()=>install([family(true)])(context)).toThrow(/Unlicensed vocabulary occurrence/);
+it("does not accept a recognized row from an alternate vector or different source invocation",()=>{
+ const [f]=originalReceipts([left.p],context);
+ const g=compileBoundedGrammar({lexicalPorts:[left.p],phraseRules:[]});
+ const issue={...f,producer:left.p}, scopes=new Map<object,C>([[left.p,context]]);
+ expect(g.parse(2,[issue],[],tokens,undefined,scopes).at(left.p,0,1)[0].value).toBe(a);
+ for(const [ts,sc] of [[tokens.slice(),context],[tokens,{...context}]] as const)
+  expect(()=>g.parse(2,[issue],[],ts,undefined,new Map([[left.p,sc]]))).toThrow();
 });
