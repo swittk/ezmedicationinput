@@ -25196,6 +25196,32 @@ function selectedClockWeekdayChoice(context: HpsgClauseContext, starts: LexicalB
   return proof;
 }
 
+/** A local time can select its actual displacement on either side. The
+ * same registered Event receipt is used before and after a calendar. */
+function localPositionDaughters(context: HpsgClauseContext, starts: LexicalBoundaries, begin: number, end: number,
+  receive: (sign: HpsgSign) => boolean) {
+  if (localScheduleDaughters(context, starts, begin, end, source => {
+    if (source.type === "event-complement-phrase" && source.span.end < end) {
+      let quantified = false;
+      for (const { sign: amount } of starts[source.span.end] ?? []) {
+        if (amount?.type !== "event-measure-sign" || amount.span.end > end) continue;
+        const event = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, source, amount);
+        if (!event?.synsem.cont.eventSelections?.[0]?.daughters.some(d => d.quantity ===
+            (amount.synsem.cont.eventSyntax?.kind === "measure" ? amount.synsem.cont.eventSyntax.quantity : undefined))) continue;
+        quantified = true;
+        if (receive(event)) return true;
+      }
+      if (quantified) return false;
+    }
+    return receive(source);
+  })) return;
+  for (const { sign } of starts[begin] ?? []) if (sign?.type === "event-measure-sign") {
+    const origin = displacedTime(starts, begin, sign);
+    const event = origin && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, origin.modifier, origin.phrase);
+    if (event && receive(event)) return;
+  }
+}
+
 /** Local calendar adjuncts are original signed daughters of each timed
  * position. A conjunction inside an exclusion belongs to its selected
  * provider span; only a connector between two complete positions links
@@ -25218,7 +25244,7 @@ function restrictedPositionProgram(context: HpsgClauseContext, starts: LexicalBo
   const host = entered && amount && witnessedSentenceAmount(context, entered, amount, selectedActionOrigin(frame), false);
   const binding = host?.synsem.head.dose?.actionBinding;
   if (!host || !binding || binding.preparation) return;
-  let program: HpsgSign | undefined, prev: HpsgSign | undefined;
+  let program: HpsgSign | undefined, prev: HpsgSign | undefined, lastUnrestricted = false;
   for (const restriction of plain ? [undefined] : restrictions) {
     const edge = prev && sole(starts[prev.span.end], s => s.type === "connector-sign" &&
       s.synsem.cont.coordinationMarker?.coordination === "conjunction" && !s.synsem.cont.coordinationMarker.implicit);
@@ -25248,26 +25274,7 @@ function restrictedPositionProgram(context: HpsgClauseContext, starts: LexicalBo
       if (!point || result.score > point.score) point = result;
       return false;
     };
-    localScheduleDaughters(context, starts, begin, end, source => {
-      if (source.type === "event-complement-phrase" && source.span.end < end) {
-        let quantified = false;
-        for (const { sign: amount } of starts[source.span.end] ?? []) {
-          if (amount?.type !== "event-measure-sign" || amount.span.end > end) continue;
-          const event = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, source, amount);
-          if (!event?.synsem.cont.eventSelections?.[0]?.daughters.some(d => d.quantity ===
-              (amount.synsem.cont.eventSyntax?.kind === "measure" ? amount.synsem.cont.eventSyntax.quantity : undefined))) continue;
-          quantified = true;
-          receive(event);
-        }
-        if (quantified) return rival;
-      }
-      return receive(source);
-    });
-    for (const { sign } of starts[begin] ?? []) if (sign?.type === "event-measure-sign") {
-      const origin = displacedTime(starts, begin, sign);
-      const event = origin && registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, origin.modifier, origin.phrase);
-      if (event) receive(event);
-    }
+    localPositionDaughters(context, starts, begin, end, receive);
     if (!point && !prev && !rival) {
       const full = completeLocalSchedule(context, starts, host, end, true);
       const schedule = full?.synsem.head.schedule;
@@ -25276,20 +25283,49 @@ function restrictedPositionProgram(context: HpsgClauseContext, starts: LexicalBo
         point = restriction ? registeredNativeDaughter(UNIFY_ADJACENT, context, full, restriction) : full;
     }
     if (rival || !point) return;
-    if (restriction && restriction === restrictions[restrictions.length - 1] && point.span.end < stop) {
+    const tail = restriction && restriction === restrictions[restrictions.length - 1] && point.span.end < stop;
+    const and = tail ? sole(starts[point.span.end], s => s.type === "connector-sign" &&
+      s.synsem.cont.coordinationMarker?.coordination === "conjunction" && !s.synsem.cont.coordinationMarker.implicit) : undefined;
+    if (tail && !and) {
       const finished = completeLocalSchedule(context, starts, point, stop);
       if (!finished) return;
       point = finished;
     }
     program = program && edge ? joinMeasuredChoice(context, program, edge, point) : point;
     if (!program) return;
+    if (and) {
+      // A calendar ends at its own constituent. Beyond the actual conjunction,
+      // the independently selected Time does not inherit that exception.
+      const prior = program;
+      let joined: HpsgSign | undefined, competing = false;
+      localPositionDaughters(context, starts, and.span.end, stop, time => {
+        if (!time.synsem.head.schedule || time.synsem.head.dose || time.synsem.valence.instructionActions?.length ||
+            !(time.synsem.head.schedule.when?.length || time.synsem.head.schedule.timeOfDay?.length)) return false;
+        const pair = joinMeasuredChoice(context, prior, and, time);
+        const local = !pair && time.span.end < stop ? completeLocalSchedule(context, starts, time, stop) : undefined;
+        const result = pair ? pair.span.end === stop ? pair : completeLocalSchedule(context, starts, pair, stop)
+          : local && joinMeasuredChoice(context, prior, and, local);
+        if (result?.span.end !== stop || !result.synsem.cont.utterance || result.synsem.cont.utterance.pending ||
+            result.synsem.cont.utterance.members.length !== restrictions.length + 1 || result.warnings?.length) return false;
+        const row = result.synsem.cont.utterance.members[restrictions.length].synsem;
+        if (!equalStructuredValues(row.head.schedule?.when, time.synsem.head.schedule.when) ||
+            !equalStructuredValues(row.head.schedule?.timeOfDay, time.synsem.head.schedule.timeOfDay) ||
+            row.head.schedule?.offset !== time.synsem.head.schedule.offset) return false;
+        if (joined && !equalSynsemMeaning(joined.synsem, result.synsem)) { competing = true; return true; }
+        joined ??= result;
+        return false;
+      });
+      if (!joined || competing) return;
+      program = joined;
+      lastUnrestricted = true;
+    }
     prev = restriction;
   }
   if (!program || !plain && !prev) return;
   if (program.span.start !== start || program.span.end !== stop || program.consumedTokenIndices.length !== stop - start ||
       program.warnings?.length || program.synsem.cont.utterance?.pending) return;
   const rows = program.synsem.cont.utterance?.members ?? [{ synsem: program.synsem }];
-  if (rows.length !== (plain ? 1 : restrictions.length)) return;
+  if (rows.length !== (plain ? 1 : restrictions.length) + (lastUnrestricted ? 1 : 0)) return;
   for (let i = 0; i < rows.length; i++) {
     const { head, cont } = rows[i].synsem, source = restrictions[i]?.synsem.cont.clinicalAdjunct;
     if (head.dose?.actionBinding?.argument !== binding.argument ||
