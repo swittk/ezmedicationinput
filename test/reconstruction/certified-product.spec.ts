@@ -53,6 +53,26 @@ it("packs the product recipient on its true original owner, not every unrelated 
  const {lexicalDeclaration}=await import("../../src/composition/lexical-reading");
  const origins=heads.reduce((n,p)=>n+lexicalDeclaration(p)!.v.perStart!,0);
  const w=c.global.find(x=>x.port==="product.open-recipient")!.via.match(/W=(\d+)/);
- expect(Number(r.pairFactor)).toBeLessThanOrEqual(origins*Number(w![1]));
+ const pre=c.global.find(x=>x.port==="indication.licensed")?.via.match(/W=(\d+)/);
+ // A selected fronted indication can genuinely put the medication head
+ // at a finite nonzero offset, unlike already-timed or unrelated clauses.
+ const verbal=g.phraseRules.some(x=>x.id==="indication.medication-verbal-complement")?1:0;
+ // The immediate affirmative verbal Need may also narrow negative licensing
+ // to none at the same original head; it adds no shifted far owner.
+ expect(Number(r.pairFactor)).toBeLessThanOrEqual(origins*(1+Number(pre?.[1]??0)+verbal)*Number(w![1]));
  expect(r.rightBucket).toBe(r.pairFactor);
+});
+
+it.each(["Mix 1 sachet then as needed for pain drink","Mix 1 sachet then drink as needed for pain","Mix 1 sachet then as needed drink"])("preserves the original open recipient Need even when its actual amount comes from preparation: %s",s=>{
+ const original=parseSig(s);
+ const pain=s.indexOf("pain")!==-1;
+ for(const carrier of [original.meta.canonical.course,original.fhir,original.fhirNext,toFhirR5Dosages(original.fhirNext)]){
+  function check(d:any){
+   const m=importCanonicalCourse(d).stages.flatMap(s=>s.administrations).filter(x=>x.amounts?.length);
+   expect(m).toHaveLength(1);expect(m[0].asNeeded).toBe(true);expect(m[0].amounts![0].quantity.value).toBe(1);expect(m[0].amounts![0].quantity.unit).toBe("sachet");
+   if(pain)expect(formatSig(d,"long",{locale:"en",realizationMode:"normalized"}).toLowerCase()).toContain("pain");
+  }
+  check(carrier);
+  for(const locale of ["en","th"] as const){const cold=parseSig(formatSig(carrier,"long",{locale,realizationMode:"normalized"}),{locale});expect(cold.meta.leftoverText).toBeFalsy();check(cold.fhirNext);}
+ }
 });
