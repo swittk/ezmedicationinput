@@ -9,8 +9,9 @@ export function annotateLiteralDates(tokens:LexToken[],input:string,locale:strin
  for(let i=0;i<tokens.length;i++){
   // A normalized fraction still spans an authored slash date. The date
   // governor, not numeric preprocessing, decides whether this reading is used.
-  const first=tokens[i],physical=input.slice(first.sourceStart,first.sourceEnd);for(const width of [1,2,3,4] as const){
+  const first=tokens[i],physical=input.slice(first.sourceStart,first.sourceEnd);for(const width of [1,2,3,4,5] as const){
    const last=tokens[i+width-1];if(!last)break;
+   if(width===5&&(!/^[-/]$/u.test(tokens[i+1].original)||tokens[i+1].original!==tokens[i+3].original))continue;
    if(width===1&&!/[/-]/u.test(physical)||width===4&&tokens[i+2].original!==",")continue;
    if(width>1&&!/^\d{1,2}$/u.test(first.original)&&!/^\d{1,4}$/u.test(last.original))continue;
    const source=input.slice(first.sourceStart,last.sourceEnd),row=resolveOriginalDateLiteral(source,locale,options);

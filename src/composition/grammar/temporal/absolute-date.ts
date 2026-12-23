@@ -1,3 +1,4 @@
+import {onward} from "./phase-reference";
 import {boundedPort,declaredLexical,deriveUnary,deriveBinary,fromLeft,lexRead,lexConst,literal,oneOf,slot,lexicalVocabulary,tokenText} from "../../bounded";
 import {originalTokenTuple} from "../../vocabulary";
 import {is,type Port} from "../../kernel";
@@ -16,7 +17,9 @@ import {literalSpelling} from "../../lexical-spelling";
 
 type DateReading=NonNullable<ReturnType<typeof resolveOriginalDateLiteral>>;
 type DateValue={readonly row:DateReading;readonly source:Source};
-const tuple=[["compact date"],["month or day","day or month"],["day or month","month or day","year"],["month","day",",","year"]];
+const tuple=[["compact date"],["month or day","day or month"],["day or month","month or day","year"],["month","day",",","year"],["numeric part","separator","numeric part","separator","numeric part"]];
+// Only a resolved original civil point or start relation can be made open ended.
+const dated=boundedPort<{kind:TimingAtom},TimeValue>("calendar.resolved-dated-nominal",{kind:oneOf("date-event","date-start","date-end")});
 const date=boundedPort<{free:boolean},DateValue>("calendar.original-date",{free:oneOf(false,true)});
 const originalDatePort=(parts:readonly string[],key:string)=>boundedPort<{free:boolean},DateValue>("calendar.literal/"+key,{free:oneOf(false,true)},
  declaredLexical(originalTokenTuple<Token,DateReading>(parts,"originalCalendar",key),{free:lexRead("row","free")},
@@ -63,12 +66,24 @@ function meaning(v:DateValue,head?:{rel:Rel;source:Source}):TimeValue{
  const schedule={...calendarDateSchedule({...range,sourceText:text,events:[v.row.event],relation:head?.rel??"event",unresolved:false})!,sourceRanges:[range]};
  return {range,lexicalSource:{...s,range,text,first:head?.source.first??s.first},schedule,slots:timeSlots(schedule),origins:head?[head.source.first,s.first,s.last]:[s.first,s.last],daughters:[{sourceRange:range,value:schedule,argument:{role:Role.Time,span:range,text}}]};
 }
+function continues(date:TimeValue,h:Source):TimeValue{
+ const range={start:date.range.start,end:h.range.end},prior=date.schedule;
+ const {calendarEvents,...rest}=prior,first=prior.boundsStart??calendarEvents![0].isoDate;
+ const schedule={...rest,boundsStart:first,openEndedStart:true as const,sourceRanges:[range]};
+ const argument={role:Role.Time,span:range,text:h.input.slice(range.start,range.end)};
+ const source=date.lexicalSource!;
+ return {...date,range,schedule,lexicalSource:{...source,range,last:h.last,text:argument.text},origins:[...date.origins,h.first],slots:timeSlots(schedule),daughters:[{sourceRange:range,value:schedule,argument}]};
+}
 export function absoluteDateGrammar(out:Port<{readonly kind:TimingAtom},TimeValue>,options?:ParseOptions):GrammarFamily{
  const locale=options?.locale??"en",heads=originalHeads(locale),layouts=dateLexicalFeatures(locale).namedLayouts;
  const operands=layouts.length?[...stockOperands,...layouts.map((parts,i)=>originalDatePort(parts.map(p=>typeof p==="string"?p:p.literal),"layout"+i))]:stockOperands;
  return {configured:{byLocale:true,catalogKeys:[],using:o=>absoluteDateGrammar(out,o)},lexicalPorts:[...operands,heads],phraseRules:[
  ...operands.map(input=>deriveUnary({id:"calendar.date/"+input.id,input,out:date,assign:{free:fromLeft("free")},selectedInputs:"left",realize:(_f,d)=>d.value})),
- deriveUnary({id:"calendar.free-event",input:date,out,requires:[is(slot(date,"free"),true)],assign:{kind:literal("date-event")},selectedInputs:"left",realize:(_f,d)=>meaning(d.value)}),
- deriveBinary({id:"calendar.governed-date",left:heads,right:date,out,assign:{kind:fromLeft("kind")},selectedInputs:"both",realize:(_f,h,d)=>meaning(d.value,h.value)})
+ deriveUnary({id:"calendar.free-event",input:date,out:dated,requires:[is(slot(date,"free"),true)],assign:{kind:literal("date-event")},selectedInputs:"left",realize:(_f,d)=>meaning(d.value)}),
+ deriveBinary({id:"calendar.governed-date",left:heads,right:date,out:dated,assign:{kind:fromLeft("kind")},selectedInputs:"both",realize:(_f,h,d)=>meaning(d.value,h.value)}),
+ deriveUnary({id:"calendar.selected-civil-position",input:dated,out,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,d)=>d.value}),
+ ...(["date-event","date-start"] as const).map(kind=>deriveBinary({id:"calendar.continues/"+kind,left:dated,right:onward,out,
+  leftRequires:[is(slot(dated,"kind"),kind)],rightRequires:[is(slot(onward,"heading"),false),...(kind==="date-event"?[is(slot(onward,"needsStart"),false)]:[])],
+  assign:{kind:literal("date-start")},selectedInputs:"both",realize:(_f,d,h)=>continues(d.value,h.value)}))
  ]};
 }

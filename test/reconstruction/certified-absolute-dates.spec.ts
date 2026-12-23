@@ -8,16 +8,20 @@ it.each([
  ["Take 1 tablet daily from 2027-01-04 through 2027-01-08.",5],
  ["Take 1 tablet daily after 4 January 2027 before 8 January 2027.",3],
  ["Take 1 tablet daily since 4 Jan 2027 before 8 Jan 2027.",4],
+ ["Take 1 tablet every day on 2027-01-06 onwards.",5],
+ ["Take 1 tablet every day after 2027-01-06 onwards.",4],
+ ["รับประทาน 1 เม็ด ทุกวัน หลังวันที่6/1/2570ไป",4],
+ ["รับประทาน 1 เม็ด ทุกวัน วันที่ 6/1/2570 เป็นต้นไป",5],
  ["Take 1 tablet at noon on 2027-01-06.",1],
  ["กิน 1 เม็ด วันละครั้ง ตั้งแต่วันที่ 4/1/2570 ถึงวันที่ 8/1/2570",5],
  ["Take 1 tablet at noon on Jan 6, 2027. Take 2 tablets at bedtime.",15]
  ] as const)("preserves only the selected civil dates in every independent public label and wire: %s",(text,total)=>{
- const src=wires(text),due=nextDueDoses(src[0],env);
+ const src=wires(text,/^[ก-๛]/u.test(text)?"th":"en"),due=nextDueDoses(src[0],env);
  for(const d of src){expect(nextDueDoses(d,env)).toEqual(due);expect(calculateTotalUnits({...env,dosage:d}).totalUnits).toBe(total);
   for(const loc of ["en","th"] as const)for(const cold of wires(formatSig(d,"long",{locale:loc,realizationMode:"normalized"}),loc)){
     expect(calculateTotalUnits({...env,dosage:cold}).totalUnits).toBe(total);expect(nextDueDoses(cold,env)).toEqual(due);}}
 });
-it.each(["Take 1 tablet at noon on 31 February 2027.","Do not take 3 tablets at noon on 2027-01-06.","Take 1 tablet at noon on 31/2/2027."])("does not generate a scheduled drug from wrong or unresolvable original date role: %s",text=>{
+it.each(["Take 1 tablet daily until 2027-01-06 onwards.","รับประทาน 1 เม็ด ทุกวัน วันที่ 6/1/2570 ไป","Take 1 tablet at noon on 31 February 2027.","Do not take 3 tablets at noon on 2027-01-06.","Take 1 tablet at noon on 31/2/2027."])("does not generate a scheduled drug from wrong or unresolvable original date role: %s",text=>{
  for(const d of wires(text))expect(nextDueDoses(d,env)).toHaveLength(0);
 });
 it("retains original calendar resolution and rejects mixed numeric notation",()=>{

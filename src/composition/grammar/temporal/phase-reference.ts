@@ -44,14 +44,15 @@ function originalReferences(options?:ParseOptions){
 }
 const fromWords=lexicalVocabulary([...EVENT_COURSE_START_LEADS],v=>[v],tokenText<Token>("lower"));
 const from=boundedPort<{},Source>("phase.from-governor",{},declaredLexical(fromWords,{},{realize:({source}:{source:Source})=>source},{source:"occurrence"}));
-type Closing={readonly spelling:string;readonly parts:readonly string[]};
+type Closing={readonly spelling:string;readonly parts:readonly string[];readonly heading:boolean;readonly needsStart:boolean};
 const endings:Closing[]=[];
-for(const m of OPEN_ENDED_MARKERS)for(const words of new Set([m.parts.join(" "),m.parts.join("")])){
- const spelling=words+":",parts=lexInput(spelling,{}).map(t=>t.lower);
- if(parts.length&&!endings.some(row=>row.spelling===spelling))endings.push({spelling,parts});
+for(const m of OPEN_ENDED_MARKERS)for(const words of new Set([m.parts.join(" "),m.parts.join("")]))for(const heading of [false,true]){
+ const spelling=words+(heading?":":""),parts=lexInput(spelling,{}).map(t=>t.lower);
+ if(parts.length&&!endings.some(row=>row.spelling===spelling))endings.push({spelling,parts,heading,needsStart:m.requiresStartRelation===true});
 }
 const openEndedVocabulary=lexicalVocabulary(endings,r=>r.parts,tokenText<Token>("lower"));
-const onward=boundedPort<{},Source>("phase.open-end-marker",{},declaredLexical(openEndedVocabulary,{},{realize:({source}:{source:Source})=>source},
+export const onward=boundedPort<{heading:boolean;needsStart:boolean},Source>("phase.open-end-marker",{heading:oneOf(false,true),needsStart:oneOf(false,true)},declaredLexical(openEndedVocabulary,
+ {heading:lexRead("row","heading"),needsStart:lexRead("row","needsStart")},{realize:({source}:{source:Source})=>source},
  {source:"occurrence",spelling:literalSpelling({mode:"fold-whitespace",text:["spelling"],caseFold:true})}));
 const anchored=boundedPort<{anchor:PhaseOrigin},Reference>("phase.open-start",{anchor:anchors});
 const scopeHeading=boundedPort<{anchor:PhaseOrigin},Reference>("phase.anchored-heading",{anchor:anchors});
@@ -63,7 +64,7 @@ function registration(options?:ParseOptions):GrammarFamily{
    assign:{anchor:fromLeft("anchor")},selectedInputs:"left",realize:(_f,a)=>a.value}),
   deriveBinary({id:"phase.from-point",left:from,right:names,out:anchored,rightRequires:[is(slot(names,"heading"),false)],
    assign:{anchor:fromRight("anchor")},selectedInputs:"both",realize:(_f,h,p)=>({...p.value,source:extent(h.value,p.value.source)})}),
-  deriveBinary({id:"phase.open-ended-extent",left:anchored,right:onward,out:origin,
+  deriveBinary({id:"phase.open-ended-extent",left:anchored,right:onward,out:origin,rightRequires:[is(slot(onward,"heading"),true)],
    assign:{anchor:fromLeft("anchor")},selectedInputs:"both",realize:(_f,a,e)=>({...a.value,source:extent(a.value.source,e.value)})}),
   deriveBinary({id:"phase.initial-origin",left:origin,right:positiveLocalTerm,out:courseBody,atStart:true,
    leftRequires:[is(slot(origin,"anchor"),"treatment-start")],assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(_f,a,p)=>{
