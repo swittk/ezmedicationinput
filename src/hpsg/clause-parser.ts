@@ -22050,46 +22050,23 @@ function localSignedWeekdayChoice(context: HpsgClauseContext, starts: LexicalBou
     const tail = before?.tail;
     const body = before?.closed ?? (before && tail && !tail.event && !tail.ending
       ? witnessedSignedSentenceHead(context, starts, start, at, before, tail.timeSign, plan()) : undefined);
-    const owned = body?.synsem.valence.instructionActions, edges = body?.synsem.valence.instructionCoordinations ?? [];
-    const holder = body?.synsem.valence.instructionWithholding;
-    const own = owned?.[owned.length - 1];
-    if (!body || !own || !owned || !before || body.span.end !== at ||
-        body.synsem.head.dose || body.synsem.head.schedule || body.warnings?.length ||
-        !selectedDirectiveClosure(body).closed || holder?.length !== 1 ||
-        selectedActionOrigin(holder[0].frame) !== selectedActionOrigin(own) || !holder[0].target.dose?.unit ||
-        !own.args.some(isCadenceArgument) ||
-        (owned.length > 1 && !ownsActionMembership(owned, edges, before, tail))) continue;
+    if (!body || !before || body.span.end !== at) continue;
+    const owned = body.synsem.valence.instructionActions;
+    if (owned && owned.length > 1 && !ownsActionMembership(owned,
+        body.synsem.valence.instructionCoordinations ?? [], before, tail)) continue;
     const governed = on ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, on, left) : left;
     const marked = plan().combine(link, right);
     const choice = governed && marked && plan().combine(governed, marked);
-    const closed = choice && plan().combine(body, choice);
-    const actions = closed?.synsem.valence.instructionActions, warning = closed?.synsem.valence.instructionWithholding;
-    const actual = actions?.[actions.length - 1], time = actual?.args[actual.args.length - 1];
-    if (!closed || !choice || !actual || actions?.length !== owned.length ||
-        choice.synsem.cont.coordinationMarker?.sourceRange !== link.synsem.cont.coordinationMarker?.sourceRange ||
-        closed.consumedTokenIndices.length !== calendarEnd - start || !selectedDirectiveClosure(closed).closed ||
-        closed.synsem.head.dose || closed.synsem.head.schedule || closed.synsem.cont.clinicalAdjunct ||
-        closed.synsem.head.method && (closed.synsem.head.method.headClass !== "procedure" ||
-          !selectedActionOwnsMethod(actual, closed.synsem.head.method)) ||
-        warning?.length !== 1 || !warning[0].adviceOnly ||
-        time?.role !== AdviceArgumentRole.Time || time.span?.start !== (on ?? left).tokens[0].sourceStart ||
-        time.span.end !== right.tokens[right.tokens.length - 1].sourceEnd ||
-        !owned.every((frame, i) => selectedActionDescendsFrom(actions[i], frame) && actions[i].polarity === AdvicePolarity.Negate) ||
-        own.args.some((arg, i) => !equalStructuredValues(actual.args[i], arg))) continue;
-    const scoped = guard ? plan().combine(closed, guard) : closed;
-    if (!scoped || scoped.consumedTokenIndices.length !== end - start) continue;
-    if (guard) {
-      const scopes = scoped.synsem.valence.instructionConditionAntecedents;
-      const predicate = guard.synsem.valence.instructionCondition!;
-      const selected = scopes?.[0];
-      if (scopes?.length !== 1 || !selected || selected.sourceStart !== predicate.sourceStart ||
-          selected.sourceEnd !== predicate.sourceEnd || !equalStructuredValues(selected.predicate, predicate.predicate) ||
-          selected.targetStart !== actions[0].span.start || selected.targetEnd !== actual.span.end ||
-          selected.frames.length !== actions.length ||
-          !selected.frames.every((frame, i) => frame === actions[i]) ||
-          scoped.synsem.head.dose || scoped.synsem.head.schedule || scoped.synsem.cont.clinicalAdjunct ||
-          scoped.synsem.valence.prn || !selectedDirectiveClosure(scoped).closed) continue;
-    }
+    const product = choice && registeredLocalProduct(UNIFY_ADJACENT, context, body, choice);
+    const closed = product?.result, warning = closed?.synsem.valence.instructionWithholding;
+    const target = warning?.length === 1 ? warning[0] : undefined;
+    // The registered signed Calendar operation already selected its Action,
+    // both Days and this exact connective. Do not reconstruct the grammar here.
+    const time = target?.adviceOnly && target.alternativeTime;
+    if (!closed || !target || !time || time.marker !== link.synsem.cont.coordinationMarker?.sourceRange ||
+        target.frame.args.indexOf(time.argument) < 0) continue;
+    const scoped = guard ? registeredLocalProduct(UNIFY_ADJACENT, context, closed, guard)?.result : closed;
+    if (!scoped || guard && !closedScopedInstruction(scoped)) continue;
     if (proof && !equalSynsemMeaning(proof.synsem, scoped.synsem)) return;
     if (!proof || proof.score < scoped.score) proof = scoped;
   }
@@ -22101,50 +22078,10 @@ function localSignedWeekdayChoice(context: HpsgClauseContext, starts: LexicalBou
 function groundedUnresolvedWeekdayPrograms(context: HpsgClauseContext, starts: LexicalBoundaries, terminal?: HpsgSign) {
   if (!starts.some(row => row?.some(({ sign }) => authoredSignedCadenceMarker(sign)))) return;
   const stop = terminal?.span.start ?? context.limit;
-  const edges = authoredSentenceDelimiters(context, starts, false, true) ?? [];
-  if (edges.some(mark => !terminalDelimiter(mark))) return;
-  if (!edges.length) {
-    const advice = localSignedWeekdayChoice(context, starts, 0, stop);
-    return advice && !advice.synsem.head.method &&
+  if (hasInteriorDirectiveBoundary(context)) return;
+  const advice = localSignedWeekdayChoice(context, starts, 0, stop);
+  return advice && !advice.synsem.head.method &&
       foldGroundedSentencePrograms(context, [advice], [], true, terminal);
-  }
-  const locals: HpsgSign[] = [], exterior: HpsgSign[] = [];
-  let start = 0, signed = false;
-  for (let i = 0; i <= edges.length; i++) {
-    const mark = edges[i];
-    const standingEnd = mark?.span.start ?? stop;
-    const method = sole(starts[start], s => s.type === "method-sign" && s.synsem.head.method?.headClass === "administration");
-    const owner = method?.synsem.valence.instructionActions?.[0];
-    const measure = owner && !owner.polarity && !owner.modality ? selectedMeasure(starts, start, owner) : undefined;
-    const measured = method && owner && measure && witnessedSentenceAmount(context, method, measure, selectedActionOrigin(owner), false);
-    const standing = measured && completeLocalSchedule(context, starts, measured, standingEnd);
-    if (!standing?.synsem.head.schedule || !standing.synsem.head.dose?.actionBinding || standing.synsem.cont.clinicalAdjunct ||
-        standing.synsem.cont.utterance || standing.synsem.valence.prn || !selectedDirectiveClosure(standing).closed) return;
-    const end = edges[i + 1]?.span.start ?? stop;
-    const warning = mark && localSignedWeekdayChoice(context, starts, mark.span.end, end, mark);
-    if (!warning) {
-      locals.push(standing);
-      if (mark) { exterior.push(mark); start = mark.span.end; }
-      continue;
-    }
-    const tail = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, mark, warning);
-    const local = tail && registeredNativeDaughter(UTTERANCE_RULE, context, standing, tail);
-    const course = local?.synsem.cont.utterance;
-    const selected = course?.members[0]?.synsem ?? local?.synsem;
-    const actions = warning?.synsem.valence.instructionActions;
-    if (!local || !selected || !actions || local.consumedTokenIndices.length !== end - start ||
-        (course && (course.pending || course.members.length !== 1 || course.links.length)) ||
-        selected.head.dose?.actionBinding !== standing.synsem.head.dose.actionBinding ||
-        !equalStructuredValues(selected.head.schedule, standing.synsem.head.schedule) ||
-        selected.cont.clinicalAdjunct?.conditionTarget || selected.cont.clinicalAdjunct?.excludedWeekdays?.length ||
-        !actions.every(owner => selected.valence.instructionActions?.some(frame =>
-          selectedActionDescendsFrom(frame, owner) && frame.polarity === AdvicePolarity.Negate))) return;
-    locals.push(local);
-    signed = true;
-    const after = edges[++i];
-    if (after) { exterior.push(after); start = after.span.end; }
-  }
-  return signed ? foldGroundedSentencePrograms(context, locals, exterior, true, terminal) : undefined;
 }
 
 /** Each authored independent sentence must already close through its
@@ -27555,18 +27492,42 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
         prepared = true;
       }
     }
-    const host = standing ?? firstGroup ?? local(0, at, true) ?? localScoped(0, at, undefined, true)?.body;
-    if (!host || standing && !standing.synsem.head.dose?.actionBinding) return;
-    if (!standing && closedFiniteProcedureActivity(host) && at < end) {
+    const initial = standing ?? firstGroup ?? local(0, at, true) ?? localScoped(0, at, undefined, true)?.body;
+    if (!initial || standing && !standing.synsem.head.dose?.actionBinding) return;
+    if (!standing && closedFiniteProcedureActivity(initial) && at < end) {
       const marker = boundaryAt(at);
       const recipient = marker && witnessedStandingHead(context, starts, marker.span.end, end, true, true);
       if (recipient?.synsem.head.dose && recipient.synsem.head.schedule && marker) {
-        const pair = foldGroundedSentencePrograms(context, [host, recipient], [marker], true, stop);
+        const pair = foldGroundedSentencePrograms(context, [initial, recipient], [marker], true, stop);
         if (pair) return pair;
       }
     }
-    let result = host, carriedAuthoredAdvice = !!firstGroup, previousGroup = firstGroup;
+    let host: HpsgSign = initial, result = host, carriedAuthoredAdvice = !!firstGroup, previousGroup = firstGroup;
+    let external: HpsgSign[] | undefined, links: HpsgSign[] | undefined;
     const expected: HpsgSign[] = [host];
+    function conserved(through: number) {
+      const course = result.synsem.cont.utterance, member = course?.members[0]?.synsem ?? result.synsem;
+      const actions = member.valence.instructionActions, scopes = member.valence.instructionConditionAntecedents;
+      if (course && (course.pending || course.members.length !== 1) || !actions ||
+          result.span.start !== host.span.start || result.span.end !== through ||
+          result.consumedTokenIndices.length !== through - host.span.start || result.warnings?.length ||
+          member.head.dose?.actionBinding?.argument !== host.synsem.head.dose?.actionBinding?.argument ||
+          !standing && member.head.dose || !equalStructuredValues(member.head.schedule, host.synsem.head.schedule) ||
+          prepared && (member.head.dose?.actionBinding?.administration !== host.synsem.head.dose?.actionBinding?.administration ||
+            member.valence.site?.actionOwner !== host.synsem.valence.site?.actionOwner ||
+            !equalStructuredValues(member.valence.site?.range, host.synsem.valence.site?.range))) return false;
+      for (const source of expected) {
+        const v = source.synsem.valence;
+        for (const frame of v.instructionActions ?? []) if (!actions.some(action => selectedActionDescendsFrom(action, frame) &&
+            frame.polarity === action.polarity && equalStructuredValues(frame.args, action.args))) return false;
+        for (const row of v.instructions ?? []) if (!row.frames?.length && (member.valence.instructions?.indexOf(row) ?? -1) < 0) return false;
+        for (const condition of v.instructionConditionAntecedents ?? []) if (!scopes?.some(actual =>
+            selectedConditionPredicateSign(actual) === selectedConditionPredicateSign(condition) &&
+            actual.frames.length === condition.frames.length && condition.frames.every(frame =>
+              actual.frames.some(action => selectedActionDescendsFrom(action, frame))))) return false;
+      }
+      return true;
+    }
     if (firstGroup) {
       let guarded: HpsgSign | undefined;
       for (const { sign: predicate } of starts[at] ?? []) {
@@ -27612,7 +27573,23 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
         body = scoped?.body;
         carriedAuthoredAdvice ||= scoped?.guard.span.start === marker.span.end;
       }
-      if (!body) return;
+      if (!body) {
+        // A new positively measured command starts a different host. All
+        // previous original members must already be conserved; never send
+        // an unowned warning, unknown fragment, or option to the next dose.
+        const next = !continuation && witnessedStandingHead(context, starts, marker.span.end, to, true, true);
+        if (!next || !next.synsem.head.dose?.actionBinding || next.synsem.cont.clinicalAdjunct ||
+            next.synsem.valence.prn || !selectedDirectiveClosure(next).closed || !conserved(at)) return;
+        (external ??= []).push(result);
+        (links ??= []).push(marker);
+        standing = host = result = next;
+        expected.length = 0;
+        expected.push(host);
+        previousGroup = undefined;
+        prepared = false;
+        at = to;
+        continue;
+      }
       carriedAuthoredAdvice ||= !!body.synsem.valence.instructionActions?.some(frame =>
         literalWarning(frame) || !!directAvoidanceNominal(frame) || prepared && separateWarning(frame));
       carriedAuthoredAdvice ||= closedFiniteProcedureActivity(body);
@@ -27646,26 +27623,8 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
       if (!closed) return;
       result = closed;
     }
-    const course = result.synsem.cont.utterance, member = course?.members[0]?.synsem ?? result.synsem;
-    const actions = member.valence.instructionActions, scopes = member.valence.instructionConditionAntecedents;
-    if (course && (course.pending || course.members.length !== 1) || !actions ||
-        result.span.end !== limit || result.consumedTokenIndices.length !== limit || result.warnings?.length ||
-        member.head.dose?.actionBinding?.argument !== host.synsem.head.dose?.actionBinding?.argument ||
-        !standing && member.head.dose || !equalStructuredValues(member.head.schedule, host.synsem.head.schedule) ||
-        prepared && (member.head.dose?.actionBinding?.administration !== host.synsem.head.dose?.actionBinding?.administration ||
-          member.valence.site?.actionOwner !== host.synsem.valence.site?.actionOwner ||
-          !equalStructuredValues(member.valence.site?.range, host.synsem.valence.site?.range))) return;
-    for (const source of expected) {
-      const v = source.synsem.valence;
-      for (const frame of v.instructionActions ?? []) if (!actions.some(action => selectedActionDescendsFrom(action, frame) &&
-          frame.polarity === action.polarity && equalStructuredValues(frame.args, action.args))) return;
-      for (const row of v.instructions ?? []) if (!row.frames?.length && (member.valence.instructions?.indexOf(row) ?? -1) < 0) return;
-      for (const condition of v.instructionConditionAntecedents ?? []) if (!scopes?.some(actual =>
-          selectedConditionPredicateSign(actual) === selectedConditionPredicateSign(condition) &&
-          actual.frames.length === condition.frames.length && condition.frames.every(frame =>
-            actual.frames.some(action => selectedActionDescendsFrom(action, frame))))) return;
-    }
-    return result;
+    return conserved(limit) ? external && links
+      ? foldGroundedSentencePrograms(context, [...external, result], links, true) : result : undefined;
   };
   const complete = authored();
   if (complete) return complete;

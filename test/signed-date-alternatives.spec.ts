@@ -288,3 +288,22 @@ it("keeps both original weekday alternatives on the prohibition through normaliz
     }
   }
 });
+
+it("keeps successive measured targets when the first owns an unresolved weekday choice", () => {
+  const s = "Take 1 tablet daily. Do not take 1 tablet daily on Monday or Thursday. Take 2 tablets daily at 20:00.";
+  const original = parseSig(s);
+  const reads = [original, ...(["en", "th"] as const).map(locale =>
+    parseSig(formatSig(original.meta.canonical.course!, "long", { locale, realizationMode: "normalized" }), { locale }))];
+  for (const p of reads) for (const v of views(p)) {
+    const wire = JSON.parse(JSON.stringify(v));
+    expect(calculateTotalUnits({ dosage: wire, ...query, ...week }).totalUnits).toBe(21);
+    expect(nextDueDoses(wire, query)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"]);
+    const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+    const owner = rows.find(row => row.amounts?.[0]?.quantity?.value === 1);
+    const warning = owner?.syntax?.instructionGraph?.actions.find(a => a.polarity === "negate");
+    expect(warning?.args.some(a => a.role === "time" && /Monday|จันทร์/i.test(a.text) && /Thursday|พฤหัส/i.test(a.text))).toBe(true);
+    const nightly = rows.find(row => row.amounts?.[0]?.quantity?.value === 2);
+    expect(nightly).toBeDefined();
+    expect(nightly?.syntax?.instructionGraph?.actions.some(a => a.polarity === "negate")).not.toBe(true);
+  }
+});

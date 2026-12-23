@@ -6425,7 +6425,9 @@ function selectedActionCalendarDaughters(
               : measured === value ? { ...value, frame, adviceOnly: undefined,
                  ...(limit ? { target: { ...value.target, clockLimit: limit } }
                    : anchored ? { target: { ...value.target, timeOfDay: anchored.values.slice() } } : {}) }
-              : { ...value, frame, ...(choice || timeRange || restricted ? { adviceOnly: true as const } : {}) } : value),
+              : { ...value, frame, ...(choice || timeRange || restricted ? { adviceOnly: true as const } : {}),
+                  ...(choice && calendarMarker?.sourceRange ? { alternativeTime: { argument: choice.argument, marker: calendarMarker.sourceRange } } :
+                    weekdays && alternatives && link ? { alternativeTime: { argument, marker: link } } : {}) } : value),
         instructions: target.valence.instructions?.map(value => {
           if (!value.frames) return value;
           const frames = value.frames.map(replace);

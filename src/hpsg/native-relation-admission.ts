@@ -225,7 +225,7 @@ type CompleteInstructionAmountFields = AssertNoMissingFields<
 >;
 type CompleteInstructionWithholdingFields = AssertNoMissingFields<
   Exclude<keyof HpsgInstructionWithholdingDaughter,
-    "frame" | "target" | "calendarAdviceOnly" | "adviceOnly" | "requiresNegation" | "targetSource" | "targetComplete" | "clockWindowRange">
+    "frame" | "target" | "calendarAdviceOnly" | "adviceOnly" | "alternativeTime" | "requiresNegation" | "targetSource" | "targetComplete" | "clockWindowRange">
 >;
 type CompleteAdminTechniqueFields = AssertNoMissingFields<
   Exclude<keyof HpsgAdministrationTechnique, "kind" | "head" | "complement" | "continuation">
@@ -429,7 +429,7 @@ const K_EXCL_POSITION = hashKey("excludedPosition");
 const K_EXCL_DATES = hashKey("excludedDates"), K_EXCL_WEEKDAYS = hashKey("excludedWeekdays");
 const K_PROG_BOUNDARY = hashKey("programBoundary"), K_UNRESOLVED = hashKey("unresolved"), K_LOCAL_RANGES = hashKey("localRanges");
 const K_RANGES = hashKey("ranges"), K_ANTECEDENT = hashKey("antecedent");
-const K_TARGET = hashKey("target"), K_CAL_ADVICE_ONLY = hashKey("calendarAdviceOnly"), K_ADVICE_ONLY = hashKey("adviceOnly");
+const K_TARGET = hashKey("target"), K_CAL_ADVICE_ONLY = hashKey("calendarAdviceOnly"), K_ADVICE_ONLY = hashKey("adviceOnly"), K_ALTERNATIVE_TIME = hashKey("alternativeTime");
 const K_CLOCK_WINDOW_RANGE = hashKey("clockWindowRange");
 const K_REQ_NEG = hashKey("requiresNegation"), K_TARGET_SOURCE = hashKey("targetSource"), K_TARGET_COMPLETE = hashKey("targetComplete");
 const K_COMPLEMENT = hashKey("complement"), K_CONTINUATION = hashKey("continuation");
@@ -964,6 +964,8 @@ function equalWithholdingList(a: readonly HpsgInstructionWithholdingDaughter[] |
     const x = a[i], y = b[i];
     if (x === y) continue;
     if (x.calendarAdviceOnly !== y.calendarAdviceOnly || !equalRange(x.clockWindowRange, y.clockWindowRange) ||
+        !equalRange(x.alternativeTime?.marker, y.alternativeTime?.marker) ||
+        !equalAdviceArgument(x.alternativeTime?.argument, y.alternativeTime?.argument) ||
         x.adviceOnly !== y.adviceOnly || x.requiresNegation !== y.requiresNegation ||
         x.targetComplete !== y.targetComplete || !equalRangeList(x.targetSource, y.targetSource) ||
         !equalAdviceFrame(x.frame, y.frame) ||
@@ -2448,6 +2450,7 @@ export class NativeRelationAdmissionHash {
       if (w.calendarAdviceOnly !== undefined) { wh = (wh + Math.imul(K_CAL_ADVICE_ONLY ^ hashBool(w.calendarAdviceOnly), 0x01000193)) >>> 0; cnt++; }
       if (w.adviceOnly !== undefined) { wh = (wh + Math.imul(K_ADVICE_ONLY ^ hashBool(w.adviceOnly), 0x01000193)) >>> 0; cnt++; }
       if (w.requiresNegation !== undefined) { wh = (wh + Math.imul(K_REQ_NEG ^ hashBool(w.requiresNegation), 0x01000193)) >>> 0; cnt++; }
+      if (w.alternativeTime) { wh = (wh + Math.imul(K_ALTERNATIVE_TIME ^ appendArrayHash(hashRange(w.alternativeTime.marker), this.hashAdviceArgument(w.alternativeTime.argument)), 0x01000193)) >>> 0; cnt++; }
       if (w.clockWindowRange !== undefined) { wh = (wh + Math.imul(K_CLOCK_WINDOW_RANGE ^ hashRange(w.clockWindowRange), 0x01000193)) >>> 0; cnt++; }
       if (w.targetSource !== undefined) { wh = (wh + Math.imul(K_TARGET_SOURCE ^ this.hashList(w.targetSource, hashRange), 0x01000193)) >>> 0; cnt++; }
       if (w.targetComplete !== undefined) { wh = (wh + Math.imul(K_TARGET_COMPLETE ^ hashBool(w.targetComplete), 0x01000193)) >>> 0; cnt++; }
