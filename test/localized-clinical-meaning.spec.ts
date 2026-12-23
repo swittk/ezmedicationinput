@@ -3029,7 +3029,7 @@ describe("Thai independent finding-site and administration-target scope", () => 
 describe("contextual PRN spatial facts", () => {
   it.each([
     { source: "apply to below left knee before sleep and when itchy", relation: "below", target: "left knee",
-      code: "418363000:363698007=82169009", english: "itch below the left knee", thai: "ใต้เข่าซ้าย" },
+      code: "418363000:363698007=82169009", english: "below the left knee as needed for itch", thai: "ใต้เข่าซ้าย" },
     { source: "apply to back of hand prn itchiness", relation: "back", target: "hand",
       code: "418363000:363698007=731077003", english: "itchiness to the back of the hand", thai: "หลังมือ" }
   ])("retains the inferred complete $relation relation through native and fresh wire views", async fixture => {
@@ -3070,7 +3070,8 @@ describe("contextual PRN spatial facts", () => {
       }
       const saved = JSON.stringify(parsed);
       for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
-        expect(normalized(input, "en")).toContain("itch at left knee below the left knee");
+        const english = normalized(input, "en");
+        expect(english).toContain("below the left knee as needed for itch at left knee");
         const thai = normalized(input, "th");
         expect(thai).toContain("ใต้เข่าซ้าย");
         expect(thai).toContain("คันที่เข่าซ้าย");

@@ -911,7 +911,12 @@ function formatSite(
   // Compare the same complete wording form on both sides, never supplied codes.
   const sameTarget = renderedSpatialSite?.targetObjectText &&
     visibleSite === renderedSpatialSite.targetObjectText.toLowerCase();
-  if (!text || sameTarget || spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
+  // A complete localized Site can emit its exact registered relation
+  // and target in this locale without borrowing text from a finding.
+  const sameLocalizedSource = spatial && text === spatial.sourceText && text && inferMedicationLocale(text) !== "en" &&
+    spatial.targetCoding?.code && renderedSpatialSite?.resolvedTarget?.coding?.code === spatial.targetCoding.code &&
+    codingSystemWithSnomedDefault(renderedSpatialSite.resolvedTarget.coding) === codingSystemWithSnomedDefault(spatial.targetCoding);
+  if (!text || sameTarget || sameLocalizedSource || spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
     if (spatialSite) {
       // A spatial target is not the whole administration location. Its code
       // cannot discharge an independently coded finding at that anatomy.
@@ -1645,14 +1650,18 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     appendLongAdministrationTiming(segments, timingParts);
     const technique = administrationTechniqueWording(clause.administrationTechnique);
     if (technique) segments.push(technique.continuation);
-    if (roundTrip && !siteWithDose && sitePart && asNeededPart) {
+    // A trailing spatial phrase after a finding describes that finding;
+    // print the independently selected application site before its PRN.
+    const siteBeforeNeed = roundTrip || options?.sitePlacement !== "trailing" && clause.site?.spatialRelation &&
+      getBodySiteRelationRealization(clause.site.spatialRelation.relationText, "en")?.strategy === "prefix";
+    if (siteBeforeNeed && !siteWithDose && sitePart && asNeededPart) {
       segments.push(sitePart);
     }
     if (asNeededPart) {
       if (deferredDirections?.courseEvent) deferredDirections.frontedNeed = asNeededPart;
       else segments.push(asNeededPart);
     }
-    if (sitePart && !siteWithDose && !(roundTrip && asNeededPart)) {
+    if (sitePart && !siteWithDose && !(siteBeforeNeed && asNeededPart)) {
       segments.push(sitePart);
     }
     body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();

@@ -469,6 +469,14 @@ interface LocativePhrase {
 const locativePhrases = new Map<string, LocativePhrase[]>();
 export const LOCATIVE_PHRASES_BY_FIRST: ReadonlyMap<string, readonly LocativePhrase[]> = locativePhrases;
 const locativeParts: string[][] = [];
+// Thai prefix realizations adjoin their nominal, without a token separator.
+// The declaring relation owns both directions. Synonyms with the same code
+// are equivalent; a genuinely ambiguous emitted prefix grants no reading.
+const joinedLocatives = new Map<string, Map<string, BodySiteRelationDefinition | null>>();
+export function joinedBodySiteLocatives(text: string): ReadonlyMap<string, BodySiteRelationDefinition | null> | undefined {
+  return joinedLocatives.get(text[0]);
+}
+
 const BODY_SITE_SPATIAL_RELATION_CODINGS_INTERNAL = new Map<string, FhirCoding>();
 const BODY_SITE_LOCATIVE_LEAD_TOKENS_INTERNAL = new Set<string>();
 
@@ -480,6 +488,15 @@ for (const definition of BODY_SITE_DEFINITIONS) {
       throw new Error(`Invalid locative body-site relation canonical: ${definition.canonical}`);
     }
     BODY_SITE_LOCATIVE_RELATIONS_INTERNAL.add(definition.canonical);
+    const form = definition.realization.th;
+    if (form?.strategy === "prefix" && form.surface && definition.coding?.code) {
+      let entries = joinedLocatives.get(form.surface[0]);
+      if (!entries) joinedLocatives.set(form.surface[0], entries = new Map());
+      const previous = entries.get(form.surface);
+      if (previous === undefined) entries.set(form.surface, definition);
+      else if (previous && (previous.coding?.code !== definition.coding.code ||
+          previous.coding?.system !== definition.coding.system)) entries.set(form.surface, null);
+    }
   }
   for (const alias of definition.aliases) {
     const existing = BODY_SITE_BY_SURFACE.get(alias);

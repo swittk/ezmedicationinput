@@ -16,7 +16,7 @@ import { AMBIGUOUS_DIGIT_SITE_KEYS, HAND_CONTEXT_KEYS, FOOT_CONTEXT_KEYS } from 
 import { BodySiteCode, BodySiteDefinition, BodySiteSpatialRelation, FhirCoding, RouteCode,
   type BodySiteRestriction, type BodySiteRestrictionPredicate, type TextRange } from "./types";
 import {
-  LOCATIVE_PHRASES_BY_FIRST,
+  LOCATIVE_PHRASES_BY_FIRST, joinedBodySiteLocatives,
   BODY_SITE_LOCATIVE_RELATIONS,
   BODY_SITE_SPATIAL_RELATION_CODINGS,
   getBodySiteRelationRealization,
@@ -837,6 +837,27 @@ function matchBodySiteLocativeRelation(
   return relation ? { relation, length: 1 } : undefined;
 }
 
+/** The registered anatomical lexical receiver, not a free symptom string,
+ * licenses an adjoining localized spatial prefix and its complete nominal. */
+function joinedAnatomicalSite(normalized: string, customSiteMap?: Record<string, BodySiteDefinition>) {
+  // A complete registered nominal outranks decomposition. A localized
+  // relation must have an actual distinct anatomy as its selected target.
+  const joined = joinedBodySiteLocatives(normalized);
+  if (joined) {
+    let chosen: BodySiteLocativeFeatures | undefined, width = 0;
+    for (const [prefix, definition] of joined) {
+      if (!definition || prefix.length <= width || !normalized.startsWith(prefix)) continue;
+      const rest = normalized.slice(prefix.length).trim();
+      const atom = rest && resolveBodySiteAnatomyDefinition(rest, customSiteMap);
+      const relation = canonicalBodySiteLocativeRelation(definition.canonical);
+      if (!atom || !relation) continue;
+      chosen = { kind: "locative", relation, target: buildNominalFeatures(atom.i18n?.en ?? rest, rest, buildBodySiteCoding(atom)) };
+      width = prefix.length;
+    }
+    if (chosen) return chosen;
+  }
+}
+
 function parseBodySiteFeatures(
   text: string,
   coding?: FhirCoding,
@@ -1406,7 +1427,8 @@ function bodySiteLexeme(
   let inheritedDefinition: BodySiteDefinition | undefined;
   let candidateFeatures: BodySiteFeatureStructure | undefined;
   if (!baseDefinition) {
-    candidateFeatures = parseBodySiteFeatures(finalDisplayText, undefined, customSiteMap);
+    candidateFeatures = (context?.nominalTokens?.length ? joinedAnatomicalSite(canonical, customSiteMap) : undefined) ??
+      parseBodySiteFeatures(finalDisplayText, undefined, customSiteMap);
     if (candidateFeatures.kind === "partitive" && candidateFeatures.attributive) {
       inheritedDefinition = lookupDefinitionForCanonical(candidateFeatures.whole.canonical, customSiteMap);
     }

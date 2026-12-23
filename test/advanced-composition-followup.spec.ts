@@ -220,7 +220,7 @@ const CASES = [
   ],
   [
     "apply to below left knee before sleep and when itchy",
-    "Apply the medication at bedtime as needed for itch below the left knee.",
+    "Apply the medication at bedtime below the left knee as needed for itch.",
     "ทาบริเวณใต้เข่าซ้าย ก่อนนอน ใช้เมื่อคัน."
   ]
 ] as const;
