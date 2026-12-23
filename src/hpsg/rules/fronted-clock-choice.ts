@@ -17,6 +17,7 @@ const accepts = (s: HpsgSynsem) => !s.cont.utterance && !!(s.head.dose || s.head
   !s.head.schedule?.timeOfDay?.length;
 
 export const frontedClockChoice = {
+  link: (sign: HpsgSign) => source(sign)?.link,
   daughters: { left: (sign: HpsgSign) => !!source(sign), right: (sign: HpsgSign) => accepts(sign.synsem) },
   projected(value?: ScalarUnificationConstraint): TextRange | undefined {
     return value?.kind === "scalar-unification" && !value.members && value.clockChoiceOperand === "closed" &&

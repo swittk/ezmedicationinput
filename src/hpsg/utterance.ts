@@ -30091,7 +30091,7 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly stage: "closed-directive-pair";
   readonly terminalStandaloneWarning?: TextRange;
   readonly localProcedureSeries?: true;
-  readonly localPositionChoice?: true;
+  readonly localPositionChoice?: TextRange;
   readonly hasAmountSource?: true;
   readonly hasClosedUndosedMethod?: true;
   readonly orderedProcedureEnd?: number;
@@ -30114,6 +30114,15 @@ interface ClosedDirectivePair extends HpsgActiveConstraint {
   readonly lastMeasuredRecipient?: NonNullable<UtterancePendingScalarsQuery["measured"]>;
   readonly lastSelectedAdministration?: ScalarAdministrationReceivingRead;
 }
+
+/** Original alternative edge carried by a complete local position group.
+ * An exterior link connects to the group, not one of its Clock branches. */
+function closedPositionChoice(link: TextRange, dose?: TextRange): ClosedDirectivePair {
+  return { stage: "closed-directive-pair", localPositionChoice: link, hasAmountSource: dose ? true : undefined,
+    key: "closed-directive-pair:position-choice:" + link.start + ":" + link.end +
+      (dose ? ":" + dose.start + ":" + dose.end : "") };
+}
+
 /** A one-member Utterance may receive an authored guard after its
  * directive closes. Keep the actual bound without selecting its scope
  * a second time; only the original receiving equation may do that. */
@@ -34758,6 +34767,14 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       left.directiveAlternative === "bound" && right.stage === "pending-scalars" &&
       right.hasAmountSource && phaseMemberMarker(right.marker))
     return { stage: "closed-directive-pair", key: "closed-directive-pair" };
+  if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
+      left.source.kind === "scalar-unification" && right.stage === "scalar-source") {
+    const link = frontedClockChoice.projected(left.source), read = right.receiving;
+    if (link && state.frontedClockChoice === link && read?.kind === "scalar-administration" && read.bound &&
+        read.directiveClosed && read.doseRange && read.doseRange.start >= context.tokens[split].sourceStart &&
+        read.doseRange.end <= context.tokens[end - 1].sourceEnd && (read.right & UtteranceRole.ClockRecipient))
+      return closedPositionChoice(link, read.doseRange);
+  }
   // A headless temporal alternative inherits the original selected
   // nominal and Method, whether its position is an Event or a Clock.
   if (!state.pending && state.members === 2 && left.stage === "scalar-source" &&
@@ -34772,9 +34789,9 @@ function transportDirectiveReceipt<P extends UtteranceCurrent | UtteranceCurrent
       ? last && last.end === owner.requiredTime?.end
       : owner.clockRange && frontier && frontier.clock && owner.directiveClosed && owner.selectedSiteRange && owner.boundCadence &&
         owner.dimensions === (ScalarModifierDimension.Cadence | ScalarModifierDimension.Time);
-    if (first && last && !(frontier.clock && frontier.event) && selected && link?.coordination === "disjunction" &&
-        nativeCombinationStrategies.scheduledPositionRelation.run(first, last, link)?.kind === "choose")
-      return { stage: "closed-directive-pair", localPositionChoice: true, key: "closed-directive-pair:position-choice" };
+    const relation = first && last && !(frontier.clock && frontier.event) && selected && link?.coordination === "disjunction" &&
+      nativeCombinationStrategies.scheduledPositionRelation.run(first, last, link);
+    if (relation && relation.kind === "choose") return closedPositionChoice(relation.range);
   }
   if (!state.pending && state.members === 3) {
     const before = left.stage === "closed-directive-pair" && left.localPositionChoice && !left.outerPending &&
@@ -37903,10 +37920,14 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         return make(undefined, undefined, 1, undefined);
       }
     }
-    if (a && b && (preparationDayChoice(a.synsem) && markedConsumer(b) ||
-        frontedClockChoice.daughters.left(a) && frontedClockChoice.daughters.right(b)) ||
-        left.frontedClockChoice && !!(utteranceRoles(right).right & UtteranceRole.ClockRecipient))
-      return make(undefined, undefined, 2, undefined);
+    if (a && b && preparationDayChoice(a.synsem) && markedConsumer(b)) return make(undefined, undefined, 2);
+    const clockLink = a && b ? frontedClockChoice.daughters.right(b) && frontedClockChoice.link(a) :
+      !left.members && (utteranceRoles(right).right & UtteranceRole.ClockRecipient) && left.frontedClockChoice;
+    if (clockLink) {
+      const value = make(undefined, undefined, 2), suffix = ":clock-choice:" + clockLink.start + ":" + clockLink.end;
+      return { ...value, frontedClockChoice: clockLink, key: value.key + suffix,
+        countFreeKey: value.countFreeKey && value.countFreeKey + suffix };
+    }
     if (bc?.terminal && end === context.limit && (leftComposed || ac?.terminalBody)) {
       const value = make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
         left.literalDoseRun, Boolean(left.hasLiteralClock), left.position, left.pendingDirectiveAlternative);

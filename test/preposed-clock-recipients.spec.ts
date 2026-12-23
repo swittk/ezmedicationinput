@@ -46,6 +46,22 @@ describe("preposed exact clocks and their recipients", () => {
     }
   });
 
+  it("keeps a separately measured instruction outside the preposed clock choice", () => {
+    for (const order of orders("At 8 am or 8 pm, take 1 tablet daily. Take 2 tablets at 22:00.")) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual([
+        ["08:00:00"], ["20:00:00"], ["22:00:00"]]);
+      expect(rows[2].choice).toBeUndefined();
+      for (const member of rows.slice(0, 2)) {
+        const choice = member.choice!;
+        const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDoses(order, selected).map(time => time.slice(11, 16)))
+          .toEqual([member.schedule!.recurrence!.clocks![0].slice(0, 5), "22:00"]);
+        expect(calculateTotalUnits({ ...selected, dosage: order })).toMatchObject({ unit: "tab", totalUnits: 6 });
+      }
+    }
+  });
+
   it("lets a registered custom Method select one of its authored clock branches", () => {
     const parsed = parseSig("At 8 am or 8 pm, rill 5 mL for 30 seconds.", {
       instructionActionMap: { rill: { ...getMedicationInstructionAction("gargle")!,
