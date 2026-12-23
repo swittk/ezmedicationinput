@@ -97,6 +97,13 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
        assign:{choice:fromLeft("choice")},selectedInputs:"both",realize:(_f,g,s)=>merge(g,s)}):
     deriveBinary({id:name+"-outer-adjunct",left:standingTime,right:sealed,out,...scope,compatibleOperandsOf:independentTimeSlots,
        assign:{choice:fromRight("choice")},selectedInputs:"both",realize:(_f,s,g)=>merge(g,s)}));
+   // A complete list can end at one physical boundary, while an independently
+   // licensed following Time absorbs that punctuation (e.g. a local maximum).
+   // Do not require the combined span to fit the *former* list region. The
+   // left constituent is already region-closed; only disjoint original slots
+   // on its immediately adjacent right can now participate.
+   if(!front)rules.push(deriveBinary({id:"time.closed-series-following-adjunct",left:sealed,right:standingTime,out,compatibleOperandsOf:independentTimeSlots,
+    assign:{choice:fromLeft("choice")},selectedInputs:"both",realize:(_f,g,s)=>({...g.value,exterior:{time:s.value,position:{start:s.start,end:s.end},before:false}})}));
    return out;
  }
  const originalAfter=spine(false),after=completed(false,originalAfter),before=completed(true,spine(true));
@@ -111,7 +118,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    deriveUnary({id:"time.choice-external-medication",input:measuredMemberPort,out:activeOwner,requires:[isOneOf(slot(measuredMemberPort,"timeAuthority"),"external-member","postposed-action")],
    assign:{before:fromLeft("before"),after:fromLeft("after")},selectedInputs:"left",realize:(_f,a)=>a.value}));
  for(const [input,out,id,scope] of [[after,postposedTime,"time.joint-postposition",region.suffix],[before,preposedTime,"time.joint-preposition",region.prefix]] as const)
-   rules.push(deriveUnary({id,input,out,fromRegion:scope,requires:[is(slot(input,"choice"),false)],assign:{},selectedInputs:"left",
+   rules.push(deriveUnary({id,input,out,...(input===before?{fromRegion:scope}:{}),requires:[is(slot(input,"choice"),false)],assign:{},selectedInputs:"left",
      realize:(_f,t)=>withNeighbors(jointPositions(t.value.sort,t.value),t.value)}));
  rules.push(deriveBinary({id:"time.select-alternatives",left:activeOwner,right:after,out:positiveLocalTerm,
     leftRequires:[is(slot(activeOwner,"after"),true)],rightRequires:[is(slot(after,"choice"),true)],assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,a,t)=>alternatives(a.value,{start:a.start,end:a.end},t.value)}),

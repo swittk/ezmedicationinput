@@ -2340,6 +2340,7 @@
       "periodUnit": "d"
     }
   ],
+  "administrationScopeNouns": ["administration"],
   "administrationWindowInstructions": [
     {
       "parts": [

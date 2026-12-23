@@ -15,10 +15,18 @@ const report=boundedPort<{},Report>("bound.review-only",{});
 const unclassifiedQuantity=boundedPort<{},Source>("bound.unclassified-quantity",{});
 function excerpt(first:Source,last:Source):Source{const range={start:first.range.start,end:last.range.end},text=first.input.slice(range.start,range.end);
  return {...first,last:last.last,range,text};}
-function retained(first:Source,end:Source,sort:BoundSort,scope:"dosage"|"period"):Report{
+function retained(first:Source,end:Source,sort:BoundSort,scope:"dosage"|"period"|"administration"):Report{
  const source=excerpt(first,end),{range,text}=source;
  return {source,note:{attachment:"administration",text,textualMaximum:{scope,valueAsText:sort==="amount"?"quantity":"count"},
   evidence:[{rule:"bound.review-only",clinicalKind:"unresolved",spans:[{...range,text}]}]}};
+}
+/** No unique numeric per-event quantity has been declared. Carry the
+ * source-bound upper into the normal review-only receiver. */
+export function reviewAdministrationMaximum(
+ scoped:Port<{basis:"period"|"administration";sort:BoundSort;precision:"point"|"range"},SelectedBound&{end:Source}>){
+ return ([["range",is(slot(scoped,"precision"),"range")],["visits",is(slot(scoped,"sort"),"visits")]] as const).map(([key,criterion])=>
+   deriveUnary({id:"bound.review-administration/"+key,input:scoped,out:report,requires:[is(slot(scoped,"basis"),"administration"),criterion],
+     assign:{},selectedInputs:"left",realize:(_f,b)=>retained(b.value.governor,b.value.end,b.value.sort,"administration")}));
 }
 /** An upper bound with no numerical denominator, or a range that does not
  * name a unique ceiling, is a patient instruction, never an Amount or Time.

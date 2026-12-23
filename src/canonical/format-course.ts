@@ -1137,7 +1137,7 @@ function appendDoseLimits(
   limits: readonly CanonicalDoseLimit[] | undefined,
   style: "short" | "long",
   environment: CourseFormatEnvironment,
-  owner?: "course" | "stage",
+  owner?: "course" | "stage" | "choice-member",
   ifExceeded?: string,
   preserveText = false
 ): string {
@@ -1149,7 +1149,10 @@ function appendDoseLimits(
   const values = limits?.length ? formatDoseLimits(limits, style, environment) : "";
   const response = action ? words.ifLimitExceeded(action) : "";
   const rendered = label + (response && values ? joinGeneratedClauses([values, response]) : values || response);
-  return text ? preserveText ? text + "; " + rendered : joinGeneratedClauses([text, rendered]) : rendered;
+  // A limit on one selected arm is a modifier inside that arm, not a
+  // semicolon introducing another course member before the next OR.
+  const separator=owner==="choice-member"?", ":"; ";
+  return text ? preserveText ? text + separator + rendered : joinGeneratedClauses([text, rendered],separator) : rendered;
 }
 
 function safetyHasClinicalFacts(safety: CanonicalSafety | undefined): boolean {
@@ -1500,7 +1503,7 @@ function formatCanonicalBaseNative(
   if (authoredDirectionsOnly) {
     const advice = a.additionalInstructions?.length || patient
       ? formatNativeCanonicalClause(clause, style, env.localization, options) : "";
-    return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), a.limits, style, env, undefined, ifExceeded);
+    return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), a.limits, style, env, a.choice?"choice-member":undefined, ifExceeded);
   }
   const primary = a.amounts?.[0];
   const maxima = Boolean(a.limits?.length);
@@ -1712,7 +1715,7 @@ function formatCanonicalBaseNative(
     if (remaining.length) rendered = joinGeneratedClauses([rendered, words.calendarEvents(remaining)]);
   }
   if (a.limits?.length || ifExceeded)
-    rendered = appendDoseLimits(rendered, a.limits, style, env, undefined, ifExceeded);
+    rendered = appendDoseLimits(rendered, a.limits, style, env, a.choice?"choice-member":undefined, ifExceeded);
   // Partial method, route, timing or guard facts cannot replace source-only
   // dose directions. A typed amount or graph retains its established owner;
   // do not infer missing semantics by comparing localized renderings.

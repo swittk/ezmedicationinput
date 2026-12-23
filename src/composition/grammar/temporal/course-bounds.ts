@@ -1,6 +1,6 @@
 import {magnitude} from "../quantity/magnitude";
 import {measuredQuotient} from "../quantity-division/period-total";
-import {reviewOnlyLimits} from "./unresolved-limit";
+import {reviewOnlyLimits,reviewAdministrationMaximum} from "./unresolved-limit";
 import {courseSpan,unitBasis,type UnitBasis,type DurationFacet,ordinaryCourseSpan} from "./treatment-cycle";
 import {boundedPort,deriveUnary,deriveBinary,oneOf,literal,fromLeft,fromRight,slot,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
@@ -42,8 +42,15 @@ const singleVisit=originalTimeWord<Record<never,never>,Source,readonly string[]>
  lexicalVocabulary(singlePhrases,r=>r,tokenText<Token>("lower")),{},(_r,s)=>s).port;
 const headSource=originalTimeWord<{mode:Mode},Source,Header>("bound.original-operator",{mode:modes},
  lexicalVocabulary<Header,Token>(words,r=>r.words,tokenText<Token>("canonical","lower")),{mode:lexRead("row","mode")},(_row,s)=>s).port;
-const nounSource=originalTimeWord<Record<never,never>,Source,string>("bound.original-visit-classifier",{},
- lexicalVocabulary<string,Token>([...OCCURRENCE_COUNT_WORDS],s=>[s],tokenText<Token>("canonical","lower")),{},(_r,s)=>s).port;
+// Formal scoped headings can name the same administration but do not by
+// themselves classify an authored cardinal number as a count of visits.
+const occurrenceTerms=[...OCCURRENCE_COUNT_WORDS].map(w=>({words:[w],count:true}));
+for(const w of [...OCCURRENCE_COUNT_WORDS,...vocab.administrationScopeNouns]){
+ if(!OCCURRENCE_COUNT_WORDS.has(w))occurrenceTerms.push({words:[w],count:false});
+ occurrenceTerms.push({words:[w+":"],count:false},{words:[w,":"],count:false});
+}
+const nounSource=originalTimeWord<{count:boolean},Source,typeof occurrenceTerms[number]>("bound.original-visit-classifier",{count:oneOf(false,true)},
+ lexicalVocabulary(occurrenceTerms,r=>r.words,tokenText<Token>("canonical","lower")),{count:lexRead("row","count")},(_r,s)=>s).port;
 // A numerical window can follow IN; only a true denominator preposition
 // governs an unquantified bare unit. Rolling windows need distinct scope.
 const perWords=[...MAXIMUM_PERIOD_PREPOSITIONS].map(([word,x])=>({word,bare:!!x.unitDenominator,rolling:!!x.rolling}));
@@ -68,7 +75,11 @@ export type SelectedBound={mode:Mode;sort:Sort;governor:Source;q:Quantity};
 const bound=boundedPort<{mode:Mode;sort:Sort;precision:"point"|"range"},SelectedBound>("bound.quantified",{mode:modes,sort:sorts,precision:range});
 export type BoundPeriod={n:number;unit:FhirPeriodUnit;source:Source};
 export const periodBound=boundedPort<{sort:Sort;precision:"point"|"range"},SelectedBound&{period:BoundPeriod;end:Source}>("bound.selected-ceiling-period",{sort:sorts,precision:range});
-const scopedHeader=boundedPort<{},{governor:Source;period:BoundPeriod}>("bound.original-governor-with-period",{});
+type Denominator={basis:"administration";source:Source}|{basis:"period";source:Source;period:BoundPeriod};
+const scopeBasis=oneOf("administration","period");
+const namedScope=boundedPort<{basis:Denominator["basis"]},Denominator>("bound.licensed-denominator",{basis:scopeBasis});
+const scopedHeader=boundedPort<{basis:Denominator["basis"]},{governor:Source;scope:Denominator}>("bound.original-governor-with-period",{basis:scopeBasis});
+const scopedMaximum=boundedPort<{basis:Denominator["basis"];sort:Sort;precision:"point"|"range"},SelectedBound&{scope:Denominator;end:Source}>("bound.scoped-maximum",{basis:scopeBasis,sort:sorts,precision:range});
 /** A real maximum of medication administrations, reusable by either an
  * ordinary medication or a dependent Repeat. Never a mandatory count or
  * medicine quantity. The original bound and its witnesses are not re-read. */
@@ -97,7 +108,7 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
    rightRequires:[is(slot(headSource,"mode"),"upper")],assign:{mode:literal("upper")},selectedInputs:"both",realize:(_f,l,r)=>through(l.value,r.value)}),
   deriveBinary({id:"bound.punctuated-upper",left:punctuationPort,right:headSource,out:header,leftRequires:[isOneOf(slot(punctuationPort,"kind"),"comma","semicolon")],
    rightRequires:[is(slot(headSource,"mode"),"upper")],assign:{mode:literal("upper")},selectedInputs:"right",realize:(_f,_l,r)=>r.value}),
-  deriveBinary({id:"bound.cardinal-occurrences",left:magnitude,right:nounSource,out:q,leftRequires:[is(slot(magnitude,"integral"),"yes"),is(slot(magnitude,"upperPositive"),true)],
+  deriveBinary({id:"bound.cardinal-occurrences",left:magnitude,right:nounSource,out:q,rightRequires:[is(slot(nounSource,"count"),true)],leftRequires:[is(slot(magnitude,"integral"),"yes"),is(slot(magnitude,"upperPositive"),true)],
    assign:{sort:literal("visits"),precision:fromLeft("precision")},selectedInputs:"both",realize:(_f,n,c)=>({n:n.value.value??n.value.range!.low,high:n.value.range?.high,unit:"1",source:through(n.value.source,c.value)})}),
   deriveUnary({id:"bound.medicine-quantity",input:bareMeasure,out:q,requires:[is(slot(bareMeasure,"visitClassifier"),false),is(slot(bareMeasure,"positive"),true)],
    assign:{sort:literal("amount"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,v)=>({n:v.value.dose!.value??v.value.dose!.range!.low!,high:v.value.dose!.range?.high,unit:v.value.dose!.unit!,source:v.value.source})}),
@@ -126,17 +137,28 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
   deriveUnary({id:"bound.ordinary-period",input:dimensionedWindow,out:denominator,requires:[is(slot(dimensionedWindow,"rolling"),false)],assign:{},selectedInputs:"left",realize:(_f,w)=>w.value}),
   deriveUnary({id:"bound.rolling-elapsed-period",input:dimensionedWindow,out:denominator,requires:[is(slot(dimensionedWindow,"rolling"),true),is(slot(dimensionedWindow,"basis"),"elapsed")],assign:{},selectedInputs:"left",realize:(_f,w)=>w.value}),
   deriveUnary({id:"bound.rolling-civil-period",input:dimensionedWindow,out:civilRolling,requires:[is(slot(dimensionedWindow,"rolling"),true),isOneOf(slot(dimensionedWindow,"basis"),"fixed-civil","calendar")],assign:{},selectedInputs:"left",realize:(_f,w)=>w.value}),
-  deriveBinary({id:"bound.number-with-period",left:bound,right:denominator,out:periodBound,leftRequires:[is(slot(bound,"mode"),"upper")],
-   assign:{sort:fromLeft("sort"),precision:fromLeft("precision")},selectedInputs:"both",realize:(_f,b,p)=>({...b.value,period:p.value,end:p.value.source})}),
-  deriveBinary({id:"bound.governor-selects-period",left:header,right:denominator,out:scopedHeader,leftRequires:[is(slot(header,"mode"),"upper")],
-   assign:{},selectedInputs:"both",realize:(_f,h,p)=>({governor:h.value,period:p.value})}),
-  deriveBinary({id:"bound.receives-numerator",left:scopedHeader,right:q,out:periodBound,assign:{sort:fromRight("sort"),precision:fromRight("precision")},selectedInputs:"both",
+  deriveUnary({id:"bound.time-denominator",input:denominator,out:namedScope,assign:{basis:literal("period")},selectedInputs:"left",
+   realize:(_f,p)=>({basis:"period" as const,source:p.value.source,period:p.value})}),
+  deriveBinary({id:"bound.administration-denominator",left:perSource,right:nounSource,out:namedScope,
+   leftRequires:[is(slot(perSource,"bare"),true),is(slot(perSource,"rolling"),false)],assign:{basis:literal("administration")},selectedInputs:"both",
+   realize:(_f,p,n)=>({basis:"administration" as const,source:through(p.value,n.value)})}),
+  deriveBinary({id:"bound.number-with-period",left:bound,right:namedScope,out:scopedMaximum,leftRequires:[is(slot(bound,"mode"),"upper")],
+   assign:{basis:fromRight("basis"),sort:fromLeft("sort"),precision:fromLeft("precision")},selectedInputs:"both",realize:(_f,b,p)=>({...b.value,scope:p.value,end:p.value.source})}),
+  deriveBinary({id:"bound.governor-selects-period",left:header,right:namedScope,out:scopedHeader,leftRequires:[is(slot(header,"mode"),"upper")],
+   assign:{basis:fromRight("basis")},selectedInputs:"both",realize:(_f,h,p)=>({governor:h.value,scope:p.value})}),
+  deriveBinary({id:"bound.receives-numerator",left:scopedHeader,right:q,out:scopedMaximum,assign:{basis:fromLeft("basis"),sort:fromRight("sort"),precision:fromRight("precision")},selectedInputs:"both",
    realize:(f,h,n)=>({...h.value,mode:"upper" as const,sort:f.sort,q:n.value,end:n.value.source})}),
+  deriveUnary({id:"bound.selected-period-scope",input:scopedMaximum,out:periodBound,requires:[is(slot(scopedMaximum,"basis"),"period")],
+   assign:{sort:fromLeft("sort"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,m)=>({...m.value,period:(m.value.scope as Extract<Denominator,{basis:"period"}>).period})}),
+  deriveUnary({id:"bound.maximum-per-administration",input:scopedMaximum,out,requires:[is(slot(scopedMaximum,"basis"),"administration"),is(slot(scopedMaximum,"sort"),"amount"),is(slot(scopedMaximum,"precision"),"point")],
+   assign:{kind:literal("limit")},selectedInputs:"left",realize:(_f,b)=>{const {q:n,governor:h,end}=b.value;
+    return receipt(h,n,{maxDosePerAdministration:[{amount:n.n,unit:n.unit}]},{quantity:{value:n.n,unit:n.unit,comparator:"<="}},end);}}),
   ...(["visits","amount"] as const).map(sort=>deriveBinary({id:"bound.compact-unit-period/"+sort,left:header,right:measuredQuotient,out:periodBound,
    leftRequires:[is(slot(header,"mode"),"upper")],rightRequires:[is(slot(measuredQuotient,"sort"),sort),...(sort==="visits"?[is(slot(measuredQuotient,"integral"),"yes")]:[])],
    assign:{sort:literal(sort),precision:fromRight("precision")},selectedInputs:"both",realize:(_f,h,v)=>{const {n,u}=v.value;
     return {mode:"upper" as const,sort,governor:h.value,q:{n:n.value??n.range!.low,high:n.range?.high,unit:u.unit.unit,source:through(n.source,u.source)},
      period:{n:u.unit.period,unit:u.unit.periodUnit,source:u.source},end:u.source};}})),
+  ...reviewAdministrationMaximum(scopedMaximum),
   ...reviewOnlyLimits(header,bound,periodBound,civilRolling),
   deriveUnary({id:"bound.restricted-visits-per-period",input:periodBound,out:occurrenceCeiling,requires:[is(slot(periodBound,"precision"),"point"),is(slot(periodBound,"sort"),"visits")],
    assign:{scope:literal("period")},selectedInputs:"left",realize:(_f,b)=>{const {q:n,governor:h,period:p,end}=b.value;

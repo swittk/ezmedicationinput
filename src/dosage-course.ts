@@ -13,7 +13,7 @@ import { cloneStructuredValue, equalStructuredValues } from "./stable-structure"
 import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
 import { getDoseQuantityUnit } from "./maps";
 import { timingCodeFingerprint, numericCadenceFingerprint, validDerivedTimingCode, encodeDerivedTimingProof, decodeDerivedTimingProof, type DerivedTimingCode } from "./timing-summary";
-import { DOSAGE_DETAILS_R5_URL, TIMING_OFFSETS_BRIDGE_SHAPE, DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, quantityFromR5, quantityForR6, quantityForR5 as generalQuantityForR5, simpleQuantityForR5, quantityAnnotationExtensions, retainField, readRetainedField, restoreRetainedField } from "./fhir-quantity-operator";
+import { DOSAGE_DETAILS_R5_URL, TIMING_OFFSETS_BRIDGE_SHAPE, DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, textLimitKind, quantityFromR5, quantityForR6, quantityForR5 as generalQuantityForR5, simpleQuantityForR5, quantityAnnotationExtensions, retainField, readRetainedField, restoreRetainedField } from "./fhir-quantity-operator";
 export { retainField, readRetainedField } from "./fhir-quantity-operator";
 import { FhirDayOfWeek, FhirDosage, FhirExtension, FhirR6Extension, FhirQuantity, FhirRatio, FhirR6Dosage, FhirR6DosageCondition, FhirR6DosageInstruction, FhirR6DosageStep, FhirR6DosageInstructionInput, FhirR6DosageSafety, FhirR6DoseLimit, FhirR6Quantity, FhirR6TimingRepeat, FhirTimingRepeat, MedicationCondition, CanonicalInstructionCondition, EzDosage, EzCourseMetadata, EzCourseStep } from "./types";
 
@@ -1007,7 +1007,9 @@ function toR6Safety(dosage: FhirDosage, includePartialPeriods = false): FhirR6Do
 
 function isR5RepresentableSafetyLimit(limit: FhirR6DoseLimit): boolean {
   const quantity = limit.valueQuantity;
-  if (!quantity) return false;
+  // An as-text Quantity is intentionally absent from numeric R5 maxima.
+  // Its unchanged absence cannot be interpreted as deleting the retained note.
+  if (!quantity || textLimitKind(limit)) return false;
   // Both Quantity objects are exposed in an R5 Ratio even when an authored
   // endpoint has no numeric value. Presence and deletion still belong to that
   // editable Ratio; incomplete values never create a numeric ceiling.
