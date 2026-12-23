@@ -30,3 +30,19 @@ it("distinguishes selected Site focus from an Only-if guard, including the provi
  }
  for(const w of views("Instill 1 drop OS only if pain"))expect(rows(w).find(a=>a.amounts?.length)?.target?.text).toBe("left eye");
 });
+
+it("a headless prescription owns only its original anatomical target",()=>{
+ const s="Instill 1 drop OS only BID. 2 drops OD at 20:00",raw=views(s);
+ for(const w of raw)expect(rows(w).find(a=>a.amounts?.[0]?.quantity?.value===2)?.method).toBeUndefined();
+ const labels=new Map<string,string>();for(const w of raw)for(const locale of ["en","th"])labels.set(formatSig(w,"long",{locale,realizationMode:"normalized"}),locale);
+ for(const w of [...raw,...[...labels].flatMap(([s,locale])=>views(s,{locale}))]){
+  const med=rows(w).filter(a=>a.amounts?.length);
+  expect(med.find(a=>a.amounts![0].quantity?.value===2)?.target?.coding?.[0]?.code).toBe("1290032005");
+  expect(med.find(a=>a.amounts![0].quantity?.value===1)?.target?.coding?.[0]?.code).toBe("1290031003");
+  expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(8);
+ }
+ for(const [text,expected] of [["1 g to each eye at noon",4],["1 g in both eyes at noon",2]] as const)
+  for(const w of views(text))expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(expected);
+ for(const text of ["2 mg OU at noon","2 drops near the left elbow at noon","2 mL water","2 drops before surgery"])
+  for(const w of views(text))expect(rows(w).filter(a=>a.amounts?.length),text).toHaveLength(0);
+});
