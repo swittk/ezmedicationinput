@@ -1663,7 +1663,7 @@ function selectedPreparation(starts: Inventory, leading: number): HpsgSign | und
   return closed ?? (multiple ? undefined : first);
 }
 
-function selectedPreparedMethod(starts: Inventory, at: number) {
+export function selectedPreparedMethod(starts: Inventory, at: number) {
   return sole(starts[at], sign => sign.type === "method-sign" &&
     sign.synsem.head.method?.headClass === "administration" && sign.synsem.valence.instructionActions?.length === 1);
 }

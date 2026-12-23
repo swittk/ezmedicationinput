@@ -80,6 +80,23 @@ function closeGovernedWeekdays(context: HpsgClauseContext, governor: HpsgSign | 
   if (closing?.type === "head-marker-phrase") return closing;
 }
 
+/** Keep the two original weekday lists on either side of the open OR.
+ * A subsequent connective belongs to the next head, not to the last Day. */
+export function selectedWeekdayChoice(context: HpsgClauseContext, starts: Daughters,
+  start: number, end: number, adjacent: HpsgPhraseRule<HpsgClauseContext>) {
+  const left: GovernedDay[] = [], right: GovernedDay[] = [];
+  const split = selectedWeekdayEnd(starts, start, end, (day, link) => left.push({ day, link }));
+  if (split === start || split >= end) return;
+  const marker = starts[split]?.find(d => d.sign?.synsem.cont.coordinationMarker?.coordination === "disjunction")?.sign;
+  if (!marker || marker.synsem.cont.coordinationMarker?.implicit || marker.span.end >= end) return;
+  selectedWeekdayEnd(starts, marker.span.end, end, (day, link) => right.push({ day, link }));
+  if (!right.length) return;
+  const a = closeGovernedWeekdays(context, undefined, left, adjacent);
+  const b = closeGovernedWeekdays(context, undefined, right, adjacent);
+  const marked = b && registeredNativeDaughter(adjacent, context, marker, b);
+  return a && marked && registeredNativeDaughter(adjacent, context, a, marked);
+}
+
 /** A calendar receiver consumes the same selected weekday evidence,
  * whether the signed Daypart precedes or follows that list. */
 export function governedWeekdayOperand(context: HpsgClauseContext, starts: Daughters,

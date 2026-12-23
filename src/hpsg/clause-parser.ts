@@ -54,11 +54,11 @@ import { signedMemberFactors, selectedActivityDuration, recordInternalAlternativ
 import { factorNativeOperands, completeClosedNativeProduct, joinIndependentOperands, joinLinkedOperands,
   registeredLocalProduct, coverRegisteredLocalProduct, type ClosedNativeScope, type RegisteredLocalProduct } from "./closed-native-product";
 import { independentNestedProcedureEvent } from "./operand-closure";
-import { procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, conjunctiveTimePrefix, selectedMarkedWeekdayHold, applyPreparedWeekdayHold, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, explicitlyLocatedPreparedApplication, linkedPreparedCalendarProgram, preparedProcedureProduct, procedureSequenceDomains, serialProcedureCoverage, anchoredSiteCoverage, unanchoredRepeatCadence } from "./procedure-sequence-domains";
+import { selectedPreparedMethod, procedureSequenceConstraint, procedureSequenceMarkerConstraint, type ProcedureSequenceConstraint, type ProcedureSequenceMarkerConstraint, incidentActivity, coordinatedTime, conjunctiveTimePrefix, selectedMarkedWeekdayHold, applyPreparedWeekdayHold, measuredSupport, selectedActivity, sole, preparedRecipientDomains, preparedApplicationProduct, explicitlyLocatedPreparedApplication, linkedPreparedCalendarProgram, preparedProcedureProduct, procedureSequenceDomains, serialProcedureCoverage, anchoredSiteCoverage, unanchoredRepeatCadence } from "./procedure-sequence-domains";
 import { referencedContinuationProduct } from "./reference-continuation";
 import { SignedTimeScopeRole, RepeatMarker, RepeatAnchor, RepeatModifier, positionedRepeatAmountUnit, guardedDirectiveDomains, postposedConditionDomains, independentActionConstraint, markedIndependentActionConstraint, implicitThenConstraint, scalarScopeConstraint, signedLocalAdjunctOperand, completeRelativeClockOperand, completeExplicitProhibition, signedClockArgumentOwner, signedModifierPeer, signedLocalCadenceSource, closedSignedSequenceRoles, type MarkedIndependentActionConstraint, independentActionProduction } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains, selectedSiteRepeat } from "./directive-domains";
-import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, governedWeekdays, governedWeekdayOperand, standaloneWithholdingCalendar, listedWeekdayAdministrations, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
+import { displacedTime, calendarPositions, calendarPositionAt, positionTimeAt, governedWeekdays, governedWeekdayOperand, selectedWeekdayChoice, standaloneWithholdingCalendar, listedWeekdayAdministrations, calendarPositionDomains, calendarPositionRoot, composeCalendarPositions } from "./calendar-position-domains";
 import { ownsSealedIndication } from "./sealed-indication";
 import { conditionalDirectives } from "./conditional-directives";
 import type { CanonicalInstructionCondition, FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
@@ -32232,24 +32232,49 @@ function witnessedUnmarkedSignedContinuation(
   if (ownsActionMembership(actions, edges, { members, separators, polarity: AdvicePolarity.Negate })) return selected;
 }
 
+function completedInteriorSchedule(context: HpsgClauseContext, starts: LexicalBoundaries, source: HpsgSign) {
+  const slots = availableSchedules(source);
+  if (slots?.length !== 1) return;
+  const cadence = nominatedScheduleOperand(starts, slots[0], sign => signedLocalCadenceSource(context, sign));
+  return cadence && registeredNativeDaughter(SELECTED_SCHEDULE_DAUGHTER_RULE, context, source, cadence);
+}
+
 /** Finish the original selected cadence inside a negative Action before the
  * outer receiver sees a separate administration at either boundary. */
 function completedSignedInteriorSchedule(context: HpsgClauseContext, starts: LexicalBoundaries,
   source: HpsgSign): HpsgSign | undefined {
-  const slots = availableSchedules(source);
-  const slot = slots?.length === 1 && slots[0];
   const frame = source.synsem.valence.instructionActions?.[0];
-  if (!slot || frame?.polarity !== AdvicePolarity.Negate ||
-      frame.modality || source.synsem.valence.instructionActions?.length !== 1) return;
-  const cadence = nominatedScheduleOperand(starts, slot, sign => signedLocalCadenceSource(context, sign));
-  const local = cadence && registeredNativeDaughter(SELECTED_SCHEDULE_DAUGHTER_RULE, context, source, cadence);
+  if (frame?.polarity !== AdvicePolarity.Negate || frame.modality ||
+      source.synsem.valence.instructionActions?.length !== 1) return;
+  const local = completedInteriorSchedule(context, starts, source);
   if (local && completeExplicitProhibition(local) !== undefined &&
       selectedActionDescendsFrom(local.synsem.valence.instructionActions![0], frame)) return local;
 }
 
-/** The original signed preparation owns its medium and cadence before it
- * selects a weekday. A later amount-free directive is not a dosing head. */
-function signedInteriorWeekday(context: HpsgClauseContext, starts: LexicalBoundaries, start: number, end: number) {
+/** The weekday choice is selected by the preparation before the
+ * consuming Method. Utterance distributes a prepared dose, while
+ * ordinary coordination preserves the scope of a prohibition. */
+function preparedWeekdayConsumer(context: HpsgClauseContext, starts: LexicalBoundaries,
+  local: HpsgSign, end: number, negative: boolean) {
+  const days = selectedWeekdayChoice(context, starts, local.span.end, end, UNIFY_ADJACENT);
+  if (!days || days.span.end >= end) return;
+  const link = sole(starts[days.span.end], s => s.type === "connector-sign" && s.span.end < end);
+  const head = link && selectedPreparedMethod(starts, link.span.end);
+  const consumer = head?.synsem.valence.instructionActions?.[0];
+  if (!link || !head || head.span.end !== end || !consumer || consumer.args.length || consumer.polarity || consumer.modality) return;
+  const scoped = registeredNativeDaughter(UNIFY_ADJACENT, context, local, days);
+  const marked = scoped && registeredNativeDaughter(UNIFY_ADJACENT, context, link, head);
+  if (!scoped || !marked) return;
+  const result = registeredNativeDaughter(negative ? UNIFY_ADJACENT : UTTERANCE_RULE, context, scoped, marked);
+  if (!result || result.warnings?.length || !closedRoot(result, end, local.span.start)) return;
+  if (!negative) return result.synsem.cont.utterance?.kind === "alternative" ? result : undefined;
+  const actions = result.synsem.valence.instructionActions;
+  if (!result.synsem.head.dose && actions?.length === 2 && actions.every(a => a.polarity === AdvicePolarity.Negate) &&
+      selectedActionDescendsFrom(actions[1], consumer)) return result;
+}
+
+function interiorPreparationWeekday(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, end: number, withConsumer = false) {
   let seen: HpsgSign | undefined;
   for (const { sign } of starts[start] ?? []) {
     if (!sign || sign.span.end >= end || !sign.selectedScheduleDaughters?.length) continue;
@@ -32259,8 +32284,21 @@ function signedInteriorWeekday(context: HpsgClauseContext, starts: LexicalBounda
       (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&
       argument.span?.end === sign.tokens[sign.tokens.length - 1].sourceEnd);
     if (!medium) continue;
-    const local = completedSignedInteriorSchedule(context, starts, sign);
+    const negative = owner.polarity === AdvicePolarity.Negate;
+    if (!negative && (!withConsumer || !sign.synsem.head.dose?.actionBinding?.preparation ||
+        !starts[sign.span.end]?.some(d => d.sign?.synsem.head.schedule?.dayOfWeek?.length))) continue;
+    const local = negative ? completedSignedInteriorSchedule(context, starts, sign) :
+      completedInteriorSchedule(context, starts, sign);
     if (!local) continue;
+    if (withConsumer) {
+      const result = preparedWeekdayConsumer(context, starts, local, end, negative);
+      if (result) {
+        if (seen && !equalSynsemMeaning(seen.synsem, result.synsem)) return;
+        seen ??= result;
+        continue;
+      }
+    }
+    if (!negative) continue;
     const frame = local.synsem.valence.instructionActions![0];
     const conflict = localScheduleDaughters(context, starts, local.span.end, end, weekday => {
       const timing = weekday.synsem.head.schedule;
@@ -32360,7 +32398,7 @@ function localSignedSentence(context: HpsgClauseContext, starts: LexicalBoundari
       closed: lexical, timing: localCadence ? "cadence" : "unpositioned", tail: undefined } as const;
   }
   const weekday = !pointHead && !guard
-    ? signedInteriorWeekday(context, starts, start, end) : undefined;
+    ? interiorPreparationWeekday(context, starts, start, end) : undefined;
   if (weekday) {
     const owner = selectedActionOrigin(weekday.synsem.valence.instructionActions![0]);
     return { members: [owner], separators, polarity: AdvicePolarity.Negate, owners: new Set([owner]), links,
@@ -37106,9 +37144,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (located) return located;
       const warnings = groundedStandaloneWithholdingCalendars(context, starts, last);
       if (warnings) return warnings;
-      const signedWeekday = signedInteriorWeekday(context, starts, 0, last?.span.start ?? context.limit);
-      if (signedWeekday) {
-        const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, signedWeekday, last) : signedWeekday;
+      const preparedWeekday = interiorPreparationWeekday(context, starts, 0, last?.span.start ?? context.limit, true);
+      if (preparedWeekday) {
+        const complete = last ? registeredNativeDaughter(UTTERANCE_RULE, context, preparedWeekday, last) : preparedWeekday;
         if (complete) return complete;
       }
       const signed = witnessedUnmarkedSignedContinuation(context, starts, 0, last?.span.start ?? context.limit);
