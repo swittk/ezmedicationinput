@@ -5,7 +5,7 @@ import {it,expect} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,evaluateMedicationCondition} from "../../src";
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
-import {checkBoundedGrammar} from "../../src/composition/bounded";
+import {checkBoundedGrammar,requireLexicalWork} from "../../src/composition/bounded";
 import {install,families} from "../../src/composition/registry";
 import {createDirectiveScopeGrammar,certifiedDirectiveGrammar} from "../../src/composition/grammar/directive-scope/certified";
 import {guardPort} from "../../src/composition/grammar/directive-scope/condition";
@@ -120,4 +120,14 @@ it("offers overlapping original guard heads rather than choosing the longest bef
  // of a certified stock lexical source. No invocation of the custom regex.
  registerAdviceLocaleAdapter({...stock,locale,medicationConditions:{...stock.medicationConditions!,guardLead:/custom.*only/u}});
  expect(recognize(context).best(guardPort)).toBeUndefined();
+});
+
+
+it("proves original source work for every signed, guard and finding port in the actual locale family",()=>{
+ const family=createDirectiveScopeGrammar({locale:"th",symptomMap:{"dry eye":{coding:{system:"urn:test",code:"D"}}}});
+ const proof=requireLexicalWork(family);
+ expect(proof.ports).toHaveLength(4);
+ for(const row of proof.ports){expect(row.issues).toEqual([]);expect(row.work?.basis).toBe("immutable-trie");}
+ const lead=proof.ports.find(p=>p.id==="directive-scope.condition-lead")!;
+ expect(lead.physicalSpelling?.needsFollowing).toBe(true);expect(lead.physicalSpelling?.followingMultiplicity).toBeGreaterThan(0);
 });

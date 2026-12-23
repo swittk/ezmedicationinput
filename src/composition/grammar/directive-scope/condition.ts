@@ -1,14 +1,14 @@
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type TextRange, type MedicationCondition } from "../../../types";
-import type { CompositionSourceContext } from "../../source-context";
+import {literalSpelling} from "../../lexical-spelling";
 import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionAtomLexeme } from "../../../medication-condition";
-import { resolveSymptomDefinition, symptomVocabularySurfaces, normalizeSymptomKey } from "../../../symptom-terminology";
+import { resolveSymptomDefinition, symptomVocabularySurfaces } from "../../../symptom-terminology";
 import {registeredGuardHeads} from "./guard-source";
 
 import {lexInput} from "../../../lexer/lex";
 import type {LexToken} from "../../../lexer/token-types";
 import type {ParseOptions,SymptomDefinition} from "../../../types";
-import {boundedPort,mappedLexical,lexicalVocabulary,tokenText,oneOf,original,deriveBinary,fromLeft,fromRight} from "../../bounded";
+import {boundedPort,declaredLexical,lexRead,lexicalVocabulary,tokenText,oneOf,original,deriveBinary,fromLeft,fromRight} from "../../bounded";
 import {sourceOccurrence} from "../../original-source";
 
 
@@ -36,26 +36,26 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
   const {conditionLeadPort,consequentPort,language}=registeredGuardHeads(catalog?.locale??"en");
   const keys=new Set(symptomVocabularySurfaces());
   for(const map of [catalog?.symptomMap,catalog?.prnReasonMap])if(map)for(const key of symptomVocabularySurfaces(map))keys.add(key);
-  type Entry={tokens:string[];surface:string;definition:SymptomDefinition};
+  type Entry={tokens:string[];surface:string;definition:SymptomDefinition;known:boolean;state?:Extract<MedicationCondition,{kind:"state"}>};
   const entries:Entry[]=[];
   for(const key of keys){
     const tokens=lexInput(key).map(t=>t.lower);
     const definition=resolveSymptomDefinition(key,catalog?.symptomMap,catalog?.prnReasonMap);
-    if(tokens.length && tokens.every(t=>!!t) && definition)entries.push({tokens,surface:key,definition});
+    if(!tokens.length || !tokens.every(t=>!!t) || !definition)continue;
+    const expr=medicationConditionAtomLexeme(key,language).expression;
+    const state=expr?.kind==="predicate" && expr.value.kind==="state"?expr.value:undefined;
+    entries.push({tokens,surface:key,definition,known:!!state,state});
   }
   const vocabulary=lexicalVocabulary<(typeof entries)[number],LexToken>(entries,s=>s.tokens,tokenText<LexToken>("lower"));
   const findingPort=boundedPort<FindingFacet,Finding>("directive-scope.registered-finding",{known,source},
-    mappedLexical(vocabulary,(match,c:CompositionSourceContext,evidence:ReturnType<typeof sourceOccurrence>)=>{
-      const {text,range}=evidence,definition=match.row.definition;
+    declaredLexical<typeof vocabulary,FindingFacet,ReturnType<typeof sourceOccurrence>,Finding>(vocabulary,
+      {known:lexRead("row","known"),source:lexRead("source")},{realize:({match,source:evidence})=>{
+      const {text,range}=evidence,{state,definition}=match.row;
       const argument:AdviceArgument={role:AdviceArgumentRole.Condition,text,span:range,
         ...(definition.coding?{coding:definition.coding}:{}),...(definition.i18n?{i18n:definition.i18n}:{})};
-      const expr=medicationConditionAtomLexeme(text,language).expression;
-      const state=expr?.kind==="predicate" && expr.value.kind==="state"?{...expr.value,
-        ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}:undefined;
-      return {facet:{known:!!state,source:evidence as object},value:{argument,range,state}};
-    },{accept:(m,local)=>
-      local.options?.symptomMap===catalog?.symptomMap && local.options?.prnReasonMap===catalog?.prnReasonMap &&
-      normalizeSymptomKey(local.text)===m.row.surface}));
+      return {argument,range,state:state&&{...state,text,
+        ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}};
+    }},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
   return {conditionRules:registeredConditionRules(conditionLeadPort,findingPort),findingPort,vocabulary,conditionLeadPort,consequentPort};
 }
 export const stockConditionVocabulary=registeredConditionVocabulary();
