@@ -13944,7 +13944,7 @@ export function finalizeCombinedSynsem(
     const priorRelations = inheritedRelations;
     inheritedRelations = authoredProhibitionRelationContent(left, right, synsem, context, inheritedRelations);
     if (!selectedRight.head.dose?.actionBinding && inheritedRelations && inheritedRelations !== priorRelations &&
-        !inheritedRelations.instructionRelationMarkers?.includes(marker) &&
+        (inheritedRelations.instructionRelationMarkers?.indexOf(marker) ?? -1) === -1 &&
         equalStructuredValues(synsem.cont.coordinationMarker?.sourceRange, marker.sourceRange))
       synsem = { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
   }

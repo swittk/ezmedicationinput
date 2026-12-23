@@ -14281,7 +14281,7 @@ function localProcedurePhases(context: HpsgClauseContext, starts: LexicalBoundar
         const frames = sign.synsem.valence.instructionActions, directive = sign.synsem.valence.instructionDirectives?.[0];
         const frame = frames?.[0];
         return sign.type === "instruction-sign" && frames?.length === 1 &&
-          sign.synsem.valence.instructionDirectives?.length === 1 && directive?.frame === frame &&
+          sign.synsem.valence.instructionDirectives?.length === 1 && directive !== undefined && directive.frame === frame &&
           !!directive.explicit && !directive.dependent && !directive.complementRelation &&
           frame?.force === AdviceForce.Warning && frame.polarity === AdvicePolarity.Negate && !frame.modality &&
           !sign.synsem.head.dose && !sign.synsem.head.schedule && !sign.synsem.head.method &&
