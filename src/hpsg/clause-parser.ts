@@ -26013,23 +26013,23 @@ function retainsIndependentChoicePair(root: HpsgSign, first: HpsgSign, second: H
  * an unfilled temporal argument at the next independent measured Action.
  * A localized header may name the result, never introduce an alternative. */
 function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  if (!context.clinicalCache.explicitConjunction && !context.clinicalCache.interiorDelimiter &&
-      !CHOICE_HEADER_LEXICON.match(context, 0).length) return;
+  const initialHeader = context.clinicalCache.initialChoiceHeader;
+  if (!context.clinicalCache.explicitConjunction && !context.clinicalCache.interiorDelimiter && !initialHeader) return;
   let alternatives = 0;
   for (let i = 0; i < context.limit && alternatives < 2; i++)
     for (const { sign } of starts[i] ?? []) if (sign?.synsem.cont.coordinationMarker?.coordination === "disjunction" &&
         !sign.synsem.cont.coordinationMarker.implicit) { alternatives++; break; }
-  if (alternatives < 2) return;
+  if (!alternatives || alternatives < 2 && !initialHeader) return;
   const terminal = sole(starts[context.limit - 1], s => s.span.end === context.limit && terminalDelimiter(s));
   const stop = terminal?.span.start ?? context.limit, choices: HpsgSign[] = [], boundaries: HpsgSign[] = [];
   let start = 0, group: HpsgSign | undefined, alternative: HpsgSign | undefined, header: HpsgSign | undefined;
-  let argument: AdviceArgument | undefined, elidedAmount = false, labelledGroups = 0;
+  let argument: AdviceArgument | undefined, elidedAmount = false, labelledGroups = 0, independent = 0;
   let observed = 0;
   const positions: { amount: AdviceArgument; value: string }[] = [];
   for (let i = 0; i <= stop; i++) {
     if (i === start && !group && !alternative) {
       if (i === stop) return;
-      header = CHOICE_HEADER_LEXICON.match(context, i)[0];
+      header = i ? CHOICE_HEADER_LEXICON.match(context, i)[0] : initialHeader;
       if (header) { i = start = header.span.end; }
     }
     const edge = i === stop ? undefined : sole(starts[i], s => s.type === "connector-sign" &&
@@ -26056,21 +26056,25 @@ function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: Le
       start = edge.span.end;
       continue;
     }
-    if (closedExplicitChoice(group) !== group.span.start) return;
-    if (header) {
-      labelledGroups++;
-      group = registeredNativeDaughter(CHOICE_HEADER_RULE, { ...context, limit: group.span.end }, header, group);
-      if (!group) return;
-    }
-    // The local OR alone decides ownership. Joining complete groups below
-    // checks preservation against those original members, rather than
-    // separately nominating their Amount, Clock and branch a second time.
     const local = group.synsem.cont.utterance;
-    if (!local || local.members.length !== positions.length - observed) return;
-    for (const member of local.members) {
-      const source = positions[observed++];
-      if (member.synsem.head.dose?.actionBinding?.argument !== source.amount ||
-          member.synsem.head.schedule?.timeOfDay?.length !== 1 || member.synsem.head.schedule.timeOfDay[0] !== source.value) return;
+    if (local) {
+      if (closedExplicitChoice(group) !== group.span.start || local.members.length !== positions.length - observed) return;
+      for (const member of local.members) {
+        const source = positions[observed++];
+        if (member.synsem.head.dose?.actionBinding?.argument !== source.amount ||
+            member.synsem.head.schedule?.timeOfDay?.length !== 1 || member.synsem.head.schedule.timeOfDay[0] !== source.value) return;
+      }
+      if (header) {
+        group = registeredNativeDaughter(CHOICE_HEADER_RULE, { ...context, limit: group.span.end }, header, group);
+        if (!group) return;
+        labelledGroups++;
+      }
+    } else {
+      // An ordinary sibling is not a choice arm. Only the real measured
+      // product may stand alone; a heading cannot change its arity.
+      if (header || alternative || group !== operand || positions.length !== observed + 1) return;
+      independent++;
+      observed++;
     }
     choices.push(group);
     if (edge) boundaries.push(edge);
@@ -26081,8 +26085,8 @@ function independentlyMeasuredTimeChoices(context: HpsgClauseContext, starts: Le
   // Only an actually elided Amount needs its Time tied back to a
   // preceding measured head. Fully independent Actions retain their
   // original association unless each choice has an explicit header.
-  if (choices.length < 2 || choices.length !== boundaries.length + 1 ||
-      !elidedAmount && labelledGroups !== choices.length) return;
+  const explicit = labelledGroups && labelledGroups + independent === choices.length;
+  if (choices.length < 2 || choices.length !== boundaries.length + 1 || !explicit && (!elidedAmount || independent)) return;
   const root = foldGroundedSentencePrograms(context, choices, boundaries, true, terminal, "authored");
   return root && !root.warnings?.length ? root : undefined;
 }

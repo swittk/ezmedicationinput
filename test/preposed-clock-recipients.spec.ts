@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, calculateTotalUnits, importCanonicalCourse,
+  AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse,
   nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages, getMedicationInstructionAction
 } from "../src";
 
@@ -59,6 +59,17 @@ describe("preposed exact clocks and their recipients", () => {
           .toEqual([member.schedule!.recurrence!.clocks![0].slice(0, 5), "22:00"]);
         expect(calculateTotalUnits({ ...selected, dosage: order })).toMatchObject({ unit: "tab", totalUnits: 6 });
       }
+    }
+  });
+
+  it("consumes only the localized heading of the clock choice before an independent instruction", () => {
+    const source = orders("At 8 am or 8 pm, take 1 tablet daily. Take 2 tablets at 22:00.")[0];
+    for (const locale of ["en", "th"] as const) {
+      const label = formatSig(source, "long", { locale, realizationMode: "normalized" });
+      const cold = parseSig(label);
+      expect(cold.meta.leftoverText).toBeFalsy();
+      const rows = cold.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => [row.amounts?.[0]?.quantity?.value, !!row.choice])).toEqual([[1, true], [1, true], [2, false]]);
     }
   });
 
