@@ -50,3 +50,19 @@ it("qualifies a registered spelling only on actual original bytes and adjacent g
  const m=v.at(tokens,0)[0];expect(readMatched(p,m,{tokens,state:{input:"IF dizzy"}} as any,m).start).toBe(0);
  expect(()=>readMatched(p,m,{tokens,state:{input:"IF[dizzy"}} as any,m)).toThrow(/Ineligible/);
 });
+
+it("keeps authentic coextensive tokenizer expansion incidences on the nominating endpoint",()=>{
+ type T={start:number;end:number;opening?:{a:number;b:number};closing?:{a:number;b:number}};
+ const physical={first:"start",last:"end"};
+ const opening=locatedTokenRecord<T,{}>("start",["opening"],["a"],["b"],physical),closing=locatedTokenRecord<T,{}>("end",["closing"],["a"],["b"],physical);
+ const ts:T[]=[{start:0,end:1},{start:0,end:1,opening:{a:0,b:4}},{start:2,end:4},{start:2,end:4,closing:{a:0,b:4}}];
+ expect([opening.at(ts,1)?.start,opening.at(ts,1)?.end]).toEqual([1,3]);
+ expect([closing.at(ts,4)?.start,closing.at(ts,4)?.end]).toEqual([0,4]);
+});
+it("all original positive coordination headings and both paired-token orientations are source-work certified",async()=>{
+ const {certifiedCoordinationGrammar}=await import("../src/composition/grammar/coordination/certified");
+ for(const locale of ["en","th"]){const g=certifiedCoordinationGrammar.configured!.using({locale} as any);
+  const report=requireLexicalWork(g);
+  expect(report.ports.map(x=>x.work!.basis)).toEqual(["immutable-trie","indexed-original-endpoints","indexed-original-endpoints"]);
+ }
+});

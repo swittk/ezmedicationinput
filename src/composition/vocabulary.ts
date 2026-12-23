@@ -115,8 +115,13 @@ export function locatedTokenRecord<T,R>(orientation:"start"|"end",tokenPath:read
  const table=sourceFromEndpoint<T,R,undefined>(orientation,(tokens,i)=>{
    const row=ownData(tokens[orientation==="start"?i:i-1],path);if(row===undefined||row===null)return;
    const start=ownData(row,a),end=ownData(row,b);if(typeof start!=="number"||typeof end!=="number")return;
-   const index=coordinateIndex(tokens,coords),l=index.starts.get(start),r=index.ends.get(end);
-   if(l===undefined||r===undefined||r<=l||(orientation==="start"?l:r)!==i)return;
+   // Coextensive expanded original tokens are still distinct receipts.
+   // The token nominating this record fixes its own endpoint; at the far
+   // side the original tokenizer chooses the first matching physical extent.
+   const index=coordinateIndex(tokens,coords),firstEnd=index.ends.get(end);
+   const l=orientation==="start"?i:index.starts.get(start);
+   const r=orientation==="end"?i:firstEnd===undefined?undefined:Math.max(i+1,firstEnd);
+   if(l===undefined||r===undefined||r<=l)return;
    if(ownData(tokens[l],[coords.first])!==start||ownData(tokens[r-1],[coords.last])!==end)return;
    return {row:row as R,other:orientation==="start"?r:l};
  });

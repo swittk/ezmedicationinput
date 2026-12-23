@@ -1,6 +1,6 @@
-import {boundedPort,deriveBinary,deriveUnary,endingSource,oneOf,slot,fromLeft,literal,mappedLexical} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,fromLeft,literal,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,sourceRegion} from "../../kernel";
-import {firstPairSource,firstPair} from "./enclosures";
+import {firstPair,pair} from "./enclosures";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext as Context} from "../../source-context";
 import type {ControlMarker,CompositionProgram} from "../../domain";
@@ -8,27 +8,19 @@ import type {Token} from "../../../parser-state";
 import {hardBoundaryPort,positiveMeasuredTerm,completeCourse} from "../program/completion";
 import {punctuationPort} from "../program/terminal";
 import {connectivePort} from "../program/markers";
-import {originalMatch} from "../../original-source";
+import {literalSpelling} from "../../lexical-spelling";
 import {materialize,type Local} from "./realization";
-import {tokenBoundaryAtOrAfter} from "../../../lexer/lex";
+import {lexInput} from "../../../lexer/lex";
 import {resolveCourseLanguage} from "../../../localization-registry";
-import {inferMedicationLocale} from "../../../locale-detection";
+import type {ParseOptions} from "../../../types";
 
-const prefixes=new WeakMap<Context,string>();
-const headingSource=endingSource<Token,string,Context>((tokens,end,c)=>{
- let prefix=prefixes.get(c);if(prefix===undefined){prefix=resolveCourseLanguage(c.options?.locale??inferMedicationLocale(c.state.input),c.options?.i18n).choicePrefix.trim().toLowerCase();prefixes.set(c,prefix);}
- if(!prefix)return;const e=tokens[end-1].sourceEnd,start=e-prefix.length;if(start<0||c.state.input.slice(start,e).toLowerCase()!==prefix)return;
- const i=tokenBoundaryAtOrAfter(tokens,"sourceStart",start);if(i<end&&tokens[i].sourceStart===start)return {row:prefix,start:i};
-});
-const heading=boundedPort<{},string>("coordinate.original-choice-heading",{},mappedLexical(headingSource,m=>({facet:{},value:m.row}),{source:"match"}));
-type Enclosure=NonNullable<Token["closingParenthesis"]>;
-// The lexer's actual pair is an original source fact even when its opener
-// was moved by locale expansion. Multiple pairs may start on the same term.
-const pairSource=endingSource<Token,Enclosure,Context>((tokens,end,c)=>{
- const pair=tokens[end-1].closingParenthesis;if(!pair||pair.end!==tokens[end-1].sourceEnd)return;
- const start=tokenBoundaryAtOrAfter(tokens,"sourceStart",pair.start);if(start<end&&tokens[start].sourceStart===pair.start)return {row:pair,start};
-});
-const pair=boundedPort<{},Enclosure>("coordinate.original-enclosure",{},mappedLexical(pairSource,m=>({facet:{},value:m.row}),{source:"match"}));
+function originalHeading(options?:ParseOptions){
+ const label=resolveCourseLanguage(options?.locale??"en",options?.i18n).choicePrefix.trim();
+ const words=lexInput(label,options).map(t=>t.lower);
+ const table=lexicalVocabulary<{label:string;words:readonly string[]},Token>(label&&words.length?[{label,words}]:[],r=>r.words,tokenText<Token>("lower"));
+ return boundedPort<{},string>("coordinate.original-choice-heading",{},declaredLexical(table,{},lexRead("row","label"),{
+   spelling:literalSpelling({mode:"literal",text:["label"],caseFold:true})}));
+}
 const bit=oneOf(true,false);type Requirements={readonly needsChoice:boolean};
 const region=sourceRegion(hardBoundaryPort,firstPair,pair),scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
 const operand=boundedPort<{},Local>("coordinate.positive-operand",{});
@@ -38,7 +30,9 @@ const joined=boundedPort<Requirements,Local>("coordinate.positive-group",{needsC
 const transport=(f:Requirements,x:{value:Local})=>x.value;
 const base=(p:CompositionProgram):Local=>({expr:p});
 const punctuation=(t:Token):ControlMarker=>({kind:"boundary",sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
-export const certifiedCoordinationGrammar:GrammarFamily={
+function installedCoordination(options?:ParseOptions):GrammarFamily{
+ const heading=originalHeading(options);
+ return {configured:{byLocale:true,catalogKeys:["i18n"],using:installedCoordination},
  lexicalPorts:[heading,pair,firstPair],
  phraseRules:[
   deriveUnary({id:"coordinate.measured-operand",input:positiveMeasuredTerm,out:operand,assign:{},selectedInputs:"left",realize:(_f,m)=>base(m.value)}),
@@ -57,4 +51,5 @@ export const certifiedCoordinationGrammar:GrammarFamily={
   deriveBinary({id:"coordinate.measured-recipient",left:marked,right:operand,out:joined,...scope,
    assign:{needsChoice:fromLeft("needsChoice")},selectedInputs:"both",realize:(_f,l,r)=>({expr:{left:l.value.local.expr,marker:l.value.operator,right:r.value.expr}})}),
   deriveUnary({id:"coordinate.discharge",input:joined,out:completeCourse,...scope,requires:[is(slot(joined,"needsChoice"),false)],assign:{},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)})
- ]};
+ ]};}
+export const certifiedCoordinationGrammar=installedCoordination();
