@@ -4,7 +4,7 @@ import type {GrammarFamily} from "../../family";
 import type {Source} from "../action/terms";
 import {bareMeasure} from "../action/certified-ports";
 import {punctuationPort} from "../program/terminal";
-import {DURATION_LEAD_TOKENS,OCCURRENCE_COUNT_WORDS,OCCURRENCE_CAP_PERIOD_PHRASES,FREQUENCY_ADVERB_UNITS_DATA,MAXIMUM_COUNT_LEAD_SEQUENCES,MAXIMUM_PERIOD_PREPOSITIONS} from "../../../hpsg/lexical-classes";
+import {DURATION_LEAD_TOKENS,OCCURRENCE_COUNT_WORDS,SINGLE_OCCURRENCE_PHRASES,OCCURRENCE_CAP_PERIOD_PHRASES,FREQUENCY_ADVERB_UNITS_DATA,MAXIMUM_COUNT_LEAD_SEQUENCES,MAXIMUM_PERIOD_PREPOSITIONS} from "../../../hpsg/lexical-classes";
 import {COUNT_MARKER_TOKENS,mapFrequencyAdverb} from "../../../hpsg/timing-lexicon";
 import vocab from "../../../hpsg/lexical-classes.json";
 import type {Token} from "../../../parser-state";
@@ -13,6 +13,7 @@ import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import type {TimingAtom} from "./intersection";
 import {timeSlots,type TimeValue} from "./values";
 import {originalTimeWord} from "./word-ports";
+import {THAI_PHRASES} from "../../../lexer/locales/th-lexical-tables";
 
 type Mode="for"|"total"|"upper";
 type Sort="duration"|"visits"|"amount";
@@ -27,6 +28,13 @@ for(const s of vocab.occurrenceTotalHeads)words.push({mode:"total",words:[s]});
 for(const s of MAXIMUM_COUNT_LEAD_SEQUENCES){words.push({mode:"upper",words:s});
  // The source lexer keeps a heading's terminal colon on the same word.
  words.push({mode:"upper",words:[...s.slice(0,-1),s[s.length-1]+":"]});}
+// These are explicit single-treatment forms, not the open numerator in
+// "once daily". Read the registered original phrase, including a reconstructed
+// physical Thai lexeme whose spelling otherwise collapses to the numerator.
+const singlePhrases:readonly (readonly string[])[]=[...SINGLE_OCCURRENCE_PHRASES,
+ ...THAI_PHRASES.filter(p=>p.canonical==="once").map(p=>[p.parts.join("")])];
+const singleVisit=originalTimeWord<Record<never,never>,Source,readonly string[]>("bound.single-treatment",{},
+ lexicalVocabulary(singlePhrases,r=>r,tokenText<Token>("lower")),{},(_r,s)=>s).port;
 const headSource=originalTimeWord<{mode:Mode},Source,Header>("bound.original-operator",{mode:modes},
  lexicalVocabulary<Header,Token>(words,r=>r.words,tokenText<Token>("canonical","lower")),{mode:lexRead("row","mode")},(_row,s)=>s).port;
 const nounSource=originalTimeWord<Record<never,never>,Source,string>("bound.original-visit-classifier",{},
@@ -58,7 +66,9 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
  number:Port<Precision & {readonly integer:boolean},{readonly n:number;readonly high?:number;readonly source:Source}>,
  unit:Port<{readonly original:true},{readonly unit:FhirPeriodUnit;readonly source:Source}>,
  duration:Port<Precision,TimeValue>):GrammarFamily{
- return {lexicalPorts:[headSource,nounSource,perSource,perWord],phraseRules:[
+ return {lexicalPorts:[headSource,nounSource,perSource,perWord,singleVisit],phraseRules:[
+  deriveUnary({id:"bound.stated-single-occurrence",input:singleVisit,out,assign:{kind:literal("count")},selectedInputs:"left",
+   realize:(_f,t)=>receipt(t.value,{n:1,unit:"1",source:t.value},{count:1},{quantity:{value:1,unit:"1"}})}),
   deriveUnary({id:"bound.bare-operator",input:headSource,out:header,assign:{mode:fromLeft("mode")},selectedInputs:"left",realize:(_f,h)=>h.value}),
   deriveBinary({id:"bound.introduced-upper",left:headSource,right:headSource,out:header,leftRequires:[isOneOf(slot(headSource,"mode"),"for","total")],
    rightRequires:[is(slot(headSource,"mode"),"upper")],assign:{mode:literal("upper")},selectedInputs:"both",realize:(_f,l,r)=>through(l.value,r.value)}),

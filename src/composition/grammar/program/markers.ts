@@ -1,7 +1,7 @@
 import {requiresComplement} from "../../kernel";
 import {boundedPort,lexicalVocabulary,tokenText,oneOf,declaredLexical,lexRead,lexCase,lexConst,deriveUnary,deriveBinary,fromLeft,fromRight,slot} from "../../bounded";
 import {sourceOccurrence} from "../../original-source";
-import {isOneOf} from "../../kernel";
+import {is,isOneOf} from "../../kernel";
 import {punctuationPort} from "./terminal";
 import type {ControlMarker} from "../../domain";
 import {lexWindow} from "../../lexical-equations";
@@ -35,6 +35,11 @@ export const connectiveGrammar:GrammarFamily={
   deriveUnary({id:"connective.bare",input:original,out:connectivePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveBinary({id:"connective.punctuated",left:punctuationPort,right:original,out:connectivePort,
    leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma")],assign:{kind:fromRight("kind")},
-   selectedInputs:"right",realize:(_f,_p,c)=>c.value})
+   selectedInputs:"right",realize:(_f,_p,c)=>c.value}),
+  // A real sentence stop can introduce an overt successor, not turn a bare
+  // conjunction or disjunction after punctuation into a durable phase.
+  deriveBinary({id:"connective.sentence-initial-successor",left:punctuationPort,right:original,out:connectivePort,
+   leftRequires:[is(slot(punctuationPort,"kind"),"sentence")],rightRequires:[is(slot(original,"kind"),"then")],
+   assign:{kind:fromRight("kind")},selectedInputs:"right",realize:(_f,_p,c)=>c.value})
  ]
 };

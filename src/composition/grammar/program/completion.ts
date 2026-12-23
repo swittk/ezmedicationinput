@@ -1,25 +1,30 @@
-import {boundedPort,deriveBinary,deriveUnary,slot} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,oneOf,literal,fromLeft,fromRight,slot} from "../../bounded";
 import type {CompositionProgram,CompositionMember} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import {is,type Port} from "../../kernel";
 import type {Token} from "../../../parser-state";
-import {appendGroup} from "./sequence";
+import {appendAtPhase} from "./sequence";
 import {hardBoundaryPort,punctuationRules,punctuationSources} from "./terminal";
 export {hardBoundaryPort} from "./terminal";
 
 type Sealed = Record<never,never>;
 // No hidden clinical owner or list is readable from a completed phrase.
 // Families with a complete local course may return that same deferred term.
-export const completeCourse = boundedPort<Sealed,CompositionProgram>("program.complete-course",{});
+type Tail={readonly positiveTail:boolean};
+const tail={positiveTail:oneOf(false,true)};
+export const completeCourse = boundedPort<Tail,CompositionProgram>("program.complete-course",tail);
+/** A sealed local regimen, whether a single real administration or a completed
+ * coordinated group. A surrounding sequence never picks one of its branches. */
+export const positiveLocalTerm=boundedPort<Sealed,CompositionProgram>("program.positive-local-term",{});
 export const positiveMeasuredTerm=boundedPort<Sealed,CompositionProgram>("program.selected-positive-administration",{});
 export const completedUtterance = boundedPort<Sealed,CompositionProgram>("program.utterance",{});
-const body = boundedPort<Sealed,CompositionProgram>("program.body",{});
+export const courseBody = boundedPort<Tail,CompositionProgram>("program.body",tail);
 const pending = boundedPort<Sealed,{previous:CompositionProgram;marker:Token}>("program.boundary",{});
 
 /** A typed output bridge for any registered family that has already selected
  * a complete clinical member. It may not examine its deferred semantics. */
 export function publishMember<I extends object>(input:Port<I,CompositionMember>){
-  return deriveUnary({id:"program.publish/"+input.id,input,out:completeCourse,assign:{},
+  return deriveUnary({id:"program.publish/"+input.id,input,out:completeCourse,assign:{positiveTail:literal(false)},
     selectedInputs:"left",realize:(_facet,m)=>({key:m.value.key,members:[m.value],links:[]})});
 }
 
@@ -32,16 +37,17 @@ export function publishMeasuredMember<I extends object>(input:Port<I,Composition
 export const completionGrammar:GrammarFamily={
   lexicalPorts:punctuationSources,
   phraseRules:[...punctuationRules,
-    deriveUnary({id:"program.complete-measured",input:positiveMeasuredTerm,out:completeCourse,assign:{},selectedInputs:"left",realize:(_f,m)=>m.value}),
+    deriveUnary({id:"program.complete-measured",input:positiveMeasuredTerm,out:positiveLocalTerm,assign:{},selectedInputs:"left",realize:(_f,m)=>m.value}),
+    deriveUnary({id:"program.positive-local-completion",input:positiveLocalTerm,out:completeCourse,assign:{positiveTail:literal(true)},selectedInputs:"left",realize:(_f,p)=>p.value}),
     // The root spine begins at input start. Its local daughters are available
-    // at every true position. Growing histories have no live slots.
-    deriveUnary({id:"program.start",input:completeCourse,out:body,atStart:true,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
-    deriveBinary({id:"program.boundary",left:body,right:hardBoundaryPort,out:pending,assign:{},
+    // at every true position. A succeeding Then sees only whether the last complete term is a positive regimen.
+    deriveUnary({id:"program.start",input:completeCourse,out:courseBody,atStart:true,assign:{positiveTail:fromLeft("positiveTail")},selectedInputs:"left",realize:(_f,p)=>p.value}),
+    deriveBinary({id:"program.boundary",left:courseBody,right:hardBoundaryPort,out:pending,assign:{},
       selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
-    deriveBinary({id:"program.independent",left:pending,right:completeCourse,out:body,assign:{},
-      selectedInputs:"both",realize:(_f,p,g)=>{const {previous,marker}=p.value;return appendGroup(previous,g.value,{kind:"independent",implicit:true,
-        sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker]);}}),
-    deriveUnary({id:"program.complete",input:body,out:completedUtterance,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
-    deriveBinary({id:"program.final-punctuation",left:body,right:hardBoundaryPort,out:completedUtterance,rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value})
+    deriveBinary({id:"program.independent",left:pending,right:completeCourse,out:courseBody,assign:{positiveTail:fromRight("positiveTail")},
+      selectedInputs:"both",realize:(_f,p,g)=>{const {previous,marker}=p.value;return appendAtPhase(previous,g.value,{kind:"independent",implicit:true,
+        sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker],true);}}),
+    deriveUnary({id:"program.complete",input:courseBody,out:completedUtterance,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
+    deriveBinary({id:"program.final-punctuation",left:courseBody,right:hardBoundaryPort,out:completedUtterance,rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value})
   ]
 };

@@ -5,6 +5,7 @@ import type { HpsgUtteranceLink } from "../../../hpsg/utterance-model";
 interface Tail {
   readonly previous: CompositionProgram;
   readonly group:CompositionProgram;
+  readonly markerKey:SemanticKey;
   readonly edge: HpsgUtteranceLink;
   readonly count: number;
 }
@@ -12,8 +13,9 @@ const tails = new WeakMap<CompositionProgram, Tail>();
 
 /** The chart extends this family in constant space per appended member.
  * Materialize only when a consumer actually reads the selected program. */
+export function terminalGroup(program:CompositionProgram):CompositionProgram { return tails.get(program)?.group??program; }
 export function lastProgramMember(program: CompositionProgram): CompositionMember {
-  const group=tails.get(program)?.group??program;return group.members[group.members.length-1];
+  const group=terminalGroup(program);return group.members[group.members.length-1];
 }
 export function appendMember(previous: CompositionProgram, member: CompositionMember, link: Omit<HpsgUtteranceLink,"from"|"to">, markerKey: SemanticKey): CompositionProgram {
   return appendGroup(previous,{key:member.key,members:[member],links:[]},link,markerKey);
@@ -22,7 +24,7 @@ export function appendMember(previous: CompositionProgram, member: CompositionMe
 export function appendGroup(previous:CompositionProgram, group:CompositionProgram, link: Omit<HpsgUtteranceLink,"from"|"to">, markerKey: SemanticKey): CompositionProgram {
   const count = tails.get(previous)?.count ?? previous.members.length;
   const edge: HpsgUtteranceLink = {...link, from:count-1, to:count};
-  const tail = {previous, group, edge, count:count+group.members.length};
+  const tail = {previous, group, edge, markerKey, count:count+group.members.length};
   let flat: {members:CompositionMember[];links:HpsgUtteranceLink[]} | undefined;
   function materialize() {
     if (flat) return flat;
@@ -47,4 +49,24 @@ export function appendGroup(previous:CompositionProgram, group:CompositionProgra
   };
   tails.set(result,tail);
   return result;
+}
+
+/** Ordinals decorate the selected realization, never chart admission. A
+ * complete selected right group keeps its own internal order, links, amounts
+ * and alternative identities; this operation never traverses the left history. */
+export function appendAtPhase(previous:CompositionProgram,group:CompositionProgram,
+ link:Omit<HpsgUtteranceLink,"from"|"to">,markerKey:SemanticKey,advance:boolean):CompositionProgram {
+  const offset=(lastProgramMember(previous)?.phase??0)+(advance?1:0);
+  if(!offset)return appendGroup(previous,group,link,markerKey);
+  const members:CompositionMember[]=[];for(const m of group.members)members.push({...m,phase:(m.phase??0)+offset});
+  return appendGroup(previous,{key:group.key,members,links:group.links},link,markerKey);
+}
+
+
+/** A selected terminal relation may refine its one earlier operand without
+ * materializing or changing any other predecessor or branch. */
+export function replaceTerminalUnit(program:CompositionProgram,m:CompositionMember):CompositionProgram{
+  const group={key:m.key,members:[m],links:[]};
+  const tail=tails.get(program);
+  return tail?appendGroup(tail.previous,group,tail.edge,tail.markerKey):group;
 }

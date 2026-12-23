@@ -1,0 +1,71 @@
+import {boundedPort,deriveBinary,literal,slot} from "../../bounded";
+import {is} from "../../kernel";
+import {courseBody,positiveLocalTerm} from "../program/completion";
+import {connectivePort} from "../program/markers";
+import {appendAtPhase,terminalGroup,replaceTerminalUnit} from "../program/sequence";
+import {DOSE_TARGET_DAYPART_CLOCK_RANGES} from "../../../timing-period";
+import {EventTiming} from "../../../types";
+import {timeSlots,TimeSlot} from "./values";
+import type {CompositionMember,CompositionProgram,ControlMarker} from "../../domain";
+/** A pair of selected, independently authored ordinary day positions can order
+ * visits within the day. An elapsed course, cap, calendar, PRN or relative
+ * onset is not a routine position. A weekday, inferred clock or another
+ * branch may not be mined for a guessed position. This equation changes
+ * selected link geometry only: admission and the next positive-tail
+ * obligation are identical whichever way the ordered positions realize. */
+function ordinaryPosition(m:CompositionMember){
+ const owner=m.administration?.owner,s=m.synsem.head.schedule;
+ if(!owner||!s||m.choice||m.synsem.valence.prn||m.synsem.cont.regimenAdjustment||
+    timeSlots(s)&~(TimeSlot.Clock|TimeSlot.Anchor|TimeSlot.Cadence)||
+    s.activityTiming?.length||s.offset!==undefined||s.offsetMin!==undefined||s.offsetMax!==undefined)return;
+ const clocks=s.timeOfDay,events=s.when;
+ if(!!clocks?.length===!!events?.length)return;
+ const clockProof=new Set<string>(),eventProof=new Set<EventTiming>();
+ for(const c of m.synsem.valence.temporal?.constraints??[])if(c.owner===owner&&c.selectedScope==="administration"){
+  for(const k of c.value.timeOfDay??[])clockProof.add(k);
+  for(const k of c.value.when??[])eventProof.add(k);
+ }
+ const cadence=!!(timeSlots(s)&TimeSlot.Cadence);
+ if(clocks?.length){let first=clocks[0],last=first;for(const c of clocks){
+  if(!clockProof.has(c))return;if(c<first)first=c;if(c>last)last=c;
+ }return {first,last,clockCount:clocks.length,cadence};}
+ if(events?.length){const seen=new Set<EventTiming>();for(const e of events){
+  if(e===EventTiming.Immediate||!eventProof.has(e))return;seen.add(e);
+ }return {events:seen,cadence};}
+}
+function intraday(a:NonNullable<ReturnType<typeof ordinaryPosition>>,b:NonNullable<ReturnType<typeof ordinaryPosition>>):boolean{
+ if(a.last&&b.first)return a.last<b.first;
+ if(a.events&&b.events){for(const e of a.events)if(b.events.has(e))return false;return true;}
+ const days=a.events??b.events!,clock=a.last??b.first!,hour=Number(clock.slice(0,2));
+ for(const e of days){const range=DOSE_TARGET_DAYPART_CLOCK_RANGES.get(e);
+  if(!range||range.startHour>=range.endHour||(a.last?hour>=range.startHour:hour<range.endHour))return false;
+ }return true;
+}
+function selectedStep(previous:CompositionProgram,group:CompositionProgram,marker:ControlMarker){
+ const priorGroup=terminalGroup(previous),a=priorGroup.members.length===1?priorGroup.members[0]:undefined,
+  b=group.members.length===1?group.members[0]:undefined;
+ const x=a&&ordinaryPosition(a),y=b&&ordinaryPosition(b);
+ const within=!!x&&!!y&&intraday(x,y);
+ // An overt successor outside the previous ordinary day can consume a
+ // single unbounded original Clock once. A written recurrence or cap, an
+ // ambiguity between alternatives, or a care step cannot provide this count.
+ if(!within&&x?.clockCount===1&&!x.cadence&&y&&a){
+  const s=a.synsem;previous=replaceTerminalUnit(previous,{...a,key:[a,marker,"consumed-point"],synsem:{...s,head:{...s.head,schedule:{...s.head.schedule,count:1}}}});
+ }
+ return appendAtPhase(previous,group,{kind:"sequence",...(!within?{phaseBoundary:true}:{}),sourceRange:marker.sourceRange},marker.key,!within);
+}
+/** A closed positive regimen plus authored Then expects a new complete positive
+ * regimen. No amount, clock or nominal suffix may stand in for a complete
+ * participant, and no earlier sibling is available as a fallback antecedent.
+ * This is the same anchored course spine as ordinary independent membership.
+ * At most one live yes/no per end, with zero historic offsets in admission. */
+const open=boundedPort<{}, {previous:CompositionProgram;marker:ControlMarker}>("phase.positive-predecessor",{});
+export const positivePhaseRules=[
+ deriveBinary({id:"phase.overt-transition",left:courseBody,right:connectivePort,out:open,atStart:true,
+  leftRequires:[is(slot(courseBody,"positiveTail"),true)],rightRequires:[is(slot(connectivePort,"kind"),"then")],
+  assign:{},selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
+ deriveBinary({id:"phase.positive-successor",left:open,right:positiveLocalTerm,out:courseBody,atStart:true,
+  assign:{positiveTail:literal(true)},selectedInputs:"both",realize:(_f,p,g)=>{
+   const {previous,marker}=p.value;
+   return selectedStep(previous,g.value,marker);}})
+];

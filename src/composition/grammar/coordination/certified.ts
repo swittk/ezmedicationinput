@@ -7,7 +7,7 @@ import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext as Context} from "../../source-context";
 import type {ControlMarker,CompositionProgram} from "../../domain";
 import type {Token} from "../../../parser-state";
-import {hardBoundaryPort,positiveMeasuredTerm,completeCourse} from "../program/completion";
+import {hardBoundaryPort,positiveMeasuredTerm,positiveLocalTerm} from "../program/completion";
 import {punctuationPort} from "../program/terminal";
 import {connectivePort} from "../program/markers";
 import {literalSpelling} from "../../lexical-spelling";
@@ -52,6 +52,6 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
    assign:{needsChoice:fromLeft("needsChoice")},selectedInputs:"both",realize:(_f,l,r)=>({local:l.value,operator:punctuation(r.value)})}),
   deriveBinary({id:"coordinate.measured-recipient",left:marked,right:operand,out:joined,...scope,
    assign:{needsChoice:fromLeft("needsChoice")},selectedInputs:"both",realize:(_f,l,r)=>({expr:{left:l.value.local.expr,marker:l.value.operator,right:r.value.expr}})}),
-  deriveUnary({id:"coordinate.discharge",input:joined,out:completeCourse,...scope,requires:[is(slot(joined,"needsChoice"),false)],assign:{},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)})
+  deriveUnary({id:"coordinate.discharge",input:joined,out:positiveLocalTerm,...scope,requires:[is(slot(joined,"needsChoice"),false)],assign:{},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)})
  ]};}
 export const certifiedCoordinationGrammar=installedCoordination();
