@@ -26,6 +26,26 @@ describe("current primary and retained opaque advice coverage", () => {
     }
   });
 
+  it("keeps independently rendered wording even when every original action is typed", () => {
+    const text = "Directions from the clinic card";
+    for (const [source, lemma] of [
+      ["Do not crush", "crush"], ["Wash hands", "wash"], ["Call the clinic", "call"],
+      ["If pregnant, consult your doctor", "consult"], ["ห้ามบด", "crush"], ["ล้างมือ", "wash"]
+    ]) {
+      const parsed = parseSig(source, { i18n: { formatLong: () => text } });
+      expect(parsed.longText).toBe(text);
+      for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const course = importCanonicalCourse(input);
+        expect(course.stages.flatMap(stage => stage.administrations)
+          .flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
+          .some(action => action.predicate.lemma === lemma)).toBe(true);
+        const rendered = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(rendered.split(text)).toHaveLength(2);
+      }
+    }
+  });
+
   it("retains custom parser wording beside the partial graph and unknown advice", () => {
     const text = "Swallow according to the clinic card";
     const parsed = parseSig(source, { i18n: { formatLong: () => text } });

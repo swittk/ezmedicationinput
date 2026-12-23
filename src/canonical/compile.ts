@@ -345,8 +345,7 @@ export function administrationFromClause(
       !administrationHasAmountFacts(administration)))
     administration.provenance = {
       format: "syntax", data: {},
-      sourceTextAgreed: nativeDefaultText || unresolvedLimits !== undefined ||
-        clause.instructionGraph?.coverage?.complete === true
+      sourceTextAgreed: nativeDefaultText || unresolvedLimits !== undefined
     };
   const cadenceProof = derivedTimingCode(s?.cadenceCodeDerived, administration.schedule?.code, recurrence);
   if (cadenceProof) {
