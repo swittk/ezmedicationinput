@@ -1639,6 +1639,12 @@
     "or",
     "หรือ"
   ],
+  "relativeOccurrenceOperators": [
+    {"forms":["later","each","time"],"direction":1,"preposed":false},
+    {"forms":["earlier","each","time"],"direction":-1,"preposed":false},
+    {"forms":["ช้า","กว่า","same-time","แต่ละ","times"],"direction":1,"preposed":true},
+    {"forms":["เร็ว","กว่า","same-time","แต่ละ","times"],"direction":-1,"preposed":true}
+  ],
   "singleOccurrencePhrases": [
     [
       "once",

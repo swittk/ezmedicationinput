@@ -1,10 +1,11 @@
+import { offsetPorts, offsetLexicalReceipts } from "./position-offset";
 import { calendarDatePort, calendarLexicalReceipts } from "./calendar";
 import { lexeme, type Lexeme } from "../../kernel";
 import type { CompositionSourceContext } from "../../source-context";
 import { exactCountCardinalValue, maximumCountLeadAt, maximumCountValueIndex, maximumDosePeriodAt } from "../../../hpsg/occurrence-quantity-lexicon";
 import type { HpsgScheduleFeature } from "../../../hpsg/signature";
 import { CLOCK_LEAD_TOKENS, EVENT_PREPOSITIONS, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, clinicalDurationAt,
-  MAXIMUM_COUNT_LEAD_FIRST_TOKENS, OCCURRENCE_COUNT_WORDS, TIMING_ANAPHORA_PHRASES, matchesTimingAnaphora, weeklyWeekdayFromSurface } from "../../../hpsg/lexical-classes";
+  SINGLE_OCCURRENCE_PHRASES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, OCCURRENCE_COUNT_WORDS, TIMING_ANAPHORA_PHRASES, matchesTimingAnaphora, weeklyWeekdayFromSurface } from "../../../hpsg/lexical-classes";
 import { EVERY_INTERVAL_TOKENS, FREQUENCY_TIMES_WORDS, FREQUENCY_SIMPLE_WORDS, COUNT_MARKER_TOKENS, weekdayComplementNominalEnd, mapFrequencyAdverb, buildPeriodScheduleFeature } from "../../../hpsg/timing-lexicon";
 import { getDayOfWeekMeaning } from "../../../lexer/meaning";
 import { TIMING_ABBREVIATIONS, WORD_FREQUENCIES } from "../../../maps";
@@ -15,12 +16,12 @@ import { TimeSlot,timeSlots,type TimeValue } from "./values";
 import { timeAtomPort,positionMarkerPort,countIntroduction,type PositionMarker } from "./productions";
 import { directDoseUnitAfter } from "../../../hpsg/quantity-lexicon";
 
-export const temporalLexicalPorts=[timeAtomPort,positionMarkerPort,calendarDatePort,countIntroduction];
-type Receipt=Lexeme<{readonly source:object;readonly range:{start:number;end:number}}>|Lexeme<TimeValue>|Lexeme<PositionMarker>|ReturnType<typeof calendarLexicalReceipts>[number];
+export const temporalLexicalPorts=[timeAtomPort,positionMarkerPort,calendarDatePort,countIntroduction,...offsetPorts];
+type Receipt=ReturnType<typeof offsetLexicalReceipts>[number]|Lexeme<{readonly source:object;readonly range:{start:number;end:number}}>|Lexeme<TimeValue>|Lexeme<PositionMarker>|ReturnType<typeof calendarLexicalReceipts>[number];
 /** Publish only a local vocabulary reading: the registered lexical pack,
  * dates, numbers and units. No action candidate lookup or whole-clause grammar. */
 export function temporalLexicalReceipts(c:CompositionSourceContext):Receipt[] {
-  const out:Receipt[]=calendarLexicalReceipts(c), {tokens,limit}=c;
+  const out:Receipt[]=[...calendarLexicalReceipts(c),...offsetLexicalReceipts(c)], {tokens,limit}=c;
   const words=tokens.map(normalizeTokenLower);
   for(let i=0;i<limit;i++){
     const first=tokens[i],w=words[i],next=words[i+1],follow=words[i+2], pos=first.sourceStart;
@@ -54,6 +55,9 @@ export function temporalLexicalReceipts(c:CompositionSourceContext):Receipt[] {
       emit(i+1,"abbreviation",{frequency,frequencyMax,period,periodMax,periodUnit,when:when?.slice(),timingCode:code},when?.length===1?w:undefined);
     }
     const simple=FREQUENCY_SIMPLE_WORDS[w], wf=WORD_FREQUENCIES[w], unit=mapFrequencyAdverb(w);
+    if(simple===1 && !mapFrequencyAdverb(next))emit(i+1,"once",{count:1});
+    for(const phrase of SINGLE_OCCURRENCE_PHRASES)if(phrase[0]===w && phrase.length<=limit-i &&
+      phrase.every((part,j)=>part===words[i+j]))emit(i+phrase.length,"single-occurrence",{count:1});
     if(wf&&!timing)emit(i+1,"frequency",{frequency:wf.frequency,period:1,periodUnit:wf.periodUnit});
     if(simple&&next){
       const per=mapFrequencyAdverb(next);

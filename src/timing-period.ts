@@ -122,3 +122,15 @@ export function compactIntervalParts(surface: string): {
   } : undefined;
 }
 
+
+export function fixedIntervalMinutes(value: number, unit: FhirPeriodUnit): number | undefined {
+  const factor = unit === FhirPeriodUnit.Second ? 1 / 60
+    : unit === FhirPeriodUnit.Minute ? 1
+    : unit === FhirPeriodUnit.Hour ? 60
+    : unit === FhirPeriodUnit.Day ? 24 * 60
+    : unit === FhirPeriodUnit.Week ? 7 * 24 * 60
+    : undefined;
+  if (factor === undefined || !Number.isFinite(value) || value <= 0) return undefined;
+  return Math.round(value * factor * 1_000_000) / 1_000_000;
+}
+

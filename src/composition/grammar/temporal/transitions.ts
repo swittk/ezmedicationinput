@@ -1,9 +1,10 @@
+import { fixedIntervalMinutes } from "../../../timing-period";
 import { elapsedPoint } from "./recurrence";
 import { binary, factoredPort, port, unary, type RegisteredRule } from "../../kernel";
 import { markerPort, memberPort, programPort, keyParts, type ControlMarker, type CompositionMember, type CompositionProgram } from "../../domain";
 import type { HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature } from "../../../hpsg/signature";
 import { appendMember, lastProgramMember } from "../program/sequence";
-import { FhirDayOfWeek, type AdviceFrame } from "../../../types";
+import { EventTiming, FhirDayOfWeek, type AdviceFrame } from "../../../types";
 
 interface Transition { readonly before: CompositionProgram; readonly marker: ControlMarker }
 interface BoundTransition extends Transition { readonly repeat?: AdviceFrame }
@@ -23,12 +24,13 @@ interface Binding {
   readonly events?: HpsgScheduleFeature["when"];
   readonly days?: HpsgScheduleFeature["dayOfWeek"];
   readonly activity?: HpsgScheduleFeature["activityTiming"];
+  readonly delayMinutes?:number;
   readonly offset?: number;
   readonly offsetMin?: number;
   readonly offsetMax?: number;
 }
 const binding=factoredPort<Binding,BoundTransition>("phase.binding",{member:true,dose:true,method:true,route:true,
-  timeOwner:true,clocks:true,events:true,days:true,activity:true,offset:true,offsetMin:true,offsetMax:true});
+  timeOwner:true,delayMinutes:true,clocks:true,events:true,days:true,activity:true,offset:true,offsetMin:true,offsetMax:true});
 
 function selectedSlots(prior:CompositionMember, member:CompositionMember):Binding|undefined {
   const {head,valence}=member.synsem, from=prior.synsem.head;
@@ -37,6 +39,14 @@ function selectedSlots(prior:CompositionMember, member:CompositionMember):Bindin
   // the prescription before a timed Wash or to turn an upper limit into doses.
   if(!prior.administration || head.schedule && elapsedPoint(head.schedule) && (head.schedule.countMax!==undefined || !!head.schedule.occurrenceCap || from.schedule?.countMax!==undefined || !!from.schedule?.occurrenceCap)) return;
   const ref=head.schedule?.timingReference, prev=from.schedule;
+  const dt=head.schedule?.relativeAdministrationInterval;
+  if(dt && head.schedule && elapsedPoint(head.schedule) && prev?.when?.length===1 && prev.when[0]===EventTiming.Immediate &&
+    !prev.timeOfDay?.length && !prev.dayOfWeek?.length && !prev.period && !prior.choice && !member.choice &&
+    !prior.synsem.valence.prn && !valence.prn && !prior.synsem.cont.scopedAdministrations?.length &&
+    !prior.synsem.valence.unresolvedFollowUpAmount && !prior.synsem.valence.instructionWithholding?.length) {
+    const minutes=fixedIntervalMinutes(dt.value,dt.unit);
+    if(minutes!==undefined)slots={...slots,timeOwner:prior.administration.owner,delayMinutes:minutes};
+  }
   if(ref && !prior.choice && prev){
     const owner=prior.synsem.valence.instructionActions?.[0] ?? from.dose?.actionBinding?.frame;
     if(ref==="previous-weekday-complement" && prev.dayOfWeek?.length && !head.schedule?.dayOfWeek?.length)
@@ -65,7 +75,7 @@ const week=(Object.keys(FhirDayOfWeek) as (keyof typeof FhirDayOfWeek)[]).map(k=
 function bindSelected(b:Binding):CompositionMember{
   const {member}=b,{head,valence}=member.synsem;
   const r=head.schedule;
-  let next=r;
+  let next=b.delayMinutes===undefined || !r ? r : {...r,administrationOffsetMinutes:b.delayMinutes,count:1};
   if(r?.timingReference==="previous-weekday-complement" && b.days?.length){
     const excluded=new Set(b.days), days=week.filter(day=>!excluded.has(day));
     if(days.length) next={...r,timingReference:undefined,dayOfWeek:days};
@@ -78,7 +88,7 @@ function bindSelected(b:Binding):CompositionMember{
   if(!b.dose && next===r) return member;
   const amount=b.dose, dose=amount && (amount.attachmentClass==="administration" ? amount : {...amount,attachmentClass:"administration" as const});
   const repeat=dose && valence.instructionActions?.[0];
-  return {...member,...(repeat && dose ? {administration:{owner:repeat,quantity:dose},selectedAction:undefined}:{}),key:[...keyParts(member.key),"phase-binding",amount,b.method,b.route,b.timeOwner,b.clocks,b.events,b.days,b.activity,b.offset,b.offsetMin,b.offsetMax],
+  return {...member,...(repeat && dose ? {administration:{owner:repeat,quantity:dose},selectedAction:undefined}:{}),key:[...keyParts(member.key),"phase-binding",amount,b.method,b.route,b.timeOwner,b.delayMinutes,b.clocks,b.events,b.days,b.activity,b.offset,b.offsetMin,b.offsetMax],
     synsem:{...member.synsem,head:{...head,...(next?{schedule:dose?{...next,attachmentClass:"administration"}:next}:{}),
       ...(dose?{dose,method:b.method,route:b.route}:{})},
       // Repeat owns the phase edge. Do not project another independent repeat instruction.

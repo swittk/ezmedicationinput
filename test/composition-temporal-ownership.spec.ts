@@ -146,3 +146,28 @@ describe("calendar relations keep independent start, end, event and ceiling mean
     }
   });
 });
+
+describe("elapsed occurrence versus a ceiling",()=>{
+ it.each([
+  ["Take 1 tablet now then repeat 2 tablets after 6 hours.",3,["04T00:00","04T06:00"]],
+  ["Take 1 tablet at 08:00 (30 minutes earlier each time).",2,["04T07:30","05T07:30"]]
+ ] as const)("preserves true positions in every origin's own normalized labels: %s",(text,want,positions)=>{
+   const p=parseSig(text);
+   function check(dosage:Parameters<typeof nextDueDoses>[0]){
+     expect(calculateTotalUnits({...evaluation,dosage}).totalUnits).toBe(want);
+     expect(nextDueDoses(dosage,{...evaluation,limit:2}).map(d=>new Date(d).toISOString().slice(8,16))).toEqual(positions);
+   }
+   for(const data of [p.meta.canonical.course,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)]){
+    const d=JSON.parse(JSON.stringify(data));check(d);
+    for(const locale of ["en","th"] as const){
+     const cold=parseSig(formatSig(d,"long",{locale,realizationMode:"normalized"}),{locale});
+     expect(cold.meta.leftoverText).toBeFalsy();check(cold.fhirNext);
+    }
+   }
+ });
+ it("does not equate repeat up to three to an obligation for a second administration",()=>{
+   const p=parseSig("Take 1 tablet now then repeat 2 tablets after 6 hours up to 3 doses.");
+   expect(nextDueDoses(p.fhirNext,{...evaluation,limit:4}).length).toBe(1);
+   expect(()=>calculateTotalUnits({...evaluation,dosage:p.fhirNext})).toThrow();
+ });
+});
