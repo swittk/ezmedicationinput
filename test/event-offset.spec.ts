@@ -2113,7 +2113,9 @@ describe("complete maximum separates PRN from later advice", () => {
         `2027-01-01T${String(index * step).padStart(2, "0")}:00:00+00:00`));
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(en).toMatch(/as needed for (?:in )?pain/u);
+      const state = source.includes("when in pain");
+      expect(row.asNeededFor?.[0]?.text).toBe(state ? "in pain" : source.includes("เมื่อปวด") ? "ปวด" : "pain");
+      expect(en).toContain(state ? "as needed when in pain" : "as needed for pain");
       expect(en).toContain("maximum: 4 tablets per 1 day");
       if (!source.endsWith("per day")) expect(en.toLowerCase()).toContain("alcohol");
       expect(course.instruction).toBe(source);
