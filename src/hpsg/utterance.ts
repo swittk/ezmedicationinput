@@ -31692,11 +31692,15 @@ function currentScalarSource(sign: HpsgSign, context?: HpsgClauseContext): Utter
   const openSelectedTime = scalar?.localTimeIdentity && scalar.pendingProcedureAdjunctEnd !== undefined &&
     scalar.pendingProcedureAdjunctEnd > sign.tokens[sign.tokens.length - 1].sourceEnd &&
     actions?.length === 1 && !selectedDirectiveClosure(sign).closed;
+  // The original procedure deduction has already selected its own Site.
+  // Observe its still-open operand just like its Time; no administration
+  // is published here. The exact registered Site must still close it.
+  const openProcedureOperand = openSelectedTime || scalar?.selectedProcedureSite === "pending";
   if (!scalar ||
       !scalar.localProcedureAnchor && scalar.traits & SIGN_TRAIT_BITS["administration-head"] && actions?.length &&
         !closedLiteralActionObject(sign, context, true) &&
-        (!method || method.headClass !== "administration" && !openSelectedTime ||
-          method.procedureHead && !sign.synsem.head.dose?.actionBinding && !scalar.selectedMethodNominal &&
+        (!method || method.headClass !== "administration" && !openProcedureOperand ||
+          method.procedureHead && !sign.synsem.head.dose?.actionBinding && !scalar.selectedMethodNominal && !openProcedureOperand &&
             !(scalar.localTimeIdentity && scalar.pendingProcedureAdjunctEnd !== undefined) &&
             !(scalar.localArgument?.role === AdviceArgumentRole.Manner && scalar.localArgument.mode !== "operand") &&
             !scalar.expectsOwnAmount ||

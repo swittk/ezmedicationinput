@@ -8111,7 +8111,9 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
   // the selected opening Activity instead of searching for a Site.
   const lead = !destinations && cache.beforeOvertSequence?.size ? oneStep(0, limit) : undefined;
   const entry = destinations?.entries().next().value;
-  const onset = entry ? exactSourceTokenIndex(tokens, "starts", entry[1].frame.span.start) : lead?.activity?.span.end;
+  const previousEnd = lead?.activity?.span.end;
+  const onset = entry ? exactSourceTokenIndex(tokens, "starts", entry[1].frame.span.start) :
+    previousEnd === undefined ? undefined : alignedSequenceLink(starts, previousEnd)?.span.end ?? previousEnd;
   if (onset === undefined || implicit && !onset) return;
   const preparation = sole(starts[onset], sign => {
     const binding = sign.synsem.head.dose?.actionBinding;
@@ -8295,7 +8297,11 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
   // Close the preceding procedures without giving any of them that
   // schedule. All joins consume original signs, including zero-gap
   // boundaries between complete instructions.
-  const timing = !cadence && entry ? terminalSupportTime(context, starts, support) : undefined;
+  // The final delimiter belongs to the complete program, including its
+  // warning, not to the support Action's selected Time or warning argument.
+  const last = soleSequenceLink(starts[limit - 1]);
+  const final = last?.span.end === limit && terminalDelimiter(last) ? last : undefined;
+  const timing = !cadence ? terminalSupportTime(context, starts, support, final?.span.start ?? limit) : undefined;
   // An indication on a preceding Site needs the local companion
   // construction to keep its Manner on the procedure.
   const ordered = !cache.explicitConjunction && !localIndication &&
@@ -8349,8 +8355,6 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
       timed = supportTimeArguments(context, starts, support, action, timing.stop);
     }
     if (!timed) return;
-    const last = soleSequenceLink(starts[limit - 1]);
-    const final = last && terminalDelimiter(last) ? last : undefined;
     const stop = final?.span.start ?? limit;
     let joined = edge ? utterance(procedures, utterance(edge, timed)) : adjacent(procedures, timed);
     if (!joined) return;
@@ -8378,7 +8382,7 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
     selected.push(selectedActionOrigin(action));
     return workflowSources(actual, selected, activities) ? root : undefined;
   }
-  if (!entry || !timing || implicit) return;
+  if (!timing || implicit) return;
   const open = preparation.span.start;
   let prefix: HpsgSign | undefined = preparation;
   let leading: { body: HpsgSign; marker: HpsgSign } | undefined;
@@ -8399,8 +8403,6 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
   while (end < supportStart) {
     const marker = soleSequenceLink(starts[end]) ?? sole(starts[end], implicitCoordinationDelimiter);
     if (marker?.span.end === supportStart && locus && group && action.args.length) {
-      const ending = soleSequenceLink(starts[timing.stop]);
-      const final = ending?.span.end === limit && terminalDelimiter(ending) ? ending : undefined;
       const tail = markedSupportTail(context, starts, marker, support, action, timing.stop, final?.span.start ?? limit);
       const joined = open ? utterance(utterance(prefix, group), tail) : utterance(prefix, utterance(group, tail));
       const root = final ? utterance(joined, final) : joined;
@@ -8456,8 +8458,6 @@ function closedPreparedWorkflow(context: HpsgClauseContext, starts: LexicalBound
         const procedure = joinIndependentOperands([pair.first, ...companions.map(c => c.selected)],
           (left, index, right) => adjacent(left, adjacent(connectors[index - 1], right)));
         const closed = adjacent(prepared, procedure);
-        const ending = soleSequenceLink(starts[timing.stop]);
-        const final = ending?.span.end === limit && terminalDelimiter(ending) ? ending : undefined;
         const tail = markedSupportTail(context, starts, edge, support, action, timing.stop, final?.span.start ?? limit);
         const joined = utterance(closed, tail);
         const root = final ? utterance(joined, final) : joined, body = root?.synsem.cont.utterance;
