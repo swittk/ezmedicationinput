@@ -742,6 +742,14 @@ function renderSpatialSiteEnglish(
     `the ${rawTarget.charAt(0).toLowerCase()}${rawTarget.slice(1)}`;
   const realization = relation.relationText && getBodySiteRelationRealization(relation.relationText, "en");
   if (!realization) {
+    // The anatomical modifier may be an ordinary registered locative (on,
+    // into, etc.), not a separate directed geometry term. Translate its
+    // own selected target; retain original text for unknown relations.
+    const locative = relation.relationText && resolveActionRelationSurface(relation.relationText);
+    if (locative && relationHasSemanticClass(locative, "locative")) {
+      return { text: localizeAdviceRelation(locative, locale) + " " + target, wordingCoding: resolvedTarget?.coding,
+        targetText: rawTarget, targetObjectText, resolvedTarget };
+    }
     const text = relation.sourceText ?? (relation.relationText ? `${relation.relationText} ${rawTarget}` : undefined);
     return text ? { text, targetText: rawTarget, targetObjectText, resolvedTarget } : undefined;
   }

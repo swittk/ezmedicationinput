@@ -1,9 +1,6 @@
-import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,lexRead,lexicalVocabulary,literal,oneOf,slot,tokenText} from "../../bounded";
-import {is,isOneOf,requiresComplement,type Port} from "../../kernel";
-import {literalSpelling} from "../../lexical-spelling";
-import type {Token} from "../../../parser-state";
-import {lexInput} from "../../../lexer/lex";
-import {listBodySiteRelationDefinitions,resolveActionRelationSurfaceCandidates,relationHasSemanticClass,type BodySiteRelationDefinition} from "../../../relation-terminology";
+import {boundedPort,deriveBinary,deriveUnary,fromLeft,fromRight,literal,oneOf,slot} from "../../bounded";
+import {is,isOneOf,type Port} from "../../kernel";
+import {op,usage,type Operator,type LocationUse} from "./locations";
 import {argumentPresentation,type PresentationArgument} from "../../../hpsg/argument-presentation";
 import {AdviceArgumentRole,type BodySiteSpatialRelation,type BodySiteCode} from "../../../types";
 import type {Source,LocalNominal} from "../action/terms";
@@ -13,30 +10,12 @@ export type SiteOrigin="registered"|"coded"|"locus"|"coded-locus";
 export const origin=oneOf("registered","coded","locus","coded-locus");
 type Noun=SiteFacet&{origin:SiteOrigin;spatialOpen:boolean};
 
-const rows:{words:string[];surface:string;meaning:BodySiteRelationDefinition;inside:boolean;governed:boolean}[]=[],seen=new Set<string>();
-for(const d of listBodySiteRelationDefinitions())if(d.locative){
- const spellings=new Set(d.aliases);
- for(const locale of Object.keys(d.realization)){const form=d.realization[locale];if(form?.strategy==="prefix")spellings.add(form.surface);}
- for(const surface of spellings){const words=lexInput(surface).map(t=>t.lower),key=JSON.stringify([words,surface,d.canonical]);if(!words.length||seen.has(key))continue;seen.add(key);
- rows.push({words,surface,meaning:d,inside:d.canonical==="inside",governed:d.canonical==="inside"||resolveActionRelationSurfaceCandidates(surface).some(r=>relationHasSemanticClass(r,"locative"))});}
-}
-// A standalone interior names the administration's anatomical destination.
- // When it modifies a different locus (skin inside the elbow), the same
- // operator preserves the directed internal relationship between the nouns.
- // Offer all original interior aliases to the existing locative governor.
-export const interiorSiteSurfaces=rows.filter(r=>r.inside).map(r=>r.surface);
-const table=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.words,tokenText<Token>("lower"));
-export interface Operator{readonly source:Source;readonly relation:BodySiteRelationDefinition}
-type SpatialHead={inside:boolean;governed:boolean};
-const op=boundedPort<SpatialHead,Operator>("anatomy.original-spatial-head",{inside:flag,governed:flag},declaredLexical<typeof table,SpatialHead,Source,Operator>(table,
- {inside:lexRead("row","inside"),governed:lexRead("row","governed")},{realize:({match,source})=>({source,relation:match.row.meaning})},{source:"occurrence",preference:lexRead("row","meaning","canonical"),spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
-requiresComplement(op);
 function extent(a:Source,b:Source,kind:string):Source{const range={start:a.range.start,end:b.range.end};return {first:a.first,last:b.last,input:a.input,provider:kind,range,text:a.input.slice(range.start,range.end)};}
-export interface Location {readonly source:Source;readonly target:LocalNominal;readonly relation:BodySiteSpatialRelation}
+export interface Location {readonly source:Source;readonly target:LocalNominal;readonly operator:Operator;readonly relation:BodySiteSpatialRelation}
 function landmark(op:Operator,n:LocalNominal):Location{
  const src=extent(op.source,n.source,"spatial-relation"),site=n.site!,c=site.coding;
- const targetCoding:BodySiteCode|undefined=c?.code?{...c,code:c.code}:undefined;
- return {source:src,target:n,relation:{relationText:op.relation.canonical,relationCoding:op.relation.coding,
+ const targetCoding:BodySiteCode|undefined=c?.code?{...c,code:c.code,i18n:c.i18n??site.i18n}:undefined;
+ return {source:src,target:n,operator:op,relation:{relationText:op.spatial?.canonical??op.governor!,relationCoding:op.spatial?.coding,
   targetText:site.text??n.argument.text,targetCoding,sourceText:src.text}};
 }
 function placed(l:Location,base?:LocalNominal):LocalNominal{
@@ -48,22 +27,27 @@ function placed(l:Location,base?:LocalNominal):LocalNominal{
  const argument:PresentationArgument={...(base?.argument??{role}),text:src.text,span:src.range,normalized:src.text,
   components,
   [argumentPresentation]:{kind:"spatial-site",base:base?.argument,relation:r,targetLabels:n.site?.i18n,targetWording:n.site?.nominalWording}};
- const site=base?.site?{...base.site,spatialRelation:r,range:src.range}:{source:"text" as const,locationOnly:true as const,spatialRelation:r,range:src.range};
+ // A localized head names the head, not the whole located expression.
+ const h=base?.site;
+ const site=h?{...h,i18n:undefined,coding:h.coding?{...h.coding,i18n:h.coding.i18n??h.i18n}:undefined,spatialRelation:r,range:src.range}:{source:"text" as const,locationOnly:true as const,spatialRelation:r,range:src.range};
  return {source:src,argument,site};
 }
-export function spatialFamily(core:Port<Noun,LocalNominal>,bare:Port<Noun,LocalNominal>){
- const landmarkPort=boundedPort<{origin:SiteOrigin;hint:SiteFacet["hint"];compartment:SiteFacet["compartment"];governed:boolean},Location>("anatomy.spatial-phrase",{origin,compartment:registeredRoute,hint:registeredRoute,governed:flag});
- const unlocated=is(slot(core,"spatialOpen"),true);
- const source=([false,true] as const).map(inside=>deriveBinary({id:"anatomy.spatial-complement/"+(inside?"interior":"exterior"),left:op,right:core,out:landmarkPort,
- leftRequires:[isOneOf(slot(op,"inside"),inside)],rightRequires:[unlocated],
- assign:{governed:fromLeft("governed"),hint:inside?fromRight("hint"):literal(null),origin:fromRight("origin"),compartment:inside?fromRight("compartment"):literal(null)},selectedInputs:"both",realize:(_f,g,t)=>landmark(g.value,t.value)}));
- // If a route is homographic with an explicit anatomical head, prefer the
- // reading that also retains that authored head as the governor of its own
- // landmark. Without both original nominals this preference cannot fire.
- const site=(id:string,head:"locus"|"coded")=>deriveBinary({id:"anatomy."+id,left:core,right:landmarkPort,out:bare,weight:1,
-  leftRequires:[unlocated,head==="locus"?isOneOf(slot(core,"origin"),"locus","coded-locus"):isOneOf(slot(core,"origin"),"coded")],
-  ...(head==="coded"?{rightRequires:[isOneOf(slot(landmarkPort,"origin"),"coded","coded-locus")]}:{}),
+export function spatialFamily(core:Port<Noun,LocalNominal>,bare:Port<Noun,LocalNominal>,nominal:Port<Noun,LocalNominal>,clinical:Port<SiteFacet,LocalNominal>){
+ const location=boundedPort<Noun&{use:LocationUse},Location>("anatomy.locative-phrase",{origin,compartment:registeredRoute,hint:registeredRoute,anchored:flag,spatialOpen:flag,use:usage});
+ const source=deriveBinary({id:"anatomy.preposition-selects-landmark",left:op,right:nominal,out:location,
+  assign:{use:fromLeft("use"),hint:fromRight("hint"),origin:fromRight("origin"),compartment:fromRight("compartment"),anchored:fromRight("anchored"),spatialOpen:fromRight("spatialOpen")},selectedInputs:"both",realize:(_f,g,t)=>landmark(g.value,t.value)});
+ const openHead=is(slot(core,"spatialOpen"),true),openTarget=is(slot(location,"spatialOpen"),true);
+ // The original head and the landmark have different owners. The relation
+ // closes exactly one location slot and cannot overwrite or recursively
+ // invent another location on the same head.
+ const site=(id:string,head:"locus"|"coded")=>deriveBinary({id:"anatomy."+id,left:core,right:location,out:bare,weight:1,
+  leftRequires:[openHead,head==="locus"?isOneOf(slot(core,"origin"),"locus","coded-locus"):isOneOf(slot(core,"origin"),"coded")],
+  rightRequires:head==="coded"?[openTarget,isOneOf(slot(location,"origin"),"coded","coded-locus")]:[openTarget],
   assign:{spatialOpen:literal(false),origin:fromLeft("origin"),hint:fromLeft("hint"),compartment:fromLeft("compartment"),anchored:fromLeft("anchored")},selectedInputs:"both",realize:(_f,h,l)=>placed(l.value,h.value)});
- return {lexicalPorts:[op],phraseRules:[...source,deriveUnary({id:"anatomy.standalone-placement",input:landmarkPort,out:bare,requires:[is(slot(landmarkPort,"governed"),false)],assign:{spatialOpen:literal(false),origin:fromLeft("origin"),hint:fromLeft("hint"),compartment:fromLeft("compartment"),anchored:literal(true)},selectedInputs:"left",realize:(_f,l)=>placed(l.value)}),
+ const argument=(use:"interior"|"exterior")=>deriveUnary({id:"anatomy.locative-government/"+use,input:location,out:clinical,
+  requires:[is(slot(location,"use"),use)],assign:{hint:fromLeft("hint"),compartment:use==="interior"?fromLeft("compartment"):literal(null),anchored:literal(true)},selectedInputs:"left",
+  realize:(_f,l)=>{const {target,operator,source}=l.value;return {...target,source,governor:operator.source,argument:{...target.argument,relation:operator.governor}};}});
+ return {lexicalPorts:[op],phraseRules:[source,argument("interior"),argument("exterior"),
+  deriveUnary({id:"anatomy.standalone-placement",input:location,out:bare,requires:[openTarget,is(slot(location,"use"),"spatial")],assign:{spatialOpen:literal(false),origin:fromLeft("origin"),hint:literal(null),compartment:literal(null),anchored:literal(true)},selectedInputs:"left",realize:(_f,l)=>placed(l.value)}),
   site("locate-declared-locus","locus"),site("locate-known-anatomy","coded")]};
 }
