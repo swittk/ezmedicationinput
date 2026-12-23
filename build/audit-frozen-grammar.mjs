@@ -15,6 +15,15 @@ Object.assign(host,{readFile:n=>files.get(n),fileExists:n=>files.has(n),director
 const program=ts.createProgram([...files.keys()].filter(n=>n.endsWith(".ts")),config,host),checker=program.getTypeChecker(),anchors=new Map(),bindings=new Map(),owners=new Map(),byShort=new Map();
 function anchor(n,scope){
   if(ts.isArrowFunction(n)&&!n.name){
+    // Object.assign(callback,{native}) carries two callable slots. Keep
+    // the actual ordinary callback as well as its optimized counterpart.
+    const wrapper=n.parent;
+    if(ts.isCallExpression(wrapper)&&wrapper.expression.getText()==="Object.assign"&&wrapper.arguments[0]===n){
+      let property=wrapper.parent;
+      while(property&&(ts.isConditionalExpression(property)||ts.isParenthesizedExpression(property)))property=property.parent;
+      if(property&&ts.isPropertyAssignment(property)&&["admitsDaughters","admitsMother","owns"].includes(property.name.getText()))
+        return [property.name.getText()+"@"+(n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line+1),"callable"];
+    }
     const assign=n.parent;
     if(ts.isBinaryExpression(assign)&&assign.right===n&&assign.operatorToken.kind===ts.SyntaxKind.EqualsToken&&ts.isPropertyAccessExpression(assign.left)&&["completeProduct","coversArguments","admitsMother","admitsDaughters","owns","compareRoots","refinesLocalRoot"].includes(assign.left.name.text))
        return [assign.left.name.text+"@"+(n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line+1),"callable"];
@@ -273,8 +282,15 @@ for(const a of anchors.values()){
 // an independently installed native callback on that function. Resolve the
 // physical object binding (including conditional installation); do not give
 // a whole producer credit because a property happens to share its name.
-const admissionSites=[],ownershipSites=[];const byOriginal=new Map([...owners].map(([n,id])=>[id,n]));
-for(const candidate of provedDispatch){
+// Trace installations outside nominal dispatcher return objects too. They
+// include general orchestrator wrappers, separately evaluated old rules and
+// cache-only rank closures. A nested dispatch producer remains its own scope.
+const admissionSites=[],ownershipSites=[],otherInstalledHooks=[];const byOriginal=new Map([...owners].map(([n,id])=>[id,n]));
+const auditedProducers=new Set(provedDispatch.map(d=>d.id));
+const topLevelHpsg=[...anchors.values()].filter(x=>x.file.startsWith("src/hpsg/")&&
+ !x.id.split("#")[1].includes(".")&&["callable","data","class"].includes(x.kind)&&!auditedProducers.has(x.id));
+for(const candidate of [...provedDispatch,...topLevelHpsg]){
+ const outside=!auditedProducers.has(candidate.id);
  const producer=byOriginal.get(candidate.id);if(!producer)continue;
  const followed=new Set();
  // Trace the producer of an installed .owns capability: TS's contextual
@@ -335,6 +351,10 @@ for(const candidate of provedDispatch){
   }
   links=links.filter(s=>anchors.get(s)?.kind==="callable");if(links.length){for(const id of links)ids.add(id);return;}
   if(ts.isArrowFunction(n)&&owners.has(n.parent)){ids.add(owners.get(n.parent));return;}
+  if(ts.isIdentifier(n)){
+    const d=checker.getSymbolAtLocation(n)?.valueDeclaration;
+    if(d&&ts.isVariableDeclaration(d)&&d.initializer){follow(d.initializer,ids,gaps);return;}
+  }
   if(ts.isPropertyAccessExpression(n)){
    const prop=checker.getSymbolAtLocation(n.name)??checker.getTypeAtLocation(n.expression).getProperty(n.name.text);
    const defs=(prop?.declarations??[]).filter(v=>(v.initializer||ts.isShorthandPropertyAssignment(v)||ts.isMethodDeclaration(v)&&v.body)&&v!==n.parent&&v.getSourceFile().fileName.startsWith(root));
@@ -352,14 +372,14 @@ for(const candidate of provedDispatch){
   if(key&&operations.includes(key)){
    const value=lhs?n.right:ts.isMethodDeclaration(n)?n:n.initializer??n.name;
    const ids=new Set(),gaps=new Set();followed.clear();follow(value,ids,gaps);
-   const destination=["owns","compareRoots","refinesLocalRoot"].includes(key)?ownershipSites:admissionSites;
+   const destination=outside?otherInstalledHooks:["owns","compareRoots","refinesLocalRoot"].includes(key)?ownershipSites:admissionSites;
    destination.push({producer:candidate.id,operation:key,installation:lhs?"write":"property",line:n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line+1,
     expression:value===n?undefined:orig(value).slice(0,170),bindings:[...ids].map(id=>({id,sourceClasses:map.get(id)??[]})),unresolved:[...gaps]});
   }
   ts.forEachChild(n,visit);
  }visit(producer);
 }
-const sitesByKey=new Map([...admissionSites,...ownershipSites].map(x=>[x.producer+":"+x.line+":"+x.operation,x]));
+const sitesByKey=new Map([...admissionSites,...ownershipSites,...otherInstalledHooks].map(x=>[x.producer+":"+x.line+":"+x.operation,x]));
 for(const row of entries.values())for(const use of row.retiredHookUses??[]){
  const site=sitesByKey.get(use.producer+":"+use.line+":"+use.operation),ids=site?.bindings.map(x=>x.id).sort();
  if(!site||site.installation!==use.installation||site.unresolved.length||!use.constraint||
@@ -369,7 +389,7 @@ for(const row of entries.values())for(const use of row.retiredHookUses??[]){
  }
  (site.useReviewedBy??=[]).push(row.id);
 }
-const report={ownershipCandidateSites:ownershipSites,originalHookInstallations:admissionSites,publicationCallbacks,dispatcherSummary,closureHooks,closureWrapperSources,reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
+const report={otherInstalledHooks,ownershipCandidateSites:ownershipSites,originalHookInstallations:admissionSites,publicationCallbacks,dispatcherSummary,closureHooks,closureWrapperSources,reference:SHA,method:"Conservative symbol/registered-method reachability from the frozen public clause + construction pipeline, not dynamic observation and not a semantic completion metric. Includes infrastructure/data; unlinked requires triage, not presumed missing grammar. Dynamic dispatch gaps remain explicit.",
   rootCount:roots.length,unresolvedRoots:seed.filter(v=>!byShort.has(v)),allLocalDeclarations:anchors.size,reachableAcrossSource:queue.length,hpsgReachable:details.length,
   hpsgReachableUnlinked:details.filter(x=>!x.reviewedBy.length).length,reachableHpsgWithUnresolvedDispatch:details.filter(x=>x.unresolvedDispatch.length).length,
   physical,inventoryRecords,inventoryOnlyLinkedRuntimeAnchors:details.filter(a=>!a.reviewedBy.length&&a.inventoryOnly.length).length,reviewedSemanticRows:entries.size-inventoryRecords.length,installedTaxonomy,prototypeTaxonomy,structuralInfrastructureReasons:Object.fromEntries(infrastructure),unreachedHpsgByStaticWalk:unreachable.map(a=>a.id).sort(),unknownTargetPaths,typeOnlyReviewed,dataOnly,ledgerReportedKnowledgeClasses:status,ledgerClasses:entries.size,invalid,duplicate,unresolvedLedgerAnchors:unresolved,byFile:counts,anchors:details};
