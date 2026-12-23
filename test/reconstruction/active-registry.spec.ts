@@ -5,7 +5,7 @@ import {parseSig,importCanonicalCourse,toFhirR5Dosages} from "../../src/index";
 import {boundedPort,checkBoundedGrammar} from "../../src/composition/bounded";
 import {hardBoundaryPort} from "../../src/composition/grammar/program/terminal";
 import {unary} from "../../src/composition/kernel";
-import {families,install} from "../../src/composition/registry";
+import {families,configuredFamily,install} from "../../src/composition/registry";
 
 it("refuses an uncertified extra rule at the same entry used to install the live grammar",()=>{
   const port=hardBoundaryPort,out=boundedPort<{},number>("test.tainted",{});
@@ -20,7 +20,13 @@ it("refuses an uncertified extra rule at the same entry used to install the live
     for(const line of readFileSync(join(dir,file),"utf8").trim().split("\n"))
       if(line.trim())claimed.push(...JSON.parse(line).installedOps??[]);
   }
-  expect(claimed.sort()).toEqual(rules.map(r=>r.id).sort());
+  const installed=new Set(rules.map(r=>r.id));
+  // Terminology-backed productions are instantiated when the original stock
+  // EN/TH registrations are active, not on the empty declaration template.
+  for(const locale of ["en","th"])for(const f of families){
+    for(const r of configuredFamily(f,{locale}).phraseRules)installed.add(r.id);
+  }
+  expect(claimed.sort()).toEqual([...installed].sort());
 });
 it("exposes original measured quantities and does not discard an unsupported signed prefix",()=>{
   for(const source of ["Take 2 tablets.","รับประทานครั้งละ 2 เม็ด."]){

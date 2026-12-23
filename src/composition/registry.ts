@@ -31,6 +31,11 @@ export type {GrammarFamily} from "./family";
 // One installed grammar. A family without a proven composition contract
 // remains uninstalled; it is never tried as a fallback on unsupported input.
 export const families: readonly GrammarFamily[] = [magnitudeGrammar,measurementGrammar,measuredActionGrammar,certifiedAnatomyGrammar,dimensionalGrammar,certifiedAbsoluteDates,certifiedCalendarExceptions,certifiedTemporalGrammar,certifiedTreatmentCycles,certifiedMonthlyGrammar,certifiedWeeklyGrammar,phaseReferenceGrammar,certifiedTimeLists,unitGrammar,certifiedMealVectorGrammar,certifiedDivisionGrammar,certifiedDirectiveGrammar,indicationGrammar,connectiveGrammar,finiteCareSequence,certifiedProductGrammar,certifiedCoordinationGrammar,uncodedSentenceGrammar,completionGrammar];
+/** The report and the live cache specialize the same original declarations. */
+export function configuredFamily(f:GrammarFamily,options:ParseOptions):GrammarFamily {
+  const c=f.configured;
+  return c&&(c.byLocale||c.catalogKeys.some(key=>options[key]!==undefined))?c.using(options):f;
+}
 function compileInstallation(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];
@@ -79,8 +84,7 @@ export function install(declarations:readonly GrammarFamily[],roots?:Grammar["le
       const resolved=useLocale?{...opts,locale}:opts??{};
       let changed=env.all!==declarations;
       const families=env.all.map(f=>{
-        if(!f.configured||!(f.configured.byLocale||f.configured.catalogKeys.some(key=>opts?.[key]!==undefined)))return f;
-        changed=true;return f.configured.using(resolved);
+        const output=configuredFamily(f,resolved);if(output!==f)changed=true;return output;
       });
       cursor.parse=changed?compileInstallation(families,roots):stock;
     }
