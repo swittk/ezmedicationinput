@@ -36312,14 +36312,20 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
         !syntax.quantity.comparator && !!argument?.quantity && !argument.quantity.range && !argument.quantity.comparator &&
         argument.quantity.value === syntax.quantity.value && argument.quantity.unit === syntax.quantity.unit &&
         procedureDurationTransportsOnly(context, base, sign);
-    }, !prefix);
+    }, !prefix, prefix ? undefined : base);
   const nominal = plain?.synsem.cont.eventSyntax;
   // The original grouped Event already discharged Immediate on a
   // specific named position. No extra independent cadence is needed
   // to transport that proven displacement through its actual Amount.
   const localImmediate = nominal?.kind === "positions" && nominal.shared.cont.eventSelections?.some(event =>
     event.daughters.some(daughter => daughter.quantity?.minutes === 0 && daughter.immediateSource));
-  if (!plain || nominal?.kind !== "positions" || !prefix && !posterior && !localImmediate ||
+  const sentenceSeries = nominal?.kind === "positions" && nominal.shared.cont.eventSelections?.some(event =>
+    event.daughters.some(d => d.positionBoundary && d.start > 0 &&
+      isSentenceBoundaryChar(context.state.input, context.tokens[d.start - 1].sourceStart)));
+  // A bare postposed count after a sentence break has no shared course
+  // scope in this position-only receipt. Keep its own original competition.
+  if (sentenceSeries && occurrenceCount) return;
+  if (!plain || nominal?.kind !== "positions" || !prefix && !posterior && !localImmediate && !sentenceSeries ||
       occurrenceCount && !localImmediate) return;
   const argument = posterior ? registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, plain, posterior) : plain;
   if (argument?.synsem.cont.eventSyntax?.kind !== "positions") return;
@@ -36343,7 +36349,7 @@ function witnessedMeasuredEventPositions(context: HpsgClauseContext, starts: Lex
         !equalStructuredValues({ ...local, actionBinding: { ...selected, frame: binding.frame },
           // Joining the other positions can publish this same Amount's
           // previously implicit administration attachment.
-          ...(localImmediate && dose.attachmentClass === undefined && local.attachmentClass === "administration" ?
+          ...((localImmediate || sentenceSeries) && dose.attachmentClass === undefined && local.attachmentClass === "administration" ?
             { attachmentClass: undefined } : {}) }, dose))) return;
     if (review) {
       if (schedule.offset !== undefined || !equalStructuredValues(anchors, syntax.shared.head.schedule?.when)) return;

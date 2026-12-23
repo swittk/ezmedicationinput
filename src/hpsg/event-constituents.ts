@@ -1323,11 +1323,12 @@ function localPositionSelection(value: HpsgEventSyntax | undefined): HpsgEventSe
 }
 
 /** An existing neutral clause connector can mark local independently headed
- * Time; it is not licensed to join material, Activities or across a sentence. */
+ * Time. A sentence stop requires a closed position series with one measured owner. */
 export function localPositionBoundary(sign: HpsgSign): boolean {
   const token = sign.tokens[0], { cont } = sign.synsem, markers = cont.instructionRelationMarkers;
   return sign.type === "connector-sign" && !sign.construction && sign.tokens.length === 1 && !sign.warnings?.length &&
-    token.kind === LexKind.Separator && hardConditionDelimiter(token) && !isSentenceBoundaryChar(token.original, 0) &&
+    token.kind === LexKind.Separator && hardConditionDelimiter(token) &&
+    (!isSentenceBoundaryChar(token.original, 0) || !!sign.positionSeriesOwner) &&
     !cont.coordinationMarker && markers?.length === 1 && markers[0].implicit === true &&
     relationHasSemanticClass(markers[0].kind, "sequence");
 }

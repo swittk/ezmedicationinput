@@ -580,7 +580,7 @@ function closedImmediateEvent(scalarEventAt: typeof scalarEventLookup, context: 
 export function closedEventCoordination(scalarEventAt: typeof scalarEventLookup, context: HpsgClauseContext, rows: Rows, lo: number, hi: number,
   rule: HpsgPhraseRule<HpsgClauseContext>, mode: "conjunction" | "disjunction", allowSingle = false,
   acceptsPostposed?: (end: number) => boolean,
-  inactiveMeasureReading?: (sign: HpsgSign, measure: HpsgSign) => boolean, unmarked = false): HpsgSign | undefined {
+  inactiveMeasureReading?: (sign: HpsgSign, measure: HpsgSign) => boolean, unmarked = false, positionSeriesOwner?: HpsgSign): HpsgSign | undefined {
   const terms: HpsgSign[] = [], links: (HpsgSign | undefined)[] = [];
   let at = lo, finish = hi;
   while (at < hi) {
@@ -613,9 +613,9 @@ export function closedEventCoordination(scalarEventAt: typeof scalarEventLookup,
     }
     for (const {sign} of rows[at] ?? []) {
       if (!sign) return;
-      if (unmarked && !link && rows[at]!.length === 1 && localPositionBoundary(sign)) {
-        link = sign;
-        continue;
+      if (unmarked && !link && rows[at]!.length === 1) {
+        const boundary = positionSeriesOwner && sign.type === "connector-sign" ? { ...sign, positionSeriesOwner } : sign;
+        if (localPositionBoundary(boundary)) { link = boundary; continue; }
       }
       const syntax = sign.synsem.cont.eventSyntax, marker = sign.synsem.cont.coordinationMarker;
       if (syntax?.kind === "connector" && syntax.coordination === mode && !link) link = sign;

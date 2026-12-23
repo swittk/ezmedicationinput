@@ -2699,6 +2699,12 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       let matches = 0;
       for (const branch of branches) if ((branch.when?.indexOf(target[0]) ?? -1) >= 0) matches++;
       selectedEvent = matches === 1;
+    } else if (binding && !binding.preparation && target?.length === 1 && prior?.head.schedule?.when?.length === 1 &&
+        prior.head.schedule.when[0] === target[0]) {
+      const events = prior.cont.eventSelections, event = events?.length === 1 && events[0];
+      selectedEvent = !!event && event.representation === "schedule" && event.daughters.length === 1 &&
+        !!event.owner && selectedActionOrigin(event.owner) === selectedActionOrigin(binding.administration ?? binding.frame) &&
+        event.timing?.schedule.when?.length === 1 && event.timing.schedule.when[0] === target[0];
     }
     // A final explicit replacement need not author a new Course. It
     // still closes through its original selector+Amount production.
@@ -2727,6 +2733,7 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
       // A selected target can carry its own cadence before the finite Course.
       // Only a complete original, contiguous temporal daughter can fill this gap.
       if (!time && (selectedClockChange || selectedEvent) && local.span.end < bound.span.start) {
+        if (selectedEvent) time = governedCalendar(adjacent, new Set(part.timings), local.span.end, bound.span.start, true);
         for (const candidate of part.timings) {
           if (candidate.span.start !== local.span.end || candidate.span.end !== bound.span.start ||
               !referenceQualifier(candidate) || !selectedClockChange && !candidate.synsem.head.schedule?.dayOfWeek?.length) continue;
@@ -2980,6 +2987,16 @@ function measuredPhaseProduct(context: HpsgClauseContext, starts: Lexicon,
           !part.routes.length && !part.need && !part.allowance && !part.terminalGuard) {
         const bound = part.bounds.find(b => b.span.end === part.end &&
           singleDurationComplement(b.synsem.valence.temporal, "duration")?.relation === AdviceRelation.For);
+        if (bound && calendarStop > measured.span.end) {
+          const event = sole(starts[calendarStop], sign => {
+            const selection = sign.synsem.cont.eventSelections;
+            return sign.span.end === bound.span.start && selection?.length === 1 && !selection[0].owner &&
+              selection[0].representation === "schedule" && selection[0].daughters.length === 1 &&
+              !!selection[0].daughters[0].nominal.event && !selection[0].daughters[0].unresolved;
+          });
+          const calendar = event && governedCalendar(adjacent, schedules, measured.span.end, calendarStop, true);
+          if (calendar) eventCalendars.set(part, calendar);
+        }
         const positions = bound && closedEventHeadList(measured.span.end, bound.span.start, undefined);
         if (bound && positions) {
           const group = registeredNativeDaughter(utterance, context, measured, positions);
