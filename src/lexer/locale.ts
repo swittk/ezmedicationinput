@@ -28,6 +28,8 @@ export interface TreatmentCycleLexicon {
  /** An ordinary day ordinal requires an overt cycle frame. A named head
   * already supplies that domain; starting day is not a list of visits. */
  readonly dayHeads?:readonly {words:readonly string[];self:boolean;onset?:boolean}[];
+ readonly perDomain?:readonly (readonly string[])[];
+ readonly strictExcess?:readonly (readonly string[])[];
  readonly domainFrames?:readonly {words:readonly string[];concept?:string}[];
  readonly quantifiedFrames?:readonly (readonly string[])[];
  readonly intervalDayNouns?:readonly (readonly string[])[];
@@ -208,7 +210,7 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 // Stock clinical notes and editable unresolved source may mix these two
 // terminologies. Both packs license the same original terms; external packs
 // retain their own declared vocabulary.
-const stockCycle:TreatmentCycleLexicon={dayHeads:[
+const stockCycle:TreatmentCycleLexicon={perDomain:[["per"],["in","each"],["ต่อ"],["ใน","แต่ละ"]],strictExcess:[["more","than"],["longer","than"],["เกิน"]],dayHeads:[
  ...[["cycle","day"],["cycle","days"],["on","cycle","day"],["on","cycle","days"],["วัน","ที่","ของ","รอบ"]].map(words=>({words,self:true})),
  ...[["on","day"],["on","days"],["วัน","ที่"],["ใช้","ใน","วัน","ที่"]].map(words=>({words,self:false})),
  ...[["starting","on","day"],["เริ่ม","วัน","ที่"]].map(words=>({words,self:false,onset:true}))],

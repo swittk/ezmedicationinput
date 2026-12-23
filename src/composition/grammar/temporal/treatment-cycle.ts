@@ -84,7 +84,7 @@ export function treatmentCycleFamily(
  const noun=words("course.cycle-classifier",lex.countNouns),reference=words("course.schedule-reference",lex.selfReference),
     program=words("course.self-referential-imperative",lex.programInstruction),intervalHead=words("course.interval-noun",lex.intervalHeads),
     total=words("course.total-introducer",lex.countIntroducers),inclusive=words("course.count-includes-first",lex.inclusiveCountTails);
- const ordinals=cycleDayRelations(lex,options,number,period,atomic,countClosed,qualification);
+ const ordinals=cycleDayRelations(lex,options,number,period,atomic,countClosed,lead,duration,qualification);
  return {lexicalPorts:[noun,reference,total,inclusive,program,intervalHead,...ordinals.lexicalPorts],phraseRules:[...fixedRules,...ordinals.phraseRules,
   // A whole-course recurrence is not a local timing modifier. Attach to the
   // actual selected measured regimen, not across an unrelated sibling or OR;

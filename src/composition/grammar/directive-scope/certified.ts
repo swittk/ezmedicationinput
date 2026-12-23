@@ -18,7 +18,7 @@ import type {CompositionMember} from "../../domain";
 import type {ParseOptions} from "../../../types";
 import {registeredConditionVocabulary,stockConditionVocabulary} from "./condition";
 import {negativeOperator} from "./negative-source";
-import {markNegative,withSignedArguments} from "./signed-result";
+import {markNegative,withSignedArguments,originalSigned,signedValence,type SignedValence} from "./signed-result";
 import {careAsInstruction,instructionMember} from "./publication";
 
 /** Overt polarity changes an original selected administration into advice
@@ -28,19 +28,17 @@ const signedMember=boundedPort<{},CompositionMember>("directive-scope.warning-me
 // Keep the genuine bare daughter as a stronger valence witness; an arbitrary
 // completed Action can be negated but cannot donate polarity across bare AND.
 // Both views feed exactly the same original polarity binder.
-const bodyLayout={bareWitness:oneOf(false,true)};
-type Body={bareWitness:boolean};
-const signable=boundedPort<Body,ClinicalAction>("directive-scope.polarity-bearer",bodyLayout);
-const originalSigned=boundedPort<Body,SignedAction>("directive-scope.selected-negative",bodyLayout);
+const signable=boundedPort<SignedValence,ClinicalAction>("directive-scope.polarity-bearer",signedValence);
 const signedAction=[
  deriveUnary({id:"directive-scope.signable-action",input:actionSlots,out:signable,
   requires:[isOneOf(slot(actionSlots,"negative"),"finite","switchable"),isOneOf(slot(actionSlots,"basis"),"none","ordinary")],
-  assign:{bareWitness:literal(false)},selectedInputs:"left",realize:(_f,a)=>a.value}),
- deriveUnary({id:"directive-scope.signable-lexical-head",input:lexicalMeasuredHead,out:signable,
-  requires:[isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable")],assign:{bareWitness:literal(true)},
-  selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
+  assign:{bareWitness:literal(false),bareMedication:literal(false)},selectedInputs:"left",realize:(_f,a)=>a.value}),
+ ...([["medication"],["withholding","repeat","preparation","none","nonfinite"]]as const).map((uses,k)=>deriveUnary({
+  id:k?"directive-scope.nonmedication-lexical-head":"directive-scope.signable-lexical-head",input:lexicalMeasuredHead,out:signable,
+  requires:[isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable"),isOneOf(slot(lexicalMeasuredHead,"use"),...uses)],
+  assign:{bareWitness:literal(true),bareMedication:literal(k===0)},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)})),
  deriveBinary({id:"directive-scope.explicit-negative-head",left:negativeOperator,right:signable,out:originalSigned,
-  assign:{bareWitness:fromRight("bareWitness")},selectedInputs:"both",realize:(_f,op,a)=>markNegative(op.value,a.value)})];
+  assign:{bareWitness:fromRight("bareWitness"),bareMedication:fromRight("bareMedication")},selectedInputs:"both",realize:(_f,op,a)=>markNegative(op.value,a.value)})];
 const scalar=deriveUnary({id:"directive-scope.original-warning",input:originalSigned,out:signedMember,assign:{},selectedInputs:"left",
  realize:(_f,x)=>warning(x.value)});
 function warning(a:SignedAction){return instructionMember([a],{start:a.start,end:a.end},[a.operator,a.frame]);}

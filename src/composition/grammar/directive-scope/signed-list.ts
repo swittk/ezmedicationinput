@@ -7,7 +7,7 @@ import {lexicalMeasuredHead} from "../action/certified-ports";
 import {initialAction} from "../action/initial";
 import type {ClinicalAction} from "../action/terms";
 import {governedSuffix,type OvertLicense,type SuffixOperator} from "../coordination/governed-suffix";
-import {inheritOperator,type SignedAction} from "./signed-result";
+import {inheritOperator,type SignedAction,type SignedValence} from "./signed-result";
 import {instructionMember} from "./publication";
 
 type Operand={signed:SignedAction;bare?:never}|{bare:ClinicalAction;signed?:never};
@@ -26,7 +26,7 @@ function actions(chain:List):CompositionMember{
 }
 /** An independently measured, guarded or timed action cannot masquerade as
  * a bare continuation. Each repeated overt marker retains its own source. */
-export function signedList(marked:Port<{bareWitness:boolean},SignedAction>,out:Port<{},CompositionMember>){return [
+export function signedList(marked:Port<SignedValence,SignedAction>,out:Port<{},CompositionMember>){return [
  deriveUnary({id:"directive-scope.argument-free-governor",input:marked,out:bareGovernor,requires:[is(slot(marked,"bareWitness"),true)],
   assign:{},selectedInputs:"left",realize:(_f,s)=>({head:{signed:s.value}})}),
  deriveUnary({id:"directive-scope.additive-scope",input:connectivePort,out:additive,requires:[is(slot(connectivePort,"kind"),"and")],

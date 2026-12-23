@@ -56,3 +56,16 @@ it("does not duplicate an explicitly reviewed count when re-rendering a normaliz
   for(let i=0;i<3;i++){doc=parseSig(formatSig(fresh(doc),"long",{locale,realizationMode:"normalized"}),{locale}).fhirNext;
    expect(formatSig(fresh(doc),"long",{locale,realizationMode:"normalized"})).toBe(first);}}
 });
+
+it.each(["Take 2 tablets orally three times daily. Do not take for more than 5 days per menstrual cycle.",
+ "Take 2 tablets orally three times daily for no more than 5 days per menstrual cycle.",
+ "รับประทาน 2 เม็ด วันละ 3 ครั้ง หลังอาหาร ไม่เกิน 5 วันต่อรอบเดือน."])("a named cycle ceiling is not a required course duration or visit count: %s",s=>{
+ paths(s,w=>{const m=importCanonicalCourse(w).stages.flatMap(x=>x.administrations);expect(m).toHaveLength(1);
+  expect(m[0].amounts[0].quantity).toMatchObject({unit:"tab",value:2});expect(m[0].schedule?.recurrence?.frequency).toBe(3);
+  expect(m[0].cycleDays).toMatchObject({cycleConcept:domain,maxTreatmentDays:5});expect(m[0].schedule?.duration).toBeUndefined();
+  expect(()=>nextDueDoses(w,base)).toThrow(/cycle/i);expect(()=>calculateTotalUnits({...base,dosage:w})).toThrow(/cycle/i);});
+});
+it.each(["Do not wash for more than 5 days per menstrual cycle.","Do not take 4 tablets for more than 5 days per menstrual cycle.",
+ "For more than 5 days per menstrual cycle.","Take 1 tablet for no more than 5 hours per menstrual cycle."])("wrong bearer, comparator or dimension cannot donate treatment days: %s",s=>{
+ for(const w of W(parseSig(s))){for(const m of importCanonicalCourse(w).stages.flatMap(k=>k.administrations))expect(m.cycleDays?.maxTreatmentDays).toBeUndefined();}
+});

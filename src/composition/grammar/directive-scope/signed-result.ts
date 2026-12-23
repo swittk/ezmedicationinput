@@ -1,3 +1,4 @@
+import {boundedPort,oneOf} from "../../bounded";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {AdviceArgumentRole,AdviceForce,AdvicePolarity,type AdviceArgument,type AdviceFrame,type TextRange} from "../../../types";
 import type {HpsgInstructionDirective,HpsgInstructionWithholdingDaughter,HpsgDoseFeature,HpsgRouteFeature} from "../../../hpsg/signature";
@@ -8,6 +9,12 @@ export interface SignedAction {
   readonly directive:HpsgInstructionDirective; readonly frame:AdviceFrame; readonly input?:string; readonly start:number; readonly end:number; readonly amount?:HpsgDoseFeature;
   readonly route?:HpsgRouteFeature; readonly target?:HpsgInstructionWithholdingDaughter; readonly operator:object;
 }
+/** Only a genuine negative on the original bare medication head can
+ * select a governed duration ceiling; a completed or nonmedication Action
+ * retains ordinary signed semantics but cannot offer that unused valence. */
+export type SignedValence={bareWitness:boolean;bareMedication:boolean};
+export const signedValence={bareWitness:oneOf(false,true),bareMedication:oneOf(false,true)};
+export const originalSigned=boundedPort<SignedValence,SignedAction>("directive-scope.selected-negative",signedValence);
 /** Project the selected Action, not a cache keyed only by its lexical frame.
  * Two completions of the same verb can have different owned Time/Need.
  * Nothing here can make a withholding target an executable administration. */

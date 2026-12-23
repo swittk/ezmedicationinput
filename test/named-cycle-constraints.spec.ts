@@ -41,7 +41,7 @@ describe("named-cycle treatment constraints", () => {
     ["กินวันละ 1 เม็ด วันที่ 2 ถึงวันที่ 6 ของรอบเดือน", 2, 6]
   ] as const)("retains the named ordinal range: %s", (source, first, last) => {
     const parsed = parseSig(source);
-    const expected = { days: Array.from({ length: last - first + 1 }, (_, i) => first + i), cycleConcept };
+    const expected = { dayRanges: [{low:first,high:last}], cycleConcept };
     expect(parsed.meta.canonical.clauses[0].schedule).toMatchObject({ frequency: 1, cycleDayConstraint: expected });
     for (const wire of [fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const projected = projectCanonicalCourse(importCanonicalCourse(wire));
@@ -124,7 +124,7 @@ describe("authored named-cycle day-one definitions", () => {
     const parsed = parseSig(source);
     expect(parsed.meta.canonical.clauses).toHaveLength(1);
     expect(parsed.meta.canonical.clauses[0].schedule?.cycleDayConstraint).toMatchObject({
-      days: [16, 17, 18, 19, 20, 21, 22, 23, 24, 25], cycleConcept, dayOneEvent
+      dayRanges: [{low:16,high:25}], cycleConcept, dayOneEvent
     });
     expect(normalized(fresh(parsed.fhirNext), "en"))
       .toContain("On days 16-25 of the menstrual cycle. Count the first day of menstruation as day 1.");
@@ -305,29 +305,15 @@ describe("fresh coded treatment eligibility", () => {
   });
 });
 
-import { cycleSchedulesForContext, recognizeCycles, cycleScheduleRule } from "../src/hpsg/rules/timing-rules";
-import { tokenize } from "../src/parser";
-import { ParserState } from "../src/parser-state";
-import type { HpsgClauseContext } from "../src/hpsg/rule-context";
-
-it("retains first candidates and exact token extents in indexed cycle lookup", () => {
-  for (const source of [
-    "Take 1 tablet on days 2 to 6 of the menstrual cycle. Take 1 tablet on days 16 to 25 of the menstrual cycle.",
-    "กินวันละ 1 เม็ด วันที่ 2 ถึงวันที่ 6 ของรอบเดือน กินวันละ 1 เม็ด วันที่ 16 ถึงวันที่ 25 ของรอบเดือน"
-  ]) {
-    const tokens = tokenize(source), state = new ParserState(source, tokens);
-    const context = { state, tokens, limit: tokens.length } as HpsgClauseContext;
-    const recognized = recognizeCycles(source, undefined, tokens), index = cycleSchedulesForContext(context);
-    expect(recognized.length).toBeGreaterThan(1);
-    expect(cycleSchedulesForContext(context)).toBe(index);
-    const rule = cycleScheduleRule();
-    for (let i = 0; i < tokens.length; i++) {
-      const selected = recognized.find(cycle => cycle.start === tokens[i].sourceStart);
-      expect(index.get(tokens[i].sourceStart)).toEqual(selected);
-      const signs = rule.match(context, i);
-      if (!selected) expect(signs).toEqual([]);
-      else for (const sign of signs)
-        expect(sign.tokens).toEqual(tokens.slice(i).filter(token => token.sourceStart < selected.end));
-    }
+it("keeps two independent ranges on their distinct original administrations",()=>{
+ const input="Take 1 tablet at noon on days 2-6 of the menstrual cycle. Take 2 capsules at bedtime on days 16-25 of the menstrual cycle.";
+ const p=parseSig(input);
+ for(const wire of [fresh(p.fhir),fresh(p.fhirNext)]){
+  const members=importCanonicalCourse(wire).stages.flatMap(s=>s.administrations);
+  for(const [value,unit,anchor,low,high] of [[1,"tab","NOON",2,6],[2,"cap","HS",16,25]] as const){
+   const m=members.find(a=>a.amounts[0]?.quantity?.value===value&&a.amounts[0]?.quantity?.unit===unit);
+   expect(m?.cycleDays).toMatchObject({cycleConcept,dayRanges:[{low,high}]});
+   expect(m?.schedule?.recurrence?.anchors).toContain(anchor);
   }
+ }
 });
