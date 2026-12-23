@@ -15,7 +15,7 @@ import {
   selectedActionOrigin, selectedActionPredecessor, selectedActionDescendsFrom, selectedQualifiedMaterialEnd, isSelectedAuthoredClockWindow
 } from "../action-origin";
 import { doseAllocationForTargets, disjointBodySiteSelections } from "../body-site-selection";
-import { isFollowUpAction, publishSignedActionContinuations, requiresSharedNegativeCoordination, selectedOpaqueActionEnd } from "./action-directives";
+import { isFollowUpAction, publishSignedActionContinuations, requiresSharedNegativeCoordination, selectedOpaqueActionEnd, selectedSignedActionContinuations } from "./action-directives";
 import { registeredNativeDaughter } from "./daughter-relation";
 import { procedureMethodInputConstraint, type ProcedureMethodInputConstraint, type ProcedureAtomConstraint } from "./procedure-method-domains";
 import { procedureMethodRecordIdentity, procedureMethodSourceIdentity } from "./procedure-method-source";
@@ -169,10 +169,10 @@ import { retainsPlacedUtteranceLink, eventCalendarTargetMatches, indexedAdminist
   completeLocalUtterance, localMannerAdvice, indicatedAdministrationHead, indicatedLimit, postposedLimitObservation, closedScopedInstruction, terminalInstructionBody, independentInstructionOperand, regimenAdjustmentObservation, localSharedScheduleWitness, refinesLocalSchedule, refinesLocalTemporalOwner, refinesClosedScheduleEvidence,
   independentInstructionHead, independentWarningAdvice, ownedPreparationClock, preparedClockAlternative, sourceClosedProcedure, independentWarnings, independentWarningRecipient, selectedTimeDaughter, closedCourseDurationAt, terminalDelimiter, terminalDelimiterOperand, utteranceLink, compoundRecipientOrigin, selectedRecipientFollower,
   selectedMeasuredActivitySite, sharedRecipientPosition, coordinatedPreparation, governedMannerOccurrence, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, ownsSafetyCondition, guardReadings, guardedMemberDomains, admittedMeasuredMembers, measuredCounselContext, scalarEventAt, crossesProcedureIndication, retainedLocalProcedureIndication, markedAdjunctRule, completeResultActivityAdvice, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, closeSelectedUndosedProcedure, utterancePhraseRule, utteranceCurrentQuery, isConstructedUtterance,
-  beginsIndependentDirective, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, independentPreparationWarning, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, separatedInstructionText, authoredTextEndingAt, authoredTextAfterScopeEndingAt, implicitSequenceDelimiter,
+  beginsIndependentDirective, hasInteriorDirectiveBoundary, beginsMeasuredConjunct, closedSignedSentenceMember, frontedWarningRecipient, independentPreparationWarning, groundedSignedSentences, localTerminalAlternative, signedSentenceQualifier, certifyAuthoredText, postposedAuthoredText, hasPostposedAuthoredText, separatedInstructionText, authoredTextEndingAt, authoredTextAfterScopeEndingAt, implicitSequenceDelimiter,
   selectedDetachedCourse, selectedCourseEventDaughters, markedCourseEventOperand, selectedCourseConditionDaughters, positionedCourseOperand, coursePositionOwner, scopedAdviceAttachment,
   separateProcedureRoutes, selectedActivityChoice, scopedMeasuredAdviceSource, countedAdministrationSource, durationBoundRateOwner, compareCountedWarningAmount, retainsScopedAdviceAttachment, selectedDirectionalWithholdingAdvice,
-  independentlyScheduledRecipient,
+  independentlyScheduledRecipient, onlyProcedureActivityEvents,
 } from "./utterance";
 
 /** The original native operand retains either its actual Sign or its owned
@@ -27001,9 +27001,140 @@ function groundedElapsedCarePrograms(context: HpsgClauseContext, starts: Lexical
 /** A complete local literal warning and its independent undosed hydration
  * are first composed with their own standing prescription. The internal
  * marker stays local; the original utterance fold owns only the exterior. */
-function groundedOpaqueHydrationPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration")) return;
+  // A separated literal row already has a certified native recipient.
+  // Compose every complete sibling through that same receiver, rather than
+  // allow the literal to absorb a preceding or following typed warning.
+  const authored = () => {
+    const { limit } = context;
+    const stop = sole(starts[limit - 1], sign => sign.span.end === limit && terminalDelimiter(sign));
+    const end = stop?.span.start ?? limit;
+    const groups = selectedSignedActionContinuations(context.deps)?.selectedGroups;
+    const boundaryAt = (at: number) => isSentenceBoundaryChar(context.state.input, context.tokens[at].sourceStart) || hardConditionDelimiter(context.tokens[at])
+      ? sole(starts[at], terminalDelimiter) : undefined;
+    const literalWarning = (frame: AdviceFrame) => frame.force === AdviceForce.Warning &&
+      !!intrinsicActionDirective(frame)?.explicit && frame.predicate.semanticClass === "avoidance" &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Object && !!arg.span && !arg.quantity &&
+        !arg.conceptId && !arg.coding && !arg.codings?.length);
+
+    if (!hasPostposedAuthoredText(context) && !groups?.size &&
+        (!hasInteriorDirectiveBoundary(context) ||
+          !prepareInstructionCandidates(context).actions.some(({ frame }) => literalWarning(frame)))) return;
+    let at = 1;
+    while (at < end && !boundaryAt(at)) at++;
+    const standing = witnessedStandingHead(context, starts, 0, at, true, true);
+    if (!standing || !standing.synsem.head.dose?.actionBinding || !standing.synsem.head.schedule) return;
+    const expected: HpsgSign[] = [];
+    let result = standing, carriedAuthoredAdvice = false, previousGroup: HpsgSign | undefined;
+    const adjacent = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+    const utterance = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
+    const local = (from: number, to: number) => {
+      let selected: HpsgSign | undefined, conflict = false;
+      const observe = (sign?: HpsgSign) => {
+        const v = sign?.synsem.valence, frames = v?.instructionActions;
+        if (!sign || !v || !frames?.length || sign.span.start !== from || sign.span.end !== to ||
+            sign.consumedTokenIndices.length !== to - from || sign.warnings?.length ||
+            sign.synsem.head.dose || sign.synsem.head.schedule && !onlyProcedureActivityEvents(sign) ||
+            sign.synsem.cont.utterance ||
+            !selectedDirectiveClosure(sign).closed || frames.some(frame =>
+              frame.predicate.semanticClass === "administration" && frame.force === AdviceForce.Sequence && !frame.polarity)) return;
+        if (selected && !equalSynsemMeaning(selected.synsem, sign.synsem)) { conflict = true; return; }
+        selected ??= sign;
+      };
+      for (const { sign } of starts[from] ?? []) if (sign?.type === "instruction-sign") {
+        observe(sign);
+        const frame = sign.synsem.valence.instructionActions?.[0];
+        if (!frame || !literalWarning(frame) || sign.span.end >= to) continue;
+        for (const { sign: event } of starts[sign.span.end] ?? []) {
+          if (!event || event.span.end !== to || !event.synsem.cont.eventSelections?.length) continue;
+          const closed = adjacent(sign, event);
+          const action = closed?.synsem.valence.instructionActions?.[0];
+          if (action && selectedActionDescendsFrom(action, frame)) observe(closed);
+        }
+      }
+      if (!selected) observe(closedLocalProcedurePrefix(context, starts, from, to));
+      return conflict ? undefined : selected;
+    };
+    while (at < end) {
+      const note = sole(starts[at], sign => postposedAuthoredText(sign, context) && sign.span.end <= end);
+      if (note) {
+        const next = utterance(result, note);
+        if (!next) return;
+        result = next;
+        carriedAuthoredAdvice = true;
+        expected.push(note);
+        previousGroup = undefined;
+        at = note.span.end;
+        continue;
+      }
+      const continuation = previousGroup && sole(starts[at], sign => sign.type === "connector-sign" &&
+        sign.synsem.cont.coordinationMarker?.coordination === "conjunction" && !sign.synsem.cont.coordinationMarker.implicit);
+      const marker = continuation || boundaryAt(at);
+      if (!marker || marker.span.end >= end) return;
+      const group = groups?.get(marker.span.end);
+      let to = group?.span.end ?? marker.span.end + 1;
+      if (!group) while (to < end && !boundaryAt(to)) to++;
+      let body = group ?? local(marker.span.end, to);
+      if (group) carriedAuthoredAdvice = true;
+      if (!body) {
+        const scope = guardedSentenceSource(starts, marker.span.end, to, (from, until, delimiter, guard) => {
+          if (guard.span.start !== until) return;
+          const target = local(from, until);
+          const scoped = target && adjacent(target, guard);
+          return scoped && closedScopedInstruction(scoped) ? scoped : undefined;
+        }, marker);
+        body = scope?.body;
+      }
+      if (!body) return;
+      carriedAuthoredAdvice ||= !!body.synsem.valence.instructionActions?.some(literalWarning);
+      let next: HpsgSign | undefined;
+      if (continuation && previousGroup) {
+        const pending = adjacent(continuation, body);
+        const paired = pending && adjacent(previousGroup, pending);
+        const pairActions = paired?.synsem.valence.instructionActions;
+        if (!pairActions || !body.synsem.valence.instructionActions?.every(owner => pairActions.some(action =>
+            selectedActionDescendsFrom(action, owner) && action.polarity === owner.polarity))) return;
+        next = pending && utterance(result, pending);
+      } else {
+        const marked = registeredNativeDaughter(MARKED_ADJUNCT_RULE, context, marker, body);
+        const ordinary = marked && utterance(result, marked);
+        const alternate = ordinary ? undefined : adjacent(marker, body);
+        next = ordinary || alternate && utterance(result, alternate);
+      }
+      if (!next) return;
+      expected.push(body);
+      result = next;
+      previousGroup = group;
+      at = to;
+    }
+    if (!carriedAuthoredAdvice) return;
+    if (stop) {
+      const closed = utterance(result, stop);
+      if (!closed) return;
+      result = closed;
+    }
+    const course = result.synsem.cont.utterance, member = course?.members[0]?.synsem;
+    const actions = member?.valence.instructionActions, scopes = member?.valence.instructionConditionAntecedents;
+    if (!course || !member || course.pending || course.members.length !== 1 || !actions ||
+        result.span.end !== limit || result.consumedTokenIndices.length !== limit || result.warnings?.length ||
+        member.head.dose?.actionBinding?.argument !== standing.synsem.head.dose.actionBinding.argument ||
+        !equalStructuredValues(member.head.schedule, standing.synsem.head.schedule)) return;
+    for (const source of expected) {
+      const v = source.synsem.valence;
+      for (const frame of v.instructionActions ?? []) if (!actions.some(action => selectedActionDescendsFrom(action, frame) &&
+          frame.polarity === action.polarity && equalStructuredValues(frame.args, action.args))) return;
+      for (const row of v.instructions ?? []) if (!row.frames?.length && (member.valence.instructions?.indexOf(row) ?? -1) < 0) return;
+      for (const condition of v.instructionConditionAntecedents ?? []) if (!scopes?.some(actual =>
+          selectedConditionPredicateSign(actual) === selectedConditionPredicateSign(condition) &&
+          actual.frames.length === condition.frames.length && condition.frames.every(frame =>
+            actual.frames.some(action => selectedActionDescendsFrom(action, frame))))) return;
+    }
+    return result;
+  };
+  const complete = authored();
+  if (complete) return complete;
   if (!context.clinicalCache.explicitConjunction ||
-      !starts[0]?.some(({ sign }) => sign?.synsem.head.method?.headClass === "administration") ||
       !prepareInstructionCandidates(context).actions.some(({ frame }) =>
         !frame.polarity && !frame.modality && isSupplementalHydrationInstruction(frame))) return;
   const { limit } = context;
@@ -28004,7 +28135,7 @@ function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBou
   if (cappedAdvice) return cappedAdvice;
   const care = groundedElapsedCarePrograms(context, starts);
   if (care) return care;
-  const hydration = groundedOpaqueHydrationPrograms(context, starts);
+  const hydration = groundedAuthoredAdjunctPrograms(context, starts);
   if (hydration) return hydration;
   const orderedMeal = groundedOrderedSignedMealProgram(context, starts);
   if (orderedMeal) return orderedMeal;
@@ -38295,9 +38426,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       closedCoordinations.set(context, { ...coordination, positiveRoot });
     } else if (region && !region.continuationOnly) closedProcedureRegions.set(context, region);
     const proof = coordination?.membership ?? region;
+    // A registered complete local Action/list determines where its polarity
+    // actually ends. Publish it before an overlapping lexical nomination
+    // whose later sibling has not yet selected its own finite directive.
+    if (signedOpaqueHeads.length) publishClosedOpaqueContinuations(context, starts, signedOpaqueHeads);
     if (proof?.polarity)
       publishSignedActionContinuations(context.deps, proof.members, proof.separators, proof.opaqueEnd);
-    if (signedOpaqueHeads.length) publishClosedOpaqueContinuations(context, starts, signedOpaqueHeads);
     coverNativeDependentActions(context, starts, coverage);
     // A measured Event's unit can be invisible as an independent lexical
     // sign. Only its actual original Action/Event mother covers that source.
@@ -42985,7 +43119,7 @@ function publishClosedOpaqueContinuations(context: HpsgClauseContext, starts: Le
       !!sign.synsem.cont.coordinationMarker?.sourceRange);
     if (!marker) continue;
     const source = marker.synsem.cont.coordinationMarker!;
-    let picked: { members: AdviceFrame[]; tail: NonNullable<ReturnType<typeof selectedOpaqueActionEnd>> } | undefined;
+    let picked: { members: AdviceFrame[]; sign: HpsgSign; tail: NonNullable<ReturnType<typeof selectedOpaqueActionEnd>> } | undefined;
     let ambiguous = false;
     for (const { sign: peer } of starts[marker.span.end] ?? []) {
       const directives = peer?.synsem.valence.instructionDirectives;
@@ -43011,9 +43145,9 @@ function publishClosedOpaqueContinuations(context: HpsgClauseContext, starts: Le
       const members=actions.map(selectedActionOrigin);
       if (picked && (picked.members.some((frame,i)=>frame!==members[i]) ||
           !equalStructuredValues(picked.tail,retained))) { ambiguous=true; break; }
-      picked={members,tail:retained};
+      picked={members,sign:selected,tail:retained};
     }
-    if (picked && !ambiguous) publishSignedActionContinuations(context.deps,picked.members,[source],picked.tail);
+    if (picked && !ambiguous) publishSignedActionContinuations(context.deps,picked.members,[source],picked.tail,picked.sign);
   }
 }
 

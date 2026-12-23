@@ -1490,6 +1490,7 @@ type OpaqueActionEnd = NonNullable<ReturnType<typeof selectedOpaqueActionEnd>>;
 
 interface SignedActionContinuations {
   readonly firsts: Set<AdviceFrame>;
+  readonly selectedGroups: Map<number, HpsgSign>;
   readonly peers: Set<AdviceFrame>;
   readonly opaqueEnds: WeakMap<AdviceFrame, OpaqueActionEnd>;
   readonly markers: Set<SignedActionMarker>;
@@ -1505,18 +1506,20 @@ export function selectedSignedActionContinuations(context?: HpsgUnificationConte
  * scopes in the same input can neither replace it nor borrow its opaque
  * endpoint. An overlapping competing selection remains an ordinary reading. */
 export function publishSignedActionContinuations(context: HpsgUnificationContext,
-  members: readonly AdviceFrame[], markers: readonly SignedActionMarker[], opaqueEnd?: OpaqueActionEnd): void {
+  members: readonly AdviceFrame[], markers: readonly SignedActionMarker[], opaqueEnd?: OpaqueActionEnd, group?: HpsgSign): void {
   if (!members.length) return;
   let index = signedActionContinuations.get(context);
   if (!index) {
-    index = { firsts: new Set(), peers: new Set(), opaqueEnds: new WeakMap(),
+    index = { firsts: new Set(), selectedGroups: new Map(), peers: new Set(), opaqueEnds: new WeakMap(),
       markers: new Set(), edges: new WeakMap(), measuredPeers: new WeakMap() };
     signedActionContinuations.set(context, index);
   }
   // The first certified receipt owns its interval. Do not replace an
   // original exact observation with a rival overlapping group.
   for (const member of members) if (index.firsts.has(member) || index.peers.has(member)) return;
+  for (const marker of markers) if (index.markers.has(marker)) return;
   index.firsts.add(members[0]);
+  if (group) index.selectedGroups.set(group.span.start, group);
   for (let i=1;i<members.length;i++) index.peers.add(members[i]);
   if (opaqueEnd) index.opaqueEnds.set(members[members.length-1],opaqueEnd);
   for (let i = 0; i < markers.length; i++) {

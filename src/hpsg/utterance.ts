@@ -23721,7 +23721,7 @@ export function closedScopedInstruction(sign: HpsgSign): boolean {
 /** A procedural conjunction can carry the rendering of its local Events
  * without opening a medication schedule. Check each timing against the
  * actual Event, argument and occurrence before closing that conjunction. */
-function onlyProcedureActivityEvents(sign: HpsgSign): boolean {
+export function onlyProcedureActivityEvents(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem, schedule = head.schedule;
   const events = cont.eventSelections, frames = valence.instructionActions;
   if (!schedule || schedule.attachmentClass !== "procedure" ||
@@ -24327,6 +24327,10 @@ export function beginsIndependentDirective(context: HpsgClauseContext, start: nu
   // after that separator into a standalone sentence.
   return start === 0 || independentDirectiveStarts.get(context)?.get(start)?.sentence === true;
 }
+export function hasInteriorDirectiveBoundary(context: HpsgClauseContext): boolean {
+  const boundaries = independentDirectiveStarts.get(context);
+  return !!boundaries && boundaries.size > (boundaries.has(context.limit) ? 1 : 0);
+}
 
 /** A cheap necessary shape. Position, closure and the command's own Method
  * remain requirements of the registered adjacent-command join. */
@@ -24512,6 +24516,9 @@ export function authoredTextAfterScopeEndingAt(context: HpsgClauseContext, end: 
 }
 export function postposedAuthoredText(sign: HpsgSign, context: HpsgClauseContext): boolean {
   return closedAuthoredSource.get(context)?.signs.has(sign) === true;
+}
+export function hasPostposedAuthoredText(context: HpsgClauseContext): boolean {
+  return !!closedAuthoredSource.get(context)?.endings.size;
 }
 /** A bare nominal that selects a sibling head is not an independent scope
  * adjunct. Its complement still participates in ordinary Site unification. */
