@@ -53,12 +53,14 @@ it("links distinct original treatment and instruction roles without signing the 
 it("admits the two roles only from their registered opposing source buckets",()=>{
  const proof=checkBoundedGrammar({lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)});
  expect(proof.supported).toBe(true);
+ let last=0;
  for(const n of [1,2,4,8,16,32]){
   const text=Array.from({length:n},()=> "Do not crush and take 1 tablet at noon").join(". ")+".";
   const tokens=tokenize(text),ctx={state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]};
   const chart=recognize.withSourceCertificate(ctx);
   expect(chart.best(completedUtterance)?.value.members).toHaveLength(2*n);
   const rows=chart.sourceCertificate?.rows.filter(r=>r.id==="procedure.explicit-mixed-link"||r.id==="procedure.mixed-events");
-  console.log("mixed roles",n,chart.metrics.binaryAttempts,rows?.map(r=>[r.id,r.pairFactor]),n===1?proof.rows.filter(r=>r.id==="procedure.mixed-events"||r.id==="procedure.explicit-mixed-link").map(r=>[r.id,r.pairFactor]):undefined);
+  expect(rows).toHaveLength(2);for(const r of rows!)expect(Number(r.pairFactor)).toBeLessThanOrEqual(Number(proof.rows.find(a=>a.id===r.id)!.pairFactor));
+  if(last)expect(chart.metrics.binaryAttempts).toBeLessThan(2.5*last);last=chart.metrics.binaryAttempts;
  }
 });

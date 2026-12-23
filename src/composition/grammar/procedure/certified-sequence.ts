@@ -31,7 +31,7 @@ function result(l:CompositionProgram,r:CompositionProgram,op:ControlMarker,span:
  const f=fs[careFirst?fs.length-1:0],ad={action:admin,administration:true as const,sourceRange:admin.span},x={action:f,sourceRange:f.span};
  const edge={kind:AdviceRelation.Then,from:careFirst?x:ad,to:careFirst?ad:x,sourceRange:op.sourceRange};
  const left=l.members[0],right=r.members[0],lv=left.synsem.valence,rv=right.synsem.valence;
- const join=<T>(a:readonly T[]|undefined,b:readonly T[]|undefined)=>a&&b?[...a,...b]:a??b;
+ const join=<T>(a:readonly T[]|undefined,b:readonly T[]|undefined)=>a||b?[...a??[],...b??[]]:undefined;
  const member={...med,key:[...keyParts(l.key),...keyParts(op.key),...keyParts(r.key)],sourceRange:{start:left.sourceRange.start,end:right.sourceRange.end},
   tokenSpans:[...left.tokenSpans??[],span,...right.tokenSpans??[]],
   temporalBoundary:{before:left.temporalBoundary?.before,after:right.temporalBoundary?.after},
