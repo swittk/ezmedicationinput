@@ -10,7 +10,7 @@ import {unclassifiedWords} from "./source";
 import {actionSlots} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import {discharge} from "../action/discharge";
-import type {Source,LocalNominal} from "../action/terms";
+import type {ClinicalAction,Source,LocalNominal} from "../action/terms";
 
 /** An independently registered temporal governor may select an untreated
  * ordinary activity name. The noun is local written advice, never a clock,
@@ -26,7 +26,8 @@ for(const def of listAdviceRelationDefinitions())if(def.grammar.activityFallback
 const table=lexicalVocabulary<Row,Token>(rows,r=>r.words,tokenText<Token>("lower"));
 const gov=boundedPort<{},{source:Source;relation:AdviceRelation}>("activity.nominal-governor",{},declaredLexical<typeof table,{},Source,{source:Source;relation:AdviceRelation}>(table,{},
  {realize:({match,source})=>({source,relation:match.row.relation})},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true})}));
-const argument=boundedPort<{},LocalNominal>("activity.governed-literal",{});
+export function bindActivity(a:ClinicalAction,operand:LocalNominal){return discharge({action:a},operand,R.Activity).action;}
+export const activityArgument=boundedPort<{},LocalNominal>("activity.governed-literal",{});
 export function originalActivity(options?:ParseOptions){
  const rows:{surface:string;words:string[];definition:MedicationInstructionConceptDefinition}[]=[];
  for(const x of originalInstructionConceptForms(options))if(x.definition.role===R.Activity&&!x.definition.impliedArgument){
@@ -39,11 +40,11 @@ export function originalActivity(options?:ParseOptions){
  return {lexicalPorts:[gov,named],phraseRules:[
  deriveUnary({id:"activity.registered-noun",input:named,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"activity.unclassified-noun",input:unclassifiedWords,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>({source:n.value,argument:{role:R.Activity,text:n.value.text,span:n.value.range}})}),
- deriveBinary({id:"activity.govern-local-nominal",left:gov,right:noun,out:argument,assign:{},selectedInputs:"both",
+ deriveBinary({id:"activity.govern-local-nominal",left:gov,right:noun,out:activityArgument,assign:{},selectedInputs:"both",
   realize:(_f,g,n)=>{const h=g.value.source,s=n.value.source,range={start:h.range.start,end:s.range.end};
    return {...n.value,source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},governor:h,argument:{...n.value.argument,relation:g.value.relation}};}}),
- deriveBinary({id:"action.select-local-activity",left:actionSlots,right:argument,out:actionSlots,
+ deriveBinary({id:"action.select-local-activity",left:actionSlots,right:activityArgument,out:actionSlots,
   leftRequires:[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedActivity"),false)],assign:{...forwardSlots(),selectedActivity:literal(true)},selectedInputs:"both",
-  realize:(_f,h,n)=>discharge({action:h.value},n.value,R.Activity).action})
+  realize:(_f,h,n)=>bindActivity(h.value,n.value)})
 ]};
 }

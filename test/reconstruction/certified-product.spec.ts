@@ -65,3 +65,19 @@ it.each(["Mix 1 sachet then as needed for pain drink","Mix 1 sachet then drink a
   for(const locale of ["en","th"] as const){const cold=parseSig(formatSig(carrier,"long",{locale,realizationMode:"normalized"}),{locale});expect(cold.meta.leftoverText).toBeFalsy();check(cold.fhirNext);}
  }
 });
+it.each(["Mix 1 sachet then drink before surgery at noon","Mix 1 sachet then drink at noon before surgery"])("keeps the open Activity on the actual prepared-product recipient with its own independently selected clock: %s",s=>{
+ function renderings(input:string,locale?:string){const p=parseSig(input,{locale});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)];}
+ const raw=renderings(s),labels=new Map<string,string>();
+ for(const w of raw)for(const l of ["en","th"])labels.set(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l);
+ for(const carrier of [...raw,...Array.from(labels,([s,l])=>renderings(s,l)).flat()]){
+  const x=structuredClone(carrier),rows=importCanonicalCourse(x).stages.flatMap(s=>s.administrations);
+  const med=rows.find(r=>r.amounts?.some(a=>a.quantity?.value===1&&a.quantity.unit==="sachet"))!;
+  const graph=med.syntax!.instructionGraph!,ownership=graph.primaryOwnership!,b=ownership.dose!;
+  const p=graph.actions[b.actionIndex],a=graph.actions[ownership.administrationActionIndex!];
+  expect(p.predicate.lemma).toBe("mix");expect(p.args[b.argumentIndex].quantity?.value).toBe(1);
+  expect(p.args.some(n=>n.role==="activity")).toBe(false);
+  expect(a.predicate.lemma).toBe("drink");expect(a.args).toContainEqual(expect.objectContaining({role:"activity",relation:"before",text:"surgery"}));
+  expect(nextDueDoses(x,env).slice(0,2).map(t=>new Date(t).getUTCHours())).toEqual([12,12]);
+  expect(calculateTotalUnits({...env,dosage:x}).totalUnits).toBe(2);
+ }
+});

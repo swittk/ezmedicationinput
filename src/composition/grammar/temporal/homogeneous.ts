@@ -108,7 +108,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  const activeOwner=boundedPort<{before:boolean;after:boolean},CompositionMember>("time.alternative-recipient",{before:flag,after:flag});
  rules.push(deriveUnary({id:"time.choice-open-medication",input:actionSlots,out:activeOwner,requires:[...availableStandingTime,...completedOrdinaryAmount],
    assign:{before:literal(true),after:literal(true)},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}),
-   deriveUnary({id:"time.choice-external-medication",input:measuredMemberPort,out:activeOwner,requires:[is(slot(measuredMemberPort,"timeAuthority"),"external-member")],
+   deriveUnary({id:"time.choice-external-medication",input:measuredMemberPort,out:activeOwner,requires:[isOneOf(slot(measuredMemberPort,"timeAuthority"),"external-member","postposed-action")],
    assign:{before:fromLeft("before"),after:fromLeft("after")},selectedInputs:"left",realize:(_f,a)=>a.value}));
  for(const [input,out,id,scope] of [[after,postposedTime,"time.joint-postposition",region.suffix],[before,preposedTime,"time.joint-preposition",region.prefix]] as const)
    rules.push(deriveUnary({id,input,out,fromRegion:scope,requires:[is(slot(input,"choice"),false)],assign:{},selectedInputs:"left",

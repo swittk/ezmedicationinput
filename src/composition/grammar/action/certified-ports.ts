@@ -62,8 +62,8 @@ const {procedureObject:_objectHeadOnly,adjustment:_headOnly,courseOperator:_cour
 export {openHeadLayout};
 export const actionLayout={...openHeadLayout,selectedManner:flag,selectedActivity:flag,namedMedication:flag,selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);
-export const timeAuthority=oneOf("open-action","external-member");
-export interface MeasuredFrontier {readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}
+export const timeAuthority=oneOf("open-action","external-member","postposed-action");
+export interface MeasuredFrontier {readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member"|"postposed-action";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}
 export const measuredMemberPort=boundedPort<MeasuredFrontier,CompositionMember>("action.measured-member",
   {kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
 

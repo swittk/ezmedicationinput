@@ -18,6 +18,9 @@ export interface CompositionMember {
   readonly synsem: HpsgSynsem;
   /** An original Action still available for its own registered complements. */
   readonly selectedAction?:ClinicalAction;
+  /** Reify the same selected compound with its exposed original Action
+   * refined. This selected-proof operation is never an admission predicate. */
+  readonly exteriorAction?:{readonly action:ClinicalAction;readonly publish:(refined:ClinicalAction)=>CompositionMember};
   readonly uncoded?:true;
   /** Actual original measured occurrence, never inferred from output shape. */
   readonly administration?: MeasuredOccurrence;

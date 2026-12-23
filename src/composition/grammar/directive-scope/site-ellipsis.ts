@@ -62,6 +62,6 @@ export const negativeSiteEllipsis:GrammarFamily={lexicalPorts:[negativeLocativeM
  deriveUnary({id:"directive-scope.unmeasured-site-contrast",input:result,out:unmeasuredTreatment,requires:[is(slot(result,"measured"),false)],assign:{},selectedInputs:"left",realize:(_f,r)=>r.value}),
  deriveUnary({id:"directive-scope.expose-unmeasured-site-owner",input:result,out:heldPrescription,
   requires:[is(slot(result,"measured"),false),is(slot(result,"timed"),false)],
-  assign:{state:literal("unmeasured"),before:literal(true),after:literal(true),negative:literal("none"),qualified:fromLeft("qualified")},
+  assign:{temporal:literal(false),activity:literal("external-member"),changed:literal(false),state:literal("unmeasured"),before:literal(true),after:literal(true),negative:literal("none"),qualified:fromLeft("qualified")},
   selectedInputs:"left",realize:(_f,r)=>({member:r.value,owner:r.value.selectedAction!.frame})})
 ]};

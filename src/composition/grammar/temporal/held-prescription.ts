@@ -1,28 +1,42 @@
 import {boundedPort,deriveBinary,deriveUnary,fromLeft,fromRight,literal,oneOf,slot} from "../../bounded";
-import {is,type Port} from "../../kernel";
+import {is,isOneOf,type Port} from "../../kernel";
 import {occurrenceSource,type CompositionMember} from "../../domain";
 import type {AdviceArgument,AdviceFrame} from "../../../types";
 import {flag,measuredMemberPort,negativeLicense,type MeasuredFrontier,type NegativeLicense} from "../action/certified-ports";
 import {unmeasuredTreatment} from "../action/undosed";
+import {activityArgument,bindActivity} from "../nominal/activity";
+import type {LocalNominal} from "../action/terms";
 import {postposedTime,preposedTime} from "./intersection";
 import {realizeOwnedTime} from "./owned-time";
-/** A discontinued or wholly independent warning is not an exposed
- * prescription. A true unquantified Method still owns its own schedule;
- * its original frame is not converted into an Amount or repeat antecedent. */
-type F={state:"measured"|"unmeasured";before:boolean;after:boolean;qualified:boolean;negative:NegativeLicense};
-const layout={state:oneOf("measured","unmeasured"),before:flag,after:flag,qualified:flag,negative:negativeLicense};
-type Original={member:CompositionMember;owner:AdviceFrame|AdviceArgument};
+import type {TimeValue} from "./values";
+/** A completed prescription can still select local adjuncts on its exposed
+ * side. Only its producer can supply an actual writable Action. A headless
+ * dose owns Time by its original noun, never an invented Activity predicate. */
+type F={state:"measured"|"unmeasured";before:boolean;after:boolean;qualified:boolean;negative:NegativeLicense;temporal:boolean;activity:"external-member"|"postposed-action"|"filled";changed:boolean};
+const layout={state:oneOf("measured","unmeasured"),before:flag,after:flag,qualified:flag,negative:negativeLicense,temporal:flag,activity:oneOf("external-member","postposed-action","filled"),changed:flag};
+type Original={member:CompositionMember;owner:AdviceFrame|AdviceArgument;activity?:LocalNominal;time?:TimeValue};
 export const heldPrescription=boundedPort<F,Original>("time.exterior-prescription",layout);
-const timed=boundedPort<F,CompositionMember>("time.filled-exterior-prescription",layout);
-const transport=(f:typeof fromLeft)=>({state:f("state"),before:f("before"),after:f("after"),qualified:f("qualified"),negative:f("negative")});
+const open=boundedPort<F,Original>("action.exterior-owner",layout);
+export function exteriorReading(x:Original):CompositionMember{
+ let member=x.member,owner=x.owner;
+ if(x.activity){const exposed=member.exteriorAction!,a=bindActivity(exposed.action,x.activity);member=exposed.publish(a);owner=a.frame;}
+ return x.time?realizeOwnedTime(member,x.time,owner,"administration"):member;
+}
+const transport=(f:typeof fromLeft)=>({state:f("state"),before:f("before"),after:f("after"),qualified:f("qualified"),negative:f("negative"),temporal:f("temporal"),activity:f("activity"),changed:f("changed")});
+const noTime=is(slot(open,"temporal"),false),changed=is(slot(open,"changed"),true);
 export function externalPrescriptionTime(measuredOutput:Port<MeasuredFrontier,CompositionMember>){return [
- deriveUnary({id:"time.expose-selected-amount",input:measuredMemberPort,out:heldPrescription,requires:[is(slot(measuredMemberPort,"timeAuthority"),"external-member")],
-  assign:{...transport(fromLeft),state:literal("measured")},selectedInputs:"left",realize:(_f,m)=>({member:m.value,owner:occurrenceSource(m.value.administration!)})}),
- deriveBinary({id:"time.positive-holder-postposed",left:heldPrescription,right:postposedTime,out:timed,
-  leftRequires:[is(slot(heldPrescription,"after"),true)],assign:transport(fromLeft),selectedInputs:"both",realize:(_f,m,t)=>realizeOwnedTime(m.value.member,t.value,m.value.owner,"administration")}),
- deriveBinary({id:"time.positive-holder-fronted",left:preposedTime,right:heldPrescription,out:timed,
-  rightRequires:[is(slot(heldPrescription,"before"),true)],assign:transport(fromRight),selectedInputs:"both",realize:(_f,t,m)=>realizeOwnedTime(m.value.member,t.value,m.value.owner,"administration")}),
- deriveUnary({id:"time.timed-selected-amount",input:timed,out:measuredOutput,requires:[is(slot(timed,"state"),"measured")],
-  assign:{kind:literal("measured"),timeAuthority:literal("external-member"),before:fromLeft("before"),after:fromLeft("after"),qualified:fromLeft("qualified"),negative:fromLeft("negative")},selectedInputs:"left",realize:(_f,m)=>m.value}),
- deriveUnary({id:"time.timed-unmeasured-treatment",input:timed,out:unmeasuredTreatment,requires:[is(slot(timed,"state"),"unmeasured")],assign:{},selectedInputs:"left",realize:(_f,m)=>m.value})
+ deriveUnary({id:"time.expose-selected-amount",input:measuredMemberPort,out:heldPrescription,requires:[isOneOf(slot(measuredMemberPort,"timeAuthority"),"external-member","postposed-action")],
+  assign:{state:literal("measured"),before:fromLeft("before"),after:fromLeft("after"),qualified:fromLeft("qualified"),negative:fromLeft("negative"),activity:fromLeft("timeAuthority"),temporal:literal(false),changed:literal(false)},selectedInputs:"left",realize:(_f,m)=>({member:m.value,owner:occurrenceSource(m.value.administration!)})}),
+ deriveUnary({id:"action.open-exterior-owner",input:heldPrescription,out:open,assign:transport(fromLeft),selectedInputs:"left",realize:(_f,x)=>x.value}),
+ deriveBinary({id:"time.positive-holder-postposed",left:open,right:postposedTime,out:open,
+  leftRequires:[noTime,is(slot(open,"after"),true)],assign:{...transport(fromLeft),temporal:literal(true),changed:literal(true)},selectedInputs:"both",realize:(_f,m,t)=>({...m.value,time:t.value})}),
+ // A fronted operand cannot jump across the original material/preparation to
+ // attach to the later consumer. The prepared predicate is only a right edge.
+ deriveBinary({id:"time.positive-holder-fronted",left:preposedTime,right:heldPrescription,out:open,
+  rightRequires:[is(slot(heldPrescription,"activity"),"external-member"),is(slot(heldPrescription,"before"),true)],assign:{...transport(fromRight),temporal:literal(true),changed:literal(true)},selectedInputs:"both",realize:(_f,t,m)=>({...m.value,time:t.value})}),
+ deriveBinary({id:"action.exterior-local-activity",left:open,right:activityArgument,out:open,
+  leftRequires:[is(slot(open,"activity"),"postposed-action"),is(slot(open,"after"),true)],assign:{...transport(fromLeft),activity:literal("filled"),changed:literal(true)},selectedInputs:"both",realize:(_f,h,n)=>({...h.value,activity:n.value})}),
+ deriveUnary({id:"time.timed-selected-amount",input:open,out:measuredOutput,requires:[changed,is(slot(open,"state"),"measured")],
+  assign:{kind:literal("measured"),timeAuthority:literal("external-member"),before:fromLeft("before"),after:fromLeft("after"),qualified:fromLeft("qualified"),negative:fromLeft("negative")},selectedInputs:"left",realize:(_f,m)=>exteriorReading(m.value)}),
+ deriveUnary({id:"time.timed-unmeasured-treatment",input:open,out:unmeasuredTreatment,requires:[changed,is(slot(open,"state"),"unmeasured")],assign:{},selectedInputs:"left",realize:(_f,m)=>exteriorReading(m.value)})
 ];}
