@@ -36,7 +36,10 @@ export function publishActionMember(a:ClinicalAction,reading?:"material-instruct
     if (a.method && reading!=="material-instruction") head.method = a.method;
     if (a.route && reading!=="material-instruction") head.route = a.route;
     if (a.amount && a.attachmentClass === "administration" && !a.amount.actionBinding?.preparation) head.dose = a.amount;
-    if(a.site)valence.site=reading==="unmeasured-medication"&&a.site.attachmentClass!=="administration"?{...a.site,attachmentClass:"administration"}:a.site;
+    // A nondispensing instruction with no administration head already owns
+    // its original Site argument. Publishing that same Site as an independent
+    // medication target would fabricate a second "Use the medication" on import.
+    if(a.site&&(!valence.instructionOnlyActions||head.method||head.route||head.dose))valence.site=reading==="unmeasured-medication"&&a.site.attachmentClass!=="administration"?{...a.site,attachmentClass:"administration"}:a.site;
     const retained=head.dose?.divisionInstruction;
     if(retained && !head.dose?.clinicalQuantity?.dividedDoseCount && (valence.instructions?.indexOf(retained)??-1)<0)
       valence.instructions=[...valence.instructions??[],retained];

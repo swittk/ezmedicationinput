@@ -42,7 +42,13 @@ describe("selected ocular abbreviation beside advice", () => {
       const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
       expect(row.site).toBeUndefined();
       expect(row.doseAndRate).toBeUndefined();
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/\bOU\b/i);
+      const graph=importCanonicalCourse(input).stages.flatMap(s=>s.administrations).find(a=>a.syntax?.instructionGraph?.actions?.length)?.syntax?.instructionGraph;
+      const action=graph?.actions.find(a=>a.predicate.lemma===(source.startsWith("Do not")?"instill":"clean"));
+      expect(action?.args.some(a=>a.role==="site"&&a.coding?.code==="40638003")).toBe(true);
+      expect(action?.polarity==="negate").toBe(source.startsWith("Do not"));
+      const label=formatSig(input,"long",{locale:"en",realizationMode:"normalized"});
+      expect(label).toMatch(/both eyes|\bOU\b/i);
+      expect(label).not.toMatch(/use the medication/i);
     }
   });
 
