@@ -7,7 +7,7 @@ const B=1e7,one={sign:1,d:[1]},zero={sign:0,d:[]};
 function normal(sign:number,d:number[]):Int{while(d.length&&!d[d.length-1])d.pop();return d.length?{sign,d}:zero;}
 function absOrder(a:Int,b:Int){if(a.d.length!==b.d.length)return a.d.length-b.d.length;
  for(let i=a.d.length-1;i>=0;i--)if(a.d[i]!==b.d[i])return a.d[i]-b.d[i];return 0;}
-function order(a:Int,b:Int){return a.sign!==b.sign?a.sign-b.sign:a.sign*absOrder(a,b);}
+function order(a:Int,b:Int){if(a.sign!==b.sign)return a.sign-b.sign;const c=absOrder(a,b);return c?a.sign*c:0;}
 function times(a:Int,b:Int):Int{
  if(!a.sign||!b.sign)return zero;
  const d:number[]=new Array(a.d.length+b.d.length).fill(0);
