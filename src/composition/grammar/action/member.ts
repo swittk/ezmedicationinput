@@ -1,3 +1,4 @@
+import {selectedRecipient} from "../anatomy/recipient";
 import { selectedQuantityFreeCare } from "./care";
 import { unary } from "../../kernel";
 import { memberPort, type CompositionMember } from "../../domain";
@@ -12,12 +13,16 @@ export const actionMember = unary({ id: "action.member", input: clinicalActionPo
     const carried=a.carrier?.synsem;
     const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions: [a.frame], instructionDirectives: [a.directive] };
     if (selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
-    if (a.site) valence.site = a.site;
+
     if (a.repeatAmount) valence.instructionAmounts = [{dose:a.repeatAmount.amount}];
     const head: HpsgSynsem["head"] = {...carried?.head};
     if (a.method) head.method = a.method;
     if (a.route) head.route = a.route;
     if (a.amount && a.attachmentClass === "administration" && !a.amount.actionBinding?.preparation) head.dose = a.amount;
+    const received=selectedRecipient(a,head.dose);
+    if(received.site)valence.site=received.site;
+    if(received.route)head.route=received.route;
+    if(received.dose)head.dose=received.dose;
     const b=head.dose?.actionBinding;
     const administration=head.dose && b?.frame===a.frame && a.frame.args.indexOf(b.argument)>=0
       ? {owner:a.frame,quantity:head.dose} : undefined;

@@ -11,7 +11,7 @@ export const nominalRules=[
   binary({id:"action.quantity-prefix",left:perDosePort,right:nominalPort,out:nominalPort,rightRequires:[is(quantity,true)],
     apply:({value:l},{value:n})=>!n.governor?{...n,source:cover(l,n.source),governor:l}:undefined}),
   binary({id:"action.nominal-determiner",left:articlePort,right:nominalPort,out:nominalPort,rightRequires:[is(quantity,false)],
-    apply:({value:l},{value:n})=>!n.governor&&n.source.first.sourceStart===n.argument.span?.start?
+    apply:({value:l},{value:n})=>!n.governor&&(!l.requiresAnatomy||!!n.site)&&n.source.first.sourceStart===n.argument.span?.start?
       {...n,source:cover(l,n.source)}:undefined}),
   binary({id:"action.governed-nominal",left:governorPort,right:nominalPort,out:nominalPort,rightRequires:[is(quantity,false)],
     apply:({value:g},{value:n})=>!n.governor?

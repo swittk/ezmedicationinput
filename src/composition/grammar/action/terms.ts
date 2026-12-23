@@ -35,6 +35,6 @@ export const nominalPort=port<LocalNominal>("action.nominal",v=>[v.source.first,
   v.argument.conceptId??null,v.argument.relation??null,v.governor?.first??null,v.dose?.unit??null,v.site?.coding?.code??null]);
 export const governorPort=port<Governor>("action.argument-governor",v=>[v.source.first,v.source.last,v.relation]);
 export const perDosePort=port<Source>("action.amount-marker",v=>[v.first,v.last]);
-export const articlePort=port<Source>("action.nominal-article",v=>[v.first,v.last]);
+export const articlePort=port<Source & {readonly requiresAnatomy?:true}>("action.nominal-article",v=>[v.first,v.last,!!v.requiresAnatomy]);
 export const routePort=port<{source:Source;route:HpsgRouteFeature}>("action.route",v=>[v.source.first,v.source.last,v.route.code]);
 export const actionLexicalPorts=[headPort,nominalPort,governorPort,perDosePort,articlePort,routePort];

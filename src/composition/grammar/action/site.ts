@@ -1,3 +1,4 @@
+import {anatomicalRoute} from "../anatomy/recipient";
 import {binary,is} from "../../kernel";
 import {clinicalActionPort,nominalPort} from "./terms";
 import {openPort,anatomy,discharge} from "./discharge";
@@ -11,7 +12,7 @@ export const selectSite=binary({id:"action.selected-anatomy",left:openPort,right
     const a=o.action,def=a.definition,profile=def.argumentParser,arg=n.argument;
     const destination=profile==="theme-destination-amount" || profile==="amount-material-destination";
     if(a.site || !(def.applicationVerb || profile==="site" || profile==="site-relation" || destination ||
-      a.method?.usesSiteRoute || def.semanticClass==="administration" && !!arg.relation &&
+      a.method?.usesSiteRoute || def.semanticClass==="administration" && (!!arg.relation || !!anatomicalRoute(n.site!)) &&
       (!a.route || a.route.code===n.site?.routeHint)) ||
       arg.relation&&!relationHasSemanticClass(arg.relation,"locative"))return;
     const role=destination?R.Destination:arg.role;
