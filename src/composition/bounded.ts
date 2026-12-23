@@ -315,7 +315,7 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
    color.set(p,1);path.push(p);for(const r of producers.get(p)??[])if(r.kind!=="binary")visit(r.input);path.pop();color.set(p,2);};
  for(const p of ps)visit(p);
  const rows=g.phraseRules.map(r=>{const issues:string[]=[],row:Row={id:r.id,issues}; const sc=comparisonCosts.get(r);if(sc!==undefined)row.scalarSteps=sc;
-   if(r.fromRegion&&(!genuineRegion(r.fromRegion)||[r.fromRegion.region.boundary,...r.fromRegion.region.enclosures].some(p=>!lex.has(p)||!shapes.has(p))))issues.push("scope must derive only from registered original lexical enclosures");
+   if(r.fromRegion&&(!genuineRegion(r.fromRegion)||[r.fromRegion.region.boundary,...r.fromRegion.region.enclosures,...r.fromRegion.region.starts].some(p=>!lex.has(p)||!shapes.has(p))))issues.push("scope must derive only from registered original lexical enclosures");
    if(r.fromBoundary&&(!lex.has(r.fromBoundary)||!shapes.has(r.fromBoundary)))issues.push("local start delimiter is not a registered original lexical source");
    for(const fence of r.scopes??[])if(!lex.has(fence)||!shapes.has(fence))issues.push("scope evidence is not a certified registered lexical fact");
    if(!Number.isFinite(r.weight??0))issues.push("invalid grammar weight");

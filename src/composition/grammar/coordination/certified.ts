@@ -1,7 +1,7 @@
 import {requiresComplement} from "../../kernel";
 import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,fromLeft,literal,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {is} from "../../kernel";
-import {clinicalSourceRegion as region} from "../program/source-region";
+import {clinicalSourceRegion} from "../program/source-region";
 import {firstPair,pair} from "./enclosures";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext as Context} from "../../source-context";
@@ -24,7 +24,7 @@ function originalHeading(options?:ParseOptions){
    spelling:literalSpelling({mode:"literal",text:["label"],caseFold:true})}));
 }
 const bit=oneOf(true,false);type Requirements={readonly needsChoice:boolean};
-const scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
+
 const operand=boundedPort<{},Local>("coordinate.positive-operand",{});
 const opened=boundedPort<Requirements,Local>("coordinate.measured-left",{needsChoice:bit});
 const marked=boundedPort<Requirements,{local:Local;operator:ControlMarker}>("coordinate.open-positive-operator",{needsChoice:bit});
@@ -34,6 +34,7 @@ const base=(p:CompositionProgram):Local=>({expr:p});
 const punctuation=(t:Token):ControlMarker=>({kind:"boundary",sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
 function installedCoordination(options?:ParseOptions):GrammarFamily{
  const heading=requiresComplement(originalHeading(options));
+ const region=clinicalSourceRegion.withStarts(heading),scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
  return {configured:{byLocale:true,catalogKeys:["i18n"],using:installedCoordination},
  lexicalPorts:[heading,pair,firstPair],
  phraseRules:[

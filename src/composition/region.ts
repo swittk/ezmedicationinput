@@ -1,13 +1,16 @@
 import type {Port} from "./kernel";
 type P=Port<any,any>;
 type Mode="suffix"|"prefix"|"enclosedPrefix"|"through"|"exact";
-export interface Region {readonly boundary:P;readonly enclosures:readonly P[]}
+export interface Region {readonly boundary:P;readonly enclosures:readonly P[];readonly starts:readonly P[]}
 export interface RegionTest {readonly region:Region;readonly mode:Mode}
 const tests=new WeakSet<object>();
 export function sourceRegion(boundary:P,...enclosures:P[]){
- const region=Object.freeze({boundary,enclosures:Object.freeze(enclosures.slice())});
+ return registeredRegion(boundary,enclosures,[]);
+}
+function registeredRegion(boundary:P,enclosures:readonly P[],starts:readonly P[]){
+ const region=Object.freeze({boundary,enclosures:Object.freeze(enclosures.slice()),starts:Object.freeze(starts.slice())});
  function make(mode:Mode){const t=Object.freeze({region,mode});tests.add(t);return t;}
- return Object.freeze({suffix:make("suffix"),prefix:make("prefix"),enclosedPrefix:make("enclosedPrefix"),through:make("through"),exact:make("exact")});
+ return Object.freeze({withStarts:(...more:P[])=>registeredRegion(boundary,enclosures,[...starts,...more]),suffix:make("suffix"),prefix:make("prefix"),enclosedPrefix:make("enclosedPrefix"),through:make("through"),exact:make("exact")});
 }
 export function genuineRegion(t:RegionTest){return tests.has(t);}
 type Extent={i:number;j:number};
@@ -17,16 +20,20 @@ type Extent={i:number;j:number};
 type Domain={lo:Int32Array;hi:Int32Array;inside:Uint8Array;boundary:Int32Array;exact:Map<number,Set<number>>};
 /** Identical original geometry in either orientation. Suffixes end at
  * the next hard delimiter's *start*, not after consuming that delimiter. */
-function domains(ivals:readonly Extent[],hardEnds:readonly number[]|Int32Array,limit:number):Domain{
+function domains(ivals:readonly Extent[],hardEnds:readonly number[]|Int32Array,limit:number,markedStarts?:Uint8Array):Domain{
  const exact=new Map<number,Set<number>>(),iv:Extent[]=[];
  for(const e of ivals){let ends=exact.get(e.i);if(!ends)exact.set(e.i,ends=new Set());
    if(!ends.has(e.j)){ends.add(e.j);iv.push(e);}}
  iv.sort((a,b)=>a.i-b.i||b.j-a.j);const stack:Extent[]=[],lo=new Int32Array(limit+1),hi=new Int32Array(limit+1),nested=new Uint8Array(limit+1),boundary=new Int32Array(limit+1);
+ // A real opener nominates this stack frame only. Closing an enclosure
+ // restores its parent start; no outer prefix can multiply by inner headings.
+ const origins:number[]=[0];
  let k=0,lastHard=0;for(let x=0;x<=limit;x++){
    if(x&&hardEnds[x]===x&&!stack.length)lastHard=x;boundary[x]=lastHard;
-   while(stack.length&&stack[stack.length-1].j<=x)stack.pop();
-   const inside=stack[stack.length-1];nested[x]=inside?1:0;lo[x]=inside?.i??0;hi[x]=inside?.j??limit;
-   while(k<iv.length&&iv[k].i===x){if(stack.length&&iv[k].j>stack[stack.length-1].j)throw TypeError("Crossed original lexical enclosure declarations");stack.push(iv[k++]);}
+   while(stack.length&&stack[stack.length-1].j<=x){stack.pop();origins.pop();}
+   const inside=stack[stack.length-1];nested[x]=inside?1:0;lo[x]=Math.max(inside?.i??0,origins[origins.length-1]);hi[x]=inside?.j??limit;
+   while(k<iv.length&&iv[k].i===x){if(stack.length&&iv[k].j>stack[stack.length-1].j)throw TypeError("Crossed original lexical enclosure declarations");stack.push(iv[k++]);origins.push(x);}
+   if(markedStarts?.[x])origins[origins.length-1]=x;
  }return {lo,hi,inside:nested,boundary,exact};
 }
 export function compileRegions(regions:Set<Region>,bounds:Map<P,Int32Array>,covered:Map<P,Extent[]>,limit:number,
@@ -34,7 +41,8 @@ export function compileRegions(regions:Set<Region>,bounds:Map<P,Int32Array>,cove
  const data=new Map<Region,Domain>(),reverse=new Map<Region,Domain>();
  for(const r of regions){const intervals:Extent[]=[];
    for(const p of r.enclosures)for(const e of covered.get(p)??[])intervals.push(e);
-   data.set(r,domains(intervals,bounds.get(r.boundary)!,limit));
+   let marked:Uint8Array|undefined;if(r.starts.length){marked=new Uint8Array(limit+1);for(const p of r.starts)for(const e of covered.get(p)??[])marked[e.i]=1;}
+   data.set(r,domains(intervals,bounds.get(r.boundary)!,limit,marked));
    if(suffixes.has(r)){
     const revHard=new Int32Array(limit+1);
     for(const e of hardEvidence.get(r.boundary)??[]){const end=limit-e.i;revHard[end]=end;}
