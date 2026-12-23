@@ -1,3 +1,4 @@
+import {publishMember} from "../program/completion";
 import {boundedPort,oneOf,deriveBinary,deriveUnary,slot,lexicalFact,literal,fromLeft,fromRight} from "../../bounded";
 import {is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
@@ -47,6 +48,7 @@ export function measuredLexicalReceipts(ctx:CompositionSourceContext){
 export const measuredActionGrammar:GrammarFamily={
   lexicalPorts:[lexicalMeasuredHead,lexicalMeasure,lexicalPerDose],lexicalReceipts:measuredLexicalReceipts,
   phraseRules:[
+    publishMember(measuredMemberPort),
     deriveUnary({id:"quantity.bare",input:lexicalMeasure,out:measure,assign:{quantity:fromLeft("quantity")},realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence
     // already requires true adjacency and prohibits a second per-dose marker.

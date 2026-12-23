@@ -1,23 +1,19 @@
-import {divisionGrammar} from "./grammar/quantity-division";
-import {compileGrammar, type Grammar, type Lexeme} from "./kernel";
-import {programPort} from "./domain";
+import {compileBoundedGrammar} from "./bounded";
+import type {Grammar,Lexeme} from "./kernel";
 import type {CompositionSourceContext} from "./source-context";
 import type {GrammarFamily} from "./family";
+import {measuredActionGrammar} from "./grammar/action/certified";
+import {completionGrammar,completedUtterance} from "./grammar/program/completion";
 export type {GrammarFamily} from "./family";
-import {actionGrammar} from "./grammar/action";
-import {temporalGrammar} from "./grammar/temporal";
-import {programGrammar} from "./grammar/program";
-import {coordinationGrammar} from "./grammar/coordination";
-import {preparationGrammar} from "./grammar/preparation";
-import {procedureGrammar} from "./grammar/procedure";
-import {directiveScopeGrammar} from "./grammar/directive-scope";
 
-export const families: readonly GrammarFamily[] = [divisionGrammar,preparationGrammar,procedureGrammar,actionGrammar,directiveScopeGrammar,temporalGrammar,coordinationGrammar,programGrammar];
+// One installed grammar. A family without a proven composition contract
+// remains uninstalled; it is never tried as a fallback on unsupported input.
+export const families: readonly GrammarFamily[] = [measuredActionGrammar,completionGrammar];
 export function install(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];
   for (const family of families) { lexicalPorts.push(...family.lexicalPorts); phraseRules.push(...family.phraseRules); }
-  const grammar = compileGrammar({lexicalPorts, phraseRules});
+  const grammar = compileBoundedGrammar({lexicalPorts, phraseRules});
   const providers = families.map(family => ({
     producer: family.lexicalReceipts, ports: new Set(family.lexicalPorts)
   }));
@@ -32,4 +28,4 @@ export function install(families: readonly GrammarFamily[], roots?:Grammar["lexi
     return grammar.parse(context.limit, facts, roots);
   };
 }
-export const recognize = install(families,[programPort]);
+export const recognize = install(families,[completedUtterance]);

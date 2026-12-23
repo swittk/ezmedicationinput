@@ -15,6 +15,7 @@ export function receiveQuantity(o:Open,n:LocalNominal) {
     const a=o.action,license=quantityLicense(a.definition);
     if(license==="none" || a.amount || a.repeatAmount || a.frame.args.some(x=>x.quantity && x.role===R.Amount))return;
     if(license==="medication" && o.carrier?.synsem.head.schedule?.attachmentClass==="procedure")return;
+    if(license==="preparation" && a.definition.argumentParser==="mix-substance" && a.frame.args.some(x=>x.role===R.Theme))return;
     return bindSelectedQuantity(o,n,license);
 }
 /** Intrinsic lexical selection, independent of the sentence or target. */
@@ -29,7 +30,6 @@ export function quantityLicense(def:ClinicalAction["definition"]):"preparation"|
 export function bindSelectedQuantity(o:Open,n:LocalNominal,license:Exclude<ReturnType<typeof quantityLicense>,"none">):ClinicalAction {
     const def=o.action.definition,prep=license==="preparation",repeat=license==="repeat",signed=license==="withholding";
     const role=prep && def.argumentParser==="mix-substance"?R.Theme:n.argument.role;
-    if(prep && role===R.Theme && a.frame.args.some(x=>x.role===role))return; // one selected Theme; a measured named NP is a single daughter
     const {action,selected}=discharge(o,n,role),frame=action.frame;
     const d:HpsgDoseFeature={...n.dose!,attachmentClass:prep||signed||repeat?"procedure":"administration",
       actionBinding:{frame,argument:selected,...(prep?{preparation:role===R.Theme?"theme" as const:"amount" as const}:{})}};

@@ -33,7 +33,7 @@
     "test:boundary-clinical": "vitest run --config experiments/boundary-planner/vitest.acceptance.config.ts",
     "typecheck:boundary-integration": "node experiments/boundary-planner/typecheck-integration.mjs",
     "check:composition": "node build/check-composition-boundary.mjs",
-    "check:composition-contract": "vitest run --minWorkers=1 --maxWorkers=2 test/composition-kernel.spec.ts test/reconstruction/registered-operation.spec.ts test/reconstruction/registered-provider.spec.ts test/reconstruction/factored-validation.spec.ts"
+    "check:composition-contract": "vitest run --minWorkers=1 --maxWorkers=2 test/composition-kernel.spec.ts test/reconstruction/registered-operation.spec.ts test/reconstruction/registered-provider.spec.ts test/reconstruction/factored-validation.spec.ts test/composition-bounded.spec.ts test/reconstruction/bounded-certificate.spec.ts test/reconstruction/certified-action.spec.ts test/reconstruction/active-registry.spec.ts"
   },
   "files": [
     "dist"

@@ -1,3 +1,4 @@
+import {isTerminalDelimiter} from "./terminal";
 import type {GrammarFamily} from "../../family";
 import { tokenBoundaryAtOrAfter } from "../../../lexer/lex";
 import { paired,preserveScope,type Enclosure } from "./delimiters";
@@ -23,7 +24,7 @@ export function markerLexicalReceipts(context: CompositionSourceContext) {
     }
     const word = normalizeTokenLower(first), order = sequenceConnectorEnd(tokens, i);
     const coordination = coordinationConnectorKind(word);
-    const terminal = first.original === "." || first.original === "!" || first.original === "?";
+    const terminal = isTerminalDelimiter(first.original);
     const kind: ControlMarker["kind"] | undefined = order !== undefined ? "then" :
       coordination === "conjunction" ? "and" : coordination === "disjunction" ? "or" :
       terminal || HARD_SEGMENT_BOUNDARY_TOKENS.has(word) || first.original === "," || first.original === "，" || first.original === ";" ? "boundary" : undefined;

@@ -1,23 +1,22 @@
-import { expect, it } from "vitest";
-import { binary, lexeme, port } from "../../src/composition/kernel";
-import { install, type GrammarFamily } from "../../src/composition/registry";
-import type { HpsgClauseContext } from "../../src/hpsg/rule-context";
-
-const first=port<{source:object}>("example.first",x=>[x.source]);
-const second=port<{source:object}>("example.second",x=>[x.source]);
-const conclusion=port<string>("example.conclusion",x=>x);
-const pair=binary({id:"example.pair",left:first,right:second,out:conclusion,apply:()=>"joined"});
+import {expect,it} from "vitest";
+import {boundedPort,deriveBinary,lexicalFact} from "../../src/composition/bounded";
+import {install,type GrammarFamily} from "../../src/composition/registry";
+import type {CompositionSourceContext} from "../../src/composition/source-context";
+const first=boundedPort<{},object>("example.first",{},{lexical:"unit"});
+const second=boundedPort<{},object>("example.second",{},{lexical:"unit"});
+const conclusion=boundedPort<{},string>("example.conclusion",{});
+const pair=deriveBinary({id:"example.pair",left:first,right:second,out:conclusion,assign:{},realize:()=>"joined"});
 const a={original:"same"},b={original:"same"};
-const context={limit:2} as HpsgClauseContext;
+const context={limit:2} as CompositionSourceContext;
 it("binds lexical authority to its original installed provider and port, not the union of declared inputs",()=>{
   const unauthorized:GrammarFamily={lexicalPorts:[first],phraseRules:[pair],
-    lexicalReceipts:()=>[lexeme(second,1,2,{source:b},b)]};
+    lexicalReceipts:()=>[lexicalFact(second,1,2,{},b,b)]};
   const other:GrammarFamily={lexicalPorts:[second],phraseRules:[],lexicalReceipts:()=>[]};
   expect(()=>install([unauthorized,other])(context)).toThrow(/Undeclared provider output port/);
 });
 it("records the actual provider and original source occurrence, not user-supplied provenance",()=>{
-  const adversarial={...lexeme(first,0,1,{source:a},a), producer:{}};
-  const issueA=()=>[adversarial], issueB=()=>[lexeme(second,1,2,{source:b},b)];
+  const adversarial={...lexicalFact(first,0,1,{},a,a), producer:{}};
+  const issueA=()=>[adversarial], issueB=()=>[lexicalFact(second,1,2,{},b,b)];
   const registerA:GrammarFamily={lexicalPorts:[first],phraseRules:[pair],lexicalReceipts:issueA};
   const registerB:GrammarFamily={lexicalPorts:[second],phraseRules:[],lexicalReceipts:issueB};
   const r=install([registerB,registerA])(context).best(conclusion)!;
