@@ -25,7 +25,7 @@ import { exactSourceTokenIndex } from "../source-ranges";
 import { countedProcedureObject, durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail, signedLocalIndicationAlternative } from "../../instruction-action-parser";
 import { actionArgumentsAt, soleActionArgumentOwner, selectedActionDose, selectedActionValenceAt, terminalPreparedUse, widerResultValence } from "../procedural-context";
 import { MEDICATION_PURPOSE_RULE, medicationPurposeEnd, measuredRepeatEventContinuation, prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
-import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
+import { bareSiteLexicalRule, directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
 import { frameActionDefinition, isMedicationAdministrationAdvice, isSupplementalHydrationInstruction } from "../../instruction-graph-ownership";
 import { actionMatchAt } from "../../instruction-action-parser";
@@ -3134,6 +3134,33 @@ export function isAuthoredActionDiscourseNote(sign: HpsgSign): boolean {
   return authoredActionDiscourseNotes.has(sign);
 }
 
+/** A directive retains its actual bare Site daughter even when an overt
+ * imperative marker precedes its procedure head. */
+function overtDirectiveSite(context: HpsgClauseContext, sign: HpsgSign): HpsgSign | undefined {
+  const actions = sign.synsem.valence.instructionActions, frame = actions?.[0], last = sign.tokens[sign.tokens.length - 1];
+  if (!frame || actions?.length !== 1 || !last || sign.type !== "instruction-sign" || sign.synsem.valence.site) return;
+  const directive = intrinsicActionDirective(frame), argument = frame.args[0];
+  if (directive?.explicit && !directive.dependent && !frame.polarity && !frame.modality &&
+      frame.span.start < directive.head.start && frame.args.length === 1 && argument.role === AdviceArgumentRole.Site &&
+      argument.span?.end === last.sourceEnd && argument.coding?.code) {
+    const start = sign.tokens.findIndex(token => token.sourceStart === argument.span!.start);
+    if (start > 0 && sign.tokens[start - 1].sourceEnd === directive.head.end) {
+      for (const daughter of bareSiteLexicalRule().match(context, sign.tokens[start].index)) {
+        const site = daughter.synsem.valence.site;
+        if (daughter.span.end !== sign.span.end || site?.range?.start !== argument.span.start ||
+            site.range.end !== argument.span.end || site.coding?.code !== argument.coding.code ||
+            site.coding.system !== argument.coding.system) continue;
+        const head = lexicalSign({ type: sign.type, rule: sign.evidence[0].rule, tokens: sign.tokens.slice(0, start),
+          synsem: sign.synsem, score: sign.score - (sign.tokens.length - start) });
+        const linked = combineSigns(head, daughter, context.deps, "hpsg.cx.action.direct-site");
+        const own = linked?.synsem.valence.site;
+        if (linked && own?.attachmentClass === "procedure" && own.actionOwner === frame &&
+            linked.synsem.valence.instructionActions?.[0] === frame) return linked;
+      }
+    }
+  }
+}
+
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   function match(context: HpsgClauseContext, start: number): HpsgSign[] {
     const first = context.tokens[start];
@@ -3327,7 +3354,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.instruction", (context, start) => {
     const readings = match(context, start);
     for (let i = 0; i < readings.length; i++)
-      readings[i] = publishLexicalWithholdingDaughters(context, readings[i]);
+      readings[i] = overtDirectiveSite(context, readings[i]) ?? publishLexicalWithholdingDaughters(context, readings[i]);
     return readings;
   });
 }

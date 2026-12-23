@@ -44842,6 +44842,41 @@ export const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
             selected.synsem.head.dose === right.synsem.head.dose &&
             selected.synsem.head.schedule === right.synsem.head.schedule) return selected;
       }
+      // An overt directive can start before its procedure head (do/please,
+      // Thai ให้). The same registered Action owns the prefix and its
+      // arguments. Never infer a consequent merely from an adjacent verb.
+      const separator = left.type === "head-marker-phrase" && left.synsem.cont.coordinationMarker?.implicit
+        ? left.synsem.cont.instructionRelationMarkers?.[0] : undefined;
+      const fronted = left.type === "medication-guard-phrase" || separator?.implicit && separator.kind === AdviceRelation.Then
+        ? left.synsem.valence.instructionCondition : undefined;
+      if (fronted?.predicate && left.type === "medication-guard-phrase" && right.type === "connector-sign" &&
+          right.synsem.cont.coordinationMarker?.implicit && right.synsem.cont.instructionRelationMarkers?.length === 1 &&
+          right.synsem.cont.instructionRelationMarkers[0].implicit && right.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+          right.span.end < context.limit && framesStartingAt(context, context.tokens[right.span.end].sourceStart).some(frame => {
+            const selected = intrinsicActionDirective(frame);
+            return selected?.explicit && !selected.dependent && !frame.polarity && !frame.modality &&
+              frame.span.start < selected.head.start;
+          })) {
+        const marked = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+        if (marked?.synsem.valence.instructionCondition === fronted &&
+            marked.synsem.cont.coordinationMarker === right.synsem.cont.coordinationMarker) return marked;
+      }
+      const command = (right.type === "instruction-sign" || right.synsem.valence.site?.attachmentClass === "procedure") && right.synsem.valence.instructionDirectives?.length === 1
+        ? right.synsem.valence.instructionDirectives[0] : undefined;
+      if (fronted?.predicate && fronted.clinicalCondition && !fronted.alternative && !fronted.antecedent &&
+          command?.explicit && !command.dependent && !command.frame.polarity && !command.frame.modality &&
+          command.frame.span.start < command.head.start &&
+          command.frame.span.start === right.tokens[0].sourceStart &&
+          command.frame.span.end === right.tokens[right.tokens.length - 1].sourceEnd &&
+          right.synsem.valence.instructionActions?.length === 1 && right.synsem.valence.instructionActions[0] === command.frame) {
+        const selected = registeredNativeDaughter(UNIFY_ADJACENT, context, left, right, acceptMother);
+        const scope = selected?.synsem.valence.instructionConditionAntecedents;
+        if (scope?.length === 1 && scope[0].predicate === fronted.predicate &&
+            scope[0].relation === fronted.relation && scope[0].sourceStart === fronted.sourceStart &&
+            scope[0].sourceEnd === (separator?.sourceRange.end ?? fronted.sourceEnd) && scope[0].frames.length === 1 &&
+            scope[0].frames[0] === command.frame && scope[0].targetStart === command.frame.span.start &&
+            scope[0].targetEnd === command.frame.span.end) return selected;
+      }
       const applicationNeed = localUnmeasuredApplicationNeed(context, left, right);
       if (applicationNeed) {
         const selected = receivedApplicationNeed(context, left, right, applicationNeed, acceptMother);
