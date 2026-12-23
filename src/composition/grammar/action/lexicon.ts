@@ -1,11 +1,10 @@
 import {lexicalActionHeadsAt,sourceOf} from "./head-source";
 import { AdviceArgumentRole } from "../../../types";
-import { ROUTE_TEXT } from "../../../maps";
 import {BODY_SITE_SOURCE_LEAD_PREFIXES} from "../../../body-site-context-terminology";
 import {anatomicalNominalsAt} from "../anatomy/nominal";
 import { medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept, argumentFromConceptDefinition } from "../../../instruction-concept-terminology";
 import { resolveActionRelationSurfaceCandidates } from "../../../relation-terminology";
-import { getRouteMeaning } from "../../../lexer/meaning";
+import {explicitRouteAt} from "./route-source";
 import {quantityNominalsAt} from "./quantity-source";
 import { DOSE_PARTITIVE_CONNECTORS, INSTRUCTION_NOMINAL_ARTICLES, isPerDoseMarker, normalizeTokenLower } from "../../../hpsg/lexical-classes";
 import type { CompositionSourceContext } from "../../source-context";
@@ -44,8 +43,8 @@ export function actionLexicalReceipts(ctx:CompositionSourceContext) {
     else if(BODY_SITE_SOURCE_LEAD_PREFIXES.indexOf(lower)>=0) out.push(lexeme(articlePort,i,i+1,{...source,requiresAnatomy:true as const},source));
     for(const relation of resolveActionRelationSurfaceCandidates(lower))
       out.push(lexeme(governorPort,i,i+1,{source,relation},source));
-    const route=getRouteMeaning(token),code=options?.routeMap?.[raw]??options?.routeMap?.[lower]??route?.code;
-    if(code)out.push(lexeme(routePort,i,i+1,{source,route:{code,text:route?.text??ROUTE_TEXT[code],sourceRange:source.range}},source));
+    const route=explicitRouteAt(ctx,i,source);
+    if(route)out.push(lexeme(routePort,i,i+1,route,source));
   }
   return out;
 }

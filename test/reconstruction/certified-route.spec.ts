@@ -1,0 +1,32 @@
+import {it,expect} from "vitest";
+import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages} from "../../src";
+import {RouteCode} from "../../src/types";
+function wires(s:string,options?:Parameters<typeof parseSig>[1]){
+ const p=parseSig(s,options);
+ return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)];
+}
+it.each([
+ ["Take 2 tablets",2,"tab",RouteCode["Oral route"]],
+ ["Take 2 tablets orally",2,"tab",RouteCode["Oral route"]],
+ ["Take orally 2 tablets",2,"tab",RouteCode["Oral route"]],
+ ["Apply 1 g topically",1,"g",RouteCode["Topical route"]],
+ ["Apply topically 1 g",1,"g",RouteCode["Topical route"]],
+ ["Inject 2 mL intravenously",2,"mL",RouteCode["Intravenous route"]]
+] as const)("preserves one head's amount and actual Route across all public cold labels: %s",(s,q,u,route)=>{
+ const original=wires(s),labels=new Set<string>();
+ for(const w of original)for(const locale of ["en","th"])labels.add(formatSig(w,"long",{locale,realizationMode:"normalized"}));
+ for(const w of [...original,...Array.from(labels).flatMap(label=>wires(label))]){
+  const meds=importCanonicalCourse(w).stages.flatMap(stage=>stage.administrations).filter(a=>a.amounts?.length);
+  expect(meds).toHaveLength(1);expect(meds[0].amounts).toMatchObject([{quantity:{value:q,unit:u}}]);
+  expect(meds[0].route?.coding?.[0].code).toBe(route);
+ }
+});
+it.each(["Take 2 tablets orally intravenously","Take 2 tablets orally orally","Do not take 3 tablets orally","Mix 3 tablets orally","Zorbix 3 tablets orally"])("cannot overwrite an original explicit route or license another medication %s",s=>{
+ for(const w of wires(s))expect(importCanonicalCourse(w).stages.flatMap(st=>st.administrations.flatMap(a=>a.amounts??[]))).toEqual([]);
+});
+it("uses a caller's explicitly registered route token, not an English list",()=>{
+ for(const w of wires("Inject 2 mL cliniciv",{routeMap:{cliniciv:RouteCode["Intravenous route"]}})){
+ const a=importCanonicalCourse(w).stages[0].administrations[0];expect(a.route?.coding?.[0].code).toBe(RouteCode["Intravenous route"]);
+ expect(a.amounts).toMatchObject([{quantity:{value:2,unit:"mL"}}]);
+ }
+});

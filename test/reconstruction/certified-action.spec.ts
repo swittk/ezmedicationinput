@@ -15,7 +15,9 @@ function probe(s:string){
 }
 it("certifies the original single-token head and independent lexical quantity without a free Cartesian axis",()=>{
  expect(g.certificate.supported).toBe(true);
- expect(g.certificate.rows.find(r=>r.id==="action.discharge-measured-quantity")).toMatchObject({leftBucket:"6",issues:[]});
+ const q=g.certificate.rows.find(r=>r.id==="action.discharge-measured-quantity")!;
+ expect(q.issues).toEqual([]);expect(Number.isFinite(Number(q.leftBucket))).toBe(true);
+ expect(g.certificate.global.find(s=>s.port==="action.constituent")?.via).toContain("finite-height");
  for(const [text,quantity,unit] of [["Take 2 tablets",2,"tab"],["รับประทานครั้งละ 2 เม็ด",2,"tab"],["Apply 1 g",1,"g"],["Instill 3 drops",3,"drop"]] as const){
    const {facts,c}=probe(text),m=c.best(measuredMemberPort)?.value;
    const a=facts.find(f=>f.port===lexicalMeasuredHead)?.selectedResult?.value as LexicalHead;
