@@ -6,27 +6,31 @@ import { resolveSymptomDefinition, symptomSurfaceState } from "../../../symptom-
 import { getInstructionActionLocaleAdapter } from "../../../instruction-locale-providers";
 import { inferMedicationLocale } from "../../../locale-detection";
 import { LexKind } from "../../../lexer/token-types";
-import { binary, lexeme, port, type Lexeme } from "../../kernel";
+import {boundedPort,lexicalFact,oneOf,original,deriveBinary,fromLeft,fromRight} from "../../bounded";
+import { lexeme, port, type Lexeme } from "../../kernel";
 
 export interface Lead { readonly relation: AdviceRelation; readonly range: TextRange; readonly restrictive?: true }
 export interface Finding { readonly argument: AdviceArgument; readonly range: TextRange; readonly state?:MedicationCondition }
-export const conditionLeadPort = port<Lead>("directive-scope.condition-lead", v => [v]);
+export interface LeadFacet {readonly relation:AdviceRelation.If|AdviceRelation.Unless}
+export interface FindingFacet {readonly known:boolean; readonly source:object}
+export interface GuardFacet extends LeadFacet,FindingFacet {}
+const relation=oneOf(AdviceRelation.If,AdviceRelation.Unless),known=oneOf(false,true),source=original();
+export const conditionLeadPort=boundedPort<LeadFacet,Lead>("directive-scope.condition-lead",{relation},{lexical:"span"});
 export const consequentPort=port<object>("directive-scope.consequent-operator",s=>[s]);
-export const findingPort = port<Finding>("directive-scope.registered-finding", v => [v.argument]);
-export const guardPort = port<HpsgInstructionConditionDaughter>("directive-scope.guard",
-  v => [v.relation, v.predicate!, v.sourceStart, v.sourceEnd, !!v.restrictive]);
-
-/** A lexical finding is a finding, not a clinical dose condition. The owning
- * phrase selects the original predicate and its scope after this deduction. */
-export const conditionRules = [
-  binary({id:"directive-scope.condition",left:conditionLeadPort,right:findingPort,out:guardPort,
-    apply:({value:lead},{value:finding})=>({relation:lead.relation,text:finding.argument.text,
+export const findingPort=boundedPort<FindingFacet,Finding>("directive-scope.registered-finding",{known,source},{lexical:"span"});
+export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>("directive-scope.guard",{relation,known,source});
+/** The live result contains only a finite relation/state class and the
+ * authenticated original predicate occurrence. Code, wording, span and
+ * observation payload can be recovered only from the selected daughters. */
+export const conditionRules=[
+  deriveBinary({id:"directive-scope.condition",left:conditionLeadPort,right:findingPort,out:guardPort,
+    assign:{relation:fromLeft("relation"),known:fromRight("known"),source:fromRight("source")},
+    realize:(_f,{value:lead},{value:finding})=>({relation:lead.relation,text:finding.argument.text,
       sourceStart:lead.range.start,sourceEnd:finding.range.end,predicate:finding.argument,clinicalCondition:finding.state,
       ...(lead.restrictive?{restrictive:true as const}:{})})})
 ];
-
 export function conditionLexicalReceipts(c:CompositionSourceContext) {
-  const out:(Lexeme<Lead>|Lexeme<Finding>|Lexeme<object>)[]=[];
+  const out:(Lexeme<LeadFacet>|Lexeme<FindingFacet>|Lexeme<object>)[]=[];
   const {tokens,limit}=c, input=c.state.input;
   const locale=c.options?.locale??inferMedicationLocale(input)??"en";
   const language=medicationConditionLexicalFeatures(locale);
@@ -41,9 +45,11 @@ export function conditionLexicalReceipts(c:CompositionSourceContext) {
       let end=start+marker.end;
       while(end>start && /\s/u.test(input[end-1])) end--;
       const j=ends.get(end);
-      if(j!==undefined && j>i) out.push(lexeme<Lead>(conditionLeadPort,i,j,{
-        relation:marker.marker==="unless"?AdviceRelation.Unless:AdviceRelation.If,
-        range:{start,end},...(marker.marker==="only-if"?{restrictive:true as const}:{})},first));
+      if(j!==undefined && j>i){
+        const relation=marker.marker==="unless"?AdviceRelation.Unless:AdviceRelation.If;
+        out.push(lexicalFact(conditionLeadPort,i,j,{relation},first,{relation,range:{start,end},
+          ...(marker.marker==="only-if"?{restrictive:true as const}:{})}));
+      }
     }
     // Only registered lexical prefixes may extend: never search for a
     // consequent, signed action or preferred clinical result here.
@@ -62,7 +68,7 @@ export function conditionLexicalReceipts(c:CompositionSourceContext) {
       const expr=medicationConditionAtomLexeme(text,language).expression;
       const clinical=expr?.kind==="predicate" && expr.value.kind==="state"?{...expr.value,
         ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}:undefined;
-      out.push(lexeme(findingPort,i,j+1,{argument,range,state:clinical},first));
+      out.push(lexicalFact<FindingFacet,Finding>(findingPort,i,j+1,{known:!!clinical,source:first},first,{argument,range,state:clinical}));
     }
   }
   return out;

@@ -5,7 +5,7 @@ import { AdvicePolarity,type TextRange } from "../../../types";
 import { binary, field, is, factoredPort, unary, port, type SemanticKey } from "../../kernel";
 import { keyParts, memberPort, markerPort, type CompositionMember, type ControlMarker, type CompositionProgram } from "../../domain";
 import {term as localTerm,type LocalTerm} from "../program/term";
-import {conditionRules,conditionLeadPort,findingPort,consequentPort,guardPort,conditionLexicalReceipts} from "./condition";
+import {type GuardFacet,conditionRules,conditionLeadPort,findingPort,consequentPort,guardPort,conditionLexicalReceipts} from "./condition";
 import { referenceRules,openMedicationReference } from "./reference";
 import {clinicalActionPort} from "../action";
 import {negativeTimeRule,independentTarget} from "./target";
@@ -14,7 +14,7 @@ import {directiveReading,inheritOperator,signedPort,negativePort,ownedActionRule
 /** Completed lists expose no interior member, count, previous list or link.
  * Only a singleton can still supply an actual medication-target nominal. */
 export interface Scope {
-  readonly condition?:HpsgInstructionConditionDaughter;
+  readonly guard?:GuardFacet;
   readonly singleton?:SignedAction;
   readonly operator?:object;
   readonly bareHead:boolean;
@@ -29,17 +29,17 @@ export interface ScopeTrace {
 }
 export interface ScopeEdge extends Scope {readonly marker:ControlMarker}
 export interface SelectedScopeEdge {readonly scope:ScopeTrace;readonly marker:ControlMarker}
-const slots={condition:true,singleton:true,operator:true,bareHead:true,fronted:true,proceduralOnly:true} as const;
+const slots={guard:true,singleton:true,operator:true,bareHead:true,fronted:true,proceduralOnly:true} as const;
 const scopePort=factoredPort<Scope,ScopeTrace>("directive-scope.closed",slots);
 const markedScope=factoredPort<ScopeEdge,SelectedScopeEdge>("directive-scope.exterior-edge",{...slots,marker:true});
 const measuredEdge=port<{medication:CompositionMember; marker:ControlMarker}>("directive-scope.measured-adjunct-valence",
   v=>[v.medication,v.marker]);
-const openedGuard=port<HpsgInstructionConditionDaughter>("directive-scope.preposed-condition",guardPort.key);
+const openedGuard=factoredPort<GuardFacet,HpsgInstructionConditionDaughter>("directive-scope.preposed-condition",{relation:true,source:true,known:true});
 const procedure=(action:SignedAction)=>!action.amount && (!action.target || !!action.target.adviceOnly);
-function firstScope(condition:HpsgInstructionConditionDaughter|undefined,action:SignedAction):Scope {
+function firstScope(guard:GuardFacet|undefined,action:SignedAction,fronted=false):Scope {
   const operator=action.frame.polarity===AdvicePolarity.Negate && !action.frame.modality && !action.directive.dependent &&
     !action.directive.complementRelation? action.operator:undefined;
-  return {condition,singleton:action,operator,bareHead:!!operator && !action.frame.args.length,fronted:!!condition && condition.sourceEnd<=action.start,proceduralOnly:procedure(action)};
+  return {guard,singleton:action,operator,bareHead:!!operator && !action.frame.args.length,fronted,proceduralOnly:procedure(action)};
 }
 function memberOf(actions:readonly SignedAction[],sourceRange:TextRange,key:SemanticKey,
     scope?:HpsgInstructionConditionDaughter,links?:readonly ControlMarker[]):CompositionMember {
@@ -77,7 +77,7 @@ const sole=(m:CompositionMember):CompositionProgram=>({key:m.key,members:[m],lin
 function attachable(scope:Scope,marker:ControlMarker,standing:CompositionMember,before:boolean):LocalTerm|undefined {
   const med=standing.administration;
   if(!med || med.quantity!==standing.synsem.head.dose || openMedicationReference(scope))return;
-  if(marker.listDelimiter && (standing.temporalBoundary?.[before?"before":"after"]!==med.owner || !before && !scope.condition))return;
+  if(marker.listDelimiter && (standing.temporalBoundary?.[before?"before":"after"]!==med.owner || !before && !scope.guard))return;
   if(!scope.proceduralOnly && (!scope.singleton || !independentTarget(scope.singleton,standing)))return;
   return {last:before?standing:null,measured:true,exclusive:false};
 }
@@ -106,8 +106,8 @@ const bareFinite=field(clinicalActionPort,"unmarked-conjunct",a=>!a.carrier && !
   !a.frame.polarity && !a.frame.modality && !a.amount && !a.repeatAmount && !a.withholding &&
   !a.directive.explicit && !a.directive.dependent && !a.directive.complementRelation && a.directive.activityForm!=="nonfinite");
 function nextScope(e:ScopeEdge,a:SignedAction):Scope {
-  const own=firstScope(e.condition,a);
-  return {condition:e.condition,fronted:e.fronted,operator:own.operator,bareHead:own.bareHead,
+  const own=firstScope(e.guard,a);
+  return {guard:e.guard,fronted:e.fronted,operator:own.operator,bareHead:own.bareHead,
     proceduralOnly:e.proceduralOnly && own.proceduralOnly};
 }
 const scopeTarget=port<SignedAction>("directive-scope.target",signedPort.key);
@@ -117,12 +117,12 @@ const positiveCare=field(clinicalActionPort,"guardable-nondosing-action",a=>
 const executable=field(memberPort,"selected-medication",m=>!!m.synsem.head.dose &&
   m.synsem.head.dose.attachmentClass!=="procedure"&&!m.synsem.cont.utterance);
 const awaitsTarget=field(scopePort,"open-medication-selector",openMedicationReference);
-const guardedLeft=field(markedScope,"first-guard",s=>!!s.marker.listDelimiter && !!s.condition && !openMedicationReference(s));
-const guardedRight=field(scopePort,"second-guard",s=>!!s.condition && !openMedicationReference(s));
+const guardedLeft=field(markedScope,"first-guard",s=>!!s.marker.listDelimiter && !!s.guard && !openMedicationReference(s));
+const guardedRight=field(scopePort,"second-guard",s=>!!s.guard && !openMedicationReference(s));
 export const directiveScopeRules=[
   binary({id:"directive-scope.independently-guarded-conjunct",left:markedScope,right:scopePort,out:localTerm,
     leftRequires:[is(guardedLeft,true)],rightRequires:[is(guardedRight,true)],
-    apply:(l,r)=>l.value.condition!==r.value.condition?nonMedicationTerm:undefined,
+    apply:(l,r)=>l.value.guard?.source!==r.value.guard?.source?nonMedicationTerm:undefined,
     realize:(_f,l,r)=>{
       const {scope,marker}=l.value,a=scopeMember(scope),b=scopeMember(r.value);
       return {key:[scope,marker,r.value],members:[a,b],links:[{from:0,to:1,kind:"independent" as const,implicit:true as const,sourceRange:marker.sourceRange}]};
@@ -131,27 +131,27 @@ export const directiveScopeRules=[
   unary({id:"directive-scope.signed-target",input:signedPort,out:scopeTarget,apply:s=>s.value}),
   unary({id:"directive-scope.procedural-target",input:clinicalActionPort,out:scopeTarget,requires:[is(positiveCare,true)],
     apply:({value:a})=>directiveReading(a,a.directive,a.frame.span.start)}),
-  binary({id:"directive-scope.overt-consequent",left:guardPort,right:consequentPort,out:openedGuard,apply:g=>g.value}),
+  binary({id:"directive-scope.overt-consequent",left:guardPort,right:consequentPort,out:openedGuard,apply:g=>g.value,realize:(_f,g)=>g.value}),
   binary({id:"directive-scope.predicate-comma",left:guardPort,right:markerPort,out:openedGuard,
-    rightRequires:[is(isComma,true)],apply:g=>g.value}),
-  unary({id:"directive-scope.bare-guard",input:guardPort,out:openedGuard,apply:g=>g.value}),
+    rightRequires:[is(isComma,true)],apply:g=>g.value,realize:(_f,g)=>g.value}),
+  unary({id:"directive-scope.bare-guard",input:guardPort,out:openedGuard,apply:g=>g.value,realize:(_f,g)=>g.value}),
   binary({id:"directive-scope.fronted",left:openedGuard,right:scopeTarget,out:scopePort,
-    apply:(g,a)=>firstScope(g.value,a.value),realize:(f,_g,a)=>({condition:f.condition,action:a.value})}),
+    apply:(g,a)=>firstScope(g.value,a.value,true),realize:(_f,g,a)=>({condition:g.value,action:a.value})}),
   binary({id:"directive-scope.postposed",left:scopeTarget,right:guardPort,out:scopePort,
-    apply:(a,g)=>firstScope(g.value,a.value),realize:(f,a)=>({condition:f.condition,action:a.value})}),
+    apply:(a,g)=>firstScope(g.value,a.value),realize:(_f,a,g)=>({condition:g.value,action:a.value})}),
   binary({id:"directive-scope.signed-conjunct",left:markedScope,right:signedPort,out:scopePort,
     leftRequires:[is(listConjunct,true)],
     apply:({value:e},a)=>nextScope(e,a.value),
-    realize:(f,e,a)=>({condition:f.condition,action:a.value,prior:e.value.scope,link:e.value.marker})}),
+    realize:(f,e,a)=>({condition:e.value.scope.condition,action:a.value,prior:e.value.scope,link:e.value.marker})}),
   binary({id:"directive-scope.share-negative-operator",left:markedScope,right:clinicalActionPort,out:scopePort,
     leftRequires:[is(openNegative,true)],rightRequires:[is(bareFinite,true)],
     apply:({value:e},{value:a})=>{
       // An asyndetic, fully qualified new finite command is not a bare
       // middle head. An overt OR can instead introduce its own arguments.
       if(e.marker.kind!=="or" && a.frame.args.length)return;
-      return {condition:e.condition,fronted:e.fronted,operator:e.operator,bareHead:!a.frame.args.length,proceduralOnly:e.proceduralOnly};
+      return {guard:e.guard,fronted:e.fronted,operator:e.operator,bareHead:!a.frame.args.length,proceduralOnly:e.proceduralOnly};
     },
-    realize:(f,e,a)=>({condition:f.condition,action:inheritOperator(f.operator!,a.value),prior:e.value.scope,link:e.value.marker})}),
+    realize:(f,e,a)=>({condition:e.value.scope.condition,action:inheritOperator(f.operator!,a.value),prior:e.value.scope,link:e.value.marker})}),
   binary({id:"directive-scope.exterior-marker",left:scopePort,right:markerPort,out:markedScope,
     apply:(s,m)=>({...s.value,marker:m.value}),realize:(_f,s,m)=>({scope:s.value,marker:m.value})}),
   binary({id:"directive-scope.independent-medication",left:markedScope,right:memberPort,out:localTerm,
