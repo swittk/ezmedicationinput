@@ -19,7 +19,7 @@ import { directDoseUnitAfter,directDoseUnitAt, dottedDoseUnitAt, doseNumberValue
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { classifyLexKind, scanSurfaceTokens } from "./surface";
 import { applyLocaleLexicon, getMedicationLexerLocalePack,declaredSurfaceTokenizer } from "./locale";
-import { inferMedicationLocale } from "../locale-detection";
+import { resolvedMedicationSourceLocale } from "../locale-detection";
 import { eventTimingExpressionAt } from "../event-timing-expression";
 
 const PER_SLASH_UNITS = new Set(lexicalVocabulary.compactLexicalFeatures.perSlashUnits);
@@ -1494,12 +1494,11 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
   return emitted;
 }
 
-/** Detected source language takes precedence; the selected locale fills undetected input. */
+/** Use the one selected input locale for both tokenization and original lexical readings. */
 export function lexInput(input: string, options?: ParseOptions): LexToken[] {
   const inputOptions=options;
-  const explicit=declaredSurfaceTokenizer(options?.locale);
-  const locale=explicit?options!.locale!:inferMedicationLocale(input,options?.locale??"en");
-  const surfaces=scanSurfaceTokens(input,explicit??declaredSurfaceTokenizer(locale));
+  const locale=resolvedMedicationSourceLocale(input,options);
+  const surfaces=scanSurfaceTokens(input,declaredSurfaceTokenizer(locale));
   const output: LexToken[] = [];
   let parentheses: { surface: number; token: number }[] | undefined;
   let hasCompactRange = false;

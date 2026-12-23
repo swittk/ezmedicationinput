@@ -1,3 +1,5 @@
+import {registerDeclaredSourceObservation,type MedicationSourceObservation} from "./locale-detection";
+export type {MedicationSourceObservation} from "./locale-detection";
 import {registerMedicationGrammarFamilies} from "./composition/language-families";
 import {registerDeclaredMedicationLexer} from "./lexer/locale";
 import type {DeclaredMedicationLexicon} from "./lexer/declared-locale";
@@ -10,6 +12,7 @@ export type {DeclaredMedicationLexicon,LanguageLexeme} from "./lexer/declared-lo
 export type {MedicationRouteForm,MedicationIndicationLead,MedicationProhibitionForm} from "./language-grammar";
 export interface MedicationLanguagePack {
  readonly locale:string;
+ readonly sourceObservation?:MedicationSourceObservation;
  readonly lexicon:DeclaredMedicationLexicon;
  readonly routes?:readonly MedicationRouteForm[];
  readonly prohibitions?:readonly MedicationProhibitionForm[];
@@ -21,6 +24,7 @@ export interface MedicationLanguagePack {
 }
 export function registerMedicationLanguagePack(pack:MedicationLanguagePack):void{
  const locale=baseLanguageTag(pack.locale)??pack.locale.toLowerCase();
+ registerDeclaredSourceObservation(locale,pack.sourceObservation);
  registerDeclaredMedicationLexer(locale,pack.lexicon);
  const grammar:GrammarFamily[]=[];
  if(pack.routes?.length)grammar.push(registeredRouteForms(locale,pack.routes));

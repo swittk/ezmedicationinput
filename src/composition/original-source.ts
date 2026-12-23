@@ -13,7 +13,7 @@ export function sourceOccurrence(context:CompositionSourceContext,provider:strin
   const first=context.tokens[start],last=context.tokens[end-1],input=context.state.input;
   const range=Object.freeze({start:first.sourceStart,end:last.sourceEnd});
   let text:string|undefined;
-  const source=Object.freeze({first,last,range,input,get text(){return text??(text=input.slice(range.start,range.end));},provider});
+  const source=Object.freeze({first,last,range,input,sourceLocale:context.options?.locale,get text(){return text??(text=input.slice(range.start,range.end));},provider});
   occurrences.set(source,{context,start,end});
   return source;
 }

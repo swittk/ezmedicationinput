@@ -161,6 +161,7 @@ import {
 } from "./regimen/parallel-course";
 import { getQuantityComparator, retainedTextLimit } from "./fhir-quantity-operator";
 import type { BoundaryPlan } from "./hpsg/signature";
+import { withResolvedSourceLocale } from "./locale-detection";
 import { createBoundaryPlan, takeBoundaryParsedState } from "./regimen/planner";
 import {
   buildRegimenGraph, regimenMemberSequences,
@@ -246,7 +247,8 @@ export type {
   AdviceLocaleRealizationInput
 } from "./advice-locale-adapter";
 export {
-  inferMedicationLocale,
+  inferMedicationLocale as inferDeclaredMedicationLocale,
+  inferMedicationLocaleWithLegacyDetectors as inferMedicationLocale,
   registerMedicationLocaleDetector
 } from "./locale-detection";
 export type { MedicationLocaleDetector } from "./locale-detection";
@@ -846,6 +848,7 @@ function finishParsedBatch(
 }
 
 export function parseSig(input: string, options?: ParseOptions): ParseBatchResult {
+  options=withResolvedSourceLocale(input,options);
   const boundaryPlan = createBoundaryPlan(input, options);
   const segments = selectedSourceSegments(boundaryPlan, input);
   const states: ParserState[] = [];
@@ -858,6 +861,7 @@ export function parseSig(input: string, options?: ParseOptions): ParseBatchResul
 }
 
 export function lintSig(input: string, options?: ParseOptions): LintBatchResult {
+  options=withResolvedSourceLocale(input,options);
   const boundaryPlan = createBoundaryPlan(input, options);
   const segments = selectedSourceSegments(boundaryPlan, input);
   const states: ParserState[] = [];
@@ -960,6 +964,7 @@ export async function parseSigAsync(
   input: string,
   options?: ParseOptions
 ): Promise<ParseBatchResult> {
+  options=withResolvedSourceLocale(input,options);
   const boundaryPlan = createBoundaryPlan(input, options);
   const segments = selectedSourceSegments(boundaryPlan, input);
   const states: ParserState[] = [];
@@ -2019,5 +2024,5 @@ function resolvePrimaryLintResult(
 }
 export type {MedicationDateLexicon,MedicationDateRelation,MedicationNamedDatePart} from "./date-interpretation";
 
-export {registerMedicationLanguagePack,type MedicationLanguagePack,type DeclaredMedicationLexicon,type LanguageLexeme,type MedicationRouteForm,type MedicationProhibitionForm,type MedicationIndicationLead,type MedicationClauseTemplate,type ClauseWord} from "./language-pack";
+export {registerMedicationLanguagePack,type MedicationLanguagePack,type MedicationSourceObservation,type DeclaredMedicationLexicon,type LanguageLexeme,type MedicationRouteForm,type MedicationProhibitionForm,type MedicationIndicationLead,type MedicationClauseTemplate,type ClauseWord} from "./language-pack";
 export * as medicationGrammar from "./language-grammar";

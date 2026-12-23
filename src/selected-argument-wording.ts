@@ -54,7 +54,7 @@ function spatialNominalLabels(source: NativeSpatialRelation, headLabels?: Record
 }
 
 /** The selected publication uses one label per actual argument per result. */
-export function selectedArgumentPresenter() {
+export function selectedArgumentPresenter(sourceLocale?:string) {
   let lowered: WeakMap<AdviceArgument, AdviceArgument> | undefined;
   function argument(value: PresentationArgument): AdviceArgument {
     const site = value[argumentPresentation];
@@ -107,7 +107,7 @@ export function selectedArgumentPresenter() {
         if (adapter.locale === locale && label && adapter.matchedSiteObject)
           labels[locale] = adapter.matchedSiteObject(value.text, label);
       }
-      result = { ...rest, i18n: withMedicationSourceI18n(value.text, labels) };
+      result = { ...rest, i18n: withMedicationSourceI18n(value.text, labels,false,sourceLocale) };
     } else if (site.kind === "spatial-site") {
       const base = site.base && argument(site.base);
       const relation = selectedSpatialRelation(site.relation);
@@ -115,12 +115,12 @@ export function selectedArgumentPresenter() {
       let components = rest.components;
       if (!base && relation.targetText && components?.[0].role === "head" && components[0].text !== relation.targetText)
         components = [{ ...components[0], text: relation.targetText }, ...components.slice(1)];
-      result = { ...rest, components, i18n: withMedicationSourceI18n(value.text, labels) };
+      result = { ...rest, components, i18n: withMedicationSourceI18n(value.text, labels,false,sourceLocale) };
     } else if (site.kind === "nominal-site") {
       const labels = selectedNominalSiteLabels(site.wording);
       const i18n = { ...value.i18n, ...labels };
       if (!labels?.en && site.englishObjectWording) i18n.en = englishSiteObject(site.englishObjectWording);
-      result = { ...rest, i18n: withMedicationSourceI18n(value.text, i18n) };
+      result = { ...rest, i18n: withMedicationSourceI18n(value.text, i18n,false,sourceLocale) };
     } else if (site.kind === "english-object") {
       result = { ...rest, i18n: { ...value.i18n, en: englishSiteObject(site.parts) } };
     } else {

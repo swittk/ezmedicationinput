@@ -1,7 +1,7 @@
 import { realizeTimeArgument } from "./instruction-action-locale-adapter";
 import { selectedArgumentPresenter } from "./selected-argument-wording";
 import type { InstructionActionProgram } from "./instruction-action-parser-contracts";
-import { withMedicationSourceI18n } from "./locale-detection";
+import { resolvedMedicationSourceLocale, withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { renderOpaqueInstructionScope } from "./opaque-directive-wording";
 import { realizeAdviceFramesText } from "./advice";
@@ -289,7 +289,7 @@ function finalizeClause(
       clocks: state.temporalValence?.clocks
     }
   );
-  const argumentWording = argumentWordingForState(state);
+  const argumentWording = argumentWordingForState(state,options);
   const graph = clause.instructionGraph;
   if (graph) {
     graph.actions = argumentWording.frames(graph.actions);
@@ -375,17 +375,18 @@ function parseTypedClauseSign(
 }
 
 const argumentWordingByState = new WeakMap<ParserState, ReturnType<typeof selectedArgumentPresenter>>();
-function argumentWordingForState(state: ParserState) {
+function argumentWordingForState(state: ParserState,options?:ParseOptions) {
   let presenter = argumentWordingByState.get(state);
   if (!presenter) {
-    presenter = selectedArgumentPresenter();
+    presenter = selectedArgumentPresenter(resolvedMedicationSourceLocale(state.input,options));
     argumentWordingByState.set(state, presenter);
   }
   return presenter;
 }
 
 export function clauseProjectionPresentation(options?: ParseOptions, state?: ParserState): HpsgProjectionPresentation {
-  const argumentWording = state ? argumentWordingForState(state) : selectedArgumentPresenter();
+  const language=state?resolvedMedicationSourceLocale(state.input,options):options?.locale;
+  const argumentWording = state ? argumentWordingForState(state,options) : selectedArgumentPresenter(language);
   // The unlocalized display field uses the registered default presentation,
   // not the input language. Language-specific labels use their explicit locale.
   const defaultDisplayLocale=resolveSigLocalization()!.locale;
@@ -406,7 +407,7 @@ export function clauseProjectionPresentation(options?: ParseOptions, state?: Par
         return realizeSelectedInstructionAction(selected, defaultDisplayLocale);
       return realizeAdviceFramesText([selected], defaultDisplayLocale, argumentLabel === undefined ? undefined : { argumentText: () => argumentLabel });
     },
-    localizeSelectedSource: (text: string) => withMedicationSourceI18n(text, undefined, true),
+    localizeSelectedSource: (text: string) => withMedicationSourceI18n(text, undefined, true,language),
     renderSelectedTime: (argument, locale) => {
       const selected = argumentWording.argument(argument);
       return realizeTimeArgument({ locale, selectedTime: selected, timeRelation: selected.relation,

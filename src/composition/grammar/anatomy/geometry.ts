@@ -10,7 +10,7 @@ export type SiteOrigin="registered"|"coded"|"locus"|"coded-locus";
 export const origin=oneOf("registered","coded","locus","coded-locus");
 type Noun=SiteFacet&{origin:SiteOrigin;spatialOpen:boolean};
 
-function extent(a:Source,b:Source,kind:string):Source{const range={start:a.range.start,end:b.range.end};return {first:a.first,last:b.last,input:a.input,provider:kind,range,text:a.input.slice(range.start,range.end)};}
+function extent(a:Source,b:Source,kind:string):Source{const range={start:a.range.start,end:b.range.end};return {first:a.first,last:b.last,input:a.input,sourceLocale:a.sourceLocale??b.sourceLocale,provider:kind,range,text:a.input.slice(range.start,range.end)};}
 export interface Location {readonly source:Source;readonly target:LocalNominal;readonly operator:Operator;readonly relation:BodySiteSpatialRelation}
 function landmark(op:Operator,n:LocalNominal):Location{
  const src=extent(op.source,n.source,"spatial-relation"),site=n.site!,c=site.coding;

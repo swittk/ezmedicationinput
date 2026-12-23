@@ -4,7 +4,7 @@ import {
 } from "./hpsg/lexical-classes.json";
 import { getMedicationLexerLocalePack } from "./lexer/locale";
 import type { TEMPORAL_DATE_RELATION_SOURCES } from "./hpsg/lexical-classes";
-import { inferMedicationLocale } from "./locale-detection";
+import { resolvedMedicationSourceLocale } from "./locale-detection";
 import {
   CanonicalCalendarEventExpr,
   MedicationDateOrder,
@@ -344,7 +344,7 @@ function isoDate(year: number, month: number, day: number): string {
 }
 
 function effectiveLocale(input: string, options?: ParseOptions): string {
-  return inferMedicationLocale(input, options?.locale ?? "en");
+  return resolvedMedicationSourceLocale(input,options);
 }
 
 function defaultCalendars(locale: string): string[] {

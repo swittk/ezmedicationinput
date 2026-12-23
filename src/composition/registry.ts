@@ -5,7 +5,7 @@ import {finiteCareSequence} from "./grammar/procedure/certified-sequence";
 import {magnitudeGrammar} from "./grammar/quantity/magnitude";
 import {dimensionalGrammar} from "./grammar/dimensional/certified";
 import {certifiedAnatomyGrammar} from "./grammar/anatomy/certified";
-import {inferMedicationLocale} from "../locale-detection";
+import {resolvedMedicationSourceLocale} from "../locale-detection";
 import {providerRevision} from "../native-callbacks";
 import type {ParseOptions} from "../types";
 import {medicationGrammarFamilies} from "./language-families";
@@ -63,7 +63,7 @@ export function install(declarations:readonly GrammarFamily[],roots?:Grammar["le
   const envs=new Map<string,Env>();let revision=providerRevision;
   return expose((ctx:CompositionSourceContext,withProof=false)=>{
     if(revision!==providerRevision){revision=providerRevision;envs.clear();}
-    const opts=ctx.options,locale=useLocale?(opts?.locale??inferMedicationLocale(ctx.state.input)):"";
+    const opts=ctx.options,locale=useLocale?resolvedMedicationSourceLocale(ctx.state.input,opts):"";
     let env=envs.get(locale);
     if(!env){
       const extra=getExtensions?.(locale),all=extra?.length?[...declarations,...extra]:declarations;

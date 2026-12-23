@@ -35,7 +35,7 @@ function finding(f:Finding,h?:Source):Pred{
 export function restricted(base:LocalNominal,r:Relative):LocalNominal{
  const range={start:base.source.range.start,end:r.source.range.end},text=base.source.input.slice(range.start,range.end),a=base.argument;
  const span={start:a.span?.start??range.start,end:range.end},original=base.source.input.slice(span.start,span.end);
- const arg:PresentationArgument={...a,text:original,span,[argumentPresentation]:{kind:"localized-relative",base:a,restriction:r.restriction,sourceLocale:inferMedicationLocale(original)}};
+ const arg:PresentationArgument={...a,text:original,span,[argumentPresentation]:{kind:"localized-relative",base:a,restriction:r.restriction,sourceLocale:r.source.sourceLocale??base.source.sourceLocale??inferMedicationLocale(original)}};
  return {...base,source:{...base.source,last:r.source.last,range,text},argument:arg,
   site:{...base.site!,range:{start:base.site!.range?.start??range.start,end:range.end},restrictions:[...base.site?.restrictions??[],r.restriction]}};
 }
