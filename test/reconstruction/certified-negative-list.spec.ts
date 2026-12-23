@@ -46,3 +46,19 @@ it("keeps one IF on every repeated original prohibition, not on the nightly caps
  const g=checkBoundedGrammar({lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)});
  expect(g.supported).toBe(true);console.log("negative list joins N2/4/8/16/32",coeff,g.rows.filter(r=>r.id.startsWith("directive-scope.negative-list") && r.pairFactor).map(r=>[r.id,r.pairFactor]));
 });
+
+it("only an actual unfilled signed head lends polarity across AND to a bare action, never to an independently measured or guarded one",()=>{
+ for(const s of ["Do not crush and chew. Take 1 tablet at noon.","Take 1 tablet at noon. Do not crush and chew."]){
+  const p=chart(s).best(completedUtterance)!.value,m=p.members.find(r=>r.synsem.valence.instructionCoordinations?.length)!;
+  const [left,right]=m.synsem.valence.instructionActions!,edge=m.synsem.valence.instructionCoordinations![0];
+  expect(edge.left).toBe(left);expect(edge.right).toBe(right);expect(edge.coordination).toBe("conjunction");expect(right.polaritySource).toBe("shared");
+  const raw=parseSig(s);
+  for(const z of [raw,...(["en","th"] as const).map(locale=>parseSig(formatSig(raw.meta.canonical.course!,"long",{locale,realizationMode:"normalized"}),{locale}))])
+   for(const dosage of wires(z)){const rows=importCanonicalCourse(dosage).stages.flatMap(s=>s.administrations);
+    expect(rows.flatMap(a=>a.syntax?.instructionGraph?.actions??[]).filter(a=>a.polarity==="negate").map(a=>a.predicate?.lemma)).toEqual(["crush","chew"]);
+    expect(calculateTotalUnits({...env,dosage}).totalUnits).toBe(7);week(dosage,12);}
+ }
+ for(const s of ["Do not take 2 tablets and chew.","Do not crush and take 2 tablets at noon.","Do not crush and if dizzy take 2 tablets.",
+  "Do not wash both eyes and chew.","Do not crush at noon and chew.","Do not crush, chew."]){
+   const p=chart(s).best(completedUtterance)?.value;expect(p?.members.some(m=>m.synsem.valence.instructionActions?.some(a=>a.polaritySource==="shared")),s).toBeFalsy();}
+});

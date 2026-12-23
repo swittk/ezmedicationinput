@@ -14,7 +14,9 @@ type Operand={signed:SignedAction;bare?:never}|{bare:ClinicalAction;signed?:neve
 interface List{head:Operand;operator?:ControlMarker;next?:List}
 const operand=boundedPort<OvertLicense,List>("directive-scope.original-list-operand",{licensed:oneOf(false,true)});
 const connector=boundedPort<SuffixOperator,ControlMarker>("directive-scope.negative-list-operator",{requiresOvert:oneOf(false,true)});
-const list=governedSuffix("directive-scope.negative-list",operand,connector,(l,m,r)=>({head:l.head,operator:m,next:r}));
+const bareGovernor=boundedPort<{},List>("directive-scope.bare-prohibitive-governor",{});
+const additive=boundedPort<{},ControlMarker>("directive-scope.additive-link",{});
+const list=governedSuffix("directive-scope.negative-list",operand,connector,(l,m,r)=>({head:l.head,operator:m,next:r}),{governor:bareGovernor,marker:additive});
 function actions(chain:List):CompositionMember{
  const frames:SignedAction[]=[],links:ControlMarker[]=[];let owner=chain.head.signed!.operator;
  for(let n:List|undefined=chain;n;n=n.next){const original=n.head.signed;
@@ -24,13 +26,17 @@ function actions(chain:List):CompositionMember{
 }
 /** An independently measured, guarded or timed action cannot masquerade as
  * a bare continuation. Each repeated overt marker retains its own source. */
-export function signedList(marked:Port<{},SignedAction>,out:Port<{},CompositionMember>){return [
+export function signedList(marked:Port<{bareWitness:boolean},SignedAction>,out:Port<{},CompositionMember>){return [
+ deriveUnary({id:"directive-scope.argument-free-governor",input:marked,out:bareGovernor,requires:[is(slot(marked,"bareWitness"),true)],
+  assign:{},selectedInputs:"left",realize:(_f,s)=>({head:{signed:s.value}})}),
+ deriveUnary({id:"directive-scope.additive-scope",input:connectivePort,out:additive,requires:[is(slot(connectivePort,"kind"),"and")],
+  assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
  deriveUnary({id:"directive-scope.list-marked",input:marked,out:operand,assign:{licensed:literal(true)},selectedInputs:"left",realize:(_f,s)=>({head:{signed:s.value}})}),
  deriveUnary({id:"directive-scope.list-unmarked",input:lexicalMeasuredHead,out:operand,requires:[isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable")],
   assign:{licensed:literal(false)},selectedInputs:"left",realize:(_f,h)=>({head:{bare:initialAction(h.value)}})}),
  deriveUnary({id:"directive-scope.list-disjunction",input:connectivePort,out:connector,requires:[is(slot(connectivePort,"kind"),"or")],
   assign:{requiresOvert:literal(false)},selectedInputs:"left",realize:(_f,c)=>c.value}),
- deriveUnary({id:"directive-scope.list-conjunction",input:connectivePort,out:connector,requires:[is(slot(connectivePort,"kind"),"and")],
+ deriveUnary({id:"directive-scope.list-conjunction",input:additive,out:connector,
   assign:{requiresOvert:literal(true)},selectedInputs:"left",realize:(_f,c)=>c.value}),
  deriveUnary({id:"directive-scope.list-comma",input:punctuationPort,out:connector,requires:[is(slot(punctuationPort,"kind"),"comma")],
   assign:{requiresOvert:literal(true)},selectedInputs:"left",realize:(_f,c):ControlMarker=>({kind:"and",listDelimiter:true,sourceRange:{start:c.value.sourceStart,end:c.value.sourceEnd},key:[c.value]})}),

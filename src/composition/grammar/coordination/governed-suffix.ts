@@ -1,4 +1,4 @@
-import {boundedPort,deriveBinary,deriveUnary,fromLeft,oneOf,slot} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,fromLeft,oneOf,slot,literal} from "../../bounded";
 import {shapes} from "../../shape";
 import {is,type Port} from "../../kernel";
 import {clinicalSourceRegion} from "../program/source-region";
@@ -12,17 +12,29 @@ import type {ControlMarker} from "../../domain";
 export type OvertLicense={licensed:boolean};
 export type SuffixOperator={requiresOvert:boolean};
 export function governedSuffix<T>(name:string,item:Port<OvertLicense,T>,marker:Port<SuffixOperator,ControlMarker>,
- join:(l:T,op:ControlMarker,r:T)=>T){
+ join:(l:T,op:ControlMarker,r:T)=>T,
+ localLicense?:{readonly governor:Port<{},T>;readonly marker:Port<{},ControlMarker>}){
  const layout={licensed:oneOf(false,true)},region=clinicalSourceRegion.suffix;
  const end=boundedPort<OvertLicense,T>(name+".terminal",layout);
  const group=boundedPort<OvertLicense,T>(name+".group",layout);
  const open=boundedPort<{}, {m:ControlMarker;r:T}>(name+".operator",{});
  const gate=shapes.get(marker)!.layout.requiresOvert;const modes=gate.kind==="finite"?gate.values:[];
- const rules:GrammarFamily["phraseRules"]=[
+ const rules:GrammarFamily["phraseRules"][number][]=[
   ...[item,group].map(p=>deriveUnary({id:name+".suffix/"+p.id,input:p,out:end,fromRegion:region,assign:{licensed:fromLeft("licensed")},selectedInputs:"left",realize:(_f,l)=>l.value})),
   ...modes.map(v=>v===true).map(need=>deriveBinary({id:name+(need?".overt-right":".shared-right"),left:marker,right:end,out:open,fromRegion:region,
    leftRequires:[is(slot(marker,"requiresOvert"),need)],rightRequires:need?[is(slot(end,"licensed"),true)]:undefined,assign:{},selectedInputs:"both",realize:(_f,m,r)=>({m:m.value,r:r.value})})),
   deriveBinary({id:name+".prepend",left:item,right:open,out:group,fromRegion:region,assign:{licensed:fromLeft("licensed")},
    selectedInputs:"both",realize:(_f,l,r)=>join(l.value,r.value.m,r.value.r)})
- ];return {group,rules};
+ ];
+ // Some links may share an operator only from a particular original left
+ // daughter. This is a valence of the actual governor, not the spelling of
+ // the right term or a look back into a previously accumulated list.
+ if(localLicense){
+  const dependent=boundedPort<{}, {m:ControlMarker;r:T}>(name+".governor-complement",{});
+  rules.push(deriveBinary({id:name+".dependent-right",left:localLicense.marker,right:end,out:dependent,fromRegion:region,
+   rightRequires:[is(slot(end,"licensed"),false)],assign:{},selectedInputs:"both",realize:(_f,m,r)=>({m:m.value,r:r.value})}),
+   deriveBinary({id:name+".local-governor",left:localLicense.governor,right:dependent,out:group,fromRegion:region,
+    assign:{licensed:literal(true)},selectedInputs:"both",realize:(_f,l,r)=>join(l.value,r.value.m,r.value.r)}));
+ }
+ return {group,rules};
 }

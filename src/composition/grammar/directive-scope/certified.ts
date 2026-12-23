@@ -1,13 +1,15 @@
+import {initialAction} from "../action/initial";
+import type {ClinicalAction} from "../action/terms";
 import {signedList} from "./signed-list";
 import type {SignedAction} from "./signed-result";
 import {alternativeLead} from "./alternative-source";
-import {boundedPort,deriveBinary,deriveUnary,slot} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromRight} from "../../bounded";
 import {isOneOf} from "../../kernel";
 import {positiveCareMember} from "../action/certified-care";
 import {scopeHolder,scopeAttachmentRules} from "./scope-attachment";
 import {timedMeasuredMemberPort} from "../temporal/certified";
 import {publishMember} from "../program/completion";
-import {actionSlots,measuredMemberPort} from "../action/certified";
+import {lexicalMeasuredHead,actionSlots,measuredMemberPort} from "../action/certified";
 import type {GrammarFamily} from "../../family";
 import type {CompositionMember} from "../../domain";
 import type {ParseOptions} from "../../../types";
@@ -20,16 +22,28 @@ import {careAsInstruction,instructionMember} from "./publication";
  * with its own governed arguments. It cannot leave an executable positive
  * dose in the result, or bind a different original medication. */
 const signedMember=boundedPort<{},CompositionMember>("directive-scope.warning-member",{});
-const originalSigned=boundedPort<{},SignedAction>("directive-scope.selected-negative",{});
-const signedAction=deriveBinary({id:"directive-scope.explicit-negative-head",left:negativeOperator,right:actionSlots,out:originalSigned,
-  rightRequires:[isOneOf(slot(actionSlots,"negative"),"finite","switchable"),isOneOf(slot(actionSlots,"basis"),"none","ordinary")],
-  assign:{},selectedInputs:"both",realize:(_f,op,a)=>markNegative(op.value,a.value)});
+// Keep the genuine bare daughter as a stronger valence witness; an arbitrary
+// completed Action can be negated but cannot donate polarity across bare AND.
+// Both views feed exactly the same original polarity binder.
+const bodyLayout={bareWitness:oneOf(false,true)};
+type Body={bareWitness:boolean};
+const signable=boundedPort<Body,ClinicalAction>("directive-scope.polarity-bearer",bodyLayout);
+const originalSigned=boundedPort<Body,SignedAction>("directive-scope.selected-negative",bodyLayout);
+const signedAction=[
+ deriveUnary({id:"directive-scope.signable-action",input:actionSlots,out:signable,
+  requires:[isOneOf(slot(actionSlots,"negative"),"finite","switchable"),isOneOf(slot(actionSlots,"basis"),"none","ordinary")],
+  assign:{bareWitness:literal(false)},selectedInputs:"left",realize:(_f,a)=>a.value}),
+ deriveUnary({id:"directive-scope.signable-lexical-head",input:lexicalMeasuredHead,out:signable,
+  requires:[isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable")],assign:{bareWitness:literal(true)},
+  selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
+ deriveBinary({id:"directive-scope.explicit-negative-head",left:negativeOperator,right:signable,out:originalSigned,
+  assign:{bareWitness:fromRight("bareWitness")},selectedInputs:"both",realize:(_f,op,a)=>markNegative(op.value,a.value)})];
 const scalar=deriveUnary({id:"directive-scope.original-warning",input:originalSigned,out:signedMember,assign:{},selectedInputs:"left",
  realize:(_f,x)=>{const a=x.value;return instructionMember([a],{start:a.start,end:a.end},[a.operator,a.frame]);}});
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
   const {conditionLeadPort,consequentPort,findingPort,conditionRules}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
   const alt=alternativeLead(catalog);
-  return {lexicalPorts:[conditionLeadPort,consequentPort,findingPort,negativeOperator,alt],phraseRules:[...conditionRules,signedAction,scalar,...signedList(originalSigned,signedMember),
+  return {lexicalPorts:[conditionLeadPort,consequentPort,findingPort,negativeOperator,alt],phraseRules:[...conditionRules,...signedAction,scalar,...signedList(originalSigned,signedMember),
     scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(consequentPort,alt),publishMember(signedMember)]};
 }
