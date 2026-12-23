@@ -3659,7 +3659,7 @@ describe("FULL f2 complete adjunct ownership", () => {
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
         expect(text).toContain(locale === "th" ? "นั่งลง" : "sit down");
-        expect(text).toContain("you feel dizzy");
+        expect(text).toContain(locale === "th" ? "ถ้าเวียนศีรษะให้นั่งลง" : "if you feel dizzy, sit down");
       }
       expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
     }
