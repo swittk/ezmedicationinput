@@ -33,7 +33,8 @@ import {
   resolveActionRelationSurface
 } from "../../relation-terminology";
 import { normalizeUnit } from "../../unit-lexicon";
-import { getMedicationInstructionAction } from "../../instruction-action-terminology";
+import { getMedicationInstructionAction, isMedicationWithholdingHeadCandidate } from "../../instruction-action-terminology";
+import { getMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import meaningTerminologySource from "../meaning-terminology.json";
 import lexicalSource, {
   clockSuffixSequences as fixedLexicalClockSuffixSequences
@@ -986,6 +987,28 @@ function knownDomainCompoundAt(
   }
   const sourceText = thaiCompoundSpelling(input, first.sourceStart, tokens[bestEnd].sourceEnd).toLowerCase();
   const canonical = canonicalLocaleLexeme(sourceText);
+  // A complete registered product noun owns its medication prefix. A
+  // longer verb alias cannot consume that prefix and expose the noun's
+  // administration-like suffix as another positive imperative.
+  if (canonical && getMedicationInstructionAction(canonical) &&
+      canonicalLocaleLexeme(tokens[bestEnd].lower) === "product") {
+    let signed = isMedicationWithholdingHeadCandidate(getMedicationInstructionAction(canonical), false);
+    for (let from = start - 1; !signed && from >= 0 && bestEnd - from < THAI_COMPOUND_TOKEN_LIMIT; from--) {
+      if (!joinsThaiCompound(tokens[from], tokens[from + 1], input)) break;
+      const alias = thaiCompoundSpelling(input, tokens[from].sourceStart, tokens[bestEnd].sourceEnd);
+      signed = isMedicationWithholdingHeadCandidate(getMedicationInstructionAction(canonicalLocaleLexeme(alias) ?? alias), false);
+    }
+    const nominalStart = tokens[bestEnd];
+    for (let at = bestEnd + 1; signed && at < Math.min(tokens.length, bestEnd + THAI_COMPOUND_TOKEN_LIMIT); at++) {
+      if (tokens[at].kind !== LexKind.Word || !joinsThaiCompound(tokens[at - 1], tokens[at], input)) break;
+      const next = thaiCompoundSpelling(input, nominalStart.sourceStart, tokens[at].sourceEnd);
+      const meaning = DECLARATIVE_THAI_CANONICAL[next];
+      if (meaning && getMedicationInstructionConcept(meaning)) return undefined;
+      if (at === bestEnd + 1 && LOCALE_PHRASES_BY_FIRST_WORD.get(nominalStart.lower)?.some(phrase =>
+        (DOSE_UNIT_CANONICALS.has(phrase.canonical) || getMedicationInstructionConcept(phrase.canonical)) &&
+        phraseMatches(tokens, bestEnd, phrase))) return undefined;
+    }
+  }
   if (bestEnd === start + 1 && canonical && canonicalLocaleLexeme(first.lower) === canonical &&
       getMedicationInstructionAction(canonical) && LOCALE_PHRASES_BY_FIRST_WORD.get(tokens[bestEnd].lower)?.some(
         phrase => DOSE_UNIT_CANONICALS.has(phrase.canonical) && phraseMatches(tokens, bestEnd, phrase))) {
