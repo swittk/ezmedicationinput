@@ -21,7 +21,7 @@ export function actionLexicalReceipts(ctx:CompositionSourceContext) {
   for(let i=0;i<limit;i++){
     const token=tokens[i],lower=normalizeTokenLower(token),raw=token.original;
     lexicalActionHeadsAt(ctx,i,src,(start,end,value)=>out.push(lexeme(headPort,start,end,value,value.source)));
-    quantityNominalsAt(ctx,i,src,(start,end,n)=>out.push(lexeme(nominalPort,start,end,n,n.source)));
+    quantityNominalsAt(ctx,i,(start,end,n)=>out.push(lexeme(nominalPort,start,end,n,n.source)));
     const cn=Math.max(medicationInstructionConceptSpanLimit(lower,options),medicationInstructionConceptSpanLimit(raw.toLowerCase(),options));
     let spelling="",conceptComplete=true;
     for(let n=1;n<=cn&&i+n<=limit;n++){

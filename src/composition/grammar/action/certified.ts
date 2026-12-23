@@ -6,7 +6,7 @@ import {is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
 import {lexicalActionHeadsAt,sourceOf} from "./head-source";
-import {quantityNominalsAt} from "./quantity-source";
+import {originalQuantity,dottedQuantity} from "./quantity-source";
 import {quantityLicense,bindSelectedQuantity} from "./quantity";
 import {publishActionMember} from "./member";
 import {initialAction} from "./initial";
@@ -17,7 +17,7 @@ import {forwardHead} from "./slot-projection";
 import {routeEquations} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {explicitRouteAt} from "./route-source";
-import {lexicalMeasuredHead,lexicalMeasure,lexicalPerDose,quantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,
+import {lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,bareMeasure,lexicalPerDose,quantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,
   type HeadUse,type HeadFacet} from "./certified-ports";
 export * from "./certified-ports";
 import {isPerDoseMarker,normalizeTokenLower} from "../../../hpsg/lexical-classes";
@@ -37,13 +37,16 @@ function witnessedHead(h:LexicalHead):HeadFacet {
  * offer their lexical valences, not proposed sentence ownerships. The original
  * entities stay in the sealed payload. No raw text, accumulating argument list,
  * or unique head/amount IDs flow through Cartesian chart buckets. */
+const quantitySources=[[originalQuantity,lexicalMeasure],[dottedQuantity,lexicalDottedMeasure]] as const;
 export function measuredLexicalReceipts(ctx:CompositionSourceContext){
   const out:Lexeme<any>[]=[],src=sourceOf(ctx);
   for(let i=0;i<ctx.limit;i++){
     lexicalActionHeadsAt(ctx,i,src,(start,end,h)=>{
       out.push(originalReading(ctx,lexicalMeasuredHead,start,end,witnessedHead(h),h,0,undefined,(h.surfaceAuthority==="authored"?"0:":"1:")+h.definition.code));
     },"unit");
-    quantityNominalsAt(ctx,i,src,(start,end,n)=>out.push(originalReading(ctx,lexicalMeasure,start,end,{quantity:true},n)));
+    for(const [table,p] of quantitySources){
+      const m=table.at(ctx.tokens,i,ctx);if(m)out.push(originalReading(ctx,p,i,m.end,{quantity:true},m.row,0,m));
+    }
 
     const route=explicitRouteAt(ctx,i,src("route-vocabulary",i,i+1));if(route)out.push(originalReading(ctx,routeAtom,i,i+1,{route:route.route.code},route));
     for(const match of routeVocabulary.at(ctx.tokens,i)){
@@ -61,13 +64,14 @@ export function measuredLexicalReceipts(ctx:CompositionSourceContext){
   return out;
 }
 export const measuredActionGrammar:GrammarFamily={
-  lexicalPorts:[lexicalMeasuredHead,lexicalMeasure,lexicalPerDose,routeAtom,routePhrase],lexicalReceipts:measuredLexicalReceipts,
+  lexicalPorts:[lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routePhrase],lexicalReceipts:measuredLexicalReceipts,
   phraseRules:[
     publishMember(measuredMemberPort),
-    deriveUnary({id:"quantity.bare",input:lexicalMeasure,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},realize:(_f,n)=>n.value}),
+    ...quantitySources.map(([,input])=>deriveUnary({id:"quantity.nominal/"+input.id,input,out:bareMeasure,assign:{quantity:fromLeft("quantity")},realize:(_f,n)=>n.value})),
+    deriveUnary({id:"quantity.bare",input:bareMeasure,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence
     // already requires true adjacency and prohibits a second per-dose marker.
-    deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:lexicalMeasure,out:quantifiedNominal,
+    deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:bareMeasure,out:quantifiedNominal,
       assign:{quantity:fromRight("quantity"),basis:literal("ordinary")},realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
       assign:{...forwardHead(),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},realize:(_f,h)=>initialAction(h.value)}),

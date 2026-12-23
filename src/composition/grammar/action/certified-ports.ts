@@ -1,5 +1,6 @@
 import {boundedPort,oneOf,tokenOccurrence} from "../../bounded";
 import type {CompositionMember} from "../../domain";
+import {originalQuantity,dottedQuantity} from "./quantity-source";
 import {routeVocabulary} from "./route-vocabulary";
 import {ROUTE_TEXT} from "../../../maps";
 import type {RouteCode} from "../../../types";
@@ -23,7 +24,9 @@ export const registeredRoute=oneOf(null,...Object.keys(ROUTE_TEXT)),measured=one
 export interface HeadFacet {readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
 export const headLayout={owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head-atom",headLayout,{lexical:"unit"});
-export const lexicalMeasure=boundedPort<{quantity:true},LocalNominal>("action.quantity-atom",{quantity:yes},{lexical:"span"});
+export const lexicalMeasure=boundedPort<{quantity:true},LocalNominal>("action.quantity-atom",{quantity:yes},{lexical:originalQuantity});
+export const lexicalDottedMeasure=boundedPort<{quantity:true},LocalNominal>("action.dotted-quantity-atom",{quantity:yes},{lexical:dottedQuantity});
+export const bareMeasure=boundedPort<{quantity:true},LocalNominal>("action.bare-measure",{quantity:yes});
 export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},{lexical:"unit"});
 export const quantifiedNominal=boundedPort<{quantity:true;basis:QuantityBasis},LocalNominal>("action.measured-complement",{quantity:yes,basis});
 export const routeAtom=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.explicit-route",{route:registeredRoute},{lexical:"unit"});

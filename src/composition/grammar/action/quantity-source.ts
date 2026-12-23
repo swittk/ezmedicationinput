@@ -1,7 +1,10 @@
 import {dottedDoseUnitAt,medicationAmountAt,plainClinicalNumberAt,type QuantityLexicalContext} from "../../../hpsg/quantity-lexicon";
 import {AdviceArgumentRole} from "../../../types";
 import type {CompositionSourceContext} from "../../source-context";
-import {type LocalNominal,type Source} from "./terms";
+import type {LocalNominal} from "./terms";
+import type {Token} from "../../../parser-state";
+import {sourceOccurrence} from "../../original-source";
+import {functionalSource} from "../../vocabulary";
 
 // A provider invocation observes one original vector, options and extent.
 const scans=new WeakMap<CompositionSourceContext,QuantityLexicalContext>();
@@ -11,18 +14,27 @@ function originalScan(ctx:CompositionSourceContext):QuantityLexicalContext{
   return scan;
 }
 
-/** Source-only measure noun: attached unit punctuation is an alternative
- * lexical extent, not authority to erase an authored sentence boundary. */
-export function quantityNominalsAt(ctx:CompositionSourceContext,i:number,src:(provider:string,i:number,j:number)=>Source,emit:(i:number,j:number,n:LocalNominal)=>void){
+/** Both lexical relations are functions of one original start. A true
+ * numeric expression may have arbitrary width; its end is never capped.
+ * The dotted alternative reuses the cached ordinary reading, not a rescan. */
+export const originalQuantity=functionalSource<Token,LocalNominal,CompositionSourceContext>((_tokens,i,ctx)=>{
   const qctx=originalScan(ctx),q=medicationAmountAt(qctx,i);
   if(!q?.unit)return;
   const unit=q.unit,value=q.range?undefined:plainClinicalNumberAt(qctx,i)?.value;
   if(value===undefined&&!q.range)return;
-  const append=(end:number)=>{
-    const source=src("quantity-vocabulary",i,end),dose={value,range:q.range,unit};
-    const argument={role:AdviceArgumentRole.Amount,text:source.text,normalized:unit,span:source.range,quantity:{value,range:q.range,unit}};
-    emit(i,end,{source,argument,dose});
-  };
-  append(q.end);
-  if(q.end<ctx.limit && dottedDoseUnitAt(ctx.tokens,q.end-1)===unit)append(q.end+1);
+  const source=sourceOccurrence(ctx,"quantity-vocabulary",i,q.end),dose={value,range:q.range,unit};
+  const argument={role:AdviceArgumentRole.Amount,text:source.text,normalized:unit,span:source.range,quantity:{value,range:q.range,unit}};
+  return {row:{source,argument,dose},end:q.end};
+});
+export const dottedQuantity=functionalSource<Token,LocalNominal,CompositionSourceContext>((tokens,i,ctx)=>{
+  const primary=originalQuantity.at(tokens,i,ctx);if(!primary)return;
+  const {end,row}=primary;
+  if(end>=ctx.limit || dottedDoseUnitAt(tokens,end-1)!==row.dose!.unit)return;
+  const source=sourceOccurrence(ctx,"quantity-vocabulary",i,end+1);
+  return {row:{...row,source,argument:{...row.argument,text:source.text,span:source.range}},end:end+1};
+});
+export function quantityNominalsAt(ctx:CompositionSourceContext,i:number,emit:(i:number,j:number,n:LocalNominal)=>void){
+  for(const table of [originalQuantity,dottedQuantity]){
+    const m=table.at(ctx.tokens,i,ctx);if(m)emit(i,m.end,m.row);
+  }
 }

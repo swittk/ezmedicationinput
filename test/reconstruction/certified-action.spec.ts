@@ -11,7 +11,7 @@ const g=compileBoundedGrammar(measuredActionGrammar);
 function probe(s:string){
   const tokens=tokenize(s,{}),ctx:CompositionSourceContext={state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]};
   const facts=measuredLexicalReceipts(ctx);
-  return {facts,c:g.parse(tokens.length,facts,[measuredMemberPort]),tokens};
+  return {facts,c:g.parse(tokens.length,facts,[measuredMemberPort],tokens,ctx),tokens};
 }
 it("certifies the original single-token head and independent lexical quantity without a free Cartesian axis",()=>{
  expect(g.certificate.supported).toBe(true);
@@ -45,4 +45,16 @@ it("does not read further tokens to rule out unlicensed multiword heads in the u
  const open={...ctx,tokens};
  lexicalActionHeadsAt(open,0,sourceOf(open),(_a,_b,h)=>matches.push(h),"registered");
  expect(matches.map(x=>x.definition.code)).toContain("clinic-three-word");
+});
+it("issues no more than one core measure and one independently licensed dotted extent per original start",async()=>{
+ const {originalQuantity,dottedQuantity}=await import("../../src/composition/grammar/action/quantity-source");
+ expect(originalQuantity).toMatchObject({perStart:1,perEnd:null,maxWidth:null});
+ expect(dottedQuantity).toMatchObject({perStart:1,perEnd:null,maxWidth:null});
+ for(const [text,unit,dot] of [["Take 600 mg. per day","mg",true],["รับประทาน 600 มก. ต่อวัน","mg",true],["Take 2 tablets. Wash hands.","tab",false]] as const){
+  const tokens=tokenize(text,{}),ctx:CompositionSourceContext={tokens,state:new ParserState(text,tokens),limit:tokens.length,dateSpans:[]};
+  const p=originalQuantity.at(tokens,1,ctx)!;expect(p.row.dose?.unit).toBe(unit);
+  expect(originalQuantity.at(tokens,1,ctx)).toBe(p);
+  const d=dottedQuantity.at(tokens,1,ctx);expect(Boolean(d)).toBe(dot);
+  if(d){expect(d.end).toBe(p.end+1);expect(d.row.dose).toBe(p.row.dose);expect(d.row.source.last.original).toBe(".");}
+ }
 });
