@@ -1,0 +1,35 @@
+import { port, type SemanticKey } from "../../kernel";
+import type { AdviceArgument, AdviceFrame, AdviceRelation, MedicationInstructionActionDefinition, TextRange } from "../../../types";
+import type { HpsgDoseFeature, HpsgInstructionDirective, HpsgInstructionWithholdingDaughter,
+  HpsgMethodFeature, HpsgRouteFeature, HpsgSiteFeature } from "../../../hpsg/signature";
+import type { HpsgClauseContext } from "../../../hpsg/rule-context";
+
+/** The source token objects are the caller's original lexer witnesses. A type
+ * or spelling alone never identifies a second occurrence of the same head. */
+export interface Source { readonly first:HpsgClauseContext["tokens"][number]; readonly last:HpsgClauseContext["tokens"][number];
+  readonly range:TextRange; readonly text:string; readonly input:string; readonly provider:string }
+export interface LexicalHead { readonly source:Source; readonly definition:MedicationInstructionActionDefinition;
+  readonly frame:AdviceFrame; readonly directive:HpsgInstructionDirective; readonly method?:HpsgMethodFeature;
+  readonly route?:HpsgRouteFeature; readonly requiredConcepts?:readonly string[] }
+export interface LocalNominal { readonly source:Source; readonly argument:AdviceArgument; readonly dose?:HpsgDoseFeature;
+  readonly site?:HpsgSiteFeature; readonly governor?:Source }
+export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
+export interface ClinicalAction {
+  readonly frame:AdviceFrame; readonly directive:HpsgInstructionDirective; readonly definition:MedicationInstructionActionDefinition;
+  readonly attachmentClass:"procedure"|"administration"; readonly amount?:HpsgDoseFeature; readonly method?:HpsgMethodFeature;
+  readonly route?:HpsgRouteFeature; readonly site?:HpsgSiteFeature; readonly withholding?:HpsgInstructionWithholdingDaughter;
+  readonly repeatAmount?:{readonly argument:AdviceArgument; readonly amount:HpsgDoseFeature};
+  readonly head?:LexicalHead; readonly receipts?:readonly (Source|LocalNominal|HpsgRouteFeature)[];
+}
+export function actionPortKey(a:ClinicalAction):SemanticKey {
+  return a.head ? [a.head,...a.receipts??[]] : [a.frame,a.directive,a.definition,a.amount??null,a.method??null,a.site??null,a.route??null];
+}
+export const clinicalActionPort=port<ClinicalAction>("action.closed",actionPortKey);
+export const headPort=port<LexicalHead>("action.head",v=>[v.source.first,v.source.last,v.definition]);
+export const nominalPort=port<LocalNominal>("action.nominal",v=>[v.source.first,v.source.last,v.argument.role,
+  v.argument.conceptId??null,v.argument.relation??null,v.governor?.first??null,v.dose?.unit??null,v.site?.coding?.code??null]);
+export const governorPort=port<Governor>("action.argument-governor",v=>[v.source.first,v.source.last,v.relation]);
+export const perDosePort=port<Source>("action.amount-marker",v=>[v.first,v.last]);
+export const articlePort=port<Source>("action.nominal-article",v=>[v.first,v.last]);
+export const routePort=port<{source:Source;route:HpsgRouteFeature}>("action.route",v=>[v.source.first,v.source.last,v.route.code]);
+export const actionLexicalPorts=[headPort,nominalPort,governorPort,perDosePort,articlePort,routePort];
