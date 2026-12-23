@@ -1,3 +1,4 @@
+import {relativeClause,relativeGrammar,restricted} from "./relative";
 import {boundedPort,deriveBinary,deriveUnary,fromRight,fromLeft,literal,declaredLexical,lexRead,slot,lexicalVocabulary,tokenText} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
 import {DEFAULT_BODY_SITE_SNOMED} from "../../../maps";
@@ -18,6 +19,7 @@ import {anatomicalRoute} from "./recipient";
 export type SiteFacet={readonly hint:RouteCode|null;readonly compartment:RouteCode|null;readonly anchored:boolean};
 const layout={hint:registeredRoute,compartment:registeredRoute,anchored:flag};
 const bare=boundedPort<SiteFacet,LocalNominal>("anatomy.noun",layout);
+const coreNoun=boundedPort<SiteFacet,LocalNominal>("anatomy.core-noun-phrase",layout);
 const nominal=boundedPort<SiteFacet,LocalNominal>("anatomy.noun-phrase",layout);
 export const anatomicalPhrase=boundedPort<SiteFacet,LocalNominal>("anatomy.argument",layout);
 const copy=(f:typeof fromLeft)=>({hint:f("hint"),compartment:f("compartment"),anchored:f("anchored")});
@@ -58,10 +60,12 @@ export function siteSourceFamily(options?:ParseOptions){
   declaredLexical<typeof table,SiteFacet,Source,LocalNominal>(table,{hint:lexRead("row","facet","hint"),compartment:lexRead("row","facet","compartment"),anchored:lexRead("row","facet","anchored")},
    {realize:({match,source})=>anatomicalReading(match.row.meaning,match.row.meaning.definition!,source)},
    {source:"occurrence",preference:lexRead("row","surface"),spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
- return {lexicalPorts:[site,det,loc],phraseRules:[
+ return {lexicalPorts:[site,det,loc,...relativeGrammar.lexicalPorts],phraseRules:[...relativeGrammar.phraseRules,
    deriveUnary({id:"anatomy.original-noun",input:site,out:bare,assign:copy(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
-   deriveUnary({id:"anatomy.bare-noun-phrase",input:bare,out:nominal,assign:copy(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
-   deriveBinary({id:"anatomy.determined-noun-phrase",left:det,right:bare,out:nominal,assign:copy(fromRight),selectedInputs:"both",realize:(_f,d,n)=>prefix(d.value,n.value)}),
+   deriveUnary({id:"anatomy.bare-noun-phrase",input:bare,out:coreNoun,assign:copy(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
+   deriveBinary({id:"anatomy.determined-noun-phrase",left:det,right:bare,out:coreNoun,assign:copy(fromRight),selectedInputs:"both",realize:(_f,d,n)=>prefix(d.value,n.value)}),
+   deriveUnary({id:"anatomy.unrestricted-nominal",input:coreNoun,out:nominal,assign:copy(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
+   deriveBinary({id:"anatomy.restrict-nominal",left:coreNoun,right:relativeClause,out:nominal,assign:copy(fromLeft),selectedInputs:"both",realize:(_f,n,r)=>restricted(n.value,r.value)}),
    deriveUnary({id:"anatomy.ungoverned-argument",input:nominal,out:anatomicalPhrase,assign:{...copy(fromLeft),compartment:literal(null)},selectedInputs:"left",realize:(_f,n)=>n.value}),
    ...([false,true] as const).map(interior=>deriveBinary({id:"anatomy.locative-government/"+(interior?"interior":"exterior"),left:loc,right:nominal,out:anatomicalPhrase,
     leftRequires:[is(slot(loc,"interior"),interior)],assign:{hint:fromRight("hint"),compartment:interior?fromRight("compartment"):literal(null),anchored:literal(true)},selectedInputs:"both",realize:(_f,g,n)=>prefix(g.value.source,n.value,g.value.relation)}))

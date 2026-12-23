@@ -55,7 +55,7 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
       const {text,range}=evidence,{state,definition}=match.row;
       const argument:AdviceArgument={role:AdviceArgumentRole.Condition,text,span:range,
         ...(definition.coding?{coding:definition.coding}:{}),...(definition.i18n?{i18n:definition.i18n}:{})};
-      return {argument,range,input:evidence.input,normalized:match.row.surface,state:state&&{...state,text,
+      return {argument,range,origin:evidence,lemma:definition.text?.toLowerCase()??definition.coding?.display?.toLowerCase(),input:evidence.input,normalized:match.row.surface,state:state&&{...state,text,
         ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}};
     }},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
   return {conditionRules:registeredConditionRules(conditionLeadPort,findingPort),findingPort,vocabulary,conditionLeadPort,consequentPort};
