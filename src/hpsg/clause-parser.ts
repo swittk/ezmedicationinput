@@ -9911,17 +9911,26 @@ function nominatedActionDomain(context: HpsgClauseContext, starts: LexicalBounda
           !sign.synsem.cont.coordinationMarker.implicit)));
     const preparationVehicle = (binding: NonNullable<HpsgSynsem["head"]["dose"]>["actionBinding"]) =>
       binding?.argument.span && selectedPreparationVehicle(selectedActionOrigin(binding.frame), binding.argument.span.end);
+    const weekdayContinuation = (cadence?: HpsgSign) => !!cadence &&
+      !!sole(starts[cadence.span.end], sign => sign.type === "schedule-sign" && selectedScheduleOperand(sign) &&
+        sign.synsem.head.schedule?.dayOfWeek?.length === 1);
     const prep = sole(starts[opening], sign => {
       const amount = sign.synsem.head.dose?.actionBinding;
       return !!amount?.preparation && !amount.administration && !sign.synsem.head.schedule &&
         selectedDirectiveClosure(sign).closed && sign.synsem.valence.instructionActions?.length === 1 &&
-        !!followingEdge(followingCadence(sign.span.end)?.span.end ?? sign.span.end, preparationVehicle(amount));
+        (!!followingEdge(followingCadence(sign.span.end)?.span.end ?? sign.span.end, preparationVehicle(amount)) ||
+          !!preparationVehicle(amount) && weekdayContinuation(followingCadence(sign.span.end)));
     });
     const binding = prep?.synsem.head.dose?.actionBinding;
     const time = prep && followingCadence(prep.span.end);
     const action = binding && selectedActionOrigin(binding.frame);
     const vehicle = preparationVehicle(binding);
     const marker = prep && followingEdge(time?.span.end ?? prep.span.end, vehicle);
+    if (prep && vehicle && time && action && binding && weekdayContinuation(time)) {
+      const timed = registeredNativeDaughter(UNIFY_ADJACENT, context, prep, time);
+      if (timed?.synsem.head.dose?.actionBinding?.argument === binding.argument && timed.synsem.head.schedule)
+        selected = { action, end: time.span.end, open: [], local: timed, binding, vehicle };
+    }
     if (prep && binding && action && marker && (time || vehicle))
       selected = { action, end: prep.span.end, open: [], local: prep, binding, vehicle };
   }

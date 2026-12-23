@@ -50,7 +50,7 @@ import { affirmativeSequenceRepeat, frontedEventAtComma, frontedEventAcceptsOwne
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, withSelectedInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, completeIndicationManner, relativeClockOptions, bindSelectedRelativeClockDaughters, sharedSignedClockRecipients, bindFrontedSignedClockPositions, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
-import { directPreparationNominal, localSignedMeasure, directIngestionObject, selectedIngestionTime, recurringInstructionTime, selectPreparedApplicationSite, selectPostposedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedMeasuredActivityMaterial, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, complementaryMeasuredScheduleEvent, inheritedOrderedEvents, orderedActionMembers, joinOrderedActionSources, materializeOrderedActionSource, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, selectedActionOwnsMethod, selectedActionLocalDuration, sourceHasAction, permissiveAction } from "./action-binding";
+import { directPreparationNominal, localSignedMeasure, directIngestionObject, selectedIngestionTime, recurringInstructionTime, selectPreparedApplicationSite, selectPostposedApplicationSite, selectedProcedureAmount, selectedActionDoseArgument, preparationDayChoice, selectedVehicleCalendarCadence, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, selectLocalActionAdjuncts, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedMeasuredActivityMaterial, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, complementaryMeasuredScheduleEvent, inheritedOrderedEvents, orderedActionMembers, joinOrderedActionSources, materializeOrderedActionSource, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, selectedActionOwnsMethod, selectedActionLocalDuration, sourceHasAction, permissiveAction } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions } from "../advice";
 import { isExplicitlyUndosedTest, briefPhysicalRetentionDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -11359,22 +11359,26 @@ export function localPreparationSchedule(
   // restricted to a choice of days. Only the two selected operands and
   // their own link can contribute this second Time complement.
   const choice = preparationDayChoice(value);
+  const afterVehicle = choice && selectedVehicleCalendarCadence(value, choice);
   let cadence = value;
   if (choice) {
     const ranges = schedule.sourceRanges;
     if (duration || ranges?.length !== choice.days.length + 1 ||
         !choice.days.every(day => ranges.some(range =>
           day.sourceRange.start <= range.start && day.sourceRange.end === range.end))) return value;
-    const cadenceRanges = ranges.filter(range => range.end <= owner.span.end);
+    const cadenceRanges = ranges.filter(range => range.end <= owner.span.end ||
+      afterVehicle && range.start === afterVehicle.start && range.end === afterVehicle.end);
     cadence = { ...value, head: { ...value.head, schedule: { ...schedule, attachmentClass: undefined,
       dayOfWeek: undefined, sourceRanges: cadenceRanges } },
       valence: { ...value.valence, temporal: { ...value.valence.temporal, constraints: undefined } } };
   }
   const recurrence = procedureRecurrence(cadence, duration?.sourceRange);
-  if (!recurrence || !internalPreparationCadence(owner, recurrence)) return value;
+  if (!recurrence || !internalPreparationCadence(owner, recurrence) &&
+      (!afterVehicle || recurrence.start !== afterVehicle.start || recurrence.end !== afterVehicle.end)) return value;
   const time = selectedCadenceTimeArgument(cadence, recurrence, owner.args, sourceText(recurrence.start, recurrence.end));
   const args = owner.args.slice();
-  args.splice(args.findIndex(arg => arg.span && recurrence.end <= arg.span.start), 0, time);
+  const before = args.findIndex(arg => arg.span && recurrence.end <= arg.span.start);
+  args.splice(before < 0 ? args.length : before, 0, time);
   let frame = owner;
   if (duration) {
     const range = duration.sourceRange;

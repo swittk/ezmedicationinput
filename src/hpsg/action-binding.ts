@@ -2483,6 +2483,17 @@ export function preparationDayChoice(s: HpsgSynsem) {
   return { link, days, split };
 }
 
+/** The recurrence of a measured vehicle can follow its completed Action,
+ * before the first daughter of its own weekday choice. It is not a
+ * recurrence on a following independently measured medicine. */
+export function selectedVehicleCalendarCadence(s: HpsgSynsem, choice = preparationDayChoice(s)) {
+  const binding = s.head.dose?.actionBinding, span = binding?.argument.span;
+  const ranges = s.valence.temporal?.recurrenceRanges, range = ranges?.length === 1 && ranges[0];
+  if (choice && binding && span && range && binding.frame.span.end <= range.start &&
+      range.end <= choice.days[0].sourceRange.start && selectedPreparationVehicle(binding.frame, span.end))
+    return range;
+}
+
 interface PreparationExtent {
   ownsAmount: boolean;
   unconditionalEnd: number;
