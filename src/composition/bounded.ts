@@ -38,9 +38,11 @@ export function slot<T,R,K extends keyof T & string>(p:Port<T,R>,name:K):Field<T
  const f=Object.freeze(field(p,name,(v:T)=>v[name] as Extract<T[K],KeyPart>));slotNames.set(f,name);set.set(name,f);return f;
 }
 type Projection={from:0|1;name:string};
-type Ref=Projection|{literal:Literal}|{meet:readonly Literal[];left:string;right:string};
+type Ref=Projection|{literal:Literal}|{meet:readonly Literal[];left:string;right:string;bottom?:Literal};
 /** Greatest common proved rank in a finite, explicitly ordered domain. */
 export const finiteMeet=(left:string,right:string,...ranks:Literal[]):Ref=>Object.freeze({left,right,meet:Object.freeze([...ranks])});
+/** Flat finite meet: only a property shared by both original operands survives. */
+export const commonFinite=(left:string,right:string,bottom:Literal,...values:Literal[]):Ref=>Object.freeze({left,right,bottom,meet:Object.freeze([bottom,...values])});
 export const fromLeft=(name:string):Ref=>({from:0,name});
 export const fromRight=(name:string):Ref=>({from:1,name});
 export const literal=(value:Literal):Ref=>({literal:value});
@@ -69,7 +71,7 @@ function assignments(out:P,inputs:readonly P[],plan:RecordValue,guards:readonly 
    ops.push({name,ref:Object.freeze({...r})});
  }
  return (a:RecordValue,b?:RecordValue)=>{const v:RecordValue={};for(const {name,ref:r} of ops)
-   v[name]="literal" in r?r.literal:"meet" in r?r.meet[Math.min(r.meet.indexOf(a[r.left]),r.meet.indexOf(b![r.right]))]:(r.from===0?a:b!)[r.name];return v;};
+   v[name]="literal" in r?r.literal:"bottom" in r?(a[r.left]===b![r.right]?a[r.left]:r.bottom):"meet" in r?r.meet[Math.min(r.meet.indexOf(a[r.left]),r.meet.indexOf(b![r.right]))]:(r.from===0?a:b!)[r.name];return v;};
 }
 function trusted<T extends object>(r:T,assign:Record<string,Ref>){const plan:Record<string,Ref>={};for(const k of Object.keys(assign))plan[k]=Object.freeze({...assign[k]});assignmentInfo.set(r,Object.freeze(plan));eq.add(r);return Object.freeze(r);}
 function requirements<T>(items:T|undefined):T|undefined{
