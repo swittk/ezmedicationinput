@@ -1,19 +1,21 @@
 import type {Vocabulary,VocabularyMatch} from "./vocabulary";
-import {verifyVocabulary} from "./vocabulary";
+import {verifyVocabulary,ownData} from "./vocabulary";
+import {checkSpelling,spellingWork,type LiteralSpelling} from "./lexical-spelling";
 import type {Lexeme,Port} from "./kernel";
 type Any=any;
 type View<I,R>={readonly facet:I;readonly value:R;readonly score?:number;readonly preference?:string};
 type MatchOf<V>=V extends {at(...a:any[]):infer M}?NonNullable<M> extends readonly (infer E)[]?E:NonNullable<M>:never;
 type Scope={readonly tokens:readonly unknown[]};
 type Local<C extends Scope>={readonly text:string;readonly options:C extends {options?:infer O}?O|undefined:undefined;readonly nearby:readonly (C["tokens"][number]|undefined)[];readonly following:readonly (C["tokens"][number]|undefined)[]};
-type Physical<M,C extends Scope>={readonly source?:"match"|"first"|"row.source";readonly offsets?:readonly number[];readonly endOffsets?:readonly number[];readonly accept?:(m:M,local:Local<C>)=>boolean};
+type Physical<M,C extends Scope>={readonly source?:"match"|"first"|"row.source"|"occurrence";readonly spelling?:LiteralSpelling;readonly offsets?:readonly number[];readonly endOffsets?:readonly number[];readonly accept?:(m:M,local:Local<C>)=>boolean};
 const mappings=new WeakMap<object,{v:Vocabulary;read:(m:any,c:any,s:any)=>View<any,any>|undefined;physical:Physical<any,any>}>(), portMappings=new WeakMap<object,object>();
 const stamps=new WeakMap<object,{fact:Lexeme<any>;scope:Scope}>();
 /** The table chooses the exact original row; its installed mapping is the
  * only function allowed to construct that row's source facet and result.
  * Fact builders do not accept a second, potentially substituted payload. */
 export function mappedLexical<V extends Vocabulary,I,R,C extends Scope,S extends object>(v:V,read:(match:MatchOf<V>,context:C,original:S)=>View<I,R>|undefined,physical:Physical<MatchOf<V>,C>={}){
- if(physical.accept&&v.maxWidth===null)throw TypeError("A physical spelling restriction requires a finite lexical span");
+ if(physical.spelling){spellingWork(physical.spelling);if(v.perStart===null||v.perEnd===null)throw TypeError("Spelling requires bounded original readings at both endpoints");}
+ if((physical.accept||physical.spelling)&&v.maxWidth===null)throw TypeError("A physical spelling restriction requires a finite lexical span");
  const offsets=Object.freeze((physical.offsets??[]).slice()),endOffsets=Object.freeze((physical.endOffsets??[]).slice());
  if(offsets.some(n=>!Number.isSafeInteger(n))||endOffsets.some(n=>!Number.isSafeInteger(n)))throw TypeError("Invalid original lexical incidence");
  const options=Object.freeze({lexical:v});mappings.set(options,{v,read,physical:Object.freeze({...physical,offsets,endOffsets})});return options;
@@ -37,6 +39,17 @@ export function readAdmittedMatch<I,R>(port:Port<I,R>,match:object,context:Scope
  const rule=mapping.physical;
  if(rule.source==="first"&&source!==m.first || rule.source==="match"&&source!==m ||
     rule.source==="row.source"&&source!==storedOriginal(m.row))throw TypeError("Wrong original row source: "+port.id);
+ if(rule.spelling){
+   const input=ownData(context,["state","input"]),a=ownData(m.first,["sourceStart"]),b=ownData(m.last,["sourceEnd"]);
+   if(typeof input!=="string"||typeof a!=="number"||typeof b!=="number")throw TypeError("Spelling requires original physical input");
+   let following:{gap:string;token?:object}|undefined;
+   if(spellingWork(rule.spelling).needsFollowing){
+    const token=context.tokens[end] as object|undefined,after=token?ownData(token,["sourceStart"]):input.length;
+    if(typeof after!=="number")throw TypeError("Original following source offset is required");
+    following={gap:input.slice(b,after),token};
+   }
+   if(!checkSpelling(rule.spelling,m.row,input.slice(a,b),following))return;
+ }
  if(rule.accept){
    const local={text:(source as {text?:string}).text??"",options:(context as {options?:any}).options,nearby:(rule.offsets??[]).map(n=>context.tokens[start+n]),following:(rule.endOffsets??[]).map(n=>context.tokens[end+n])};
    if(!rule.accept(m,local))return;

@@ -39,3 +39,14 @@ it("qualifies the installed hard stops and comma, not every current clinical num
  expect(requireLexicalWork({lexicalPorts:punctuationSources}).ports.map(p=>p.work?.basis)).toEqual(["immutable-trie","immutable-trie"]);
  const {measuredActionGrammar}=await import("../src/composition/grammar/action/certified");expect(()=>requireLexicalWork(measuredActionGrammar)).toThrow(/functional output cardinality/);
 });
+
+it("qualifies a registered spelling only on actual original bytes and adjacent gap, not reconstituted token text",async()=>{
+ const {literalSpelling}=await import("../src/composition/lexical-spelling");
+ const v=lexicalVocabulary([{word:"if",needs:true}],r=>[r.word],["lower"]);
+ const p=boundedPort<{},unknown>("genuine.source",{},declaredLexical(v,{},lexRead("row"),{
+   source:"occurrence",spelling:literalSpelling({text:["word"],mode:"literal",caseFold:true,requireFollowingGap:{field:["needs"]}})}));
+ const proof=requireLexicalWork({lexicalPorts:[p]}).ports[0];expect(proof.physicalSpelling?.followingMultiplicity).toBe(1);
+ const tokens=[{lower:"if",sourceStart:0,sourceEnd:2},{lower:"dizzy",sourceStart:3,sourceEnd:8}];
+ const m=v.at(tokens,0)[0];expect(readMatched(p,m,{tokens,state:{input:"IF dizzy"}} as any,m).start).toBe(0);
+ expect(()=>readMatched(p,m,{tokens,state:{input:"IF[dizzy"}} as any,m)).toThrow(/Ineligible/);
+});

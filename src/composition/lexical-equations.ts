@@ -1,5 +1,6 @@
 import {mappedLexical,lexicalDeclaration} from "./lexical-reading";
 import {ownData,sourceWork,type Vocabulary} from "./vocabulary";
+import {spellingWork,type LiteralSpelling} from "./lexical-spelling";
 import type {Grammar} from "./kernel";
 import type {Literal} from "./shape";
 type Root="row"|"first"|"last"|"source";
@@ -28,7 +29,7 @@ type Match<V>=V extends {at(...a:any[]):infer A}?NonNullable<A> extends readonly
 type Sel<M,S,R>=E|{readonly realize:(v:SelectedEvidence<M,S>)=>R};
 export type LexicalFields<I>={readonly [K in keyof Required<I>]:E};
 export function declaredLexical<V extends Vocabulary,I extends object,S extends object,R>(v:V,facet:LexicalFields<I>,selected:Sel<Match<V>,S,R>,physical?:{
- readonly source?:"first"|"match"|"row.source";readonly score?:number;readonly preference?:E;readonly where?:E;
+ readonly source?:"first"|"match"|"row.source"|"occurrence";readonly spelling?:LiteralSpelling;readonly score?:number;readonly preference?:E;readonly where?:E;
 }){
  // Snapshot the finite source equations at registration. Possible selected
  // callbacks never participate in eligibility, lookup, ranking, or packing.
@@ -43,18 +44,18 @@ export function declaredLexical<V extends Vocabulary,I extends object,S extends 
    return {facet:shell as I,score,preference:preference as string|undefined,get value(){return callback?callback({match,source}):sel!.evaluate(e) as R;}};
  };
  reads.set(reader,{steps:3+assignments.reduce((n,a)=>n+a[1].cost,0)+(pref?.cost??0)+(where?.cost??0),selected:callback?"deferred":"projected"});
- return mappedLexical(v,reader,{source:physical?.source??"match"});
+ return mappedLexical(v,reader,{source:physical?.source??"match",spelling:physical?.spelling});
 }
 export function checkLexicalWork(g:Pick<Grammar,"lexicalPorts">){
  const ports=g.lexicalPorts.map(port=>{const d=lexicalDeclaration(port),work=d&&sourceWork(d.v),map=d&&reads.get(d.read),issues:string[]=[];
   if(!work)issues.push("no source-work proof: functional output cardinality does not bound recognition");
   if(!map)issues.push("arbitrary eager lexical row mapper (no original data projection)");
   if(d?.physical.accept)issues.push("arbitrary physical acceptance callback (local arguments do not bound its CPU)");
-  return {id:port.id,issues,...(work?{work}:{}),...(map?{activeProjectionSteps:map.steps,selected:map.selected}:{})};
+  return {id:port.id,issues,...(d?.physical.spelling?{physicalSpelling:{...spellingWork(d.physical.spelling),maxOverlap:(d.v.maxWidth??0)*(d.v.perStart??0),followingMultiplicity:d.v.perEnd}}:{}),...(work?{work}:{}),...(map?{activeProjectionSteps:map.steps,selected:map.selected}:{})};
  });
  return {supported:ports.every(p=>!p.issues.length),ports,
   scope:"Original immutable token records and compiled finite dictionaries. Excludes external tokenizer/catalog construction and selected clinical realization. String operations are charged by inspected bytes.",
-  cost:"Per installed source: n*(setupUnitReads + maxPointReads) + L*(2*maxValidationReads + activeProjectionSteps + constant original-source bookkeeping); sum across installed sources."};
+  cost:"Per installed source: n*(setupUnitReads + maxPointReads) + L*(2*maxValidationReads + activeProjectionSteps + constant original-source bookkeeping); sum across installed sources. Physical spelling charges original bytes times finite token overlap plus literal row bytes for each emitted match; following gap/lookahead charges bytes times finite ending multiplicity."};
 }
 export function requireLexicalWork(g:Pick<Grammar,"lexicalPorts">){
  const w=checkLexicalWork(g);if(!w.supported)throw TypeError("Uncertified original lexical work:\n"+w.ports.filter(p=>p.issues.length).map(p=>p.id+": "+p.issues.join("; ")).join("\n"));return w;
