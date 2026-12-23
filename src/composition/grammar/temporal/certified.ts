@@ -1,3 +1,4 @@
+import {eventGrammar,bareEvent,governedEvent} from "./events";
 import {originalFact} from "../../original-source";
 import {publishMeasuredMember} from "../program/completion";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRight} from "../../bounded";
@@ -8,10 +9,10 @@ import type {CompositionMember} from "../../domain";
 import {measuredMemberPort,negativeLicense,ownerOccurrence,flag,type MeasuredFrontier} from "../action/certified";
 import {sourceOf} from "../action/head-source";
 import type {Source as SourceOf} from "../action/terms";
-import {normalizeTokenLower,parseClockToken,MERIDIEM_TOKENS,eventTimingExpressionAt,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
+import {normalizeTokenLower,parseClockToken,MERIDIEM_TOKENS,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
 import {mapFrequencyAdverb,buildPeriodScheduleFeature,EVERY_INTERVAL_TOKENS,FREQUENCY_SIMPLE_WORDS,FREQUENCY_TIMES_WORDS} from "../../../hpsg/timing-lexicon";
 import {exactCountCardinalValue} from "../../../hpsg/occurrence-quantity-lexicon";
-import {TIMING_ABBREVIATIONS} from "../../../maps";
+import {TIMING_ABBREVIATIONS,EVENT_TIMING_TOKENS} from "../../../maps";
 import {compactIntervalParts,mapIntervalUnit,normalizePeriodRange} from "../../../timing-period";
 import {getDayOfWeekMeaning} from "../../../lexer/meaning";
 import {resolveActionRelationSurface} from "../../../relation-terminology";
@@ -63,10 +64,10 @@ function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
  const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule};
 }
 export function certifiedTimeReceipts(ctx:CompositionSourceContext):Lexeme<any>[]{
- const out:Lexeme<any>[]=[],src=sourceOf(ctx),{tokens,limit}=ctx;const single={original:true as const};
+ const out:Lexeme<any>[]=[...eventGrammar.lexicalReceipts(ctx)],src=sourceOf(ctx),{tokens,limit}=ctx;const single={original:true as const};
  for(let i=0;i<limit;i++){
   const t=tokens[i],w=normalizeTokenLower(t),s=src("time-vocabulary",i,i+1);
-  const point=parseClockToken(t),event=eventTimingExpressionAt(tokens,i,undefined,limit),weekday=getDayOfWeekMeaning(t);
+  const point=parseClockToken(t),event=EVENT_TIMING_TOKENS[w],weekday=getDayOfWeekMeaning(t);
   // Only matching whole registered forms are emitted. Wider vocabulary forms
   // require the declared lexical maximum, not a truncated point or clipped daypart.
   const h=point ? Number(point.value.slice(0,2)) : t.value;
@@ -74,7 +75,6 @@ export function certifiedTimeReceipts(ctx:CompositionSourceContext):Lexeme<any>[
     out.push(originalFact(ctx,hour,i,i+1,single,t,s));
   if(MERIDIEM_TOKENS.has(w))out.push(originalFact(ctx,meridiem,i,i+1,single,t,s));
   if(point?.tokens.length===1)out.push(originalFact(ctx,finiteTime,i,i+1,{kind:"clock"},t,time(s,{timeOfDay:[point.value]},point.value)));
-  if(event?.length===1)out.push(originalFact(ctx,finiteTime,i,i+1,{kind:"event"},t,time(s,{when:[event.timing]})));
   if(weekday?.length)out.push(originalFact(ctx,finiteTime,i,i+1,{kind:"weekday"},t,time(s,{dayOfWeek:weekday})));
   const adv=mapFrequencyAdverb(w),compact=compactIntervalParts(w),periodUnit=compact && mapIntervalUnit(compact.unitSurface);
   if(adv || compact && periodUnit)out.push(originalFact(ctx,barePeriod,i,i+1,{kind:"period",precision:!adv&&compact?.periodMax!==undefined?"range":"point"},t,
@@ -100,8 +100,10 @@ export function certifiedTimeReceipts(ctx:CompositionSourceContext):Lexeme<any>[
  return out;
 }
 export const certifiedTemporalGrammar:GrammarFamily={
- lexicalPorts:[finiteTime,hour,meridiem,governor,barePeriod,unit,number,every,times,exactCount],lexicalReceipts:certifiedTimeReceipts,
- phraseRules:[publishMeasuredMember(timedMeasuredMemberPort),
+ lexicalPorts:[...eventGrammar.lexicalPorts,finiteTime,hour,meridiem,governor,barePeriod,unit,number,every,times,exactCount],lexicalReceipts:certifiedTimeReceipts,
+ phraseRules:[...eventGrammar.phraseRules,publishMeasuredMember(timedMeasuredMemberPort),
+  deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,assign:{kind:literal("event")},realize:(_f,t)=>t.value}),
+  deriveUnary({id:"time.related-event",input:governedEvent,out:certifiedTimePort,assign:{kind:literal("event")},realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.original-position",input:finiteTime,out:position,assign:{kind:fromLeft("kind")},realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.clock-meridiem",left:hour,right:meridiem,out:position,assign:{kind:literal("clock")},
    realize:(_f,h,m)=>{const c=parseClockToken(h.value.first,m.value.first)!;return time(combined(h.value,m.value),{timeOfDay:[c.value]},c.value);}}),

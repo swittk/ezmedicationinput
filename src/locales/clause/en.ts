@@ -1,3 +1,4 @@
+import {EN_EVENT_POSITION_TERMS as WHEN_TEXT} from "../event-terms";
 import type { NativePrimaryDirections } from "../../format";
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
 
@@ -51,35 +52,7 @@ const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
   [RouteCode["Intravitreal route (qualifier value)"]]: "IVT"
 };
 
-export const WHEN_TEXT: Partial<Record<EventTiming, string>> = {
-  [EventTiming["Before Sleep"]]: "at bedtime",
-  [EventTiming["Before Meal"]]: "before meals",
-  [EventTiming["Before Breakfast"]]: "before breakfast",
-  [EventTiming["Before Lunch"]]: "before lunch",
-  [EventTiming["Before Dinner"]]: "before dinner",
-  [EventTiming["After Meal"]]: "after meals",
-  [EventTiming["After Breakfast"]]: "after breakfast",
-  [EventTiming["After Lunch"]]: "after lunch",
-  [EventTiming["After Dinner"]]: "after dinner",
-  [EventTiming.Meal]: "with meals",
-  [EventTiming.Breakfast]: "with breakfast",
-  [EventTiming.Lunch]: "with lunch",
-  [EventTiming.Dinner]: "with dinner",
-  [EventTiming.Morning]: "in the morning",
-  [EventTiming["Early Morning"]]: "in the early morning",
-  [EventTiming["Late Morning"]]: "in the late morning",
-  [EventTiming.Noon]: "at noon",
-  [EventTiming.Afternoon]: "in the afternoon",
-  [EventTiming["Early Afternoon"]]: "in the early afternoon",
-  [EventTiming["Late Afternoon"]]: "in the late afternoon",
-  [EventTiming.Evening]: "in the evening",
-  [EventTiming["Early Evening"]]: "in the early evening",
-  [EventTiming["Late Evening"]]: "in the late evening",
-  [EventTiming.Night]: "at night",
-  [EventTiming.Wake]: "after waking",
-  [EventTiming["After Sleep"]]: "after sleep",
-  [EventTiming.Immediate]: "immediately"
-};
+export {WHEN_TEXT};
 
 const EVENT_OFFSET_TARGET_TEXT: Partial<Record<EventTiming, string>> = {
   [EventTiming["Before Sleep"]]: "bedtime",

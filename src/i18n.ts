@@ -1,3 +1,4 @@
+import {TH_EVENT_POSITION_TERMS as WHEN_TEXT_THAI} from "./locales/event-terms";
 import { REGISTERED_LOCALIZATIONS, NATIVE_CLAUSE_RENDERING, type NativeClauseRendering, type NativeLocalization,
   registeredLocalization, registeredNativeClauseRendering, registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
 export { registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
@@ -472,35 +473,6 @@ const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
   [RouteCode["Intravitreal route (qualifier value)"]]: "IVT"
 };
 
-const WHEN_TEXT_THAI: Partial<Record<EventTiming, string>> = {
-  [EventTiming["Before Sleep"]]: "ก่อนนอน",
-  [EventTiming["Before Meal"]]: "ก่อนอาหาร",
-  [EventTiming["Before Breakfast"]]: "ก่อนอาหารเช้า",
-  [EventTiming["Before Lunch"]]: "ก่อนอาหารกลางวัน",
-  [EventTiming["Before Dinner"]]: "ก่อนอาหารเย็น",
-  [EventTiming["After Meal"]]: "หลังอาหาร",
-  [EventTiming["After Breakfast"]]: "หลังอาหารเช้า",
-  [EventTiming["After Lunch"]]: "หลังอาหารกลางวัน",
-  [EventTiming["After Dinner"]]: "หลังอาหารเย็น",
-  [EventTiming.Meal]: "พร้อมอาหาร",
-  [EventTiming.Breakfast]: "พร้อมอาหารเช้า",
-  [EventTiming.Lunch]: "พร้อมอาหารกลางวัน",
-  [EventTiming.Dinner]: "พร้อมอาหารเย็น",
-  [EventTiming.Morning]: "ตอนเช้า",
-  [EventTiming["Early Morning"]]: "เช้าตรู่",
-  [EventTiming["Late Morning"]]: "สาย",
-  [EventTiming.Noon]: "ตอนเที่ยง",
-  [EventTiming.Afternoon]: "ตอนบ่าย",
-  [EventTiming["Early Afternoon"]]: "บ่ายต้น",
-  [EventTiming["Late Afternoon"]]: "บ่ายแก่",
-  [EventTiming.Evening]: "ตอนเย็น",
-  [EventTiming["Early Evening"]]: "หัวค่ำ",
-  [EventTiming["Late Evening"]]: "ดึก",
-  [EventTiming.Night]: "ตอนกลางคืน",
-  [EventTiming.Wake]: "หลังตื่นนอน",
-  [EventTiming["After Sleep"]]: "หลังจากนอน",
-  [EventTiming.Immediate]: "ทันที"
-};
 
 const EVENT_OFFSET_TARGET_TEXT_THAI: Partial<Record<EventTiming, string>> = {
   [EventTiming["Before Sleep"]]: "นอน",
