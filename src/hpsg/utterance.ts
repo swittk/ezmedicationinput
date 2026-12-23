@@ -24298,6 +24298,7 @@ function postposedTextCandidate(sign: HpsgSign): boolean {
 }
 const closedAuthoredSource = new WeakMap<HpsgClauseContext, {
   signs: WeakSet<HpsgSign>; endings: Map<number, HpsgSign | null>; scopedEndings: Map<number, HpsgSign | null>;
+  prohibitions: Map<number, HpsgSign | null>;
 }>();
 type DirectiveBoundary = { sentence: boolean; predicate: boolean; followsProcedure: boolean };
 // A conjunction can introduce an Amount without an adjacent Time.
@@ -24389,6 +24390,7 @@ export function certifyAuthoredText(
 ): void {
   let sawCandidate = false;
   let independent: Map<number, DirectiveBoundary> | undefined, local: Set<number> | undefined;
+  let prohibitions: Map<number, HpsgSign | null> | undefined;
   let previousStart = 0;
   let coordinatedAmount = false, links: Map<number, number> | undefined;
   let commands: Set<number> | undefined, procedure = false, linked = false;
@@ -24437,9 +24439,14 @@ export function certifyAuthoredText(
         independent ??= new Map();
         if (!independent.has(sign.span.end)) {
           let predicate = false;
-          for (const next of starts[sign.span.end] ?? []) if (next.sign?.synsem.valence.instructionCondition?.predicate) {
-            predicate = true;
-            break;
+          for (const { sign: body } of starts[sign.span.end] ?? []) {
+            if (body?.synsem.valence.instructionCondition?.predicate) predicate = true;
+            // The original registered whole opaque prohibition stays
+            // uncoded even if an internal predicate makes generic prose open.
+            if (body && closedAuthoredAdministrationAdjunct(body)) {
+              const prior = prohibitions?.get(sign.span.end);
+              (prohibitions ??= new Map()).set(sign.span.end, prior === undefined || prior === body ? body : null);
+            }
           }
           const followsProcedure = predicate && !!starts[previousStart]?.some(({ sign }) =>
             sign?.synsem.valence.instructionCondition ||
@@ -24458,10 +24465,11 @@ export function certifyAuthoredText(
   else independentDirectiveStarts.delete(context);
   if (commands) adjacentCommandStarts.set(context, commands);
   else adjacentCommandStarts.delete(context);
-  if (!sawCandidate) { closedAuthoredSource.delete(context); return; }
+  if (!sawCandidate && !prohibitions?.size) { closedAuthoredSource.delete(context); return; }
   const certified = { signs: new WeakSet<HpsgSign>(), endings: new Map<number, HpsgSign | null>(),
-    scopedEndings: new Map<number, HpsgSign | null>() };
+    scopedEndings: new Map<number, HpsgSign | null>(), prohibitions: prohibitions ?? new Map<number, HpsgSign | null>() };
   closedAuthoredSource.set(context, certified);
+  if (!sawCandidate) return;
 
   // A feature supplied by an independent lexical owner remains live until
   // the registered native recipient closes it. Prefix maximum plus one
@@ -24518,7 +24526,11 @@ export function postposedAuthoredText(sign: HpsgSign, context: HpsgClauseContext
   return closedAuthoredSource.get(context)?.signs.has(sign) === true;
 }
 export function hasPostposedAuthoredText(context: HpsgClauseContext): boolean {
-  return !!closedAuthoredSource.get(context)?.endings.size;
+  const source = closedAuthoredSource.get(context);
+  return !!source && !!(source.endings.size || source.prohibitions.size);
+}
+export function selectedAuthoredProhibitionAt(context: HpsgClauseContext, start: number): HpsgSign | undefined {
+  return closedAuthoredSource.get(context)?.prohibitions.get(start) ?? undefined;
 }
 /** A bare nominal that selects a sibling head is not an independent scope
  * adjunct. Its complement still participates in ordinary Site unification. */

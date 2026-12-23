@@ -58,3 +58,31 @@ it.each([
     }
   }
 });
+
+it.each([
+  "Do not drive, drink alcohol or operate machinery if dizzy, and wash hands",
+  "Wash hands. Do not drive. Avoid alcoholic drinks. Do not operate machinery before driving."
+])("keeps independently selected undosed advice through its own labels: %s", source => {
+  for (const input of forms(parseSig(source))) for (const locale of ["en", "th"] as const) {
+    const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+    for (const wire of forms(parseSig(label))) {
+      const rows = importCanonicalCourse(wire).stages.flatMap(stage => stage.administrations);
+      const graphs = rows.flatMap(row => row.syntax?.instructionGraph ? [row.syntax.instructionGraph] : []);
+      const actions = graphs.flatMap(graph => graph.actions);
+      expect(rows.every(row => !row.amounts?.length && !row.schedule?.recurrence)).toBe(true);
+      expect(actions.some(action => action.predicate.lemma === "wash" && !action.polarity)).toBe(true);
+      expect(actions.some(action => action.predicate.lemma === "drive" && action.polarity === AdvicePolarity.Negate)).toBe(true);
+      expect(actions.some(action => action.predicate.lemma === "drink" && action.polarity === AdvicePolarity.Negate ||
+        action.predicate.lemma === "avoid" && action.args.some(arg => /alcohol|แอลกอฮอล์/iu.test(arg.text ?? arg.normalized ?? "")))).toBe(true);
+      expect(graphs.some(graph => graph.relations?.some(relation => relation.kind === AdviceRelation.If &&
+        graph.actions[relation.toActionIndex]?.predicate.lemma === "wash"))).toBe(false);
+      expect(nextDueDoses(wire, { ...timing, limit: 2, durationValue: 2, durationUnit: "d" })).toEqual([]);
+      try {
+        const units = calculateTotalUnits({ ...timing, dosage: wire, durationValue: 2, durationUnit: "d" });
+        expect(units.totalUnits).toBe(0);
+      } catch (error) {
+        expect(error).toMatchObject({ code: "missing-dose" });
+      }
+    }
+  }
+});
