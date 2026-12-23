@@ -27361,9 +27361,16 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
       frame.args.some(arg => arg.role === AdviceArgumentRole.Object && !!arg.span && !arg.quantity &&
         !arg.conceptId && !arg.coding && !arg.codings?.length);
 
+    // A completed prepared administration is also a measured host. The
+    // following separately signed action is not a new use of its dose.
+    const startsPreparation = hasInteriorDirectiveBoundary(context) && starts[0]?.some(({ sign }) =>
+      sign?.synsem.head.dose?.actionBinding?.preparation && !sign.synsem.head.dose.actionBinding.administration);
+    const separateWarning = (frame: AdviceFrame) => frame.polarity === AdvicePolarity.Negate &&
+      frame.force === AdviceForce.Warning && !!intrinsicActionDirective(frame)?.explicit;
     if (!hasPostposedAuthoredText(context) && !groups?.size &&
         (!hasInteriorDirectiveBoundary(context) ||
-          !prepareInstructionCandidates(context).actions.some(({ frame }) => literalWarning(frame)))) return;
+          !prepareInstructionCandidates(context).actions.some(({ frame }) =>
+            literalWarning(frame) || startsPreparation && separateWarning(frame)))) return;
     const adjacent = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
     const utterance = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UTTERANCE_RULE, context, a, b);
     const local = (from: number, to: number, host = false) => {
@@ -27404,7 +27411,21 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
     const firstGroup = groups?.get(0);
     let at = firstGroup?.span.end ?? 1;
     if (!firstGroup) while (at < end && !boundaryAt(at)) at++;
-    const standing = !firstGroup ? witnessedStandingHead(context, starts, 0, at, true, true) : undefined;
+    let standing = !firstGroup ? witnessedStandingHead(context, starts, 0, at, true, true) : undefined;
+    let prepared = false;
+    if (!standing && !firstGroup && startsPreparation && at < end) {
+      // The registered sentence boundary follows the whole preparation,
+      // including its internal explicit transfer. Close that original host.
+      const local = explicitlyLocatedPreparedApplication({ ...context, limit: at }, starts, UNIFY_ADJACENT,
+        UTTERANCE_RULE, () => undefined, undefined, 0, (m, e) => completeLocatedApplication(context, starts, m, e));
+      const dose = local?.synsem.head.dose?.actionBinding;
+      if (local?.span.end === at && !local.synsem.cont.utterance && dose?.preparation &&
+          dose.administration === local.synsem.valence.site?.actionOwner && !!dose.administration &&
+          local.synsem.head.schedule && !local.warnings?.length && local.consumedTokenIndices.length === at) {
+        standing = local;
+        prepared = true;
+      }
+    }
     const host = standing ?? firstGroup ?? local(0, at, true) ?? localScoped(0, at, undefined, true);
     if (!host || standing && (!standing.synsem.head.dose?.actionBinding || !standing.synsem.head.schedule)) return;
     let result = host, carriedAuthoredAdvice = !!firstGroup, previousGroup = firstGroup;
@@ -27450,7 +27471,8 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
       if (group || authoredBody) carriedAuthoredAdvice = true;
       if (!body) body = localScoped(marker.span.end, to, marker);
       if (!body) return;
-      carriedAuthoredAdvice ||= !!body.synsem.valence.instructionActions?.some(literalWarning);
+      carriedAuthoredAdvice ||= !!body.synsem.valence.instructionActions?.some(frame =>
+        literalWarning(frame) || prepared && separateWarning(frame));
       let next: HpsgSign | undefined;
       if (continuation && previousGroup) {
         const pending = adjacent(continuation, body);
@@ -27486,7 +27508,10 @@ function groundedAuthoredAdjunctPrograms(context: HpsgClauseContext, starts: Lex
     if (course && (course.pending || course.members.length !== 1) || !actions ||
         result.span.end !== limit || result.consumedTokenIndices.length !== limit || result.warnings?.length ||
         member.head.dose?.actionBinding?.argument !== host.synsem.head.dose?.actionBinding?.argument ||
-        !standing && member.head.dose || !equalStructuredValues(member.head.schedule, host.synsem.head.schedule)) return;
+        !standing && member.head.dose || !equalStructuredValues(member.head.schedule, host.synsem.head.schedule) ||
+        prepared && (member.head.dose?.actionBinding?.administration !== host.synsem.head.dose?.actionBinding?.administration ||
+          member.valence.site?.actionOwner !== host.synsem.valence.site?.actionOwner ||
+          !equalStructuredValues(member.valence.site?.range, host.synsem.valence.site?.range))) return;
     for (const source of expected) {
       const v = source.synsem.valence;
       for (const frame of v.instructionActions ?? []) if (!actions.some(action => selectedActionDescendsFrom(action, frame) &&

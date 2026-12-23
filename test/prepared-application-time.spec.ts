@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  AdvicePolarity, calculateTotalUnits, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse,
+  AdvicePolarity, calculateTotalUnits, formatSig, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse,
   nextDueDosesDetailed, parseSig, projectCanonicalCourse, registerInstructionActionLocaleAdapter,
   toFhirR5Dosages
 } from "../src/index";
@@ -53,4 +53,35 @@ it("retains the application's local Activity and the following prohibition", () 
   expect(graph.actions.map(a => a.predicate.lemma)).toEqual(["pour", "apply", "douche"]);
   expect(graph.actions[2].polarity).toBe(AdvicePolarity.Negate);
   expect(parsed.fhir[0].text).toContain("after use");
+});
+
+it("retains the prepared range and separately signed instruction when the displayed directions are read again", () => {
+  const original = parseSig("Pour 1-2 mL into the palm; apply to the wound after use; use in the morning and in the evening. Do not douche the vagina", { locale: "en" });
+  const date = "2027-01-04T00:00:00Z";
+  const query = { orderedAt: date, from: date, limit: 2, timeZone: "UTC", eventClock: { MORN: "08:00", EVE: "19:00" } };
+  for (const locale of ["en","th"]) {
+    const label = formatSig(original.meta.canonical.course!, "long", { locale, realizationMode: "normalized" });
+    const parsed = parseSig(label, { locale });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const view of [parsed.meta.canonical.course!, parsed.fhir, toFhirR5Dosages(parsed.fhir, parsed.course), parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(view)));
+      const rows = course.stages.flatMap(s => s.administrations);
+      const application = rows.find(row => row.method?.text === "Apply")!;
+      expect(application.amounts?.[0]?.range).toMatchObject({ low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" } });
+      expect(application.target?.text).toBe("wound");
+      const graph = application.syntax?.instructionGraph!;
+      expect(graph.actions.map(f => [f.predicate.lemma, f.polarity])).toEqual([
+        ["pour",undefined],["apply",undefined],["douche",AdvicePolarity.Negate]
+      ]);
+      expect(graph.primaryOwnership).toMatchObject({ dose: { actionIndex: 0 }, administrationActionIndex: 1 });
+      const timing = projectCanonicalCourse(course).fhir[0].timing!.repeat!;
+      expect(timing.when).toEqual(["MORN","EVE"]);
+      expect(timing.extension).toContainEqual(expect.objectContaining({ extension: expect.arrayContaining([
+        expect.objectContaining({ url: "relation", valueCode: "after" }),
+        expect.objectContaining({ url: "activity", valueCodeableConcept: expect.objectContaining({ text: "use" }) })
+      ]) }));
+      expect(nextDueDosesDetailed(view, query).map(v => new Date(v.time).toISOString().slice(11,16))).toEqual(["08:00","19:00"]);
+      expect(calculateTotalUnits({ ...query, dosage: view, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(8);
+    }
+  }
 });
