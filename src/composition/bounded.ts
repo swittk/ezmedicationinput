@@ -77,7 +77,7 @@ export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;se
  }});
  disjointUnions.set(rule,Object.freeze(ks));eq.add(rule);return Object.freeze(rule);
 }
-type Row={id:string;issues:string[];leftBucket?:string;rightBucket?:string};
+type Row={id:string;issues:string[];leftBucket?:string;rightBucket?:string;pairFactor?:string};
 /** For n tokens, L distinct supplied original facts and port p with f_p
  * finite configurations and k_p live origin axes, states(p) <=
  * n(n+1)/2 * f_p * max(1,L)^k_p. Each accepted rule is a fixed substitution.
@@ -154,24 +154,81 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
  // argument reads right then left. Different productions are a sum, never
  // a user supplied cap; a cyclic/unproven side stays unknown.
  const densities=new Map<string,Capacity|null>(),densityStack=new Set<string>();
- function density(p:P,f:Filters,start:boolean):Capacity|null{
-   const tag=(start?"s":"e")+filterId(p,f);if(densities.has(tag))return densities.get(tag)!;if(densityStack.has(tag))return null;
-   densityStack.add(tag);let n:Capacity|null=0;const shape=shapes.get(p);
+ const fullAxes=(p:P)=>Object.keys(shapes.get(p)?.layout??{});
+ // Each original endpoint can license only the immutable headings actually
+ // present there. When a whole tuple is carried unchanged (possibly through
+ // a recursive valence or a transport), its number of readings is the
+ // union of the originating lexical postings, not the sum of all paths.
+ // Near daughters inherit the fixed endpoint; a far daughter never does.
+ const rootedCache=new Map<string,Capacity|null>();
+ function rooted(p:P,start:boolean,keys:readonly string[]):Capacity|null{
+   if(!keys.length)return 1;
+   const rootTag=JSON.stringify([p.id,start,keys]);if(rootedCache.has(rootTag))return rootedCache.get(rootTag)!;
+   type Axis={field:string}|{literal:Literal};
+   const next:{port:P;a:readonly Axis[]}[]=[{port:p,a:keys.map(field=>({field}))}],seen=new Set<string>(),sources=new Map<string,Capacity>();
+   let failed=false;
+   while(next.length&&!failed){
+     const {port:q,a}=next.pop()!,tag=JSON.stringify([q.id,a]);if(seen.has(tag))continue;seen.add(tag);
+     if(a.every(e=>"literal" in e)){sources.set(JSON.stringify(["literals",a]),1);continue;}
+     if(lex.has(q)){
+       const sh=shapes.get(q),v=sh?.lexical;let bound:Capacity|null=null;
+       if(isVocabulary(v))bound=start?v.perStart:v.perEnd;
+       else if(v==="unit"&&sh){const parts:number[]=[];let ok=true;for(const e of a)if("field" in e){
+         const d=sh.layout[e.field];if(d.kind==="finite")parts.push(d.values.length);else if(d.kind!=="token"){ok=false;break;}}if(ok)bound=product(parts);}
+       if(bound===null){failed=true;break;}sources.set(tag,bound);
+     }
+     for(const r of producers.get(q)??[]){
+       const near=r.kind==="binary"&&!start?1:0,plan=assignmentInfo.get(r);if(!plan){failed=true;break;}
+       const b:Axis[]=[];for(const e of a){if("literal" in e){b.push(e);continue;}const x=plan[e.field];
+         if(!x){failed=true;break;}if("literal" in x)b.push({literal:x.literal});else if(x.from===near)b.push({field:x.name});else{failed=true;break;}}
+       if(failed)break;next.push({port:r.kind==="binary"?(start?r.left:r.right):r.input,a:b});
+     }
+   }
+   let total:Capacity=0;for(const v of sources.values())total=cap.add(total,v);
+   const value=failed?null:total;rootedCache.set(rootTag,value);return value;
+ }
+ // Count projected live results, not every possible producing proof. At a
+ // fixed initial endpoint two equal (end, surviving slots) prefixes have
+ // the same set of *possible* adjacent extensions after forgetting any
+ // hidden admission constraints. This over-approximation never loses a
+ // legitimate continuation; full input axes remain counted at each join.
+ function density(p:P,f:Filters,start:boolean,keep:readonly string[]=fullAxes(p)):Capacity|null{
+   const axes=keep.filter(k=>!f.has(k)).sort(),tag=(start?"s":"e")+filterId(p,f)+JSON.stringify(axes);
+   if(densities.has(tag))return densities.get(tag)!;if(densityStack.has(tag))return null;
+   densityStack.add(tag);const shape=shapes.get(p),w=width(p,f),u=unionRanks.get(p);
+   let geometry:Capacity|null=w;
+   if(geometry!==null)for(const k of axes){const d=shape?.layout[k];
+     if(d?.kind==="finite")geometry=product([geometry,d.values.length]);
+     else if(d?.kind==="token")geometry=product([geometry,w!]);else{geometry=null;break;}}
+   if(w!==null){const originalAxes=axes.filter(k=>shape?.layout[k]?.kind!=="finite");
+     const joint=rooted(p,start,axes);if(joint!==null){const n=product([w,joint]);geometry=geometry===null?n:cap.min(geometry,n);}
+     else if(originalAxes.length){const orig=rooted(p,start,originalAxes);
+       if(orig!==null){const n=product([w,orig,...axes.filter(k=>shape?.layout[k]?.kind==="finite").map(k=>(shape!.layout[k] as {values:readonly unknown[]}).values.length)]);
+         geometry=geometry===null?n:cap.min(geometry,n);}}
+   }
+   // Remove exactly the empty tuple only if every registered seed or
+   // non-union production guarantees at least one occupied slot.
+   if(geometry!==null&&u&&axes.length===fullAxes(p).length&&!f.size&&typeof w==="number"&&
+     !lex.has(p)&&(producers.get(p)??[]).every(r=>disjointUnions.has(r)||Object.keys(assignmentInfo.get(r)??{}).some(k=>{const a=assignmentInfo.get(r)![k];return "literal" in a&&a.literal===true;})))
+     {let masks:Capacity=0;for(let i=0;i<u;i++)masks=cap.add(product([masks,2]),1);geometry=cap.min(geometry,product([w,masks]));}
+   let n:Capacity|null=0;
    if(lex.has(p)){
      if(isVocabulary(shape?.lexical))n=start?shape.lexical.perStart:shape.lexical.perEnd;
      else if(shape?.lexical==="unit"){
-       const fs:number[]=[];for(const k of Object.keys(shape.layout)){const d=shape.layout[k];if(!unionRanks.has(p)&&f.has(k)||d.kind==="token")continue;
+       const fs:number[]=[];for(const k of axes){const d=shape.layout[k];if(d.kind==="token")continue;
          if(d.kind!=="finite"){n=null;break;}fs.push(d.values.length);}
        if(n!==null)n=product(fs);
      }else n=null;
    }
-   for(const r of producers.get(p)??[]){if(n===null)break;if(unionRanks.has(p)&&disjointUnions.has(r))continue;const ds=dependencies(r,unionRanks.has(p)?empty:f);if(!ds)continue;
-     let v:Capacity=1;for(const [q,c] of ds){const m=density(q,c,start);if(m===null){n=null;break;}v=product([v,m]);}
+   for(const r of producers.get(p)??[]){if(n===null)break;if(u&&disjointUnions.has(r))continue;
+     const ds=dependencies(r,u?empty:f);if(!ds)continue;const plan=assignmentInfo.get(r);
+     const sub=ds.map(([q])=>new Set<string>(u||!plan?fullAxes(q):[]));
+     if(plan&&!u)for(const k of axes){const a=plan[k];if(a&&!("literal" in a))sub[a.from].add(a.name);}
+     let v:Capacity=1;for(let i=0;i<ds.length;i++){const [q,c]=ds[i],m=density(q,c,start,[...sub[i]]);if(m===null){n=null;break;}v=product([v,m]);}
      if(n!==null)n=cap.add(n,v);
    }
-   if(n!==null&&unionRanks.has(p)){const base=n,k=unionRanks.get(p)!;n=0;let power:Capacity=1;
-     for(let j=0;j<k;j++){power=product([power,base]);n=cap.add(n,power);}
-   }
+   if(n!==null&&u){const base=n;n=0;let power:Capacity=1;for(let j=0;j<u;j++){power=product([power,base]);n=cap.add(n,power);}}
+   if(geometry!==null)n=n===null?geometry:cap.min(geometry,n);
    densityStack.delete(tag);densities.set(tag,n);return n;
  }
  // A lexical partition has exactly one preceding boundary for any end.
@@ -218,7 +275,8 @@ export function checkBoundedGrammar(g:Grammar):Certificate{
          if(d.kind!=="finite")return oriented;factors.push(d.values.length);}
        const result=product(factors);return oriented===null?result:cap.min(result,oriented);}
      const bl=bucket(r.left,L,true,imposed(r.left,r.leftRequires)),br=bucket(r.right,R,false,imposed(r.right,r.rightRequires));
-     row.leftBucket=bl===null?"unbounded":cap.show(bl);row.rightBucket=br===null?"unbounded":cap.show(br);
+     if(bl!==null||br!==null)row.pairFactor=cap.show(bl===null?br!:br===null?bl:cap.min(bl,br));
+      row.leftBucket=bl===null?"unbounded":cap.show(bl);row.rightBucket=br===null?"unbounded":cap.show(br);
      if(bl===null&&br===null)issues.push("both actual endpoint/key buckets may multiply (unfixed live origin or remote span)");
    }return row;
  });
