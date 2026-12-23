@@ -1,7 +1,20 @@
+import {compartmentMethod} from "./compartment";
+import {definitionCanRepresentPrimaryAdministration} from "../../../instruction-action-terminology";
 import {SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR} from "../../../hpsg/lexical-classes";
 import {ROUTE_TEXT} from "../../../maps";
 import type {HpsgSiteFeature,HpsgDoseFeature,HpsgRouteFeature} from "../../../hpsg/signature";
 import type {ClinicalAction} from "../action/terms";
+
+/** Intrinsic complete-complement port. A generic administration needs an
+ * actual locative or registered route; coverage of the same surface alone
+ * does not make it a destination for a drug. */
+export function siteSelectionRole(d:ClinicalAction["definition"],m:ClinicalAction["method"]){
+ const profile=d.argumentParser;
+ return profile==="theme-destination-amount"||profile==="amount-material-destination"?"destination":
+   d.applicationVerb||profile==="site"||profile==="site-relation"||m?.usesSiteRoute?
+     d.definesDose&&definitionCanRepresentPrimaryAdministration(d)?"med-site":"direct":
+   d.semanticClass==="administration"?(compartmentMethod(m?.coding)?"compartment":"locative"):"none";
+}
 
 /** The route of the original selected surface; not every body surface or
  * anatomical landmark is a route of drug administration. */
@@ -23,4 +36,11 @@ export function selectedRecipient(a:ClinicalAction,dose:HpsgDoseFeature|undefine
   const allocation=dose.allocation??(target.distributive && (target.administrationTargetCount??0)>1 ? "per-target" :
     target.coordination?.targets.length ? a.definition.defaultGroupedDoseAllocation : undefined);
   return {site:target,route,dose:allocation===dose.allocation?dose:{...dose,allocation}};
+}
+
+/** Establish cross-slot receipt exactly once both actual complements exist;
+ * never ask a projector to synthesize a site, route or medication count. */
+export function completeRecipient(a:ClinicalAction):ClinicalAction{
+ const x=selectedRecipient(a,a.amount);
+ return x.site===a.site&&x.dose===a.amount&&x.route===a.route?a:{...a,site:x.site,amount:x.dose,route:x.route};
 }

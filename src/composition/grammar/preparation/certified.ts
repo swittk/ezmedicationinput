@@ -18,15 +18,15 @@ const recipient=boundedPort<{owner:object;negative:NegativeLicense},ClinicalActi
  * cannot consume the product. A product is not itself a clinical member. */
 export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],phraseRules:[
  deriveBinary({id:"product.prepare-material",left:actionSlots,right:quantifiedNominal,out:product,
-   leftRequires:[is(slot(actionSlots,"productSlot"),"supply"),is(slot(actionSlots,"selectedAmount"),false)],
+   leftRequires:[is(slot(actionSlots,"productSlot"),"supply"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
    rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],assign:{},
    selectedInputs:"both",realize:(_f,a,n)=>bindSelectedQuantity({action:a.value},n.value,"preparation")}),
  deriveBinary({id:"product.link",left:product,right:connectivePort,out:linked,
    rightRequires:[isOneOf(slot(connectivePort,"kind"),"and","then")],assign:{},
    selectedInputs:"both",realize:(_f,a,m)=>({action:a.value,link:m.value})}),
  deriveUnary({id:"product.selected-recipient",input:actionSlots,out:recipient,
-   requires:[is(slot(actionSlots,"productSlot"),"receive"),is(slot(actionSlots,"selectedAmount"),false)],
+   requires:[is(slot(actionSlots,"productSlot"),"receive"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
    assign:{owner:fromLeft("owner"),negative:fromLeft("negative")},selectedInputs:"left",realize:(_f,x)=>x.value}),
  deriveBinary({id:"product.fill-open-recipient",left:linked,right:recipient,out:measuredMemberPort,
-  assign:{kind:literal("measured"),before:literal(false),after:literal(true),owner:fromRight("owner"),negative:fromRight("negative")},
+  assign:{kind:literal("measured"),timeAuthority:literal("external-member"),before:literal(false),after:literal(true),owner:fromRight("owner"),negative:fromRight("negative")},
   selectedInputs:"both",realize:(_f,p,b)=>realizeProductRecipient(p.value,b.value)})]};

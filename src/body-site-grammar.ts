@@ -269,6 +269,12 @@ function buildOrGetBodySiteAliasIndex(map: Record<string, BodySiteDefinition>): 
   return index;
 }
 
+/** Original finite names, including the declared normalized aliases actually
+ * participating in the anatomy postings. No nearby head selects these. */
+export function registeredBodySiteSurfaces(map:Record<string,BodySiteDefinition>){
+  return buildOrGetBodySiteAliasIndex(map).normalized.keys();
+}
+
 function aliasTrie(index: BodySiteAliasIndex, backwards: boolean): BodySiteAliasNode {
   const prior = backwards ? index.suffixes : index.prefixes;
   if (prior) return prior;

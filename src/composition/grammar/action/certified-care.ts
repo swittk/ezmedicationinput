@@ -1,0 +1,19 @@
+import {boundedPort,deriveUnary,fromLeft,slot} from "../../bounded";
+import {is,isOneOf} from "../../kernel";
+import type {CompositionMember} from "../../domain";
+import {actionSlots,ownerOccurrence} from "./certified-ports";
+import {publishMember} from "../program/completion";
+import {publishActionMember} from "./member";
+/** A nondispensing authored care action exposes the exact positive owner, not
+ * the absence of a dose on a rendered row. Dual-use heads require their own
+ * already selected local complement before offering this reading. */
+export const positiveCareMember=boundedPort<{owner:object},CompositionMember>("action.positive-care",{owner:ownerOccurrence});
+const undosed=is(slot(actionSlots,"selectedAmount"),false);
+export const certifiedCareRules=[
+ ...(["care","requires-local-complement"] as const).map(kind=>deriveUnary({
+  id:"action.complete-care/"+kind,input:actionSlots,out:positiveCareMember,
+  requires:[undosed,is(slot(actionSlots,"guard"),kind),
+    ...(kind==="care"?[]:[is(slot(actionSlots,"selectedSite"),true),isOneOf(slot(actionSlots,"siteSlot"),"direct","med-site","locative")])],
+  assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)})),
+ publishMember(positiveCareMember)
+];

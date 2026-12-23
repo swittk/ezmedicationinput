@@ -1,4 +1,4 @@
-import {selectedRecipient} from "../anatomy/recipient";
+import {realizeOwnedTime} from "../temporal/owned-time";
 import { selectedQuantityFreeCare } from "./care";
 import { unary } from "../../kernel";
 import { memberPort, type CompositionMember } from "../../domain";
@@ -23,15 +23,13 @@ export function publishActionMember(a:ClinicalAction):CompositionMember {
     if (a.method) head.method = a.method;
     if (a.route) head.route = a.route;
     if (a.amount && a.attachmentClass === "administration" && !a.amount.actionBinding?.preparation) head.dose = a.amount;
-    const received=selectedRecipient(a,head.dose);
-    if(received.site)valence.site=received.site;
-    if(received.route)head.route=received.route;
-    if(received.dose)head.dose=received.dose;
+    if(a.site)valence.site=a.site;
     const retained=head.dose?.divisionInstruction;
     if(retained && !head.dose?.clinicalQuantity?.dividedDoseCount && (valence.instructions?.indexOf(retained)??-1)<0)
       valence.instructions=[...valence.instructions??[],retained];
     const b=head.dose?.actionBinding;
     const administration=head.dose && b?.frame===a.frame && a.frame.args.indexOf(b.argument)>=0
       ? {owner:a.frame,quantity:head.dose} : undefined;
-    return { selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange: a.carrier ? {start:a.carrier.sourceRange.start,end:Math.max(a.carrier.sourceRange.end,a.frame.span.end)} : a.frame.span, synsem: { head, valence, cont: carried?.cont??{} } };
+    const member:CompositionMember={ selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange: a.carrier ? {start:a.carrier.sourceRange.start,end:Math.max(a.carrier.sourceRange.end,a.frame.span.end)} : a.frame.span, synsem: { head, valence, cont: carried?.cont??{} } };
+    return a.standingTime ? realizeOwnedTime(member,a.standingTime,a.frame,administration?"administration":"procedure") : member;
 }

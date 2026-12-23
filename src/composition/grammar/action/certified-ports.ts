@@ -24,8 +24,10 @@ const uses=oneOf("medication","withholding","repeat","preparation","none","nonfi
 export const ownerOccurrence=original(),yes=oneOf(true),flag=oneOf(false,true),
   negativeLicense=oneOf("intrinsic","switchable","finite","none"),guardability=oneOf("care","requires-local-complement","none");
 export const registeredRoute=oneOf(null,...Object.keys(ROUTE_TEXT)),measured=oneOf("measured");
-export interface HeadFacet {readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense;readonly carrierRuntime:boolean}
-export const headLayout={owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product,carrierRuntime:flag};
+export type SiteSlot="compartment"|"med-site"|"direct"|"locative"|"destination"|"none";
+export const siteSlots=oneOf("compartment","med-site","direct","locative","destination","none");
+export interface HeadFacet {readonly carrierRuntime:boolean;readonly standingTimeEligible:boolean;readonly siteSlot:SiteSlot;readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
+export const headLayout={carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
 const dimensionDomain=oneOf("mass","volume","biologic-activity","administration-unit"),precision=oneOf("point","range");
 export type MeasureFacet={quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
@@ -43,9 +45,10 @@ export const routePhrase=boundedPort<{route:RouteCode},{source:Source;route:Hpsg
   return {facet:{route:code},value:{source,route:{code,text:code===m.row.code?m.row.text:ROUTE_TEXT[code],sourceRange:source.range}}};
 }));
 export const routeTerm=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-term",{route:registeredRoute});
-export interface ActionSlots extends HeadFacet {readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
-export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",
-  {...headLayout,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis});
-export interface MeasuredFrontier {readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly owner:object;readonly negative:NegativeLicense}
+export interface ActionSlots extends HeadFacet {readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
+export const actionLayout={...headLayout,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
+export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);
+export const timeAuthority=oneOf("open-action","external-member");
+export interface MeasuredFrontier {readonly timeAuthority:"open-action"|"external-member";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly owner:object;readonly negative:NegativeLicense}
 export const measuredMemberPort=boundedPort<MeasuredFrontier,CompositionMember>("action.measured-member",
-  {kind:measured,before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense});
+  {kind:measured,timeAuthority,before:flag,after:flag,owner:ownerOccurrence,negative:negativeLicense});

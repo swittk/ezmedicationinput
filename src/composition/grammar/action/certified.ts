@@ -1,3 +1,4 @@
+import {certifiedCareRules} from "./certified-care";
 import {publishMeasuredMember} from "../program/completion";
 import {deriveBinary,deriveUnary,slot,literal,fromLeft,fromRight} from "../../bounded";
 import {originalMatch} from "../../original-source";
@@ -11,7 +12,7 @@ import {originalQuantity,dottedQuantity,perDoseVocabulary} from "./quantity-sour
 import {bindSelectedQuantity} from "./quantity";
 import {publishActionMember} from "./member";
 import {initialAction} from "./initial";
-import {forwardHead} from "./slot-projection";
+import {forwardHead,forwardSlots} from "./slot-projection";
 import {routeEquations} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {originalRoute} from "./route-source";
@@ -27,7 +28,7 @@ const stockHeads=actionHeadVocabulary();
 function family(heads:ReturnType<typeof actionHeadVocabulary>):GrammarFamily{return {
   configured:{catalogKeys:["instructionActionMap"],using:(options:ParseOptions)=>family(actionHeadVocabulary(options))},
   lexicalPorts:[...heads.ports,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routePhrase],
-  phraseRules:[...heads.rules,
+  phraseRules:[...heads.rules,...certifiedCareRules,
     publishMeasuredMember(measuredMemberPort),
     ...quantitySources.map(([,input])=>deriveUnary({id:"quantity.nominal/"+input.id,input,out:bareMeasure,assign:{quantity:fromLeft("quantity"),dimension:fromLeft("dimension"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,n)=>n.value})),
     deriveUnary({id:"quantity.bare",input:bareMeasure,out:unmarkedQuantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},selectedInputs:"left",realize:(_f,n)=>n.value}),
@@ -38,15 +39,15 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>):GrammarFamily{ret
       rightRequires:[isOneOf(slot(unmarkedQuantifiedNominal,"basis"),"ordinary","infusion")],
       assign:{quantity:fromRight("quantity"),basis:fromRight("basis")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
-      assign:{...forwardHead(),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
+      assign:{...forwardHead(),selectedTime:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
     deriveBinary({id:"action.discharge-measured-quantity",left:actionSlots,right:quantifiedNominal,out:actionSlots,
       leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),false)],
-      assign:{...forwardHead(),explicitRoute:fromLeft("explicitRoute"),selectedAmount:literal(true),basis:fromRight("basis")},
+      assign:{...forwardSlots(),selectedAmount:literal(true),basis:fromRight("basis")},
       selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")}),
     ...routeEquations,
     deriveUnary({id:"action.complete-measured",input:actionSlots,out:measuredMemberPort,
       requires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],
-      assign:{kind:literal("measured"),before:literal(true),after:literal(true),owner:fromLeft("owner"),negative:fromLeft("negative")},
+      assign:{kind:literal("measured"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),owner:fromLeft("owner"),negative:fromLeft("negative")},
       selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)})
   ]
 };}

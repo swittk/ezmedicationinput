@@ -2,13 +2,13 @@ import {expect,it} from "vitest";
 import {install} from "../../src/composition/registry";
 import {compileBoundedGrammar} from "../../src/composition/bounded";
 import {certifiedTemporalGrammar,periodPort,timedMeasuredMemberPort} from "../../src/composition/grammar/temporal/certified";
-import {measuredActionGrammar} from "../../src/composition/grammar/action/certified";
+import {measuredActionGrammar,measuredMemberPort} from "../../src/composition/grammar/action/certified";
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
 import type {CompositionSourceContext} from "../../src/composition/source-context";
 const g=compileBoundedGrammar({lexicalPorts:[...measuredActionGrammar.lexicalPorts,...certifiedTemporalGrammar.lexicalPorts],
  phraseRules:[...measuredActionGrammar.phraseRules,...certifiedTemporalGrammar.phraseRules]});
-const configured=install([measuredActionGrammar,certifiedTemporalGrammar],[periodPort,timedMeasuredMemberPort]);
+const configured=install([measuredActionGrammar,certifiedTemporalGrammar],[periodPort,measuredMemberPort,timedMeasuredMemberPort]);
 function run(s:string){
  const tokens=tokenize(s,{}),ctx:CompositionSourceContext={state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]};
  return configured(ctx);
@@ -27,12 +27,12 @@ it.each([
  ["Take 2 tablets once daily",{frequency:1,period:1,periodUnit:"d"}],
  ["Take 2 tablets on Monday",{dayOfWeek:["mon"]}]
 ])("retains the exact positive beneficiary, numeric substance and independently selected Time: %s",(s,want)=>{
- const m=run(String(s)).best(timedMeasuredMemberPort)?.value;expect(m?.synsem.head.schedule).toMatchObject(want);
+ const m=run(String(s)).best(measuredMemberPort)?.value;expect(m?.synsem.head.schedule).toMatchObject(want);
  expect(m!.synsem.valence.temporal!.constraints![0].owner).toBe(m!.administration!.owner);
  expect(m!.synsem.head.dose).toBe(m!.administration!.quantity);
 });
 it.each(["Do not take 3 tablets at noon","Wash hands at noon","Take 1 tablet unless noon","Mix 1 sachet at noon","At noon","Take 1 tablet 8 hours"])
- ("cannot grant time to a hidden or nonexistent administration: %s",s=>expect(run(s).best(timedMeasuredMemberPort)).toBeUndefined());
+ ("cannot grant time to a hidden or nonexistent administration: %s",s=>expect(run(s).best(measuredMemberPort)).toBeUndefined());
 it("publishes a period independent of its numerator",()=>{
  const p=run("every 24 hours").best(periodPort)?.value;
  expect(p?.schedule).toMatchObject({period:24,periodUnit:"h"});

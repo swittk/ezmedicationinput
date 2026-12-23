@@ -1,3 +1,10 @@
 import {fromLeft} from "../../bounded";
-/** Live lexical incidence retained through independent complement selections. */
-export const forwardHead=()=>({owner:fromLeft("owner"),carrierRuntime:fromLeft("carrierRuntime"),use:fromLeft("use"),guard:fromLeft("guard"),negative:fromLeft("negative"),route:fromLeft("route"),method:fromLeft("method"),productSlot:fromLeft("productSlot")});
+import {headLayout,actionLayout} from "./certified-ports";
+/** Identity equations come from the one installed live layout. A new
+ * independent argument refines its own field; no old selector must learn
+ * about or reconstruct every other slot. Nothing inspects deferred payloads. */
+function preserve<T extends object>(layout:T,from:typeof fromLeft){
+ const out={} as {[K in keyof T]:ReturnType<typeof fromLeft>};for(const k in layout)out[k]=from(k);return out;
+}
+export const forwardHead=(from=fromLeft)=>preserve(headLayout,from);
+export const forwardSlots=(from=fromLeft)=>preserve(actionLayout,from);

@@ -1,5 +1,5 @@
 import {DEFAULT_BODY_SITE_SNOMED,normalizeBodySiteKey} from "../../../maps";
-import {registeredBodySitePrefixes,resolveBodySiteLexemeMeaning,routeHintFromAnatomy} from "../../../body-site-grammar";
+import {registeredBodySitePrefixes,resolveBodySiteLexemeMeaning,routeHintFromAnatomy,type ResolvedBodySitePhrase} from "../../../body-site-grammar";
 import {AdviceArgumentRole,type BodySiteDefinition} from "../../../types";
 import {lexeme,type Lexeme} from "../../kernel";
 import type {CompositionSourceContext} from "../../source-context";
@@ -24,10 +24,15 @@ export function anatomicalNominalsAt(ctx:CompositionSourceContext,i:number,src:(
     const source=src("anatomical-vocabulary",i,end);
     const v=resolveBodySiteLexemeMeaning(source.text,options?.siteCodeMap,undefined,true),d=v?.definition;
     if(!v || !d)continue;
-    const site={source:"text" as const,text:v.displayText,coding:v.coding,i18n:v.siteI18n??d.i18n,range:source.range,
-      routeHint:routeHintFromAnatomy(d,v.resolutionCanonical),distributive:distributes(d,source.text),spatialRelation:v.spatialRelation,
-      treatmentLocus:d.treatmentLocus,administrationTargetCount:d.administrationTargetCount,nominalWording:v.nominalWording};
-    out.push(lexeme<LocalNominal>(nominalPort,i,end,{source,site,argument:{role:AdviceArgumentRole.Site,text:source.text,
-      normalized:v.canonical,coding:v.coding,i18n:site.i18n,span:source.range}},source));
+    out.push(lexeme<LocalNominal>(nominalPort,i,end,anatomicalReading(v,d,source),source));
   }
+}
+
+/** Construct just the one registered lexical noun on its original source. */
+export function anatomicalReading(v:ResolvedBodySitePhrase,d:BodySiteDefinition,source:Source):LocalNominal{
+  const site={source:"text" as const,text:v.displayText,coding:v.coding,i18n:v.siteI18n??d.i18n,range:source.range,
+    routeHint:routeHintFromAnatomy(d,v.resolutionCanonical),distributive:distributes(d,source.text),spatialRelation:v.spatialRelation,
+    treatmentLocus:d.treatmentLocus,administrationTargetCount:d.administrationTargetCount,nominalWording:v.nominalWording};
+  return {source,site,argument:{role:AdviceArgumentRole.Site,text:source.text,
+    normalized:v.canonical,coding:v.coding,i18n:site.i18n,span:source.range}};
 }
