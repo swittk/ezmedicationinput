@@ -15,10 +15,6 @@ export interface CompositionMember {
   readonly temporalBoundary?: {readonly before?:AdviceFrame; readonly after?:AdviceFrame};
   readonly phase?: number;
   readonly choice?: CanonicalChoice;
-  /** The exact local Action that still has temporal valence on each exterior
-   * side. Retaining a clinical dose in the interior does not expose that
-   * owner through an intervening independent directive. */
-  readonly temporalBoundary?: {readonly before?:AdviceFrame; readonly after?:AdviceFrame};
 }
 export interface CompositionProgram {
   readonly key: SemanticKey;
