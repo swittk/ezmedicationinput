@@ -11052,9 +11052,9 @@ function localPreparationMealOperand(sign: HpsgSign, context: HpsgClauseContext 
 }
 
 function independentActionInput(sign: HpsgSign, options: ParseOptions | undefined, context?: HpsgClauseContext): IndependentActionInput | undefined {
-  // An opaque nominal has just one port, the adjacent prohibition
-  // licensed by selectedActivityCondition. It cannot time an administration.
-  if (sign.type === "event-complement-phrase" && adjacentProhibitionStart(sign) !== undefined) {
+  // Only a leading opaque nominal can select the adjacent prohibition
+  // as a condition. Interior nominals have no independent temporal head.
+  if (!sign.span.start && sign.type === "event-complement-phrase" && adjacentProhibitionStart(sign) !== undefined) {
     const owned = scalarSourceOwned(sign);
     if (owned !== undefined) return activityPredicate(sign, owned);
   }
@@ -12039,7 +12039,9 @@ export function independentActionProduction(): HpsgRestrictedProduction<HpsgClau
           b.clause, 0, a.owned + b.owned, b.scopeOwner, end - start, false);
         return weekdayExclusionSource(calendarExclusionSource(marked), "marked");
       }
-      if (a.kind === "scalar-unification" && a.frontedLocalActivity &&
+      // A known temporal Activity can also open a new sentence. Within an
+      // administration its ordinary attachment must remain available.
+      if (a.kind === "scalar-unification" && a.frontedLocalActivity && (!start || afterSentenceBoundary(context, start)) &&
           b.kind === "scalar-unification" && receivesActivityCondition(b))
         return composeScopePredicateConstraint(a.frontedLocalActivity, b);
       // The actual right-hand advice owns this Activity; no clinical

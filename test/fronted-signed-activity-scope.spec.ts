@@ -55,3 +55,23 @@ it.each([
       expect(graph?.relations?.some(relation => relation.conditionTiming)).toBeFalsy();
     }
   });
+
+it.each(["after this", "after which", "after use", "after application", "before yoga"])(
+  "keeps the preceding tablet when the intervening phrase is %s", activity => {
+    const parsed = parseSig(`Take 1 tablet ${activity} do not rinse`);
+    for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+      const rows = importCanonicalCourse(structuredClone(form)).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+    }
+  }
+);
+
+it("selects a known Activity on a new sentence without taking the preceding tablet", () => {
+  for (const row of members("Take 1 tablet. After swimming do not rinse")) {
+    expect(row.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+    expect(row.syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "rinse" }, polarity: "negate" }]);
+    expect(row.syntax?.instructionGraph?.relations).toMatchObject([{ kind: "after", toActionIndex: 0,
+      conditionTiming: { role: "activity", conceptId: "swimming" } }]);
+  }
+});
