@@ -14,3 +14,10 @@ it("reuses immutable terminology identities and invalidates only on replacement 
  registerMedicationGrammarFamilies(locale,[empty]);check(catalog);check(catalog);expect([setups,reads]).toEqual([3,2]);
  registerMedicationGrammarFamilies(locale,[]);
 });
+
+import {parseSig} from "../../src";
+it("a warm public parse does not walk the caller's unchanged unit dictionary",()=>{
+ let keys=0;const units=new Proxy({sampleunit:"tab"},{ownKeys(c){keys++;return Reflect.ownKeys(c);}}),opts={unitMap:units};
+ const parse=()=>parseSig("Take 2 sampleunit at noon.",opts).fhir[0]?.doseAndRate?.[0]?.doseQuantity?.value;
+ expect(parse()).toBe(2);const warm=keys;expect(parse()).toBe(2);expect(keys).toBe(warm);
+});
