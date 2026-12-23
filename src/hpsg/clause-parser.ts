@@ -76,7 +76,7 @@ import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruct
 import { declaredApplicationSite, selectedUndosedContainer, selectedLexicalActionDefinition, selectedActionDoseArgument, selectedPreparationArgument } from "./action-binding";
 import { DURATION_LEAD_TOKENS, previousTimeConcept } from "./lexical-classes";
 import { selectedBareMethodTime, matchesBareMethodTime, selectedRecommendationEvent, selectedUnboundMealTime, selectedSiteOwnerView, opaqueWorkflowArgument, selectsCompleteSite, selectedRelativeClockChoice, typedMeasuredSiteArgument, measuredSiteManner, selectedMeasuredAmountNominal, selectedMaterialEvent, directUnownedEventDaughter, directUnownedEventSelection, measuredWithAccompanimentDose, selectedVerbalAdviceReference, preposedActivityRelation, selectedMeasuredActivityMaterial, selectedApplicationCompanionEvent, selectedCadencedApplication } from "./action-binding";
-import { clockAlternativeSelection, ownsClockAlternative, selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
+import { clockAlternativeSelection, ownsClockAlternative, directAvoidanceNominal, selectedBoundedAvoidanceNominal, mealCounselAction, sameMedicationMeal, independentApplicationChoice, selectedActionLocalDuration, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, sourceHasActionOrigin, sourceEventRangeMatches, sourceEventEndsAt, selectedPreparationVehicle, registerPairedMeasuredNominal, isSelectedPairedMeasuredNominal, selectedRepeatedApplicationActivity, selectedActionOwnsMethod, unannotatedCoordinatedArgument, ownsProcedureSite as boundProcedureSiteArgument } from "./action-binding";
 import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -28110,7 +28110,122 @@ function groundedIndicatedDistribution(context: HpsgClauseContext, starts: Lexic
     marker ? "independent" : "adjacent-independent");
 }
 
+/** A completed governed instruction and a finite peer can meet at the original
+ * Action coordinator. The registered join decides between independent and
+ * subordinate readings; no parallel list of verbal forms or polarity rules. */
+function governedActionCoordination(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const terminal = sole(starts[context.limit - 1], s => terminalDelimiter(s) && s.span.end === context.limit);
+  const end = terminal?.span.start ?? context.limit;
+  const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+  function body(from: number) {
+    let chosen: HpsgSign | undefined, conflict = false;
+    const successors = new Map<number, HpsgSign | undefined>();
+    function receive(left: HpsgSign) {
+      const frames = left.synsem.valence.instructionActions;
+      const edge = sole(starts[left.span.end], s => s.type === "connector-sign" &&
+        (s.synsem.cont.coordinationMarker?.sourceRange && !s.synsem.cont.coordinationMarker.implicit || terminalDelimiter(s)));
+      if (!edge || edge.span.end >= end || !frames?.length || left.synsem.head.dose || left.warnings?.length ||
+          left.consumedTokenIndices.length !== left.span.end - from || !selectedDirectiveClosure(left).closed) return;
+      const marker = edge.synsem.cont.coordinationMarker;
+      const separator = edge, prior = frames;
+      function receiveRight(right: HpsgSign) {
+        const peer = right.synsem.valence.instructionActions?.[0], binding = right.synsem.head.dose?.actionBinding;
+        if (!peer || right.span.end !== end || right.synsem.valence.instructionActions?.length !== 1 ||
+            peer.span.start !== right.tokens[0].sourceStart || peer.span.end !== right.tokens[right.tokens.length - 1].sourceEnd ||
+            right.warnings?.length || !selectedDirectiveClosure(right).closed ||
+            (binding ? binding.preparation || selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(peer) :
+              right.synsem.head.dose || right.synsem.head.schedule)) return;
+        // An instruction-only projection of a measured medication is not
+        // the complete peer. Require the Amount selected by its original
+        // lexical occurrence, even if this coextensive sign lacks a Dose.
+        const due = selectedActionDoseArgument(peer);
+        if (due && binding?.argument !== due) return;
+        const marked = join(separator, right), result = marked && join(left, marked);
+        const value = result?.synsem, actual = value?.valence.instructionActions;
+        if (!result || !value || !actual || actual.length !== prior.length + 1 ||
+            result.consumedTokenIndices.length !== end - from || result.warnings?.length ||
+            !selectedDirectiveClosure(result).closed || value.head.dose?.actionBinding?.argument !== binding?.argument ||
+            !equalStructuredValues(value.head.schedule, right.synsem.head.schedule ?? left.synsem.head.schedule) ||
+            (marker?.implicit || !marker) && result.type !== "procedure-sequence-phrase" && !binding) return;
+        const retains = (a: AdviceFrame, b: AdviceFrame) => selectedActionDescendsFrom(a, b) &&
+          a.modality === b.modality && a.polarity === b.polarity && a.force === b.force && equalStructuredValues(a.args, b.args);
+        if (!prior.every((frame, i) => retains(actual[i], frame)) || !retains(actual[prior.length], peer) ||
+            marker && !marker.implicit && !value.valence.instructionCoordinations?.some(link => link.sourceRange === marker.sourceRange &&
+              link.coordination === marker.coordination && selectedActionOrigin(link.right) === selectedActionOrigin(peer))) return;
+        if (chosen && (!equalStructuredValues(chosen.synsem.valence.instructionActions, actual) ||
+            chosen.synsem.head.dose?.actionBinding?.argument !== binding?.argument)) { conflict = true; return; }
+        if (!chosen || chosen.score < result.score) chosen = result;
+      }
+      for (const {sign} of starts[edge.span.end] ?? []) if (sign?.span.end === end) receiveRight(sign);
+      if (!starts[edge.span.end]?.some(({sign}) => sign?.type === "method-sign" &&
+          sign.synsem.valence.instructionActions?.[0]?.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity))) return;
+      if (!successors.has(edge.span.end)) successors.set(edge.span.end, witnessedStandingHead(context, starts, edge.span.end, end));
+      const measured = successors.get(edge.span.end);
+      if (measured) receiveRight(measured);
+    }
+    function consider(head: HpsgSign) {
+      const original = head.synsem.valence.instructionActions?.[0];
+      if (!original || original.span.start !== context.tokens[from].sourceStart || head.synsem.valence.instructionActions?.length !== 1 ||
+          head.synsem.head.dose || head.synsem.head.schedule) return;
+      // A lexical direct complement can already be complete. An opaque
+      // word or preparatory amount is not a registered direct warning nominal.
+      const nominal = directAvoidanceNominal(original);
+      if (nominal?.span?.end === head.tokens[head.tokens.length - 1].sourceEnd) receive(head);
+      for (const {sign: governor} of starts[head.span.end] ?? []) {
+        if (governor?.synsem.cont.eventSyntax?.kind !== "head") continue;
+        for (const {sign: noun} of starts[governor.span.end] ?? []) {
+          if (!noun || !starts[noun.span.end]?.some(({sign}) => sign?.type === "connector-sign" && (sign.synsem.cont.coordinationMarker || terminalDelimiter(sign)))) continue;
+          const complement = registeredNativeDaughter(EVENT_CONSTITUENT_PHRASE_RULE, context, governor, noun);
+          const proof = complement && directUnownedEventDaughter(complement);
+          if (!proof || proof.event.representation !== "instruction" || proof.event.condition ||
+              proof.daughter.nominal.kind !== "activity") continue;
+          const left = join(head, complement!);
+          const owner = left?.synsem.valence.instructionActions?.[0];
+          if (!left || !owner || owner.polarity !== original.polarity || !selectedActionDescendsFrom(owner, original)) continue;
+          // A negative governor retains its Activity; an affirmative governor
+          // can instead derive signed subordinate Actions from that same Event.
+          const bound = left.synsem.cont.eventSelections?.some(e => e.owner === owner && e.source === proof.event.source &&
+            e.daughters === proof.event.daughters);
+          const directive = left.synsem.valence.instructionDirectives?.some(d => d.complementSource === proof.event.source &&
+            d.complementRelation === proof.daughter.relation && proof.daughter.nominal.action &&
+            selectedActionDescendsFrom(d.frame, proof.daughter.nominal.action));
+          if (bound || directive) receive(left);
+        }
+      }
+    }
+    for (const {sign} of starts[from] ?? []) {
+      const frame = sign?.synsem.valence.instructionActions?.[0];
+      if (!sign || !frame) continue;
+      consider(sign);
+      for (const {sign: manner} of starts[sign.span.end] ?? []) {
+        const receipt = manner?.synsem.valence.instructionManners?.[0];
+        if (!manner || !receipt || selectedActionOrigin(receipt.frame) !== selectedActionOrigin(frame)) continue;
+        const closed = join(sign, manner);
+        if (closed) consider(closed);
+      }
+    }
+    if (!conflict) return chosen;
+  }
+  let result = body(0);
+  if (!result && starts[0]?.some(({sign}) => sign?.type === "method-sign")) {
+    for (let at = 1; at < end; at++) {
+      const edge = sole(starts[at], terminalDelimiter);
+      if (!edge) continue;
+      const advice = body(edge.span.end);
+      if (!advice) continue;
+      const host = witnessedStandingHead(context, starts, 0, at);
+      result = host && attachSelectedCounsel(context, host, edge, advice);
+      break;
+    }
+  }
+  if (!result || !terminal) return result;
+  return registeredNativeDaughter(UTTERANCE_RULE, context, result, terminal) ?? join(result, terminal);
+}
+
 function composeGroundedSentences(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const finite = governedActionCoordination(context, starts);
+  if (finite) return finite;
+
   const preparationClockChoice = groundedSignedPreparationAlternatives(context, starts);
   if (preparationClockChoice) return preparationClockChoice;
 
