@@ -1,3 +1,6 @@
+import { REGISTERED_LOCALIZATIONS, NATIVE_CLAUSE_RENDERING, type NativeClauseRendering, type NativeLocalization,
+  registeredLocalization, registeredNativeClauseRendering, registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
+export { registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
 import type { NativePrimaryDirections } from "./format";
 import { ROUTE_TERMS, type RouteWording as ThaiRouteGrammar } from "./locales/route-terms";
 import { THAI_SITE_TRANSLATIONS } from "./locales/site-terms";
@@ -226,19 +229,6 @@ const THAI_ADMINISTRATION_WINDOW_TRANSLATIONS = new Map(
     .map((entry) => [entry.text.toLowerCase().trim(), entry.i18n!.th!] as const)
 );
 
-interface NativeClauseRendering {
-  course: CourseLanguage;
-  long: typeof formatLongEnglish;
-  short: typeof formatShortEnglish;
-  timing: typeof ENGLISH_CLAUSE_TIMING;
-  dose: NonNullable<SigLocalization["formatDose"]>;
-  doseUnitLabels?: SigLocalization["doseUnitLabels"];
-  /** An amount without administration or per-target wording, for scoped limits. */
-  quantity: NonNullable<SigLocalization["formatDose"]>;
-  hasRouteWording: (route: RouteCode | undefined, display?: string) => boolean;
-}
-const NATIVE_CLAUSE_RENDERING = Symbol("native-clause-rendering");
-type NativeLocalization = SigLocalization & { [NATIVE_CLAUSE_RENDERING]?: NativeClauseRendering };
 const ENGLISH_NATIVE_RENDERING: NativeClauseRendering = {
   course: ENGLISH_COURSE,
   long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING, dose: formatDoseEnglish,
@@ -248,60 +238,6 @@ const ENGLISH_NATIVE_RENDERING: NativeClauseRendering = {
     return Boolean(selected && ROUTE_TEXT[selected]);
   }
 };
-const REGISTERED_LOCALIZATIONS = new Map<string, {
-  localization: SigLocalization;
-  native?: NativeClauseRendering;
-}>();
-// An inherited regional view is valid while BOTH its exact registration and
-// base registration still have the same identity. No invalidation walk or
-// generation increment is required for an ordinary locale registration.
-const RESOLVED_REGIONAL_LOCALIZATIONS = new Map<string, {
-  exact: SigLocalization;
-  base: SigLocalization;
-  localization: SigLocalization;
-}>();
-
-export function registerSigLocalization(localization: SigLocalization): void {
-  const key = localization.locale.toLowerCase();
-  const native = (localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] ?? REGISTERED_LOCALIZATIONS.get(key)?.native;
-  REGISTERED_LOCALIZATIONS.set(key, { localization, native });
-}
-
-export function getRegisteredSigLocalizations(): SigLocalization[] {
-  return Array.from(REGISTERED_LOCALIZATIONS.values(), entry => entry.localization);
-}
-
-/** Each regional facet overrides only its matching base-language facet.
- * Complete registrations keep their allocation-free common path; partial
- * regional compositions are refreshed lazily after explicit registration. */
-function registeredLocalization(key: string | undefined): SigLocalization | undefined {
-  if (!key) return undefined;
-  const exact = REGISTERED_LOCALIZATIONS.get(key)?.localization;
-  if (exact?.formatShort && exact.formatLong && exact.course && exact.formatDose && exact.doseUnitLabels) return exact;
-  const separator = key.indexOf("-");
-  if (separator < 0) return exact;
-  const base = REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.localization;
-  if (!exact || !base) return exact ?? base;
-  const cached = RESOLVED_REGIONAL_LOCALIZATIONS.get(key);
-  if (cached?.exact === exact && cached.base === base) return cached.localization;
-  const resolved: NativeLocalization = {
-    locale: exact.locale,
-    [NATIVE_CLAUSE_RENDERING]: REGISTERED_LOCALIZATIONS.get(key)?.native ??
-      (base as NativeLocalization)[NATIVE_CLAUSE_RENDERING] ?? REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.native,
-    doseUnitLabels: exact.doseUnitLabels ?? base.doseUnitLabels,
-    formatDose: exact.formatDose ?? base.formatDose,
-    formatShort: exact.formatShort ?? base.formatShort,
-    formatLong: exact.formatLong ?? base.formatLong,
-    course: exact.course ?? base.course,
-  };
-  RESOLVED_REGIONAL_LOCALIZATIONS.set(key, {
-    exact,
-    base,
-    localization: resolved,
-  });
-  return resolved;
-}
-
 /** Only providers that render a dose or a short clause can cover its short unit. */
 export function selectedDoseUnitLabels(locale: string, primaryClause = false): SigLocalization["doseUnitLabels"] {
   const key = locale.toLowerCase(), separator = key.indexOf("-");
@@ -321,19 +257,6 @@ export function selectedDoseUnitLabels(locale: string, primaryClause = false): S
   if (owner?.formatShort) return owner.doseUnitLabels ?? parent?.doseUnitLabels;
   // A long-only override leaves the registered native short renderer in charge.
   return registeredNativeClauseRendering(exact ?? parent)?.doseUnitLabels;
-}
-
-/** Native defaults belong to the registered language implementation, while
- * public format callbacks remain complete-clause overrides. */
-function registeredNativeClauseRendering(localization?: SigLocalization): NativeClauseRendering | undefined {
-  const native = (localization as NativeLocalization | undefined)?.[NATIVE_CLAUSE_RENDERING];
-  if (native) return native;
-  const key = localization?.locale.toLowerCase();
-  if (!key) return undefined;
-  const exact = REGISTERED_LOCALIZATIONS.get(key)?.native;
-  if (exact) return exact;
-  const separator = key.indexOf("-");
-  return separator < 0 ? undefined : REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.native;
 }
 
 /** Route coverage comes from the same native data that realizes its wording. */
@@ -429,28 +352,6 @@ export function conflictsWithDurationUnit(label: string, unit: FhirPeriodUnit): 
     const clock = getQuantityDurationUnit({ unit: word });
     return clock ? clock !== unit : getDoseUnitKind(word) !== undefined;
   });
-}
-
-/** Resolve the course facet once at a public formatting boundary. Reuse the
- * existing registry and inheritance contract; no new pack registry or parser. */
-export function resolveCourseLanguage(locale?: string, config?: SigLocalizationConfig,
-  resolved?: SigLocalization): CourseLanguage {
-  if (resolved?.course) return resolved.course;
-  if (config?.course) return config.course;
-  // Per-call inheritance overrides a registered base exactly as clause
-  // callbacks do. The output locale tag is a label, not an inheritance veto.
-  const inherited = config?.inherit ? registeredLocalization(config.inherit.toLowerCase()) : undefined;
-  if (inherited?.course) return inherited.course;
-  const key = (config?.locale ?? locale ?? "en").toLowerCase();
-  const base = registeredLocalization(key);
-  const selected = resolved ?? inherited ?? base;
-  return selected?.course
-    ?? registeredNativeClauseRendering(inherited)?.course
-    ?? base?.course
-    ?? (registeredNativeClauseRendering(resolved)
-      ?? (config as NativeLocalization | undefined)?.[NATIVE_CLAUSE_RENDERING]
-      ?? registeredNativeClauseRendering(base)
-      ?? ENGLISH_NATIVE_RENDERING).course;
 }
 
 export type SigTranslation = SigLocalization;

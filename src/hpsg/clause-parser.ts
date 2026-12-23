@@ -81,7 +81,7 @@ import { measuredWordingTargets } from "./instruction-wording";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
-import { resolveCourseLanguage } from "../i18n";
+import { resolveCourseLanguage } from "../localization-registry";
 import { inferMedicationLocale } from "../locale-detection";
 import { closedRoot, completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification } from "./native-unification-context";
