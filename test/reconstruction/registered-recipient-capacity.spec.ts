@@ -23,22 +23,31 @@ function measure(fs:readonly GrammarFamily[],options:ParseOptions,text:string){
  const headInputs=g.lexicalPorts.filter(p=>p.id.startsWith("action.vocabulary."));
  const originalPerStart=headInputs.reduce((t,p)=>t+lexicalDeclaration(p)!.v.perStart!,0);
  const x=c.global.find(x=>x.port===port.id)!.via.match(/W=(\d+)/);expect(x).toBeTruthy();
- const width=Number(x![1]);expect(upper).toBeLessThanOrEqual(originalPerStart*width);
+ const width=Number(x![1]);const pre=g.phraseRules.find(r=>r.id==="indication.fronted");
+ const prefix=pre?.kind==="binary"?Number(c.global.find(x=>x.port===pre.left.id)?.via.match(/W=(\d+)/)?.[1]):0;
+ const narrowed=g.phraseRules.some(r=>r.id==="indication.medication-verbal-complement")?1:0;
+ // Prefix at most once; its spelling shifts the actual head right, not its
+ // provenance. A post-verbal affirmative complement can replace intrinsic
+ // polarity with none at its own initial endpoint; it cannot coexist with
+ // the prefix because both discharge the same previously unoccupied slot.
+ expect(upper).toBeLessThanOrEqual(originalPerStart*(1+prefix+narrowed)*width);
  const t=tokenize(text,options),ctx={state:new ParserState(text,t),tokens:t,dateSpans:[],limit:t.length,options};
  const run=compileBoundedGrammar(g).parse(t.length,originalReceipts(g.lexicalPorts,ctx),undefined,t,ctx);
  // Compare true chart states at every original start ALL the way to end; not
  // just the final winner or the maximal reachable subset in the old suite.
- let widest=0,n=0;
+ let widest=0,n=0,maxShift=0;
  for(let i=0;i<t.length;i++){
   let hits=0;
-  for(let j=i+1;j<=t.length;j++){const rows=run.at(port,i,j);hits+=rows.length;if(rows.length)widest=Math.max(widest,j-i);}
+  for(let j=i+1;j<=t.length;j++){const rows=run.at(port,i,j);hits+=rows.length;if(rows.length)widest=Math.max(widest,j-i);
+   for(const r of rows){const source=r.value.head!.source.first,h=t.indexOf(source)-i;expect(h).toBeGreaterThanOrEqual(0);expect(h).toBeLessThanOrEqual(prefix);maxShift=Math.max(maxShift,h);}}
   n=Math.max(n,hits);expect(hits).toBeLessThanOrEqual(upper);
  }
- expect(n).toBeGreaterThan(0);return {upper,width,originalPerStart,widest,n};
+ expect(n).toBeGreaterThan(0);return {upper,width,originalPerStart,widest,n,maxShift};
 }
 it("recomputes true incidence when a registered clinical head exceeds the old stock recipient width",()=>{
- const stock=measure(families,{},"Mix 1 sachet and drink at noon. Administer medication by mouth. Drink.");
- const alias=Array.from({length:40},(_,i)=>i%2?"zavk":"brimk").join(" ");
+ const stock=measure(families,{},"Mix 1 sachet and as needed for headache drink by mouth. Administer medication by mouth. Drink.");
+ expect(stock.maxShift).toBeGreaterThan(0);
+ const alias=Array.from({length:stock.width+8},(_,i)=>i%2?"zavk":"brimk").join(" ");
  const opts:ParseOptions={instructionActionMap:{[alias]:{code:"long-dose-recipient",display:"custom drink",semanticClass:"administer",procedural:false,definesDose:true,acceptsAmount:true,administrationMethod:{code:"drink",system:"urn:example",display:"drink"}}}};
  const fs=families.map(f=>f.configured&&f.configured.catalogKeys.indexOf("instructionActionMap")!==-1?f.configured.using(opts):f);
  const configured=measure(fs,opts,"Mix 1 sachet then "+alias+" by mouth");
