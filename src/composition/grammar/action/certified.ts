@@ -1,14 +1,11 @@
 import {certifiedCareRules} from "./certified-care";
 import {publishMeasuredMember} from "../program/completion";
 import {deriveBinary,deriveUnary,slot,literal,fromLeft,fromRight} from "../../bounded";
-import {originalMatch} from "../../original-source";
 import {is,isOneOf,type Lexeme} from "../../kernel";
 import type {ParseOptions} from "../../../types";
 import {actionHeadVocabulary} from "./head-vocabulary";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
-import {sourceOf} from "./head-source";
-import {originalQuantity,dottedQuantity,perDoseVocabulary} from "./quantity-source";
 import {bindSelectedQuantity} from "./quantity";
 import {publishActionMember} from "./member";
 import {initialAction} from "./initial";
@@ -16,21 +13,19 @@ import {forwardHead,forwardSlots} from "./slot-projection";
 import {routeEquations,nominateRoutes} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {originalRoute} from "./route-source";
-import {completedOrdinaryAmount,lexicalMeasuredHead,lexicalMeasure,lexicalDottedMeasure,bareMeasure,lexicalPerDose,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
+import {completedOrdinaryAmount,lexicalMeasuredHead,bareMeasure,lexicalPerDose,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
 export * from "./certified-ports";
 
 /** One source pass: a finite registered head and an independently measured NP
  * offer their lexical valences, not proposed sentence ownerships. The original
  * entities stay in the sealed payload. No raw text, accumulating argument list,
  * or unique head/amount IDs flow through Cartesian chart buckets. */
-const quantitySources=[[originalQuantity,lexicalMeasure],[dottedQuantity,lexicalDottedMeasure]] as const;
 const stockHeads=actionHeadVocabulary();
 function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase):GrammarFamily{return {
   configured:{catalogKeys:["instructionActionMap","routeMap"],using:(options:ParseOptions)=>family(options.instructionActionMap?actionHeadVocabulary(options):stockHeads,options.routeMap?routePhrasePort(options.routeMap):routePhrase)},
-  lexicalPorts:[...heads.ports,lexicalMeasure,lexicalDottedMeasure,lexicalPerDose,routeAtom,routes],
+  lexicalPorts:[...heads.ports,lexicalPerDose,routeAtom,routes],
   phraseRules:[...heads.rules,...certifiedCareRules,
     publishMeasuredMember(measuredMemberPort),
-    ...quantitySources.map(([,input])=>deriveUnary({id:"quantity.nominal/"+input.id,input,out:bareMeasure,assign:{positive:fromLeft("positive"),visitClassifier:fromLeft("visitClassifier"),quantity:fromLeft("quantity"),dimension:fromLeft("dimension"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,n)=>n.value})),
     deriveUnary({id:"quantity.bare",input:bareMeasure,out:unmarkedQuantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:literal("ordinary")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:quantifiedNominal,assign:{quantity:fromLeft("quantity"),basis:fromLeft("basis")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence

@@ -48,9 +48,10 @@ it("does not manufacture a runtime from a labelled ratio nor replace a different
 
 import {requireLexicalWork,checkLexicalWork} from "../../src/composition/lexical-equations";
 import {dimensionalGrammar} from "../../src/composition/grammar/dimensional/certified";
-import {lexicalMeasure,lexicalDottedMeasure} from "../../src/composition/grammar/action/certified-ports";
+import {magnitudeGrammar} from "../../src/composition/grammar/quantity/magnitude";
+import {unitGrammar} from "../../src/composition/grammar/quantity/unit";
 it("certifies real registered dimensional words and projects original measured unit/precision without eager callbacks",()=>{
  const words=requireLexicalWork(dimensionalGrammar);
  expect(words.ports.map(p=>p.id).sort()).toEqual(["dimensional.in","dimensional.runtime-governor","dimensional.rate-label","dimensional.rate-per"].sort());
- for(const p of checkLexicalWork({lexicalPorts:[lexicalMeasure,lexicalDottedMeasure]}).ports)expect(p.activeProjectionSteps).toBeGreaterThan(0);
+ for(const p of requireLexicalWork({lexicalPorts:[...magnitudeGrammar.lexicalPorts,...unitGrammar.lexicalPorts]}).ports)expect(p.activeProjectionSteps).toBeGreaterThan(0);
 });

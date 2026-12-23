@@ -1,3 +1,8 @@
+import {magnitudeGrammar} from "../../src/composition/grammar/quantity/magnitude";
+import {measurementGrammar} from "../../src/composition/grammar/quantity/measurement";
+import {unitGrammar} from "../../src/composition/grammar/quantity/unit";
+import type {GrammarFamily} from "../../src/composition/family";
+const withQuantity=(a:GrammarFamily)=>({lexicalPorts:[...a.lexicalPorts,...magnitudeGrammar.lexicalPorts,...measurementGrammar.lexicalPorts,...unitGrammar.lexicalPorts],phraseRules:[...a.phraseRules,...magnitudeGrammar.phraseRules,...measurementGrammar.phraseRules,...unitGrammar.phraseRules]});
 import {originalReceipts} from "../../src/composition/registered-source";
 import {it,expect} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages} from "../../src";
@@ -31,8 +36,8 @@ it("installs the actual caller's multilingual vocabulary and excludes saved code
 });
 it("binds each actual selected original extent and rejects replacing its quantity with a same-position foreign reading",()=>{
  const s="Allow to dissolve in mouth 2 tablets",tokens=tokenize(s,{}),ctx={state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]};
- const facts=originalReceipts(measuredActionGrammar.lexicalPorts,ctx),g=compileBoundedGrammar(measuredActionGrammar);
- const original=facts.find(x=>x.port.id==="action.quantity-atom")!,wrong={...original,selectedResult:{value:{...original.selectedResult!.value,dose:{value:999,unit:"tab"}}}};
+ const family=withQuantity(measuredActionGrammar),facts=originalReceipts(family.lexicalPorts,ctx),g=compileBoundedGrammar(family);
+ const original=facts.find(x=>x.port.id==="quantity.native-number")!,wrong={...original,selectedResult:{value:{...original.selectedResult!.value,value:999}}};
  expect(()=>g.parse(tokens.length,facts.map(f=>f===original?wrong:f),[measuredMemberPort],tokens,ctx)).toThrow(/Substituted/);
  const result=g.parse(tokens.length,facts,[measuredMemberPort],tokens,ctx).best(measuredMemberPort)?.value;
  expect(result?.selectedAction?.head?.source.first).toBe(tokens[0]);expect(result?.selectedAction?.head?.source.last).toBe(tokens[4]);
@@ -41,7 +46,7 @@ it("prefers the exact caller's authorized lexical reading independent of posting
  const s="รับประทาน 2 เม็ด",options:ParseOptions={instructionActionMap:{"รับประทาน":{code:"z-configured-method",display:"Custom",
   procedural:false,definesDose:true,acceptsAmount:true,administrationMethod:{system:"urn:clinic",code:"configured",display:"Custom"}}}};
  const tokens=tokenize(s,options),ctx={tokens,options,state:new ParserState(s,tokens),dateSpans:[],limit:tokens.length};
- const family=measuredActionGrammar.configured!.using(options),facts=originalReceipts(family.lexicalPorts,ctx),g=compileBoundedGrammar(family);
+ const family=withQuantity(measuredActionGrammar.configured!.using(options)),facts=originalReceipts(family.lexicalPorts,ctx),g=compileBoundedGrammar(family);
  expect(facts.filter(f=>f.port.id.startsWith("action.vocabulary.")).map(f=>f.selectedResult!.value.definition.code)).toEqual(["z-configured-method"]);
  const control="Take 2 tablets";for(const w of wires(control,options))expect(measured(w)).toHaveLength(1);
  for(const fs of [facts,[...facts].reverse()])expect(g.parse(tokens.length,fs,[measuredMemberPort],tokens,ctx).best(measuredMemberPort)?.value.selectedAction?.definition.code).toBe("z-configured-method");

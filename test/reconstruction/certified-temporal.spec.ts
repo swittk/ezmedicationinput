@@ -1,3 +1,5 @@
+import {measurementGrammar} from "../../src/composition/grammar/quantity/measurement";
+import {unitGrammar} from "../../src/composition/grammar/quantity/unit";
 import {magnitudeGrammar} from "../../src/composition/grammar/quantity/magnitude";
 import {expect,it} from "vitest";
 import {install} from "../../src/composition/registry";
@@ -7,9 +9,9 @@ import {measuredActionGrammar,measuredMemberPort} from "../../src/composition/gr
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
 import type {CompositionSourceContext} from "../../src/composition/source-context";
-const g=compileBoundedGrammar({lexicalPorts:[...magnitudeGrammar.lexicalPorts,...measuredActionGrammar.lexicalPorts,...certifiedTemporalGrammar.lexicalPorts],
- phraseRules:[...magnitudeGrammar.phraseRules,...measuredActionGrammar.phraseRules,...certifiedTemporalGrammar.phraseRules]});
-const configured=install([magnitudeGrammar,measuredActionGrammar,certifiedTemporalGrammar],[periodPort,measuredMemberPort,timedMeasuredMemberPort]);
+const g=compileBoundedGrammar({lexicalPorts:[...magnitudeGrammar.lexicalPorts,...measurementGrammar.lexicalPorts,...unitGrammar.lexicalPorts,...measuredActionGrammar.lexicalPorts,...certifiedTemporalGrammar.lexicalPorts],
+ phraseRules:[...magnitudeGrammar.phraseRules,...measurementGrammar.phraseRules,...unitGrammar.phraseRules,...measuredActionGrammar.phraseRules,...certifiedTemporalGrammar.phraseRules]});
+const configured=install([magnitudeGrammar,measurementGrammar,unitGrammar,measuredActionGrammar,certifiedTemporalGrammar],[periodPort,measuredMemberPort,timedMeasuredMemberPort]);
 function run(s:string){
  const tokens=tokenize(s,{}),ctx:CompositionSourceContext={state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]};
  return configured(ctx);

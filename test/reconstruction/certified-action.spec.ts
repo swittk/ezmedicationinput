@@ -1,16 +1,21 @@
+import {magnitudeGrammar} from "../../src/composition/grammar/quantity/magnitude";
+import {measurementGrammar} from "../../src/composition/grammar/quantity/measurement";
+import {unitGrammar} from "../../src/composition/grammar/quantity/unit";
+import type {GrammarFamily} from "../../src/composition/family";
+const withQuantity=(a:GrammarFamily)=>({lexicalPorts:[...a.lexicalPorts,...magnitudeGrammar.lexicalPorts,...measurementGrammar.lexicalPorts,...unitGrammar.lexicalPorts],phraseRules:[...a.phraseRules,...magnitudeGrammar.phraseRules,...measurementGrammar.phraseRules,...unitGrammar.phraseRules]});
 import {originalReceipts} from "../../src/composition/registered-source";
 import {it,expect} from "vitest";
 import {compileBoundedGrammar,hasLexicalMapping} from "../../src/composition/bounded";
-import {measuredActionGrammar,measuredMemberPort} from "../../src/composition/grammar/action/certified";
+import {measuredActionGrammar,measuredMemberPort,bareMeasure} from "../../src/composition/grammar/action/certified";
 import type {LocalNominal, LexicalHead} from "../../src/composition/grammar/action/terms";
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
 import type {CompositionSourceContext} from "../../src/composition/source-context";
 
-const g=compileBoundedGrammar(measuredActionGrammar);
+const family=withQuantity(measuredActionGrammar),g=compileBoundedGrammar(family);
 function probe(s:string){
   const tokens=tokenize(s,{}),ctx:CompositionSourceContext={state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]};
-  const facts=originalReceipts(measuredActionGrammar.lexicalPorts,ctx);
+  const facts=originalReceipts(family.lexicalPorts,ctx);
   return {facts,c:g.parse(tokens.length,facts,[measuredMemberPort],tokens,ctx),tokens};
 }
 it("certifies the original lexical head and independent lexical quantity without a free Cartesian axis",()=>{
@@ -20,10 +25,10 @@ it("certifies the original lexical head and independent lexical quantity without
  expect(measuredActionGrammar.lexicalPorts.every(hasLexicalMapping)).toBe(true);
  expect(g.certificate.global.find(s=>s.port==="action.constituent")?.via).toContain("finite-height");
  for(const [text,quantity,unit] of [["Take 2 tablets",2,"tab"],["รับประทานครั้งละ 2 เม็ด",2,"tab"],["Apply 1 g",1,"g"],["Instill 3 drops",3,"drop"]] as const){
-   const {facts,c}=probe(text),m=c.best(measuredMemberPort)?.value;
+   const {facts,c,tokens}=probe(text),m=c.best(measuredMemberPort)?.value;
    const a=m!.selectedAction!.head!;
    expect(facts.some(f=>f.selectedResult?.value===a)).toBe(true);
-   const n=facts.find(f=>f.port.id==="action.quantity-atom")?.selectedResult?.value as LocalNominal;
+   const n=c.at(bareMeasure,a.source.last.index+1,tokens.length)[0]?.value??c.at(bareMeasure,tokens.length-2,tokens.length)[0]?.value;
    expect(m?.administration?.quantity).toBe(m?.synsem.head.dose);
    expect(m?.administration?.owner).toBe(m?.synsem.head.dose?.actionBinding?.frame);
    expect(m!.selectedAction!.head!.frame).toBe(a.frame);
