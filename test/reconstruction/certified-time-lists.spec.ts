@@ -50,5 +50,8 @@ it("all N distinct original clock members survive without multiplying prefixes o
  const c=checkBoundedGrammar({lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)});
  expect(c.supported).toBe(true);const bounded=c.rows.filter(r=>r.id==="time.list/and"||r.id==="time.list/or");// An exterior Time may introduce legitimate additional live slots. The compiler still bounds each
  // indexed sort by the genuine original physical positional constituency, even without a source tape.
- expect(bounded.every(r=>Number(r.pairFactor)<=9)).toBe(true);
+ const positionalWidth=Number(c.global.find(p=>p.port==="time.original-positional-roles")?.finiteSourceWidth);
+ expect(Number.isFinite(positionalWidth)).toBe(true);
+ expect(bounded).toHaveLength(2);
+ for(const r of bounded)expect(Number(r.pairFactor)).toBeLessThanOrEqual(positionalWidth);
 });

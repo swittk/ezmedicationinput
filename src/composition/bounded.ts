@@ -140,7 +140,7 @@ type Row={id:string;issues:string[];series?:{stemWidth:string;stemPerStart:strin
 export interface DisjointExtentEvidence {port:string;direction:"start"|"end";fixedWidth:Capacity;nonemptyConfigurations:Capacity;fixedOnlyPerEndpoint:Capacity;extentUnit?:"physical-enclosure-ribbon";domainsAtEndpoint?:number;sealedSeries?:{roles:readonly string[];source:string;atEndpoint:Capacity}[];allStatesAtEndpoint?:Capacity;supportIndex:{activeSlots:number;maxCommonChecksAtFrozenSplit:Capacity;maxColdWordReadsAtFrozenSplit:Capacity;maxWordReadsAtInterleavedSplit:Capacity};variableAtoms:{roles:readonly string[];source:string;atEndpoint:Capacity|null;neighborWidth:Capacity;statesPerOriginal:Capacity;statesAtOneEndpoint:Capacity}[]}
 export interface FencedExtentEvidence {rule:string;side:"left"|"right";port:string;fixedWidth:number;ordinaryRoots:Capacity;variable:{rectangles:{near:number;far:number}[];endpoints:number;roots:Capacity}[];upper:Capacity}
 export interface Certificate {readonly fencedExtentEvidence:readonly FencedExtentEvidence[]; readonly disjointExtentEvidence:readonly DisjointExtentEvidence[]; readonly supported:boolean;readonly rows:Row[];readonly ports:{id:string;issues:string[];finiteFactor?:string;openAxes?:number}[];
- readonly boundExpressions:readonly BoundExpression[];readonly nullableCycles:string[]; readonly global:{port:string;via:string}[]; readonly unboundedExtents:string[] }
+ readonly boundExpressions:readonly BoundExpression[];readonly nullableCycles:string[]; readonly global:{port:string;via:string;finiteSourceWidth?:string}[]; readonly unboundedExtents:string[] }
 export function checkBoundedGrammar(g:Grammar):Certificate{return boundedCertificate(g);}
 function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:ReadonlySet<string>):Certificate{
  const cap=capacities(),product=cap.product;
@@ -665,9 +665,10 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    return facts;
  }
  const atLeft=endpointAxes(true),atRight=endpointAxes(false),pop=new Map<P,string>();
+ const claimedWidth=new Map<P,string>();
  for(const p of ps){if(!shapes.has(p))continue;
    if(!producers.get(p)?.length&&lex.has(p)){pop.set(p,"direct registered lexical source count L");continue;}
-   const w=width(p);if(w!==null){pop.set(p,"finite source neighborhood W="+cap.show(w));continue;}
+   const w=width(p);if(w!==null){const n=cap.show(w);claimedWidth.set(p,n);pop.set(p,"finite source neighborhood W="+n);continue;}
    if(unionRanks.has(p)&&(density(p,empty,true)!==null||density(p,empty,false)!==null)){
      pop.set(p,"disjoint original slot union: <= "+unionRanks.get(p)+" nonempty seed daughters, finite oriented incidence");continue;}
    if((atStart.get(p)||atEnd.get(p)||localRegionPopulation.has(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k))){
@@ -692,7 +693,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    stack.delete(k);closed.set(k,ok);return ok;
  }
  for(const p of ps)if(!pop.has(p)&&shapes.has(p)&&stratified(p,empty))pop.set(p,"finite-height source-incidence DAG from actual valence slot equations");
- const global=[...pop].map(([p,via])=>({port:p.id,via})),unboundedExtents=[...ps].filter(p=>shapes.has(p)&&!pop.has(p)).map(p=>p.id);
+ const global=[...pop].map(([p,via])=>({port:p.id,via,...(claimedWidth.has(p)?{finiteSourceWidth:claimedWidth.get(p)}:{})})),unboundedExtents=[...ps].filter(p=>shapes.has(p)&&!pop.has(p)).map(p=>p.id);
  for(const entry of ports)if(unboundedExtents.indexOf(entry.id)!==-1)entry.issues.push("unbounded recursive extent/live origin neighborhood: no certified source incidence");
  return {fencedExtentEvidence,disjointExtentEvidence:[...unionEvidence.values()],boundExpressions:cap.expressions,supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle],global,unboundedExtents};
 }

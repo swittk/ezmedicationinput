@@ -1,3 +1,4 @@
+import {firstPair,pair} from "../../src/composition/grammar/coordination/enclosures";
 import {measurementGrammar} from "../../src/composition/grammar/quantity/measurement";
 import {unitGrammar} from "../../src/composition/grammar/quantity/unit";
 import {magnitudeGrammar} from "../../src/composition/grammar/quantity/magnitude";
@@ -9,9 +10,12 @@ import {measuredActionGrammar,measuredMemberPort} from "../../src/composition/gr
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
 import type {CompositionSourceContext} from "../../src/composition/source-context";
-const g=compileBoundedGrammar({lexicalPorts:[...magnitudeGrammar.lexicalPorts,...measurementGrammar.lexicalPorts,...unitGrammar.lexicalPorts,...measuredActionGrammar.lexicalPorts,...certifiedTemporalGrammar.lexicalPorts,...certifiedWeeklyGrammar.lexicalPorts],
- phraseRules:[...magnitudeGrammar.phraseRules,...measurementGrammar.phraseRules,...unitGrammar.phraseRules,...measuredActionGrammar.phraseRules,...certifiedTemporalGrammar.phraseRules,...certifiedWeeklyGrammar.phraseRules]});
-const configured=install([magnitudeGrammar,measurementGrammar,unitGrammar,measuredActionGrammar,certifiedTemporalGrammar,certifiedWeeklyGrammar],[periodPort,measuredMemberPort,timedMeasuredMemberPort]);
+// The original balanced-delimiter issuer belongs to coordination. This
+// isolated installation must include it, just as the public registry does.
+const slice=[magnitudeGrammar,measurementGrammar,unitGrammar,measuredActionGrammar,
+ certifiedTemporalGrammar,certifiedWeeklyGrammar,{lexicalPorts:[firstPair,pair],phraseRules:[]}];
+const g=compileBoundedGrammar({lexicalPorts:slice.flatMap(f=>f.lexicalPorts),phraseRules:slice.flatMap(f=>f.phraseRules)});
+const configured=install(slice,[periodPort,measuredMemberPort,timedMeasuredMemberPort]);
 function run(s:string){
  const tokens=tokenize(s,{}),ctx:CompositionSourceContext={state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]};
  return configured(ctx);
