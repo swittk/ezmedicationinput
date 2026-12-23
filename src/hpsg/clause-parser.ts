@@ -88,7 +88,7 @@ import { closedRoot, completesProceduralIndication, parseHpsgChart, type HpsgLex
 import { canPlanNativeUnification } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
 import { frontedEventAtComma, isSafetyScopeTarget, unlocatedCleansingAction } from "./action-scope";
-import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
+import { argumentContainsAmountOccurrence, argumentEventTiming, codingEquivalent, frameActionDefinition, isMedicationAdministrationAdvice, isSupplementalHydrationInstruction } from "../instruction-graph-ownership";
 import { eventOffsetMinutes, eventOffsetQuantityAt, licensesTrailingEventOffset, mealRelationFromToken } from "./event-lexicon";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { crossesDeclaredProcedureMaterial, positionedCadence, admittedActivity, witnessedLocalEventTail, isCalendarGovernor, openEventDisplacement, eventMeasureArgument, selectedEventNominalOrigin, needsLeftEventGovernor, eventConstituentLexicalRule, eventConstituentPhraseRule, eventComplementCandidatesAt, unownedQuantifiedDirectionalEvent, type HpsgEventSelection, lexicalEventComplement, lexicalSubstanceClosure } from "./event-constituents";
@@ -28646,10 +28646,12 @@ function governedActionCoordination(context: HpsgClauseContext, starts: LexicalB
         // lexical occurrence, even if this coextensive sign lacks a Dose.
         const due = selectedActionDoseArgument(peer);
         if (due && binding?.argument !== due) return;
-        // A complete affirmative medication without its dose is still an
-        // independent prescription, never a quantity-free procedural peer.
+        // A dose-capable verb is not proof of an unresolved prescription:
+        // its actual selected Method can close a procedure, or its selected
+        // Manner/With may already be closed administration counsel.
         if (hard && !binding && peer.force === AdviceForce.Sequence && !peer.polarity &&
-            !finiteUndosedActivityHead(peer)) return;
+            !finiteUndosedActivityHead(peer) && !closedIndependentProcedure(right, context) &&
+            !isMedicationAdministrationAdvice(peer, context.options)) return;
         const marked = join(separator, right), result = marked && join(left, marked);
         const value = result?.synsem, actual = value?.valence.instructionActions;
         if (!result || !value || !actual || actual.length !== prior.length + 1 ||
