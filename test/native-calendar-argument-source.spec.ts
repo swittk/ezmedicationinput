@@ -463,6 +463,7 @@ it.each([
 
 
 it.each([
+  { locale: "en", text: "Take 1 tablet in the morning and in the evening", start: 7, markerAt: 6, reading: "event", coordination: "conjunction" },
   { locale: "en", text: "Take 1 tablet once daily or take 2 tablets at bedtime.", start: 3, markerAt: 5, reading: "cadence", coordination: "disjunction" },
   { locale: "en", text: "Take 1 tablet once daily and take 2 tablets at bedtime.", start: 3, markerAt: 5, reading: "cadence", coordination: "conjunction" },
   { locale: "th", text: "กิน 1 เม็ด วันละ 1 ครั้ง หรือ กิน 2 เม็ด ก่อนนอน", start: 3, markerAt: 6, reading: "cadence", coordination: "disjunction" },
@@ -496,21 +497,22 @@ it.each([
     candidates = [required(EVENT_CONSTITUENT_PHRASE_RULE.combine(context, measured, nominal),
       "original measured Event complement construction")];
   }
-  const left = required(candidates.find(sign =>
-    sign.span.end === markerAt && (reading !== "cadence" ? !!sign.synsem.cont.eventSelections?.length :
+  const head = required(candidates.find(sign =>
+    sign.span.end === (start > markerAt ? context.tokens.length : markerAt) && (reading !== "cadence" ? !!sign.synsem.cont.eventSelections?.length :
       sign.synsem.head.schedule?.frequency === 1)), "registered scalar daughter");
-  const right = required(connectorLexicalRule().match(context, markerAt).find(sign =>
+  const connector = required(connectorLexicalRule().match(context, markerAt).find(sign =>
     sign.span.end === markerAt + 1 && sign.synsem.cont.coordinationMarker?.coordination === coordination),
     "registered nonempty coordinator");
-  const marker = required(right.synsem.cont.coordinationMarker, "original coordination marker");
-  const ls = required(factory.native(left), "original cadence source"),
-    rs = required(factory.native(right), "original connector source");
-  const state = required(production.compose(context, required(ls.producing, "cadence producer"),
-    required(rs.producing, "connector producer"), left.span.start, right.span.start, right.span.end),
+  const left = start > markerAt ? connector : head, right = start > markerAt ? head : connector;
+  const marker = required(connector.synsem.cont.coordinationMarker, "original coordination marker");
+  const ls = required(factory.native(left), "original left source"),
+    rs = required(factory.native(right), "original right source");
+  const state = required(production.compose(context, required(ls.producing, "left producer"),
+    required(rs.producing, "right producer"), left.span.start, right.span.start, right.span.end),
     "original marked scalar producing equation");
-  const lc = required(current.native(left), "cadence current"), rc = required(current.native(right), "coordinator current");
-  const lq = required(current.classify(lc), "cadence current interface"),
-    rq = required(current.classify(rc), "coordinator current interface");
+  const lc = required(current.native(left), "left current"), rc = required(current.native(right), "right current");
+  const lq = required(current.classify(lc), "left current interface"),
+    rq = required(current.classify(rc), "right current interface");
   // Observe the original pure interface before invoking either constructor.
   const pure = current.compose(production, state, lq, rq, left.span.start, right.span.start, right.span.end);
   const projection = pure && current.project(production, state, pure, left.span.start, right.span.end);
@@ -520,7 +522,7 @@ it.each([
   if (reading === "cadence") expect(ordinary.synsem.head.schedule?.frequency).toBe(1);
   if (reading === "measured-event")
     expect(ordinary.synsem.head.schedule).toMatchObject({ when: ["ACM"], offset: 30 });
-  expect(ordinary.synsem.head.schedule).toStrictEqual(left.synsem.head.schedule);
+  expect(ordinary.synsem.head.schedule).toStrictEqual(head.synsem.head.schedule);
   expect(ordinary.synsem.cont.coordinationMarker).toBe(marker);
   expect(ordinary.synsem.cont.utterance?.pending).toBeUndefined();
   const observed = required(receiver.classify(context, ordinary, 0), "original marked scalar receiver");

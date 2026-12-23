@@ -1596,20 +1596,44 @@ function withEventTail(source: ScalarUnificationConstraint, eventTail: EventTail
   return { ...source, eventTail, key, countFreeKey: key };
 }
 
+function markedEventTail(rule: HpsgConstructionSelection["construction"],
+  left: EventTail, right: EventTail): EventTail | undefined {
+  if (rule.kind !== "head-marker" || rule.operation !== "unify") return;
+  if (rule.headSide === "left" && left === "whole" && right === "conjunction") return "left-of-conjunction";
+  if (rule.headSide === "right" && left === "conjunction" && right === "whole") return "right-of-conjunction";
+}
+
+/** Read the same head-marker construction back from the original sign.
+ * Only the connector may lie outside the unowned Event cover. */
+function originalMarkedEventTail(sign: HpsgSign, context?: HpsgClauseContext): EventTail | undefined {
+  const marker = sign.synsem.cont.coordinationMarker, range = marker?.sourceRange, rule = sign.construction;
+  if (!context || marker?.coordination !== "conjunction" || !range || !sign.synsem.cont.eventSelections?.length ||
+      rule?.kind !== "head-marker") return;
+  if (rule.rightType === "connector-sign" && range.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+    const split = exactSourceTokenIndex(context.tokens, "starts", range.start) - sign.span.start;
+    if (split > 0 && split < sign.tokens.length && fullUnownedEventTail(sign, context, 0, split))
+      return markedEventTail(rule, "whole", "conjunction");
+  } else if (rule.leftType === "connector-sign" && range.start === sign.tokens[0].sourceStart) {
+    const split = exactSourceTokenIndex(context.tokens, "ends", range.end) + 1 - sign.span.start;
+    if (split > 0 && split < sign.tokens.length && fullUnownedEventTail(sign, context, split))
+      return markedEventTail(rule, "conjunction", "whole");
+  }
+}
+
 /** No other constituent may ride on an Event by inheriting one trait.
  * Every token of the operand belongs to the original adjacent Event(s). */
-function fullUnownedEventTail(sign: HpsgSign, context?: HpsgClauseContext): boolean {
+function fullUnownedEventTail(sign: HpsgSign, context?: HpsgClauseContext, start = 0, end = sign.tokens.length): boolean {
   const events = sign.synsem.cont.eventSelections;
   if (!events?.length) return false;
-  let nextStart = sign.tokens[0].sourceStart;
+  let nextStart = sign.tokens[start].sourceStart;
   for (let i = 0; i < events.length; i++) {
     const event = events[i];
     if (event.owner || event.condition || event.initialActivity || event.kind !== "complement" ||
         event.source.start !== nextStart) return false;
-    if (i === events.length - 1) return event.source.end === sign.tokens[sign.tokens.length - 1].sourceEnd;
+    if (i === events.length - 1) return event.source.end === sign.tokens[end - 1].sourceEnd;
     if (!context) return false;
     const endToken = exactSourceTokenIndex(context.tokens, "ends", event.source.end);
-    if (endToken < sign.span.start || endToken + 1 >= sign.span.end) return false;
+    if (endToken < sign.span.start + start || endToken + 1 >= sign.span.start + end) return false;
     nextStart = context.tokens[endToken + 1].sourceStart;
   }
   return false;
@@ -4365,8 +4389,11 @@ function readScalarConstraint(sign: HpsgSign, guarded: boolean, context?: HpsgCl
       !head.method && !head.dose && !head.schedule && !action) result = clockSourceRole(result, "link");
   if (requiredUnresolvedPoint) return withLocalUnresolvedPoint(result, "required", requiredUnresolvedPoint);
   if (requiresEventTail) return withEventTail(result, "required");
-  if (!action && !site && !head.dose && !head.route && !valence.prn && !cont.coordinationMarker &&
-      fullUnownedEventTail(sign, context)) {
+  const eventOperand = !action && !site && !head.dose && !head.route && !valence.prn;
+  if (eventOperand && cont.coordinationMarker) {
+    const tail = originalMarkedEventTail(sign, context);
+    if (tail) result = withEventTail(result, tail);
+  } else if (eventOperand && fullUnownedEventTail(sign, context)) {
     result = withEventTail(result, "whole");
     const activity = scalarActivityTime(sign.synsem);
     if (activity && singleMeasuredEventDaughter(activity)) {
@@ -7829,11 +7856,9 @@ function composeScalarConstraintFields(
     if (a === "whole" && b === "whole" || operation === "unify" && construction.kind === "generic" &&
         (a === "left-of-conjunction" && b === "whole" || a === "whole" && b === "right-of-conjunction"))
       result = withEventTail(result, "whole");
-    else if (operation === "unify" && construction.kind === "head-marker") {
-      if (construction.headSide === "left" && a === "whole" && b === "conjunction")
-        result = withEventTail(result, "left-of-conjunction");
-      else if (construction.headSide === "right" && a === "conjunction" && b === "whole")
-        result = withEventTail(result, "right-of-conjunction");
+    else if (a && b) {
+      const tail = markedEventTail(construction, a, b);
+      if (tail) result = withEventTail(result, tail);
     }
   }
   if (frontedProhibition || right.closedInstructionAdjunct) {
