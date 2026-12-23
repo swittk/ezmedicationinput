@@ -7,10 +7,11 @@ import {actionGrammar} from "./grammar/action";
 import {temporalGrammar} from "./grammar/temporal";
 import {programGrammar} from "./grammar/program";
 import {coordinationGrammar} from "./grammar/coordination";
+import {preparationGrammar} from "./grammar/preparation";
 import {procedureGrammar} from "./grammar/procedure";
 import {directiveScopeGrammar} from "./grammar/directive-scope";
 
-export const families: readonly GrammarFamily[] = [procedureGrammar,actionGrammar,directiveScopeGrammar,temporalGrammar,coordinationGrammar,programGrammar];
+export const families: readonly GrammarFamily[] = [preparationGrammar,procedureGrammar,actionGrammar,directiveScopeGrammar,temporalGrammar,coordinationGrammar,programGrammar];
 export function install(families: readonly GrammarFamily[], roots?:Grammar["lexicalPorts"]) {
   const lexicalPorts: Array<Grammar["lexicalPorts"][number]> = [];
   const phraseRules: Array<Grammar["phraseRules"][number]> = [];

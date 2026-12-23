@@ -21,6 +21,7 @@ export const selectQuantity=binary({id:"action.selected-quantity",left:openPort,
     // into medication time. A still-unresolved temporal slot is separate.
     if(!prep && !repeat && !signed && o.carrier?.synsem.head.schedule?.attachmentClass==="procedure")return;
     const role=prep && def.argumentParser==="mix-substance"?R.Theme:n.argument.role;
+    if(prep && role===R.Theme && a.frame.args.some(x=>x.role===role))return; // one selected Theme; a measured named NP is a single daughter
     const {action,selected}=discharge(o,n,role),frame=action.frame;
     const d:HpsgDoseFeature={...n.dose!,attachmentClass:prep||signed||repeat?"procedure":"administration",
       actionBinding:{frame,argument:selected,...(prep?{preparation:role===R.Theme?"theme" as const:"amount" as const}:{})}};

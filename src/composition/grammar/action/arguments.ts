@@ -1,4 +1,5 @@
 import {medicationInstructionActionTypedWithholdingTarget} from "../../../instruction-action-terminology";
+import {measuredNominalRules} from "./measured-nominal";
 import {binary,is} from "../../kernel";
 import {clinicalActionPort,nominalPort,governorPort,articlePort,perDosePort,type Source} from "./terms";
 import {openPort,quantity,anatomy,discharge} from "./discharge";
@@ -8,6 +9,7 @@ function cover(a:Source,b:Source):Source {
   return {...b,first:a.first,range,text:a.input.slice(range.start,range.end)};
 }
 export const nominalRules=[
+  ...measuredNominalRules,
   binary({id:"action.quantity-prefix",left:perDosePort,right:nominalPort,out:nominalPort,rightRequires:[is(quantity,true)],
     apply:({value:l},{value:n})=>!n.governor?{...n,source:cover(l,n.source),governor:l}:undefined}),
   binary({id:"action.nominal-determiner",left:articlePort,right:nominalPort,out:nominalPort,rightRequires:[is(quantity,false)],

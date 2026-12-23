@@ -10,10 +10,10 @@ import { getRouteMeaning } from "../../../lexer/meaning";
 import { registeredMethodFeature } from "../../../hpsg/method-lexicon";
 import { registerActionLexicalValence, registerIntrinsicActionDirective } from "../../../hpsg/action-binding";
 import {quantityNominalsAt} from "./quantity-source";
-import { INSTRUCTION_NOMINAL_ARTICLES, isPerDoseMarker, normalizeTokenLower } from "../../../hpsg/lexical-classes";
+import { DOSE_PARTITIVE_CONNECTORS, INSTRUCTION_NOMINAL_ARTICLES, isPerDoseMarker, normalizeTokenLower } from "../../../hpsg/lexical-classes";
 import type { CompositionSourceContext } from "../../source-context";
 import {lexeme,type Lexeme} from "../../kernel";
-import { headPort, nominalPort, governorPort, perDosePort, articlePort, routePort, type Source, type LexicalHead, type LocalNominal } from "./terms";
+import { headPort, nominalPort, governorPort, perDosePort, partitivePort, articlePort, routePort, type Source, type LexicalHead, type LocalNominal } from "./terms";
 
 /** Input boundary: every positive reading of each registered surface at
  * a given position. No chart, prior Action frame, previous article list,
@@ -75,6 +75,7 @@ export function actionLexicalReceipts(ctx:CompositionSourceContext) {
     anatomicalNominalsAt(ctx,i,src,out);
     const source=src("lexical-function",i,i+1);
     if(isPerDoseMarker(lower))out.push(lexeme(perDosePort,i,i+1,source,source));
+    if(DOSE_PARTITIVE_CONNECTORS.has(lower))out.push(lexeme(partitivePort,i,i+1,source,source));
     if(INSTRUCTION_NOMINAL_ARTICLES.has(lower))out.push(lexeme(articlePort,i,i+1,source,source));
     else if(BODY_SITE_SOURCE_LEAD_PREFIXES.indexOf(lower)>=0) out.push(lexeme(articlePort,i,i+1,{...source,requiresAnatomy:true as const},source));
     for(const relation of resolveActionRelationSurfaceCandidates(lower))

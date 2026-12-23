@@ -36,5 +36,6 @@ export const nominalPort=port<LocalNominal>("action.nominal",v=>[v.source.first,
 export const governorPort=port<Governor>("action.argument-governor",v=>[v.source.first,v.source.last,v.relation]);
 export const perDosePort=port<Source>("action.amount-marker",v=>[v.first,v.last]);
 export const articlePort=port<Source & {readonly requiresAnatomy?:true}>("action.nominal-article",v=>[v.first,v.last,!!v.requiresAnatomy]);
+export const partitivePort=port<Source>("action.quantity-partitive",v=>[v.first,v.last]);
 export const routePort=port<{source:Source;route:HpsgRouteFeature}>("action.route",v=>[v.source.first,v.source.last,v.route.code]);
-export const actionLexicalPorts=[headPort,nominalPort,governorPort,perDosePort,articlePort,routePort];
+export const actionLexicalPorts=[headPort,nominalPort,governorPort,perDosePort,partitivePort,articlePort,routePort];
