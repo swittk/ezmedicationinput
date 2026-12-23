@@ -4733,8 +4733,9 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
     // A bare contact length is an internal part of its Action, not an
     // independent course boundary. It can still select its recurrence and
     // outer course. Only the original finite duration/activity slot or the
-    // actual relational For daughter closes this nominal directly.
-    (duration.relation === AdviceRelation.For || selectedLexicalActionDefinition(frame)?.argumentParser === "duration-activity") &&
+    // original governed Duration closes this nominal directly. Its relation
+    // remains on that argument (an offset is never an elapsed course).
+    (duration.relation !== undefined || selectedLexicalActionDefinition(frame)?.argumentParser === "duration-activity") &&
     frame.args.every((arg, index) => index === 0 || withTime && isCadenceArgument(arg));
   const direct = elapsed || procedureObjectHead(frame) &&
     frame.args.every(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Manner ||
