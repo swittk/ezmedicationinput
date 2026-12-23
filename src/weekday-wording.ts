@@ -1,6 +1,7 @@
-import { localizedValue } from "./localization";
+import { composeLocalizedRecords, localizedValue } from "./localization";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
 import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
+import { joinLocalizedTokens } from "./locale-realization";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 
 const WEEKDAY_ARGUMENTS = new Map<string, { day: string; labels: Record<string, string> }>();
@@ -28,6 +29,24 @@ export function weekdayListLabels(days: readonly string[]): Record<string, strin
     th.push(THAI_COURSE.weekdayName(day));
   }
   return { en: ENGLISH_COURSE.joinList(en), th: THAI_COURSE.joinList(th) };
+}
+
+/** Wording for already selected weekday alternatives. Never render a
+ * disjunction by reparsing its source or by joining it as a list of days. */
+export function weekdayChoiceLabels(groups: readonly (readonly string[])[], connectors?: readonly string[]) {
+  if (groups.length < 2) return;
+  const words: Record<string, Record<string, string>> = lexicalClasses.actionCoordinationConnectorI18n;
+  const records: Record<string, string>[] = [];
+  for (let i = 0; i < groups.length; i++) {
+    const group = groups[i];
+    if (!group.length || group.some(day => !Object.prototype.hasOwnProperty.call(ENGLISH_DAY_NAMES, day))) return;
+    if (i) {
+      const marker = connectors?.[i - 1] ?? "or";
+      records.push({ en: marker, ...words[marker] });
+    }
+    records.push(weekdayListLabels(group));
+  }
+  return composeLocalizedRecords(records, (words, locale) => joinLocalizedTokens(locale, words));
 }
 
 /** Realize an already selected weekday Time through the existing locale labels. */

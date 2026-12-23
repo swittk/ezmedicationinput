@@ -21,7 +21,7 @@ import { EvidenceHistory, evidenceHistory, evidenceLength, evidenceAt, routeMemb
 import { materialize, phaseArray, foldPhaseRow, canonicalSource, completeCoverage, nativeSourceMeaning, joinedTokens, joinedCoverage, SourceCursor,
   JoinedVector, JoinedCoverage, ascendingCoverage, recordAscendingCoverage, originalTokens, originalOrderedCoverage, motherSources, sourceFirst, sourceLast, type PhaseList, type SourceVector } from "./source-history";
 import { completeConditionInput, conditionInputToken, conditionInputCoverage, type HpsgConditionInput } from "./condition-input";
-import { weekdayListLabels } from "../weekday-wording";
+import { weekdayChoiceLabels } from "../weekday-wording";
 import { NativePortIndex, nativeDaughterPorts, observedOwners,
   type NativeDaughterObserver, type NativePortClass, type NativeObservedPort } from "./native-relation-admission";
 import { wholeMedicationNominal, completeWithholdingSign, selectsWithholdingTime, withholdingSenseOwner, originalMixedWithholdingCalendar, publishWithholdingCalendarOccurrence, withholdingCalendarOccurrence } from "./withholding-source";
@@ -57,13 +57,12 @@ import { isExplicitlyUndosedTest, briefPhysicalRetentionDuration, resolveMedicat
 import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, intrinsicElapsedPoint, refineSingleDayDefault, RELATIVE_ADMINISTRATION_POINT_RULE } from "./duration-valence";
 import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction, lookupBodySiteDefinition, resolveBodySiteLexemeMeaning } from "../body-site-grammar";
-import { composeLocalizedRecords } from "../localization";
-import { cadenceArgumentLabels, joinLocalizedTokens, matchesCadenceArgument, occurrenceCountLabels } from "../locale-realization";
+import { cadenceArgumentLabels, matchesCadenceArgument, occurrenceCountLabels } from "../locale-realization";
 import { ROUTE_SNOMED, routeAdjunctLabels, normalizeBodySiteKey } from "../maps";
 import { SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../snomed";
 import { registeredBilateralBodySiteDefinition, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { measuredWeekdayPoint, separateClockRestrictions, targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
-import { terminalClockStop, ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
+import { terminalClockStop, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, ROUTE_GOVERNORS, normalizeTokenLower, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
 import {
@@ -5335,14 +5334,6 @@ export function procedureRecurrence(
       ? schedule.sourceRanges[0] : undefined;
 }
 
-/** Locale wording for a choice whose actual weekday daughters and OR
- * were already selected. They are not a conjunction of exclusions. */
-function weekdayChoiceLabels(left: readonly string[], right: readonly string[]) {
-  return composeLocalizedRecords([weekdayListLabels(left),
-    { en: "or", ...ACTION_COORDINATION_CONNECTOR_I18N.or }, weekdayListLabels(right)],
-    (words, locale) => joinLocalizedTokens(locale, words));
-}
-
 function procedureDuration(
   schedule: HpsgScheduleFeature, span: TextRange, text: string, relation?: AdviceArgument["relation"]
 ): AdviceArgument {
@@ -6229,7 +6220,7 @@ function selectedActionCalendarDaughters(
           .map(token => token.original).join(" ");
       const weekdayLabels = alternatives && link && weekdays && constraints?.length === 2 &&
         constraints[0].value.dayOfWeek?.length && constraints[1].value.dayOfWeek?.length
-        ? weekdayChoiceLabels(constraints[0].value.dayOfWeek, constraints[1].value.dayOfWeek) : undefined;
+        ? weekdayChoiceLabels([constraints[0].value.dayOfWeek, constraints[1].value.dayOfWeek]) : undefined;
       const labels = count && occurrenceCountLabels(count);
       const selected: AdviceArgument | undefined = count && labels
         ? { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true, quantity: { value: count },
@@ -11427,7 +11418,7 @@ export function localPreparationSchedule(
     const groups: [string[], string[]] = [[], []];
     for (let i = 0; i < choice.days.length; i++)
       for (const day of choice.days[i].value.dayOfWeek!) groups[i < choice.split ? 0 : 1].push(day);
-    const labels = weekdayChoiceLabels(groups[0], groups[1]);
+    const labels = weekdayChoiceLabels(groups);
     const day: AdviceArgument = { role: AdviceArgumentRole.Time, span,
       text: sourceText(span.start, span.end), authoredPhrase: true, normalized: labels?.en, i18n: labels };
     const source = { start: owner.span.start, end: span.end };

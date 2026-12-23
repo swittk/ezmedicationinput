@@ -289,8 +289,8 @@ it("keeps both original weekday alternatives on the prohibition through normaliz
   }
 });
 
-it("keeps successive measured targets when the first owns an unresolved weekday choice", () => {
-  const s = "Take 1 tablet daily. Do not take 1 tablet daily on Monday or Thursday. Take 2 tablets daily at 20:00.";
+it.each(["", " Do not take 2 tablets on Monday or on Thursday."])("keeps successive measured targets when the first owns an unresolved weekday choice: %s", tail => {
+  const s = "Take 1 tablet daily. Do not take 1 tablet daily on Monday or Thursday. Take 2 tablets daily at 20:00." + tail;
   const original = parseSig(s);
   const reads = [original, ...(["en", "th"] as const).map(locale =>
     parseSig(formatSig(original.meta.canonical.course!, "long", { locale, realizationMode: "normalized" }), { locale }))];
@@ -304,6 +304,11 @@ it("keeps successive measured targets when the first owns an unresolved weekday 
     expect(warning?.args.some(a => a.role === "time" && /Monday|จันทร์/i.test(a.text) && /Thursday|พฤหัส/i.test(a.text))).toBe(true);
     const nightly = rows.find(row => row.amounts?.[0]?.quantity?.value === 2);
     expect(nightly).toBeDefined();
-    expect(nightly?.syntax?.instructionGraph?.actions.some(a => a.polarity === "negate")).not.toBe(true);
+    const second = nightly?.syntax?.instructionGraph?.actions.find(a => a.polarity === "negate");
+    if (!tail) expect(second).toBeUndefined();
+    else {
+      expect(second?.args.some(a => a.role === "amount" && a.quantity?.value === 2)).toBe(true);
+      expect(second?.args.some(a => a.role === "time" && /Monday|จันทร์/i.test(a.text) && /Thursday|พฤหัส/i.test(a.text))).toBe(true);
+    }
   }
 });

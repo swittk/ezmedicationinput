@@ -63,7 +63,7 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { isMedicationAdministrationMethod, resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localeKeys, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
-import { weekdayListLabels } from "./weekday-wording";
+import { weekdayChoiceLabels, weekdayListLabels } from "./weekday-wording";
 import { measuredParticipantRole, quantityOnlyInstructionArgument } from "./action-complements";
 import { getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
 import { cadenceArgumentLabels, clockDoseSlotLabels, clockIntervalLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, occurrenceCountLabels, recurringEventLabels, registeredTimeArgument } from "./locale-realization";
@@ -1518,8 +1518,20 @@ function timeArgumentsFromParts(
     const bounds = semanticArgumentBounds(parts, start, coordinatedEnd);
     const complete = argumentFromParts(parts, bounds.start, bounds.endExclusive,
       input, AdviceArgumentRole.Time, options);
-    return complete ? [{ ...complete, role: AdviceArgumentRole.Time, relation,
-      span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) }] : undefined;
+    if (!complete) return;
+    const argument = { ...complete, role: AdviceArgumentRole.Time, relation,
+      span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
+    // Only an otherwise opaque Time uses its original selected weekday
+    // daughters. A complete terminology nominal retains its own authority.
+    if (complete.role === AdviceArgumentRole.Time && !complete.i18n && !complete.coding && !complete.conceptId &&
+        !complete.codings?.length && !complete.components?.length && times.length === members.length &&
+        times.every(time => time.role === AdviceArgumentRole.Time && time.relation === AdviceRelation.On &&
+          time.normalized && !time.coding && !time.quantity) &&
+        members.every((member, i) => !i || coordinationConnectorKind(member.connector) === "disjunction")) {
+      const labels = weekdayChoiceLabels(times.map(time => [time.normalized!]), members.slice(1).map(member => member.connector));
+      if (labels) return [{ ...argument, authoredPhrase: true, normalized: labels.en, i18n: labels }];
+    }
+    return [argument];
   }
   return times.length ? times : undefined;
 }
@@ -2893,7 +2905,7 @@ function recurringWeekdayAt(
     const members = argumentCoordinationMembers(parts, start, boundary);
     if (members.length !== days.dayOfWeek.length) return;
     components = [];
-    const records: Record<string, string>[] = [];
+    const connectors: string[] = [];
     for (let i = 0; i < members.length; i++) {
       const member = members[i];
       // One selected weekday per alternative. A mixed range or a
@@ -2902,13 +2914,12 @@ function recurringWeekdayAt(
       if (day?.end !== member.end || day.dayOfWeek.length !== 1 || day.dayOfWeek[0] !== days.dayOfWeek[i]) return;
       if (i) {
         if (coordinationConnectorKind(member.connector) !== "disjunction") return;
-        records.push({ en: member.connector, ...ACTION_COORDINATION_CONNECTOR_I18N[member.connector] });
+        connectors.push(member.connector);
         components.push({ role: "qualifier", text: member.connector });
       }
-      records.push(weekdayListLabels([days.dayOfWeek[i]]));
       components.push({ role: "head", text: days.dayOfWeek[i] });
     }
-    const choice = composeLocalizedRecords(records, (values, locale) => joinLocalizedTokens(locale, values));
+    const choice = weekdayChoiceLabels(days.dayOfWeek.map(day => [day]), connectors);
     if (!choice) return;
     names = choice;
   }
