@@ -1,3 +1,4 @@
+import {cycleSourceAgreement} from "./canonical/modifier-source";
 import { FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
 export { doseUnitUsesTargetScope } from "./body-site-selection";
 import { productMethodRealizations, productStrength } from "./hpsg/lexical-classes.json";
@@ -1126,14 +1127,15 @@ export function formatNativeCanonicalClause(
     const dayOneSource = dayOne.sourceText;
     const dayOneText = dayOne.text;
     const retainedQualifier = cycle.sourceText.trim();
-    const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
+    const localAgreement = cycleSourceAgreement(cycle);
+    const sourceQualifier = (localAgreement ?? clause.sourceProjectionVerified) === false ? "" : retainedQualifier;
     const alreadyRealized = style === "long" && sourceQualifier &&
       clause.additionalInstructions?.some(instruction => instruction.text?.trim() === sourceQualifier);
     if (namedTiming || dayOneText || !alreadyRealized) {
       // Current typed cycle fields own display after a source disagreement.
       // Keep their old wording in source, including a duplicate advice entry,
       // but do not replay that entry alongside the edited cycle.
-      const dropCycle = (namedTiming || clause.sourceProjectionVerified === false) && retainedQualifier;
+      const dropCycle = (namedTiming || !sourceQualifier) && retainedQualifier;
       const dropDefinition = dayOneText && dayOneSource;
       const instructions = dropCycle || dropDefinition ? clause.additionalInstructions?.filter(instruction => {
         const text = instruction.text?.trim();
@@ -1150,7 +1152,7 @@ export function formatNativeCanonicalClause(
         if (namedTiming && named) {
           const label = localizedValue(named.i18n, localization?.locale ?? "en") ?? named.display;
           qualifier = namedTiming(label, days, cycle.startDay, cycle.maxTreatmentDays);
-          const extra = qualifier && retainedNamedCycleText(cycle, named, days);
+          const extra = qualifier && localAgreement !== false && retainedNamedCycleText(cycle, named, days);
           if (extra) qualifier += "; " + extra;
           if (qualifier && (cycle.periodDays !== undefined || cycle.cycles !== undefined || cycle.anchor))
             qualifier += "; " + words.unresolvedCycleTiming("", cycle.periodDays, cycle.cycles, cycle.anchor);

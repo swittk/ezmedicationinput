@@ -146,7 +146,8 @@ export function getCycleDayConstraint(dosage: FhirDosage | FhirR6Dosage): Canoni
     ...(cycles !== undefined ? { cycles } : {}),
     ...(anchor !== undefined ? { anchor } : {}),
     reason: child("reason")?.valueCode ?? "unresolved-cycle-eligibility",
-    sourceText: child("source")?.valueString ?? ""
+    sourceText: child("source")?.valueString ?? "",
+    ...(child("sourceBaseline")?.valueString!==undefined ? {sourceBaseline:child("sourceBaseline")!.valueString} : {})
   };
 }
 
@@ -170,7 +171,8 @@ export function cycleDayConstraintExtension(
       ...(constraint.cycles !== undefined ? [{ url: "cycles", valueInteger: constraint.cycles }] : []),
       ...(constraint.anchor !== undefined ? [{ url: "anchor", valueString: constraint.anchor }] : []),
       { url: "reason", valueCode: constraint.reason },
-      { url: "source", valueString: constraint.sourceText }
+      { url: "source", valueString: constraint.sourceText },
+      ...(constraint.sourceBaseline!==undefined ? [{url:"sourceBaseline",valueString:constraint.sourceBaseline}] : [])
     ]
   };
   if (!previous) return generated;
@@ -202,7 +204,7 @@ export function cycleDayConstraintExtension(
     const annotationOnly = (child.url === "periodDays" || child.url === "cycles" ||
       child.url === "startDay" || child.url === "maxTreatmentDays") && child.valueInteger === undefined ||
       (child.url === "cycleConcept" || child.url === "dayOneEvent") && child.valueCoding === undefined ||
-      (child.url === "anchor" || child.url === "source" || child.url === "dayOneSource") && child.valueString === undefined ||
+      (child.url === "anchor" || child.url === "source" || child.url === "dayOneSource" || child.url === "sourceBaseline") && child.valueString === undefined ||
       child.url === "reason" && child.valueCode === undefined;
     if (child.url === "day" && typeof child.valueInteger !== "number" ||
         annotationOnly && (child.url === "source" && !constraint.sourceText ||
@@ -211,7 +213,7 @@ export function cycleDayConstraintExtension(
       children.push(child); continue;
     }
     if (child.url !== "day" && child.url !== "periodDays" && child.url !== "cycles" &&
-        child.url !== "anchor" && child.url !== "reason" && child.url !== "source" &&
+        child.url !== "anchor" && child.url !== "reason" && child.url !== "source" && child.url !== "sourceBaseline" &&
         child.url !== "cycleConcept" && child.url !== "startDay" && child.url !== "maxTreatmentDays" &&
         child.url !== "dayOneEvent" && child.url !== "dayOneSource") {
       children.push(child); continue;

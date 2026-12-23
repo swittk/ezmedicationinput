@@ -2112,6 +2112,8 @@ export interface CanonicalCycleDayConstraint {
   anchor?: string;
   reason: string;
   sourceText: string;
+  /** Edit-sensitive receipt for this selected local modifier, not for the dose. */
+  sourceBaseline?: string;
 }
 
 export interface CanonicalScheduleExpr {

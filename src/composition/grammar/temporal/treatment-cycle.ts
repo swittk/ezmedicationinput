@@ -1,4 +1,5 @@
 import {occurrenceSource} from "../../domain";
+import {selectedAnchoredCycle} from "./anchored-cycle";
 import {boundedPort,deriveUnary,deriveBinary,disjointUnion,fromLeft,fromRight,literal,oneOf,slot,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
 import type {GrammarFamily} from "../../family";
@@ -25,7 +26,7 @@ type Replay=CycleArguments&{head:Source};
 const stated=oneOf(false,true),statedLayout={stated};
 const args=boundedPort<{period:boolean;count:boolean},CycleArguments>("course.replay-arguments",{period:stated,count:stated});
 const statedReplay=boundedPort<{},Replay>("course.interval-defined-replay",{}),closedWindow=boundedPort<{}, {on:Fixed;off?:Fixed;replay:Replay}>("course.original-windows",{});
-const closedCycle=boundedPort<{},TimeValue>("course.closed-repeating-window",{}),cycleEnd=boundedPort<{},TimeValue>("course.repeated-program-end",{});
+const closedCycle=boundedPort<{},TimeValue>("course.closed-repeating-window",{}),scopedWindow=boundedPort<{},TimeValue>("course.scoped-window",{}),cycleEnd=boundedPort<{},TimeValue>("course.repeated-program-end",{});
 const fixed=boundedPort<{},Fixed>("course.fixed-whole-civil-duration",{}),pause=boundedPort<{},LexicalHead>("course.pause-head",{}),
  replay=boundedPort<{},LexicalHead>("course.replay-head",{}),rest=boundedPort<{},Fixed>("course.rest-interval",{}),
  afterPause=boundedPort<{},Fixed>("course.local-rest",{}),invoke=boundedPort<{stated:boolean},Replay>("course.replay",statedLayout),afterSeparator=boundedPort<{stated:boolean},Replay>("course.local-replay",statedLayout),
@@ -80,14 +81,17 @@ export function treatmentCycleFamily(
   // A whole-course recurrence is not a local timing modifier. Attach to the
   // actual selected measured regimen, not across an unrelated sibling or OR;
   // branch-local and conjunctively shared cycles need their own ownership proof.
-  deriveUnary({id:"course.complete-window",input:closedCycle,out:cycleEnd,assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
-  deriveBinary({id:"course.terminal-window",left:closedCycle,right:punctuationPort,out:cycleEnd,rightRequires:[is(slot(punctuationPort,"kind"),"sentence")],
+  deriveUnary({id:"course.attached-window",input:closedCycle,out:scopedWindow,assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
+  deriveBinary({id:"course.marked-qualification",left:punctuationPort,right:closedCycle,out:scopedWindow,leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma")],
+   assign:{},selectedInputs:"right",realize:(_f,_p,c)=>c.value}),
+  deriveUnary({id:"course.complete-window",input:scopedWindow,out:cycleEnd,assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
+  deriveBinary({id:"course.terminal-window",left:scopedWindow,right:punctuationPort,out:cycleEnd,rightRequires:[is(slot(punctuationPort,"kind"),"sentence")],
    assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveBinary({id:"course.repeat-positive-regimen",left:positiveMeasuredTerm,right:cycleEnd,out:completedUtterance,atStart:true,atEnd:true,
    leftRequires:[is(slot(positiveMeasuredTerm,"plural"),false)],assign:{},selectedInputs:"both",realize:(_f,p,c)=>{
    const group=p.value,m=group.members[0],old=m.synsem.head.schedule,cycle=c.value.schedule;
    const conflicted=old?.duration!==undefined&&(old.duration!==cycle.duration||old.durationUnit!==cycle.durationUnit||old.durationMax!==undefined);
-   const schedule=conflicted?{...old,unresolvedCalendar:c.value.range}:{...old,...cycle,
+   const schedule=conflicted?{...old,unresolvedCalendar:c.value.range}:old?.boundsStart&&cycle.repeatCycle?selectedAnchoredCycle(old,cycle,c.value.range,c.value.lexicalSource!.text):{...old,...cycle,
     sourceRanges:[...old?.sourceRanges??[],...cycle.sourceRanges??[c.value.range]]};
    const owned=realizeOwnedTime(m,c.value,occurrenceSource(m.administration!),"administration",schedule);
    return {key:[group,owned],members:[{...owned,tokenSpans:[{start:p.start,end:c.end}]}],links:[]};}}),

@@ -198,9 +198,16 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
   return result;
 }
 
+// Stock clinical notes and editable unresolved source may mix these two
+// terminologies. Both packs license the same original terms; external packs
+// retain their own declared vocabulary.
+const stockCycle:TreatmentCycleLexicon={countNouns:[["cycle"],["cycles"],["รอบ"]],
+ programInstruction:[["perform","this","schedule"],["perform","this","regimen"],["ใช้","แผนการ","ใช้","ยา","นี้"]],
+ intervalHeads:[["cycle","interval:"],["cycle","interval"],["ระยะ","รอบ","การ","ใช้","ยา",":"]],
+ countIntroducers:[["รวม"],["จำนวน"]],selfReference:[["this","schedule"],["this","regimen"],["this","course"],["แผนการ","ใช้","ยา","นี้"]],
+ inclusiveCountTails:[["total"],["total",",","including","the","first","cycle"],["นับ","รวม","รอบ","แรก"]]};
 registerMedicationLexerLocalePack({
-  locale: "en",treatmentCycle:{countNouns:[["cycle"],["cycles"]],programInstruction:[["perform","this","schedule"],["perform","this","regimen"]],intervalHeads:[["cycle","interval:"],["cycle","interval"]],selfReference:[["this","schedule"],["this","regimen"],["this","course"]],
-   inclusiveCountTails:[["total"],["total",",","including","the","first","cycle"]]},periodMultipliers:[
+  locale: "en",treatmentCycle:stockCycle,periodMultipliers:[
     ...lexicalSource.alternateIntervalQuantities.map(w=>({words:[w],scope:"governed" as const,multiplier:2})),
     ...lexicalSource.alternateIntervalLeads.map(w=>({words:[w],scope:"standalone" as const,multiplier:2}))
   ], monthlyCalendar:{
@@ -210,8 +217,7 @@ registerMedicationLexerLocalePack({
 });
 
 registerMedicationLexerLocalePack({
-  locale: "th",treatmentCycle:{countNouns:[["รอบ"]],programInstruction:[["ใช้","แผนการ","ใช้","ยา","นี้"]],intervalHeads:[["ระยะ","รอบ","การ","ใช้","ยา",":"]],countIntroducers:[["รวม"],["จำนวน"]],selfReference:[["แผนการ","ใช้ยา","นี้"]],
-   inclusiveCountTails:[["นับ","รวม","รอบ","แรก"]]},monthlyCalendar:{
+  locale: "th",treatmentCycle:stockCycle,monthlyCalendar:{
     dayHeads:[["วัน","ที่"],["วันที่"]],monthFrames:[["ของ","ทุกเดือน"],["ทุกเดือน"],["ของ","แต่ละ","เดือน"]],
     postOrdinalMarker:[["ครั้ง","ที่"]],postLast:[["สุดท้าย"]]
   },
