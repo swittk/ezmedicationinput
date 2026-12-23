@@ -69,3 +69,18 @@ it("treats a primitive witness as unavailable after any real union, not an indep
  const duplicated=grammar.parse(2,[one,lexicalFact(a,1,2,{},t,"A")],undefined,t);expect(duplicated.at(v,0,2)).toHaveLength(0);
  expect(()=>disjointUnion({id:"no-roles",port:v,originalOnly:["x","y","point"],selectedInputs:"left",realize:(_f,l)=>l.value})).toThrow();
 });
+it("can exclude one joint finite reading without creating endpoint or incidence evidence",()=>{
+ const layout={flag:oneOf(false,true)},a=boundedPort<{flag:boolean},string>("pair.a",layout,{lexical:"unit"}),b=boundedPort<{flag:boolean},string>("pair.b",layout,{lexical:"unit"}),c=p("pair.out");
+ const spec={id:"pair.without-both",left:a,right:b,out:c,assign:{t:literal("unit")},selectedInputs:"both" as const,realize:()=>"pair"};
+ const r=deriveBinary({...spec,excludes:{left:{flag:false},right:{flag:false}}}),grammar={phraseRules:[r],lexicalPorts:[a,b]};
+ expect(checkBoundedGrammar(grammar).rows[0].finiteExclusionSteps).toBe(2);
+ const parser=compileBoundedGrammar(grammar);
+ for(const x of [false,true])for(const y of [false,true]){
+   const chart=parser.parse(2,[lexicalFact(a,0,1,{flag:x},{},"a"),lexicalFact(b,1,2,{flag:y},{},"b")],[c]);
+   expect(!!chart.best(c)).toBe(x||y);
+ }
+ expect(()=>deriveBinary({...spec,excludes:{left:{flag:"not-registered" as never},right:{flag:false}}})).toThrow(/finite slot/);
+ const unbound=p("pair.unbound","span");
+ const unproved=deriveBinary({id:"pair.unproved",left:unbound,right:unbound,out:c,excludes:{left:{t:"unit"},right:{t:"unit"}},assign:{t:literal("unit")},selectedInputs:"none",realize:()=>""});
+ expect(checkBoundedGrammar({lexicalPorts:[unbound],phraseRules:[unproved]}).supported).toBe(false);
+});

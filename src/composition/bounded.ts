@@ -22,7 +22,7 @@ import {isVocabulary,opaqueCoverageSource} from "./vocabulary";
 export { lexicalVocabulary,tokenRunSuffix,endingSource,functionalSource,functionalTokenSource,tokenText,type VocabularyMatch } from "./vocabulary";
 export { oneOf,original,tokenOccurrence,observedScalar };
 type Any=any;type P=Port<Any,Any>;type RecordValue=Record<string,Any>;
-const comparisonCosts=new WeakMap<object,number>();
+const comparisonCosts=new WeakMap<object,number>(),finiteExclusionCosts=new WeakMap<object,number>();
 const slotNames=new WeakMap<object,string>(),eq=new WeakSet<object>(),assignmentInfo=new WeakMap<object,Record<string,Ref>>(),slots=new WeakMap<P,Map<string,Field<Any>>>();
 export function boundedPort<I extends object,R>(id:string,layout:{readonly [K in keyof Required<I>]:Domain},options?:{lexical:LexicalExtent}):Port<I,R>{
  const names=Object.keys(layout),fields:Record<string,true>={};for(const key of names)fields[key]=true;
@@ -101,18 +101,28 @@ export function pairedSeries<I extends object,O extends object,IR,OR,A,M,T exten
  const rule=deriveUnary({id:d.id,input:d.boxes.opening,out:d.out,assign:d.assign,selectedInputs:"none",realize:()=>{throw Error("Selected series requires its original paired demand");}});
  pairedRelations.set(rule,Object.freeze({boxes:d.boxes,stem:d.stem,link:d.link,reverse:d.boxes.closing,stemKey:d.key,value:d.kind,realize:d.realize as any}));return rule;
 }
+/** A closed finite cooccurrence restriction. It can only remove an otherwise
+ * admitted pair; it offers no endpoint, key, cardinality or reachability proof. */
+type FinitePattern<T> = Partial<{readonly [K in keyof T]:Extract<T[K],Literal>}>;
+function matchesFinite(p:P,pattern:object){
+ const entries=Object.keys(pattern).map(k=>[k,(pattern as RecordValue)[k]] as const),layout=shapes.get(p)!.layout;
+ if(!entries.length)throw TypeError("A cooccurrence restriction needs both daughters");
+ for(const [k,v] of entries){const d=layout[k];if(d?.kind!=="finite"||d.values.indexOf(v)<0)throw TypeError("Cooccurrence needs an original finite slot on "+p.id+"."+k);}
+ return (f:RecordValue)=>{for(const [k,v] of entries)if(f[k]!==v)return false;return true;};
+}
 export function deriveBinary<L extends object,R extends object,O extends object,LR,RR,OR>(d:Omit<Binary<L,R,O,LR,RR,OR>,"apply"|"index"|"selectedInputs">&{selectedInputs:import("./kernel/selected-result").SelectedInputs;assign:Assign<O>;
  /** A fixed scalar comparison narrows admission. It is NOT an equality
   * posting key and supplies no density, span or work evidence to the compiler. */
- atMost?:OrderPlan;compatibleOperandsOf?:RegisteredRule}){
+ excludes?:{readonly left:FinitePattern<L>;readonly right:FinitePattern<R>};atMost?:OrderPlan;compatibleOperandsOf?:RegisteredRule}){
+ const blocked=d.excludes&&{l:matchesFinite(d.left,d.excludes.left),r:matchesFinite(d.right,d.excludes.right)};
  const project=assignments(d.out,[d.left,d.right],d.assign,[d.leftRequires,d.rightRequires]),checks=orderPlan(d.left,d.right,d.atMost);
  const license=d.compatibleOperandsOf,ks=license&&disjointUnions.get(license);
  if(license&&(!ks||ks.some(k=>[d.left,d.right].some(p=>{
    const x=shapes.get(p)?.layout[k];return x?.kind!=="finite"||x.values.some(v=>v!==true&&v!==false);
  }))))throw TypeError("Operand license requires the original disjoint role facets");
  const rule=trusted(binary({...d,leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
-   apply:(a,b)=>ks&&!supportsDisjoint(ks,a.value as RecordValue,b.value as RecordValue)||checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
- if(checks)comparisonCosts.set(rule,checks.steps);if(ks){supportLicenses.set(rule,license!);indexedSupports.set(rule,ks);}return rule;
+   apply:(a,b)=>blocked&&blocked.l(a.value)&&blocked.r(b.value)||ks&&!supportsDisjoint(ks,a.value as RecordValue,b.value as RecordValue)||checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
+ if(blocked)finiteExclusionCosts.set(rule,Object.keys(d.excludes!.left).length+Object.keys(d.excludes!.right).length);if(checks)comparisonCosts.set(rule,checks.steps);if(ks){supportLicenses.set(rule,license!);indexedSupports.set(rule,ks);}return rule;
 }
 
 /** Merge independent, nonempty valences only. Every active field of the
@@ -128,7 +138,7 @@ export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;bo
  if(d.boxes){if(!originalBoxes(d.boxes))throw TypeError("Unregistered physical grouping");boxedUnions.set(rule,d.boxes);}
  Object.freeze(ks);disjointUnions.set(rule,ks);indexedSupports.set(rule,ks);eq.add(rule);return Object.freeze(rule);
 }
-type Row={id:string;issues:string[];series?:{stemWidth:string;stemPerStart:string;linkWidth:string;linkPerStart:string;demandsPerStart:number;demandsPerEnd:number};disjointWork?:{symbolicSafeRows:string;sourceSafeRows?:number;sourceIntervals?:number;sourceSteps?:number;charge:"leftRows+rightRows"};scalarSteps?:number;leftBucket?:string;rightBucket?:string;pairFactor?:string};
+type Row={id:string;issues:string[];series?:{stemWidth:string;stemPerStart:string;linkWidth:string;linkPerStart:string;demandsPerStart:number;demandsPerEnd:number};disjointWork?:{symbolicSafeRows:string;sourceSafeRows?:number;sourceIntervals?:number;sourceSteps?:number;charge:"leftRows+rightRows"};scalarSteps?:number;finiteExclusionSteps?:number;leftBucket?:string;rightBucket?:string;pairFactor?:string};
 /** For n tokens, L distinct supplied original facts and port p with f_p
  * finite configurations and k_p live origin axes, states(p) <=
  * n(n+1)/2 * f_p * max(1,L)^k_p. Each accepted rule is a fixed substitution.
@@ -597,7 +607,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
       issues.push("series requires installed finite-width stems and connectors with certified original posting multiplicity for a bounded source seam");
     else if(!solelyOriginal(pair.stem,selected)||!solelyOriginal(pair.link,empty))issues.push("demanded series must not promote an unanalysed original partition");
     else if(isVocabulary(spec)&&isVocabulary(second)&&spec.perStart!==null&&second.perEnd!==null)row.series={stemWidth:String(sw),stemPerStart:String(sp),linkWidth:String(lw),linkPerStart:String(lp),demandsPerStart:spec.perStart,demandsPerEnd:second.perEnd};
-   } const sc=comparisonCosts.get(r);if(sc!==undefined)row.scalarSteps=sc;
+   } const sc=comparisonCosts.get(r);if(sc!==undefined)row.scalarSteps=sc;const fc=finiteExclusionCosts.get(r);if(fc!==undefined)row.finiteExclusionSteps=fc;
    if(badEnd&&r.fromRegion?.region.ends.length)issues.push(badEnd);
    if(r.fromRegion&&(!genuineRegion(r.fromRegion)||[r.fromRegion.region.boundary,...r.fromRegion.region.enclosures,...r.fromRegion.region.starts].some(p=>!lex.has(p)||!shapes.has(p))))issues.push("scope must derive only from registered original lexical enclosures");
    if(r.fromBoundary&&(!lex.has(r.fromBoundary)||!shapes.has(r.fromBoundary)))issues.push("local start delimiter is not a registered original lexical source");
