@@ -20,7 +20,14 @@ export function publishActionMember(a:ClinicalAction,reading?:"material-instruct
     const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions: [a.frame], instructionDirectives: [a.directive] };
     if (reading==="material-instruction"||reading!=="unmeasured-medication"&&selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
 
-    if(a.selectedMaterial){const instruction=materialInstruction(a,!!a.amount||reading==="unmeasured-medication");valence.instructions=[...valence.instructions??[],instruction];}
+    if(a.selectedMaterial){
+      const instruction=materialInstruction(a,!!a.amount||reading==="unmeasured-medication");
+      // A selected care frame already owns all of its Site, Activity, Time
+      // and Material. A separately coded local qualifier can annotate it;
+      // an uncoded material frame must not replace the whole instruction.
+      if(!valence.instructionOnlyActions)valence.instructions=[...valence.instructions??[],instruction];
+      else if(instruction.coding)valence.instructions=[...valence.instructions??[],{...instruction,frames:valence.instructionOnlyActions,text:a.frame.sourceText}];
+    }
     if (a.repeatAmount) valence.instructionAmounts = [{dose:a.repeatAmount.amount}];
     const head: HpsgSynsem["head"] = {...carried?.head};
     if (a.method && reading!=="material-instruction") head.method = a.method;

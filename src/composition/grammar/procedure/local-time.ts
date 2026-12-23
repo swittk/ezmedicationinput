@@ -18,8 +18,13 @@ export function bindProcedureArguments(m:CompositionMember, args:readonly Advice
     method:a.method?{...a.method,actionOwner:frame}:undefined,site:a.site?{...a.site,actionOwner:frame}:undefined,
     receipts:[...a.receipts??[],...args],localSchedule};
   const frames=[frame];
+  // Rebind any already selected complete instruction to the same newly
+  // refined original care frame. A duration must not discard an independently
+  // coded material, or make a second wording source hide Site or Activity.
+  const instructions=v.instructions?.map(row=>row.frames?.length===1&&row.frames[0]===prior
+    ? {...row,frames,text:frame.sourceText}:row);
+
   return {key:[m,...args],selectedAction:child,sourceRange:range,temporalBoundary:{before:frame,after:frame},
-    synsem:{head:{},valence:{instructionActions:frames,instructionOnlyActions:frames,instructionDirectives:[child.directive],
-      instructions:[{frames,attachment:"independent",text:frame.sourceText,wordingIntent:"selected-action-or-source"}]},
-      cont:{}}};
+    synsem:{head:{},valence:{...v,site:child.site??v.site,instructionActions:frames,instructionOnlyActions:frames,instructionDirectives:[child.directive],instructions},
+      cont:m.synsem.cont}};
 }
