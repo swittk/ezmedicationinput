@@ -1,3 +1,4 @@
+import {catalogSnapshot} from "./catalog-snapshot";
 import {issuedIn} from "./original-source";
 import {compileBoundedGrammar} from "./bounded";
 import type {Grammar,Lexeme} from "./kernel";
@@ -49,20 +50,23 @@ export function install(declarations:readonly GrammarFamily[], roots?:Grammar["l
   return (ctx:CompositionSourceContext)=>{
     const opts=ctx.options;
     if(!opts)return stock(ctx);
-    let cursor=root,changed=false;
+    let cursor=root,resolved:typeof opts|undefined;
     for(const family of configured)for(const key of family.configured!.catalogKeys){
       const ref=opts[key];
       if(ref!==undefined && (ref===null || typeof ref!=="object"))throw TypeError("The configured lexical catalog must be an object: "+key);
-      if(ref!==undefined)changed=true;
-      const id=(ref??absent) as object;
+      const id=ref===undefined?absent:catalogSnapshot(ref);
+      if(ref!==undefined){
+        if(!resolved)resolved={...opts};
+        Object.defineProperty(resolved,key,{value:id,configurable:true,enumerable:true});
+      }
       let next=cursor.byCatalog.get(id);
       if(!next){next={byCatalog:new WeakMap()};cursor.byCatalog.set(id,next);}
       cursor=next;
     }
-    if(!changed)return stock(ctx);
+    if(!resolved)return stock(ctx);
     if(!cursor.parse)cursor.parse=compileInstallation(declarations.map(f=>
-      f.configured?.catalogKeys.some(key=>opts[key]!==undefined)?f.configured.using(opts):f),roots);
-    return cursor.parse(ctx);
+      f.configured?.catalogKeys.some(key=>opts[key]!==undefined)?f.configured.using(resolved!):f),roots);
+    return cursor.parse({...ctx,options:resolved});
   };
 }
 export const recognize = install(families,[completedUtterance]);
