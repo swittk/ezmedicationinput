@@ -2708,8 +2708,13 @@ function elapsedMaterialInstruction(sign: HpsgSign, context: HpsgClauseContext):
     finiteMaterialInstruction(sign, context);
 }
 
+function closedSignedSequencePredecessor(sign: HpsgSign): boolean {
+  return closedScopedInstruction(sign) &&
+    sign.synsem.valence.instructionActions!.every(action => action.polarity === AdvicePolarity.Negate);
+}
 function closedSequenceProcedure(sign: HpsgSign, context: HpsgClauseContext): boolean {
-  return closedIndependentProcedure(sign) || elapsedMaterialInstruction(sign, context);
+  return closedIndependentProcedure(sign) || elapsedMaterialInstruction(sign, context) ||
+    closedSignedSequencePredecessor(sign);
 }
 
 /** An overt AND can mark a complete finite instruction, not the
@@ -24143,7 +24148,8 @@ function frontedSlots(sign: HpsgSign, guarded: boolean, context: HpsgClauseConte
       signedSentencePredecessor(sign, context, context.tokens[sign.span.end]?.sourceStart) ||
       ownedPreparationClock(sign.synsem) && closedLocalProcedureBody(sign, context)) slots |= UtteranceRole.BeforeIndependent;
   if (guarded || independentPreparationWarning(sign)) slots |= UtteranceRole.BeforeConjunction;
-  if (completedSequenceWarning(sign, context)) slots |= UtteranceRole.BeforeSequence;
+  if (completedSequenceWarning(sign, context) || closedSignedSequencePredecessor(sign))
+    slots |= UtteranceRole.BeforeSequence;
   if (frontedPendingCalendar(sign))
     slots |= UtteranceRole.BeforeCalendar | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination;
   if (localWithholdingDirective(sign, true)) slots |= UtteranceRole.BeforeIndependent;
@@ -24789,6 +24795,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterJoin
       if (!recipient && (leadingChoiceScope(sign, context) || localSiteProcedure(sign, context)))
         roles |= UtteranceRole.LeadingChoice;
       if (!recipient) {
+        if (closedSignedSequencePredecessor(sign)) roles |= UtteranceRole.BeforeSequence;
         if (terminalDelimiterOperand(sign)) roles |= UtteranceRole.Terminal;
         if (terminalScheduledPreparation(sign, context)) roles |= UtteranceRole.Terminal | UtteranceRole.BeforeIndependent;
         if (postposedPreparationOperand(sign)) roles |= UtteranceRole.BeforeIndependent;

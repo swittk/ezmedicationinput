@@ -57,6 +57,20 @@ it("keeps the later measured administration and its phase", () => {
   }
 });
 
+it("retains every original guarded member before the independent measured successor", () => {
+  const signed = Array.from({ length: 16 }, (_, i) => i % 2 ? "do not chew" : "do not crush");
+  const source = "If dizzy, " + signed.join(", ") + ", then take 1 capsule at bedtime.";
+  for (const stages of views(source)) {
+    expect(stages).toHaveLength(2);
+    const graph = stages[0].administrations[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual(signed.map((_, i) => i % 2 ? "chew" : "crush"));
+    expect(graph.actions.every(action => action.polarity === "negate")).toBe(true);
+    expect(graph.relations?.filter(edge => edge.kind === "if").map(edge => edge.toActionIndex))
+      .toEqual(Array.from({ length: signed.length }, (_, i) => i));
+    expect(stages[1].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "cap" });
+  }
+});
+
 it("keeps a scheduled dose before an undelimited Thai warning", () => {
   for (const stages of views("กิน 1 เม็ดวันละครั้ง " + thai, "th")) {
     const member = stages[0].administrations[0];

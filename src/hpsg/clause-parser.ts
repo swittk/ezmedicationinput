@@ -14173,6 +14173,74 @@ function localProcedurePhases(context: HpsgClauseContext, starts: LexicalBoundar
   if (!guard) return;
   const start = guardDelimiterEnd(starts, guard);
   const delimiter = start !== guard ? sole(starts[guard], s => s.type === "connector-sign") : undefined;
+  // The predicate may close on a list of separately signed Actions, not
+  // merely a single procedure. Consume their original coordination edges,
+  // then the independent measured succession through the same Utterance.
+  function signedGroupPhase(): HpsgSign | undefined {
+    const actions: HpsgSign[] = [], separators: HpsgSign[] = [];
+    let at = start, sequence: HpsgSign | undefined;
+    while (at < limit) {
+      const member = sole(starts[at], sign => {
+        const frames = sign.synsem.valence.instructionActions, directive = sign.synsem.valence.instructionDirectives?.[0];
+        const frame = frames?.[0];
+        return sign.type === "instruction-sign" && frames?.length === 1 &&
+          sign.synsem.valence.instructionDirectives?.length === 1 && directive?.frame === frame &&
+          !!directive.explicit && !directive.dependent && !directive.complementRelation &&
+          frame?.force === AdviceForce.Warning && frame.polarity === AdvicePolarity.Negate && !frame.modality &&
+          !sign.synsem.head.dose && !sign.synsem.head.schedule && !sign.synsem.head.method &&
+          !sign.synsem.valence.prn && !sign.warnings?.length &&
+          sign.consumedTokenIndices.length === sign.span.end - at && selectedDirectiveClosure(sign).closed;
+      });
+      if (!member) return;
+      actions.push(member);
+      const edge = selectedProcedureLink(starts, member.span.end, limit);
+      if (edge && !edge.synsem.cont.instructionRelationMarkers?.[0]?.implicit) { sequence = edge; break; }
+      const separator = sole(starts[member.span.end], sign => sign.type === "connector-sign" &&
+        !!sign.synsem.cont.coordinationMarker?.coordination &&
+        sign.span.end > member.span.end && sign.span.end < limit);
+      if (!separator) return;
+      separators.push(separator);
+      at = separator.span.end;
+    }
+    if (!sequence || actions.length < 2 || separators.length + 1 !== actions.length) return;
+    const join = (a: HpsgSign, b: HpsgSign) => registeredNativeDaughter(UNIFY_ADJACENT, context, a, b);
+    let list: HpsgSign | undefined = actions[0];
+    for (let i = 1; i < actions.length && list; i++) {
+      const marked = join(separators[i - 1], actions[i]);
+      list = marked && join(list, marked);
+    }
+    if (!list || list.synsem.valence.instructionActions?.length !== actions.length ||
+        !selectedDirectiveClosure(list).closed) return;
+    let scoped: HpsgSign | undefined;
+    for (const { sign: predicate } of starts[0] ?? []) {
+      if (!predicate || predicate.span.end !== guard || !predicate.synsem.valence.instructionCondition?.predicate) continue;
+      const marked = delimiter ? join(predicate, delimiter) : predicate;
+      const candidate = marked && join(marked, list);
+      if (!candidate || !closedScopedInstruction(candidate) || candidate.warnings?.length ||
+          candidate.synsem.valence.instructionActions?.length !== actions.length ||
+          candidate.synsem.valence.instructionConditionAntecedents?.length !== 1 ||
+          candidate.synsem.valence.instructionConditionAntecedents[0].frames.length !== actions.length) continue;
+      if (scoped && !equalSynsemMeaning(scoped.synsem, candidate.synsem)) return;
+      scoped = candidate;
+    }
+    if (!scoped) return;
+    const terminal = sole(starts[limit - 1], sign => sign.span.end === limit && terminalDelimiter(sign));
+    const end = terminal?.span.start ?? limit;
+    const measured = witnessedStandingHead(context, starts, sequence.span.end, end, true, true);
+    if (!measured?.synsem.head.dose?.actionBinding || !measured.synsem.head.schedule ||
+        measured.span.end !== end || measured.warnings?.length) return;
+    const marked = registeredNativeDaughter(UTTERANCE_RULE, context, sequence, measured);
+    const pair = marked && registeredNativeDaughter(UTTERANCE_RULE, context, scoped, marked);
+    const root = pair && (terminal ? registeredNativeDaughter(UTTERANCE_RULE, context, pair, terminal) : pair);
+    const program = root?.synsem.cont.utterance;
+    if (!root || root.consumedTokenIndices.length !== limit || program?.members.length !== 2 ||
+        program.pending || root.warnings?.length || !program.links[0]?.phaseBoundary ||
+        !equalSynsemMeaning(program.members[0].synsem, scoped.synsem) ||
+        !equalSynsemMeaning(program.members[1].synsem, measured.synsem)) return;
+    return root;
+  }
+  const signed = signedGroupPhase();
+  if (signed) return signed;
   const local = sole(starts[start], sign => closedProcedure(context, sign));
   if (!local) return;
   const cut = local.span.end, origin = selectedActionOrigin(local.synsem.valence.instructionActions![0]);
