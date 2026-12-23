@@ -7,7 +7,7 @@ import type { IndependentActionSource, NativeProcedureSequenceSource, NativeUnif
 import { completeExplicitProhibition, directCourseResultRange, indicationSelectsConsequent, withholdingBounds } from "./guarded-directive-domains";
 import { coordinatedClockHead, preparedMaterialUse, unboundConjunctiveClockPositions } from "./action-scope";
 import { coordinatedTime, selectedEventPart, sole, terminalInstruction } from "./procedure-sequence-domains";
-import { displacedTime } from "./calendar-position-domains";
+import { displacedTime, selectedCalendarGovernor } from "./calendar-position-domains";
 import { orderedRightOperands } from "./selected-operands";
 import { joinIndependentOperands } from "./closed-native-product";
 import { licensesTrailingEventOffset } from "./event-lexicon";
@@ -2943,13 +2943,11 @@ function selectedWeekdayDaughter(starts: Daughters, time: HpsgSign, day: HpsgSig
   if (!intro) return true;
   if (intro.type !== "connector-sign" || intro.span.end !== day.span.start || intro.span.end !== intro.span.start + 1 ||
       intro.warnings?.length || intro.synsem.valence.instructionCondition) return false;
-  for (const { sign } of starts[intro.span.start]!) {
-    if (sign === intro) continue;
-    const head = sign?.synsem.cont.eventSyntax;
-    if (!sign || sign.span.end !== intro.span.end || head?.kind !== "head" || head.heads.length !== 1 ||
-        (head.heads[0].argumentRelation ?? head.heads[0].nominalRelation) !== AdviceRelation.On) return false;
-  }
-  return true;
+  // The original connector may introduce the Day directly. If competing
+  // heads exist, only the same registered neutral governor licenses it.
+  const row = starts[intro.span.start];
+  return row?.length === 1 && row[0].sign === intro ||
+    selectedCalendarGovernor(starts, intro.span.start)?.span.end === intro.span.end;
 }
 
 /** A Site and Amount may occur in either order. Use the governing

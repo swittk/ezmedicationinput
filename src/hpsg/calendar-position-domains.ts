@@ -1002,23 +1002,10 @@ export function composeCalendarPositions(context: HpsgClauseContext, starts: Dau
         (!member.when || !ownsBarePositionEvent(starts, time, member.when))) return;
     const dayFirst = daySign.span.end === time.span.start;
     const governorStart = dayFirst ? start : time.span.end;
-    let day: HpsgSign | undefined;
-    if (governorStart === daySign.span.start &&
-        closedCalendarDayAt(starts, governorStart, context.limit) === daySign) day = daySign;
-    else {
-      let governor: HpsgSign | undefined;
-      for (const { sign } of starts[governorStart] ?? []) {
-        if (!sign || sign.span.end !== daySign.span.start) return;
-        const syntax = sign.synsem.cont.eventSyntax;
-        if (isCalendarGovernor(syntax)) {
-          if (governor) return;
-          governor = sign;
-        } else if (!(syntax?.kind === "head" && syntax.heads.length === 1 && syntax.heads[0].nominalRelation) &&
-            !(sign.type === "connector-sign" && !sign.synsem.cont.coordinationMarker &&
-              !sign.synsem.cont.instructionRelationMarkers?.length)) return;
-      }
-      day = governor && combineEvent(governor, daySign);
-    }
+    const governor = member.governor;
+    const day = governor ? governor.span.start === governorStart && governor.span.end === daySign.span.start &&
+      combineEvent(governor, daySign) : governorStart === daySign.span.start &&
+      closedCalendarDayAt(starts, governorStart, context.limit) === daySign && daySign;
     if (!day) return;
     const first = dayFirst ? day : time, second = dayFirst ? time : day;
     let local: HpsgSign | undefined = first;
@@ -1127,22 +1114,38 @@ function closedCalendarDayAt(starts: Daughters, start: number, limit: number): H
   return selected;
 }
 
+/** A position carries its actual neutral calendar head into composition.
+ * A signed nominal alias can coexist, but cannot nominate the Day. */
+export function selectedCalendarGovernor(starts: Daughters, at: number): HpsgSign | undefined {
+  let governor: HpsgSign | undefined, end: number | undefined;
+  for (const { sign } of starts[at] ?? []) {
+    if (!sign || end !== undefined && sign.span.end !== end) return;
+    end = sign.span.end;
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (isCalendarGovernor(syntax)) {
+      if (governor) return;
+      governor = sign;
+    } else if (!(syntax?.kind === "head" && syntax.heads.length === 1 && syntax.heads[0].nominalRelation) &&
+        !(sign.type === "connector-sign" && !sign.synsem.cont.coordinationMarker &&
+          !sign.synsem.cont.instructionRelationMarkers?.length)) return;
+  }
+  return governor;
+}
+
 export function calendarPositionAt(starts: Daughters, low: number, limit: number, sharedGovernor = false, trailingDay = false) {
   // A measured position has both a governed Day argument and a local
   // Time. Bind the same two source ranges in either constituent order.
+  let governor: HpsgSign | undefined;
   function governedDay(start: number): HpsgSign | undefined {
-    let daySign: HpsgSign | undefined;
-    for (const { sign } of starts[start] ?? []) {
-      if (!sign || sign.span.end >= limit || sign.synsem.cont.eventSyntax?.kind !== "head") continue;
-      const entries = starts[sign.span.end];
-      const candidate = entries?.length === 1 ? entries[0].sign : undefined;
-      const days = candidate?.synsem.head.schedule?.dayOfWeek;
-      if (!candidate || candidate.type !== "schedule-sign" || days?.length !== 1 ||
-          candidate.synsem.valence.temporal?.constraints?.length !== 1) continue;
-      if (daySign && daySign !== candidate) return;
-      daySign = candidate;
-    }
-    return daySign;
+    const head = selectedCalendarGovernor(starts, start);
+    if (!head || head.span.end >= limit) return;
+    const entries = starts[head.span.end];
+    const candidate = entries?.length === 1 ? entries[0].sign : undefined;
+    if (!candidate || candidate.span.end > limit || candidate.type !== "schedule-sign" ||
+        candidate.synsem.head.schedule?.dayOfWeek?.length !== 1 ||
+        candidate.synsem.valence.temporal?.constraints?.length !== 1) return;
+    governor = head;
+    return candidate;
   }
   // An overt calendar governor can be shared by the coordinated
   // positions. A following bare Day must be a complete, unique nominal.
@@ -1161,7 +1164,7 @@ export function calendarPositionAt(starts: Daughters, low: number, limit: number
       direct.synsem.valence.temporal?.constraints?.length === 1 ? direct : undefined);
   if (!daySign) return;
   const day = daySign.synsem.head.schedule!.dayOfWeek![0], end = preceding ? time.span.end : daySign.span.end;
-  return { time, daySign, day, when, clock, end };
+  return { time, daySign, governor, day, when, clock, end };
 }
 
 /** Recognize the registered position daughters independently of the
@@ -1177,7 +1180,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     requireDisjoint: boolean; allowExtension: boolean; administration: boolean; sharedGovernor?: boolean; terminalBoundary?: boolean;
   }, limit = context.limit) {
   const { tokens } = context;
-  const members: { time: HpsgSign; daySign: HpsgSign; end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
+  const members: { time: HpsgSign; daySign: HpsgSign; governor?: HpsgSign; end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
   const daysSeen = new Set<string>();
   let shared = false;
   let low = start, final = 0, extension = 0;
@@ -1249,7 +1252,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     daysSeen.add(day);
     const t = time.synsem.valence.temporal!, timeRange = (t.eventAnchors ?? t.clocks)![0].sourceRange;
     const dayRange = daySign.synsem.valence.temporal!.constraints![0].sourceRange;
-    members.push({ time, daySign, end, day, when, clock, timeRange, dayRange, link });
+    members.push({ time, daySign, governor: position.governor, end, day, when, clock, timeRange, dayRange, link });
     if (!link) {
       if (end !== limit && final !== end && !extension) return;
       break;
