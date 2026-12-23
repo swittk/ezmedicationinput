@@ -1,3 +1,4 @@
+import { withholdingFindingLead } from "../withholding-finding-lead";
 import { argumentPresentation, countedSituationArgument, type PresentationArgument } from "./argument-presentation";
 import { selectedActionOrigin } from "../action-origin";
 import { publishNominatedDaughter } from "./daughter-relation";
@@ -2660,7 +2661,10 @@ export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: nu
     return relation === AdviceRelation.If || relation === AdviceRelation.When
       ? right.sourceEnd - lead.sourceStart : undefined;
   }) ?? intrinsic;
-  const selectedRelation = resolveActionRelationSurface(normalizeTokenLower(lead));
+  const selectedRelation = lexical?.start !== 0 && start > 0 && normalizeTokenLower(lead) === "for" &&
+      withholdingFindingLead(normalizeTokenLower(context.tokens[start - 1]),
+        context.state.input.slice(lead.sourceEnd), context.options?.locale)
+    ? AdviceRelation.If : resolveActionRelationSurface(normalizeTokenLower(lead));
   const relation = lexical?.start === 0
     ? lexical.marker === "unless" ? AdviceRelation.Unless
       : lexical.marker === "if" && selectedRelation && relationHasGrammarFeature(selectedRelation, "conditionalTail")

@@ -1,3 +1,4 @@
+import { withholdingFindingLead } from "./withholding-finding-lead";
 import { selectedSymptomOnset } from "./hpsg/symptom-onset-lexicon";
 import { selectQualifiedMaterial, selectMeasuredMaterialGroup, selectedMeasuredMaterialGroup, isSelectedProductPurpose, selectProductPurpose, selectAuthoredClockWindow } from "./action-origin";
 import { argumentPresentation, type ArgumentPresentation, type PresentationArgument } from "./hpsg/argument-presentation";
@@ -7294,7 +7295,10 @@ function buildActionFrame(
   const relIndex = relationIndex(parts, relationStart, argumentLimit, options, false,
     definition.argumentParser === "amount-material-destination", selectedDoseSlot);
   const rawRelation = relIndex >= 0
-    ? actionArgumentRelation(
+    ? relIndex > 0 && key(parts[relIndex]) === "for" &&
+        withholdingFindingLead(key(parts[relIndex - 1]), input.slice(parts[relIndex].sourceEnd - offset), options?.locale)
+      ? AdviceRelation.If
+      : actionArgumentRelation(
         key(parts.slice(relIndex, relIndex + 1)[0]),
         definition.preferredRelationSemanticClasses
       )
