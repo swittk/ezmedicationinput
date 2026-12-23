@@ -4739,8 +4739,16 @@ export function independentProcedureNominal(frame: AdviceFrame, options?: ParseO
       (direct ? procedureWithoutSelectedDose(frame, definition)
         : !definition.definesDose && !definition.acceptsAmount);
   }
-  if (frame.predicate.semanticClass !== "prepare" ||
-      !frame.args.every(arg => arg.span && (withTime && isCadenceArgument(arg) ||
+  // Container/Activity is a declared procedural valence, independent of a
+  // provider's semantic class label. Use the selected lexical occurrence,
+  // never a same-named stock action or a separately registered realizer.
+  if (frame.predicate.semanticClass !== "prepare") {
+    if (first?.role !== AdviceArgumentRole.Container || !first.span || !(first.conceptId || first.coding?.code)) return false;
+    const head = selectedLexicalActionDefinition(frame);
+    if (!head?.procedural || head.argumentParser !== "container-activity" || head.primaryAdministrationHead ||
+        head.administrationMethod || head.definesDose || head.acceptsAmount) return false;
+  }
+  if (!frame.args.every(arg => arg.span && (withTime && isCadenceArgument(arg) ||
         !arg.quantity && (arg.role === AdviceArgumentRole.Container || arg.role === AdviceArgumentRole.Manner ||
           arg.role === AdviceArgumentRole.Substance && (!!arg.relation && !!(arg.conceptId || arg.coding?.code) ||
             directPreparationNominal(frame, arg, options))))))

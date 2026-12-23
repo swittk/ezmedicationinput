@@ -861,6 +861,37 @@ describe("procedural instruction graph", () => {
     expect(realizeInstructionGraph(restored!, "en")).toBe("Twirl bottle before use");
   });
 
+  it("keeps the registered Container and Activity together without creating an administration", () => {
+    const options: ParseOptions = { instructionActionMap: {
+      agitate: { code: "rotate-coupler", semanticClass: "activity", display: "Agitate",
+        i18n: { th: "เขย่า" }, aliases: ["twirl", "หมุนวน"], procedural: true,
+        argumentParser: "container-activity", realizer: "container-activity" }
+    } };
+    for (const [source, relation, dose] of [
+      ["หมุนวนขวดหลังใช้", "after", false],
+      ["Take 2 tablets at 22:00. Twirl bottle before use.", "before", true]
+    ] as const) {
+      const parsed = parsePublicSig(source, options);
+      const when = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+      for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+        const input = JSON.parse(JSON.stringify(wire)), course = importCanonicalCourse(input);
+        const members = course.stages.flatMap(stage => stage.administrations);
+        const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
+        expect(actions.filter(action => action.predicate.lemma === "rotate-coupler")).toEqual([
+          expect.objectContaining({args: [
+            expect.objectContaining({ role: "container", conceptId: "bottle" }),
+            expect.objectContaining({ role: "activity", conceptId: "use", relation })
+          ]})
+        ]);
+        expect(nextDueDoses(input, when)).toEqual(dose ?
+          ["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"] : []);
+        if (dose) expect(calculateTotalUnits({ dosage: input, ...when, durationValue: 2, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 4, unit: "tab" });
+        else expect(members.flatMap(member => member.amounts ?? [])).toEqual([]);
+      }
+    }
+  });
+
   it("keeps a coordinated action's particle outside the preceding separable head", () => {
     const source = "แกะแคปซูลและเทยาออก";
     const actions = parseInstructionActions(source);
