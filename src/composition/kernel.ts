@@ -141,7 +141,7 @@ export type RegisteredRule = Rule;
 export interface Grammar { readonly lexicalPorts: readonly Port<Any>[]; readonly phraseRules: readonly Rule[] }
 export interface Metrics extends RankWork {
   spans: number; states: number; predictions:number; lexicalOffers: number; unaryAttempts: number; binaryAttempts: number;
-  realizationCalls:number; accepted: number; packed: number; indexedLookups: number; indexedPostings: number; supportSetComparisons:number; maxCellWidth: number;
+  realizationCalls:number; accepted: number; packed: number; indexedLookups: number; indexedPostings: number; supportSetComparisons:number; supportIndexWordReads:number; maxCellWidth: number;
 }
 
 /** Reused by the prospective work witness. It verifies original provider,
@@ -237,7 +237,7 @@ export function compileGrammar(grammar: Grammar) {
   if(order.length!==ports.size)throw TypeError("Cyclic equal-width composition rules");
   return { parse(tokenCount:number, entries:readonly Lexeme<Any>[], roots?:readonly P[],sourceTokens?:readonly unknown[],sourceContext?:object,sourceContextsByIssuer?:ReadonlyMap<object,object>) {
     const metrics: Metrics = {spans:0,states:0,predictions:0,lexicalOffers:0,unaryAttempts:0,binaryAttempts:0,accepted:0,
-      realizationCalls:0,packed:0,indexedLookups:0,indexedPostings:0,supportSetComparisons:0,maxCellWidth:0,rankNodes:0,rankComparisons:0,rankTreeSteps:0};
+      realizationCalls:0,packed:0,indexedLookups:0,indexedPostings:0,supportSetComparisons:0,supportIndexWordReads:0,maxCellWidth:0,rankNodes:0,rankComparisons:0,rankTreeSteps:0};
     // The unscoped query exposes all legal cells; requesting root ports
     // demands only their reachable deductions. Both use this identical
     // chart, ranking and proof construction. Prediction is an overestimate:

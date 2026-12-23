@@ -119,7 +119,7 @@ type Row={id:string;issues:string[];scalarSteps?:number;leftBucket?:string;right
  * plus lexical facts and unary closures, not the product of past histories.
  * Generic joins/indexing are at most polynomial for a fixed certified grammar;
  * this is not a universal linear-time bound on intervals or final rendering. */
-export interface DisjointExtentEvidence {port:string;direction:"start"|"end";fixedWidth:Capacity;nonemptyConfigurations:Capacity;fixedOnlyPerEndpoint:Capacity;variableAtoms:{roles:readonly string[];source:string;atEndpoint:Capacity|null;neighborWidth:Capacity;statesPerOriginal:Capacity;statesAtOneEndpoint:Capacity}[]}
+export interface DisjointExtentEvidence {port:string;direction:"start"|"end";fixedWidth:Capacity;nonemptyConfigurations:Capacity;fixedOnlyPerEndpoint:Capacity;supportIndex:{activeSlots:number;maxCommonChecksAtFrozenSplit:Capacity;maxColdWordReadsAtFrozenSplit:Capacity;maxWordReadsAtInterleavedSplit:Capacity};variableAtoms:{roles:readonly string[];source:string;atEndpoint:Capacity|null;neighborWidth:Capacity;statesPerOriginal:Capacity;statesAtOneEndpoint:Capacity}[]}
 export interface Certificate { readonly disjointExtentEvidence:readonly DisjointExtentEvidence[]; readonly supported:boolean;readonly rows:Row[];readonly ports:{id:string;issues:string[];finiteFactor?:string;openAxes?:number}[];
  readonly boundExpressions:readonly BoundExpression[];readonly nullableCycles:string[]; readonly global:{port:string;via:string}[]; readonly unboundedExtents:string[] }
 export function checkBoundedGrammar(g:Grammar):Certificate{return boundedCertificate(g);}
@@ -340,7 +340,10 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      if(total!==null){if(pivot.count===null)total=null;else total=cap.add(total,product([pivot.count,Q.tri]));}
    }
    if(!f.size&&axes.length===keys.length){let C:Capacity=0;for(const k of values(seeds))C=cap.add(product([2,C]),1);
-     unionEvidence.set(p.id+(start?"+":"-"),{port:p.id,direction:start?"start":"end",fixedWidth:W,nonemptyConfigurations:C,fixedOnlyPerEndpoint,variableAtoms:varEvidence});}
+     unionEvidence.set(p.id+(start?"+":"-"),{port:p.id,direction:start?"start":"end",fixedWidth:W,nonemptyConfigurations:C,fixedOnlyPerEndpoint,variableAtoms:varEvidence,
+       supportIndex:{activeSlots:keys.length,maxCommonChecksAtFrozenSplit:C,
+         maxColdWordReadsAtFrozenSplit:product([C,keys.length,typeof C==="number"?Math.ceil(C/32):C]),
+         maxWordReadsAtInterleavedSplit:product([C,C,keys.length])}});}
    return total;
  }
  // Count projected live results, not every possible producing proof. At a

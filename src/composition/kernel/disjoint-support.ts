@@ -11,16 +11,43 @@ export function unionValue(keys:readonly string[],a:Record<string,unknown>,b:Rec
  const left=maskOf(keys,a),right=maskOf(keys,b);if(!compatible(left,right))return;
  const out:Record<string,boolean>={};for(let i=0;i<keys.length;i++)out[keys[i]]=left[i]==="1"||right[i]==="1";return out;
 }
+interface SupportIndexWork {supportSetComparisons:number;supportIndexWordReads:number}
+/** Each class is one ACTUALLY occupied mask, numbered on arrival. The
+ * inverse postings contain one bit/class for each observed role. A cold
+ * query reads <= ceil(classes/32) words per occupied right role and can
+ * reject a shared role without examining any group. Repeated queries reuse
+ * only nonempty words. An append can introduce at most one new ordinal;
+ * the per-right cursor never reconsiders prior ordinals, including within
+ * an unfinished final word. For U observed left masks, R right masks, k
+ * fields, postings need O(U*k) additions, cold bulk lookup O(R*k*ceil(U/32))
+ * word reads; arbitrary interleaving can split a word <=32 times, still
+ * O(R*k*U) word reads total. Emission visits only genuinely allowed rows. */
 export class DisjointPosting<T>{
- private readonly groups=new Map<Bits,T[]>();private readonly accepted=new Map<Bits,T[][]>();
+ private readonly ids=new Map<Bits,number>();private readonly groups:T[][]=[];
+ private readonly byRole:(number[]|undefined)[]=[];
+ private readonly accepted=new Map<Bits,{through:number;words:number[]}>();private common?:Bits;
  constructor(private readonly keys:readonly string[]){}
  add(facet:Record<string,unknown>,value:T){const mask=maskOf(this.keys,facet);if(!mask)return;
-   let group=this.groups.get(mask);if(!group){this.groups.set(mask,group=[]);this.accepted.clear();}group.push(value);
+   let i=this.ids.get(mask);if(i===undefined){i=this.groups.length;this.ids.set(mask,i);this.groups.push([]);
+     const wi=i>>>5,bit=1<<(i&31);let shared="";
+     for(let k=0;k<mask.length;k++){shared+=mask[k]==="1"&&(this.common===undefined||this.common[k]==="1")?"1":"0";
+       if(mask[k]==="1"){const a=this.byRole[k]??(this.byRole[k]=[]);a[wi]=(a[wi]??0)|bit;}}
+     this.common=shared;}
+   this.groups[i].push(value);
  }
- *candidates(facet:Record<string,unknown>,metrics:{supportSetComparisons:number}):IterableIterator<T>{
-   const right=maskOf(this.keys,facet);if(!right)return;
-   let list=this.accepted.get(right);if(!list){list=[];for(const [left,group] of this.groups){metrics.supportSetComparisons++;
-     if(compatible(left,right))list.push(group);}this.accepted.set(right,list);}
-   for(const group of list)yield* group;
+ *candidates(facet:Record<string,unknown>,metrics:SupportIndexWork):IterableIterator<T>{
+   const right=maskOf(this.keys,facet);if(!right||!this.common)return;
+   let cache=this.accepted.get(right);if(!cache)this.accepted.set(right,cache={through:0,words:[]});
+   const list=cache.words,first=cache.through;
+   if(first<this.groups.length){metrics.supportSetComparisons++;
+     if(compatible(this.common,right)){const active:number[][]=[];
+       for(let k=0;k<right.length;k++)if(right[k]==="1"&&this.byRole[k])active.push(this.byRole[k]!);
+       for(let w=first>>>5;w*32<this.groups.length;w++){const rest=this.groups.length-w*32;let keep=rest>=32?-1:(1<<rest)-1;
+         if(w===(first>>>5))keep&=-1<<(first&31);
+         for(const block of active){metrics.supportIndexWordReads++;keep&=~(block[w]??0);if(!keep)break;}
+         if(keep){if(list.length&&list[list.length-2]===w)list[list.length-1]|=keep;else list.push(w,keep);}}}
+     cache.through=this.groups.length;}
+   for(let i=0;i<list.length;i+=2){let keep=list[i+1];while(keep){const bit=keep&-keep,position=(list[i]<<5)+(31-Math.clz32(bit));
+      yield* this.groups[position];keep^=bit;}}
  }
 }
