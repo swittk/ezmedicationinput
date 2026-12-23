@@ -14,6 +14,9 @@ export const undosedTreatmentRules=[
  deriveUnary({id:"action.prescribed-location-without-amount",input:actionSlots,out:unmeasuredTreatment,
   requires:[...originalMedicationSite,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"guard"),"none")],
   assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"unmeasured-medication")}),
+ deriveUnary({id:"action.prescribed-method-manner-without-amount",input:actionSlots,out:unmeasuredTreatment,
+  requires:[is(slot(actionSlots,"selectedManner"),true),is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"method"),true),is(slot(actionSlots,"selectedAmount"),false)],
+  assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"unmeasured-medication")}),
  deriveUnary({id:"action.named-medication-without-amount",input:actionSlots,out:unmeasuredTreatment,
   requires:[is(slot(actionSlots,"namedMedication"),true),is(slot(actionSlots,"selectedAmount"),false)],
   assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"unmeasured-medication")}),publishMember(unmeasuredTreatment)

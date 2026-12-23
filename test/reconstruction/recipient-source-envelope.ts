@@ -33,6 +33,8 @@ export function recipientSourceEnvelope(g:Grammar,c:ReturnType<typeof checkBound
  const head=widthOf("action.finite-head")+theme;
  const roles=[widthOf("anatomy.licensed-complement"),widthOf("action.route-term")];
  if(g.phraseRules.some(r=>r.id==="action.select-material-oblique"))roles.push(widthOf("material.governed-substance"));
+ const manner=g.lexicalPorts.find(p=>p.id==="manner.original-operand");
+ if(manner){const w=lexicalDeclaration(manner)!.v.maxWidth;if(w===null)throw Error("No finite registered method-manner width");roles.push(w);}
  let rects=[{near:head,far:0}];
  for(const width of roles)rects=rects.flatMap(({near,far})=>[{near:near+width,far},{near,far:far+width}]);
  let placements=0,last=-1;

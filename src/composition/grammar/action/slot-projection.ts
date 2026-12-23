@@ -14,4 +14,4 @@ export const forwardSlots=(from=fromLeft)=>({...preserve(actionLayout,from),
 
 /** Fresh Action occurrences start with the same unsatisfied arguments,
  * whether the predicate itself was lexical or already selected a finding. */
-export const freshActionSlots=()=>({...forwardOpenHead(),selectedActivity:literal(false),namedMedication:literal(false),selectedMaterial:literal(false),selectedIndication:literal(false),selectedTime:literal(false),targetCountEligible:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")});
+export const freshActionSlots=()=>({...forwardOpenHead(),selectedManner:literal(false),selectedActivity:literal(false),namedMedication:literal(false),selectedMaterial:literal(false),selectedIndication:literal(false),selectedTime:literal(false),targetCountEligible:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")});

@@ -18,6 +18,7 @@ export interface LocalNominal { readonly source:Source; readonly argument:Advice
   readonly site?:HpsgSiteFeature; readonly governor?:Source }
 export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
 export interface ClinicalAction {
+  readonly manner?:LocalNominal;
   readonly procedureObject?:LocalNominal;
   readonly selectedMaterial?:{readonly operand:LocalNominal; readonly dietary:boolean};
   readonly indication?:Indication;

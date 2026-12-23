@@ -2111,7 +2111,11 @@ function formatLongThai(
   const siteWording: ThaiRenderedSiteMeaning | undefined =
     explicitPair || clause.prn?.enabled && options?.realizationMode !== "roundtrip" ? {} : undefined;
   const sitePart = formatSiteThai(clause, grammar, words, perTargetSite, conditionLocale, siteWording, explicitPair);
-  const usesGenericMedicationObject = !bareWindow && (options?.realizationMode === "roundtrip" || !preparationSuppliesDose) && shouldUseGenericMedicationObjectThai(
+  const boundMethodQualifier = methodDefinition?.methodBoundMannerConcepts && [...integratedQualifiers.keys()].some(i => {
+    const c = i.coding, style = c?.code && getMedicationInstructionConcept(c.code, c.system);
+    return style && methodDefinition.methodBoundMannerConcepts!.indexOf(style.code) >= 0;
+  });
+  const usesGenericMedicationObject = !boundMethodQualifier && !bareWindow && (options?.realizationMode === "roundtrip" || !preparationSuppliesDose) && shouldUseGenericMedicationObjectThai(
     clause,
     baseVerb,
     explicitDosePart
@@ -2511,12 +2515,12 @@ function realizeAdviceFramesThai(frames: AdviceFrame[], attachment?: NonNullable
   const selected = frames.length === 1 ? frames[0] : undefined;
   if (selected && attachment === "administration")
     return realizeSelectedInstructionAction(selected, "th", undefined, true, "adjunct");
-  // A selected object and manner are distinct valence roles even when the
-  // action uses the default realizer; the legacy argument list would conjoin them.
+  // A selected Manner modifies the same verb as its other selected arguments.
+  // They are typed complements, not a grammatical AND-list of peers.
   if (selected && (selected.predicate.realizer || selected.predicate.realizerConfig ||
       selected.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation === AdviceRelation.Without) ||
       selected.args.some(arg => arg.role === AdviceArgumentRole.Manner) &&
-        selected.args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) ||
+        selected.args.some(arg => arg.role !== AdviceArgumentRole.Manner) ||
       selected.polarity === AdvicePolarity.Negate && relationHasGrammarFeature(selected.relation, "conditionScope") &&
         selected.args.some(arg => arg.role === AdviceArgumentRole.Free)))
     return realizeSelectedInstructionAction(selected, "th");

@@ -1,3 +1,4 @@
+import {mannerInstruction} from "../manner/meaning";
 import {materialInstruction} from "../material/meaning";
 import {withSelectedIndication} from "../indication/meaning";
 import {realizeOwnedTime} from "../temporal/owned-time";
@@ -21,6 +22,7 @@ export function publishActionMember(a:ClinicalAction,reading?:"material-instruct
     const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions:frames, instructionDirectives: [a.directive] };
     if (reading==="material-instruction"||reading!=="unmeasured-medication"&&selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
 
+    if(a.manner)valence.instructions=[...valence.instructions??[],mannerInstruction(a)];
     if(a.selectedMaterial){
       const instruction=materialInstruction(a,!!a.amount||reading==="unmeasured-medication");
       // A selected care frame already owns all of its Site, Activity, Time

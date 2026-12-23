@@ -363,6 +363,7 @@
     },
     {
       "code": "spread",
+      "methodBoundMannerConcepts": ["thin-application-manner", "thick-application-manner"],
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-action", "code": "spread", "display": "Spread", "i18n": {"th": "เกลี่ย"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C61404", "display": "Spread"}],
       "semanticClass": "apply",
@@ -1419,6 +1420,7 @@
     },
     {
       "code": "apply",
+      "methodBoundMannerConcepts": ["thin-application-manner", "thick-application-manner"],
       "semanticClass": "administration",
       "display": "Apply",
       "i18n": {

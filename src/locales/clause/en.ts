@@ -1347,7 +1347,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const companionVerb = companionMethodWording(clause.method, requestedLocale, resolvedMethod, options);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
-  let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
+  let integratedManner: CanonicalAdditionalInstructionExpr | undefined, mannerText: string | undefined;
   let instructionEvent: EventTiming | undefined;
   let temporalQualifiers: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   let independentTemporalInstructions: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
@@ -1369,9 +1369,14 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       (temporalQualifiers ??= new Map()).set(instruction, covered ? "" : temporal.text);
       continue;
     }
-    if (!hasCanonicalAdministration || explicitDosePart || integratedThinLayer) continue;
+    if (!hasCanonicalAdministration || integratedManner || instruction.attachment === "independent") continue;
     const coding = applicationAdviceWording(instruction, adviceLocale);
-    if (!coding || "predicate" in coding || coding.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
+    if (!coding || "predicate" in coding || !coding.code) continue;
+    const style = getMedicationInstructionConcept(coding.code, coding.system);
+    const bound = style?.role === "manner" && (methodDefinition?.methodBoundMannerConcepts?.indexOf(style.code) ?? -1) >= 0;
+    if (!bound && (explicitDosePart || coding.code !== SPREAD_THINLY_INSTRUCTION_CODE)) continue;
+    if (bound && instruction.frames?.some(f => f.modality || f.polarity === "negate" ||
+        f.predicate.lemma !== methodDefinition?.code || f.args.some(a => a.role !== "manner" || a.relation))) continue;
     if (coding !== instruction.coding && (methodDefinition?.code !== "apply" || preparationSuppliesDose || clause.dose))
       continue;
     // The wire attachment retains the selected administration's own Manner.
@@ -1388,7 +1393,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const definition = system !== undefined
       ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
     const authored = selectedInstructionTranslation(instruction, adviceLocale) ?? instruction.text ?? coding.display;
-    if (definition && isStockAdditionalInstructionWording(authored, definition)) integratedThinLayer = instruction;
+    if (definition && isStockAdditionalInstructionWording(authored, definition)) {
+      integratedManner = instruction;
+      mannerText = !explicitDosePart && coding.code === SPREAD_THINLY_INSTRUCTION_CODE ? "a thin layer" : style?.display;
+    }
   }
   const wording = medicationInstructionActionLocaleRealizerConfig(methodDefinition?.realizerConfig, locale);
   // The explicit count already names the product incorporated into the
@@ -1413,10 +1421,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if ((preparationSuppliesDose || unmeasured) && action && actionMatchesCanonicalMethod(action, clause))
       directSiteObject = action.args.some(arg => !arg.relation && siteArgumentCoveredByClause(arg, clause));
   }
-  const dosePart = explicitDosePart ?? (
-    integratedThinLayer ? "a thin layer" :
+  const dosePart = explicitDosePart ? (mannerText ? explicitDosePart + " " + mannerText : explicitDosePart) : (
+    mannerText ?? (
     !bareWindow && (roundTrip || !preparationSuppliesDose) && !directSiteObject &&
-      !wording?.implicitMedicationObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
+      !wording?.implicitMedicationObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined)
   );
   const renderedSite = formatSite(clause, grammar, directSiteObject, words, options?.i18n?.locale ?? options?.locale ?? locale,
     Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options));
@@ -1487,7 +1495,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     return independent === undefined ? formatAdditionalInstruction(instruction, baseVerb, adviceLocale)
       : formatPatientInstructionSentence(independent, false);
   },
-    [...(integratedThinLayer ? [integratedThinLayer] : []), ...(temporalQualifiers?.keys() ?? [])]);
+    [...(integratedManner ? [integratedManner] : []), ...(temporalQualifiers?.keys() ?? [])]);
   if (condition && instructionPreview.renderedWithholdingCondition === condition) condition = undefined;
   let body = "";
   let timingText: string | undefined;
