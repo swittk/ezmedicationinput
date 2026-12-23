@@ -1,7 +1,8 @@
 import { parseClockParts } from "../civil-clock";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
 import { literalPortKey } from "./port-key";
-import { closedOperand as closed, closedIndependentProcedure, closedAccessoryDevice, closedLocalSiteQualifier, selectedElapsedCareOwner, selectedElapsedCareSource, selectedOrderedProcedureActions, closedTimedCounselOperand, closedMedicationCompanionAdvice, closedBoundedProductAvoidance, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
+export { onlyProcedureActivityEvents } from "./operand-closure";
+import { onlyProcedureActivityEvents, closedOperand as closed, closedIndependentProcedure, closedAccessoryDevice, closedLocalSiteQualifier, selectedElapsedCareOwner, selectedElapsedCareSource, selectedOrderedProcedureActions, closedTimedCounselOperand, closedMedicationCompanionAdvice, closedBoundedProductAvoidance, closedTimedReviewOnlyOperand, closedScope, closedScopeMarker, closedValence, closedWithholding } from "./operand-closure";
 import { retainSiteNominalWording } from "./argument-presentation";
 import {
   preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin, selectedActionPredecessor
@@ -52,7 +53,7 @@ import { completeLexicalRows, ownedClinicalSourceRanges, sourceLength, uniqueInd
 import { directPurposeAt, pendingRepeatIndication, prnAt } from "./rules/prn-rules";
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, isGuardMeasurementEndpoint, precedingConditionHead, registeredGuardOwnsScalarLink, SIGN_TRAIT_BITS } from "./constructions";
 import type { HpsgDurationComplement, HpsgActiveConstraint, HpsgCurrentDaughterQuery, HpsgDaughterProjectionInputs, HpsgSourceBoundProof, HpsgNativeRankSource, HpsgDaughterDeduction, HpsgDaughterPorts, HpsgRestrictedProduction } from "./signature";
-import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
+import { equalStructuredValues, hashStructuredValue, onlyDefinedFields } from "../stable-structure";
 import { avoidanceObject, localProcedureEventCadenceAction, procedureRecurrence, selectsProcedureSiteArgument, fillLateralSite, scopedModalAdvice, independentModalAdviceAction, selectedScopedAdviceCadence, scopeInstructionCondition, BoundaryRole, deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks, warningRepeatAdjuncts } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
@@ -23797,31 +23798,6 @@ export function closedScopedInstruction(sign: HpsgSign): boolean {
   return received.size === actions.length;
 }
 
-/** A procedural conjunction can carry the rendering of its local Events
- * without opening a medication schedule. Check each timing against the
- * actual Event, argument and occurrence before closing that conjunction. */
-export function onlyProcedureActivityEvents(sign: HpsgSign): boolean {
-  const { head, valence, cont } = sign.synsem, schedule = head.schedule;
-  const events = cont.eventSelections, frames = valence.instructionActions;
-  if (!schedule || schedule.attachmentClass !== "procedure" ||
-      !onlyDefinedFields(schedule, ["attachmentClass", "activityTiming", "sourceRanges"]) ||
-      !events?.length || !frames || events.length !== frames.length ||
-      !schedule.activityTiming?.length || schedule.sourceRanges?.length !== events.length) return false;
-  const selected = new Set<typeof schedule.activityTiming[number]>();
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i], owner = e.owner, arg = e.arguments?.[0], at = e.timing?.schedule.activityTiming;
-    if (owner !== frames[i] || e.representation !== "instruction" || e.daughters.length !== 1 ||
-        e.daughters[0].nominal.kind !== "activity" || !arg || arg.role !== AdviceArgumentRole.Activity ||
-        owner.args.indexOf(arg) < 0 || !at || at.length !== 1 ||
-        e.source.start !== schedule.sourceRanges[i].start || e.source.end !== schedule.sourceRanges[i].end) return false;
-    selected.add(at[0]);
-  }
-  // Rendering may deduplicate equal descriptors; each retained one must
-  // still be an actual selected daughter's value, not a free Event.
-  for (const timing of schedule.activityTiming) if (!selected.has(timing)) return false;
-  return true;
-}
-
 /** A procedure can own a measured quantity without prescribing it.
  * An implicit utterance boundary closes that sign with its daughter
  * bindings intact. It does not introduce an administration or a link. */
@@ -26222,13 +26198,6 @@ function prepareInheritedClockContinuations(
 }
 function viableInheritedClockContinuation(synsem: HpsgSynsem): boolean {
   return viableClockContinuation(synsem, true);
-}
-
-function onlyDefinedFields(value: object | undefined, keys: readonly string[]): boolean {
-  if (!value) return true;
-  for (const key in value)
-    if ((value as Record<string, unknown>)[key] !== undefined && keys.indexOf(key) < 0) return false;
-  return true;
 }
 
 /** Calendar restrictions and independently marked warnings can extend

@@ -6443,7 +6443,7 @@ function ancillaryDirectiveOperand(sign: HpsgSign, options?: ParseOptions, conte
   const warning = !!(directive?.explicit && (directive.safetyScopeTarget || signedOpaque) &&
     frame?.force === AdviceForce.Warning && !valence.instructionWithholding?.length &&
     frame.predicate.semanticClass !== "administration" && frame.predicate.semanticClass !== "withhold-administration" &&
-    (selectedNominal || standaloneWarningArguments(frame)));
+    standaloneWarningArguments(frame));
   const safety = warning || !!(sequence && !followUp && directive?.safetyScopeTarget);
   if ((sign.type !== "instruction-sign" && !(sign.type === "head-complement-phrase" && (independent || followUp || safety)) &&
        !(locatedMeasuredMedium && sign.type === "head-adjunct-phrase") && !(signedOpaque && warning)) ||

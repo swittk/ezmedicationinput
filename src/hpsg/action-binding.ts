@@ -6685,7 +6685,7 @@ export function standaloneWarningArguments(frame: AdviceFrame): boolean {
   let object = false, substance = false, localTime = false, allClocks = true;
   for (const arg of frame.args) {
     if (arg.role === AdviceArgumentRole.Amount ||
-        arg.role === AdviceArgumentRole.Site && selectedWarningSite(frame) !== arg) return false;
+        arg.role === AdviceArgumentRole.Site && selectedWarningSite(frame) !== arg && directAvoidanceNominal(frame) !== arg) return false;
     if (arg.role === AdviceArgumentRole.Object) object = true;
     if (arg.role === AdviceArgumentRole.Substance && !arg.relation && arg.span &&
         (arg.conceptId || arg.coding?.code) && arg.span.start > frame.span.start && arg.span.end < frame.span.end)

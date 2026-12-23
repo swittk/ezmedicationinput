@@ -183,3 +183,10 @@ export function hashStructuredValue(value: unknown, immutableHashes?: WeakMap<ob
     default: return 0x7f4a7c15;
   }
 }
+
+export function onlyDefinedFields(value: object | undefined, keys: readonly string[]): boolean {
+  if (!value) return true;
+  for (const key in value)
+    if ((value as Record<string, unknown>)[key] !== undefined && keys.indexOf(key) < 0) return false;
+  return true;
+}

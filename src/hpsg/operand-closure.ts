@@ -1,3 +1,4 @@
+import { equalStructuredValues, onlyDefinedFields } from "../stable-structure";
 import { selectedQualifiedMaterialEnd, selectedActionOrigin } from "../action-origin";
 import { argumentContainsAmountOccurrence, isMedicationAdministrationAdvice } from "../instruction-graph-ownership";
 import { resolveAdviceRelationSurface } from "../relation-terminology";
@@ -7,7 +8,7 @@ import { isCadenceArgument } from "../timing-coding";
 import { hasAdviceArgumentFacts } from "../advice";
 import { getMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { AdviceForce, AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice, selectedActionOccurrences, procedureWithoutSelectedDose, selectedMaterialEvent, selectedEventBindingClosed } from "./action-binding";
+import { selectedActionDoseArgument, directAvoidanceNominal, selectedActionAttachment, selectedLexicalActionDefinition, selectedActionOwnsMethod, hasOpenActionDose, ownsProcedureIndication, ownsProcedureSite, selectedRelativeClockChoice, selectedActionOccurrences, procedureWithoutSelectedDose, selectedMaterialEvent, selectedEventBindingClosed } from "./action-binding";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { reviewOnlyTimedMedication, timedCounselObject } from "./action-scope";
 import { hasOpenInstructionRelation } from "./instruction-relations";
@@ -473,6 +474,40 @@ function closedProcedureSourceEnd(sign: HpsgSign, frame: AdviceFrame): boolean {
     frame.span.end === sign.tokens[sign.tokens.length - 2]?.sourceEnd;
 }
 
+/** A procedural conjunction can carry the rendering of its local Events
+ * without opening a medication schedule. Check each timing against the
+ * actual Event, argument and occurrence before closing that conjunction. */
+export function onlyProcedureActivityEvents(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, schedule = head.schedule;
+  const events = cont.eventSelections, frames = valence.instructionActions;
+  if (!schedule || schedule.attachmentClass !== "procedure" ||
+      !onlyDefinedFields(schedule, ["attachmentClass", "activityTiming", "sourceRanges"]) ||
+      !events?.length || !frames?.length ||
+      !schedule.activityTiming?.length || schedule.sourceRanges?.length !== events.length) return false;
+  const owners = selectedActionOccurrences(frames);
+  const selected = new Set<typeof schedule.activityTiming[number]>();
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i], owner = e.owner, arg = e.arguments?.[0], at = e.timing?.schedule.activityTiming;
+    if (!owner || owners.current(owner) !== owner || e.representation !== "instruction" || e.daughters.length !== 1 ||
+        e.daughters[0].nominal.kind !== "activity" || !arg || arg.role !== AdviceArgumentRole.Activity ||
+        owner.args.indexOf(arg) < 0 || e.timing?.arguments?.[0] !== arg || !at || at.length !== 1 ||
+        at[0].activity !== e.daughters[0].nominal.temporalActivity ||
+        e.daughters[0].relation !== arg.relation || at[0].relation !== arg.relation ||
+        e.source.start !== schedule.sourceRanges[i].start || e.source.end !== schedule.sourceRanges[i].end) return false;
+    selected.add(at[0]);
+  }
+  // Rendering may deduplicate equal descriptors; each retained one must
+  // still be an actual selected daughter's value, not a free Event.
+  const outstanding = new Set(selected);
+  for (const timing of schedule.activityTiming) {
+    if (!selected.has(timing)) return false;
+    outstanding.delete(timing);
+  }
+  for (const timing of outstanding)
+    if (!schedule.activityTiming.some(retained => equalStructuredValues(retained, timing))) return false;
+  return true;
+}
+
 /** Check the original Event/Action owners; a local procedure remains
  * independent across an authored delimiter, not a medication or scope donor. */
 export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgClauseContext, offset = 0): boolean {
@@ -509,13 +544,16 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
     const links = valence.instructionCoordinations ?? [], directives = valence.instructionDirectives;
     const coordinated = scoped || sign.construction?.operation === "coordinate-actions" ||
       offset && sign.construction?.kind === "head-marker" && sign.construction.rightType === "coordination-phrase";
+    const localEvents = !scoped && !!head.schedule && onlyProcedureActivityEvents(sign);
     if (!coordinated || links.length + 1 !== frames.length ||
-        head.dose || head.schedule || cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct ||
+        head.dose || head.schedule && !localEvents || cont.utterance || cont.condition || cont.guard || cont.clinicalAdjunct ||
         valence.prn || valence.instructionCondition || valence.instructionConditionAntecedents?.length && !scoped ||
         valence.instructionReferences?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
         !directives || directives.length !== frames.length || !closedOperand(sign) || !selectedDirectiveClosure(sign).closed) return false;
     const positions = new Map<AdviceFrame, number>(), withMaterial = new Set<AdviceFrame>();
+    const activityOwners = new Set<AdviceFrame>();
     for (const event of cont.eventSelections ?? []) {
+      if (localEvents && event.owner) activityOwners.add(event.owner);
       if (!event.owner || event.representation !== "instruction" || event.timing || event.condition) continue;
       for (const argument of event.arguments ?? []) if ((argument.relation === AdviceRelation.With &&
           (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) ||
@@ -525,10 +563,13 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
     }
     for (let k = 0; k < frames.length; k++) {
       const frame = frames[k], directive = directives[k], def = selectedLexicalActionDefinition(frame);
-      if (scoped && predicate?.frames?.[k] !== frame) return false;
+      if (scoped && predicate?.frames?.[k] !== frame ||
+          localEvents && (directive.dependent || selectedActionDoseArgument(frame))) return false;
       // The scoped frame itself can own a lexical Substance without a
       // separate Event sign. A timed Event may refer to this same guard.
-      let ownsLocal = withMaterial.has(frame);
+      const warning = localEvents && directAvoidanceNominal(frame);
+      const timed = activityOwners.has(frame);
+      let ownsLocal = !!warning || timed || withMaterial.has(frame);
       if (scoped) for (const argument of frame.args) {
         if (!argument.span || argument.span.start < frame.span.start || argument.span.end > frame.span.end ||
             argument.medicationReferenceI18n || argument.administrationSiteReference) return false;
@@ -539,8 +580,8 @@ export function closedIndependentProcedure(sign: HpsgSign, independent?: HpsgCla
       // Some procedural verbs also name an administration method. The
       // registered head may do both; this scoped reading selected only the
       // original instruction directives, with no Dose or administration Method.
-      if (!ownsLocal || !def?.procedural || def.primaryAdministrationHead && (!scoped || head.method?.headClass === "administration") ||
-          directive.frame !== frame || directive.activityForm === "nonfinite" || frame.force !== AdviceForce.Sequence ||
+      if (!ownsLocal || !def?.procedural || def.primaryAdministrationHead && (!(scoped || timed) || head.method?.headClass === "administration") ||
+          directive.frame !== frame || directive.activityForm === "nonfinite" || !warning && frame.force !== AdviceForce.Sequence ||
           frame.polarity || frame.modality || k && frames[k - 1].span.end > frame.span.start) return false;
       positions.set(frame, k);
     }
