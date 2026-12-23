@@ -1,3 +1,4 @@
+import {physicalWidth,onePhysicalFence,include,concatenate,rectangleSize,type Footprint} from "./kernel/fenced-footprint";
 import {disjointUnions,unionValue} from "./kernel/disjoint-support";
 import {orderedTest,type ScalarExpression} from "./kernel/scalar-order";
 import {originalIncidence,type SourceGeometry} from "./lexical-incidence";
@@ -120,7 +121,8 @@ type Row={id:string;issues:string[];scalarSteps?:number;leftBucket?:string;right
  * Generic joins/indexing are at most polynomial for a fixed certified grammar;
  * this is not a universal linear-time bound on intervals or final rendering. */
 export interface DisjointExtentEvidence {port:string;direction:"start"|"end";fixedWidth:Capacity;nonemptyConfigurations:Capacity;fixedOnlyPerEndpoint:Capacity;supportIndex:{activeSlots:number;maxCommonChecksAtFrozenSplit:Capacity;maxColdWordReadsAtFrozenSplit:Capacity;maxWordReadsAtInterleavedSplit:Capacity};variableAtoms:{roles:readonly string[];source:string;atEndpoint:Capacity|null;neighborWidth:Capacity;statesPerOriginal:Capacity;statesAtOneEndpoint:Capacity}[]}
-export interface Certificate { readonly disjointExtentEvidence:readonly DisjointExtentEvidence[]; readonly supported:boolean;readonly rows:Row[];readonly ports:{id:string;issues:string[];finiteFactor?:string;openAxes?:number}[];
+export interface FencedExtentEvidence {rule:string;side:"left"|"right";port:string;fixedWidth:number;ordinaryRoots:Capacity;variable:{rectangles:{near:number;far:number}[];endpoints:number;roots:Capacity}[];upper:Capacity}
+export interface Certificate {readonly fencedExtentEvidence:readonly FencedExtentEvidence[]; readonly disjointExtentEvidence:readonly DisjointExtentEvidence[]; readonly supported:boolean;readonly rows:Row[];readonly ports:{id:string;issues:string[];finiteFactor?:string;openAxes?:number}[];
  readonly boundExpressions:readonly BoundExpression[];readonly nullableCycles:string[]; readonly global:{port:string;via:string}[]; readonly unboundedExtents:string[] }
 export function checkBoundedGrammar(g:Grammar):Certificate{return boundedCertificate(g);}
 function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:ReadonlySet<string>):Certificate{
@@ -211,20 +213,22 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  // union of the originating lexical postings, not the sum of all paths.
  // A near daughter inherits the endpoint. A far daughter needs a finite
  // original displacement; recursive positive shifts do not qualify.
- const rootedCache=new Map<string,Capacity|null>();
- function rooted(p:P,f:Filters,start:boolean,keys:readonly string[]):Capacity|null{
+ const rootedCache=new Map<string,Capacity|null>(),fenceIds=new Map<object,number>();
+ function fenceId(x:object|undefined){if(!x)return 0;const prior=fenceIds.get(x);if(prior)return prior;
+   const id=fenceIds.size+1;fenceIds.set(x,id);return id;}
+ function rooted(p:P,f:Filters,start:boolean,keys:readonly string[],wanted?:object):Capacity|null{
    if(!keys.length)return 1;
-   const rootTag=JSON.stringify([filterId(p,f),start,keys]);if(rootedCache.has(rootTag))return rootedCache.get(rootTag)!;
+   const rootTag=JSON.stringify([filterId(p,f),start,keys,fenceId(wanted)]);if(rootedCache.has(rootTag))return rootedCache.get(rootTag)!;
    type Axis={field:string}|{literal:Literal};
-   type Point={port:P;f:Filters;a:readonly Axis[]};
-   const pointKey=(x:Point)=>JSON.stringify([x.port.id,x.a,filterId(x.port,x.f)]);
-   const root:Point={port:p,f,a:keys.map(field=>({field}))},next=[root],seen=new Set<string>();
+   type Point={port:P;f:Filters;a:readonly Axis[];wanted?:object};
+   const pointKey=(x:Point)=>JSON.stringify([x.port.id,x.a,filterId(x.port,x.f),fenceId(x.wanted)]);
+   const root:Point={port:p,f,a:keys.map(field=>({field})),wanted},next=[root],seen=new Set<string>();
    const edges:{from:string;to:string;shift:number}[]=[],sinks:{at:string;source:string;per:Capacity;literal:boolean}[]=[];
    let failed=false;
    while(next.length&&!failed){
      const current=next.pop()!,{port:q,f:condition,a}=current,tag=pointKey(current);if(seen.has(tag))continue;seen.add(tag);
      if(a.every(e=>"literal" in e)){sinks.push({at:tag,source:JSON.stringify(["literals",a]),per:1,literal:true});continue;}
-     if(lex.has(q)){
+     if(lex.has(q)&&!current.wanted){
        const sh=shapes.get(q),v=sh?.lexical;let bound:Capacity|null=null;
        if(input){const facts=input.reads(q,condition);bound=start?facts.start:facts.end;}else if(isVocabulary(v))bound=start?v.perStart:v.perEnd;
        else if(v==="unit"&&sh){const parts:number[]=[];let ok=true;for(const e of a)if("field" in e){
@@ -242,7 +246,19 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
        // A far owner needs a proved local *physical* displacement. Unique
        // readings per split alone are not a bound on their source distance.
        if(typeof other!=="number"||!Number.isSafeInteger(other)){failed=true;break;}
-       const child={port:ds[side][0],f:ds[side][1],a:b};edges.push({from:tag,to:pointKey(child),shift:other});next.push(child);
+       // Count only roots that can coexist with the required variable
+       // boundary. A fixed-only prefixed producer remains in the finite
+       // width cohort; it cannot donate another shifted source here.
+       let need=current.wanted;
+       if(need){
+        if((r.fromRegion?.mode===(start?"suffix":"prefix")&&r.fromRegion.region===need) || (need===absoluteFence && (start?r.atEnd:r.atStart)))need=undefined;
+        else {
+          const reaching=ds.map(([v,c])=>footprint(v,c,start)?.pivots.has(need!));
+          if(!reaching.some(Boolean))continue;
+          if(reaching.some((yes,j)=>yes&&j!==side))need=undefined;
+        }
+       }
+       const child={port:ds[side][0],f:ds[side][1],a:b,wanted:need};edges.push({from:tag,to:pointKey(child),shift:other});next.push(child);
      }
    }
    // Positive cycles mean a physically remote original may have migrated an
@@ -346,6 +362,30 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
          maxWordReadsAtInterleavedSplit:product([C,C,keys.length])}});}
    return total;
  }
+ // One authenticated regional boundary can be arbitrarily far without
+ // offering every intervening endpoint. Enumerate finite-valence geometry,
+ // not derivations or input tokens. An unproved pivot or repeated crossings
+ // of two unrelated unbounded boundaries are deliberately not this proof.
+ const fencedExtentEvidence:FencedExtentEvidence[]=[];
+ const floatingCache=new Map<string,Footprint|null>(),floatingStack=new Set<string>();
+ const absoluteFence={}; // one fixed terminal over the physical tape
+ function footprint(p:P,f:Filters,start:boolean):Footprint|null{
+  const w=width(p,f);if(typeof w==="number")return physicalWidth(w);
+  const id=(start?"+":"-")+filterId(p,f);
+  if(floatingCache.has(id))return floatingCache.get(id)!;if(floatingStack.has(id)||lex.has(p)||unionRanks.has(p))return null;
+  floatingStack.add(id);let total:Footprint|null=physicalWidth(0);
+  for(const r of producers.get(p)??[]){
+   const deps=dependencies(r,f);if(!deps)continue;
+   const region=r.fromRegion?.mode===(start?"suffix":"prefix")?r.fromRegion.region:undefined;
+   if(region|| (start?r.atEnd:r.atStart)){include(total,onePhysicalFence(region??absoluteFence));continue;}
+   if(deps.some(([q,c])=>width(q,c)===0))continue;
+   const parts=deps.map(([q,c])=>footprint(q,c,start));
+   if(parts.some(part=>!part)){total=null;break;}
+   const b=parts.length===1?parts[0]:start?concatenate(parts[0]!,parts[1]!):concatenate(parts[1]!,parts[0]!);
+   if(!b){total=null;break;}include(total,b);
+  }
+  floatingStack.delete(id);floatingCache.set(id,total);return total;
+ }
  // Count projected live results, not every possible producing proof. At a
  // fixed initial endpoint two equal (end, surviving slots) prefixes have
  // the same set of *possible* adjacent extensions after forgetting any
@@ -442,7 +482,18 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      function bucket(p:P,bound:Set<string>,left:boolean,f:Filters){const shape=shapes.get(p);if(!shape)return null;
        const direct=lex.has(p)&&!producers.get(p)?.length;
        const oriented=density(p,f,!left);
-       const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:left&&localStartCount.has(p)?localStartCount.get(p)!:!left&&localEndCount.has(p)?localEndCount.get(p)!:w;if(extent===null)return oriented;
+       const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:left&&localStartCount.has(p)?localStartCount.get(p)!:!left&&localEndCount.has(p)?localEndCount.get(p)!:w;if(extent===null){
+         if(!input&&Object.keys(shape.layout).some(k=>shape.layout[k].kind!=="finite")){
+           const fx=footprint(p,f,!left),axes=Object.keys(shape.layout).filter(k=>!bound.has(k)&&!f.has(k));
+           const joint=fx?rooted(p,f,!left,axes):null;
+           if(fx&&joint!==null){let enriched=product([fx.fixed,joint]),ok=true;const variable:FencedExtentEvidence["variable"]=[];
+            for(const [fence,rs] of fx.pivots){const e=rectangleSize(rs),j=rooted(p,f,!left,axes,fence);
+             if(e===undefined){ok=false;break;}enriched=cap.add(enriched,product([e,j??joint]));
+             variable.push({rectangles:rs,endpoints:e,roots:j??joint});}
+            if(ok){fencedExtentEvidence.push({rule:r.id,side:left?"left":"right",port:p.id,fixedWidth:fx.fixed,ordinaryRoots:joint,variable,upper:enriched});return oriented===null?enriched:cap.min(enriched,oriented);}}
+         }
+         return oriented;
+       }
        const factors:Capacity[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)&&!f.has(k)){const d=shape.layout[k];
          if(d.kind==="token"&&w!==null){factors.push(w);continue;}
          if(d.kind!=="finite")return oriented;factors.push(d.values.length);}
@@ -503,7 +554,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  for(const p of ps)if(!pop.has(p)&&shapes.has(p)&&stratified(p,empty))pop.set(p,"finite-height source-incidence DAG from actual valence slot equations");
  const global=[...pop].map(([p,via])=>({port:p.id,via})),unboundedExtents=[...ps].filter(p=>shapes.has(p)&&!pop.has(p)).map(p=>p.id);
  for(const entry of ports)if(unboundedExtents.indexOf(entry.id)!==-1)entry.issues.push("unbounded recursive extent/live origin neighborhood: no certified source incidence");
- return {disjointExtentEvidence:[...unionEvidence.values()],boundExpressions:cap.expressions,supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle],global,unboundedExtents};
+ return {fencedExtentEvidence,disjointExtentEvidence:[...unionEvidence.values()],boundExpressions:cap.expressions,supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle],global,unboundedExtents};
 }
 export function compileBoundedGrammar(g:Grammar,option?:{requireLexicalWork?:true}){
  const lexicalWork=option?.requireLexicalWork?requireLexicalWork(g):checkLexicalWork(g);

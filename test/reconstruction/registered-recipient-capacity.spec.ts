@@ -1,4 +1,5 @@
 import {expect,it} from "vitest";
+import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {families} from "../../src/composition/registry";
 import {checkBoundedGrammar,boundedPort,deriveBinary,fromLeft,fromRight} from "../../src/composition/bounded";
 import {recipientSourceEnvelope} from "./recipient-source-envelope";
@@ -52,4 +53,45 @@ it("will not certify an opposite-end original owner as a local medication head, 
  const proof=checkBoundedGrammar(bad);
  expect(proof.rows.find(r=>r.id==="product.fill-open-recipient")?.rightBucket).toBe("unbounded");
  expect(proof.supported).toBe(false);expect(()=>compileBoundedGrammar(bad)).toThrow();
+});
+
+it("prospectively bounds the actual role-filtered prepared recipient on long genuine grouped and hostile sources without any list length cap",()=>{
+ const {g,port}=actual(families),engine=compileBoundedGrammar(g),sourceCounts:number[]=[],chartMaxima:number[]=[],rightProof:number[]=[];
+ for(const n of [1,2,4,8,16,32,64]){
+  const symptoms=Array.from({length:n},(_,i)=>i%2?"fever":"headache").join(" or ");
+  for(const sample of [
+   {text:"Mix 1 sachet then drink as needed for "+symptoms,good:true},
+   {text:"Mix 1 sachet then wash both eyes. Take 1 tablet as needed for "+symptoms,good:false},
+   {text:"Mix 1 sachet then do not drink as needed for "+symptoms,good:false},
+  ]){
+   const text=sample.text,t=tokenize(text),ctx={state:new ParserState(text,t),tokens:t,dateSpans:[],limit:t.length};
+   const rows=originalReceipts(g.lexicalPorts,ctx),c=engine.sourceCertificate(t.length,rows,t,ctx);
+   const row=c.rows.find(r=>r.id==="product.fill-open-recipient")!;const limit=Number(row.rightBucket),chart=engine.parse(t.length,rows,undefined,t,ctx);
+   let largest=0;for(let i=0;i<t.length;i++){let hits=0;for(let j=i+1;j<=t.length;j++)hits+=chart.at(port,i,j).length;largest=Math.max(largest,hits);}
+   expect(largest).toBeLessThanOrEqual(limit);sourceCounts.push(Number(row.pairFactor));rightProof.push(limit);chartMaxima.push(largest);
+   const selected=chart.best(completedUtterance)?.value;
+   if(sample.good){const med=selected?.members?.find(m=>m.administration);expect(med.synsem.head.dose?.value).toBe(1);expect(med.synsem.valence.prn?.reasons?.length).toBe(n);}
+   else expect(selected?.members?.some(m=>m.synsem.head.dose?.unit==="sachet")).toBeFalsy();
+  }
+ }
+ console.log("original prepared pair certificates (ordinary, separate care, inhibitory × N1..64)",sourceCounts,"right prospective",rightProof,"actual right bucket maxima",chartMaxima);
+});
+
+it("charges a real long configured original head even with an unbounded suffix, without accepting an independent negative source",()=>{
+ const h=Array.from({length:80},(_,i)=>i%2?"zavk":"brimk").join(" ");
+ const options:ParseOptions={instructionActionMap:{[h]:{code:"original-long-drink",display:"custom sip",semanticClass:"administer",procedural:false,definesDose:true,acceptsAmount:true,administrationMethod:{code:"drink",system:"urn:example",display:"drink"}}}};
+ const fs=families.map(f=>f.configured&&f.configured.catalogKeys.indexOf("instructionActionMap")!==-1?f.configured.using(options):f);
+ const {g}=actual(fs),installed=compileBoundedGrammar(g),declaration=recipientSourceEnvelope(g,installed.certificate);
+ expect(declaration.width).toBeGreaterThanOrEqual(80);
+ const tail=" as needed for "+Array.from({length:64},(_,i)=>i%2?"fever":"headache").join(" or ");
+ const values:number[]=[];
+ for(const signed of [false,true]){
+  const text="Mix 1 sachet then "+(signed?"do not ":"")+h+tail,tokens=tokenize(text,options),ctx={tokens,options,state:new ParserState(text,tokens),limit:tokens.length,dateSpans:[]};
+  const facts=originalReceipts(g.lexicalPorts,ctx),proof=installed.sourceCertificate(tokens.length,facts,tokens,ctx);
+  values.push(Number(proof.rows.find(r=>r.id==="product.fill-open-recipient")!.pairFactor));
+  const actual=installed.parse(tokens.length,facts,undefined,tokens,ctx).best(completedUtterance)?.value;
+  const dose=actual?.members.find(m=>m.administration)?.administration;
+  if(signed)expect(dose).toBeUndefined();else{expect(dose?.quantity.value).toBe(1);expect(actual!.members[0].synsem.valence.prn?.reasons).toHaveLength(64);}
+ }
+ expect(values).toEqual([1,1]);console.log("configured 80-token true/negative recipient + 64 original reasons",declaration,values);
 });
