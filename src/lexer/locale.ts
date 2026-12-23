@@ -1,3 +1,4 @@
+import {declaredLocaleLexer,type DeclaredMedicationLexicon} from "./declared-locale";
 import type { ParseOptions } from "../types";
 import { changeProvider } from "../native-callbacks";
 import { compileMedicationDateLexicon, type MedicationDateLexicon, type MedicationDateLexicalFeatures } from "../date-interpretation";
@@ -50,10 +51,26 @@ const LOCALE_PACKS = new Map<string, MedicationLexerLocalePack>();
 const JOINED_METHOD_LOCALES = new Map<string, Set<string>>();
 let localePackRevision = 0;
 
+const declaredLocales=new Set<string>();
+/** A verified pack cannot be silently replaced with a procedural pre-parser
+ * under the same public locale. Explicit re-registration of declarations is
+ * the supported replacement. Existing independent legacy locales retain their API. */
 export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
+  if(declaredLocales.has(baseLanguageTag(pack.locale)??pack.locale.toLowerCase()))
+    throw TypeError("This locale uses declared medication language registration");
+  installLexer(pack,false);
+}
+export function registerDeclaredMedicationLexer(locale:string,declaration:DeclaredMedicationLexicon):void {
+  if("apply" in declaration||"completeTokens" in declaration)
+    throw TypeError("A declared medication lexicon cannot install a procedural token callback");
+  const key=baseLanguageTag(locale)??locale.toLowerCase();
+  const pack=declaredLocaleLexer(key,declaration);
+  installLexer(pack,true);declaredLocales.add(key);
+}
+function installLexer(pack:MedicationLexerLocalePack,replacing:boolean):void {
   changeProvider();
   const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
-  const previous = LOCALE_PACKS.get(locale);
+  const previous = replacing?undefined:LOCALE_PACKS.get(locale);
   const joinedMethodAuxiliaries = "joinedMethodAuxiliaries" in pack
     ? pack.joinedMethodAuxiliaries : previous?.joinedMethodAuxiliaries;
   // A saved pack can restore absent date fields explicitly; only omission inherits.

@@ -2008,3 +2008,6 @@ function resolvePrimaryLintResult(
   return { result, issues };
 }
 export type {MedicationDateLexicon,MedicationDateRelation,MedicationNamedDatePart} from "./date-interpretation";
+
+export {registerMedicationLanguagePack,type MedicationLanguagePack,type DeclaredMedicationLexicon,type LanguageLexeme,type MedicationRouteForm} from "./language-pack";
+export * as medicationGrammar from "./language-grammar";

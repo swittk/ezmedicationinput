@@ -88,6 +88,8 @@ function time(source:SourceOf,s:HpsgScheduleFeature,clock?:string):TimeValue{
  const range=source.range,schedule={...s,sourceRanges:[range]};return {range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
   daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,normalized:clock,span:range,text:source.text}}]};
 }
+/** Publish an already selected original Clock as an ordinary Time constituent. */
+export function originalClockValue(source:SourceOf,clock:string):TimeValue{return time(source,{timeOfDay:[clock]},clock);}
 const combined=(a:SourceOf,b:SourceOf):SourceOf=>({...a,last:b.last,range:{start:a.range.start,end:b.range.end},
  text:a.input.slice(a.range.start,b.range.end)});
 function endpoint(a:TimeValue,s:SourceOf,prefix:boolean):TimeValue{
