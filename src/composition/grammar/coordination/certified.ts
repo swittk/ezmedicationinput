@@ -35,7 +35,7 @@ const transport=(f:Requirements,x:{value:Local})=>x.value;
 const base=(p:CompositionProgram):Local=>({expr:p});
 const carryRole=fromLeft("allMeasured"),inherited=fromLeft("needsChoice");
 const groupMeaning=(_f:Requirements,l:{value:{local:Local;operator:ControlMarker}},r:{value:Local}):Local=>({expr:{left:l.value.local.expr,marker:l.value.operator,right:r.value.expr}});
-const punctuation=(t:Token):ControlMarker=>({kind:"boundary",sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
+const punctuation=(t:Token,list=false):ControlMarker=>({kind:"boundary",...(list?{listDelimiter:true as const}:{}),sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
 function installedCoordination(options?:ParseOptions):GrammarFamily{
  const heading=requiresComplement(originalHeading(options));
  const region=clinicalSourceRegion.withStarts(heading),scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
@@ -53,7 +53,7 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
   deriveBinary({id:"coordinate.or",left:opened,right:connectivePort,out:marked,...ongoing,rightRequires:[is(slot(connectivePort,"kind"),"or")],
    assign:{needsChoice:literal(false),allMeasured:carryRole,alternative:literal(true)},selectedInputs:"both",realize:(_f,l,r)=>({local:l.value,operator:r.value})}),
   deriveBinary({id:"coordinate.measured-list",left:opened,right:punctuationPort,out:marked,...ongoing,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],
-   leftRequires:[is(slot(opened,"allMeasured"),true)],assign:{needsChoice:inherited,allMeasured:carryRole,alternative:literal(false)},selectedInputs:"both",realize:(_f,l,r)=>({local:l.value,operator:punctuation(r.value)})}),
+   leftRequires:[is(slot(opened,"allMeasured"),true)],assign:{needsChoice:inherited,allMeasured:carryRole,alternative:literal(false)},selectedInputs:"both",realize:(_f,l,r)=>({local:l.value,operator:punctuation(r.value,true)})}),
   deriveBinary({id:"coordinate.enclosed-separator",left:opened,right:hardBoundaryPort,out:marked,fromRegion:region.enclosedPrefix,
    leftRequires:[is(slot(opened,"allMeasured"),true)],assign:{needsChoice:inherited,allMeasured:carryRole,alternative:literal(false)},selectedInputs:"both",realize:(_f,l,r)=>({local:l.value,operator:punctuation(r.value)})}),
   deriveBinary({id:"coordinate.measured-recipient",left:marked,right:operand,out:joined,...scope,rightRequires:[is(slot(operand,"allMeasured"),true)],

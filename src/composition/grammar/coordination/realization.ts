@@ -1,4 +1,5 @@
 import type { CompositionMember, CompositionProgram, ControlMarker } from "../../domain";
+import {disjunctiveLink} from "../program/serial-list";
 import type { CanonicalChoice } from "../../../canonical/course";
 import type { HpsgUtteranceLink } from "../../../hpsg/utterance-model";
 export type Expr = CompositionProgram | {readonly sealed:Expr} | {readonly left:Expr;readonly marker:ControlMarker;readonly right:Expr};
@@ -29,9 +30,10 @@ export function materialize({expr}:Local):CompositionProgram {
       // Homogeneous OR chains denote one finite group, not nested binary
       // groups. A different operator or a sealed daughter is a true boundary.
       const chain:Extract<Expr,{left:Expr}>[]=[];let left:Expr=node;
-      while("left" in left && left.marker.kind==="or"){chain.push(left);left=left.left;}
-      const range=chain[chain.length-1].marker.sourceRange, groupId="action-choice-"+range.start+"-"+range.end;
-      for(let i=0;i<chain.length;i++){const n=chain[i];stack.push({expr:n.right,path:{groupId,branchId:"branch-"+(chain.length-i+1),outer:path}},{edge:n.marker});}
+      while("left" in left && disjunctiveLink(left.marker,node.marker)){chain.push(left);left=left.left;}
+      let governor=node.marker;for(const edge of chain)if(edge.marker.kind==="or")governor=edge.marker;
+      const range=governor.sourceRange, groupId="action-choice-"+range.start+"-"+range.end;
+      for(let i=0;i<chain.length;i++){const n=chain[i];stack.push({expr:n.right,path:{groupId,branchId:"branch-"+(chain.length-i+1),outer:path}},{edge:n.marker.kind==="or"?n.marker:{...n.marker,kind:"or"}});}
       stack.push({expr:left,path:{groupId,branchId:"branch-1",outer:path}});
     }
   }

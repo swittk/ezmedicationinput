@@ -41,11 +41,14 @@ it("preserves joint vs truly selected weekdays and keeps an independent measured
 it("all N distinct original clock members survive without multiplying prefixes or expanding selected history",()=>{
  const parse=install(families,[completedUtterance]);let last=0;
  for(const n of [2,4,8,16,32]){const clocks=Array.from({length:n},(_,i)=>"08:"+String(i+1).padStart(2,"0"));
-  const raw="Take 1 tablet at "+clocks.join(" and at ")+".",tokens=tokenize(raw,{});const p=parse({state:new ParserState(raw,tokens),tokens,limit:tokens.length,dateSpans:[]});
+  const raw="Take 1 tablet at "+clocks.join(" and at ")+".",tokens=tokenize(raw,{});const p=parse.withSourceCertificate({state:new ParserState(raw,tokens),tokens,limit:tokens.length,dateSpans:[]});
+  for(const row of p.sourceCertificate!.rows.filter(r=>r.id==="time.list/and"||r.id==="time.list/or"))expect(Number(row.pairFactor)).toBeLessThanOrEqual(3);
   expect(p.best(completedUtterance)?.value.members[0].synsem.head.schedule?.timeOfDay).toEqual(clocks.map(x=>x+":00"));
   expect(p.metrics.maxCellWidth).toBeLessThanOrEqual(4);
   if(last)expect(p.metrics.binaryAttempts).toBeLessThan(last*2.7);last=p.metrics.binaryAttempts;
  }
  const c=checkBoundedGrammar({lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)});
- expect(c.supported).toBe(true);const bounded=c.rows.filter(r=>r.id==="time.list/and"||r.id==="time.list/or");expect(bounded.every(r=>Number(r.pairFactor)<=3)).toBe(true);
+ expect(c.supported).toBe(true);const bounded=c.rows.filter(r=>r.id==="time.list/and"||r.id==="time.list/or");// An exterior Time may introduce legitimate additional live slots. The compiler still bounds each
+ // indexed sort by the genuine original physical positional constituency, even without a source tape.
+ expect(bounded.every(r=>Number(r.pairFactor)<=9)).toBe(true);
 });

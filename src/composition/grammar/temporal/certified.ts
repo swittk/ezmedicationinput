@@ -116,7 +116,7 @@ const bounds=courseBoundFamily(certifiedTimePort,number,unit,measuredDuration);
 export const certifiedTreatmentCycles=treatmentCycleFamily(number,courseBoundOperator,measuredDuration,periodPort);
 export const certifiedWeeklyGrammar=weeklyFamily(certifiedTimePort,position,weekdaySource.port,unit,every,periodPort);
 export const certifiedMonthlyGrammar=monthlyFamily(certifiedTimePort,weekdaySource.port,every,governors[2].port);
-const lists=registeredTimeLists(certifiedTimePort,kinds);
+const lists=registeredTimeLists();
 export const certifiedTimeLists:GrammarFamily={lexicalPorts:[],phraseRules:lists};
 export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarExceptionHead],phraseRules:[
   ...calendarExclusion(certifiedTimePort),

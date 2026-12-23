@@ -8,9 +8,13 @@ export type TimingAtom="clock"|"event"|"weekday"|"periodic-calendar"|"calendar-m
  * role. A second position requires a registered coordination or a compatible
  * refinement, never blind overwrite. A compound coded frequency can occupy
  * both cadence and position. Neither slot encodes an earlier clinical owner. */
+export const positionalSorts=["clock","event","weekday","date-event"] as const;
+export const positionalDomain=oneOf(...positionalSorts);
 const flag=oneOf(false,true);
-interface Occupancy {readonly position:boolean;readonly calendar:boolean;readonly cadence:boolean;readonly course:boolean;readonly count:boolean;readonly limit:boolean;readonly start:boolean;readonly end:boolean;readonly exclusion:boolean}
-export const standingTime=boundedPort<Occupancy,TimeValue>("time.standing-valences",{position:flag,calendar:flag,cadence:flag,course:flag,count:flag,limit:flag,start:flag,end:flag,exclusion:flag});
+export interface Occupancy {readonly position:boolean;readonly calendar:boolean;readonly cadence:boolean;readonly course:boolean;readonly count:boolean;readonly limit:boolean;readonly start:boolean;readonly end:boolean;readonly exclusion:boolean}
+export const roleLayout={position:flag,calendar:flag,cadence:flag,course:flag,count:flag,limit:flag,start:flag,end:flag,exclusion:flag};
+export const standingTime=boundedPort<Occupancy,TimeValue>("time.standing-valences",roleLayout);
+export const positionalTime=boundedPort<Occupancy&{kind:TimingAtom},TimeValue>("time.original-positional-roles",{...roleLayout,kind:positionalDomain});
 /** A completed schedule is opaque to its receiving Action: only its source
  * position and selected value matter. Original occupancy stays on the
  * registered Time operands that actually unify independent dimensions. */
@@ -31,9 +35,17 @@ export function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
  return {calendarRestriction:a.calendarRestriction??b.calendarRestriction,calendarBasis:a.calendarBasis??b.calendarBasis,defaultCadence:a.defaultCadence??b.defaultCadence,range:{start:a.range.start,end:b.range.end},slots:a.slots|b.slots,schedule,origins:[...a.origins,...b.origins],
   daughters:[...a.daughters??[],...b.daughters??[]]};
 }
+export const occupiedRoleNames=Object.keys(roleLayout) as (keyof Occupancy)[];
+export function roleEquations<T>(f:(key:keyof Occupancy)=>T):{[K in keyof Occupancy]:T}{
+ const out={} as Record<keyof Occupancy,T>;for(const k of occupiedRoleNames)out[k]=f(k);return out;
+}
+export const independentTimeSlots=disjointUnion({id:"time.independent-slot-union",port:standingTime,selectedInputs:"both",realize:(_f,l,r)=>selectedUnion(l.value,r.value)});
+function rolesOf(kind:TimingAtom){const has=(role:keyof Occupancy)=>literal(atomRoles[kind].indexOf(role)>=0);
+ return roleEquations(has);}
 export function temporalIntersection(raw:Port<{readonly kind:TimingAtom},TimeValue>){
- return [ordinaryPreposedTime,ordinaryPostposedTime,...(Object.keys(atomRoles) as TimingAtom[]).map(kind=>{const has=(role:keyof Occupancy)=>literal(atomRoles[kind].indexOf(role)>=0);return deriveUnary({
+ return [ordinaryPreposedTime,ordinaryPostposedTime,...(Object.keys(atomRoles) as TimingAtom[]).map(kind=>deriveUnary({
   id:"time.occupancy/"+kind,input:raw,out:standingTime,requires:[is(slot(raw,"kind"),kind)],
-  assign:{position:has("position"),calendar:has("calendar"),cadence:has("cadence"),course:has("course"),count:has("count"),limit:has("limit"),start:has("start"),end:has("end"),exclusion:has("exclusion")},selectedInputs:"left",realize:(_f,t)=>t.value});}),
-  disjointUnion({id:"time.independent-slot-union",port:standingTime,selectedInputs:"both",realize:(_f,l,r)=>selectedUnion(l.value,r.value)})];
+  assign:rolesOf(kind),selectedInputs:"left",realize:(_f,t)=>t.value})),...positionalSorts.map(kind=>deriveUnary({
+  id:"time.positional-valence/"+kind,input:raw,out:positionalTime,requires:[is(slot(raw,"kind"),kind)],
+  assign:{...rolesOf(kind),kind:literal(kind)},selectedInputs:"left",realize:(_f,t)=>t.value})),independentTimeSlots];
 }

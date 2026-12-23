@@ -1,5 +1,5 @@
 import {physicalWidth,onePhysicalFence,include,concatenate,rectangleSize,type Footprint} from "./kernel/fenced-footprint";
-import {disjointUnions,unionValue} from "./kernel/disjoint-support";
+import {disjointUnions,unionValue,supportLicenses,indexedSupports,supportsDisjoint} from "./kernel/disjoint-support";
 import {orderedTest,type ScalarExpression} from "./kernel/scalar-order";
 import {originalIncidence,type SourceGeometry} from "./lexical-incidence";
 /** Enforceable supported fragment for registered composition. Admission is
@@ -82,7 +82,7 @@ function orderPlan(left:P,right:P,plan?:OrderPlan){
    if(!x.test.accept((x.reverse?b:a) as RecordValue,(x.reverse?a:b) as RecordValue))return false;
  }return true;}};
 }
-export function deriveUnary<I extends object,O extends object,IR,OR>(d:Omit<Unary<I,O,IR,OR>,"apply"|"selectedInputs">&{selectedInputs:"left"|"none";assign:Assign<O>;atMost?:OrderPlan}){
+export function deriveUnary<I extends object,O extends object,IR,OR>(d:Omit<Unary<I,O,IR,OR>,"apply"|"selectedInputs">&{selectedInputs:"left"|"none";assign:Assign<O>;atMost?:OrderPlan;compatibleOperandsOf?:RegisteredRule}){
  const project=assignments(d.out,[d.input],d.assign,[d.requires]),checks=orderPlan(d.input,d.input,d.atMost);
  const rule=trusted(unary({...d,requires:requirements(d.requires),scopes:d.scopes&&Object.freeze([...d.scopes]),
    apply:a=>checks&&!checks.accept(a.value,a.value)?undefined:project(a.value) as O}),d.assign);
@@ -91,11 +91,15 @@ export function deriveUnary<I extends object,O extends object,IR,OR>(d:Omit<Unar
 export function deriveBinary<L extends object,R extends object,O extends object,LR,RR,OR>(d:Omit<Binary<L,R,O,LR,RR,OR>,"apply"|"index"|"selectedInputs">&{selectedInputs:import("./kernel/selected-result").SelectedInputs;assign:Assign<O>;
  /** A fixed scalar comparison narrows admission. It is NOT an equality
   * posting key and supplies no density, span or work evidence to the compiler. */
- atMost?:OrderPlan}){
+ atMost?:OrderPlan;compatibleOperandsOf?:RegisteredRule}){
  const project=assignments(d.out,[d.left,d.right],d.assign,[d.leftRequires,d.rightRequires]),checks=orderPlan(d.left,d.right,d.atMost);
+ const license=d.compatibleOperandsOf,ks=license&&disjointUnions.get(license);
+ if(license&&(!ks||ks.some(k=>[d.left,d.right].some(p=>{
+   const x=shapes.get(p)?.layout[k];return x?.kind!=="finite"||x.values.some(v=>v!==true&&v!==false);
+ }))))throw TypeError("Operand license requires the original disjoint role facets");
  const rule=trusted(binary({...d,leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
-   apply:(a,b)=>checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
- if(checks)comparisonCosts.set(rule,checks.steps);return rule;
+   apply:(a,b)=>ks&&!supportsDisjoint(ks,a.value as RecordValue,b.value as RecordValue)||checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
+ if(checks)comparisonCosts.set(rule,checks.steps);if(ks){supportLicenses.set(rule,license!);indexedSupports.set(rule,ks);}return rule;
 }
 
 /** Merge independent, nonempty valences only. Every active field of the
@@ -107,7 +111,7 @@ export function disjointUnion<I extends object,R>(d:{id:string;port:Port<I,R>;se
  if(!ks.length||!shape||ks.some(k=>{const v=shape.layout[k];return v.kind!=="finite"||v.values.length!==2||v.values.indexOf(true)<0||v.values.indexOf(false)<0;}))
    throw TypeError("Disjoint valences require an exact finite boolean slot set");
  const rule=binary({id:d.id,left:p,right:p,out:p,selectedInputs:d.selectedInputs,realize:d.realize,apply:(a,b)=>unionValue(ks,a.value as RecordValue,b.value as RecordValue) as I|undefined});
- disjointUnions.set(rule,Object.freeze(ks));eq.add(rule);return Object.freeze(rule);
+ Object.freeze(ks);disjointUnions.set(rule,ks);indexedSupports.set(rule,ks);eq.add(rule);return Object.freeze(rule);
 }
 type Row={id:string;issues:string[];scalarSteps?:number;leftBucket?:string;rightBucket?:string;pairFactor?:string};
 /** For n tokens, L distinct supplied original facts and port p with f_p
@@ -127,7 +131,7 @@ export interface Certificate {readonly fencedExtentEvidence:readonly FencedExten
 export function checkBoundedGrammar(g:Grammar):Certificate{return boundedCertificate(g);}
 function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:ReadonlySet<string>):Certificate{
  const cap=capacities(),product=cap.product;
- const lex=new Set(g.lexicalPorts),ps=new Set<P>(g.lexicalPorts),producers=new Map<P,RegisteredRule[]>(),ruleIds=new Set<string>(),dups=new Set<string>();
+ const installedRules=new Set(g.phraseRules),lex=new Set(g.lexicalPorts),ps=new Set<P>(g.lexicalPorts),producers=new Map<P,RegisteredRule[]>(),ruleIds=new Set<string>(),dups=new Set<string>();
  for(const r of g.phraseRules){if(ruleIds.has(r.id))dups.add(r.id);ruleIds.add(r.id);ps.add(r.out);
    let list=producers.get(r.out);if(!list)producers.set(r.out,list=[]);list.push(r);
    if(r.kind==="binary"){ps.add(r.left);ps.add(r.right);}else{ps.add(r.input);if(r.kind==="observe")ps.add(r.evidence);}}
@@ -463,6 +467,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    for(const fence of r.scopes??[])if(!lex.has(fence)||!shapes.has(fence))issues.push("scope evidence is not a certified registered lexical fact");
    if(!Number.isFinite(r.weight??0))issues.push("invalid grammar weight");
    if(dups.has(r.id))issues.push("duplicate production identifier");
+   const license=supportLicenses.get(r);if(license&&!installedRules.has(license as RegisteredRule))issues.push("operand license must be a genuinely installed disjoint operation");
    if(!eq.has(r))issues.push("admission is not an engine-owned slot equation");
    if(!shapes.has(r.out))issues.push("unbounded output facet");
    if(!r.realize)issues.push("no deferred output realization");
@@ -498,7 +503,31 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
          if(d.kind==="token"&&w!==null){factors.push(w);continue;}
          if(d.kind!=="finite")return oriented;factors.push(d.values.length);}
        const result=product(factors);return oriented===null?result:cap.min(result,oriented);}
-     const bl=bucket(r.left,L,true,imposed(r.left,r.leftRequires)),br=bucket(r.right,R,false,imposed(r.right,r.rightRequires));
+     function conditionedBucket(p:P,bound:Set<string>,left:boolean,f:Filters){
+       let best=bucket(p,bound,left,f);if(best===0||best===1)return best;
+       // The runtime indexes the exact original finite match, not all
+       // possible kinds together. Each posting has one fixed key. Take a
+       // maximum over its finite alternatives, never multiply key domains.
+       for(const key of bound){const d=shapes.get(p)?.layout[key];if(d?.kind!=="finite"||f.has(key))continue;
+         let worst:Capacity|null=0;for(const v of d.values){const filters=new Map(f);filters.set(key,v);const b=bucket(p,bound,left,filters);if(b===null){worst=null;break;}worst=cap.max(worst,b);}
+         if(worst!==null)best=best===null?worst:cap.min(best,worst);
+       }
+       // Every actual opposite mask is nonempty. The inverse posting never
+       // emits states with its occupied role. On a genuinely fenced endpoint
+       // bound the largest allowed facet population for any one such role;
+       // do not enumerate masks or assume which role a patient will author.
+       const license=indexedSupports.get(r),dims=shapes.get(p)?.layout;
+       const fence=(left?atStart:atEnd).get(p)?1:(left?localStartCount:localEndCount).get(p);
+       if(license&&fence!==undefined&&dims&&Object.keys(dims).every(k=>dims[k].kind==="finite")){
+         let worst:Capacity=0;
+         for(const omit of license){if(f.get(omit)===true)continue;let sets:Capacity=fence;
+           for(const k of Object.keys(dims))if(k!==omit&&!bound.has(k)&&!f.has(k)){
+             const axis=dims[k];if(axis.kind==="finite")sets=product([sets,axis.values.length]);}
+           worst=cap.max(worst,sets);
+         }best=best===null?worst:cap.min(best,worst);
+       }return best;
+     }
+     const bl=conditionedBucket(r.left,L,true,imposed(r.left,r.leftRequires)),br=conditionedBucket(r.right,R,false,imposed(r.right,r.rightRequires));
      if(bl!==null||br!==null)row.pairFactor=cap.show(bl===null?br!:br===null?bl:cap.min(bl,br));
       row.leftBucket=bl===null?"unbounded":cap.show(bl);row.rightBucket=br===null?"unbounded":cap.show(br);
      if(bl===null&&br===null)issues.push("both actual endpoint/key buckets may multiply (unfixed live origin or remote span)");

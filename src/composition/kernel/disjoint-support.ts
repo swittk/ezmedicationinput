@@ -2,11 +2,17 @@
  * index. Count only masks that actually occur at an adjacent source split;
  * absent role combinations are neither enumerated nor materialized. */
 export const disjointUnions=new WeakMap<object,readonly string[]>();
+/** Ordinary registered deductions may license their operands by one
+ * installed disjoint union's input relation without constructing its output.
+ * (e.g. an open coordination passes its chosen common adjunct onward.) */
+export const supportLicenses=new WeakMap<object,object>();
+export const indexedSupports=new WeakMap<object,readonly string[]>();
 type Bits=string;
 function maskOf(keys:readonly string[],facet:Record<string,unknown>):Bits{
  let mask="",nonempty=false;for(const k of keys){const on=facet[k]===true;nonempty=nonempty||on;mask+=on?"1":"0";}return nonempty?mask:"";
 }
 function compatible(a:Bits,b:Bits):boolean{if(!a||!b)return false;for(let i=0;i<a.length;i++)if(a[i]==="1"&&b[i]==="1")return false;return true;}
+export function supportsDisjoint(keys:readonly string[],a:Record<string,unknown>,b:Record<string,unknown>){return compatible(maskOf(keys,a),maskOf(keys,b));}
 export function unionValue(keys:readonly string[],a:Record<string,unknown>,b:Record<string,unknown>){
  const left=maskOf(keys,a),right=maskOf(keys,b);if(!compatible(left,right))return;
  const out:Record<string,boolean>={};for(let i=0;i<keys.length;i++)out[keys[i]]=left[i]==="1"||right[i]==="1";return out;

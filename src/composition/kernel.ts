@@ -1,4 +1,4 @@
-import {disjointUnions,DisjointPosting} from "./kernel/disjoint-support";
+import {indexedSupports,DisjointPosting} from "./kernel/disjoint-support";
 import {readResult,type ResultNode,type SelectedInputs} from "./kernel/selected-result";
 import {proofOrder, Rank, RankInput, RankWork} from "./kernel/proof-order";
 import { compileRegions,genuineRegion,type Region,type RegionTest } from "./region";
@@ -426,7 +426,7 @@ export function compileGrammar(grammar: Grammar) {
             }
           }
           for(const r of byLeft.get(p)??[]){if(needed&&!needed[start]?.has(r.out)||r.atStart&&start!==0||r.fromBoundary&&localStarts.get(r.fromBoundary)![end]!==start)continue;
-            const row=posts[end]??=new Map();let buckets=row.get(r);if(!buckets){const support=disjointUnions.get(r);row.set(r,buckets=support?new DisjointPosting<State>(support):new Map());}
+            const row=posts[end]??=new Map();let buckets=row.get(r);if(!buckets){const support=indexedSupports.get(r);row.set(r,buckets=support?new DisjointPosting<State>(support):new Map());}
             for(const a of states.values()){const matched=match(r,a,true);
               if(matched!==undefined){if(buckets instanceof DisjointPosting)buckets.add(a.input.value,a);else append(buckets,matched,a);expect(end,r.right);metrics.indexedPostings++;}}
           }
