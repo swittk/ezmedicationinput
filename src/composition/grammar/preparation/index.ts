@@ -4,7 +4,7 @@ import {keyParts,markerPort,memberPort,type ControlMarker,type CompositionMember
 import {clinicalActionPort,type ClinicalAction} from "../action";
 import {AdviceArgumentRole as Role,AdviceForce,AdviceRelation} from "../../../types";
 import {registeredMedicationMaterialReference} from "../../../advice";
-import {definitionCanRepresentPrimaryAdministration} from "../../../instruction-action-terminology";
+import {productLicenseForOriginalHead} from "./valence";
 
 /** A lexical preparation amount is an unconsumed product, not a dose on the
  * patient. Only the selected exposed head, not a completed program or a
@@ -12,9 +12,8 @@ import {definitionCanRepresentPrimaryAdministration} from "../../../instruction-
  * a measured vehicle) are never substitute amounts. */
 const supply=field(clinicalActionPort,"preparation.original-product",a=>{
  const b=a.amount?.actionBinding;
- return !!a.head&&!!b?.preparation&&!b.administration&&b.frame===a.frame&&a.frame.args.indexOf(b.argument)>=0&&
+ return !!a.head&&productLicenseForOriginalHead(a.head)==="supply"&&!!b?.preparation&&!b.administration&&b.frame===a.frame&&a.frame.args.indexOf(b.argument)>=0&&
    !a.carrier&&!a.withholding&&!a.frame.polarity&&!a.frame.modality&&a.frame.force===AdviceForce.Sequence&&
-   (a.definition.semanticClass==="prepare"||a.definition.semanticClass==="measure"||a.definition.semanticClass==="transfer")&&
    !a.frame.args.some(x=>x.role===Role.Site||x.role===Role.Destination&&!!x.coding&&!x.administrationSiteReference);
 });
 /** Only a genuinely available, original medication recipient has a product
@@ -22,8 +21,7 @@ const supply=field(clinicalActionPort,"preparation.original-product",a=>{
  * independent program, and an ordinary non-drug procedure have no slot. */
 const demand=field(clinicalActionPort,"preparation.product-recipient",a=>{
  const m=a.method;
- return !!a.head && !!m && m.actionOwner===a.frame && m.headClass==="administration" &&
-   definitionCanRepresentPrimaryAdministration(a.definition) && a.definition.definesDose===true &&
+ return !!a.head && productLicenseForOriginalHead(a.head)==="receive" && !!m && m.actionOwner===a.frame &&
    !a.amount&&!a.repeatAmount&&!a.withholding&&!a.carrier && !a.frame.polarity&&!a.frame.modality &&
    !a.directive.dependent && a.directive.activityForm!=="nonfinite" && a.frame.force===AdviceForce.Sequence &&
    a.frame.args.every(x=>x.role===Role.Site || x.role===Role.Manner || !!registeredMedicationMaterialReference(x));
