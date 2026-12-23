@@ -1,6 +1,8 @@
 import type {SelectedSourceText} from "../types";
 import {memberSigns, type HpsgUtteranceMember} from "./utterance-model";
 
+export const EXCERPT_SEPARATOR=" … ";
+
 export interface HpsgSigSegment extends SelectedSourceText {
   /** A trailing duration on the next heterogeneous dose applies to this sibling too. */
   inheritTrailingDurationFromNext?: boolean;
@@ -22,7 +24,7 @@ export function selectedMemberSource(input:string,member:HpsgUtteranceMember):Hp
     if(fragments){
       const start=tokens[first].sourceStart,end=tokens[tokens.length-1].sourceEnd;
       fragments.push({start,end,text:input.slice(start,end)});
-      return {start:fragments[0].start,end,text:fragments.map(v=>v.text).join(" … "),fragments};
+      return {start:fragments[0].start,end,text:fragments.map(v=>v.text).join(EXCERPT_SEPARATOR),fragments};
     }
   }
   return {start,end,text:input.slice(start,end)};

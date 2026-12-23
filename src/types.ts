@@ -2366,6 +2366,11 @@ export interface CanonicalInstructionGraph {
   /** Whole-source replay was rejected because this graph includes another
    * administration's source. Its actions and original text remain retained. */
   sourceProjectionVerified?: false;
+  /** Absolute offset of the first source character when this graph owns a local excerpt. */
+  sourceOffset?:number;
+  /** Original coordinates and local character offsets for a discontinuous excerpt.
+   * Separators in sourceText are display only and have no original coordinate. */
+  sourceParts?: (TextRange & {textOffset:number;sourceId?:string;sourceExtensions?:FhirExtension[]})[];
   /** Exact original source represented by this graph. */
   sourceText: string;
   /** Source language when it can be determined without guessing. */

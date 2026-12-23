@@ -631,7 +631,7 @@ function* iterateCoordinatedSegmentStates(
     row.set(key, code === undefined || code === site.coding.code ? site.coding.code : null);
   }
   const authored = members.map((member, index) => member.authored === false ? -1 : index).filter(index => index >= 0);
-  // An instruction graph retains the complete utterance for source spans.
+  // Instruction graph spans use the same original coordinates as the utterance.
   // Distinct selected Amounts belong to separate authored administrations.
   // Fused timing daughters still contribute only one member here.
   const firstMeasured = authored.find(index => members[index].synsem.head.dose);

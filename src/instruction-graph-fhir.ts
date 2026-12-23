@@ -487,6 +487,13 @@ export function buildInstructionGraphExtension(
       (graph.primaryAdministrationSpan?.start === undefined || graph.primaryAdministrationSpan.end === undefined))) return undefined;
   const nested: FhirExtension[] = [];
   if (graph.sourceText) add(nested, valueString("sourceText", graph.sourceText));
+  add(nested,valueInteger("sourceOffset",graph.sourceOffset));
+  for(const p of graph.sourceParts??[]){
+    const fields:FhirExtension[]=[{url:"start",valueInteger:p.start},{url:"end",valueInteger:p.end},
+      {url:"textOffset",valueInteger:p.textOffset}];
+    addFieldSources(fields,p.sourceExtensions);
+    nested.push({url:"sourcePart",...(p.sourceId===undefined?{}:{id:p.sourceId}),extension:fields});
+  }
   add(nested, valueCode("sourceLocale", graph.sourceLocale));
   if (graph.sourceProjectionVerified === false)
     nested.push({ url: "sourceProjectionVerified", valueBoolean: false });
@@ -1601,7 +1608,7 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
  * Infer the complete input array so a union of R5/R6 arrays retains its own
  * element types until the existing URL discriminator selects this graph. */
 export function parseInstructionGraphExtension<T extends readonly Pick<FhirExtension,"url">[]>(extensions:T|undefined):CanonicalInstructionGraph|undefined {
-  let graph:FhirExtension|undefined;
+  let graph:FhirExtension|undefined,sourceOffset:FhirExtension|undefined;
   if (extensions) for (let index = 0; index < extensions.length; index++) {
     const item = extensions[index];
     if (item.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) { graph = item as FhirExtension; break; }
@@ -1611,6 +1618,7 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
   let relations: CanonicalInstructionRelation[] | undefined;
   let opaque: CanonicalSourceSpan[] | undefined;
   let connectors: CanonicalInstructionConnector[] | undefined;
+  let parts:CanonicalInstructionGraph["sourceParts"];
   let coverage:FhirExtension|undefined,start:FhirExtension|undefined,end:FhirExtension|undefined,
     ownership:FhirExtension|undefined,sourceProjection:FhirExtension|undefined,
     source:FhirExtension|undefined,locale:FhirExtension|undefined,sourceExtensions:FhirExtension[]|undefined;
@@ -1637,6 +1645,22 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
         start = field;
         if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
       }
+      break;
+    case "sourcePart":{
+      let start:number|undefined,end:number|undefined,textOffset:number|undefined,extra:FhirExtension[]|undefined;
+      for(const f of field.extension??[]){
+        if(f.url==="start"&&start===undefined)start=f.valueInteger;
+        else if(f.url==="end"&&end===undefined)end=f.valueInteger;
+        else if(f.url==="textOffset"&&textOffset===undefined)textOffset=f.valueInteger;
+        else {(extra??=[]).push(f);continue;}
+        if(hasFieldMetadata(f,"valueInteger"))(extra??=[]).push(f);
+      }
+      if(start===undefined||end===undefined||textOffset===undefined)(sourceExtensions??=[]).push(field);
+      else (parts??=[]).push({start,end,textOffset,...(field.id===undefined?{}:{sourceId:field.id}),...(extra?{sourceExtensions:extra}:{})});
+      break;
+    }
+    case "sourceOffset":
+      if (!sourceOffset) {sourceOffset=field;if(hasFieldMetadata(field,"valueInteger"))(sourceExtensions??=[]).push(field);}
       break;
     case "primaryAdministrationEnd":
       if (!end) {
@@ -1682,6 +1706,8 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
     connectorSpans: connectors,
     coverage: parsedCoverage,
     sourceText: source?.valueString ?? "",
+    ...(parts?{sourceParts:parts}:{}),
+    ...(sourceOffset?.valueInteger===undefined?{}:{sourceOffset:sourceOffset.valueInteger}),
     sourceLocale: locale?.valueCode
   };
   if (sourceExtensions) result.sourceExtensions = sourceExtensions;

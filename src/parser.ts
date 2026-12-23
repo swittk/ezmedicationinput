@@ -1,3 +1,4 @@
+import {EXCERPT_SEPARATOR} from "./hpsg/segmenter";
 import { realizeTimeArgument } from "./instruction-action-locale-adapter";
 import { selectedArgumentPresenter } from "./selected-argument-wording";
 import type { InstructionActionProgram } from "./instruction-action-parser-contracts";
@@ -509,6 +510,16 @@ export function projectSelectedClauseSign(
     state.primaryClause.span={start,end};
     state.primaryClause.raw={start,end,text:text??input.slice(start,end),...(fragments?{fragments}:{})};
     state.primaryClause.rawText=state.primaryClause.raw.text;
+    const graph=state.primaryClause.instructionGraph;
+    if(graph&&(fragments||start>0||end<input.length)){
+      graph.sourceOffset=start;graph.sourceText=state.primaryClause.raw.text;
+      if(fragments){
+        let textOffset=0;
+        graph.sourceParts=fragments.map(f=>{const part={start:f.start,end:f.end,textOffset};
+          textOffset+=f.text.length+EXCERPT_SEPARATOR.length;return part;});
+        graph.sourceProjectionVerified=false;
+      }
+    }
     // The excerpt is diagnostic provenance, never a contiguous prescription.
     if(fragments)state.primaryClause.sourceProjectionVerified=false;
   }

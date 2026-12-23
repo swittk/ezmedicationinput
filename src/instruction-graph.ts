@@ -1,3 +1,4 @@
+import {graphSource,graphBlank,containsGraphSource,type SourceView} from "./graph-source";
 import { trimSemanticText } from "./utils/text";
 import { dailyEventCountConflict } from "./timing-summary";
 import { preserveSelectedActionOrigin, selectedActionDescendsFrom, selectedActionOrigin } from "./action-origin";
@@ -324,7 +325,7 @@ function opaqueTextIsMeaningful(text: string): boolean {
   return /[^\s(),.;:\-]/u.test(text);
 }
 
-function selectedConnectorRanges(input: string, evidence: CanonicalSigClause["evidence"],
+function selectedConnectorRanges(input: SourceView, evidence: CanonicalSigClause["evidence"],
   retained?: readonly CanonicalSourceSpan[]): CanonicalSourceSpan[] {
   const ranges: CanonicalSourceSpan[] = [];
   if (retained) {
@@ -340,10 +341,10 @@ function selectedConnectorRanges(input: string, evidence: CanonicalSigClause["ev
 }
 
 function trimOpaqueSpan(
-  input: string, start: number, end: number, selectedConnectors?: readonly TextRange[]
+  input: SourceView, start: number, end: number, selectedConnectors?: readonly TextRange[]
 ): CanonicalSourceSpan | undefined {
-  while (start < end && /[\s,;:.()]/.test(input[start] ?? "")) start += 1;
-  while (end > start && /[\s,;:.()]/.test(input[end - 1] ?? "")) end -= 1;
+  while (start < end && /[\s,;:.()]/.test(input.charAt(start))) start += 1;
+  while (end > start && /[\s,;:.()]/.test(input.charAt(end-1))) end -= 1;
   if (end <= start) return undefined;
   const text = input.slice(start, end);
   if (!opaqueTextIsMeaningful(text)) return undefined;
@@ -704,7 +705,7 @@ export function refreshInstructionGraphDerivedState(graph: CanonicalInstructionG
   if (opaqueSpans.length) {
     const owned: TextRange[] = [];
     for (const relation of relations) {
-      if (availableInstructionSourceSpan(relation.span, graph.sourceText.length)) owned.push(relation.span);
+      if (availableInstructionSourceSpan(relation.span, graphSource(graph).length)) owned.push(relation.span);
     }
     if (owned.length) {
       remainingOpaqueSpans = [];
@@ -717,7 +718,7 @@ export function refreshInstructionGraphDerivedState(graph: CanonicalInstructionG
           continue;
         }
         for (const fragment of fragments) {
-          const residual = trimOpaqueSpan(graph.sourceText, fragment.start, fragment.end);
+          const residual = trimOpaqueSpan(graphSource(graph), fragment.start, fragment.end);
           if (residual) pushOpaqueSpan(remainingOpaqueSpans, residual);
         }
       }
@@ -1226,7 +1227,7 @@ function finalizeInstructionGraph(
   // Source-selected rows may include structural daughters between their frames.
   // Carry the proved occurrence through the existing row coverage codec, rather
   // than asking each locale or imported view to recognize those words again.
-  let source: string | undefined;
+  let source: SourceView | undefined;
   let relationRows: Set<CanonicalAdditionalInstructionExpr> | undefined;
   for (const instruction of clause.additionalInstructions ?? []) {
     // A bare lexical qualifier can repeat the graph's selected external
@@ -2040,8 +2041,8 @@ export function hasAuthoredActionSequence(
     if (second === "administration" ? !relation.administrationTarget || relation.fromActionIndex !== undefined
       : relation.administrationTarget || second !== undefined && relation.toActionIndex !== second) return false;
     return !boundary || !relation.condition && relation.span && boundary.start <= relation.span.start &&
-      relation.span.end <= boundary.end && !graph.sourceText.slice(boundary.start, relation.span.start).trim() &&
-      !graph.sourceText.slice(relation.span.end, boundary.end).trim();
+      relation.span.end <= boundary.end && graphBlank(graph,boundary.start, relation.span.start) &&
+      graphBlank(graph,relation.span.end, boundary.end);
   }));
 }
 
@@ -2559,7 +2560,7 @@ export function realizeSelectedInstructionAction(
     }
   }
   const conditions = inlineInstructionConditions(frame, sourceLocale, actionLocale,
-    graph?.relations, actionIndex >= 0 ? actionIndex : undefined, graph?.sourceText) ?? [];
+    graph?.relations, actionIndex >= 0 ? actionIndex : undefined, graph&&graphSource(graph)) ?? [];
   if (actionIndex >= 0) for (const relation of graph!.relations!) {
     // An omitted canonical administration is an endpoint, not a condition
     // body. Its typed relation is realized with both endpoints by the clause.
@@ -2596,11 +2597,11 @@ export function conditionWordingRelation(
   const end = conditionTiming ? conditionTiming.span?.end : condition.span.end;
   const target = graph.actions[relation.toActionIndex];
   if (!target || end === undefined || end < condition.span.end || condition.span.start < span.start ||
-      end >= span.end || span.end > target.span.start || graph.sourceText.slice(span.end, target.span.start).trim() ||
-      graph.sourceText.slice(span.start, span.end) !== relation.text) return relation;
+      end >= span.end || span.end > target.span.start || !graphBlank(graph,span.end, target.span.start) ||
+      graphSource(graph).slice(span.start, span.end) !== relation.text) return relation;
   const connector = graph.connectorSpans.find(link =>
     link.end === span.end && link.start >= end && !link.coordination && !link.actionEndpoints && !link.opaqueEndpoints &&
-    !graph.sourceText.slice(end, link.start).trim() && graph.sourceText.slice(link.start, link.end) === link.text);
+    graphBlank(graph,end, link.start) && graphSource(graph).slice(link.start, link.end) === link.text);
   if (!connector) return relation;
   const marker = normalizedInstructionSurface(connector.text);
   const aliases = getAdviceRelationDefinition(AdviceRelation.Then)?.localeLexemes;
@@ -3829,7 +3830,7 @@ function inlineConditionRelationCoversArgument(
  * a Boolean operator from equal relation labels. Spans or unique exact anchors
  * locate the selected arguments; they do not reinterpret the intervening words. */
 function inlineConditionGroupSource(
-  group: readonly AdviceArgument[], frame: AdviceFrame, sourceText?: string
+  group: readonly AdviceArgument[], frame: AdviceFrame, sourceText?: SourceView
 ): string | undefined {
   const source = sourceText || frame.sourceText;
   if (!source) return undefined;
@@ -3890,7 +3891,7 @@ function selectedInlineOperandsCoverSource(
 /** The selected inline occurrence groups are shared by realization and audit. */
 function inlineInstructionConditionGroups(
   frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
-  actionIndex?: number, sourceText?: string
+  actionIndex?: number, sourceText?: SourceView
 ): InlineInstructionConditionGroup[] | undefined {
   if (frame.polarity !== AdvicePolarity.Negate) return undefined;
   const inheritedKind = frame.relation;
@@ -3939,7 +3940,7 @@ function inlineInstructionConditionGroups(
 /** An authored connector without a selected Boolean tree keeps source wording. */
 export function instructionFrameRetainsAuthoredCondition(
   frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
-  actionIndex?: number, sourceText?: string, sourceLocale?: string, targetLocale?: string,
+  actionIndex?: number, sourceText?: SourceView, sourceLocale?: string, targetLocale?: string,
   graph?: CanonicalInstructionGraph
 ): boolean {
   const unresolved = unresolvedConditionSource(frame, sourceLocale ?? inferMedicationLocale(frame.sourceText, "en"));
@@ -3953,7 +3954,7 @@ export function instructionFrameRetainsAuthoredCondition(
  * A corresponding selected edge retains its own source placement and wording. */
 function inlineInstructionConditions(
   frame: AdviceFrame, sourceLocale: string, targetLocale: string,
-  relations?: readonly CanonicalInstructionRelation[], actionIndex?: number, sourceText?: string
+  relations?: readonly CanonicalInstructionRelation[], actionIndex?: number, sourceText?: SourceView
 ): InstructionGraphPrimaryCondition[] | undefined {
   const groups = inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText);
   if (!groups) return undefined;
@@ -4192,10 +4193,10 @@ export function inlineTranslationCoversCondition(
       time.role !== AdviceArgumentRole.Time || time.quantity || time.authoredPhrase ||
       time.i18n || time.relationAlternatives?.length ||
       time.relation !== AdviceRelation.Before && time.relation !== AdviceRelation.After ||
-      graph.sourceText.slice(span.start, span.end) !== relation.text ||
-      graph.sourceText.slice(range.start, range.end) !== time.text) return false;
+      graphSource(graph).slice(span.start, span.end) !== relation.text ||
+      graphSource(graph).slice(range.start, range.end) !== time.text) return false;
   const lead = getAdviceRelationDefinition(time.relation)?.realization;
-  return graph.sourceText.slice(span.end, range.start).trim() === localizedValue(lead, source) &&
+  return graphSource(graph).slice(span.end, range.start).trim() === localizedValue(lead, source) &&
     Boolean(localizedValue(lead, locale)) && time.text === registeredTimeArgument(time.normalized, source) &&
     Boolean(registeredTimeArgument(time.normalized, locale));
 }
@@ -4382,7 +4383,7 @@ function selectedModalWarningLabel(row: CanonicalAdditionalInstructionExpr, fram
  * directive even when its wording occurs elsewhere in the same SIG. */
 function selectedGuardedRange(
   graph: CanonicalInstructionGraph, edge: CanonicalInstructionRelation,
-  source: string, phrase: string
+  source: SourceView, phrase: string
 ): TextRange | undefined {
   if (edge.fromActionIndex !== undefined || !edge.span ||
       !relationHasGrammarFeature(edge.kind, "conditionScope")) return undefined;
@@ -4393,18 +4394,18 @@ function selectedGuardedRange(
   // A leading and a postposed condition can qualify the same Action.
   // Use only the typed edges on that occurrence. A clinical target
   // binding is independent of the source span of an advice row.
-  if (!edge.condition || !edge.text || edge.text !== graph.sourceText.slice(edge.span.start, edge.span.end) ||
+  if (!edge.condition || !edge.text || edge.text !== graphSource(graph).slice(edge.span.start, edge.span.end) ||
       end - start >= phrase.length) return undefined;
   for (const other of graph.relations ?? []) {
     if (other === edge || other.toActionIndex !== edge.toActionIndex || other.fromActionIndex !== undefined ||
         !other.span || !other.condition || !other.text || !relationHasGrammarFeature(other.kind, "conditionScope") ||
-        other.text !== graph.sourceText.slice(other.span.start, other.span.end)) continue;
+        other.text !== graphSource(graph).slice(other.span.start, other.span.end)) continue;
     const before = edge.span.end <= action.span.start ? edge.span : other.span;
     const after = before === edge.span ? other.span : edge.span;
     if (before.end > action.span.start || after.start < action.span.end ||
         source.slice(before.start, after.end).trim() !== phrase ||
-        trimOpaqueSpan(graph.sourceText, before.end, action.span.start) ||
-        trimOpaqueSpan(graph.sourceText, action.span.end, after.start)) continue;
+        trimOpaqueSpan(graphSource(graph), before.end, action.span.start) ||
+        trimOpaqueSpan(graphSource(graph), action.span.end, after.start)) continue;
     return { start: before.start, end: after.end };
   }
 }
@@ -4412,7 +4413,7 @@ function selectedGuardedRange(
 /** Repeated patient text has no unique row ID. Every occurrence must
  * be a complete guarded action. Coverage is still checked at emission. */
 function repeatedGuardedPatientRanges(
-  graph: CanonicalInstructionGraph, clause: CanonicalSigClause, source: string, text: string,
+  graph: CanonicalInstructionGraph, clause: CanonicalSigClause, source: SourceView, text: string,
   preferExplicitHold: boolean
 ): TextRange[] | undefined {
   if (!graph.relations?.length) return undefined;
@@ -4467,7 +4468,7 @@ function repeatedGuardedPatientRanges(
 // Complete the existing call-local binding; do not allocate another formatter row.
 function completeInstructionAdviceWordingBinding(
   graph: CanonicalInstructionGraph, binding: InstructionAdviceWordingBinding,
-  source: string, locale: string
+  source: SourceView, locale: string
 ): void {
   const { instruction, codingProved } = binding;
   let { actionIndices } = binding;
@@ -4544,7 +4545,7 @@ function completeInstructionAdviceWordingBinding(
     // condition and its recipient. Leaving it unaccounted for makes an
     // action-only rendering falsely claim the whole conditional row.
     const connectors = externalCondition && graph.connectorSpans?.length
-      ? graph.connectorSpans.filter(span => graph.sourceText.slice(span.start, span.end) === span.text &&
+      ? graph.connectorSpans.filter(span => graphSource(graph).slice(span.start, span.end) === span.text &&
         !span.coordination && !span.actionEndpoints && !span.opaqueEndpoints &&
         graph.relations?.some(relation => relation.fromActionIndex === undefined &&
           relationHasGrammarFeature(relation.kind, "conditionScope") && relation.span &&
@@ -4552,7 +4553,7 @@ function completeInstructionAdviceWordingBinding(
           span.end <= graph.actions[relation.toActionIndex].span.start))
       : undefined;
     completeRow = uncoveredSourceRanges(range, selectedRanges).every(part =>
-      !trimOpaqueSpan(graph.sourceText, part.start, part.end, connectors));
+      !trimOpaqueSpan(graphSource(graph), part.start, part.end, connectors));
   }
   let selectedManner = false;
   if (completeRow && range && actionIndices.length === 1 && instruction.frames?.length === 1) {
@@ -4587,7 +4588,7 @@ interface InstructionAdviceAssociationContext {
   graph: CanonicalInstructionGraph;
   locale: string;
   codingGraph?: InstructionAdviceAssociationGraph;
-  source?: string;
+  source?: SourceView;
 }
 
 type InstructionAdviceAssociation = ReturnType<typeof instructionGraphAdviceAssociation> & {
@@ -4643,7 +4644,7 @@ export function createInstructionGraphAdviceWordingChecker(
       instruction, actionIndices, codingProved, derivedQualifier: false, completeRow: false, graphOwnsWording: false
     };
     completeInstructionAdviceWordingBinding(graph, binding,
-      context.source ??= graph.sourceText.toLocaleLowerCase("en"), locale);
+      context.source ??= graphSource(graph,true), locale);
     return binding.graphOwnsWording;
   };
 }
@@ -4653,7 +4654,7 @@ function collectGraphInstructionOwnership(
   graph: CanonicalInstructionGraph,
   instructions: readonly CanonicalAdditionalInstructionExpr[],
   rendered: readonly CanonicalAdditionalInstructionExpr[],
-  source: string,
+  source: SourceView,
   locale: string
 ): InstructionAdviceBinding[] {
   let context: InstructionAdviceAssociationContext | undefined;
@@ -4682,7 +4683,7 @@ function collectGraphInstructionOwnership(
       if (!opaqueRows) {
         opaqueRows = new Map();
         for (const span of graph.opaqueSpans) {
-          if (graph.sourceText.slice(span.start, span.end) === span.text)
+          if (graphSource(graph).slice(span.start, span.end) === span.text)
             opaqueRows.set(span.text, (opaqueRows.get(span.text) ?? 0) + 1);
         }
       }
@@ -4806,7 +4807,7 @@ export function generateInstructionAdviceTranslations(
   const instructions = clause.additionalInstructions ?? [];
   const translations = new Map<CanonicalAdditionalInstructionExpr, Record<string, string>>();
   const graph = clause.instructionGraph;
-  let hasComposed: boolean | undefined, source: string | undefined;
+  let hasComposed: boolean | undefined, source: SourceView | undefined;
   let eligibleFrames: number[] | undefined;
   const selectedByLocale = new Map<string, {
     bindings: InstructionAdviceBinding[];
@@ -4857,7 +4858,7 @@ export function generateInstructionAdviceTranslations(
                     index !== primary.dose?.actionIndex) eligibleFrames.push(index);
               }
             }
-            source ??= graph.sourceText.toLocaleLowerCase("en");
+            source ??= graphSource(graph,true);
             const bindings = collectGraphInstructionOwnership(graph, instructions, [], source, locale);
             selected = {
               bindings,
@@ -4910,11 +4911,11 @@ function authoredClockReviewPair(graph: CanonicalInstructionGraph, preview: Clau
       left.modality || right.modality || ![left, right].some(action =>
         action.args.some(argument => argument.role === AdviceArgumentRole.Time &&
           argument.authoredPhrase && !argument.normalized && !argument.quantity && !!argument.span &&
-          argument.text === graph.sourceText.slice(argument.span.start, argument.span.end))) ||
+          argument.text === graphSource(graph).slice(argument.span.start, argument.span.end))) ||
       ![left, right].every(action => action.sourceText &&
-         action.sourceText === graph.sourceText.slice(action.span.start, action.span.end)) ||
+         action.sourceText === graphSource(graph).slice(action.span.start, action.span.end)) ||
       selectedCoordinationBetween(graph, left.span.end, right.span.start, 0, 1) !== "disjunction") return;
-  return graph.sourceText.slice(left.span.end, right.span.start).trim();
+  return graphSource(graph).slice(left.span.end, right.span.start).trim();
 }
 
 function selectedCoordinationBetween(
@@ -4924,8 +4925,8 @@ function selectedCoordinationBetween(
     if (!connector.coordination || connector.start < start || connector.end > end ||
         leftAction !== undefined && (connector.actionEndpoints?.leftActionIndex !== leftAction ||
           connector.actionEndpoints.rightActionIndex !== rightAction) ||
-        graph.sourceText.slice(start, connector.start).trim() ||
-        graph.sourceText.slice(connector.end, end).trim()) continue;
+        !graphBlank(graph,start, connector.start) ||
+        !graphBlank(graph,connector.end, end)) continue;
     return connector.coordination;
   }
   return undefined;
@@ -4938,7 +4939,7 @@ function unclassifiedProcedureGap(
   graph: CanonicalInstructionGraph, left: number, right: number, preview?: ClauseInstructionContext
 ): string | undefined {
   if (right !== left + 1) return;
-  const a = graph.actions[left], b = graph.actions[right], source = graph.sourceText;
+  const a = graph.actions[left], b = graph.actions[right], source = graphSource(graph);
   const start = a.span.end, end = b.span.start;
   if (!availableInstructionSourceSpan(a.span, source.length) ||
       !availableInstructionSourceSpan(b.span, source.length) || start >= end) return;
@@ -4970,7 +4971,7 @@ function administrationCoordinationSeparator(
     // The independently selected predicate can stand between the connector
     // and its measured endpoint. Only the actual projected pair licenses it.
     const endpoints = connector.actionEndpoints;
-    if ((requireEndpoints || graph.sourceText.slice(connector.end, end).trim()) &&
+    if ((requireEndpoints || !graphBlank(graph,connector.end, end)) &&
         (!endpoints || endpoints.leftActionIndex !== leftAction ||
           endpoints.rightActionIndex !== rightAction)) continue;
     // Current selected evidence owns the relation. Older or independent source
@@ -5006,7 +5007,7 @@ interface ClauseInstructionContext {
   render: (instruction: CanonicalAdditionalInstructionExpr) => string | undefined;
   presentGraphAction?: (text: string) => string | undefined;
   result: ClauseInstructionRealization;
-  source: string;
+  source: SourceView;
   amountOwner?: PrimaryDoseAmountOwner | null;
 }
 
@@ -5034,7 +5035,7 @@ export function realizeClauseInstructions(
     return { whole: whole || undefined,
       patient: localizedValue(clause.patientInstructionI18n, locale) ?? clause.patientInstruction };
   }
-  const source = clause.instructionGraph.sourceText.toLocaleLowerCase("en");
+  const source = graphSource(clause.instructionGraph,true);
   const context: ClauseInstructionContext = {
     clause, source, amountOwner: options.amountOwner,
     bindings: collectGraphInstructionOwnership(clause.instructionGraph, instructions, alreadyRendered, source, locale),
@@ -5185,7 +5186,7 @@ function selectedMannerAndTime(
         selectedAdviceFrameMatchesGraph(row.instruction.frames[0], action))) return false;
   const primary = head.instruction.frames![0];
   if (primary.span.start !== action.span.start || primary.span.end !== action.span.end ||
-      primary.args.length !== action.args.length || graph.sourceText.slice(action.span.start, action.span.end) !== action.sourceText ||
+      primary.args.length !== action.args.length || graphSource(graph).slice(action.span.start, action.span.end) !== action.sourceText ||
       graph.opaqueSpans?.some(span => span.start < action.span.end && span.end > action.span.start)) return false;
   const definition = instructionActionDefinitionForRealization(action);
   // When the selected manner and material form the projected heading,
@@ -5220,8 +5221,8 @@ function selectedMannerAndTime(
       selected.args.length === 1 && selected.args[0].role === AdviceArgumentRole.Time &&
       selected.span.start === activity.span.start && selected.span.end === activity.span.end &&
       manner.span.end <= activity.span.start && activity.span.end === action.span.end &&
-      !graph.sourceText.slice(manner.span.end, activity.span.start).trim() &&
-      graph.sourceText.slice(activity.span.start, activity.span.end) === activity.text &&
+      graphBlank(graph,manner.span.end, activity.span.start) &&
+      graphSource(graph).slice(activity.span.start, activity.span.end) === activity.text &&
       tail.instruction.text === activity.text;
   }
   if (label && label !== heading(locale)) {
@@ -5244,8 +5245,8 @@ function selectedMannerAndTime(
       selected.args.length !== 1 || selected.args[0].role !== AdviceArgumentRole.Activity ||
       selected.span.start < end || selected.span.end !== action.span.end ||
       selected.span.start > activity.span.start || activity.span.end > selected.span.end ||
-      graph.sourceText.slice(end, selected.span.start).trim() ||
-      graph.sourceText.slice(selected.span.start, selected.span.end) !== tail.instruction.text) return false;
+      !graphBlank(graph,end, selected.span.start) ||
+      graphSource(graph).slice(selected.span.start, selected.span.end) !== tail.instruction.text) return false;
   const adjunct = localizedValue(tail.instruction.i18n, locale);
   return !adjunct || adjunct === realizeSelectedInstructionAction(selected, locale, graph, false, "adjunct");
 }
@@ -5275,7 +5276,7 @@ function selectedRowsUseActionWording(
         !selected.args[0].span || selected.args[0].span.start >= selected.args[0].span.end ||
         selected.args[0].span.start < row.range.start ||
         selected.args[0].span.end > row.range.end || !selectedAdviceFrameMatchesGraph(selected, action))) return false;
-    if (instruction.text !== graph.sourceText.slice(row.range.start, row.range.end) &&
+    if (instruction.text !== graphSource(graph).slice(row.range.start, row.range.end) &&
         (!projected || instruction.text !== realizeSelectedInstructionAction(selected, graph.sourceLocale, graph, false)))
       return false;
     const label = localizedValue(instruction.i18n, locale);
@@ -5351,7 +5352,7 @@ function realizeInstructionGraphInternal(
     // Prefer an exact selected member's authored occurrence to searching the
     // whole course. Equal sibling text is not competing evidence for this row.
     const local = !clause.patientInstructionI18n && raw.start < raw.end &&
-      raw.text === graph.sourceText.slice(raw.start, raw.end) &&
+      raw.text === graphSource(graph).slice(raw.start, raw.end) &&
       graph.actions.some(action => action.authoredOccurrenceId &&
         raw.start <= action.span.start && action.span.end <= raw.end)
       ? instructionSourceRange(graph, patient, raw.text.toLocaleLowerCase("en")) : undefined;
@@ -5365,9 +5366,9 @@ function realizeInstructionGraphInternal(
       const action = graph.actions.length === 1 && graph.actions[0];
       if (action && action.authoredOccurrenceId && graph.sourceProjectionVerified !== false &&
           graph.coverage?.complete && !graph.opaqueSpans?.length &&
-          action.span.start >= 0 && action.span.end <= graph.sourceText.length &&
+          action.span.start >= 0 && action.span.end <= graphSource(graph).length &&
           action.sourceText === preview.clause.patientInstruction &&
-          graph.sourceText.slice(action.span.start, action.span.end) === action.sourceText)
+          graphSource(graph).slice(action.span.start, action.span.end) === action.sourceText)
         patientRanges = [action.span];
       else patientRanges = repeatedGuardedPatientRanges(graph, preview.clause, preview.source,
         preview.clause.patientInstruction, preferExplicitHold);
@@ -5536,7 +5537,7 @@ function realizeInstructionGraphInternal(
         // this guard. Require the selected withholding action and conditions
         // to cover its actual wording, including any independent qualifier.
         const source = binding.range && normalizedInstructionSurface(
-          graph.sourceText.slice(binding.range.start, binding.range.end));
+          graphSource(graph).slice(binding.range.start, binding.range.end));
         const covered = binding.range && wording &&
           (normalizedInstructionSurface(wording) === source ||
            translation && binding.instruction.text &&
@@ -5544,7 +5545,7 @@ function realizeInstructionGraphInternal(
            sameWithholdingTranslation(sourceFrame, binding, withholding, locale, translation, graph,
              options?.omitCanonicalAdministration?.schedule, options?.omitCanonicalAdministration?.clinicalAdjuncts?.condition)) &&
           uncoveredSourceRanges(binding.range, withholdingRanges)
-            .every(part => !trimOpaqueSpan(graph.sourceText, part.start, part.end));
+            .every(part => !trimOpaqueSpan(graphSource(graph), part.start, part.end));
         if (!covered) (independentWithholdingRows ??= new Set()).add(binding.rowIndex);
       }
       coveredRanges?.push(sourceFrame.span);
@@ -5745,7 +5746,7 @@ function realizeInstructionGraphInternal(
     if (!composedManner && bindings && bindings.length > 1 && bindings.every((row, index) => !row.partlyDisplayed && row.range &&
           (index === 0 || bindings[index - 1].range!.end <= row.range.start)) &&
         uncoveredSourceRanges(frame.span, bindings.map(row => row.range!)).every(range =>
-          !trimOpaqueSpan(graph.sourceText, range.start, range.end)) &&
+          !trimOpaqueSpan(graphSource(graph), range.start, range.end)) &&
         (editedPrimary || !selectedRowsUseActionWording(graph, sourceFrame, bindings, locale))) {
       // Several selected rows can be pieces of one enriched action frame.
       // Their own authored pieces, not a replay of that full frame per row,
@@ -5861,7 +5862,7 @@ function realizeInstructionGraphInternal(
     if (sourceFaithful && clockCoverage)
       for (const arg of frame.args) recordRenderedClock(clockCoverage, frame, arg, preview!.clause);
     if (graphText && !sourceFaithful) {
-      const inline = inlineInstructionConditions(frame, sourceLocale, actionLocale, graph.relations, actionIndex, graph.sourceText);
+      const inline = inlineInstructionConditions(frame, sourceLocale, actionLocale, graph.relations, actionIndex, graphSource(graph));
       if (inline) graphText = attachInstructionGraphPrimaryConditions(graphText, inline, actionLocale);
     }
     const text = direct ? direct.trim().replace(/[.!?]+$/u, "") : graphText;
@@ -5895,7 +5896,7 @@ function realizeInstructionGraphInternal(
             relation.toActionIndex === actionIndex)) {
         const prior = previousAction.actionIndex, left = graph.actions[prior];
         const start = left.span.end, end = frame.span.start;
-        if (start < end && !/[.;!?]/u.test(graph.sourceText.slice(start, end))) {
+        if (start < end && containsGraphSource(graph,start,end) && !/[.;!?]/u.test(graphSource(graph).slice(start, end))) {
           const selected = selectedCoordinationBetween(graph, start, end);
           if (!selected && previousAction.end === start && (!direct || !binding?.range || binding.range.start === end)) {
             const literal = unclassifiedProcedureGap(graph, prior, actionIndex, preview);
@@ -5967,16 +5968,16 @@ function realizeInstructionGraphInternal(
             relation.span && relation.text && condition.span && !relation.conditionTiming &&
             target.span.start >= node.start && target.span.end <= node.end &&
             condition.span.start >= relation.span.start && condition.span.end <= relation.span.end &&
-            target.sourceText === graph.sourceText.slice(target.span.start, target.span.end) &&
-            relation.text === graph.sourceText.slice(relation.span.start, relation.span.end) &&
-            condition.text === graph.sourceText.slice(condition.span.start, condition.span.end) &&
-            node.text === graph.sourceText.slice(node.start, node.end)) node.emittedGuard = relation;
+            target.sourceText === graphSource(graph).slice(target.span.start, target.span.end) &&
+            relation.text === graphSource(graph).slice(relation.span.start, relation.span.end) &&
+            condition.text === graphSource(graph).slice(condition.span.start, condition.span.end) &&
+            node.text === graphSource(graph).slice(node.start, node.end)) node.emittedGuard = relation;
         if (needsGuard && node) {
           const span = relation.span!;
           // Anchor the guard by its unchanged surroundings. Its displayed
           // body may be longer or shorter than the authored source.
-          const before = graph.sourceText.slice(node.start, span.start);
-          const after = graph.sourceText.slice(span.end, node.end).replace(/[.!?]*\s*$/u, "");
+          const before = graphSource(graph).slice(node.start, span.start);
+          const after = graphSource(graph).slice(span.end, node.end).replace(/[.!?]*\s*$/u, "");
           const guard = node.text.startsWith(before) && node.text.endsWith(after)
             ? node.text.slice(before.length, node.text.length - after.length) : undefined;
           const terminal = span.end === node.end && span.start > target.span.start;
@@ -6005,9 +6006,9 @@ function realizeInstructionGraphInternal(
       targetNode?.sourceReplayed) ?? (
         targetLanguage === sourceLanguage && !relation.text?.trim() && predicate &&
         !("operator" in predicate) && predicate.i18n && !predicate.text.trim() &&
-        availableInstructionSourceSpan(relation.span, graph.sourceText.length) &&
+        availableInstructionSourceSpan(relation.span, graphSource(graph).length) &&
         (relation.span.end <= target.span.start || target.span.end <= relation.span.start)
-          ? { text: trimSemanticText(graph.sourceText.slice(relation.span.start, relation.span.end)),
+          ? { text: trimSemanticText(graphSource(graph).slice(relation.span.start, relation.span.end)),
               position: relation.span.end <= target.span.start ? "pre" as const : "post" as const,
               start: relation.span.start, imperative: !target.modality && target.polarity !== AdvicePolarity.Negate }
           : undefined);
@@ -6097,7 +6098,7 @@ function realizeInstructionGraphInternal(
       // Only a complete source occurrence in the agreed course can
       // be shared. A local fragment or a supplied row remains independent.
       const opaqueOccurrence = options?.displayedWarnings?.authoredSource === graph.sourceText &&
-        graph.sourceText.slice(opaque.start, opaque.end) === opaque.text
+        graphSource(graph).slice(opaque.start, opaque.end) === opaque.text
         ? "opaque:" + opaque.start + ":" + opaque.end : undefined;
       if (!directRanges?.length) {
         const text = opaque.text.trim();
@@ -6108,7 +6109,7 @@ function realizeInstructionGraphInternal(
         continue;
       }
       for (const range of uncoveredSourceRanges(opaque, directRanges)) {
-        const fragment = trimOpaqueSpan(graph.sourceText, range.start, range.end);
+        const fragment = trimOpaqueSpan(graphSource(graph), range.start, range.end);
         if (fragment) {
           coveredRanges?.push(fragment);
           nodes.push({ start: fragment.start, end: fragment.end, text: fragment.text, understood: false,
@@ -6127,9 +6128,9 @@ function realizeInstructionGraphInternal(
             (relation.fromActionIndex !== undefined ? coveredActions!.has(relation.fromActionIndex)
               : temporalOrder?.primaryRelations?.has(relation))) coveredRanges!.push(relation.span);
       }
-      const connectors = selectedConnectorRanges(graph.sourceText, preview.clause.evidence, graph.connectorSpans);
+      const connectors = selectedConnectorRanges(graphSource(graph), preview.clause.evidence, graph.connectorSpans);
       for (const patientRange of patientRanges) for (const range of uncoveredSourceRanges(patientRange, coveredRanges!)) {
-        const fragment = trimOpaqueSpan(graph.sourceText, range.start, range.end, connectors);
+        const fragment = trimOpaqueSpan(graphSource(graph), range.start, range.end, connectors);
         if (fragment) nodes.push({ start: fragment.start, end: fragment.end, text: fragment.text, understood: false });
       }
     }
@@ -6313,7 +6314,7 @@ function realizeInstructionGraphInternal(
           : previous.postposedCondition && node.conditionTargetActionIndex === previous.conditionTargetActionIndex);
       const discourseConnector = !previous.understood && node.understood &&
         ACTION_DISCOURSE_CONNECTORS.has(normalizedInstructionSurface(previous.text)) &&
-        !graph.sourceText.slice(previous.end, node.start).trim();
+        graphBlank(graph,previous.end, node.start);
       if (conditional) {
         node.emittedGuard = previous.conditionRelation;
         const target = conditionTargets.get(node.actionIndex);
@@ -6396,7 +6397,7 @@ function realizeInstructionGraphInternal(
             (right.polarity === AdvicePolarity.Negate) && node.actionIndex === ownerIndex &&
             explicitAlternatives?.has(previous.actionIndex + ":" + ownerIndex);
           const gap = !independentAlternative && left.span.end <= right.span.start
-            ? graph.sourceText.slice(left.span.end, right.span.start) : "";
+            ? graphSource(graph).slice(left.span.end, right.span.start) : "";
           // A translated instruction can realize the whole guarded
           // conjunct in one row. Its left boundary is the predicate,
           // not the verb inside it. Keep the selected disjunction there.
@@ -6478,16 +6479,16 @@ function realizeInstructionGraphInternal(
           const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence") && !coordinated;
           const opaqueBoundary = (previous.actionIndex === undefined && previous.conditionTargetActionIndex === undefined ||
             node.actionIndex === undefined && node.conditionTargetActionIndex === undefined) &&
-            previous.end <= node.start && /[.;!?]/u.test(graph.sourceText.slice(previous.end, node.start));
+            previous.end <= node.start && /[.;!?]/u.test(graphSource(graph).slice(previous.end, node.start));
           // An unchanged prohibition next to an unowned source fragment
           // does not license a new sentence or a new polarity for that text.
           const gap = !sequence && !opaqueBoundary && previous.warning && previous.actionIndex !== undefined &&
             graph.actions[previous.actionIndex].polarity === AdvicePolarity.Negate &&
             !node.understood && node.rowIndex === undefined && node.conditionTargetActionIndex === undefined &&
-            previous.end <= node.start && graph.sourceText.slice(previous.start, previous.end) === previous.text &&
+            previous.end <= node.start && graphSource(graph).slice(previous.start, previous.end) === previous.text &&
             graph.opaqueSpans?.some(span => span.start === node.start && span.end === node.end && span.text === node.text) &&
-            graph.sourceText.slice(node.start, node.end) === node.text
-            ? graph.sourceText.slice(previous.end, node.start) : undefined;
+            graphSource(graph).slice(node.start, node.end) === node.text
+            ? graphSource(graph).slice(previous.end, node.start) : undefined;
           const retainGap = gap !== undefined && !gap.trim();
           const sentence = !sequence && !retainGap &&
             (previous.rowIndex !== undefined || node.rowIndex !== undefined || opaqueBoundary);
@@ -6568,7 +6569,7 @@ function realizeInstructionGraphInternal(
       preview.result.preFlowsIntoAdministration = Boolean(authoredEntry || prePrevious?.completeAction && lastPreAction &&
         lastPreAction.polarity !== AdvicePolarity.Negate &&
         (preparation?.semanticClass === "prepare" && !preparation.definesDose ||
-          !options?.roundtripSafe && !/[.!?;]/u.test(graph.sourceText.slice(prePrevious.end, primary.start))));
+          !options?.roundtripSafe && containsGraphSource(graph,prePrevious.end,primary.start) && !/[.!?;]/u.test(graphSource(graph).slice(prePrevious.end, primary.start))));
       // A separately rendered dose owner still precedes its selected use.
       // Carry only the edge from the actual last emitted preparation; an
       // independent intervening instruction cannot borrow that sequence.
@@ -6599,7 +6600,7 @@ function realizeInstructionGraphInternal(
         // no order between the administration and a separate graph Action.
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
           (primaryAction >= 0 || primary.end <= firstPost.start) &&
-          firstPostAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(primary.end, firstPost.start)) &&
+          firstPostAction.polarity !== AdvicePolarity.Negate && containsGraphSource(graph,primary.end,firstPost.start) && !/[.!?;]/u.test(graphSource(graph).slice(primary.end, firstPost.start)) &&
           (!(localCessation || firstPostAction.modality || isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
             graph.relations?.some(relation => relationHasSemanticClass(relation.kind, "sequence") &&
               relation.toActionIndex === firstPost?.actionIndex && relation.span &&

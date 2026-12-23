@@ -1,3 +1,4 @@
+import {graphSource} from "../graph-source";
 /** Native clinical course realization. This module reads canonical facts
  * and the existing grammar renderer, never FHIR rows or persistence markers.
  * Display stays separate from executable interpretation: unknown expressions
@@ -1441,8 +1442,8 @@ function withEndResultCovered(clause: CanonicalSigClause, boundary: CanonicalBou
     arg.relation === AdviceRelation.Until && arg.span?.end === action.span.end);
   if (index < 0) return clause;
   const result = action.args[index], end = action.span.end, start = end - boundary.description.length;
-  if (!result.span || graph.sourceText.slice(start, end) !== boundary.description ||
-      graph.sourceText.slice(result.span.start, end) !== result.text ||
+  if (!result.span || graphSource(graph).slice(start, end) !== boundary.description ||
+      graphSource(graph).slice(result.span.start, end) !== result.text ||
       !graph.connectorSpans?.some(link => link.coordination === "disjunction" &&
         link.start === start && link.end <= result.span!.start)) return clause;
   const args = action.args.slice();

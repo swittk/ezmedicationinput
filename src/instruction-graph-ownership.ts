@@ -1,3 +1,4 @@
+import {graphSource,graphBlank} from "./graph-source";
 import { selectedActionOrigin } from "./action-origin";
 import { statedFrameRelationOwner } from "./typed-action-relation";
 import { buildBodySiteTopographicalModifierCoding } from "./body-site-lookup";
@@ -273,8 +274,8 @@ export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: A
 }
 
 /** Locate an authored fragment; this is correspondence, not action identity. */
-export function instructionSourceRange(graph: Pick<CanonicalInstructionGraph, "sourceText">, text: string | undefined,
-  source = graph.sourceText.toLocaleLowerCase("en")): TextRange | undefined {
+export function instructionSourceRange(graph: Pick<CanonicalInstructionGraph, "sourceText"|"sourceOffset">, text: string | undefined,
+  source = graphSource(graph,true)): TextRange | undefined {
   if (!text?.trim()) return undefined;
   const phrase = text.trim().toLocaleLowerCase("en");
   const start = source.indexOf(phrase);
@@ -319,7 +320,7 @@ export function instructionGraphPostAdministrationDiscourseConnector(
   return graph.opaqueSpans?.find((span) =>
     span.start >= primary.end && span.end <= firstPostAction.span.start &&
     ACTION_DISCOURSE_CONNECTORS.has(normalizedInstructionSurface(span.text)) &&
-    !graph.sourceText.slice(span.end, firstPostAction.span.start).trim()
+    graphBlank(graph,span.end, firstPostAction.span.start)
   );
 }
 
@@ -1400,7 +1401,7 @@ export function instructionGraphRoundTripSource(
   if (clause.sourceProjectionVerified === undefined && clause.dose &&
       clause.dose.sourceDoseVerified === undefined && span && schedule?.evidence?.length &&
       clause.raw.start === span.start && clause.raw.end === span.end && !clause.leftovers.length &&
-      clause.rawText === clause.raw.text && graph.sourceText.slice(span.start, span.end) === clause.rawText &&
+      clause.rawText === clause.raw.text && graphSource(graph).slice(span.start, span.end) === clause.rawText &&
       graph.actions.length === 1 && binding?.administrationActionIndex === 0 && primary &&
       graph.coverage?.complete && !graph.relations?.length && !graph.opaqueSpans?.length &&
       !clause.prn && !clause.site && !clause.provisionalSchedule && !clause.patientInstruction &&
@@ -1410,7 +1411,7 @@ export function instructionGraphRoundTripSource(
     const amount = binding.dose?.actionIndex === 0 && action?.args[binding.dose.argumentIndex];
     const local = (value?: TextRange) => value && span.start <= value.start && value.end <= span.end;
     if (!action?.authoredOccurrenceId || !local(primary) || !local(action.span) ||
-        graph.sourceText.slice(action.span.start, action.span.end) !== action.sourceText ||
+        graphSource(graph).slice(action.span.start, action.span.end) !== action.sourceText ||
         !action.args.every(arg => local(arg.span)) ||
         !(amount ? quantityCoveredByDose(amount, clause.dose) : !binding.dose && hasUnchangedDefaultDose(clause.dose)) ||
         clause.additionalInstructions?.some(item => !item.frames?.length || item.frames.some(frame =>
@@ -1447,8 +1448,8 @@ export function instructionGraphRoundTripSource(
     return undefined;
   const { start, end } = action.span;
   const local = (span?: TextRange) => span && start <= span.start && span.end <= end;
-  if (start < 0 || end > graph.sourceText.length || !local(primary) || end - start !== graph.coverage.understoodCharacters ||
-      graph.sourceText.slice(start, end) !== action.sourceText || !action.args.every(arg => local(arg.span)) ||
+  if (start < 0 || end > graphSource(graph).length || !local(primary) || end - start !== graph.coverage.understoodCharacters ||
+      graphSource(graph).slice(start, end) !== action.sourceText || !action.args.every(arg => local(arg.span)) ||
       clause.additionalInstructions?.some(item => !item.frames?.length || item.frames.some(frame =>
         frame.authoredOccurrenceId !== action.authoredOccurrenceId || !local(frame.span)))) return undefined;
   // The receiving row may carry timing inherited from outside that action.

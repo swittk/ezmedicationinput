@@ -1,3 +1,4 @@
+import {graphSource} from "./graph-source";
 import { measurementTextTranslation } from "./measurement-labels";
 import { realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "./measurement-wording";
 import { usesNativeMeasurementComparison, getInstructionActionLocaleAdapter } from "./instruction-locale-providers";
@@ -368,7 +369,7 @@ function untranslatedFrame(
   graph?: CanonicalInstructionGraph, actionIndex?: number, method?: CanonicalSigClause["method"]
 ): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
-  if (instructionFrameRetainsAuthoredCondition(frame, graph?.relations, actionIndex, graph?.sourceText, sourceLocale, locale, graph)) return true;
+  if (instructionFrameRetainsAuthoredCondition(frame, graph?.relations, actionIndex, graph&&graphSource(graph), sourceLocale, locale, graph)) return true;
   const predicate = frame.predicate;
   const definition = getMedicationInstructionAction(predicate.lemma);
   if (!suppliedTranslation(locale, undefined, predicate.i18n) &&
