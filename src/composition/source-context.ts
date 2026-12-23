@@ -9,6 +9,7 @@ export interface CompositionSourceContext {
   tokens: Token[];
   rawTokens?: LexToken[];
   options?: ParseOptions;
-  dateSpans: MedicationDateListMatch[];
+  /** Ignored historical test-fixture field. No parser candidate is sourced here. */
+  dateSpans?: MedicationDateListMatch[];
   limit: number;
 }

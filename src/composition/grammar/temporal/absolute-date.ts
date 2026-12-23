@@ -1,0 +1,70 @@
+import {boundedPort,declaredLexical,deriveUnary,deriveBinary,fromLeft,lexRead,lexConst,literal,oneOf,slot,lexicalVocabulary,tokenText} from "../../bounded";
+import {originalTokenTuple} from "../../vocabulary";
+import {is,type Port} from "../../kernel";
+import type {GrammarFamily} from "../../family";
+import type {Token} from "../../../parser-state";
+import type {Source} from "../action/terms";
+import type {TimingAtom} from "./intersection";
+import {timeSlots,type TimeValue} from "./values";
+import {calendarDateSchedule} from "../../../hpsg/calendar-date-feature";
+import {lexInput} from "../../../lexer/lex";
+import {temporalDateRelations,calendarDateLexicon} from "../../../hpsg/lexical-classes.json";
+import {dateLexicalFeatures} from "../../../date-interpretation";
+import type {MedicationDateRelation as Rel,resolveOriginalDateLiteral} from "../../../date-interpretation";
+import {AdviceArgumentRole as Role,type ParseOptions} from "../../../types";
+import {literalSpelling} from "../../lexical-spelling";
+
+type DateReading=NonNullable<ReturnType<typeof resolveOriginalDateLiteral>>;
+type DateValue={readonly row:DateReading;readonly source:Source};
+const tuple=[["compact date"],["month or day","day or month"],["day or month","month or day","year"],["month","day",",","year"]];
+const date=boundedPort<{free:boolean},DateValue>("calendar.original-date",{free:oneOf(false,true)});
+const operands=tuple.map(parts=>boundedPort<{free:boolean},DateValue>("calendar.literal/"+parts.length,{free:oneOf(false,true)},
+ declaredLexical(originalTokenTuple<Token,DateReading>(parts,"originalCalendar",""+parts.length),{free:lexRead("row","free")},
+ {realize:({match,source})=>({row:match.row,source:source as Source})},{source:"occurrence"})));
+
+// The stock calendar provider declares a finite vocabulary modulo whitespace.
+// Expand only its literal alternatives, optional groups, boundaries and space
+// joins at installation. Never interpret an arbitrary registered regex as a
+// similar stock spelling. Context-dependent custom expressions need a literal
+// provider of their own before they can be registered for this operation.
+function forms(pattern:string):string[]{
+ let i=0;function union():string[]{const all:string[]=[];let acc=[""];
+  while(i<pattern.length&&pattern[i]!==")"){
+   if(pattern[i]==="|"){i++;all.push(...acc);acc=[""];continue;}
+   let term:string[];
+   if(pattern.slice(i,i+3)==="(?:"){i+=3;term=union();if(pattern[i++]!==")")throw Error("Invalid date-head group");}
+   else if(pattern.slice(i,i+2)==="\\b"){i+=2;term=[""];}
+   else if(pattern.slice(i,i+3)==="\\s+"){i+=3;term=[" "];}
+   else if(pattern.slice(i,i+3)==="\\s*"){i+=3;term=[""," "];}
+   else {const c=pattern[i++];if(/[\\()\[\]{}?*+.^$]/u.test(c))throw Error("Nonliteral date head");term=[c];}
+   if(pattern[i]==="?"){i++;term=["",...term];}
+   const joined:string[]=[];for(const l of acc)for(const r of term)joined.push(l+r);acc=joined;
+  }return [...all,...acc];
+ }return [...new Set(union().map(v=>v.trim()).filter(Boolean))];
+}
+const STOCK=new Set([temporalDateRelations.startInclusive,temporalDateRelations.startExclusive,temporalDateRelations.endInclusive,temporalDateRelations.endExclusive,calendarDateLexicon.eventLead,calendarDateLexicon.endInclusiveExtra]);
+type Head={rel:Rel;kind:TimingAtom;spelling:string;words:string[]};
+function originalHeads(locale:string){
+ const rows:Head[]=[];
+ // Regex-only custom lookaround/backreference inventories are not guessed.
+ // Caller-supplied custom calendar meanings still use the original date resolver.
+ for(const [rel,p]of dateLexicalFeatures(locale).headPatterns){
+  if(!STOCK.has(p))continue;
+  for(const spelling of forms(p)){const words=lexInput(spelling).map(t=>t.lower);if(words.length)rows.push({rel,kind:rel==="event"?"date-event":rel.startsWith("start")?"date-start":"date-end",spelling,words});}}
+const table=lexicalVocabulary<Head,Token>(rows,r=>r.words,tokenText<Token>("lower"));
+return boundedPort<{kind:TimingAtom},{rel:Rel;source:Source}>("calendar.original-governor",{kind:oneOf("date-event","date-start","date-end")},declaredLexical(table,
+ {kind:lexRead("row","kind")},{realize:({match,source})=>({rel:match.row.rel,source:source as Source})},{source:"occurrence",spelling:literalSpelling({text:["spelling"],mode:"fold-whitespace",caseFold:true})}));
+}
+function meaning(v:DateValue,head?:{rel:Rel;source:Source}):TimeValue{
+ const s=v.source,range={start:head?.source.range.start??s.range.start,end:s.range.end},text=s.input.slice(range.start,range.end);
+ const schedule={...calendarDateSchedule({...range,sourceText:text,events:[v.row.event],relation:head?.rel??"event",unresolved:false})!,sourceRanges:[range]};
+ return {range,schedule,slots:timeSlots(schedule),origins:head?[head.source.first,s.first,s.last]:[s.first,s.last],daughters:[{sourceRange:range,value:schedule,argument:{role:Role.Time,span:range,text}}]};
+}
+export function absoluteDateGrammar(out:Port<{readonly kind:TimingAtom},TimeValue>,options?:ParseOptions):GrammarFamily{
+ const heads=originalHeads(options?.locale??"en");
+ return {configured:{byLocale:true,catalogKeys:[],using:o=>absoluteDateGrammar(out,o)},lexicalPorts:[...operands,heads],phraseRules:[
+ ...operands.map(input=>deriveUnary({id:"calendar.date/"+input.id,input,out:date,assign:{free:fromLeft("free")},selectedInputs:"left",realize:(_f,d)=>d.value})),
+ deriveUnary({id:"calendar.free-event",input:date,out,requires:[is(slot(date,"free"),true)],assign:{kind:literal("date-event")},selectedInputs:"left",realize:(_f,d)=>meaning(d.value)}),
+ deriveBinary({id:"calendar.governed-date",left:heads,right:date,out,assign:{kind:fromLeft("kind")},selectedInputs:"both",realize:(_f,h,d)=>meaning(d.value,h.value)})
+ ]};
+}

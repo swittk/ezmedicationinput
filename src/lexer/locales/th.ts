@@ -16,7 +16,7 @@ import {
 import { lookupThaiLocaleLexeme } from "./th-lexeme-lookup";
 import { scanSurfaceTokens, mergeLexicalSourceSpan as mergeSourceSpan } from "../surface";
 import { compactClockLink, englishCompactClockLexeme, englishRelationPhraseAt } from "./en";
-import { findMedicationDateListSpans } from "../../date-interpretation";
+import { scanMedicationDateListSpans } from "../../date-interpretation";
 import type { ParseOptions } from "../../types";
 import {
   DAY_OF_WEEK_TOKENS,
@@ -1391,7 +1391,7 @@ function splitTokensAtRecognizedThaiDateBoundaries(
   options?: ParseOptions
 ): LexToken[] {
   const cuts = new Set<number>();
-  for (const span of findMedicationDateListSpans(input, options)) {
+  for (const span of scanMedicationDateListSpans(input,options,false,undefined,true)) {
     // An unresolved span is still structurally date-shaped. Splitting its
     // lexical boundary does not resolve it or assign calendar semantics.
     NUMERIC_DATE_LEXEME.lastIndex = 0;

@@ -1,4 +1,5 @@
 import {dependentRepeatRules} from "./dependent-repeat";
+import {absoluteDateGrammar} from "./absolute-date";
 import {positivePhaseRules} from "./positive-phase";
 import {magnitude} from "../quantity/magnitude";
 import {objectEntries} from "../../../utils/object";
@@ -29,7 +30,7 @@ import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import {realizeOwnedTime} from "./owned-time";
 
 type TK=TimingAtom;
-const kinds=oneOf("clock","event","weekday","cadence","anchored-cadence","course","count","limit"),yes=oneOf(true),period=oneOf("period");
+const kinds=oneOf("clock","event","weekday","cadence","anchored-cadence","course","count","limit","date-event","date-start","date-end"),yes=oneOf(true),period=oneOf("period");
 interface TF{readonly kind:TK}
 type Single={readonly original:true};
 interface Period{readonly kind:"period"; readonly precision:"point"|"range"}
@@ -102,6 +103,7 @@ function interval(n:number,unit:FhirPeriodUnit,high?:number):HpsgScheduleFeature
 function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
  const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule,daughters:scope.daughters?.map(d=>({...d,value:schedule}))};
 }
+export const certifiedAbsoluteDates=absoluteDateGrammar(certifiedTimePort);
 const bounds=courseBoundFamily(certifiedTimePort,number,unit,measuredDuration);
 const lists=registeredTimeLists(certifiedTimePort,kinds);
 export const certifiedTimeLists:GrammarFamily={lexicalPorts:[],phraseRules:lists};

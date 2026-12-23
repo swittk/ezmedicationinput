@@ -31,6 +31,8 @@ export type OriginalNumber = {readonly upperPositive:boolean;readonly positive:b
   {readonly precision:"range";readonly numberKind:"other";readonly range:{readonly low:number;readonly high:number}});
 
 export interface LexToken {
+  /** Genuine compact or named calendar literal; the numeric quantity reading is independent. */
+  originalCalendar?:Partial<Record<1|2|3|4,NonNullable<ReturnType<typeof import("../date-interpretation").resolveOriginalDateLiteral>>>>;
   exteriorSentenceStop?:true;
   /** Original positive numeric positions; no Event or frequency supplied at this lexical boundary. */
   originalUnitQuotient?: import("./quantity-quotient").CompactUnitQuotient;

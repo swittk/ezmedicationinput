@@ -96,6 +96,25 @@ export function storedToken<T,R>(...path:string[]){
  const t=sourceFromEndpoint<T,R,undefined>("token",(input,i)=>{const v=ownData(input[i],keys);return v===undefined||v===null?undefined:{row:v as R};});
  work.set(t,Object.freeze({basis:"token-record",setupUnitReads:0,maxPointReads:1+keys.length,maxValidationReads:2}));return t;
 }
+/** Read one immutable lexical record on a complete fixed tuple of original
+ * tokens. No recognizer can return a different extent or additional rows.
+ * All tuple identities are rechecked against the issuing vector. */
+export function originalTokenTuple<T,R>(slots:readonly string[],...rowPath:string[]){
+ const width=slots.length,keys=Object.freeze(rowPath.slice());
+ if(!width)throw TypeError("Empty original token tuple");
+ const cache=new WeakMap<readonly T[],Map<number,VocabularyMatch<T,R>|null>>();
+ const table=Object.freeze({maxWidth:width,perStart:1,perEnd:1,at(input:readonly T[],start:number){
+  if(!Number.isInteger(start)||start<0||start>=input.length)throw RangeError("Invalid original tuple start");
+  if(start+width>input.length)return;
+  let c=cache.get(input);if(!c)cache.set(input,c=new Map());
+  if(c.has(start))return c.get(start)??undefined;
+  const row=ownData(input[start],keys) as R|undefined;
+  if(row===undefined||row===null){c.set(start,null);return;}
+  const end=start+width,original=input.slice(start,end),first=original[0],last=original[width-1];
+  const m=Object.freeze({start,end,row,first,last});c.set(start,m);
+  evidence.set(m,{table,input,start,end,valid:()=>ownData(input[start],keys)===row&&original.every((x,i)=>x===input[start+i])});return m;
+ }});tables.add(table);work.set(table,Object.freeze({basis:"token-record",setupUnitReads:0,maxPointReads:width+keys.length+2,maxValidationReads:width+keys.length+1}));return table;
+}
 type Coordinates={readonly first:string;readonly last:string};
 const originalCoordinates=new WeakMap<readonly unknown[],Map<string,{starts:Map<number,number>;ends:Map<number,number>}>>();
 function coordinateIndex(tokens:readonly unknown[],p:Coordinates){

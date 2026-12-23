@@ -49,6 +49,7 @@ export interface MedicationDateLexicon {
 }
 
 export interface MedicationDateLexicalFeatures {
+  readonly headPatterns:ReadonlyArray<readonly [MedicationDateRelation,string]>;
   namedMonths: ReadonlyMap<string, number>;
   monthToken: RegExp;
   textualDmy: RegExp;
@@ -178,6 +179,8 @@ export function compileMedicationDateLexicon(configured: MedicationDateLexicon):
   const NAMED_MONTH_TOKEN_RE = new RegExp(configured.monthBoundary !== undefined || configured.months
     ? ordinary : ordinary + "|" + separated, "iu");
   return {
+    headPatterns:[["event",dateLexicon.eventLead],["start-inclusive",relations.startInclusive],["start-exclusive",relations.startExclusive],
+      ["end-inclusive",relations.endInclusive],["end-inclusive",dateLexicon.endInclusiveExtra],["end-exclusive",relations.endExclusive]],
     namedMonths: NAMED_MONTHS,
     monthToken: NAMED_MONTH_TOKEN_RE,
     textualDmy: TEXTUAL_DMY_DATE_RE,
@@ -206,7 +209,7 @@ const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/u;
 // fields directly, including numeric dates sliced out of a Thai run.
 const NUMERIC_DATE_RE = /^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?$/u;
 
-function dateLexicalFeatures(locale: string): MedicationDateLexicalFeatures {
+export function dateLexicalFeatures(locale: string): MedicationDateLexicalFeatures {
   return getMedicationLexerLocalePack(locale)?.dateLexicalFeatures ?? DEFAULT_DATE_LEXICON;
 }
 
@@ -616,6 +619,18 @@ function resolveDatePart(
   return candidates[0];
 }
 
+/** Resolve one physically delimited original literal, never a list, a clause or
+ * a neighboring dose. The original calendar provider exclusively decides year,
+ * order and ambiguity. Missing-year dates require an authored calendar governor. */
+export function resolveOriginalDateLiteral(text:string,locale:string,options?:ParseOptions){
+ const lexicon=dateLexicalFeatures(locale);
+ if(text.indexOf("-")>=0&&text.indexOf("/")>=0)return;
+ if(!ISO_DATE_RE.test(text)&&!NUMERIC_DATE_RE.test(text)&&!lexicon.textualDmy.test(text)&&!lexicon.textualMdy.test(text))return;
+ const {parts,effectiveEnd}=parseStructuralParts(text,lexicon),p=parts[0];
+ if(parts.length!==1||p.start!==0||effectiveEnd!==text.length)return;
+ const event=resolveDatePart(p,undefined,locale,options);
+ return event?{event,free:!!p.yearWasExplicit}:undefined;
+}
 function resolveDateParts(parts: NumericDatePart[], locale: string, options?: ParseOptions) {
   const resolved = parts.map(part => part.month === undefined
     ? undefined : resolveDatePart(part, undefined, locale, options));
@@ -685,12 +700,16 @@ function parseMatchedDateList(
   options: ParseOptions | undefined,
   lexicon: MedicationDateLexicalFeatures,
   locale: string,
-  lead: { length: number; relation: MedicationDateRelation }
+  lead: { length: number; relation: MedicationDateRelation },
+  shapeOnly=false
 ): MedicationDateListMatch | undefined {
   const listText = matchedText.slice(lead.length);
   const structural = parseStructuralParts(listText, lexicon);
   if (!structural.parts.length || structural.effectiveEnd <= 0) return undefined;
 
+  // Orthographic partition and meal-vector exclusion ask only for the extent.
+  // Do not call a clinician's calendar resolver to decide where tokens split.
+  if(shapeOnly)return {start,end:start+lead.length+structural.effectiveEnd,sourceText:matchedText.slice(0,lead.length+structural.effectiveEnd),explicitLead:!!lead.length,relation:lead.relation,events:[],unresolved:true};
   const events: CanonicalCalendarEventExpr[] = [];
   const resolved = resolveDateParts(structural.parts, locale, options);
   for (const event of resolved) {
@@ -730,7 +749,7 @@ export function findMedicationDateListSpans(
 
 export function scanMedicationDateListSpans(
   input: string, options: ParseOptions | undefined, licensedDateContext: boolean,
-  alternativeEdges?: () => ReadonlyMap<number, number>
+  alternativeEdges?: () => ReadonlyMap<number, number>, shapeOnly=false
 ): MedicationDateListMatch[] {
   const locale = effectiveLocale(input, options), lexicon = dateLexicalFeatures(locale);
   if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !lexicon.monthToken.test(input)) return [];
@@ -755,7 +774,7 @@ export function scanMedicationDateListSpans(
           continue;
         }
       }
-      const parsed = parseMatchedDateList(input, match.index, match[0], options, lexicon, locale, lead);
+      const parsed = parseMatchedDateList(input, match.index, match[0], options, lexicon, locale, lead,shapeOnly);
       if (parsed) {
         const key = `${parsed.start}:${parsed.end}`;
         if (!seen.has(key)) {

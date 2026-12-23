@@ -1,5 +1,4 @@
 import { offsetPorts, offsetLexicalReceipts } from "./position-offset";
-import { calendarDatePort, calendarLexicalReceipts } from "./calendar";
 import { lexeme, type Lexeme } from "../../kernel";
 import type { CompositionSourceContext } from "../../source-context";
 import { exactCountCardinalValue, maximumCountLeadAt, maximumCountValueIndex, maximumDosePeriodAt } from "../../../hpsg/occurrence-quantity-lexicon";
@@ -16,12 +15,12 @@ import { TimeSlot,timeSlots,type TimeValue } from "./values";
 import { timeAtomPort,positionMarkerPort,countIntroduction,type PositionMarker } from "./productions";
 import { directDoseUnitAfter } from "../../../hpsg/quantity-lexicon";
 
-export const temporalLexicalPorts=[timeAtomPort,positionMarkerPort,calendarDatePort,countIntroduction,...offsetPorts];
-type Receipt=ReturnType<typeof offsetLexicalReceipts>[number]|Lexeme<{readonly source:object;readonly range:{start:number;end:number}}>|Lexeme<TimeValue>|Lexeme<PositionMarker>|ReturnType<typeof calendarLexicalReceipts>[number];
+export const temporalLexicalPorts=[timeAtomPort,positionMarkerPort,countIntroduction,...offsetPorts];
+type Receipt=ReturnType<typeof offsetLexicalReceipts>[number]|Lexeme<{readonly source:object;readonly range:{start:number;end:number}}>|Lexeme<TimeValue>|Lexeme<PositionMarker>;
 /** Publish only a local vocabulary reading: the registered lexical pack,
  * dates, numbers and units. No action candidate lookup or whole-clause grammar. */
 export function temporalLexicalReceipts(c:CompositionSourceContext):Receipt[] {
-  const out:Receipt[]=[...calendarLexicalReceipts(c),...offsetLexicalReceipts(c)], {tokens,limit}=c;
+  const out:Receipt[]=[...offsetLexicalReceipts(c)], {tokens,limit}=c;
   const words=tokens.map(normalizeTokenLower);
   for(let i=0;i<limit;i++){
     const first=tokens[i],w=words[i],next=words[i+1],follow=words[i+2], pos=first.sourceStart;

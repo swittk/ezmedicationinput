@@ -1,3 +1,4 @@
+import {annotateLiteralDates} from "./literal-dates";
 import {compactUnitQuotient} from "./quantity-quotient";
 import {clinicalQuantityDimension} from "../utils/units";
 import {annotatePositionalQuantities} from "./positional-quantity";
@@ -1615,6 +1616,7 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
         t.dottedDoseUnit={unit,dimension,visitClassifier,start,end:tokens[u.end].sourceEnd};
     }
   }
+  annotateLiteralDates(tokens,input,locale,options);
   return annotatePositionalQuantities(tokens,input,inputOptions);
 }
 

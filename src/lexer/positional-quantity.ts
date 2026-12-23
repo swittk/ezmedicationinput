@@ -8,7 +8,7 @@ const dates=new WeakMap<readonly LexToken[],{readonly input:string;readonly opti
  * consumers; a caller's date resolver is never invoked a second time. */
 export function originalMedicationDates(tokens:readonly LexToken[],input:string,options?:ParseOptions){
  const old=dates.get(tokens);if(old&&old.input===input&&old.options===options)return old.matches;
- const matches=scanMedicationDateListSpans(input,options,false);dates.set(tokens,{input,options,matches});return matches;
+ const matches=scanMedicationDateListSpans(input,options,false,undefined,true);dates.set(tokens,{input,options,matches});return matches;
 }
 /** Morphology only: no medication occurrence or event is chosen by the
  * lexer. Calendar dates outrank the same physical digits as positional
