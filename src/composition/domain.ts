@@ -1,3 +1,4 @@
+import type { ClinicalAction } from "./grammar/action/terms";
 import { factoredPort, port, type KeyPart, type SemanticKey } from "./kernel";
 import type { HpsgSynsem, HpsgDoseFeature } from "../hpsg/signature";
 import type { HpsgUtteranceLink } from "../hpsg/utterance-model";
@@ -7,6 +8,8 @@ export interface CompositionMember {
   readonly key: SemanticKey;
   readonly sourceRange: TextRange;
   readonly synsem: HpsgSynsem;
+  /** An original Action still available for its own registered complements. */
+  readonly selectedAction?:ClinicalAction;
   /** Actual original measured occurrence, never inferred from output shape. */
   readonly administration?: {readonly owner:AdviceFrame; readonly quantity:HpsgDoseFeature};
   /** The exact local Action that still has temporal valence on each exterior

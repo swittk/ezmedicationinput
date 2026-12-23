@@ -1,3 +1,4 @@
+import type { CompositionMember } from "../../domain";
 import { port, type SemanticKey } from "../../kernel";
 import type { AdviceArgument, AdviceFrame, AdviceRelation, MedicationInstructionActionDefinition, TextRange } from "../../../types";
 import type { HpsgDoseFeature, HpsgInstructionDirective, HpsgInstructionWithholdingDaughter,
@@ -15,6 +16,8 @@ export interface LocalNominal { readonly source:Source; readonly argument:Advice
   readonly site?:HpsgSiteFeature; readonly governor?:Source }
 export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
 export interface ClinicalAction {
+  /** Immutable envelope of an already selected adjunct; no source is re-read to regain this Action. */
+  readonly carrier?:CompositionMember;
   readonly frame:AdviceFrame; readonly directive:HpsgInstructionDirective; readonly definition:MedicationInstructionActionDefinition;
   readonly attachmentClass:"procedure"|"administration"; readonly amount?:HpsgDoseFeature; readonly method?:HpsgMethodFeature;
   readonly route?:HpsgRouteFeature; readonly site?:HpsgSiteFeature; readonly withholding?:HpsgInstructionWithholdingDaughter;
@@ -22,7 +25,7 @@ export interface ClinicalAction {
   readonly head?:LexicalHead; readonly receipts?:readonly (Source|LocalNominal|HpsgRouteFeature)[];
 }
 export function actionPortKey(a:ClinicalAction):SemanticKey {
-  return a.head ? [a.head,...a.receipts??[]] : [a.frame,a.directive,a.definition,a.amount??null,a.method??null,a.site??null,a.route??null];
+  return a.head ? [a.head,a.carrier??null,...a.receipts??[]] : [a.frame,a.directive,a.definition,a.amount??null,a.method??null,a.site??null,a.route??null];
 }
 export const clinicalActionPort=port<ClinicalAction>("action.closed",actionPortKey);
 export const headPort=port<LexicalHead>("action.head",v=>[v.source.first,v.source.last,v.definition]);

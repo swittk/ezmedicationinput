@@ -9,16 +9,17 @@ import type { HpsgSynsem } from "../../../hpsg/signature";
 export const actionMember = unary({ id: "action.member", input: clinicalActionPort, out: memberPort,
   apply({value: a}): CompositionMember | undefined {
     if (a.frame.polarity || a.frame.modality || a.withholding && !a.withholding.requiresNegation || a.directive.activityForm === "nonfinite") return;
-    const valence: HpsgSynsem["valence"] = { instructionActions: [a.frame], instructionDirectives: [a.directive] };
+    const carried=a.carrier?.synsem;
+    const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions: [a.frame], instructionDirectives: [a.directive] };
     if (selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
     if (a.site) valence.site = a.site;
     if (a.repeatAmount) valence.instructionAmounts = [{dose:a.repeatAmount.amount}];
-    const head: HpsgSynsem["head"] = {};
+    const head: HpsgSynsem["head"] = {...carried?.head};
     if (a.method) head.method = a.method;
     if (a.route) head.route = a.route;
     if (a.amount && a.attachmentClass === "administration" && !a.amount.actionBinding?.preparation) head.dose = a.amount;
     const b=head.dose?.actionBinding;
     const administration=head.dose && b?.frame===a.frame && a.frame.args.indexOf(b.argument)>=0
       ? {owner:a.frame,quantity:head.dose} : undefined;
-    return { administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange: a.frame.span, synsem: { head, valence, cont: {} } };
+    return { selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange: a.carrier ? {start:a.carrier.sourceRange.start,end:Math.max(a.carrier.sourceRange.end,a.frame.span.end)} : a.frame.span, synsem: { head, valence, cont: carried?.cont??{} } };
   } });
