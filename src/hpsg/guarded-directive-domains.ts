@@ -5932,7 +5932,7 @@ function explicitProhibitionSource(sign: HpsgSign, context: HpsgClauseContext | 
   // connector immediately next to its original selected Directive.
   const next = context?.tokens[sign.span.end], peerStart = context?.tokens[sign.span.end + 1]?.sourceStart;
   const action = sign.synsem.valence.instructionActions?.[0];
-  let observed = !!action && selectedSignedActionContinuations(context?.deps)?.first === selectedActionOrigin(action);
+  let observed = !!action && !!selectedSignedActionContinuations(context?.deps)?.firsts.has(selectedActionOrigin(action));
   const operator = next && coordinationConnectorKind(normalizeTokenLower(next));
   if (!observed && (!context || peerStart === undefined ||
       operator !== "disjunction" && operator !== "conjunction")) return;
@@ -6103,7 +6103,7 @@ function signedPeerAdmission(sign: HpsgSign, frame: AdviceFrame, context?: HpsgC
   const ordinaryAdmission = ordinary && (directlyGoverned || context.clinicalCache.signedCoordinationIncoming?.has(sign.span.start) ||
     operator === "disjunction" && context.clinicalCache.signedModifierLinks?.incoming.has(sign.span.start));
   if (!certified && !ordinaryAdmission && !optional) return;
-  return { role: directlyGoverned ? "action" as const : "peer" as const, certified, tail: list?.opaqueEnd,
+  return { role: directlyGoverned ? "action" as const : "peer" as const, certified, tail: list?.opaqueEnds.get(selectedActionOrigin(frame)),
     optional: !certified && !ordinaryAdmission && optional };
 }
 
@@ -8460,7 +8460,7 @@ export function scalarScopeConstraint(sign: HpsgSign, options?: ParseOptions, co
       signTraits(sign), false, false, false, false, sign.synsem.cont.clauseKind, 0, owned, false,
       sign.tokens.length, false), marker.implicit ? "list-connector" : "connector", marker);
   }
-  if (list && raw && list.first === selectedActionOrigin(raw)) {
+  if (list && raw && list.firsts.has(selectedActionOrigin(raw))) {
     const leading = explicitProhibitionSource(sign, context);
     if (leading) return leading;
   }

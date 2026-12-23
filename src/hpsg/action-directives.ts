@@ -1489,10 +1489,10 @@ export function selectedOpaqueActionEnd(valence: HpsgSynsem["valence"], directiv
 type OpaqueActionEnd = NonNullable<ReturnType<typeof selectedOpaqueActionEnd>>;
 
 interface SignedActionContinuations {
-  readonly first: AdviceFrame;
-  readonly peers: ReadonlySet<AdviceFrame>;
-  readonly opaqueEnd?: OpaqueActionEnd;
-  readonly markers: ReadonlySet<SignedActionMarker>;
+  readonly firsts: Set<AdviceFrame>;
+  readonly peers: Set<AdviceFrame>;
+  readonly opaqueEnds: WeakMap<AdviceFrame, OpaqueActionEnd>;
+  readonly markers: Set<SignedActionMarker>;
   readonly edges: WeakMap<AdviceFrame, HpsgInstructionCoordination>;
   readonly measuredPeers: WeakMap<SignedActionMarker, AdviceFrame>;
 }
@@ -1501,20 +1501,33 @@ export function selectedSignedActionContinuations(context?: HpsgUnificationConte
   return context && signedActionContinuations.get(context);
 }
 
+/** One original selected signed scope publishes its own receipt. Separate
+ * scopes in the same input can neither replace it nor borrow its opaque
+ * endpoint. An overlapping competing selection remains an ordinary reading. */
 export function publishSignedActionContinuations(context: HpsgUnificationContext,
   members: readonly AdviceFrame[], markers: readonly SignedActionMarker[], opaqueEnd?: OpaqueActionEnd): void {
-  const exact = new WeakMap<AdviceFrame, HpsgInstructionCoordination>();
-  const measuredPeers = new WeakMap<SignedActionMarker, AdviceFrame>();
+  if (!members.length) return;
+  let index = signedActionContinuations.get(context);
+  if (!index) {
+    index = { firsts: new Set(), peers: new Set(), opaqueEnds: new WeakMap(),
+      markers: new Set(), edges: new WeakMap(), measuredPeers: new WeakMap() };
+    signedActionContinuations.set(context, index);
+  }
+  // The first certified receipt owns its interval. Do not replace an
+  // original exact observation with a rival overlapping group.
+  for (const member of members) if (index.firsts.has(member) || index.peers.has(member)) return;
+  index.firsts.add(members[0]);
+  for (let i=1;i<members.length;i++) index.peers.add(members[i]);
+  if (opaqueEnd) index.opaqueEnds.set(members[members.length-1],opaqueEnd);
   for (let i = 0; i < markers.length; i++) {
     const mark = markers[i];
+    index.markers.add(mark);
     if (mark.implicit && members[i+1]?.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity))
-      measuredPeers.set(mark, members[i+1]);
+      index.measuredPeers.set(mark, members[i+1]);
     if (mark.implicit && mark.sourceRange && (mark.coordination === "conjunction" || mark.coordination === "disjunction"))
-      exact.set(members[i], selectedDirectiveCoordination(members[i], members[i + 1],
+      index.edges.set(members[i], selectedDirectiveCoordination(members[i], members[i + 1],
         mark.coordination, mark.sourceRange, true));
   }
-  signedActionContinuations.set(context, { first: members[0], peers: new Set(members.slice(1)),
-    markers: new Set(markers), edges: exact, measuredPeers, opaqueEnd });
 }
 
 /** Only actual head/connective daughters establish a shared directive. Intrinsic

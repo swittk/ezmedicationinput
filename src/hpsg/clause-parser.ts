@@ -38162,7 +38162,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const incomplete = coverage.indexOf(0) >= 0;
     if (context.clinicalCache.preparationDestinations && incomplete)
       coordinatedObjectCoverage(context, starts, coverage);
-    const coordination = actionCoordinationDomain(context, starts);
+    const signedOpaqueHeads: HpsgSign[] = [];
+    const coordination = actionCoordinationDomain(context, starts, signedOpaqueHeads);
     const region = coordination ? undefined : independentlyObservedActionRegion(context, starts);
     if (coordination && !coordination.membership.continuationOnly) {
       // Complete the original typed local product before its certified
@@ -38173,6 +38174,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const proof = coordination?.membership ?? region;
     if (proof?.polarity)
       publishSignedActionContinuations(context.deps, proof.members, proof.separators, proof.opaqueEnd);
+    if (signedOpaqueHeads.length) publishClosedOpaqueContinuations(context, starts, signedOpaqueHeads);
     coverNativeDependentActions(context, starts, coverage);
     // A measured Event's unit can be invisible as an independent lexical
     // sign. Only its actual original Action/Event mother covers that source.
@@ -42846,11 +42848,57 @@ function independentlyObservedActionRegion(context: HpsgClauseContext, starts: L
   }
 }
 
+/** Expose a registered local signed list which already owns its opaque
+ * terminator. This is a continuation receipt, not a root/cut: the actual
+ * predicate and every outside recipient still compete through their original
+ * productions. In particular no later Action becomes part of this list. */
+function publishClosedOpaqueContinuations(context: HpsgClauseContext, starts: LexicalBoundaries, heads: readonly HpsgSign[]): void {
+  for (const first of heads) {
+    const initial = first?.synsem.valence.instructionDirectives;
+    if (!first || initial?.length !== 1 || !initial[0].explicit || initial[0].dependent ||
+        initial[0].frame.polarity !== AdvicePolarity.Negate || first.warnings?.length ||
+        first.synsem.head.dose || first.synsem.head.schedule || !selectedDirectiveClosure(first).closed) continue;
+    const marker = sole(starts[first.span.end], sign => sign.type === "connector-sign" &&
+      !!sign.synsem.cont.coordinationMarker?.sourceRange);
+    if (!marker) continue;
+    const source = marker.synsem.cont.coordinationMarker!;
+    let picked: { members: AdviceFrame[]; tail: NonNullable<ReturnType<typeof selectedOpaqueActionEnd>> } | undefined;
+    let ambiguous = false;
+    for (const { sign: peer } of starts[marker.span.end] ?? []) {
+      const directives = peer?.synsem.valence.instructionDirectives;
+      if (!peer || directives?.length !== 1 ||
+          peer.warnings?.length || peer.synsem.head.dose || peer.synsem.head.schedule ||
+          peer.consumedTokenIndices.length !== peer.span.end-peer.span.start) continue;
+      const tail = selectedOpaqueActionEnd(peer.synsem.valence,directives[0],peer.tokens[peer.tokens.length-1].sourceEnd);
+      if (!tail) continue;
+      const marked = registeredNativeDaughter(UNIFY_ADJACENT,context,marker,peer);
+      const selected = marked && registeredNativeDaughter(UNIFY_ADJACENT,context,first,marked);
+      const actions = selected?.synsem.valence.instructionActions, heads = selected?.synsem.valence.instructionDirectives;
+      const retained = heads?.length === 2 && selectedOpaqueActionEnd(selected!.synsem.valence,heads[1],
+        selected!.tokens[selected!.tokens.length-1].sourceEnd);
+      const edge = selected?.synsem.valence.instructionCoordinations;
+      if (!selected || !actions || actions.length!==2 || !retained ||
+          selected.span.end!==peer.span.end || selected.consumedTokenIndices.length!==selected.span.end-first.span.start ||
+          selected.warnings?.length || !selectedDirectiveClosure(selected).closed ||
+          actions.some(action=>action.polarity!==AdvicePolarity.Negate) ||
+          !selectedActionDescendsFrom(actions[0],initial[0].frame) || !selectedActionDescendsFrom(actions[1],directives[0].frame) ||
+          edge?.length!==1 || selectedActionOrigin(edge[0].left)!==selectedActionOrigin(actions[0]) ||
+          selectedActionOrigin(edge[0].right)!==selectedActionOrigin(actions[1]) || !equalStructuredValues(edge[0].sourceRange,source.sourceRange) ||
+          !equalStructuredValues(retained,tail)) continue;
+      const members=actions.map(selectedActionOrigin);
+      if (picked && (picked.members.some((frame,i)=>frame!==members[i]) ||
+          !equalStructuredValues(picked.tail,retained))) { ambiguous=true; break; }
+      picked={members,tail:retained};
+    }
+    if (picked && !ambiguous) publishSignedActionContinuations(context.deps,picked.members,[source],picked.tail);
+  }
+}
+
 const closedProcedureRegions = new WeakMap<HpsgClauseContext, ClosedActionMembership>();
 
 /** A list has at least three grammatical operands. An already owned
  * opaque terminator fills one operand without becoming an Action. */
-function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBoundaries) {
+function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBoundaries, signedOpaqueHeads?: HpsgSign[]) {
   let links = 0, actions = 0, opaqueActionEnd = false;
   let opaque: Map<HpsgSign, number> | undefined;
   const signedList = starts[0]?.some(({sign}) => sign?.synsem.valence.instructionDirectives?.some(
@@ -42866,6 +42914,14 @@ function actionCoordinationDomain(context: HpsgClauseContext, starts: LexicalBou
       if (valence.instructionActions?.length === 1 && valence.instructionDirectives?.length === 1) {
         head = true;
         if (signedList && valence.instructionDirectives[0].unresolvedCoordinationTail?.closed) opaqueActionEnd = true;
+        const directive = valence.instructionDirectives[0];
+        if (signedOpaqueHeads && directive.explicit && !directive.dependent &&
+            directive.frame.polarity === AdvicePolarity.Negate && !sign.synsem.head.dose && !sign.synsem.head.schedule) {
+          const next = sole(starts[sign.span.end], candidate => candidate.type === "connector-sign" &&
+            !!candidate.synsem.cont.coordinationMarker?.sourceRange);
+          if (next && starts[next.span.end]?.some(({ sign: peer }) => peer?.synsem.valence.instructionDirectives?.some(
+            selected => selected.unresolvedCoordinationTail?.closed))) signedOpaqueHeads.push(sign);
+        }
       }
       if (sign.type !== "instruction-sign") continue;
       const start = workflowTextStart(context, sign);
