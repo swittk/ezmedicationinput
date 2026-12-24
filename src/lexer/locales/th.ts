@@ -17,6 +17,7 @@ import { scanSurfaceTokens, mergeLexicalSourceSpan as mergeSourceSpan } from "..
 import { compactClockLink, englishCompactClockLexeme, englishRelationPhraseAt } from "./en";
 import { scanMedicationDateListSpans } from "../../date-interpretation";
 import type { ParseOptions } from "../../types";
+import {getAdviceLocaleAdapter} from "../../advice-locale-adapter";
 import {
   DAY_OF_WEEK_TOKENS,
   DEFAULT_BODY_SITE_SNOMED,
@@ -1027,9 +1028,17 @@ function knownDomainCompoundAt(
       signed = isMedicationWithholdingHeadCandidate(getMedicationInstructionAction(canonicalLocaleLexeme(alias) ?? alias), false);
     }
     const nominalStart = tokens[bestEnd];
-    for (let at = bestEnd + 1; signed && at < Math.min(tokens.length, bestEnd + THAI_COMPOUND_TOKEN_LIMIT); at++) {
+    const shortHead=thaiCompoundSpelling(input,first.sourceStart,tokens[bestEnd-1].sourceEnd);
+    const sameHead=canonicalLocaleLexeme(shortHead)===canonical;
+    const references=sameHead?getAdviceLocaleAdapter("th").medicationConditions?.medicationTargetReferences:undefined;
+    for (let at = bestEnd + 1; (signed || references) && at < Math.min(tokens.length, bestEnd + THAI_COMPOUND_TOKEN_LIMIT); at++) {
       if (tokens[at].kind !== LexKind.Word || !joinsThaiCompound(tokens[at - 1], tokens[at], input)) break;
       const next = thaiCompoundSpelling(input, nominalStart.sourceStart, tokens[at].sourceEnd);
+      // A true shorter spelling of the same Action and a complete
+      // registered medication referent both keep their original extent.
+      // This is a lexical cut, not evidence for a new Action or medication.
+      if(references?.has(next))return {token:mergeSourceSpan(tokens,start,bestEnd-1,input,canonical),length:bestEnd-start};
+      if(!signed)continue;
       const meaning = DECLARATIVE_THAI_CANONICAL[next];
       if (meaning && getMedicationInstructionConcept(meaning)) return undefined;
       if (at === bestEnd + 1 && LOCALE_PHRASES_BY_FIRST_WORD.get(nominalStart.lower)?.some(phrase =>
