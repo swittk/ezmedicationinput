@@ -1263,6 +1263,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["palm", "palm of hand", "palm of the hand", "ฝ่ามือ"],
       definition: {
+        preparationSurface: true,
         coding: { code: "731973001", display: "Entire palm (region)" },
         text: "palm",
         routeHint: RouteCode["Topical route"]
@@ -1271,6 +1272,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     {
       names: ["palms", "both palms"],
       definition: {
+        preparationSurface: true,
         coding: { code: "731973001", display: "Entire palm (region)" },
         text: "both palms",
         i18n: { th: "ฝ่ามือทั้งสองข้าง" },

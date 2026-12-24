@@ -1098,6 +1098,8 @@ export interface BodySiteRestriction {
 }
 
 export interface BodySiteDefinition {
+  /** This surface can temporarily hold a prepared portion for later application; ordinary patient anatomy cannot. */
+  preparationSurface?: true;
   /** A named treatment locus may supply the omitted recipient of an immediately
    * following application after local cleansing; ordinary anatomy alone may not. */
   treatmentLocus?: true;

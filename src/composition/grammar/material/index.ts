@@ -1,3 +1,4 @@
+import {vesselGrammar} from "../preparation/receptacle";
 import {measuredSubstances} from "./measured";
 import {op as location} from "../anatomy/locations";
 import {independentObject,occupiedOtherObject} from "../preparation/object-role";
@@ -71,10 +72,10 @@ function govern(h:Source,relation:AdviceRelation,n:Nominal):Nominal{
 const unfilled=is(slot(actionSlots,"selectedMaterial"),false);
 const both=[unfilled,isOneOf(slot(actionSlots,"material"),"governed","direct-or-governed")];
 export function materialGrammar(o?:ParseOptions):GrammarFamily{
- const products=measuredProducts(o),base=originalNoun(o),noun=boundedPort<{material:Kind},Nominal>("material.noun-phrase",shape),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
+ const vessels=vesselGrammar(o),products=measuredProducts(o),base=originalNoun(o),noun=boundedPort<{material:Kind},Nominal>("material.noun-phrase",shape),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
  const measured=measuredSubstances(noun,shape);
- return {lexicalPorts:[base,governor,unclassifiedWords,...products.lexicalPorts],phraseRules:[
-  ...procedureObjectRules,...products.phraseRules,...measured.rules,
+ return {lexicalPorts:[base,governor,unclassifiedWords,...vessels.lexicalPorts,...products.lexicalPorts],phraseRules:[
+  ...procedureObjectRules,...vessels.phraseRules,...products.phraseRules,...measured.rules,
   deriveUnary({id:"material.original-product-form",input:base,out:pharmaceuticalForm,requires:[is(slot(base,"product"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.original-warning-substance",input:base,out:substanceOperand,requires:[isOneOf(slot(base,"warning"),"implicit","explicit")],
    assign:{warning:fromLeft("warning")},selectedInputs:"left",realize:(_f,n)=>n.value}),

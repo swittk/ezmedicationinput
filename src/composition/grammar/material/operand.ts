@@ -5,3 +5,6 @@ export const substanceOperand=boundedPort<{warning:"implicit"|"explicit"},LocalN
 /** Form noun stated independently (cream, ointment...) or selected by a
  * physical measure. The formulation itself supplies neither dose nor route. */
 export const pharmaceuticalForm=boundedPort<{},LocalNominal>("material.pharmaceutical-form",{});
+
+/** An explicitly selected holding surface or vessel is not patient anatomy. */
+export const holdingNoun=boundedPort<{},LocalNominal>("product.original-receptacle-noun",{});

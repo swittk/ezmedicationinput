@@ -1,5 +1,6 @@
+import {holdingNoun} from "../material/operand";
 import {op} from "./locations";
-import {isOneOf} from "../../kernel";
+import {isOneOf,is} from "../../kernel";
 import {siteFocus,siteFocusLead,siteAttributeLead,siteAttributeTail,focusedSite} from "./focus";
 import {registeredSiteAbbreviations} from "../../../lexer/meaning";
 import {OCULAR_ROUTE_CODES,EYE_SITE_ABBREVIATIONS} from "../../../hpsg/lexical-classes";
@@ -54,7 +55,7 @@ deriveBinary({id:"anatomy.leading-"+id+"-modifies-head",left:before,right:bare,o
 export function siteSourceFamily(options?:ParseOptions){
  const map=options?.siteCodeMap,values=new Set(registeredBodySiteSurfaces(DEFAULT_BODY_SITE_SNOMED));
  if(map)for(const n of registeredBodySiteSurfaces(map))values.add(n);
- const rows:{surface:string;abbreviation?:RouteCode;words:string[];facet:OriginFacet;meaning:NonNullable<ReturnType<typeof resolveBodySiteLexemeMeaning>>}[]=[];
+ const rows:{holding:boolean;surface:string;abbreviation?:RouteCode;words:string[];facet:OriginFacet;meaning:NonNullable<ReturnType<typeof resolveBodySiteLexemeMeaning>>}[]=[];
  const add=(surface:string,canonical:string,abbreviation?:RouteCode)=>{
   if(!surface)return;
   const context={bodySiteContext:options?.context?.bodySiteContext};
@@ -72,7 +73,7 @@ export function siteSourceFamily(options?:ParseOptions){
   const identity=meaning.spatialRelation?null:codedSelectionKey(coding,targetCount);
   const interiorIdentity=identity&&hint!==interiorHint?JSON.stringify([identity,interiorHint]):identity;
   const distributiveUnit=!abbreviation&&hint&&distributes(meaning.definition,surface)?DEFAULT_UNIT_BY_ROUTE[hint]??null:null;
-  rows.push({surface,words,meaning,abbreviation,facet:{siteIdentity:identity,interiorSiteIdentity:interiorIdentity,interiorHint,ocularPermit:!abbreviation||!OCULAR_ROUTE_CODES.has(abbreviation),targetCountEligible:distributiveUnit!==null,hint,compartment:compartmentRoute(meaning.coding)??null,anchored:hint!==null,spatialOpen:!meaning.spatialRelation,origin:abbreviation?"shorthand":meaning.definition.treatmentLocus?meaning.coding?.code?"coded-locus":"locus":meaning.coding?.code?"coded":"registered"}});
+  rows.push({holding:meaning.definition.preparationSurface===true&&!abbreviation&&!meaning.spatialRelation,surface,words,meaning,abbreviation,facet:{siteIdentity:identity,interiorSiteIdentity:interiorIdentity,interiorHint,ocularPermit:!abbreviation||!OCULAR_ROUTE_CODES.has(abbreviation),targetCountEligible:distributiveUnit!==null,hint,compartment:compartmentRoute(meaning.coding)??null,anchored:hint!==null,spatialOpen:!meaning.spatialRelation,origin:abbreviation?"shorthand":meaning.definition.treatmentLocus?meaning.coding?.code?"coded-locus":"locus":meaning.coding?.code?"coded":"registered"}});
  };
  for(const surface of values)add(surface,surface);
  const route=inferRouteFromContext(options?.context??undefined)??productRouteHint(options?.context?.dosageForm?.trim().toLowerCase());
@@ -82,8 +83,8 @@ export function siteSourceFamily(options?:ParseOptions){
  }
  const sourcePort=(id:string,subset:typeof rows,score:number)=>{
  const table=lexicalVocabulary<typeof rows[number],Token>(subset,r=>r.words,tokenText<Token>("lower"));
- return boundedPort<OriginFacet,LocalNominal>(id,originLayout,
-  declaredLexical<typeof table,OriginFacet,Source,LocalNominal>(table,{siteIdentity:lexRead("row","facet","siteIdentity"),interiorSiteIdentity:lexRead("row","facet","interiorSiteIdentity"),interiorHint:lexRead("row","facet","interiorHint"),ocularPermit:lexRead("row","facet","ocularPermit"),targetCountEligible:lexRead("row","facet","targetCountEligible"),spatialOpen:lexRead("row","facet","spatialOpen"),origin:lexRead("row","facet","origin"),hint:lexRead("row","facet","hint"),compartment:lexRead("row","facet","compartment"),anchored:lexRead("row","facet","anchored")},
+ return boundedPort<OriginFacet&{holding:boolean},LocalNominal>(id,{...originLayout,holding:flag},
+  declaredLexical<typeof table,OriginFacet&{holding:boolean},Source,LocalNominal>(table,{holding:lexRead("row","holding"),siteIdentity:lexRead("row","facet","siteIdentity"),interiorSiteIdentity:lexRead("row","facet","interiorSiteIdentity"),interiorHint:lexRead("row","facet","interiorHint"),ocularPermit:lexRead("row","facet","ocularPermit"),targetCountEligible:lexRead("row","facet","targetCountEligible"),spatialOpen:lexRead("row","facet","spatialOpen"),origin:lexRead("row","facet","origin"),hint:lexRead("row","facet","hint"),compartment:lexRead("row","facet","compartment"),anchored:lexRead("row","facet","anchored")},
    {realize:({match,source})=>{
     const n=anatomicalReading(match.row.meaning,match.row.meaning.definition!,source),route=match.row.abbreviation;
     return route?{...n,site:{...n.site!,source:"abbreviation",routeHint:route,distributive:undefined}}:n;
@@ -98,6 +99,7 @@ export function siteSourceFamily(options?:ParseOptions){
    assign:{...copy(fromLeft),interiorSiteIdentity:fromLeft("interiorSiteIdentity"),interiorHint:fromLeft("interiorHint"),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value});
  return {lexicalPorts:[words,short,siteFocus,siteFocusLead,siteAttributeLead,siteAttributeTail,det,...relativeGrammar.lexicalPorts,...geometry.lexicalPorts],phraseRules:[...relativeGrammar.phraseRules,...geometry.phraseRules,
    deriveUnary({id:"anatomy.abbreviation-as-address",input:short,out:shorthandTarget,assign:{siteIdentity:fromLeft("siteIdentity")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+   deriveUnary({id:"anatomy.original-holding-surface",weight:1,input:words,out:holdingNoun,requires:[is(slot(words,"holding"),true)],assign:{},selectedInputs:"left",realize:(_f,x)=>x.value}),
    noun(words,"anatomy.original-noun"),noun(short,"anatomy.abbreviated-noun"),
    ...nominalForm(bare,originalNP,""),...nominalForm(derivedNoun,coreNoun,"spatial-"),
    deriveUnary({id:"anatomy.select-lexical-noun-phrase",input:originalNP,out:coreNoun,assign:{...copy(fromLeft),interiorSiteIdentity:fromLeft("interiorSiteIdentity"),interiorHint:fromLeft("interiorHint"),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value}),
