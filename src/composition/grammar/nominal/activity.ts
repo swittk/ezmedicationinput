@@ -60,11 +60,11 @@ export function originalActivity(options?:ParseOptions){
  return {lexicalPorts:[gov,named],phraseRules:[
  ...courseEventNominalRules(named),
  deriveUnary({id:"activity.original-verbal-noun",input:lexicalMeasuredHead,out:noun,requires:[is(slot(lexicalMeasuredHead,"verbalActivity"),true)],assign:{},selectedInputs:"left",
-  realize:(_f,h)=>{const {definition:d,source,frame}=h.value;return {source,argument:{role:R.Activity,normalized:d.code,text:source.text,span:source.range,
-   i18n:{...frame.predicate.i18n,...d.activityI18n,...source.sourceLocale?{[source.sourceLocale]:source.text}:{}}}};}}),
+  realize:(_f,h)=>{const {definition:d,source,frame}=h.value;return eventNoun({source,argument:{role:R.Activity,normalized:d.code,text:source.text,span:source.range,
+   i18n:{...frame.predicate.i18n,...d.activityI18n,...source.sourceLocale?{[source.sourceLocale]:source.text}:{}}}});}}),
  deriveUnary({id:"activity.fronted",input:activityArgument,out:front,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"activity.fronted-comma",left:activityArgument,right:punctuationPort,out:front,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"action.select-fronted-activity",left:front,right:lexicalMeasuredHead,out:actionSlots,rightRequires:[is(slot(lexicalMeasuredHead,"standingTimeEligible"),true)],
+ deriveBinary({id:"action.select-fronted-activity",left:front,right:lexicalMeasuredHead,out:actionSlots,rightRequires:[is(slot(lexicalMeasuredHead,"localActivityEligible"),true)],
   assign:{...freshActionSlots(fromRight),selectedActivity:literal(true)},selectedInputs:"both",realize:(_f,n,h)=>bindActivity(initialAction(h.value),n.value)}),
  deriveUnary({id:"activity.registered-noun",input:named,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>eventNoun(n.value)}),
  deriveUnary({id:"activity.unclassified-noun",input:unclassifiedWords,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>eventNoun({source:n.value,argument:{role:R.Activity,text:n.value.text,span:n.value.range}})}),
@@ -72,7 +72,7 @@ export function originalActivity(options?:ParseOptions){
   realize:(_f,g,n)=>{const h=g.value.source,s=n.value.source,range={start:h.range.start,end:s.range.end};
    return {...n.value,source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},governor:h,argument:{...n.value.argument,relation:g.value.relation}};}}),
  deriveBinary({id:"action.select-local-activity",left:actionSlots,right:activityArgument,out:actionSlots,
-  leftRequires:[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedActivity"),false)],assign:{...forwardSlots(),selectedActivity:literal(true)},selectedInputs:"both",
+  leftRequires:[is(slot(actionSlots,"localActivityEligible"),true),is(slot(actionSlots,"selectedActivity"),false)],assign:{...forwardSlots(),selectedActivity:literal(true)},selectedInputs:"both",
   realize:(_f,h,n)=>bindActivity(h.value,n.value)})
 ]};
 }

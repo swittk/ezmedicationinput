@@ -19,7 +19,7 @@ function selectedObject(head:LexicalHead,object:LocalNominal){
  const a=discharge({action:initialAction(head)},nominal,nominal.argument.role).action;
  return {...a,procedureObject:nominal,method:undefined,route:undefined};
 }
-const procedureValence={use:literal("none"),guard:literal("care"),productSlot:literal("neither"),siteSlot:literal("none"),route:literal(null),method:literal(false),material:literal("governed"),standingTimeEligible:literal(true)};
+const procedureValence={use:literal("none"),guard:literal("care"),productSlot:literal("neither"),siteSlot:literal("none"),route:literal(null),method:literal(false),material:literal("governed"),standingTimeEligible:literal(true),localActivityEligible:literal(true)};
 export const procedureObjectRules=[
  deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{containerEligible:literal(true),nonmedication:literal(true)},selectedInputs:"left",
   realize:(_f,n)=>({source:n.value,argument:{role:R.Object,text:n.value.text,span:n.value.range}})}),

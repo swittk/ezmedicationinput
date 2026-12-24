@@ -1315,7 +1315,9 @@ function buildActivityTimingExtension(
   item: CanonicalActivityTimingExpr,
   options?: FhirProjectionOptions
 ) {
-  const suppliedTranslation = options?.includeTranslationExtensions
+  // Without a concept code no terminology lookup can recover an original
+  // selected event's other-language wording on a detached wire.
+  const suppliedTranslation = options?.includeTranslationExtensions || !item.activity.coding?.code
     ? buildTranslationPrimitiveElement(item.activity.i18n) : undefined;
   const translation = item.activity.sourceLocale
     ? withPrimitiveLanguage(suppliedTranslation, item.activity.sourceLocale) : suppliedTranslation;

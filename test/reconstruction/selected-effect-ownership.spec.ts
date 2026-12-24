@@ -80,3 +80,22 @@ it("retains each genuinely negated finite action, its own object and its shared 
   const p=parseSig(s);expect(nextDueDosesDetailed(p.meta.canonical.course!,q)).toEqual([]);
  }
 });
+
+it("preserves an original activity adjunct on a signed nondosing verb without turning it into the medicine’s event anchor",()=>{
+ for(const [advice,lemma,relation] of [["Do not drive after taking.","drive","after"],["Do not lie down before taking.","lie-down","before"]] as const){
+  const med="Take 1 tablet once.";
+  for(const s of [med+" "+advice,advice+" "+med])verify(s,c=>{
+   const rows=c.stages.flatMap(t=>t.administrations),drug=rows.filter(r=>r.amounts?.length);
+   expect(drug).toHaveLength(1);expect(drug[0].amounts![0].quantity.value).toBe(1);
+   const frames=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]),n=frames.filter(f=>f.predicate.lemma===lemma);
+   expect(n).toHaveLength(1);expect(n[0].polarity).toBe("negate");
+   expect(n[0].args.filter(a=>a.role==="activity")).toEqual([expect.objectContaining({role:"activity",relation})]);
+   expect(nextDueDosesDetailed(c,q).map(v=>v.time.slice(0,19))).toEqual(["2027-01-04T00:00:00"]);
+   expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(1);
+  });
+ }
+ // In the opposing reading the prescribed medicine, not the warning,
+ // really owns the event, so its time cannot default to the order instant.
+ const m=parseSig("Take 1 tablet once after dialysis.").meta.canonical.course!;
+ expect(nextDueDosesDetailed(m,q)).toEqual([]);
+});
