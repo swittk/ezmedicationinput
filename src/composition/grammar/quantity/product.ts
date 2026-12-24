@@ -1,3 +1,4 @@
+import {presentationStrength} from "./strength";
 import {compatibleForms} from "./product-compatibility";
 import {numericPrescriptionFactors} from "../action/nominal-regimen";
 import {bareDoseUnit,dottedUnit} from "./unit";
@@ -22,7 +23,7 @@ const forward=(f:typeof fromLeft)=>({physical:f("physical"),formUnit:f("formUnit
 const ordinary=is(slot(markedMeasure,"basis"),"ordinary");
 export function measuredProducts(options?:ParseOptions):import("../../family").GrammarFamily{
  const length=contextualLengthWord(options?.unitMap);
- return {lexicalPorts:[length],phraseRules:[numericPrescriptionFactors([bareDoseUnit,dottedUnit,length]),
+ return {lexicalPorts:[length,...presentationStrength.lexicalPorts],phraseRules:[...presentationStrength.phraseRules,numericPrescriptionFactors([bareDoseUnit,dottedUnit,length]),
  // Unlike a real dosage unit, a bare length word cannot make a dose.
  // The original product nominal must complete its unit sense; a length of
  // skin, a vessel or a measured wound cannot become an administration.

@@ -9,6 +9,8 @@ import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { timedRepeatFollowUp, type CanonicalMeasure } from "./canonical/course";
 import type { FhirR6PrimitiveElement } from "./types";
 import { WORD_FREQUENCIES } from "./maps";
+import {getUnitCategory} from "./utils/units";
+import {getDoseUnitKind} from "./unit-lexicon";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 
 import type { CourseLanguage } from "./localization";
@@ -988,6 +990,8 @@ export interface NativePrimaryDirections {
   postInstructions?: string[];
   courseEvent?: string;
   amountModifier?: string;
+  /** Local to the measured noun, before its Route, Time or other direction. */
+  doseQualifier?: string;
   frontedNeed?: string;
 }
 
@@ -1175,14 +1179,30 @@ export function formatNativeCanonicalClause(
   // A partition count modifies the gross amount; a separate warning or
   // prescription remains a separate sentence. No cadence is inferred.
   if (clause.additionalInstructions) {
-    const review=clause.additionalInstructions.find(i=>i.attachment==="administration"&&i.unresolvedPartition);
+    // A coded formulation describes the actual amount's product. Write it
+    // beside that noun, never as a freestanding second patient direction.
+    // Imported/edited incompatible wording stays an authored note.
+    if(style==="long" && options?.realizationMode!=="roundtrip" && !authoredPrimary &&
+       clause.dose && (clause.dose.value!==undefined||clause.dose.range) && !instructionGraphPreparationOwnsDose(clause,options)){
+      const coding=getUnitCategory(clause.dose.unit)==="volume"?productStrength.concentrationCoding:
+        getDoseUnitKind(clause.dose.unit)==="counted_presentation"?productStrength.coding:undefined;
+      const qualifiers=coding?clause.additionalInstructions.filter(q=>q.coding?.system===coding.system&&q.coding.code===coding.code):[];
+      const instruction=qualifiers.length===1?qualifiers[0]:undefined,source=instruction?.text;
+      const prefix=source&&[productStrength.labels.en,productStrength.labels.th].find(x=>source.startsWith(x+" "));
+      const locale=(options?.locale??localization?.locale??"en").split("-")[0],connector=(productStrength.qualifiers as Record<string,string>)[locale];
+      if(instruction&&source&&prefix&&connector&&source.length>prefix.length+1){
+        deferredDirections={...deferredDirections,doseQualifier:connector+" "+source.slice(prefix.length+1)};
+        clause={...clause,additionalInstructions:clause.additionalInstructions.filter(q=>q!==instruction)};
+      }
+    }
+    const review=clause.additionalInstructions?.find(i=>i.attachment==="administration"&&i.unresolvedPartition);
     // This is a display-only view of a qualified gross amount. Do not
     // reinterpret a newly authored per-visit quantity or schedule as that total.
     if(review?.unresolvedPartition && !clause.schedule && clause.dose?.value===undefined && !clause.dose?.range) {
       const p=review.unresolvedPartition;
       const modifier=resolveCourseLanguage(localization?.locale,undefined,localization).unresolvedDividedParts?.(p.counts);
       if(modifier){
-        clause={...clause,dose:p.gross,schedule:p.interval,additionalInstructions:clause.additionalInstructions.filter(i=>i!==review)};
+        clause={...clause,dose:p.gross,schedule:p.interval,additionalInstructions:clause.additionalInstructions?.filter(i=>i!==review)};
         deferredDirections={...deferredDirections,amountModifier:modifier};
       }
     }
@@ -1221,7 +1241,7 @@ export function formatNativeCanonicalClause(
     return identityOnly || sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
   }
   if (style === "long" && options?.realizationMode !== "roundtrip" && !options?.sitePlacement &&
-      !authoredPrimary && !administrationTimingNote && !deferredDirections?.amountModifier && !deferredDirections?.current &&
+      !authoredPrimary && !administrationTimingNote && !deferredDirections?.doseQualifier && !deferredDirections?.amountModifier && !deferredDirections?.current &&
       !deferredDirections?.text && !deferredDirections?.postInstructions?.length) {
     const whole = realizeCompleteTemporalAdministration(clause, localization?.locale ?? "en",
       { instructionActionMap: options?.instructionActionMap });
@@ -1375,8 +1395,8 @@ export function formatNativeCanonicalClause(
   // product qualifier alongside it, including after a wire round trip.
   if (style === "short" && !monitoring && clause.additionalInstructions) {
     for (const instruction of clause.additionalInstructions) {
-      if (instruction.coding?.code !== productStrength.coding.code ||
-          instruction.coding.system !== productStrength.coding.system) continue;
+      if (instruction.coding?.system !== productStrength.coding.system ||
+          instruction.coding.code !== productStrength.coding.code && instruction.coding.code !== productStrength.concentrationCoding.code) continue;
       const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale;
       const qualifier = localizedValue(instruction.i18n, locale) ?? instruction.text;
       if (qualifier) rendered = rendered ? rendered + " (" + qualifier + ")" : qualifier;

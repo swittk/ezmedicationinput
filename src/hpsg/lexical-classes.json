@@ -2204,8 +2204,9 @@
   ],
   "productStrength": {
     "connectors": ["of", "ขนาด"],
+    "qualifiers": { "en": "of", "th": "ขนาด" },
     "coding": { "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "product-strength" },
-    "dottedUnits": { "มก": "mg", "มล": "mL", "mg": "mg", "ml": "mL" },
+    "concentrationCoding": { "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "product-concentration" },
     "labels": { "en": "Product strength", "th": "ความแรง" }
   },
   "productSourcePrepositions": [
@@ -2821,6 +2822,8 @@
     "a"
   ],
   "dottedDoseUnitAbbreviations": {
+    "มก": "mg",
+    "มล": "mL",
     "mg": "mg",
     "ml": "mL"
   },

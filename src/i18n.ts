@@ -2125,9 +2125,10 @@ function formatLongThai(
   const perTargetSite = perTargetSiteThai(clause);
   const distributedPerTarget = options?.realizationMode !== "roundtrip" && Boolean(perTargetSite);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
-  const explicitDosePart = preparationSuppliesDose ? undefined : nominal ? formatDoseThaiQuantity(clause.dose) : distributedPerTarget || deferredDirections?.amountModifier || methodLocaleConfig?.directDose
+  const qualifiedQuantity = preparationSuppliesDose ? undefined : nominal ? formatDoseThaiQuantity(clause.dose) : distributedPerTarget || deferredDirections?.amountModifier || methodLocaleConfig?.directDose
     ? formatDoseThaiQuantity(clause.dose, true)
     : formatDoseThaiLong(clause.dose);
+  const explicitDosePart = qualifiedQuantity && deferredDirections?.doseQualifier ? qualifiedQuantity+" "+deferredDirections.doseQualifier : qualifiedQuantity;
   const explicitPair = Boolean(explicitDosePart) && distributedPerTarget && usesExplicitPairedSiteWording(options);
   const siteWording: ThaiRenderedSiteMeaning | undefined =
     explicitPair || clause.prn?.enabled && options?.realizationMode !== "roundtrip" ? {} : undefined;

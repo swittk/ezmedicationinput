@@ -339,6 +339,24 @@ function tryQRangeToken(
   };
 }
 
+/** Expose a slash between two explicitly measured quantities. The surface
+ * may contain the end of the first measure and only the number of the next
+ * (e.g. "mg/5" + "mL"). A bare unit quotient, fraction, clock, date or a
+ * caller-declared compound unit keeps its own existing lexical reading. */
+function splitAdjacentMeasures(surface:SurfaceToken,following:SurfaceToken|undefined,options?:ParseOptions):string[]|undefined{
+  if(!isSurfaceText(surface))return;
+  const word=surface.original,cut=word.indexOf("/");
+  if(cut<1||cut!==word.lastIndexOf("/")||normalizeClinicalDoseUnit(word,options))return;
+  const a=/^([0-9]+(?:[.][0-9]+)?|[.][0-9]+)?([^0-9.\s/]+)$/u.exec(word.slice(0,cut));
+  const b=/^([0-9]+(?:[.][0-9]+)?|[.][0-9]+)([^0-9.\s/]*)$/u.exec(word.slice(cut+1));
+  if(!a||!b)return;
+  const before=normalizeClinicalDoseUnit(a[2],options),after=normalizeClinicalDoseUnit(b[2]||(isSurfaceText(following)?following.original:""),options);
+  if(!before||!after)return;
+  const u=measuredUnitDimension(before),v=measuredUnitDimension(after);
+  if((u!=="mass"&&u!=="biologic-activity")||(v!=="mass"&&v!=="volume"&&v!=="biologic-activity"))return;
+  return [...(a[1]?[a[1]]:[]),a[2],"/",b[1],...(b[2]?[b[2]]:[])];
+}
+
 /** A range endpoint may carry a compound unit. The slash remains unit text;
  * this lexical split does not interpret or normalize it. */
 function splitNumericRangeEndpoint(surface: string): string[] {
@@ -1546,6 +1564,9 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
       index = numericRange.nextIndex;
       continue;
     }
+
+    const measures=splitAdjacentMeasures(current,surfaces[index+1],options);
+    if(measures){pushSplitParts(output,current,measures,input);index++;continue;}
 
     const slashUnit = trySlashUnitExpansion(surfaces, index, input);
     if (slashUnit) {

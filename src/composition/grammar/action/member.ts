@@ -26,6 +26,8 @@ export function publishActionMember(a:ClinicalAction,reading?:"instruction-only"
     // On selected nondispensing care, Manner is already an argument of the
     // original instruction. An extra standalone Manner would erase its
     // Container, Activity and action/sequence linkage during realization.
+    const strength=a.selectedQuantity?.productStrength;
+    if(strength&&(valence.instructions?.indexOf(strength)??-1)<0)valence.instructions=[...valence.instructions??[],strength];
     if(a.manner&&!valence.instructionOnlyActions)valence.instructions=[...valence.instructions??[],mannerInstruction(a)];
     if(a.therapeuticPurpose&&!valence.instructionOnlyActions)valence.instructions=[...valence.instructions??[],therapeuticInstruction(a)];
     if(a.selectedMaterial){

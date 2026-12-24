@@ -1258,7 +1258,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const baseVerb = nominal ? "" : resolveMethodVerb(clause, grammar, resolvedMethod);
   const companionVerb = companionMethodWording(clause.method, requestedLocale, resolvedMethod, options);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
-  const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
+  const quantity = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
+  const explicitDosePart = quantity && deferredDirections?.doseQualifier ? quantity+" "+deferredDirections.doseQualifier : quantity;
   let integratedManner: CanonicalAdditionalInstructionExpr | undefined, mannerText: string | undefined;
   let instructionEvent: EventTiming | undefined;
   let temporalQualifiers: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
