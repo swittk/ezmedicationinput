@@ -1,8 +1,17 @@
-import {medicationConditionLexicon as source,circumstantialConditionLeads as circumstances} from "./hpsg/lexical-classes.json";
+import {relationHasGrammarFeature,resolveActionRelationSurface} from "./relation-terminology";
+import {medicationConditionLexicon as source,circumstantialConditionLeads as circumstances,prnStandaloneReasonLeads as standaloneReasons} from "./hpsg/lexical-classes.json";
 export interface ConditionMarkerSurface {
  readonly text:string;readonly marker:"if"|"only-if"|"unless";readonly english?:boolean;
  readonly optionalSpaces?:boolean;readonly following?:string;readonly circumstance?:true;
 }
+/** A temporal conjunction is a guard only before an actual selected
+ * clinical proposition. Declare its stock spellings once for both reading
+ * and rendering (which must not mistake the original marker for an
+ * untranslated qualification on the patient finding). */
+export const temporalConditionMarkers=standaloneReasons.filter(text=>{
+ const relation=resolveActionRelationSurface(text);
+ return relationHasGrammarFeature(relation,"conditionScope")&&relationHasGrammarFeature(relation,"symptomOnsetPrnLead");
+});
 /** The terminology table is the original source for both accepted token
  * sequences and the existing locale provider's matching expressions. */
 export const registeredGuardSurfaces:readonly ConditionMarkerSurface[]=(()=>{
@@ -11,6 +20,7 @@ export const registeredGuardSurfaces:readonly ConditionMarkerSurface[]=(()=>{
    for(const text of surfaces)rows.push({text,marker:marker as ConditionMarkerSurface["marker"],english,optionalSpaces,following});
  for(const {surfaces,english} of source.bareGuardHeads)
    for(const text of surfaces)rows.push({text,marker:"if",english});
+ for(const text of temporalConditionMarkers)if(!rows.some(v=>v.text===text))rows.push({text,marker:"if",english:true});
  for(const parts of circumstances)rows.push({text:parts.join(" "),marker:"if",english:true,circumstance:true});
  return rows;
 })();

@@ -1,3 +1,4 @@
+import {temporalConditionMarkers} from "./condition-guard-vocabulary";
 import {graphSource,graphBlank,containsGraphSource,type SourceView} from "./graph-source";
 import { trimSemanticText } from "./utils/text";
 import { dailyEventCountConflict } from "./timing-summary";
@@ -2784,15 +2785,17 @@ export function realizeRichPrimaryWithCanonicalDose(
   }, locale, roundtripSafe, coverage, clause, true, trailingPreparations, undefined, undefined, stopPhrases);
 }
 
+const conditionIfForms=[...getAdviceRelationSurfaceForms(AdviceRelation.If),...temporalConditionMarkers];
 function conditionRelationBody(text: string, kind: AdviceRelation): string | undefined {
-  return relationHasGrammarFeature(kind, "conditionScope") ? adviceRelationBody(text, kind) : undefined;
+  if(!relationHasGrammarFeature(kind,"conditionScope"))return;
+  return adviceRelationBody(text,kind,kind===AdviceRelation.If?conditionIfForms:getAdviceRelationSurfaceForms(kind));
 }
 
-function adviceRelationBody(text: string, kind: AdviceRelation): string | undefined {
+function adviceRelationBody(text: string, kind: AdviceRelation, surfaces=getAdviceRelationSurfaceForms(kind)): string | undefined {
   const trimmed = trimSemanticText(text);
   if (!trimmed) return undefined;
   let body = trimmed;
-  for (const surface of getAdviceRelationSurfaceForms(kind)) {
+  for (const surface of surfaces) {
     const normalizedSurface = surface.trim();
     if (!normalizedSurface) continue;
     const source = body.toLowerCase();
