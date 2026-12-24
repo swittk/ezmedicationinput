@@ -1,6 +1,6 @@
 import {shareFinalCourse} from "./course-extent";
 import {actionSlots,completedOrdinaryAmount} from "../action/certified-ports";
-import {formOnset,suppliesOriginalDoseForm} from "../action/form-obligation";
+import {formOnset,originalFormOnsets,suppliesOriginalDoseForm} from "../action/form-obligation";
 import {requiresDoseForm,resolveNominalForm,positionedAmount} from "../action/nominal-regimen";
 import {publishActionMember} from "../action/member";
 import {localizedFamily} from "../../family";
@@ -58,7 +58,7 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
  const region=clinicalSourceRegion.withStarts(heading).withStartsAfter(originalSuccessor),beforeForm=clinicalSourceRegion.withEnds(formOnset).suffix,scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
  return {
  lexicalPorts:[heading,pair,firstPair],
- phraseRules:[
+ phraseRules:[...originalFormOnsets(options?.locale??"en"),
   deriveUnary({id:"action.independently-positioned-command",input:actionSlots,out:positionedAmount,
    requires:[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"position"),true)],
    assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}),

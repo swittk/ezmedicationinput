@@ -199,3 +199,13 @@ it("derives a nested family's demand from an unrelated consumer's actual posting
    if(n>=8)expect(broad.metrics.binaryAttempts).toBeGreaterThan(2*query.metrics.binaryAttempts);
  }
 });
+it("only forbids joins strictly inside the declared lexical source",()=>{
+ const unit=port<string>("unit",x=>x),span=port<string>("whole-source",x=>x),pair=port<string>("combined",x=>x);
+ const join=binary({id:"combine",left:unit,right:unit,out:pair,indivisibleAtSplit:[span],apply:(l,r)=>l.value+r.value});
+ expect(()=>compileGrammar({lexicalPorts:[unit],phraseRules:[join]})).toThrow(/not registered lexical evidence/);
+ const atoms=Array.from({length:4},(_,i)=>lexeme(unit,i,i+1,String(i),{}));
+ const c=compileGrammar({lexicalPorts:[unit,span],phraseRules:[join]}).parse(4,[...atoms,lexeme(span,1,3,"range",{})]);
+ expect(c.at(pair,0,2).map(s=>s.value)).toEqual(["01"]);
+ expect(c.at(pair,1,3)).toHaveLength(0);
+ expect(c.at(pair,2,4).map(s=>s.value)).toEqual(["23"]);
+});

@@ -1,5 +1,5 @@
 import {contrastiveLead} from "../coordination/weekday-contrast";
-import {formOnset,originalFormOnsets} from "../action/form-obligation";
+import {formOnset} from "../action/form-obligation";
 import {listConnector as separator,listConnectorRules} from "../program/list-connector";
 import {overtNextMedication,overtWithholdingRules,overtCommandRegion} from "../coordination/overt-command";
 import {civilPeriodMultiplier} from "./period-multiplier";
@@ -40,7 +40,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  // boundary. It is not assigned to the medication by the list: the head
  // must still discharge its own independent, route-compatible Site slot.
  const region=overtCommandRegion.withEnds(originalSiteOnset,formOnset,contrastiveLead);
- rules.push(...listConnectorRules,...originalFormOnsets);
+ rules.push(...listConnectorRules);
  // A genuine following meal relation can close an original daypart noun
  // list. This endpoint is not permission to close arbitrary Time or doses.
  const daypartSuffix=region.withEnds(genericMealModifier).suffix;
