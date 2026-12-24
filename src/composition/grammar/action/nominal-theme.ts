@@ -1,4 +1,5 @@
-import {presentationGrammar,presentationNP,referencedPresentation} from "../nominal/presentation";
+import {presentationGrammar,presentationNP} from "../nominal/presentation";
+import {referenceable,qualifiedReference} from "../nominal/reference";
 import {getAdviceLocaleAdapter} from "../../../advice-locale-adapter";
 import {unclassifiedWords} from "../nominal/source";
 import {determined,nominalDeterminer} from "../nominal/determiner";
@@ -15,6 +16,7 @@ import type {Source,LocalNominal} from "./terms";
 import {actionSlots} from "./certified-ports";
 import {discharge} from "./discharge";
 import {forwardSlots} from "./slot-projection";
+const namedProduct=boundedPort<Record<never,never>,LocalNominal>("nominal.named-product",{});
 type ProductOperand={medicationTheme:"stated"|"anaphoric";productSlot:"neither"|"receive"};
 export const selectedProduct=boundedPort<ProductOperand,LocalNominal>("action.selected-drug-nominal",{
  medicationTheme:oneOf("stated","anaphoric"),productSlot:oneOf("neither","receive")});
@@ -48,19 +50,22 @@ export function medicationTheme(options?:ParseOptions){
   {source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
  const forms=presentationGrammar(options);
  return {lexicalPorts:[noun,sameDrug,...forms.lexicalPorts],phraseRules:[...forms.phraseRules,
-  ...[presentationNP,referencedPresentation].map(p=>deriveUnary({id:"nominal.stated-drug-form/"+p.id,input:p,out:selectedProduct,assign:{medicationTheme:literal("stated"),productSlot:literal("neither")},selectedInputs:"left",realize:(_f,n)=>n.value})),
+  deriveUnary({id:"nominal.stated-drug-form/"+presentationNP.id,input:presentationNP,out:selectedProduct,assign:{medicationTheme:literal("stated"),productSlot:literal("neither")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"nominal.referenced-product",input:qualifiedReference,out:selectedProduct,requires:[is(slot(qualifiedReference,"kind"),"product")],assign:{medicationTheme:literal("stated"),productSlot:literal("neither")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"nominal.stated-independent-product",input:namedProduct,out:selectedProduct,assign:{medicationTheme:literal("stated"),productSlot:literal("neither")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"nominal.referenceable-product-name",input:namedProduct,out:referenceable,assign:{kind:literal("product")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"action.bare-product-nominal",input:noun,out:medicationNominal,assign:{concept:fromLeft("concept")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"action.determined-product-nominal",left:nominalDeterminer,right:noun,out:medicationNominal,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{concept:fromRight("concept")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
   deriveBinary({id:"action.medication-referent-modifier",left:sameDrug,right:noun,out:medicationNominal,assign:{concept:fromRight("concept")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
   // Source properties of this nominal, not three different verb receivers:
   // a stated medicine, an antecedent-dependent reference, or a separate name.
   ...([["product","stated","receive","nominal.explicit-medication-product"],
-       ["anaphor","anaphoric","receive","nominal.anaphoric-medication-product"],
-       ["named-product","stated","neither","nominal.registered-medication-theme"]] as const).map(([kind,theme,product,id])=>
+       ["anaphor","anaphoric","receive","nominal.anaphoric-medication-product"]] as const).map(([kind,theme,product,id])=>
    deriveUnary({id,input:medicationNominal,out:selectedProduct,requires:[is(slot(medicationNominal,"concept"),kind)],
     assign:{medicationTheme:literal(theme),productSlot:literal(product)},selectedInputs:"left",realize:(_f,n)=>n.value})),
-  deriveUnary({id:"nominal.unclassified-product-wording",input:unclassifiedWords,out:selectedProduct,
-   assign:{medicationTheme:literal("stated"),productSlot:literal("neither")},selectedInputs:"left",
+  deriveUnary({id:"nominal.registered-medication-theme",input:medicationNominal,out:namedProduct,requires:[is(slot(medicationNominal,"concept"),"named-product")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"nominal.unclassified-product-wording",input:unclassifiedWords,out:namedProduct,
+   assign:{},selectedInputs:"left",
    realize:(_f,n)=>({source:n.value,argument:{role:R.Theme,text:n.value.text,normalized:n.value.text,i18n:n.value.sourceLocale?{[n.value.sourceLocale]:n.value.text}:undefined,components:[{role:"head" as const,text:n.value.text}],span:n.value.range}})}),
   // The same selected Theme fills this actual head. Only a true receiving
   // head plus an eligible generic/anaphoric object leaves a transfer open.

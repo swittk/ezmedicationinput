@@ -1,4 +1,5 @@
-import {boundedPort,declaredLexical,deriveUnary,fromLeft,lexRead,lexicalVocabulary,oneOf,tokenText} from "../../bounded";
+import {is} from "../../kernel";
+import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromRight,fromLeft,lexRead,lexicalVocabulary,oneOf,slot,tokenText} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
 import {baseLanguageTag} from "../../../localization";
 import {getInstructionActionLocaleAdapter} from "../../../instruction-locale-providers";
@@ -14,6 +15,11 @@ type Row={surface:string;words:string[];locale:string;value:InstructionObjectDet
  * as a reference. No unbound modifier is itself the name of a drug. */
 const orderLayout={order:oneOf("before","after")};
 export const referenceMarker=boundedPort<{order:"before"|"after"},Mod>("nominal.reference-marker",orderLayout);
+// Only this selector is needed after modification. Dosage, Route, anatomical
+// address and the identity of a previous product are never supplied by a marker.
+const role={kind:oneOf("product","recipient")};
+export const referenceable=boundedPort<{kind:"product"|"recipient"},LocalNominal>("nominal.referenceable",role);
+export const qualifiedReference=boundedPort<{kind:"product"|"recipient"},LocalNominal>("nominal.qualified-reference",role);
 export function originalReferenceMarkers(locale:string){
  const a=getInstructionActionLocaleAdapter(locale),rows:Row[]=[];
  if(a?.locale===(baseLanguageTag(locale)??locale))for(const m of a.objectReferenceForms??[]){
@@ -23,7 +29,11 @@ export function originalReferenceMarkers(locale:string){
   declaredLexical<typeof table,{order:"before"|"after"},Source,Mod>(table,{order:lexRead("row","order")},
    {realize:({match,source})=>({source,locale:match.row.locale,value:match.row.value})},{source:"occurrence",
     spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true})}));
- return {lexicalPorts:[original],phraseRules:[deriveUnary({id:"nominal.select-reference-marker",input:original,out:referenceMarker,assign:{order:fromLeft("order")},selectedInputs:"left",realize:(_f,m)=>m.value})]};
+ return {lexicalPorts:[original],phraseRules:[deriveUnary({id:"nominal.select-reference-marker",input:original,out:referenceMarker,assign:{order:fromLeft("order")},selectedInputs:"left",realize:(_f,m)=>m.value}),
+  deriveBinary({id:"nominal.preposed-reference",left:referenceMarker,right:referenceable,out:qualifiedReference,leftRequires:[is(slot(referenceMarker,"order"),"before")],
+   assign:{kind:fromRight("kind")},selectedInputs:"both",realize:(_f,d,n)=>qualifyReference(d.value,n.value,true)}),
+  deriveBinary({id:"nominal.postposed-reference",left:referenceable,right:referenceMarker,out:qualifiedReference,rightRequires:[is(slot(referenceMarker,"order"),"after")],
+   assign:{kind:fromLeft("kind")},selectedInputs:"both",realize:(_f,n,d)=>qualifyReference(d.value,n.value,false)})]};
 }
 export function qualifyReference<T extends LocalNominal>(m:Mod,n:T,before:boolean):T{
  const source=before?quantityExtent(m.source,n.source.last,"qualified-reference"):quantityExtent(n.source,m.source.last,"qualified-reference");

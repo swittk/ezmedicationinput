@@ -53,3 +53,12 @@ it.each(["Drink it each morning and evening.","ดื่มยานี้ ต�
   expect(()=>calculateTotalUnits({...env,dosage:w})).toThrow();
  });
 });
+it.each([["Mix 1 sachet then give your dopamine at noon",clinic],["Mix 1 sachet then give another Zorbix at noon",{}]] as const)("a separately referenced product cannot consume the earlier quantity: %s",(s,o)=>{
+ checks(s,o,w=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations),a=rows.flatMap(x=>x.syntax?.instructionGraph?.actions??[]).find(v=>v.predicate.lemma==="give"||v.predicate.lemma==="administer")!;
+  const named=a.args.find(v=>v.role==="theme");expect(named?.text).toMatch(/dopamine|โดพามีน|Zorbix/i);
+  expect(named?.text).toMatch(/your|ของคุณ|another|อีกตัว/i);
+  if(o===clinic)expect(named?.conceptId).toBe("clinic-dopamine");else expect(named?.coding).toBeUndefined();
+  expect(rows.flatMap(r=>r.amounts??[])).toHaveLength(0);expect(()=>calculateTotalUnits({...env,dosage:w})).toThrow();
+ });
+});
