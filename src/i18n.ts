@@ -1458,7 +1458,10 @@ function formatSiteThai(
   // entry into that compartment. "At" names only a landmark.
   const preposition = grammar.injectionCompartment && injectionSiteConveysRoute(clause, grammar.injectionCompartment)
     ? localizeAdviceRelation(AdviceRelation.Into, "th") ?? grammar.sitePreposition ?? "ที่"
-    : grammar.sitePreposition ?? "ที่";
+    // Use the ordinary locative for an explicitly named primary Site with a
+    // separate landmark. A route's own preposition plus that head can itself
+    // be the complete Route wording, leaving only the landmark as the Site.
+    : clause.site?.coding?.code && spatialRelation?.targetText ? "ที่" : grammar.sitePreposition ?? "ที่";
   if (translatedSite.startsWith(preposition)) {
     return translatedSite;
   }
