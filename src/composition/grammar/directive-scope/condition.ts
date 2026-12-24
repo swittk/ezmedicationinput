@@ -8,11 +8,11 @@ import {measuredPredicates} from "../finding/measurement";
 import {finiteFindingGrammar,unassessedState} from "../finding/finite-state";
 import {requiresComplement} from "../../kernel";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type TextRange, type MedicationCondition } from "../../../types";
-import {clinicalFindingPort,predicatedFinding,clinicalPredicate,findingLayout,type Finding,type FindingFacet} from "../finding";
+import {clinicalFindingPort,predicatedFinding,clinicalPredicate,findingPredicate,findingLayout,type Finding,type FindingFacet} from "../finding";
 import {literalSpelling} from "../../lexical-spelling";
 import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionAtomLexeme } from "../../../medication-condition";
-import { selectedSymptomDefinition, symptomVocabularySurfaces, symptomClauseSurfaces } from "../../../symptom-terminology";
+import { selectedSymptomDefinition, normalizeSymptomKey, symptomVocabularySurfaces, symptomClauseSurfaces } from "../../../symptom-terminology";
 import {coordinatedPredicates} from "../finding/coordination";
 import {registeredGuardHeads} from "./guard-source";
 
@@ -48,7 +48,7 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
   // A selected finite subject+verb is already a proposition, not a
   // nominal argument of Cause, a determiner, or an executable medicine.
   deriveUnary({id:"finding.lexical-proposition",input:findingPort,out:clinicalPredicate,requires:[is(slot(findingPort,"finite"),true)],
-    assign:{variable:literal(false),known:fromLeft("known")},selectedInputs:"left",realize:(_f,n)=>({input:n.value.input,argument:n.value.argument,condition:n.value.state,text:n.value.argument.text,range:n.value.range})}),
+    assign:{variable:literal(false),known:fromLeft("known")},selectedInputs:"left",realize:(_f,n)=>findingPredicate(n.value)}),
   // The article closes the original nominal only; it does not assert that
   // the patient has the finding or introduce a second indication.
   deriveBinary({id:"finding.determined-nominal",left:nominalDeterminer,right:findingPort,out:clinicalFindingPort,rightRequires:[is(slot(findingPort,"finite"),false)],
@@ -56,7 +56,7 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
     realize:(_f,det,n)=>{const v=n.value,range={start:det.value.range.start,end:v.range.end},text=v.input.slice(range.start,range.end);
      return {...v,range,argument:{...v.argument,span:range,text},state:v.state&&{...v.state,text}};}}),
   deriveUnary({id:"finding.state-proposition",input:predicatedFinding,out:clinicalPredicate,assign:{variable:literal(false),known:fromLeft("known")},selectedInputs:"left",
-    realize:(_f,n)=>({input:n.value.input,argument:n.value.argument,condition:n.value.state,text:n.value.argument.text,range:n.value.range})}),
+    realize:(_f,n)=>findingPredicate(n.value)}),
   ...coordinatedPredicates(conditionLeadPort,guardPort,consequentPort)
 
 ];}
@@ -68,26 +68,29 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
   requiresComplement(conditionLeadPort);requiresComplement(consequentPort);
   const keys=new Set(symptomVocabularySurfaces());
   for(const map of [catalog?.symptomMap,catalog?.prnReasonMap])if(map)for(const key of symptomVocabularySurfaces(map))keys.add(key);
-  type Entry={tokens:string[];surface:string;definition:SymptomDefinition;finite:boolean;known:boolean;state?:Extract<MedicationCondition,{kind:"state"}>};
+  type Entry={tokens:string[];surface:string;definition:SymptomDefinition;finite:boolean;supplied:boolean;known:boolean;state?:Extract<MedicationCondition,{kind:"state"}>};
   const entries:Entry[]=[];
+  const observation=(surface:string,owner?:string)=>{
+    const expr=medicationConditionAtomLexeme(owner??surface,language).expression;
+    if(expr?.kind!=="predicate"||expr.value.kind!=="state")return;
+    return owner?{...expr.value,name:owner}:expr.value;
+  };
   for(const key of keys){
     const tokens=lexVocabulary(key).map(t=>t.lower);
     const match=selectedSymptomDefinition(key,catalog?.symptomMap,catalog?.prnReasonMap);
-    const definition=match?.definition;
-    if(!tokens.length || !tokens.every(t=>!!t) || !definition)continue;
-    const expr=medicationConditionAtomLexeme(key,language).expression;
-    const state=expr?.kind==="predicate" && expr.value.kind==="state"?expr.value:undefined;
+    if(!tokens.length || !tokens.every(t=>!!t) || !match)continue;
+    const {definition}=match;
+    const state=observation(key,match.source);
     // Only the original stock dictionary declares its canonical name English.
     // Do not treat a configured term or arbitrary Coding.display as an English label.
-    const wording=match?.stock&&definition.text?{en:definition.text,...definition.i18n}:definition.i18n;
-    entries.push({tokens,surface:key,finite:false,definition:{...definition,i18n:wording},known:!!state,state});
+    const wording=match.stock&&definition.text?{en:definition.text,...definition.i18n}:definition.i18n;
+    entries.push({tokens,surface:key,finite:false,supplied:!match.stock,definition:{...definition,i18n:wording},known:!!state,state});
   }
   for(const {surface,locale,definition,base,stock} of symptomClauseSurfaces(catalog?.symptomMap,catalog?.prnReasonMap)){
     const tokens=lexVocabulary(surface,{locale}).map(t=>t.lower);if(!tokens.length)continue;
-    const expr=medicationConditionAtomLexeme(base,language).expression;
-    const state=expr?.kind==="predicate"&&expr.value.kind==="state"?expr.value:undefined;
+    const state=observation(base,stock?undefined:normalizeSymptomKey(base));
     const labels={...(stock&&definition.text?{en:definition.text}:{}),...definition.i18n,[locale]:surface};
-    entries.push({tokens,surface,finite:true,definition:{...definition,i18n:labels},known:!!state,state});
+    entries.push({tokens,surface,finite:true,supplied:!stock,definition:{...definition,i18n:labels},known:!!state,state});
   }
   const vocabulary=lexicalVocabulary<(typeof entries)[number],LexToken>(entries,s=>s.tokens,tokenText<LexToken>("lower"));
   const findingPort=boundedPort<LexicalFindingFacet,Finding>("directive-scope.registered-finding",{known,source,finite:oneOf(false,true)},
@@ -96,7 +99,12 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
       const {text,range}=evidence,{state,definition}=match.row;
       const argument:AdviceArgument={role:AdviceArgumentRole.Condition,text,span:range,
         ...(definition.coding?{coding:definition.coding}:{}),...(definition.i18n?{i18n:definition.i18n}:{})};
-      return {argument,range,origin:evidence,lemma:definition.text?.toLowerCase()??definition.coding?.display?.toLowerCase(),input:evidence.input,normalized:match.row.surface,state:state&&{...state,text,...(match.row.finite?{wording:argument}:{}),
+      // Detached carriers have no access to the installing clinic's map.
+      // Preserve its selected wording on the condition itself. Its nominal
+      // remains distinct: "for X" doesn't select a whole finite sentence.
+      const clinicalLabels=match.row.supplied&&(definition.conditionI18n||definition.i18n);
+      const wording=clinicalLabels?{...argument,i18n:{...definition.i18n,...definition.conditionI18n}}:match.row.finite?argument:undefined;
+      return {argument,range,origin:evidence,lemma:definition.text?.toLowerCase()??definition.coding?.display?.toLowerCase(),input:evidence.input,normalized:match.row.surface,state:state&&{...state,text,...(wording?{wording}:{}),
         ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}};
     }},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
   const finite=finiteFindingGrammar(language,catalog?.locale??"en");

@@ -60,8 +60,9 @@ function symptomSurfaces(configuredSurface: string, definition: SymptomDefinitio
 }
 
 type SymptomCatalog = Record<string, SymptomDefinition>;
+interface FindingEntry {readonly source:string;readonly definition:SymptomDefinition}
 interface SymptomPostings {
-  exact: Map<string, SymptomDefinition>;
+  exact: Map<string, FindingEntry>;
   ordered?: string[];
 }
 
@@ -71,14 +72,14 @@ const symptomPostings = new WeakMap<SymptomCatalog, SymptomPostings>();
 function findingPostings(catalog: SymptomCatalog): SymptomPostings {
   const known = symptomPostings.get(catalog);
   if (known) return known;
-  const exact = new Map<string, SymptomDefinition>();
+  const exact = new Map<string, FindingEntry>();
   for (const key of Object.keys(catalog)) {
-    const definition = catalog[key];
+    const definition = catalog[key],entry={definition,source:normalizeSymptomKey(key)};
     for (const surface of symptomSurfaces(key, definition)) {
       if (!surface) continue;
       const normalized = normalizeLoosePhraseKey(surface, false);
       // Match the original first-definition priority, including aliases.
-      if (!exact.has(normalized)) exact.set(normalized, definition);
+      if (!exact.has(normalized)) exact.set(normalized, entry);
     }
   }
   const postings = { exact };
@@ -104,9 +105,9 @@ export function* symptomClauseSurfaces(...maps:Array<SymptomCatalog|undefined>){
    // An exact caller term or override of the original nominal is
    // authoritative; it cannot silently inherit another finding's verb.
    const prior=maps.find(m=>!!m&&findingPostings(m).exact.has(key));
-   if(prior&&findingPostings(prior).exact.get(key)!==original)continue;
+   if(prior&&findingPostings(prior).exact.get(key)?.definition!==original)continue;
    const owner=maps.find(m=>!!m&&findingPostings(m).exact.has(normalizeSymptomKey(base)));
-   if(owner&&findingPostings(owner).exact.get(normalizeSymptomKey(base))!==original)continue;
+   if(owner&&findingPostings(owner).exact.get(normalizeSymptomKey(base))?.definition!==original)continue;
    seen.add(key);yield {surface,locale,definition:original,base,stock};
   }
  }
@@ -133,15 +134,6 @@ export function hasSymptomPrefix(prefix: string, map: SymptomCatalog | undefined
     else high = mid;
   }
   return terms[low]?.startsWith(key) ?? false;
-}
-
-function resolveSymptomDefinitionFromMap(
-  surface: string,
-  map: SymptomCatalog | undefined
-): SymptomDefinition | undefined {
-  if (!map) return undefined;
-  const definition = findingPostings(map).exact.get(normalizeSymptomKey(surface));
-  return definition ? cloneDefinition(definition) : undefined;
 }
 
 let stockSymptomSurfaces: string[] | undefined;
@@ -176,8 +168,8 @@ export function readDefaultSymptomDefinition(surface: string): Readonly<SymptomD
 /** The stock dictionary declares its canonical English names. A caller's
  * surface or Coding.display has no implicit language or translation. */
 export function selectedSymptomDefinition(surface:string,...customMaps:Array<Record<string,SymptomDefinition>|undefined>):
- {definition:SymptomDefinition;stock:boolean}|undefined {
-  for(const map of customMaps){const custom=resolveSymptomDefinitionFromMap(surface,map);if(custom)return {definition:custom,stock:false};}
+ {definition:SymptomDefinition;stock:boolean;source?:string}|undefined {
+  for(const map of customMaps){const entry=map&&findingPostings(map).exact.get(normalizeSymptomKey(surface));if(entry)return {definition:cloneDefinition(entry.definition),stock:false,source:entry.source};}
   const stock=readDefaultSymptomDefinition(surface);return stock?{definition:cloneDefinition(stock),stock:true}:undefined;
 }
 export function resolveSymptomDefinition(surface:string,...customMaps:Array<Record<string,SymptomDefinition>|undefined>):SymptomDefinition|undefined {

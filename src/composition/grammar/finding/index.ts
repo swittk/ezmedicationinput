@@ -16,6 +16,13 @@ export const predicatedFinding=boundedPort<FindingFacet&{presence:boolean},Findi
 /** The guard selects a whole proposition, not a particular species of finding
  * nominal. Its finite state and measured observation are distinct producers. */
 export interface ClinicalPredicate {readonly input:string;readonly argument:CanonicalInstructionCondition;readonly condition?:MedicationCondition;readonly range:TextRange;readonly text:string}
+/** A finite predicate uses the original condition wording selected by the
+ * issuing terminology map. The same noun in a purpose keeps its own
+ * nominal form instead. No detached renderer needs the original catalog. */
+export function findingPredicate(n:Finding):ClinicalPredicate{
+ const selected=n.state?.wording,argument=selected&&"role" in selected&&selected.i18n&&selected.i18n!==n.argument.i18n?{...n.argument,i18n:selected.i18n}:n.argument;
+ return {input:n.input,argument,condition:n.state,text:n.argument.text,range:n.range};
+}
 export interface PredicateFacet extends Pick<FindingFacet,"known"> {readonly variable:boolean}
 export const predicateLayout={known:findingLayout.known,variable:oneOf(false,true)};
 export const clinicalPredicate=boundedPort<PredicateFacet,ClinicalPredicate>("finding.clinical-predicate",predicateLayout);
