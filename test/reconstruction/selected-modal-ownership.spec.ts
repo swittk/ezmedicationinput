@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {parseSig,formatSig,toFhirR5Dosages,importCanonicalCourse,nextDueDosesDetailed,calculateTotalUnits,
+import {getInstructionActionLocaleAdapter,registerInstructionActionLocaleAdapter,EventTiming,parseSig,formatSig,toFhirR5Dosages,importCanonicalCourse,nextDueDosesDetailed,calculateTotalUnits,
  evaluateMedicationCondition,type MedicationCondition,FhirPeriodUnit} from "../../src";
 
 type CanonicalDosageCourse=ReturnType<typeof importCanonicalCourse>;
@@ -76,4 +76,17 @@ it("keeps actual mandatory Withhold of the selected dose distinct",()=>{
   for(const rash of [false,true]){const visits=nextDueDosesDetailed(c,{...query,evaluateCondition:p=>evaluateMedicationCondition(p,{[leaf!.name]:rash})});
    expect(visits.map(v=>v.time.slice(11,16))).toEqual(rash?[]:["09:00","09:00"]);}
  });
+});
+
+it("uses the current event-wording provider for the original local nominal, not a closed list of languages",()=>{
+ const original=getInstructionActionLocaleAdapter("en"),event=EventTiming["Before Dinner"];
+ try{
+  registerInstructionActionLocaleAdapter({...original,eventPositionTerms:{...original.eventPositionTerms,[event]:"before the evening meal"}});
+  const p=parseSig("If nausea, you may take before dinner twice daily.");
+  for(const w of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)]){
+   const a=importCanonicalCourse(JSON.parse(JSON.stringify(w))).stages[0].administrations[0];
+   const t=a.syntax?.instructionGraph?.actions[0].args.find(arg=>arg.relation==="before");
+   expect(t?.normalized).toBe("CV");expect(t?.i18n?.en).toBe("before the evening meal");expect(a.schedule).toBeUndefined();
+  }
+ }finally{registerInstructionActionLocaleAdapter(original);}
 });

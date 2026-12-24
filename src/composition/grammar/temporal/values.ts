@@ -1,5 +1,5 @@
 import {eventTimingNominalFacts} from "../../../event-timing-expression";
-import {EN_EVENT_POSITION_TERMS,TH_EVENT_POSITION_TERMS} from "../../../locales/event-terms";
+import {registeredInstructionActionLocaleAdapters} from "../../../instruction-locale-providers";
 import {cadenceTimeArgument} from "../../../hpsg/cadence-argument";
 import {compatibleDomains,timeDomain} from "./domain";
 import type { HpsgScheduleFeature } from "../../../hpsg/signature";
@@ -25,9 +25,11 @@ export function selectedLocalTimeArgument(d:TimeDaughter):AdviceArgument{
  // Leave quantities, offsets, ranges and caller-supplied wording alone.
  if(when?.length===1&&a.normalized===when[0]&&a.relation&&!a.quantity&&!a.authoredPhrase&&!a.i18n&&
     d.value.offset===undefined&&d.value.offsetMin===undefined&&d.value.offsetMax===undefined){
-  const en=EN_EVENT_POSITION_TERMS[when[0]],th=TH_EVENT_POSITION_TERMS[when[0]];
-  const nominal=eventTimingNominalFacts(when[0]);
-  if(en&&th)return {...a,normalized:nominal.relation===a.relation?nominal.nominalEvent:a.normalized,authoredPhrase:true,i18n:{en,th}};
+  const labels:Record<string,string>={},nominal=eventTimingNominalFacts(when[0]);
+  for(const provider of registeredInstructionActionLocaleAdapters()){
+   const label=provider.eventPositionTerms?.[when[0]];if(label)labels[provider.locale]=label;
+  }
+  if(Object.keys(labels).length)return {...a,normalized:nominal.relation===a.relation?nominal.nominalEvent:a.normalized,authoredPhrase:true,i18n:labels};
  }
  return timeSlots(d.value)===TimeSlot.Cadence&&!a.relation&&!a.quantity&&!a.normalized
    ?cadenceTimeArgument(d.value,d.sourceRange,a.text):a;

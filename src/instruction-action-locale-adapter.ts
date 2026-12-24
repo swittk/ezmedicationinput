@@ -1,3 +1,4 @@
+import {EN_EVENT_POSITION_TERMS,TH_EVENT_POSITION_TERMS} from "./locales/event-terms";
 import { resolveCourseLanguage } from "./localization-registry";
 import { hasRegisteredWeekdayForm, isRecurringWeekdayForm, localizedWeekdayArgument } from "./weekday-wording";
 import { realizeMedicationMeasurement } from "./measurement-wording";
@@ -148,6 +149,8 @@ export interface InstructionActionLocaleAdapter {
   untilPoint?: Readonly<{ clock: string; event: string }>;
   /** Return undefined to retain an explicit relation for an unrecognized Time. */
   directTime?(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale?: string): string | undefined;
+  /** A complete original event position with its governor already expressed. */
+  eventPositionTerms?: Readonly<Partial<Record<EventTiming,string>>>;
   /** Wording for a typed meal qualification beside an authored clock. */
   mealInstruction?(events: readonly EventTiming[], defaultText: string): string | undefined;
   /** Language-owned completeness decision for an opaque nominal complement.
@@ -2454,7 +2457,7 @@ export function selectedConditionalContinuation(
 }
 
 const EN_ADAPTER: InstructionActionLocaleAdapter = {
-  locale: "en",
+  locale: "en",eventPositionTerms:EN_EVENT_POSITION_TERMS,
   removeAmountLinker: text => text.replace(/^\s*of\s+/i, ""),
   hasContrastiveNominal: text => /\b(?:new|replacement|another|fresh)\b/i.test(text),
   materialQualifier: { position: "before", compose: (head, modifier) => lowerInitial(modifier) + " " + head },
@@ -2748,7 +2751,7 @@ export function selectedSiteWording(adapter: InstructionActionLocaleAdapter): Si
 }
 
 const TH_ADAPTER: InstructionActionLocaleAdapter = {
-  locale: "th",
+  locale: "th",eventPositionTerms:TH_EVENT_POSITION_TERMS,
   untilPoint: { clock: "จนถึงเวลา ", event: "จนถึง" },
   bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
   materialQualifier: { position: "after", compose: (head, modifier) => head + modifier },
