@@ -28,7 +28,7 @@ export const pendingProgramBoundary = boundedPort<Sealed,{previous:CompositionPr
 
 /** A typed output bridge for any registered family that has already selected
  * a complete clinical member. It may not examine its deferred semantics. */
-export function selectedMember(m:Selected<CompositionMember>):CompositionProgram {
+export function selectedMember(m:Pick<Selected<CompositionMember>,"value"|"start"|"end">):CompositionProgram {
   const v=m.value;
   return {key:v.key,members:[v.tokenSpans?v:{...v,tokenSpans:[{start:m.start,end:m.end}]}],links:[]};
 }

@@ -1,3 +1,9 @@
+import {standingTime} from "../temporal/intersection";
+import {realizeOwnedTime} from "../temporal/owned-time";
+import {occurrenceSource} from "../../domain";
+import {actionSlots,copySelectedAddress,selectedAddressLayout,type SelectedAddress,negativeLicense,type NegativeLicense,lexicalMeasuredHead,measuredMemberPort} from "../action/certified-ports";
+import {publishActionMember} from "../action/member";
+import {initialAction} from "../action/initial";
 import {joinCare} from "./local-step-sequence";
 import {boundedPort,deriveBinary,deriveUnary,literal,oneOf,slot,fromLeft,finiteMeet} from "../../bounded";
 import {agree,is,isOneOf,type Port} from "../../kernel";
@@ -59,7 +65,25 @@ const careGroup=boundedPort<{},CompositionProgram>("procedure.positive-care-sequ
  * signed, conditional, unknown and undosed medication are not local care. */
 const detached=boundedPort<{}, {p:CompositionProgram;op:ControlMarker;span:SelectedTokenSpan}>("procedure.detached-local-adjunct",{});
 const parataxis=boundedPort<Evidence&{opposite:Role},CompositionProgram>("procedure.with-local-adjunct",{opposite:roles,...shape});
+// A terminal disposition is an actual unqualified expulsion predicate and
+// an authored sequencing edge, not an arbitrary later instruction. The
+// completed rinse therefore exposes its one administration to exterior Time.
+const finalDisposition=boundedPort<{}, {care:CompositionProgram;op:ControlMarker;span:SelectedTokenSpan}>("procedure.terminal-disposition",{});
+const disposed=boundedPort<SelectedAddress&{qualified:boolean;negative:NegativeLicense},CompositionMember>("procedure.completed-contact-administration",{...selectedAddressLayout,qualified:oneOf(false,true),negative:negativeLicense});
 export const finiteCareSequence:GrammarFamily={lexicalPorts:[],phraseRules:[
+ deriveBinary({id:"procedure.mark-disposition",left:connectivePort,right:lexicalMeasuredHead,out:finalDisposition,
+  leftRequires:[is(slot(connectivePort,"kind"),"then")],rightRequires:[is(slot(lexicalMeasuredHead,"expels"),true)],assign:{},selectedInputs:"both",
+  realize:(_f,op,h)=>({care:selectedMember({start:h.start,end:h.end,value:publishActionMember(initialAction(h.value),"instruction-only")}),op:op.value,span:{start:op.start,end:op.end}})}),
+ deriveBinary({id:"procedure.close-measured-disposition",left:actionSlots,right:finalDisposition,out:disposed,
+  leftRequires:[is(slot(actionSlots,"elapsedFor"),"contact"),is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"basis"),"ordinary"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"directiveMode"),"plain")],
+  assign:{...copySelectedAddress(fromLeft),qualified:fromLeft("selectedIndication"),negative:fromLeft("negative")},
+  selectedInputs:"both",realize:(_f,a,t)=>{const {care,op,span}=t.value;return result(selectedMember({start:a.start,end:a.end,value:publishActionMember(a.value)}),care,op,span,false).members[0];}}),
+
+ // A bare time of day or local conditional can belong to Spit. Only an
+ // actual recurrence here iterates the complete measured technique.
+ deriveBinary({id:"procedure.repeat-completed-contact",left:disposed,right:standingTime,out:measuredMemberPort,weight:1,
+  rightRequires:[is(slot(standingTime,"cadence"),true)],assign:{...copySelectedAddress(fromLeft),basis:literal("ordinary"),singularImmediate:literal(false),kind:literal("measured"),timeAuthority:literal("open-action"),before:literal(false),after:literal(false),qualified:fromLeft("qualified"),negative:fromLeft("negative")},
+  selectedInputs:"both",realize:(_f,m,t)=>realizeOwnedTime(m.value,t.value,occurrenceSource(m.value.administration!),"administration")}),
  deriveBinary({id:"procedure.punctuated-local-care",left:punctuationPort,right:operand,out:detached,
   leftRequires:[is(slot(punctuationPort,"kind"),"comma")],rightRequires:[is(slot(operand,"eligibility"),"care")],assign:{},selectedInputs:"both",
   realize:(_f,p,m)=>({p:m.value,op:{kind:"boundary" as const,key:[p.value],sourceRange:{start:p.value.sourceStart,end:p.value.sourceEnd},listDelimiter:true as const},span:{start:p.start,end:p.end}})}),
