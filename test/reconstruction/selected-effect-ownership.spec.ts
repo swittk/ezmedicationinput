@@ -99,3 +99,20 @@ it("preserves an original activity adjunct on a signed nondosing verb without tu
  const m=parseSig("Take 1 tablet once after dialysis.").meta.canonical.course!;
  expect(nextDueDosesDetailed(m,q)).toEqual([]);
 });
+
+it("one direct object stays on its affirmative or prohibited Action through a further Activity, never on a neighboring prescription",()=>{
+ for(const [operand,lemma,object,relation,negative] of [
+   ["Do not operate machinery after taking.","operate","machinery","after",true],
+   ["Operate machinery before rinsing.","operate","machinery","before",false],
+   ["Do not chew the zorbix after taking.","chew","zorbix","after",true],
+   ["Do not open a zorbix after taking.","open","zorbix","after",true]
+ ] as const)for(const s of [operand+" Take 1 tablet once.","Take 1 tablet once. "+operand])verify(s,c=>{
+   const rows=c.stages.flatMap(t=>t.administrations),med=rows.filter(r=>r.amounts?.length),actions=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]);
+   expect(med).toHaveLength(1);expect(med[0].amounts![0].quantity.value).toBe(1);expect(med[0].schedule?.recurrence?.activityTiming).toBeUndefined();
+   const fs=actions.filter(f=>f.predicate.lemma===lemma);expect(fs).toHaveLength(1);
+   expect(fs[0].polarity==="negate").toBe(negative);expect(fs[0].args.filter(a=>a.role==="activity")).toEqual([expect.objectContaining({relation})]);
+   expect(fs[0].args.filter(a=>(a.role==="object"||a.role==="theme")&&(a.conceptId===object||a.text===object))).toHaveLength(1);
+   expect(nextDueDosesDetailed(c,q).map(v=>v.time.slice(0,19))).toEqual(["2027-01-04T00:00:00"]);
+   expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(1);
+ });
+});

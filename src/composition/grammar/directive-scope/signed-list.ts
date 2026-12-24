@@ -4,6 +4,7 @@ import type {CompositionMember,ControlMarker} from "../../domain";
 import {connectivePort} from "../program/markers";
 import {punctuationPort} from "../program/terminal";
 import {lexicalMeasuredHead,actionSlots} from "../action/certified-ports";
+import {directObjectAction} from "../nominal/procedure-object";
 import {initialAction} from "../action/initial";
 import type {ClinicalAction} from "../action/terms";
 import {clinicalSourceRegion} from "../program/source-region";
@@ -27,7 +28,7 @@ function actions(chain:List):CompositionMember{
 }
 /** An independently measured, guarded or timed action cannot masquerade as
  * a bare continuation. Each repeated overt marker retains its own source. */
-export function signedList(marked:Port<SignedValence,SignedAction>,out:Port<{},CompositionMember>,signable:Port<SignedValence&{localObject:boolean},ClinicalAction>,guard:Port<LeadFacet,Lead>){
+export function signedList(marked:Port<SignedValence,SignedAction>,out:Port<{},CompositionMember>,guard:Port<LeadFacet,Lead>){
  // An independently introduced IF/Unless can take the whole coordinated
  // warning as its subject. The genuine following operator supplies only an
  // end for the original list; the guard must still select its own predicate.
@@ -41,8 +42,8 @@ export function signedList(marked:Port<SignedValence,SignedAction>,out:Port<{},C
  // A finite original Action may retain its own concrete nondrug Object
  // under the list's overt negator. A separate measured recipient or a
  // medication reference never acquires this right from its surface spelling.
- deriveUnary({id:"directive-scope.governed-object-conjunct",input:signable,out:operand,
-  requires:[is(slot(signable,"localObject"),true)],assign:{licensed:literal(false)},
+ deriveUnary({id:"directive-scope.governed-object-conjunct",input:directObjectAction,out:operand,
+  requires:[is(slot(directObjectAction,"nonmedication"),true),isOneOf(slot(directObjectAction,"negative"),"finite","switchable")],assign:{licensed:literal(false)},
   selectedInputs:"left",realize:(_f,a)=>({head:{bare:a.value}})}),
  deriveUnary({id:"directive-scope.governed-activity-conjunct",input:actionSlots,out:operand,
   requires:[is(slot(actionSlots,"use"),"dependent-medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],

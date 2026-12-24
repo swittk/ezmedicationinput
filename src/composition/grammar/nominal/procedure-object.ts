@@ -3,11 +3,11 @@ import {unclassifiedWords} from "./source";
 import {magnitude,quantityExtent} from "../quantity/magnitude";
 import {is,isOneOf} from "../../kernel";
 import {AdviceArgumentRole as R} from "../../../types";
-import type {LocalNominal,LexicalHead} from "../action/terms";
+import type {LocalNominal,LexicalHead,ClinicalAction} from "../action/terms";
 import {referenceable,qualifiedReference} from "./reference";
 import {nominalDeterminer,determined} from "./determiner";
-import {valenceHead,lexicalMeasuredHead,actionSlots,flag} from "../action/certified-ports";
-import {openValenceSlots,freshActionSlots} from "../action/slot-projection";
+import {valenceHead,lexicalMeasuredHead,actionSlots,flag,openHeadLayout,type OpenHeadFacet} from "../action/certified-ports";
+import {openValenceSlots,freshActionSlots,forwardOpenHead} from "../action/slot-projection";
 import {initialAction} from "../action/initial";
 import {discharge} from "../action/discharge";
 
@@ -16,6 +16,14 @@ export const knownProcedureObject=boundedPort<ObjectFacet,LocalNominal>("nominal
 const bare=boundedPort<ObjectFacet,LocalNominal>("nominal.procedure-object",objectLayout);
 export const procedureNoun=boundedPort<ObjectFacet,LocalNominal>("nominal.procedure-object-phrase",objectLayout);
 const objectFacets=(side:typeof fromLeft)=>({contact:side("contact"),containerEligible:side("containerEligible"),nonmedication:side("nonmedication")});
+/** The same original finite predicate consumes its Object once. Its retained
+ * Action can take ordinary adjuncts; only its concrete nondrug-object view
+ * can share an overt negator with a sister. No dose is supplied here. */
+export const directObjectAction=boundedPort<OpenHeadFacet&{nonmedication:boolean},ClinicalAction>("action.owned-direct-object",{...openHeadLayout,nonmedication:flag});
+function retainObject(head:LexicalHead,n:LocalNominal):ClinicalAction{
+ const {action}=discharge({action:initialAction(head)},n,n.argument.role);
+ return {...action,procedureObject:n};
+}
 function selectedObject(head:LexicalHead,object:LocalNominal){
  const nominal=head.definition.argumentParser==="container-activity"&&object.argument.role!==R.Container?{...object,argument:{...object.argument,role:R.Container}}:object;
  const a=discharge({action:initialAction(head)},nominal,nominal.argument.role).action;
@@ -46,6 +54,11 @@ export const procedureObjectRules=[
  // with an object or device is not an instruction to contact a clinician.
  deriveBinary({id:"action.select-clinical-recipient",left:valenceHead,right:procedureNoun,out:actionSlots,leftRequires:[is(slot(valenceHead,"procedureObject"),"recipient")],rightRequires:[is(slot(procedureNoun,"contact"),true)],
   assign:{...openValenceSlots(),...procedureValence},selectedInputs:"both",realize:(_f,h,n)=>selectedObject(h.value,n.value)}),
+ deriveBinary({id:"action.govern-direct-object",left:lexicalMeasuredHead,right:procedureNoun,out:directObjectAction,
+  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"direct")],assign:{...forwardOpenHead(),nonmedication:fromRight("nonmedication")},
+  selectedInputs:"both",realize:(_f,h,n)=>retainObject(h.value,n.value)}),
+ deriveUnary({id:"action.continue-original-object",input:directObjectAction,out:actionSlots,
+  assign:freshActionSlots(),selectedInputs:"left",realize:(_f,h)=>h.value}),
  // The written finite care head can select a direct ordinary Object
  // before its governed complements. This reading is not a drug recipient.
  deriveBinary({id:"action.select-procedural-object",left:valenceHead,right:procedureNoun,out:actionSlots,leftRequires:[isOneOf(slot(valenceHead,"procedureObject"),"care","container")],excludes:{left:{procedureObject:"container"},right:{containerEligible:false}},
