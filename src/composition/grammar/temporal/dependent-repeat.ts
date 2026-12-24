@@ -6,7 +6,7 @@ import {guardPort} from "../directive-scope/condition";
 import {selectedInstructionCondition} from "../directive-scope/publication";
 import type {TextRange} from "../../../types";
 import type {HpsgInstructionConditionDaughter,HpsgDoseFeature} from "../../../hpsg/signature";
-import {occurrenceRange} from "../../domain";
+import {occurrenceRange,occurrenceSource} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,disjointUnion,literal,oneOf,fromLeft,fromRight,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
@@ -28,7 +28,7 @@ import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {appendAtPhase,lastProgramMember,replaceTerminalUnit} from "../program/sequence";
 import {selectedUnion} from "./intersection";
 import {occurrenceCeiling} from "./course-bounds";
-import type {TimeValue} from "./values";
+import {timeSlots,TimeSlot,type TimeValue} from "./values";
 import {realizeOwnedTime} from "./owned-time";
 import {introducedPredecessor,selectedStep} from "./positive-phase";
 /** A genuinely finite Repeat with an independent cadence licenses an
@@ -183,6 +183,22 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
   leftRequires:[isOneOf(slot(introducedPredecessor,"tail"),"single","immediate")],rightRequires:[isOneOf(slot(demand,"tail"),"single","nonpositive")],assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(f,b,r)=>{
     const {previous,marker}=b.value,{head:h,time:t}=r.value,prior=lastProgramMember(previous),d=prior.administration!;
     if(f.tail==="nonpositive")return replaceTerminalUnit(previous,retained(prior,h,t,marker));
+    // An unplaced administration followed by an anaphoric standing cadence
+    // has one scheduled occurrence type, not an unscheduled loading phase plus
+    // a second prescription. The same positive tail has been accepted either
+    // way; this only realizes the selected original owner and clinical payload.
+    // Runtime (e.g. infuse OVER 2h) is an attribute of each administration,
+    // never a placement in the regimen. An authored point, different Amount,
+    // explicit step, cap or contingent follow-up cannot establish this reading.
+    const old=prior.synsem.head.schedule;
+    if(marker.kind==="boundary"&&!marker.reference&&!h.repeatQuantity&&!h.qualification&&t&&
+       (t.slots&TimeSlot.Cadence)&&!(t.slots&~(TimeSlot.Cadence|TimeSlot.Clock|TimeSlot.Anchor|TimeSlot.Calendar))&&
+       !(old&&(timeSlots(old)&~TimeSlot.OccurrenceDuration))&&!prior.synsem.cont.clinicalAdjunct){
+      const original={...t,origins:[h.frame,...t.origins]};
+      const m=realizeOwnedTime(prior,original,occurrenceSource(d),"administration"),head=m.synsem.head;
+      const selected=old?{...m,synsem:{...m.synsem,head:{...head,schedule:{...old,...head.schedule}}}}:m;
+      return replaceTerminalUnit(previous,selected);
+    }
     const dose=h.repeatQuantity?{...h.repeatQuantity,attachmentClass:"administration" as const}:d.quantity;
     const local:CompositionMember={key:[h,d.owner,dose],sourceRange:h.source.range,
       administration:{owner:h.frame,quantity:dose},temporalBoundary:{before:h.frame,after:h.frame},
