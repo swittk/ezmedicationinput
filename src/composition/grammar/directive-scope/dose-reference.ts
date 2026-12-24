@@ -1,7 +1,7 @@
-import {attachDatedWithholding} from "./dated-withholding";
+import {attachDatedWithholding,attachVisitWithholding} from "./dated-withholding";
 import {offerNonadministeringMember,nonadministeringBlocks} from "./nonadministering";
 import {positionedDose,doseSlotNominalRules,originalDosePosition} from "./dose-slot-nominal";
-import {boundedPort,deriveUnary,deriveBinary,slot,literal,oneOf,fromLeft,fromRight,finiteMeet,lexRead,lexicalVocabulary,tokenText,declaredLexical} from "../../bounded";
+import {boundedPort,deriveUnary,deriveBinary,slot,literal,oneOf,fromLeft,fromRight,lexRead,lexicalVocabulary,tokenText,declaredLexical} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import type {CompositionMember,CompositionProgram} from "../../domain";
 import {bareMeasure,lexicalMeasuredHead,flag} from "../action/certified-ports";
@@ -25,8 +25,8 @@ import {determined} from "../nominal/determiner";
 import type {Source,LocalNominal,ClinicalAction} from "../action/terms";
 import {AdviceRelation, type TextRange} from "../../../types";
 import {bindSelectedQuantity} from "../action/quantity";
-import {civilWindow} from "../temporal/civil-window";
-import {positionalTime} from "../temporal/intersection";
+import {civilWindow,incompleteCivilWindow,civilWindowEndpoint} from "../temporal/civil-window";
+import {positionalTime,selectedUnion} from "../temporal/intersection";
 import {calendarOperands,fencedCalendarOperands} from "../temporal/exception";
 import type {TimeValue} from "../temporal/values";
 import {punctuationPort,hardBoundaryPort} from "../program/terminal";
@@ -42,8 +42,11 @@ export const doseTargetCount=boundedPort<{}, {source:Source;value:Count}>("nomin
  declaredLexical<typeof counts,{},Source,{source:Source;value:Count}>(counts,{},{realize:({match,source})=>({source,value:match.row.value})},{source:"occurrence"}));
 const doseObject=boundedPort<Facet,{nominal:LocalNominal;quantifier?:Count;when?:import("../../../types").EventTiming}>("directive-reference.dose-nominal",address);
 const nounTarget=boundedPort<Facet&{complete:boolean},SignedAction>("directive-reference.signed-object",{...address,complete:flag});
-export const selectedWithholdingTarget=boundedPort<{extent:"whole"|"selected";wholeWeekday:boolean},SignedAction>("directive-reference.complete-selector",{extent:roles,wholeWeekday:flag});
+export const selectedWithholdingTarget=boundedPort<{extent:"whole"|"selected";selection:"none"|"day"|"visit"},SignedAction>("directive-reference.complete-selector",{extent:roles,selection:oneOf("none","day","visit")});
 const referencePosition=boundedPort<{position:boolean;weekday:boolean},TimeValue>("directive-reference.position",{position:flag,weekday:flag});
+const selectedCivil=boundedPort<{},TimeValue>("directive-reference.original-civil-selector",{});
+const selectedDays=boundedPort<{},TimeValue>("directive-reference.original-weekday-selector",{});
+const priorVisit=boundedPort<{},SignedAction>("directive-reference.prior-visit-selector",{});
 const subset=boundedPort<{},CompositionMember>("directive-reference.authored-selector",{});
 const target=boundedPort<{},CompositionMember>("directive-reference.actual-dose-object",{});
 const completedReference=boundedPort<{},{readonly member:CompositionMember&{readonly governingGuard:HpsgInstructionConditionDaughter};readonly selective:boolean}>("directive-reference.in-scope-selector",{});
@@ -103,17 +106,30 @@ export function doseReferenceRules(){return [overtInstructionBoundary,...doseSlo
      target:{dose:{value:d.value,unit:d.unit},sourceActionRanges:[frame.span]}};
    return signedTarget(a,target);
   }}),
- deriveUnary({id:"directive-reference.unmodified",input:nounTarget,out:selectedWithholdingTarget,requires:[is(slot(nounTarget,"complete"),true)],assign:{extent:fromLeft("extent"),wholeWeekday:literal(false)},selectedInputs:"left",realize:(_f,s)=>s.value}),
+ deriveUnary({id:"directive-reference.unmodified",input:nounTarget,out:selectedWithholdingTarget,requires:[is(slot(nounTarget,"complete"),true)],assign:{extent:fromLeft("extent"),selection:literal("none")},selectedInputs:"left",realize:(_f,s)=>s.value}),
  // A clock or Event occupies the visit-position valence; a genuine
  // intersective group of weekdays, like one weekday, does not. The Time
  // family proves group vs alternative and original local enclosure.
- deriveUnary({id:"directive-reference.original-clock-window",input:civilWindow,out:referencePosition,assign:{position:literal(true),weekday:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
+ ...[civilWindow,incompleteCivilWindow].map(w=>deriveUnary({id:w===civilWindow?"directive-reference.original-clock-window":"directive-reference.incomplete-clock-window",input:w,out:selectedCivil,assign:{},selectedInputs:"left",realize:(_f,t)=>t.value})),
+ deriveUnary({id:"directive-reference.scalar-clock-selector",input:civilWindowEndpoint,out:selectedCivil,
+  requires:[is(slot(civilWindowEndpoint,"complete"),true)],assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
+ deriveUnary({id:"directive-reference.civil-position",input:selectedCivil,out:referencePosition,assign:{position:literal(true),weekday:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
+ // A civil point/window qualifies one actual weekday constituent in either
+ // order. Its finite original clock boundaries do not depend on the number
+ // of weekdays; neither side need enumerate unrelated Time-mask histories.
+ ...[true,false].map(first=>deriveBinary({id:"directive-reference.civil-weekday/"+(first?"clock-first":"day-first"),
+  left:first?selectedCivil:selectedDays,right:first?selectedDays:selectedCivil,out:referencePosition,
+  assign:{position:literal(true),weekday:literal(true)},selectedInputs:"both",realize:(_f,l,r)=>selectedUnion(l.value,r.value)})),
  deriveUnary({id:"directive-reference.original-position",input:positionalTime,out:referencePosition,
   requires:[isOneOf(slot(positionalTime,"kind"),"clock","event")],assign:{position:fromLeft("position"),weekday:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
- ...[calendarOperands,fencedCalendarOperands].map(days=>deriveUnary({id:days===calendarOperands?"directive-reference.original-weekday":"directive-reference.original-day-set",input:days,out:referencePosition,
-  requires:[is(slot(days,"kind"),"weekday")],assign:{position:literal(false),weekday:literal(true)},selectedInputs:"left",realize:(_f,t)=>t.value})),
- deriveBinary({id:"directive-reference.selected-position",left:nounTarget,right:referencePosition,out:selectedWithholdingTarget,
-  excludes:{left:{positionOpen:false},right:{position:true}},assign:{extent:literal("selected"),wholeWeekday:finiteMeet("wholeDose","weekday",false,true)},selectedInputs:"both",realize:(_f,a,t)=>withSignedArguments(a.value,t.value)}),
+ ...[calendarOperands,fencedCalendarOperands].map(days=>deriveUnary({id:days===calendarOperands?"directive-reference.original-weekday":"directive-reference.original-day-set",input:days,out:selectedDays,
+  requires:[is(slot(days,"kind"),"weekday")],assign:{},selectedInputs:"left",realize:(_f,t)=>t.value})),
+ deriveUnary({id:"directive-reference.weekday-position",input:selectedDays,out:referencePosition,assign:{position:literal(false),weekday:literal(true)},selectedInputs:"left",realize:(_f,t)=>t.value}),
+ ...([["deictic-day",true,false,"day"],["deictic-visit",true,true,"visit"],["qualified",false,null,"none"]] as const).map(([reading,whole,position,selection])=>
+  deriveBinary({id:reading==="deictic-day"?"directive-reference.selected-position":"directive-reference.selected-position/"+reading,left:nounTarget,right:referencePosition,out:selectedWithholdingTarget,
+   leftRequires:[is(slot(nounTarget,"wholeDose"),whole)],rightRequires:position===null?undefined:[is(slot(referencePosition,"position"),position)],
+   excludes:{left:{positionOpen:false},right:{position:true}},assign:{extent:literal("selected"),selection:literal(selection)},
+   selectedInputs:"both",realize:(_f,a,t)=>withSignedArguments(a.value,t.value)})),
  ...([["whole",target],["selected",subset]] as const).map(([extent,out])=>deriveUnary({id:"directive-reference.warning/"+extent,input:selectedWithholdingTarget,out,
    requires:[is(slot(selectedWithholdingTarget,"extent"),extent)],assign:{},selectedInputs:"left",realize:(_f,s)=>instructionMember([s.value],s.value.frame.span,[s.value.frame])})),
  offerNonadministeringMember(target,true),offerNonadministeringMember(subset,true),
@@ -141,12 +157,29 @@ export function doseReferenceRules(){return [overtInstructionBoundary,...doseSlo
  // subtract its actual days. This witness is never offered by a named
  // product, a particular amount, a clock range or an independent Rx group.
  deriveBinary({id:"directive-reference.withhold-on-selected-days",left:pending,right:selectedWithholdingTarget,out:positiveMeasuredTerm,
-  rightRequires:[is(slot(selectedWithholdingTarget,"wholeWeekday"),true)],assign:{singularImmediate:literal(false),qualified:literal(true),plural:fromLeft("plural")},
+  rightRequires:[is(slot(selectedWithholdingTarget,"selection"),"day")],assign:{singularImmediate:literal(false),qualified:literal(true),plural:fromLeft("plural")},
   selectedInputs:"both",realize:(_f,prior,w)=>excludeSelectedDays(prior.value,w.value,{start:w.start,end:w.end})}),
+ // Only the deictic whole-dose noun (or an actual incorporated dose) can
+ // address the one original prescription without an independently measured
+ // unit, procedure or site. A partial clock is an unresolved restriction,
+ // never a whole-day exclusion or an independent Time for the drug.
+ deriveUnary({id:"directive-reference.deictic-visit",input:selectedWithholdingTarget,out:priorVisit,
+  requires:[is(slot(selectedWithholdingTarget,"selection"),"visit")],assign:{},selectedInputs:"left",realize:(_f,w)=>w.value}),
+ // A physical Hold with an open Object can refer to the immediately
+ // preceding administration. The prior prescription is mandatory: this
+ // constituent cannot publish a standalone medical directive or dose.
+ deriveBinary({id:"directive-reference.open-object-at-visit",left:nounTarget,right:referencePosition,out:priorVisit,
+  leftRequires:[is(slot(nounTarget,"complete"),false),is(slot(nounTarget,"wholeDose"),true)],rightRequires:[is(slot(referencePosition,"position"),true)],
+  assign:{},selectedInputs:"both",realize:(_f,h,t)=>withSignedArguments(h.value,t.value)}),
+ deriveBinary({id:"directive-reference.withhold-selected-visit",left:pending,right:priorVisit,out:positiveMeasuredTerm,
+  leftRequires:[is(slot(pending,"plural"),false)],
+  assign:{singularImmediate:literal(false),qualified:literal(true),plural:literal(false)},selectedInputs:"both",realize:(_f,p,w)=>{
+   const apply=(m:CompositionMember)=>attachVisitWithholding(m,w.value,{start:w.start,end:w.end});
+   return p.value.realize({apply,unmatched:apply});}}),
  // Forward deixis has exactly one complete preceding clause. Its genuine
  // left edge is fixed before crossing the authored sentence delimiter.
  deriveUnary({id:"directive-reference.preposed-calendar-clause",input:selectedWithholdingTarget,out:priorCalendar,fromRegion:clinicalSourceRegion.prefix,
-  requires:[is(slot(selectedWithholdingTarget,"wholeWeekday"),true)],assign:{},selectedInputs:"left",realize:(_f,w)=>w.value}),
+  requires:[is(slot(selectedWithholdingTarget,"selection"),"day")],assign:{},selectedInputs:"left",realize:(_f,w)=>w.value}),
  deriveBinary({id:"directive-reference.forward-calendar",left:priorCalendar,right:hardBoundaryPort,out:nextCourse,
   assign:{},selectedInputs:"left",realize:(_f,w)=>({action:w.value,tokens:{start:w.start,end:w.end}})}),
  deriveBinary({id:"directive-reference.withhold-days-of-following-regimen",left:nextCourse,right:sharedPrescription,out:positiveMeasuredTerm,fromRegion:clinicalSourceRegion.followingSuffix,

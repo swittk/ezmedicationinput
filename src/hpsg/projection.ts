@@ -1145,9 +1145,14 @@ export function projectHpsgSignToState(
     state.primaryClause.provisionalSchedule = provisional.primaryClause.schedule;
     // A single locally unresolved position is the Timing wording of this
     // very administration, not a free-standing advice sentence.
-    if(schedule.timingReference==="previous"&&schedule.unresolvedClock){
+    if((schedule.timingReference==="previous"||schedule.unresolvedClock?.intervalProof)&&schedule.unresolvedClock){
       const draft=state.primaryClause.provisionalSchedule!,span=schedule.unresolvedClock;
-      draft.timingText=state.input.slice(span.start,span.end);draft.timingTextIsLiteral=true;
+      const text=state.input.slice(span.start,span.end);
+      draft.timingText=text;draft.timingTextIsLiteral=true;
+      if(span.intervalProof){
+        const proof={rule:span.intervalProof,spans:[{start:span.start,end:span.end,text}]};
+        (draft.evidence??=[]).push(proof);state.primaryClause.evidence.push(proof);
+      }
     }
   } else if (schedule && rowSchedule) {
     applySchedule(state, schedule, deps);
@@ -1317,8 +1322,14 @@ export function projectHpsgSignToState(
       Object.keys(schedule).every(k => k === "frequency" || k === "period" || k === "periodUnit" ||
         k === "attachmentClass" || k === "sourceRanges") ? temporal.recurrenceRanges[0] : undefined;
     const retained = retainedCourse ?? cadence;
+    // These original Time daughters are already represented by this
+    // provisional Timing's wording or cadence. Compare only real receipts.
+    const projectedDaughters=schedule.unresolvedClock?.intervalProof?new Set<TextRange>():undefined;
+    if(projectedDaughters)for(const c of sign.synsem.valence.temporal?.constraints??[])
+      if(c.value.unresolvedClock?.intervalProof||c.value.frequency!==undefined||c.value.period!==undefined)projectedDaughters.add(c.sourceRange);
     for (const range of schedule.sourceRanges) {
       if(schedule.timingReference==="previous"&&schedule.unresolvedClock?.start===range.start&&schedule.unresolvedClock.end===range.end)continue;
+      if(projectedDaughters?.has(range))continue;
       if (retained && range.start === retained.start && range.end === retained.end) continue;
       if (schedule.unresolvedCalendar && schedule.unresolvedCalendar.start === range.start &&
           schedule.unresolvedCalendar.end === range.end) continue;

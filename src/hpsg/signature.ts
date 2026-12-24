@@ -843,7 +843,9 @@ export interface HpsgScheduleFeature {
   /** Explicit finite number of whole-course repetitions; absent means unbounded. */
   repeatCount?: number;
   /** A governed lexical clock whose fields do not denote a valid time. */
-  unresolvedClock?: TextRange;
+  /** The registered construction can retain its original source evidence
+   * when one or both civil endpoints of a clock interval are unresolved. */
+  unresolvedClock?: TextRange & {readonly intervalProof?:string};
   /** A selected calendar restriction lacking a usable date or unique bound. */
   unresolvedCalendar?: TextRange;
   /** The selected sequence depends on an unresolved predecessor; its own clock is still exact. */

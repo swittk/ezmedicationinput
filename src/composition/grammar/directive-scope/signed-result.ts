@@ -56,10 +56,10 @@ export function directiveReading(a:ClinicalAction,operator:object,start:number):
 function signedTemporalTarget(target:SignedAction["target"],frame:AdviceFrame,t?:TimeValue):SignedAction["target"]{
   const sched=t?.schedule;
   return target && {...target,frame,target:{...target.target,
-    ...(sched?.dayOfWeek?.length && !sched.weekdayOrdinal && t && !t.calendarRestriction && !(t.slots&~(TimeSlot.Calendar|TimeSlot.Clock|TimeSlot.Anchor))?{excludedWeekdays:sched.dayOfWeek}:{}),
+    ...(sched?.dayOfWeek?.length && !sched.weekdayOrdinal && t && !t.calendarRestriction && !(t.slots&~(TimeSlot.Calendar|TimeSlot.Clock|TimeSlot.Anchor|TimeSlot.Window))?{excludedWeekdays:sched.dayOfWeek}:{}),
     ...(sched?.timeOfDay?{timeOfDay:sched.timeOfDay}:{}),...(sched?.when?{when:sched.when}:{}),
     ...(sched?.offset!==undefined?{offset:sched.offset}:{}),...(sched?.offsetMin!==undefined?{offsetMin:sched.offsetMin}:{}),
-    ...(sched?.offsetMax!==undefined?{offsetMax:sched.offsetMax}:{}),...(sched?.clockWindow?{clockWindow:sched.clockWindow}:{})},
+    ...(sched?.offsetMax!==undefined?{offsetMax:sched.offsetMax}:{}),...(sched?.clockWindow?{clockWindow:sched.clockWindow}:{}),...(sched?.unresolvedClock?.intervalProof?{incompleteClockWindow:true as const}:{})},
     ...(t?{targetSource:[...(target.targetSource??[]),t.range]}:{})};
 }
 /** A selected local modifier belongs to the same signed occurrence, never

@@ -1,4 +1,5 @@
 import {occurrenceCountLabels} from "../../../locale-realization";
+import {getRegisteredSigLocalizations,registeredNativeClauseRendering} from "../../../localization-registry";
 import {eventTimingNominalFacts} from "../../../event-timing-expression";
 import {registeredInstructionActionLocaleAdapters} from "../../../instruction-locale-providers";
 import {cadenceTimeArgument} from "../../../hpsg/cadence-argument";
@@ -33,7 +34,16 @@ export function measuredIntervalTime(t:TimeValue):TimeValue{
  * recurrence, not a point Event. Construct the same typed argument used for
  * lexical and composed cadences without reading the patient's text again. */
 export function selectedLocalTimeArgument(d:TimeDaughter):AdviceArgument{
- const a=d.argument,when=d.value.when;
+ const a=d.argument,when=d.value.when,window=d.value.clockWindow;
+ if(window?.endInclusive){
+  // A complete, selected civil range is a local Time argument, not two
+  // independent visits. Let each locale render the same two actual values.
+  const labels:Record<string,string>={};for(const l of getRegisteredSigLocalizations()){
+   const timing=registeredNativeClauseRendering(l)?.timing;
+   if(timing)labels[l.locale]=timing.unmeasuredClockWindow(window.start,window.end);
+  }
+  if(Object.keys(labels).length)return {...a,normalized:window.start+"–"+window.end,i18n:labels,authoredPhrase:true};
+ }
  // A procedural cap is a true Number per period, not a point with unit "1".
  // Selected Time and ordinary capped Repeat share the same wire argument.
  if(d.value.occurrenceCap)return {...a,quantity:undefined,occurrenceCap:d.value.occurrenceCap,authoredPhrase:true};

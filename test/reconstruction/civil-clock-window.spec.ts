@@ -31,4 +31,23 @@ describe("two authentic civil boundaries constrain a visit without inventing eit
   }}
   check(p);for(const w of carriers(p))for(const locale of ["en","th"] as const)check(parseSig(formatSig(copy(w),"long",{locale,realizationMode:"normalized"}),{locale}));
  });
+ it.each([["between 8-10 pm daily","between 8-10 pm",true],["8-10 AM","8-10 AM",false]] as const)("preserves the entire incomplete civil interval for review: %s",(phrase,clock,daily)=>{
+  const p=parseSig("Take 1 tablet "+phrase+".");
+  function actual(q:ReturnType<typeof parseSig>){for(const x of carriers(q)){const w=copy(x),m=importCanonicalCourse(w).stages[0].administrations[0];
+   expect(m.amounts?.[0].quantity).toMatchObject({value:1,unit:"tab"});expect(m.schedule?.recurrence?.clocks).toBeUndefined();expect(m.schedule?.recurrence?.clockWindow).toBeUndefined();
+   expect(m.provisionalSchedule?.code?.text?.toLowerCase()).toBe(clock.toLowerCase());
+   if(daily)expect(m.provisionalSchedule?.recurrence).toMatchObject({frequency:1,period:1,periodUnit:"d"});
+   expect(nextDueDoses(w,query)).toEqual([]);
+  }}actual(p);for(const x of carriers(p))for(const locale of ["en","th"] as const)actual(parseSig(formatSig(copy(x),"long",{locale,realizationMode:"normalized"}),{locale}));
+ });
+ it("keeps Friday on the incomplete negative interval, not as a whole-day exclusion or another administration",()=>{
+  const p=parseSig("Take 1 tablet at 8 am and 9 pm. Hold between 8-10 pm on Friday.");
+  function actual(q:ReturnType<typeof parseSig>){for(const x of carriers(q)){const w=copy(x),m=importCanonicalCourse(w).stages[0].administrations[0];
+    expect(m.amounts?.[0].quantity.value).toBe(1);expect(m.schedule?.recurrence?.clocks).toEqual(["08:00:00","21:00:00"]);
+    expect(m.conditionTarget).toMatchObject({allocationUnresolved:true,incompleteClockWindow:true,excludedWeekdays:["fri"]});
+    expect(m.conditionTarget?.clockWindow).toBeUndefined();expect(m.excludedWeekdays??[]).not.toContain("fri");
+    const friday="2027-01-01T00:00:00Z";expect(()=>nextDueDoses(w,{...query,from:friday,orderedAt:friday})).toThrowError(expect.objectContaining({code:"condition-allocation-unresolved"}));
+  }}actual(p);for(const x of carriers(p))for(const locale of ["en","th"] as const)actual(parseSig(formatSig(copy(x),"long",{locale,realizationMode:"normalized"}),{locale}));
+ });
+
 });
