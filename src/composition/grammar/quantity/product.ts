@@ -2,14 +2,16 @@ import {magnitude} from "./number-ports";
 import {contextualLengthWord} from "./product-length";
 import type {ParseOptions} from "../../../types";
 import {pharmaceuticalForm} from "../material/operand";
-import {selectedProduct} from "../action/nominal-theme";
+import {medicationNominal,selectedProduct} from "../action/nominal-theme";
 import {boundedPort,deriveBinary,deriveUnary,fromLeft,fromRight,literal,slot} from "../../bounded";
-import {is} from "../../kernel";
+import {is,isOneOf} from "../../kernel";
 import {flag,markedMeasure,measureComplementLayout,quantifiedNominal,type MeasureComplement} from "../action/certified-ports";
 import type {LocalNominal,Source} from "../action/terms";
 import {partitive,physical} from "./measurement";
 /** A medication form is the material of the measured noun. It contributes no amount
  * or route; the existing head must still license the original measured argument. */
+
+const stated=boundedPort<{form:boolean},LocalNominal>("material.stated-measure-noun",{form:flag});
 const complement=boundedPort<{form:boolean},LocalNominal>("material.measured-form-complement",{form:flag});
 const measure=boundedPort<MeasureComplement&{requiresForm:boolean},LocalNominal>("quantity.product-measure",{...measureComplementLayout,requiresForm:flag});
 function extent(first:Source,last:Source){const range={start:first.range.start,end:last.range.end};return {...first,last:last.last,range,text:first.input.slice(range.start,range.end)};}
@@ -26,11 +28,15 @@ export function measuredProducts(options?:ParseOptions){
   realize:(_f,n,u)=>physical(n.value,u.value)}),
  deriveUnary({id:"quantity.ordinary-product-measure",input:markedMeasure,out:measure,requires:[ordinary],assign:{...forward(fromLeft),requiresForm:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"quantity.complete-unqualified",input:markedMeasure,out:quantifiedNominal,assign:forward(fromLeft),selectedInputs:"left",realize:(_f,q)=>q.value}),
+ deriveUnary({id:"material.stated-pharmaceutical-form",input:pharmaceuticalForm,out:stated,assign:{form:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ // A registered drug noun can be counted; an ellipsis, dose reference or
+ // unknown text cannot on its own introduce a physical product.
+ deriveUnary({id:"material.stated-medication-noun",input:medicationNominal,out:stated,requires:[isOneOf(slot(medicationNominal,"concept"),"product","named-product")],assign:{form:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"material.appositive-form",input:pharmaceuticalForm,out:complement,assign:{form:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  ...[pharmaceuticalForm,selectedProduct].map(form=>deriveBinary({id:form===pharmaceuticalForm?"material.partitive-form":"material.partitive-medication-product",left:partitive,right:form,out:complement,assign:{form:literal(form===pharmaceuticalForm)},selectedInputs:"both",
   realize:(_f,p,n)=>({...n.value,source:extent(p.value,n.value.source)})})),
  deriveBinary({id:"quantity.measures-form",left:measure,right:complement,out:quantifiedNominal,excludes:{left:{requiresForm:true},right:{form:false}},assign:forward(fromLeft),selectedInputs:"both",
   realize:(_f,q,n)=>({...q.value,productForm:n.value,source:extent(q.value.source,n.value.source)})}),
- deriveBinary({id:"quantity.form-with-measure",left:pharmaceuticalForm,right:measure,out:quantifiedNominal,assign:forward(fromRight),selectedInputs:"both",
+ deriveBinary({id:"quantity.form-with-measure",left:stated,right:measure,out:quantifiedNominal,excludes:{left:{form:false},right:{requiresForm:true}},assign:forward(fromRight),selectedInputs:"both",
   realize:(_f,n,q)=>({...q.value,productForm:n.value,source:extent(n.value.source,q.value.source)})})]};
 }

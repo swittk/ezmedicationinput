@@ -43,8 +43,12 @@ export function quantityLicense(def:ClinicalAction["definition"]):"preparation"|
 export function bindSelectedQuantity(o:Open,n:LocalNominal,license:"medication"|"repeat"|"withholding"|"preparation"):ClinicalAction {
     const def=o.action.definition,prep=license==="preparation",repeat=license==="repeat",signed=license==="withholding";
     const role=prep && def.argumentParser==="mix-substance"?R.Theme:n.argument.role;
-    const part=discharge(o,n,role),selected=part.selected;
-    const action=n.productForm?discharge({...o,action:part.action},n.productForm,n.productForm.argument.role).action:part.action,frame=action.frame;
+    // A measured Theme is one argument, not an unqualified Theme beside a
+    // second copy of the same medicine. Keep its original noun and quantity.
+    const measuredTheme=role===R.Theme && n.productForm?.argument.role===R.Theme;
+    const operand=measuredTheme?{...n,argument:{...n.productForm!.argument,text:n.source.text,span:n.source.range,quantity:n.argument.quantity}}:n;
+    const part=discharge(o,operand,role),selected=part.selected;
+    const action=n.productForm&&!measuredTheme?discharge({...o,action:part.action},n.productForm,n.productForm.argument.role).action:part.action,frame=action.frame;
     const d:HpsgDoseFeature={...n.dose!,attachmentClass:prep||signed||repeat?"procedure":"administration",
       actionBinding:{frame,argument:selected,...(prep?{preparation:role===R.Theme?"theme" as const:"amount" as const}:{})}};
     let withholding:HpsgInstructionWithholdingDaughter|undefined=action.withholding;

@@ -33,6 +33,24 @@ describe("typed prepared product",()=>{
    expect(calculateTotalUnits({...e,dosage:d}).totalUnits).toBe(supply);
   });
  });
+ it.each(["ผสมยา 1 ซองกับน้ำ 120 มิลลิลิตร แล้วดื่มทันที","Mix the medication 1 sachet with 120 mL water then drink immediately","Mix 1 sachet of the medication with 120 mL water then drink immediately"])("one actual named Theme, one physical vehicle and one patient recipient: %s",s=>{
+  actual(s,d=>{
+   const row=importCanonicalCourse(d).stages.flatMap(v=>v.administrations).find(v=>v.amounts?.length)!;
+   const graph=row.syntax!.instructionGraph!,owner=graph.primaryOwnership!,binding=owner.dose!;
+   const prep=graph.actions[binding.actionIndex],theme=prep.args[binding.argumentIndex];
+   expect(prep.args.filter(a=>a.role==="theme")).toEqual([theme]);
+   expect(theme).toMatchObject({conceptId:"product",quantity:{value:1,unit:"sachet"}});
+   expect(prep.args.find(a=>a.conceptId==="water")).toMatchObject({role:"substance",relation:"with",quantity:{value:120,unit:"mL"}});
+   expect(graph.actions[owner.administrationActionIndex!].predicate.lemma).toBe("drink");
+   expect(calculateTotalUnits({...e,dosage:d})).toMatchObject({totalUnits:1,unit:"sachet"});
+  });
+ });
+ it.each(["Mix it 1 sachet then drink at noon","Mix medication 2 inches then drink at noon"])("a reference is not a stated ingredient and a generic medicine does not license a measured film length: %s",s=>{
+  const p=parseSig(s);for(const w of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)]){
+   expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).flatMap(r=>r.amounts??[])).toEqual([]);
+   expect(nextDueDoses(w,e)).toEqual([]);
+  }
+ });
  it("each consumer keeps its own product, vehicle and time across more than one original pair",()=>{
   actual("Mix 1 sachet with 30 mL of water and drink at noon. Mix 2 sachets with 45 mL water and drink at 22:00",d=>{
     const a=importCanonicalCourse(d).stages.flatMap(s=>s.administrations);
