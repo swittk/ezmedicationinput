@@ -475,6 +475,24 @@ function separateThaiRangeWord(tokens: LexToken[], index: number, input: string)
 /** Fold only the newly emitted numeric daughters. A fraction waits for its
  * clinical unit, so date-shaped slash runs keep their source boundaries. */
 function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: string): void {
+  // A platform cut can land inside the digits between two genuine
+  // clinical units ("เม็ด1|5 นาที"). Recover one complete numeral from
+  // its physical source, never from two whitespace-separated numbers.
+  const hi=result.length, last=result[hi-1], penultimate=result[hi-2];
+  if(last?.kind===LexKind.Number&&penultimate?.kind===LexKind.Number&&penultimate.sourceEnd===last.sourceStart&&
+     isClinicalNumericUnit(canonicalLocaleLexeme(token.lower)??normalizeUnit(token.lower))){
+    let lo=hi-1;
+    while(lo>0&&result[lo-1].kind===LexKind.Number&&result[lo-1].sourceEnd===result[lo].sourceStart)lo--;
+    const first=result[lo],left=result[lo-1];
+    if(left&&left.sourceEnd===first.sourceStart&&isClinicalNumericUnit(canonicalLocaleLexeme(left.lower)??normalizeUnit(left.lower))){
+      const digits=input.slice(first.sourceStart,last.sourceEnd),value=/^[0-9๐-๙]+$/u.test(digits)?medicationNumberValue(digits):undefined;
+      if(value!==undefined){
+        const combined=fragmentToken(first,input,first.sourceStart,last.sourceEnd,value);
+        const indices=new Set<number>();for(let j=lo;j<hi;j++)for(const ix of result[j].surfaceIndices)indices.add(ix);
+        combined.surfaceIndices=Array.from(indices);result.splice(lo,hi-lo,combined);
+      }
+    }
+  }
   result.push(token);
   const end = result.length;
   let start: number;
