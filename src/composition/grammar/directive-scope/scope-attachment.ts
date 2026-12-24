@@ -1,3 +1,4 @@
+import {coordinatedConsequents} from "./coordinated-consequent";
 import {offerInstruction} from "../procedure/certified-sequence";
 import {AdviceRelation,type TextRange} from "../../../types";
 import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
@@ -15,9 +16,10 @@ type Member=CompositionMember;
 type Role="medication"|"instruction"|"unmeasured-treatment"|"dose-reference"|"subset-reference";
 type Facet={role:Role};
 const roleDomain=oneOf("medication","instruction","unmeasured-treatment","dose-reference","subset-reference");
-const subject=boundedPort<Facet,Member>("directive-scope.eligible-owner",{role:roleDomain});
+const subject=boundedPort<Facet,Member>("directive-scope.eligible-owner",{role:roleDomain}),
+ scopedSubject=boundedPort<Facet,Member>("directive-scope.consequent",{role:roleDomain});
 export type Governed=Member&{readonly governingGuard:HpsgInstructionConditionDaughter};
-export const qualified=boundedPort<Facet,Governed>("directive-scope.governed-member",{role:roleDomain});
+export const qualified=boundedPort<Facet&{preposed:boolean},Governed>("directive-scope.governed-member",{role:roleDomain,preposed:oneOf(true,false)});
 /** An already selected original owner may expose this valence. This bridge
  * does not discover a medication in an arbitrary completed program. */
 export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role,reading?:(m:Member)=>Member){
@@ -40,12 +42,12 @@ const qualifiedAdvice=boundedPort<{},CompositionMember>("directive-scope.context
  * A caller may preserve an original agreement feature, but cannot supply
  * another predicate scanner, move the guard or inspect another reading. */
 export function guardAttachments<I extends object,O extends object,A,B>(subject:Port<I,A>,out:Port<O,B>,
- project:(side:typeof fromLeft)=>{readonly [K in keyof Required<O>]:ReturnType<typeof fromLeft>},
+ project:(side:typeof fromLeft,preposed:boolean)=>{readonly [K in keyof Required<O>]:ReturnType<typeof fromLeft>},
  apply:(f:O,v:A,g:HpsgInstructionConditionDaughter)=>B,id:string,clinical=true,eligible?:MemberRequirements<I>) {return [
  deriveBinary({id:id+".fronted",left:lead,right:subject,out,leftRequires:[is(slot(lead,"clinical"),clinical)],rightRequires:eligible,
-   assign:project(fromRight),selectedInputs:"both",realize:(f,g,m)=>apply(f,m.value,g.value)}),
+   assign:project(fromRight,true),selectedInputs:"both",realize:(f,g,m)=>apply(f,m.value,g.value)}),
  deriveBinary({id:id+".postposed",left:subject,right:localGuard,out,leftRequires:eligible,rightRequires:[is(slot(localGuard,"clinical"),clinical)],
-   assign:project(fromLeft),selectedInputs:"both",realize:(f,m,g)=>apply(f,m.value,g.value)})
+   assign:project(fromLeft,false),selectedInputs:"both",realize:(f,m,g)=>apply(f,m.value,g.value)})
 ];}
 export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRange}>,alternative:Port<{},TextRange>)=>[
  ...oppositeRules(alternative),
@@ -62,11 +64,13 @@ export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRa
    assign:{overt:literal(false),clinical:fromLeft("clinical")},realize:(_f,g)=>g.value}),
  deriveBinary({id:"directive-scope.overt-consequent",selectedInputs:"both",left:lead,right:consequentPort,out:lead,
    leftRequires:[is(slot(lead,"overt"),false)],assign:{overt:literal(true),clinical:fromLeft("clinical")},realize:(_f,g,m)=>({...g.value,consequentMarker:{kind:AdviceRelation.Then,sourceRange:m.value.range}})}),
- ...guardAttachments(subject,qualified,side=>({role:side("role")}),(f,m,g)=>realizeScope(m,g,f.role),"directive-scope"),
+ deriveUnary({id:"directive-scope.single-consequent",input:subject,out:scopedSubject,assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,m)=>m.value}),
+ ...coordinatedConsequents(subject,scopedSubject),
+ ...guardAttachments(scopedSubject,qualified,(side,preposed)=>({role:side("role"),preposed:literal(preposed)}),(f,m,g)=>realizeScope(m,g,f.role),"directive-scope"),
  // An authored contextual predicate (e.g. "if affected") can scope a
  // genuine instruction. No diagnosis, medication eligibility or opposite
  // ELSE branch may be produced by that non-evaluable observation.
- ...guardAttachments(subject,qualifiedAdvice,()=>({}),(_f,m,g)=>realizeScope(m,g,"instruction"),"directive-scope.context-advice",false,[is(slot(subject,"role"),"instruction")]),
+ ...guardAttachments(scopedSubject,qualifiedAdvice,()=>({}),(_f,m,g)=>realizeScope(m,g,"instruction"),"directive-scope.context-advice",false,[is(slot(scopedSubject,"role"),"instruction")]),
  offerInstruction(qualifiedAdvice),publishMember(qualifiedAdvice),
  // A guard refines the admitted subject. Guarding a measured prescription
  // does not turn it into a warning; guarding a warning does not make it a dose.

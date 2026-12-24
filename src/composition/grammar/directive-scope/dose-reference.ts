@@ -9,6 +9,7 @@ import {discharge} from "../action/discharge";
 import {positiveMeasuredTerm} from "../program/completion";
 import {sharedPrescription,type SharedPrescription,type PrescriptionModifier} from "../program/shared-prescription";
 import {clinicalSourceRegion} from "../program/source-region";
+import {instructionExterior,overtInstructionBoundary} from "../coordination/overt-command";
 import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
 import {scopeHolder,qualified} from "./scope-attachment";
 import {instructionMember} from "./publication";
@@ -52,7 +53,7 @@ export function signedTarget(a:ClinicalAction,target:NonNullable<SignedAction["t
 /** A selected medication-dose noun realizes the intrinsic Withhold argument.
  * The unresolved instruction is not a medicine, nor a reason to look backward
  * over a whole chart for an arbitrary matching nominal or administration. */
-export function doseReferenceRules(){return [...doseSlotNominalRules,
+export function doseReferenceRules(){return [overtInstructionBoundary,...doseSlotNominalRules,
  deriveUnary({id:"directive-reference.positioned-dose",input:positionedDose,out:doseObject,assign:{extent:literal("selected"),positionOpen:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  // An intrinsic Withhold can carry its own dose argument. A finite
  // suspension predicate with a physical default has an unsatisfied
@@ -98,8 +99,12 @@ export function doseReferenceRules(){return [...doseSlotNominalRules,
  // An open measured/positioned reference (including an arbitrary-length
  // original Amount) closes at its genuine sentence or enclosure end.
  ...(["dose-reference","subset-reference"] as const).map(role=>deriveUnary({id:"directive-reference.complete/"+role,input:qualified,out:completedReference,
-  requires:[is(slot(qualified,"role"),role)],...(role==="subset-reference"?{fromRegion:clinicalSourceRegion.suffix}:{}),
+  requires:[is(slot(qualified,"role"),role),...(role==="subset-reference"?[is(slot(qualified,"preposed"),true)]:[])],...(role==="subset-reference"?{fromRegion:clinicalSourceRegion.suffix}:{}),
   assign:{},selectedInputs:"left",realize:(_f,h)=>({member:h.value,selective:role==="subset-reference"})})),
+ // A postposed predicate can close before the next independently authored
+ // command. A fronted predicate instead scopes its coordinated consequent.
+ deriveUnary({id:"directive-reference.postposed-before-next",input:qualified,out:completedReference,fromRegion:instructionExterior.suffix,
+  requires:[is(slot(qualified,"role"),"subset-reference"),is(slot(qualified,"preposed"),false)],assign:{},selectedInputs:"left",realize:(_f,h)=>({member:h.value,selective:true})}),
  deriveUnary({id:"directive-reference.single-source-antecedent",input:positiveMeasuredTerm,out:sharedPrescription,
   requires:[is(slot(positiveMeasuredTerm,"qualified"),false),is(slot(positiveMeasuredTerm,"plural"),false)],assign:{plural:literal(false)},selectedInputs:"left",
   realize:(_f,a)=>({realize:r=>{const p=a.value;if(!r)return p;

@@ -1,3 +1,4 @@
+import {originalConditionalBoundary} from "../coordination/overt-command";
 import {unresolvedWording} from "../program/residual";
 import {nominalDeterminer} from "../nominal/determiner";
 import {unclassifiedWords} from "../nominal/source";
@@ -33,6 +34,9 @@ export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>(
  * authenticated original predicate occurrence. Code, wording, span and
  * observation payload can be recovered only from the selected daughters. */
 function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<LexicalFindingFacet,Finding>>,consequentPort:ReturnType<typeof registeredGuardHeads>["consequentPort"]) {return [
+  // The same overt governor can mark the exterior of a preceding local
+  // term; its own condition and consequent still require full derivations.
+  deriveUnary({id:"directive-scope.original-conditional-boundary",input:conditionLeadPort,out:originalConditionalBoundary,assign:{},selectedInputs:"none",realize:()=>undefined}),
   // A genuine conditional governor with an unclassified complement remains
   // attached to its original administration but never licenses a predicate.
   deriveBinary({id:"directive-scope.unresolved-conditional-wording",left:conditionLeadPort,right:unclassifiedWords,out:unresolvedWording,

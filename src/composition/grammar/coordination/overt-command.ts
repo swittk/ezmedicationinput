@@ -1,5 +1,5 @@
 import {boundedPort,deriveUnary,deriveBinary,slot} from "../../bounded";
-import {is} from "../../kernel";
+import {is,isOneOf} from "../../kernel";
 import {lexicalMeasuredHead} from "../action/certified-ports";
 import {connectivePort} from "../program/markers";
 import {punctuationPort} from "../program/terminal";
@@ -10,10 +10,19 @@ import {clinicalSourceRegion} from "../program/source-region";
 export const overtNextMedicationPort=boundedPort<{},undefined>("coordinate.overt-next-medication",{});
 export const overtNextMedication=deriveBinary({id:"coordinate.overt-medication-boundary",left:connectivePort,right:lexicalMeasuredHead,out:overtNextMedicationPort,
  rightRequires:[is(slot(lexicalMeasuredHead,"use"),"medication")],assign:{},selectedInputs:"none",realize:()=>undefined});
+// A local directive can finish immediately before another overt finite
+// command. This is an exterior source witness only: a bare predicate cannot
+// complete the following instruction, nor donate its missing arguments.
+const nextInstruction=boundedPort<{},undefined>("coordinate.overt-next-instruction",{});
+export const overtInstructionBoundary=deriveBinary({id:"coordinate.overt-instruction-boundary",left:connectivePort,right:lexicalMeasuredHead,out:nextInstruction,
+ leftRequires:[isOneOf(slot(connectivePort,"kind"),"and","then")],rightRequires:[isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable","intrinsic")],
+ assign:{},selectedInputs:"none",realize:()=>undefined});
+export const instructionExterior=clinicalSourceRegion.withEnds(nextInstruction);
 // A genuine withholding predicate can begin a following target instruction.
 // A cue (with or without its punctuation) never certifies a reference or dose.
+export const originalConditionalBoundary=boundedPort<{},undefined>("coordinate.original-condition-boundary",{});
 const withholding=boundedPort<{},undefined>("directive-reference.exterior-head",{}),withholdingBoundary=boundedPort<{},undefined>("directive-reference.exterior-mark",{});
 export const overtWithholdingRules=[deriveUnary({id:"directive-reference.exterior-head",input:lexicalMeasuredHead,out:withholding,requires:[is(slot(lexicalMeasuredHead,"use"),"withholding")],assign:{},selectedInputs:"none",realize:()=>undefined}),
  deriveUnary({id:"directive-reference.unmarked-source",input:withholding,out:withholdingBoundary,assign:{},selectedInputs:"none",realize:()=>undefined}),
  deriveBinary({id:"directive-reference.punctuated-source",left:punctuationPort,right:withholding,out:withholdingBoundary,assign:{},selectedInputs:"none",realize:()=>undefined})];
-export const overtCommandRegion=clinicalSourceRegion.withEnds(overtNextMedicationPort,withholdingBoundary);
+export const overtCommandRegion=clinicalSourceRegion.withEnds(overtNextMedicationPort,withholdingBoundary,originalConditionalBoundary);

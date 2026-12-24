@@ -22,7 +22,9 @@ export function withBoundWithholding(restricted:CompositionMember,warning:Compos
  const syn=restricted.synsem,mv=syn.valence;
  return {...restricted,key:[...keyParts(restricted.key),frame,scope.condition.predicateDaughter!],
    sourceRange:{start:Math.min(restricted.sourceRange.start,warning.sourceRange.start),end:Math.max(restricted.sourceRange.end,warning.sourceRange.end)},
-   synsem:{...syn,valence:{...mv,instructionActions:[...mv.instructionActions??[],frame],
+   synsem:{...syn,valence:{...mv,instructionActions:[...mv.instructionActions??[],...v.instructionActions!],
+     ...(v.instructionConditionAntecedents?.length?{instructionConditionAntecedents:[...mv.instructionConditionAntecedents??[],...v.instructionConditionAntecedents]}:{}),
+     ...(v.instructionCoordinations?.length?{instructionCoordinations:[...mv.instructionCoordinations??[],...v.instructionCoordinations]}:{}),
      instructionDirectives:[...mv.instructionDirectives??[],...v.instructionDirectives!],
      instructionWithholding:[...mv.instructionWithholding??[],...v.instructionWithholding!]},
     cont:{...syn.cont,scopedAdministrations:[...syn.cont.scopedAdministrations??[],{...scope,condition:{...scope.condition,boundWithholdingActions:[frame]}}]}}};

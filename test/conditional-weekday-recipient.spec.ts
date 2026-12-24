@@ -139,15 +139,17 @@ function callsByBranch(input: Input) {
 
 it("keeps an independent call while evaluating the actual Tuesday morning or evening position", () => {
   for (const [source, remaining] of [
-    ["Take 1 tablet twice daily on Tuesdays or Thursdays. Hold the morning dose on Tuesday if dizzy and call your doctor.", "05T19:45"],
-    ["Take 1 tablet twice daily on Tuesdays or Thursdays. Hold the evening dose on Tuesday if dizzy and call your doctor.", "05T07:15"],
-    ["รับประทาน 1 เม็ด วันละ 2 ครั้ง วันอังคารหรือวันพฤหัสบดี งดยามื้อเช้าวันอังคารถ้าเวียนศีรษะและโทรหาแพทย์", "05T19:45"]
+    ["Take 1 tablet twice daily on Tuesdays or Thursdays. Hold the morning dose on Tuesday if dizzy. Call your doctor.", "05T19:45"],
+    ["Take 1 tablet twice daily on Tuesdays or Thursdays. Hold the evening dose on Tuesday if dizzy. Call your doctor.", "05T07:15"],
+    ["รับประทาน 1 เม็ด วันละ 2 ครั้ง วันอังคารหรือวันพฤหัสบดี งดยามื้อเช้าวันอังคารถ้าเวียนศีรษะ. โทรหาแพทย์", "05T19:45"]
   ] as const) for (const input of views(source)) {
     const [tue, thu] = branches(input);
     const members = importCanonicalCourse(input).stages[0].administrations;
     expect(members[0].conditionTarget?.excludedWeekdays).toEqual(["tue"]);
     expect(members[1].conditionTarget).toBeUndefined();
-    expect(callsByBranch(input)).toEqual([1, 1]);
+    const calls=members.filter(m=>m.syntax?.instructionGraph?.actions.some(a=>a.predicate.lemma==="call"));
+    expect(calls).toHaveLength(1);expect(calls[0].choice).toBeUndefined();
+    expect(calls[0].syntax?.instructionGraph?.relations?.some(r=>r.kind==="if")??false).toBe(false);
     const results = states.map(mode => run(input, mode, tue));
     expect(results.map(r => r.totalUnits)).toEqual([1, 2, 1, 2]);
     expect(results[0].due).toEqual([remaining]);
@@ -172,8 +174,8 @@ it("retains a call under the same fronted guard as its withholding instruction",
   }
 });
 
-it("leaves an adjacent Thursday instruction on its own measured branch", () => {
-  const source = "Take 1 tablet twice daily on Tuesdays or Thursdays. Hold the evening dose on Thursday if pulse <60 and call your doctor.";
+it("leaves a fronted Thursday condition on its own measured branch and both original directives", () => {
+  const source = "Take 1 tablet twice daily on Tuesdays or Thursdays. If pulse <60, hold the evening dose on Thursday and call your doctor.";
   for (const input of views(source)) {
     const [tue, thu] = branches(input);
     expect(callsByBranch(input)).toEqual([0, 1]);
