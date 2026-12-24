@@ -7,7 +7,7 @@ import type {ClinicalAction} from "./terms";
  * an actual governed non-drug material, not an unidentified medication. */
 export function selectedQuantityFreeCare(a:ClinicalAction): boolean {
   if(!affirmativeProcedure(a.frame,a.definition) || a.directive.frame!==a.frame ||
-     a.directive.dependent || a.directive.activityForm==="nonfinite" || a.definition.semanticClass==="repeat" ||
+     a.directive.dependent || a.directive.activityForm==="nonfinite" || (a.definition.semanticClass==="repeat"&&!a.procedureObject) ||
      a.amount || a.repeatAmount || a.withholding && !a.withholding.requiresNegation)return false;
   if(a.procedureObject||procedureWithoutSelectedDose(a.frame,a.definition))return true;
   return !!a.site && a.site.actionOwner===a.frame && a.frame.args.some(arg=>arg.role===R.Site) ||

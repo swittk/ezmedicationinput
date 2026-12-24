@@ -1,3 +1,4 @@
+import {appendProcedureArguments} from "../procedure/local-time";
 import type {HpsgPrnFeature,HpsgInstructionDirective} from "../../../hpsg/signature";
 import {AdviceArgumentRole,type AdviceArgument,type TextRange,type PrnReasonLookupRequest} from "../../../types";
 import {defaultSymptomForWording} from "../../../symptom-terminology";
@@ -46,6 +47,11 @@ export function realizeIndication(first:Indication):HpsgPrnFeature{
  * envelope without changing the amount, method, preparations or owner. */
 export function withSelectedIndication(m:CompositionMember,i:Indication|undefined):CompositionMember{
  if(!i)return m;
+ const local=m.selectedAction,v=m.synsem.valence;
+ if(local?.head&&v.instructionOnlyActions&&v.instructionOnlyActions===v.instructionActions){
+   const range={start:Math.min(m.sourceRange.start,i.range.start),end:Math.max(m.sourceRange.end,i.range.end)};
+   return appendProcedureArguments(m,local,[localIndicationArgument(i,local.head.source.input)],range);
+ }
  return {...m,key:[...keyParts(m.key),i],sourceRange:{start:Math.min(m.sourceRange.start,i.range.start),end:Math.max(m.sourceRange.end,i.range.end)},
    synsem:{...m.synsem,valence:{...m.synsem.valence,prn:realizeIndication(i),...(i.adjustment?{
     patientInstruction:{text:i.adjustment.frame.sourceText,sourceRange:i.adjustment.frame.span,selectedBy:i.adjustment.head},

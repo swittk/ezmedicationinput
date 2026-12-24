@@ -58,9 +58,10 @@ const verbalNeed=boundedPort<{},Indication>("indication.verbal-local-need",{});
 const embedded=deriveBinary({id:"indication.verbal-finding",left:verbalSuffix,right:nominalFinding,out:verbalNeed,assign:{},selectedInputs:"both",
  realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},finding:r.value})});
 const unsigned=is(slot(actionSlots,"use"),"medication"),open=is(slot(actionSlots,"selectedIndication"),false);
-function attachRight<I extends object>(p:Port<I,Indication>,id:string,verbal=false){return deriveBinary({id,left:actionSlots,right:p,out:actionSlots,selectedInputs:"both",
+const nondosing=[is(slot(actionSlots,"use"),"none"),is(slot(actionSlots,"guard"),"care"),is(slot(actionSlots,"selectedAmount"),false),open];
+function attachRight<I extends object>(p:Port<I,Indication>,id:string,verbal=false,care=false){return deriveBinary({id,left:actionSlots,right:p,out:actionSlots,selectedInputs:"both",
  leftRequires:verbal?[unsigned,open,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedSite"),false),
-   is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"explicitRoute"),false)]:[unsigned,open],
+   is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"explicitRoute"),false)]:care?nondosing:[unsigned,open],
  assign:{...forwardSlots(),selectedIndication:literal(true),...(verbal?{negative:literal("none")}:{})},
  realize:(_f,a,r)=>({...a.value,indication:r.value})});}
 // A comma may close a preposed modifier; it cannot make an indication
@@ -71,9 +72,9 @@ const local=[
  deriveUnary({id:"indication.frontable-operand",input:completed,out:beforeAction,requires:[frontable],assign:{},selectedInputs:"left",realize:(_f,i)=>i.value}),
  deriveBinary({id:"indication.comma-closes-preposed-operand",left:completed,right:punctuationPort,out:beforeAction,
   leftRequires:[frontable],rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,i)=>i.value}),
- attachRight(completed,"indication.postposed"),attachRight(verbalNeed,"indication.medication-verbal-complement",true),
- deriveBinary({id:"indication.fronted",selectedInputs:"both",left:beforeAction,right:actionSlots,out:actionSlots,rightRequires:[unsigned,open],
-   assign:{...forwardSlots(fromRight),negative:literal("none"),selectedIndication:literal(true)},realize:(_f,r,a)=>({...a.value,indication:r.value})})
+ attachRight(completed,"indication.postposed"),attachRight(completed,"indication.postposed-care",false,true),attachRight(verbalNeed,"indication.medication-verbal-complement",true),
+ ...[false,true].map(care=>deriveBinary({id:care?"indication.fronted-care":"indication.fronted",selectedInputs:"both",left:beforeAction,right:actionSlots,out:actionSlots,rightRequires:care?nondosing:[unsigned,open],
+   assign:{...forwardSlots(fromRight),negative:literal("none"),selectedIndication:literal(true)},realize:(_f,r,a)=>({...a.value,indication:r.value})}))
 ];
 const baseIndication:GrammarFamily={lexicalPorts:[...observationGrammar.lexicalPorts,marker,forMarker,verbalSuffix,adjustmentBasis,...onsetSources],phraseRules:[
  ...observationGrammar.phraseRules,
