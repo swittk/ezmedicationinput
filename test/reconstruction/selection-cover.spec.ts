@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
-import {sourceAtoms,observedScalar} from "../../src/composition/shape";
-import {selectionCover,compileCoverTest,type CoverResult} from "../../src/composition/kernel/selection-cover";
+import {sourceAtoms,observedScalar,oneOf,original} from "../../src/composition/shape";
+import {selectionCover,compileCoverTest,compileCategoricalPairs,type CoverResult} from "../../src/composition/kernel/selection-cover";
 it("requires positive incidence for containment and disjointness; other coded values and missing selections stay unresolved",()=>{
  const d=observedScalar("string",true),layout={key:d};
  const t=selectionCover([["a",{partition:"p",members:["L"],exclusive:"u"}],["b",{partition:"p",members:["R"],exclusive:"u"}],["ab",{partition:"p",members:["L","R"],exclusive:"u"}],
@@ -29,4 +29,18 @@ it("intersects only specified qualifications; an absent member key cannot assert
  for(const [s,k,r,w] of [["left","X","X","contains"],["left","X","Y","disjoint"],["left",null,"X","unresolved"],["right",null,"X","disjoint"],["left","X",null,"contains"]] as const)
    expect(modes.filter((_,i)=>tests[i].accept(issued(s,k),issued("left",r)))).toEqual([w]);
  expect(()=>compileCoverTest(layout,layout,{table,member:"site",selector:"site",qualifiers:[["kind","site"]],result:"contains"})).toThrow(/qualifier/);
+});
+
+it("filters only original registered categorical pairs, without reinterpreting homographs or raw strings as witnessed codes",()=>{
+ const d=observedScalar("string",true),other=observedScalar("string"),kind=oneOf("L","R");
+ const rows:[string,string][]=[["urn:a|x","R"],["urn:b|x","L"]];
+ const t=compileCategoricalPairs({key:d},{side:kind},{left:"key",right:"side",rows});
+ const alien=compileCategoricalPairs({key:other},{side:kind},{left:"key",right:"side",rows});
+ rows.push(["urn:a|x","L"]);const issue=sourceAtoms();
+ const a=issue({key:d},{key:"urn:a|x"},{source:{},start:0,end:1}),b=issue({key:d},{key:"urn:b|x"},{source:{},start:1,end:2});
+ expect(t.accept(a,{side:"R"})).toBe(true);expect(t.accept(a,{side:"L"})).toBe(false);
+ expect(t.accept(b,{side:"R"})).toBe(false);expect(t.accept({key:"urn:a|x"},{side:"R"})).toBe(false);
+ expect(t.accept({key:null},{side:"R"})).toBe(false);expect(alien.accept(a,{side:"R"})).toBe(false);
+ expect(()=>compileCategoricalPairs({key:original()},{side:kind},{left:"key",right:"side",rows})).toThrow();
+ expect(()=>compileCategoricalPairs({key:d},{side:kind},{left:"key",right:"side",rows:[["urn:a|x","unknown"]]})).toThrow();
 });
