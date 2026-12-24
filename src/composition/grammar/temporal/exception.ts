@@ -21,6 +21,9 @@ export const fencedCalendarOperands=boundedPort<{kind:TimingAtom},TimeValue>("ca
 /** An uncounted universal day is the domain of an Except phrase. It
  * supplies the customary daily cadence only if the prescription has no
  * own cadence; it never replaces an independently authored visit count. */
+/** The actual selected weekday set may supply a relative week-domain. A
+ * civil date, an exclusion and a multi-week stride are not such evidence. */
+export const namedWeekDomain=boundedPort<{cadence:boolean},TimeValue>("calendar.named-week-domain",{cadence:oneOf(false,true)});
 export const universalCivilDay=boundedPort<{},TimeValue>("calendar.universal-civil-day",{});
 type Subtraction={governor:Source;domain?:TimeValue};
 const subtraction=boundedPort<{},Subtraction>("calendar.subtract-members",{});

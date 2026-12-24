@@ -1,4 +1,5 @@
 import {geometryDomain,civilHours,daypartClockRules,refinedCivilClock,type Geometry} from "./clock-domain";
+import {complementSources,otherDayNounRules,contrastRules} from "../coordination/weekday-contrast";
 import {originalMeridiemClock} from "./clock-meridiem";
 import {isCivilFrequencyUnit} from "./values";
 import {abbreviationCode,abbreviationFacet,corroboratedCadence} from "./cadence-gloss";
@@ -162,8 +163,8 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
   ...(["weekday","date-event"] as const).map(kind=>deriveUnary({id:"calendar.restrictable/"+kind,input:certifiedTimePort,out:calendarOperands,requires:[is(slot(certifiedTimePort,"kind"),kind)],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,d)=>d.value})),
 ]};
 const temporalBase:GrammarFamily={
- lexicalPorts:[originalMeridiemClock,adjustmentHead,inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...daypartClockRules(located),...measuredClockRules(position),...orderOriginRules(certifiedTimePort),...eventBoundRules(certifiedTimePort,governors[1].port,simplePositions),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...adjustmentRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
+ lexicalPorts:[...complementSources,originalMeridiemClock,adjustmentHead,inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
+ phraseRules:[...otherDayNounRules(unitSource.port,governors[2].port),...contrastRules,...daypartClockRules(located),...measuredClockRules(position),...orderOriginRules(certifiedTimePort),...eventBoundRules(certifiedTimePort,governors[1].port,simplePositions),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...adjustmentRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
   deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   ...([true,false] as const).map(named=>deriveUnary({id:named?"time.intrinsic-event":"time.intrinsic-unspecified-meal",input:bareEvent,out:position,
    requires:[is(slot(bareEvent,"immediate"),false),named?is(slot(bareEvent,"meal"),"none"):isOneOf(slot(bareEvent,"meal"),"before","after","with")],

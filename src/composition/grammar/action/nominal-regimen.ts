@@ -1,3 +1,4 @@
+import {otherDays,relativeDayArm} from "../coordination/weekday-contrast";
 import {bindBareCourse} from "../temporal/bare-course";
 import {formOnset} from "./form-obligation";
 import {AdviceArgumentRole} from "../../../types";
@@ -81,6 +82,9 @@ const emptyTime=is(slot(nominal,"timeAuthority"),"external-member"),emptyNeed=is
 const first=(owner:typeof fromLeft,t:typeof fromLeft)=>({...forward(owner),...roleEquations(t),timeAuthority:literal("open-action"),fringe:literal(false),singularImmediate:t("singularImmediate")});
 const preservedNeed=(s:typeof fromLeft)=>({...forward(s),need:literal(true),fringe:literal(true)});
 export const nominalRegimens=[
+ deriveBinary({id:"calendar.prescription-needing-other-days",left:nominal,right:otherDays,out:relativeDayArm,
+  leftRequires:[is(slot(nominal,"form"),"prescribed"),emptyNeed,is(slot(nominal,"calendar"),false)],assign:{},selectedInputs:"both",
+  realize:(_f,n,r)=>({member:publish(n.value),ref:r.value,start:n.start,end:r.end})}),
  openDoseForm,quantityRole("presentation",[is(slot(bareMeasure,"presentation"),true)],"prescribed"),
  quantityRole("physical",[is(slot(bareMeasure,"presentation"),false),isOneOf(slot(bareMeasure,"dimension"),"mass","volume","biologic-activity","weight-adjusted-active")],"prescribed"),
  quantityRole("needs-route",[is(slot(bareMeasure,"presentation"),false),is(slot(bareMeasure,"dimension"),"administration-unit")],"route-only"),

@@ -1,0 +1,68 @@
+import type {UnitBasis} from "../temporal/treatment-cycle";
+import {selectedUnion,type TimingAtom} from "../temporal/intersection";
+import {CALENDAR_COMPLEMENT_DAY_MODIFIERS,CALENDAR_COMPLEMENT_DETERMINERS} from "../../../hpsg/lexical-classes";
+import {AdviceArgumentRole,FhirDayOfWeek,FhirPeriodUnit} from "../../../types";
+import type {CompositionMember,ControlMarker} from "../../domain";
+import {occurrenceSource} from "../../domain";
+import {boundedPort,deriveBinary,deriveUnary,declaredLexical,lexRead,literal,fromLeft,oneOf,slot} from "../../bounded";
+import {is,isOneOf,type Port} from "../../kernel";
+import {calendarOperands,fencedCalendarOperands,namedWeekDomain} from "../temporal/exception";
+import {type TimeValue,TimeSlot} from "../temporal/values";
+import {realizeOwnedTime} from "../temporal/owned-time";
+import {wordTable} from "../temporal/word-ports";
+import {listConnector} from "../program/list-connector";
+import {clinicalSourceRegion} from "../program/source-region";
+import {positiveLocalTerm,selectedMember} from "../program/completion";
+import {actionSlots,completedOrdinaryAmount} from "../action/certified-ports";
+import {publishActionMember} from "../action/member";
+import type {Source} from "../action/terms";
+import {materialize} from "./realization";
+import {overtCommandRegion} from "./overt-command";
+const original=(id:string,terms:ReadonlySet<string>)=>boundedPort<{},Source>(id,{},declaredLexical(wordTable([...terms],s=>s),{},lexRead("source"),{source:"occurrence"}));
+const other=original("calendar.original-reference-modifier",CALENDAR_COMPLEMENT_DAY_MODIFIERS);
+const det=original("calendar.original-reference-determiner",CALENDAR_COMPLEMENT_DETERMINERS);
+export const complementSources=[other,det];
+const markedDay=boundedPort<{},Source>("calendar.contrastive-noun",{}),determined=boundedPort<{},Source>("calendar.determined-contrastive-noun",{});
+export const otherDays=boundedPort<{},Source>("calendar.other-weekdays",{});
+function join(a:Source,b:Source):Source{const range={start:a.range.start,end:b.range.end};return {...a,last:b.last,range,text:a.input.slice(range.start,range.end)};}
+export function otherDayNounRules(unit:Port<{original:true;basis:UnitBasis;interval:boolean;implicitSingle:boolean;civilDay:boolean},{unit:FhirPeriodUnit;source:Source}>,governor:Port<{readonly kind:TimingAtom},Source>){return [
+ deriveBinary({id:"calendar.other-day-modifier-before",left:other,right:unit,out:markedDay,rightRequires:[is(slot(unit,"civilDay"),true)],assign:{},selectedInputs:"both",realize:(_f,m,d)=>join(m.value,d.value.source)}),
+ deriveBinary({id:"calendar.other-day-modifier-after",left:unit,right:other,out:markedDay,leftRequires:[is(slot(unit,"civilDay"),true)],assign:{},selectedInputs:"both",realize:(_f,d,m)=>join(d.value.source,m.value)}),
+ deriveUnary({id:"calendar.unmarked-contrastive-day",input:markedDay,out:determined,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"calendar.determined-contrastive-day",left:det,right:markedDay,out:determined,assign:{},selectedInputs:"both",realize:(_f,a,n)=>join(a.value,n.value)}),
+ deriveUnary({id:"calendar.bare-day-reference",input:determined,out:otherDays,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"calendar.located-day-reference",left:governor,right:determined,out:otherDays,assign:{},selectedInputs:"both",realize:(_f,p,n)=>join(p.value,n.value)})
+];}
+interface Arm {member:CompositionMember;ref:Source;start:number;end:number}
+export const relativeDayArm=boundedPort<{},Arm>("calendar.unbound-measured-reference",{});
+type Qualified={marker:ControlMarker;arm:Arm};
+const linked=boundedPort<{},Qualified>("calendar.conjoined-reference",{});
+const partition=boundedPort<{cadence:boolean},{days:TimeValue;arm:Arm;marker:ControlMarker;dayEnd:number}>("calendar.named-contrast",{cadence:oneOf(false,true)});
+const wk=[FhirDayOfWeek.Monday,FhirDayOfWeek.Tuesday,FhirDayOfWeek.Wednesday,FhirDayOfWeek.Thursday,FhirDayOfWeek.Friday,FhirDayOfWeek.Saturday,FhirDayOfWeek.Sunday];
+function remainder(ref:Source,named:TimeValue):TimeValue{
+ const given=named.schedule.dayOfWeek!,rest=wk.filter(d=>given.indexOf(d)<0),range=ref.range;
+ // The complement of the complete week must never turn into a free daily
+ // schedule. An empty positive set is represented by excluding all actual
+ // named weekdays from the underlying civil-day domain.
+ const schedule=rest.length?{dayOfWeek:rest,sourceRanges:[range]}:{sourceRanges:[range]};
+ return {range,lexicalSource:ref,schedule,...(!rest.length?{calendarRestriction:{excludedWeekdays:wk,localRanges:[range],evidence:[{rule:"calendar.empty-remaining-week",kind:"calendar-exclusion" as const,ranges:[range]}]}}:{}),slots:TimeSlot.Calendar,origins:[ref.first,...named.origins],daughters:[{value:schedule,sourceRange:range,
+   argument:{role:AdviceArgumentRole.Time,span:range,text:ref.text}}]};
+}
+const suffix=overtCommandRegion.suffix;
+export const contrastRules=[
+ ...[calendarOperands,fencedCalendarOperands].map(p=>deriveUnary({id:"calendar.week-domain/"+p.id,input:p,out:namedWeekDomain,
+  requires:[is(slot(p,"kind"),"weekday")],assign:{cadence:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value})),
+ deriveBinary({id:"calendar.conjoined-day-reference",left:listConnector,right:relativeDayArm,out:linked,fromRegion:suffix,leftRequires:[is(slot(listConnector,"op"),"and")],assign:{},selectedInputs:"both",realize:(_f,c,a)=>({marker:c.value,arm:a.value})}),
+ // Named weekdays and the dependent other-days reference are grammatical
+ // daughters. No selected program or lexical history is searched.
+ deriveBinary({id:"calendar.antecedent-other-days",left:namedWeekDomain,right:linked,out:partition,fromRegion:suffix,assign:{cadence:fromLeft("cadence")},selectedInputs:"both",realize:(_f,d,r)=>({...r.value,days:d.value,dayEnd:d.end})}),
+ deriveBinary({id:"calendar.bind-contrasted-prescriptions",left:actionSlots,right:partition,out:positiveLocalTerm,fromRegion:clinicalSourceRegion.through,
+  leftRequires:[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"calendar"),false),is(slot(actionSlots,"exclusion"),false)],
+  excludes:{left:{cadence:true},right:{cadence:true}},
+  assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,l,r)=>{
+   const {days,arm,marker,dayEnd}=r.value,right=arm.member,rest=remainder(arm.ref,days);
+   const a=publishActionMember({...l.value,standingTime:l.value.standingTime?selectedUnion(l.value.standingTime,days):days});
+   const b=realizeOwnedTime(right,rest,occurrenceSource(right.administration!),"administration",{...(rest.calendarRestriction&&!right.synsem.head.schedule?{frequency:1,period:1,periodUnit:FhirPeriodUnit.Day}:{}),...right.synsem.head.schedule,...rest.schedule});
+   return materialize({expr:{left:selectedMember({start:l.start,end:dayEnd,value:a}),right:selectedMember({start:arm.start,end:arm.end,value:b}),marker}});
+  }})
+];

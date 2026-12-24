@@ -1,4 +1,5 @@
 import {refinedCivilClock,type Geometry} from "./clock-domain";
+import {namedWeekDomain} from "./exception";
 import {localizedFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,literal,oneOf,slot,lexRead,fromLeft,fromRight,lexCase,lexConst,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
@@ -19,6 +20,7 @@ import {buildPeriodScheduleFeature} from "../../../hpsg/timing-lexicon";
 import type {UnitBasis} from "./treatment-cycle";
 type Orig={readonly original:true};
 const cyclicEvent=boundedPort<{nonunitStride:boolean;sort:"event"|"clock"},TimeValue>("time.civil-event-recurrence",{nonunitStride:oneOf(true,false),sort:oneOf("event","clock")});
+const recurringWeek=boundedPort<{nonunitStride:boolean},TimeValue>("time.recurrent-named-week",{nonunitStride:oneOf(true,false)});
 const part=boundedPort<{},TimeValue>("calendar.week-range-open",{}),days=boundedPort<{named:boolean},TimeValue>("calendar.week-members",{named:oneOf(true,false)});
 function through(a:Source,b:Source):Source{
  const input=a.input,range={start:a.range.start,end:b.range.end};
@@ -107,9 +109,11 @@ export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,posi
     assign:{named:literal(true)},selectedInputs:"both",realize:(_f,a,b)=>selected(through(a.value.lexicalSource!,b.value.lexicalSource!),
       {dayOfWeek:expandDayMeaningRange(a.value.schedule.dayOfWeek![0],b.value.schedule.dayOfWeek![0])})}),
    deriveUnary({id:"calendar.week-positions",input:days,out:position,assign:{kind:literal("weekday"),governor:literal("weekday"),geometry:literal(null)},selectedInputs:"left",realize:(_f,d)=>d.value}),
-   ...[true,false].map(named=>deriveBinary({id:"time.civil-week-recurrence/"+(named?"named":"group"),left:civilPeriodMultiplier,right:days,out,
-    rightRequires:[is(slot(days,"named"),named)],leftRequires:named?undefined:[is(slot(civilPeriodMultiplier,"nonunitStride"),false)],assign:{kind:literal("periodic-calendar")},
-    selectedInputs:"both",realize:(_f,n,d)=>weeklyPositions(n.value,d.value)}))
+   ...[true,false].map(named=>deriveBinary({id:"time.civil-week-recurrence/"+(named?"named":"group"),left:civilPeriodMultiplier,right:days,out:recurringWeek,
+    rightRequires:[is(slot(days,"named"),named)],leftRequires:named?undefined:[is(slot(civilPeriodMultiplier,"nonunitStride"),false)],assign:{nonunitStride:fromLeft("nonunitStride")},
+    selectedInputs:"both",realize:(_f,n,d)=>weeklyPositions(n.value,d.value)})),
+   deriveUnary({id:"time.complete-week-recurrence",input:recurringWeek,out,assign:{kind:literal("periodic-calendar")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+   deriveUnary({id:"calendar.single-week-reference-domain",input:recurringWeek,out:namedWeekDomain,requires:[is(slot(recurringWeek,"nonunitStride"),false)],assign:{cadence:literal(true)},selectedInputs:"left",realize:(_f,t)=>t.value})
   ]};
  };
  return localizedFamily(()=>configure(),{byLocale:true,catalogKeys:[],using:o=>configure(getMedicationLexerLocalePack(o.locale!)?.periodMultipliers)});
