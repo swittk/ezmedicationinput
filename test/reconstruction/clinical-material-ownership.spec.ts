@@ -50,3 +50,26 @@ it.each([
   for(const reopened of wires(parseSig(text,{locale})))exercise(reopened);
  }}
 });
+
+// A meal/drink can have its own real clock without adding a medicinal visit.
+// Use the independently authored tablet alone as the visit oracle, not a
+// hardcoded default clock for an otherwise unscheduled daily administration.
+it.each(["Take 1 tablet daily","Take 1 tablet at noon"].flatMap(tablet=>
+ [tablet+"; Drink 200 mL water at 10:00.","Drink 200 mL water at 10:00; "+tablet+"."].map(source=>({tablet,source}))))
+ ("retains the exact hydrated amount and local clock in either source order: $source",({tablet,source})=>{
+ const expected=nextDueDoses(parseSig(tablet).fhir,{...opts,limit:2});expect(expected).toHaveLength(2);
+ const check=(w:ReturnType<typeof wires>[number])=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+  const drinks=rows.flatMap(a=>a.syntax?.instructionGraph?.actions??[]).filter(f=>f.predicate.lemma==="drink");
+  expect(drinks).toHaveLength(1);
+  expect(drinks[0].args.filter(a=>a.role===R.Substance&&a.conceptId==="water").map(a=>a.quantity)).toMatchObject([{value:200,unit:"mL"}]);
+  expect(drinks[0].args.filter(a=>a.role===R.Time).map(a=>a.normalized)).toEqual(["10:00:00"]);
+  expect(rows.flatMap(a=>a.amounts?.map(m=>[m.quantity.value,m.quantity.unit])??[])).toEqual([[1,"tab"]]);
+  expect(nextDueDoses(w,{...opts,limit:2})).toEqual(expected);
+  expect(calculateTotalUnits({...opts,dosage:w})).toMatchObject({totalUnits:2,unit:"tab"});
+ };
+ const seen=new Set<string>();for(const w of wires(parseSig(source))){check(w);
+  for(const locale of ["en","th"]){const label=formatSig(w,"long",{locale,realizationMode:"normalized"}),key=locale+"|"+label;
+   if(seen.has(key))continue;seen.add(key);for(const fresh of wires(parseSig(label,{locale})))check(fresh);}
+ }
+});

@@ -28,7 +28,10 @@ it("a quantified water companion stays on the actual head, distinct from the pre
  }
 });
 it.each(["Take 1 tablet with 15 mL water at noon","รับประทานครั้งละ 1 เม็ด ตอนเที่ยง. รับประทาน พร้อม น้ำ 15 มิลลิลิตร."])("a measured companion cannot create a second medication after normalization: %s",raw=>{
- for(const w of cold(raw)){const all=rows(w),d=all.filter(a=>a.amounts?.length);expect(d).toHaveLength(1);expect(d[0].amounts![0].quantity).toMatchObject({value:1,unit:"tab"});
+ for(const w of cold(raw)){const all=rows(w),d=all.filter(a=>a.amounts?.length);
+ const takeFrames=all.flatMap(a=>[...(a.syntax?.instructionGraph?.actions??[]),...(a.syntax?.additionalInstructions??[]).flatMap(i=>i.frames??[])]).filter(f=>f.predicate.lemma==="take");
+ expect(takeFrames.some(f=>f.args.some(n=>n.role===R.Substance&&n.relation==="with"&&n.conceptId==="water"&&n.quantity?.value===15&&n.quantity.unit==="mL"))).toBe(true);
+expect(d).toHaveLength(1);expect(d[0].amounts![0].quantity).toMatchObject({value:1,unit:"tab"});
  expect(calculateTotalUnits({...days,dosage:w})).toMatchObject({totalUnits:2,unit:"tab"});expect(nextDueDoses(w,{...days,limit:2})).toEqual(["2027-01-04T12:00:00+00:00","2027-01-05T12:00:00+00:00"]);}
 });
 it("a discrete tablet cannot quantify a diet item; the independently authored tablet still counts",()=>{
