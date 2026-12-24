@@ -105,3 +105,32 @@ it("joins each implicit edge to its actual two original bare heads and never man
    if(joins.length>1)expect(joins[joins.length-1]).toBeLessThanOrEqual(2.5*joins[joins.length-2]);
  }
 });
+
+it("keeps the selected nondrug Objects with their own original signed verbs through a comma enumeration and genuine OR",()=>{
+ const en="Do not drive, drink alcohol or operate machinery",th="ห้ามขับรถ, ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักร",rx="Take 1 tablet at noon.";
+ for(const [source,guarded] of [[en+" if dizzy. "+rx,true],[rx+" "+en+" if dizzy.",true],
+   [rx+" If dizzy, "+en+".",true],[en.replace(" or ",", or ")+". "+rx,false],[th+". "+rx,false]] as const){
+  const raw=parseSig(source);expect(raw.meta.leftoverText).toBeFalsy();
+  for(const w of wires(raw)){
+   const input=importCanonicalCourse(w),cs=[input,...(["en","th"] as const).flatMap(locale=>wires(parseSig(formatSig(input,"long",{locale,realizationMode:"normalized"}),{locale})).map(q=>importCanonicalCourse(q)))];
+   for(const c of cs){
+    const rows=c.stages.flatMap(s=>s.administrations),graphs=rows.flatMap(r=>r.syntax?.instructionGraph?[r.syntax.instructionGraph]:[]);
+    const neg=graphs.flatMap(g=>g.actions.filter(a=>a.polarity==="negate"));
+    expect(neg.map(a=>[a.predicate.lemma,a.args.map(n=>[n.role,n.coding?.code])])).toEqual([
+      ["drive",[]],["drink",[["substance","alcohol"]]],["operate",[["object","machinery"]]]]);
+    expect(graphs.flatMap(g=>g.relations?.filter(r=>r.kind==="if"&&r.condition?.coding?.code==="404640003").map(r=>g.actions[r.toActionIndex!].predicate.lemma)??[]))
+      .toEqual(guarded?["drive","drink","operate"]:[]);
+    week(c,12);expect(calculateTotalUnits({...env,dosage:c}).totalUnits).toBe(7);
+   }
+  }
+ }
+ // A comma cannot change an independently measured, explicitly qualified
+ // or modal command into a signed Substance; an open list needs a true OR.
+ for(const s of ["Do not drive, drink alcohol, operate machinery.","Do not drive drink alcohol or operate machinery.","Do not drive, drink alcohol chew or split.",
+  "Do not drive, take 2 tablets or operate machinery.","Do not drive, should drink alcohol or operate machinery."]){
+   const p=chart(s).best(completedUtterance)?.value;expect(p?.members.some(m=>m.synsem.valence.instructionActions?.some(a=>a.polaritySource==="shared")),s).toBeFalsy();
+ }
+ const s="Do not split, crush, chew, or dissolve.",p=chart(s).best(completedUtterance)!.value,edges=p.members[0].synsem.valence.instructionCoordinations!;
+ expect(edges.map(e=>s.slice(e.sourceRange.start,e.sourceRange.end))).toEqual([",",",",", or"]);
+ expect(edges.every(e=>e.coordination==="disjunction")).toBe(true);
+});

@@ -1,4 +1,4 @@
-import {boundedPort,deriveBinary,deriveUnary,oneOf,literal,slot} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,oneOf,literal,slot,fromLeft} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
 import type {CompositionMember,ControlMarker} from "../../domain";
 import {connectivePort} from "../program/markers";
@@ -21,9 +21,13 @@ const bareGovernor=boundedPort<{},List>("directive-scope.bare-prohibitive-govern
 const additive=boundedPort<{},ControlMarker>("directive-scope.additive-link",{});
 const unmarked=boundedPort<{},List>("directive-scope.bare-enumerated-action",{});
 const overtContinuation=boundedPort<OvertLicense,{m:ControlMarker;r:List}>("directive-scope.shared-coordinator-with-object",{licensed:oneOf(false,true)});
-const enumerated=boundedPort<{},List>("directive-scope.overtly-enumerated-heads",{});
+type SerialHead={bare:boolean};
+const serialHead=boundedPort<SerialHead,List>("directive-scope.eligible-serial-action",{bare:oneOf(false,true)});
+const enumerated=boundedPort<SerialHead,List>("directive-scope.overtly-enumerated-heads",{bare:oneOf(false,true)});
+const nextItem=boundedPort<{written:boolean},{m?:ControlMarker;r:List}>("directive-scope.marked-serial-remainder",{written:oneOf(false,true)});
 function linked(l:List,m:ControlMarker,r:List):List{return {head:l.head,operator:m,next:r};}
-function adjacent(l:List,r:List):List{
+function adjacent(l:List,link:{m?:ControlMarker;r:List}):List{
+ const {m,r}=link;if(m)return linked(l,m,r);
  const frame=r.head.bare!.frame,point=frame.span.start;
  // The lexical head, not a fabricated punctuation token, witnesses adjacency.
  return linked(l,{kind:"or",implicit:true,sourceRange:{start:point,end:point},key:[frame]},r);
@@ -52,9 +56,17 @@ export function signedList(marked:Port<SignedValence,SignedAction>,out:Port<{},C
  // A finite original Action may retain its own concrete nondrug Object
  // under the list's overt negator. A separate measured recipient or a
  // medication reference never acquires this right from its surface spelling.
- deriveUnary({id:"directive-scope.governed-object-conjunct",input:directObjectAction,out:operand,
-  requires:[is(slot(directObjectAction,"nonmedication"),true),isOneOf(slot(directObjectAction,"negative"),"finite","switchable")],assign:{licensed:literal(false)},
+ deriveUnary({id:"directive-scope.governed-object-conjunct",input:directObjectAction,out:serialHead,
+  requires:[is(slot(directObjectAction,"nonmedication"),true),isOneOf(slot(directObjectAction,"negative"),"finite","switchable")],assign:{bare:literal(false)},
   selectedInputs:"left",realize:(_f,a)=>({head:{bare:a.value}})}),
+ // An actual Substance chosen as a direct Object (not an accompaniment,
+ // medication amount, modal or product recipient) is equally a closed
+ // local complement. Its quantity, if present, measures the substance.
+ deriveUnary({id:"directive-scope.governed-substance-conjunct",input:actionSlots,out:serialHead,
+  requires:[is(slot(actionSlots,"use"),"none"),is(slot(actionSlots,"directiveMode"),"plain"),is(slot(actionSlots,"selectedAmount"),false),
+    is(slot(actionSlots,"selectedMaterial"),true),isOneOf(slot(actionSlots,"material"),"dietary","other"),
+    isOneOf(slot(actionSlots,"negative"),"finite","switchable")],
+  assign:{bare:literal(false)},selectedInputs:"left",realize:(_f,a)=>({head:{bare:a.value}})}),
  deriveUnary({id:"directive-scope.governed-activity-conjunct",input:actionSlots,out:operand,
   requires:[is(slot(actionSlots,"use"),"dependent-medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],
   assign:{licensed:literal(false)},selectedInputs:"left",realize:(_f,a)=>({head:{bare:a.value}})}),
@@ -66,15 +78,21 @@ export function signedList(marked:Port<SignedValence,SignedAction>,out:Port<{},C
   assign:{requiresOvert:literal(true)},selectedInputs:"left",realize:(_f,c)=>c.value}),
  deriveUnary({id:"directive-scope.list-comma",input:punctuationPort,out:connector,requires:[is(slot(punctuationPort,"kind"),"comma")],
   assign:{requiresOvert:literal(true)},selectedInputs:"left",realize:(_f,c):ControlMarker=>({kind:"and",listDelimiter:true,sourceRange:{start:c.value.sourceStart,end:c.value.sourceEnd},key:[c.value]})}),
- // The complete suffix has one genuine overt OR and an unmarked final
- // daughter. Only authentic bare finite heads may be prepended. The result
- // cannot stand alone: its immediate argument-free negator closes the list.
- deriveUnary({id:"directive-scope.bare-serial-head",input:unmarked,out:operand,assign:{licensed:literal(false)},selectedInputs:"left",realize:(_f,h)=>h.value}),
- deriveBinary({id:"directive-scope.overt-enumeration-edge",left:unmarked,right:overtContinuation,out:enumerated,fromRegion:region,
-    rightRequires:[is(slot(overtContinuation,"licensed"),false)],assign:{},selectedInputs:"both",realize:(_f,l,r)=>linked(l.value,r.value.m,r.value.r)}),
- deriveBinary({id:"directive-scope.continue-implicit-enumeration",left:unmarked,right:enumerated,out:enumerated,fromRegion:region,
-    assign:{},selectedInputs:"both",realize:(_f,l,r)=>adjacent(l.value,r.value)}),
- deriveBinary({id:"directive-scope.bind-implicit-enumeration",left:bareGovernor,right:enumerated,out:list.group,fromRegion:region,
+ // Commas may inherit the actual terminal OR of this very list, not
+ // terminate a scope by themselves. A constituent with an occupied Object
+ // needs an explicit separator on both sides; only bare heads can abut.
+ deriveUnary({id:"directive-scope.bare-serial-head",input:unmarked,out:serialHead,assign:{bare:literal(true)},selectedInputs:"left",realize:(_f,h)=>h.value}),
+ deriveUnary({id:"directive-scope.serial-operand",input:serialHead,out:operand,assign:{licensed:literal(false)},selectedInputs:"left",realize:(_f,h)=>h.value}),
+ deriveBinary({id:"directive-scope.overt-enumeration-edge",left:serialHead,right:overtContinuation,out:enumerated,fromRegion:region,
+    rightRequires:[is(slot(overtContinuation,"licensed"),false)],assign:{bare:fromLeft("bare")},selectedInputs:"both",realize:(_f,l,r)=>linked(l.value,r.value.m,r.value.r)}),
+ deriveUnary({id:"directive-scope.unmarked-serial-remainder",input:enumerated,out:nextItem,fromRegion:region,requires:[is(slot(enumerated,"bare"),true)],
+    assign:{written:literal(false)},selectedInputs:"left",realize:(_f,r)=>({r:r.value})}),
+ deriveBinary({id:"directive-scope.delimited-serial-remainder",left:punctuationPort,right:enumerated,out:nextItem,fromRegion:region,
+    leftRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{written:literal(true)},selectedInputs:"both",realize:(_f,p,r)=>({r:r.value,
+      m:{kind:"or" as const,listDelimiter:true as const,sourceRange:{start:p.value.sourceStart,end:p.value.sourceEnd},key:[p.value]}})}),
+ deriveBinary({id:"directive-scope.continue-implicit-enumeration",left:serialHead,right:nextItem,out:enumerated,fromRegion:region,
+    excludes:{left:{bare:false},right:{written:false}},assign:{bare:fromLeft("bare")},selectedInputs:"both",realize:(_f,l,r)=>adjacent(l.value,r.value)}),
+ deriveBinary({id:"directive-scope.bind-implicit-enumeration",left:bareGovernor,right:nextItem,out:list.group,fromRegion:region,
     assign:{licensed:literal(true)},selectedInputs:"both",realize:(_f,l,r)=>adjacent(l.value,r.value)}),
  ...list.rules,
  deriveUnary({id:"directive-scope.licensed-list",input:list.group,out,requires:[is(slot(list.group,"licensed"),true)],assign:{},
