@@ -1,11 +1,11 @@
 import {courseLength} from "./course-bounds";
 import {measuredDuration} from "./period-port";
-import {frontedOwnerTime} from "./fronted-owner";
-import {deriveBinary,fromLeft,fromRight,literal,slot,finiteMeet} from "../../bounded";
+import {frontedOwnerTime,refineExposedTime} from "./fronted-owner";
+import {deriveBinary,fromLeft,fromRight,literal,slot} from "../../bounded";
 import {is,isOneOf,type RegisteredRule} from "../../kernel";
 import {actionSlots,actionLayout} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
-import {openPostposedTime,standingTime,independentTimeSlots,selectedUnion,roleEquations} from "./intersection";
+import {openPostposedTime,standingTime,selectedUnion,roleEquations} from "./intersection";
 import type {ClinicalAction} from "../action/terms";
 import type {TimeValue} from "./values";
 
@@ -28,10 +28,10 @@ export const openActionTimeRules:readonly RegisteredRule[]=[
  // A right complement closed the first Time constituent but not the owner's
  // orthogonal temporal roles. Each later operand must be admitted by the
  // same physical disjoint-slot relation, never inferred from chosen payloads.
- deriveBinary({id:"time.refine-exposed-owner",left:actionSlots,right:openPostposedTime,out:actionSlots,
-  leftRequires:[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedTime"),true),is(slot(actionSlots,"temporalFringe"),true)],
-  compatibleOperandsOf:independentTimeSlots,assign:{...forwardSlots(fromLeft),...roleEquations(k=>k==="immediate"?literal(false):finiteMeet(k,k,true,false)),singularImmediate:literal(false),temporalFringe:literal(false),selectedTime:literal(true)},
-  selectedInputs:"both",realize:(_f,a,t)=>bind(a.value,selectedUnion(a.value.standingTime!,t.value))}),
+ refineExposedTime({id:"time.refine-exposed-owner",port:actionSlots,
+  eligible:[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedTime"),true),is(slot(actionSlots,"temporalFringe"),true)],
+  filled:roles=>({...forwardSlots(fromLeft),...roles,singularImmediate:literal(false),temporalFringe:literal(false),selectedTime:literal(true)}),
+  original:a=>a.standingTime!,joined:bind}),
  ...frontedOwnerTime({port:actionSlots,layout:actionLayout,eligible:availableStandingTime,source:forwardSlots,
    filled:(side,singularImmediate,roles)=>({...forwardSlots(side),...roleEquations(roles),temporalFringe:literal(false),singularImmediate,selectedTime:literal(true)}),joined:bind,
    ids:["time.action-left-fringe","time.open-action-fronted","time.action-selects-left-roles","time.action-complementary-right-roles"]})

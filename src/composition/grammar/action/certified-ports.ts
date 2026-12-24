@@ -83,8 +83,8 @@ export const selectedAddressLayout={...addressLayout,methodIdentity};
 export const copySelectedAddress=(side:typeof fromLeft)=>({...copyAddress(side),methodIdentity:side("methodIdentity")});
 export const actionLayout={...openHeadLayout,...addressLayout,...roleLayout,directiveMode:directiveModes,selectedOccurrenceWord:flag,temporalFringe:flag,selectedRuntime:flag,singularImmediate:flag,ocularPermit:flag,selectedManner:flag,selectedActivity:flag,namedMedication:flag,selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);
-export const timeAuthority=oneOf("open-action","external-member","postposed-action");
-export interface MeasuredFrontier extends SelectedAddress {readonly singularImmediate:boolean;readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member"|"postposed-action";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}
+export const timeAuthority=oneOf("open-action","external-member","postposed-action","nominal-choice");
+export interface MeasuredFrontier extends SelectedAddress {readonly singularImmediate:boolean;readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member"|"postposed-action"|"nominal-choice";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}
 export const measuredMemberPort=boundedPort<MeasuredFrontier&{readonly basis:"ordinary"|"allocated"|"rate"},CompositionMember>("action.measured-member",
   {...selectedAddressLayout,basis:oneOf("ordinary","allocated","rate"),singularImmediate:flag,kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
 

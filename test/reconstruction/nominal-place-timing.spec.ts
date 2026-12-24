@@ -14,3 +14,31 @@ it.each([["1 drop OD to left eye","1290031003","54485002",1],["1 drop daily to l
 it.each(["1 bottle once daily to hair","2 visits at noon to left eye","1 drop to skin","1 drop for 2 days to skin","maximum 1 drop to skin once daily"])("doesn't use a weak Site or nondose to create an administration: %s",text=>{
  for(const w of wires(text))expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).some(r=>r.amounts?.length)).toBe(false);
 });
+
+it("keeps a local indication, displaced maximum, and cadence on the original measured noun without inventing a drug Action",()=>{
+ const q="1 tab PO q6h PRN pain, maximum 0.5 tab/day";
+ for(const w of wires(q)){
+  const x=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(r=>r.amounts?.length)!;
+  expect(x?.syntax?.instructionGraph?.actions?.length??0).toBe(0);
+  for(const s of [w,...(["en","th"] as const).flatMap(l=>wires(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l))]){
+    const c=importCanonicalCourse(s),r=c.stages.flatMap(t=>t.administrations).find(y=>y.amounts?.length)!;
+    expect(r?.amounts?.[0]?.quantity.value).toBe(1);expect(r.asNeeded).toBe(true);
+    expect(r.syntax?.prn?.reason?.coding?.code).toBe("22253000");
+    expect(r.schedule?.recurrence).toMatchObject({period:6,periodUnit:"h"});
+    expect(r.limits).toContainEqual(expect.objectContaining({scope:"period",amount:expect.objectContaining({value:0.5,unit:"tab"}),period:expect.objectContaining({value:1,unit:"d"})}));
+    expect(calculateTotalUnits({...days,dosage:s}).explanation).toMatch(/retained but could not be applied/i);
+    // Public model and both cold parses must not normalize the impossible
+    // 0.5/day ceiling into a higher daily allowance.
+    expect(formatSig(c,"long",{locale:"en",realizationMode:"normalized"})).toMatch(/0\.5/);
+  }
+ }
+ for(const text of ["1 tablet by mouth PRN pain every 6 hours","PRN pain 1 tablet by mouth every 6 hours","1 tablet every 6 hours PRN pain"]){
+  for(const w of cold(text)){
+   const a=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(r=>r.amounts?.length)!;
+   expect(a.asNeeded).toBe(true);expect(a.schedule?.recurrence?.period).toBe(6);expect(a.syntax?.prn?.reason?.coding?.code).toBe("22253000");
+  }
+ }
+ for(const text of ["2 visits at noon as needed for pain","1 bottle as needed for pain","Mix 3 mL with water as needed for pain"]){
+  expect(parseSig(text).meta.canonical.course!.stages.flatMap(s=>s.administrations).some(r=>r.amounts?.length)).toBe(false);
+ }
+});

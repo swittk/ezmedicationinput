@@ -1,7 +1,7 @@
 import {boundedPort,deriveBinary,fromLeft,fromRight,literal,finiteMeet} from "../../bounded";
 import type {Port,RegisteredRule,Unary} from "../../kernel";
 import type {Domain} from "../../shape";
-import {preposedTime,frontedTemporalRoles,standingTime,roleLayout,roleEquations,independentTimeSlots,selectedUnion,type Occupancy} from "./intersection";
+import {openPostposedTime,preposedTime,frontedTemporalRoles,standingTime,roleLayout,roleEquations,independentTimeSlots,selectedUnion,type Occupancy} from "./intersection";
 import type {TimeValue} from "./values";
 
 type Fields<I extends object>={readonly [K in keyof Required<I>]:ReturnType<typeof fromLeft>};
@@ -26,3 +26,12 @@ export function frontedOwnerTime<I extends object,A>(d:{
   deriveBinary({id:both,left:held,right:standingTime,out:d.port,compatibleOperandsOf:independentTimeSlots,
     assign:d.filled(fromLeft,literal(false),k=>k==="immediate"?literal(false):finiteMeet(k,k,true,false)),selectedInputs:"both",realize:(_f,l,r)=>d.joined(l.value.owner,selectedUnion(l.value.time,r.value))})];
 }
+
+/** After an independently governed complement, the displaced local Time can
+ * be refined only by genuinely disjoint roles of this same selected owner. */
+export function refineExposedTime<I extends object,A>(d:{
+ id:string;port:Port<I,A>;eligible:Unary<I,I,A,A>["requires"];filled:(roles:Fields<Occupancy>)=>Fields<I>;
+ original:(owner:A)=>TimeValue;joined:(owner:A,time:TimeValue)=>A;
+}){return deriveBinary({id:d.id,left:d.port,right:openPostposedTime,out:d.port,leftRequires:d.eligible,
+ compatibleOperandsOf:independentTimeSlots,assign:d.filled(roleEquations(k=>k==="immediate"?literal(false):finiteMeet(k,k,true,false))),
+ selectedInputs:"both",realize:(_f,a,t)=>d.joined(a.value,selectedUnion(d.original(a.value),t.value))});}

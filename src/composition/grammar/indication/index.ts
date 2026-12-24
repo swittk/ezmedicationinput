@@ -1,7 +1,7 @@
 import {localizedFamily} from "../../family";
 import {distributionForms} from "./observation-period";
 import {observationGrammar} from "./observation";
-import {markedIndication as markedFinding,reasonOperand as reason,nominalFinding,measuredConditional} from "./observation-ports";
+import {completedIndication as completed,beforeIndication as beforeAction,markedIndication as markedFinding,reasonOperand as reason,nominalFinding,measuredConditional} from "./observation-ports";
 import {punctuationPort} from "../program/terminal";
 import {adjustmentBasis,adjustIndication} from "./adjustment";
 import {requiresComplement} from "../../kernel";
@@ -42,7 +42,6 @@ const forTable=lexicalVocabulary<string,LexToken>(["for"],w=>[w],wordFields);
 const forMarker=boundedPort<{},Physical>("indication.for",{ },declaredLexical(forTable,{},lexRead("source"),{source:"occurrence"}));
 requiresComplement(marker);requiresComplement(forMarker);requiresComplement(adjustmentBasis);
 
-const completed=boundedPort<{before:boolean},Indication>("indication.licensed",{before:flag});
 export {completed as completedIndication};
 const neutral=deriveUnary({id:"indication.nominal",selectedInputs:"left",input:clinicalFindingPort,out:nominalFinding,assign:{},realize:(_f,n)=>n.value});
 const bare=deriveUnary({id:"indication.unmarked-reason",input:nominalFinding,out:reason,assign:{},selectedInputs:"left",realize:(_f,r)=>r.value});
@@ -78,7 +77,6 @@ function attachRight<I extends object>(p:Port<I,Indication>,id:string,verbal=fal
  realize:(_f,a,r)=>({...a.value,indication:r.value})});}
 // A comma may close a preposed modifier; it cannot make an indication
 // into an independent order, or shift a terminal-only series to the front.
-const beforeAction=boundedPort<{},Indication>("indication.preposed-modifier",{});
 const frontable=is(slot(completed,"before"),true);
 const local=[
  deriveUnary({id:"indication.frontable-operand",input:completed,out:beforeAction,requires:[frontable],assign:{},selectedInputs:"left",realize:(_f,i)=>i.value}),
