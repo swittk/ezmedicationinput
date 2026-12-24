@@ -90,7 +90,7 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
     const {n,u}=r.value; return periodQuantity(n,u.unit.unit,u.unit.period,u.unit.periodUnit,u.source);
    }}),
  ...[flow,explicitFlow,calendarFlow].map(input=>deriveBinary({id:"dimensional.select-flow/"+input.id,left:actionSlots,right:input,out:actionSlots,
-   leftRequires:[is(slot(actionSlots,"carrierRuntime"),true),...(input===calendarFlow?[is(slot(actionSlots,"elapsedFor"),true)]:[]),isOneOf(slot(actionSlots,"use"),"medication","route-dependent"),is(slot(actionSlots,"selectedAmount"),false)],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("rate")},
+   leftRequires:[is(slot(actionSlots,"carrierRuntime"),true),...(input===calendarFlow?[is(slot(actionSlots,"elapsedFor"),true)]:[]),isOneOf(slot(actionSlots,"use"),"medication","route-dependent","flow-dependent"),is(slot(actionSlots,"selectedAmount"),false)],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("rate")},
    selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")})),
  deriveBinary({id:"dimensional.flow-elapsed-course",left:actionSlots,right:courseSpan,out:actionSlots,weight:1,
    leftRequires:[is(slot(actionSlots,"elapsedFor"),true),is(slot(actionSlots,"basis"),"rate"),is(slot(actionSlots,"selectedRuntime"),false)],

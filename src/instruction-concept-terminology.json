@@ -2,6 +2,13 @@
   "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
   "concepts": [
     {
+      "code": "continuous-administration",
+      "role": "manner",
+      "display": "continuously",
+      "i18n": { "th": "อย่างต่อเนื่อง" },
+      "aliases": ["continuously", "อย่างต่อเนื่อง"]
+    },
+    {
       "code": "menstrual-cycle",
       "coding": { "system": "https://www.nlm.nih.gov/mesh", "code": "D008597", "display": "Menstrual Cycle" },
       "role": "time",

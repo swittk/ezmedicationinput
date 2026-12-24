@@ -1,3 +1,5 @@
+import {CLINICAL_RATE_ADMINISTRATION_HEADS} from "../../../hpsg/lexical-classes";
+import {getMedicationInstructionAction} from "../../../instruction-action-terminology";
 import {methodRouteEntries,methodRoutes} from "./route-sense";
 import {requiresComplement} from "../../kernel";
 import {boundedPort,declaredLexical,deriveUnary,lexicalVocabulary,lexRead,tokenText} from "../../bounded";
@@ -40,18 +42,27 @@ export function actionHeadVocabulary(options?:ParseOptions) {
  const senses=methodRouteEntries(options),routes=methodRoutes(senses);
  const authored:HeadRow[]=[],normalized:HeadRow[]=[];
  const catalog=options?.instructionActionMap?{instructionActionMap:options.instructionActionMap}:undefined;
- function add(row:OriginalRow,dependentRoute=false){
+ function add(row:OriginalRow,dependent?:"route-dependent"|"flow-dependent"){
 
   const tokens=lexVocabulary(row.surface,catalog);if(!tokens.length)return;
-  const base=intrinsicRow(row,tokens),intrinsic=dependentRoute?{...base,use:"route-dependent" as const}:base,words=tokens.map(t=>t.lower);
+  const base=intrinsicRow(row,tokens),intrinsic=dependent?{...base,use:dependent}:base,words=tokens.map(t=>t.lower);
   if(row.activityForm&&!intrinsic.verbalActivity)return;
   if(words.every(Boolean))authored.push({...row,words,intrinsic,preference:"0:"+row.definition.code});
   const terms=row.surface.split(" ");if(terms.length&&terms.every(Boolean))normalized.push({...row,words:terms,intrinsic,preference:"1:"+row.definition.code});
  }
- for(const h of senses.dependentHeads)add(h,true);
+ for(const h of senses.dependentHeads)add(h,"route-dependent");
+ const ordinary=new Set<string>();
  const nominalOnly=new Set<string>();
  for(const row of bareInstructionActionVocabulary(options)){
-  add(row);if(isMedicationInstructionActivityOnlyAlias(row.definition,row.surface))nominalOnly.add(row.surface+"\0"+row.definition.code);
+  ordinary.add(row.surface);add(row);if(isMedicationInstructionActivityOnlyAlias(row.definition,row.surface))nominalOnly.add(row.surface+"\0"+row.definition.code);
+ }
+ const overridden=new Set(options?.instructionActionMap?configuredInstructionActionSurfaces(options.instructionActionMap):[]);
+ // Specialized administration senses need an actual flow. An existing ordinary
+ // or caller-provided lexical reading retains its own distinct valence.
+ for(const [surface,id] of CLINICAL_RATE_ADMINISTRATION_HEADS){
+  if(ordinary.has(surface)||overridden.has(surface))continue;
+  const definition=getMedicationInstructionAction(id,options);
+  if(definition?.definesDose&&definition.administrationMethod)add({surface,definition},"flow-dependent");
  }
  for(const row of instructionActivityVocabulary(options)){
   if(!nominalOnly.has(row.surface+"\0"+row.definition.code))add({...row,activityForm:true});

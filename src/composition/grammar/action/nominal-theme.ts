@@ -5,16 +5,15 @@ import {originalInstructionConceptForms,argumentFromConceptDefinition,getMedicat
 import {AdviceArgumentRole as R,type MedicationInstructionConceptDefinition,type ParseOptions} from "../../../types";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,literal,lexRead,lexicalVocabulary,slot,tokenText} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
-import {is} from "../../kernel";
+import {is,isOneOf} from "../../kernel";
 import {MEDICATION_OBJECT_MODIFIERS} from "../../../hpsg/lexical-classes";
 import {fromLeft,fromRight,oneOf} from "../../bounded";
 import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import type {Source,LocalNominal} from "./terms";
-import {actionSlots,valenceHead} from "./certified-ports";
-import {initialAction} from "./initial";
+import {actionSlots} from "./certified-ports";
 import {discharge} from "./discharge";
-import {openValenceSlots} from "./slot-projection";
+import {forwardSlots} from "./slot-projection";
 export const selectedProduct=boundedPort<{},LocalNominal>("action.selected-drug-nominal",{});
 const roles=oneOf("product","medication-dose","named-product");
 const referentialProduct=boundedPort<{},LocalNominal>("action.referential-product",{}),
@@ -60,7 +59,7 @@ export function medicationTheme(options?:ParseOptions){
   // A specifically named medicine already fills its own Theme. It does
   // not take a quantity from an earlier different preparation. A generic
   // product or actual anaphor leaves the intrinsic receiving role intact.
-  ...[referentialProduct,namedProduct].map(p=>deriveBinary({id:p===namedProduct?"action.govern-named-medication":"action.govern-medication-theme",left:valenceHead,right:p,out:actionSlots,
-   leftRequires:[is(slot(valenceHead,"use"),"medication"),is(slot(valenceHead,"method"),true)],
-   assign:{...openValenceSlots(),...(p===namedProduct?{productSlot:literal("neither")}:{}),namedMedication:literal(true)},selectedInputs:"both",realize:(_f,h,n)=>discharge({action:initialAction(h.value)},n.value,R.Theme).action}))]};
+  ...[referentialProduct,namedProduct].map(p=>deriveBinary({id:p===namedProduct?"action.govern-named-medication":"action.govern-medication-theme",left:actionSlots,right:p,out:actionSlots,
+   leftRequires:[isOneOf(slot(actionSlots,"use"),"medication","flow-dependent"),is(slot(actionSlots,"method"),true),is(slot(actionSlots,"namedMedication"),false),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
+   assign:{...forwardSlots(),...(p===namedProduct?{productSlot:literal("neither")}:{}),namedMedication:literal(true)},selectedInputs:"both",realize:(_f,h,n)=>discharge({action:h.value},n.value,R.Theme).action}))]};
 }

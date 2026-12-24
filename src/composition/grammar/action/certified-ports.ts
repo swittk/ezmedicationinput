@@ -21,12 +21,12 @@ import type {HpsgRouteFeature} from "../../../hpsg/signature";
 /** Original lexical identity is a token incidence, with its actual alias row, not a predicate code or a
  * license to peek at the selected output. Distinct reading capabilities stay
  * live as explicit finite dimensions when another registered rule needs them. */
-export type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite"|"dependent-medication"|"route-dependent";
+export type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite"|"dependent-medication"|"route-dependent"|"flow-dependent";
 export type Guardability="care"|"requires-local-complement"|"none";
 export type NegativeLicense="intrinsic"|"switchable"|"finite"|"none";
 export type QuantityBasis="ordinary"|"periodTotal"|"unallocatedTotal"|"carrier"|"rate";
 const product=oneOf("supply","receive","neither"),basis=oneOf("ordinary","periodTotal","unallocatedTotal","carrier","rate"),emptyOrBasis=oneOf("none","ordinary","allocated","periodTotal","unallocatedTotal","carrier","rate");
-const uses=oneOf("medication","withholding","repeat","preparation","none","nonfinite","dependent-medication","route-dependent");
+const uses=oneOf("medication","withholding","repeat","preparation","none","nonfinite","dependent-medication","route-dependent","flow-dependent");
 export const ownerOccurrence=original(),yes=oneOf(true),flag=oneOf(false,true),
   negativeLicense=oneOf("intrinsic","switchable","finite","none"),guardability=oneOf("care","requires-local-complement","none");
 export const registeredRoute=oneOf(null,...Object.keys(ROUTE_TEXT)),measured=oneOf("measured");

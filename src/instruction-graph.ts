@@ -273,6 +273,11 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
           candidate.span?.start === argument.span?.start && candidate.span?.end === argument.span?.end &&
           preservesAdviceArgumentFacts(argument, candidate)))))) return true;
   if (!frame.args.some((arg) => arg.role === AdviceArgumentRole.Manner)) return false;
+  // An additional-instruction code represents the manner, not its ownership
+  // by the same original flow. The separately rendered rate is not a dose.
+  if (clause.clinicalQuantity?.representation==="rate-quantity" && !clause.dose &&
+      frame.args.some(arg=>arg.role===AdviceArgumentRole.Amount && arg.quantity) &&
+      frame.args.some(arg=>arg.role===AdviceArgumentRole.Manner && arg.conceptId && (definition?.methodBoundMannerConcepts?.indexOf(arg.conceptId)??-1)>=0)) return true;
   const owner = codedAdviceOwningManner(frame, clause);
   if (!owner) return true;
   // The coded adjunct owns this selected Manner even when its redundant
