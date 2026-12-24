@@ -1,4 +1,4 @@
-import {measuredProductForm,quantifiedProductRules} from "../quantity/product";
+import {measuredProductForm,measuredProducts} from "../quantity/product";
 import {adviceSubstanceNominals} from "../../../advice";
 import {getMedicationInstructionConcept} from "../../../instruction-concept-terminology";
 import {substanceOperand} from "./operand";
@@ -61,9 +61,9 @@ const governed=boundedPort<{material:Kind},Nominal>("material.governed-substance
 const unfilled=is(slot(actionSlots,"selectedMaterial"),false);
 const both=[unfilled,isOneOf(slot(actionSlots,"material"),"governed","direct-or-governed")];
 export function materialGrammar(o?:ParseOptions):GrammarFamily{
- const base=originalNoun(o),noun=boundedPort<{material:Kind},Nominal>("material.noun-phrase",shape),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
- return {lexicalPorts:[base,governor,unclassifiedWords],phraseRules:[
-  ...procedureObjectRules,...quantifiedProductRules,
+ const products=measuredProducts(o),base=originalNoun(o),noun=boundedPort<{material:Kind},Nominal>("material.noun-phrase",shape),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
+ return {lexicalPorts:[base,governor,unclassifiedWords,...products.lexicalPorts],phraseRules:[
+  ...procedureObjectRules,...products.phraseRules,
   deriveUnary({id:"material.original-product-form",input:base,out:measuredProductForm,requires:[is(slot(base,"product"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.original-warning-substance",input:base,out:substanceOperand,requires:[isOneOf(slot(base,"warning"),"implicit","explicit")],
    assign:{warning:fromLeft("warning")},selectedInputs:"left",realize:(_f,n)=>n.value}),

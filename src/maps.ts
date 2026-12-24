@@ -1766,7 +1766,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     // The existing typed inside/outside locative grammar owns administration
     // relative to this structure; avoid assigning an invented site code.
     {
-      names: ["lower eyelid", "lower lid"],
+      names: ["lower eyelid", "lower lid", "เปลือกตาล่าง", "หนังตาล่าง"],
       definition: { text: "lower eyelid", i18n: { th: "เปลือกตาส่วนล่าง" }, internalRouteHint: RouteCode["Ophthalmic route"] }
     },
     {
@@ -1774,12 +1774,12 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { text: "lower eyelids", i18n: { th: "เปลือกตาส่วนล่าง" }, internalRouteHint: RouteCode["Ophthalmic route"] }
     },
     {
-      names: ["left lower eyelid", "lower left eyelid", "left lower lid"],
-      definition: { text: "left lower eyelid", internalRouteHint: RouteCode["Ophthalmic route"] }
+      names: ["left lower eyelid", "lower left eyelid", "left lower lid", "หนังตาล่างซ้าย", "ส่วนล่างของเปลือกตาด้านซ้าย"],
+      definition: { text: "left lower eyelid", i18n: { th: "เปลือกตาล่างซ้าย" }, internalRouteHint: RouteCode["Ophthalmic route"] }
     },
     {
-      names: ["right lower eyelid", "lower right eyelid", "right lower lid"],
-      definition: { text: "right lower eyelid", internalRouteHint: RouteCode["Ophthalmic route"] }
+      names: ["right lower eyelid", "lower right eyelid", "right lower lid", "หนังตาล่างขวา", "ส่วนล่างของเปลือกตาด้านขวา"],
+      definition: { text: "right lower eyelid", i18n: { th: "เปลือกตาล่างขวา" }, internalRouteHint: RouteCode["Ophthalmic route"] }
     },
     {
       names: ["forehead"],

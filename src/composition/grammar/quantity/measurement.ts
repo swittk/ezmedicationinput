@@ -10,7 +10,7 @@ import type {Source} from "../action/terms";
 import {doseUnitTerm,type Unit} from "./unit";
 /** A point retains its genuine unit incidence while it can be a range
  * endpoint. A closed range has no comparable point, so cannot start a second range. */
-function physical(n:NumberValue,u:Unit){
+export function physical(n:NumberValue,u:Unit){
  const unit=u.unit,source=quantityExtent(n.source,u.last,"measured-nominal"),dose={value:n.value,range:n.range,unit};
  return {source,dose,argument:{role:AdviceArgumentRole.Amount,normalized:unit,span:source.range,text:source.text,quantity:dose}};
 }
