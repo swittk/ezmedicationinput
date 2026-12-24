@@ -1,9 +1,9 @@
 import {equalStructuredValues} from "../../../stable-structure";
 import {deriveUnary,deriveBinary,literal,slot} from "../../bounded";
-import {is,type Port,type Unary} from "../../kernel";
+import {isOneOf,type Port,type Unary} from "../../kernel";
 import type {CompositionProgram} from "../../domain";
 import type {Token} from "../../../parser-state";
-import {hardBoundaryPort,independentDelimiter} from "./terminal";
+import {punctuationPort,independentDelimiter} from "./terminal";
 import {appendAtPhase,lastProgramMember} from "./sequence";
 
 type Equations<O>={readonly [K in keyof Required<O>]:ReturnType<typeof literal>};
@@ -31,6 +31,8 @@ export function independentBlocks<L extends object,B extends object,P extends ob
      :{kind:"independent" as const,implicit:true as const,sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}};
     return appendAtPhase(previous,term,link,[marker],true);}}),
   deriveUnary({id:id+".complete",input:body,out,requires:mayFinish,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
-  deriveBinary({id:id+".final-punctuation",left:body,right:hardBoundaryPort,out,leftRequires:mayFinish,rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value})
+  // A trailing comma can finish the writing of an already complete program.
+  // It never closes a Time/IF operand or acts as an independent interior seam.
+  deriveBinary({id:id+".final-punctuation",left:body,right:punctuationPort,out,atEnd:true,leftRequires:mayFinish,rightRequires:[isOneOf(slot(punctuationPort,"kind"),"sentence","comma")],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value})
  ];
 }
