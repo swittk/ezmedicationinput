@@ -40,10 +40,10 @@ const physical=[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"visit
 // selected Place and Time slots close. A prescribed form or physical amount
 // with a visit can own an explicit non-route Site (e.g. hair); that Site,
 // like a course duration alone, cannot turn an arbitrary count into medicine.
-type Noun={amount:LocalNominal;relativeDay?:Remaining;ellipsis?:{marker:ControlMarker;start:number};place?:Place;time?:TimeValue;need?:Indication};
+export type Noun={amount:LocalNominal;relativeDay?:Remaining;ellipsis?:{marker:ControlMarker;start:number};place?:Place;time?:TimeValue;need?:Indication};
 type Slots=Occupancy&{relative:boolean;need:boolean;fringe:boolean;formUnit:string|null;ocularPermit:boolean;form:"prescribed"|"route-only"|"unfilled";conjunctive:boolean;place:"none"|"target"|"route";siteIdentity:string|null;timeAuthority:"open-action"|"external-member";singularImmediate:boolean};
 const slots={...roleLayout,relative:flag,need:flag,fringe:flag,formUnit:selectedFormUnit,ocularPermit:flag,form:oneOf("prescribed","route-only","unfilled"),conjunctive:flag,place:oneOf("none","target","route"),siteIdentity,timeAuthority:oneOf("open-action","external-member"),singularImmediate:flag};
-const nominal=boundedPort<Slots,Noun>("action.open-prescription-nominal",slots);
+export const nominal=boundedPort<Slots,Noun>("action.open-prescription-nominal",slots);
 /** Both daughters of an unmarked measured series must independently own
  * their actual stated amount and visit position; neither a bare amount
  * nor a duration supplies that evidence. Both headed and nominal forms
@@ -73,6 +73,14 @@ const select=(fronted:boolean)=>{
  assign,selectedInputs:"both",realize:(_f,n,s)=>({...n.value,place:s.value})});
 };
 function publish(n:Noun){const m=nominalAdministration(n.amount,n.place);return withSelectedIndication(n.time?realizeOwnedTime(m,n.time,n.amount.argument,"administration"):m,n.need);}
+/** A sourced lateral complement resolves only the missing Site. Keep the
+ * other medication's actual amount, modifiers and administration address. */
+export function resolveNominalSite(n:Noun,place:LocalNominal,donor:CompositionMember){
+ const site=place.site!,code=site.routeHint,route=donor.synsem.head.route??(code?{code,text:ROUTE_TEXT[code],sourceRange:place.source.range}:undefined);
+ const m=publish({...n,place:{source:place.source,site,route}});
+ return {...m,key:[...keyParts(m.key),donor.synsem.valence.site!],
+  synsem:{...m.synsem,head:{...m.synsem.head,method:donor.synsem.head.method}}};
+}
 export function resolveNominalForm(n:Noun,donor:CompositionMember){
  const unit=donor.administration!.quantity.unit!,dose={...n.amount.dose,unit},argument={...n.amount.argument,quantity:dose,normalized:unit};
  const member=publish({...n,amount:{...n.amount,dose,argument}});

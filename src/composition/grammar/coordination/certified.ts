@@ -1,3 +1,4 @@
+import {lateralObligation,lateralGroup} from "../anatomy/lateral-obligation";
 import {shareFinalCourse} from "./course-extent";
 import {actionSlots,completedOrdinaryAmount} from "../action/certified-ports";
 import {formOnset,originalFormOnsets,suppliesOriginalDoseForm} from "../action/form-obligation";
@@ -54,16 +55,17 @@ const carryRole=fromLeft("allMeasured"),inherited=fromLeft("needsChoice");
 const groupMeaning=(_f:Ordinary,l:{value:{local:Local;operator:ControlMarker}},r:{value:Local}):Local=>({expr:{left:l.value.local.expr,marker:l.value.operator,right:r.value.expr},unitDonor:r.value.unitDonor});
 const punctuation=(t:Token,list=false):ControlMarker=>({kind:"boundary",...(list?{listDelimiter:true as const}:{}),sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
 function installedCoordination(options?:ParseOptions):GrammarFamily{
- const heading=requiresComplement(originalHeading(options));
+ const heading=requiresComplement(originalHeading(options)),laterality=lateralObligation(options);
  const region=clinicalSourceRegion.withStarts(heading).withStartsAfter(originalSuccessor),beforeForm=clinicalSourceRegion.withEnds(formOnset).suffix,scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
  return {
- lexicalPorts:[heading,pair,firstPair],
- phraseRules:[...originalFormOnsets(options?.locale??"en"),
+ lexicalPorts:[heading,pair,firstPair,...laterality.lexicalPorts],
+ phraseRules:[...laterality.phraseRules,...originalFormOnsets(options?.locale??"en"),
   deriveUnary({id:"action.independently-positioned-command",input:actionSlots,out:positionedAmount,
    requires:[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"position"),true)],
    assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}),
   deriveUnary({id:"coordinate.independent-visit-operand",input:positionedAmount,out:operand,
    assign:{allMeasured:literal(true),next:literal("position")},selectedInputs:"left",realize:(_f,m)=>base(selectedMember(m))}),
+  deriveUnary({id:"coordinate.resolved-lateral-group",input:lateralGroup,out:joined,fromRegion:region.prefix,assign:{needsChoice:literal(false),allMeasured:literal(true),unitAvailable:literal(false)},selectedInputs:"left",realize:(_f,l)=>l.value}),
   deriveUnary({id:"coordinate.original-dosage-form",input:actionSlots,out:operand,fromRegion:beforeForm,
    requires:suppliesOriginalDoseForm,
    assign:{allMeasured:literal(true),next:literal("form")},selectedInputs:"left",realize:(_f,a)=>{const m=publishActionMember(a.value);return {expr:selectedMember({value:m,start:a.start,end:a.end}),unitDonor:m};}}),
@@ -113,4 +115,4 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
   deriveUnary({id:"coordinate.discharge",input:joined,out:positiveLocalTerm,...scope,requires:[is(slot(joined,"needsChoice"),false),is(slot(joined,"allMeasured"),true)],assign:{tail:literal("group")},selectedInputs:"left",realize:(_f,g)=>shareFinalCourse(g.value,materialize(g.value))}),
   deriveUnary({id:"coordinate.discharge-care-choice",input:joined,out:completeCourse,...scope,requires:[is(slot(joined,"needsChoice"),false),is(slot(joined,"allMeasured"),false)],assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)})
  ]};}
-export const certifiedCoordinationGrammar=localizedFamily(installedCoordination,{byLocale:true,catalogKeys:["i18n"],using:installedCoordination});
+export const certifiedCoordinationGrammar=localizedFamily(installedCoordination,{byLocale:true,catalogKeys:["i18n","siteCodeMap"],using:installedCoordination});
