@@ -13,7 +13,10 @@ import sourceWords from "../../../locale-realization.json";
 import {localizedValue} from "../../../localization";
 import {literalSpelling} from "../../lexical-spelling";
 
-const glossCodes=Object.keys(TIMING_CODE_DAILY_FREQUENCIES).filter(c=>c==="QOD"||timingCodeForDailyFrequency(TIMING_CODE_DAILY_FREQUENCIES[c])===c);
+// Reciprocal civil intervals can corroborate their own gloss, but are
+// not two independently specified counts in a single day.
+const dailyCodes=Object.keys(TIMING_CODE_DAILY_FREQUENCIES).filter(c=>timingCodeForDailyFrequency(TIMING_CODE_DAILY_FREQUENCIES[c])===c);
+const glossCodes=[...dailyCodes,"QOD"];
 const field=oneOf(...glossCodes,null);
 export const abbreviationFacet={glossCode:field};
 type F={readonly glossCode:string|null};
