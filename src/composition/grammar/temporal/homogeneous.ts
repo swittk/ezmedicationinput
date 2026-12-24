@@ -19,8 +19,7 @@ import {occurrenceSource,keyParts,type CompositionMember,type CompositionProgram
 import {availableStandingTime} from "./open-action";
 import {actionSlots,completedOrdinaryAmount,measuredMemberPort} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
-import {positiveLocalTerm} from "../program/completion";
-import {sharedPrescription,type PrescriptionModifier} from "../program/shared-prescription";
+import {distributedPrescription,publishDistributed,type PrescriptionModifier} from "../program/shared-prescription";
 import {realizeOwnedTime} from "./owned-time";
 import {TimeSlot,type TimeValue} from "./values";
 import {preposedTime,openPostposedTime,postposedTime,occupiedTimeAtoms,independentTimeSlots,positionalTime,standingTime,selectedUnion,positionalDomain,positionalSorts,occupiedRoleNames,roleLayout,roleEquations,type Occupancy,type TimingAtom,type PositionCohort,type DaySelection,daySelection} from "./intersection";
@@ -220,11 +219,11 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  }
  const rightMembers=distributed(after,"time.postposed-choices"),leftMembers=distributed(before,"time.preposed-choices");
  rules.push(deriveUnary({id:"time.completed-exterior-choice",input:extended,out:rightMembers,requires:[is(slot(extended,"distribute"),true)],assign:{},selectedInputs:"left",realize:(_f,t)=>t.value}));
- rules.push(deriveBinary({id:"time.select-alternatives",left:activeOwner,right:rightMembers,out:sharedPrescription,
-    leftRequires:[is(slot(activeOwner,"after"),true)],assign:{plural:literal(true)},selectedInputs:"both",realize:(_f,a,t)=>({realize:r=>distributedPositions(a.value,{start:a.start,end:a.end},t.value,r)})}),
-   deriveBinary({id:"time.fronted-alternatives",left:leftMembers,right:activeOwner,out:sharedPrescription,
-    rightRequires:[is(slot(activeOwner,"before"),true)],assign:{plural:literal(true)},selectedInputs:"both",realize:(_f,t,a)=>({realize:r=>distributedPositions(a.value,{start:a.start,end:a.end},t.value,r)})}),
-  deriveUnary({id:"program.publish-shared-alternatives",input:sharedPrescription,out:positiveLocalTerm,requires:[is(slot(sharedPrescription,"plural"),true)],assign:{tail:literal("group")},selectedInputs:"left",realize:(_f,p)=>p.value.realize()}));
+ rules.push(deriveBinary({id:"time.select-alternatives",left:activeOwner,right:rightMembers,out:distributedPrescription,
+    leftRequires:[is(slot(activeOwner,"after"),true)],assign:{},selectedInputs:"both",realize:(_f,a,t)=>({realize:r=>distributedPositions(a.value,{start:a.start,end:a.end},t.value,r)})}),
+   deriveBinary({id:"time.fronted-alternatives",left:leftMembers,right:activeOwner,out:distributedPrescription,
+    rightRequires:[is(slot(activeOwner,"before"),true)],assign:{},selectedInputs:"both",realize:(_f,t,a)=>({realize:r=>distributedPositions(a.value,{start:a.start,end:a.end},t.value,r)})}),
+  ...publishDistributed);
  return rules;
 }
 // The prefix grew from the opposite boundary. Reverse its chosen persistent

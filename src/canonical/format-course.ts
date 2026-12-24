@@ -695,7 +695,8 @@ function renderCourseChoices<T>(
   memberFormatOverride = false,
   localization?: SigLocalization,
   preserveMemberPunctuation?: (member: T, text: string) => boolean,
-  compoundMember?: (member: T) => boolean
+  compoundMember?: (member: T) => boolean,
+  embedded = false
 ): RenderedCourseText {
   // Whole-clause overrides and an actually supplied terminal sentence own
   // their punctuation. Other generated members retain the normal join.
@@ -813,7 +814,7 @@ function renderCourseChoices<T>(
         ? renderCourseChoices(branch, item => item.text, item => item.choice, words, separator,
             courseLabels, item => item.sharedGroup !== undefined &&
               !unconditionalSharedGroups?.has(item.sharedGroup) ? sharedCounts?.get(item.sharedGroup) : undefined,
-            memberFormatOverride, localization, item => Boolean(item.preservePunctuation), item => item.compound === true)
+            memberFormatOverride, localization, item => Boolean(item.preservePunctuation), item => item.compound === true, true)
         : joinMembers(hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups)
             : branch);
       const text = rendered.text;
@@ -826,7 +827,7 @@ function renderCourseChoices<T>(
       preservePunctuation = branch.length === 1 && rendered.preservePunctuation;
     }
     if (body) output.push({ text: (labels ? "" : words.choicePrefix) + body +
-        (memberFormatOverride || preservePunctuation ? "" : "."),
+        (embedded || memberFormatOverride || preservePunctuation ? "" : "."),
       preservePunctuation, sharedGroup: outerGroup });
   }
   return joinMembers(hasSharedGroups ? groupMembers(output) : output);
