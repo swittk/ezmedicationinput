@@ -4,7 +4,7 @@ import { hasRegisteredWeekdayForm, isRecurringWeekdayForm, localizedWeekdayArgum
 import { realizeMedicationMeasurement } from "./measurement-wording";
 import { mapPeriodUnitLabel, mapIntervalUnit } from "./timing-period";
 import { SNOMED_SYSTEM } from "./snomed";
-import { conditionAspectBody, type MedicationConditionAspects } from "./condition-morphology";
+import { conditionAspectBody, finiteConditionAffix, type MedicationConditionAspects } from "./condition-morphology";
 import { completeClockWindowWording, hasRetainedClockOptions, retainedClockOption } from "./clock-option";
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
 import { getInstructionActionLocaleAdapter, getNativeInstructionActionLocaleAdapter,
@@ -2621,8 +2621,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return prefix + (hasSelectedActionWording(frame, this.locale) ? text : lowerInitial(text));
   },
   conditionAspects: {
-    persists: { suffix: /\s+(?:persists?|continues?|remains?)$/iu, nominal: /^.+$/u },
-    worsens: { suffix: /\s+(?:worsens?|gets? worse)$/iu, nominal: /^.+$/u }
+    persists: finiteConditionAffix(["persist","persists","continue","continues","remain","remains"],"after",true,"iu",/^.+$/u),
+    worsens: finiteConditionAffix(["worsen","worsens","get worse","gets worse"],"after",true,"iu",/^.+$/u)
   },
   parseConditionPersistence(body) {
     const nominal = conditionAspectBody(body, this.conditionAspects?.persists);
@@ -2915,8 +2915,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return `${prefix}${text}`;
   },
   conditionAspects: {
-    persists: { prefix: /^ยัง/u },
-    worsens: { suffix: /(?:มากขึ้น|แย่ลง)$/u, nominal: /^.+$/u }
+    persists: finiteConditionAffix(["ยัง"],"before",false,"u"),
+    worsens: finiteConditionAffix(["มากขึ้น","แย่ลง"],"after",false,"u",/^.+$/u)
   },
   parseConditionPersistence(body) {
     const nominal = conditionAspectBody(body, this.conditionAspects?.persists);

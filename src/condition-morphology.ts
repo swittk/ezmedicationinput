@@ -9,6 +9,25 @@ export interface MedicationConditionAspects {
   worsens?: MedicationConditionAffix;
 }
 
+export type FindingAspect=keyof MedicationConditionAspects;
+interface FiniteAffix {readonly surfaces:readonly string[];readonly direction:"before"|"after";readonly requiredGap:boolean}
+const originalForms=new WeakMap<MedicationConditionAffix,FiniteAffix>();
+/** The original finite forms supply both the phrase adapter and the
+ * bounded chart vocabulary. An arbitrary caller regex is not a vocabulary. */
+export function finiteConditionAffix(surfaces:readonly string[],direction:"before"|"after",requiredGap:boolean,
+  flags:string,nominal?:RegExp):MedicationConditionAffix{
+ const escape=(s:string)=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+ const alternatives="(?:"+surfaces.map(escape).join("|")+")",gap=requiredGap?"\\s+":"";
+ const affix:MedicationConditionAffix=direction==="before"?{prefix:new RegExp("^"+alternatives+gap,flags),nominal}:{suffix:new RegExp(gap+alternatives+"$",flags),nominal};
+ originalForms.set(affix,{surfaces,direction,requiredGap});return affix;
+}
+export function finiteAspectForms(aspects?:MedicationConditionAspects){
+ const rows:Array<{surface:string;direction:"before"|"after";requiredGap:boolean;aspect:FindingAspect}>=[];
+ if(aspects)for(const aspect of Object.keys(aspects) as FindingAspect[]){
+  const item=aspects[aspect],forms=item&&originalForms.get(item);
+  if(forms)for(const surface of forms.surfaces)rows.push({surface,direction:forms.direction,requiredGap:forms.requiredGap,aspect});
+ }return rows;
+}
 /** The same declared affix selects a whole body and supplies its lexical extent. */
 export function conditionAspectBody(body: string, affix?: MedicationConditionAffix): string | undefined {
   if (!affix) return undefined;

@@ -7,7 +7,7 @@ export interface StateMorphology {
  readonly registered:boolean;readonly direction:"before"|"after";readonly gap:"required"|"optional";
  readonly variants:readonly {readonly parts:readonly (readonly string[])[];readonly presence?:true;readonly wording?:FindingWording}[];
 }
-export interface StateSurface {readonly surface:string;readonly direction:StateMorphology["direction"];readonly requiredGap:boolean;readonly presence?:true;readonly wording?:FindingWording}
+export interface StateSurface {readonly aspect?:import("./condition-morphology").FindingAspect;readonly surface:string;readonly direction:StateMorphology["direction"];readonly requiredGap:boolean;readonly presence?:true;readonly wording?:FindingWording}
 const literal=(s:string)=>s.replace(/[.*+?${}()|[\]\\]/g,"\\$&").replace(/ +/g,"\\s+");
 function compile(groups:readonly StateMorphology[]){
  const stateLeads:RegExp[]=[],registeredStateLeads:RegExp[]=[],sources=new Map<string,readonly StateSurface[]>();

@@ -1,3 +1,5 @@
+import {finiteAspectForms,type FindingAspect} from "../../../condition-morphology";
+import {getInstructionActionLocaleAdapter} from "../../../instruction-locale-providers";
 import {registeredStateSurfaces,type StateSurface,type FindingWording} from "../../../condition-state-vocabulary";
 import type {MedicationConditionLexicalFeatures} from "../../../medication-condition";
 import {lexInput as lexVocabulary} from "#stock/spellings";
@@ -11,7 +13,7 @@ import {clinicalFindingPort,predicatedFinding,type Finding} from "./index";
 export type MedicationStateForm=StateSurface;
 type Side={side:"before"|"after";presence:boolean};
 const formLayout={side:oneOf("before","after"),presence:oneOf(false,true)};
-type Form={source:Source;wording?:FindingWording};
+type Form={source:Source;wording?:FindingWording;aspect?:FindingAspect};
 const stateForm=boundedPort<Side,Form>("finding.source-state-form",formLayout);
 function predication(form:Form,n:Finding,before:boolean):Finding{
  const affix=form.source,range={start:before?affix.range.start:n.range.start,end:before?n.range.end:affix.range.end},text=n.input.slice(range.start,range.end);
@@ -20,8 +22,8 @@ function predication(form:Form,n:Finding,before:boolean):Finding{
    const noun=n.argument.i18n?.[locale]??(locale==="en"?n.lemma:undefined);if(!noun)continue;
    const [prefix,suffix]=form.wording[locale];labels[locale]=prefix+noun+suffix;
  }
- const argument={...n.argument,text,span:range,...(form.wording?{i18n:labels}:{})};
- return {...n,range,argument,state:n.state&&{...n.state,text,...(form.wording?{wording:argument}:{})}};
+ const argument={...n.argument,text,span:range,...(form.aspect?{aspect:form.aspect,normalized:n.normalized}:{}),...(form.wording?{i18n:labels}:{})};
+ return {...n,range,argument,state:n.state&&{...n.state,text,...(form.aspect?{name:form.aspect+":"+(n.lemma??n.state.name)}:{}),...(form.aspect||form.wording?{wording:argument}:{})}};
 }
 /** A source state form selects an actual registered finding exactly once.
  * It cannot consume an arbitrary noun or create an extra administration.
@@ -32,7 +34,7 @@ export function registeredFindingForms(locale:string,forms:readonly StateSurface
     precedingGap:row.direction==="after"&&row.requiredGap,followingGap:row.direction==="before"&&row.requiredGap})).filter(r=>r.tokens.length);
  const t=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.tokens,tokenText<Token>("lower"));
  const affix=boundedPort<Side,Form>(id,formLayout,
-  declaredLexical<typeof t,Side,Source,Form>(t,{side:lexRead("row","direction"),presence:lexRead("row","presence")},{realize:({match,source})=>({source,wording:match.row.wording})},{source:"occurrence",
+  declaredLexical<typeof t,Side,Source,Form>(t,{side:lexRead("row","direction"),presence:lexRead("row","presence")},{realize:({match,source})=>({source,wording:match.row.wording,aspect:match.row.aspect})},{source:"occurrence",
   spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true,requirePrecedingGap:{field:["precedingGap"]},requireFollowingGap:{field:["followingGap"]}})}));
  return {lexicalPorts:[affix],phraseRules:[deriveUnary({id:id+".original",input:affix,out:stateForm,assign:{side:fromLeft("side"),presence:fromLeft("presence")},selectedInputs:"left",realize:(_f,r)=>r.value})]};
 }
@@ -41,7 +43,8 @@ const cache=new WeakMap<MedicationConditionLexicalFeatures,Map<string,{revision:
 export function finiteFindingGrammar(features:MedicationConditionLexicalFeatures,locale:string):GrammarFamily{
  let langs=cache.get(features);if(!langs)cache.set(features,langs=new Map());
  const prior=langs.get(locale);if(prior?.revision===providerRevision)return prior.family;
- const terms=registeredFindingForms(locale,registeredStateSurfaces(features),"finding.original-finite-state-form");
+ const aspects=finiteAspectForms(getInstructionActionLocaleAdapter(locale)?.conditionAspects);
+ const terms=registeredFindingForms(locale,[...registeredStateSurfaces(features),...aspects],"finding.original-finite-state-form");
  const value:GrammarFamily={lexicalPorts:terms.lexicalPorts,phraseRules:[...terms.phraseRules,
  deriveUnary({id:"finding.nominal-proposition",input:clinicalFindingPort,out:predicatedFinding,assign:{known:fromLeft("known"),source:fromLeft("source"),presence:literal(false)},
    selectedInputs:"left",realize:(_f,n)=>n.value}),

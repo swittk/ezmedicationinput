@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {parseSig,formatSig,calculateTotalUnits,importCanonicalCourse,toFhirR5Dosages,registerMedicationLanguagePack,type MedicationLanguagePack} from "../../src";
+import {evaluateMedicationCondition,parseSig,formatSig,calculateTotalUnits,importCanonicalCourse,toFhirR5Dosages,registerMedicationLanguagePack,type MedicationLanguagePack} from "../../src";
 const from="2027-01-04T00:00:00Z",base={from,orderedAt:from,timeZone:"UTC",durationValue:7,durationUnit:"d" as const};
 function tapes(s:string){const p=parseSig(s),c=p.meta.canonical.course!;return [p,...(["en","th"] as const).map(locale=>
  parseSig(formatSig(c,"long",{locale,realizationMode:"normalized"}),{locale}))].flatMap(p=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)].map(w=>structuredClone(w)));}
@@ -33,4 +33,23 @@ it("an independent language pack can register the genuine finite form; replacing
  registerMedicationLanguagePack(base);expect(observes()).toBe(false);
  registerMedicationLanguagePack({...base,findingStateForms:[{surface:"zinta",direction:"before",requiredGap:true}]});expect(observes()).toBe(true);
  registerMedicationLanguagePack(base);expect(observes()).toBe(false);
+});
+
+it("persistent and worsening findings preserve their own typed proposition, not a bare state or mandatory repeat",()=>{
+ for(const [text,aspect,baseName] of [
+  ["If pain persists, take 1 tablet at noon.","persists","pain"],
+  ["ถ้ายังปวด กิน 1 เม็ดตอนเที่ยง","persists","pain"],
+  ["If itching gets worse, take 2 tablets at noon.","worsens","itching"]
+ ] as const)for(const w of tapes(text)){
+   const d=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(r=>r.amounts?.length)!;
+   expect(d.asNeeded).not.toBe(true);expect(d.predicate).toMatchObject({kind:"state",name:aspect+":"+baseName,wording:{aspect}});
+   expect(evaluateMedicationCondition(d.predicate!,{[baseName]:true})).toBeUndefined();
+   expect(evaluateMedicationCondition(d.predicate!,{[aspect+":"+baseName]:true})).toBe(true);
+   expect(evaluateMedicationCondition(d.predicate!,{[aspect+":"+baseName]:false})).toBe(false);
+ }
+ for(const w of tapes("Take 1 tablet now. Repeat once every 6 hours if pain persists.")){
+   const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(rows.flatMap(r=>r.amounts?.map(a=>a.quantity.value)??[])).toEqual([1]);
+   expect(rows.some(r=>r.predicate)).toBe(false);const graphs=rows.map(r=>r.syntax?.instructionGraph).filter(g=>!!g);
+   expect(graphs.some(g=>g!.relations?.some(e=>e.condition&&"role" in e.condition&&e.condition.aspect==="persists"&&g!.actions[e.toActionIndex!]?.predicate.lemma==="repeat"))).toBe(true);
+ }
 });
