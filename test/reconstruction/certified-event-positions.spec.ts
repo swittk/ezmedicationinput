@@ -28,7 +28,24 @@ it.each([["Take 2 tablets before the noon meal","ACD","before"],["กิน 2 �
  expect(c.owner).toBe(m.administration!.owner);expect(c.argument?.relation).toBe(relationship);
  const d=parseSig(s).fhirNext;expect(calculateTotalUnits({...env,dosage:d}).totalUnits).toBe(4);expect(nextDueDoses(d,env)).toHaveLength(4);
 });
-it.each(["Take 1 tablet with sleep","Take 1 tablet before waking","Take 1 tablet after noon","Take 1 tablet after use","Do not take 3 tablets at noon","Wash the wound before meals"])("a wrong governing relation/procedure cannot become a positive standing time: %s",s=>expect(selected(s)).toBeUndefined());
+it.each(["Take 1 tablet with sleep","Take 1 tablet before waking","Take 1 tablet after noon","Do not take 3 tablets at noon","Wash the wound before meals"])("a wrong governing relation/procedure cannot become a positive standing time: %s",s=>expect(selected(s)).toBeUndefined());
+
+it("retains the measured tablet after use without inventing a time for the referenced activity",()=>{
+ const views=(raw:string,locale?:"en"|"th")=>{const p=parseSig(raw,{locale});
+  return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(w=>structuredClone(w));};
+ const check=(wire:ReturnType<typeof views>[number])=>{
+  const doses=importCanonicalCourse(wire).stages.flatMap(s=>s.administrations).filter(a=>a.amounts.length);
+  expect(doses).toHaveLength(1);const a=doses[0];
+  expect(a.amounts[0].quantity).toMatchObject({value:1,unit:"tab"});
+  expect(a.schedule?.recurrence?.activityTiming).toMatchObject([{relation:"after",activity:{coding:{code:"use"}}}]);
+  expect(a.syntax?.instructionGraph?.actions.some(h=>h.predicate.lemma==="take"
+    &&h.args.some(arg=>arg.role==="activity"&&arg.relation==="after"))).toBe(true);
+  expect(nextDueDoses(wire,env)).toEqual([]);
+  expect(()=>calculateTotalUnits({...env,dosage:wire})).toThrowError(expect.objectContaining({code:"timing-required"}));
+ };
+ for(const wire of views("Take 1 tablet after use")){check(wire);
+  for(const locale of ["en","th"]as const)for(const reopened of views(formatSig(wire,"long",{locale,realizationMode:"normalized"}),locale))check(reopened);}
+});
 
 it.each([
  ["Take half a tablet PO every morning with breakfast.",3.5,["CM"]],
