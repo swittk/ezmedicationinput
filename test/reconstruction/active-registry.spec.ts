@@ -49,6 +49,14 @@ it("independent hard boundaries select every original measured member and do not
     const source=values.map(i=>"Take "+i+" tablets").join(n===2?". ":"; ")+".";
     expect(amounts(source)).toEqual([values,values,values,values]);
   }
-  for(const unsupported of ["Do not take 3 tablets, take 1 tablet.","Take 1 tablet; Mix 3 tablets."])
-    expect(amounts(unsupported)).toEqual([[],[],[],[]]);
+  expect(amounts("Do not take 3 tablets, take 1 tablet.")).toEqual([[],[],[],[]]);
+  // A true semicolon separates a prescription from an independently authored
+  // preparation. The preparation does not dispense its material or erase the dose.
+  const prepared=parseSig("Take 1 tablet; Mix 3 tablets.");
+  for(const w of [prepared.meta.canonical!.course,prepared.fhir,prepared.fhirNext,toFhirR5Dosages(prepared.fhirNext)]){
+    const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+    expect(rows.flatMap(a=>a.amounts??[]).map(x=>x.quantity.value)).toEqual([1]);
+    const mix=rows.flatMap(a=>a.syntax?.instructionGraph?.actions??[]).find(a=>a.predicate.lemma==="mix");
+    expect(mix?.args.some(a=>a.quantity?.value===3)).toBe(true);
+  }
 });
