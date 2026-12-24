@@ -1,3 +1,5 @@
+import {daypartDomain} from "./clock-domain";
+import {DOSE_TARGET_DAYPART_CLOCK_RANGES} from "../../../timing-period";
 import {boundedPort,deriveUnary,deriveBinary,oneOf,slot,fromLeft,fromRight,literal,
  lexicalVocabulary,declaredLexical,lexRead,lexConst,tokenText} from "../../bounded";
 import type {Source} from "../action/terms";
@@ -35,7 +37,7 @@ for(const [day,members] of DOSE_TARGET_EVENT_MEMBERS){
 }
 dayparts.set(EventTiming.Night,EventTiming.Dinner);
 for(const mapping of MEAL_TIMING_BY_RELATION.values())for(const meal of namedMeals){const event=mapping.get(meal);if(event)specificMeals.set(event,meal);}
-type Word={compoundMeal:boolean;positionMeal:PositionMeal;bareDaypart:boolean;words:readonly string[];license:License;when:EventTiming;meal:MealRole;immediate:boolean};
+type Word={compoundMeal:boolean;positionMeal:PositionMeal;bareDaypart:boolean;domain:EventTiming|null;words:readonly string[];license:License;when:EventTiming;meal:MealRole;immediate:boolean};
 type Event={source:Source;when:EventTiming;compoundMeal:boolean};
 const roles=oneOf("unmarked","before","after","with"),yes=oneOf(true);
 const entries:Word[]=[],registered=new Set<string>();
@@ -44,7 +46,7 @@ const entries:Word[]=[],registered=new Set<string>();
 // licenses for each meal head (e.g. a bare evening vs a full time phrase).
 const mealHeadComplements=new Map<string,Set<string>>();
 function row(words:readonly string[],license:License,when:EventTiming){
- const key=JSON.stringify([words,license,when]);if(registered.has(key))return;registered.add(key);entries.push({words,license,when,compoundMeal:words.length>1&&FOOD_EVENT_ALIASES.has(words[0])&&specificMeals.has(when),positionMeal:dayparts.get(when)??specificMeals.get(when)??"none",bareDaypart:license==="unmarked"&&dayparts.has(when),meal:genericMeal(when),immediate:when===EventTiming.Immediate});
+ const key=JSON.stringify([words,license,when]);if(registered.has(key))return;registered.add(key);entries.push({words,license,when,domain:license==="unmarked"&&DOSE_TARGET_DAYPART_CLOCK_RANGES.has(when)?when:null,compoundMeal:words.length>1&&FOOD_EVENT_ALIASES.has(words[0])&&specificMeals.has(when),positionMeal:dayparts.get(when)??specificMeals.get(when)??"none",bareDaypart:license==="unmarked"&&dayparts.has(when),meal:genericMeal(when),immediate:when===EventTiming.Immediate});
 }
 function nominal(words:readonly string[],when?:EventTiming){
  if(when)row(words,"unmarked",when);
@@ -83,16 +85,16 @@ const relations=lexicalVocabulary<{token:string;role:Relation;physicalRelation:"
  token,role,physicalRelation:role==="before"&&beforeHeads.has(token)?"before":role==="after"&&afterHeads.has(token)?"after":"none"
 })),r=>[r.token],fields);
 const articles=lexicalVocabulary<string,Token>(Array.from(INSTRUCTION_NOMINAL_ARTICLES),s=>[s],fields);
-const word=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMeal:PositionMeal;bareDaypart:boolean},Event>("event.original-noun",{role:roles,meal:mealRoles,immediate:oneOf(false,true),positionMeal:mealPositions,bareDaypart:oneOf(false,true)},declaredLexical(events,{role:lexRead("row","license"),meal:lexRead("row","meal"),immediate:lexRead("row","immediate"),positionMeal:lexRead("row","positionMeal"),bareDaypart:lexRead("row","bareDaypart")},
+const word=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMeal:PositionMeal;bareDaypart:boolean;domain:EventTiming|null},Event>("event.original-noun",{role:roles,meal:mealRoles,immediate:oneOf(false,true),positionMeal:mealPositions,bareDaypart:oneOf(false,true),domain:daypartDomain},declaredLexical(events,{role:lexRead("row","license"),meal:lexRead("row","meal"),immediate:lexRead("row","immediate"),positionMeal:lexRead("row","positionMeal"),bareDaypart:lexRead("row","bareDaypart"),domain:lexRead("row","domain")},
  {realize:({match,source})=>({source:source as Source,when:match.row.when,compoundMeal:match.row.compoundMeal})},{source:"occurrence"}));
 export const eventGovernor=boundedPort<{role:Relation;physicalRelation:"before"|"after"|"none"},{source:Source;relation:Relation}>("event.original-relation",{role:roles,physicalRelation:oneOf("before","after","none")},declaredLexical(relations,{role:lexRead("row","role"),physicalRelation:lexRead("row","physicalRelation")},
  {realize:({match,source})=>({source:source as Source,relation:match.row.role})},{source:"occurrence"}));
 const genuineGoverned=boundedPort<{role:Relation;meal:MealRole;positionMeal:PositionMeal},TimeValue>("event.original-governed-position",{role:roles,meal:mealRoles,positionMeal:mealPositions});
 export const originalDaypart=boundedPort<{positionMeal:PositionMeal},TimeValue>("event.original-daypart",{positionMeal:mealPositions});
 const article=boundedPort<{original:true},Source>("event.article",{original:yes},declaredLexical(articles,{original:lexConst(true)},lexRead("source"),{source:"occurrence"}));
-const np=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMeal:PositionMeal;bareDaypart:boolean},Event>("event.nominal",{role:roles,meal:mealRoles,immediate:oneOf(false,true),positionMeal:mealPositions,bareDaypart:oneOf(false,true)});
-const genuineBare=boundedPort<{meal:MealRole;immediate:boolean},TimeValue>("event.unmarked-nominal",{meal:mealRoles,immediate:oneOf(false,true)});
-export const bareEvent=boundedPort<{meal:MealRole;immediate:boolean},TimeValue>("event.positive-position",{meal:mealRoles,immediate:oneOf(false,true)});
+const np=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMeal:PositionMeal;bareDaypart:boolean;domain:EventTiming|null},Event>("event.nominal",{role:roles,meal:mealRoles,immediate:oneOf(false,true),positionMeal:mealPositions,bareDaypart:oneOf(false,true),domain:daypartDomain});
+const genuineBare=boundedPort<{meal:MealRole;immediate:boolean;domain:EventTiming|null},TimeValue>("event.unmarked-nominal",{meal:mealRoles,immediate:oneOf(false,true),domain:daypartDomain});
+export const bareEvent=boundedPort<{meal:MealRole;immediate:boolean;domain:EventTiming|null},TimeValue>("event.positive-position",{meal:mealRoles,immediate:oneOf(false,true),domain:daypartDomain});
 export const governedEvent=boundedPort<{meal:MealRole},TimeValue>("event.governed-position",{meal:mealRoles});
 export interface MealModifier {readonly time:TimeValue;readonly relation:MealRelation}
 export const genericMealModifier=boundedPort<{meal:MealRole},MealModifier>("event.generic-meal-relation",{meal:mealRoles});
@@ -166,10 +168,10 @@ function genericMealRule<I extends object>(input:Port<I,TimeValue>,id:string,rol
 export const eventGrammar:GrammarFamily={
  lexicalPorts:[word,eventGovernor,article,offsetQualifier],
  phraseRules:[...offsetMeasureRules,
-  deriveUnary({id:"event.selected-noun",input:word,out:np,assign:{role:fromLeft("role"),meal:fromLeft("meal"),immediate:fromLeft("immediate"),positionMeal:fromLeft("positionMeal"),bareDaypart:fromLeft("bareDaypart")},selectedInputs:"left",realize:(_f,w)=>w.value}),
-  deriveBinary({id:"event.determined-noun",left:article,right:word,out:np,assign:{role:fromRight("role"),meal:fromRight("meal"),immediate:fromRight("immediate"),positionMeal:fromRight("positionMeal"),bareDaypart:fromRight("bareDaypart")},selectedInputs:"both",realize:(_f,a,w)=>({...w.value,source:extend(a.value,w.value.source)})}),
-  deriveUnary({id:"event.intrinsic-position",input:np,out:genuineBare,requires:[is(slot(np,"role"),"unmarked")],assign:{meal:fromLeft("meal"),immediate:fromLeft("immediate")},selectedInputs:"left",realize:(_f,n)=>originalMeal(n.value)}),
-  deriveUnary({id:"event.bare-position",input:genuineBare,out:bareEvent,assign:{meal:fromLeft("meal"),immediate:fromLeft("immediate")},selectedInputs:"left",realize:(_f,e)=>e.value}),
+  deriveUnary({id:"event.selected-noun",input:word,out:np,assign:{role:fromLeft("role"),meal:fromLeft("meal"),immediate:fromLeft("immediate"),positionMeal:fromLeft("positionMeal"),bareDaypart:fromLeft("bareDaypart"),domain:fromLeft("domain")},selectedInputs:"left",realize:(_f,w)=>w.value}),
+  deriveBinary({id:"event.determined-noun",left:article,right:word,out:np,assign:{role:fromRight("role"),meal:fromRight("meal"),immediate:fromRight("immediate"),positionMeal:fromRight("positionMeal"),bareDaypart:fromRight("bareDaypart"),domain:fromRight("domain")},selectedInputs:"both",realize:(_f,a,w)=>({...w.value,source:extend(a.value,w.value.source)})}),
+  deriveUnary({id:"event.intrinsic-position",input:np,out:genuineBare,requires:[is(slot(np,"role"),"unmarked")],assign:{meal:fromLeft("meal"),immediate:fromLeft("immediate"),domain:fromLeft("domain")},selectedInputs:"left",realize:(_f,n)=>originalMeal(n.value)}),
+  deriveUnary({id:"event.bare-position",input:genuineBare,out:bareEvent,assign:{meal:fromLeft("meal"),immediate:fromLeft("immediate"),domain:fromLeft("domain")},selectedInputs:"left",realize:(_f,e)=>e.value}),
   deriveBinary({id:"event.governed-noun",left:eventGovernor,right:np,out:genuineGoverned,unify:[agree(slot(eventGovernor,"role"),slot(np,"role"))],assign:{role:fromLeft("role"),meal:fromRight("meal"),positionMeal:fromRight("positionMeal")},
    selectedInputs:"both",realize:(_f,m,n)=>originalMeal(n.value,m.value)}),
   deriveBinary({id:"event.elapsed-before-position",left:offsetMeasure,right:genuineGoverned,out:governedEvent,
@@ -180,11 +182,11 @@ export const eventGrammar:GrammarFamily={
   deriveUnary({id:"event.daypart-nominal",input:np,out:originalDaypart,requires:[is(slot(np,"bareDaypart"),true)],assign:{positionMeal:fromLeft("positionMeal")},selectedInputs:"left",realize:(_f,n)=>complete(n.value.source,n.value.when)}),
   deriveBinary({id:"event.matching-daypart-meal",left:originalDaypart,right:genuineGoverned,out:bareEvent,
    unify:[agree(slot(originalDaypart,"positionMeal"),slot(genuineGoverned,"positionMeal"))],rightRequires:[isOneOf(slot(genuineGoverned,"positionMeal"),...namedMeals)],
-   assign:{meal:literal("none"),immediate:literal(false)},selectedInputs:"both",realize:(_f,d,m)=>refined(d.value,m.value,m.value.schedule.when![0],m.value.daughters?.[0].argument.relation)}),
+   assign:{meal:literal("none"),immediate:literal(false),domain:literal(null)},selectedInputs:"both",realize:(_f,d,m)=>refined(d.value,m.value,m.value.schedule.when![0],m.value.daughters?.[0].argument.relation)}),
   ...[false,true].map(front=>front?
-   deriveBinary({id:"event.meal-before-daypart",left:genericMealModifier,right:originalDaypart,out:bareEvent,assign:{meal:literal("none"),immediate:literal(false)},selectedInputs:"both",
+   deriveBinary({id:"event.meal-before-daypart",left:genericMealModifier,right:originalDaypart,out:bareEvent,assign:{meal:literal("none"),immediate:literal(false),domain:literal(null)},selectedInputs:"both",
     realize:(_f,m,d)=>qualifiedDaypart(d.value,m.value,true)}):
-   deriveBinary({id:"event.meal-after-daypart",left:originalDaypart,right:genericMealModifier,out:bareEvent,assign:{meal:literal("none"),immediate:literal(false)},selectedInputs:"both",
+   deriveBinary({id:"event.meal-after-daypart",left:originalDaypart,right:genericMealModifier,out:bareEvent,assign:{meal:literal("none"),immediate:literal(false),domain:literal(null)},selectedInputs:"both",
     realize:(_f,d,m)=>qualifiedDaypart(d.value,m.value,false)})),
   genericMealRule(genuineBare,bareEvent.id,slot(genuineBare,"meal")),genericMealRule(genuineGoverned,governedEvent.id,slot(genuineGoverned,"meal"))
  ]

@@ -1,3 +1,4 @@
+import {refinedCivilClock,type Geometry} from "./clock-domain";
 import {localizedFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,literal,oneOf,slot,lexRead,fromLeft,fromRight,lexCase,lexConst,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
@@ -17,7 +18,7 @@ import {expandDayMeaningRange} from "../../../lexer/meaning";
 import {buildPeriodScheduleFeature} from "../../../hpsg/timing-lexicon";
 import type {UnitBasis} from "./treatment-cycle";
 type Orig={readonly original:true};
-const cyclicEvent=boundedPort<{nonunitStride:boolean},TimeValue>("time.civil-event-recurrence",{nonunitStride:oneOf(true,false)});
+const cyclicEvent=boundedPort<{nonunitStride:boolean;sort:"event"|"clock"},TimeValue>("time.civil-event-recurrence",{nonunitStride:oneOf(true,false),sort:oneOf("event","clock")});
 const part=boundedPort<{},TimeValue>("calendar.week-range-open",{}),days=boundedPort<{named:boolean},TimeValue>("calendar.week-members",{named:oneOf(true,false)});
 function through(a:Source,b:Source):Source{
  const input=a.input,range={start:a.range.start,end:b.range.end};
@@ -57,9 +58,15 @@ export function dailyPositions(n:{n:number;source:Source},d:TimeValue):TimeValue
  * weekdays spills across the week boundary, never into the dose or a civil
  * date. An original multiplier can select any temporal unit, including
  * the recurrence week of a selected weekday set. */
-export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,position:Port<{readonly kind:TimingAtom;readonly governor:TimingAtom},TimeValue>,
+export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,position:Port<{readonly kind:TimingAtom;readonly governor:TimingAtom;readonly geometry:Geometry},TimeValue>,
  weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,unit:Port<Orig&{basis:UnitBasis},{readonly unit:FhirPeriodUnit;readonly source:Source}>,
  every:Port<Orig,Source>,period:Port<{readonly kind:"period";readonly precision:"point"|"range"},TimeValue>,calendarGovernor:Port<{readonly kind:TimingAtom},Source>):GrammarFamily{
+ // The distributor selects one eligible complete position. A fixed clock
+ // qualifies only via its actual named daypart, never simply by being a clock.
+ function civilPosition<I extends object>(p:Port<I,TimeValue>,kind:"event"|"clock",requires?:readonly ReturnType<typeof is<I,any>>[]){
+  return deriveBinary({id:"time.civil-event-period/"+p.id,left:civilPeriodMultiplier,right:p,out:cyclicEvent,rightRequires:requires,
+   assign:{nonunitStride:fromLeft("nonunitStride"),sort:literal(kind)},selectedInputs:"both",realize:(_f,n,e)=>dailyPositions(n.value,e.value)});
+ }
  const configure=(entries:readonly PeriodMultiplierTerm[]=[]):GrammarFamily=>{
   const table=lexicalVocabulary<PeriodMultiplierTerm,Token>(entries.filter(r=>!r.position&&Number.isSafeInteger(r.multiplier)&&r.multiplier>0),r=>r.words,tokenText<Token>("lower"));
   const terms=originalTimeWord<{scope:PeriodMultiplierTerm["scope"];nonunitStride:boolean},{n:number;source:Source},PeriodMultiplierTerm>("time.registered-period-operator",
@@ -85,13 +92,13 @@ export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,posi
     assign:{kind:literal("period"),precision:literal("point")},selectedInputs:"both",realize:(_f,n,u)=>({...cyclicDistance(n.value,u.value.unit,buildPeriodScheduleFeature(n.value.n,u.value.unit),through(n.value.source,u.value.source)),implicitCivilVisits:isCivilFrequencyUnit(u.value.unit)?true:undefined})})),
    // A named daily position licenses the civil unit, not an arbitrary
    // elapsed duration. Generic meal, IMD and external Activity do not.
-   ...[bareEvent,governedEvent].map(p=>deriveBinary({id:"time.civil-event-period/"+p.id,left:civilPeriodMultiplier,right:p,out:cyclicEvent,
-    rightRequires:[is(slot(p,"meal"),"none"),...(p===bareEvent?[is(slot(bareEvent,"immediate"),false)]:[])],assign:{nonunitStride:fromLeft("nonunitStride")},selectedInputs:"both",
-    realize:(_f,n,e)=>dailyPositions(n.value,e.value)})),
-   ...[false,true].map(stride=>deriveUnary({id:stride?"time.complete-civil-event":"time.universal-civil-position",input:cyclicEvent,out,requires:[is(slot(cyclicEvent,"nonunitStride"),stride)],assign:{kind:literal(stride?"anchored-cadence":"event")},selectedInputs:"left",realize:(_f,t)=>t.value})),
+   civilPosition(bareEvent,"event",[is(slot(bareEvent,"meal"),"none"),is(slot(bareEvent,"immediate"),false)]),
+   civilPosition(governedEvent,"event",[is(slot(governedEvent,"meal"),"none")]),
+   civilPosition(refinedCivilClock,"clock"),
+   ...[false,true].map(stride=>deriveUnary({id:stride?"time.complete-civil-event":"time.universal-civil-position",input:cyclicEvent,out,requires:[is(slot(cyclicEvent,"nonunitStride"),stride)],assign:{kind:stride?literal("anchored-cadence"):fromLeft("sort")},selectedInputs:"left",realize:(_f,t)=>t.value})),
    // Coindexed unit-day determiners may be repeated on separate operands.
    // A non-unit step cannot silently unify with a different marked cadence.
-   deriveUnary({id:"time.distributed-civil-event",input:cyclicEvent,out:positionalTime,requires:[is(slot(cyclicEvent,"nonunitStride"),false)],
+   deriveUnary({id:"time.distributed-civil-event",input:cyclicEvent,out:positionalTime,requires:[is(slot(cyclicEvent,"nonunitStride"),false),is(slot(cyclicEvent,"sort"),"event")],
     assign:{...roleEquations(k=>literal(k==="position")),kind:literal("event"),daySelection:literal("governed")},selectedInputs:"left",realize:(_f,t)=>t.value}),
    deriveUnary({id:"calendar.original-week-members",input:weekday,out:days,assign:{named:fromLeft("single")},selectedInputs:"left",realize:(_f,d)=>d.value}),
    deriveBinary({id:"calendar.week-range-start",left:weekday,right:rangeConnector,out:part,
@@ -99,7 +106,7 @@ export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,posi
    deriveBinary({id:"calendar.week-range-end",left:part,right:weekday,out:days,rightRequires:[is(slot(weekday,"single"),true)],
     assign:{named:literal(true)},selectedInputs:"both",realize:(_f,a,b)=>selected(through(a.value.lexicalSource!,b.value.lexicalSource!),
       {dayOfWeek:expandDayMeaningRange(a.value.schedule.dayOfWeek![0],b.value.schedule.dayOfWeek![0])})}),
-   deriveUnary({id:"calendar.week-positions",input:days,out:position,assign:{kind:literal("weekday"),governor:literal("weekday")},selectedInputs:"left",realize:(_f,d)=>d.value}),
+   deriveUnary({id:"calendar.week-positions",input:days,out:position,assign:{kind:literal("weekday"),governor:literal("weekday"),geometry:literal(null)},selectedInputs:"left",realize:(_f,d)=>d.value}),
    ...[true,false].map(named=>deriveBinary({id:"time.civil-week-recurrence/"+(named?"named":"group"),left:civilPeriodMultiplier,right:days,out,
     rightRequires:[is(slot(days,"named"),named)],leftRequires:named?undefined:[is(slot(civilPeriodMultiplier,"nonunitStride"),false)],assign:{kind:literal("periodic-calendar")},
     selectedInputs:"both",realize:(_f,n,d)=>weeklyPositions(n.value,d.value)}))

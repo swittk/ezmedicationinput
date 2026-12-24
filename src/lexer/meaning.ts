@@ -244,9 +244,9 @@ export interface RouteMeaningCandidate extends RouteSynonym {
 
 interface PeriodWord {readonly civilDomain:boolean;readonly n:number;readonly high?:number;readonly unit:FhirPeriodUnit;readonly precision:"point"|"range"}
 export interface TokenAnnotations {
-  clockValue?: string;
-  wholeHourOperand?:string;
-  twelveHour?: true;
+  clockValue?: {value:string;hour:number};
+  wholeHourOperand?:{value:string;hour:number};
+  twelveHour?: {am:number;pm:number};
   periodWord?: PeriodWord;
   standingAbbreviation?: {readonly kind:"cadence"|"anchored-cadence";readonly descriptor:FrequencyDescriptor};
   eventTiming?: EventTiming;
@@ -382,12 +382,12 @@ export function annotateLexToken(token: LexToken, options?:Pick<ParseOptions,"ro
     const value=parseInt(token.original,10);
     if(Number.isSafeInteger(value)&&value>0)(annotations??={}).ordinalPosition={value,withinMonth:value<=5,interval:value>1};
   }
-  const wholeHour=wholeHourOperand(token);if(wholeHour)(annotations??={}).wholeHourOperand=wholeHour;
+  const wholeHour=wholeHourOperand(token);if(wholeHour)(annotations??={}).wholeHourOperand={value:wholeHour,hour:token.value!};
   const clock=parseClockToken(token);
   const hour=clock?Number(clock.value.slice(0,2)):token.value;
-  if(clock)(annotations??={}).clockValue=clock.value;
+  if(clock)(annotations??={}).clockValue={value:clock.value,hour:hour!};
   if(hour!==undefined&&hour>=1&&hour<=12&&(clock?!clock.explicitMeridiem:/^[0-9]{1,2}$/.test(word)&&!token.derived))
-    (annotations??={}).twelveHour=true;
+    (annotations??={}).twelveHour={am:hour%12,pm:hour%12+12};
   const adverb=mapFrequencyAdverb(word),compact=adverb?undefined:compactIntervalParts(word);
   const periodUnit=adverb??(compact&&mapIntervalUnit(compact.unitSurface));
   if(periodUnit)(annotations??={}).periodWord={civilDomain:adverb===FhirPeriodUnit.Day&&!!token.universalPeriod,n:adverb?1:compact!.period,high:compact?.periodMax,unit:periodUnit,
