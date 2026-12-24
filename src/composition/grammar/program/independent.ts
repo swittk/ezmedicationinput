@@ -3,7 +3,7 @@ import {is,type Port,type Unary} from "../../kernel";
 import type {CompositionProgram} from "../../domain";
 import type {Token} from "../../../parser-state";
 import {hardBoundaryPort} from "./terminal";
-import {appendAtPhase} from "./sequence";
+import {appendAtPhase,lastProgramMember} from "./sequence";
 
 type Equations<O>={readonly [K in keyof Required<O>]:ReturnType<typeof literal>};
 type Paused={previous:CompositionProgram;marker:Token};
@@ -18,7 +18,14 @@ export function independentBlocks<L extends object,B extends object,P extends ob
   deriveUnary({id:id+".start",input:term,out:body,atStart:true,assign:enter,selectedInputs:"left",realize:(_f,p)=>p.value}),
   deriveBinary({id:id+".boundary",left:body,right:hardBoundaryPort,out:paused,assign:pause,selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
   deriveBinary({id:id+".independent",left:paused,right:term,out:body,assign:resume,selectedInputs:"both",realize:(_f,p,g)=>{
-    const {previous,marker}=p.value;return appendAtPhase(previous,g.value,{kind:"independent",implicit:true,sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker],true);}}),
+    const {previous,marker}=p.value,term=g.value,prior=lastProgramMember(previous),entry=term.members[0];
+    // An explicitly fronted prospective course on the original measured
+    // successor controls this one hard boundary. A bare period, a closing
+    // "for the next few days", or an instruction never supplies this link.
+    const extent=entry?.administration&&prior?.administration&&entry.synsem.valence.temporal?.durations?.find(d=>d.followsCourse);
+    const link=extent?{kind:"sequence" as const,phaseBoundary:true as const,sourceRange:extent.sourceRange}
+     :{kind:"independent" as const,implicit:true as const,sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}};
+    return appendAtPhase(previous,term,link,[marker],true);}}),
   deriveUnary({id:id+".complete",input:body,out,requires:mayFinish,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
   deriveBinary({id:id+".final-punctuation",left:body,right:hardBoundaryPort,out,leftRequires:mayFinish,rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value})
  ];

@@ -46,6 +46,7 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
    ? m.selectedAction.activityTime : undefined;
  if(activity && activity!==t && !schedule.activityTiming)schedule={...schedule,activityTiming:activity.schedule.activityTiming};
  const selected="predicate" in owner?{owner}:{nominalOwner:owner};
+ const courseOrigin=selectedScope==="administration"&&t.daughters?.find(d=>d.courseOrigin?.followsCourse&&owner.span&&d.sourceRange.end<=owner.span.start)?.courseOrigin;
  const constraints=t.daughters?.map(d=>({...d,...selected,selectedScope}))??[{value:t.schedule,sourceRange:t.range,...selected,selectedScope}];
  if(activity && activity!==t && !temporal?.constraints?.some(c=>c.owner===owner&&c.value===activity.schedule))
    for(const d of activity.daughters??[])constraints.push({...d,...selected,selectedScope});
@@ -58,5 +59,5 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
  if(r&&selectedScope==="administration")schedule=selectCalendarRestriction(schedule,r,constraints)??schedule;
  return {...m,key:[...keyParts(m.key),...t.origins],sourceRange:{start,end},synsem:{...m.synsem,
   cont:{...m.synsem.cont,clinicalAdjunct:adjunct},head:{...head,schedule:selectedScope==="administration"?schedule:{...schedule,attachmentClass:"procedure"}},valence:{...valence,
-   temporal:{...temporal,...(conflictingRanges?.length===2?{recurrenceRanges:conflictingRanges}:{}),constraints:[...(temporal?.constraints??[]),...constraints]}}}};
+   temporal:{...temporal,...(courseOrigin?{durations:[...temporal?.durations??[],courseOrigin]}:{}),...(conflictingRanges?.length===2?{recurrenceRanges:conflictingRanges}:{}),constraints:[...(temporal?.constraints??[]),...constraints]}}}};
 }

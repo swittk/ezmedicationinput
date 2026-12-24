@@ -15,7 +15,7 @@ import type {Source} from "../action/terms";
 import {bareMeasure,lexicalMeasuredHead} from "../action/certified-ports";
 import {indicationOperator} from "../indication";
 import {punctuationPort} from "../program/terminal";
-import {COURSE_INITIAL_MODIFIERS,EVENT_ARTICLE_TOKENS,COURSE_SPAN_LEAD_TOKENS,OCCURRENCE_COUNT_WORDS,SINGLE_OCCURRENCE_PHRASES,OCCURRENCE_CAP_PERIOD_PHRASES,FREQUENCY_ADVERB_UNITS_DATA,MAXIMUM_COUNT_LEAD_SEQUENCES,MAXIMUM_PERIOD_PREPOSITIONS,MAXIMUM_PERIOD_MODIFIERS,INSTRUCTION_NOMINAL_ARTICLES} from "../../../hpsg/lexical-classes";
+import {COURSE_CONTINUATION_MODIFIERS,COURSE_INITIAL_MODIFIERS,EVENT_ARTICLE_TOKENS,COURSE_SPAN_LEAD_TOKENS,OCCURRENCE_COUNT_WORDS,SINGLE_OCCURRENCE_PHRASES,OCCURRENCE_CAP_PERIOD_PHRASES,FREQUENCY_ADVERB_UNITS_DATA,MAXIMUM_COUNT_LEAD_SEQUENCES,MAXIMUM_PERIOD_PREPOSITIONS,MAXIMUM_PERIOD_MODIFIERS,INSTRUCTION_NOMINAL_ARTICLES} from "../../../hpsg/lexical-classes";
 import {COUNT_MARKER_TOKENS,mapFrequencyAdverb} from "../../../hpsg/timing-lexicon";
 import vocab from "../../../hpsg/lexical-classes.json";
 import type {Token} from "../../../parser-state";
@@ -51,11 +51,17 @@ export const singleVisit=originalTimeWord<Record<never,never>,Source,readonly st
 // Original ordinal span qualifier: "first/initial" selects the leading
 // extent of the same course. It is neither Day 1 of a recurring calendar
 // nor a new stage. Only the actual For operator licenses implicit one unit.
-const initialForms:string[][]=[];
-for(const m of COURSE_INITIAL_MODIFIERS){initialForms.push([m]);for(const a of EVENT_ARTICLE_TOKENS)initialForms.push([a,m]);}
-const initialModifier=originalTimeWord<{},Source,readonly string[]>("bound.initial-modifier",{},
- lexicalVocabulary(initialForms,r=>r,tokenText<Token>("canonical","lower")),{},(_r,s)=>s).port;
-const initialHead=boundedPort<{},Source>("bound.initial-course-operator",{});
+type RelativeExtent="initial"|"following";
+const relativeForms:Array<{parts:string[];kind:RelativeExtent}>=[];
+for(const [kind,modifiers] of [["initial",COURSE_INITIAL_MODIFIERS],["following",COURSE_CONTINUATION_MODIFIERS]] as const)
+ for(const m of modifiers){relativeForms.push({kind,parts:[m]});for(const a of EVENT_ARTICLE_TOKENS)relativeForms.push({kind,parts:[a,m]});}
+const initialModifier=originalTimeWord<{},Source&{kind:RelativeExtent},typeof relativeForms[number]>("bound.initial-modifier",{},
+ lexicalVocabulary(relativeForms,r=>r.parts,tokenText<Token>("canonical","lower")),{},(r,s)=>({...s,kind:r.kind})).port;
+const initialHead=boundedPort<{},Source&{kind:RelativeExtent}>("bound.initial-course-operator",{});
+function qualifiedExtent(kind:RelativeExtent,t:TimeValue):TimeValue{
+ if(kind!=="following")return t;
+ return {...t,daughters:t.daughters?.map(d=>({...d,courseOrigin:{kind:"duration" as const,relation:AdviceRelation.For,sourceRange:d.sourceRange,followsCourse:true as const}}))};
+}
 const followingTransition=boundedPort<{},undefined>("bound.following-real-transition",{});
 const initialRightEdge=clinicalSourceRegion.withEnds(followingTransition,indicationOperator,punctuationPort,lexicalMeasuredHead).suffix;
 
@@ -150,9 +156,9 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
   deriveUnary({id:"bound.following-sequence-boundary",input:connectivePort,out:followingTransition,requires:[is(slot(connectivePort,"kind"),"then")],
    assign:{},selectedInputs:"none",realize:()=>undefined}),
   deriveBinary({id:"bound.initial-course-governor",left:header,right:initialModifier,out:initialHead,leftRequires:[is(slot(header,"mode"),"for")],
-   assign:{},selectedInputs:"both",realize:(_f,h,m)=>through(h.value,m.value)}),
+   assign:{},selectedInputs:"both",realize:(_f,h,m)=>({...through(h.value,m.value),kind:m.value.kind})}),
   deriveBinary({id:"bound.initial-course-unit",left:initialHead,right:originalUnit,out:courseSpan,fromRegion:initialRightEdge,rightRequires:[is(slot(originalUnit,"implicitSingle"),true)],
-   assign:{precision:literal("point"),basis:fromRight("basis"),integral:literal("yes")},selectedInputs:"both",realize:(_f,h,u)=>courseMagnitude({value:1,unit:u.value.unit,source:u.value.source},h.value)}),
+   assign:{precision:literal("point"),basis:fromRight("basis"),integral:literal("yes")},selectedInputs:"both",realize:(_f,h,u)=>qualifiedExtent(h.value.kind,courseMagnitude({value:1,unit:u.value.unit,source:u.value.source},h.value))}),
   // The same authored For + Duration can fill a treatment-course slot or
   // the selected administration's contact-duration slot. Seconds do not
   // thereby become a repeating interval or a whole-course prescription.
@@ -162,7 +168,7 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
    leftRequires:[is(slot(actionSlots,"elapsedFor"),"contact"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"selectedRuntime"),false)],
    rightRequires:[is(slot(statedDuration,"basis"),"elapsed")],assign:{...forwardSlots(),selectedRuntime:literal(true)},selectedInputs:"both",
    realize:(_f,a,t)=>discharge({action:a.value},{source:t.value.lexicalSource!,argument:t.value.daughters![0].argument},R.Duration).action}),
-  deriveBinary({id:"bound.initial-course-span",left:initialHead,fromRegion:initialRightEdge,right:duration,out:courseSpan,assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral")},selectedInputs:"both",realize:(_f,h,t)=>courseLength(t.value,h.value)}),
+  deriveBinary({id:"bound.initial-course-span",left:initialHead,fromRegion:initialRightEdge,right:duration,out:courseSpan,assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral")},selectedInputs:"both",realize:(_f,h,t)=>qualifiedExtent(h.value.kind,courseLength(t.value,h.value))}),
   ordinaryCourseSpan(out),
   deriveUnary({id:"bound.whole-course-count",input:bound,out,requires:[isOneOf(slot(bound,"mode"),"total","for"),is(slot(bound,"sort"),"visits"),is(slot(bound,"precision"),"point")],
    assign:{kind:literal("count")},selectedInputs:"left",realize:(_f,v)=>{const {governor:h,q:n}=v.value;return receipt(h,n,{count:n.n},{quantity:{value:n.n,unit:"1"}});}}),
