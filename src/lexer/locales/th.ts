@@ -43,7 +43,7 @@ import { intlMedicationWordSegmenter, registerMedicationSurfaceSegmenter, type M
 import { declaredDoseUnitAt, DOSE_COMPARATOR_PREFIXES, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, FREQUENCY_NUMBER_WORDS_DATA,
   doseComparatorNumberAt, parseClockAt,
   DIRECTIVES_BY_FIRST, ACTION_SEQUENCE_MARKERS, ACTION_COORDINATION_CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
-  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS, DAYPART_INTERVAL_TOKENS, CLOCK_LEAD_TOKENS } from "../../hpsg/lexical-classes";
+  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS, DAYPART_INTERVAL_TOKENS, EVENT_COURSE_START_LEADS, CLOCK_LEAD_TOKENS } from "../../hpsg/lexical-classes";
 
 
 /**
@@ -1193,7 +1193,7 @@ function isClinicalNumericUnit(canonical: string | undefined): boolean {
 function completeThaiNumericEndpoint(
   tokens: LexToken[], start: number, end: number, input: string, doseUnit: boolean
 ): void {
-  if (splitAttachedThaiNumeral(tokens, start, input)) {
+  if (splitAttachedThaiNumeral(tokens, start, input, !doseUnit)) {
     start++;
     end++;
   }
@@ -1207,11 +1207,11 @@ function completeThaiNumericEndpoint(
 // ICU may leave the numeral on the last word of a registered lexeme
 // (รอ5 นาที, รับ|ประทาน1 เม็ด). Require both lexical neighbors so a
 // product name ending in digits cannot supply a dose by itself.
-function splitAttachedThaiNumeral(tokens: LexToken[], index: number, input: string): boolean {
+function splitAttachedThaiNumeral(tokens: LexToken[], index: number, input: string, temporal = false): boolean {
   const token = tokens[index];
   if (token?.kind !== LexKind.Word) return false;
   const parts = ATTACHED_THAI_NUMERAL.exec(token.original);
-  if (!parts || !registeredThaiTerm(tokens, index, input, parts[1])) return false;
+  if (!parts || !(temporal && EVENT_COURSE_START_LEADS.has(parts[1])) && !registeredThaiTerm(tokens, index, input, parts[1])) return false;
   const cut = token.sourceStart + parts[1].length;
   tokens.splice(index, 1, fragmentToken(token, input, token.sourceStart, cut),
     fragmentToken(token, input, cut, token.sourceEnd));

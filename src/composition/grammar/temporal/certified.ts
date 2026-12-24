@@ -4,6 +4,7 @@ import {lexicalVocabulary,tokenText,declaredLexical} from "../../bounded";
 import type {Token} from "../../../parser-state";
 import {localizedFamily} from "../../family";
 import {originalWindow,eventWindowRules} from "./event-window";
+import {inElapsedGovernor,orderOriginRules} from "./order-origin";
 import {elapsedPointRules} from "./elapsed-point";
 import {calendarOperands,calendarExceptionHead,calendarExclusion} from "./exception";
 import {occurrenceCount as count,type OccurrenceCount as NumberValue} from "../quantity/occurrence-count";
@@ -45,7 +46,7 @@ import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
 
 type TK=TimingAtom;
-const kinds=oneOf("immediate","calendar-exception","clock","event","weekday","periodic-calendar","calendar-member","cadence","anchored-cadence","course","count","limit","date-event","date-start","date-end"),yes=oneOf(true),period=oneOf("period");
+const kinds=oneOf("order-point","immediate","calendar-exception","clock","event","weekday","periodic-calendar","calendar-member","cadence","anchored-cadence","course","count","limit","date-event","date-start","date-end"),yes=oneOf(true),period=oneOf("period");
 interface TF{readonly kind:TK}
 type Single={readonly original:true};
 interface Period{readonly kind:"period"; readonly precision:"point"|"range"}
@@ -146,8 +147,8 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
   ...(["weekday","date-event"] as const).map(kind=>deriveUnary({id:"calendar.restrictable/"+kind,input:certifiedTimePort,out:calendarOperands,requires:[is(slot(certifiedTimePort,"kind"),kind)],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,d)=>d.value})),
 ]};
 const temporalBase:GrammarFamily={
- lexicalPorts:[...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...eventBoundRules(certifiedTimePort,governors[1].port,simplePositions),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
+ lexicalPorts:[inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
+ phraseRules:[...orderOriginRules(certifiedTimePort),...eventBoundRules(certifiedTimePort,governors[1].port,simplePositions),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
   deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,requires:[is(slot(bareEvent,"immediate"),false)],assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.intrinsic-immediate",input:bareEvent,out:position,requires:[is(slot(bareEvent,"immediate"),true)],assign:{kind:literal("immediate")},selectedInputs:"left",realize:(_f,t)=>t.value}),

@@ -55,12 +55,16 @@ const openEndedVocabulary=lexicalVocabulary(endings,r=>r.parts,tokenText<Token>(
 export const onward=boundedPort<{heading:boolean;needsStart:boolean},Source>("phase.open-end-marker",{heading:oneOf(false,true),needsStart:oneOf(false,true)},declaredLexical(openEndedVocabulary,
  {heading:lexRead("row","heading"),needsStart:lexRead("row","needsStart")},{realize:({source}:{source:Source})=>source},
  {source:"occurrence",spelling:literalSpelling({mode:"fold-whitespace",text:["spelling"],caseFold:true})}));
+/** Original configured name of the clinical order's reference instant. */
+export const treatmentOriginName=boundedPort<{},Source>("phase.named-treatment-origin",{});
 const anchored=boundedPort<{anchor:PhaseOrigin},Reference>("phase.open-start",{anchor:anchors});
 const scopeHeading=boundedPort<{anchor:PhaseOrigin},Reference>("phase.anchored-heading",{anchor:anchors});
 function extent(a:Source,b:Source):Source{const range={start:a.range.start,end:b.range.end};return {...a,last:b.last,range,text:a.input.slice(range.start,range.end)};}
 function registration(options?:ParseOptions):GrammarFamily{
  const names=originalReferences(options),origin=scopeHeading;return {lexicalPorts:[names,courseStartGovernor,onward],
  phraseRules:[
+  deriveUnary({id:"phase.treatment-origin-name",input:names,out:treatmentOriginName,
+   requires:[is(slot(names,"anchor"),"treatment-start"),is(slot(names,"heading"),false)],assign:{},selectedInputs:"left",realize:(_f,a)=>a.value.source}),
   deriveUnary({id:"phase.named-anchored-heading",input:names,out:origin,requires:[is(slot(names,"heading"),true)],
    assign:{anchor:fromLeft("anchor")},selectedInputs:"left",realize:(_f,a)=>a.value}),
   deriveBinary({id:"phase.from-point",left:courseStartGovernor,right:names,out:anchored,rightRequires:[is(slot(names,"heading"),false)],
