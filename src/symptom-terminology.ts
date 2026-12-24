@@ -255,7 +255,7 @@ export function buildCombinedPrnReasonCanonical(
   return normalizeSymptomKey(`${request.locativeSiteCanonical} ${request.headCanonical}`);
 }
 
-export function collectPrnReasonLookupCanonicals(request: PrnReasonLookupRequest): string[] {
+export function wholePrnReasonLookupCanonicals(request: PrnReasonLookupRequest): string[] {
   const canonicals: string[] = [];
   const seen = new Set<string>();
   const pushCanonical = (value: string | undefined) => {
@@ -267,11 +267,19 @@ export function collectPrnReasonLookupCanonicals(request: PrnReasonLookupRequest
     canonicals.push(normalized);
   };
 
+  // A located phrase retains its authored governor. A localized normalization
+  // of that governor is another whole spelling, not the sole lookup key.
+  if (request.locativeSiteCanonical || request.locativeSiteCoding?.code) pushCanonical(request.text);
   pushCanonical(request.canonical);
   pushCanonical(buildCombinedPrnReasonCanonical(request));
-  pushCanonical(request.headCanonical);
 
   return canonicals;
+}
+
+export function collectPrnReasonLookupCanonicals(request: PrnReasonLookupRequest): string[] {
+  const keys=wholePrnReasonLookupCanonicals(request),focus=normalizeSymptomKey(request.headCanonical??"");
+  if(focus && !arrayIncludes(keys,focus)) keys.push(focus);
+  return keys;
 }
 
 export function matchPrnReasonSelection(

@@ -12,7 +12,7 @@ import {
   DEFAULT_SYMPTOM_DEFINITIONS as DEFAULT_PRN_REASON_DEFINITIONS,
   DEFAULT_SYMPTOM_ENTRIES as DEFAULT_PRN_REASON_ENTRIES,
   normalizeSymptomKey as normalizePrnReasonKey, readConfiguredFinding,
-  buildCombinedPrnReasonCanonical, collectPrnReasonLookupCanonicals, matchPrnReasonSelection
+  wholePrnReasonLookupCanonicals, collectPrnReasonLookupCanonicals, matchPrnReasonSelection
 } from "./symptom-terminology";
 import { ParserState } from "./parser-state";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
@@ -236,6 +236,19 @@ function applyPrnReasonDefinition(
   }
 }
 
+/** Resolution retains the same original constituent extent as the lookup.
+ * A focus-only caller definition cannot gain whole-phrase authority because
+ * an unrelated stock dictionary happens to contain the complete phrase. */
+function prnDefinitionCandidates(request:PrnReasonLookupRequest,options?:ParseOptions){
+  const whole=wholePrnReasonLookupCanonicals(request),focus=request.headCanonical;
+  const selected=(find:(keys:string|string[])=>PrnReasonDefinition|undefined,origin:"caller"|"stock")=>{
+    const full=find(whole);
+    return buildPostcoordinatedPrnReasonDefinition(request,full??(focus?find(focus):undefined),!!full,origin);
+  };
+  return {custom:selected(keys=>lookupConfiguredPrnReasonDefinition(options,keys),"caller"),
+    stock:()=>selected(lookupDefaultPrnReasonDefinition,"stock")};
+}
+
 function resolvePrnReasonDefinitionSyncForRequest(
   internal: ParserState,
   request: PrnReasonLookupRequest,
@@ -245,27 +258,8 @@ function resolvePrnReasonDefinitionSyncForRequest(
   if (selection) {
     return selectedDefinitionCodingTranslation(selection);
   }
-  const canonicals = collectPrnReasonLookupCanonicals(request);
-  const exactCustomDefinition = lookupConfiguredPrnReasonDefinition(options, request.canonical);
-  const exactDefaultDefinition = lookupDefaultPrnReasonDefinition(request.canonical);
-  const combinedCanonical = buildCombinedPrnReasonCanonical(request);
-  const hasExactCombinedDefinition = Boolean(
-    exactCustomDefinition ||
-    exactDefaultDefinition ||
-    (combinedCanonical && (
-      lookupConfiguredPrnReasonDefinition(options, combinedCanonical) ||
-      lookupDefaultPrnReasonDefinition(combinedCanonical)
-    ))
-  );
-  const customDefinition = lookupConfiguredPrnReasonDefinition(options, canonicals);
-  if (customDefinition) {
-    return buildPostcoordinatedPrnReasonDefinition(
-      request,
-      customDefinition,
-      hasExactCombinedDefinition,
-      "caller"
-    );
-  }
+  const candidates=prnDefinitionCandidates(request,options);
+  if(candidates.custom)return candidates.custom;
   const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request, options);
   if (inferredDefinition) {
     return inferredDefinition;
@@ -281,11 +275,7 @@ function resolvePrnReasonDefinitionSyncForRequest(
       return selectedDefinitionCodingTranslation(result);
     }
   }
-  return buildPostcoordinatedPrnReasonDefinition(
-    request,
-    lookupDefaultPrnReasonDefinition(canonicals),
-    hasExactCombinedDefinition
-  );
+  return candidates.stock();
 }
 
 async function resolvePrnReasonDefinitionAsyncForRequest(
@@ -297,27 +287,8 @@ async function resolvePrnReasonDefinitionAsyncForRequest(
   if (selection) {
     return selectedDefinitionCodingTranslation(selection);
   }
-  const canonicals = collectPrnReasonLookupCanonicals(request);
-  const exactCustomDefinition = lookupConfiguredPrnReasonDefinition(options, request.canonical);
-  const exactDefaultDefinition = lookupDefaultPrnReasonDefinition(request.canonical);
-  const combinedCanonical = buildCombinedPrnReasonCanonical(request);
-  const hasExactCombinedDefinition = Boolean(
-    exactCustomDefinition ||
-    exactDefaultDefinition ||
-    (combinedCanonical && (
-      lookupConfiguredPrnReasonDefinition(options, combinedCanonical) ||
-      lookupDefaultPrnReasonDefinition(combinedCanonical)
-    ))
-  );
-  const customDefinition = lookupConfiguredPrnReasonDefinition(options, canonicals);
-  if (customDefinition) {
-    return buildPostcoordinatedPrnReasonDefinition(
-      request,
-      customDefinition,
-      hasExactCombinedDefinition,
-      "caller"
-    );
-  }
+  const candidates=prnDefinitionCandidates(request,options);
+  if(candidates.custom)return candidates.custom;
   const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request, options);
   if (inferredDefinition) {
     return inferredDefinition;
@@ -328,11 +299,7 @@ async function resolvePrnReasonDefinitionAsyncForRequest(
       return selectedDefinitionCodingTranslation(result);
     }
   }
-  return buildPostcoordinatedPrnReasonDefinition(
-    request,
-    lookupDefaultPrnReasonDefinition(canonicals),
-    hasExactCombinedDefinition
-  );
+  return candidates.stock();
 }
 
 function codingFromPrnDefinition(
@@ -657,16 +624,10 @@ function runPrnReasonResolutionSync(
   const predicate = internal.prnReasonPredicates?.get(request);
   if (predicate && internal.primaryClause.prn?.reason) internal.primaryClause.prn.reason.predicate = predicate;
 
-  const canonicals = collectPrnReasonLookupCanonicals(request);
-  const combinedCanonical = buildCombinedPrnReasonCanonical(request);
   const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
-  const exactCustomDefinition =
-    lookupConfiguredPrnReasonDefinition(options, request.canonical) ??
-    lookupConfiguredPrnReasonDefinition(options, combinedCanonical ?? "");
-  const customDefinition = lookupConfiguredPrnReasonDefinition(options, canonicals);
+  const candidates=prnDefinitionCandidates(request,options),customDefinition=candidates.custom;
   const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request, options);
-  let resolution = selection ?? customDefinition;
-  let definitionOrigin: "stock" | "caller" = resolution ? "caller" : "stock";
+  let resolution = selectedDefinitionCodingTranslation(selection) ?? customDefinition;
 
   if (!resolution) {
     for (const resolver of toArray(options?.prnReasonResolvers)) {
@@ -677,34 +638,14 @@ function runPrnReasonResolutionSync(
         );
       }
       if (result) {
-        resolution = result;
-        definitionOrigin = "caller";
+        resolution = selectedDefinitionCodingTranslation(result);
         break;
       }
     }
   }
 
-  const exactDefaultDefinition =
-    lookupDefaultPrnReasonDefinition(request.canonical) ??
-    lookupDefaultPrnReasonDefinition(combinedCanonical ?? "");
-  const hasExactCombinedDefinition = Boolean(exactCustomDefinition || exactDefaultDefinition);
-  const defaultDefinition = buildPostcoordinatedPrnReasonDefinition(
-    request,
-    lookupDefaultPrnReasonDefinition(canonicals),
-    hasExactCombinedDefinition
-  );
-  if (!resolution && inferredDefinition) {
-    resolution = inferredDefinition;
-  }
-  if (!resolution && defaultDefinition) {
-    resolution = defaultDefinition;
-  }
-  resolution = buildPostcoordinatedPrnReasonDefinition(
-    request,
-    resolution,
-    hasExactCombinedDefinition,
-    definitionOrigin
-  );
+  const defaultDefinition=candidates.stock();
+  resolution ??= inferredDefinition ?? defaultDefinition;
 
   if (resolution) {
     applyPrnReasonDefinition(internal, resolution);
@@ -773,49 +714,23 @@ async function runPrnReasonResolutionAsync(
   const predicate = internal.prnReasonPredicates?.get(request);
   if (predicate && internal.primaryClause.prn?.reason) internal.primaryClause.prn.reason.predicate = predicate;
 
-  const canonicals = collectPrnReasonLookupCanonicals(request);
-  const combinedCanonical = buildCombinedPrnReasonCanonical(request);
   const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
-  const exactCustomDefinition =
-    lookupConfiguredPrnReasonDefinition(options, request.canonical) ??
-    lookupConfiguredPrnReasonDefinition(options, combinedCanonical ?? "");
-  const customDefinition = lookupConfiguredPrnReasonDefinition(options, canonicals);
+  const candidates=prnDefinitionCandidates(request,options),customDefinition=candidates.custom;
   const inferredDefinition = inferSiteSpecificPrnReasonDefinition(internal, request, options);
-  let resolution = selection ?? customDefinition;
-  let definitionOrigin: "stock" | "caller" = resolution ? "caller" : "stock";
+  let resolution = selectedDefinitionCodingTranslation(selection) ?? customDefinition;
 
   if (!resolution) {
     for (const resolver of toArray(options?.prnReasonResolvers)) {
       const result = await resolver(request);
       if (result) {
-        resolution = result;
-        definitionOrigin = "caller";
+        resolution = selectedDefinitionCodingTranslation(result);
         break;
       }
     }
   }
 
-  const exactDefaultDefinition =
-    lookupDefaultPrnReasonDefinition(request.canonical) ??
-    lookupDefaultPrnReasonDefinition(combinedCanonical ?? "");
-  const hasExactCombinedDefinition = Boolean(exactCustomDefinition || exactDefaultDefinition);
-  const defaultDefinition = buildPostcoordinatedPrnReasonDefinition(
-    request,
-    lookupDefaultPrnReasonDefinition(canonicals),
-    hasExactCombinedDefinition
-  );
-  if (!resolution && inferredDefinition) {
-    resolution = inferredDefinition;
-  }
-  if (!resolution && defaultDefinition) {
-    resolution = defaultDefinition;
-  }
-  resolution = buildPostcoordinatedPrnReasonDefinition(
-    request,
-    resolution,
-    hasExactCombinedDefinition,
-    definitionOrigin
-  );
+  const defaultDefinition=candidates.stock();
+  resolution ??= inferredDefinition ?? defaultDefinition;
 
   if (resolution) {
     applyPrnReasonDefinition(internal, resolution);
