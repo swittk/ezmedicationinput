@@ -3,7 +3,7 @@ import {TH_EVENT_POSITION_TERMS as WHEN_TEXT_THAI} from "./locales/event-terms";
 import { REGISTERED_LOCALIZATIONS, NATIVE_CLAUSE_RENDERING, type NativeClauseRendering, type NativeLocalization,
   registeredLocalization, registeredNativeClauseRendering, registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
 export { registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
-import {rendersLocatedNominal} from "./format";
+import {rendersPrescriptionNominal} from "./format";
 import type { NativePrimaryDirections } from "./format";
 import { ROUTE_TERMS, type RouteWording as ThaiRouteGrammar } from "./locales/route-terms";
 import { THAI_SITE_TRANSLATIONS } from "./locales/site-terms";
@@ -2079,7 +2079,7 @@ function formatLongThai(
     "th"
   );
   const methodLocale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale;
-  const nominal=rendersLocatedNominal(clause,options?.realizationMode);
+  const nominal=rendersPrescriptionNominal(clause,options?.realizationMode);
   const selectedVerb = nominal ? "" : resolveThaiMethodVerb(clause, grammar, resolvedMethod, methodLocale);
   // A stock localized display can be shared between actual Methods. Only
   // replace that exact default, never a different edited/authored translation.

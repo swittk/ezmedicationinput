@@ -892,13 +892,18 @@ export function hasExplicitAdministrationMethod(clause: CanonicalSigClause): boo
   return Boolean(clause.method?.text?.trim() || clause.method?.coding?.code);
 }
 
-/** A measured, routed anatomical dosage already forms a complete nominal
- * prescription. Normalized text must not manufacture a specific Method
- * from its Route; that would also change which signed Method can govern it. */
-export function rendersLocatedNominal(clause:CanonicalSigClause,mode:TimingSummaryOptions["realizationMode"]){
-  return mode==="normalized" && !!clause.dose && !!clause.route?.code && !!clause.site?.coding?.code &&
-    !hasExplicitAdministrationMethod(clause) && !clause.administrationTechnique &&
-    clause.instructionGraph?.primaryOwnership?.administrationActionIndex===undefined;
+/** Render a measured prescription without a predicate as a noun. Neither
+ * Route nor presentation can name the missing lexical Method: printing
+ * Take or Instill would wrongly authorize Method-addressed references on
+ * reparse. Preserve a true original primary, technique or prepared action. */
+export function rendersPrescriptionNominal(clause:CanonicalSigClause,mode:TimingSummaryOptions["realizationMode"]){
+ const o=clause.instructionGraph?.primaryOwnership;
+ // A wholly source-less exchange has no authored nominal presentation to
+ // preserve. Retain its ordinary generic directions unless the typed
+ // Route + target would otherwise manufacture a specific Method.
+ const stated=clause.raw.end>clause.raw.start || !!clause.route?.code&&!!clause.site?.coding?.code;
+ return mode==="normalized" && stated && !!clause.dose && !hasExplicitAdministrationMethod(clause) &&
+   !clause.administrationTechnique && o?.administrationActionIndex===undefined && !o?.dose?.preparation;
 }
 
 export function instructionGraphCanStandAlone(
