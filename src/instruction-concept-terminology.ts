@@ -1,4 +1,4 @@
-import { DeclaredSurfacePostings, DeclaredWordSuffix } from "./declared-surface-postings";
+import { DeclaredSurfacePostings, DeclaredWordSuffix, type DeclaredSurfaceRow } from "./declared-surface-postings";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import source from "./instruction-concept-terminology.json";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedValue } from "./localization";
@@ -251,6 +251,9 @@ function conceptPostings(map: CustomConceptMap) {
   const compiled = customConceptPostings.get(map);
   if (compiled) return compiled;
   const index = new DeclaredSurfacePostings<CustomConceptMap[string]>();
+  // A localized output label can reopen the selected concept only when it
+  // identifies one configured reading and is not another explicit spelling.
+  const labels = new Map<string, DeclaredSurfaceRow<CustomConceptMap[string]> | null>();
   let ordinal = 0;
   for (const surface of Object.keys(map)) {
     const input = map[surface], row = { surface, input, ordinal: ordinal++ };
@@ -258,7 +261,14 @@ function conceptPostings(map: CustomConceptMap) {
     index.add(normalizeConceptSurface(input.code ?? ""), row);
     for (const alias of input.aliases ?? []) index.add(normalizeConceptSurface(alias), row);
     for (const alias of flattenLocaleAliases(input.localeAliases)) index.add(normalizeConceptSurface(alias), row);
+    for (const label of [input.display, ...Object.values(input.i18n ?? {})]) {
+      if (!label) continue;
+      const key = normalizeConceptSurface(label);
+      if (key) labels.set(key, !labels.has(key) || labels.get(key)?.input === input ? row : null);
+    }
   }
+  for (const [label, row] of labels)
+    if (row && !index.exact.has(label) && !DEFAULT_BY_ALIAS.has(label)) index.add(label, row);
   customConceptPostings.set(map, index);
   return index;
 }

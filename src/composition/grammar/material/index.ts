@@ -47,7 +47,7 @@ function originalNoun(o?:ParseOptions){
   if((definition.role!==R.Substance&&definition.role!==R.Material&&definition.role!==R.Object&&definition.role!==R.Container&&definition.role!==R.Amount)||definition.impliedArgument)return;
   const words=lexVocabulary(surface).map(x=>x.lower);if(!words.length)return;
   const object=definition.role===R.Object?argumentFromConceptDefinition(definition,surface):undefined;
-  rows.push({wholeCaller:configured&&!!object&&!repeatMedicationReference(object),formUnit:object&&definition.doseFormUnit&&isDoseFormPresentationUnit(definition.doseFormUnit)?definition.doseFormUnit:null,operation:!!object&&definition.operationalObject===true,contact:!!object&&isClinicalContact(object),nonmedication:!object||!repeatMedicationReference(object),container:definition.role===R.Container,product:definition.role===R.Material&&definition.measuredProductForm===true,surface,words,definition,warning:definition.role!==R.Substance?"none":senses.has(definition.code)?"implicit":"explicit",material:definition.role===R.Amount?"qualitative":definition.role===R.Object||definition.role===R.Container?"object":definition.dietaryMaterial?"dietary":"other"});
+  rows.push({wholeCaller:configured&&(definition.role===R.Material||definition.role===R.Substance||!!object&&!repeatMedicationReference(object)),formUnit:object&&definition.doseFormUnit&&isDoseFormPresentationUnit(definition.doseFormUnit)?definition.doseFormUnit:null,operation:!!object&&definition.operationalObject===true,contact:!!object&&isClinicalContact(object),nonmedication:!object||!repeatMedicationReference(object),container:definition.role===R.Container,product:definition.role===R.Material&&definition.measuredProductForm===true,surface,words,definition,warning:definition.role!==R.Substance?"none":senses.has(definition.code)?"implicit":"explicit",material:definition.role===R.Amount?"qualitative":definition.role===R.Object||definition.role===R.Container?"object":definition.dietaryMaterial?"dietary":"other"});
  }
  for(const {surface,definition,configured} of originalInstructionConceptForms(o))add(surface,definition,configured);
  // Short forms such as alc come from the original advice lexicon. A configured
@@ -88,11 +88,11 @@ function govern(h:Source,relation:AdviceRelation,n:Nominal):GovernedSubstance{
 const unfilled=is(slot(actionSlots,"selectedMaterial"),false);
 const both=[unfilled,isOneOf(slot(actionSlots,"material"),"governed","direct-or-governed")];
 export function materialGrammar(o?:ParseOptions):GrammarFamily{
- const vessels=vesselGrammar(o),products=measuredProducts(o),base=originalNoun(o),noun=boundedPort<{material:Kind},Nominal>("material.noun-phrase",shape),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
+ const vessels=vesselGrammar(o),products=measuredProducts(o),base=originalNoun(o),noun=boundedPort<{material:Kind;wholeCaller:boolean},Nominal>("material.noun-phrase",{...shape,wholeCaller:oneOf(false,true)}),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
  // A concrete implement is a governed procedural companion, never the
  // substance of an ungoverned patient dose. Preserve the actual noun role.
  const instrument=boundedPort<{},LocalNominal>("material.original-procedure-companion",{});
- const measured=measuredSubstances(noun,shape);
+ const measured=measuredSubstances(noun,{...shape,wholeCaller:oneOf(false,true)});
  return {lexicalPorts:[base,governor,absent,unclassifiedWords,...vessels.lexicalPorts,...products.lexicalPorts],phraseRules:[
   deriveUnary({id:"material.original-quantity-description",input:base,out:measured.quantifier,requires:[is(slot(base,"material"),"qualitative")],assign:{physical:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value}),
   ...procedureObjectRules,...vessels.phraseRules,...products.phraseRules,...measured.rules,
@@ -101,14 +101,14 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
   deriveUnary({id:"material.original-warning-substance",input:base,out:substanceOperand,requires:[isOneOf(slot(base,"warning"),"implicit","explicit")],
    assign:{warning:fromLeft("warning")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"nominal.select-original-object",input:base,out:knownProcedureObject,requires:[is(slot(base,"material"),"object")],assign:{wholeCaller:fromLeft("wholeCaller"),operation:fromLeft("operation"),contact:fromLeft("contact"),containerEligible:fromLeft("container"),nonmedication:fromLeft("nonmedication")},selectedInputs:"left",realize:(_f,n)=>n.value}),
-  deriveUnary({id:"material.bare-noun",input:base,out:noun,requires:[isOneOf(slot(base,"material"),"dietary","other")],assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value}),
-  deriveBinary({id:"material.determined-noun",left:nominalDeterminer,right:base,out:noun,rightRequires:[isOneOf(slot(base,"material"),"dietary","other")],leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{material:fromRight("material")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
+  deriveUnary({id:"material.bare-noun",input:base,out:noun,requires:[isOneOf(slot(base,"material"),"dietary","other")],assign:{wholeCaller:fromLeft("wholeCaller"),material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveBinary({id:"material.determined-noun",declaredArgument:{side:"right",slot:"wholeCaller"},left:nominalDeterminer,right:base,out:noun,rightRequires:[isOneOf(slot(base,"material"),"dietary","other")],leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{wholeCaller:literal(false),material:fromRight("material")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
   ...[governor,absent].map(input=>deriveUnary({id:"material.instrument-relation/"+input.id,input,out:instrumentGovernor,assign:{},selectedInputs:"left",realize:(_f,g)=>g.value})),
   deriveUnary({id:"material.registered-procedural-operand",input:procedureNoun,out:instrument,requires:[is(slot(procedureNoun,"declared"),true),is(slot(procedureNoun,"nonmedication"),true),is(slot(procedureNoun,"contact"),false)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.named-procedural-operand",input:medicationNominal,out:instrument,requires:[is(slot(medicationNominal,"concept"),"named-product")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"material.govern-concrete-operand",left:instrumentGovernor,right:instrument,out:medium,assign:{material:literal("other")},selectedInputs:"both",
     realize:(_f,g,n)=>govern(g.value.source,g.value.relation,{...n.value,dietary:false})}),
-  deriveBinary({id:"material.govern-substance",left:governor,right:measured.full,out:qualifiedPP,assign:{material:fromRight("material"),physical:fromRight("physical")},selectedInputs:"both",
+  deriveBinary({id:"material.govern-substance",declaredArgument:{side:"right",slot:"wholeCaller"},left:governor,right:measured.full,out:qualifiedPP,assign:{material:fromRight("material"),physical:fromRight("physical")},selectedInputs:"both",
    realize:(_f,g,n)=>govern(g.value.source,g.value.relation,n.value)}),
   // A positive preparation can own the stated vehicle quantity. An
   // accompaniment with no physical magnitude cannot supply or replace a
@@ -124,15 +124,15 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
   // preparer can select this governed operand. It is never itself a drug.
   deriveBinary({id:"material.literal-preparation-vehicle",left:governor,right:unclassifiedWords,out:medium,assign:{material:literal("other")},selectedInputs:"both",
    realize:(_f,g,n)=>{const source=n.value;return govern(g.value.source,g.value.relation,{source,dietary:false,argument:{role:R.Substance,text:source.text,normalized:source.text,span:source.range}});}}),
-  deriveBinary({id:"material.locative-medium",left:location,right:measured.full,out:medium,leftRequires:[is(slot(location,"use"),"interior")],assign:{material:fromRight("material")},selectedInputs:"both",
+  deriveBinary({id:"material.locative-medium",declaredArgument:{side:"right",slot:"wholeCaller"},left:location,right:measured.full,out:medium,leftRequires:[is(slot(location,"use"),"interior")],assign:{material:fromRight("material")},selectedInputs:"both",
    realize:(_f,g,n)=>govern(g.value.source,g.value.governor!,n.value)}),
   ...[governed,medium].map(operand=>deriveBinary({id:operand===medium?"action.select-preparation-medium":"action.select-material-oblique",left:actionSlots,right:operand,out:actionSlots,
     leftRequires:operand===medium?[...both,isOneOf(slot(actionSlots,"productSlot"),...supplierKinds)]:both,assign:{...assignment,material:literal("accompaniment")},
     selectedInputs:"both",realize:(_f,a,n)=>selectMaterial(a.value,n.value,n.value.dietary)})),
-  deriveBinary({id:"action.select-incorporated-material",left:actionSlots,right:noun,out:actionSlots,
+  deriveBinary({id:"action.select-incorporated-material",declaredArgument:{side:"right",slot:"wholeCaller"},left:actionSlots,right:noun,out:actionSlots,
     leftRequires:[unfilled,is(slot(actionSlots,"material"),"incorporated")],assign:{...assignment,material:literal("accompaniment")},selectedInputs:"both",
     realize:(_f,a,n)=>selectMaterial(a.value,{...n.value,governor:a.value.head!.source,argument:{...n.value.argument,relation:withRelation}},n.value.dietary)}),
-  deriveBinary({id:"action.select-material-object",left:actionSlots,right:measured.full,out:actionSlots,
+  deriveBinary({id:"action.select-material-object",declaredArgument:{side:"right",slot:"wholeCaller"},left:actionSlots,right:measured.full,out:actionSlots,
     leftRequires:[unfilled,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"material"),"direct-or-governed")],assign:{...assignment,use:literal("none"),...independentObject,...occupiedOtherObject},selectedInputs:"both",
     realize:(_f,a,n)=>selectMaterial(a.value,n.value,n.value.dietary)})
  ]};
