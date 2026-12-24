@@ -1,5 +1,6 @@
 import {cycleSourceAgreement} from "./canonical/modifier-source";
-import { fixedIntervalMinutes, FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
+import { registeredCadenceArgument } from "./locale-realization";
+import { timingCodeForDailyFrequency, fixedIntervalMinutes, FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
 export { doseUnitUsesTargetScope } from "./body-site-selection";
 import { productMethodRealizations, productStrength } from "./hpsg/lexical-classes.json";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
@@ -297,6 +298,21 @@ export function sharesWeeklyPositions(schedule: CanonicalScheduleExpr | undefine
 
 export function singleWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean {
   return (schedule.dayOfWeek?.length ?? 0) > 1 && singleWeeklyAllowance(schedule);
+}
+
+/** A standard code and a numeric frequency can select *different* clinic
+ * clock configurations. In a generated label keep both readable wording
+ * and an actual standard code, but do not add one to numeric instructions.
+ * Once a clock or clinical event explicitly owns the visits the abbreviation
+ * supplies no missing schedule position. QD need not be printed: an ordinary
+ * daily period already denotes its single standard opportunity. */
+export function normalizedDailyFrequency(s:CanonicalScheduleExpr|undefined,wording:string,mode:TimingSummaryOptions["realizationMode"],locale:string,codedDaily:string,numericOnce:string){
+ if(mode!=="normalized"||!s||s.frequencyWithinDay||s.frequency===undefined||s.frequencyMax!==undefined||s.period!==1||s.periodMax!==undefined||
+    s.periodUnit!==FhirPeriodUnit.Day||s.when?.length||s.timeOfDay?.length||s.clockWindow||s.eventWindow||s.offset!==undefined)return wording;
+ const code=timingCodeForDailyFrequency(s.frequency);
+ if(!code||s.standardTimingCoding!==code)return s.frequency===1&&!s.timingCode?numericOnce:wording;
+ if(code==="QD")return codedDaily;
+ return registeredCadenceArgument(code,locale)===wording?wording+" ("+code+")":wording;
 }
 
 /** Select clinical display meaning once; each locale retains its wording. */

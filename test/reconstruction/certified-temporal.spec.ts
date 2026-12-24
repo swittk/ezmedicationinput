@@ -1,3 +1,4 @@
+import {punctuationSources,punctuationRules} from "../../src/composition/grammar/program/terminal";
 import {firstPair,pair} from "../../src/composition/grammar/coordination/enclosures";
 import {measurementGrammar} from "../../src/composition/grammar/quantity/measurement";
 import {unitGrammar} from "../../src/composition/grammar/quantity/unit";
@@ -10,10 +11,10 @@ import {measuredActionGrammar,measuredMemberPort} from "../../src/composition/gr
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
 import type {CompositionSourceContext} from "../../src/composition/source-context";
-// The original balanced-delimiter issuer belongs to coordination. This
-// isolated installation must include it, just as the public registry does.
+// Scope can observe only registered original delimiters. Include the same
+// enclosure and punctuation issuers as the complete grammar.
 const slice=[magnitudeGrammar,measurementGrammar,unitGrammar,measuredActionGrammar,
- certifiedTemporalGrammar,certifiedWeeklyGrammar,{lexicalPorts:[firstPair,pair],phraseRules:[]}];
+ certifiedTemporalGrammar,certifiedWeeklyGrammar,{lexicalPorts:[firstPair,pair,...punctuationSources],phraseRules:punctuationRules}];
 const g=compileBoundedGrammar({lexicalPorts:slice.flatMap(f=>f.lexicalPorts),phraseRules:slice.flatMap(f=>f.phraseRules)});
 const configured=install(slice,[periodPort,measuredMemberPort,timedMeasuredMemberPort]);
 function run(s:string){

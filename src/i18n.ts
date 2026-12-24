@@ -34,7 +34,7 @@ import {
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  remainingEventCadence, frequencyDisplay, companionMethodWording, currentMethodTranslation, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
+  remainingEventCadence, frequencyDisplay, normalizedDailyFrequency, companionMethodWording, currentMethodTranslation, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "./advice";
 import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, selectedInstructionTranslation, retainedInstructionWording, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -979,7 +979,7 @@ export function stockActionFrequencyText(code: string, locale: "en" | "th"): str
   return locale === "th" ? TH_FREQUENCY_CODE_TEXT[code] : EN_FREQUENCY_CODE_TEXT[code];
 }
 
-function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage): string | undefined {
+function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage,mode?:TimingSummaryOptions["realizationMode"]): string | undefined {
   const display = frequencyDisplay(schedule);
   if (!display) return undefined;
   const { frequency, frequencyMax, period, periodMax, periodUnit, rangeEnd } = display;
@@ -989,7 +989,7 @@ function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, word
       : display.countPrefix === "maximum" ? `ไม่เกิน ${stripTrailingZero(frequencyMax!)} ครั้ง ` : "";
   switch (display.mode) {
     case "daily": return "ทุกวัน";
-    case "daily-count": return TH_TIMES_PER_DAY[frequency!] ?? `วันละ ${stripTrailingZero(frequency!)} ครั้ง`;
+    case "daily-count": return normalizedDailyFrequency(schedule,TH_TIMES_PER_DAY[frequency!] ?? `วันละ ${stripTrailingZero(frequency!)} ครั้ง`,mode,"th","ทุกวัน","วันละ 1 ครั้ง");
     case "daily-range": return `วันละ ${stripTrailingZero(frequency!)} ถึง ${stripTrailingZero(frequencyMax!)} ครั้ง`;
     case "daily-maximum": return `วันละไม่เกิน ${stripTrailingZero(frequencyMax!)} ครั้ง`;
     case "period-maximum":
@@ -2190,7 +2190,7 @@ function formatLongThai(
     : undefined;
   const cadence =
     alternateEventCadence ??
-    describeFrequencyThai(remaining, words) ??
+    describeFrequencyThai(remaining, words,options?.realizationMode) ??
     standaloneOccurrenceCount ??
     describeFrequencyCountThai(inferDailyOccurrenceCount(schedule, options));
   const eventParts = alternateEventCadence ? [] : collectWhenPhrasesThai(schedule, options);

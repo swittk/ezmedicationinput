@@ -34,7 +34,7 @@ import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { matchesCadenceArgument } from "../../locale-realization";
 import { dailyEventCountConflict, signedTimingEventOffset, timingEventHasDirectionalRelation, TIMING_CODE_HOURLY_PERIODS, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, rendersLocatedNominal, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, bareMedicationClockWindow, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, rendersLocatedNominal, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, normalizedDailyFrequency, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, bareMedicationClockWindow, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { actionMatchesCanonicalMethod, argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner, siteArgumentCoveredByClause } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -295,7 +295,7 @@ export const EN_FREQUENCY_CODE_TEXT: Readonly<Record<string, string>> = {
   QOD: "every other day", WK: "once weekly", MO: "once monthly"
 };
 
-function describeFrequency(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage): string | undefined {
+function describeFrequency(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage,mode?:TimingSummaryOptions["realizationMode"]): string | undefined {
   const display = frequencyDisplay(schedule, true);
   if (!display) return undefined;
   const { frequency, frequencyMax, period, periodMax, periodUnit, rangeEnd } = display;
@@ -306,7 +306,7 @@ function describeFrequency(schedule: CanonicalScheduleExpr | undefined, words: C
       : display.countPrefix === "maximum" ? `up to ${stripTrailingZero(frequencyMax!)} times ` : "";
   switch (display.mode) {
     case "daily": return "daily";
-    case "daily-count": return EN_TIMES_PER_DAY[frequency!] ?? `${stripTrailingZero(frequency!)} times daily`;
+    case "daily-count": return normalizedDailyFrequency(schedule,EN_TIMES_PER_DAY[frequency!] ?? `${stripTrailingZero(frequency!)} times daily`,mode,"en","daily","once daily");
     case "daily-range": return frequency === 1 && frequencyMax === 2 ? "one to two times daily"
       : `${stripTrailingZero(frequency!)} to ${stripTrailingZero(frequencyMax!)} times daily`;
     case "daily-maximum": return `up to ${stripTrailingZero(frequencyMax!)} times daily`;
@@ -1439,7 +1439,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       : undefined;
     const cadence =
       alternateEventCadence ??
-      describeFrequency(remaining, words) ??
+      describeFrequency(remaining, words,options?.realizationMode) ??
       standaloneOccurrenceCount ??
       describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
     const eventParts = alternateEventCadence ? [] : collectWhenPhrases(schedule, options);

@@ -1,3 +1,4 @@
+import {abbreviationCode,abbreviationFacet,corroboratedCadence} from "./cadence-gloss";
 import originalTimeLexicon from "../../../hpsg/lexical-classes.json";
 import {getMedicationLexerLocalePack} from "../../../lexer/locale";
 import {lexicalVocabulary,tokenText,declaredLexical} from "../../bounded";
@@ -40,7 +41,7 @@ import type {TokenAnnotations} from "../../../lexer/meaning";
 import {INTERVAL_UNIT_TOKENS_DATA,mapIntervalUnit,normalizePeriodRange} from "../../../timing-period";
 
 import {resolveActionRelationSurface,getAdviceRelationSurfaceForms} from "../../../relation-terminology";
-import {AdviceArgumentRole as Role,AdviceRelation,FhirPeriodUnit} from "../../../types";
+import {AdviceArgumentRole as Role,AdviceRelation,FhirPeriodUnit,type ParseOptions} from "../../../types";
 import {timeSlots,type TimeValue} from "./values";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
@@ -60,8 +61,8 @@ const clockSource=originalTimeWord<TF,TimeValue,string>("time.original-clock",{k
  (v,s)=>time(s,{timeOfDay:[v]},{normalized:v}));
 const weekdaySource=originalTimeWord<TF&{single:boolean},TimeValue,Annotation<"dayOfWeek">>("time.original-weekday",{kind:kinds,single:oneOf(false,true)},
  tokenReading("dayOfWeek"),{kind:lexConst("weekday"),single:lexCase(lexRead("row","length"),[[1,lexConst(true)]],lexConst(false))},(v,s)=>time(s,{dayOfWeek:v},v.length===1?{normalized:v[0],relation:AdviceRelation.On}:undefined));
-const cadenceSource=originalTimeWord<TF,TimeValue,Annotation<"standingAbbreviation">>("time.original-abbreviation",{kind:kinds},
- tokenReading("standingAbbreviation"),{kind:lexRead("row","kind")},({descriptor:d},s)=>time(s,{
+const cadenceSource=originalTimeWord<TF&{glossCode:string|null},TimeValue,Annotation<"standingAbbreviation">>("time.original-abbreviation",{kind:kinds,...abbreviationFacet},
+ tokenReading("standingAbbreviation"),{kind:lexRead("row","kind"),glossCode:abbreviationCode},({descriptor:d},s)=>time(s,{
  frequency:d.frequency,frequencyMax:d.frequencyMax,period:d.period,periodUnit:d.periodUnit,when:d.when,timingCode:d.code}));
 const hourSource=originalTimeWord<Single,SourceOf,true>("time.twelve-hour-operand",{original:yes},tokenReading("twelveHour"),single,identity);
 const meridiemSource=originalTimeWord<Single,SourceOf,string>("time.meridiem",{original:yes},wordTable([...MERIDIEM_TOKENS],s=>s),single,identity);
@@ -189,13 +190,14 @@ const temporalBase:GrammarFamily={
  * and full provider unit; a quantity by itself cannot supply a Clock.
  * The complete unit may include punctuation in the provider vocabulary. */
 const hourOperand=originalTimeWord<TF,TimeValue,string>("time.unit-licensed-hour",{kind:kinds},tokenReading("wholeHourOperand"),{kind:lexConst("clock")},(v,s)=>originalClockValue(s,v));
-function clockUnits(rows:readonly (readonly string[])[]=[]):GrammarFamily {
- if(!rows.length)return temporalBase;
+function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:ParseOptions):GrammarFamily {
+ const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...gloss.lexicalPorts],phraseRules:[...temporalBase.phraseRules,...gloss.phraseRules]};
+ if(!rows.length)return base;
  const suffix=originalTimeWord<Single,SourceOf,readonly string[]>("time.selected-clock-unit",{original:yes},
   lexicalVocabulary<readonly string[],Token>(rows,r=>r,tokenText<Token>("lower")),single,identity);
- return {lexicalPorts:[...temporalBase.lexicalPorts,hourOperand.port,suffix.port],phraseRules:[...temporalBase.phraseRules,
+ return {lexicalPorts:[...base.lexicalPorts,hourOperand.port,suffix.port],phraseRules:[...base.phraseRules,
   ...[hourOperand.port,clockSource.port].map(p=>deriveBinary({id:"time.licensed-unit-clock/"+p.id,left:p,right:suffix.port,out:position,
    assign:{kind:literal("clock")},selectedInputs:"both",realize:(_f,h,u)=>originalClockValue(combined(h.value.lexicalSource!,u.value),h.value.schedule.timeOfDay![0])}))]};
 }
-export const certifiedTemporalGrammar:GrammarFamily=localizedFamily(clockUnits,{byLocale:true,catalogKeys:[],
- using:opts=>clockUnits(getMedicationLexerLocalePack(opts.locale!)?.clockSuffixSequences)});
+export const certifiedTemporalGrammar:GrammarFamily=localizedFamily(temporalVocabulary,{byLocale:true,catalogKeys:[],
+ using:opts=>temporalVocabulary(getMedicationLexerLocalePack(opts.locale!)?.clockSuffixSequences,opts)});
