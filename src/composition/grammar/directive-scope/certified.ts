@@ -6,11 +6,7 @@ import {formReferenceRules} from "./form-reference";
 import {modalOperator} from "./possibility";
 import {localizedFamily} from "../../family";
 import {lexicalSituations} from "./lexical-situation";
-import {substanceOperand} from "../material/operand";
 import {negativeNominal} from "./substance-ellipsis";
-import {procedureNoun} from "../nominal/procedure-object";
-import {discharge} from "../action/discharge";
-import type {LexicalHead,LocalNominal} from "../action/terms";
 import {directiveReading} from "./signed-result";
 import {unmeasuredTreatment} from "../action/undosed";
 import {frontedOwnerTime} from "../temporal/fronted-owner";
@@ -47,22 +43,15 @@ const signedMember=boundedPort<{},CompositionMember>("directive-scope.warning-me
 // completed Action can be negated but cannot donate polarity across bare AND.
 // Both views feed exactly the same original polarity binder.
 const signable=boundedPort<SignedValence,ClinicalAction>("directive-scope.polarity-bearer",signedValence);
-// The head licenses the noun; the noun alone has no polarity, amount,
-// clinical code, or relationship to another original administration.
-function originalObject(h:LexicalHead,n:LocalNominal){
- return discharge({action:initialAction(h)},n,n.argument.role).action;
-}
 const signedAction=[
  outcomeRule,
  deriveUnary({id:"directive.reported-effect",input:completedEffect,out:signedMember,assign:{},selectedInputs:"left",
   realize:(_f,a)=>warning(directiveReading(a.value,a.value.frame,a.value.frame.span.start))}),
  deriveUnary({id:"directive.signable-effect",input:completedEffect,out:signable,requires:[is(slot(completedEffect,"directiveMode"),"plain")],assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:literal(false),selectedTime:literal(false)},selectedInputs:"left",realize:(_f,a)=>a.value}),
- deriveBinary({id:"directive-scope.original-avoidance-object",left:lexicalMeasuredHead,right:procedureNoun,out:signedMember,
-  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"avoidance")],assign:{},selectedInputs:"both",realize:(_f,h,n)=>{
-   const a=originalObject(h.value,n.value);return warning(directiveReading(a,a.directive,a.frame.span.start));}}),
- deriveBinary({id:"directive-scope.overt-avoidance-substance",left:lexicalMeasuredHead,right:substanceOperand,out:signedMember,
-  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"avoidance")],assign:{},selectedInputs:"both",realize:(_f,h,n)=>{
-   const a=originalObject(h.value,n.value);return warning(directiveReading(a,a.directive,a.frame.span.start));}}),
+ deriveUnary({id:"directive-scope.publish-intrinsic-warning",input:actionSlots,out:signedMember,
+  requires:[is(slot(actionSlots,"use"),"warning")],assign:{},selectedInputs:"left",realize:(_f,h)=>{
+   const a=h.value,retained=directiveReading(a,a.directive,a.frame.span.start);
+   return warning(a.standingTime?withSignedArguments(retained,a.standingTime):retained);}}),
  deriveUnary({id:"directive-scope.signable-action",input:actionSlots,out:signable,
   requires:[isOneOf(slot(actionSlots,"negative"),"finite","switchable"),isOneOf(slot(actionSlots,"basis"),"none","ordinary")],
   assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:fromLeft("selectedTime")},selectedInputs:"left",realize:(_f,a)=>a.value}),

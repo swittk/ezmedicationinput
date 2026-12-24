@@ -1,4 +1,5 @@
 import {boundedPort,deriveUnary,deriveBinary,fromLeft,fromRight,literal,slot} from "../../bounded";
+import {substanceOperand} from "../material/operand";
 import {unclassifiedWords} from "./source";
 import {magnitude,quantityExtent} from "../quantity/magnitude";
 import {is,isOneOf} from "../../kernel";
@@ -20,6 +21,10 @@ const objectFacets=(side:typeof fromLeft)=>({contact:side("contact"),containerEl
  * Action can take ordinary adjuncts; only its concrete nondrug-object view
  * can share an overt negator with a sister. No dose is supplied here. */
 export const directObjectAction=boundedPort<OpenHeadFacet&{nonmedication:boolean},ClinicalAction>("action.owned-direct-object",{...openHeadLayout,nonmedication:flag});
+// The surface predicate may also have a medication-withholding sense. An
+// overt avoidance Object selects the nondosing warning sense instead. Later
+// Time/Activity attach to the same Action using the ordinary open equations.
+const avoidanceObject=boundedPort<{},LocalNominal>("nominal.avoidance-operand",{});
 function retainObject(head:LexicalHead,n:LocalNominal):ClinicalAction{
  const {action}=discharge({action:initialAction(head)},n,n.argument.role);
  return {...action,procedureObject:n};
@@ -54,6 +59,12 @@ export const procedureObjectRules=[
  // with an object or device is not an instruction to contact a clinician.
  deriveBinary({id:"action.select-clinical-recipient",left:valenceHead,right:procedureNoun,out:actionSlots,leftRequires:[is(slot(valenceHead,"procedureObject"),"recipient")],rightRequires:[is(slot(procedureNoun,"contact"),true)],
   assign:{...openValenceSlots(),...procedureValence},selectedInputs:"both",realize:(_f,h,n)=>selectedObject(h.value,n.value)}),
+ deriveUnary({id:"nominal.avoidance-noun",input:procedureNoun,out:avoidanceObject,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"nominal.avoidance-substance",input:substanceOperand,out:avoidanceObject,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"action.govern-avoidance-operand",left:lexicalMeasuredHead,right:avoidanceObject,out:actionSlots,
+  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"avoidance")],
+  assign:{...freshActionSlots(),use:literal("warning"),guard:literal("none"),negative:literal("none"),standingTimeEligible:literal(true),localActivityEligible:literal(true)},
+  selectedInputs:"both",realize:(_f,h,n)=>retainObject(h.value,n.value)}),
  deriveBinary({id:"action.govern-direct-object",left:lexicalMeasuredHead,right:procedureNoun,out:directObjectAction,
   leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"direct")],assign:{...forwardOpenHead(),nonmedication:fromRight("nonmedication")},
   selectedInputs:"both",realize:(_f,h,n)=>retainObject(h.value,n.value)}),

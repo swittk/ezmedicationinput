@@ -26,10 +26,14 @@ export function selectedLocalTimeArgument(d:TimeDaughter):AdviceArgument{
  if(when?.length===1&&a.normalized===when[0]&&a.relation&&!a.quantity&&!a.authoredPhrase&&!a.i18n&&
     d.value.offset===undefined&&d.value.offsetMin===undefined&&d.value.offsetMax===undefined){
   const labels:Record<string,string>={},nominal=eventTimingNominalFacts(when[0]);
+  // An ungoverned position such as HS does not itself encode "before".
+  // Its registered full position ("at bedtime") cannot replace a distinct
+  // authored governor. The ordinary renderer composes that relation and noun.
+  if(nominal.relation!==a.relation)return a;
   for(const provider of registeredInstructionActionLocaleAdapters()){
    const label=provider.eventPositionTerms?.[when[0]];if(label)labels[provider.locale]=label;
   }
-  if(Object.keys(labels).length)return {...a,normalized:nominal.relation===a.relation?nominal.nominalEvent:a.normalized,authoredPhrase:true,i18n:labels};
+  if(Object.keys(labels).length)return {...a,normalized:nominal.nominalEvent,authoredPhrase:true,i18n:labels};
  }
  return timeSlots(d.value)===TimeSlot.Cadence&&!a.relation&&!a.quantity&&!a.normalized
    ?cadenceTimeArgument(d.value,d.sourceRange,a.text):a;

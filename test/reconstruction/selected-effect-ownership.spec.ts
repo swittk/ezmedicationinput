@@ -116,3 +116,20 @@ it("one direct object stays on its affirmative or prohibited Action through a fu
    expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(1);
  });
 });
+
+it("an original avoidance object licenses local warning Time or Activity, never a drug administrator or a specific medication hold",()=>{
+ for(const [modifier,role,relation] of [["after rinsing","activity","after"],["before bed","time","before"],["before dinner","time","before"],["at 08:00","time",undefined]] as const){
+  const advice="Avoid alcohol "+modifier+".",rx="Take 1 tablet at noon.";
+  for(const source of [advice+" "+rx,rx+" "+advice])verify(source,c=>{
+   const rows=c.stages.flatMap(s=>s.administrations),med=rows.filter(r=>r.amounts?.length),warn=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).filter(a=>a.predicate.lemma==="avoid");
+   expect(med).toHaveLength(1);expect(med[0].amounts![0].quantity.value).toBe(1);expect(med[0].predicate).toBeUndefined();
+   expect(warn).toHaveLength(1);expect(warn[0].force).toBe("warning");expect(warn[0].polarity).not.toBe("negate");
+   expect(warn[0].args).toContainEqual(expect.objectContaining({role:"substance",conceptId:"alcohol"}));
+   const local=warn[0].args.filter(a=>a.role===role);expect(local).toHaveLength(1);expect(local[0].relation).toBe(relation);
+   expect(nextDueDosesDetailed(c,q).map(v=>v.time.slice(11,16))).toEqual(["12:00","12:00"]);expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(2);
+  });
+ }
+ // A number cannot stand in for the original licensed harmful substance.
+ const unresolved=parseSig("Avoid 5 mL at noon.").meta.canonical.course!;
+ expect(nextDueDosesDetailed(unresolved,q)).toEqual([]);
+});
