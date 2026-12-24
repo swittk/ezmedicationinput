@@ -681,13 +681,16 @@ function sharedPositionWording(members:readonly CanonicalAdministration[],option
   const positions:CanonicalScheduleExpr[]=[],wording=new Set<string>(),anchors:NonNullable<CanonicalScheduleExpr["when"]>=[],clocks:string[]=[];
   let base:CanonicalSigClause|undefined;
   for(const m of members){
-    if(m.kind!=="administration"||!equalStructuredValues(m.amounts,first.amounts)||
+    if(m.kind!=="administration"||m.asNeeded!==first.asNeeded||!equalStructuredValues(m.amounts,first.amounts)||
        !equalStructuredValues(m.route,first.route)||!equalStructuredValues(m.target,first.target)||!equalStructuredValues(m.method,first.method))return;
     for(const k of Object.keys(m)){
       const v=m[k as keyof CanonicalAdministration];
-      if(v!=null&&v!==false&&["kind","amounts","method","route","target","schedule","syntax","provenance","text","stageOrdinal","sourceMember","choice"].indexOf(k)<0)return;
+      if(v!=null&&v!==false&&["kind","amounts","method","route","target","schedule","syntax","provenance","text","stageOrdinal","sourceMember","choice","asNeeded"].indexOf(k)<0)return;
     }
     const c=clauseForAdministration(m,options),time=c.schedule;
+    // Eligibility is common only if each selected member has the same
+    // current Need and all its reasons, not merely the same daily total.
+    if(base&&(c.prn?.enabled!==base.prn?.enabled||!equalStructuredValues(c.prn?.reason,base.prn?.reason)||!equalStructuredValues(c.prn?.reasons,base.prn?.reasons)))return;
     if(!time||(time.when?.length??0)+(time.timeOfDay?.length??0)!==1||c.instructionGraph||c.leftovers.length||c.patientInstruction||c.additionalInstructions?.length||
        !equalStructuredValues(time.sharedCount,budget)||c.clinicalAdjuncts&&Object.keys(c.clinicalAdjuncts).some(k=>c.clinicalAdjuncts![k as keyof NonNullable<CanonicalSigClause["clinicalAdjuncts"]>]!=null))return;
     for(const k of Object.keys(time))if(time[k as keyof CanonicalScheduleExpr]!=null&&["when","timeOfDay","dayOfWeek","calendarEvents","offset","offsetMin","offsetMax","sharedCount"].indexOf(k)<0)return;
