@@ -1232,6 +1232,13 @@ export function formatNativeCanonicalClause(
           authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote, displayedWarnings);
       }
     }
+    if(style==="long" && offset!==0 && schedule.timeOfDay?.length===1 && !schedule.when?.length &&
+        !schedule.calendarEvents?.length && !schedule.eventAlternatives?.length && (!schedule.timingText||schedule.timingText===schedule.timingCode&&timingCodeMatchesRecurrence(schedule))){
+      const words=resolveCourseLanguage(localization?.locale,undefined,localization),minutes=Math.abs(offset);
+      const label=words.relativeEvent(minutes+" "+words.timeUnit(FhirPeriodUnit.Minute,minutes),schedule.timeOfDay[0],offset<0);
+      return formatNativeCanonicalClause({...clause,schedule:{...schedule,timeOfDay:undefined,timingText:label,timingTextIsLiteral:true}},
+        style,localization,options,authoredPrimary,deferredDirections,sharedCountAlreadyDisplayed,administrationTimingNote,displayedWarnings);
+    }
     // Elapsed displacement is relative to each resolved instant. A preview
     // has no execution date or zone with which to substitute a wall clock.
     const note = offset === 0 ? administrationTimingNote : administrationTimingNote

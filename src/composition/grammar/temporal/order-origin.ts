@@ -41,7 +41,7 @@ export function orderOriginRules(out:Port<{readonly kind:TimingAtom},TimeValue>)
  deriveBinary({id:"elapsed.delayed-order-position",left:elapsed,right:fromNow,out,assign:{kind:literal("order-point")},selectedInputs:"both",
   realize:(_f,m,e)=>boundary({...m.value,source:span(m.value.source,e.value)},true)}),
  deriveBinary({id:"elapsed.treatment-start-after",left:eventGovernor,right:treatmentOriginName,out:afterStart,
-  leftRequires:[is(slot(eventGovernor,"elapsed"),true)],assign:{},selectedInputs:"both",realize:(_f,h,n)=>span(h.value.source,n.value)}),
+  leftRequires:[is(slot(eventGovernor,"physicalRelation"),"after")],assign:{},selectedInputs:"both",realize:(_f,h,n)=>span(h.value.source,n.value)}),
  deriveBinary({id:"elapsed.measured-from-treatment",left:measuredDuration,right:afterStart,out:relative,
   leftRequires:[is(slot(measuredDuration,"precision"),"point"),is(slot(measuredDuration,"basis"),"elapsed")],assign:{},selectedInputs:"both",
   realize:(_f,m,n)=>({measure:m.value.magnitude!,source:span(m.value.magnitude!.source,n.value)})}),

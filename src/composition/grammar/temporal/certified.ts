@@ -42,6 +42,7 @@ import {INTERVAL_UNIT_TOKENS_DATA,mapIntervalUnit,normalizePeriodRange} from "..
 
 import {resolveActionRelationSurface,getAdviceRelationSurfaceForms} from "../../../relation-terminology";
 import {AdviceArgumentRole as Role,AdviceRelation,FhirPeriodUnit,type ParseOptions} from "../../../types";
+import {measuredClockRules} from "./measured-clock";
 import {timeSlots,type TimeValue} from "./values";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
@@ -149,7 +150,7 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
 ]};
 const temporalBase:GrammarFamily={
  lexicalPorts:[inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...orderOriginRules(certifiedTimePort),...eventBoundRules(certifiedTimePort,governors[1].port,simplePositions),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
+ phraseRules:[...measuredClockRules(position),...orderOriginRules(certifiedTimePort),...eventBoundRules(certifiedTimePort,governors[1].port,simplePositions),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
   deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,requires:[is(slot(bareEvent,"immediate"),false)],assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.intrinsic-immediate",input:bareEvent,out:position,requires:[is(slot(bareEvent,"immediate"),true)],assign:{kind:literal("immediate")},selectedInputs:"left",realize:(_f,t)=>t.value}),

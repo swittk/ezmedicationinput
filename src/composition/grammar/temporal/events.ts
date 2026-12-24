@@ -70,13 +70,14 @@ const events=lexicalVocabulary<Word,Token>(entries,r=>r.words,fields);
 // PC/AC are complete meal-timing abbreviations, not productive governors of
 // an arbitrary elapsed Duration. Both uses still share the very same row.
 const afterHeads=new Set(getAdviceRelationSurfaceForms(AdviceRelation.After));
-const relations=lexicalVocabulary<{token:string;role:Relation;elapsed:boolean},Token>(Array.from(MEAL_RELATION_BY_TOKEN,([token,role])=>({
- token,role,elapsed:role==="after"&&afterHeads.has(token)
+const beforeHeads=new Set(getAdviceRelationSurfaceForms(AdviceRelation.Before));
+const relations=lexicalVocabulary<{token:string;role:Relation;physicalRelation:"before"|"after"|"none"},Token>(Array.from(MEAL_RELATION_BY_TOKEN,([token,role])=>({
+ token,role,physicalRelation:role==="before"&&beforeHeads.has(token)?"before":role==="after"&&afterHeads.has(token)?"after":"none"
 })),r=>[r.token],fields);
 const articles=lexicalVocabulary<string,Token>(Array.from(INSTRUCTION_NOMINAL_ARTICLES),s=>[s],fields);
 const word=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMeal:PositionMeal;bareDaypart:boolean},Event>("event.original-noun",{role:roles,meal:mealRoles,immediate:oneOf(false,true),positionMeal:mealPositions,bareDaypart:oneOf(false,true)},declaredLexical(events,{role:lexRead("row","license"),meal:lexRead("row","meal"),immediate:lexRead("row","immediate"),positionMeal:lexRead("row","positionMeal"),bareDaypart:lexRead("row","bareDaypart")},
  {realize:({match,source})=>({source:source as Source,when:match.row.when})},{source:"occurrence"}));
-export const eventGovernor=boundedPort<{role:Relation;elapsed:boolean},{source:Source;relation:Relation}>("event.original-relation",{role:roles,elapsed:oneOf(false,true)},declaredLexical(relations,{role:lexRead("row","role"),elapsed:lexRead("row","elapsed")},
+export const eventGovernor=boundedPort<{role:Relation;physicalRelation:"before"|"after"|"none"},{source:Source;relation:Relation}>("event.original-relation",{role:roles,physicalRelation:oneOf("before","after","none")},declaredLexical(relations,{role:lexRead("row","role"),physicalRelation:lexRead("row","physicalRelation")},
  {realize:({match,source})=>({source:source as Source,relation:match.row.role})},{source:"occurrence"}));
 const genuineGoverned=boundedPort<{role:Relation;meal:MealRole;positionMeal:PositionMeal},TimeValue>("event.original-governed-position",{role:roles,meal:mealRoles,positionMeal:mealPositions});
 export const originalDaypart=boundedPort<{positionMeal:PositionMeal},TimeValue>("event.original-daypart",{positionMeal:mealPositions});
