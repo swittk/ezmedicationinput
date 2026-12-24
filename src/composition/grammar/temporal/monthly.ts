@@ -1,4 +1,5 @@
-import {authenticOrdinal,treatmentPositionRules,indexHeadingDelimiter} from "./treatment-position";
+import {indexedHeadingEdge} from "./section-domain";
+import {authenticOrdinal,treatmentPositionRules} from "./treatment-position";
 import type {UnitBasis} from "./period-port";
 import {localizedFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,literal,oneOf,slot,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
@@ -71,7 +72,8 @@ function ordered(o:{n:Ordinal;source:Source},d:TimeValue,pre:boolean):Selection{
 export function monthlyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,
  every:Port<Orig,Source>,
  governor:Port<{readonly kind:TimingAtom},Source>,civilUnits:Port<{original:true;basis:UnitBasis},{unit:FhirPeriodUnit;source:Source}>):GrammarFamily{
- const configure=(pack:MonthlyCalendarLexicon={}):GrammarFamily=>{
+ const configure=(original?:MonthlyCalendarLexicon):GrammarFamily=>{
+ const pack=original??{},indexHeadingDelimiter=indexedHeadingEdge(original);
  const articles=words("calendar.ordinal-article",pack.ordinalArticles??[]),head=words("calendar.day-set-head",pack.dayHeads??[]),
   scope=words("calendar.monthly-frame",pack.monthFrames??[]),nth=words("calendar.postordinal-marker",pack.postOrdinalMarker??[]),
   marker=words("course.unit-index-marker",pack.unitOrdinalMarker??[]),last=words("calendar.last-postposition",pack.postLast??[]);
@@ -80,7 +82,7 @@ export function monthlyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,wee
   {withinMonth:flag,interval:flag,positive:flag},lexicalVocabulary(rows,r=>[r.word],tokenText<Token>("grammarText","lower")), {positive:lexRead("row","positive"),withinMonth:lexRead("row","withinMonth"),interval:lexRead("row","interval")},(r,source)=>({n:r.value,source})).port;
  const enclosed={fromRegion:clinicalSourceRegion.withStarts(head).prefix};
  const ops:RegisteredRule[]=[
-  ...treatmentPositionRules(out,civilUnits,marker,articles,governor),
+  ...treatmentPositionRules(out,civilUnits,marker,articles,governor,indexHeadingDelimiter),
   deriveUnary({id:"course.original-positional-index",input:ordinal,out:authenticOrdinal,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"course.original-named-index",input:namedOrdinal,out:authenticOrdinal,requires:[is(slot(namedOrdinal,"positive"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"calendar.numeric-day-members",input:nativeNumber,out:dates,requires:[is(slot(nativeNumber,"positive"),true),is(slot(nativeNumber,"integral"),"yes")],atMost:{lower:"upperEndpoint",upper:31},assign:{},selectedInputs:"left",realize:(_f,n)=>dayMembership(n.value)}),

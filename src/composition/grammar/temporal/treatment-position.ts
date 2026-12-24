@@ -5,11 +5,11 @@ import {boundedPort,deriveBinary,deriveUnary,fromRight,fromLeft,oneOf,literal,sl
 import {is,type Port} from "../../kernel";
 import type {Source} from "../action/terms";
 import {number as originalNumber} from "../quantity/number-ports";
-import {courseStartGovernor,onward} from "./phase-reference";
+import {courseStartGovernor,onward,onwardHeading} from "./phase-reference";
 import type {UnitBasis} from "./period-port";
 import type {TimingAtom} from "./intersection";
 import {standingTime,roleEquations} from "./intersection";
-import {originalTimeWord,wordTable} from "./word-ports";
+import {sectionDomain} from "./section-domain";
 import {TimeSlot,type TimeValue} from "./values";
 import {AdviceArgumentRole,FhirPeriodUnit} from "../../../types";
 import {treatmentPeriodLabels} from "../../../locale-realization";
@@ -26,7 +26,6 @@ const civil=boundedPort<{},Unit>("course.civil-index-unit",{});
 const post=boundedPort<Precision,Index>("course.postposed-index",precision);
 export const authenticOrdinal=boundedPort<{},Index>("course.authentic-ordinal",{});
 const namedPeriod=boundedPort<Precision,Index&Unit>("course.indexed-period",precision);
-export const indexHeadingDelimiter=originalTimeWord<{},Source,string>("course.heading-delimiter",{},wordTable([":","："],s=>s),{},(_r,source)=>source).port;
 const through=(a:Source,b:Source):Source=>({...a,last:b.last,range:{start:a.range.start,end:b.range.end},text:a.input.slice(a.range.start,b.range.end)});
 function join(d:Unit,n:Index,postposed:boolean){return {unit:d.unit,n:n.n,high:n.high,source:postposed?through(d.source,n.source):through(n.source,d.source)};}
 function position(source:Source,p:Unit&Index,closed:boolean):TimeValue{
@@ -42,7 +41,7 @@ function position(source:Source,p:Unit&Index,closed:boolean):TimeValue{
 export interface IndexedWindow {readonly start:number;readonly end:number;readonly source:Source}
 const governed=boundedPort<{},Index&Unit>("course.governed-civil-domain",{});
 const asWindow=(p:Index&Unit):IndexedWindow=>{const scale=p.unit===FhirPeriodUnit.Week?7:1;return {start:(p.n-1)*scale,end:(p.high??p.n)*scale,source:p.source};};
-export function treatmentPositionRules(out:Port<{readonly kind:TimingAtom},TimeValue>,unit:CivilUnit,ordinalMarker:Port<{},Source>,article:Port<{},Source>,positionGovernor:Port<{readonly kind:TimingAtom},Source>){
+export function treatmentPositionRules(out:Port<{readonly kind:TimingAtom},TimeValue>,unit:CivilUnit,ordinalMarker:Port<{},Source>,article:Port<{},Source>,positionGovernor:Port<{readonly kind:TimingAtom},Source>,indexHeadingDelimiter:Port<{},Source>){
  return [
   deriveUnary({id:"course.indexable-civil-unit",input:unit,out:civil,requires:[is(slot(unit,"basis"),"fixed-civil")],assign:{},selectedInputs:"left",realize:(_f,u)=>u.value}),
   deriveUnary({id:"course.numeric-postindex",input:originalNumber,out:post,requires:[is(slot(originalNumber,"positive"),true),is(slot(originalNumber,"integral"),"yes")],assign:{precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,n)=>({n:n.value.value??n.value.range!.low,high:n.value.range?.high,source:n.value.source})}),
@@ -54,7 +53,11 @@ export function treatmentPositionRules(out:Port<{readonly kind:TimingAtom},TimeV
   deriveBinary({id:"course.governed-indexed-period",left:positionGovernor,right:namedPeriod,out:governed,assign:{},selectedInputs:"both",realize:(_f,p,n)=>({...n.value,source:through(p.value,n.value.source)})}),
   deriveUnary({id:"course.positive-civil-domain",input:governed,out:standingTime,assign:roleEquations(k=>literal(k==="start"||k==="end")),selectedInputs:"left",realize:(_f,n)=>position(n.value.source,n.value,true)}),
   ...heldCourseWindowRules(governed,asWindow),
-  deriveBinary({id:"course.closed-indexed-period",left:namedPeriod,right:indexHeadingDelimiter,out:standingTime,assign:roleEquations(k=>literal(k==="start"||k==="end")),selectedInputs:"both",realize:(_f,n,m)=>position(through(n.value.source,m.value),n.value,true)}),
+  ...[indexHeadingDelimiter,onwardHeading].map(marker=>deriveBinary({id:marker===onwardHeading?"course.open-indexed-heading":"course.closed-indexed-period",left:namedPeriod,right:marker,out:sectionDomain,
+    leftRequires:marker===onwardHeading?[is(slot(namedPeriod,"precision"),"point")]:[],assign:{},selectedInputs:"both",realize:(_f,n,m)=>{
+    const source=through(n.value.source,m.value),w=asWindow(n.value);
+    return {source,start:{source,boundary:civilDayEdge(w.start)},...(marker===indexHeadingDelimiter?{end:{source,boundary:civilDayEdge(w.end)}}:{})};
+  }})),
   ...[namedPeriod,determined].map(p=>deriveBinary({id:"course.start-at-index/"+p.id,left:courseStartGovernor,right:p,out:opened,rightRequires:[is(slot(p,"precision"),"point")],assign:{},selectedInputs:"both",realize:(_f,h,i)=>position(through(h.value,i.value.source),i.value,false)})),
   deriveUnary({id:"course.indexed-opening",input:opened,out,assign:{kind:literal("date-start")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"course.continues-from-index",left:opened,right:onward,out,assign:{kind:literal("date-start")},selectedInputs:"both",realize:(_f,t,m)=>{

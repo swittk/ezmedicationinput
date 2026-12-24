@@ -1,3 +1,5 @@
+import {sectionDomain,type TreatmentPoint} from "./section-domain";
+export type {TreatmentPoint} from "./section-domain";
 import {explicitGapRules} from "./origin-gap";
 /** A named treatment origin can be displaced by an authored Time measure.
  * A From/Until pair scopes the measured members in its own headed section;
@@ -17,7 +19,6 @@ import {clinicalSourceRegion} from "../program/source-region";
 import type {Token} from "../../../parser-state";
 import type {PhaseOrigin} from "./phase-reference";
 type Ref={anchor:PhaseOrigin;source:Source};
-export type TreatmentPoint={boundary:CanonicalBoundary;source:Source};
 const heads={heading:oneOf(false,true)},point=boundedPort<{heading:boolean},TreatmentPoint>("phase.original-treatment-point",heads),
  after=boundedPort<{heading:boolean},TreatmentPoint>("phase.after-original-point",heads),
  offset=boundedPort<{heading:boolean},TreatmentPoint>("phase.displaced-treatment-point",heads),
@@ -39,19 +40,19 @@ function restricted(outer:CanonicalBoundary,inner:CanonicalBoundary|undefined,st
     l.value!==0&&r.value!==0&&(l.code??l.unit)!==(r.code??r.unit))return undefined;
  return (start?r.value>=l.value:r.value<=l.value)?inner:outer;
 }
-function scoped(w:Window,p:CompositionProgram):CompositionProgram{
- const range={start:w.start.source.range.start,end:w.end.source.range.end};
+function scoped(w:{start:TreatmentPoint;end?:TreatmentPoint;source:Source},p:CompositionProgram):CompositionProgram{
+ const range=w.source.range;
  return {key:[w,p],members:p.members.map(m=>{const s=m.synsem,c=s.cont,a=c.clinicalAdjunct;
-  const start=restricted(w.start.boundary,a?.courseStart,true),end=restricted(w.end.boundary,a?.courseEnd,false);
-  return {...m,synsem:{...s,...(!start||!end?{valence:{...s.valence,unresolvedAdministrationScope:"adjacent" as const}}:{}),cont:{...c,clinicalAdjunct:{...a,courseStart:start??a?.courseStart,courseEnd:end??a?.courseEnd,
+  const start=restricted(w.start.boundary,a?.courseStart,true),end=w.end?restricted(w.end.boundary,a?.courseEnd,false):a?.courseEnd;
+  return {...m,synsem:{...s,...(!start||(w.end&&!end)?{valence:{...s.valence,unresolvedAdministrationScope:"adjacent" as const}}:{}),cont:{...c,clinicalAdjunct:{...a,courseStart:start??a?.courseStart,courseEnd:end??a?.courseEnd,
    localRanges:[...a?.localRanges??[],range],evidence:[...a?.evidence??[],{rule:"phase.bounded-heading",kind:"course-boundary" as const,ranges:[range]}]}}}};
  }),links:p.links};
 }
-export function treatmentSectionRules(names:Port<{anchor:PhaseOrigin;heading:boolean},Ref>,heading:typeof names,from:Port<{},Source>){
+export function treatmentSectionRules(names:Port<{anchor:PhaseOrigin;heading:boolean},Ref>,heading:typeof names,from:Port<{},Source>,onwardHeading:Port<{heading:boolean;needsStart:boolean},Source>,indexHeadingDelimiter:Port<{},Source>){
  // The selected final treatment-origin heading includes its own original
  // colon. Its end starts the body; a semicolon between administrations is
  // not a new header. A later real heading or sentence ends that permission.
- const bodyRegion=sourceRegion(sentenceStopPort).withStartsAfter(heading);
+ const bodyRegion=sourceRegion(sentenceStopPort).withStartsAfter(heading,indexHeadingDelimiter,onwardHeading);
  const group=boundedPort<{},CompositionProgram>("phase.bounded-treatment-section",{}),
   continued=boundedPort<{},{program:CompositionProgram;delimiter:Token}>("phase.continued-treatment-section",{});
  return [...explicitGapRules(window),
@@ -63,6 +64,7 @@ export function treatmentSectionRules(names:Port<{anchor:PhaseOrigin;heading:boo
  deriveBinary({id:"phase.window-start/"+n.id,left:from,right:n,out:originalTreatmentStart,rightRequires:[is(slot(n,"heading"),false)],assign:{displaced:literal(n===offset)},selectedInputs:"both",realize:(_f,h,p)=>({...p.value,source:extent(h.value,p.value.source)})})),
  ...[point,offset].map(n=>deriveBinary({id:"phase.window-end/"+n.id,left:until,right:n,out:end,assign:{heading:fromRight("heading")},selectedInputs:"both",realize:(_f,h,p)=>({...p.value,source:extent(h.value,p.value.source)})})),
  deriveBinary({id:"phase.bounded-heading",left:originalTreatmentStart,right:end,out:window,assign:{heading:fromRight("heading")},selectedInputs:"both",realize:(_f,l,r)=>({start:l.value,end:r.value})}),
+ deriveUnary({id:"phase.named-section-domain",input:window,out:sectionDomain,requires:[is(slot(window,"heading"),true)],assign:{},selectedInputs:"left",realize:(_f,w)=>({...w.value,source:extent(w.value.start.source,w.value.end.source)})}),
  deriveUnary({id:"phase.first-section-member",input:positiveLocalTerm,out:group,fromRegion:bodyRegion.prefix,assign:{},selectedInputs:"left",realize:(_f,g)=>g.value}),
  deriveBinary({id:"phase.semicolon-in-section",left:group,right:hardBoundaryPort,out:continued,rightRequires:[is(slot(hardBoundaryPort,"kind"),"semicolon")],assign:{},selectedInputs:"both",realize:(_f,g,d)=>({program:g.value,delimiter:d.value})}),
  // After a semicolon the local prescription ends at its actual physical
@@ -70,5 +72,5 @@ export function treatmentSectionRules(names:Port<{anchor:PhaseOrigin;heading:boo
  deriveUnary({id:"phase.completed-local-section-member",input:positiveLocalTerm,out:sectionMember,fromRegion:clinicalSourceRegion.suffix,assign:{},selectedInputs:"left",realize:(_f,m)=>m.value}),
  deriveBinary({id:"phase.extend-authored-section",left:continued,right:sectionMember,out:group,fromRegion:bodyRegion.prefix,assign:{},selectedInputs:"both",realize:(_f,l,r)=>{
  const g=l.value,d=g.delimiter;return appendGroup(g.program,r.value,{kind:"coordination",sourceRange:{start:d.sourceStart,end:d.sourceEnd}},[d]);}}),
- deriveBinary({id:"phase.closed-authored-section",left:window,right:group,out:completeCourse,leftRequires:[is(slot(window,"heading"),true)],assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,w,g)=>scoped(w.value,g.value)})
+ deriveBinary({id:"phase.closed-authored-section",left:sectionDomain,right:group,out:completeCourse,assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,w,g)=>scoped(w.value,g.value)})
 ];}

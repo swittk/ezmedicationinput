@@ -1,3 +1,4 @@
+import {localizedIndexEdge} from "../temporal/section-domain";
 import {selectedStep} from "../temporal/step-meaning";
 import {originalReferences,onwardHeading} from "../temporal/phase-reference";
 import {sharedAllowance} from "./shared-allowance";
@@ -59,7 +60,7 @@ const groupMeaning=(_f:Ordinary,l:{value:{local:Local;operator:ControlMarker}},r
 const punctuation=(t:Token,list=false):ControlMarker=>({kind:"boundary",...(list?{listDelimiter:true as const}:{}),sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
 function installedCoordination(options?:ParseOptions):GrammarFamily{
  const heading=requiresComplement(originalHeading(options)),laterality=lateralObligation(options),budget=sharedAllowance(options);
- const region=clinicalSourceRegion.withStarts(heading).withStartsAfter(originalSuccessor,originalReferences(options).heading,onwardHeading),beforeForm=clinicalSourceRegion.withEnds(formOnset).suffix,scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
+ const region=clinicalSourceRegion.withStarts(heading).withStartsAfter(originalSuccessor,originalReferences(options).heading,onwardHeading,localizedIndexEdge(options?.locale)),beforeForm=clinicalSourceRegion.withEnds(formOnset).suffix,scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
  return {
  lexicalPorts:[heading,...enclosureSources,...laterality.lexicalPorts,...budget.lexicalPorts],
  phraseRules:[...laterality.phraseRules,...budget.phraseRules,...originalFormOnsets(options?.locale??"en"),

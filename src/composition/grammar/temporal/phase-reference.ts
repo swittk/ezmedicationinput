@@ -1,3 +1,4 @@
+import {localizedIndexEdge} from "./section-domain";
 import {treatmentSectionRules} from "./origin-heading";
 import {providerRevision} from "../../../native-callbacks";
 import {civilDayStart} from "./civil-day-origin";
@@ -97,7 +98,7 @@ export function unresolvedPhaseReview(review:Port<{},Source>){
 }
 function registration(options?:ParseOptions):GrammarFamily{
  const {noun:names,heading}=originalReferences(options),origin=scopeHeading;return {lexicalPorts:[names,heading,courseStartGovernor,onwardHeading,onwardAdverb],
- phraseRules:[...treatmentSectionRules(names,heading,courseStartGovernor),
+ phraseRules:[...treatmentSectionRules(names,heading,courseStartGovernor,onwardHeading,localizedIndexEdge(options?.locale)),
   ...[onwardHeading,onwardAdverb].map(input=>deriveUnary({id:"phase.terminal-scope/"+input.id,input,out:onward,assign:{heading:fromLeft("heading"),needsStart:fromLeft("needsStart")},selectedInputs:"left",realize:(_f,e)=>e.value})),
   deriveUnary({id:"phase.named-anchored-heading",input:heading,out:origin,
    assign:{anchor:fromLeft("anchor")},selectedInputs:"left",realize:(_f,a)=>a.value}),

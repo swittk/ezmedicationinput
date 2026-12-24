@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {calculateTotalUnits,formatSig,nextDueDoses,parseSig,toFhirR5Dosages,importCanonicalCourse,formatCanonicalCourse,type CanonicalCourse} from "../../src";
+import {calculateTotalUnits,formatSig,nextDueDoses,parseSig,toFhirR5Dosages,importCanonicalCourse,formatCanonicalCourse,getMedicationLexerLocalePack,registerMedicationLexerLocalePack,type CanonicalCourse} from "../../src";
 const day="2027-01-04T00:00:00Z",q={from:day,orderedAt:day,timeZone:"UTC",durationValue:14,durationUnit:"d" as const,limit:16,frequencyDefaults:{byCode:{BID:["08:00","20:00"]},byFrequency:{"freq:2/d":["08:00","20:00"]}}};
 function wires(s:string,locale?:"th"|"en"){const p=parseSig(s,{locale});expect(p.meta.leftoverText,s).toBeFalsy();return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(x=>JSON.parse(JSON.stringify(x)));}
 function paths(s:string,check:(w:ReturnType<typeof wires>[number])=>void){for(const w of wires(s)){check(w);for(const loc of ["th","en"] as const){const text=formatSig(w,"long",{locale:loc,realizationMode:"normalized"});for(const cold of wires(text,loc))check(cold);}}}
@@ -90,4 +90,26 @@ it("uses an edited local closing rather than restoring its old label or editing 
   expect(calculateTotalUnits({...q,dosage:cold}).totalUnits).toBe(12);
   expect(nextDueDoses(cold,q).filter(t=>t.includes("T12:00")).length).toBe(2);
  }}
+});
+it.each([
+ ["Week 1: take 1 tablet at 07:00 and half a tablet at 19:00.",10.5,7,7],
+ ["Week 1: take 1 tablet at 07:00 and half a tablet at 19:00. Week 2 onwards: take half a tablet at 07:00 and 19:00.",17.5,14,14],
+ ["Week 1: Take 1 tablet at 07:00; take 2 tablets at 19:00. Take 4 tablets at noon.",77,7,7]
+] as const)("binds all and only the measured constituents of the indexed heading: %s",(s,total,morn,eve)=>{
+ paths(s,w=>{
+  expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(total);
+  const times=nextDueDoses(w,{...q,limit:128}).filter(t=>t<"2027-01-18");
+  expect(times.filter(t=>t.includes("T07:00")).length).toBe(morn);
+  expect(times.filter(t=>t.includes("T19:00")).length).toBe(eve);
+  expect(times.filter(t=>t.includes("T12:00")).length).toBe(total===77?14:0);
+ });
+});
+
+it("uses the installed period marker width without imposing a stock surface limit",()=>{
+ const lang=getMedicationLexerLocalePack("en")!,orig=lang.monthlyCalendar!,marker=["source","specific","civil","course","index","of"];
+ const s="Week "+marker.join(" ")+" 1: Take 1 tablet at 07:00 and half a tablet at 19:00.";
+ try{registerMedicationLexerLocalePack({...lang,monthlyCalendar:{...orig,unitOrdinalMarker:[...orig.unitOrdinalMarker??[],marker]}});
+  const p=parseSig(s,{locale:"en"});expect(p.meta.leftoverText).toBeFalsy();expect(calculateTotalUnits({...q,dosage:p.fhir}).totalUnits).toBe(10.5);
+ }finally{registerMedicationLexerLocalePack(lang);}
+ expect(parseSig(s,{locale:"en"}).meta.leftoverText).toBeTruthy();
 });
