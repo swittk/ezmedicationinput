@@ -11,9 +11,13 @@ const optional=new Set([AdviceModality.May,AdviceModality.Might,AdviceModality.C
 const licensed=ACTION_DIRECTIVE_PREFIXES.filter(p=>p.modality&&!p.polarity&&!p.complement);
 // A patient subject is licensed by the original directive-prefix grammar,
 // not by a particular finding, locale, or downstream action.
-const forms=licensed.flatMap(p=>{const mode=optional.has(p.modality!)?"permission" as const:"direction" as const;return [{...p,mode},...Array.from(ACTION_DIRECTIVE_SUBJECTS,subject=>({...p,mode,parts:[subject,...p.parts]}))];});
-const vocabulary=lexicalVocabulary<typeof forms[number],Token>(forms,p=>p.parts,tokenText<Token>("canonical","lower"));
 type Mode="permission"|"direction";
+const forms:((typeof licensed)[number]&{mode:Mode})[]=[];
+for(const p of licensed){
+ const mode:Mode=optional.has(p.modality!)?"permission":"direction";
+ forms.push({...p,mode});for(const subject of ACTION_DIRECTIVE_SUBJECTS)forms.push({...p,mode,parts:[subject,...p.parts]});
+}
+const vocabulary=lexicalVocabulary<typeof forms[number],Token>(forms,p=>p.parts,tokenText<Token>("canonical","lower"));
 const modes=oneOf("permission","direction");
 export type ModalOperator={readonly mode:Mode;readonly source:Source;readonly modality:AdviceModality;readonly force:typeof licensed[number]["force"]};
 /** The operator requires its own original finite complement. Its registered
