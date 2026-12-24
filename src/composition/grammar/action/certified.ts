@@ -1,3 +1,4 @@
+import {distinctPresentations,otherMeasures,themeMeasures} from "../quantity/product-compatibility";
 import {factorOperator,countedScalar,scalarArguments,countedScalarRules} from "../quantity/daily-factors";
 import {selectOcularCompatible} from "../anatomy/ocular-license";
 import {originalActivity} from "../nominal/activity";
@@ -33,7 +34,7 @@ export * from "./certified-ports";
 // A head declaring that its measured complement defines a dose becomes a
 // positive medication exactly when that complement is selected, not on a
 // bare verb, a lab-test count, an elided object or an unmeasured material.
-function measuredQuantity(pending:boolean,declared=false){return selectOcularCompatible({id:"action.discharge-measured-quantity"+(declared?"/declared-dose":pending?"/pending-runtime":""),left:actionSlots,right:quantifiedNominal,out:actionSlots,
+function measuredQuantity(pending:boolean,declared=false){return selectOcularCompatible({id:"action.discharge-measured-quantity"+(declared?"/declared-dose":pending?"/pending-runtime":""),left:actionSlots,right:quantifiedNominal,out:actionSlots,categorical:themeMeasures,
       leftRequires:[declared?is(slot(actionSlots,"use"),"repeat-defined"):isOneOf(slot(actionSlots,"use"),"medication","dependent-medication","route-dependent"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedRuntime"),pending)],rightRequires:declared?[is(slot(quantifiedNominal,"basis"),"ordinary")]:pending?[is(slot(quantifiedNominal,"runtime"),true)]:[],
       assign:{...forwardSlots(),...(declared?{use:literal("medication")} : {}),prescribedUnit:fromRight("formUnit"),ocularPermit:finiteMeet("ocularPermit","ocularPermit",false,true),selectedAmount:literal(true),basis:fromRight("basis"),carrierRuntime:finiteMeet("carrierRuntime","runtime",false,true)},
       selectedInputs:"both",realize:(_f,h,n)=>declared?bindDeclaredDose({action:h.value},n.value):bindSelectedQuantity({action:h.value},n.value,"medication")});}
@@ -51,17 +52,18 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
     // Carry only the observed runtime eligibility of this Amount to its
     // selecting Action. The head's own license is intersected once there.
     ...([
-      ["quantity.bare",false,[is(slot(bareMeasure,"dimension"),"administration-unit")]],
-      ["quantity.bare-volume-interval",false,[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"range")]],
-      ["quantity.bare-volume-point",true,[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"point")]],
-      ["quantity.bare-active",true,[isOneOf(slot(bareMeasure,"dimension"),"mass","biologic-activity","weight-adjusted-active")]]
-    ] as const).map(([id,eligible,requires])=>deriveUnary({id,input:bareMeasure,out:unmarkedQuantifiedNominal,requires:[...requires],assign:{formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:literal("ordinary"),runtime:literal(eligible)},selectedInputs:"left",realize:(_f,n)=>id==="quantity.bare-volume-point"?{...n.value,volumeMeasure:true as const}:n.value})),
-    deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:markedMeasure,assign:{formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:fromLeft("basis"),runtime:fromLeft("runtime")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+      ["quantity.bare","measure",false,[is(slot(bareMeasure,"dimension"),"administration-unit"),isOneOf(slot(bareMeasure,"formUnit"),...otherMeasures)]],
+      ["quantity.bare-discrete-form","distinct-form",false,[is(slot(bareMeasure,"dimension"),"administration-unit"),isOneOf(slot(bareMeasure,"formUnit"),...distinctPresentations)]],
+      ["quantity.bare-volume-interval","measure",false,[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"range")]],
+      ["quantity.bare-volume-point","measure",true,[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"point")]],
+      ["quantity.bare-active","measure",true,[isOneOf(slot(bareMeasure,"dimension"),"mass","biologic-activity","weight-adjusted-active")]]
+    ] as const).map(([id,physical,eligible,requires])=>deriveUnary({id,input:bareMeasure,out:unmarkedQuantifiedNominal,requires:[...requires],assign:{physical:literal(physical),formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:literal("ordinary"),runtime:literal(eligible)},selectedInputs:"left",realize:(_f,n)=>id==="quantity.bare-volume-point"?{...n.value,volumeMeasure:true as const}:n.value})),
+    deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:markedMeasure,assign:{physical:fromLeft("physical"),formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:fromLeft("basis"),runtime:fromLeft("runtime")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence
     // already requires true adjacency and prohibits a second per-dose marker.
     deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:unmarkedQuantifiedNominal,out:markedMeasure,
       rightRequires:[isOneOf(slot(unmarkedQuantifiedNominal,"basis"),"ordinary","carrier")],
-      assign:{formUnit:fromRight("formUnit"),ocularPermit:fromRight("ocularPermit"),quantity:fromRight("quantity"),basis:fromRight("basis"),runtime:fromRight("runtime")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
+      assign:{physical:fromRight("physical"),formUnit:fromRight("formUnit"),ocularPermit:fromRight("ocularPermit"),quantity:fromRight("quantity"),basis:fromRight("basis"),runtime:fromRight("runtime")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.unmarked-valence-head",input:lexicalMeasuredHead,out:valenceHead,assign:{...forwardValenceHead(),directiveMode:literal("plain")},selectedInputs:"left",realize:(_f,h)=>h.value}),
     deriveUnary({id:"action.open-valence",input:valenceHead,out:actionSlots,
       assign:openValenceSlots(),selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),

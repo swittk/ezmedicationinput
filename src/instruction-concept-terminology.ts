@@ -170,7 +170,7 @@ export interface MedicationInstructionConceptCodeSystem {
 interface ConceptSource {
   doseFormUnit?: string;
   quantifiedLabels?: MedicationInstructionConceptDefinition["quantifiedLabels"];
-  measuredProductForm?: true;
+  measuredProductForm?: true | "liquid";
   operationalObject?: true;
   infusionMaterial?: true;
   dietaryMaterial?: true;

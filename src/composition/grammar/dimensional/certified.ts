@@ -77,7 +77,7 @@ function attachLabel(a:ClinicalAction,r:Rate):CompositionMember{
  const m=publishActionMember({...a,amount:{...old,clinicalQuantity:clinical}});return {...m,key:[...keyParts(m.key),r.numerator.source.first,r.denominator.origins[r.denominator.origins.length-1]],sourceRange:{start:m.sourceRange.start,end:r.denominator.range.end}};
 }
 
-const statedAmount={formUnit:literal(null),ocularPermit:literal(false),quantity:literal(true),basis:literal("unallocatedTotal" as const),runtime:literal(false)};
+const statedAmount={physical:literal("measure"),formUnit:literal(null),ocularPermit:literal(false),quantity:literal(true),basis:literal("unallocatedTotal" as const),runtime:literal(false)};
 function asFlow(q:ReturnType<typeof periodQuantity>):LocalNominal {
  const t=q.dose.periodTotal!;
  return {source:q.source,argument:q.argument,dose:{clinicalQuantity:{...t,status:"resolved",representation:"rate-quantity",dailyTotal:undefined}}};
@@ -112,7 +112,7 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
  deriveBinary({id:"dimensional.govern-carrier",left:inWord,right:bareMeasure,out:vehicle,
    rightRequires:[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"point")],assign:{},selectedInputs:"right",realize:(_f,_g,v)=>v.value}),
  deriveBinary({id:"dimensional.active-in-vehicle",left:bareMeasure,right:vehicle,out:unmarkedQuantifiedNominal,
-   leftRequires:[isOneOf(slot(bareMeasure,"dimension"),"mass","biologic-activity")],assign:{formUnit:fromLeft("formUnit"),ocularPermit:literal(false),quantity:literal(true),basis:literal("carrier"),runtime:literal(true)},selectedInputs:"both",realize:(_f,d,v)=>{
+   leftRequires:[isOneOf(slot(bareMeasure,"dimension"),"mass","biologic-activity")],assign:{formUnit:fromLeft("formUnit"),ocularPermit:literal(false),quantity:literal(true),basis:literal("carrier"),runtime:literal(true),physical:literal("measure")},selectedInputs:"both",realize:(_f,d,v)=>{
     const n=d.value,last=v.value.source,range={start:n.source.range.start,end:last.range.end};return {...n,infusionVehicle:v.value,dose:{...n.dose!,clinicalQuantity:infusate({drug:n,volume:v.value},undefined)},
      source:{...n.source,last:last.last,range,get text():string{return n.source.input.slice(range.start,range.end)}}};}}),
  deriveBinary({id:"dimensional.labelled-carrier-volume",left:carrierMarker,right:bareMeasure,out:labelledCarrier,

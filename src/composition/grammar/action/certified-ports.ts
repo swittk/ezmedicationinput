@@ -45,9 +45,12 @@ export type MeasureFacet={formUnit:string|null;ocularPermit:boolean;positive:boo
 const quantityLayout={formUnit:selectedFormUnit,ocularPermit:flag,positive:flag,visitClassifier:flag,presentation:flag,quantity:yes,dimension:dimensionDomain,precision};
 export const bareMeasure=boundedPort<MeasureFacet,LocalNominal>("action.bare-measure",quantityLayout);
 export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},declaredLexical(lexicalVocabulary<string,Token>([PER_DOSE_MARKER],row=>[row],tokenText<Token>("canonical","lower")),{marker:lexConst(true)},lexRead("source"),{source:"occurrence"}));
-export const unmarkedQuantifiedNominal=boundedPort<{formUnit:string|null;ocularPermit:boolean;quantity:true;basis:QuantityBasis;runtime:boolean},LocalNominal>("action.unmarked-measured-complement",{formUnit:selectedFormUnit,ocularPermit:flag,quantity:yes,basis,runtime:flag});
-export const measureComplementLayout={formUnit:selectedFormUnit,ocularPermit:flag,quantity:yes,basis,runtime:flag};
-export type MeasureComplement={formUnit:string|null;ocularPermit:boolean;quantity:true;basis:QuantityBasis;runtime:boolean};
+// The original stated unit can itself name a distinct counted medication form.
+export type ProductMeasure="measure"|"distinct-form"|"length";
+export const productMeasure=oneOf("measure","distinct-form","length");
+export const measureComplementLayout={formUnit:selectedFormUnit,ocularPermit:flag,quantity:yes,basis,runtime:flag,physical:productMeasure};
+export type MeasureComplement={formUnit:string|null;ocularPermit:boolean;quantity:true;basis:QuantityBasis;runtime:boolean;physical:ProductMeasure};
+export const unmarkedQuantifiedNominal=boundedPort<MeasureComplement,LocalNominal>("action.unmarked-measured-complement",measureComplementLayout);
 export const markedMeasure=boundedPort<MeasureComplement,LocalNominal>("quantity.originally-measured-nominal",measureComplementLayout);
 export const quantifiedNominal=boundedPort<MeasureComplement,LocalNominal>("action.measured-complement",measureComplementLayout);
 type RouteFacet={route:RouteCode};type RouteReading={source:Source;route:HpsgRouteFeature};
@@ -66,7 +69,7 @@ export function routePhrasePort(map?:import("../../../types").ParseOptions["rout
 export const routePhrase=routePhrasePort();
 export const routeTerm=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-term",{route:registeredRoute});
 export type OpenHeadFacet=Pick<HeadFacet,keyof typeof openHeadLayout>;
-export interface ActionSlots extends OpenHeadFacet,Occupancy,PrescriptionAddress {readonly directiveMode:DirectiveMode;readonly selectedOccurrenceWord:boolean;readonly temporalFringe:boolean;readonly selectedRuntime:boolean;readonly singularImmediate:boolean;readonly ocularPermit:boolean;readonly selectedPurpose:boolean;readonly selectedManner:boolean;readonly selectedActivity:boolean;readonly medicationTheme:"empty"|"stated"|"anaphoric"|"occupied-other";readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|"allocated"|QuantityBasis}
+export interface ActionSlots extends OpenHeadFacet,Occupancy,PrescriptionAddress {readonly directiveMode:DirectiveMode;readonly selectedOccurrenceWord:boolean;readonly temporalFringe:boolean;readonly selectedRuntime:boolean;readonly singularImmediate:boolean;readonly ocularPermit:boolean;readonly selectedPurpose:boolean;readonly selectedManner:boolean;readonly selectedActivity:boolean;readonly medicationTheme:"empty"|"stated"|"anaphoric"|"occupied-other"|"liquid";readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|"allocated"|QuantityBasis}
 const {expels:_dispositionHeadOnly,acceptsModal:_modalHeadOnly,implicitDoseReference:_targetHeadOnly,verbalActivity:_nounHeadOnly,procedureObject:_objectHeadOnly,adjustment:_headOnly,...openHeadLayout}=headLayout;
 export {openHeadLayout};
 /** A finite predicate before its governed nominal. Modal force refines the
@@ -82,7 +85,7 @@ export const copyAddress=(side:typeof fromLeft)=>({prescribedUnit:side("prescrib
 export type SelectedAddress=PrescriptionAddress&{methodIdentity:string|null};
 export const selectedAddressLayout={...addressLayout,methodIdentity};
 export const copySelectedAddress=(side:typeof fromLeft)=>({...copyAddress(side),methodIdentity:side("methodIdentity")});
-export const actionLayout={...openHeadLayout,...addressLayout,...roleLayout,directiveMode:directiveModes,selectedOccurrenceWord:flag,temporalFringe:flag,selectedRuntime:flag,singularImmediate:flag,ocularPermit:flag,selectedPurpose:flag,selectedManner:flag,selectedActivity:flag,medicationTheme:oneOf("empty","stated","anaphoric","occupied-other"),selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
+export const actionLayout={...openHeadLayout,...addressLayout,...roleLayout,directiveMode:directiveModes,selectedOccurrenceWord:flag,temporalFringe:flag,selectedRuntime:flag,singularImmediate:flag,ocularPermit:flag,selectedPurpose:flag,selectedManner:flag,selectedActivity:flag,medicationTheme:oneOf("empty","stated","anaphoric","occupied-other","liquid"),selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);
 export const timeAuthority=oneOf("open-action","external-member","postposed-action","nominal-choice");
 export interface MeasuredFrontier extends SelectedAddress {readonly singularImmediate:boolean;readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member"|"postposed-action"|"nominal-choice";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}

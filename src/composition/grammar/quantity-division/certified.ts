@@ -45,7 +45,7 @@ export const certifiedDivisionGrammar:GrammarFamily={
    // The same original action's Amount discharge accepts either kind of noun.
    ...([false,true] as const).map(weighted=>deriveUnary({id:weighted?"quantity.weight-adjusted-total-as-nominal":"quantity.period-total-as-nominal",input:compact,out:quantifiedNominal,
      requires:[weighted?is(slot(compact,"dimension"),"weight-adjusted-active"):isOneOf(slot(compact,"dimension"),"mass","volume","biologic-activity","administration-unit")],
-     assign:{formUnit:literal(null),ocularPermit:literal(false),quantity:literal(true),basis:literal(weighted?"unallocatedTotal":"periodTotal"),runtime:literal(false)},
+     assign:{physical:literal("measure"),formUnit:literal(null),ocularPermit:literal(false),quantity:literal(true),basis:literal(weighted?"unallocatedTotal":"periodTotal"),runtime:literal(false)},
      selectedInputs:"left",realize:(_f,a)=>a.value})),
    deriveBinary({id:"quantity.period-before-divisor",left:periodPort,right:divisor,out:modifier,
      leftRequires:[is(slot(periodPort,"precision"),"point")],assign:{},selectedInputs:"both",realize:(_f,t,d)=>({period:t.value,divisor:d.value})}),

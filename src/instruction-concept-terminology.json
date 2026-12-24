@@ -623,6 +623,13 @@
         "clean-water"
       ]
     },
+    {"code": "solution", "role": "material", "measuredProductForm": "liquid", "display": "solution", "i18n": {"th": "สารละลาย"}, "aliases": ["solution"], "localeAliases": {"th": ["สารละลาย", "ยาน้ำใส"]}},
+    {"code": "oral-solution", "role": "material", "measuredProductForm": "liquid", "display": "oral solution", "i18n": {"th": "ยาน้ำใสชนิดรับประทาน"}, "aliases": ["oral solution"], "localeAliases": {"th": ["ยาน้ำใสชนิดรับประทาน"]}},
+    {"code": "suspension", "role": "material", "measuredProductForm": "liquid", "display": "suspension", "i18n": {"th": "ยาน้ำแขวนตะกอน"}, "aliases": ["suspension"], "localeAliases": {"th": ["ยาน้ำแขวนตะกอน", "ยาน้ำแขวนลอย"]}},
+    {"code": "oral-suspension", "role": "material", "measuredProductForm": "liquid", "display": "oral suspension", "i18n": {"th": "ยาน้ำแขวนตะกอนชนิดรับประทาน"}, "aliases": ["oral suspension"], "localeAliases": {"th": ["ยาน้ำแขวนตะกอนชนิดรับประทาน"]}},
+    {"code": "syrup", "role": "material", "measuredProductForm": "liquid", "display": "syrup", "i18n": {"th": "ยาน้ำเชื่อม"}, "aliases": ["syrup"], "localeAliases": {"th": ["ยาน้ำเชื่อม"]}},
+    {"code": "oral-liquid", "role": "material", "measuredProductForm": "liquid", "display": "oral liquid", "i18n": {"th": "ยาน้ำชนิดรับประทาน"}, "aliases": ["oral liquid"], "localeAliases": {"th": ["ยาน้ำชนิดรับประทาน"]}},
+    {"code": "oral-emulsion", "role": "material", "measuredProductForm": "liquid", "display": "oral emulsion", "i18n": {"th": "ยาอิมัลชันชนิดรับประทาน"}, "aliases": ["oral emulsion"], "localeAliases": {"th": ["ยาอิมัลชันชนิดรับประทาน"]}},
     {
       "code": "cream",
       "measuredProductForm": true,

@@ -1746,8 +1746,8 @@ export interface MedicationInstructionConceptDefinition {
   quantifiedLabels?: Partial<Record<"all"|"both",Readonly<Record<string,string>>>>;
   /** Discrete registered product form named by this Object; never an authored count. */
   doseFormUnit?: string;
-  /** This material can be the pharmaceutical form of an authored measured product. */
-  measuredProductForm?: true;
+  /** A stated formulation can qualify a physical measure. A liquid is not a discrete solid presentation or a ribbon length. Neither form supplies an amount or Route. */
+  measuredProductForm?: true | "liquid";
   /** This Object denotes a procedure or device operation with an optional physical setting. */
   operationalObject?: true;
   /** A clinical fluid may be the selected infusate of a flow administration. */
