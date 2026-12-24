@@ -22,7 +22,7 @@ export function measuredProducts(options?:ParseOptions){
  // The original product nominal must complete its unit sense; a length of
  // skin, a vessel or a measured wound cannot become an administration.
  deriveBinary({id:"quantity.length-requires-product",left:magnitude,right:length,out:measure,
-  leftRequires:[is(slot(magnitude,"upperPositive"),true)],assign:{requiresForm:literal(true),basis:literal("ordinary"),ocularPermit:literal(true),quantity:literal(true),runtime:literal(false)},selectedInputs:"both",
+  leftRequires:[is(slot(magnitude,"upperPositive"),true)],assign:{requiresForm:literal(true),formUnit:literal(null),basis:literal("ordinary"),ocularPermit:literal(true),quantity:literal(true),runtime:literal(false)},selectedInputs:"both",
   realize:(_f,n,u)=>physical(n.value,u.value)}),
  deriveUnary({id:"quantity.ordinary-product-measure",input:markedMeasure,out:measure,requires:[ordinary],assign:{...forward(fromLeft),requiresForm:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"quantity.complete-unqualified",input:markedMeasure,out:quantifiedNominal,assign:forward(fromLeft),selectedInputs:"left",realize:(_f,q)=>q.value}),
