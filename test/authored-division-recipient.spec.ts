@@ -35,8 +35,11 @@ it("retains a fixed count as a local direction when no period was authored", () 
   for (const form of publicReadings("รับประทาน 600 มก. แบ่งเป็น 3 ครั้ง")) {
     const members = importCanonicalCourse(form).stages.flatMap(s => s.administrations);
     expect(members).toHaveLength(1);
-    expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 600, unit: "mg" });
-    expect(members[0].additionalInstructions?.map(i => i.text)).toContain("แบ่งเป็น 3 ครั้ง");
+    // 600 is the gross amount. A fixed count of three licenses 200 per part
+    // but not a visit or a period. Preserve that same role in either language.
+    expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 200, unit: "mg" });
+    expect(members[0].syntax?.additionalInstructions?.find(i=>i.attachment==="administration")?.undatedPartitionCount).toBe(3);
+    expect(members[0].schedule).toBeUndefined();
     expect(nextDueDoses(form, q)).toEqual([]);
     expect(() => calculateTotalUnits({ ...q, dosage: form })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
