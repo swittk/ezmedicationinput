@@ -76,24 +76,10 @@ function runSiteCodingResolutionSync(
   }
 
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
-  const suppliedI18n = resolution !== defaultDefinition ? resolution?.i18n : undefined;
-  if (!resolution && defaultDefinition) {
-    // A typed ellipsis may already select the complete registered nominal while
-    // the lookup retains its shorter authored source. Preserve that proven
-    // wording only for stock fallback; explicit provider resolutions own theirs.
-    resolution = internal.siteText && internal.siteText !== request.text &&
-      normalizeBodySiteKey(internal.siteText) === canonical
-      ? { ...defaultDefinition, text: internal.siteText } : defaultDefinition;
-  }
+  const resolved = applySelectedSiteResolution(internal, resolution, defaultDefinition,
+    selection || customDefinition ? "selection" : "resolver");
 
-  if (resolution) {
-    applySiteDefinition(internal, resolution, suppliedI18n);
-    if (suppliedI18n) internal.siteSource = selection || customDefinition ? "selection" : "resolver";
-  } else {
-    internal.siteCoding = undefined;
-  }
-
-  const needsSuggestions = request.isProbe || !resolution;
+  const needsSuggestions = request.isProbe || !resolved;
   if (!needsSuggestions) {
     return;
   }
@@ -154,24 +140,10 @@ async function runSiteCodingResolutionAsync(
   }
 
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
-  const suppliedI18n = resolution !== defaultDefinition ? resolution?.i18n : undefined;
-  if (!resolution && defaultDefinition) {
-    // A typed ellipsis may already select the complete registered nominal while
-    // the lookup retains its shorter authored source. Preserve that proven
-    // wording only for stock fallback; explicit provider resolutions own theirs.
-    resolution = internal.siteText && internal.siteText !== request.text &&
-      normalizeBodySiteKey(internal.siteText) === canonical
-      ? { ...defaultDefinition, text: internal.siteText } : defaultDefinition;
-  }
+  const resolved = applySelectedSiteResolution(internal, resolution, defaultDefinition,
+    selection || customDefinition ? "selection" : "resolver");
 
-  if (resolution) {
-    applySiteDefinition(internal, resolution, suppliedI18n);
-    if (suppliedI18n) internal.siteSource = selection || customDefinition ? "selection" : "resolver";
-  } else {
-    internal.siteCoding = undefined;
-  }
-
-  const needsSuggestions = request.isProbe || !resolution;
+  const needsSuggestions = request.isProbe || !resolved;
   if (!needsSuggestions) {
     return;
   }
@@ -255,6 +227,38 @@ function pickSiteSelection(
     }
   }
   return undefined;
+}
+
+/** Stock lookup can supply a missing coding. It must not relabel a
+ * qualified anatomical noun which the grammar has already selected from
+ * that same terminology. An actual user resolution always owns its label. */
+function applySelectedSiteResolution(
+  internal: ParserState, resolution: BodySiteDefinition | undefined,
+  defaultDefinition: BodySiteDefinition | undefined, source: "selection" | "resolver"
+): boolean {
+  const request = internal.siteLookupRequest!, canonical = request.canonical;
+  const site = internal.selectedHpsgSign?.synsem.valence.site;
+  if (!resolution && site?.nominalWording && site.lookupRequest === request &&
+      site.coding?.code && site.coding.code === defaultDefinition?.coding?.code &&
+      (site.coding.system ?? SNOMED_SYSTEM) === (defaultDefinition.coding.system ?? SNOMED_SYSTEM)) return true;
+  const suppliedI18n = resolution !== defaultDefinition ? resolution?.i18n : undefined;
+  if (!resolution && defaultDefinition) {
+    // A typed ellipsis may already select the complete registered nominal while
+    // the lookup retains its shorter authored source. Preserve that proven
+    // wording only for stock fallback; explicit provider resolutions own theirs.
+    resolution = internal.siteText && internal.siteText !== request.text &&
+      normalizeBodySiteKey(internal.siteText) === canonical
+      ? { ...defaultDefinition, text: internal.siteText } : defaultDefinition;
+  }
+
+  if (resolution) {
+    applySiteDefinition(internal, resolution, suppliedI18n);
+    if (suppliedI18n) internal.siteSource = source;
+  } else {
+    internal.siteCoding = undefined;
+  }
+
+  return !!resolution;
 }
 
 function applySiteDefinition(

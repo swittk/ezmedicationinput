@@ -48,7 +48,11 @@ it("attaches an ungoverned anatomical noun only to an independently scheduled ac
  for(const w of wires(source))expect(importCanonicalCourse(w).stages[0].administrations[0].method?.coding?.length??0).toBe(0);
  for(const w of cold(source)){
   const row=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(x=>x.amounts?.length)!;
-  expect(row.target).toMatchObject({text:"clean skin",coding:[{code:"181469002"}]});
+  expect(row.target?.coding?.[0]?.code).toBe("181469002");
+  // The head's SNOMED coding does not encode its adjective. Re-render each
+  // detached result to prove the selected qualification still belongs to it.
+  for(const [locale,description] of [["en","clean skin"],["th","ผิวหนังสะอาด"]] as const)
+   expect(formatSig(w,"long",{locale,realizationMode:"normalized"})).toContain(description);
   expect(row.amounts[0].quantity).toMatchObject({value:1,unit:"g"});expect(row.route?.coding?.length??0).toBe(0);
   expect(calculateTotalUnits({...days,dosage:w}).totalUnits).toBe(4);
  }
