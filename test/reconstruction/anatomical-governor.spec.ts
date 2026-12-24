@@ -21,3 +21,19 @@ it.each([
 it.each(["Apply 1 g to skin on a drug at noon.","Instill 1 drop OD in the left eye at noon."])("neither an unknown Object nor competing cadence falsely locates an independent anatomical site: %s",s=>{
  for(const w of wires(s))for(const t of importCanonicalCourse(w).stages)for(const a of t.administrations)expect(a.siteSpatialRelation).toBeUndefined();
 });
+
+it.each([
+ ["Apply 1 inch ribbon of ointment inside lower eyelid at bedtime","54485002",1,"inch ribbon","inside"],
+ ["ทาขี้ผึ้ง 1 inch ribbon ก่อนนอน ในเปลือกตาส่วนล่าง","54485002",1,"inch ribbon","inside"],
+ ["Apply 0.2 g of cream to lower eyelid twice daily","6064005",0.2,"g",undefined],
+ ["Instill 1 drop OD in the left eye at noon","54485002",1,"drop",undefined],
+ ["Instill 1 drop OD BID","54485002",1,"drop",undefined]
+] as const)("keeps the selected anatomical governor and measured recipient, not a rival abbreviation: %s",(raw,route,dose,unit,interior)=>{
+ const original=wires(raw),labels=new Set(original.flatMap(w=>["en","th"].map(locale=>formatSig(w,"long",{locale,realizationMode:"normalized"}))));
+ for(const w of [...original,...Array.from(labels).flatMap(s=>wires(s))]){
+  const a=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(a=>a.amounts?.[0]?.quantity);
+  expect(a?.amounts[0].quantity).toMatchObject({value:dose,unit});expect(a?.route?.coding?.[0]?.code).toBe(route);
+  if(interior)expect(a?.siteSpatialRelation?.relationText).toBe(interior);
+  if(raw.includes(" OD")){expect(a?.siteSpatialRelation).toBeUndefined();expect(a?.target?.coding?.[0]?.code).toBe(raw.includes("left")?"1290031003":"1290032005");}
+ }
+});

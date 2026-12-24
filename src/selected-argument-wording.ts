@@ -26,7 +26,7 @@ function englishSiteObject(parts: BodySiteObjectWording): string {
 
 /** A selected spatial phrase is worded only for publication, whether it is
  * an Action argument or an operand of a coordinated administration Site. */
-function spatialNominalLabels(source: NativeSpatialRelation, headLabels?: Record<string, string>,
+export function spatialNominalLabels(source: NativeSpatialRelation, headLabels?: Record<string, string>,
   targetLabels?: Record<string, string>, targetWording?: NominalSiteWording, withHead = false) {
   const relation = selectedSpatialRelation(source), labels: Record<string, string> = {};
   const realizations = getBodySiteRelationDefinition(relation.relationText)?.realization;

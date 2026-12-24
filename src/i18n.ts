@@ -1444,7 +1444,9 @@ function formatSiteThai(
     : undefined;
   if (
     spatialRealization &&
-    (spatialRealization.omitOuterSitePreposition || spatialTargetThai?.startsWith("บริเวณ") ||
+    (spatialRealization.omitOuterSitePreposition ||
+      spatialRealization.strategy === "prefix" && translatedSite.startsWith(spatialRealization.surface) ||
+      spatialTargetThai?.startsWith("บริเวณ") ||
       // A complete prefixed spatial phrase can directly follow a measured
       // preparation. A nominal with a spatial qualifier still needs its link.
       directPreparation && spatialRealization.strategy === "prefix" &&
