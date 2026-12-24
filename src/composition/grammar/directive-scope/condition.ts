@@ -16,7 +16,7 @@ import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionAtomLexeme } from "../../../medication-condition";
 import { selectedSymptomDefinition, normalizeSymptomKey, symptomVocabularySurfaces, symptomClauseSurfaces } from "../../../symptom-terminology";
 import {coordinatedPredicates} from "../finding/coordination";
-import {registeredGuardHeads} from "./guard-source";
+import {registeredGuardHeads,selectedConsequent} from "./guard-source";
 
 import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {LexToken} from "../../../lexer/token-types";
@@ -34,7 +34,7 @@ export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>(
 /** The live result contains only a finite relation/state class and the
  * authenticated original predicate occurrence. Code, wording, span and
  * observation payload can be recovered only from the selected daughters. */
-function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<LexicalFindingFacet,Finding>>,consequentPort:ReturnType<typeof registeredGuardHeads>["consequentPort"]) {
+function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<LexicalFindingFacet,Finding>>) {
  const unsupported=boundedPort<{relation:LeadFacet["relation"];finite:boolean},OriginalResidual>("directive-scope.unassessed-condition",{relation,finite:oneOf(false,true)});
  return [
   // The same overt governor can mark the exterior of a preceding local
@@ -66,14 +66,14 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
      return {...v,range,argument:{...v.argument,span:range,text},state:v.state&&{...v.state,text}};}}),
   deriveUnary({id:"finding.state-proposition",input:predicatedFinding,out:clinicalPredicate,assign:{variable:literal(false),known:fromLeft("known")},selectedInputs:"left",
     realize:(_f,n)=>findingPredicate(n.value)}),
-  ...coordinatedPredicates(conditionLeadPort,guardPort,consequentPort)
+  ...coordinatedPredicates(conditionLeadPort,guardPort,selectedConsequent)
 
 ];}
 type CatalogOptions=Pick<ParseOptions,"symptomMap"|"prnReasonMap"|"locale">;
 /** A configured catalog is finite at installation, without a maximum surface
  * length. Immutable trie receipts bound incidence of arbitrary-length leads. */
 export function registeredConditionVocabulary(catalog?:CatalogOptions) {
-  const {conditionLeadPort,consequentPort,language}=registeredGuardHeads(catalog?.locale??"en");
+  const {conditionLeadPort,consequentPort,consequentRules,language}=registeredGuardHeads(catalog?.locale??"en");
   requiresComplement(conditionLeadPort);requiresComplement(consequentPort);
   const keys=new Set(symptomVocabularySurfaces());
   for(const map of [catalog?.symptomMap,catalog?.prnReasonMap])if(map)for(const key of symptomVocabularySurfaces(map))keys.add(key);
@@ -118,7 +118,7 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
     }},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
   const finite=finiteFindingGrammar(language,catalog?.locale??"en");
   const m=measuredPredicates(language,catalog?.locale??"en",findingPort);
-  return {statePorts:[...finite.lexicalPorts,...m.lexicalPorts],conditionRules:[...m.phraseRules,...finite.phraseRules,...registeredConditionRules(conditionLeadPort,findingPort,consequentPort)],findingPort,vocabulary,conditionLeadPort,consequentPort};
+  return {statePorts:[...finite.lexicalPorts,...m.lexicalPorts],conditionRules:[...m.phraseRules,...finite.phraseRules,...consequentRules,...registeredConditionRules(conditionLeadPort,findingPort)],findingPort,vocabulary,conditionLeadPort,consequentPort};
 }
 export const stockConditionVocabulary=registeredConditionVocabulary();
 export const {conditionRules,findingPort,conditionLeadPort,consequentPort}=stockConditionVocabulary;

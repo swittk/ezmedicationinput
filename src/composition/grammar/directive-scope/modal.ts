@@ -7,7 +7,7 @@ import {publishActionMember} from "../action/member";
 import {offerInstruction} from "../procedure/certified-sequence";
 import {publishMember} from "../program/completion";
 import {scopeHolder} from "./scope-attachment";
-import {permissionOperator,modalOperator,possibility,qualifiedHead,modalFrame} from "./possibility";
+import {permissionOperator,selectedModalRules,selectedModal,directiveAddressee,addressedHead,possibility,qualifiedHead,modalFrame} from "./possibility";
 import {selectedWithholdingTarget} from "./dose-reference";
 import {instructionMember} from "./publication";
 const note=boundedPort<{},CompositionMember>("directive-scope.modal-instruction",{});
@@ -15,8 +15,11 @@ const note=boundedPort<{},CompositionMember>("directive-scope.modal-instruction"
  * Its ordinary valences remain available; without a quantity its timing
  * remains a local instruction, not an executable administration. */
 export const modalActionRules=[
- permissionOperator,
- deriveBinary({id:"directive-scope.modal-action",left:modalOperator,right:lexicalMeasuredHead,out:valenceHead,
+ ...selectedModalRules,permissionOperator,
+ deriveBinary({id:"directive-scope.addressed-action",left:directiveAddressee,right:lexicalMeasuredHead,out:valenceHead,
+  rightRequires:[is(slot(lexicalMeasuredHead,"acceptsModal"),true)],
+  assign:{...forwardValenceHead(fromRight),directiveMode:literal("plain")},selectedInputs:"both",realize:(_f,p,h)=>addressedHead(p.value,h.value)}),
+ deriveBinary({id:"directive-scope.modal-action",left:selectedModal,right:lexicalMeasuredHead,out:valenceHead,
   rightRequires:[is(slot(lexicalMeasuredHead,"acceptsModal"),true)],
   assign:{...forwardValenceHead(fromRight),directiveMode:fromLeft("mode"),negative:literal("none"),productSlot:literal("neither")},
   selectedInputs:"both",realize:(_f,o,h)=>qualifiedHead(o.value,h.value)}),

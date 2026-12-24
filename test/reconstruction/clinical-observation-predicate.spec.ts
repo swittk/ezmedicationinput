@@ -130,3 +130,23 @@ it("a clinical condition never offers an unconditional dose to a subsequent impl
   expect(calculateTotalUnits({...base,dosage:input,evaluateCondition:()=>false}).totalUnits).toBe(0);
  }
 });
+
+it("a declared overt consequent, with an optional addressee and modality, never leaks into the next prescription",()=>{
+ for(const [text,modal] of [["then take",undefined],["then you take",undefined],["then you should take","should"],["then you may take","may"]] as const){
+  for(const input of inputs("If SBP > 160 and heart rate >60 "+text+" 1 tablet at noon. Take 2 tablets at 08:00.")){
+   const rows=importCanonicalCourse(input).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+   expect(rows.map(m=>m.amounts[0].quantity.value)).toEqual([1,2]);expect(rows[1].predicate).toBeUndefined();
+   expect(rows[0].predicate).toMatchObject({kind:"all",conditions:[{kind:"measurement",operation:"gt",value:160},{kind:"measurement",operation:"gt",value:60}]});
+   if(modal)expect(rows[0].syntax?.instructionGraph?.actions?.some(f=>f.modality===modal)).toBe(true);
+   for(const [sbp,hr,expected] of [[160,70,4],[170,60,4],[170,70,6]]){
+    expect(calculateTotalUnits({...base,dosage:input,evaluateCondition:p=>evaluateMedicationCondition(p,{sbp,"heart rate":hr,hr})}).totalUnits).toBe(expected);
+   }
+  }
+ }
+ for(const input of inputs("If SBP >160 then after breakfast."))expect(importCanonicalCourse(input).stages.flatMap(s=>s.administrations).flatMap(a=>a.amounts??[])).toHaveLength(0);
+ for(const input of inputs("If dizzy do not drive. Then you take 1 tablet at noon.")){
+  const a=importCanonicalCourse(input).stages.flatMap(s=>s.administrations);
+  expect(a.filter(m=>m.amounts?.length).map(m=>[m.amounts[0].quantity.value,m.predicate])).toEqual([[1,undefined]]);
+  expect(a.flatMap(m=>m.syntax?.instructionGraph?.actions??[]).some(f=>f.predicate.lemma==="drive"&&f.polarity==="negate")).toBe(true);
+ }
+});

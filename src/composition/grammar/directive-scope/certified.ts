@@ -3,7 +3,8 @@ import {completedEffect,outcomeRule} from "./effect";
 import {modalActionRules} from "./modal";
 import {addressedRestrictionRules} from "./addressed-restriction";
 import {formReferenceRules} from "./form-reference";
-import {modalOperator} from "./possibility";
+import {selectedConsequent} from "./guard-source";
+import {modalOperator,directiveAddressee} from "./possibility";
 import {localizedFamily} from "../../family";
 import {lexicalSituations} from "./lexical-situation";
 import {negativeNominal} from "./substance-ellipsis";
@@ -81,9 +82,9 @@ const signedElapsed=[
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
   const {conditionLeadPort,consequentPort,findingPort,conditionRules,statePorts}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
   const alt=alternativeLead(catalog),situations=lexicalSituations(conditionLeadPort,catalog);
-  return {lexicalPorts:[...statePorts,doseTargetCount,slotClassifier,modalOperator,...situations.lexicalPorts,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...modalActionRules,...situations.phraseRules,...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember,conditionLeadPort),
+  return {lexicalPorts:[...statePorts,doseTargetCount,slotClassifier,modalOperator,directiveAddressee,...situations.lexicalPorts,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...modalActionRules,...situations.phraseRules,...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember,conditionLeadPort),
     scopeHolder(unmeasuredTreatment,"unmeasured-treatment"),scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
-    ...scopeAttachmentRules(consequentPort,alt),...doseReferenceRules(),...formReferenceRules(signedMember),...addressedRestrictionRules,offerInstruction(signedMember),publishMember(signedMember)]};
+    ...scopeAttachmentRules(selectedConsequent,alt),...doseReferenceRules(),...formReferenceRules(signedMember),...addressedRestrictionRules,offerInstruction(signedMember),publishMember(signedMember)]};
 }
 export const certifiedDirectiveGrammar:GrammarFamily=localizedFamily(()=>createDirectiveScopeGrammar(),{
   catalogKeys:["symptomMap","prnReasonMap","instructionConceptMap","i18n"],byLocale:true,using:createDirectiveScopeGrammar

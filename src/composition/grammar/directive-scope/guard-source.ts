@@ -3,7 +3,10 @@ import {getInstructionActionLocaleAdapter} from "../../../instruction-locale-pro
 import {medicationConditionLexicalFeatures} from "../../../medication-condition";
 import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {LexToken} from "../../../lexer/token-types";
-import {AdviceRelation} from "../../../types";
+import {AdviceRelation,type TextRange} from "../../../types";
+import {originalSuccessor} from "../program/markers";
+import {deriveUnary,slot} from "../../bounded";
+import {is} from "../../kernel";
 import {boundedPort,declaredLexical,lexRead,oneOf,lexicalVocabulary,tokenText} from "../../bounded";
 import {hardDelimiters} from "../program/terminal";
 import {literalSpelling} from "../../lexical-spelling";
@@ -23,6 +26,10 @@ function vocabulary<T>(rows:readonly T[],surfaces:(r:T)=>readonly string[],local
  }
  return lexicalVocabulary<Entry<T>,LexToken>(entries,r=>r.words,tokenText<LexToken>("lower"));
 }
+/** An overt affirmative marker or the original clause-level Then can open
+ * a consequent. A postposed phase adverb or generic temporal succession
+ * does not acquire conditional force. */
+export const selectedConsequent=boundedPort<{}, {readonly range:TextRange}>("directive-scope.consequent-introducer",{});
 export function registeredGuardHeads(locale:string){
  const language=medicationConditionLexicalFeatures(locale),rows=finiteConditionGuardSurfaces(language);
  const prefix=getInstructionActionLocaleAdapter(locale)?.affirmativeAlternativePrefix?.trim();
@@ -40,5 +47,9 @@ export function registeredGuardHeads(locale:string){
      requireFollowingGap:{field:["row","requiredGap"]},followingStops:hardDelimiters,followingPrefix:{field:["row","following"]}})}));
  const consequentPort=boundedPort<{},Physical>("directive-scope.consequent-operator",{},declaredLexical(consequent,{},lexRead("source"),{
    source:"occurrence",spelling:literalSpelling({text:["row"],mode:"fold-whitespace",caseFold:true})}));
- return {language,conditionLeadPort,consequentPort};
+ const consequentRules=[
+  deriveUnary({id:"directive-scope.affirmative-consequent",input:consequentPort,out:selectedConsequent,assign:{},selectedInputs:"left",realize:(_f,x)=>x.value}),
+  deriveUnary({id:"directive-scope.sequential-consequent",input:originalSuccessor,out:selectedConsequent,requires:[is(slot(originalSuccessor,"consequent"),true)],assign:{},selectedInputs:"left",realize:(_f,x)=>({range:x.value.sourceRange})})
+ ];
+ return {language,conditionLeadPort,consequentPort,consequentRules};
 }

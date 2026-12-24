@@ -10,10 +10,10 @@ import type {Token} from "../../../parser-state";
 import {CONJUNCTIVE_COORDINATION_SURFACES,DISJUNCTIVE_COORDINATION_SURFACES,ACTION_SEQUENCE_MARKERS,
  REGIMEN_SEQUENCE_CONNECTOR_PHRASES,TRAILING_PHASE_RELATION_ADVERBS,durationSequenceWindow} from "../../../hpsg/lexical-classes";
 type Kind=Exclude<ControlMarker["kind"],"boundary">;
-interface Entry {readonly words:readonly string[];readonly kind:Kind;readonly postposed:boolean}
+interface Entry {readonly words:readonly string[];readonly kind:Kind;readonly postposed:boolean;readonly consequent:boolean}
 const rows:Entry[]=[],seen=new Set<string>();
 function entry(words:readonly string[],kind:Kind){
- const key=JSON.stringify([kind,...words]);if(seen.has(key))return;seen.add(key);rows.push({words,kind,postposed:kind==="then"&&words.length===1&&TRAILING_PHASE_RELATION_ADVERBS.has(words[0])});
+ const key=JSON.stringify([kind,...words]);if(seen.has(key))return;seen.add(key);rows.push({words,kind,consequent:kind==="then"&&words.length===1&&ACTION_SEQUENCE_MARKERS.has(words[0].replace(/:$/u,"")),postposed:kind==="then"&&words.length===1&&TRAILING_PHASE_RELATION_ADVERBS.has(words[0])});
 }
 for(const s of CONJUNCTIVE_COORDINATION_SURFACES)entry(s.split(/\s+/u),"and");
 for(const s of DISJUNCTIVE_COORDINATION_SURFACES)entry(s.split(/\s+/u),"or");
@@ -30,8 +30,8 @@ const bool=oneOf(false,true);
 const spellingFacet={kind:oneOf("and","or","then"),postposed:bool,separate:bool};
 function originalSource(id:string,rows:Entry[]){
  const table=lexicalVocabulary<Entry,Token>(rows,r=>r.words,tokenText<Token>("canonical","lower"));
- return requiresComplement(boundedPort<{kind:Kind;postposed:boolean;separate:boolean},ControlMarker>(id,spellingFacet,declaredLexical(table,
-  {kind:lexRead("row","kind"),postposed:lexRead("row","postposed"),separate:lexCase(lexRead("row","kind"),[["then",lexConst(true)]],lexConst(false))},{realize:({match,source}:{match:import("../../vocabulary").VocabularyMatch<Token,Entry>;source:Source})=>({
+ return requiresComplement(boundedPort<{kind:Kind;postposed:boolean;separate:boolean;consequent:boolean},ControlMarker>(id,{...spellingFacet,consequent:bool},declaredLexical(table,
+  {consequent:lexRead("row","consequent"),kind:lexRead("row","kind"),postposed:lexRead("row","postposed"),separate:lexCase(lexRead("row","kind"),[["then",lexConst(true)]],lexConst(false))},{realize:({match,source}:{match:import("../../vocabulary").VocabularyMatch<Token,Entry>;source:Source})=>({
    kind:match.row.kind,sourceRange:source.range,key:[match.row.kind,source.first,source.last]
   })},{source:"occurrence",where:lexCase(lexRead("row","kind"),[["then",lexCase(lexWindow(durationSequenceWindow),[[true,lexConst(false)]],lexConst(true))]],lexConst(true))})));
 }
