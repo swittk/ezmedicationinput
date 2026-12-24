@@ -1,3 +1,4 @@
+import {medicationNominal} from "../action/nominal-theme";
 import {supplierKinds} from "../preparation/valence";
 import {presentation} from "../nominal/presentation";
 import {selectedFormUnit} from "../quantity/unit";
@@ -11,7 +12,7 @@ import {adviceSubstanceNominals} from "../../../advice";
 import {getMedicationInstructionConcept} from "../../../instruction-concept-terminology";
 import {pharmaceuticalForm,substanceOperand} from "./operand";
 import {unclassifiedWords} from "../nominal/source";
-import {knownProcedureObject,procedureObjectRules} from "../nominal/procedure-object";
+import {knownProcedureObject,procedureNoun,procedureObjectRules} from "../nominal/procedure-object";
 import {nominalDeterminer,determined} from "../nominal/determiner";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,lexicalVocabulary,lexRead,literal,oneOf,slot,tokenText} from "../../bounded";
 import {isOneOf,is,requiresComplement} from "../../kernel";
@@ -59,14 +60,23 @@ function originalNoun(o?:ParseOptions){
 }
 const withRelation=getUniqueAdviceRelationByGrammarFeature("accompanimentComplement")!;
 const rels:{surface:string;words:string[];relation:AdviceRelation}[]=[];
-for(const d of listAdviceRelationDefinitions())if(d.grammar.accompanimentComplement)
- for(const surface of getAdviceRelationSurfaceForms(d.relation)){const words=lexVocabulary(surface).map(x=>x.lower);if(words.length)rels.push({surface,words,relation:d.relation});}
-const rt=lexicalVocabulary<typeof rels[number],Token>(rels,r=>r.words,keys);
-const governor=boundedPort<{},Mark>("material.accompaniment-governor",{},declaredLexical<typeof rt,{},Source,Mark>(rt,{},
- {realize:({match,source})=>({source,relation:match.row.relation})},{source:"occurrence",spelling,score:-1}));
-// An original lexical event (e.g. with meals) is more specific than a freely
-// composed accompaniment of the same words. Neither reading invents a time.
-requiresComplement(governor);
+for(const d of listAdviceRelationDefinitions())if(d.semanticClass==="accompaniment"){
+ // Phrases restricted to a particular next noun (e.g. “not with” food)
+ // are not free governors for an arbitrary implement.
+ const conditional=new Set<string>();for(const locale of Object.keys(d.localeLexemes))for(const r of d.localeLexemes[locale]??[])if(r.onlyBefore?.length)conditional.add(r.surface);
+ for(const surface of getAdviceRelationSurfaceForms(d.relation))if(!conditional.has(surface)){const words=lexVocabulary(surface).map(x=>x.lower);if(words.length)rels.push({surface,words,relation:d.relation});}
+}
+function relationSource(id:string,rows:typeof rels){
+ const table=lexicalVocabulary<typeof rels[number],Token>(rows,r=>r.words,keys);
+ const p=boundedPort<{},Mark>(id,{},declaredLexical<typeof table,{},Source,Mark>(table,{},
+  {realize:({match,source})=>({source,relation:match.row.relation})},{source:"occurrence",spelling,score:-1}));
+ requiresComplement(p);return p;
+}
+// A present medium may transform a preparation. An explicitly absent
+// implement can be reported but is not an ingredient or an ingestion.
+const governor=relationSource("material.accompaniment-governor",rels.filter(r=>r.relation===withRelation));
+const absent=relationSource("material.absent-accompaniment-governor",rels.filter(r=>r.relation!==withRelation));
+const instrumentGovernor=boundedPort<{},Mark>("material.instrument-governor",{});
 const governed=boundedPort<{material:Kind},Nominal>("material.governed-substance",shape);
 const medium=boundedPort<{material:Kind},Nominal>("material.located-substance",shape);
 function govern(h:Source,relation:AdviceRelation,n:Nominal):Nominal{
@@ -77,8 +87,11 @@ const unfilled=is(slot(actionSlots,"selectedMaterial"),false);
 const both=[unfilled,isOneOf(slot(actionSlots,"material"),"governed","direct-or-governed")];
 export function materialGrammar(o?:ParseOptions):GrammarFamily{
  const vessels=vesselGrammar(o),products=measuredProducts(o),base=originalNoun(o),noun=boundedPort<{material:Kind},Nominal>("material.noun-phrase",shape),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
+ // A concrete implement is a governed procedural companion, never the
+ // substance of an ungoverned patient dose. Preserve the actual noun role.
+ const instrument=boundedPort<{},LocalNominal>("material.original-procedure-companion",{});
  const measured=measuredSubstances(noun,shape);
- return {lexicalPorts:[base,governor,unclassifiedWords,...vessels.lexicalPorts,...products.lexicalPorts],phraseRules:[
+ return {lexicalPorts:[base,governor,absent,unclassifiedWords,...vessels.lexicalPorts,...products.lexicalPorts],phraseRules:[
   ...procedureObjectRules,...vessels.phraseRules,...products.phraseRules,...measured.rules,
   deriveUnary({id:"nominal.original-coded-presentation",input:base,out:presentation,requires:[isOneOf(slot(base,"formUnit"),...medicationPresentationUnits)],assign:{unit:fromLeft("formUnit")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.original-product-form",input:base,out:pharmaceuticalForm,requires:[is(slot(base,"product"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
@@ -87,6 +100,11 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
   deriveUnary({id:"nominal.select-original-object",input:base,out:knownProcedureObject,requires:[is(slot(base,"material"),"object")],assign:{operation:fromLeft("operation"),contact:fromLeft("contact"),containerEligible:fromLeft("container"),nonmedication:fromLeft("nonmedication")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.bare-noun",input:base,out:noun,requires:[isOneOf(slot(base,"material"),"dietary","other")],assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"material.determined-noun",left:nominalDeterminer,right:base,out:noun,rightRequires:[isOneOf(slot(base,"material"),"dietary","other")],leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{material:fromRight("material")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
+  ...[governor,absent].map(input=>deriveUnary({id:"material.instrument-relation/"+input.id,input,out:instrumentGovernor,assign:{},selectedInputs:"left",realize:(_f,g)=>g.value})),
+  deriveUnary({id:"material.registered-procedural-operand",input:procedureNoun,out:instrument,requires:[is(slot(procedureNoun,"declared"),true),is(slot(procedureNoun,"nonmedication"),true),is(slot(procedureNoun,"contact"),false)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"material.named-procedural-operand",input:medicationNominal,out:instrument,requires:[is(slot(medicationNominal,"concept"),"named-product")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveBinary({id:"material.govern-concrete-operand",left:instrumentGovernor,right:instrument,out:medium,assign:{material:literal("other")},selectedInputs:"both",
+    realize:(_f,g,n)=>govern(g.value.source,g.value.relation,{...n.value,dietary:false})}),
   deriveBinary({id:"material.govern-substance",left:governor,right:noun,out:governed,assign:{material:fromRight("material")},selectedInputs:"both",
    realize:(_f,g,n)=>govern(g.value.source,g.value.relation,n.value)}),
   // An unclassified original noun may name a vehicle, but only an actual

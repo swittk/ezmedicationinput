@@ -451,7 +451,18 @@
       "coding": { "system": "http://snomed.info/sct", "code": "61968008", "display": "Syringe" },
       "display": "syringe",
       "i18n": { "th": "กระบอกฉีดยา" },
-      "aliases": ["syringe", "syringes", "กระบอกฉีดยา"]
+      "aliases": ["syringe", "syringes", "กระบอกฉีดยา", "ไซริงค์"]
+    },
+    {
+      "code": "oral-syringe",
+      "role": "object",
+      "display": "oral syringe",
+      "components": [
+        {"role": "qualifier", "text": "oral"},
+        {"role": "head", "text": "syringe", "coding": {"system": "http://snomed.info/sct", "code": "61968008", "display": "Syringe"}}
+      ],
+      "i18n": {"th": "กระบอกป้อนยาทางปาก"},
+      "aliases": ["oral syringe", "oral syringes", "กระบอกป้อนยาทางปาก"]
     },
     {
       "code": "applicator",

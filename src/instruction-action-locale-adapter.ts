@@ -571,9 +571,7 @@ function renderEnglishAccompaniment(c: InstructionActionRealizationInput, includ
 }
 
 function thaiAccompanimentRelation(relation: AdviceRelation, locale: string): string {
-  return relation === AdviceRelation.With ? "ด้วย"
-    : relation === AdviceRelation.Without ? "โดยไม่ใช้"
-      : localizeAdviceRelation(relation, locale, "complement") ?? relation;
+  return localizeAdviceRelation(relation,locale,relationHasSemanticClass(relation,"accompaniment")?"instrument":"complement") ?? relation;
 }
 
 /** The selected material owns its attachment independently of other complements. */

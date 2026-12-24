@@ -17,8 +17,8 @@ import {discharge} from "../action/discharge";
 type ObjectFacet={operation:boolean;contact:boolean;containerEligible:boolean;nonmedication:boolean};const objectLayout={operation:flag,contact:flag,containerEligible:flag,nonmedication:flag};
 export const knownProcedureObject=boundedPort<ObjectFacet,LocalNominal>("nominal.original-concrete-object",objectLayout);
 export const classifiedObject=boundedPort<ObjectFacet,LocalNominal>("nominal.classified-concrete-object",objectLayout);
-const bare=boundedPort<ObjectFacet,LocalNominal>("nominal.procedure-object",objectLayout);
-export const procedureNoun=boundedPort<ObjectFacet&ObjectProductRole,LocalNominal>("nominal.procedure-object-phrase",{...objectLayout,...objectProductRole});
+const bare=boundedPort<ObjectFacet&{declared:boolean},LocalNominal>("nominal.procedure-object",{...objectLayout,declared:flag});
+export const procedureNoun=boundedPort<ObjectFacet&ObjectProductRole&{declared:boolean},LocalNominal>("nominal.procedure-object-phrase",{...objectLayout,...objectProductRole,declared:flag});
 const objectFacets=(side:typeof fromLeft)=>({operation:side("operation"),contact:side("contact"),containerEligible:side("containerEligible"),nonmedication:side("nonmedication")});
 /** The same original finite predicate consumes its Object once. Its retained
  * Action can take ordinary adjuncts. A filled concrete Object (including a
@@ -59,25 +59,25 @@ export const procedureObjectRules=[
     const source=quantityExtent(m.value,n.value.source.last,"described-object");
     return {...n.value,source,argument:{...n.value.argument,text:source.text,span:source.range,i18n:undefined,
      normalized:source.text,components:[{role:"qualifier" as const,text:m.value.text},{role:"head" as const,text:n.value.argument.text,coding:n.value.argument.coding}]}};}}),
- deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{operation:literal(false),contact:literal(false),containerEligible:literal(true),nonmedication:literal(true)},selectedInputs:"left",
+ deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{declared:literal(false),operation:literal(false),contact:literal(false),containerEligible:literal(true),nonmedication:literal(true)},selectedInputs:"left",
   realize:(_f,n)=>({source:n.value,argument:{role:R.Object,text:n.value.text,span:n.value.range}})}),
- deriveUnary({id:"nominal.object-reading/"+knownProcedureObject.id,input:classifiedObject,out:bare,assign:objectFacets(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveUnary({id:"nominal.unmarked-object",input:bare,out:procedureNoun,assign:{...independentObject,...objectFacets(fromLeft)},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"nominal.object-reading/"+knownProcedureObject.id,input:classifiedObject,out:bare,assign:{...objectFacets(fromLeft),declared:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"nominal.unmarked-object",input:bare,out:procedureNoun,assign:{...independentObject,declared:fromLeft("declared"),...objectFacets(fromLeft)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  // A count selected by an original concrete noun is not a medication amount
  // or a repeat frequency. A physical medication unit is not an unclassified noun.
  deriveBinary({id:"nominal.counted-procedure-object",left:magnitude,right:bare,out:procedureNoun,
   leftRequires:[is(slot(magnitude,"precision"),"point"),is(slot(magnitude,"positive"),true),is(slot(magnitude,"integral"),"yes")],
-  assign:{...independentObject,...objectFacets(fromRight)},selectedInputs:"both",realize:(_f,n,o)=>{
+  assign:{...independentObject,declared:fromRight("declared"),...objectFacets(fromRight)},selectedInputs:"both",realize:(_f,n,o)=>{
     const source=quantityExtent(n.value.source,o.value.source.last,"counted-object");
     return {...o.value,source,argument:{...o.value.argument,role:R.Object,text:source.text,span:source.range,
       normalized:o.value.argument.normalized??o.value.argument.text,quantity:{value:n.value.value!},components:o.value.argument.components??[{role:"head" as const,text:o.value.argument.text}]}};}}),
- deriveBinary({id:"nominal.determined-object",left:nominalDeterminer,right:bare,out:procedureNoun,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{...independentObject,...objectFacets(fromRight)},selectedInputs:"both",realize:(_f,d,n)=>determinedObject(d.value,n.value)}),
+ deriveBinary({id:"nominal.determined-object",left:nominalDeterminer,right:bare,out:procedureNoun,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{...independentObject,declared:fromRight("declared"),...objectFacets(fromRight)},selectedInputs:"both",realize:(_f,d,n)=>determinedObject(d.value,n.value)}),
  // Possessives select the same registered nominal role as the bare noun.
  // The shared noun reference construction owns order and morphology.
  deriveUnary({id:"nominal.referenceable-recipient",input:knownProcedureObject,out:referenceable,requires:[is(slot(knownProcedureObject,"contact"),true)],
   assign:{kind:literal("recipient")},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"nominal.qualified-recipient",input:qualifiedReference,out:procedureNoun,requires:[is(slot(qualifiedReference,"kind"),"recipient")],
-  assign:{...independentObject,operation:literal(false),contact:literal(true),containerEligible:literal(false),nonmedication:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  assign:{...independentObject,declared:literal(true),operation:literal(false),contact:literal(true),containerEligible:literal(false),nonmedication:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  // Communication selects a registered clinical contact. Physical contact
  // with an object or device is not an instruction to contact a clinician.
  deriveBinary({id:"action.select-clinical-recipient",left:valenceHead,right:procedureNoun,out:actionSlots,leftRequires:[is(slot(valenceHead,"procedureObject"),"recipient")],rightRequires:[is(slot(procedureNoun,"contact"),true)],
