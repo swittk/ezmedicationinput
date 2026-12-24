@@ -32,7 +32,8 @@ const flag=oneOf(false,true);
 // Both source placements use the SAME positional class, original connector,
 // homogeneous visit/calendar cohort agreement, and disjunction state. Only the indexed
 // source extension direction differs; neither loop can start at every token.
-export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeValue>){
+export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeValue>,weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,
+ calendarGovernor:Port<{readonly kind:TimingAtom},Source>,located:(t:TimeValue,s:Source,before:boolean)=>TimeValue){
  const kindDomain=oneOf(...positionalSorts,"dated-visit","mixed-position"),layout={...roleLayout,kind:kindDomain,cohort:oneOf("visit-position","weekday","date-event","dated-visit"),daySelection,distribute:flag},op=oneOf("and","or","then"),rules:RegisteredRule[]=[];
  rules.push(overtNextMedication,...overtWithholdingRules);
  // A complete governed anatomical complement is also a possible exterior
@@ -74,28 +75,38 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
      assign:{...leftRoles,kind:fromLeft("kind"),cohort:fromLeft("cohort"),daySelection:fromLeft("daySelection"),distribute:fromLeft("distribute")},selectedInputs:"left",realize:(f,h)=>({head:h.value,sort:f.kind,position:{start:h.start,end:h.end}})}),
     deriveUnary({id:name+"-interior-tail",input:group,out:tail,...scope,
      assign:{...leftRoles,kind:fromLeft("kind"),cohort:fromLeft("cohort"),daySelection:fromLeft("daySelection"),distribute:fromLeft("distribute")},selectedInputs:"left",realize:(_f,t)=>t.value}));
-   // The original chart also authorizes asyndetic coordination of *bare
-   // daypart nominals*. Not generic adjacency of two Times (nor an
-   // implicit AND after an OR). One anchored endpoint, two finite length
-   // classes; retain each selected leaf once in the same position spine.
-   const serial=boundedPort<{plural:boolean},TimeList>(name+".dayparts",{plural:flag});
-   const dayScope=front?scope:{fromRegion:daypartSuffix};
-   const day=(v:import("../../kernel").Selected<TimeValue>,next?:TimeList):TimeList=>({sort:"event",head:v.value,position:{start:v.start,end:v.end},next});
-   rules.push(deriveUnary({id:name+"-daypart",input:originalDaypart,out:serial,...dayScope,assign:{plural:literal(false)},
-     selectedInputs:"left",realize:(_f,d)=>day(d)}),
-    front?deriveBinary({id:name+"-adjacent-daypart",left:serial,right:originalDaypart,out:serial,...dayScope,assign:{plural:literal(true)},
-     selectedInputs:"both",realize:(_f,t,d)=>day(d,t.value)}):
-     deriveBinary({id:name+"-adjacent-daypart",left:originalDaypart,right:serial,out:serial,...dayScope,assign:{plural:literal(true)},
-     selectedInputs:"both",realize:(_f,d,t)=>day(d,t.value)}),
-    deriveBinary({id:name+"-qualified-daypart-nominal",left:serial,right:genericMealModifier,out:group,...scope,
-     leftRequires:[is(slot(serial,"plural"),true)],assign:{...roleEquations(k=>literal(k==="position")),kind:literal("event"),cohort:literal("visit-position"),daySelection:literal("eligible"),distribute:literal(false)},
-     selectedInputs:"both",realize:(_f,n,m)=>{
-      const pos=jointPositions("event",front?inOrder(n.value):n.value,undefined,t=>qualifiedDaypart(t,m.value,false,true));
-      const head={...pos,range:{start:pos.range.start,end:m.value.time.range.end}};
-      return {sort:"event",head,position:{start:n.start,end:m.end}};
-     }}),
-    deriveUnary({id:name+"-joint-dayparts",input:serial,out:group,...scope,requires:[is(slot(serial,"plural"),true)],
-     assign:{...roleEquations(k=>literal(k==="position")),kind:literal("event"),cohort:literal("visit-position"),daySelection:literal("eligible"),distribute:literal(false)},selectedInputs:"left",realize:(_f,s)=>s.value}));
+   // Only selected noun classes that license bare juxtaposition enter
+   // this list. Clock pairs, a missed conjunction, and two unrelated
+   // dosing heads are not made conjunctive by their physical proximity.
+   function adjacent<I extends object>(stem:string,sort:"weekday"|"event",original:Port<I,TimeValue>,admit:typeof scope,roles:typeof rightRoles,
+    selection:"eligible"|"unavailable",where?:ReturnType<typeof is<I,boolean>>[]){
+    const series=boundedPort<{plural:boolean},TimeList>(name+"."+stem+"s",{plural:flag});
+    const member=(h:import("../../kernel").Selected<TimeValue>,next?:TimeList):TimeList=>({sort,head:h.value,position:{start:h.start,end:h.end},next});
+    const assign={...roles,kind:literal(sort),cohort:literal(sort==="event"?"visit-position":"weekday"),daySelection:literal(selection),distribute:literal(false)};
+    rules.push(deriveUnary({id:name+"-"+stem,input:original,out:series,...admit,requires:where,assign:{plural:literal(false)},selectedInputs:"left",realize:(_f,h)=>member(h)}),
+     front?deriveBinary({id:name+"-adjacent-"+stem,left:series,right:original,out:series,...admit,rightRequires:where,assign:{plural:literal(true)},selectedInputs:"both",realize:(_f,t,h)=>member(h,t.value)}):
+      deriveBinary({id:name+"-adjacent-"+stem,left:original,right:series,out:series,...admit,leftRequires:where,assign:{plural:literal(true)},selectedInputs:"both",realize:(_f,h,t)=>member(h,t.value)}),
+     deriveUnary({id:name+"-joint-"+stem+"s",input:series,out:group,...scope,requires:[is(slot(series,"plural"),true)],assign,selectedInputs:"left",realize:(_f,t)=>t.value}));
+    return {series,assign};
+   }
+   const {series:serial,assign:jointDayparts}=adjacent("daypart","event",originalDaypart,front?scope:{fromRegion:daypartSuffix},
+    roleEquations(k=>literal(k==="position")),"eligible");
+   rules.push(deriveBinary({id:name+"-qualified-daypart-nominal",left:serial,right:genericMealModifier,out:group,...scope,
+    leftRequires:[is(slot(serial,"plural"),true)],assign:jointDayparts,
+    selectedInputs:"both",realize:(_f,n,m)=>{
+     const pos=jointPositions("event",front?inOrder(n.value):n.value,undefined,t=>qualifiedDaypart(t,m.value,false,true));
+     const head={...pos,range:{start:pos.range.start,end:m.value.time.range.end}};
+     return {sort:"event",head,position:{start:n.start,end:m.end}};
+    }}));
+   const single=[is(slot(weekday,"single"),true)],{series:week,assign:jointWeek}=adjacent("named-weekday","weekday",weekday,scope,
+    roleEquations(k=>literal(k==="calendar")),"unavailable",single);
+   // A genuine local weekday governor precedes the first actual name.
+   // When left anchored, it opens only that first member. When right
+   // anchored, the single governor wraps the already completed plural.
+   rules.push(front?deriveBinary({id:name+"-located-weekday-series",left:calendarGovernor,right:weekday,out:week,...scope,
+     rightRequires:single,assign:{plural:literal(false)},selectedInputs:"both",realize:(_f,g,h)=>({sort:"weekday",head:located(h.value,g.value,true),position:{start:g.start,end:h.end}})}):
+    deriveBinary({id:name+"-located-weekday-series",left:calendarGovernor,right:week,out:group,...scope,rightRequires:[is(slot(week,"plural"),true)],assign:jointWeek,
+     selectedInputs:"both",realize:(_f,g,s)=>({...s.value,head:located(s.value.head,g.value,true),position:{start:g.start,end:s.value.position.end}})}));
    // A fronted civil selector may govern the entire subsequent list only
    // while all original positions still admit that same civil unit.
    if(front)for(const kind of ["weekday","event"] as const)rules.push(deriveBinary({id:kind==="weekday"?"calendar.fronted-week-list-head":"time.fronted-day-list-head",left:civilPeriodMultiplier,right:positionalTime,out:tail,...scope,
