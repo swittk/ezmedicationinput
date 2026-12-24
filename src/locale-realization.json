@@ -1,4 +1,5 @@
 {
+  "cadenceReviewLead": {"en":"Timing requires review:", "th":"ต้องตรวจสอบช่วงเวลา:"},
   "default": {
     "tokenSeparator": " ",
     "quantitySeparator": " ",

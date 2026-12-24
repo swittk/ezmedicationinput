@@ -1,3 +1,4 @@
+import {conflictingDailyCadence} from "../../../timing-summary";
 import {selectCalendarRestriction} from "../../../hpsg/calendar-restriction";
 import {type CompositionMember,keyParts} from "../../domain";
 import type {AdviceFrame,AdviceArgument} from "../../../types";
@@ -48,10 +49,14 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
  const constraints=t.daughters?.map(d=>({...d,...selected,selectedScope}))??[{value:t.schedule,sourceRange:t.range,...selected,selectedScope}];
  if(activity && activity!==t && !temporal?.constraints?.some(c=>c.owner===owner&&c.value===activity.schedule))
    for(const d of activity.daughters??[])constraints.push({...d,...selected,selectedScope});
+ // Retain the exact two selected recurrence occurrences when the
+ // code and independently stated repeat contradict one another.
+ const conflictingRanges=selectedScope==="administration"&&conflictingDailyCadence(schedule.timingCode,schedule)
+   ? constraints.filter(c=>c.value.timingCode).map(c=>c.sourceRange):undefined;
  const r=t.calendarRestriction,prior=m.synsem.cont.clinicalAdjunct;
  const adjunct=r?{...prior,...r,localRanges:[...prior?.localRanges??[],...r.localRanges],evidence:[...prior?.evidence??[],...r.evidence]}:prior;
  if(r&&selectedScope==="administration")schedule=selectCalendarRestriction(schedule,r,constraints)??schedule;
  return {...m,key:[...keyParts(m.key),...t.origins],sourceRange:{start,end},synsem:{...m.synsem,
   cont:{...m.synsem.cont,clinicalAdjunct:adjunct},head:{...head,schedule:selectedScope==="administration"?schedule:{...schedule,attachmentClass:"procedure"}},valence:{...valence,
-   temporal:{...temporal,constraints:[...(temporal?.constraints??[]),...constraints]}}}};
+   temporal:{...temporal,...(conflictingRanges?.length===2?{recurrenceRanges:conflictingRanges}:{}),constraints:[...(temporal?.constraints??[]),...constraints]}}}};
 }

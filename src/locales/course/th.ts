@@ -1,3 +1,4 @@
+import sourceWords from "../../locale-realization.json";
 const onTreatmentDays = (first: number, last: number) => first === last ? `ในวันที่ ${first}` : `ในวันที่ ${first}–${last}`;
 /** Thai course wording. Keep locale realization separate from shared
  * interval/count/condition semantics; this is a facet of SigLocalization. */
@@ -141,7 +142,7 @@ export const THAI_COURSE: CourseLanguage = {
   calendarEvents: (events) => "วันที่กำหนด: " + events.join(" และ "),
   reviewTiming: (source, boundary) => boundary === "end"
     ? "ต้องตรวจสอบเวลาสิ้นสุด" + (source ? ": " + source : "")
-    : (source ? "ต้องตรวจสอบช่วงเวลา: " + source : "ต้องตรวจสอบช่วงเวลาการใช้ยา"),
+    : (source ? sourceWords.cadenceReviewLead.th + " " + source : "ต้องตรวจสอบช่วงเวลาการใช้ยา"),
   dayRange: (first, last) => first === last ? `วันที่ ${first}` : `วันที่ ${first}–${last}`,
   fromDay: (first) => `ตั้งแต่วันที่ ${first} เป็นต้นไป`,
   throughDay: (last) => `ถึงวันที่ ${last}`,

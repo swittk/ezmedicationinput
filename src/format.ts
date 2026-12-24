@@ -29,7 +29,7 @@ import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCo
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type MedicationInstructionActionDefinition, type FhirDayOfWeek } from "./types";
-import { dailyClockCountConflict, dailyEventCountConflict, namedDailyEventCount, singleDailyEventClock, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
+import { agreedCadencePairText,dailyClockCountConflict, dailyEventCountConflict, namedDailyEventCount, singleDailyEventClock, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { usesExplicitPairedSiteWording } from "./body-site-target";
@@ -1280,7 +1280,7 @@ export function formatNativeCanonicalClause(
       : native.timing.repeatInterval(timing.frequency, period, timing.period + timing.periodUnit, style);
     const wording = [code, recurrence];
     if (timing.timingText && timing.timingText !== code) wording.push(timing.timingText);
-    const note = words.reviewTiming(wording.join(", "));
+    const note = words.reviewTiming(agreedCadencePairText(timing)??wording.join(", "));
     administrationTimingNote = administrationTimingNote ? administrationTimingNote + "; " + note : note;
     clause = { ...clause, schedule: { ...timing,
       frequency: undefined, period: undefined, periodUnit: undefined,

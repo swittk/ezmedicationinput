@@ -340,6 +340,21 @@ export function timingCodeFrequency(value: string, includeIntervals: boolean): n
   return hours === undefined ? undefined : 24 / hours;
 }
 
+/** A compact two-code display is safe only when its registered spellings
+ * still express the current independent structured code AND repeat. A stale
+ * or edited text cannot replace either structured operand. */
+export function agreedCadencePairText(s:CanonicalScheduleExpr):string|undefined{
+  if(!s.timingText || !s.independentCadenceConflict || s.period!==1 || s.periodUnit!=="d" ||
+      s.frequency===undefined || s.frequencyMax!==undefined || s.periodMax!==undefined)return;
+  const pair=s.timingText.trim().split(/\s+/u),right=timingCodeForDailyFrequency(s.frequency);
+  if(pair.length!==2||!right||right===s.independentCadenceConflict)return;
+  const first=timingPreviewDescriptor(pair[0])?.code,second=timingPreviewDescriptor(pair[1])?.code;
+  if(!first||!second||first===second||!TIMING_CODE_DAILY_FREQUENCIES[first]||!TIMING_CODE_DAILY_FREQUENCIES[second])return;
+  // CodeableConcept.text can still display the old pair following a
+  // structured edit. Retain only spellings that still match each operand.
+  return (first===s.independentCadenceConflict?pair[0]:s.independentCadenceConflict)+" "+(second===right?pair[1]:right);
+}
+
 /** Two independently specified exact cadences can be proven disjoint
  * without resolving clinical clocks, calendar months or variable bounds. */
 export function conflictingDailyCadence(

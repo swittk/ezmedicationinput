@@ -1,3 +1,4 @@
+import sourceWords from "../../locale-realization.json";
 const onTreatmentDays = (first: number, last: number) => first === last ? `on day ${first}` : `on days ${first}–${last}`;
 /** English course wording. Clinical scope and date arithmetic are supplied
  * by the canonical formatter; this module owns words and English inflection. */
@@ -136,7 +137,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
   calendarEvents: (events) => "Scheduled events: " + events.join(", "),
   reviewTiming: (source, boundary) => boundary === "end"
     ? "End timing requires review" + (source ? ": " + source : "")
-    : (source ? "Timing requires review: " + source : "Stage timing requires review"),
+    : (source ? sourceWords.cadenceReviewLead.en + " " + source : "Stage timing requires review"),
   dayRange: (first, last) => first === last ? `Day ${first}` : `Days ${first}–${last}`,
   fromDay: (first) => `From day ${first} onward`,
   throughDay: (last, inline) => `${inline ? "through" : "Through"} day ${last}`,
