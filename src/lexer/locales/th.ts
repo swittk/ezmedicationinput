@@ -231,7 +231,7 @@ function lexicalThaiSegmenter(): (text: string, run?: string, offset?: number) =
     // words alone, leaving the numeral on the final word until its
     // unit is known to the quantity reader.
     const attached = ATTACHED_THAI_NUMERAL.exec(text);
-    if (!attached || words.has(attached[1])) return splitWords(text, run, offset);
+    if (!attached) return splitWords(text, run, offset);
     const parts = splitWords(attached[1], run ?? text, offset);
     parts[parts.length - 1].segment += attached[2];
     return parts;
