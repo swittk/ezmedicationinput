@@ -267,10 +267,20 @@ function buildOrGetBodySiteAliasIndex(map: Record<string, BodySiteDefinition>): 
     if (definition.i18n) for (const locale of Object.keys(definition.i18n)) {
       const text=definition.i18n[locale]; if(text&&!index.normalized.has(normalizeBodySiteKey(text)))add(text,definition);
     }
+  const labels = map === DEFAULT_BODY_SITE_SNOMED ? undefined : new Map<string, BodySiteDefinition | null>();
   for (const [key, definition] of objectEntries(map)) {
     add(key, definition);
     for (const alias of definition.aliases ?? []) add(alias, definition);
+    if (labels && definition.text) {
+      const name = normalizeBodySiteKey(definition.text), previous = labels.get(name);
+      labels.set(name, previous === undefined || previous === definition ? definition : null);
+    }
   }
+  // The chosen wording is a valid readback alias only when it identifies
+  // one original declaration and does not shadow an already registered name.
+  if (labels) for (const [name, definition] of labels)
+    if (name && definition && !index.normalized.has(name) && !lookupBodySiteDefinition(DEFAULT_BODY_SITE_SNOMED, name))
+      index.normalized.set(name, definition);
   BODY_SITE_ALIAS_INDEXES.set(map, index);
   return index;
 }

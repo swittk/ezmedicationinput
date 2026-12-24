@@ -68,3 +68,14 @@ it.each([
   for(const locale of ["en","th"] as const)for(const cold of wires(parseSig(formatSig(w,"long",{locale,realizationMode:"normalized"}),{locale})))verify(cold);
  }
 });
+
+it("lets the original configured site outrank the normalized side gloss and reopen its unambiguous clinic label",()=>{
+ const site={text:"clinic port",coding:{system:"urn:clinic",code:"P1"}},siteCodeMap={"ข้างขวา":site};
+ const source="หยอดตาซ้าย 1 หยด เวลา 12:00 และข้างขวา 2 หยด เวลา 08:00";
+ const verify=(w:ReturnType<typeof wires>[number])=>{const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+  expect(rows.map(a=>[a.amounts?.[0]?.quantity?.value,a.target?.coding?.[0]?.code])).toEqual([[1,"1290031003"],[2,"P1"]]);
+  expect(rows[1].target?.coding?.[0]?.system).toBe("urn:clinic");expect(calculateTotalUnits({...options,dosage:w}).totalUnits).toBe(6);
+ };
+ for(const w of wires(parseSig(source,{locale:"th",siteCodeMap}))){verify(w);for(const locale of ["en","th"] as const)
+  for(const reread of wires(parseSig(formatSig(w,"long",{locale,siteCodeMap,realizationMode:"normalized"}),{locale,siteCodeMap})))verify(reread);}
+});

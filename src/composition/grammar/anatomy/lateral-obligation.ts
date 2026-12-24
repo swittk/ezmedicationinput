@@ -4,7 +4,7 @@ import {BODY_SITE_REFINEMENTS} from "../../../body-site-selection";
 import {getBodySiteText} from "../../../body-site-lookup";
 import {lateralBodySiteDefinition} from "../../../body-site-target";
 import {SNOMED_SYSTEM,SNOMED_CT_BILATERAL_QUALIFIER_CODE} from "../../../snomed";
-import {lookupBodySiteDefinition,resolveBodySiteLexemeMeaning} from "../../../body-site-grammar";
+import {lookupBodySiteDefinition,registeredBodySiteSurfaces,resolveBodySiteLexemeMeaning} from "../../../body-site-grammar";
 import type {ParseOptions} from "../../../types";
 import type {Source,LocalNominal} from "../action/terms";
 import type {ControlMarker,CompositionMember,CompositionProgram} from "../../domain";
@@ -19,7 +19,8 @@ import {unresolvedLocalModifier} from "../program/residual";
 import {selectedMember} from "../program/completion";
 import {listConnector} from "../program/list-connector";
 import {clinicalSourceRegion} from "../program/source-region";
-import {boundedPort,deriveBinary,declaredLexical,lexRead,fromRight,slot,oneOf} from "../../bounded";
+import {literalSpelling} from "../../lexical-spelling";
+import {boundedPort,deriveBinary,deriveUnary,declaredLexical,lexRead,fromLeft,fromRight,slot,oneOf} from "../../bounded";
 import {is} from "../../kernel";
 import type {Local} from "../coordination/realization";
 
@@ -39,9 +40,26 @@ export function lateralObligation(options?:ParseOptions){
  for(const s of unilateral)for(const word of [s.textPrefix,...s.localeSuffixes.th,...s.localeSuffixes.th.map(suffix=>THAI_SITE_SIDE_CLASSIFIER+suffix)])if(!lookupBodySiteDefinition(map,word))words.push({word,code:s.code});
  // Use this locale's actual segmentation of each registered spelling. A
  // single Thai side qualifier may occupy two physical tokens under English.
- const table=lexicalVocabulary<typeof words[number],Token>(words,r=>lexVocabulary(r.word,options).map(t=>t.lower),tokenText<Token>("grammarText","canonical","lower"));
+ const physical=map?tokenText<Token>("lower"):tokenText<Token>("grammarText","canonical","lower");
+ const table=lexicalVocabulary<typeof words[number],Token>(words,r=>lexVocabulary(r.word,options).map(t=>t.lower),physical);
  const original=boundedPort<{side:Side},Source>("anatomy.original-unilateral-complement",{side:axis},
    declaredLexical(table,{side:lexRead("row","code")},lexRead("source"),{source:"occurrence"}));
+ const lexicalPorts=[original],readings=[];
+ let side=original;
+ if(map){
+   // Exact configured anatomical words are not weaker elliptical glosses.
+   // Keep genuine normalized aliases, unless the original spelling has its
+   // own site or is already issued by the physical side vocabulary.
+   const aliases=lexicalVocabulary<typeof words[number],Token>(words,r=>[r.word],tokenText<Token>("grammarText","canonical","lower"));
+   const alias=boundedPort<{side:Side},Source>("anatomy.normalized-unilateral-complement",{side:axis},
+     declaredLexical(aliases,{side:lexRead("row","code")},lexRead("source"),{source:"occurrence",
+       spelling:literalSpelling({text:["word"],mode:"separated-words",comparison:"different",caseFold:true,
+         shadowedWords:[...registeredBodySiteSurfaces(map),...words.map(w=>w.word)]})}));
+   side=boundedPort<{side:Side},Source>("anatomy.eligible-unilateral-complement",{side:axis});
+   lexicalPorts.push(alias);
+   for(const input of lexicalPorts)readings.push(deriveUnary({id:"anatomy.admit-side/"+input.id,input,out:side,
+     assign:{side:fromLeft("side")},selectedInputs:"left",realize:(_f,s)=>s.value}));
+ }
  // Enrollment is the actual semantic counterpart table, not a product of
  // selected histories or a guess from a configured code's display string.
  const sourceRows=Object.keys(BODY_SITE_REFINEMENTS).filter(code=>unilateral.some(s=>BODY_SITE_REFINEMENTS[code].lateralityCode===s.code));
@@ -64,9 +82,9 @@ export function lateralObligation(options?:ParseOptions){
    const m=l.value,s=m.synsem.valence.site!,lead=r.value,meaning=targets.get(lead.side)!.get(codedSelectionKey(s.coding,s.administrationTargetCount)!)!;
    return {left:selectedMember(l),target:anatomicalReading(meaning,meaning.definition!,lead.source),op:lead.op,start:lead.start,donor:m};
   }});
- return {lexicalPorts:[original],phraseRules:[
-  unresolvedLocalModifier("anatomy.unbound-side-wording",original),
-  deriveBinary({id:"anatomy.introduce-lateral-complement",left:listConnector,right:original,out:introduced,assign:{side:fromRight("side")},selectedInputs:"both",
+ return {lexicalPorts,phraseRules:[...readings,
+  unresolvedLocalModifier("anatomy.unbound-side-wording",side),
+  deriveBinary({id:"anatomy.introduce-lateral-complement",left:listConnector,right:side,out:introduced,assign:{side:fromRight("side")},selectedInputs:"both",
    realize:(f,o,s)=>({op:o.value,source:s.value,start:s.start,side:f.side})}),
   binding,
   deriveBinary({id:"anatomy.side-on-measured-nominal",left:bound,right:nominal,out:lateralGroup,fromRegion:clinicalSourceRegion.prefix,
