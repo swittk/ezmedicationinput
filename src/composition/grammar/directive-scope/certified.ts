@@ -1,6 +1,7 @@
 import {modalActionRules} from "./modal";
 import {formReferenceRules} from "./form-reference";
 import {modalOperator} from "./possibility";
+import {localizedFamily} from "../../family";
 import {conditionalNeed} from "../indication/need-predicate";
 import {substanceOperand} from "../material/operand";
 import {negativeNominal} from "./substance-ellipsis";
@@ -87,6 +88,6 @@ export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily
     scopeHolder(unmeasuredTreatment,"unmeasured-treatment"),scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(consequentPort,alt),...doseReferenceRules(),...formReferenceRules(),offerInstruction(signedMember),publishMember(signedMember)]};
 }
-export const certifiedDirectiveGrammar:GrammarFamily={...createDirectiveScopeGrammar(),configured:{
+export const certifiedDirectiveGrammar:GrammarFamily=localizedFamily(()=>createDirectiveScopeGrammar(),{
   catalogKeys:["symptomMap","prnReasonMap","instructionConceptMap","i18n"],byLocale:true,using:createDirectiveScopeGrammar
-}};
+});

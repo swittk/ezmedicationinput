@@ -1,3 +1,4 @@
+import {localizedFamily} from "../../family";
 import {requiresComplement} from "../../kernel";
 import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,fromLeft,fromRight,literal,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {is} from "../../kernel";
@@ -39,7 +40,7 @@ const punctuation=(t:Token,list=false):ControlMarker=>({kind:"boundary",...(list
 function installedCoordination(options?:ParseOptions):GrammarFamily{
  const heading=requiresComplement(originalHeading(options));
  const region=clinicalSourceRegion.withStarts(heading),scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
- return {configured:{byLocale:true,catalogKeys:["i18n"],using:installedCoordination},
+ return {
  lexicalPorts:[heading,pair,firstPair],
  phraseRules:[
   deriveUnary({id:"coordinate.measured-operand",input:positiveMeasuredTerm,out:operand,assign:{allMeasured:literal(true)},selectedInputs:"left",realize:(_f,m)=>base(m.value)}),
@@ -65,4 +66,4 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
   deriveUnary({id:"coordinate.discharge",input:joined,out:positiveLocalTerm,...scope,requires:[is(slot(joined,"needsChoice"),false),is(slot(joined,"allMeasured"),true)],assign:{tail:literal("group")},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)}),
   deriveUnary({id:"coordinate.discharge-care-choice",input:joined,out:completeCourse,...scope,requires:[is(slot(joined,"needsChoice"),false),is(slot(joined,"allMeasured"),false)],assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)})
  ]};}
-export const certifiedCoordinationGrammar=installedCoordination();
+export const certifiedCoordinationGrammar=localizedFamily(installedCoordination,{byLocale:true,catalogKeys:["i18n"],using:installedCoordination});

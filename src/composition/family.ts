@@ -16,3 +16,14 @@ export interface GrammarFamily {
   readonly lexicalPorts: Grammar["lexicalPorts"];
   readonly phraseRules: Grammar["phraseRules"];
 }
+
+/** A locale-dependent family is always specialized before the stock engine
+ * consumes it. Only explicit callers of the default declaration need that
+ * instance, and both collections must share the same port identities. */
+export function localizedFamily(defaults:()=>GrammarFamily, configured:NonNullable<GrammarFamily["configured"]>):GrammarFamily{
+  let base:GrammarFamily|undefined;
+  return {configured,
+    get lexicalPorts(){return (base??=defaults()).lexicalPorts;},
+    get phraseRules(){return (base??=defaults()).phraseRules;}
+  };
+}

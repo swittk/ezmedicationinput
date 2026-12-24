@@ -1,3 +1,4 @@
+import {localizedFamily} from "../../family";
 import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,fromLeft,fromRight,declaredLexical,lexRead,lexicalVocabulary,tokenText,literal} from "../../bounded";
 import {is,isOneOf,requiresComplement} from "../../kernel";
 import type {VocabularyMatch} from "../../vocabulary";
@@ -58,7 +59,7 @@ const anchored=boundedPort<{anchor:PhaseOrigin},Reference>("phase.open-start",{a
 const scopeHeading=boundedPort<{anchor:PhaseOrigin},Reference>("phase.anchored-heading",{anchor:anchors});
 function extent(a:Source,b:Source):Source{const range={start:a.range.start,end:b.range.end};return {...a,last:b.last,range,text:a.input.slice(range.start,range.end)};}
 function registration(options?:ParseOptions):GrammarFamily{
- const names=originalReferences(options),origin=scopeHeading;return {configured:{byLocale:true,catalogKeys:["i18n"],using:registration},lexicalPorts:[names,from,onward],
+ const names=originalReferences(options),origin=scopeHeading;return {lexicalPorts:[names,from,onward],
  phraseRules:[
   deriveUnary({id:"phase.named-anchored-heading",input:names,out:origin,requires:[is(slot(names,"heading"),true)],
    assign:{anchor:fromLeft("anchor")},selectedInputs:"left",realize:(_f,a)=>a.value}),
@@ -80,4 +81,4 @@ function registration(options?:ParseOptions):GrammarFamily{
    assign:{},selectedInputs:"both",realize:(_f,m,r)=>qualified({kind:"boundary",sourceRange:{start:m.value.sourceStart,end:m.value.sourceEnd},key:[m.value]},r.value)})
  ]};
 }
-export const phaseReferenceGrammar=registration();
+export const phaseReferenceGrammar=localizedFamily(registration,{byLocale:true,catalogKeys:["i18n"],using:registration});

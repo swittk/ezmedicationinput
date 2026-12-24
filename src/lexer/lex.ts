@@ -40,10 +40,6 @@ function isNumericText(value: string): boolean {
   return /^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/.test(value);
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function hasWhitespaceAround(surface: SurfaceToken, input: string): boolean {
   const before = surface.start > 0 ? input[surface.start - 1] : "";
   const after = surface.end < input.length ? input[surface.end] : "";
@@ -198,14 +194,13 @@ function pushSplitParts(
 
   for (const part of parts) {
     const lowerPart = part.toLowerCase();
-    const pattern = new RegExp(escapeRegExp(lowerPart), "i");
-    const relative = sourceLower.slice(searchOffset).search(pattern);
-    if (relative === -1) {
+    const found = sourceLower.indexOf(lowerPart, searchOffset);
+    if (found === -1) {
       output.push(buildToken(part, [surface], input, undefined, undefined, true));
       continue;
     }
 
-    const partStart = surface.start + searchOffset + relative;
+    const partStart = surface.start + found;
     const partEnd = partStart + part.length;
     searchOffset = partEnd - surface.start;
     output.push(

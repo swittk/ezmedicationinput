@@ -1,4 +1,5 @@
 import {magnitude} from "../quantity/magnitude";
+import {localizedFamily} from "../../family";
 import {occurrenceSource} from "../../domain";
 import {cycleDayRelations,type CourseQualification} from "./cycle-days";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
@@ -147,5 +148,5 @@ export function treatmentCycleFamily(
     return {lexicalSource:original,slots:timeSlots(schedule),schedule,range,origins:[on.source.first,...(off?[off.source.first]:[]),r.head.first,r.end.last],
      daughters:[{value:schedule,sourceRange:range,argument:{role:AdviceArgumentRole.Time,span:range,text:original.text}}]};}})
  ]};};
- return {...configure(),configured:{byLocale:true,catalogKeys:["instructionConceptMap"],using:o=>configure(getMedicationLexerLocalePack(o.locale!)?.treatmentCycle,o)}};
+ return localizedFamily(()=>configure(),{byLocale:true,catalogKeys:["instructionConceptMap"],using:o=>configure(getMedicationLexerLocalePack(o.locale!)?.treatmentCycle,o)});
 }

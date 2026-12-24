@@ -1,6 +1,7 @@
 import {getMedicationLexerLocalePack} from "../../../lexer/locale";
 import {lexicalVocabulary,tokenText,declaredLexical} from "../../bounded";
 import type {Token} from "../../../parser-state";
+import {localizedFamily} from "../../family";
 import {originalWindow,eventWindowRules} from "./event-window";
 import {elapsedPointRules} from "./elapsed-point";
 import {calendarOperands,calendarExceptionHead,calendarExclusion} from "./exception";
@@ -130,7 +131,7 @@ function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
  const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,frequencyMax:c.high,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule,daughters:scope.daughters?.map(d=>({...d,value:schedule}))};
 }
 const simplePositions=boundedPort<TF,TimeValue>("time.original-local-expression",{kind:kinds});
-export const certifiedAbsoluteDates=absoluteDateGrammar(simplePositions);
+export const certifiedAbsoluteDates=localizedFamily(()=>absoluteDateGrammar(simplePositions),{byLocale:true,catalogKeys:[],using:o=>absoluteDateGrammar(simplePositions,o)});
 const bounds=courseBoundFamily(certifiedTimePort,unit,measuredDuration);
 export const certifiedTreatmentCycles=treatmentCycleFamily(courseBoundOperator,measuredDuration,periodPort,certifiedTimePort);
 export const certifiedWeeklyGrammar=weeklyFamily(certifiedTimePort,position,weekdaySource.port,unit,every,periodPort);
@@ -192,5 +193,5 @@ function clockUnits(rows:readonly (readonly string[])[]=[]):GrammarFamily {
   ...[hourOperand.port,clockSource.port].map(p=>deriveBinary({id:"time.licensed-unit-clock/"+p.id,left:p,right:suffix.port,out:position,
    assign:{kind:literal("clock")},selectedInputs:"both",realize:(_f,h,u)=>originalClockValue(combined(h.value.lexicalSource!,u.value),h.value.schedule.timeOfDay![0])}))]};
 }
-export const certifiedTemporalGrammar:GrammarFamily={...clockUnits(),configured:{byLocale:true,catalogKeys:[],
- using:opts=>clockUnits(getMedicationLexerLocalePack(opts.locale!)?.clockSuffixSequences)}};
+export const certifiedTemporalGrammar:GrammarFamily=localizedFamily(clockUnits,{byLocale:true,catalogKeys:[],
+ using:opts=>clockUnits(getMedicationLexerLocalePack(opts.locale!)?.clockSuffixSequences)});

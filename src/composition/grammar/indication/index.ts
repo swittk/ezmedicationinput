@@ -1,3 +1,4 @@
+import {localizedFamily} from "../../family";
 import {distributionForms} from "./observation-period";
 import {observationGrammar} from "./observation";
 import {markedIndication as markedFinding,reasonOperand as reason,nominalFinding,measuredConditional} from "./observation-ports";
@@ -88,4 +89,4 @@ function installedIndication(locale:string):GrammarFamily{
  const d=distributionForms(locale);
  return {lexicalPorts:[...baseIndication.lexicalPorts,...d.lexicalPorts],phraseRules:[...baseIndication.phraseRules,...d.phraseRules]};
 }
-export const indicationGrammar:GrammarFamily={...installedIndication("en"),configured:{catalogKeys:[],byLocale:true,using:opts=>installedIndication(opts.locale??"en")}};
+export const indicationGrammar:GrammarFamily=localizedFamily(()=>installedIndication("en"),{catalogKeys:[],byLocale:true,using:opts=>installedIndication(opts.locale??"en")});

@@ -82,7 +82,7 @@ function continues(date:TimeValue,h:Source):TimeValue{
 export function absoluteDateGrammar(out:Port<{readonly kind:TimingAtom},TimeValue>,options?:ParseOptions):GrammarFamily{
  const locale=options?.locale??"en",heads=originalHeads(locale),layouts=dateLexicalFeatures(locale).namedLayouts;
  const operands=layouts.length?[...stockOperands,...layouts.map((parts,i)=>originalDatePort(parts.map(p=>typeof p==="string"?p:p.literal),"layout"+i))]:stockOperands;
- return {configured:{byLocale:true,catalogKeys:[],using:o=>absoluteDateGrammar(out,o)},lexicalPorts:[...operands,heads],phraseRules:[
+ return {lexicalPorts:[...operands,heads],phraseRules:[
  ...operands.map(input=>deriveUnary({id:"calendar.date/"+input.id,input,out:date,assign:{free:fromLeft("free")},selectedInputs:"left",realize:(_f,d)=>d.value})),
  deriveUnary({id:"calendar.free-event",input:date,out:dated,requires:[is(slot(date,"free"),true)],assign:{kind:literal("date-event")},selectedInputs:"left",realize:(_f,d)=>meaning(d.value)}),
  deriveBinary({id:"calendar.governed-date",left:heads,right:date,out:dated,assign:{kind:fromLeft("kind")},selectedInputs:"both",realize:(_f,h,d)=>meaning(d.value,h.value)}),

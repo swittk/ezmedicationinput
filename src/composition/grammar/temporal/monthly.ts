@@ -1,3 +1,4 @@
+import {localizedFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,literal,oneOf,slot,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,type Port,type RegisteredRule} from "../../kernel";
 import type {GrammarFamily} from "../../family";
@@ -105,5 +106,5 @@ export function monthlyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,wee
 
  ];return {lexicalPorts:[ordinal,namedOrdinal,articles,head,scope,nth,last],phraseRules:ops};
  };
- return {...configure(),configured:{byLocale:true,catalogKeys:[],using:opts=>configure(getMedicationLexerLocalePack(opts.locale!)?.monthlyCalendar)}};
+ return localizedFamily(()=>configure(),{byLocale:true,catalogKeys:[],using:opts=>configure(getMedicationLexerLocalePack(opts.locale!)?.monthlyCalendar)});
 }

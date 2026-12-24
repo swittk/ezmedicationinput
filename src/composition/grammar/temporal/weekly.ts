@@ -1,3 +1,4 @@
+import {localizedFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,literal,oneOf,slot,lexRead,fromLeft,fromRight,lexCase,lexConst,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,type Port} from "../../kernel";
 import type {GrammarFamily} from "../../family";
@@ -73,5 +74,5 @@ export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,posi
     selectedInputs:"both",realize:(_f,n,d)=>weeklyPositions(n.value,d.value)}))
   ]};
  };
- return {...configure(),configured:{byLocale:true,catalogKeys:[],using:o=>configure(getMedicationLexerLocalePack(o.locale!)?.periodMultipliers)}};
+ return localizedFamily(()=>configure(),{byLocale:true,catalogKeys:[],using:o=>configure(getMedicationLexerLocalePack(o.locale!)?.periodMultipliers)});
 }

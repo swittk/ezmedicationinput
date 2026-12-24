@@ -4,7 +4,7 @@ import {connectiveVocabulary} from "./markers";
 import {boundedPort,declaredLexical,deriveUnary,deriveBinary,slot,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import type {Token} from "../../../parser-state";
 import type {CompositionProgram} from "../../domain";
-import type {GrammarFamily} from "../../family";
+import {localizedFamily,type GrammarFamily} from "../../family";
 import {punctuationPort,hardBoundaryPort} from "./terminal";
 import {completedUtterance,courseBody} from "./completion";
 import {lexInput} from "../../../lexer/lex";
@@ -27,7 +27,7 @@ function registration(options?:ParseOptions):GrammarFamily{
  const closing=boundedPort<{},Source>("program.original-nonclinical-closing",{},declaredLexical(words,{},lexRead("source"),{source:"occurrence"}));
 
  const retained=boundedPort<{},CompositionProgram>("program.with-local-residual",{});
- return {configured:{byLocale:true,catalogKeys:[],using:registration},lexicalPorts:[closing,commaTail],phraseRules:[
+ return {lexicalPorts:[closing,commaTail],phraseRules:[
  deriveUnary({id:"program.closing-wording",input:closing,out:residualWording,assign:{},selectedInputs:"left",realize:(_f,x)=>({range:x.value.range,tokens:{start:x.start,end:x.end}})}),
  deriveBinary({id:"program.separated-closing-wording",left:punctuationPort,right:closing,out:residualWording,assign:{},selectedInputs:"right",realize:(_f,_p,x)=>({range:x.value.range,tokens:{start:x.start,end:x.end}})}),
  deriveBinary({id:"program.unresolved-delimited-wording",left:punctuationPort,right:commaTail,out:unresolvedWording,
@@ -42,4 +42,4 @@ function registration(options?:ParseOptions):GrammarFamily{
  deriveBinary({id:"program.punctuate-local-residual",left:retained,right:hardBoundaryPort,out:completedUtterance,atEnd:true,rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],assign:{},selectedInputs:"left",realize:(_f,b)=>b.value})
  ]};
 }
-export const residualCompletionGrammar=registration();
+export const residualCompletionGrammar=localizedFamily(registration,{byLocale:true,catalogKeys:[],using:registration});
