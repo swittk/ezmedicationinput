@@ -63,3 +63,19 @@ it.each([
 it("does not re-use an earlier tablet across a differently dimensioned original nearer recipient",()=>{
  for(const w of wires("Take 1 tablet on Monday, 2 mL on Tuesday and 3 on other days","en"))expect(nextDueDosesDetailed(w,opts).some(v=>v.administration.amounts?.[0]?.quantity?.value===3)).toBe(false);
 });
+
+it.each([
+ ["Take 1 tablet on Monday Wednesday Friday on other days take half a tablet","en"],
+ ["Take 1 tablet on Monday Wednesday Friday and on the other days take half a tablet","en"],
+ ["กินยา 1 เม็ด วันจันทร์ พุธ ศุกร์ และวันอื่นกินครึ่งเม็ด","th"],
+ ["กินยา 1 เม็ด วันจันทร์ พุธ ศุกร์ วันอื่นกินครึ่งเม็ด","th"]
+])("a genuine new prescriptive head consumes its own overt fronted relative, even without a separate coordinator: %s",(raw,locale)=>{
+ const expected=[1,0.5,1,0.5,1,0.5,0.5];
+ const check=(w:ReturnType<typeof wires>[number])=>{expect(nextDueDosesDetailed(w,opts).map(d=>d.administration.amounts?.[0]?.quantity?.value)).toEqual(expected);};
+ for(const w of wires(raw,locale)){check(w);for(const l of ["en","th"])for(const d of wires(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l))check(d);}
+});
+it("a separately headed prescription's own clock remains on its side of the weekday contrast",()=>{
+ const raw="Take 1 tablet at 08:00 on Monday and take 2 tablets at 20:00 on all remaining days";
+ const check=(w:ReturnType<typeof wires>[number])=>expect(nextDueDosesDetailed(w,opts).map(d=>[d.administration.amounts?.[0]?.quantity?.value,d.time.slice(11,16)])).toEqual([[1,"08:00"],...Array.from({length:6},()=>[2,"20:00"])]);
+ for(const w of wires(raw,"en")){check(w);for(const l of ["en","th"])for(const d of wires(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l))check(d);}
+});
