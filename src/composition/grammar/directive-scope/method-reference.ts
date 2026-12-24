@@ -16,7 +16,8 @@ import {originalSigned,markNegative,withSignedActivity,withSignedArguments,type 
 import {instructionMember} from "./publication";
 import {guardAttachments,realizeScope,type Governed} from "./scope-attachment";
 import {applyPosition} from "./selected-clock-restriction";
-import {doseObject,referencePosition,projectDoseReference} from "./dose-reference";
+import {medicationNominal} from "../action/nominal-theme";
+import {openWithholdingEnd,signedWithholdingEnd,referencePosition,projectDoseReference} from "./dose-reference";
 type Method={methodIdentity:string|null;prescribedSite:string|null};
 const method={methodIdentity,prescribedSite:siteIdentity},located={...method,bare:flag};
 type Bearer=Method&{bare:boolean;standingTimeEligible:boolean;method:boolean};
@@ -62,11 +63,20 @@ export const methodReferenceRules=[
    return instructionMember([scoped],frame.span,[frame]);}}),
  // A negated finite medication verb can select the original whole-dose
  // noun. It retains its genuine Method (not the unrelated sense of Hold).
- deriveBinary({id:"directive-reference.signed-method-selects-dose",left:lexical,right:doseObject,out:overtDose,
-  leftRequires:[is(slot(lexical,"bare"),true),is(slot(lexical,"method"),true)],rightRequires:[is(slot(doseObject,"wholeDose"),true)],
+ deriveBinary({id:"directive-reference.signed-method-selects-dose",left:lexical,right:medicationNominal,out:overtDose,
+  leftRequires:[is(slot(lexical,"bare"),true),is(slot(lexical,"method"),true)],rightRequires:[isOneOf(slot(medicationNominal,"concept"),"medication-dose","anaphor","product")],
   assign:mirror(fromLeft),selectedInputs:"both",realize:(_f,l,n)=>{
-   const a=withSignedActivity(l.value.signed,n.value.nominal),f=a.frame;
-   return {...a,target:{frame:f,targetComplete:true as const,targetSource:[n.value.nominal.source.range],target:{sourceActionRanges:[f.span]}}};}}),
+   const a=withSignedActivity(l.value.signed,n.value),f=a.frame;
+   return {...a,target:{frame:f,targetComplete:true as const,targetSource:[n.value.source.range],target:{sourceActionRanges:[f.span]}}};}}),
+ // Some original medication Methods already express administering (with
+ // or without an incorporated drug noun). No unattested Object is added.
+ deriveUnary({id:"directive-reference.implicit-method-end-owner",input:lexical,out:openWithholdingEnd,
+  requires:[is(slot(lexical,"bare"),true),is(slot(lexical,"method"),true)],assign:{intrinsic:literal(false),methodIdentity:fromLeft("methodIdentity")},
+  selectedInputs:"left",realize:(_f,h)=>{const a=h.value.signed,f=a.frame;return {...a,target:{frame:f,targetComplete:true as const,targetSource:[f.span],target:{sourceActionRanges:[f.span]}}};}}),
+ deriveUnary({id:"directive-reference.overt-method-end-owner",input:overtDose,out:openWithholdingEnd,
+  assign:{intrinsic:literal(false),methodIdentity:fromLeft("methodIdentity")},selectedInputs:"left",realize:(_f,h)=>h.value}),
+ deriveUnary({id:"directive-reference.method-bounded-warning",input:signedWithholdingEnd,out:ref,requires:[is(slot(signedWithholdingEnd,"intrinsic"),false)],
+  assign:{methodIdentity:fromLeft("methodIdentity"),prescribedSite:literal(null),bare:literal(true),visit:literal(true)},selectedInputs:"left",realize:(_f,w)=>instructionMember([w.value],w.value.frame.span,[w.value.frame])}),
  deriveBinary({id:"directive-reference.method-dose-position",left:overtDose,right:referencePosition,out:ref,
   rightRequires:[is(slot(referencePosition,"position"),true)],assign:{...mirror(fromLeft),bare:literal(true),visit:literal(true)},selectedInputs:"both",realize:(_f,a,t)=>{
    const signed=withSignedArguments(a.value,t.value);return instructionMember([signed],signed.frame.span,[signed.frame]);}}),

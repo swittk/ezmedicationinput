@@ -4,7 +4,7 @@ import {positionedDose,doseSlotNominalRules,originalDosePosition} from "./dose-s
 import {boundedPort,deriveUnary,deriveBinary,slot,literal,oneOf,fromLeft,fromRight,lexRead,lexicalVocabulary,tokenText,declaredLexical} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import type {CompositionMember,CompositionProgram} from "../../domain";
-import {bareMeasure,lexicalMeasuredHead,flag} from "../action/certified-ports";
+import {bareMeasure,lexicalMeasuredHead,flag,methodIdentity} from "../action/certified-ports";
 import {medicationNominal} from "../action/nominal-theme";
 import {initialAction} from "../action/initial";
 import {discharge} from "../action/discharge";
@@ -30,6 +30,7 @@ import {positionalTime,selectedUnion} from "../temporal/intersection";
 import {calendarOperands,fencedCalendarOperands} from "../temporal/exception";
 import type {TimeValue} from "../temporal/values";
 import {punctuationPort,hardBoundaryPort} from "../program/terminal";
+import {until} from "../temporal/event-course-boundary";
 import {withClinicalPredicate,withBoundWithholding} from "./eligibility";
 
 const roles=oneOf("whole","selected");
@@ -44,6 +45,14 @@ export const doseObject=boundedPort<Facet,{nominal:LocalNominal;quantifier?:Coun
 const nounTarget=boundedPort<Facet&{complete:boolean},SignedAction>("directive-reference.signed-object",{...address,complete:flag});
 export const selectedWithholdingTarget=boundedPort<{extent:"whole"|"selected";selection:"none"|"day"|"visit"},SignedAction>("directive-reference.complete-selector",{extent:roles,selection:oneOf("none","day","visit")});
 export const referencePosition=boundedPort<{position:boolean;weekday:boolean},TimeValue>("directive-reference.position",{position:flag,weekday:flag});
+// A suspension endpoint belongs to the signed verb, NOT to the regimen's
+// set of dose positions. One registered clock governor selects its actual
+// civil point, with or without an overt locative on the clock.
+type EndpointOwner={intrinsic:boolean;methodIdentity:string|null};
+const endpointOwner={intrinsic:flag,methodIdentity};
+export const openWithholdingEnd=boundedPort<EndpointOwner,SignedAction>("directive-reference.endpoint-owner",endpointOwner);
+export const signedWithholdingEnd=boundedPort<EndpointOwner,SignedAction>("directive-reference.signed-endpoint",endpointOwner);
+const clockEnd=boundedPort<{},TimeValue>("time.local-clock-end",{});
 const selectedCivil=boundedPort<{},TimeValue>("directive-reference.original-civil-selector",{});
 const selectedDays=boundedPort<{},TimeValue>("directive-reference.original-weekday-selector",{});
 const priorVisit=boundedPort<{},SignedAction>("directive-reference.prior-visit-selector",{});
@@ -106,6 +115,21 @@ export function doseReferenceRules(){return [overtInstructionBoundary,...doseSlo
      target:{dose:{value:d.value,unit:d.unit},sourceActionRanges:[frame.span]}};
    return signedTarget(a,target);
   }}),
+ deriveBinary({id:"time.until-civil-clock",left:until,right:civilWindowEndpoint,out:clockEnd,
+  rightRequires:[is(slot(civilWindowEndpoint,"complete"),true)],assign:{},selectedInputs:"both",realize:(_f,h,c)=>{
+   const point=c.value,range={start:h.value.range.start,end:point.range.end},schedule={sourceRanges:[range]};
+   return {range,slots:0,schedule,origins:[h.value.first,...point.origins],daughters:point.daughters!.map(d=>({...d,value:schedule,sourceRange:range,argument:{...d.argument,relation:AdviceRelation.Until}}))};}}),
+ deriveUnary({id:"directive-reference.intrinsic-endpoint-owner",input:nounTarget,out:openWithholdingEnd,requires:[is(slot(nounTarget,"wholeDose"),true)],
+  assign:{intrinsic:literal(true),methodIdentity:literal(null)},selectedInputs:"left",realize:(_f,h)=>h.value}),
+ deriveBinary({id:"directive-reference.select-local-end",left:openWithholdingEnd,right:clockEnd,out:signedWithholdingEnd,
+  assign:{intrinsic:fromLeft("intrinsic"),methodIdentity:fromLeft("methodIdentity")},selectedInputs:"both",realize:(_f,h,t)=>{
+   const a=withSignedArguments(h.value,t.value),w=a.target!;
+   // The time ends the hold; no authored day or onset establishes that
+   // all visits at that clock (or every earlier clock on all days) are held.
+   return {...a,target:{...w,adviceOnly:true as const,target:{...w.target,durationBounded:true as const}}};
+  }}),
+ deriveUnary({id:"directive-reference.intrinsic-bounded-warning",input:signedWithholdingEnd,out:subset,requires:[is(slot(signedWithholdingEnd,"intrinsic"),true)],
+  assign:{},selectedInputs:"left",realize:(_f,w)=>instructionMember([w.value],w.value.frame.span,[w.value.frame])}),
  deriveUnary({id:"directive-reference.unmodified",input:nounTarget,out:selectedWithholdingTarget,requires:[is(slot(nounTarget,"complete"),true)],assign:{extent:fromLeft("extent"),selection:literal("none")},selectedInputs:"left",realize:(_f,s)=>s.value}),
  // A clock or Event occupies the visit-position valence; a genuine
  // intersective group of weekdays, like one weekday, does not. The Time
