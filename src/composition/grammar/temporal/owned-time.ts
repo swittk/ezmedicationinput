@@ -57,7 +57,7 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
  const r=t.calendarRestriction,prior=m.synsem.cont.clinicalAdjunct;
  const adjunct=r?{...prior,...r,localRanges:[...prior?.localRanges??[],...r.localRanges],evidence:[...prior?.evidence??[],...r.evidence]}:prior;
  if(r&&selectedScope==="administration")schedule=selectCalendarRestriction(schedule,r,constraints)??schedule;
- return {...m,key:[...keyParts(m.key),...t.origins],sourceRange:{start,end},synsem:{...m.synsem,
+ return {...m,...(schedule.timingReference==="previous"?{referencedPosition:{implicitCivilVisits:t.implicitCivilVisits,serialOpportunities:t.serialOpportunities}}:{}),key:[...keyParts(m.key),...t.origins],sourceRange:{start,end},synsem:{...m.synsem,
   cont:{...m.synsem.cont,clinicalAdjunct:adjunct},head:{...head,schedule:selectedScope==="administration"?schedule:{...schedule,attachmentClass:"procedure"}},valence:{...valence,
    temporal:{...temporal,...(courseOrigin?{durations:[...temporal?.durations??[],courseOrigin]}:{}),...(conflictingRanges?.length===2?{recurrenceRanges:conflictingRanges}:{}),constraints:[...(temporal?.constraints??[]),...constraints]}}}};
 }

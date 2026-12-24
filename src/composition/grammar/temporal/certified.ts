@@ -1,5 +1,10 @@
 import {geometryDomain,civilHours,daypartClockRules,refinedCivilClock,type Geometry} from "./clock-domain";
 import {complementSources,otherDayNounRules,contrastRules} from "../coordination/weekday-contrast";
+import {definitePositionReference} from "./position-reference";
+import {originalInstructionConceptForms} from "../../../instruction-concept-terminology";
+import {lexInput as lexVocabulary} from "#stock/spellings";
+import {TIMING_ANAPHORA_PHRASES,previousTimeConcept} from "../../../hpsg/lexical-classes";
+import {standingTime,roleEquations} from "./intersection";
 import {originalMeridiemClock} from "./clock-meridiem";
 import {isCivilFrequencyUnit} from "./values";
 import {abbreviationCode,abbreviationFacet,corroboratedCadence} from "./cadence-gloss";
@@ -214,7 +219,21 @@ const temporalBase:GrammarFamily={
 const hourOperand=originalTimeWord<TF&{hour:number},TimeValue,Annotation<"wholeHourOperand">>("time.unit-licensed-hour",{kind:kinds,hour:oneOf(...civilHours)},tokenReading("wholeHourOperand"),{kind:lexConst("clock"),hour:lexRead("row","hour")},(v,s)=>originalClockValue(s,v.value));
 function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:ParseOptions):GrammarFamily {
  const references=originalAdministrationReference(options);
- const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts],phraseRules:[...temporalBase.phraseRules,...gloss.phraseRules,...references.phraseRules]};
+ // A definite anaphoric position has a real original bearer but no clock
+ // yet. It is NOT a member of a clock list or an inferred daily frequency.
+ const forms=TIMING_ANAPHORA_PHRASES.map(words=>[...words]);
+ for(const {surface,definition} of originalInstructionConceptForms(options))if(definition.role===Role.Time&&previousTimeConcept(definition.code)){
+  const words=lexVocabulary(surface,options).map(x=>x.lower);
+  if(words.length)forms.push(words);
+ }
+ const source=originalTimeWord<{},TimeValue,readonly string[]>("time.original-recurrence-reference",{},
+   lexicalVocabulary<readonly string[],Token>(forms,w=>w,tokenText<Token>("lower")),{},(_w,s)=>time(s,{timingReference:"previous",unresolvedClock:s.range}));
+ const continues=originalTimeWord<{},SourceOf,string>("time.original-forward-continuation",{},wordTable(originalTimeLexicon.openEndedContinuationTokens,s=>s),{},identity);
+ const asPosition=deriveUnary({id:"time.open-referenced-position",input:source.port,out:definitePositionReference,assign:{},selectedInputs:"left",realize:(_f,x)=>x.value});
+ const continuation=deriveBinary({id:"time.continuing-referenced-position",left:source.port,right:continues.port,out:definitePositionReference,assign:{},
+  selectedInputs:"both",realize:(_f,t,m)=>{const s=combined(t.value.lexicalSource!,m.value);return time(s,{timingReference:"previous",unresolvedClock:s.range});}});
+ const ordinary=deriveUnary({id:"time.definite-position-role",input:definitePositionReference,out:standingTime,assign:roleEquations(k=>literal(k==="position")),selectedInputs:"left",realize:(_f,t)=>t.value});
+ const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts,source.port,continues.port],phraseRules:[...temporalBase.phraseRules,...gloss.phraseRules,...references.phraseRules,asPosition,continuation,ordinary]};
  if(!rows.length)return base;
  const suffix=originalTimeWord<Single,SourceOf,readonly string[]>("time.selected-clock-unit",{original:yes},
   lexicalVocabulary<readonly string[],Token>(rows,r=>r,tokenText<Token>("lower")),single,identity);

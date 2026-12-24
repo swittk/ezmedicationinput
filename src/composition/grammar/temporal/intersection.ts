@@ -44,13 +44,9 @@ const atomRoles:Record<TimingAtom,readonly (keyof Occupancy)[]>={
  "order-point":["position","start"],immediate:["position","immediate"],clock:["position"],event:["position"],"unindexed-event":["position"],weekday:["calendar"],"periodic-calendar":["calendar","cadence"],"calendar-member":["calendar"],cadence:["cadence"],"anchored-cadence":["position","cadence"],
  "calendar-exception":["exclusion"],"date-event":["calendar"],"date-start":["start"],"date-end":["end"],course:["course"],count:["count"],limit:["limit"]
 };
-export function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
- const schedule:HpsgScheduleFeature={...a.schedule};
- for(const key of Object.keys(b.schedule) as (keyof HpsgScheduleFeature)[])
-  if(key!=="sourceRanges"&&b.schedule[key]!==undefined)Object.assign(schedule,{[key]:b.schedule[key]});
- schedule.sourceRanges=[...(a.schedule.sourceRanges??[a.range]),...(b.schedule.sourceRanges??[b.range])];
- const jointVisitCount=a.jointVisitCount??b.jointVisitCount;
- const implicitCivilVisits=a.implicitCivilVisits??b.implicitCivilVisits,serialOpportunities=a.serialOpportunities??b.serialOpportunities;
+/** A definite position may be filled at the original Time join or later by
+ * its selected antecedent. Both use the same counted-vs-civil rule. */
+export function refineCountForPositions(schedule:HpsgScheduleFeature,implicitCivilVisits?:boolean,serialOpportunities?:boolean,jointVisitCount?:number){
  if(implicitCivilVisits && (schedule.when?.length || schedule.timeOfDay?.length)){
    // A civil day repeats the actual selected positions. Its implicit
    // one-visit abbreviation is valid for one fixed position only. A clock
@@ -72,6 +68,15 @@ export function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
    if(dailyEventCountConflict(schedule,code,schedule.when,schedule.timeOfDay)||dailyClockCountConflict(schedule,code,schedule.timeOfDay,schedule.when,schedule.dayOfMonth))
      schedule.timingCode=code;
  }
+}
+export function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
+ const schedule:HpsgScheduleFeature={...a.schedule};
+ for(const key of Object.keys(b.schedule) as (keyof HpsgScheduleFeature)[])
+  if(key!=="sourceRanges"&&b.schedule[key]!==undefined)Object.assign(schedule,{[key]:b.schedule[key]});
+ schedule.sourceRanges=[...(a.schedule.sourceRanges??[a.range]),...(b.schedule.sourceRanges??[b.range])];
+ const implicitCivilVisits=a.implicitCivilVisits??b.implicitCivilVisits,serialOpportunities=a.serialOpportunities??b.serialOpportunities;
+ const jointVisitCount=a.jointVisitCount??b.jointVisitCount;
+ refineCountForPositions(schedule,implicitCivilVisits,serialOpportunities,jointVisitCount);
  const l=a.calendarRestriction,r=b.calendarRestriction;
  const restriction=l&&r?{...l,...r,localRanges:[...l.localRanges,...r.localRanges],evidence:[...l.evidence,...r.evidence]}:l??r;
  return {implicitCivilVisits,jointVisitCount,serialOpportunities,calendarRestriction:restriction,calendarBasis:a.calendarBasis??b.calendarBasis,defaultCadence:a.defaultCadence??b.defaultCadence,range:{start:a.range.start,end:b.range.end},slots:a.slots|b.slots,schedule,origins:[...a.origins,...b.origins],

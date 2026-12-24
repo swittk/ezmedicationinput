@@ -288,7 +288,7 @@ export function administrationFromClause(
     schedule: s
       ? {
           recurrence,
-          ...(s.timingCode ? { code: timingCoding
+          ...(s.timingCode || (s.timingTextIsLiteral && s.timingText) ? { code: timingCoding
             ? { text: s.timingText ?? s.timingCode, coding: [timingCoding] }
             : { text: s.timingText ?? s.timingCode } } : {}),
           ...(s.calendarEvents?.length

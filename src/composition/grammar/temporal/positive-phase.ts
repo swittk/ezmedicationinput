@@ -1,3 +1,4 @@
+import {resolvePreviousPosition} from "./position-reference";
 import {boundedPort,deriveBinary,oneOf,fromLeft,fromRight,literal,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import {courseBody,noninitialPositive} from "../program/completion";
@@ -46,6 +47,14 @@ function intraday(a:NonNullable<ReturnType<typeof ordinaryPosition>>,b:NonNullab
  }return true;
 }
 export function selectedStep(previous:CompositionProgram,group:CompositionProgram,marker:Transition,repeatedAdministration?:AdviceFrame){
+ // The right member alone can open this reference. Unrelated transitions
+ // need not inspect an antecedent's schedule at all.
+ const beneficiary=group.members.length===1?group.members[0]:undefined;
+ if(beneficiary?.synsem.head.schedule?.timingReference==="previous"){
+  const donor=terminalGroup(previous);
+  if(donor.members.length===1){const next=resolvePreviousPosition(donor.members[0],beneficiary);
+   if(next)group={key:next.key,members:[next],links:group.links};}
+ }
  // A named previous phase is a true dependency even if both endpoints
  // happen to look like ordinary clocks. Never infer the prior completion.
  if(marker.reference){

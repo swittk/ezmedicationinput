@@ -13,6 +13,9 @@ export function occurrenceRange(a:MeasuredOccurrence):TextRange{return occurrenc
 export interface OriginalResidual {readonly delimiterStart?:number;readonly review?:"adjacent"|"comma";readonly tokens:SelectedTokenSpan;readonly range:TextRange}
 export interface CompositionMember {
   readonly residual?:OriginalResidual;
+  /** Only when a genuine original position is anaphoric. An implicit
+   * civil frequency remains revisable until the actual positions arrive. */
+  readonly referencedPosition?:{readonly implicitCivilVisits?:boolean;readonly serialOpportunities?:boolean};
   /** Exact source daughters in physical order. Their envelope is for display, not ownership. */
   readonly tokenSpans?:readonly SelectedTokenSpan[];
   readonly key: SemanticKey;

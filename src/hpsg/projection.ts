@@ -1141,6 +1141,12 @@ export function projectHpsgSignToState(
   if (schedule && provisional) {
     applySchedule(provisional, schedule, deps);
     state.primaryClause.provisionalSchedule = provisional.primaryClause.schedule;
+    // A single locally unresolved position is the Timing wording of this
+    // very administration, not a free-standing advice sentence.
+    if(schedule.timingReference==="previous"&&schedule.unresolvedClock){
+      const draft=state.primaryClause.provisionalSchedule!,span=schedule.unresolvedClock;
+      draft.timingText=state.input.slice(span.start,span.end);draft.timingTextIsLiteral=true;
+    }
   } else if (schedule && rowSchedule) {
     applySchedule(state, schedule, deps);
     const temporal = sign.synsem.valence.temporal;
@@ -1310,6 +1316,7 @@ export function projectHpsgSignToState(
         k === "attachmentClass" || k === "sourceRanges") ? temporal.recurrenceRanges[0] : undefined;
     const retained = retainedCourse ?? cadence;
     for (const range of schedule.sourceRanges) {
+      if(schedule.timingReference==="previous"&&schedule.unresolvedClock?.start===range.start&&schedule.unresolvedClock.end===range.end)continue;
       if (retained && range.start === retained.start && range.end === retained.end) continue;
       if (schedule.unresolvedCalendar && schedule.unresolvedCalendar.start === range.start &&
           schedule.unresolvedCalendar.end === range.end) continue;
