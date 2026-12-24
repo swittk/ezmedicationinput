@@ -1,12 +1,14 @@
 import {it,expect} from "vitest";
 import {parseSig,formatSig,toFhirR5Dosages,importCanonicalCourse,calculateTotalUnits,nextDueDoses} from "../../src";
-import {families,install} from "../../src/composition/registry";
+import {families,configuredFamily,recognize} from "../../src/composition/runtime-registry";
+import {originalReceipts} from "../../src/composition/registered-source";
+import {inputClosure} from "./time-list-proof-dependencies";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
 import {is} from "../../src/composition/kernel";
 import {positionalSorts} from "../../src/composition/grammar/temporal/intersection";
-import {boundedPort,deriveBinary,slot,checkBoundedGrammar} from "../../src/composition/bounded";
+import {boundedPort,deriveBinary,slot,compileBoundedGrammar} from "../../src/composition/bounded";
 const epoch="2027-01-04T00:00:00Z";
 const e={orderedAt:epoch,from:epoch,timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:4,eventClock:{PCM:"08:00",PCV:"19:00"}};
 const carriers=(p:ReturnType<typeof parseSig>)=>[p.meta.canonical.course,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)];
@@ -41,15 +43,8 @@ it("preserves joint vs truly selected weekdays and keeps an independent measured
  expect(parseSig("Take 1 tablet at 08:00 and on Monday.").meta.leftoverText).toBeTruthy();
 });
 it("all N distinct original clock members survive without multiplying prefixes or expanding selected history",()=>{
- const parse=install(families,[completedUtterance]);let last=0;
- for(const n of [2,4,8,16,32]){const clocks=Array.from({length:n},(_,i)=>"08:"+String(i+1).padStart(2,"0"));
-  const raw="Take 1 tablet at "+clocks.join(" and at ")+".",tokens=tokenize(raw,{});const p=parse.withSourceCertificate({state:new ParserState(raw,tokens),tokens,limit:tokens.length,dateSpans:[]});
-  for(const row of p.sourceCertificate!.rows.filter(r=>r.id==="time.list/and"||r.id==="time.list/or"))expect(Number(row.pairFactor)).toBeLessThanOrEqual(3);
-  expect(p.best(completedUtterance)?.value.members[0].synsem.head.schedule?.timeOfDay).toEqual(clocks.map(x=>x+":00"));
-  expect(p.metrics.maxCellWidth).toBeLessThanOrEqual(4);
-  if(last)expect(p.metrics.binaryAttempts).toBeLessThan(last*2.7);last=p.metrics.binaryAttempts;
- }
- const installed=families.flatMap(f=>f.phraseRules),lexicalPorts=families.flatMap(f=>f.lexicalPorts);
+ const configured=families.map(f=>configuredFamily(f,{locale:"en"}));
+ const installed=configured.flatMap(f=>f.phraseRules),lexicalPorts=configured.flatMap(f=>f.lexicalPorts);
  const relations=installed.filter(r=>r.id==="time.list/and"||r.id==="time.list/or");expect(relations).toHaveLength(2);
  // Independent benchmark for the single indexed join: physically separate
  // the same original source kinds before combining; do not copy its index.
@@ -62,7 +57,18 @@ it("all N distinct original clock members survive without multiplying prefixes o
      leftRequires:[is(slot(r.left,"kind"),kind)],rightRequires:[...r.rightRequires??[],is(slot(r.right,"kind"),kind)],
      assign:{},selectedInputs:"none",realize:()=>undefined}));
  });
- const c=checkBoundedGrammar({lexicalPorts,phraseRules:[...installed,...probes]});expect(c.supported).toBe(true);
+ const scoped=inputClosure({lexicalPorts,phraseRules:[...installed,...probes]},[...relations,...probes]);
+ const checked=compileBoundedGrammar(scoped,{requireLexicalWork:true}),c=checked.certificate;
+ let last=0;
+ for(const n of [2,4,8,16,32]){const clocks=Array.from({length:n},(_,i)=>"08:"+String(i+1).padStart(2,"0"));
+  const raw="Take 1 tablet at "+clocks.join(" and at ")+".",tokens=tokenize(raw,{locale:"en"});
+  const ctx={state:new ParserState(raw,tokens),tokens,limit:tokens.length,dateSpans:[],options:{locale:"en"}};
+  const source=checked.sourceCertificate(ctx.limit,originalReceipts(lexicalPorts,ctx),tokens,ctx),p=recognize(ctx);
+  for(const row of source.rows.filter(r=>r.id==="time.list/and"||r.id==="time.list/or"))expect(Number(row.pairFactor)).toBeLessThanOrEqual(3);
+  expect(p.best(completedUtterance)?.value.members[0].synsem.head.schedule?.timeOfDay).toEqual(clocks.map(x=>x+":00"));
+  expect(p.metrics.maxCellWidth).toBeLessThanOrEqual(4);
+  if(last)expect(p.metrics.binaryAttempts).toBeLessThan(last*2.7);last=p.metrics.binaryAttempts;
+ }
  const atomWidth=Number(c.global.find(p=>p.port==="time.original-positional-roles")?.finiteSourceWidth);
  const rows=new Map(c.rows.map(r=>[r.id,r]));expect(Number.isFinite(atomWidth)).toBe(true);
  for(const r of relations){
