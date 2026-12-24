@@ -73,8 +73,19 @@ it("binds the consuming Time to its own branch when both positions repeat the de
   for (const input of forms(dissolved + " every morning or every evening.")) {
     const members = importCanonicalCourse(input).stages[0].administrations;
     expect(members.map(row => row.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["EVE"]]);
-    expect(members.map(row => row.syntax?.instructionGraph?.actions[1].args.map(a => a.text)))
-      .toEqual([["morning"], ["evening"]]);
+    // The branch's administered product owns its event. A formatter need
+    // not duplicate the same English word as a second argument of Drink.
+    expect(()=>calculateTotalUnits({...query,dosage:input})).toThrow();
+    for(const [i,row] of members.entries()){
+      const graph=row.syntax?.instructionGraph,choice=row.choice!;
+      expect(row.amounts[0].quantity).toMatchObject({value:1,unit:"tab"});
+      expect(row.method?.coding?.some(c=>c.code==="738995006")).toBe(true);
+      const ordered=graph?.relations?.some(r=>r.kind==="then"&&graph.actions[r.fromActionIndex]?.predicate.lemma==="dissolve"&&graph.actions[r.toActionIndex]?.predicate.lemma==="drink");
+      expect(ordered).toBe(true);
+      const selected={...query,alternativeChoices:{[choice.groupId]:choice.branchId}};
+      expect(nextDueDoses(input,{...selected,limit:1})[0].slice(11,16)).toBe(i?"18:00":"08:00");
+      expect(calculateTotalUnits({...selected,dosage:input})).toMatchObject({totalUnits:7,unit:"tab"});
+    }
   }
   for (const input of forms(packet + " each morning and each evening.")) {
     expect(calculateTotalUnits({ ...query, dosage: input })).toMatchObject({ totalUnits: 14, unit: "packet" });
