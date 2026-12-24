@@ -81,6 +81,9 @@ it("a separately headed prescription's own clock remains on its side of the week
 });
 
 it.each([
+ ["Take 1 tablet every other day and take 2 tablets at 20:00 on the other days.","en"],
+ ["On other days take 2 tablets at 20:00 and take 1 tablet every other day.","en"],
+ ["Take 2 tablets at 20:00 on the other days and take 1 tablet every other day.","en"],
  ["Take 1 tablet every other day. On other days take 2 tablets at 20:00.","en"],
  ["Take 2 tablets at 20:00 on the other days. Take 1 tablet every other day.","en"],
  ["Take 1 tablet every other day. Take 2 tablets at 20:00 on the other days.","en"],
@@ -104,4 +107,28 @@ it("an ungrounded but explicit positive preserves its own declared quantity with
    expect(p.amounts?.[0]?.quantity).toMatchObject({value:2,unit:"cap"});expect(p.schedule).toBeUndefined();
    expect(p.syntax?.instructionGraph?.opaqueSpans?.map(x=>x.text)).toEqual(["On other days"]);expect(nextDueDosesDetailed(w,opts)).toHaveLength(0);
  }
+});
+
+it.each([
+ ["Take 1 tablet on Monday or Wednesday and 0.5 tablet on other days.","en"],
+ ["Take 1 tablet on Monday or Wednesday and on other days take 0.5 tablet.","en"],
+ ["กิน 1 เม็ด วันจันทร์หรือวันพุธ และ 0.5 เม็ด วันอื่น","th"]
+])("an independently conjoined pending prescription does not supplement the two eligible weekday alternatives: %s",(raw,locale)=>{
+ const check=(w:ReturnType<typeof wires>[number])=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);
+  expect(rows.map(m=>m.amounts?.[0]?.quantity?.value)).toEqual([1,1,0.5]);
+  const [a,b,c]=rows;
+  expect([a.schedule?.recurrence?.dayOfWeek,b.schedule?.recurrence?.dayOfWeek]).toEqual([["mon"],["wed"]]);
+  expect(a.choice!.groupId).toBe(b.choice!.groupId);expect(a.choice!.branchId).not.toBe(b.choice!.branchId);
+  expect(c.choice).toBeUndefined();expect(c.schedule).toBeUndefined();
+  expect(c.syntax?.instructionGraph?.opaqueSpans?.filter(x=>x.administrationModifier==="adjacent").map(x=>x.text).join(" ")).toMatch(/(?:other days|วันอื่น)/i);
+  for(const [arm,day] of [[a,"04"],[b,"06"]] as const){
+   const options={...opts,alternativeChoices:{[arm.choice!.groupId]:arm.choice!.branchId}};
+   const due=nextDueDosesDetailed(w,options);
+   expect(due[0].time.slice(0,10)).toBe("2027-01-"+day);
+   expect(due.every(d=>d.administration.amounts?.[0]?.quantity?.value===1)).toBe(true);
+   expect(due.filter(d=>d.time<"2027-01-11")).toHaveLength(1);
+  }
+ };
+ for(const w of wires(raw,locale)){check(w);for(const l of ["en","th"])for(const d of wires(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l))check(d);}
 });

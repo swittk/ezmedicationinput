@@ -2,17 +2,17 @@ import type {UnitBasis} from "../temporal/treatment-cycle";
 import {selectedUnion,type TimingAtom} from "../temporal/intersection";
 import {CALENDAR_COMPLEMENT_DAY_MODIFIERS,CALENDAR_COMPLEMENT_DETERMINERS} from "../../../hpsg/lexical-classes";
 import {AdviceArgumentRole,FhirDayOfWeek,FhirPeriodUnit} from "../../../types";
-import type {CompositionMember,ControlMarker,SelectedTokenSpan,CompositionProgram} from "../../domain";
+import type {CompositionMember,ControlMarker,SelectedTokenSpan} from "../../domain";
 import {occurrenceSource} from "../../domain";
 import {boundedPort,deriveBinary,deriveUnary,declaredLexical,lexRead,literal,fromLeft,fromRight,oneOf,slot} from "../../bounded";
-import {is,isOneOf,uninterpretedInterval,type Port} from "../../kernel";
+import {is,isOneOf,type Port} from "../../kernel";
 import {calendarOperands,fencedCalendarOperands,namedWeekDomain} from "../temporal/exception";
 import {type TimeValue,TimeSlot} from "../temporal/values";
 import {realizeOwnedTime} from "../temporal/owned-time";
 import {wordTable} from "../temporal/word-ports";
 import {listConnector} from "../program/list-connector";
 import {clinicalSourceRegion} from "../program/source-region";
-import {completeCourse,positiveLocalTerm,selectedMember} from "../program/completion";
+import {provisionalPrescription,positiveLocalTerm,selectedMember} from "../program/completion";
 import {suppliesOriginalDoseForm} from "../action/form-obligation";
 import {actionSlots,completedOrdinaryAmount} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
@@ -40,7 +40,6 @@ export interface NamedPartition {days:TimeValue;arm:Arm;marker:ControlMarker;day
 const needsForm={needsForm:oneOf(false,true)};
 export const relativeDayArm=boundedPort<{needsForm:boolean},Arm>("calendar.unbound-measured-reference",needsForm);
 export const outstandingDayRef=boundedPort<{needsForm:boolean;introduced:boolean},Arm&{completion:Remaining}>("calendar.selected-unbound-operand",{...needsForm,introduced:oneOf(false,true)});
-const review=uninterpretedInterval(boundedPort<{},CompositionProgram>("calendar.ungrounded-weekday-review",{}));
 type Qualified={marker:ControlMarker;arm:Arm};
 const linked=boundedPort<{needsForm:boolean},Qualified>("calendar.conjoined-reference",needsForm);
 type Lead={ref:Source;marker:ControlMarker;tokens:SelectedTokenSpan};
@@ -78,13 +77,12 @@ export const contrastRules=[
  // retains that amount and any original clock for review. This is not
  // an eligible positive term, an unconditional dose, or a source for a
  // subsequent dependent instruction.
- deriveUnary({id:"calendar.retain-ungrounded-prescription",input:outstandingDayRef,out:review,fromRegion:clinicalSourceRegion.through,requires:[is(slot(outstandingDayRef,"needsForm"),false)],assign:{},selectedInputs:"left",realize:(_f,n)=>{
+ deriveUnary({id:"calendar.retain-ungrounded-prescription",input:outstandingDayRef,out:provisionalPrescription,requires:[is(slot(outstandingDayRef,"needsForm"),false)],assign:{},selectedInputs:"left",realize:(_f,n)=>{
   const arm=n.value,r=arm.completion,m=arm.recipient(),head=m.synsem.head;
   const value:CompositionMember={...m,sourceRange:{start:Math.min(m.sourceRange.start,r.ref.range.start),end:Math.max(m.sourceRange.end,r.ref.range.end)},
    residual:{review:"adjacent",range:r.ref.range,tokens:r.tokens},synsem:{...m.synsem,head:{...head,schedule:{...head.schedule,timingReference:"previous-weekday-complement",sourceRanges:[...head.schedule?.sourceRanges??[],r.ref.range]}}}};
   return selectedMember({start:arm.start,end:arm.end,value});
  }}),
- deriveUnary({id:"calendar.publish-ungrounded-prescription",input:review,out:completeCourse,assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,p)=>p.value}),
  ...[calendarOperands,fencedCalendarOperands].map(p=>deriveUnary({id:"calendar.week-domain/"+p.id,input:p,out:namedWeekDomain,
   requires:[is(slot(p,"kind"),"weekday")],assign:{cadence:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value})),
  deriveBinary({id:"calendar.conjoined-day-reference",left:listConnector,right:relativeDayArm,out:linked,fromRegion:suffix,leftRequires:[is(slot(listConnector,"op"),"and")],rightRequires:[is(slot(relativeDayArm,"needsForm"),false)],

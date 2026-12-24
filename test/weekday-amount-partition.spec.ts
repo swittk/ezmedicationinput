@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
 
-function expectWeeks(parsed: ReturnType<typeof parseSig>, expected: unknown[]) {
-  expect(parsed.meta.leftoverText).toBeUndefined();
+function expectWeeks(parsed: ReturnType<typeof parseSig>, expected: unknown[], unresolved?:string) {
+  expect(parsed.meta.leftoverText).toBe(unresolved);
   for (const form of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
     const course = importCanonicalCourse(JSON.parse(JSON.stringify(form)));
     const rows: unknown[] = [];
@@ -33,7 +33,7 @@ describe("locally measured weekday programs", () => {
   });
   it("does not turn an alternative pair of weekdays into an additive antecedent", () => {
     expectWeeks(parseSig("Take 1 tablet on Monday or Wednesday and 0.5 tablet on other days."),
-      [[1, ["mon"]], [1, ["wed"]], [0.5, undefined]]);
+      [[1, ["mon"]], [1, ["wed"]], [0.5, undefined]], "on other days");
   });
   it("retains the same registered wording when it really is a Site", () => {
     const parsed = parseSig("Apply 1 g to other days", { siteCodeMap: { "other days": {
