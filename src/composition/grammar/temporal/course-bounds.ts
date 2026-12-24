@@ -1,3 +1,7 @@
+import {originalDuration,durationLayout} from "./period-port";
+import {forwardSlots} from "../action/slot-projection";
+import {discharge} from "../action/discharge";
+import {actionSlots} from "../action/certified-ports";
 import {clinicalSourceRegion} from "../program/source-region";
 import {connectivePort} from "../program/markers";
 import {magnitude} from "../quantity/magnitude";
@@ -22,6 +26,7 @@ import {timeSlots,type TimeValue} from "./values";
 import {originalTimeWord} from "./word-ports";
 import {THAI_PHRASES} from "#stock/thai";
 
+const statedDuration=boundedPort<DurationFacet&{interval:boolean},TimeValue>("time.governed-for-duration",{...durationLayout,interval:oneOf(false,true)});
 type Mode="for"|"total"|"upper";
 export type BoundSort="visits"|"amount";
 type Sort=BoundSort;
@@ -148,8 +153,16 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
    assign:{},selectedInputs:"both",realize:(_f,h,m)=>through(h.value,m.value)}),
   deriveBinary({id:"bound.initial-course-unit",left:initialHead,right:originalUnit,out:courseSpan,fromRegion:initialRightEdge,rightRequires:[is(slot(originalUnit,"implicitSingle"),true)],
    assign:{precision:literal("point"),basis:fromRight("basis"),integral:literal("yes")},selectedInputs:"both",realize:(_f,h,u)=>courseMagnitude({value:1,unit:u.value.unit,source:u.value.source},h.value)}),
-  ...[{id:"bound.course-span",left:header,leftRequires:[is(slot(header,"mode"),"for")]},{id:"bound.initial-course-span",left:initialHead,fromRegion:initialRightEdge}].map(g=>
-    deriveBinary({...g,right:duration,out:courseSpan,assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral")},selectedInputs:"both",realize:(_f,h,t)=>courseLength(t.value,h.value)})),
+  // The same authored For + Duration can fill a treatment-course slot or
+  // the selected administration's contact-duration slot. Seconds do not
+  // thereby become a repeating interval or a whole-course prescription.
+  deriveBinary({id:"time.for-duration",left:header,right:originalDuration,out:statedDuration,leftRequires:[is(slot(header,"mode"),"for")],assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral"),interval:fromRight("interval")},selectedInputs:"both",realize:(_f,h,t)=>courseLength(t.value,h.value)}),
+  deriveUnary({id:"bound.course-span",input:statedDuration,out:courseSpan,requires:[is(slot(statedDuration,"interval"),true)],assign:{precision:fromLeft("precision"),basis:fromLeft("basis"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveBinary({id:"action.select-contact-duration",left:actionSlots,right:statedDuration,out:actionSlots,weight:1,
+   leftRequires:[is(slot(actionSlots,"elapsedFor"),"contact"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"selectedRuntime"),false)],
+   rightRequires:[is(slot(statedDuration,"basis"),"elapsed")],assign:{...forwardSlots(),selectedRuntime:literal(true)},selectedInputs:"both",
+   realize:(_f,a,t)=>discharge({action:a.value},{source:t.value.lexicalSource!,argument:t.value.daughters![0].argument},R.Duration).action}),
+  deriveBinary({id:"bound.initial-course-span",left:initialHead,fromRegion:initialRightEdge,right:duration,out:courseSpan,assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral")},selectedInputs:"both",realize:(_f,h,t)=>courseLength(t.value,h.value)}),
   ordinaryCourseSpan(out),
   deriveUnary({id:"bound.whole-course-count",input:bound,out,requires:[isOneOf(slot(bound,"mode"),"total","for"),is(slot(bound,"sort"),"visits"),is(slot(bound,"precision"),"point")],
    assign:{kind:literal("count")},selectedInputs:"left",realize:(_f,v)=>{const {governor:h,q:n}=v.value;return receipt(h,n,{count:n.n},{quantity:{value:n.n,unit:"1"}});}}),

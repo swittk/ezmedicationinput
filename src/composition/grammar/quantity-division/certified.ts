@@ -67,7 +67,7 @@ export const certifiedDivisionGrammar:GrammarFamily={
    // A plain scalar per calendar interval supplies one visit at that interval,
    // not a pump flow and not a second division of an already allocated dose.
    deriveUnary({id:"quantity.one-per-original-period",input:actionSlots,out:measuredMemberPort,
-     requires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"elapsedFor"),false),is(slot(actionSlots,"basis"),"periodTotal"),is(slot(actionSlots,"selectedTime"),false)],
+     requires:[is(slot(actionSlots,"use"),"medication"),isOneOf(slot(actionSlots,"elapsedFor"),"none","contact"),is(slot(actionSlots,"basis"),"periodTotal"),is(slot(actionSlots,"selectedTime"),false)],
      assign:{...copySelectedAddress(fromLeft),basis:literal("allocated"),singularImmediate:literal(false),kind:literal("measured"),qualified:fromLeft("selectedIndication"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
      selectedInputs:"left",realize:(_f,h)=>{const a=h.value,d=a.amount as PeriodDose,t=d.periodTotal!,n=t.numerator,den=t.denominators.find(x=>x.dimension==="time")!,source=a.selectedQuantity!.source;
        const schedule={frequency:1,period:den.value,periodUnit:den.unit as FhirPeriodUnit};
@@ -77,7 +77,7 @@ export const certifiedDivisionGrammar:GrammarFamily={
    // Unallocated weight-based totals, or a gross total with separately stated
    // positions, cannot be substituted for a single dose/flow or inherited.
    ...([false,true] as const).map(weighted=>deriveUnary({id:weighted?"quantity.unallocated-weight-total":"quantity.unallocated-positioned-total",input:actionSlots,out:done,
-     requires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"elapsedFor"),false),is(slot(actionSlots,"basis"),weighted?"unallocatedTotal":"periodTotal"),...(weighted?[]:[is(slot(actionSlots,"selectedTime"),true)])],
+     requires:[is(slot(actionSlots,"use"),"medication"),isOneOf(slot(actionSlots,"elapsedFor"),"none","contact"),is(slot(actionSlots,"basis"),weighted?"unallocatedTotal":"periodTotal"),...(weighted?[]:[is(slot(actionSlots,"selectedTime"),true)])],
      assign:{},selectedInputs:"left",realize:(_f,h)=>{const a=h.value,d=a.amount as PeriodDose,t=d.periodTotal!;
        const m=publishActionMember({...a,amount:{...d,divisionInstruction:undefined,clinicalQuantity:t.requiresPatientWeight?{...t,reviewReason:"incomplete-weight-based-dose"}:t}});
        return {...m,administration:undefined,temporalBoundary:undefined};}})),

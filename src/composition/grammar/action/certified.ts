@@ -60,6 +60,13 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
     deriveUnary({id:"action.open-valence",input:valenceHead,out:actionSlots,
       assign:openValenceSlots(),selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
     ...measuredQuantity(false),...measuredQuantity(true),...measuredQuantity(false,true),
+    // A dispensing reading of measured rinse/swish requires the selected
+    // liquid volume. The same otherwise procedural head cannot dispense a
+    // tablet or a carrier merely because an arbitrary quantity follows it.
+    deriveBinary({id:"action.contact-liquid-amount",left:actionSlots,right:bareMeasure,out:actionSlots,
+      leftRequires:[is(slot(actionSlots,"elapsedFor"),"contact"),is(slot(actionSlots,"use"),"preparation"),is(slot(actionSlots,"selectedAmount"),false)],
+      rightRequires:[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"positive"),true)],assign:{...forwardSlots(),use:literal("medication"),selectedAmount:literal(true),basis:literal("ordinary"),prescribedUnit:fromRight("formUnit"),ocularPermit:literal(false),carrierRuntime:literal(false)},
+      selectedInputs:"both",realize:(_f,h,n)=>bindDeclaredDose({action:h.value},n.value)}),
     // In this word order the licensed unit belongs to the actual original
     // selected recipient, not to the count noun or a neighboring administration.
     deriveBinary({id:"action.discharge-classified-recipient-count",left:actionSlots,right:occurrenceCount,out:actionSlots,
