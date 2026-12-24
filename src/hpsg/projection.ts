@@ -1130,7 +1130,7 @@ export function projectHpsgSignToState(
   const rowSchedule = schedule?.attachmentClass !== "procedure" || !!procedureOwner;
   // Keep an unresolved quantity, Clock, or actual preceding administration
   // available for review without publishing that schedule to execution or supply.
-  const openSchedule = dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
+  const openSchedule = sign.synsem.valence.unresolvedAdministrationScope || dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
     schedule?.unresolvedClock || schedule?.unresolvedCalendar || schedule?.unresolvedPhaseStart ||
     singleDurationComplement(sign.synsem.valence.temporal, "relative-interval")?.timingReference === "actual-previous";
   const openEvent = !openSchedule && schedule && rowSchedule && sign.synsem.valence.unresolvedAdministrationTime;
@@ -1286,7 +1286,7 @@ export function projectHpsgSignToState(
     deps.recordEvidence(state, "hpsg.lex.site.governor", selectedSiteLead, selectedSiteLead, undefined, "connector");
   // Coded executable Timing cannot carry provisional times. Keep each
   // original timing span with its selected evidence in the review text.
-  if (provisional && schedule?.sourceRanges?.length) {
+  if (provisional && !sign.synsem.valence.unresolvedAdministrationScope && schedule?.sourceRanges?.length) {
     const ranges: TextRange[] = [];
     const temporal = sign.synsem.valence.temporal, projected = state.primaryClause.provisionalSchedule;
     const course = openEvent && explicitScalarTreatmentCourse(sign.synsem);

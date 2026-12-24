@@ -947,6 +947,8 @@ export interface HpsgSynsem {
     /** Outstanding obligations from the selected interpretation, never inferred by a serializer. */
     unresolvedFollowUpAmount?: AdviceFrame;
     unresolvedAdministrationTime?: HpsgEventSelection;
+    /** A retained modifier lacks a licensed clinical relationship. */
+    unresolvedAdministrationScope?: "adjacent"|"comma";
     instructionActions?: AdviceFrame[];
     instructionDirectives?: readonly HpsgInstructionDirective[];
     instructionCoordinations?: readonly HpsgInstructionCoordination[];

@@ -291,6 +291,11 @@ function finalizeClause(
       clocks: state.temporalValence?.clocks
     }
   );
+  const pending = state.selectedHpsgSign?.synsem.valence.unresolvedAdministrationScope
+    ? state.selectedHpsgSign.uncodedSourceRanges : undefined;
+  if (pending) for (const span of clause.instructionGraph?.opaqueSpans ?? []) {
+    if (pending.some(r => r.start === span.start && r.end === span.end)) span.administrationModifier = state.selectedHpsgSign?.synsem.valence.unresolvedAdministrationScope;
+  }
   const argumentWording = argumentWordingForState(state,options);
   const graph = clause.instructionGraph;
   if (graph) {
@@ -444,7 +449,8 @@ export function parseInstructionActionProgram(
   if (!sign) return { frames: [] };
   const frames = projectInstructionActions(sign, sourceText, baseOffset);
   if(sign.uncodedSourceRanges?.length)return {frames,opaqueSpans:sign.uncodedSourceRanges.map(r=>({
-    start:r.start+baseOffset,end:r.end+baseOffset,text:sourceText.slice(r.start,r.end)
+    start:r.start+baseOffset,end:r.end+baseOffset,text:sourceText.slice(r.start,r.end),
+    ...(sign.synsem.valence.unresolvedAdministrationScope?{administrationModifier:sign.synsem.valence.unresolvedAdministrationScope}:{})
   }))};
   // A wholly opaque workflow is already an authored lexical daughter.
   // No action or partial coverage can be inferred from the empty list.

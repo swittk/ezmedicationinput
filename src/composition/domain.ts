@@ -32,6 +32,8 @@ export interface CompositionMember {
   readonly choice?: CanonicalChoice;
 }
 export interface CompositionProgram {
+  /** Uninterpreted source outside a fully selected clinical member. */
+  readonly residual?: {readonly review?:"adjacent"|"comma";readonly tokens:SelectedTokenSpan; readonly range:TextRange};
   readonly key: SemanticKey;
   readonly members: readonly CompositionMember[];
   readonly links: readonly HpsgUtteranceLink[];

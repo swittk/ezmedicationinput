@@ -2390,6 +2390,8 @@ export interface SelectedSourceText extends TextRange {
 }
 
 export interface CanonicalSourceSpan extends TextRange {
+  /** This original unresolved qualifier is governed by the same administration. */
+  administrationModifier?: "adjacent"|"comma";
   /** Opaque FHIR annotations stay with this source span. */
   sourceId?: string;
   sourceExtensions?: FhirExtension[];

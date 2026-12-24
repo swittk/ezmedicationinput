@@ -1,3 +1,4 @@
+import {PROVISIONAL_TIMING_EXTENSION_URL} from "./fhir";
 import {isPackPresentation} from "./localization-registry";
 export {registerMedicationGrammarFamilies} from "./composition/language-families";
 export type {GrammarFamily as MedicationGrammarFamily} from "./composition/family";
@@ -1001,6 +1002,9 @@ function appendSourceLessRateRanges(
 function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolean {
   // A compact R5 clause cannot carry directions supplied solely in
   // the primitive companion. Keep these with the native administration.
+  // A provisional schedule's unclassified local qualifier cannot become a
+  // separate sentence in the compact row formatter.
+  if (dosage.modifierExtension?.some(e=>e.url===PROVISIONAL_TIMING_EXTENSION_URL && e.valueBoolean===true)) return true;
   if (dosage._text && !dosage.text?.trim() && firstTranslationContent(dosage._text)) return true;
   // A translated patient primitive belongs to the administration, even
   // when it is the only wording and the compact clause has no scalar.

@@ -166,13 +166,15 @@ export function tokenRunSuffix<T>(accepted:ReadonlySet<string>|readonly string[]
 
 // A partition's opaque postings may be ranked below source-backed readings.
 // Only this engine-owned primitive can mark a match as unanalysed coverage.
-const unanalysed=new WeakSet<object>();
+const unanalysed=new WeakSet<object>(),localResiduals=new WeakSet<object>();
+export function independentOpaqueSource(v:unknown):boolean{return opaqueCoverageSource(v)&&!localResiduals.has(v as object);}
 export function opaqueCoverageSource(v:unknown):boolean{return !!v&&typeof v==="object"&&unanalysed.has(v);}
 /** Offer complete nonempty independent intervals, never their substrings.
  * Source lexical nominators are original finite tries, not caller callbacks.
  * Enclosure offsets exclude boundaries internal to real original grouping. */
-export function originalSegments<T extends object>(cuts:ReturnType<typeof lexicalVocabulary<string,T>>,cutReadings:readonly string[],continuations:ReturnType<typeof lexicalVocabulary<any,T>>,span:{start:keyof T & string;end:keyof T & string; enclosure:keyof T & string; enclosureEnd:string;cutEvidence:keyof T & string;raw:keyof T & string;labelEndings:readonly string[]}){
- const a=sourceWork(cuts),b=sourceWork(continuations),usable=new Set(cutReadings),labelEnds=new Set(span.labelEndings);
+export function originalSegments<T extends object>(cuts:ReturnType<typeof lexicalVocabulary<string,T>>,cutReadings:readonly string[],continuations:ReturnType<typeof lexicalVocabulary<any,T>>,span:{start:keyof T & string;end:keyof T & string; enclosure:keyof T & string; enclosureEnd:string;cutEvidence:keyof T & string;raw:keyof T & string;labelEndings:readonly string[]},localAfter?:ReturnType<typeof lexicalVocabulary<string,T>>){
+ const a=sourceWork(cuts),b=sourceWork(continuations),c=localAfter&&sourceWork(localAfter),usable=new Set(cutReadings),labelEnds=new Set(span.labelEndings);
+ if(localAfter&&(c?.basis!=="immutable-trie"||localAfter.maxWidth!==1))throw TypeError("Local partition delimiter must be an original one-token trie");
  if(a?.basis!=="immutable-trie"||b?.basis!=="immutable-trie"||cuts.maxWidth!==1)throw TypeError("Partitions require a one-token original delimiter table and a finite original continuation table");
  const cache=new WeakMap<readonly T[],Map<number,number>>(),issued=new WeakMap<readonly T[],Map<number,VocabularyMatch<T,true>>>();
  const table=Object.freeze({maxWidth:null,perStart:1,perEnd:1,at(input:readonly T[],start:number){
@@ -180,24 +182,26 @@ export function originalSegments<T extends object>(cuts:ReturnType<typeof lexica
    let spans=cache.get(input);
    if(!spans){spans=new Map();const next=new Uint8Array(input.length+1),prev=new Uint8Array(input.length+1);
     for(let i=0;i<input.length;i++)for(const m of continuations.at(input,i)){next[i]=1;prev[m.end]=1;}
-    let s=0,enclosedUntil=-1,openLabel=false,regions=0;
+    let s=0,enclosedUntil=-1,openLabel=false,regions=0,localStart=-1;
     for(let i=0;i<input.length;i++){
       const t=input[i],raw=ownData(t,[span.raw]);if(typeof raw==="string"&&labelEnds.has(raw.charAt(raw.length-1)))openLabel=true;
       const root=ownData(t,[span.enclosure,span.enclosureEnd]);if(typeof root==="number")enclosedUntil=Math.max(enclosedUntil,root);
-      const offset=ownData(t,[span.start]); if(typeof offset!=="number"||offset<enclosedUntil||ownData(t,[span.cutEvidence])!==true||next[i+1]||prev[i]||!cuts.at(input,i).some(m=>usable.has(m.row)))continue;
-      if(i>s){regions++;if(!openLabel)spans.set(s,i);} s=i+1;openLabel=false;
+      const offset=ownData(t,[span.start]);
+      if(localAfter&&localStart<0&&typeof offset==="number"&&offset>=enclosedUntil&&localAfter.at(input,i).length)localStart=i+1;
+      if(typeof offset!=="number"||offset<enclosedUntil||ownData(t,[span.cutEvidence])!==true||next[i+1]||prev[i]||!cuts.at(input,i).some(m=>usable.has(m.row)))continue;
+      if(i>s){regions++;const near=localAfter?localStart:s;if(!openLabel&&near>=0&&near<i)spans.set(near,i);} s=i+1;openLabel=false;localStart=-1;
     }
-    if(s<input.length){regions++;if(!openLabel)spans.set(s,input.length);}
+    if(s<input.length){regions++;const near=localAfter?localStart:s;if(!openLabel&&near>=0&&near<input.length)spans.set(near,input.length);}
     // A lone opaque sentence is already the existing editable input. Don't
     // nominate fragments within it or manufacture coverage from punctuation.
-    if(regions<2)spans.clear();cache.set(input,spans);
+    if(!localAfter&&regions<2)spans.clear();cache.set(input,spans);
    }
    const end=spans.get(start);if(end===undefined)return;
    let matches=issued.get(input);if(!matches)issued.set(input,matches=new Map());const previous=matches.get(start);if(previous)return previous;
    const first=input[start],last=input[end-1],match=Object.freeze({start,end,first,last,row:true as const});matches.set(start,match);
    evidence.set(match,{table,input,start,end,valid:()=>input[start]===first&&input[end-1]===last});return match;
  }});
- tables.add(table);unanalysed.add(table);work.set(table,Object.freeze({basis:"original-partition",setupUnitReads:10+a.maxPointReads+cuts.perStart+b.maxPointReads+2*continuations.perStart,maxPointReads:1,maxValidationReads:2}));return table;
+ tables.add(table);unanalysed.add(table);if(localAfter)localResiduals.add(table);work.set(table,Object.freeze({basis:"original-partition",setupUnitReads:10+(c?.maxPointReads??0)+(localAfter?.perStart??0)+a.maxPointReads+cuts.perStart+b.maxPointReads+2*continuations.perStart,maxPointReads:1,maxValidationReads:2}));return table;
 }
 
 type GapIndex={input:readonly unknown[];matches:Map<number,VocabularyMatch<any,true>>};

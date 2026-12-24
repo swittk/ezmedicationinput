@@ -1698,6 +1698,13 @@ function formatCanonicalBaseNative(
   }
   if (eventQualification) administrationTimingNote = administrationTimingNote
     ? joinGeneratedClauses([administrationTimingNote, eventQualification]) : eventQualification;
+  const attached = displayClause.instructionGraph?.opaqueSpans?.filter(x=>x.administrationModifier);
+  if (attached?.length) {
+    const graph=displayClause.instructionGraph!;
+    displayClause={...displayClause,
+      leftovers:displayClause.leftovers.filter(x=>!attached.some(y=>x.start===y.start&&x.end===y.end)),
+      instructionGraph:{...graph,opaqueSpans:graph.opaqueSpans!.filter(x=>!x.administrationModifier)}};
+  }
   let rendered = formatNativeCanonicalClause(displayClause, style, env.localization, options,
     style === "long" ? authoredPrimary : undefined, primaryDirections, sharedCountAlreadyDisplayed,
     administrationTimingNote, displayedWarnings);
@@ -1736,6 +1743,7 @@ function formatCanonicalBaseNative(
     if (deferredDirections) deferredDirections.text = directions;
     else rendered = words.withAuthoredDirections(rendered.replace(/\.\s*$/u, ""), directions);
   }
+  if(attached?.length) rendered = rendered.replace(/[.。]\s*$/u,"")+ attached.map(x=>(x.administrationModifier==="comma"?", ":" ")+x.text).join("");
   return rendered;
 }
 export function formatCanonicalAdministration(
@@ -2288,7 +2296,11 @@ export function formatCanonicalCourse(
     if(style==="long"&&!customFormatter&&options?.separator===undefined&&source){
       for(let i=0;i<step.administrations.length;i++){
         const m=step.administrations[i],g=m.syntax?.instructionGraph,r=g?.opaqueSpans;
-        if(m.choice||g?.sourceText!==source||g.actions.length||r?.length!==1)continue;
+        if(m.choice||!g||g.actions.length||r?.length!==1)continue;
+        // Selected members carry local text at original offsets. Discontinuous
+        // excerpts do not prove a sentence stop between two independent rows.
+        if(g.sourceText!==source&&(g.sourceParts?.length||g.sourceOffset===undefined||
+          g.sourceOffset!==r[0].start||g.sourceText!==r[0].text))continue;
         const part=r[0];if(part.text!==m.text||source.slice(part.start,part.end)!==part.text)continue;
         let a=part.start-1,b=part.end;
         while(a>=0&&/\s/u.test(source[a]))a--;while(b<source.length&&/\s/u.test(source[b]))b++;

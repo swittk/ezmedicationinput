@@ -7,13 +7,17 @@ import {proofOrder, Rank, RankInput, RankWork} from "./kernel/proof-order";
 import { compileRegions,genuineRegion,type Region,type RegionTest } from "./region";
 export {sourceRegion} from "./region";
 import { verifyMappedReading } from "./lexical-reading";
-import { checkUncoveredSchema,isVocabulary, verifyVocabulary,opaqueCoverageSource } from "./vocabulary";
+import { checkUncoveredSchema,isVocabulary, verifyVocabulary,opaqueCoverageSource,independentOpaqueSource } from "./vocabulary";
 import { shapes,sourceAtoms } from "./shape";
 /** The generic composition kernel knows only ports, registered deductions, token
  * intervals and native witness identity. It cannot establish a clinical owner.
  * A port's semantic key names exactly the information its successors observe.
  * Include original owner/occurrence objects in a compound key when identity
  * matters; identical text, coding or source offsets are not an owner key. */
+// A registered output may preserve the original interval without interpreting
+// it. Its span is missing coverage once, irrespective of child proof count.
+const retainedOnly=new WeakSet<object>();
+export function uninterpretedInterval<P extends object>(port:P):P{retainedOnly.add(port);return port;}
 const unresolvedOpeners=new WeakMap<object,true|WeakSet<object>>();
 /** Declare the lexical head of a genuine still-open constituent. A source
  * interval containing such a head cannot be offered as a wholly uncoded,
@@ -332,7 +336,7 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
       const result:ResultNode<Any>=realize?{done:false,value:undefined,run:()=>{metrics.realizationCalls++;return realize(facet);},
         left:select==="right"||select==="none"?undefined:left?.result,right:select==="left"||select==="none"?undefined:right?.result}:{done:true,value:facet};
       // Observations add evidence over an existing interval; never charge its coverage twice.
-      const missing=proof.kind==="lexical"?(opaqueCoverageSource(shape?.lexical)?end-start:0):(left?.fact.unanalysed??0)+(right&&right.fact.start===left?.fact.end?(right.fact.unanalysed??0):0);
+      const missing=retainedOnly.has(p)?end-start:proof.kind==="lexical"?(opaqueCoverageSource(shape?.lexical)?end-start:0):(left?.fact.unanalysed??0)+(right&&right.fact.start===left?.fact.end?(right.fact.unanalysed??0):0);
       const arm:Support<Any>={score,proof,get value(){return readResult(result);}};
       const supports=old?.fact.supports as Support<Any>[]|undefined??[];
       supports.push(arm);
@@ -361,7 +365,7 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
     const verifyInput=verify?lexicalInputVerifier(lexical,tokenCount,sourceTokens,sourceContext,sourceContextsByIssuer):undefined;
     for(const e of entries) {
       const shape=verifyInput?verifyInput(e):shapes.get(e.port);
-      if(blocked&&opaqueCoverageSource(shape?.lexical)&&blocked[e.end]!==blocked[e.start])continue;
+      if(blocked&&independentOpaqueSource(shape?.lexical)&&blocked[e.end]!==blocked[e.start])continue;
       seeded?.add(e.port);if(pairEntrances.has(e.port))hasPhysicalNomination=true;
       if(boxProviders.has(e.port)&&e.vocabularyMatch){const row=(e.vocabularyMatch as {row:object}).row;if(row&&typeof row==="object")append(boxesObserved,e.port,{start:e.start,end:e.end,row});}
       metrics.lexicalOffers++;const state=offer(e.port,e.start,e.end,e.value,e.score,{kind:"lexical",source:e.source,...(e.vocabularyMatch?{vocabularyMatch:e.vocabularyMatch}:isVocabulary(shape?.lexical)?{vocabularyMatch:e.source}:{}),...(e.producer?{producer:e.producer}:{})},{local:"0"+id(e.port.id),preference:e.preference},e.selectedResult?()=>e.selectedResult!.value:undefined);

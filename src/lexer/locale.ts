@@ -56,6 +56,7 @@ export interface PeriodMultiplierTerm {readonly words:readonly string[];readonly
  /** An idiomatic closed recurrent position, as opposed to an open unit selector. */
  readonly position?:{readonly when:EventTiming;readonly unit:FhirPeriodUnit}}
 export interface MedicationLexerLocalePack {
+  readonly nonclinicalClosings?:readonly string[];
   treatmentCycle?:TreatmentCycleLexicon;
   readonly periodMultipliers?:readonly PeriodMultiplierTerm[];
   /** Original distributive-period words which may remain separate tokens in mixed-language text. */
@@ -122,6 +123,7 @@ function installLexer(pack:MedicationLexerLocalePack,replacing:boolean):void {
   const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
   const scriptBoundary = "scriptBoundary" in pack ? pack.scriptBoundary : previous?.scriptBoundary;
   LOCALE_PACKS.set(locale, { ...pack, locale, scriptBoundary,
+    nonclinicalClosings:"nonclinicalClosings" in pack?pack.nonclinicalClosings:previous?.nonclinicalClosings,
     treatmentCycle:"treatmentCycle" in pack?pack.treatmentCycle:previous?.treatmentCycle,
     distributivePeriodForms:"distributivePeriodForms" in pack?pack.distributivePeriodForms:previous?.distributivePeriodForms,
     periodMultipliers:"periodMultipliers" in pack?pack.periodMultipliers:previous?.periodMultipliers,
@@ -217,6 +219,7 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 // terminologies. Both packs license the same original terms; external packs
 // retain their own declared vocabulary.
 const originalDistributiveForms=THAI_PHRASES.filter(r=>r.distributivePeriod).map(r=>r.parts);
+const stockClosings=["thanks","thank you","please","many thanks","ขอบคุณ","ขอบคุณครับ","ขอบคุณค่ะ"] as const;
 const stockCycle:TreatmentCycleLexicon={perDomain:[["per"],["in","each"],["ต่อ"],["ใน","แต่ละ"]],strictExcess:[["more","than"],["longer","than"],["เกิน"]],dayHeads:[
  ...[["cycle","day"],["cycle","days"],["on","cycle","day"],["on","cycle","days"],["วัน","ที่","ของ","รอบ"]].map(words=>({words,self:true})),
  ...[["on","day"],["on","days"],["วัน","ที่"],["ใช้","ใน","วัน","ที่"]].map(words=>({words,self:false})),
@@ -231,7 +234,7 @@ const stockCycle:TreatmentCycleLexicon={perDomain:[["per"],["in","each"],["ต�
  countIntroducers:[["รวม"],["จำนวน"]],selfReference:[["this","schedule"],["this","regimen"],["this","course"],["แผนการ","ใช้","ยา","นี้"]],
  inclusiveCountTails:[["total"],["total",",","including","the","first","cycle"],["นับ","รวม","รอบ","แรก"]]};
 registerMedicationLexerLocalePack({
-  locale: "en",treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:[
+  locale: "en",nonclinicalClosings:stockClosings,treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:[
     ...lexicalSource.alternateIntervalQuantities.map(w=>({words:[w],scope:"governed" as const,multiplier:2})),
     ...lexicalSource.alternateIntervalLeads.map(w=>({words:[w],scope:"standalone" as const,multiplier:2}))
   ], monthlyCalendar:{
@@ -241,7 +244,7 @@ registerMedicationLexerLocalePack({
 });
 
 registerMedicationLexerLocalePack({
-  locale: "th",treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:lexicalSource.alternateEventCadences
+  locale: "th",nonclinicalClosings:stockClosings,treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:lexicalSource.alternateEventCadences
     .filter(r=>lexicalSource.everyIntervalTokens.indexOf(r.parts[0])<0).map(r=>({words:r.parts,scope:"standalone",
       multiplier:r.period,position:{when:EventTiming[r.when as keyof typeof EventTiming],unit:r.periodUnit as FhirPeriodUnit}})),monthlyCalendar:{
     dayHeads:[["วัน","ที่"],["วันที่"]],monthFrames:[["ของ","ทุกเดือน"],["ทุกเดือน"],["ของ","แต่ละ","เดือน"]],

@@ -1,3 +1,5 @@
+import {unresolvedWording} from "../program/residual";
+import {unclassifiedWords} from "../nominal/source";
 import {is} from "../../kernel";
 import {slot} from "../../bounded";
 import {observedFinding,measuredConditional} from "../indication/observation-ports";
@@ -28,6 +30,11 @@ export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>(
  * authenticated original predicate occurrence. Code, wording, span and
  * observation payload can be recovered only from the selected daughters. */
 function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<FindingFacet,Finding>>) {return [
+  // A genuine conditional governor with an unclassified complement remains
+  // attached to its original administration but never licenses a predicate.
+  deriveBinary({id:"directive-scope.unresolved-conditional-wording",left:conditionLeadPort,right:unclassifiedWords,out:unresolvedWording,
+    assign:{},selectedInputs:"both",realize:(_f,l,r)=>({review:"adjacent" as const,range:{start:l.value.range.start,end:r.value.range.end},
+      tokens:{start:l.start,end:r.end}})}),
   deriveBinary({id:"indication.observed-condition",left:conditionLeadPort,right:observedFinding,out:measuredConditional,
     leftRequires:[is(slot(conditionLeadPort,"relation"),AdviceRelation.If),is(slot(conditionLeadPort,"restrictive"),false)],
     assign:{},selectedInputs:"both",realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},conditional:true as const,finding:r.value})}),

@@ -16,9 +16,17 @@ export function projectProgram(context: CompositionSourceContext, selected: Cons
       ...(uncoded&&tokens.length?{uncodedSourceRanges:[{start:tokens[0].sourceStart,end:tokens[tokens.length-1].sourceEnd}]}:{}),
       consumedTokenIndices: uncoded?[]:tokens.map(token=>token.index), evidence: [], score: selected.score };
   }
-  const {members,links} = selected.value;
+  const {members,links,residual} = selected.value;
   if (members.length === 1 && !links.length && !members[0].choice && !members[0].phase)
-    return carrier(members[0].synsem, selected.start, selected.end, "clause-sign",!!members[0].uncoded);
+    {
+      const s=members[0].synsem;
+      const sign=carrier(residual?.review?{...s,valence:{...s.valence,unresolvedAdministrationScope:residual.review}}:s,selected.start,selected.end,"clause-sign",!!members[0].uncoded);
+      if(residual){
+        sign.uncodedSourceRanges=[residual.range];
+        sign.consumedTokenIndices=sign.tokens.filter((_,i)=>i+selected.start<residual.tokens.start||i+selected.start>=residual.tokens.end).map(t=>t.index);
+      }
+      return sign;
+    }
   const output: HpsgUtteranceMember[] = [];
   const tokens = context.tokens;
   // Alternatives may share source tokens. Each member retains its own receipt.

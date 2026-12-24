@@ -1,0 +1,35 @@
+import {describe,expect,it} from "vitest";
+import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,nextDueDoses,calculateTotalUnits} from "../../src";
+const opt={orderedAt:"2027-01-04T00:00Z",from:"2027-01-04T00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:4};
+function wires(text:string,locale:"en"|"th"="en"){const p=parseSig(text,{locale});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)];}
+function views(text:string,check:(w:any)=>void){for(const raw of wires(text)){
+ const d=JSON.parse(JSON.stringify(raw)); check(d);
+ for(const locale of ["en","th"] as const) for(const w of wires(formatSig(d,"long",{locale,realizationMode:"normalized"}),locale))check(w);
+}}
+function retained(w:any,value:number,frequency:number,wording:string,review:boolean){
+ const medicines=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+ expect(medicines).toHaveLength(1);const m=medicines[0];expect(m.amounts![0].quantity.value).toBe(value);
+ expect(m.syntax?.instructionGraph?.opaqueSpans?.some(s=>s.text.toLowerCase()===wording.toLowerCase())).toBe(true);
+ if(review){expect(m.schedule).toBeUndefined();expect(m.provisionalSchedule?.recurrence?.frequency).toBe(frequency);expect(nextDueDoses(w,opt)).toEqual([]);expect(()=>calculateTotalUnits({...opt,dosage:w})).toThrow();}
+ else {expect(m.schedule?.recurrence?.frequency).toBe(frequency);expect(calculateTotalUnits({...opt,dosage:w}).totalUnits).toBe(value*frequency*2);}
+}
+describe("local residual remains attached without a second parse",()=>{
+ it.each(["Take 1 tablet twice daily thanks","Take 1 tablet twice daily. Thanks.","Take 1 tablet twice daily, thanks"])("registered nonclinical closing preserves execution and exact residual: %s",t=>views(t,w=>retained(w,1,2,"thanks",false)));
+ it.each([
+ ["Take 1 tablet twice daily glorp",1,2,"glorp"],
+ ["Take 1 tablet twice daily if blorz",1,2,"if blorz"],
+ ["Take 1 tablet twice daily, hold if blorz",1,2,"hold if blorz"],
+ ["Take 1 tablet twice daily, maximum when blorz",1,2,"maximum when blorz"],
+ ["5 ml tid, shake well before use, discard after 14 days",5,3,"shake well before use, discard after 14 days"]
+ ] as const)("preserves original facts but no visit while local scope is unresolved: %s",(text,v,k,s)=>views(text,w=>retained(w,v,k,s,true)));
+ it("normalizes current amount, not stale wording, without losing the local qualifier",()=>{
+ const p=parseSig("Take 1 tablet twice daily, hold if blorz"),d=JSON.parse(JSON.stringify(p.fhir));d[0].doseAndRate[0].doseQuantity.value=3;
+ for(const l of ["en","th"] as const)for(const w of wires(formatSig(d,"long",{locale:l,realizationMode:"normalized"}),l))retained(w,3,2,"hold if blorz",true);
+ });
+ it("complete clinical readings outrank any opaque closing over the same original interval",()=>{
+ views("Take 1 tablet twice daily, take 2 tablets at noon",w=>{
+ const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(m.map(a=>a.amounts?.[0]?.quantity.value)).toEqual([1,2]);expect(calculateTotalUnits({...opt,dosage:w}).totalUnits).toBe(8);
+ });
+ });
+ it.each(["If blorz take 2 tablets","Do not (blorz. Take 5 tablets at noon.","Either. Take 2 tablets at noon.","Take 3 tablets. Or blorz."])("does not elevate an interior medication under an unresolved original owner: %s",s=>expect(nextDueDoses(parseSig(s).fhir,opt)).toEqual([]));
+});

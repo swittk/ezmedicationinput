@@ -1,3 +1,4 @@
+import {residualCompletionGrammar} from "./grammar/program/residual";
 import {phaseReferenceGrammar} from "./grammar/temporal/phase-reference";
 import {uncodedSentenceGrammar} from "./grammar/program/opaque";
 import {measurementGrammar} from "./grammar/quantity/measurement";
@@ -31,7 +32,7 @@ export type {GrammarFamily} from "./family";
 
 // One installed grammar. A family without a proven composition contract
 // remains uninstalled; it is never tried as a fallback on unsupported input.
-export const families: readonly GrammarFamily[] = [magnitudeGrammar,measurementGrammar,measuredActionGrammar,certifiedAnatomyGrammar,dimensionalGrammar,certifiedAbsoluteDates,certifiedCalendarExceptions,certifiedTemporalGrammar,certifiedTreatmentCycles,certifiedMonthlyGrammar,certifiedWeeklyGrammar,phaseReferenceGrammar,certifiedTimeLists,unitGrammar,certifiedMealVectorGrammar,certifiedDivisionGrammar,certifiedDirectiveGrammar,indicationGrammar,connectiveGrammar,finiteCareSequence,certifiedProductGrammar,certifiedCoordinationGrammar,uncodedSentenceGrammar,completionGrammar];
+export const families: readonly GrammarFamily[] = [magnitudeGrammar,measurementGrammar,measuredActionGrammar,certifiedAnatomyGrammar,dimensionalGrammar,certifiedAbsoluteDates,certifiedCalendarExceptions,certifiedTemporalGrammar,certifiedTreatmentCycles,certifiedMonthlyGrammar,certifiedWeeklyGrammar,phaseReferenceGrammar,certifiedTimeLists,unitGrammar,certifiedMealVectorGrammar,certifiedDivisionGrammar,certifiedDirectiveGrammar,indicationGrammar,connectiveGrammar,finiteCareSequence,certifiedProductGrammar,certifiedCoordinationGrammar,uncodedSentenceGrammar,residualCompletionGrammar,completionGrammar];
 /** The report and the live cache specialize the same original declarations. */
 export function configuredFamily(f:GrammarFamily,options:ParseOptions):GrammarFamily {
   const c=f.configured;

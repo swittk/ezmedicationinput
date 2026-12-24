@@ -463,6 +463,7 @@ function appendGraphSourceSpans(
       { url: "text", valueString: span.text }
     ];
     for (const tokenIndex of span.tokenIndices ?? []) fields.push({ url: "tokenIndex", valueInteger: tokenIndex });
+    if (url === "opaque" && span.administrationModifier) add(fields, valueCode("administrationModifier", span.administrationModifier));
     if (span.coordination) add(fields, valueCode("coordination", span.coordination));
     if (url === "connector" && span.coordination === "conjunction" && span.cadenceActivityArgumentIndex !== undefined)
       add(fields, valueInteger("cadenceActivityArgumentIndex", span.cadenceActivityArgumentIndex));
@@ -1423,6 +1424,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalInstructionCon
   let start: FhirExtension | undefined, end: FhirExtension | undefined, text: FhirExtension | undefined;
   let sourceExtensions: FhirExtension[] | undefined;
   let tokens: number[] | undefined;
+  let administrationModifier: CanonicalSourceSpan["administrationModifier"];
   let coordination: CanonicalSourceSpan["coordination"];
   let left: FhirExtension | undefined, right: FhirExtension | undefined, explicit: FhirExtension | undefined;
   let owner: FhirExtension | undefined, row: FhirExtension | undefined, activity: FhirExtension | undefined;
@@ -1432,6 +1434,9 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalInstructionCon
       case "start": start ??= field; valueKey = "valueInteger"; break;
       case "end": end ??= field; valueKey = "valueInteger"; break;
       case "text": text ??= field; valueKey = "valueString"; break;
+      case "administrationModifier":
+        if (extension.url==="opaque" && (field.valueCode==="adjacent"||field.valueCode==="comma")) { administrationModifier=field.valueCode; valueKey="valueCode"; }
+        break;
       case "tokenIndex":
         if (field.valueInteger !== undefined) (tokens ??= []).push(field.valueInteger);
         valueKey = "valueInteger";
@@ -1454,6 +1459,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalInstructionCon
   if (start?.valueInteger === undefined || end?.valueInteger === undefined || text?.valueString === undefined)
     return undefined;
   const span: CanonicalInstructionConnector = { start: start.valueInteger, end: end.valueInteger, text: text.valueString };
+  if (administrationModifier) span.administrationModifier = administrationModifier;
   if (tokens) span.tokenIndices = tokens;
   if (coordination) span.coordination = coordination;
   // A partial or unrelated extension is retained data, not half an edge.
