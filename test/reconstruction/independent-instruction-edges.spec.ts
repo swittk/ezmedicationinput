@@ -50,3 +50,22 @@ it.each([";","."])("distinguishes the explicit second guarded administration aft
   }
  }
 });
+
+it.each([
+ ["Do not use 1 drop in the right eye every morning on Wednesday, call the clinic if dizzy.","if","call"],
+ ["Do not use 1 drop in the right eye every morning on Wednesday, call the clinic unless dizzy.","unless","call"],
+ ["Do not use 1 drop in the right eye every morning on Wednesday if dizzy, call the clinic.","if","use"],
+] as const)("retains the originally qualified finite operand of a detached instruction, but never a new administration: %s",(source,relation,owner)=>{
+ for(const text of [source,"Take 2 tablets at noon. "+source]){
+  const n=text===source?0:2;
+  for(const raw of wires(text))for(const src of [raw,...(["en","th"] as const).flatMap(l=>wires(formatSig(raw,"long",{locale:l,realizationMode:"normalized"}),l))]){
+   const rows=importCanonicalCourse(src).stages.flatMap(s=>s.administrations),graphs=rows.flatMap(m=>m.syntax?.instructionGraph?[m.syntax.instructionGraph]:[]);
+   const actions=graphs.flatMap(g=>g.actions);
+   expect(actions.map(a=>[a.predicate.lemma,a.polarity])).toEqual([["use","negate"],["call",undefined]]);
+   expect(actions[0].args).toEqual(expect.arrayContaining([expect.objectContaining({role:"amount",quantity:expect.objectContaining({value:1})}),expect.objectContaining({role:"site",coding:expect.objectContaining({code:"1290032005"})}),expect.objectContaining({role:"time",normalized:"MORN"}),expect.objectContaining({role:"time",normalized:"wed"})]));
+   expect(graphs.flatMap(g=>g.relations?.filter(e=>e.condition).map(e=>[e.kind,g.actions[e.toActionIndex!].predicate.lemma,e.condition?.coding?.code])??[])).toEqual([[relation,owner,"404640003"]]);
+   const drugs=rows.filter(r=>r.amounts?.length);expect(drugs.map(r=>r.amounts![0].quantity.value)).toEqual(n?[2]:[]);if(n)expect(drugs[0].predicate).toBeUndefined();
+   expect(calculateTotalUnits({...args,dosage:src}).totalUnits).toBe(n*7);expect(nextDueDoses(src,args).map(v=>v.slice(11,16))).toEqual(Array(n?7:0).fill("12:00"));
+  }
+ }
+});

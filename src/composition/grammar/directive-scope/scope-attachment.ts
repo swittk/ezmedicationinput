@@ -18,10 +18,10 @@ import {appendAtPhase} from "../program/sequence";
 import {punctuationPort} from "../program/terminal";
 
 type Member=CompositionMember;
-export type ScopeRole="medication"|"instruction"|"unmeasured-treatment"|"dose-reference"|"subset-reference"|"implicit-dose-reference";
+export type ScopeRole="medication"|"instruction"|"care"|"unmeasured-treatment"|"dose-reference"|"subset-reference"|"implicit-dose-reference";
 type Role=ScopeRole;
 type Facet={role:Role};
-const completeRoles=["medication","instruction","unmeasured-treatment","dose-reference","subset-reference"] as const;
+const completeRoles=["medication","instruction","care","unmeasured-treatment","dose-reference","subset-reference"] as const;
 const roleDomain=oneOf(...completeRoles,"implicit-dose-reference");
 const subject=boundedPort<Facet,Member>("directive-scope.eligible-owner",{role:roleDomain}),
  scopedSubject=boundedPort<Facet,Member>("directive-scope.consequent",{role:roleDomain}),
@@ -34,7 +34,7 @@ export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role,reading
   return deriveUnary({id:"directive-scope.offer/"+p.id,input:p,out:subject,assign:{role:literal(role)},selectedInputs:"left",realize:(_f,x)=>reading?reading(x.value):x.value});
 }
 export function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role,fronted=false):Governed {
-  const result=role!=="instruction" && role!=="dose-reference" && role!=="subset-reference"?selectedClinicalCondition(m,g):withInstructionGuard(m,g);
+  const result=role==="medication" || role==="unmeasured-treatment"?selectedClinicalCondition(m,g):withInstructionGuard(m,g);
   return {...result,...(fronted&&role==="medication"&&m.administration?.owner?{frontedMedicationGuard:g}:{}),governingGuard:g,key:[...keyParts(result.key),g],sourceRange:{
     start:Math.min(m.sourceRange.start,g.sourceStart),end:Math.max(m.sourceRange.end,g.sourceEnd)}};
 }
@@ -43,7 +43,8 @@ const truth=oneOf(false,true);
 export const localGuard=boundedPort<{clinical:boolean},HpsgInstructionConditionDaughter>("directive-scope.local-qualifier",{clinical:truth});
 const receivableGuard=boundedPort<{clinical:boolean},HpsgInstructionConditionDaughter>("directive-scope.postposable-predicate",{clinical:truth});
 const lead=boundedPort<{overt:boolean;clinical:boolean},HpsgInstructionConditionDaughter>("directive-scope.introduced-predicate",{overt:truth,clinical:truth});
-const qualifiedAdvice=boundedPort<{},CompositionMember>("directive-scope.context-qualified-instruction",{});
+const adviceRoles=["instruction","care"] as const;
+const qualifiedAdvice=boundedPort<{role:typeof adviceRoles[number]},CompositionMember>("directive-scope.context-qualified-instruction",{role:oneOf(...adviceRoles)});
 /** A genuine guard refines only the adjacent subject which exposed it.
  * A caller may preserve an original agreement feature, but cannot supply
  * another predicate scanner, move the guard or inspect another reading. */
@@ -91,12 +92,12 @@ export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRa
  // An authored contextual predicate (e.g. "if affected") can scope a
  // genuine instruction. No diagnosis, medication eligibility or opposite
  // ELSE branch may be produced by that non-evaluable observation.
- ...guardAttachments(scopedSubject,qualifiedAdvice,()=>({}),(_f,m,g)=>realizeScope(m,g,"instruction"),"directive-scope.context-advice",false,[is(slot(scopedSubject,"role"),"instruction")]),
- offerInstruction(qualifiedAdvice),publishMember(qualifiedAdvice),
+ ...guardAttachments(scopedSubject,qualifiedAdvice,side=>({role:side("role")}),(f,m,g)=>realizeScope(m,g,f.role),"directive-scope.context-advice",false,[isOneOf(slot(scopedSubject,"role"),...adviceRoles)]),
+ offerInstruction(qualifiedAdvice,undefined,fromLeft("role")),publishMember(qualifiedAdvice),
  // A guard refines the admitted subject. Guarding a measured prescription
  // does not turn it into a warning; guarding a warning does not make it a dose.
- offerInstruction(qualified,[is(slot(qualified,"role"),"instruction")]),
- publishMember(qualified,[isOneOf(slot(qualified,"role"),"instruction","unmeasured-treatment")]),
+ offerInstruction(qualified,[isOneOf(slot(qualified,"role"),...adviceRoles)],fromLeft("role")),
+ publishMember(qualified,[isOneOf(slot(qualified,"role"),...adviceRoles,"unmeasured-treatment")]),
  publishMeasuredMember(qualified,literal(true),[is(slot(qualified,"role"),"medication")])
 ];
 
@@ -114,9 +115,9 @@ function oppositeRules(lexical:Port<{},Source>,consequent:Port<{}, {readonly ran
  // The anaphoric medication in bare “otherwise hold” is the prior governed
  // prescription itself. Unrelated advice cannot donate a drug. A complete
  // independent care or medication consequent needs no dose reference.
- const pairs: Array<readonly [PriorRole,Role]>=[["unconditioned","instruction"]];
- for(const prior of ["instruction","medication","unmeasured-treatment"] as const){
-  for(const next of ["instruction","medication","unmeasured-treatment"] as const)pairs.push([prior,next]);
+ const pairs: Array<readonly [PriorRole,Role]>=[["unconditioned","care"],["unconditioned","instruction"]];
+ for(const prior of [...adviceRoles,"medication","unmeasured-treatment"] as const){
+  for(const next of [...adviceRoles,"medication","unmeasured-treatment"] as const)pairs.push([prior,next]);
   if(prior==="medication")pairs.push([prior,"dose-reference"],[prior,"implicit-dose-reference"]);
  }
  return [
@@ -124,7 +125,7 @@ function oppositeRules(lexical:Port<{},Source>,consequent:Port<{}, {readonly ran
   deriveBinary({id:"directive-scope.delimited-alternative",left:lexical,right:punctuationPort,out:ready,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{overt:literal(false)},selectedInputs:"both",realize:(_f,c,p)=>{
    const source=c.value,range={start:source.range.start,end:p.value.sourceEnd};return {...source,last:p.value,range,text:source.input.slice(range.start,range.end)};}}),
   deriveBinary({id:"directive-scope.introduced-alternative",left:ready,right:consequent,out:ready,leftRequires:[is(slot(ready,"overt"),false)],assign:{overt:literal(true)},selectedInputs:"left",realize:(_f,c)=>c.value}),
-  deriveUnary({id:"directive-scope.known-alternative-antecedent",input:qualified,out:prior,requires:[isOneOf(slot(qualified,"role"),"medication","instruction","unmeasured-treatment")],assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,a)=>({program:selectedMember(a),guard:a.value.governingGuard})}),
+  deriveUnary({id:"directive-scope.known-alternative-antecedent",input:qualified,out:prior,requires:[isOneOf(slot(qualified,"role"),"medication",...adviceRoles,"unmeasured-treatment")],assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,a)=>({program:selectedMember(a),guard:a.value.governingGuard})}),
   // A complete unqualified prescription can retain an explicitly marked
   // nondosing alternative. Its missing condition stays missing: the cue
   // cannot qualify a new drug, unfilled Hold, or the original prescription.

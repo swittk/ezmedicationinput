@@ -21,8 +21,8 @@ import {appendAtPhase} from "../program/sequence";
 /** The two original completed daughters have different, explicit roles. A
  * bare verb may share an operator elsewhere; it is never a positive dose
  * witness here. A signed or guarded instruction remains its own member. */
-type Eligibility="care"|"treatment"|"other";
-const eligibility=oneOf("care","treatment","other");
+type Eligibility="care"|"instruction"|"treatment"|"other";
+const eligibility=oneOf("care","instruction","treatment","other");
 const roles=oneOf("instruction","treatment");
 type Role="instruction"|"treatment";type Evidence={eligibility:Eligibility;tail:"group"|"nonpositive"};
 const shape={eligibility,tail:oneOf("group","nonpositive")};type Entry=Evidence&{role:Role;opposite:Role};
@@ -31,8 +31,8 @@ const first=boundedPort<Evidence&{opposite:Role},CompositionProgram>("procedure.
 const marked=boundedPort<Evidence&{opposite:Role;separate:boolean},{l:CompositionProgram;op:ControlMarker;span:SelectedTokenSpan;careFirst:boolean}>("procedure.requires-event",{opposite:roles,separate:oneOf(false,true),...shape});
 /** Only a family which has completed an original local instruction may
  * offer it. The word 'not' or absence of a dose are not capabilities. */
-export function offerInstruction<I extends object>(p:Port<I,CompositionMember>,requires?:MemberRequirements<I>,positiveCare=false){return deriveUnary({
- id:"procedure.event/"+p.id,input:p,out:operand,requires,assign:{role:literal("instruction"),opposite:literal("treatment"),eligibility:literal(positiveCare?"care":"other"),tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,m)=>selectedMember(m)});}
+export function offerInstruction<I extends object>(p:Port<I,CompositionMember>,requires?:MemberRequirements<I>,careEligibility:boolean|ReturnType<typeof fromLeft>=false){return deriveUnary({
+ id:"procedure.event/"+p.id,input:p,out:operand,requires,assign:{role:literal("instruction"),opposite:literal("treatment"),eligibility:typeof careEligibility==="boolean"?literal(careEligibility?"care":"instruction"):careEligibility,tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,m)=>selectedMember(m)});}
 /** A positively authored medication lacking an Amount is a treatment, not
  * an executable prescription and not zero-unit care. */
 export function offerUnmeasuredTreatment<I extends object>(p:Port<I,CompositionMember>){return deriveUnary({
@@ -62,10 +62,11 @@ function result(l:CompositionProgram,r:CompositionProgram,op:ControlMarker,span:
 const antecedent=boundedPort<{}, {prior:CompositionProgram;span:SelectedTokenSpan}>("procedure.original-sequence-antecedent",{});
 const subsequent=boundedPort<{}, {care:CompositionProgram;adverb:ControlMarker}>("procedure.subsequent-local-instruction",{});
 const careGroup=boundedPort<{},CompositionProgram>("procedure.positive-care-sequence",{});
-/** A comma can detach a *completed positive local care instruction*. It
- * is never an independent program boundary or a substitute for Then. The
- * anchored left exterior distinguishes already grounded treatment from care;
- * signed, conditional, unknown and undosed medication are not local care. */
+/** A comma can detach a completed, affirmatively finite care instruction;
+ * a condition on that instruction does not change its valence. The left
+ * operand may be a real treatment or a separately complete directive.
+ * Neither a signed right operand nor an undosed treatment is a positive
+ * care receipt. This never treats a bare comma as a sentence or as Then. */
 const detached=boundedPort<{}, {p:CompositionProgram;op:ControlMarker;span:SelectedTokenSpan}>("procedure.detached-local-adjunct",{});
 const parataxis=boundedPort<Evidence&{opposite:Role},CompositionProgram>("procedure.with-local-adjunct",{opposite:roles,...shape});
 // A terminal disposition is an actual unqualified expulsion predicate and
@@ -91,13 +92,13 @@ export const finiteCareSequence:GrammarFamily={lexicalPorts:[],phraseRules:[
   leftRequires:[is(slot(punctuationPort,"kind"),"comma")],rightRequires:[is(slot(operand,"eligibility"),"care")],assign:{},selectedInputs:"both",
   realize:(_f,p,m)=>({p:m.value,op:{kind:"boundary" as const,key:[p.value],sourceRange:{start:p.value.sourceStart,end:p.value.sourceEnd},listDelimiter:true as const},span:{start:p.start,end:p.end}})}),
  deriveBinary({id:"procedure.attach-local-adjunct",left:first,right:detached,out:parataxis,
-  leftRequires:[isOneOf(slot(first,"eligibility"),"treatment","care")],assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility"),tail:fromLeft("tail")},selectedInputs:"both",
-  realize:(f,l,r)=>{const {p,op,span}=r.value;return f.eligibility==="care"?joinCare(l.value,p,op,span):
+  leftRequires:[isOneOf(slot(first,"eligibility"),"treatment","care","instruction")],assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility"),tail:fromLeft("tail")},selectedInputs:"both",
+  realize:(f,l,r)=>{const {p,op,span}=r.value;return f.eligibility!=="treatment"?joinCare(l.value,p,op,span):
    appendAtPhase(l.value,p,{kind:"independent",implicit:true,sourceRange:op.sourceRange},op.key,false);}}),
  deriveUnary({id:"procedure.continue-local-adjuncts",input:parataxis,out:first,fromRegion:clinicalSourceRegion.prefix,
   assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility"),tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,m)=>m.value}),
  ...[true,false].map(care=>deriveUnary({id:"procedure.complete-local-adjuncts/"+(care?"care":"treatment"),input:parataxis,out:completeCourse,
-  requires:[is(slot(parataxis,"eligibility"),care?"care":"treatment")],assign:{tail:literal(care?"nonpositive":"group")},selectedInputs:"left",realize:(_f,m)=>m.value})),
+  requires:[care?isOneOf(slot(parataxis,"eligibility"),"care","instruction"):is(slot(parataxis,"eligibility"),"treatment")],assign:{tail:literal(care?"nonpositive":"group")},selectedInputs:"left",realize:(_f,m)=>m.value})),
  deriveUnary({id:"procedure.prescribed-term",input:positiveLocalTerm,out:operand,assign:{role:literal("treatment"),opposite:literal("instruction"),eligibility:literal("treatment"),tail:literal("group")},selectedInputs:"left",realize:(_f,m)=>m.value}),
  // A complete positive event may itself cover punctuation: a referenced
  // prescription or a care step with a truly dotted Unit and its instrument.

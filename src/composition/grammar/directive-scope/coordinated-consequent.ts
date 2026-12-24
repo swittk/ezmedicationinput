@@ -1,4 +1,4 @@
-import {boundedPort,deriveBinary,deriveUnary,slot,fromLeft} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,slot,fromLeft,fromRight,literal,oneOf} from "../../bounded";
 import {is,isOneOf,type Port,type RegisteredRule} from "../../kernel";
 import type {CompositionMember,CompositionProgram,ControlMarker,SelectedTokenSpan} from "../../domain";
 import {positiveCareMember} from "../action/certified-care";
@@ -14,14 +14,22 @@ type F={role:import("./scope-attachment").ScopeRole};
  * supply a medication recipient. Recursion is rooted at the genuine right
  * boundary; only the selected proof contains the care sequence. */
 export function coordinatedConsequents(atom:Port<F,CompositionMember>,group:Port<F,CompositionMember>):RegisteredRule[]{
- const tail=boundedPort<{},Step>("directive-scope.consequent-care-tail",{}),
-  rest=boundedPort<{}, {care:CompositionProgram;next?:Step}>("directive-scope.consequent-care-exterior",{});
+ const relation={kind:oneOf("and","then")};
+ type Link={kind:"and"|"then"};
+ const tail=boundedPort<Link,Step>("directive-scope.consequent-care-tail",relation),
+  rest=boundedPort<Link, {care:CompositionProgram;next?:Step}>("directive-scope.consequent-care-exterior",relation);
  const suffix={fromRegion:clinicalSourceRegion.suffix};
  return [
- deriveUnary({id:"directive-scope.terminal-care",input:positiveCareMember,out:rest,...suffix,assign:{},selectedInputs:"left",realize:(_f,m)=>({care:selectedMember(m)})}),
- deriveBinary({id:"directive-scope.next-care",left:positiveCareMember,right:tail,out:rest,...suffix,assign:{},selectedInputs:"both",realize:(_f,m,t)=>({care:selectedMember(m),next:t.value})}),
- deriveBinary({id:"directive-scope.additive-care",left:connectivePort,right:rest,out:tail,...suffix,leftRequires:[isOneOf(slot(connectivePort,"kind"),"and","then")],assign:{},selectedInputs:"both",realize:(_f,m,t)=>({...t.value,op:m.value,span:{start:m.start,end:m.end}})}),
+ deriveUnary({id:"directive-scope.terminal-care",input:positiveCareMember,out:rest,...suffix,assign:{kind:literal("and")},selectedInputs:"left",realize:(_f,m)=>({care:selectedMember(m)})}),
+ deriveBinary({id:"directive-scope.next-care",left:positiveCareMember,right:tail,out:rest,...suffix,assign:{kind:fromRight("kind")},selectedInputs:"both",realize:(_f,m,t)=>({care:selectedMember(m),next:t.value})}),
+ ...(["and","then"] as const).map(kind=>deriveBinary({id:kind==="and"?"directive-scope.additive-care":"directive-scope.sequential-care",left:connectivePort,right:rest,out:tail,...suffix,
+  leftRequires:[is(slot(connectivePort,"kind"),kind)],assign:{kind:kind==="and"?fromRight("kind"):literal("then")},selectedInputs:"both",realize:(_f,m,t)=>({...t.value,op:m.value,span:{start:m.start,end:m.end}})})),
  deriveBinary({id:"directive-scope.coordinated-consequent",left:atom,right:tail,out:group,...suffix,
-  leftRequires:[isOneOf(slot(atom,"role"),"instruction","dose-reference","subset-reference","implicit-dose-reference")],assign:{role:fromLeft("role")},selectedInputs:"both",
+  // A closed independently marked instruction keeps its local condition
+  // across additive coordination, not across an explicit next step.
+  // An unfilled reference or a positively finite care sequence may itself
+  // be the consequent selected by an outer genuine alternative.
+  leftRequires:[isOneOf(slot(atom,"role"),"instruction","care","dose-reference","subset-reference","implicit-dose-reference")],
+  excludes:{left:{role:"instruction"},right:{kind:"then"}},assign:{role:fromLeft("role")},selectedInputs:"both",
   realize:(_f,l,t)=>{let p=selectedMember(l);for(let v:Step|undefined=t.value;v;v=v.next)p=joinCare(p,v.care,v.op,v.span);return p.members[0];}})
  ];}
