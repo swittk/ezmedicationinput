@@ -3,7 +3,7 @@ import {is,requiresComplement} from "../../kernel";
 import type {CompositionProgram,CompositionMember,SelectedTokenSpan} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import {equalStructuredValues} from "../../../stable-structure";
-import type {ParseOptions} from "../../../types";
+import {AdviceArgumentRole as Role,type AdviceArgument,type ParseOptions} from "../../../types";
 import type {Token} from "../../../parser-state";
 import {lexInput as lexVocabulary} from "#stock/spellings";
 import {literalSpelling} from "../../lexical-spelling";
@@ -13,14 +13,39 @@ import {positiveLocalTerm,completeCourse} from "../program/completion";
 import {quantifiedCourseBound,type SelectedBound} from "../temporal/course-bounds";
 import type {Source} from "../action/terms";
 type Group={program:CompositionProgram;source:Source;same:boolean;span:SelectedTokenSpan};
-function sameMeasurement(a:CompositionMember,b:CompositionMember){
- const x=a.administration?.quantity,y=b.administration?.quantity;
- if(!x||!y||x.value!==y.value||x.unit!==y.unit||x.comparator!==y.comparator||x.allocation!==y.allocation||
-    !equalStructuredValues(x.range,y.range)||!equalStructuredValues(x.clinicalQuantity,y.clinicalQuantity))return false;
- const l=a.synsem,r=b.synsem,ls=l.valence.site,rs=r.valence.site;
- return a.selectedAction?.definition===b.selectedAction?.definition&&l.head.route?.code===r.head.route?.code&&
-    (!!ls===!!rs)&&(!ls||!!rs&&ls.text===rs.text&&equalStructuredValues(ls.coding,rs.coding)&&ls.distributive===rs.distributive&&
-    ls.administrationTargetCount===rs.administrationTargetCount&&equalStructuredValues(ls.restrictions,rs.restrictions));
+/** A printed one-administration heading asserts an identity; it cannot make
+ * clinically different original operands equal. Compare the selected drug,
+ * material, dose, route, site, safety scope and adjuncts. Only the original
+ * positional Time and its source coordinates may vary. The same constructor
+ * does not apply to an explicitly pooled allowance. */
+function argumentMeaning({span:_span,...arg}:AdviceArgument){return arg;}
+function administrationMeaning(m:CompositionMember){
+ const s=m.synsem,quantity=m.administration?.quantity;if(!quantity||m.uncoded||m.residual)return;
+ const {actionBinding:_binding,...dose}=quantity;
+ const {schedule,route,method}=s.head;
+ const {sourceRange:_r,sourceRanges:_rs,...routeMeaning}=route??{};
+ const {sourceRanges:_timeRanges,when:_when,timeOfDay:_clocks,dayOfWeek:_weekdays,calendarEvents:_dates,
+   offset:_offset,offsetMin:_low,offsetMax:_high,...nonpositionalTime}=schedule??{};
+ const {nominalArgument,instructionActions,instructionDirectives:_directives,instructionOnlyActions,temporal:_selectedTime,site,prn,...otherValence}=s.valence;
+ // Another instruction is not the same single medicine. Comparing its time
+ // after erasing the main positions would lose the independent instruction.
+ if(instructionOnlyActions?.length||(instructionActions?.length??0)>1)return;
+ const {range:_siteRange,nominalRange:_nounRange,restatedAt:_restated,...target}=site??{};
+ const {clinicalAdjunct,...content}=s.cont;
+ const {localRanges:_ranges,evidence:_evidence,...clinical}=clinicalAdjunct??{};
+ const {sourceRange:_prnRange,authoredNeed:_need,observedFrequency, instructionArguments,...reason}=prn??{};
+ const f=instructionActions?.[0];
+ // Do not equate the original measurement of a preparation with an ordinary
+ // measured drug solely because the administered physical Amount matches.
+ const binding=quantity.actionBinding;
+ return {head:m.selectedAction?.definition,method:method?.verb,methodCoding:method?.coding,route:routeMeaning,target,
+  dose,product:m.selectedAction?.selectedQuantity?.productForm?argumentMeaning(m.selectedAction.selectedQuantity.productForm.argument):undefined,
+  nominal:nominalArgument?argumentMeaning(nominalArgument):undefined,preparation:binding?.preparation,
+  boundNominal:binding?.nominal?argumentMeaning(binding.nominal):undefined,
+  action:f&&{predicate:f.predicate,force:f.force,polarity:f.polarity,modality:f.modality,relation:f.relation,
+  args:f.args.filter(a=>a.role!==Role.Time).map(argumentMeaning)},nonpositionalTime,
+  prn:prn&&{...reason,observedFrequency:!!observedFrequency,instructionArguments:instructionArguments?.map(argumentMeaning)},
+  clinical,content,otherValence,nonlocal:s.nonlocal};
 }
 const boxedRegimens=boundedPort<{},CompositionProgram>("allowance.enclosed-regimens",{});
 const allowance=boundedPort<{},Group>("allowance.original-common-scope",{});
@@ -29,7 +54,8 @@ function publish(g:Group,b?:SelectedBound,endToken=g.span.end):CompositionProgra
  // The wire supports one allowance per member; never replace an existing
  // group's independent budget with an outer one. Keep the actual source of
  // an unrepresentable scope for review, not a fabricated or collapsed visit.
- if(g.program.members.some(m=>m.allowance||g.same&&!sameMeasurement(g.program.members[0],m))||
+ const first=g.same?administrationMeaning(g.program.members[0]):undefined;
+ if(g.program.members.some((m,i)=>m.allowance||g.same&&(!first||i>0&&!equalStructuredValues(first,administrationMeaning(m))))||
     b?.mode==="upper"&&b.q.high!==undefined){
    const members=g.program.members,sourceRange={start:g.source.range.start,end:b?.q.source.range.end??members[members.length-1].sourceRange.end};
    return {key:g.program.key,members:[{key:g.program.key,uncoded:true,sourceRange,tokenSpans:[{start:g.span.start,end:endToken}],
