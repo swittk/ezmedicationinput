@@ -2706,7 +2706,13 @@ export function selectThaiApplyLabel(
   const patch = unit === "patch" || args?.some(arg =>
     (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
       (arg.conceptId === "patch" || arg.conceptId === "transdermal-patch"));
-  return patch ? getMedicationInstructionAction("apply_patch")?.i18n?.th : undefined;
+  if (!patch) return undefined;
+  const specialized = getMedicationInstructionAction("apply_patch");
+  // This lexical synonym selects a route of its own. Do not introduce
+  // its competing route when the original Action already specifies another.
+  const route = args?.find(a => a.role === AdviceArgumentRole.Route);
+  return route && (!route.coding || routeCodeFromCodings([route.coding]) !== specialized?.methodRouteOverride)
+    ? undefined : specialized?.i18n?.th;
 }
 
 export function applyBodySiteNominalModifiersThai(

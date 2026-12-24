@@ -24,7 +24,10 @@ export const originalSigned=boundedPort<SignedValence,SignedAction>("directive-s
 function scopedReading(a:ClinicalAction,operator:object,start:number,shared:boolean,markerText?:string,modality?:AdviceModality):SignedAction {
   const input=a.head?.source.input,t=a.standingTime,need=a.indication;
   const args:AdviceArgument[]=a.frame.args.slice();
-  const route=a.explicitRouteDaughter,routeSpan=route?.sourceRange;
+  // Only an actually selected physical-form qualifier can contribute its
+  // route: a bare patch, method default or another member is not evidence.
+  const form=a.selectedQuantity?.formRoute;
+  const route=a.explicitRouteDaughter??(a.route===form?form:undefined),routeSpan=route?.sourceRange;
   if(input!==undefined&&route&&!route.productFormKey&&routeSpan){
     const text=input.slice(routeSpan.start,routeSpan.end);
     args.push({role:AdviceArgumentRole.Route,text,normalized:route.code,span:routeSpan,i18n:routeAdjunctLabels(route.code,text),

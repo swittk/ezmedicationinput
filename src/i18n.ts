@@ -2537,7 +2537,7 @@ function realizeAdviceFramesThai(frames: AdviceFrame[], attachment?: NonNullable
     return realizeSelectedInstructionAction(selected, "th", undefined, true, "adjunct");
   // A selected Manner modifies the same verb as its other selected arguments.
   // They are typed complements, not a grammatical AND-list of peers.
-  if (selected && (selected.predicate.realizer || selected.predicate.realizerConfig ||
+  if (selected && (selected.origin === "grammar" || selected.predicate.realizer || selected.predicate.realizerConfig ||
       selected.args.some(arg => arg.role === AdviceArgumentRole.Route ||
         arg.role === AdviceArgumentRole.Activity && arg.relation === AdviceRelation.Without) ||
       selected.args.some(arg => arg.role === AdviceArgumentRole.Manner) &&

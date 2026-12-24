@@ -178,3 +178,26 @@ it("keeps a timed warning on the original finite activity without scheduling or 
  expect(nextDueDosesDetailed(alone,q)).toEqual([]);
  expect(alone.stages.flatMap(x=>x.administrations).some(x=>x.amounts?.length)).toBe(false);
 });
+
+it("preserves a signed product's original measured form qualifier, amount and cadence independently of its neighboring prescription",()=>{
+ const med="Take 2 tablets at noon.";
+ for(const [direction,unit,value,route] of [
+  ["Do not apply 1 transdermal patch daily.","patch",1,"45890007"],
+  ["Do not apply 1 patch daily.","patch",1,undefined],
+  ["Do not apply 2 g daily.","g",2,undefined],
+  ["Do not apply 1 transdermal patch orally daily.","patch",1,"26643006"]
+ ] as const)for(const s of [direction,med+" "+direction,direction+" "+med])verify(s,c=>{
+  const rows=c.stages.flatMap(x=>x.administrations),f=rows.flatMap(x=>x.syntax?.instructionGraph?.actions??[]).filter(a=>a.polarity==="negate");
+  expect(f).toHaveLength(1);expect(f[0].predicate.codings?.some(x=>x.code==="738991002")).toBe(true);
+  expect(f[0].args.filter(a=>a.role==="amount").map(a=>a.quantity)).toEqual([expect.objectContaining({unit,value})]);
+  expect(f[0].args.filter(a=>a.role==="route").map(a=>a.coding?.code)).toEqual(route?[route]:[]);
+  expect(f[0].args.filter(a=>a.role==="time").map(a=>a.coding?.code)).toEqual(["QD"]);
+  expect(nextDueDosesDetailed(c,q).map(x=>x.time.slice(11,16))).toEqual(s===direction?[]:["12:00","12:00"]);
+  expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(s===direction?0:4);
+ });
+ for(const o of [{unitMap:{"transdermal patch":"g"}},{routeMap:{transdermal:"78421000"}}] as const){
+  const c=parseSig("Do not apply 1 transdermal patch daily.",o).meta.canonical.course!;
+  const f=c.stages.flatMap(x=>x.administrations).flatMap(a=>a.syntax?.instructionGraph?.actions??[]);
+  expect(f.find(a=>a.polarity==="negate")?.args.some(a=>a.role==="route"&&a.coding?.code==="45890007")).toBe(false);
+ }
+});
