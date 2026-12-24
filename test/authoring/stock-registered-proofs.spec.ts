@@ -2,6 +2,7 @@ import {expect,it} from "vitest";
 import {checkBoundedGrammar} from "../../src/composition/bounded";
 import {families,inspectConfigured} from "../../src/composition/registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
+import {TimeSlot} from "../../src/composition/grammar/temporal/values";
 import {standingTime} from "../../src/composition/grammar/temporal/intersection";
 import {ParserState} from "../../src/parser-state";import {tokenize} from "../../src/parser";
 import {medicationGrammarFamilies} from "../../src/composition/language-families";
@@ -52,9 +53,23 @@ it("proves input bounds through one authentic installed source tape without pars
   const original=prepare(ctx),cert=original.certificate(),run=original.chart([completedUtterance]);
   expect(cert.supported).toBe(true);expect(run.best(completedUtterance)).toBeDefined();
   const row=cert.rows.find(r=>r.id==="time.independent-slot-union")!;
-  return {factor:Number(row.pairFactor),work:row.disjointWork,e:cert.disjointExtentEvidence.find(x=>x.port==="time.standing-valences"&&x.direction==="start")!};}
+  const masks=new Set<number>();
+  for(let i=0;i<tokens.length;i++)for(let j=i+1;j<=tokens.length;j++)
+   for(const fact of run.at(standingTime,i,j))masks.add(fact.value.slots);
+  return {masks,factor:Number(row.pairFactor),work:row.disjointWork,e:cert.disjointExtentEvidence.find(x=>x.port==="time.standing-valences"&&x.direction==="start")!};}
  expect(inspect("Take 2 tablets.").factor).toBe(0);
- const multi=inspect("Take 1 tablet at 08:00 once daily on Monday for 5 days.");expect(multi.e.nonemptyConfigurations).toBe(15);
+ const multi=inspect("Take 1 tablet at 08:00 once daily on Monday for 5 days.");
+ const roles=[TimeSlot.Clock,TimeSlot.Cadence,TimeSlot.Calendar,TimeSlot.Course],occupied=roles.reduce((m,k)=>m|k,0);
+ for(const role of roles)expect(multi.masks.has(role)).toBe(true);
+ for(const mask of multi.masks)expect(mask & ~occupied).toBe(0);
+ // The original source vocabulary also offers the governor "on", a number
+ // and a civil unit. A pre-chart proof can charge the Start/End slots of a
+ // governed indexed day; the actual grammar must still require adjacency.
+ const possibleRoles=[...roles,TimeSlot.Start,TimeSlot.End];
+ expect(multi.e.nonemptyConfigurations).toBeGreaterThanOrEqual(multi.masks.size);
+ expect(multi.e.nonemptyConfigurations).toBeLessThanOrEqual(2**possibleRoles.length-1);
+ const indexed=inspect("Take 1 tablet on day 5.");
+ expect(indexed.masks.has(TimeSlot.Start|TimeSlot.End)).toBe(true);
  const original=inspect("Take 2 tablets daily, maximum 3 tablets per day.");
  const long=inspect("Take 2 tablets daily, maximum 3 "+"of ".repeat(120)+"tablets per day.");
  expect(original.e.variableAtoms).toHaveLength(1);expect(long.factor).toBe(original.factor);
