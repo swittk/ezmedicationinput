@@ -1,14 +1,13 @@
 import {expect,it} from "vitest";
 import {parseSig,importCanonicalCourse,calculateTotalUnits,nextDueDoses,formatSig,toFhirR5Dosages} from "../../src";
-import {install,families} from "../../src/composition/registry";
-import {certifiedTimePort,certifiedTemporalGrammar} from "../../src/composition/grammar/temporal/certified";
+import {recognize as chart} from "../../src/composition/runtime-registry";
+import {certifiedTemporalGrammar} from "../../src/composition/grammar/temporal/certified";
 import {standingTime} from "../../src/composition/grammar/temporal/intersection";
 import {measuredMemberPort} from "../../src/composition/grammar/action/certified-ports";
 import {requireLexicalWork} from "../../src/composition/bounded";
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
 const options={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:7,durationUnit:"d" as const,limit:30};
-const chart=install(families,[certifiedTimePort,standingTime,measuredMemberPort]);
 function read(s:string){const tokens=tokenize(s,{});return chart({state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]});}
 const when=(d:number,h:number)=>Date.UTC(2027,0,d,h);
 const days=(n:number,hours:number[])=>Array.from({length:n},(_,i)=>hours.map(h=>when(4+i,h))).flat();
