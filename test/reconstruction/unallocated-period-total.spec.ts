@@ -71,3 +71,19 @@ it("requires the actual Method's registered infusion license, not Give/Infuse sp
   expect(clause.clinicalQuantity).toMatchObject({status:"incomplete",reviewReason:"incomplete-weight-based-dose"});expect(clause.dose?.value).toBeUndefined();
  }
 });
+
+it.each([
+ ["2 mcg/min","ug/min"],["2 mcg/kg/min","ug/kg/min"],["2 U/h","[iU]/h"]
+])("shares registered physical numerator identity for %s, preserving the separate runtime and no dose",(term,unit)=>{
+ const text="Infuse at "+term+" IV for 15 minutes";
+ for(const original of wires(text))for(const w of [original,...["en","th"].flatMap(locale=>wires(formatSig(original,"long",{locale,realizationMode:"normalized"}),locale))]){
+  const m=importCanonicalCourse(w).stages[0].administrations[0];
+  expect(m.amounts?.[0].rate).toMatchObject({value:2,unit,code:unit,system:"http://unitsofmeasure.org"});
+  expect(m.amounts?.[0].quantity).toBeUndefined();
+  expect(m.schedule?.recurrence).toMatchObject({occurrenceDuration:15,occurrenceDurationUnit:"min"});
+ }
+});
+it("uses the caller's original registered numerator, not a guess from its written alias",()=>{
+ const r=parseSig("Infuse 2 localunit/min IV",{unitMap:{localunit:"mg"}}).fhir[0].doseAndRate?.[0];
+ expect(r?.rateQuantity).toMatchObject({value:2,unit:"mg/min",code:"mg/min"});
+});

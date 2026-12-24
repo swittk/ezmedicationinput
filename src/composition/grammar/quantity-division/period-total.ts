@@ -5,6 +5,7 @@ import {measuredUnitDimensions} from "../../../utils/units";
 import {storedToken} from "../../vocabulary";
 import type {Token} from "../../../parser-state";
 import type {CompactUnitQuotient} from "../../../lexer/quantity-quotient";
+import {clinicalMassTerm} from "../../../hpsg/quantity-lexicon";
 import type {HpsgClinicalQuantityFeature as Clinical} from "../../../hpsg/signature";
 import type {LocalNominal,Source} from "../action/terms";
 import {integers,type NumberValue} from "../quantity/number-ports";
@@ -24,7 +25,10 @@ export const measuredQuotient=boundedPort<UF&{precision:"point"|"range";integral
  {...axes,precision:oneOf("point","range"),integral:integers});
 export const compact=boundedPort<Pick<UF,"dimension">,PeriodTotal>("quantity.original-period-total",{dimension:axes.dimension});
 export function periodQuantity(n:{value?:number;range?:{low:number;high:number};source:Source},doseUnit:string,period:number,periodUnit:P,last:Source):PeriodTotal{
- const weighted=doseUnit.endsWith("/kg"),numeratorUnit=weighted?doseUnit.slice(0,-3):doseUnit;
+ const weighted=doseUnit.endsWith("/kg"),base=weighted?doseUnit.slice(0,-3):doseUnit;
+ // Normalize the selected physical factor, not the original Action argument's
+ // spelling or an imported coded quantity. Weighted and ordinary rates share it.
+ const numeratorUnit=clinicalMassTerm(1,base)?.unit??base;
  const numerator=n.range?{range:n.range,unit:numeratorUnit,dimension:dimension(numeratorUnit)}:{value:n.value!,unit:numeratorUnit,dimension:dimension(numeratorUnit)};
  const clinical:Clinical={representation:"dose",status:"incomplete",dailyTotal:true,numerator,
   denominators:[...(weighted?[{value:1,unit:"kg",dimension:"patient-mass" as const}]:[]),{value:period,unit:periodUnit,dimension:"time"}],
