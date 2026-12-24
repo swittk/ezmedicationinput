@@ -5,7 +5,7 @@ import {commonFinite,literal,oneOf} from "../../bounded";
 export type ObjectProductRole={productSlot:"neither"|"receive"};
 export const objectProductRole={productSlot:oneOf("neither","receive")};
 export const independentObject={productSlot:literal("neither")};
-export const governedObjectRole={productSlot:commonFinite("productSlot","productSlot","neither","receive","supply")};
+export const governedObjectRole={productSlot:commonFinite("productSlot","productSlot","neither","receive","supply","transform")};
 // An actual selected non-theme Object also closes any implicit external
 // medication reference. It is not itself a named drug, and remains eligible
 // for publication as an ordinary care instruction.

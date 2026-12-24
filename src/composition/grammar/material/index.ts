@@ -1,3 +1,4 @@
+import {supplierKinds} from "../preparation/valence";
 import {vesselGrammar} from "../preparation/receptacle";
 import {measuredSubstances} from "./measured";
 import {op as location} from "../anatomy/locations";
@@ -84,12 +85,16 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
   deriveBinary({id:"material.determined-noun",left:nominalDeterminer,right:base,out:noun,rightRequires:[isOneOf(slot(base,"material"),"dietary","other")],leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{material:fromRight("material")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
   deriveBinary({id:"material.govern-substance",left:governor,right:noun,out:governed,assign:{material:fromRight("material")},selectedInputs:"both",
    realize:(_f,g,n)=>govern(g.value.source,g.value.relation,n.value)}),
+  // An unclassified original noun may name a vehicle, but only an actual
+  // preparer can select this governed operand. It is never itself a drug.
+  deriveBinary({id:"material.literal-preparation-vehicle",left:governor,right:unclassifiedWords,out:medium,assign:{material:literal("other")},selectedInputs:"both",
+   realize:(_f,g,n)=>{const source=n.value;return govern(g.value.source,g.value.relation,{source,dietary:false,argument:{role:R.Substance,text:source.text,normalized:source.text,span:source.range}});}}),
   deriveBinary({id:"material.measured-medium",left:governor,right:measured.measured,out:medium,assign:{material:fromRight("material")},selectedInputs:"both",
    realize:(_f,g,n)=>govern(g.value.source,g.value.relation,n.value)}),
   deriveBinary({id:"material.locative-medium",left:location,right:measured.full,out:medium,leftRequires:[is(slot(location,"use"),"interior")],assign:{material:fromRight("material")},selectedInputs:"both",
    realize:(_f,g,n)=>govern(g.value.source,g.value.governor!,n.value)}),
   ...[governed,medium].map(operand=>deriveBinary({id:operand===medium?"action.select-preparation-medium":"action.select-material-oblique",left:actionSlots,right:operand,out:actionSlots,
-    leftRequires:operand===medium?[...both,is(slot(actionSlots,"productSlot"),"supply")]:both,assign:{...assignment,material:literal("accompaniment")},
+    leftRequires:operand===medium?[...both,isOneOf(slot(actionSlots,"productSlot"),...supplierKinds)]:both,assign:{...assignment,material:literal("accompaniment")},
     selectedInputs:"both",realize:(_f,a,n)=>selectMaterial(a.value,n.value,n.value.dietary)})),
   deriveBinary({id:"action.select-incorporated-material",left:actionSlots,right:noun,out:actionSlots,
     leftRequires:[unfilled,is(slot(actionSlots,"material"),"incorporated")],assign:{...assignment,material:literal("accompaniment")},selectedInputs:"both",

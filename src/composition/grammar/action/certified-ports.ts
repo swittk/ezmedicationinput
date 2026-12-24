@@ -25,7 +25,7 @@ export type HeadUse=Exclude<ReturnType<typeof quantityLicense>,"repeat-object">|
 export type Guardability="care"|"requires-local-complement"|"none";
 export type NegativeLicense="intrinsic"|"switchable"|"finite"|"none";
 export type QuantityBasis="ordinary"|"periodTotal"|"unallocatedTotal"|"carrier"|"rate";
-const product=oneOf("supply","receive","neither"),basis=oneOf("ordinary","periodTotal","unallocatedTotal","carrier","rate"),emptyOrBasis=oneOf("none","ordinary","allocated","periodTotal","unallocatedTotal","carrier","rate");
+const product=oneOf("supply","transform","receive","neither"),basis=oneOf("ordinary","periodTotal","unallocatedTotal","carrier","rate"),emptyOrBasis=oneOf("none","ordinary","allocated","periodTotal","unallocatedTotal","carrier","rate");
 const uses=oneOf("medication","withholding","repeat","repeat-defined","repeat-argument","preparation","none","warning","nonfinite","dependent-medication","route-dependent","flow-dependent");
 export const ownerOccurrence=original(),yes=oneOf(true),flag=oneOf(false,true),
   negativeLicense=oneOf("intrinsic","switchable","finite","none"),guardability=oneOf("care","requires-local-complement","none");

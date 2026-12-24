@@ -3,7 +3,8 @@ import {definitionCanRepresentPrimaryAdministration} from "../../../instruction-
 import {quantityLicense} from "../action/quantity";
 import type {LexicalHead} from "../action/terms";
 
-export type ProductLicense="supply"|"receive"|"neither";
+export const supplierKinds=["supply","transform"] as const;
+export type ProductLicense=typeof supplierKinds[number]|"receive"|"neither";
 /** Intrinsic head valence, not permission to consume a patient's dose. The
  * product rule separately requires selected material on the supplier, an
  * unoccupied recipient, and their actual adjacent relation. Never inspect a
@@ -13,7 +14,7 @@ export function productLicenseForOriginalHead(h:LexicalHead):ProductLicense {
  if(f.polarity||f.modality||f.force!==AdviceForce.Sequence||h.directive.dependent||
     h.directive.activityForm==="nonfinite"||h.requiredConcepts?.length)return "neither";
  if(quantityLicense(d)==="preparation"&&
-    (d.semanticClass==="prepare"||d.semanticClass==="measure"||d.semanticClass==="transfer"))return "supply";
+    (d.semanticClass==="prepare"||d.semanticClass==="measure"||d.semanticClass==="transfer"))return d.semanticClass==="prepare"?"transform":"supply";
  return quantityLicense(d)==="medication"&&d.definesDose===true&&definitionCanRepresentPrimaryAdministration(d)&&
    h.method?.headClass==="administration"&&h.method.actionOwner===f?"receive":"neither";
 }

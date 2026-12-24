@@ -11,8 +11,8 @@ import {productLicenseForOriginalHead} from "./valence";
  * previously used product, can be a supplier. Its other arguments (e.g.
  * a measured vehicle) are never substitute amounts. */
 const supply=field(clinicalActionPort,"preparation.original-product",a=>{
- const b=a.amount?.actionBinding;
- return !!a.head&&productLicenseForOriginalHead(a.head)==="supply"&&!!b?.preparation&&!b.administration&&b.frame===a.frame&&a.frame.args.indexOf(b.argument)>=0&&
+ const b=a.amount?.actionBinding,license=a.head&&productLicenseForOriginalHead(a.head);
+ return (license==="supply"||license==="transform")&&!!b?.preparation&&!b.administration&&b.frame===a.frame&&a.frame.args.indexOf(b.argument)>=0&&
    !a.carrier&&!a.withholding&&!a.frame.polarity&&!a.frame.modality&&a.frame.force===AdviceForce.Sequence&&
    !a.frame.args.some(x=>x.role===Role.Site||x.role===Role.Destination&&!!x.coding&&!x.administrationSiteReference);
 });
