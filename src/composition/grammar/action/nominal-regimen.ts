@@ -13,7 +13,7 @@ import type {LocalNominal,Source} from "./terms";
 
 /** Prescription NPs need no unexpressed Take. A real measured Amount and its
  * own explicit clinical Route form a nominal administration. Without a Route,
- * a registered discrete dosage form also requires a genuine positive visit position or cadence. */
+ * a measured physical quantity or registered discrete form requires a genuine visit position or cadence. */
 interface Place {source:Source;route:HpsgRouteFeature;site?:HpsgSiteFeature}
 function regimen(n:LocalNominal,r?:Place):CompositionMember{
  const site=r?.site,quantity:HpsgDoseFeature={...n.dose!,attachmentClass:"administration",...(site?.distributive&&(site.administrationTargetCount??0)>1?{allocation:"per-target" as const}:{})},sourceRange=r?{start:Math.min(n.source.range.start,r.source.range.start),end:Math.max(n.source.range.end,r.source.range.end)}:n.source.range;
@@ -28,18 +28,22 @@ const assign={singularImmediate:literal(false),kind:literal("measured"),qualifie
 const physical=[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"visitClassifier"),false)];
 // A genuine medication presentation plus affirmative visit timing is a complete
 // nominal prescription. A mere maximum, duration, visit count or material is not.
-const form=[...physical,is(slot(bareMeasure,"presentation"),true)];
+const prescriptionAmount=boundedPort<{},LocalNominal>("action.nominal-dose-quantity",{});
+const quantityRole=(id:string,requires:typeof physical)=>deriveUnary({id:"quantity.prescription-nominal/"+id,input:bareMeasure,out:prescriptionAmount,
+ requires:[...physical,...requires],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value});
 const occurrence=boundedPort<{singularImmediate:boolean},TimeValue>("time.prescribed-occurrence",{singularImmediate:oneOf(false,true)});
 const role=(name:"cadence"|"position")=>deriveUnary({id:"time.prescribed-occurrence/"+name,input:standingTime,out:occurrence,
  requires:name==="cadence"?[is(slot(standingTime,"cadence"),true)]:[is(slot(standingTime,"cadence"),false),is(slot(standingTime,"position"),true)],
  assign:{singularImmediate},selectedInputs:"left",realize:(_f,t)=>t.value});
 const timed={...assign,singularImmediate:fromRight("singularImmediate"),timeAuthority:literal("open-action")};
 export const nominalRegimens=[role("cadence"),role("position"),
+ quantityRole("presentation",[is(slot(bareMeasure,"presentation"),true)]),
+ quantityRole("physical",[is(slot(bareMeasure,"presentation"),false),isOneOf(slot(bareMeasure,"dimension"),"mass","volume","biologic-activity")]),
  deriveUnary({id:"action.explicit-nominal-place",input:routeTerm,out:place,assign:{ocularPermit:literal(true)},selectedInputs:"left",realize:(_f,r)=>r.value}),
  deriveUnary({id:"anatomy.nominal-prescription-target",input:anatomicalPhrase,out:place,requires:[is(slot(anatomicalPhrase,"anchored"),true),isOneOf(slot(anatomicalPhrase,"hint"),...SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR)],assign:{ocularPermit:fromLeft("ocularPermit")},selectedInputs:"left",realize:(_f,n)=>{
    const {source,site}=n.value,code=site!.routeHint!;return {source,site,route:{code,text:ROUTE_TEXT[code],sourceRange:site!.range}};
  }}),
- deriveBinary({id:"action.scheduled-presentation-nominal",left:bareMeasure,right:occurrence,out:measuredMemberPort,leftRequires:form,assign:timed,selectedInputs:"both",
+ deriveBinary({id:"action.scheduled-presentation-nominal",left:prescriptionAmount,right:occurrence,out:measuredMemberPort,assign:timed,selectedInputs:"both",
   realize:(_f,n,t)=>realizeOwnedTime(regimen(n.value),t.value,n.value.argument,"administration")}),
  deriveBinary({id:"action.routed-measured-nominal",left:bareMeasure,right:place,out:measuredMemberPort,leftRequires:physical,excludes:{left:{ocularPermit:false},right:{ocularPermit:false}},assign,selectedInputs:"both",realize:(_f,n,r)=>regimen(n.value,r.value)}),
  deriveBinary({id:"action.route-governs-measured-nominal",left:place,right:bareMeasure,out:measuredMemberPort,rightRequires:physical,excludes:{left:{ocularPermit:false},right:{ocularPermit:false}},assign,selectedInputs:"both",realize:(_f,r,n)=>regimen(n.value,r.value)})];
