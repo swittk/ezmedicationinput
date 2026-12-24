@@ -21,7 +21,7 @@
     "build": "npm run check:composition && node build/generate-stock.mjs && tsup && tsc -p tsconfig.types.json && node build/declaration-imports.mjs",
     "test": "vitest run --dir test",
     "test:clinical": "vitest run --dir test --exclude '**/authoring/**'",
-    "test:authoring": "vitest run --dir test/authoring",
+    "test:authoring": "vitest run --dir test/authoring --reporter=default --reporter=./build/authoring-result.mjs",
     "bench:torture": "npm run build && node bench/real-world-torture.mjs",
     "bench:r6-regression": "npm run build && node bench/compare-r6.mjs",
     "bench:adversarial": "npm run build && node bench/adversarial.mjs",
