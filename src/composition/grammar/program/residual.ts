@@ -6,12 +6,13 @@ import type {Token} from "../../../parser-state";
 import type {CompositionProgram} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import {punctuationPort,hardBoundaryPort} from "./terminal";
-import {completedUtterance,positiveMeasuredTerm} from "./completion";
+import {completedUtterance,courseBody} from "./completion";
 import {lexInput} from "../../../lexer/lex";
 import {getMedicationLexerLocalePack} from "../../../lexer/locale";
 import type {ParseOptions} from "../../../types";
 import type {Source} from "../action/terms";
-import {is,uninterpretedInterval} from "../../kernel";
+import {lastProgramMember} from "./sequence";
+import {is,isOneOf,uninterpretedInterval} from "../../kernel";
 import {unclassifiedWords} from "../nominal/source";
 export const unresolvedWording=uninterpretedInterval(boundedPort<{},NonNullable<CompositionProgram["residual"]>>("program.unresolved-wording",{}));
 const residualWording=boundedPort<{},NonNullable<CompositionProgram["residual"]>>("program.local-residual",{});
@@ -35,8 +36,8 @@ function registration(options?:ParseOptions):GrammarFamily{
  deriveUnary({id:"program.unclassified-wording",input:unclassifiedWords,out:unresolvedWording,assign:{},selectedInputs:"left",realize:(_f,x)=>({review:"adjacent" as const,range:x.value.range,tokens:{start:x.start,end:x.end}})}),
  deriveUnary({id:"program.retain-unresolved-wording",input:unresolvedWording,out:residualWording,assign:{},selectedInputs:"left",realize:(_f,x)=>x.value}),
  // No unsatisfied clinical dependency is a saturated original administration.
- deriveBinary({id:"program.retain-local-residual",left:positiveMeasuredTerm,right:residualWording,out:retained,atStart:true,leftRequires:[is(slot(positiveMeasuredTerm,"plural"),false)],assign:{},selectedInputs:"both",
-   realize:(_f,b,x)=>({...b.value,key:[b.value,x.value],residual:x.value})}),
+ deriveBinary({id:"program.retain-local-residual",left:courseBody,right:residualWording,out:retained,atStart:true,leftRequires:[isOneOf(slot(courseBody,"tail"),"single","qualified","immediate")],assign:{},selectedInputs:"both",
+   realize:(_f,b,x)=>{const program=b.value;return {key:[program,x.value],members:program.members,links:program.links,residual:{...x.value,delimiterStart:x.start,owner:lastProgramMember(program)}};}}),
  deriveUnary({id:"program.publish-local-residual",input:retained,out:completedUtterance,atEnd:true,assign:{},selectedInputs:"left",realize:(_f,b)=>b.value}),
  deriveBinary({id:"program.punctuate-local-residual",left:retained,right:hardBoundaryPort,out:completedUtterance,atEnd:true,rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],assign:{},selectedInputs:"left",realize:(_f,b)=>b.value})
  ]};

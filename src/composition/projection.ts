@@ -40,16 +40,21 @@ export function projectProgram(context: CompositionSourceContext, selected: Cons
     return lo;
   }
   for (const item of members) {
-    const pos=item.tokenSpans;
+    const local=residual?.owner===item?residual:undefined;
+    const base=item.tokenSpans;
+    const pos=local&&base?[...base,{start:local.delimiterStart??local.tokens.start,end:local.tokens.end}]:base;
     const start = pos?pos[0].start:lowerBound(item.sourceRange.start,true),
-      end = pos?pos[pos.length-1].end:lowerBound(item.sourceRange.end,false);
-    const member: HpsgUtteranceMember = { synsem: item.synsem, sourceRange:item.sourceRange, phase:item.phase ?? 0, choice:item.choice };
-    output.push(member); memberSigns.set(member, carrier(item.synsem,start,end,"clause-sign",!!item.uncoded,pos));
+      end = pos?pos[pos.length-1].end:local?.tokens.end??lowerBound(item.sourceRange.end,false);
+    const synsem=local?.review?{...item.synsem,valence:{...item.synsem.valence,unresolvedAdministrationScope:local.review}}:item.synsem;
+    const member:HpsgUtteranceMember={synsem,sourceRange:local?{start:item.sourceRange.start,end:local.range.end}:item.sourceRange,phase:item.phase??0,choice:item.choice};
+    const sign=carrier(synsem,start,end,"clause-sign",!!item.uncoded,pos);
+    if(local){sign.uncodedSourceRanges=[local.range];sign.consumedTokenIndices=sign.tokens.filter(t=>t.sourceEnd<=local.range.start||t.sourceStart>=local.range.end).map(t=>t.index);}
+    output.push(member);memberSigns.set(member,sign);
   }
   const whole=carrier({head:{},valence:{},cont:{ utterance:{members:output,links} }},selected.start,selected.end,"utterance-phrase");
   // Original partitions are disjoint. Exclude their raw positions from
   // clinical evidence on the root as well as on each individual member.
-  const ranges=members.filter(m=>m.uncoded).map(m=>m.sourceRange);
+  const ranges=members.filter(m=>m.uncoded).map(m=>m.sourceRange);if(residual)ranges.push(residual.range);
   if(ranges.length){whole.uncodedSourceRanges=ranges;let k=0;whole.consumedTokenIndices=[];
     for(const t of whole.tokens){while(k<ranges.length&&t.sourceStart>=ranges[k].end)k++;
       if(k===ranges.length||t.sourceEnd<=ranges[k].start)whole.consumedTokenIndices.push(t.index);}

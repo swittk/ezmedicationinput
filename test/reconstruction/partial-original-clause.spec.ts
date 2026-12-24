@@ -31,5 +31,13 @@ describe("local residual remains attached without a second parse",()=>{
  const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(m.map(a=>a.amounts?.[0]?.quantity.value)).toEqual([1,2]);expect(calculateTotalUnits({...opt,dosage:w}).totalUnits).toBe(8);
  });
  });
+ it("attaches unresolved wording only to its actual terminal administration, never all earlier prescriptions",()=>{
+ views("Take 1 tablet at noon. Take 2 tablets twice daily, hold if blorz.",w=>{
+ const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(m.map(a=>a.amounts?.[0]?.quantity.value)).toEqual([1,2]);
+ expect(m[0].schedule?.recurrence?.anchors).toEqual(["NOON"]);expect(m[0].provisionalSchedule).toBeUndefined();
+ expect(m[1].schedule).toBeUndefined();expect(m[1].provisionalSchedule?.recurrence?.frequency).toBe(2);
+ expect(m[1].syntax?.instructionGraph?.opaqueSpans?.[0]?.text).toBe("hold if blorz");
+ });
+ });
  it.each(["If blorz take 2 tablets","Do not (blorz. Take 5 tablets at noon.","Either. Take 2 tablets at noon.","Take 3 tablets. Or blorz."])("does not elevate an interior medication under an unresolved original owner: %s",s=>expect(nextDueDoses(parseSig(s).fhir,opt)).toEqual([]));
 });
