@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import {
   calculateTotalUnits, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse, nextDueDoses,
-  parseSig, registerInstructionActionLocaleAdapter, toFhirR5Dosages
+  parseSig, formatSig, registerInstructionActionLocaleAdapter, toFhirR5Dosages
 } from "../src";
 
 const query = {
@@ -42,9 +42,17 @@ it("keeps the Thai preparation time on the Mix instruction and the later time on
 
 it("does not turn an explicit Repeat into a new bare daily administration", () => {
   const source = "Mix 1 sachet twice daily in 30 mL water then repeat 5 mL daily";
-  for (const input of views(parseSig(source))) {
-    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
-      .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+  for (const w of views(parseSig(source))) {
+    const labels=["en","th"].map(locale=>parseSig(formatSig(w,"long",{locale,realizationMode:"normalized"}),{locale}).fhirNext);
+    for(const input of [structuredClone(w),...labels]){
+      const rows=importCanonicalCourse(input).stages.flatMap(s=>s.administrations);
+      expect(rows.flatMap(a=>a.amounts??[])).toEqual([]);
+      const frames=rows.flatMap(a=>a.syntax?.instructionGraph?.actions??[]);
+      const repeat=frames.find(f=>f.predicate.lemma==="repeat");
+      expect(repeat?.args.find(a=>a.role==="amount")?.quantity).toMatchObject({value:5,unit:"mL"});
+      expect(repeat?.args.some(a=>a.role==="time")).toBe(true);
+      expect(nextDueDoses(input,{...query,limit:2})).toEqual([]);
+    }
   }
 });
 

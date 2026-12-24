@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
+import { AdviceArgumentRole, calculateTotalUnits, importCanonicalCourse, FhirPeriodUnit, nextDueDoses, parseSig, toFhirR5Dosages, type ParseOptions } from "../src";
 
 const start = "2027-01-01T00:00:00Z";
 const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
@@ -23,7 +23,14 @@ it.each([
 ])("does not administer a preparation volume or sachet through a registered whole material: %s", source => {
   for (const dosage of views(source, material)) {
     expect(nextDueDoses(dosage, query)).toEqual([]);
-    expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    const rows=importCanonicalCourse(dosage).stages.flatMap(s=>s.administrations);
+    expect(rows.some(a=>a.amounts?.length)).toBe(false);
+    if(source.startsWith("Mix 1 sachet")){
+      const frames=rows.flatMap(a=>a.syntax?.instructionGraph?.actions??[]);
+      expect(frames.map(f=>f.predicate.lemma)).toEqual(["mix"]);
+      expect(frames[0].args.find(a=>a.conceptId==="clinic-mixture")?.quantity).toMatchObject({value:30,unit:"mL"});
+      expect(calculateTotalUnits({dosage,...query}).totalUnits).toBe(0);
+    }
   }
 });
 

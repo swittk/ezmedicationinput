@@ -33,7 +33,19 @@ it.each(["Mix 1 sachet or drink","Mix 1 sachet, drink","Mix 1 sachet then discar
   expect(parse(s).best(measuredMemberPort)).toBeUndefined();
  });
 it("no standing Time can cross a prep original exterior to schedule its later recipient",()=>{
- expect(parseSig("At noon mix 1 sachet then drink").meta.leftoverText).toBeTruthy();
+ const p=parseSig("At noon mix 1 sachet then drink");expect(p.meta.leftoverText).toBeFalsy();
+ const check=(input:typeof p.fhirNext|NonNullable<typeof p.meta.canonical.course>|typeof p.fhir)=>{
+  const ads=importCanonicalCourse(input).stages.flatMap(s=>s.administrations),patient=ads.find(a=>a.amounts?.length);
+  expect(patient?.amounts?.[0].quantity).toMatchObject({value:1,unit:"sachet"});
+  const g=patient?.syntax?.instructionGraph?.actions;
+  expect(g?.find(f=>f.predicate.lemma==="mix")?.args.some(a=>a.role==="time")).toBe(true);
+  expect(g?.find(f=>f.predicate.lemma==="drink")?.args.some(a=>a.role==="time")).toBe(false);
+  expect(nextDueDoses(input,env)).toEqual([]);
+ };
+ for(const w of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)]){
+  check(structuredClone(w));
+  for(const locale of ["en","th"]){const cold=parseSig(formatSig(w,"long",{locale,realizationMode:"normalized"}),{locale});expect(cold.meta.leftoverText).toBeFalsy();check(cold.fhirNext);}
+ }
 });
 it("N authentic producer→recipient pairs only fill their own quantities",()=>{
  let prior=0;for(const n of [2,4,8,16]){
