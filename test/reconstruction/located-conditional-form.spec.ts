@@ -12,3 +12,26 @@ it.each([
   }};
  for(const raw of wires(parseSig(source+tail))){check(raw);for(const locale of ["en","th"]as const){const label=formatSig(raw,"long",{locale,realizationMode:"normalized"}),cold=parseSig(label,{locale});expect(cold.meta.leftoverText).toBeFalsy();for(const w of wires(cold))check(w);}}
 });
+
+it.each([
+ ["both eyes","right eye","selective",4],["right eye","both eyes","whole",2],
+ ["left eye","right eye","separate",2],["both ears","right eye","separate",4],
+] as const)("uses true containment, opposed original sites and partial overlap: %s versus %s",(site,hold,kind,baseline)=>{
+ const text="Instill 1 drop in the "+site+" at 08:00 daily for 2 days. If itchy, withhold the drops in the "+hold+".";
+ const check=(w:any)=>{
+  const med=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(m=>m.amounts?.length)!;
+  const get=(on:boolean)=>calculateTotalUnits({...query,dosage:w,evaluateCondition:p=>{const v=p.kind==="not"?p.condition:p;if(v.kind!=="state"||v.finding?.code!==code)throw Error("unexpected clinical guard");return evaluateMedicationCondition(p,{[v.name]:on});}}).totalUnits;
+  expect(get(false)).toBe(baseline);
+  if(kind==="selective"){expect(med.conditionTarget?.site?.coding?.code).toBe("1290032005");expect(med.conditionAllocationUnresolved).toBe(true);
+    expect(()=>get(true)).toThrowError(expect.objectContaining({code:"condition-allocation-unresolved"}));}
+  else {expect(med.conditionAllocationUnresolved).not.toBe(true);expect(get(true)).toBe(kind==="whole"?0:baseline);}
+ };
+ for(const raw of wires(parseSig(text))){check(raw);for(const locale of ["en","th"]as const){const cold=parseSig(formatSig(raw,"long",{locale,realizationMode:"normalized"}),{locale});for(const w of wires(cold))check(w);}}
+});
+it("retains a dated selective hold on the original subsite instead of cancelling the complete bilateral course",()=>{
+ const text="Instill 1 drop in both eyes daily at 08:00. Skip the right eye drops on Mondays.";
+ const check=(w:any)=>{const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(x=>x.amounts?.length)!;
+  expect(m.target?.coding?.[0]?.code).toBe("40638003");expect(m.excludedWeekdays??[]).toEqual([]);
+  expect(m.conditionAllocationUnresolved).toBe(true);expect(m.conditionTarget?.site?.coding?.code).toBe("1290032005");expect(m.conditionTarget?.excludedWeekdays).toEqual(["mon"]);};
+ for(const raw of wires(parseSig(text))){check(raw);for(const locale of ["en","th"]as const)for(const w of wires(parseSig(formatSig(raw,"long",{locale,realizationMode:"normalized"}),{locale})))check(w);}
+});

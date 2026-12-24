@@ -1,3 +1,4 @@
+import {registerSelectionValue} from "./kernel/selection-cover";
 import {registerOriginalNumber} from "./kernel/scalar-order";
 /** Structural declarations have no clinical dependencies. A finite domain is
  * its actual table, not a claimed width. Only issued source atoms can occupy
@@ -41,7 +42,7 @@ export function sourceAtoms(){
       else if(d.kind==="scalar"&&d.nullable&&v===null){/* An unsatisfied feature has no equality posting. */}
       else if(lexical){const {source,start,end,producer}=lexical;
         if(d.kind==="scalar"){if(typeof v!==d.type||d.type==="number"&&!Number.isFinite(v))throw TypeError("Invalid witnessed scalar: "+name);
-          let table=scalars.get(d);if(!table)scalars.set(d,table=new Map());let a=table.get(v);if(!a){a=fresh(d);table.set(v,a);if(typeof v==="number")registerOriginalNumber(a,v);}v=a;}
+          let table=scalars.get(d);if(!table)scalars.set(d,table=new Map());let a=table.get(v);if(!a){a=fresh(d);table.set(v,a);if(typeof v==="number")registerOriginalNumber(a,v);else registerSelectionValue(d,a,v);}v=a;}
         else{
           if(v!==source)throw TypeError("Origin is not the licensed original lexical receipt: "+name);
           if(d.kind==="token"){if(end!==start+1)throw TypeError("A token origin requires its one original coordinate");

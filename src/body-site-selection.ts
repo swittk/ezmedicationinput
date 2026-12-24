@@ -158,6 +158,17 @@ const DISTINCT_ADMINISTRATION_REGIONS = new Set([
   "1797002" // Naris
 ]);
 
+/** Finite clinical selection denoted by this registered, sided coding. A
+ * subset is not a different target. Non-anatomical/unknown codes and
+ * spatial qualifications do not establish containment or separation. */
+export function bodySiteSelectionCoverage(site:SiteSelection) {
+ if(site.spatialRelation)return;
+ const id=bodySiteSelectionIdentity(site);if(!id)return;
+ const partition=bodySiteSelectionBase(id.siteCode),side=id.lateralityCode;
+ const members=side===SNOMED_CT_BILATERAL_QUALIFIER_CODE?[SNOMED_CT_LEFT_QUALIFIER_CODE,SNOMED_CT_RIGHT_QUALIFIER_CODE]:
+     side===SNOMED_CT_LEFT_QUALIFIER_CODE||side===SNOMED_CT_RIGHT_QUALIFIER_CODE?[side]:undefined;
+ return members?{partition,members,exclusive:DISTINCT_ADMINISTRATION_REGIONS.has(partition)?"administration-region":undefined}:undefined;
+}
 /** An elliptical recipient must be the opposite side of the same
  * region. Two explicitly measured targets can name different anatomy on
  * opposite sides. A named hold can also exclude a distinct registered region.

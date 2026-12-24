@@ -4,6 +4,7 @@ import {pairedRelations,pairedStrata,boxedUnions,originalBoxes,type PhysicalBoxe
 import {sourceWork} from "./vocabulary";
 import {physicalWidth,onePhysicalFence,include,concatenate,rectangleSize,type Footprint} from "./kernel/fenced-footprint";
 import {disjointUnions,unionValue,supportLicenses,indexedSupports,supportsDisjoint} from "./kernel/disjoint-support";
+import {compileCoverTest,type CoverTest} from "./kernel/selection-cover";
 import {orderedTest,type ScalarExpression} from "./kernel/scalar-order";
 import {originalIncidence,type SourceGeometry} from "./lexical-incidence";
 /** Enforceable supported fragment for registered composition. Admission is
@@ -114,7 +115,8 @@ export function deriveBinary<L extends object,R extends object,O extends object,
  /** A fixed scalar comparison narrows admission. It is NOT an equality
   * posting key and supplies no density, span or work evidence to the compiler. */
  /** Only witnessed inequality can distinguish candidates. An unfilled slot is never evidence of difference. */
- different?:readonly (readonly [keyof L&string,keyof R&string])[];excludes?:{readonly left:FinitePattern<L>;readonly right:FinitePattern<R>};atMost?:OrderPlan;compatibleOperandsOf?:RegisteredRule}){
+ cover?:CoverTest;different?:readonly (readonly [keyof L&string,keyof R&string])[];excludes?:{readonly left:FinitePattern<L>;readonly right:FinitePattern<R>};atMost?:OrderPlan;compatibleOperandsOf?:RegisteredRule}){
+ const cover=d.cover&&compileCoverTest(shapes.get(d.left)!.layout,shapes.get(d.right)!.layout,d.cover);
  const apart=d.different&&Object.freeze(d.different.map(([a,b])=>{const x=shapes.get(d.left)?.layout[a],y=shapes.get(d.right)?.layout[b];if(!x||x!==y||x.kind!=="scalar"&&x.kind!=="finite")throw TypeError("Inequality needs the same original value domain");return Object.freeze([a,b] as const);}));
  const differs=(a:RecordValue,b:RecordValue)=>apart!.some(([l,r])=>a[l]!=null&&b[r]!=null&&a[l]!==b[r]);
  const blocked=d.excludes&&{l:matchesFinite(d.left,d.excludes.left),r:matchesFinite(d.right,d.excludes.right)};
@@ -124,8 +126,8 @@ export function deriveBinary<L extends object,R extends object,O extends object,
    const x=shapes.get(p)?.layout[k];return x?.kind!=="finite"||x.values.some(v=>v!==true&&v!==false);
  }))))throw TypeError("Operand license requires the original disjoint role facets");
  const rule=trusted(binary({...d,leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
-   apply:(a,b)=>apart&&!differs(a.value,b.value)||blocked&&blocked.l(a.value)&&blocked.r(b.value)||ks&&!supportsDisjoint(ks,a.value as RecordValue,b.value as RecordValue)||checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
- if(blocked)finiteExclusionCosts.set(rule,Object.keys(d.excludes!.left).length+Object.keys(d.excludes!.right).length);if(checks||apart)comparisonCosts.set(rule,(checks?.steps??0)+(apart?.length??0));if(ks){supportLicenses.set(rule,license!);indexedSupports.set(rule,ks);}return rule;
+   apply:(a,b)=>cover&&!cover.accept(a.value as RecordValue,b.value as RecordValue)||apart&&!differs(a.value,b.value)||blocked&&blocked.l(a.value)&&blocked.r(b.value)||ks&&!supportsDisjoint(ks,a.value as RecordValue,b.value as RecordValue)||checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
+ if(blocked)finiteExclusionCosts.set(rule,Object.keys(d.excludes!.left).length+Object.keys(d.excludes!.right).length);if(checks||apart||cover)comparisonCosts.set(rule,(checks?.steps??0)+(apart?.length??0)+(cover?.steps??0));if(ks){supportLicenses.set(rule,license!);indexedSupports.set(rule,ks);}return rule;
 }
 
 /** Merge independent, nonempty valences only. Every active field of the
