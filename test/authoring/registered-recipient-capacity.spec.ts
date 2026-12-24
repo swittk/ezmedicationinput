@@ -2,7 +2,7 @@ import {expect,it} from "vitest";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {families} from "../../src/composition/registry";
 import {checkBoundedGrammar,boundedPort,deriveBinary,fromLeft,fromRight} from "../../src/composition/bounded";
-import {recipientSourceEnvelope} from "./recipient-source-envelope";
+import {recipientSourceEnvelope} from "../reconstruction/recipient-source-envelope";
 import {ownerOccurrence,negativeLicense,type NegativeLicense} from "../../src/composition/grammar/action/certified-ports";
 import type {ClinicalAction} from "../../src/composition/grammar/action/terms";
 import {compileBoundedGrammar} from "../../src/composition/bounded";
@@ -18,13 +18,20 @@ function actual(fs:readonly GrammarFamily[]){
  const r=g.phraseRules.find(r=>r.id==="product.fill-open-recipient");if(r?.kind!=="binary")throw Error("No product recipient");
  return {g,port:r.right as Port<Owner,ClinicalAction>};
 }
+function install(fs:readonly GrammarFamily[]){
+ const {g,port}=actual(fs);return {g,port,engine:compileBoundedGrammar(g)};
+}
+// Tests share only the original stock declarations. Edited clinic vocabularies
+// and the deliberately invalid far-owner registration get their own verifier.
+let stock:ReturnType<typeof install>|undefined;
+function installed(fs:readonly GrammarFamily[]){return fs===families?(stock??=install(fs)):install(fs);}
 function measure(fs:readonly GrammarFamily[],options:ParseOptions,text:string){
- const {g,port}=actual(fs),c=checkBoundedGrammar(g),r=c.rows.find(r=>r.id==="product.fill-open-recipient")!;
+ const {g,port,engine}=installed(fs),c=engine.certificate,r=c.rows.find(r=>r.id==="product.fill-open-recipient")!;
  const upper=Number(r.rightBucket);expect(Number.isFinite(upper)).toBe(true);
  const envelope=recipientSourceEnvelope(g,c),{width,prefix,originalPerStart}=envelope;
  expect(upper).toBeLessThanOrEqual(envelope.upper);
  const t=tokenize(text,options),ctx={state:new ParserState(text,t),tokens:t,dateSpans:[],limit:t.length,options};
- const run=compileBoundedGrammar(g).parse(t.length,originalReceipts(g.lexicalPorts,ctx),undefined,t,ctx);
+ const run=engine.parse(t.length,originalReceipts(g.lexicalPorts,ctx),undefined,t,ctx);
  // Compare true chart states at every original start ALL the way to end; not
  // just the final winner or the maximal reachable subset in the old suite.
  let widest=0,n=0,maxShift=0;
@@ -56,7 +63,7 @@ it("will not certify an opposite-end original owner as a local medication head, 
 });
 
 it("prospectively bounds the actual role-filtered prepared recipient on long genuine grouped and hostile sources without any list length cap",()=>{
- const {g,port}=actual(families),engine=compileBoundedGrammar(g),sourceCounts:number[]=[],chartMaxima:number[]=[],rightProof:number[]=[];
+ const {g,port,engine}=installed(families),sourceCounts:number[]=[],chartMaxima:number[]=[],rightProof:number[]=[];
  for(const n of [1,2,4,8,16,32,64]){
   const symptoms=Array.from({length:n},(_,i)=>i%2?"fever":"headache").join(" or ");
   for(const sample of [
