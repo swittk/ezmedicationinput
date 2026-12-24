@@ -55,7 +55,7 @@ export interface TimeValue {
     readonly meal:import("../../../types").EventTiming;
     readonly noun:import("../action/terms").Source;
     readonly requiresMealHead?:true;
-    readonly governor?:{readonly relation:import("./events").MealRelation;readonly source:import("../action/terms").Source;readonly compoundMealHead?:object};
+    readonly governor?:{readonly relation:import("./events").MealRelation;readonly source:import("../action/terms").Source;readonly compoundMealHead?:import("../action/terms").Source["first"]};
   };
   readonly calendarRestriction?:import("../../../hpsg/signature").HpsgClinicalAdjunctFeature;
   /** Source-qualified selector supplies this cadence only in the absence of
