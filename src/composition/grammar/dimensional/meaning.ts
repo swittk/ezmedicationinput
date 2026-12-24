@@ -24,8 +24,10 @@ function infusate({drug,volume}:Fluid,elapsed:TimeValue):Clinical{
  const d=drug.dose!,v=volume?.dose;
  const active=doseUnit(d.unit!),carrier=v?{value:v.value!,unit:v.unit!,...(v.comparator?{comparator:v.comparator}:{})}:undefined;
  const denominator={value:elapsed.magnitude!.value,unit:elapsed.magnitude!.unit,dimension:"time" as const};
+ const weighted=!carrier&&active.endsWith("/kg"),activeUnit=weighted?active.slice(0,-3):active;
+ const bodyMass={dimension:"patient-mass" as const,value:1,unit:"kg"};
  const clinical:Clinical={status:"resolved",representation:carrier?"dose-with-rate-ratio":"dose",
-   numerator:carrier?{...carrier,dimension:"volume"}:d.range?{range:d.range,unit:active,dimension:clinicalMassTerm(1,active)?.dimension??"mass"}:{value:d.value!,unit:active,dimension:clinicalMassTerm(1,active)?.dimension??"mass"},denominators:carrier?[denominator]:[],
+   numerator:carrier?{...carrier,dimension:"volume"}:d.range?{range:d.range,unit:activeUnit,dimension:clinicalMassTerm(1,activeUnit)?.dimension??"mass"}:{value:d.value!,unit:activeUnit,dimension:clinicalMassTerm(1,activeUnit)?.dimension??"mass"},denominators:carrier?[denominator]:weighted?[bodyMass]:[],...(weighted?{requiresPatientWeight:true as const}:{}),
    ...(d.range?{}:{projectedDose:{value:d.value!,unit:active,...(d.comparator?{comparator:d.comparator}:{})}}),
    ...(carrier&&drug!==volume?{rateNumerator:carrier}:{}),administrationDuration:{value:denominator.value,unit:denominator.unit}};
  return clinical;

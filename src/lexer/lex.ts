@@ -2,7 +2,7 @@ import {courseDurationUnit} from "../hpsg/timing-lexicon";
 import {isDoseFormPresentationUnit} from "../unit-lexicon";
 import {annotateLiteralDates} from "./literal-dates";
 import {compactUnitQuotient} from "./quantity-quotient";
-import {clinicalQuantityDimension} from "../utils/units";
+import {measuredUnitDimension} from "../utils/units";
 import {annotatePositionalQuantities} from "./positional-quantity";
 import { STARTS_DECIMAL, ALL_DECIMAL, DECIMAL_RANGE } from "../unicode-patterns";
 import type { ParseOptions } from "../types";
@@ -1628,7 +1628,7 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
     }
     const u=directDoseUnitAt(unitContext,i);
     if(u){
-      const unit=u.unit,presentation=isDoseFormPresentationUnit(unit),dimension=clinicalQuantityDimension(unit),start=t.sourceStart,visitClassifier=isOriginalVisitClassifier(tokens[u.end-1]);
+      const unit=u.unit,presentation=isDoseFormPresentationUnit(unit),dimension=measuredUnitDimension(unit),start=t.sourceStart,visitClassifier=isOriginalVisitClassifier(tokens[u.end-1]);
       t.originalDoseUnit={unit,dimension,visitClassifier,presentation,start,end:tokens[u.end-1].sourceEnd};
       if(dottedDoseUnitAt(tokens,u.end-1)===unit)
         t.dottedDoseUnit={unit,dimension,visitClassifier,presentation,start,end:tokens[u.end].sourceEnd};

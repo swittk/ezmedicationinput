@@ -25,7 +25,7 @@ export interface SurfaceToken {
   end: number;
 }
 
-export interface OriginalDoseUnit {readonly unit:string;readonly visitClassifier:boolean;readonly presentation:boolean;readonly dimension:ReturnType<typeof import("../utils/units").clinicalQuantityDimension>;readonly start:number;readonly end:number}
+export interface OriginalDoseUnit {readonly unit:string;readonly visitClassifier:boolean;readonly presentation:boolean;readonly dimension:ReturnType<typeof import("../utils/units").measuredUnitDimension>;readonly start:number;readonly end:number}
 /** One native numeric occurrence, never its following Unit, amount or owner. */
 export type OriginalNumber = {readonly upperPositive:boolean;readonly positive:boolean;readonly integral:"yes"|"no";readonly low:number} & ({readonly precision:"point";readonly numberKind:"whole"|"fraction"|"other";readonly value:number} |
   {readonly precision:"range";readonly numberKind:"other";readonly range:{readonly low:number;readonly high:number}});

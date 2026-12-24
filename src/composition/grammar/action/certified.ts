@@ -45,7 +45,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
       ["quantity.bare",false,[is(slot(bareMeasure,"dimension"),"administration-unit")]],
       ["quantity.bare-volume-interval",false,[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"range")]],
       ["quantity.bare-volume-point",true,[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"point")]],
-      ["quantity.bare-active",true,[isOneOf(slot(bareMeasure,"dimension"),"mass","biologic-activity")]]
+      ["quantity.bare-active",true,[isOneOf(slot(bareMeasure,"dimension"),"mass","biologic-activity","weight-adjusted-active")]]
     ] as const).map(([id,eligible,requires])=>deriveUnary({id,input:bareMeasure,out:unmarkedQuantifiedNominal,requires:[...requires],assign:{formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:literal("ordinary"),runtime:literal(eligible)},selectedInputs:"left",realize:(_f,n)=>id==="quantity.bare-volume-point"?{...n.value,volumeMeasure:true as const}:n.value})),
     deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:markedMeasure,assign:{formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:fromLeft("basis"),runtime:fromLeft("runtime")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence

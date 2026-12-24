@@ -1,3 +1,4 @@
+import {measuredUnitDimensions} from "../../../utils/units";
 import {boundedPort,deriveBinary,deriveUnary,fromLeft,fromRight,literal,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import type {GrammarFamily} from "../../family";
@@ -14,7 +15,7 @@ export function physical(n:NumberValue,u:Unit){
  const unit=u.unit,source=quantityExtent(n.source,u.last,"measured-nominal"),dose={value:n.value,range:n.range,unit};
  return {source,dose,argument:{role:AdviceArgumentRole.Amount,normalized:unit,span:source.range,text:source.text,quantity:dose}};
 }
-const dimensions=["mass","volume","biologic-activity","administration-unit"] as const;
+
 export const partitive=marker("quantity.unit-of",DOSE_PARTITIVE_CONNECTORS);
 const ofOne=boundedPort<{},Source>("quantity.unit-singular-partitive",{}),eligible=boundedPort<PointFacet,NumberValue>("quantity.measure-point",pointLayout);
 const eligibleRange=boundedPort<{positive:boolean},NumberValue>("quantity.measure-range",{positive:bits});
@@ -31,11 +32,11 @@ export const measurementGrammar:GrammarFamily={lexicalPorts:[partitive],phraseRu
   assign:{...form(),formUnit:fromRight("formUnit"),kind:literal("measure"),unit:fromRight("unit"),dimension:fromRight("dimension"),ocularPermit:fromRight("ocularPermit"),visitClassifier:fromRight("visitClassifier"),presentation:fromRight("presentation"),positive:fromLeft("positive"),scaled:fromLeft("scaled"),integral:fromLeft("integral")},
   selectedInputs:"both",realize:(_f,n,u)=>({...n.value,source:quantityExtent(n.value.source,u.value.last,"measured-nominal"),selectedUnit:u.value})}),
  deriveUnary({id:"quantity.single-physical-measure",input:endpoint,out:bareMeasure,
-  requires:[is(slot(endpoint,"kind"),"measure"),isOneOf(slot(endpoint,"dimension"),...dimensions)],
+  requires:[is(slot(endpoint,"kind"),"measure"),isOneOf(slot(endpoint,"dimension"),...measuredUnitDimensions)],
   assign:{formUnit:fromLeft("formUnit"),quantity:literal(true),positive:fromLeft("positive"),ocularPermit:fromLeft("ocularPermit"),visitClassifier:fromLeft("visitClassifier"),presentation:fromLeft("presentation"),dimension:fromLeft("dimension"),precision:literal("point")},selectedInputs:"left",
   realize:(_f,m)=>physical(m.value,m.value.selectedUnit!)}),
  deriveUnary({id:"quantity.same-unit-interval",input:interval,out:bareMeasure,
-  requires:[is(slot(interval,"kind"),"measure"),isOneOf(slot(interval,"dimension"),...dimensions)],
+  requires:[is(slot(interval,"kind"),"measure"),isOneOf(slot(interval,"dimension"),...measuredUnitDimensions)],
   assign:{formUnit:fromLeft("formUnit"),quantity:literal(true),positive:fromLeft("positive"),ocularPermit:fromLeft("ocularPermit"),visitClassifier:fromLeft("visitClassifier"),presentation:fromLeft("presentation"),dimension:fromLeft("dimension"),precision:literal("range")},selectedInputs:"left",
   realize:(_f,m)=>physical(m.value,m.value.selectedUnit!)}),
  deriveUnary({id:"quantity.ordinary-measure-range",input:magnitude,out:eligibleRange,requires:[is(slot(magnitude,"precision"),"range")],assign:{positive:fromLeft("positive")},selectedInputs:"left",realize:(_f,m)=>m.value}),

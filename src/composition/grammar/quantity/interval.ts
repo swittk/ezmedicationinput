@@ -1,3 +1,4 @@
+import {measuredUnitDimensions} from "../../../utils/units";
 import {boundedPort,declaredLexical,deriveUnary,deriveBinary,oneOf,fromLeft,fromRight,lexRead,literal,slot,finiteMeet} from "../../bounded";
 import {is} from "../../kernel";
 import {lexicalVocabulary} from "../../vocabulary";
@@ -17,7 +18,7 @@ function originalRole(id:string,rows:typeof marks){
 }
 export const rangeConnector=originalRole("quantity.range-connector",marks);
 const connector=rangeConnector,head=originalRole("quantity.range-head",heads);
-const dim=oneOf("none","mass","volume","biologic-activity","administration-unit");
+const dim=oneOf("none",...measuredUnitDimensions);
 type QuantityKind="number"|"measure";type Dim=OriginalDoseUnit["dimension"]|"none";
 type Kind={formUnit:string|null;ocularPermit:boolean;kind:QuantityKind;unit:string;dimension:Dim;visitClassifier:boolean;presentation:boolean};
 type End=Form & Kind & {scaled:boolean;positive:boolean;integral:"yes"|"no"|"unproved"};

@@ -1,8 +1,8 @@
+import {measuredUnitDimensions} from "../../../utils/units";
 import {roleLayout,type Occupancy} from "../temporal/role-layout";
 import {selectedFormUnit} from "../quantity/unit";
 import {is} from "../../kernel";
 import {literal,fromLeft,slot} from "../../bounded";
-import {dimension} from "../quantity-division/numeric-values";
 import {boundedPort,oneOf,original,observedScalar,mappedLexical,declaredLexical,lexConst,lexRead} from "../../bounded";
 import type {CompositionMember} from "../../domain";
 import {PER_DOSE_MARKER} from "../../../hpsg/lexical-classes";
@@ -38,8 +38,8 @@ export const mannerClass=observedScalar("string"),methodIdentity=observedScalar(
 export interface HeadFacet {readonly elapsedFor:boolean;readonly methodRouteSense:string;readonly methodIdentity:string;readonly implicitDoseReference:boolean;readonly verbalActivity:boolean;readonly methodManners:string;readonly procedureObject:"none"|"care"|"container"|"direct"|"avoidance";readonly material:MaterialState;readonly courseOperator:"pause"|"repeat"|"none";readonly adjustment:boolean;readonly carrierRuntime:boolean;readonly standingTimeEligible:boolean;readonly siteSlot:SiteSlot;readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
 export const headLayout={elapsedFor:flag,methodRouteSense:mannerClass,methodIdentity,implicitDoseReference:flag,verbalActivity:flag,methodManners:mannerClass,procedureObject:oneOf("none","care","container","direct","avoidance"),material:materialState,courseOperator:oneOf("pause","repeat","none"),adjustment:flag,carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
-const dimensionDomain=oneOf("mass","volume","biologic-activity","administration-unit"),precision=oneOf("point","range");
-export type MeasureFacet={formUnit:string|null;ocularPermit:boolean;positive:boolean;visitClassifier:boolean;presentation:boolean;quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
+const dimensionDomain=oneOf(...measuredUnitDimensions),precision=oneOf("point","range");
+export type MeasureFacet={formUnit:string|null;ocularPermit:boolean;positive:boolean;visitClassifier:boolean;presentation:boolean;quantity:true;dimension:typeof measuredUnitDimensions[number];precision:"point"|"range"};
 const quantityLayout={formUnit:selectedFormUnit,ocularPermit:flag,positive:flag,visitClassifier:flag,presentation:flag,quantity:yes,dimension:dimensionDomain,precision};
 export const bareMeasure=boundedPort<MeasureFacet,LocalNominal>("action.bare-measure",quantityLayout);
 export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},declaredLexical(lexicalVocabulary<string,Token>([PER_DOSE_MARKER],row=>[row],tokenText<Token>("canonical","lower")),{marker:lexConst(true)},lexRead("source"),{source:"occurrence"}));

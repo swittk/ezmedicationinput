@@ -2,7 +2,7 @@ import {isDoseFormPresentationUnit} from "../unit-lexicon";
 import {LexKind,type LexToken} from "./token-types";
 import type {MedicationDateLexicon} from "../date-interpretation";
 import type {MedicationLexerLocalePack,MonthlyCalendarLexicon,TreatmentCycleLexicon,PeriodMultiplierTerm} from "./locale";
-import {clinicalQuantityDimension} from "../utils/units";
+import {measuredUnitDimension} from "../utils/units";
 /** Declared, per-original-token lexical input. A pack cannot introduce,
  * delete, regroup or scan through medication directions from this interface.
  * Longer lexemes and grammatical constructions belong to the checked registry. */
@@ -55,7 +55,7 @@ export function declaredLocaleLexer(locale:string,declaration:DeclaredMedication
    for(let i=0;i<tokens.length;i++){const t=tokens[i],row=words.get(t.lower),x={...t,index:i};result[i]=x;if(!row)continue;
     if(row.lexeme!==undefined)x.canonical=row.lexeme;
     if(row.number!==undefined){x.kind=LexKind.Number;x.value=row.number;}
-    if(row.unit!==undefined)x.originalDoseUnit={unit:row.unit,start:x.sourceStart,end:x.sourceEnd,dimension:clinicalQuantityDimension(row.unit),presentation:isDoseFormPresentationUnit(row.unit),visitClassifier:row.visitClassifier===true};
+    if(row.unit!==undefined)x.originalDoseUnit={unit:row.unit,start:x.sourceStart,end:x.sourceEnd,dimension:measuredUnitDimension(row.unit),presentation:isDoseFormPresentationUnit(row.unit),visitClassifier:row.visitClassifier===true};
    }
    return result;
   }

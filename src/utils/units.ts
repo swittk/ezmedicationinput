@@ -47,6 +47,17 @@ export function clinicalQuantityDimension(unit:string) {
     return c!=="other" ? c : unit==="[iU]"||unit==="U" ? "biologic-activity" as const : "administration-unit" as const;
 }
 
+/** The local unit of an actual administration, before attaching a runtime.
+ * A patient-mass-adjusted active unit is not a volume of carrier or strength. */
+export const measuredUnitDimensions=["mass","volume","biologic-activity","administration-unit","weight-adjusted-active"] as const;
+export function measuredUnitDimension(unit:string) {
+    if(unit.endsWith("/kg")){
+        const base=clinicalQuantityDimension(unit.slice(0,-3));
+        if(base==="mass"||base==="biologic-activity")return "weight-adjusted-active" as const;
+    }
+    return clinicalQuantityDimension(unit);
+}
+
 /** Conversion groups retain the patient-weight denominator as a separate dimension. */
 export function getUnitComparisonCategory(unit?: string): ReturnType<typeof getUnitCategory> | "mass-per-weight" | "volume-per-weight" {
     const category = getUnitCategory(unit);

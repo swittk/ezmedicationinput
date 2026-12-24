@@ -1,3 +1,4 @@
+import {measuredUnitDimensions} from "../../../utils/units";
 import {medicationPresentationUnits} from "../../../unit-lexicon";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,lexRead,lexCase,lexConst,oneOf,observedScalar} from "../../bounded";
 import {locatedTokenRecord,tokenRunSuffix} from "../../vocabulary";
@@ -12,7 +13,7 @@ export interface Unit {readonly unit:string;readonly range:TextRange;readonly la
 const coords={first:"sourceStart",last:"sourceEnd"};
 export const unitIdentity=observedScalar("string");
 export const selectedFormUnit=oneOf(null,...medicationPresentationUnits);
-export const unitLayout={formUnit:selectedFormUnit,unit:unitIdentity,ocularPermit:oneOf(false,true),visitClassifier:oneOf(false,true),presentation:oneOf(false,true),dimension:oneOf("mass","volume","biologic-activity","administration-unit")};
+export const unitLayout={formUnit:selectedFormUnit,unit:unitIdentity,ocularPermit:oneOf(false,true),visitClassifier:oneOf(false,true),presentation:oneOf(false,true),dimension:oneOf(...measuredUnitDimensions)};
 function lexicalUnit(id:string,path:string){
  const table=locatedTokenRecord<Token,OriginalDoseUnit>("start",[path],["start"],["end"],coords);
  return boundedPort<UnitFacet,Unit>(id,unitLayout,declaredLexical<typeof table,UnitFacet,Source,Unit>(table,{formUnit:lexCase(lexRead("row","unit"),medicationPresentationUnits.map(u=>[u,lexConst(u)] as const),lexConst(null)),ocularPermit:lexCase(lexRead("row","unit"),Array.from(NON_OCULAR_DOSE_UNITS,u=>[u,lexConst(false)] as const),lexConst(true)),dimension:lexRead("row","dimension"),unit:lexRead("row","unit"),visitClassifier:lexRead("row","visitClassifier"),presentation:lexRead("row","presentation")},
