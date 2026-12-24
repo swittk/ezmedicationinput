@@ -22,7 +22,7 @@ import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole as R, type AdviceRelation, type MedicationInstructionConceptDefinition,type ParseOptions} from "../../../types";
 import {originalInstructionConceptForms,argumentFromConceptDefinition,repeatMedicationReference,isClinicalContact} from "../../../instruction-concept-terminology";
 import {getAdviceRelationSurfaceForms,getUniqueAdviceRelationByGrammarFeature,listAdviceRelationDefinitions} from "../../../relation-terminology";
-import {actionSlots,primaryMeasured,measuredMemberPort,forwardMeasured} from "../action/certified-ports";
+import {actionSlots,openActionSlots,primaryMeasured,measuredMemberPort,forwardMeasured} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import type {LocalNominal,Source} from "../action/terms";
 import {hardBoundaryPort} from "../program/terminal";
@@ -119,7 +119,7 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
   // Prefer a completed, explicitly governed substance measure to detaching
   // its number as a new patient dose. No actual drug Amount is required
   // for an advice-only direction to take this adjunct.
-  deriveBinary({id:"action.select-measured-accompaniment",weight:1,left:actionSlots,right:qualifiedPP,out:actionSlots,
+  deriveBinary({id:"action.select-measured-accompaniment",weight:1,left:actionSlots,right:qualifiedPP,out:openActionSlots,
     leftRequires:[...both,is(slot(actionSlots,"use"),"medication")],
     rightRequires:[is(slot(qualifiedPP,"suppliedMeasure"),true)],
     assign:{...assignment,material:literal("accompaniment")},selectedInputs:"both",
@@ -136,13 +136,13 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
    realize:(_f,g,n)=>{const source=n.value;return govern(g.value.source,g.value.relation,{source,dietary:false,argument:{role:R.Substance,text:source.text,normalized:source.text,span:source.range}});}}),
   deriveBinary({id:"material.locative-medium",declaredArgument:{side:"right",slot:"wholeCaller"},left:location,right:measured.full,out:medium,leftRequires:[is(slot(location,"use"),"interior")],assign:{material:fromRight("material")},selectedInputs:"both",
    realize:(_f,g,n)=>govern(g.value.source,g.value.governor!,n.value)}),
-  ...[governed,medium].map(operand=>deriveBinary({id:operand===medium?"action.select-preparation-medium":"action.select-material-oblique",left:actionSlots,right:operand,out:actionSlots,
+  ...[governed,medium].map(operand=>deriveBinary({id:operand===medium?"action.select-preparation-medium":"action.select-material-oblique",left:actionSlots,right:operand,out:openActionSlots,
     leftRequires:operand===medium?[...both,isOneOf(slot(actionSlots,"productSlot"),...supplierKinds)]:both,assign:{...assignment,material:literal("accompaniment")},
     selectedInputs:"both",realize:(_f,a,n)=>selectMaterial(a.value,n.value,n.value.dietary)})),
-  deriveBinary({id:"action.select-incorporated-material",declaredArgument:{side:"right",slot:"wholeCaller"},left:actionSlots,right:noun,out:actionSlots,
+  deriveBinary({id:"action.select-incorporated-material",declaredArgument:{side:"right",slot:"wholeCaller"},left:actionSlots,right:noun,out:openActionSlots,
     leftRequires:[unfilled,is(slot(actionSlots,"material"),"incorporated")],assign:{...assignment,material:literal("accompaniment")},selectedInputs:"both",
     realize:(_f,a,n)=>selectMaterial(a.value,{...n.value,governor:a.value.head!.source,argument:{...n.value.argument,relation:withRelation}},n.value.dietary)}),
-  deriveBinary({id:"action.select-material-object",declaredArgument:{side:"right",slot:"wholeCaller"},left:actionSlots,right:measured.full,out:actionSlots,
+  deriveBinary({id:"action.select-material-object",declaredArgument:{side:"right",slot:"wholeCaller"},left:actionSlots,right:measured.full,out:openActionSlots,
     leftRequires:[unfilled,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"material"),"direct-or-governed")],assign:{...assignment,use:literal("none"),...independentObject,...occupiedOtherObject},selectedInputs:"both",
     realize:(_f,a,n)=>selectMaterial(a.value,n.value,n.value.dietary)})
  ]};

@@ -5,7 +5,7 @@ import {lexInput as lexVocabulary} from "#stock/spellings";
 import {ROUTE_TEXT} from "../../../maps";
 import type {Token} from "../../../parser-state";
 import type {MedicationInstructionActionDefinition as Definition,ParseOptions,RouteCode} from "../../../types";
-import {actionSlots,registeredRoute,mannerClass} from "./certified-ports";
+import {openActionSlots,registeredRoute,mannerClass} from "./certified-ports";
 import {forwardSlots} from "./slot-projection";
 import {bindRoute} from "./route";
 import type {Source} from "./terms";
@@ -36,9 +36,9 @@ export function methodRoutes(entries:ReturnType<typeof methodRouteEntries>){
  const v=lexicalVocabulary(entries.routes,r=>r.words,tokenText<Token>("lower"));
  const p=boundedPort<{route:RouteCode;sense:string},{code:RouteCode;text:string;sourceRange:Source["range"]}>("route.method-specific",{route:registeredRoute,sense:mannerClass},
   declaredLexical<typeof v,{route:RouteCode;sense:string},Source,{code:RouteCode;text:string;sourceRange:Source["range"]}>(v,{route:lexRead("row","route"),sense:lexRead("row","sense")},{realize:({match,source})=>({code:match.row.route,text:ROUTE_TEXT[match.row.route],sourceRange:source.range})},{source:"occurrence"}));
- const leftRequires=[is(slot(actionSlots,"method"),true),is(slot(actionSlots,"explicitRoute"),false),isOneOf(slot(actionSlots,"use"),"medication","route-dependent")],u=agree(slot(actionSlots,"methodRouteSense"),slot(p,"sense"));
- const regs=([false,true] as const).map(bound=>deriveBinary({id:"action.method-specific-route/"+(bound?"agree":"fill"),left:actionSlots,right:p,out:actionSlots,leftRequires:bound?leftRequires:[...leftRequires,is(slot(actionSlots,"route"),null)],
-  unify:bound?[u,agree(slot(actionSlots,"route"),slot(p,"route"))]:[u],assign:{...forwardSlots(),use:literal("medication"),route:fromRight("route"),explicitRoute:literal(true)},selectedInputs:"both",
+ const leftRequires=[is(slot(openActionSlots,"method"),true),is(slot(openActionSlots,"explicitRoute"),false),isOneOf(slot(openActionSlots,"use"),"medication","route-dependent")],u=agree(slot(openActionSlots,"methodRouteSense"),slot(p,"sense"));
+ const regs=([false,true] as const).map(bound=>deriveBinary({id:"action.method-specific-route/"+(bound?"agree":"fill"),left:openActionSlots,right:p,out:openActionSlots,leftRequires:bound?leftRequires:[...leftRequires,is(slot(openActionSlots,"route"),null)],
+  unify:bound?[u,agree(slot(openActionSlots,"route"),slot(p,"route"))]:[u],assign:{...forwardSlots(),use:literal("medication"),route:fromRight("route"),explicitRoute:literal(true)},selectedInputs:"both",
   realize:(_f,a,r)=>bindRoute(a.value,r.value)}));
  return {ports:[p],rules:regs};
 }

@@ -5,7 +5,7 @@ import {AdviceArgumentRole as Role,AdviceRelation as Rel} from "../../../types";
 import {lexInput as spell} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {unresolvedLocalModifier} from "../program/residual";
-import {actionSlots} from "../action/certified-ports";
+import {openActionSlots} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import {discharge} from "../action/discharge";
 import type {Source,LocalNominal} from "../action/terms";
@@ -50,8 +50,8 @@ export const purposeRules=[
  deriveBinary({id:"nominal.purpose-of-qualified-event",left:forMarker,right:purposeObject,out:statedPurpose,assign:{separateFromNeed:literal(true)},selectedInputs:"both",realize:(_f,g,e)=>{
   const n=e.value;return {...n,governor:g.value,source:span(g.value,n.source),argument:{...n.argument,relation:Rel.For}};
  }}),
- deriveBinary({id:"action.select-therapeutic-purpose",left:actionSlots,right:statedPurpose,out:actionSlots,
-  leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedPurpose"),false)],
+ deriveBinary({id:"action.select-therapeutic-purpose",left:openActionSlots,right:statedPurpose,out:openActionSlots,
+  leftRequires:[is(slot(openActionSlots,"use"),"medication"),is(slot(openActionSlots,"selectedPurpose"),false)],
   excludes:{left:{selectedIndication:true},right:{separateFromNeed:false}},
   assign:{...forwardSlots(),selectedPurpose:literal(true)},selectedInputs:"both",realize:(_f,a,p)=>{
    const n=p.value,b=discharge({action:a.value,carrier:a.value.carrier},n,n.argument.role);

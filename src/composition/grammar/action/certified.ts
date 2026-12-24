@@ -1,3 +1,4 @@
+import {identicalSlots} from "./slot-projection";
 import {distinctPresentations,otherMeasures,themeMeasures} from "../quantity/product-compatibility";
 import {factorOperator,countedScalar,scalarArguments,countedScalarRules} from "../quantity/daily-factors";
 import {selectOcularCompatible} from "../anatomy/ocular-license";
@@ -24,7 +25,7 @@ import {bindRoute,routeEquations,nominateRoutes} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {originalRoute} from "./route-source";
 import {nominalRegimens} from "./nominal-regimen";
-import {forwardMeasured,copySelectedAddress,completedOrdinaryAmount,lexicalMeasuredHead,valenceHead,bareMeasure,lexicalPerDose,markedMeasure,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,primaryMeasured,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
+import {forwardMeasured,copySelectedAddress,completedOrdinaryAmount,lexicalMeasuredHead,valenceHead,bareMeasure,lexicalPerDose,markedMeasure,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,primaryMeasured,actionSlots,openActionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
 export * from "./certified-ports";
 
 /** One source pass: a finite registered head and an independently measured NP
@@ -34,8 +35,8 @@ export * from "./certified-ports";
 // A head declaring that its measured complement defines a dose becomes a
 // positive medication exactly when that complement is selected, not on a
 // bare verb, a lab-test count, an elided object or an unmeasured material.
-function measuredQuantity(pending:boolean,declared=false){return selectOcularCompatible({id:"action.discharge-measured-quantity"+(declared?"/declared-dose":pending?"/pending-runtime":""),left:actionSlots,right:quantifiedNominal,out:actionSlots,categorical:themeMeasures,
-      leftRequires:[declared?is(slot(actionSlots,"use"),"repeat-defined"):isOneOf(slot(actionSlots,"use"),"medication","dependent-medication","route-dependent"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedRuntime"),pending)],rightRequires:declared?[is(slot(quantifiedNominal,"basis"),"ordinary")]:pending?[is(slot(quantifiedNominal,"runtime"),true)]:[],
+function measuredQuantity(pending:boolean,declared=false){return selectOcularCompatible({id:"action.discharge-measured-quantity"+(declared?"/declared-dose":pending?"/pending-runtime":""),left:openActionSlots,right:quantifiedNominal,out:openActionSlots,categorical:themeMeasures,
+      leftRequires:[declared?is(slot(openActionSlots,"use"),"repeat-defined"):isOneOf(slot(openActionSlots,"use"),"medication","dependent-medication","route-dependent"),is(slot(openActionSlots,"selectedAmount"),false),is(slot(openActionSlots,"selectedRuntime"),pending)],rightRequires:declared?[is(slot(quantifiedNominal,"basis"),"ordinary")]:pending?[is(slot(quantifiedNominal,"runtime"),true)]:[],
       assign:{...forwardSlots(),...(declared?{use:literal("medication")} : {}),prescribedUnit:fromRight("formUnit"),ocularPermit:finiteMeet("ocularPermit","ocularPermit",false,true),selectedAmount:literal(true),basis:fromRight("basis"),carrierRuntime:finiteMeet("carrierRuntime","runtime",false,true)},
       selectedInputs:"both",realize:(_f,h,n)=>declared?bindDeclaredDose({action:h.value},n.value):bindSelectedQuantity({action:h.value},n.value,"medication")});}
 const stockHeads=actionHeadVocabulary();
@@ -46,16 +47,17 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
     // A preposed measured pharmaceutical nominal fills the same actual finite
     // medication's Amount. Independent punctuation, a bare count, a procedure,
     // or a negated head cannot act as its receiving Action.
-    deriveBinary({id:"action.preposed-dose-form",left:bareMeasure,right:valenceHead,out:actionSlots,
+    deriveBinary({id:"action.preposed-dose-form",left:bareMeasure,right:valenceHead,out:openActionSlots,
      leftRequires:[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"presentation"),true),is(slot(bareMeasure,"visitClassifier"),false)],
      rightRequires:[is(slot(valenceHead,"use"),"medication"),is(slot(valenceHead,"method"),true)],
      assign:{...openValenceSlots(fromRight),selectedAmount:literal(true),basis:literal("ordinary"),prescribedUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),carrierRuntime:literal(false)},
      selectedInputs:"both",realize:(_f,n,h)=>bindSelectedQuantity({action:initialAction(h.value)},n.value,"medication")}),
-    ...scalarArguments,...countedScalarRules,...(["unrouted","fill","confirm"] as const).map(mode=>deriveBinary({id:"action.overt-unitless-cadence/"+mode,left:valenceHead,right:countedScalar,out:actionSlots,weight:-1,
+    ...scalarArguments,...countedScalarRules,...(["unrouted","fill","confirm"] as const).map(mode=>deriveBinary({id:"action.overt-unitless-cadence/"+mode,left:valenceHead,right:countedScalar,out:openActionSlots,weight:-1,
      leftRequires:[is(slot(valenceHead,"use"),"medication"),is(slot(valenceHead,"directiveMode"),"plain"),...(mode==="fill"?[is(slot(valenceHead,"route"),null)]:[]),...(mode!=="unrouted"?[is(slot(valenceHead,"method"),true)]:[])],rightRequires:[mode==="unrouted"?is(slot(countedScalar,"route"),null):present(slot(countedScalar,"route"))],
      unify:mode==="confirm"?[agree(slot(valenceHead,"route"),slot(countedScalar,"route"))]:undefined,
      assign:{...openValenceSlots(),selectedAmount:literal(true),basis:literal("ordinary"),selectedTime:literal(true),cadence:literal(true),temporalFringe:literal(true),explicitRoute:literal(mode!=="unrouted"),route:mode==="unrouted"?fromLeft("route"):fromRight("route"),carrierRuntime:literal(false),prescribedUnit:literal(null),ocularPermit:literal(false)},
      selectedInputs:"both",realize:(_f,h,n)=>{const a=initialAction(h.value),x=n.value,c=bindSelectedQuantity({action:x.place?bindRoute(a,x.place.route):a},x.amount,"medication");return {...c,standingTime:x.time};}})),
+    deriveUnary({id:"action.single-prescription-valences",input:openActionSlots,out:actionSlots,requires:[is(slot(openActionSlots,"sharedPositions"),false)],assign:identicalSlots(),selectedInputs:"left",realize:(_f,a)=>a.value}),
     ...nominalRegimens,deriveUnary({id:"action.publish-primary-term",input:primaryMeasured,out:measuredMemberPort,assign:forwardMeasured,selectedInputs:"left",realize:(_f,m)=>m.value}),publishMeasuredMember(measuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
     // Carry only the observed runtime eligibility of this Amount to its
     // selecting Action. The head's own license is intersected once there.
@@ -73,19 +75,19 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
       rightRequires:[isOneOf(slot(unmarkedQuantifiedNominal,"basis"),"ordinary","carrier")],
       assign:{physical:fromRight("physical"),formUnit:fromRight("formUnit"),ocularPermit:fromRight("ocularPermit"),quantity:fromRight("quantity"),basis:fromRight("basis"),runtime:fromRight("runtime")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.unmarked-valence-head",input:lexicalMeasuredHead,out:valenceHead,assign:{...forwardValenceHead(),directiveMode:literal("plain")},selectedInputs:"left",realize:(_f,h)=>h.value}),
-    deriveUnary({id:"action.open-valence",input:valenceHead,out:actionSlots,
+    deriveUnary({id:"action.open-valence",input:valenceHead,out:openActionSlots,
       assign:openValenceSlots(),selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
     ...measuredQuantity(false),...measuredQuantity(true),...measuredQuantity(false,true),
     // A dispensing reading of measured rinse/swish requires the selected
     // liquid volume. The same otherwise procedural head cannot dispense a
     // tablet or a carrier merely because an arbitrary quantity follows it.
-    deriveBinary({id:"action.contact-liquid-amount",left:actionSlots,right:bareMeasure,out:actionSlots,
+    deriveBinary({id:"action.contact-liquid-amount",left:actionSlots,right:bareMeasure,out:openActionSlots,
       leftRequires:[is(slot(actionSlots,"durationValence"),"contact"),is(slot(actionSlots,"use"),"preparation"),is(slot(actionSlots,"selectedAmount"),false)],
       rightRequires:[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"positive"),true)],assign:{...forwardSlots(),use:literal("medication"),selectedAmount:literal(true),basis:literal("ordinary"),prescribedUnit:fromRight("formUnit"),ocularPermit:literal(false),carrierRuntime:literal(false)},
       selectedInputs:"both",realize:(_f,h,n)=>bindDeclaredDose({action:h.value},n.value)}),
     // In this word order the licensed unit belongs to the actual original
     // selected recipient, not to the count noun or a neighboring administration.
-    deriveBinary({id:"action.discharge-classified-recipient-count",left:actionSlots,right:occurrenceCount,out:actionSlots,
+    deriveBinary({id:"action.discharge-classified-recipient-count",left:actionSlots,right:occurrenceCount,out:openActionSlots,
       leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"targetCountEligible"),true)],
       rightRequires:[is(slot(occurrenceCount,"precision"),"point"),is(slot(occurrenceCount,"countNoun"),true)],
       assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("ordinary"),carrierRuntime:literal(false)},selectedInputs:"both",

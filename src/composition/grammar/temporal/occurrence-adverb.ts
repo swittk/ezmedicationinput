@@ -1,6 +1,6 @@
 import {boundedPort,deriveBinary,deriveUnary,slot,literal} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
-import {actionSlots} from "../action/certified-ports";
+import {actionSlots,openActionSlots} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import type {OccurrenceCount} from "../quantity/occurrence-count";
 import type {Source} from "../action/terms";
@@ -17,7 +17,7 @@ export function unmarkedOccurrenceWord(word:Port<{single:boolean},OccurrenceCoun
  return [
   deriveUnary({id:"bound.single-adverb",input:word,out:selectedWord,requires:[is(slot(word,"single"),true)],assign:{},selectedInputs:"left",realize:(_f,w)=>({source:w.value.source,exclusive:false})}),
   deriveUnary({id:"bound.exclusive-adverb",input:exclusive,out:selectedWord,assign:{},selectedInputs:"left",realize:(_f,w)=>({source:w.value,exclusive:true})}),
-  deriveBinary({id:"bound.unqualified-one-treatment",left:actionSlots,right:selectedWord,out:actionSlots,
+  deriveBinary({id:"bound.unqualified-one-treatment",left:actionSlots,right:selectedWord,out:openActionSlots,
    leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),isOneOf(slot(actionSlots,"basis"),"ordinary","allocated"),is(slot(actionSlots,"selectedOccurrenceWord"),false)],
    assign:{...forwardSlots(),selectedOccurrenceWord:literal(true)},selectedInputs:"both",realize:(_f,a,n)=>({...a.value,occurrenceWord:n.value})})
  ];

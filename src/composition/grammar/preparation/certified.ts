@@ -1,3 +1,4 @@
+import {openActionSlots} from "../action/certified-ports";
 import {localPreparation,processSteps,preparationInstructions,type Processed} from "./process";
 import {supplierKinds} from "./valence";
 import {forwardSlots} from "../action/slot-projection";
@@ -33,7 +34,7 @@ function discharge(id:string,right:typeof recipient,open:boolean){return deriveB
  * quantity, disjunctive alternative, inhibitory target, or care-only Amount
  * cannot consume the product. A product is not itself a clinical member. */
 export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],phraseRules:[
- deriveBinary({id:"product.prepare-material",left:actionSlots,right:quantifiedNominal,out:actionSlots,
+ deriveBinary({id:"product.prepare-material",left:actionSlots,right:quantifiedNominal,out:openActionSlots,
    leftRequires:[isOneOf(slot(actionSlots,"productSlot"),...supplierKinds),is(slot(actionSlots,"use"),"preparation"),is(slot(actionSlots,"selectedAmount"),false)],
    rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("ordinary")},
    selectedInputs:"both",realize:(_f,a,n)=>bindSelectedQuantity({action:a.value},n.value,"preparation")}),

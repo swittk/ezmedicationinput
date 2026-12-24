@@ -17,7 +17,7 @@ import {AdviceArgumentRole,AdviceRelation} from "../../../types";
 import type {Transition} from "./phase-reference";
 import type {CompositionMember} from "../../domain";
 import {forwardSlots,freshActionSlots} from "../action/slot-projection";
-import {actionSlots,lexicalMeasuredHead,quantifiedNominal} from "../action/certified-ports";
+import {actionSlots,openActionSlots,lexicalMeasuredHead,quantifiedNominal} from "../action/certified-ports";
 import {bindSelectedQuantity} from "../action/quantity";
 import {medicationNominal} from "../action/nominal-theme";
 import {discharge} from "../action/discharge";
@@ -115,7 +115,7 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  // An elapsed point saturates a temporal argument, not a frequency. A
  // positive medicinal quantity is the original Repeat's own argument,
  // never a new independently executable Dose.
- deriveBinary({id:"repeat.selected-local-amount",left:actionSlots,right:quantifiedNominal,out:actionSlots,
+ deriveBinary({id:"repeat.selected-local-amount",left:actionSlots,right:quantifiedNominal,out:openActionSlots,
   leftRequires:[selectedRepeat,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"medicationTheme"),"empty")],
   rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],assign:{...forwardSlots(),basis:literal("ordinary"),selectedAmount:literal(true)},
   selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"repeat")}),
@@ -136,7 +136,7 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  ...([[head,relative],[measured,limited]] as const).map(([input,operand])=>deriveBinary({id:"repeat.selected-elapsed/"+input.id,left:input,right:operand,out:elapsedDemand,
   assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,h,t)=>({head:h.value,time:t.value})})),
  deriveUnary({id:"repeat.accept-original-elapsed",input:elapsedDemand,out:localDemand,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,t)=>t.value}),
- deriveBinary({id:"repeat.selected-dose-reference",left:lexicalMeasuredHead,right:medicationNominal,out:actionSlots,
+ deriveBinary({id:"repeat.selected-dose-reference",left:lexicalMeasuredHead,right:medicationNominal,out:openActionSlots,
   leftRequires:[isOneOf(slot(lexicalMeasuredHead,"use"),"repeat","repeat-defined")],rightRequires:[is(slot(medicationNominal,"concept"),"medication-dose")],
   assign:{...freshActionSlots(),medicationTheme:literal("stated")},selectedInputs:"both",realize:(_f,h,n)=>discharge({action:initialAction(h.value)},n.value,n.value.argument.role).action}),
  deriveUnary({id:"repeat.original-need",input:completedIndication,out:qualification,assign:{},selectedInputs:"left",realize:(_f,q)=>({range:q.value.range,indication:q.value})}),
@@ -144,7 +144,7 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  // One local owner receives its genuine amount, indication and disjoint Time
  // through the same open-valence mechanism as its positive counterpart. The
  // marker never supplies a drug or places a schedule on the prior positive.
- deriveBinary({id:"repeat.select-local-qualification",left:actionSlots,right:qualification,out:actionSlots,
+ deriveBinary({id:"repeat.select-local-qualification",left:actionSlots,right:qualification,out:openActionSlots,
   leftRequires:[selectedRepeat,is(slot(actionSlots,"selectedIndication"),false)],
   assign:{...forwardSlots(),selectedIndication:literal(true)},selectedInputs:"both",
   realize:(_f,h,q)=>({...h.value,indication:q.value.indication,followUpCondition:q.value.guard})}),

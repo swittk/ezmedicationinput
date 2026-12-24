@@ -31,7 +31,7 @@ export function frontedOwnerTime<I extends object,A>(d:{
  * be refined only by genuinely disjoint roles of this same selected owner. */
 export function refineExposedTime<I extends object,A>(d:{
  id:string;port:Port<I,A>;eligible:Unary<I,I,A,A>["requires"];filled:(roles:Fields<Occupancy>)=>Fields<I>;
- original:(owner:A)=>TimeValue;joined:(owner:A,time:TimeValue)=>A;
+ original:(owner:A)=>TimeValue|undefined;joined:(owner:A,time:TimeValue)=>A;
 }){return deriveBinary({id:d.id,left:d.port,right:openPostposedTime,out:d.port,leftRequires:d.eligible,
  compatibleOperandsOf:independentTimeSlots,assign:d.filled(roleEquations(k=>k==="immediate"?literal(false):finiteMeet(k,k,true,false))),
- selectedInputs:"both",realize:(_f,a,t)=>d.joined(a.value,selectedUnion(d.original(a.value),t.value))});}
+ selectedInputs:"both",realize:(_f,a,t)=>{const prior=d.original(a.value);return d.joined(a.value,prior?selectedUnion(prior,t.value):t.value);}});}

@@ -6,7 +6,7 @@ import {agree,is,isOneOf,present} from "../../kernel";
 import {boundedPort,deriveBinary,finiteMeet,deriveUnary,fromLeft,fromRight,literal,slot} from "../../bounded";
 import {AdviceArgumentRole as R,type ParseOptions,type RouteCode} from "../../../types";
 import {SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR} from "../../../hpsg/lexical-classes";
-import {actionSlots,forwardMeasured,primaryMeasured,measuredMemberPort,flag,siteIdentity,registeredRoute,siteSlots,type SiteSlot} from "../action/certified-ports";
+import {openActionSlots,forwardMeasured,primaryMeasured,measuredMemberPort,flag,siteIdentity,registeredRoute,siteSlots,type SiteSlot} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import {bindSelectedSite} from "../action/site";
 import {compartmentRoutes} from "./compartment";
@@ -27,9 +27,9 @@ const offer=roles.map(wants=>{
 });
 const internal=deriveUnary({id:"anatomy.internal-compartment",input:anatomicalPhrase,out:offered,
   requires:[isOneOf(slot(anatomicalPhrase,"compartment"),...compartmentRoutes)],assign:{siteIdentity:fromLeft("siteIdentity"),ocularPermit:literal(true),targetCountEligible:fromLeft("targetCountEligible"),wants:literal("compartment"),hint:fromLeft("compartment")},selectedInputs:"left",realize:(_f,n)=>n.value});
-const selected=agree(slot(actionSlots,"siteSlot"),slot(offered,"wants"));
+const selected=agree(slot(openActionSlots,"siteSlot"),slot(offered,"wants"));
 const qualified=isOneOf(slot(offered,"hint"),...SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR,...compartmentRoutes);
-const unfilled=is(slot(actionSlots,"selectedSite"),false);
+const unfilled=is(slot(openActionSlots,"selectedSite"),false);
 const assign={...forwardSlots(),prescribedSite:fromRight("siteIdentity"),ocularPermit:finiteMeet("ocularPermit","ocularPermit",false,true),targetCountEligible:fromRight("targetCountEligible"),selectedSite:literal(true)};
 function bind(f:{readonly siteSlot:SiteSlot;readonly route:RouteCode|null},a:{value:Parameters<typeof bindSelectedSite>[0]["action"]},n:{value:LocalNominal}){
  const h=a.value,action=f.route&&h.route?.code!==f.route?{...h,route:{code:f.route,text:ROUTE_TEXT[f.route],sourceRange:n.value.source.range}}:h;
@@ -56,20 +56,20 @@ const receive=[
  // and a genuinely governed registered internal compartment establishes both
  // the original Site and its registered Route. A free landmark/skin surface,
  // caller's homographic non-compartment, tablet, care and negative do not.
- deriveBinary({id:"anatomy.administer-selected-fluid-into-compartment",left:actionSlots,right:offered,out:actionSlots,weight:1,
-   leftRequires:[unfilled,is(slot(actionSlots,"siteSlot"),"locative"),is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),
-    is(slot(actionSlots,"carrierRuntime"),true),is(slot(actionSlots,"route"),null)],
+ deriveBinary({id:"anatomy.administer-selected-fluid-into-compartment",left:openActionSlots,right:offered,out:openActionSlots,weight:1,
+   leftRequires:[unfilled,is(slot(openActionSlots,"siteSlot"),"locative"),is(slot(openActionSlots,"use"),"medication"),is(slot(openActionSlots,"selectedAmount"),true),
+    is(slot(openActionSlots,"carrierRuntime"),true),is(slot(openActionSlots,"route"),null)],
    rightRequires:[is(slot(offered,"wants"),"compartment"),isOneOf(slot(offered,"hint"),...compartmentRoutes)],
    assign:{...assign,route:fromRight("hint")},selectedInputs:"both",realize:bind}),
- deriveBinary({id:"anatomy.select-argument",left:actionSlots,right:offered,out:actionSlots,
+ deriveBinary({id:"anatomy.select-argument",left:openActionSlots,right:offered,out:openActionSlots,
    unify:[selected],leftRequires:[unfilled],rightRequires:[is(slot(offered,"hint"),null)],assign,selectedInputs:"both",realize:bind}),
- ...selectOcularCompatible({id:"anatomy.bind-available-route",left:actionSlots,right:offered,out:actionSlots,
-   unify:[selected],leftRequires:[unfilled,is(slot(actionSlots,"route"),null)],rightRequires:[qualified],
+ ...selectOcularCompatible({id:"anatomy.bind-available-route",left:openActionSlots,right:offered,out:openActionSlots,
+   unify:[selected],leftRequires:[unfilled,is(slot(openActionSlots,"route"),null)],rightRequires:[qualified],
    assign:{...assign,route:fromRight("hint")},selectedInputs:"both",realize:bind}),
- ...selectOcularCompatible({id:"anatomy.agree-bound-route",left:actionSlots,right:offered,out:actionSlots,
-   unify:[selected,agree(slot(actionSlots,"route"),slot(offered,"hint"))],leftRequires:[unfilled],rightRequires:[qualified],assign,selectedInputs:"both",realize:bind}),
- ...anatomicalRouteRefinements.map(({general,specific})=>deriveBinary({id:"anatomy.retain-specific-route/"+general,left:actionSlots,right:offered,out:actionSlots,excludes:opaqueOcularConflict,
-  unify:[selected],leftRequires:[unfilled,is(slot(actionSlots,"route"),specific)],rightRequires:[is(slot(offered,"hint"),general)],assign,selectedInputs:"both",realize:bind}))
+ ...selectOcularCompatible({id:"anatomy.agree-bound-route",left:openActionSlots,right:offered,out:openActionSlots,
+   unify:[selected,agree(slot(openActionSlots,"route"),slot(offered,"hint"))],leftRequires:[unfilled],rightRequires:[qualified],assign,selectedInputs:"both",realize:bind}),
+ ...anatomicalRouteRefinements.map(({general,specific})=>deriveBinary({id:"anatomy.retain-specific-route/"+general,left:openActionSlots,right:offered,out:openActionSlots,excludes:opaqueOcularConflict,
+  unify:[selected],leftRequires:[unfilled,is(slot(openActionSlots,"route"),specific)],rightRequires:[is(slot(offered,"hint"),general)],assign,selectedInputs:"both",realize:bind}))
 ];
 function anatomy(options?:ParseOptions):GrammarFamily{
  const family=siteSourceFamily(options);

@@ -15,7 +15,7 @@ import {fromLeft,fromRight,oneOf} from "../../bounded";
 import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import type {Source,LocalNominal} from "./terms";
-import {actionSlots} from "./certified-ports";
+import {actionSlots,openActionSlots} from "./certified-ports";
 import {discharge} from "./discharge";
 import {forwardSlots} from "./slot-projection";
 // An unclassified name can be the object of a medication verb, but cannot
@@ -90,13 +90,13 @@ export function medicationTheme(options?:ParseOptions){
   // An oral dietary fluid is not intrinsically a drug. Only a flow head may
   // select this substance as an infusate and the separately stated rate is
   // still necessary before a dependent flow verb can be published.
-  deriveBinary({id:"action.govern-infusion-material",left:actionSlots,right:medicationNominal,out:actionSlots,
+  deriveBinary({id:"action.govern-infusion-material",left:actionSlots,right:medicationNominal,out:openActionSlots,
    leftRequires:[is(slot(actionSlots,"durationValence"),"flow"),is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
    rightRequires:[is(slot(medicationNominal,"concept"),"infusate")],assign:{...forwardSlots(),...independentObject,medicationTheme:literal("stated")},
    selectedInputs:"both",realize:(_f,h,n)=>discharge({action:h.value},n.value,R.Theme).action}),
   // The same selected Theme fills this actual head. Only a true receiving
   // head plus an eligible generic/anaphoric object leaves a transfer open.
-  ...[false,true].map(fluid=>deriveBinary({id:fluid?"action.govern-liquid-medication-theme":"action.govern-medication-theme",left:actionSlots,right:selectedProduct,out:actionSlots,
+  ...[false,true].map(fluid=>deriveBinary({id:fluid?"action.govern-liquid-medication-theme":"action.govern-medication-theme",left:actionSlots,right:selectedProduct,out:openActionSlots,
    leftRequires:[isOneOf(slot(actionSlots,"use"),"medication","flow-dependent"),is(slot(actionSlots,"method"),true),is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
    rightRequires:[fluid?is(slot(selectedProduct,"form"),"liquid"):isOneOf(slot(selectedProduct,"form"),"named","general")],excludes:{left:{use:"flow-dependent"},right:{declaredProduct:false}},
    assign:{...forwardSlots(),...governedObjectRole,medicationTheme:fluid?literal("liquid"):fromRight("medicationTheme")},

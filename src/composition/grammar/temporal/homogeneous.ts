@@ -1,6 +1,8 @@
 import {governedOccurrenceDuration} from "./period-port";
 import {sharedEventRules,sharedEventPositions} from "./relational-coordination";
 import {contrastiveLead} from "../coordination/weekday-contrast";
+import {indicationOperator} from "../indication";
+import {measuredOnset} from "../quantity/measurement";
 import {formOnset} from "../action/form-obligation";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {publishSelectedActionOccurrences} from "../../../hpsg/action-binding";
@@ -21,8 +23,9 @@ import {punctuationPort} from "../program/terminal";
 import {connectivePort} from "../program/markers";
 import {disjunctiveLinks} from "../program/serial-list";
 import {occurrenceSource,keyParts,type CompositionMember,type CompositionProgram,type ControlMarker,type SelectedTokenSpan} from "../../domain";
-import {availableStandingTime} from "./open-action";
-import {actionSlots,completedOrdinaryAmount,measuredMemberPort} from "../action/certified-ports";
+import {availableTimeOn} from "./open-action";
+import {actionSlots,openActionSlots,completedOrdinaryAmount,measuredMemberPort} from "../action/certified-ports";
+import {forwardSlots} from "../action/slot-projection";
 import {publishActionMember} from "../action/member";
 import {distributedPrescription,publishDistributed,type PrescriptionModifier} from "../program/shared-prescription";
 import {realizeOwnedTime} from "./owned-time";
@@ -46,7 +49,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  // must still discharge its own independent, route-compatible Site slot.
  // A separately governed, measured administration duration can also follow
  // a finished visit list. Only the medication can license that duration.
- const region=overtCommandRegion.withEnds(originalSiteOnset,formOnset,contrastiveLead,governedOccurrenceDuration);
+ const region=overtCommandRegion.withEnds(originalSiteOnset,formOnset,contrastiveLead,governedOccurrenceDuration,indicationOperator,measuredOnset);
  rules.push(...listConnectorRules,...sharedEventRules);
  // A genuine following meal relation can close an original daypart noun
  // list. This endpoint is not permission to close arbitrary Time or doses.
@@ -229,10 +232,31 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
     requires:[is(slot(originalAfter,"kind"),kind),is(slot(originalAfter,"distribute"),false),...noForeign],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,t)=>jointPositions(kind,t.value)}));
  }
  const activeOwner=boundedPort<{before:boolean;after:boolean},CompositionMember>("time.alternative-recipient",{before:flag,after:flag});
- rules.push(deriveUnary({id:"time.choice-open-medication",input:actionSlots,out:activeOwner,requires:[...availableStandingTime,...completedOrdinaryAmount],
+ rules.push(deriveUnary({id:"time.choice-open-medication",input:actionSlots,out:activeOwner,requires:[...availableTimeOn(actionSlots),...completedOrdinaryAmount],
    assign:{before:literal(true),after:literal(true)},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}),
    deriveUnary({id:"time.choice-external-medication",input:measuredMemberPort,out:activeOwner,requires:[isOneOf(slot(measuredMemberPort,"timeAuthority"),"external-member","postposed-action","nominal-choice")],
    assign:{before:fromLeft("before"),after:fromLeft("after")},selectedInputs:"left",realize:(_f,a)=>a.value}));
+ // A closed list fills a temporal valence of one *open* medication.
+ // Carry only its occupied roles; later Amount, Site, Route and Indication
+ // remain ordinary valence selections on that same original predicate.
+ for(const [front,source] of [[false,after],[true,before]] as const){
+  const consume=[is(slot(openActionSlots,"use"),"medication"),...availableTimeOn(openActionSlots)],
+   plural=[is(slot(source,"distribute"),true)],owner=front?fromRight:fromLeft,roles=front?fromLeft:fromRight;
+  const assign={...forwardSlots(owner),...roleEquations(roles),selectedTime:literal(true),sharedPositions:literal(true),temporalFringe:literal(true),singularImmediate:literal(false)};
+  const bind=(a:import("../../kernel").Selected<import("../action/terms").ClinicalAction>,t:import("../../kernel").Selected<TimeList>)=>
+   ({...a.value,sharedPositions:{list:t.value,span:{start:t.start,end:t.end}}});
+  rules.push(front?deriveBinary({id:"time.fronted-shared-valence",left:source,right:openActionSlots,out:openActionSlots,leftRequires:plural,rightRequires:consume,assign,
+   selectedInputs:"both",realize:(_f,t,a)=>bind(a,t)}):deriveBinary({id:"time.postposed-shared-valence",left:openActionSlots,right:source,out:openActionSlots,leftRequires:consume,rightRequires:plural,assign,
+   selectedInputs:"both",realize:(_f,a,t)=>bind(a,t)}));
+ }
+ rules.push(deriveUnary({id:"time.publish-shared-valences",input:openActionSlots,out:distributedPrescription,
+  requires:[is(slot(openActionSlots,"sharedPositions"),true),is(slot(openActionSlots,"use"),"medication"),is(slot(openActionSlots,"selectedAmount"),true),is(slot(openActionSlots,"basis"),"ordinary")],
+  assign:{},selectedInputs:"left",realize:(_f,h)=>{
+   const a=h.value,t=a.sharedPositions!,m=publishActionMember({...a,standingTime:undefined}),common:SelectedTokenSpan[]=[];
+   if(h.start<t.span.start)common.push({start:h.start,end:t.span.start});
+   if(t.span.end<h.end)common.push({start:t.span.end,end:h.end});
+   return {realize:r=>distributedPositions({...m,tokenSpans:common},{start:h.start,end:h.end},t.list,r,a.standingTime)};
+  }}));
  // A noun whose own region is closed can transfer its precise occupied
  // roles to the open Action. Subsequent Time now meets that Action directly:
  // never build the full product of list masks and exterior Time masks here.
@@ -300,7 +324,7 @@ export function jointPositions(kind:PositionKind,list:TimeList,end?:TimeList,pos
 /** The selected owner remains the same positive administration on every
  * permitted branch. AND within a branch retains jointly due Events; an OR
  * starts a new clinical alternative, never a second concurrent dose. */
-function distributedPositions(member:CompositionMember,recipient:SelectedTokenSpan,list:TimeList,modifier?:PrescriptionModifier):CompositionProgram {
+function distributedPositions(member:CompositionMember,recipient:SelectedTokenSpan,list:TimeList,modifier?:PrescriptionModifier,commonTime?:TimeValue):CompositionProgram {
  const members:CompositionMember[]=[],links:CompositionProgram["links"][number][]=[];
  const kind=list.sort;
  // Resolve each selected noun exactly once before counting displacements. A
@@ -311,9 +335,13 @@ function distributedPositions(member:CompositionMember,recipient:SelectedTokenSp
  }
  const position=(t:TimeValue)=>t;
  let split:ControlMarker|undefined,start=list,groupId:string|undefined,matched=false,branchId=1;
+ const withOwnerTime=(t:TimeValue)=>{
+   const timed=withNeighbors(t,list);
+   return commonTime?(commonTime.range.start<timed.range.start?selectedUnion(commonTime,timed):selectedUnion(timed,commonTime)):timed;
+ };
  function append(last:TimeList,end?:TimeList,allocated?:boolean,retainOriginals=false,allowance?:CompositionMember["allowance"],unresolved=false){
    const t=start.next===end?(kind==="event"||kind==="mixed-position"?position(start.head):start.head):jointPositions(kind,start,end,position);
-   let owned=withNeighbors(t,list);
+   let owned=withOwnerTime(t);
    // The count covers this selected AND arm, not each occurrence copied
    // from it. Here each event is a positively required, distinct appointment.
    if(allocated)owned={...owned,schedule:{...owned.schedule,frequency:(t.schedule.when?.length??0)+(t.schedule.timeOfDay?.length??0),timingCode:undefined}};
@@ -336,7 +364,7 @@ function distributedPositions(member:CompositionMember,recipient:SelectedTokenSp
    // The shared recipient and the selected continuous AND arm are original
    // daughters. Other OR arms lie inside the text envelope but have no claim here.
    const common=member.tokenSpans??[recipient],arm={start:start.position.start,end:last.position.end};
-   const spans=arm.end<=recipient.start?[arm,...common]:[...common,arm];
+   const spans=[...common];let at=0;while(at<spans.length&&spans[at].start<arm.start)at++;spans.splice(at,0,arm);
    for(const fringe of [list.fringe,list.exterior,list.cycle])if(fringe){let j=0;while(j<spans.length&&spans[j].start<fringe.position.start)j++;spans.splice(j,0,fringe.position);}
    if(list.sharedArgument){let j=0;while(j<spans.length&&spans[j].start<list.sharedArgument.start)j++;spans.splice(j,0,list.sharedArgument);}
    const branch={...m,...(allowance?{allowance}:{}),choice,tokenSpans:spans};
@@ -358,7 +386,7 @@ function distributedPositions(member:CompositionMember,recipient:SelectedTokenSp
     // Each branch is the same originally measured administration, even
     // when its visits require separate rows only to preserve day/clock tuples.
     // A total visit allowance covers that original holder, not each row.
-    const whole=withNeighbors(jointPositions(kind,a,end,position),list),r=whole.schedule;
+    const whole=withOwnerTime(jointPositions(kind,a,end,position)),r=whole.schedule;
     allowance={groupId:"source-visit-"+recipient.start+"-"+recipient.end+"-"+a.position.start,count:r.count,countMax:r.countMax,sameAdministration:true};
     if(distinctOffsets&&kind!=="dated-visit"&&r.frequency!==undefined&&!whole.implicitCivilVisits){
       // Do not split a single shared budget into multiple row-level budgets.

@@ -6,7 +6,7 @@ import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole,type ParseOptions,type MedicationInstructionConceptDefinition} from "../../../types";
 import {bareInstructionActionVocabulary} from "../../../instruction-action-terminology";
 import {originalInstructionConceptForms,argumentFromConceptDefinition} from "../../../instruction-concept-terminology";
-import {actionSlots,mannerClass} from "../action/certified-ports";
+import {openActionSlots,mannerClass} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import type {LocalNominal,Source} from "../action/terms";
 import type {GrammarFamily} from "../../family";
@@ -31,7 +31,7 @@ export function mannerGrammar(options?:ParseOptions):GrammarFamily{
   declaredLexical<typeof t,{methodManners:string},Source,LocalNominal>(t,{methodManners:lexRead("row","methodManners")},{realize:({match,source})=>({source,
     argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range}})},
    {source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true}),preference:lexRead("row","definition","code")}));
- return {lexicalPorts:[p],phraseRules:[deriveBinary({id:"action.discharge-method-bound-manner",left:actionSlots,right:p,out:actionSlots,
-  leftRequires:[is(slot(actionSlots,"selectedManner"),false)],unify:[agree(slot(actionSlots,"methodManners"),slot(p,"methodManners"))],
+ return {lexicalPorts:[p],phraseRules:[deriveBinary({id:"action.discharge-method-bound-manner",left:openActionSlots,right:p,out:openActionSlots,
+  leftRequires:[is(slot(openActionSlots,"selectedManner"),false)],unify:[agree(slot(openActionSlots,"methodManners"),slot(p,"methodManners"))],
   assign:{...forwardSlots(),selectedManner:literal(true)},selectedInputs:"both",realize:(_f,a,n)=>selectManner(a.value,n.value)})]};
 }

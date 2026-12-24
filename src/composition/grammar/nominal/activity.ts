@@ -14,7 +14,7 @@ import {productAttribute,productHead,type ProductHead} from "./event-qualificati
 import {originalEventNominalRules} from "./event-occurrence";
 import {unclassifiedWords} from "./source";
 import {punctuationPort} from "../program/terminal";
-import {actionSlots,lexicalMeasuredHead} from "../action/certified-ports";
+import {openActionSlots,lexicalMeasuredHead} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import {discharge} from "../action/discharge";
 import type {ClinicalAction,Source,LocalNominal} from "../action/terms";
@@ -83,7 +83,7 @@ export function originalActivity(options?:ParseOptions){
    i18n:{...frame.predicate.i18n,...d.activityI18n,...source.sourceLocale?{[source.sourceLocale]:source.text}:{}}}});}}),
  deriveUnary({id:"activity.fronted",input:activityArgument,out:frontedActivity,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"activity.fronted-comma",left:activityArgument,right:punctuationPort,out:frontedActivity,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"action.select-fronted-activity",left:frontedActivity,right:actionSlots,out:actionSlots,rightRequires:[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedActivity"),false)],
+ deriveBinary({id:"action.select-fronted-activity",left:frontedActivity,right:openActionSlots,out:openActionSlots,rightRequires:[is(slot(openActionSlots,"standingTimeEligible"),true),is(slot(openActionSlots,"selectedActivity"),false)],
   assign:{...forwardSlots(fromRight),selectedActivity:literal(true)},selectedInputs:"both",realize:(_f,n,h)=>bindActivity(h.value,n.value)}),
  deriveUnary({id:"activity.registered-noun",input:named,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>eventNoun(n.value)}),
  deriveUnary({id:"activity.unclassified-noun",input:unclassifiedWords,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>literalEvent(n.value)}),
@@ -100,8 +100,8 @@ export function originalActivity(options?:ParseOptions){
   rightRequires:[is(slot(governed,"directional"),true)],assign:{},selectedInputs:"both",realize:(_f,t,n)=>displaced(n.value,t.value,true)}),
  deriveBinary({id:"activity.displace-after",left:governed,right:offsetMeasure,out:activityArgument,
   leftRequires:[is(slot(governed,"directional"),true)],assign:{},selectedInputs:"both",realize:(_f,n,t)=>displaced(n.value,t.value,false)}),
- deriveBinary({id:"action.select-local-activity",left:actionSlots,right:activityArgument,out:actionSlots,
-  leftRequires:[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedActivity"),false)],assign:{...forwardSlots(),selectedActivity:literal(true)},selectedInputs:"both",
+ deriveBinary({id:"action.select-local-activity",left:openActionSlots,right:activityArgument,out:openActionSlots,
+  leftRequires:[is(slot(openActionSlots,"standingTimeEligible"),true),is(slot(openActionSlots,"selectedActivity"),false)],assign:{...forwardSlots(),selectedActivity:literal(true)},selectedInputs:"both",
   realize:(_f,h,n)=>bindActivity(h.value,n.value)})
 ]};
 }

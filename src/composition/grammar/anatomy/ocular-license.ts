@@ -1,6 +1,6 @@
 import {boundedPort,deriveBinary,slot} from "../../bounded";
 import {is,type KeyPart} from "../../kernel";
-import {actionLayout,actionSlots,type ActionSlots} from "../action/certified-ports";
+import {actionLayout,type ActionSlots} from "../action/certified-ports";
 import type {ClinicalAction} from "../action/terms";
 /** An ocular abbreviation or a systemic-unit measure alone is legitimate. If
  * both are selected by one actual medication they need independent explicit
@@ -13,6 +13,6 @@ export function selectOcularCompatible<T extends {ocularPermit:boolean},R>(
  const noRoute=opaqueOcularConflict;
  return [deriveBinary({...d,excludes:noRoute as typeof d.excludes}),
    deriveBinary({...d,id:d.id+"/await-route",out:requiresOcularRoute,
-    leftRequires:[...d.leftRequires??[],is(slot(actionSlots,"explicitRoute"),noRoute.left.explicitRoute),is(slot(actionSlots,"ocularPermit"),noRoute.left.ocularPermit)],
+    leftRequires:[...d.leftRequires??[],is(slot(d.left,"explicitRoute"),noRoute.left.explicitRoute),is(slot(d.left,"ocularPermit"),noRoute.left.ocularPermit)],
     rightRequires:[...d.rightRequires??[],is<T,KeyPart>(slot(d.right,"ocularPermit"),noRoute.right.ocularPermit)]})];
 }

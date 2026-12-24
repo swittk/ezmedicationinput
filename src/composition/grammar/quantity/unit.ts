@@ -1,7 +1,7 @@
 import {measuredUnitDimensions} from "../../../utils/units";
 import {medicationPresentationUnits} from "../../../unit-lexicon";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,lexRead,lexCase,lexConst,oneOf,observedScalar} from "../../bounded";
-import {locatedTokenRecord,tokenRunSuffix} from "../../vocabulary";
+import {locatedTokenRecord,tokenRunSuffix,storedToken} from "../../vocabulary";
 import type {GrammarFamily} from "../../family";
 import type {Token} from "../../../parser-state";
 import type {TextRange} from "../../../types";
@@ -21,11 +21,15 @@ function lexicalUnit(id:string,path:string){
 }
 export const bareDoseUnit=lexicalUnit("quantity.original-dose-unit","originalDoseUnit");
 export const dottedUnit=lexicalUnit("quantity.dotted-dose-unit","dottedDoseUnit");
+/** The original tokenizer already licenses this Unit starting at the first
+ * token. Its start (not an invented unit value or claimed end) can locate
+ * another constituent. The actual Amount still requires the whole Unit. */
+export const unitBeginning=boundedPort<{},undefined>("quantity.original-unit-start",{},declaredLexical(storedToken<Token,OriginalDoseUnit>("originalDoseUnit"),{},{realize:()=>undefined}));
 const introducers=tokenRunSuffix<Token>(DOSE_UNIT_CONNECTORS,["grammarText"]);
 const determiner=boundedPort<Record<never,never>,Source>("quantity.unit-determiner",{},declaredLexical(introducers,{},lexRead("source"),{source:"occurrence"}));
 export const doseUnitTerm=boundedPort<UnitFacet,Unit>("quantity.selected-dose-unit",unitLayout);
 const unitNoun=boundedPort<UnitFacet,Unit>("quantity.unit-noun",unitLayout);
-export const unitGrammar:GrammarFamily={lexicalPorts:[bareDoseUnit,dottedUnit,determiner],phraseRules:[
+export const unitGrammar:GrammarFamily={lexicalPorts:[bareDoseUnit,dottedUnit,determiner,unitBeginning],phraseRules:[
  ...[bareDoseUnit,dottedUnit].map(input=>deriveUnary({id:"unit.spelling/"+input.id,input,out:unitNoun,assign:{formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),dimension:fromLeft("dimension"),unit:fromLeft("unit"),visitClassifier:fromLeft("visitClassifier"),presentation:fromLeft("presentation")},selectedInputs:"left",realize:(_f,n)=>n.value})),
  deriveUnary({id:"unit.bare",input:unitNoun,out:doseUnitTerm,assign:{formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),dimension:fromLeft("dimension"),unit:fromLeft("unit"),visitClassifier:fromLeft("visitClassifier"),presentation:fromLeft("presentation")},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"unit.introduced",left:determiner,right:unitNoun,out:doseUnitTerm,assign:{formUnit:fromRight("formUnit"),ocularPermit:fromRight("ocularPermit"),dimension:fromRight("dimension"),unit:fromRight("unit"),visitClassifier:fromRight("visitClassifier"),presentation:fromRight("presentation")},selectedInputs:"both",

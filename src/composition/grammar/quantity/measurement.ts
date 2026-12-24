@@ -8,7 +8,7 @@ import {number,point,pointLayout,magnitude,numberRange,bits,marker,fullValue,for
 import {endpoint,interval} from "./interval";
 import {DOSE_PARTITIVE_CONNECTORS} from "../../../hpsg/lexical-classes";
 import type {Source} from "../action/terms";
-import {doseUnitTerm,type Unit} from "./unit";
+import {doseUnitTerm,unitBeginning,type Unit} from "./unit";
 /** A point retains its genuine unit incidence while it can be a range
  * endpoint. A closed range has no comparable point, so cannot start a second range. */
 export function physical(n:NumberValue,u:Unit){
@@ -21,7 +21,9 @@ const ofOne=boundedPort<{},Source>("quantity.unit-singular-partitive",{}),eligib
 const eligibleRange=boundedPort<{positive:boolean},NumberValue>("quantity.measure-range",{positive:bits});
 const tail=(n:string,d:string)=>({op:"divide",left:n,right:d} as const);
 const carry={...form(),zeroLower:fromLeft("zeroLower"),positive:fromLeft("positive"),integral:fromLeft("integral"),scaled:fromLeft("scaled"),scalarUnit:fromLeft("scalarUnit")};
+export const measuredOnset=boundedPort<{},undefined>("quantity.original-measured-onset",{});
 export const measurementGrammar:GrammarFamily={lexicalPorts:[partitive],phraseRules:[
+ deriveBinary({id:"quantity.measured-operand-onset",left:magnitude,right:unitBeginning,out:measuredOnset,assign:{},selectedInputs:"none",realize:()=>undefined}),
  deriveBinary({id:"quantity.singular-partitive",left:partitive,right:number,out:ofOne,rightRequires:[is(slot(number,"precision"),"point")],
   // Original article ‘one’ is licensed only when its complete selected value is one.
   atMost:[{lower:1,upper:"numerator"},{lower:1,upper:"numerator",reverse:true}],assign:{},selectedInputs:"both",realize:(_f,a,n)=>quantityExtent(a.value,n.value.source.last,"unit-partitive")}),

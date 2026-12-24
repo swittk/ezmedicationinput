@@ -4,7 +4,7 @@ import {is,isOneOf} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import {divisor,divisorGrammar} from "./cardinality";
 import {occurrenceSource,type CompositionMember} from "../../domain";
-import {copySelectedAddress,completedOrdinaryAmount,actionSlots,measuredMemberPort,quantifiedNominal} from "../action/certified-ports";
+import {copySelectedAddress,completedOrdinaryAmount,actionSlots,openActionSlots,measuredMemberPort,quantifiedNominal} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
 import {periodPort} from "../temporal/certified";
 import type {TimeValue} from "../temporal/values";
@@ -57,7 +57,7 @@ export const certifiedDivisionGrammar:GrammarFamily={
      assign:{},selectedInputs:"both",realize:(_f,m,x)=>finish(m.value,x.value.divisor,x.value.period)}),
    // The counter is on the compact period noun's own clinical head; source-only
    // totals are deliberately not an executable member of the public course.
-   ...(["periodTotal","unallocatedTotal"] as const).map(basis=>deriveBinary({id:basis==="periodTotal"?"quantity.compact-total-divisor":"quantity.compact-total-divisor/weight",left:actionSlots,right:divisor,out:actionSlots,
+   ...(["periodTotal","unallocatedTotal"] as const).map(basis=>deriveBinary({id:basis==="periodTotal"?"quantity.compact-total-divisor":"quantity.compact-total-divisor/weight",left:actionSlots,right:divisor,out:openActionSlots,
      leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),basis),is(slot(actionSlots,"cadence"),false)],
      rightRequires:[is(slot(divisor,"precision"),"point")],assign:{...forwardSlots(),basis:literal("allocated"),cadence:literal(true),selectedTime:literal(true),temporalFringe:literal(true)},
      selectedInputs:"both",realize:(_f,a,d)=>allocateOriginal(a.value,d.value)})),

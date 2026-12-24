@@ -17,7 +17,7 @@ import {op} from "../anatomy/locations";
 import {quantityExtent} from "../quantity/number-ports";
 import {unclassifiedWords} from "../nominal/source";
 import {holdingNoun} from "../material/operand";
-import {actionSlots,flag} from "../action/certified-ports";
+import {actionSlots,openActionSlots,flag} from "../action/certified-ports";
 import {discharge} from "../action/discharge";
 import {forwardSlots} from "../action/slot-projection";
 import type {LocalNominal,Source} from "../action/terms";
@@ -53,6 +53,6 @@ export function vesselGrammar(o?:ParseOptions):GrammarFamily{
   deriveUnary({id:"product.possessed-receptacle",input:qualifiedReference,out:noun,requires:[is(slot(qualifiedReference,"kind"),"receptacle")],assign:{committed:literal(false)},selectedInputs:"left",realize:(_f,x)=>x.value}),
   deriveUnary({id:"product.unknown-destination-nominal",input:unclassifiedWords,out:noun,assign:{committed:literal(true)},selectedInputs:"left",realize:(_f,x)=>({source:x.value,argument:{role:R.Destination,text:x.value.text,span:x.value.range}})}),
   deriveBinary({id:"product.locate-material-in-receptacle",weight:1,left:destinationMarker,right:noun,out:located,assign:{committed:fromRight("committed")},selectedInputs:"both",realize:(_f,g,x)=>({...x.value,source:quantityExtent(g.value.source,x.value.source.last,"located-receptacle"),governor:g.value.source,argument:{...x.value.argument,relation:g.value.governor}})}),
-  deriveBinary({id:"product.select-receptacle",left:actionSlots,right:located,out:actionSlots,leftRequires:[isOneOf(slot(actionSlots,"productSlot"),...supplierKinds),is(slot(actionSlots,"siteSlot"),"destination"),is(slot(actionSlots,"selectedSite"),false)],assign:{...forwardSlots(),siteSlot:literal("none"),selectedSite:fromRight("committed")},selectedInputs:"both",realize:(_f,a,n)=>discharge({action:a.value},n.value,R.Destination).action})
+  deriveBinary({id:"product.select-receptacle",left:actionSlots,right:located,out:openActionSlots,leftRequires:[isOneOf(slot(actionSlots,"productSlot"),...supplierKinds),is(slot(actionSlots,"siteSlot"),"destination"),is(slot(actionSlots,"selectedSite"),false)],assign:{...forwardSlots(),siteSlot:literal("none"),selectedSite:fromRight("committed")},selectedInputs:"both",realize:(_f,a,n)=>discharge({action:a.value},n.value,R.Destination).action})
  ]};
 }

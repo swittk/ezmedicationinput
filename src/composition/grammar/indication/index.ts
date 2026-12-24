@@ -16,7 +16,7 @@ import type {LexToken} from "../../../lexer/token-types";
 import {AS_NEEDED_LEAD_PHRASES,EMBEDDED_VERBAL_NEED,PRN_LEADS,SYMPTOM_ONSET_PREFIX_PATTERNS} from "../../../hpsg/lexical-classes";
 import {resolveActionRelationSurface,relationHasGrammarFeature} from "../../../relation-terminology";
 import {findingNoun,predicatedFinding,type Finding} from "../finding";
-import {actionSlots} from "../action/certified-ports";
+import {openActionSlots} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import type {Indication} from "./meaning";
 import type {TextRange} from "../../../types";
@@ -68,9 +68,9 @@ const markedFinite=deriveBinary({id:"indication.licensed-finite-reason",left:mar
  realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},finding:r.value,...(l.value.conditional?{conditional:true as const}:{})})});
 const embedded=deriveBinary({id:"indication.verbal-finding",left:verbalSuffix,right:verbalSymptom,out:verbalNeed,assign:{},selectedInputs:"both",
  realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},finding:r.value})});
-const unsigned=is(slot(actionSlots,"use"),"medication"),open=is(slot(actionSlots,"selectedIndication"),false);
-const nondosing=[is(slot(actionSlots,"use"),"none"),is(slot(actionSlots,"guard"),"care"),is(slot(actionSlots,"selectedAmount"),false),open];
-function attachRight<I extends object>(p:Port<I,Indication>,id:string,verbal=false,care=false){return deriveBinary({id,left:actionSlots,right:p,out:actionSlots,selectedInputs:"both",
+const unsigned=is(slot(openActionSlots,"use"),"medication"),open=is(slot(openActionSlots,"selectedIndication"),false);
+const nondosing=[is(slot(openActionSlots,"use"),"none"),is(slot(openActionSlots,"guard"),"care"),is(slot(openActionSlots,"selectedAmount"),false),open];
+function attachRight<I extends object>(p:Port<I,Indication>,id:string,verbal=false,care=false){return deriveBinary({id,left:openActionSlots,right:p,out:openActionSlots,selectedInputs:"both",
  leftRequires:care?nondosing:[unsigned,open],
  assign:{...forwardSlots(),selectedIndication:literal(true),...(verbal?{negative:literal("none")}:{})},
  realize:(_f,a,r)=>({...a.value,indication:r.value})});}
@@ -82,7 +82,7 @@ const local=[
  deriveBinary({id:"indication.comma-closes-preposed-operand",left:completed,right:punctuationPort,out:beforeAction,
   leftRequires:[frontable],rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,i)=>i.value}),
  attachRight(completed,"indication.postposed"),attachRight(completed,"indication.postposed-care",false,true),attachRight(verbalNeed,"indication.medication-verbal-complement",true),
- ...[false,true].map(care=>deriveBinary({id:care?"indication.fronted-care":"indication.fronted",selectedInputs:"both",left:beforeAction,right:actionSlots,out:actionSlots,rightRequires:care?nondosing:[unsigned,open],
+ ...[false,true].map(care=>deriveBinary({id:care?"indication.fronted-care":"indication.fronted",selectedInputs:"both",left:beforeAction,right:openActionSlots,out:openActionSlots,rightRequires:care?nondosing:[unsigned,open],
    assign:{...forwardSlots(fromRight),negative:literal("none"),selectedIndication:literal(true)},realize:(_f,r,a)=>({...a.value,indication:r.value})}))
 ];
 const baseIndication:GrammarFamily={lexicalPorts:[...observationGrammar.lexicalPorts,marker,forMarker,verbalSuffix,adjustmentBasis,...onsetSources],phraseRules:[

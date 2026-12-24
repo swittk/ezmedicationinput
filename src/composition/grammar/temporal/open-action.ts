@@ -2,7 +2,7 @@ import {bindBareCourse} from "./bare-course";
 import {frontedOwnerTime,refineExposedTime} from "./fronted-owner";
 import {deriveBinary,fromLeft,fromRight,literal,slot} from "../../bounded";
 import {is,type RegisteredRule} from "../../kernel";
-import {actionSlots,actionLayout} from "../action/certified-ports";
+import {openActionSlots,actionLayout} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import {openPostposedTime,roleEquations} from "./intersection";
 import type {ClinicalAction} from "../action/terms";
@@ -11,25 +11,26 @@ import type {TimeValue} from "./values";
 /** A head selects one standing schedule without sealing its other valences.
  * The first selected Time remains available as an exact disjoint-role witness. The final original frame
  * (with its selected Amount, Site etc.) owns the schedule at publication. */
-export const availableStandingTime=[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedTime"),false)];
+export const availableTimeOn=(p:typeof openActionSlots)=>[is(slot(p,"standingTimeEligible"),true),is(slot(p,"selectedTime"),false)];
+const availableStandingTime=availableTimeOn(openActionSlots);
 function bind(a:ClinicalAction,t:TimeValue):ClinicalAction{return {...a,standingTime:t};}
 export const openActionTimeRules:readonly RegisteredRule[]=[
  // An unheaded civil duration can complete the course valence of an actual
  // measured prescription, not a generic Time. Stop's off-period and a
  // procedure's local duration therefore remain with their original actions.
- bindBareCourse({id:"bound.unmarked-civil-span",port:actionSlots,
-  eligible:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"course"),false)],
+ bindBareCourse({id:"bound.unmarked-civil-span",port:openActionSlots,
+  eligible:[is(slot(openActionSlots,"use"),"medication"),is(slot(openActionSlots,"selectedAmount"),true),is(slot(openActionSlots,"standingTimeEligible"),true),is(slot(openActionSlots,"course"),false)],
   assign:{...forwardSlots(fromLeft),course:literal(true),selectedTime:literal(true),singularImmediate:literal(false),temporalFringe:literal(false)},time:a=>a.standingTime,bind}),
- deriveBinary({id:"time.open-action-postposed",left:actionSlots,right:openPostposedTime,out:actionSlots,
+ deriveBinary({id:"time.open-action-postposed",left:openActionSlots,right:openPostposedTime,out:openActionSlots,
   leftRequires:availableStandingTime,assign:{...forwardSlots(fromLeft),...roleEquations(fromRight),temporalFringe:fromRight("sourceClosed"),singularImmediate:fromRight("singularImmediate"),selectedTime:literal(true)},selectedInputs:"both",realize:(_f,a,t)=>bind(a.value,t.value)}),
  // A right complement closed the first Time constituent but not the owner's
  // orthogonal temporal roles. Each later operand must be admitted by the
  // same physical disjoint-slot relation, never inferred from chosen payloads.
- refineExposedTime({id:"time.refine-exposed-owner",port:actionSlots,
-  eligible:[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedTime"),true),is(slot(actionSlots,"temporalFringe"),true)],
+ refineExposedTime({id:"time.refine-exposed-owner",port:openActionSlots,
+  eligible:[is(slot(openActionSlots,"standingTimeEligible"),true),is(slot(openActionSlots,"selectedTime"),true),is(slot(openActionSlots,"temporalFringe"),true)],
   filled:roles=>({...forwardSlots(fromLeft),...roles,singularImmediate:literal(false),temporalFringe:literal(false),selectedTime:literal(true)}),
-  original:a=>a.standingTime!,joined:bind}),
- ...frontedOwnerTime({port:actionSlots,layout:actionLayout,eligible:availableStandingTime,source:forwardSlots,
+  original:a=>a.standingTime,joined:bind}),
+ ...frontedOwnerTime({port:openActionSlots,layout:actionLayout,eligible:availableStandingTime,source:forwardSlots,
    filled:(side,singularImmediate,roles)=>({...forwardSlots(side),...roleEquations(roles),temporalFringe:literal(false),singularImmediate,selectedTime:literal(true)}),joined:bind,
    ids:["time.action-left-fringe","time.open-action-fronted","time.action-selects-left-roles","time.action-complementary-right-roles"]})
 ];

@@ -18,6 +18,9 @@ export interface LocalNominal { readonly productStrength?:import("../../../hpsg/
   readonly activityDisplacement?:TimeValue["magnitude"]; readonly temporalActivity?:import("../../../types").CanonicalActivityTimingExpr["activity"]; readonly site?:HpsgSiteFeature; readonly governor?:Source }
 export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
 export interface ClinicalAction {
+  /** Selected local disjunction/tuple source; it is not an independent
+   * prescription or a list of dose/visit states in the chart. */
+  readonly sharedPositions?:{list:import("../temporal/homogeneous").TimeList;span:import("../../domain").SelectedTokenSpan};
   /** Only the authentic explicitly bound Route; not an intrinsic Method/Site implication. */
   readonly explicitRouteDaughter?:HpsgRouteFeature;
   readonly selectedQuantity?:LocalNominal;
