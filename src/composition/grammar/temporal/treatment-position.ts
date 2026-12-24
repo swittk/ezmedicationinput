@@ -1,0 +1,56 @@
+/** A treatment position addresses an indexed civil day or week of the original
+ * order, not an elapsed interval, dated appointment, or additional dose. */
+import {boundedPort,deriveBinary,deriveUnary,fromRight,fromLeft,oneOf,literal,slot} from "../../bounded";
+import {is,type Port} from "../../kernel";
+import type {Source} from "../action/terms";
+import {number as originalNumber} from "../quantity/number-ports";
+import {courseStartGovernor,onward} from "./phase-reference";
+import type {UnitBasis} from "./period-port";
+import type {TimingAtom} from "./intersection";
+import {standingTime,roleEquations} from "./intersection";
+import {originalTimeWord,wordTable} from "./word-ports";
+import {TimeSlot,type TimeValue} from "./values";
+import {AdviceArgumentRole,FhirPeriodUnit} from "../../../types";
+import {treatmentPeriodLabels} from "../../../locale-realization";
+import type {HpsgScheduleFeature} from "../../../hpsg/signature";
+
+type Precision={precision:"point"|"range"};
+const precision={precision:oneOf("point","range")};
+type Index={n:number;high?:number;source:Source};
+type Unit={unit:FhirPeriodUnit;source:Source};
+type CivilUnit=Port<{original:true;basis:UnitBasis},Unit>;
+const opened=boundedPort<{},TimeValue>("course.original-indexed-onset",{});
+const civil=boundedPort<{},Unit>("course.civil-index-unit",{});
+const post=boundedPort<Precision,Index>("course.postposed-index",precision);
+export const authenticOrdinal=boundedPort<{},Index>("course.authentic-ordinal",{});
+const namedPeriod=boundedPort<Precision,Index&Unit>("course.indexed-period",precision);
+export const indexHeadingDelimiter=originalTimeWord<{},Source,string>("course.heading-delimiter",{},wordTable([":","："],s=>s),{},(_r,source)=>source).port;
+const through=(a:Source,b:Source):Source=>({...a,last:b.last,range:{start:a.range.start,end:b.range.end},text:a.input.slice(a.range.start,b.range.end)});
+function join(d:Unit,n:Index,postposed:boolean){return {unit:d.unit,n:n.n,high:n.high,source:postposed?through(d.source,n.source):through(n.source,d.source)};}
+function position(source:Source,p:Unit&Index,closed:boolean):TimeValue{
+ const range=source.range,days=p.unit===FhirPeriodUnit.Week?7:1,offset=(p.n-1)*days;
+ const end=(p.high??p.n)*days;
+ const schedule:HpsgScheduleFeature={treatmentStartOffsetDays:offset,phaseStartReference:"treatment-day-start",sourceRanges:[range]};
+ return {slots:TimeSlot.Start|(closed?TimeSlot.End:0),range,schedule,lexicalSource:source,origins:[source.first,p.source.first,p.source.last],
+  ...(closed?{calendarRestriction:{courseEnd:{anchor:"treatment-day-start" as const,displacement:{value:end,code:"d",unit:"d"}},localRanges:[range],evidence:[{rule:"course.closed-indexed-period",kind:"course-boundary" as const,ranges:[range]}]}}:{}),
+  daughters:[{sourceRange:range,value:schedule,argument:{role:AdviceArgumentRole.Time,authoredPhrase:true,text:source.text,span:range,...(!closed?{normalized:"treatment-period-start/"+p.unit,i18n:treatmentPeriodLabels("treatment-period-start/"+p.unit,p.n)}:{})}}]};
+}
+export function treatmentPositionRules(out:Port<{readonly kind:TimingAtom},TimeValue>,unit:CivilUnit,ordinalMarker:Port<{},Source>,article:Port<{},Source>){
+ return [
+  deriveUnary({id:"course.indexable-civil-unit",input:unit,out:civil,requires:[is(slot(unit,"basis"),"fixed-civil")],assign:{},selectedInputs:"left",realize:(_f,u)=>u.value}),
+  deriveUnary({id:"course.numeric-postindex",input:originalNumber,out:post,requires:[is(slot(originalNumber,"positive"),true),is(slot(originalNumber,"integral"),"yes")],assign:{precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,n)=>({n:n.value.value??n.value.range!.low,high:n.value.range?.high,source:n.value.source})}),
+  deriveUnary({id:"course.ordinal-postindex",input:authenticOrdinal,out:post,assign:{precision:literal("point")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveBinary({id:"course.civil-marked-index",left:unit,right:ordinalMarker,out:civil,leftRequires:[is(slot(unit,"basis"),"fixed-civil")],assign:{},selectedInputs:"both",realize:(_f,u,m)=>({...u.value,source:through(u.value.source,m.value)})}),
+  deriveBinary({id:"course.index-after",left:civil,right:post,out:namedPeriod,assign:{precision:fromRight("precision")},selectedInputs:"both",realize:(_f,d,n)=>join(d.value,n.value,true)}),
+  deriveBinary({id:"course.index-before",left:authenticOrdinal,right:civil,out:namedPeriod,assign:{precision:literal("point")},selectedInputs:"both",realize:(_f,n,d)=>join(d.value,n.value,false)}),
+  deriveBinary({id:"course.determined-index",left:article,right:namedPeriod,out:determined,assign:{precision:fromRight("precision")},selectedInputs:"both",realize:(_f,a,p)=>({...p.value,source:through(a.value,p.value.source)})}),
+  deriveBinary({id:"course.closed-indexed-period",left:namedPeriod,right:indexHeadingDelimiter,out:standingTime,assign:roleEquations(k=>literal(k==="start"||k==="end")),selectedInputs:"both",realize:(_f,n,m)=>position(through(n.value.source,m.value),n.value,true)}),
+  ...[namedPeriod,determined].map(p=>deriveBinary({id:"course.start-at-index/"+p.id,left:courseStartGovernor,right:p,out:opened,rightRequires:[is(slot(p,"precision"),"point")],assign:{},selectedInputs:"both",realize:(_f,h,i)=>position(through(h.value,i.value.source),i.value,false)})),
+  deriveUnary({id:"course.indexed-opening",input:opened,out,assign:{kind:literal("date-start")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveBinary({id:"course.continues-from-index",left:opened,right:onward,out,assign:{kind:literal("date-start")},selectedInputs:"both",realize:(_f,t,m)=>{
+   const v=t.value,source=through(v.lexicalSource!,m.value),range=source.range,schedule={...v.schedule,sourceRanges:[range]};
+   return {...v,lexicalSource:source,range,schedule,origins:[...v.origins,m.value.first],daughters:v.daughters?.map(d=>({...d,value:schedule,sourceRange:range,argument:{...d.argument,span:range,text:source.text}}))};
+  }})
+ ];
+}
+const determined=boundedPort<Precision,Index&Unit>("course.determined-indexed-period",precision);

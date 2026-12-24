@@ -217,6 +217,12 @@ function pushSplitParts(
 }
 
 function splitCompactToken(token: string): string[] {
+  // Punctuation after a *complete* numeric operand is a distinct original
+  // source token; a colon inside a clock/ratio is not such a closure.
+  if(token.endsWith(":")||token.endsWith("：")){
+    const prefix=token.slice(0,-1),kind=classifyLexKind(prefix).kind;
+    if(kind===LexKind.Number||kind===LexKind.NumberRange||kind===LexKind.Ordinal)return [prefix,token.slice(-1)];
+  }
   // The compact source spelling has the same three original constituents
   // as "x 7 d". Keep original endpoints, including decimal and uppercase
   // spellings, and never turn an unknown unit into a treatment length.

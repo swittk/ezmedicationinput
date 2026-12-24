@@ -79,6 +79,8 @@
     "frequency/a": { "en": "{count} times yearly", "th": "ปีละ {count} ครั้ง" },
     "dose-denominator": { "en": "per", "th": "ต่อ" },
     "recurrence-interval": { "en": "every", "th": "ทุก" },
+    "treatment-period-start/d": { "en": "from day {index}", "th": "ตั้งแต่วันที่ {index}" },
+    "treatment-period-start/wk": { "en": "from week {index}", "th": "ตั้งแต่สัปดาห์ที่ {index}" },
     "treatment-period/d": { "en": "on day {index}", "th": "ในวันที่ {index}" },
     "treatment-period/wk": { "en": "in week {index}", "th": "ในสัปดาห์ที่ {index}" },
     "CM": {

@@ -1814,7 +1814,7 @@ function formatStageScope(
   rendered: string, oneOrCourse: CanonicalCourse, index: number,
   window: ReturnType<typeof previewCourseWindows>["windows"][number],
   style: "short" | "long", environment: CourseFormatEnvironment,
-  cycleStart: string | undefined, customFormatter: boolean, contextualSequence = false, carriedStageStart = false
+  cycleStart: string | undefined, customFormatter: boolean, contextualSequence = false, carriedStageStart = false, openingLabel?: { day?: number }
 ): string {
   const words = environment.words;
   const boundaryLocale = environment.locale ?? environment.localization?.locale;
@@ -1903,6 +1903,10 @@ function formatStageScope(
         : endDays !== undefined && startDays !== undefined ? words.dayRange(startDays + 1, endDays)
         : startDays !== undefined ? words.fromDay(startDays + 1)
         : endDays !== undefined ? words.throughDay(endDays) : "";
+      // An explicit positive numbered-day heading already states its exact
+      // opening. For a sole uncomplicated course its inferred leading gap
+      // adds no independently authored withholding instruction.
+      if (openingLabel && startDays !== undefined) openingLabel.day = startDays + 1;
       openingPoint = closingPoint = timing;
       if (index > 0 && !step.start && startDays === undefined)
         timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;
@@ -2118,6 +2122,8 @@ export function formatCanonicalCourse(
   const groups = previewChoiceGroups(oneOrCourse, sharedGroups, repeatedShared);
   const labels = new Map<string, Map<string, string>>();
   const stages: string[] = [];
+  const simpleOpening: { day?: number } | undefined = oneOrCourse.stages.length === 1 && groups.size === 0 &&
+    !oneOrCourse.cycleInterval && oneOrCourse.cycleCount === undefined && !oneOrCourse.cycleCountUnresolved ? {} : undefined;
   let labelIndex = 1;
   // A course-wide choice needs visible labels for every enclosing branch,
   // including parents confined to one stage. Follow the indexed parent links
@@ -2793,7 +2799,7 @@ export function formatCanonicalCourse(
     if (localAllowance?.sharedPreambles.length)
       rendered = localAllowance.sharedPreambles.join(" ") + " " + rendered;
     const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment,
-      cycleStart, customFormatter, contextualSequence, carriedStageStart || renderedWindowMembers === step.administrations.length && renderedWindowMembers > 0);
+      cycleStart, customFormatter, contextualSequence, carriedStageStart || renderedWindowMembers === step.administrations.length && renderedWindowMembers > 0, simpleOpening);
     if (scoped) stages.push(contextualSequence && stages.length
       ? words.sequentialPhase!(scoped, style, generatedPrimary) : scoped);
   }
@@ -2806,7 +2812,10 @@ export function formatCanonicalCourse(
           afterCourseStart(formatCourseTimeQuantity({ value: pause.end, code: "d" }, words), words, cycleStart));
   const pauses = hasTimedStages && !mixedGapOrigins
     ? medicationFreeCourseWindows(activeWindows, oneOrCourse.cycleInterval) : [];
-  for (const pause of pauses) stages.push(pauseText(pause, gapAnchor));
+  for (const pause of pauses) {
+    if (pause.start === 0 && gapAnchor === "treatment-day-start" && simpleOpening?.day === pause.end + 1) continue;
+    stages.push(pauseText(pause, gapAnchor));
+  }
   for (const [groupId, branches] of labels) {
     // Local ancestor labels qualify prompts only. They have no separate
     // course-wide medication-free window.

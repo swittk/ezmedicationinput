@@ -1,3 +1,5 @@
+import {authenticOrdinal,treatmentPositionRules,indexHeadingDelimiter} from "./treatment-position";
+import type {UnitBasis} from "./period-port";
 import {localizedFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,literal,oneOf,slot,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,type Port,type RegisteredRule} from "../../kernel";
@@ -68,16 +70,19 @@ function ordered(o:{n:Ordinal;source:Source},d:TimeValue,pre:boolean):Selection{
 }
 export function monthlyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,
  every:Port<Orig,Source>,
- governor:Port<{readonly kind:TimingAtom},Source>):GrammarFamily{
+ governor:Port<{readonly kind:TimingAtom},Source>,civilUnits:Port<{original:true;basis:UnitBasis},{unit:FhirPeriodUnit;source:Source}>):GrammarFamily{
  const configure=(pack:MonthlyCalendarLexicon={}):GrammarFamily=>{
  const articles=words("calendar.ordinal-article",pack.ordinalArticles??[]),head=words("calendar.day-set-head",pack.dayHeads??[]),
   scope=words("calendar.monthly-frame",pack.monthFrames??[]),nth=words("calendar.postordinal-marker",pack.postOrdinalMarker??[]),
-  last=words("calendar.last-postposition",pack.postLast??[]);
- const rows=objectEntries(pack.ordinalWords??{}).map(([word,value])=>({word,value,withinMonth:value===-1||(Number.isInteger(value)&&value>=1&&value<=5),interval:Number.isSafeInteger(value)&&value>1}));
- const namedOrdinal=originalTimeWord<{withinMonth:boolean;interval:boolean},{n:number;source:Source},typeof rows[number]>("calendar.named-ordinal",
-  {withinMonth:flag,interval:flag},lexicalVocabulary(rows,r=>[r.word],tokenText<Token>("grammarText","lower")), {withinMonth:lexRead("row","withinMonth"),interval:lexRead("row","interval")},(r,source)=>({n:r.value,source})).port;
+  marker=words("course.unit-index-marker",pack.unitOrdinalMarker??[]),last=words("calendar.last-postposition",pack.postLast??[]);
+ const rows=objectEntries(pack.ordinalWords??{}).map(([word,value])=>({word,value,positive:Number.isSafeInteger(value)&&value>0,withinMonth:value===-1||(Number.isInteger(value)&&value>=1&&value<=5),interval:Number.isSafeInteger(value)&&value>1}));
+ const namedOrdinal=originalTimeWord<{withinMonth:boolean;interval:boolean;positive:boolean},{n:number;source:Source},typeof rows[number]>("calendar.named-ordinal",
+  {withinMonth:flag,interval:flag,positive:flag},lexicalVocabulary(rows,r=>[r.word],tokenText<Token>("grammarText","lower")), {positive:lexRead("row","positive"),withinMonth:lexRead("row","withinMonth"),interval:lexRead("row","interval")},(r,source)=>({n:r.value,source})).port;
  const enclosed={fromRegion:clinicalSourceRegion.withStarts(head).prefix};
  const ops:RegisteredRule[]=[
+  ...treatmentPositionRules(out,civilUnits,marker,articles),
+  deriveUnary({id:"course.original-positional-index",input:ordinal,out:authenticOrdinal,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"course.original-named-index",input:namedOrdinal,out:authenticOrdinal,requires:[is(slot(namedOrdinal,"positive"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"calendar.numeric-day-members",input:nativeNumber,out:dates,requires:[is(slot(nativeNumber,"positive"),true),is(slot(nativeNumber,"integral"),"yes")],atMost:{lower:"upperEndpoint",upper:31},assign:{},selectedInputs:"left",realize:(_f,n)=>dayMembership(n.value)}),
   deriveUnary({id:"calendar.ordered-day-members",input:interval,out:dates,requires:[is(slot(interval,"positive"),true),is(slot(interval,"integral"),"yes"),is(slot(interval,"kind"),"number"),is(slot(interval,"tailUnscaled"),true)],atMost:{lower:{op:"divide",left:"tailNumerator",right:"tailDenominator"},upper:31},assign:{},selectedInputs:"left",realize:(_f,n)=>dayMembership(n.value)}),
   deriveUnary({id:"calendar.monthly-position-value",input:nativeNumber,out:nword,requires:[is(slot(nativeNumber,"positive"),true),is(slot(nativeNumber,"integral"),"yes"),is(slot(nativeNumber,"precision"),"point")],atMost:{lower:"upperEndpoint",upper:5},assign:{},selectedInputs:"left",realize:(_f,n)=>({n:n.value.value! as Ordinal,source:n.value.source})}),
@@ -104,7 +109,7 @@ export function monthlyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,wee
   ...[ordinal,namedOrdinal].map((o,i)=>deriveBinary({id:"time.interval-ordinal/"+i,left:every,right:o,out:periodMultiplier,rightRequires:[is(slot(o,"interval"),true)],assign:{unitStep:literal(false)},selectedInputs:"both",
    realize:(_f,h,n)=>({source:through(h.value,n.value.source),n:n.value.n})})),
 
- ];return {lexicalPorts:[ordinal,namedOrdinal,articles,head,scope,nth,last],phraseRules:ops};
+ ];return {lexicalPorts:[indexHeadingDelimiter,ordinal,namedOrdinal,articles,head,scope,nth,marker,last],phraseRules:ops};
  };
  return localizedFamily(()=>configure(),{byLocale:true,catalogKeys:[],using:opts=>configure(getMedicationLexerLocalePack(opts.locale!)?.monthlyCalendar)});
 }

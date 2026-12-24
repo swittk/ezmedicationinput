@@ -48,6 +48,8 @@ export interface MonthlyCalendarLexicon {
   readonly dayHeads?: readonly (readonly string[])[];
   readonly monthFrames?: readonly (readonly string[])[];
   readonly postOrdinalMarker?: readonly (readonly string[])[];
+  /** An already selected unit (day/week) can take an ordinal directly, e.g. Thai ที่. */
+  readonly unitOrdinalMarker?: readonly (readonly string[])[];
   readonly postLast?: readonly (readonly string[])[];
 }
 /** A multiplicative interval head ("alternate") or its cardinal modifier
@@ -219,6 +221,7 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 // terminologies. Both packs license the same original terms; external packs
 // retain their own declared vocabulary.
 const originalDistributiveForms=THAI_PHRASES.filter(r=>r.distributivePeriod).map(r=>r.parts);
+const originalUnitOrdinalMarkers=lexicalSource.ordinalWeekStageHeaders.ordinalFillers.map(s=>[s]);
 const stockClosings=["thanks","thank you","please","many thanks","ขอบคุณ","ขอบคุณครับ","ขอบคุณค่ะ"] as const;
 const stockCycle:TreatmentCycleLexicon={perDomain:[["per"],["in","each"],["ต่อ"],["ใน","แต่ละ"]],strictExcess:[["more","than"],["longer","than"],["เกิน"]],dayHeads:[
  ...[["cycle","day"],["cycle","days"],["on","cycle","day"],["on","cycle","days"],["วัน","ที่","ของ","รอบ"]].map(words=>({words,self:true})),
@@ -237,7 +240,7 @@ registerMedicationLexerLocalePack({
   locale: "en",nonclinicalClosings:stockClosings,treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:[
     ...lexicalSource.alternateIntervalQuantities.map(w=>({words:[w],scope:"governed" as const,multiplier:2})),
     ...lexicalSource.alternateIntervalLeads.map(w=>({words:[w],scope:"standalone" as const,multiplier:2}))
-  ], monthlyCalendar:{
+  ], monthlyCalendar:{unitOrdinalMarker:originalUnitOrdinalMarkers,
     ordinalWords:{...lexicalSource.intervalOrdinalWords,...lexicalSource.monthlyWeekdayOrdinals}, ordinalArticles:[["the"]],dayHeads:[["day"],["days"]],
     monthFrames:[["of","each","month"],["of","every","month"],["each","month"],["every","month"]]
   }, scriptBoundary: englishScriptBoundary, apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
@@ -246,7 +249,7 @@ registerMedicationLexerLocalePack({
 registerMedicationLexerLocalePack({
   locale: "th",nonclinicalClosings:stockClosings,treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:lexicalSource.alternateEventCadences
     .filter(r=>lexicalSource.everyIntervalTokens.indexOf(r.parts[0])<0).map(r=>({words:r.parts,scope:"standalone",
-      multiplier:r.period,position:{when:EventTiming[r.when as keyof typeof EventTiming],unit:r.periodUnit as FhirPeriodUnit}})),monthlyCalendar:{
+      multiplier:r.period,position:{when:EventTiming[r.when as keyof typeof EventTiming],unit:r.periodUnit as FhirPeriodUnit}})),monthlyCalendar:{unitOrdinalMarker:originalUnitOrdinalMarkers,
     dayHeads:[["วัน","ที่"],["วันที่"]],monthFrames:[["ของ","ทุกเดือน"],["ทุกเดือน"],["ของ","แต่ละ","เดือน"]],
     postOrdinalMarker:[["ครั้ง","ที่"]],postLast:[["สุดท้าย"]]
   },

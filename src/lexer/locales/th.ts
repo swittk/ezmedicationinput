@@ -583,7 +583,8 @@ function segmentedQuantityAt(token: LexToken, input: string, options?: ParseOpti
     const head = knownDomainCompoundAt(pieces, 0, input)?.token ?? pieces[0];
     if (!isClinicalNumericUnit(canonicalLocaleLexeme(head.lower) ?? normalizeUnit(head.lower))) {
       const noun=resolveMedicationInstructionConcept(head.original,options);
-      if(noun?.role!=="object"&&noun?.role!=="container")return undefined;
+      if(noun?.role!=="object"&&noun?.role!=="container"&&
+         !(pieces.length>=2&&relationHasGrammarFeature(resolveActionRelationSurface(pieces[0].lower),"conditionalTail")))return undefined;
     }
   }
   const output = [fragmentToken(token, input, token.sourceStart, start, value)];
