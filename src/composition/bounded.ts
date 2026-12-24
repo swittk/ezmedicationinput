@@ -16,7 +16,7 @@ import { binary, unary, field, factoredPort, compileGrammar, type Port, type Gra
 import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
 import {genuineRegion} from "./region";
 import {capacities,type BoundExpression,type Capacity} from "./cardinality";
-import {catalogColumn,checkLexicalWork,requireLexicalWork,declaredSourceWork} from "./lexical-equations";
+import {catalogAllowsPair,catalogColumn,checkLexicalWork,requireLexicalWork,declaredSourceWork} from "./lexical-equations";
 export {checkLexicalWork,requireLexicalWork,declaredLexical,lexRead,lexCase,lexConst} from "./lexical-equations";
 import { bindLexicalMapping } from "./lexical-reading";
 export { mappedLexical,readMatched,hasLexicalMapping } from "./lexical-reading";
@@ -239,12 +239,64 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      list.push({side:i,key,allowed:x.values as readonly Literal[]});
    }
  }
+ // If two projected fields must come from the same earlier daughter,
+ // trace that necessary pair through all producers to a genuine lexical
+ // row. Cycles create no new values: a finite proof must terminate at an
+ // original row or at an operation that need not copy both fields. Such
+ // an unknown/independent origin always stays possible.
+ const pairMemo=new Map<number,boolean>();
+ function possiblePair(p:P,a:string,u:Literal,b:string,v:Literal):boolean{
+  type Node={q:P;a:string;u:Literal;b:string;v:Literal;id:number};
+  const node=(q:P,a:string,u:Literal,b:string,v:Literal):Node=>{
+   const keys=[code(a,u),code(b,v)].sort((i,j)=>i-j);
+   return {q,a,u,b,v,id:internCodes(keys).id*ps.size+portNumbers.get(q)!};
+  };
+  if(a===b)return u===v;
+  const root=node(p,a,u,b,v),prior=pairMemo.get(root.id);if(prior!==undefined)return prior;
+  const work=[root],seen=new Set<number>();const yes=()=>{pairMemo.set(root.id,true);return true;};
+  while(work.length){const n=work.pop()!;if(seen.has(n.id))continue;seen.add(n.id);
+   const q=n.q,known=pairMemo.get(n.id);
+   if(known===true)return yes();if(known===false)continue;
+   if(lex.has(q)&&catalogAllowsPair(q,n.a,n.u,n.b,n.v))return yes();
+   for(const r of producers.get(q)??[]){if(!live.has(r))continue;
+    const plan=assignmentInfo.get(r),l=plan?.[n.a],m=plan?.[n.b];
+    if(!l||!m)return yes();
+    if(("literal" in l&&l.literal!==n.u)||("literal" in m&&m.literal!==n.v))continue;
+    // A non-bottom common value must occur on both daughters. An ordered
+    // minimum or a bottom result does not have this property.
+    const origin=(x:Ref,value:Literal,i:number)=>"from" in x&&x.from===i?x.name:
+     "bottom" in x&&x.bottom!==value?(i===0?x.left:x.right):undefined;
+    const {operands}=declaredOperands(r);let linked=false,conflict=false;
+    for(let i=0;i<operands.length;i++){const x=origin(l,n.u,i),y=origin(m,n.v,i);
+     const reqs=(r.kind==="binary"?(i?r.rightRequires:r.leftRequires):r.requires)??[];
+     for(const c of reqs){const k=slotNames.get(c.field);if(k===undefined||c.field.port!==operands[i])continue;
+      if((k===x&&(c.kind==="is"?c.value!==n.u:c.kind==="oneOf"&&c.values.indexOf(n.u)<0))||
+         (k===y&&(c.kind==="is"?c.value!==n.v:c.kind==="oneOf"&&c.values.indexOf(n.v)<0)))conflict=true;}
+    }
+    if(conflict)continue;
+    for(let i=0;i<operands.length;i++){const x=origin(l,n.u,i),y=origin(m,n.v,i);
+     if(x===undefined||y===undefined)continue;linked=true;
+     if(x===y){if(n.u===n.v)return yes();}
+     else work.push(node(operands[i],x,n.u,y,n.v));
+     // One necessary same-daughter witness suffices; ignoring the other
+     // daughter only overestimates, never suppresses actual derivations.
+     break;
+    }
+    if(!linked)return yes();
+   }
+  }
+  for(const id of seen)pairMemo.set(id,false);return false;
+ }
  function dependencies(r:RegisteredRule,want:Filters):readonly [P,Filters][]|null{
    if(!live.has(r))return null;
    const back=backward(r),goSlow=!back||back.meets?.some(([k,b])=>want.has(k)&&want.get(k)!==b);
    const ds=goSlow?deriveDependencies(r,want):project(back!,intern(want).codes);
    if(ds){const list=memberships.get(r);if(list)for(const {side,key,allowed} of list){
      const values=ds[side][1];if(values.has(key)&&allowed.indexOf(values.get(key)!)<0)return null;
+     if(!values.has(key)&&want.size){const q=ds[side][0];for(const [k,v] of values){
+       if(!want.has(k))continue;
+       if(allowed.every(u=>!possiblePair(q,key,u,k,v)))return null;
+     }}
    }}
    return ds;
  }
@@ -861,7 +913,10 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
        const direct=lex.has(p)&&!producers.get(p)?.length;
        const oriented=density(p,f,!left);
        const w=width(p,f),extent=(left?atStart:atEnd).get(p)?1:left&&localStartCount.has(p)?localStartCount.get(p)!:!left&&localEndCount.has(p)?localEndCount.get(p)!:w;if(extent===null){
-         if(!input&&Object.keys(shape.layout).some(k=>shape.layout[k].kind!=="finite")){
+         // A distant genuine fence limits endpoint choices for any live
+         // tuple, including a completely finite one. No origin coordinate
+         // is needed in the live facet to license an endpoint proof.
+         if(!input&&oriented!==0&&oriented!==1){
            const fx=footprint(p,f,!left),axes=Object.keys(shape.layout).filter(k=>!bound.has(k)&&!f.has(k));
            const joint=fx?rooted(p,f,!left,axes):null;
            if(fx&&joint!==null){let enriched=product([fx.fixed,joint]),ok=true;const variable:FencedExtentEvidence["variable"]=[];

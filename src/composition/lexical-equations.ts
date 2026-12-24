@@ -70,6 +70,23 @@ export function catalogColumn(p:object,k:string):ReadonlySet<Literal>|null{
    if(v!==null&&typeof v!=="string"&&typeof v!=="number"&&typeof v!=="boolean"){cols.set(k,null);return null;}out.add(v as Literal);}
  cols.set(k,out);return out;
 }
+const catalogPairs=new WeakMap<object,Map<string,ReadonlyMap<Literal,ReadonlySet<Literal>>|null>>();
+/** Two direct projections from the SAME immutable lexical row. Unknown
+ * projections (including original tokens) supply no exclusion proof. */
+export function catalogAllowsPair(p:object,a:string,u:Literal,b:string,v:Literal):boolean{
+ const key=JSON.stringify([a,b]);let cols=catalogPairs.get(p);if(!cols)catalogPairs.set(p,cols=new Map());
+ if(!cols.has(key)){
+   const d=lexicalDeclaration(p),xs=d&&reads.get(d.read)?.assignments;
+   const x=xs?.find(t=>t[0]===a)?.[1].rowPath,y=xs?.find(t=>t[0]===b)?.[1].rowPath;
+   const rows=x&&y&&d&&finiteCatalog(d.v);
+   if(!rows||!x||!y)cols.set(key,null);
+   else{const pairs=new Map<Literal,Set<Literal>>();
+    for(const row of rows){const k=ownData(row,x) as Literal,z=ownData(row,y) as Literal;
+     let values=pairs.get(k);if(!values)pairs.set(k,values=new Set());values.add(z);}
+    cols.set(key,pairs);}
+ }
+ const pairs=cols.get(key);return !pairs||!!pairs.get(u)?.has(v);
+}
 export function checkLexicalWork(g:Pick<Grammar,"lexicalPorts">){
  const ports=g.lexicalPorts.map(port=>{const d=lexicalDeclaration(port),work=d&&sourceWork(d.v),map=d&&reads.get(d.read),issues:string[]=[];
   if(!work)issues.push("no source-work proof: functional output cardinality does not bound recognition");
