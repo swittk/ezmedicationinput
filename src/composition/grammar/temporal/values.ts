@@ -1,3 +1,4 @@
+import {occurrenceCountLabels} from "../../../locale-realization";
 import {eventTimingNominalFacts} from "../../../event-timing-expression";
 import {registeredInstructionActionLocaleAdapters} from "../../../instruction-locale-providers";
 import {cadenceTimeArgument} from "../../../hpsg/cadence-argument";
@@ -36,6 +37,14 @@ export function selectedLocalTimeArgument(d:TimeDaughter):AdviceArgument{
  // A procedural cap is a true Number per period, not a point with unit "1".
  // Selected Time and ordinary capped Repeat share the same wire argument.
  if(d.value.occurrenceCap)return {...a,quantity:undefined,occurrenceCap:d.value.occurrenceCap,authoredPhrase:true};
+ const count=d.value.count??d.value.countMax;
+ if(count!==undefined&&a.quantity){
+  // A number of visits is not a dose or clock unit. Preserve the selected
+  // whole-course vs upper-bound distinction on this original local instruction.
+  const upper=d.value.countMax!==undefined,labels=occurrenceCountLabels(count,upper?"maximum":"bounded");
+  return {...a,authoredPhrase:true,normalized:labels.en,i18n:labels,quantity:upper?{value:count,comparator:"<="}:{value:count}};
+ }
+
  // These registered event codes encode the complete governed position
  // (e.g. ACV = before dinner), not the nominal that follows “before”.
  // Leave quantities, offsets, ranges and caller-supplied wording alone.

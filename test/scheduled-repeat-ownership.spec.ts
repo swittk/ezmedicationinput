@@ -88,3 +88,34 @@ it("keeps an object-only provider's selected action", () => {
     expect(procedure(input).predicate.lemma).toBe("retry");
   }
 });
+
+it("uses the declared complete Object only on the selecting procedure, through its translated label",()=>{
+ const options:ParseOptions={instructionConceptMap:{"2 tablets":{code:"whole",display:"whole",role:AdviceArgumentRole.Object,
+  localeAliases:{th:["กิจกรรมทดสอบ"]},i18n:{th:"กิจกรรมทดสอบ"}}}};
+ const tests:[string,number,boolean][]=[
+  ["Take 1 tablet now then repeat 2 tablets daily for 3 days",1,true],
+  ["Take 2 tablets daily",8,false],["Give 2 tablets daily",8,false],["Apply 2 tablets daily",8,false],["Take 1 tablet now then repeat 3 tablets daily for 3 days",10,false]
+ ];
+ for(const [source,total,hasObject] of tests){
+  const p=parseSig(source,options); const wire=[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)];
+  const inspect=(w:typeof wire[number])=>{
+   const f=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).flatMap(a=>a.syntax?.instructionGraph?.actions??[]);
+   expect(f.some(a=>a.args.some(arg=>arg.role===AdviceArgumentRole.Object&&arg.coding?.code==="whole"))).toBe(hasObject);
+   expect(calculateTotalUnits({...query,durationValue:4,dosage:w}).totalUnits).toBe(total);
+  };
+  for(const w of wire){inspect(w);for(const locale of ["en","th"] as const){
+    const label=formatSig(w,"long",{locale,realizationMode:"normalized"});
+    if(hasObject)expect(label).toContain(locale==="th"?"กิจกรรมทดสอบ":"whole");
+    const reopened=parseSig(label,{...options,locale});expect(reopened.meta.leftoverText).toBeFalsy();
+    for(const v of [reopened.meta.canonical.course!,reopened.fhir,reopened.fhirNext,toFhirR5Dosages(reopened.fhirNext)])inspect(v);
+  }}
+ }
+});
+
+it.each(["2","tablets","3 tablets"])("a partial or different caller original %s cannot override the selected full quantity",surface=>{
+ const cfg:ParseOptions={instructionConceptMap:{[surface]:{code:"whole",role:AdviceArgumentRole.Object,display:"whole"}}};
+ for(const w of views("Take 1 tablet now then repeat 2 tablets daily for 3 days",cfg)){
+  expect(calculateTotalUnits({...query,durationValue:4,dosage:w}).totalUnits).toBe(7);
+  expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).some(r=>r.amounts?.[0].quantity.value===2)).toBe(true);
+ }
+});

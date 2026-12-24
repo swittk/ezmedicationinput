@@ -12,7 +12,6 @@ import {occurrenceRange,occurrenceSource} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,disjointUnion,literal,oneOf,fromLeft,fromRight,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
-import {occurrenceCountLabels} from "../../../locale-realization";
 import {cadenceTimeArgument} from "../../../hpsg/cadence-argument";
 import {AdviceArgumentRole,AdviceRelation} from "../../../types";
 import type {Transition} from "./phase-reference";
@@ -31,7 +30,7 @@ import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {appendAtPhase,lastProgramMember,replaceTerminalUnit} from "../program/sequence";
 import {selectedUnion} from "./intersection";
 import {occurrenceCeiling} from "./course-bounds";
-import {timeSlots,TimeSlot,type TimeValue} from "./values";
+import {selectedLocalTimeArgument,timeSlots,TimeSlot,type TimeValue} from "./values";
 import {realizeOwnedTime} from "./owned-time";
 import {introducedPredecessor,selectedStep} from "./positive-phase";
 /** A genuinely finite Repeat with an independent cadence licenses an
@@ -83,12 +82,9 @@ function retained(m:CompositionMember|undefined,h:RepeatHead,t:TimeValue|undefin
   // administration, time-of-day or a quantity of medicinal product.
   const a=c.argument;
   const visits=c.value.count??c.value.countMax;
-  if(c.value.occurrenceCap&&t?.schedule.relativeAdministrationInterval){
-   args.push({...a,quantity:undefined,occurrenceCap:c.value.occurrenceCap,authoredPhrase:true});
-  }else if(visits!==undefined&&a.quantity&&(t?.schedule.period!==undefined||!!t?.schedule.relativeAdministrationInterval)){
-   const upper=c.value.countMax!==undefined,labels=occurrenceCountLabels(visits,upper?"maximum":"bounded");
-   args.push({...a,role:AdviceArgumentRole.Time,authoredPhrase:true,i18n:labels,normalized:labels.en,
-    quantity:upper?{value:visits,comparator:"<="}:{value:visits}});
+  if(c.value.occurrenceCap&&t?.schedule.relativeAdministrationInterval ||
+     visits!==undefined&&a.quantity&&(t?.schedule.period!==undefined||!!t?.schedule.relativeAdministrationInterval)){
+   args.push(selectedLocalTimeArgument(c));
   }else args.push(visits!==undefined&&a.quantity?{...a,role:AdviceArgumentRole.Amount,normalized:"dose",quantity:{...a.quantity,unit:"dose"}}:
     c.value.period!==undefined?cadenceTimeArgument(c.value,c.sourceRange,a.text):a);
  }

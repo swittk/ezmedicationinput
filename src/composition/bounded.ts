@@ -124,14 +124,18 @@ export function deriveBinary<L extends object,R extends object,O extends object,
  const apart=d.different&&Object.freeze(d.different.map(([a,b])=>{const x=shapes.get(d.left)?.layout[a],y=shapes.get(d.right)?.layout[b];if(!x||x!==y||x.kind!=="scalar"&&x.kind!=="finite")throw TypeError("Inequality needs the same original value domain");return Object.freeze([a,b] as const);}));
  const differs=(a:RecordValue,b:RecordValue)=>apart!.some(([l,r])=>a[l]!=null&&b[r]!=null&&a[l]!==b[r]);
  const blocked=d.excludes&&{l:matchesFinite(d.left,d.excludes.left),r:matchesFinite(d.right,d.excludes.right)};
+ const arg=d.declaredArgument;
+ if(arg){const source=arg.side==="left"?d.left:d.right,kind=shapes.get(source)?.layout[arg.slot];
+  if(kind?.kind!=="finite"||kind.values.some(v=>typeof v!=="boolean")||d.selectedInputs!=="both"&&d.selectedInputs!==arg.side)
+    throw TypeError("Declared argument priority requires a selected boolean source slot on "+source.id);}
  const project=assignments(d.out,[d.left,d.right],d.assign,[d.leftRequires,d.rightRequires]),checks=orderPlan(d.left,d.right,d.atMost);
  const license=d.compatibleOperandsOf,ks=license&&disjointUnions.get(license);
  if(license&&(!ks||ks.some(k=>[d.left,d.right].some(p=>{
    const x=shapes.get(p)?.layout[k];return x?.kind!=="finite"||x.values.some(v=>v!==true&&v!==false);
  }))))throw TypeError("Operand license requires the original disjoint role facets");
- const rule=trusted(binary({...d,unlessFollowedBy:d.unlessFollowedBy&&Object.freeze([...d.unlessFollowedBy]),indivisibleAtSplit:d.indivisibleAtSplit&&Object.freeze([...d.indivisibleAtSplit]),leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
+ const rule=trusted(binary({...d,declaredArgument:arg&&Object.freeze({...arg}),unlessFollowedBy:d.unlessFollowedBy&&Object.freeze([...d.unlessFollowedBy]),indivisibleAtSplit:d.indivisibleAtSplit&&Object.freeze([...d.indivisibleAtSplit]),leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
    apply:(a,b)=>categorical&&!categorical.accept(a.value as RecordValue,b.value as RecordValue)||cover&&!cover.accept(a.value as RecordValue,b.value as RecordValue)||apart&&!differs(a.value,b.value)||blocked&&blocked.l(a.value)&&blocked.r(b.value)||ks&&!supportsDisjoint(ks,a.value as RecordValue,b.value as RecordValue)||checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
- if(blocked)finiteExclusionCosts.set(rule,Object.keys(d.excludes!.left).length+Object.keys(d.excludes!.right).length);if(checks||apart||cover||categorical)comparisonCosts.set(rule,(categorical?.steps??0)+(checks?.steps??0)+(apart?.length??0)+(cover?.steps??0));if(ks){supportLicenses.set(rule,license!);indexedSupports.set(rule,ks);}return rule;
+ if(blocked)finiteExclusionCosts.set(rule,Object.keys(d.excludes!.left).length+Object.keys(d.excludes!.right).length);if(checks||apart||cover||categorical||arg)comparisonCosts.set(rule,(arg?1:0)+(categorical?.steps??0)+(checks?.steps??0)+(apart?.length??0)+(cover?.steps??0));if(ks){supportLicenses.set(rule,license!);indexedSupports.set(rule,ks);}return rule;
 }
 
 /** Merge independent, nonempty valences only. Every active field of the

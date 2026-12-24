@@ -1582,7 +1582,9 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
     }
     return arg.text || arg.normalized || "";
   }
-  const looseQuantity = (arg.text ?? arg.normalized ?? "").trim().match(/^([0-9]+(?:\.[0-9]+)?)\s+(.+)$/u);
+  // A selected coded nominal owns its meaning even when the original spelling
+  // resembles a quantity. Only genuinely unclassified wording may use this display fallback.
+  const looseQuantity = !arg.conceptId && !arg.coding && !arg.codings?.length && (arg.text ?? arg.normalized ?? "").trim().match(/^([0-9]+(?:\.[0-9]+)?)\s+(.+)$/u);
   if (looseQuantity) {
     const unit = normalizeUnit(looseQuantity[2]);
     if (unit) return translatedQuantity({ value: Number(looseQuantity[1]), unit }, locale);

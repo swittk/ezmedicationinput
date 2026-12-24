@@ -3,7 +3,7 @@ import {pairedRelations,pairedStrata,boxedUnions,boxedDomain,type PhysicalBoxes,
 import {demandedSeams,type InputArc} from "./kernel/series-seam";
 import {indexedSupports,DisjointPosting} from "./kernel/disjoint-support";
 import {readResult,type ResultNode,type SelectedInputs} from "./kernel/selected-result";
-import {proofOrder, Rank, RankInput, RankWork} from "./kernel/proof-order";
+import {compareSelectedSources,proofOrder, Rank, RankInput, RankWork} from "./kernel/proof-order";
 import { compileRegions,genuineRegion,type Region,type RegionTest } from "./region";
 export {sourceRegion} from "./region";
 import { verifyMappedReading } from "./lexical-reading";
@@ -84,7 +84,7 @@ export interface Selected<R> {
   readonly port: Port<any,R>; readonly start:number; readonly end:number; readonly value:R;
 }
 export interface Constituent<R> extends Selected<R> {
-  readonly score: number; readonly unanalysed?: number; readonly proof: Proof;
+  readonly score: number; readonly declaredCoverage?:number; readonly unanalysed?: number; readonly proof: Proof;
   /** Each incoming deduction links to shared child cells. May encode an
    * exponential number of distinct histories without enumerating them. */
   readonly supports:readonly Support<R>[];
@@ -116,6 +116,7 @@ export interface Unary<I,O,IR=I,OR=O> extends BaseRule<O,OR> {
   readonly input: Port<I,IR>; readonly requires?: readonly Requirement<I>[]; readonly apply: (i: Operand<I>) => O | undefined;
   readonly realize?: (facet:O,input:Selected<IR>)=>OR;
 }
+type BooleanSlot<T> = Extract<{[K in keyof T]-?:T[K] extends boolean?K:never}[keyof T],string>;
 export interface Binary<L,R,O,LR=L,RR=R,OR=O> extends BaseRule<O,OR> {
   readonly left: Port<L,LR>; readonly right: Port<R,RR>;
   /** Unmarked attachment cannot jump into or out of an explicitly
@@ -127,6 +128,10 @@ export interface Binary<L,R,O,LR=L,RR=R,OR=O> extends BaseRule<O,OR> {
   /** A bare right argument cannot close at the onset of one of its registered lexical continuations. */
   readonly unlessFollowedBy?:readonly Port<any,any>[];
   readonly leftRequires?: readonly Requirement<L>[]; readonly rightRequires?: readonly Requirement<R>[];
+  /** Prefer this selected original argument only after this actual typed
+   * relation accepts. It never promotes a colliding lexical reading globally. */
+  readonly declaredArgument?: {readonly side:"left";readonly slot:BooleanSlot<L>} | {readonly side:"right";readonly slot:BooleanSlot<R>};
+
   readonly unify?: readonly { readonly left:Field<L>; readonly right:Field<R> }[];
   readonly index?: { readonly left: (left: Operand<L>) => JoinKey | undefined;
     readonly right: (right: Operand<R>) => JoinKey | undefined };
@@ -317,7 +322,7 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
       if(select===undefined||select==="both"||select===side)return s.selected;
       const {start,end,port}=s.selected;return {start,end,port,get value():never{throw TypeError("Undeclared selected-result daughter: "+side);}};
     }
-    function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,order:RankInput,realize?:(v:T)=>Any,left?:State,right?:State,select?:SelectedInputs){
+    function offer<T>(p:Port<T>, start:number,end:number,value:T,score:number,proof:Proof,order:RankInput,realize?:(v:T)=>Any,left?:State,right?:State,select?:SelectedInputs,originalCoverage?:number){
       if(endHints.has(p)){let positions=hints.get(p);if(!positions)hints.set(p,positions=new Uint8Array(tokenCount+1));positions[start]=1;}
       const endCells=charts[end]??=new Map();let cell=endCells.get(start);
       if(!cell){endCells.set(start,cell=new Map());(spans[end]??=new Order()).push(-start);metrics.spans++;}
@@ -347,14 +352,18 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
         left:select==="right"||select==="none"?undefined:left?.result,right:select==="left"||select==="none"?undefined:right?.result}:{done:true,value:facet};
       // Observations add evidence over an existing interval; never charge its coverage twice.
       const missing=retainedOnly.has(p)?end-start:proof.kind==="lexical"?(opaqueCoverageSource(shape?.lexical)?end-start:0):(left?.fact.unanalysed??0)+(right&&right.fact.start===left?.fact.end?(right.fact.unanalysed??0):0);
+      // Only selected source occurrences count: a declared original contributes
+      // its own extent. Source observations do not double-count overlapping words.
+      const declaredCoverage=retainedOnly.has(p)?0:originalCoverage??(left?.fact.declaredCoverage??0)+(right&&right.fact.start===left?.fact.end?(right.fact.declaredCoverage??0):0);
       const arm:Support<Any>={score,proof,get value(){return readResult(result);}};
       const supports=old?.fact.supports as Support<Any>[]|undefined??[];
       supports.push(arm);
-      if(old){metrics.packed++;if((old.fact.unanalysed??0)<missing||old.fact.unanalysed===missing&&(old.fact.score>score||old.fact.score===score&&compare(old.tie,tie)<=0))return old;}
+      if(old){metrics.packed++;const rank=(old.fact.unanalysed??0)-missing||compareSelectedSources(old.fact.declaredCoverage??0,declaredCoverage,old.fact.score,score);
+        if(rank<0||rank===0&&compare(old.tie,tie)<=0)return old;}
       else metrics.states++;
       const input={port:p,start,end,value};
       const selected={port:p,start,end,get value(){return arm.value;}};
-      const state={input,selected,result,fact:{port:p,start,end,get value(){return arm.value;},score,unanalysed:missing,proof,supports},meaning,tie};
+      const state={input,selected,result,fact:{port:p,start,end,get value(){return arm.value;},score,declaredCoverage,unanalysed:missing,proof,supports},meaning,tie};
       states.set(meaning,state);
       if(states.size>metrics.maxCellWidth)metrics.maxCellWidth=states.size;return state;
     }
@@ -410,6 +419,13 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
       const cache=state.reads??=new Map();if(cache.has(f))return cache.get(f);
       const value=f.read(state.input.value);cache.set(f,value);return value;
     }
+    function selectedArgumentCoverage(arg:{side:"left"|"right";slot:string},left:State,right:State){
+      const child=arg.side==="left"?left:right,other=arg.side==="left"?right:left;
+      // Count the selected original interval once; never credit it in addition
+      // to any declarations already nested within the same selected argument.
+      return (other.fact.declaredCoverage??0)+(child.input.value[arg.slot]===true
+        ?child.fact.end-child.fact.start:child.fact.declaredCoverage??0);
+    }
     function satisfies(state:State, list?:readonly Requirement<Any>[]) {
       for(const req of list??[]){const v=read(state,req.field);
         if(req.kind==="present"?v===undefined||v===null:req.kind==="is"?!Object.is(v,req.value):req.kind==="oneOf"?req.values.indexOf(v)<0:
@@ -463,7 +479,7 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
                     if(e.kind==="lexical"&&e.vocabularyMatch&&(e.vocabularyMatch as {row:object}).row===original){ending=s;break;}}
                   if(!ending)continue;metrics.seriesQueries++;const chosen=pairs.get(r)?.query(start,end);if(!chosen)continue;metrics.accepted++;
                   offer(r.out,start,end,value,a.fact.score+chosen.score+(r.weight??0),{kind:"paired-series",rule:r.id,demand:a.fact,closing:ending.fact,selected:()=>chosen.selected().map(e=>e.value.fact)},
-                     {local:"4"+id(r.id),left:a.tie},()=>spec.realize(chosen.selected().map(e=>({marker:e.marker,selected:e.value.selected}))),a,undefined,"none");
+                     {local:"4"+id(r.id),left:a.tie},()=>spec.realize(chosen.selected().map(e=>({marker:e.marker,selected:e.value.selected}))),a,undefined,"none",chosen.declaredCoverage);
                 }else{metrics.accepted++;
                 offer(r.out,start,end,value,a.fact.score+(r.weight??0),{kind:"unary",rule:r.id,input:a.fact},
                   {local:"1"+id(r.id),left:a.tie},r.realize ? facet=>r.realize!(facet,child(a,"left",r.selectedInputs)):undefined,a,undefined,r.selectedInputs);}
@@ -481,7 +497,8 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
                 const value=r.apply(left.input,right.input);if(value===undefined)continue;metrics.accepted++;
                 offer(r.out,left.fact.start,end,value,left.fact.score+right.fact.score+(r.weight??0),
                   {kind:"binary",rule:r.id,left:left.fact,right:right.fact},
-                  {local:"2"+id(r.id)+start+":",left:left.tie,right:right.tie},r.realize ? facet=>r.realize!(facet,child(left,"left",r.selectedInputs),child(right,"right",r.selectedInputs)):undefined,left,right,r.selectedInputs);
+                  {local:"2"+id(r.id)+start+":",left:left.tie,right:right.tie},r.realize ? facet=>r.realize!(facet,child(left,"left",r.selectedInputs),child(right,"right",r.selectedInputs)):undefined,left,right,r.selectedInputs,
+                    r.declaredArgument?selectedArgumentCoverage(r.declaredArgument,left,right):undefined);
               }
             }
           }
@@ -498,13 +515,13 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
      for(const cells of charts)if(cells)for(const cell of cells.values())for(const [p,states] of cell){const list=cache.get(p);if(list)for(const s of states.values())list.push(s);}
      for(const r of stage.build){const p=pairedRelations.get(r)!,arcs:InputArc<State>[]=[];
       for(const m of [false,true])for(const s of cache.get(m?p.link:p.stem)!){if(!m&&s.input.value[p.stemKey]!==p.value)continue;
-       arcs.push({from:s.fact.start,to:s.fact.end,marker:m,value:s,score:s.fact.score});}
+       arcs.push({from:s.fact.start,to:s.fact.end,marker:m,value:s,score:s.fact.score,declaredCoverage:s.fact.declaredCoverage});}
       const domain=geometry.get(p.boxes);if(!domain)continue;const index=demandedSeams(arcs,(a,b)=>compare(a.tie,b.tie),domain);pairs.set(r,index);
       metrics.seriesArcs+=index.arcs;metrics.seriesVisited+=index.crossVisits;metrics.seriesStored+=index.indexedStates;}
     }}
     function at<T,R>(p:Port<T,R>,start:number,end:number): readonly Constituent<R>[] {
       const states=charts[end]?.get(start)?.get(p);if(!states)return [];
-      const values=[...states.values()];values.sort((a,b)=>(a.fact.unanalysed??0)-(b.fact.unanalysed??0)||b.fact.score-a.fact.score||
+      const values=[...states.values()];values.sort((a,b)=>(a.fact.unanalysed??0)-(b.fact.unanalysed??0)||compareSelectedSources(a.fact.declaredCoverage??0,b.fact.declaredCoverage??0,a.fact.score,b.fact.score)||
         compare(a.tie,b.tie));
       return values.map(s=>s.fact);
     }

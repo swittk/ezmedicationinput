@@ -551,8 +551,8 @@ export function isMedicationOccurrenceCondition(predicate: CanonicalInstructionC
  * A caller override of any role shadows that stock spelling first. */
 export function* originalInstructionConceptForms(options?:ParseOptions){
  const custom=options?.instructionConceptMap,postings=custom&&conceptPostings(custom).exact;
- if(postings)for(const [surface,r] of postings)yield {surface,definition:normalizeCustomDefinition(r.surface,r.input)};
- for(const [surface,definition] of DEFAULT_BY_ALIAS)if(!postings?.has(surface))yield {surface,definition};
+ if(postings)for(const [surface,r] of postings)yield {surface,definition:normalizeCustomDefinition(r.surface,r.input),configured:true};
+ for(const [surface,definition] of DEFAULT_BY_ALIAS)if(!postings?.has(surface))yield {surface,definition,configured:false};
 }
 export function listMedicationInstructionConcepts(): MedicationInstructionConceptDefinition[] {
   return DEFAULT_CONCEPTS;

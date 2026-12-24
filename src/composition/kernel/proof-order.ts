@@ -88,3 +88,10 @@ export function proofOrder(work:RankWork) {
   }
   return {intern,compare};
 }
+
+/** Convention: negative means left wins. Coverage of selected caller originals
+ * outranks ordinary production scores; neither changes grammatical eligibility.
+ * Used by both ordinary packed deduction and alternative series selection. */
+export function compareSelectedSources(a:number,b:number,scoreA:number,scoreB:number){
+ return b-a || scoreB-scoreA;
+}

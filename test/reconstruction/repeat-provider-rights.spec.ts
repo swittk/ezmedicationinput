@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {parseSig,formatSig,importCanonicalCourse,calculateTotalUnits,nextDueDoses,toFhirR5Dosages,type ParseOptions} from "../../src";
+import {AdviceArgumentRole,parseSig,formatSig,importCanonicalCourse,calculateTotalUnits,nextDueDoses,toFhirR5Dosages,type ParseOptions} from "../../src";
 const zero="2027-01-04T00:00:00+00:00",q={from:zero,orderedAt:zero,timeZone:"UTC",limit:6,durationValue:4,durationUnit:"d" as const};
 function law(acceptsAmount:boolean,definesDose:boolean):ParseOptions{return {instructionActionMap:{retake:{code:"retry",display:"Retake",i18n:{en:"Retake",th:"รีเทค"},aliases:["retake","รีเทค"],semanticClass:"repeat",procedural:true,realizer:"relation-duration",acceptsAmount,definesDose}}};}
 function check(s:string,options:ParseOptions,inspect:(w:any)=>void){
@@ -44,3 +44,13 @@ it("an overt alternative never donates its preceding visit to the other branch",
    expect(calculateTotalUnits({...selected,dosage:w}).totalUnits).toBe(r.amounts![0].quantity.value===1?1:6);
    expect(nextDueDoses(w,selected)[0]).toBe(zero);}
 }));
+
+it("a declared whole procedural Object defeats a coinciding Amount only for its licensed recipient",()=>{
+ const cfg={...law(true,true),instructionConceptMap:{"2 tablets":{code:"named-task",display:"named task",role:AdviceArgumentRole.Object,
+  aliases:["named task"],localeAliases:{th:["กิจกรรมทดสอบ"]},i18n:{th:"กิจกรรมทดสอบ"}}}};
+ check("Take 1 tablet now, retake 2 tablets every 6 hours up to 3 doses",cfg,w=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(t=>t.administrations),task=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(a=>a.predicate.lemma==="retry");
+  expect(task?.args.some(a=>a.role==="object"&&a.coding?.code==="named-task")).toBe(true);
+  expect(nextDueDoses(w,q)).toEqual([zero]);expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(1);
+ });
+});
