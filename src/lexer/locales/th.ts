@@ -1390,7 +1390,7 @@ function splitTokensAtRecognizedThaiDateBoundaries(
   input: string,
   options?: ParseOptions
 ): LexToken[] {
-  const cuts = new Set<number>();
+  const cuts = new Set<number>(), ends = new Map<number,number>();
   for (const span of scanMedicationDateListSpans(input,options,false,undefined,true)) {
     // An unresolved span is still structurally date-shaped. Splitting its
     // lexical boundary does not resolve it or assign calendar semantics.
@@ -1402,7 +1402,8 @@ function splitTokensAtRecognizedThaiDateBoundaries(
     ) {
       const start = span.start + match.index;
       cuts.add(start);
-      cuts.add(start + match[0].length);
+      const end=start+match[0].length;
+      cuts.add(end); ends.set(start,end);
     }
   }
   if (!cuts.size) return tokens.slice();
@@ -1425,8 +1426,22 @@ function splitTokensAtRecognizedThaiDateBoundaries(
     }
     output.push(fragmentToken(token, input, start, token.sourceEnd));
   }
-  for (let index = 0; index < output.length; index++) output[index].index = index;
-  return output;
+  // ICU may split *inside* a day or month, e.g. [2][5][/][10][/][2569].
+  // Preserve the original date-shaped literal before ordinary fraction
+  // morphology sees [5][/][10]. Neither acceptance nor a year/calendar is
+  // decided here; the configured original date resolver still owns both.
+  const result:LexToken[]=[];
+  for(let index=0;index<output.length;index++){
+    const first=output[index],end=ends.get(first.sourceStart);let last=index;
+    if(end!==undefined){
+      while(output[last].sourceEnd<end && output[last+1]?.sourceStart===output[last].sourceEnd) last++;
+    }
+    const complete=last>index && output[last].sourceEnd===end;
+    const token=complete?mergeSourceSpan(output,index,last,input):first;
+    if(complete)index=last;
+    token.index=result.length;result.push(token);
+  }
+  return result;
 }
 
 /** Thai permits a fraction after a measured unit. A following unit can
