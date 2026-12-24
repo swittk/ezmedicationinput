@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {parseSig,formatSig,calculateTotalUnits,importCanonicalCourse,toFhirR5Dosages,nextDueDoses} from "../../src";
+import {getMedicationInstructionAction,type ParseOptions,parseSig,formatSig,calculateTotalUnits,importCanonicalCourse,toFhirR5Dosages,nextDueDoses} from "../../src";
 const q={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",durationValue:2,durationUnit:"d" as const,timeZone:"UTC",limit:4,frequencyDefaults:{byFrequency:{"freq:2/d":["09:00","17:00"]}}};
 function wires(p:ReturnType<typeof parseSig>){return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(x=>JSON.parse(JSON.stringify(x)));}
 it.each([
@@ -49,3 +49,17 @@ it("never assigns the independent treatment's cadence to the original rinse, or 
  for(const r of rows("Gargle 10 mL for 30 seconds then spit. Take 2 tablets twice daily."))expect(r).toEqual([[10,null],[2,2]]);
  for(const r of rows("Take 1 tablet then spit twice daily."))expect(r).toEqual([[1,null]]);
 });
+
+it.each([["cleanse",true,true],["prepare",true,false],["cleanse",false,false],["prepare",false,false]] as const)(
+ "uses the actual caller's selected contact and dose rights, not the surface label: %s/%s",(semanticClass,definesDose,expected)=>{
+  const stock=getMedicationInstructionAction("swish")!;
+  const opts:ParseOptions={instructionActionMap:{tubsoak:{...stock,code:"tubsoak",display:"Tubsoak",i18n:{en:"Tubsoak",th:"ทับโซก"},
+    localeAliases:{en:["tubsoak"],th:["ทับโซก"]},aliases:["tubsoak","ทับโซก"],semanticClass,definesDose}}};
+  for(const s of ["Tubsoak 10 mL for 30 seconds twice daily","ทับโซก 10 มิลลิลิตร นาน 30 วินาที วันละ 2 ครั้ง"]){
+   for(const w of wires(parseSig(s,opts))){
+    const doses=importCanonicalCourse(w).stages.flatMap(x=>x.administrations.flatMap(a=>a.amounts??[]));
+    expect(doses.map(a=>a.quantity?.value)).toEqual(expected?[10]:[]);
+    if(expected)expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(40);
+   }
+  }
+ });
