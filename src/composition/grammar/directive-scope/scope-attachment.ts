@@ -1,3 +1,4 @@
+import {markedPostposedCondition} from "../finding/coordination";
 import {coordinatedConsequents} from "./coordinated-consequent";
 import {offerInstruction} from "../procedure/certified-sequence";
 import {AdviceRelation,type TextRange} from "../../../types";
@@ -17,7 +18,8 @@ type Role="medication"|"instruction"|"unmeasured-treatment"|"dose-reference"|"su
 type Facet={role:Role};
 const roleDomain=oneOf("medication","instruction","unmeasured-treatment","dose-reference","subset-reference");
 const subject=boundedPort<Facet,Member>("directive-scope.eligible-owner",{role:roleDomain}),
- scopedSubject=boundedPort<Facet,Member>("directive-scope.consequent",{role:roleDomain});
+ scopedSubject=boundedPort<Facet,Member>("directive-scope.consequent",{role:roleDomain}),
+ frontableSubject=boundedPort<Facet,Member>("directive-scope.preposable-consequent",{role:roleDomain});
 export type Governed=Member&{readonly governingGuard:HpsgInstructionConditionDaughter};
 export const qualified=boundedPort<Facet&{preposed:boolean},Governed>("directive-scope.governed-member",{role:roleDomain,preposed:oneOf(true,false)});
 /** An already selected original owner may expose this valence. This bridge
@@ -36,6 +38,7 @@ export function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Ro
 const known=is(slot(guardPort,"known"),true);
 const truth=oneOf(false,true);
 export const localGuard=boundedPort<{clinical:boolean},HpsgInstructionConditionDaughter>("directive-scope.local-qualifier",{clinical:truth});
+const receivableGuard=boundedPort<{clinical:boolean},HpsgInstructionConditionDaughter>("directive-scope.postposable-predicate",{clinical:truth});
 const lead=boundedPort<{overt:boolean;clinical:boolean},HpsgInstructionConditionDaughter>("directive-scope.introduced-predicate",{overt:truth,clinical:truth});
 const qualifiedAdvice=boundedPort<{},CompositionMember>("directive-scope.context-qualified-instruction",{});
 /** A genuine guard refines only the adjacent subject which exposed it.
@@ -43,10 +46,10 @@ const qualifiedAdvice=boundedPort<{},CompositionMember>("directive-scope.context
  * another predicate scanner, move the guard or inspect another reading. */
 export function guardAttachments<I extends object,O extends object,A,B>(subject:Port<I,A>,out:Port<O,B>,
  project:(side:typeof fromLeft,preposed:boolean)=>{readonly [K in keyof Required<O>]:ReturnType<typeof fromLeft>},
- apply:(f:O,v:A,g:HpsgInstructionConditionDaughter)=>B,id:string,clinical=true,eligible?:MemberRequirements<I>) {return [
- deriveBinary({id:id+".fronted",left:lead,right:subject,out,leftRequires:[is(slot(lead,"clinical"),clinical)],rightRequires:eligible,
+ apply:(f:O,v:A,g:HpsgInstructionConditionDaughter)=>B,id:string,clinical=true,eligible?:MemberRequirements<I>,frontable:Port<I,A>=subject) {return [
+ deriveBinary({id:id+".fronted",left:lead,right:frontable,out,leftRequires:[is(slot(lead,"clinical"),clinical)],rightRequires:eligible,
    assign:project(fromRight,true),selectedInputs:"both",realize:(f,g,m)=>apply(f,m.value,g.value)}),
- deriveBinary({id:id+".postposed",left:subject,right:localGuard,out,leftRequires:eligible,rightRequires:[is(slot(localGuard,"clinical"),clinical)],
+ deriveBinary({id:id+".postposed",left:subject,right:receivableGuard,out,leftRequires:eligible,rightRequires:[is(slot(receivableGuard,"clinical"),clinical)],
    assign:project(fromLeft,false),selectedInputs:"both",realize:(f,m,g)=>apply(f,m.value,g.value)})
 ];}
 export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRange}>,alternative:Port<{},TextRange>)=>[
@@ -57,6 +60,8 @@ export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRa
  // an overt consequent introducer. These transports have no clinical say.
  deriveUnary({id:"directive-scope.assessable-predicate",input:guardPort,out:localGuard,requires:[known],
    assign:{clinical:literal(true)},selectedInputs:"left",realize:(_f,g)=>g.value}),
+ deriveUnary({id:"directive-scope.postposable-guard",input:localGuard,out:receivableGuard,assign:{clinical:fromLeft("clinical")},selectedInputs:"left",realize:(_f,g)=>g.value}),
+ deriveUnary({id:"directive-scope.postposable-clauses",input:markedPostposedCondition,out:receivableGuard,assign:{clinical:literal(true)},selectedInputs:"left",realize:(_f,g)=>g.value}),
  deriveUnary({id:"directive-scope.bare-guard",input:localGuard,out:lead,
    assign:{overt:literal(false),clinical:fromLeft("clinical")},selectedInputs:"left",realize:(_f,g)=>g.value}),
  deriveBinary({id:"directive-scope.predicate-comma",selectedInputs:"left",left:localGuard,right:punctuationPort,out:lead,
@@ -66,7 +71,14 @@ export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRa
    leftRequires:[is(slot(lead,"overt"),false)],assign:{overt:literal(true),clinical:fromLeft("clinical")},realize:(_f,g,m)=>({...g.value,consequentMarker:{kind:AdviceRelation.Then,sourceRange:m.value.range}})}),
  deriveUnary({id:"directive-scope.single-consequent",input:subject,out:scopedSubject,assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,m)=>m.value}),
  ...coordinatedConsequents(subject,scopedSubject),
- ...guardAttachments(scopedSubject,qualified,(side,preposed)=>({role:side("role"),preposed:literal(preposed)}),(f,m,g)=>realizeScope(m,g,f.role),"directive-scope"),
+ // A postposed clinical adjunct did not fill the preposed valence. The
+ // selected positive administration and its first condition remain intact.
+ // Once the fronted scope closes, it cannot reopen this same receiving port.
+ deriveUnary({id:"directive-scope.open-fronted-valence",input:scopedSubject,out:frontableSubject,assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"directive-scope.postposed-opens-front",input:qualified,out:frontableSubject,
+   requires:[is(slot(qualified,"preposed"),false),is(slot(qualified,"role"),"medication")],
+   assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ ...guardAttachments(scopedSubject,qualified,(side,preposed)=>({role:side("role"),preposed:literal(preposed)}),(f,m,g)=>realizeScope(m,g,f.role),"directive-scope",true,undefined,frontableSubject),
  // An authored contextual predicate (e.g. "if affected") can scope a
  // genuine instruction. No diagnosis, medication eligibility or opposite
  // ELSE branch may be produced by that non-evaluable observation.
