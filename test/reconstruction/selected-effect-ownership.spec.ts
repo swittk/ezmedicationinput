@@ -35,3 +35,24 @@ it("does not manufacture an effect or authorize a drug from unrelated wording",(
  const rows=custom.meta.canonical.course!.stages.flatMap(s=>s.administrations),object=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[])[0].args[0];
  expect(object.coding).toMatchObject({system:"urn:clinic:finding",code:"local-d"});expect(object.conceptId).not.toBe("drowsiness");
 });
+
+it("a contextual condition can govern an original warning, but cannot diagnose its patient or qualify a neighboring dose",()=>{
+ for(const warning of ["If affected, do not drive.","Do not drive if affected.","ห้ามขับรถหากมีอาการ."]){
+  const event="May cause drowsiness.",rx="Take 2 tablets at noon.";
+  for(const text of [event+" "+warning+" "+rx,rx+" "+event+" "+warning])verify(text,c=>{
+   const rows=c.stages.flatMap(s=>s.administrations),med=rows.filter(r=>r.amounts?.length);
+   expect(med).toHaveLength(1);expect(med[0].amounts![0].quantity.value).toBe(2);expect(med[0].predicate).toBeUndefined();expect(med[0].asNeeded).not.toBe(true);
+   const graphs=rows.flatMap(m=>m.syntax?.instructionGraph?[m.syntax.instructionGraph]:[]);
+   const frames=graphs.flatMap(g=>g.actions);expect(frames.find(f=>f.predicate.lemma==="cause")).toMatchObject({modality:"may"});
+   expect(frames.find(f=>f.predicate.lemma==="drive")).toMatchObject({polarity:"negate"});
+   const scoped=graphs.flatMap(g=>g.relations?.filter(r=>r.kind==="if").map(e=>[g.actions[e.toActionIndex!]?.predicate.lemma,e.condition])??[]);
+   expect(scoped).toEqual([["drive",expect.objectContaining({role:"condition",conceptId:"contextually-affected"})]]);
+   expect(nextDueDosesDetailed(c,q).map(v=>v.time.slice(11,16))).toEqual(["12:00","12:00"]);
+   expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(4);
+  });
+ }
+ for(const text of ["If affected, take 2 tablets at noon.","If affected, do not drive. Otherwise take 1 tablet at noon.","If blorz, take 1 tablet at noon."]){
+  const p=parseSig(text),c=p.meta.canonical.course!;expect(nextDueDosesDetailed(c,q)).toEqual([]);
+  expect(c.stages.flatMap(s=>s.administrations).some(d=>d.predicate?.kind==="state"&&d.predicate.finding?.code==="79519003")).toBe(false);
+ }
+});

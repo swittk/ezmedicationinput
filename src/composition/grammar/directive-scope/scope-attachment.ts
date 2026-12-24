@@ -4,7 +4,7 @@ import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRight} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
 import {keyParts,type CompositionMember,type CompositionProgram} from "../../domain";
-import {publishMember,publishMeasuredMember,completeCourse} from "../program/completion";
+import {publishMember,publishMeasuredMember,completeCourse,type MemberRequirements} from "../program/completion";
 import {withClinicalPredicate} from "./eligibility";
 import {withInstructionGuard} from "./publication";
 import {guardPort} from "./condition";
@@ -32,16 +32,19 @@ export function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Ro
     start:Math.min(m.sourceRange.start,g.sourceStart),end:Math.max(m.sourceRange.end,g.sourceEnd)}};
 }
 const known=is(slot(guardPort,"known"),true);
-const lead=boundedPort<{overt:boolean},HpsgInstructionConditionDaughter>("directive-scope.introduced-predicate",{overt:oneOf(false,true)});
+const truth=oneOf(false,true);
+export const localGuard=boundedPort<{clinical:boolean},HpsgInstructionConditionDaughter>("directive-scope.local-qualifier",{clinical:truth});
+const lead=boundedPort<{overt:boolean;clinical:boolean},HpsgInstructionConditionDaughter>("directive-scope.introduced-predicate",{overt:truth,clinical:truth});
+const qualifiedAdvice=boundedPort<{},CompositionMember>("directive-scope.context-qualified-instruction",{});
 /** A genuine guard refines only the adjacent subject which exposed it.
  * A caller may preserve an original agreement feature, but cannot supply
  * another predicate scanner, move the guard or inspect another reading. */
 export function guardAttachments<I extends object,O extends object,A,B>(subject:Port<I,A>,out:Port<O,B>,
  project:(side:typeof fromLeft)=>{readonly [K in keyof Required<O>]:ReturnType<typeof fromLeft>},
- apply:(f:O,v:A,g:HpsgInstructionConditionDaughter)=>B,id:string) {return [
- deriveBinary({id:id+".fronted",left:lead,right:subject,out,
+ apply:(f:O,v:A,g:HpsgInstructionConditionDaughter)=>B,id:string,clinical=true,eligible?:MemberRequirements<I>) {return [
+ deriveBinary({id:id+".fronted",left:lead,right:subject,out,leftRequires:[is(slot(lead,"clinical"),clinical)],rightRequires:eligible,
    assign:project(fromRight),selectedInputs:"both",realize:(f,g,m)=>apply(f,m.value,g.value)}),
- deriveBinary({id:id+".postposed",left:subject,right:guardPort,out,rightRequires:[known],
+ deriveBinary({id:id+".postposed",left:subject,right:localGuard,out,leftRequires:eligible,rightRequires:[is(slot(localGuard,"clinical"),clinical)],
    assign:project(fromLeft),selectedInputs:"both",realize:(f,m,g)=>apply(f,m.value,g.value)})
 ];}
 export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Port<{},TextRange>)=>[
@@ -50,14 +53,21 @@ export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Po
  // consequent by a comma or sentence stop. No opaque fragment is eligible.
  // That antecedent may optionally be followed by
  // an overt consequent introducer. These transports have no clinical say.
- deriveUnary({id:"directive-scope.bare-guard",input:guardPort,out:lead,requires:[known],
-   assign:{overt:literal(false)},selectedInputs:"left",realize:(_f,g)=>g.value}),
- deriveBinary({id:"directive-scope.predicate-comma",selectedInputs:"left",left:guardPort,right:punctuationPort,out:lead,
-   leftRequires:[known],rightRequires:[isOneOf(slot(punctuationPort,"kind"),"comma","sentence")],
-   assign:{overt:literal(false)},realize:(_f,g)=>g.value}),
+ deriveUnary({id:"directive-scope.assessable-predicate",input:guardPort,out:localGuard,requires:[known],
+   assign:{clinical:literal(true)},selectedInputs:"left",realize:(_f,g)=>g.value}),
+ deriveUnary({id:"directive-scope.bare-guard",input:localGuard,out:lead,
+   assign:{overt:literal(false),clinical:fromLeft("clinical")},selectedInputs:"left",realize:(_f,g)=>g.value}),
+ deriveBinary({id:"directive-scope.predicate-comma",selectedInputs:"left",left:localGuard,right:punctuationPort,out:lead,
+   rightRequires:[isOneOf(slot(punctuationPort,"kind"),"comma","sentence")],
+   assign:{overt:literal(false),clinical:fromLeft("clinical")},realize:(_f,g)=>g.value}),
  deriveBinary({id:"directive-scope.overt-consequent",selectedInputs:"left",left:lead,right:consequentPort,out:lead,
-   leftRequires:[is(slot(lead,"overt"),false)],assign:{overt:literal(true)},realize:(_f,g)=>g.value}),
+   leftRequires:[is(slot(lead,"overt"),false)],assign:{overt:literal(true),clinical:fromLeft("clinical")},realize:(_f,g)=>g.value}),
  ...guardAttachments(subject,qualified,side=>({role:side("role")}),(f,m,g)=>realizeScope(m,g,f.role),"directive-scope"),
+ // An authored contextual predicate (e.g. "if affected") can scope a
+ // genuine instruction. No diagnosis, medication eligibility or opposite
+ // ELSE branch may be produced by that non-evaluable observation.
+ ...guardAttachments(subject,qualifiedAdvice,()=>({}),(_f,m,g)=>realizeScope(m,g,"instruction"),"directive-scope.context-advice",false,[is(slot(subject,"role"),"instruction")]),
+ offerInstruction(qualifiedAdvice),publishMember(qualifiedAdvice),
  // A guard refines the admitted subject. Guarding a measured prescription
  // does not turn it into a warning; guarding a warning does not make it a dose.
  offerInstruction(qualified,[is(slot(qualified,"role"),"instruction")]),

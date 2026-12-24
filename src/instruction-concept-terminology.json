@@ -1190,6 +1190,14 @@
       ]
     },
     {
+      "code": "contextually-affected",
+      "role": "condition",
+      "conditionDomain": "advice-context",
+      "display": "affected",
+      "i18n": { "th":"มีอาการ" },
+      "aliases": ["affected","มีอาการ"]
+    },
+    {
       "code": "needed",
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "needed", "display": "needed", "i18n": {"th": "จำเป็น"}},
       "externalCodings": [{"system": "http://snomed.info/sct", "code": "410525008", "display": "Needed"}, {"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C64499", "display": "As Needed"}],

@@ -5,7 +5,7 @@ import {addressedRestrictionRules} from "./addressed-restriction";
 import {formReferenceRules} from "./form-reference";
 import {modalOperator} from "./possibility";
 import {localizedFamily} from "../../family";
-import {conditionalNeed} from "../indication/need-predicate";
+import {lexicalSituations} from "./lexical-situation";
 import {substanceOperand} from "../material/operand";
 import {negativeNominal} from "./substance-ellipsis";
 import {procedureNoun} from "../nominal/procedure-object";
@@ -90,8 +90,8 @@ const signedElapsed=[
   assign:{},selectedInputs:"both",realize:(_f,t,a)=>warning(withSignedArguments(a.value,t.value))})];
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
   const {conditionLeadPort,consequentPort,findingPort,conditionRules,statePorts}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
-  const alt=alternativeLead(catalog),need=conditionalNeed(conditionLeadPort,catalog);
-  return {lexicalPorts:[...statePorts,doseTargetCount,slotClassifier,modalOperator,...need.lexicalPorts,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...modalActionRules,...need.phraseRules,...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
+  const alt=alternativeLead(catalog),situations=lexicalSituations(conditionLeadPort,catalog);
+  return {lexicalPorts:[...statePorts,doseTargetCount,slotClassifier,modalOperator,...situations.lexicalPorts,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...modalActionRules,...situations.phraseRules,...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
     scopeHolder(unmeasuredTreatment,"unmeasured-treatment"),scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(consequentPort,alt),...doseReferenceRules(),...formReferenceRules(signedMember),...addressedRestrictionRules,offerInstruction(signedMember),publishMember(signedMember)]};
 }
