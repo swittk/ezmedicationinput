@@ -2,7 +2,7 @@ import {projectProgram} from "../../src/composition/projection";
 import {selectedUtteranceClauseSigns} from "../../src/hpsg/utterance-model";
 import{it,expect}from"vitest";
 import {parseSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,formatSig} from "../../src";
-import {install,families} from "../../src/composition/registry";
+import {recognize} from "../../src/composition/runtime-registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";
 const order="2027-01-04T00:00:00Z",env={orderedAt:order,from:order,timeZone:"UTC",durationValue:2,durationUnit:"d" as const,eventClock:{PCM:"08:00",PCV:"19:00"}};
@@ -36,9 +36,9 @@ it("a preparation or negative instruction must not become a scheduled positive d
  expect(a.map(m=>m.amounts?.[0].quantity.value)).toEqual([3,1]);expect(a[1].schedule?.recurrence?.clocks).toEqual(["08:00:00","20:00:00"]);
 });
 it("the prefix starts only at a real region and carries one typed original position through its own marker",()=>{
- const parse=install(families,[completedUtterance]);let previous=0;
+ let previous=0;
  for(const n of [2,4,8,16,32]){const times=Array.from({length:n},(_,i)=>"08:"+String(i+1).padStart(2,"0"));
-  const raw="At "+times.join(" and at ")+", take 1 tablet.",tokens=tokenize(raw,{}),r=parse({state:new ParserState(raw,tokens),tokens,limit:tokens.length,dateSpans:[]});
+  const raw="At "+times.join(" and at ")+", take 1 tablet.",tokens=tokenize(raw,{}),r=recognize({state:new ParserState(raw,tokens),tokens,limit:tokens.length,dateSpans:[]});
   expect(r.best(completedUtterance)?.value.members[0].synsem.head.schedule?.timeOfDay).toEqual(times.map(t=>t+":00"));
   expect(r.metrics.maxCellWidth).toBeLessThanOrEqual(5);if(previous)expect(r.metrics.binaryAttempts).toBeLessThan(previous*2.7);previous=r.metrics.binaryAttempts;
  }
@@ -46,7 +46,7 @@ it("the prefix starts only at a real region and carries one typed original posit
 it("retains the common trailing prescription and only its own source clock on each elided OR arm",()=>{
  const clocks=Array.from({length:32},(_,i)=>"01:"+String(i).padStart(2,"0")),raw="At "+clocks.join(" or at ")+", take 1 tablet.";
  const tokens=tokenize(raw,{}),ctx={tokens,state:new ParserState(raw,tokens),limit:tokens.length,dateSpans:[]};
- const selected=install(families,[completedUtterance])(ctx).best(completedUtterance)!;
+ const selected=recognize(ctx).best(completedUtterance)!;
  const signs=selectedUtteranceClauseSigns(projectProgram(ctx,selected))!;
  expect(signs).toHaveLength(32);const set=new Set(clocks);
  for(let i=0;i<signs.length;i++){const indices=new Set(signs[i]!.consumedTokenIndices),written=tokens.filter(t=>indices.has(t.index)).map(t=>t.original);

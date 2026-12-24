@@ -1,7 +1,7 @@
 import {expect,it} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits} from "../../src";
 import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";
-import {families,install} from "../../src/composition/registry";
+import {recognize} from "../../src/composition/runtime-registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 const days={orderedAt:"2027-01-04",from:"2027-01-04",durationValue:2,durationUnit:"d" as const,timeZone:"UTC"};
 function wires(raw:string){const p=parseSig(raw);return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)].map(w=>JSON.parse(JSON.stringify(w)));}
@@ -18,8 +18,8 @@ it("does not manufacture a positive nominal from a ceiling, negation, unresolved
  }
 });
 it("retains each selected original numeric argument as its own time owner across structurally equal adjacent prescriptions",()=>{
- const source="1 tablet PO at 08:00. 1 tablet PO at 20:00.",tokens=tokenize(source),parse=install(families,[completedUtterance]);
- const found=parse({tokens,state:new ParserState(source,tokens),limit:tokens.length,dateSpans:[]}).best(completedUtterance)!.value.members;
+ const source="1 tablet PO at 08:00. 1 tablet PO at 20:00.",tokens=tokenize(source);
+ const found=recognize({tokens,state:new ParserState(source,tokens),limit:tokens.length,dateSpans:[]}).best(completedUtterance)!.value.members;
  expect(found).toHaveLength(2);expect(found[0].administration!.nominal).not.toBe(found[1].administration!.nominal);
  for(const [i,m] of found.entries()){const owner=m.administration!.nominal;expect(owner).toBeDefined();expect(m.administration!.owner).toBeUndefined();
   expect(m.synsem.valence.temporal?.constraints?.every(c=>c.nominalOwner===owner&&!c.owner)).toBe(true);expect(m.synsem.head.schedule?.timeOfDay?.[0]).toContain(i?"20:00":"08:00");}
@@ -36,7 +36,7 @@ it("does not transfer the nominal amount to an adjacent positive care instructio
 
 it.each([["1 tablet PO at noon then Wash hands.","administrationSource"],["Wash hands; then 1 tablet PO at noon.","administrationTarget"]] as const)(
  "keeps the original noun occurrence as the %s endpoint, without manufacturing a medication verb or absorbing care", (source,side)=>{
- const ts=tokenize(source),selected=install(families,[completedUtterance])({tokens:ts,state:new ParserState(source,ts),limit:ts.length,dateSpans:[]}).best(completedUtterance)!.value.members[0];
+ const ts=tokenize(source),selected=recognize({tokens:ts,state:new ParserState(source,ts),limit:ts.length,dateSpans:[]}).best(completedUtterance)!.value.members[0];
  const a=selected.administration!;expect(a.nominal).toBeDefined();expect(a.owner).toBeUndefined();
  const edge=selected.synsem.cont.instructionRelations!.find(x=>x.kind==="then")!,ep=side==="administrationSource"?edge.from:edge.to;
  expect(ep.nominal).toBe(a.nominal);expect(ep.action).toBeUndefined();expect(selected.synsem.valence.nominalArgument).toBe(a.nominal);
@@ -63,7 +63,7 @@ it("requires an actual measured presentation and affirmative cadence; packaging,
  for(const w of wires(raw))expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length),raw).toEqual([]);
 });
 it("binds the actual original nominal occurrence through every selected temporal component",()=>{
- const source="1 tablet q6h. 1 tablet q8h.",ts=tokenize(source),chart=install(families,[completedUtterance])({tokens:ts,state:new ParserState(source,ts),limit:ts.length,dateSpans:[]});
+ const source="1 tablet q6h. 1 tablet q8h.",ts=tokenize(source),chart=recognize({tokens:ts,state:new ParserState(source,ts),limit:ts.length,dateSpans:[]});
  const ms=chart.best(completedUtterance)!.value.members;expect(ms.length).toBe(2);expect(ms[0].administration!.nominal).not.toBe(ms[1].administration!.nominal);
  for(const [i,m] of ms.entries()){const owner=m.administration!.nominal;expect(owner).toBeDefined();expect(m.synsem.head.schedule?.period).toBe(i?8:6);
   expect(m.synsem.valence.temporal!.constraints!.every(c=>c.nominalOwner===owner&&!c.owner)).toBe(true);}
