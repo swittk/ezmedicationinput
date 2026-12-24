@@ -17,6 +17,11 @@ export const hardBoundaryVocabulary=lexicalVocabulary<string,Token>(hardDelimite
 export const commaVocabulary=lexicalVocabulary<string,Token>([",","，"],s=>[s],tokenText<Token>("original"));
 export const hardBoundaryPort=boundedPort<{kind:HardKind},Token>("program.stop",{kind:oneOf("sentence","semicolon")},
   declaredLexical(hardBoundaryVocabulary,{kind:lexCase(lexRead("row"),[[";",lexConst("semicolon")]],lexConst("sentence"))},lexRead("first"),{source:"first"}));
+/** A section may contain semicolon-separated members but never silently
+ * crosses an original sentence stop. The spelling set is the same one
+ * used to classify the hard boundary, not all hard delimiters. */
+export const sentenceStopPort=boundedPort<Record<never,never>,Token>("program.sentence-end",{},declaredLexical(
+ lexicalVocabulary<string,Token>(terminalDelimiters,s=>[s],tokenText<Token>("original")),{},lexRead("first"),{source:"first"}));
 const commaPort=boundedPort<{kind:"comma"},Token>("program.comma",{kind:oneOf("comma")},
   declaredLexical(commaVocabulary,{kind:lexConst("comma")},lexRead("first"),{source:"first"}));
 /** A consumer that accepts punctuation may select its licensed subdomain.
@@ -26,4 +31,4 @@ export const punctuationRules=[
   deriveUnary({id:"punctuation.hard",input:hardBoundaryPort,out:punctuationPort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"punctuation.comma",input:commaPort,out:punctuationPort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})
 ];
-export const punctuationSources=[hardBoundaryPort,commaPort];
+export const punctuationSources=[hardBoundaryPort,commaPort,sentenceStopPort];

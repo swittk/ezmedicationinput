@@ -37,3 +37,9 @@ it.each(["14","21","๑๔","๒๑"])("does not split an original Thai attached
  const s="จนถึง"+n+" วัน",t=tokenize(s,{locale:"th"});
  expect(t.some(x=>x.sourceText===n&&x.sourceStart===5&&x.sourceEnd===s.indexOf(" "))).toBe(true);
 });
+it('starts each semicolon-separated section after its own original heading, not a prior one',()=>{
+ every('From treatment start until 2 days after treatment start: Take 1 tablet at 08:00; Take 2 tablets at 20:00; From 2 days after treatment start until 4 days after treatment start: Take 3 tablets at noon; Take 4 tablets at bedtime.',w=>{
+  const due=nextDueDosesDetailed(w,settings);expect(due.map(x=>x.administration.amounts?.[0]?.quantity?.value).sort()).toEqual([1,1,2,2,3,3,4,4]);
+  expect(calculateTotalUnits({...settings,dosage:w}).totalUnits).toBe(20);
+ });
+});

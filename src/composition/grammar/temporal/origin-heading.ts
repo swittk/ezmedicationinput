@@ -2,7 +2,7 @@
  * A From/Until pair scopes the measured members in its own headed section;
  * neither endpoint creates a visit. */
 import {boundedPort,deriveUnary,deriveBinary,literal,fromLeft,fromRight,slot,oneOf} from "../../bounded";
-import {is,isOneOf,type Port} from "../../kernel";
+import {sourceRegion,is,isOneOf,type Port} from "../../kernel";
 import type {CanonicalBoundary} from "../../../canonical/course";
 import type {CompositionProgram} from "../../domain";
 import type {Source} from "../action/terms";
@@ -10,6 +10,7 @@ import {eventGovernor} from "./events";
 import {measuredDuration} from "./period-port";
 import {until} from "./event-course-boundary";
 import {hardBoundaryPort,completeCourse,positiveLocalTerm} from "../program/completion";
+import {sentenceStopPort} from "../program/terminal";
 import {appendGroup} from "../program/sequence";
 import {clinicalSourceRegion} from "../program/source-region";
 import type {Token} from "../../../parser-state";
@@ -23,10 +24,9 @@ const heads={heading:oneOf(false,true)},point=boundedPort<{heading:boolean},Trea
 export const originalTreatmentStart=boundedPort<{displaced:boolean},TreatmentPoint>("phase.window-start",{displaced:oneOf(false,true)});
 type Window={start:TreatmentPoint;end:TreatmentPoint};
 const window=boundedPort<{},Window>("phase.original-bounded-heading",{});
-type Group={w:Window;program:CompositionProgram};
+
 const sectionMember=boundedPort<{},CompositionProgram>("phase.original-local-section-member",{});
-const group=boundedPort<{},Group>("phase.bounded-treatment-section",{}),
- continued=boundedPort<{},Group&{delimiter:Token}>("phase.continued-treatment-section",{});
+
 function extent(l:Source,r:Source):Source{const range={start:l.range.start,end:r.range.end};return {...l,last:r.last,range,text:l.input.slice(range.start,range.end)};}
 /** Intersect two approved endpoints only on the same real origin and scale.
  * Civil days and elapsed hours need not agree across a UTC-offset change.
@@ -46,7 +46,14 @@ function scoped(w:Window,p:CompositionProgram):CompositionProgram{
    localRanges:[...a?.localRanges??[],range],evidence:[...a?.evidence??[],{rule:"phase.bounded-heading",kind:"course-boundary" as const,ranges:[range]}]}}}};
  }),links:p.links};
 }
-export function treatmentSectionRules(names:Port<{anchor:PhaseOrigin;heading:boolean},Ref>,heading:typeof names,from:Port<{},Source>){return [
+export function treatmentSectionRules(names:Port<{anchor:PhaseOrigin;heading:boolean},Ref>,heading:typeof names,from:Port<{},Source>){
+ // The selected final treatment-origin heading includes its own original
+ // colon. Its end starts the body; a semicolon between administrations is
+ // not a new header. A later real heading or sentence ends that permission.
+ const bodyRegion=sourceRegion(sentenceStopPort).withStartsAfter(heading);
+ const group=boundedPort<{},CompositionProgram>("phase.bounded-treatment-section",{}),
+  continued=boundedPort<{},{program:CompositionProgram;delimiter:Token}>("phase.continued-treatment-section",{});
+ return [
  ...[names,heading].map(input=>deriveUnary({id:"phase.original-point/"+input.id,input,out:point,requires:[isOneOf(slot(input,"anchor"),"treatment-start","treatment-day-start")],assign:{heading:fromLeft("heading")},selectedInputs:"left",realize:(_f,n)=>({boundary:{anchor:n.value.anchor,displacement:{value:0,unit:'d',code:'d',system:'http://unitsofmeasure.org'}},source:n.value.source})})),
  deriveBinary({id:"phase.after-original-point",left:eventGovernor,right:point,out:after,leftRequires:[is(slot(eventGovernor,"physicalRelation"),"after")],assign:{heading:fromRight("heading")},selectedInputs:"both",realize:(_f,h,n)=>({...n.value,source:extent(h.value.source,n.value.source)})}),
  deriveBinary({id:"phase.measure-original-displacement",left:measuredDuration,right:after,out:offset,leftRequires:[is(slot(measuredDuration,"precision"),"point")],assign:{heading:fromRight("heading")},selectedInputs:"both",realize:(_f,m,a)=>{
@@ -55,12 +62,12 @@ export function treatmentSectionRules(names:Port<{anchor:PhaseOrigin;heading:boo
  deriveBinary({id:"phase.window-start/"+n.id,left:from,right:n,out:originalTreatmentStart,rightRequires:[is(slot(n,"heading"),false)],assign:{displaced:literal(n===offset)},selectedInputs:"both",realize:(_f,h,p)=>({...p.value,source:extent(h.value,p.value.source)})})),
  ...[point,offset].map(n=>deriveBinary({id:"phase.window-end/"+n.id,left:until,right:n,out:end,rightRequires:[is(slot(n,"heading"),true)],assign:{},selectedInputs:"both",realize:(_f,h,p)=>({...p.value,source:extent(h.value,p.value.source)})})),
  deriveBinary({id:"phase.bounded-heading",left:originalTreatmentStart,right:end,out:window,assign:{},selectedInputs:"both",realize:(_f,l,r)=>({start:l.value,end:r.value})}),
- deriveBinary({id:"phase.open-authored-section",left:window,right:positiveLocalTerm,out:group,fromRegion:clinicalSourceRegion.through,assign:{},selectedInputs:"both",realize:(_f,w,p)=>({w:w.value,program:scoped(w.value,p.value)})}),
- deriveBinary({id:"phase.semicolon-in-section",left:group,right:hardBoundaryPort,out:continued,rightRequires:[is(slot(hardBoundaryPort,"kind"),"semicolon")],assign:{},selectedInputs:"both",realize:(_f,g,d)=>({...g.value,delimiter:d.value})}),
+ deriveUnary({id:"phase.first-section-member",input:positiveLocalTerm,out:group,fromRegion:bodyRegion.prefix,assign:{},selectedInputs:"left",realize:(_f,g)=>g.value}),
+ deriveBinary({id:"phase.semicolon-in-section",left:group,right:hardBoundaryPort,out:continued,rightRequires:[is(slot(hardBoundaryPort,"kind"),"semicolon")],assign:{},selectedInputs:"both",realize:(_f,g,d)=>({program:g.value,delimiter:d.value})}),
  // After a semicolon the local prescription ends at its actual physical
  // clause boundary. Earlier prefix fragments cannot complete this return.
  deriveUnary({id:"phase.completed-local-section-member",input:positiveLocalTerm,out:sectionMember,fromRegion:clinicalSourceRegion.suffix,assign:{},selectedInputs:"left",realize:(_f,m)=>m.value}),
- deriveBinary({id:"phase.extend-authored-section",left:continued,right:sectionMember,out:group,assign:{},selectedInputs:"both",realize:(_f,l,r)=>{
- const g=l.value,d=g.delimiter;return {w:g.w,program:appendGroup(g.program,scoped(g.w,r.value),{kind:"coordination",sourceRange:{start:d.sourceStart,end:d.sourceEnd}},[d])};}}),
- deriveUnary({id:"phase.closed-authored-section",input:group,out:completeCourse,assign:{tail:literal("group")},selectedInputs:"left",realize:(_f,g)=>g.value.program})
+ deriveBinary({id:"phase.extend-authored-section",left:continued,right:sectionMember,out:group,fromRegion:bodyRegion.prefix,assign:{},selectedInputs:"both",realize:(_f,l,r)=>{
+ const g=l.value,d=g.delimiter;return appendGroup(g.program,r.value,{kind:"coordination",sourceRange:{start:d.sourceStart,end:d.sourceEnd}},[d]);}}),
+ deriveBinary({id:"phase.closed-authored-section",left:window,right:group,out:completeCourse,assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,w,g)=>scoped(w.value,g.value)})
 ];}
