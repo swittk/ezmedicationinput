@@ -8,6 +8,8 @@ import {port,type KeyPart} from "../../kernel";
 import type {CompositionMember} from "../../domain";
 export const timedMemberPort=port<CompositionMember>("time.bound-member",m=>m.key);
 
+/** Civil periods have named daily positions, unlike an elapsed interval in hours. */
+export const isCivilFrequencyUnit=(u:import("../../../types").FhirPeriodUnit)=>u==="d"||u==="wk"||u==="mo"||u==="a";
 /** Independent modifier slots; a dose ceiling is neither a dose nor a frequency. */
 export const enum TimeSlot {
   Cadence=1, Clock=2, Anchor=4, Calendar=8, Count=16, Course=32,
@@ -64,6 +66,9 @@ export interface TimeValue {
   /** The civil period alone supplied its default visit count/code. Explicit
    * visit positions fill that slot; an authored count or code never yields. */
   readonly implicitCivilVisits?:boolean;
+  /** Bare serial punctuation lists timing opportunities; it does not alone
+   * require several visits in a non-daily period. */
+  readonly serialOpportunities?:boolean;
   /** An ordinal civil position (e.g. last Friday) is relative to its
    * named calendar unit, unlike ordinary weekday or month-day membership. */
   readonly calendarBasis?:{readonly cadence:HpsgScheduleFeature;readonly firstDate?:string;readonly obligatoryDays?:number};

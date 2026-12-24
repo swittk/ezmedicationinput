@@ -40,3 +40,20 @@ it("a longer registered calendar selector stays on the second dosing instruction
   expect(nextDueDoses(w,{...env,limit:7}).map(t=>t.slice(8,16))).toEqual(["04T08:17","04T12:00","04T18:44","05T12:00","06T12:00","07T08:17","07T12:00"]);
  }
 });
+
+it.each([
+ ["Take 2 tablets every morning every week",4,["04T08:17","11T08:17"]],
+ ["Take 2 tablets every morning every two weeks",2,["04T08:17","18T08:17"]],
+ ["Take 2 tablets every morning and evening every week",8,["04T08:17","04T18:44","11T08:17"]],
+ ["Take 2 tablets every morning and evening once weekly",4,["04T08:17","11T08:17"]],
+ ["Take 2 tablets every morning and evening every two weeks",4,["04T08:17","04T18:44","18T08:17"]]
+] as const)("an outer civil cadence governs actual selected positions without duplicating their day: %s",(source,total,next)=>{
+ views(source,w=>{const q={...env,durationValue:14,limit:next.length},rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+ expect(rows.find(x=>x.amounts?.length)?.amounts?.[0].quantity.value).toBe(2);
+ expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(total);
+ expect(nextDueDoses(w,q).map(x=>x.slice(8,16))).toEqual(next);});
+});
+it("an alternate morning cannot be turned into a plain weekly position",()=>{
+ for(const w of carriers(parseSig("Take 1 tablet every other morning every week"))){
+  const due=nextDueDoses(w,env);expect(due).toEqual([]);}
+});

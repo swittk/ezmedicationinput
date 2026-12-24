@@ -47,7 +47,7 @@ export function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
  for(const key of Object.keys(b.schedule) as (keyof HpsgScheduleFeature)[])
   if(key!=="sourceRanges"&&b.schedule[key]!==undefined)Object.assign(schedule,{[key]:b.schedule[key]});
  schedule.sourceRanges=[...(a.schedule.sourceRanges??[a.range]),...(b.schedule.sourceRanges??[b.range])];
- const implicitCivilVisits=a.implicitCivilVisits??b.implicitCivilVisits;
+ const implicitCivilVisits=a.implicitCivilVisits??b.implicitCivilVisits,serialOpportunities=a.serialOpportunities??b.serialOpportunities;
  if(implicitCivilVisits && (schedule.when?.length || schedule.timeOfDay?.length)){
    // A civil day repeats the actual selected positions. Its implicit
    // one-visit abbreviation is valid for one fixed position only. A clock
@@ -57,7 +57,7 @@ export function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
    // A repeated multi-day stride selects which civil days occur. Its
    // positions repeat *on each selected day*. They do not state a count
    // to distribute across all days of the period.
-   const n=schedule.period!==1?undefined:clocks?.length ? (events?.length?undefined:dailyClockPositions(clocks)?.size)
+   const n=schedule.periodUnit!=="d"&&serialOpportunities?undefined:schedule.periodUnit==="d"&&schedule.period!==1?undefined:clocks?.length ? (events?.length?undefined:dailyClockPositions(clocks)?.size)
      : events?.length ? namedDailyEventCount(events) : undefined;
    if(n!==1)delete schedule.timingCode;
    if(n===undefined)delete schedule.frequency;else schedule.frequency=n;
@@ -71,7 +71,7 @@ export function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
  }
  const l=a.calendarRestriction,r=b.calendarRestriction;
  const restriction=l&&r?{...l,...r,localRanges:[...l.localRanges,...r.localRanges],evidence:[...l.evidence,...r.evidence]}:l??r;
- return {implicitCivilVisits,calendarRestriction:restriction,calendarBasis:a.calendarBasis??b.calendarBasis,defaultCadence:a.defaultCadence??b.defaultCadence,range:{start:a.range.start,end:b.range.end},slots:a.slots|b.slots,schedule,origins:[...a.origins,...b.origins],
+ return {implicitCivilVisits,serialOpportunities,calendarRestriction:restriction,calendarBasis:a.calendarBasis??b.calendarBasis,defaultCadence:a.defaultCadence??b.defaultCadence,range:{start:a.range.start,end:b.range.end},slots:a.slots|b.slots,schedule,origins:[...a.origins,...b.origins],
   daughters:[...a.daughters??[],...b.daughters??[]]};
 }
 

@@ -89,7 +89,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    // while all original positions still admit that same civil unit.
    if(front)for(const kind of ["weekday","event"] as const)rules.push(deriveBinary({id:kind==="weekday"?"calendar.fronted-week-list-head":"time.fronted-day-list-head",left:civilPeriodMultiplier,right:positionalTime,out:tail,...scope,
      rightRequires:[is(slot(positionalTime,"kind"),kind),is(slot(positionalTime,"cadence"),false),...(kind==="event"?[is(slot(positionalTime,"daySelection"),"eligible")]:[])],
-     assign:{...rightRoles,cadence:literal(true),kind:fromRight("kind"),daySelection:literal(kind==="event"?"governed":"unavailable"),distribute:literal(false)},selectedInputs:"both",
+     assign:{...rightRoles,cadence:kind==="event"?fromLeft("nonunitStride"):literal(true),kind:fromRight("kind"),daySelection:literal(kind==="event"?"governed":"unavailable"),distribute:literal(false)},selectedInputs:"both",
      realize:(_f,n,t)=>({head:t.value,position:{start:t.start,end:t.end},sort:kind,cycle:{...n.value,position:{start:n.start,end:n.end}}})}));
    // The terminal nominal need not itself touch the outside clause boundary.
    // Its true neighbor may complete that boundary using the ordinary installed
@@ -165,7 +165,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    // A selected week domain distributes over the original closed day
    // group, never over an independent prescription or a group of clocks.
    if(!front)for(const kind of ["weekday","event"] as const)rules.push(deriveBinary({id:kind==="weekday"?"calendar.period-of-named-week-group":"time.period-of-named-day-group",left:civilPeriodMultiplier,right:source,out,...scope,
-     rightRequires:[is(slot(source,"kind"),kind),is(slot(source,"cadence"),false),...(kind==="event"?[is(slot(source,"daySelection"),"eligible")]:[])],assign:{...rightRoles,immediate:literal(false),cadence:literal(true),distribute:fromRight("distribute")},selectedInputs:"both",
+     rightRequires:[is(slot(source,"kind"),kind),is(slot(source,"cadence"),false),...(kind==="event"?[is(slot(source,"daySelection"),"eligible")]:[])],assign:{...rightRoles,immediate:literal(false),cadence:kind==="event"?fromLeft("nonunitStride"):literal(true),distribute:fromRight("distribute")},selectedInputs:"both",
      realize:(_f,n,g)=>({...g.value,cycle:{...n.value,position:{start:n.start,end:n.end}}})}));
    return out;
  }
@@ -215,10 +215,11 @@ function withFringe(t:TimeValue,adjunct:Fringe|undefined){return !adjunct?t:adju
 export function jointPositions(kind:PositionKind,list:TimeList,end?:TimeList,position=sharedMealGovernor()):TimeValue{
  const first=list.head,last={start:first.range.start,end:first.range.end},origins:TimeValue["origins"][number][]=[],daughters:NonNullable<TimeValue["daughters"]>[number][]=[],ranges:Extent[]=[];
  const times=new Set<string>(),days=new Set<NonNullable<TimeValue["schedule"]["dayOfWeek"]>[number]>(),events=new Set<NonNullable<TimeValue["schedule"]["when"]>[number]>();
- let daily=false;const dates:NonNullable<TimeValue["schedule"]["calendarEvents"]>[number][]=[];
+ let hasLink=false,hasConjunct=false,daily=false,defaultCadence:TimeValue["defaultCadence"];const dates:NonNullable<TimeValue["schedule"]["calendarEvents"]>[number][]=[];
  for(let n:TimeList|undefined=list;n&&n!==end;n=n.next){
    const t=kind==="event"?position(n.head):n.head;last.end=t.range.end;for(const origin of t.origins)origins.push(origin);
    for(const d of t.daughters??[])daughters.push(d);for(const r of t.schedule.sourceRanges??[t.range])ranges.push(r);
+   if(n.next&&n.next!==end){hasLink=true;if(!n.marker?.listDelimiter)hasConjunct=true;}
    if(n.marker&&n.next!==end)origins.push(n.marker);
    if(kind==="clock")for(const x of t.schedule.timeOfDay!)times.add(x);
    else if(kind==="weekday")for(const x of t.schedule.dayOfWeek!)days.add(x);
@@ -227,10 +228,11 @@ export function jointPositions(kind:PositionKind,list:TimeList,end?:TimeList,pos
      // This is an original unit-day *position*, not a synthetic frequency
      // inferred from how many named clocks happen to occur.
      if(t.schedule.period===1&&t.schedule.periodUnit==="d")daily=true;
+     defaultCadence??=t.defaultCadence;
    }
  }
  const schedule={...(daily?{period:1,periodUnit:FhirPeriodUnit.Day}:{}),...(kind==="clock"?{timeOfDay:[...times]}:kind==="weekday"?{dayOfWeek:[...days]}:kind==="date-event"?{calendarEvents:dates}:{when:[...events]}),sourceRanges:ranges};
- return {slots:first.slots|(daily?TimeSlot.Cadence:0),range:last,origins,daughters,schedule};
+ return {serialOpportunities:hasLink&&!hasConjunct||undefined,defaultCadence,slots:first.slots|(daily?TimeSlot.Cadence:0),range:last,origins,daughters,schedule};
 }
 
 /** The selected owner remains the same positive administration on every

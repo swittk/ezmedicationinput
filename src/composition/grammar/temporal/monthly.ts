@@ -106,7 +106,7 @@ export function monthlyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,wee
   deriveUnary({id:"calendar.qualified-member",input:phrase,out,assign:{kind:literal("calendar-member")},selectedInputs:"left",realize:(_f,s)=>s.value}),
   deriveBinary({id:"calendar.member-governor",left:governor,right:phrase,out,assign:{kind:literal("calendar-member")},selectedInputs:"both",
    realize:(_f,h,s)=>({...receipt(through(h.value,s.value.lexicalSource!),s.value.schedule),defaultCadence:s.value.defaultCadence,calendarBasis:s.value.calendarBasis})}),
-  ...[ordinal,namedOrdinal].map((o,i)=>deriveBinary({id:"time.interval-ordinal/"+i,left:every,right:o,out:periodMultiplier,rightRequires:[is(slot(o,"interval"),true)],assign:{unitStep:literal(false)},selectedInputs:"both",
+  ...[ordinal,namedOrdinal].map((o,i)=>deriveBinary({id:"time.interval-ordinal/"+i,left:every,right:o,out:periodMultiplier,rightRequires:[is(slot(o,"interval"),true)],assign:{nonunitStride:literal(true)},selectedInputs:"both",
    realize:(_f,h,n)=>({source:through(h.value,n.value.source),n:n.value.n})})),
 
  ];return {lexicalPorts:[indexHeadingDelimiter,ordinal,namedOrdinal,articles,head,scope,nth,marker,last],phraseRules:ops};

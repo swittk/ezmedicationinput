@@ -1,4 +1,5 @@
 import {originalMeridiemClock} from "./clock-meridiem";
+import {isCivilFrequencyUnit} from "./values";
 import {abbreviationCode,abbreviationFacet,corroboratedCadence} from "./cadence-gloss";
 import originalTimeLexicon from "../../../hpsg/lexical-classes.json";
 import {getMedicationLexerLocalePack} from "../../../lexer/locale";
@@ -80,7 +81,7 @@ const governorWords={clock:CLOCK_LEAD_TOKENS,event:positionPrepositions,weekday:
 const governors=(["clock","event","weekday"] as const).map(kind=>originalTimeWord<TF,SourceOf,string>("time.governor."+kind,{kind:kinds},
  wordTable([...governorWords[kind]],s=>s),{kind:lexConst(kind)},identity));
 const periodSource=originalTimeWord<Period&{civilDomain:boolean},TimeValue,Annotation<"periodWord">>("time.lexical-period",{kind:period,precision,civilDomain:flag},
- tokenReading("periodWord"),{kind:lexConst("period"),civilDomain:lexRead("row","civilDomain"),precision:lexRead("row","precision")},(v,s)=>({...time(s,interval(v.n,v.unit,v.high)),implicitCivilVisits:v.unit===FhirPeriodUnit.Day&&v.high===undefined&&!s.first.countedFrequency?true:undefined}));
+ tokenReading("periodWord"),{kind:lexConst("period"),civilDomain:lexRead("row","civilDomain"),precision:lexRead("row","precision")},(v,s)=>({...time(s,interval(v.n,v.unit,v.high)),implicitCivilVisits:isCivilFrequencyUnit(v.unit)&&v.high===undefined&&!s.first.countedFrequency?true:undefined}));
 const singularUnits=new Set(originalTimeLexicon.singularCourseUnitSpellings);
 const units:{word:string;unit:FhirPeriodUnit;basis:UnitBasis;interval:boolean;implicitSingle:boolean}[]=[];
 for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(word);if(unit)units.push({word,unit,interval:true,implicitSingle:singularUnits.has(word),basis:unit===FhirPeriodUnit.Day||unit===FhirPeriodUnit.Week?"fixed-civil":unit===FhirPeriodUnit.Month||unit===FhirPeriodUnit.Year?"calendar":"elapsed"});}
@@ -182,7 +183,7 @@ const temporalBase:GrammarFamily={
   deriveUnary({id:"time.interval-quantity-selection",input:originalDuration,out:measuredDuration,requires:[is(slot(originalDuration,"interval"),true)],assign:{precision:fromLeft("precision"),basis:fromLeft("basis"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,u)=>u.value}),
   deriveBinary({id:"time.interval-quantity",left:magnitude,right:unitSource.port,out:originalDuration,leftRequires:[is(slot(magnitude,"positive"),true)],assign:{precision:fromLeft("precision"),basis:fromRight("basis"),integral:fromLeft("integral"),interval:fromRight("interval")},
    selectedInputs:"both",realize:(_f,n,u)=>{const value=n.value.value??n.value.range!.low,high=n.value.range?.high,unit=u.value.unit,source=combined(n.value.source,u.value.source);
-     return {...time(source,interval(value,unit,high)),implicitCivilVisits:unit===FhirPeriodUnit.Day&&high===undefined?true:undefined,magnitude:{value,high,unit,source}};}}),
+     return {...time(source,interval(value,unit,high)),implicitCivilVisits:isCivilFrequencyUnit(unit)&&high===undefined?true:undefined,magnitude:{value,high,unit,source}};}}),
   deriveBinary({id:"time.period-of-measure",left:every,right:measuredDuration,out:periodPort,assign:{kind:literal("period"),precision:fromRight("precision")},
    selectedInputs:"both",realize:(_f,g,u)=>endpoint(u.value,g.value,true)}),
   deriveUnary({id:"time.absolute-period",input:periodPort,out:certifiedTimePort,assign:{kind:literal("cadence")},selectedInputs:"left",realize:(_f,t)=>measuredIntervalTime(t.value)}),
