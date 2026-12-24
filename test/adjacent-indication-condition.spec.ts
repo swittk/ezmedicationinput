@@ -30,11 +30,24 @@ describe("adjacent indication and action condition", () => {
     }
   });
 
-  it.each(["pain when walking", "pain if severe", "pain if fever persists.", "pain if pain persists. Repeat"])("keeps %s from becoming alternative symptoms", reason => {
+  it.each(["pain when walking", "pain if severe"])("keeps %s from becoming alternative symptoms", reason => {
     const parsed = parseSig("Take 1 tablet as needed for " + reason);
     const en = formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" });
     expect(en).toContain(reason);
     expect(en).not.toContain("pain or ");
+  });
+
+  it.each([["fever","386661006","."],["pain","22253000",". Repeat"]])("keeps an independently qualified persistent %s out of the PRN reason list",(finding,code,tail)=>{
+    const p=parseSig("Take 1 tablet as needed for pain if "+finding+" persists"+tail);
+    for(const v of [p.meta.canonical.course!,structuredClone(p.fhir),structuredClone(p.fhirNext)]){
+      for(const locale of ["en","th"]){
+        const norm=formatSig(v,"long",{locale,realizationMode:"normalized"}),cold=parseSig(norm,{locale});
+        const c=importCanonicalCourse(cold.meta.canonical.course!),dose=c.stages.flatMap(s=>s.administrations).find(m=>m.amounts?.length)!;
+        expect(dose.amounts![0].quantity.value).toBe(1);expect(dose.asNeeded).toBe(true);
+        expect(cold.meta.canonical.clauses[0].prn?.reasons?.map(x=>x.coding?.code)).toEqual(["22253000"]);
+        expect(dose.predicate).toMatchObject({kind:"state",name:"persists:"+finding,finding:{code},wording:{aspect:"persists"}});
+      }
+    }
   });
 
   it("prefers the registered whole indication over separate symptom words", () => {
