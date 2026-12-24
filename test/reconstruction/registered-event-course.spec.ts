@@ -9,7 +9,7 @@ const fields=(w:any)=>importCanonicalCourse(w).stages.flatMap(s=>s.administratio
  clock:a.schedule?.recurrence?.clocks?.[0]})));
 it.each([
  ["starting at dialysis","108241001",undefined],["from the dialysis session","108241001",undefined],["until the dialysis session",undefined,"108241001"],
- ["from dialysis until hemodialysis","108241001","302497006"]
+ ["from dialysis until hemodialysis","108241001","302497006"],["until a dialysis session at 09:30",undefined,"108241001"],["from an haemodialysis session at 09:30","302497006",undefined]
 ])("retains the selected clinical event on its own regimen across detach and fresh labels: %s",(clause,start,end)=>{
  const raw="Take 3 tablets at 07:00. Take 2 tablets daily "+clause+".";
  const check=(w:any)=>{expect(fields(w)).toEqual([{qty:3,clock:"07:00:00",start:undefined,end:undefined},{qty:2,clock:undefined,start,end}]);
