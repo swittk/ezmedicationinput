@@ -13,11 +13,11 @@ it.each([
  for(const raw of wires(parseSig(source+tail))){check(raw);for(const locale of ["en","th"]as const){const label=formatSig(raw,"long",{locale,realizationMode:"normalized"}),cold=parseSig(label,{locale});expect(cold.meta.leftoverText).toBeFalsy();for(const w of wires(cold))check(w);}}
 });
 
-it.each([
+for(const wording of ["withhold the drops in","do not instill in"])it.each([
  ["both eyes","right eye","selective",4],["right eye","both eyes","whole",2],
  ["left eye","right eye","separate",2],["both ears","right eye","separate",4],
-] as const)("uses true containment, opposed original sites and partial overlap: %s versus %s",(site,hold,kind,baseline)=>{
- const text="Instill 1 drop in the "+site+" at 08:00 daily for 2 days. If itchy, withhold the drops in the "+hold+".";
+] as const)("uses true containment, opposed original sites and partial overlap ("+wording+"): %s versus %s",(site,hold,kind,baseline)=>{
+ const text="Instill 1 drop in the "+site+" at 08:00 daily for 2 days. If itchy, "+wording+" the "+hold+".";
  const check=(w:any)=>{
   const med=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(m=>m.amounts?.length)!;
   const get=(on:boolean)=>calculateTotalUnits({...query,dosage:w,evaluateCondition:p=>{const v=p.kind==="not"?p.condition:p;if(v.kind!=="state"||v.finding?.code!==code)throw Error("unexpected clinical guard");return evaluateMedicationCondition(p,{[v.name]:on});}}).totalUnits;

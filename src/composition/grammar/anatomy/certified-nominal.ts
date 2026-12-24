@@ -11,7 +11,7 @@ import {relativeClause,relativeGrammar,restricted} from "./relative";
 import {boundedPort,deriveBinary,deriveUnary,fromRight,fromLeft,literal,slot,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
 import {DEFAULT_BODY_SITE_SNOMED,DEFAULT_UNIT_BY_ROUTE} from "../../../maps";
-import {bodySiteCodingTargetCount} from "../../../body-site-selection";
+import {codedSelectionKey} from "./selection-semantics";
 import {lookupBodySiteDefinition,registeredBodySiteSurfaces,resolveBodySiteLexemeMeaning,routeHintFromAnatomy} from "../../../body-site-grammar";
 import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
@@ -59,8 +59,7 @@ export function siteSourceFamily(options?:ParseOptions){
   const coding=meaning.coding,targetCount=meaning.definition.administrationTargetCount;
   // Do not turn a caller's additional target count into the bare code's
   // standard containment relation. Only the exact same count may unify.
-  const extraCount=targetCount!==undefined&&targetCount!==(bodySiteCodingTargetCount(coding)??1);
-  const identity=coding?.code&&!meaning.spatialRelation?JSON.stringify(extraCount?[coding.system??"",coding.code,targetCount]:[coding.system??"",coding.code]):null;
+  const identity=meaning.spatialRelation?null:codedSelectionKey(coding,targetCount);
   const interiorIdentity=identity&&hint!==interiorHint?JSON.stringify([identity,interiorHint]):identity;
   const distributiveUnit=!abbreviation&&hint&&distributes(meaning.definition,surface)?DEFAULT_UNIT_BY_ROUTE[hint]??null:null;
   rows.push({surface,words,meaning,abbreviation,facet:{siteIdentity:identity,interiorSiteIdentity:interiorIdentity,interiorHint,ocularPermit:!abbreviation||!OCULAR_ROUTE_CODES.has(abbreviation),targetCountEligible:distributiveUnit!==null,hint,compartment:compartmentRoute(meaning.coding)??null,anchored:hint!==null,spatialOpen:!meaning.spatialRelation,origin:abbreviation?"shorthand":meaning.definition.treatmentLocus?meaning.coding?.code?"coded-locus":"locus":meaning.coding?.code?"coded":"registered"}});
