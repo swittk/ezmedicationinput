@@ -1,3 +1,7 @@
+import {tokenize} from "../src/parser";
+import {ParserState} from "../src/parser-state";
+import {originalReceipts} from "../src/composition/registered-source";
+import {families} from "../src/composition/registry";
 import {expect,it} from "vitest";
 import {boundedPort,compileBoundedGrammar,oneOf,original,lexRead,lexConst,lexCase,declaredLexical,readMatched,requireLexicalWork,mappedLexical} from "../src/composition/bounded";
 import {functionalSource,lexicalVocabulary,storedToken,locatedTokenRecord,sourceWork} from "../src/composition/vocabulary";
@@ -36,8 +40,13 @@ it("certifies data-only token and original endpoint lookup with one shared sourc
 
 it("requires matching and active projection to be work-certified in every real installed family",async()=>{
  const {punctuationSources}=await import("../src/composition/grammar/program/terminal");
- expect(requireLexicalWork({lexicalPorts:punctuationSources}).ports.map(p=>p.work?.basis)).toEqual(["immutable-trie","immutable-trie"]);
- const {families}=await import("../src/composition/registry");
+ const stock=requireLexicalWork({lexicalPorts:punctuationSources});
+ expect(stock.supported).toBe(true);
+ const kinds=Object.fromEntries(stock.ports.map(p=>[p.id,p.work?.basis]));
+ expect(kinds).toMatchObject({"program.stop":"immutable-trie","program.comma":"immutable-trie","program.sentence-end":"immutable-trie"});
+ const input=", ; . ! ?",tokens=tokenize(input),facts=originalReceipts(punctuationSources,{tokens,state:new ParserState(input,tokens),limit:tokens.length});
+ const occurrences=(id:string)=>facts.filter(f=>f.port.id===id).map(f=>tokens[f.start].original);
+ expect(occurrences("program.sentence-end")).toEqual([".","!","?"]);expect(occurrences("program.stop")).toEqual([";",".","!","?"]);expect(occurrences("program.comma")).toEqual([","]);
  for(const family of families)expect(requireLexicalWork(family).supported).toBe(true);
 });
 
@@ -64,6 +73,11 @@ it("all original positive coordination headings and both paired-token orientatio
  const {certifiedCoordinationGrammar}=await import("../src/composition/grammar/coordination/certified");
  for(const locale of ["en","th"]){const g=certifiedCoordinationGrammar.configured!.using({locale} as any);
   const report=requireLexicalWork(g);
-  expect(report.ports.map(x=>x.work!.basis)).toEqual(["immutable-trie","indexed-original-endpoints","indexed-original-endpoints"]);
+  expect(report.supported).toBe(true);
+  expect(Object.fromEntries(report.ports.map(p=>[p.id,p.work?.basis]))).toMatchObject({
+   "coordinate.original-choice-heading":"immutable-trie","coordinate.original-opening":"indexed-original-endpoints",
+   "coordinate.original-enclosure":"indexed-original-endpoints","anatomy.original-unilateral-complement":"immutable-trie",
+   "allowance.original-scope-heading":"immutable-trie"
+  });
  }
 });

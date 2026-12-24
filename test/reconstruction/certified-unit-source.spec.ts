@@ -13,7 +13,16 @@ import {parseSig,calculateTotalUnits} from "../../src";
 const q={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",durationValue:2,durationUnit:"d" as const,timeZone:"UTC"};
 it("stored original positions and unit receipts have independently bounded recognition/intake and recover actual multiword/source semantics",()=>{
  const report=requireLexicalWork({lexicalPorts:[...unitGrammar.lexicalPorts,...certifiedMealVectorGrammar.lexicalPorts]});
- expect(report.ports.map(p=>p.work?.basis).sort()).toEqual(["indexed-original-endpoints","indexed-original-endpoints","indexed-token-run","token-record"]);
+ expect(report.supported).toBe(true);
+ expect(Object.fromEntries(report.ports.map(p=>[p.id,p.work?.basis]))).toMatchObject({
+  "quantity.original-dose-unit":"indexed-original-endpoints","quantity.dotted-dose-unit":"indexed-original-endpoints",
+  "quantity.unit-determiner":"indexed-token-run","quantity.original-unit-start":"token-record","meal-vector.original-positions":"token-record"
+ });
+ // The new source nominates only the first original token, never a
+ // complete multiword unit or a second dose. The existing Unit owns its end.
+ const sample="1-0-1 of a tablet",t=tokenize(sample,{enableMealDashSyntax:true}),facts=originalReceipts(unitGrammar.lexicalPorts,{tokens:t,state:new ParserState(sample,t),limit:t.length,options:{enableMealDashSyntax:true}});
+ const starts=facts.filter(f=>f.port.id==="quantity.original-unit-start");expect(starts.length).toBeGreaterThan(0);
+ for(const h of starts){expect(h.end).toBe(h.start+1);expect(t[h.start].originalDoseUnit).toBeDefined();expect(h.selectedResult?.value).toBeUndefined();}
  const units={"แคปพิเศษ":"cap","แคปพิเศษมาก":"tab","ช้อนยาพิเศษ":"tsp"};
  const opts={unitMap:units,enableMealDashSyntax:true} as const;
  for(const [s,unit] of [["1-0-1 of a tablet","tab"],["1-0-1 แคปพิเศษ","cap"],["1-0-1 แคปพิเศษมาก","tab"],["1-0-1 of whole drops","drop"],["1-0-1 mg/kg","mg/kg"]] as const){
