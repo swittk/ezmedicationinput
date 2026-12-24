@@ -1,3 +1,4 @@
+const onTreatmentDays = (first: number, last: number) => first === last ? `on day ${first}` : `on days ${first}–${last}`;
 /** English course wording. Clinical scope and date arithmetic are supplied
  * by the canonical formatter; this module owns words and English inflection. */
 import { RouteCode } from "../../types";
@@ -139,7 +140,8 @@ export const ENGLISH_COURSE: CourseLanguage = {
   dayRange: (first, last) => first === last ? `Day ${first}` : `Days ${first}–${last}`,
   fromDay: (first) => `From day ${first} onward`,
   throughDay: (last) => `Through day ${last}`,
-  noDoseDays: (first, last) => first === last ? `No doses on day ${first}.` : `No doses on days ${first}–${last}.`,
+  onTreatmentDays,
+  noDoseDays: (first, last) => `No doses ${onTreatmentDays(first, last)}.`,
   noDoseWindow: (start, end) => `No doses from ${start} until ${end}.`,
   unresolvedPhaseCount: "Phase repetition count is unspecified",
   phaseCount: (count) => `Perform this phase ${count} ${count === 1 ? "time" : "times"}`,

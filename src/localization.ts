@@ -255,6 +255,7 @@ export interface CourseLanguage {
   dayRange(first: number, last: number): string;
   fromDay(first: number): string;
   throughDay(last: number): string;
+  onTreatmentDays?(first: number, last: number): string;
   noDoseDays(first: number, last: number): string;
   noDoseWindow(start: string, end: string): string;
   phaseCount(count: number): string;

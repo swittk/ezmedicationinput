@@ -1,3 +1,4 @@
+const onTreatmentDays = (first: number, last: number) => first === last ? `ในวันที่ ${first}` : `ในวันที่ ${first}–${last}`;
 /** Thai course wording. Keep locale realization separate from shared
  * interval/count/condition semantics; this is a facet of SigLocalization. */
 import type { CourseLanguage } from "../../localization";
@@ -144,7 +145,8 @@ export const THAI_COURSE: CourseLanguage = {
   dayRange: (first, last) => first === last ? `วันที่ ${first}` : `วันที่ ${first}–${last}`,
   fromDay: (first) => `ตั้งแต่วันที่ ${first} เป็นต้นไป`,
   throughDay: (last) => `ถึงวันที่ ${last}`,
-  noDoseDays: (first, last) => first === last ? `งดยาในวันที่ ${first}.` : `งดยาในวันที่ ${first}–${last}.`,
+  onTreatmentDays,
+  noDoseDays: (first, last) => `งดยา${onTreatmentDays(first, last)}.`,
   noDoseWindow: (start, end) => `งดยาตั้งแต่${start}จนถึง${end}.`,
   unresolvedPhaseCount: "ยังไม่ระบุจำนวนครั้งที่ทำซ้ำระยะนี้",
   phaseCount: (count) => `ทำขั้นตอนนี้ทั้งหมด ${count} ครั้ง`,

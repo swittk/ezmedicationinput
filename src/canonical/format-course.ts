@@ -2527,6 +2527,22 @@ export function formatCanonicalCourse(
             ? localEventCourseWording(component.phaseStart ?? stageStart, true, words, boundaryLocale, component, eventSource) : undefined;
           const localEnd = useLocal
             ? localEventCourseWording(component.phaseEnd, false, words, boundaryLocale, component, eventSource) : undefined;
+          // A civil window on the medication must not be printed before a
+          // separate earlier instruction in its graph. Realize it directly on
+          // the one positively addressed prescription, before advice is joined.
+          const hasLeadingAction = sequence?.primaryAdministrationSpan && sequence.actions.some((a, i) =>
+            i !== primary && !a.modality && a.span && a.span.end <= sequence.primaryAdministrationSpan!.start);
+          if (numberedDisplay && style === "long" && !localStart && !localEnd && hasLeadingAction &&
+              component.amounts?.length && !origin && !component.delayMinutes && !component.phasePredecessors?.length &&
+              (component.onsetDays === undefined || component.onsetDays === startDays) &&
+              (!component.onsetReference || component.onsetReference === "treatment-day-start") &&
+              !component.phaseStart && !component.phaseEnd && step.administrations.length === 1 &&
+              step.start?.anchor === "treatment-day-start" && (!step.end || step.end.anchor === "treatment-day-start") &&
+              startDays !== undefined && (endDays === undefined && !step.end || endDays !== undefined && endDays > startDays) && words.onTreatmentDays) {
+            (deferredDirections ??= {}).courseEvent = endDays === undefined ? words.fromDay(startDays + 1) : words.onTreatmentDays(startDays + 1, endDays);
+            carriedStageStart = true;
+            if (simpleOpening) simpleOpening.day = startDays + 1;
+          }
           if (localStart || localEnd) {
             (deferredDirections ??= {}).courseEvent = [localStart,localEnd].filter(Boolean).join(" ");
             if (stageStart && localStart) carriedStageStart = true;

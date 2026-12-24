@@ -12,6 +12,7 @@ import {originalTimeWord,wordTable} from "./word-ports";
 import {TimeSlot,type TimeValue} from "./values";
 import {AdviceArgumentRole,FhirPeriodUnit} from "../../../types";
 import {treatmentPeriodLabels} from "../../../locale-realization";
+import {heldCourseWindowRules} from "./course-exclusion";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
 type Precision={precision:"point"|"range"};
@@ -35,6 +36,11 @@ function position(source:Source,p:Unit&Index,closed:boolean):TimeValue{
   ...(closed?{calendarRestriction:{courseEnd:{anchor:"treatment-day-start" as const,displacement:{value:end,code:"d",unit:"d"}},localRanges:[range],evidence:[{rule:"course.closed-indexed-period",kind:"course-boundary" as const,ranges:[range]}]}}:{}),
   daughters:[{sourceRange:range,value:schedule,argument:{role:AdviceArgumentRole.Time,authoredPhrase:true,text:source.text,span:range,...(!closed?{normalized:"treatment-period-start/"+p.unit,i18n:treatmentPeriodLabels("treatment-period-start/"+p.unit,p.n)}:{})}}]};
 }
+// A governed indexed period is a civil domain. Its sign is supplied by the
+// selecting occurrence, not by the period itself.
+export interface IndexedWindow {readonly start:number;readonly end:number;readonly source:Source}
+const governed=boundedPort<{},Index&Unit>("course.governed-civil-domain",{});
+const asWindow=(p:Index&Unit):IndexedWindow=>{const scale=p.unit===FhirPeriodUnit.Week?7:1;return {start:(p.n-1)*scale,end:(p.high??p.n)*scale,source:p.source};};
 export function treatmentPositionRules(out:Port<{readonly kind:TimingAtom},TimeValue>,unit:CivilUnit,ordinalMarker:Port<{},Source>,article:Port<{},Source>,positionGovernor:Port<{readonly kind:TimingAtom},Source>){
  return [
   deriveUnary({id:"course.indexable-civil-unit",input:unit,out:civil,requires:[is(slot(unit,"basis"),"fixed-civil")],assign:{},selectedInputs:"left",realize:(_f,u)=>u.value}),
@@ -44,8 +50,9 @@ export function treatmentPositionRules(out:Port<{readonly kind:TimingAtom},TimeV
   deriveBinary({id:"course.index-after",left:civil,right:post,out:namedPeriod,assign:{precision:fromRight("precision")},selectedInputs:"both",realize:(_f,d,n)=>join(d.value,n.value,true)}),
   deriveBinary({id:"course.index-before",left:authenticOrdinal,right:civil,out:namedPeriod,assign:{precision:literal("point")},selectedInputs:"both",realize:(_f,n,d)=>join(d.value,n.value,false)}),
   deriveBinary({id:"course.determined-index",left:article,right:namedPeriod,out:determined,assign:{precision:fromRight("precision")},selectedInputs:"both",realize:(_f,a,p)=>({...p.value,source:through(a.value,p.value.source)})}),
-  deriveBinary({id:"course.governed-indexed-period",left:positionGovernor,right:namedPeriod,out:standingTime,
-   assign:roleEquations(k=>literal(k==="start"||k==="end")),selectedInputs:"both",realize:(_f,p,n)=>position(through(p.value,n.value.source),n.value,true)}),
+  deriveBinary({id:"course.governed-indexed-period",left:positionGovernor,right:namedPeriod,out:governed,assign:{},selectedInputs:"both",realize:(_f,p,n)=>({...n.value,source:through(p.value,n.value.source)})}),
+  deriveUnary({id:"course.positive-civil-domain",input:governed,out:standingTime,assign:roleEquations(k=>literal(k==="start"||k==="end")),selectedInputs:"left",realize:(_f,n)=>position(n.value.source,n.value,true)}),
+  ...heldCourseWindowRules(governed,asWindow),
   deriveBinary({id:"course.closed-indexed-period",left:namedPeriod,right:indexHeadingDelimiter,out:standingTime,assign:roleEquations(k=>literal(k==="start"||k==="end")),selectedInputs:"both",realize:(_f,n,m)=>position(through(n.value.source,m.value),n.value,true)}),
   ...[namedPeriod,determined].map(p=>deriveBinary({id:"course.start-at-index/"+p.id,left:courseStartGovernor,right:p,out:opened,rightRequires:[is(slot(p,"precision"),"point")],assign:{},selectedInputs:"both",realize:(_f,h,i)=>position(through(h.value,i.value.source),i.value,false)})),
   deriveUnary({id:"course.indexed-opening",input:opened,out,assign:{kind:literal("date-start")},selectedInputs:"left",realize:(_f,t)=>t.value}),
