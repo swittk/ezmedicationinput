@@ -25,6 +25,7 @@ import {determined} from "../nominal/determiner";
 import type {Source,LocalNominal,ClinicalAction} from "../action/terms";
 import {AdviceRelation, type TextRange} from "../../../types";
 import {bindSelectedQuantity} from "../action/quantity";
+import {civilWindow} from "../temporal/civil-window";
 import {positionalTime} from "../temporal/intersection";
 import {calendarOperands,fencedCalendarOperands} from "../temporal/exception";
 import type {TimeValue} from "../temporal/values";
@@ -106,6 +107,7 @@ export function doseReferenceRules(){return [overtInstructionBoundary,...doseSlo
  // A clock or Event occupies the visit-position valence; a genuine
  // intersective group of weekdays, like one weekday, does not. The Time
  // family proves group vs alternative and original local enclosure.
+ deriveUnary({id:"directive-reference.original-clock-window",input:civilWindow,out:referencePosition,assign:{position:literal(true),weekday:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
  deriveUnary({id:"directive-reference.original-position",input:positionalTime,out:referencePosition,
   requires:[isOneOf(slot(positionalTime,"kind"),"clock","event")],assign:{position:fromLeft("position"),weekday:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
  ...[calendarOperands,fencedCalendarOperands].map(days=>deriveUnary({id:days===calendarOperands?"directive-reference.original-weekday":"directive-reference.original-day-set",input:days,out:referencePosition,

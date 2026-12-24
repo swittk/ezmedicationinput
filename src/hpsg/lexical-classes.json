@@ -3225,6 +3225,7 @@
       }
     }
   },
+  "clockWindowHeadPhrases": [["only between","and"],["เฉพาะช่วงเวลา","–"]],
   "clockWindowFrames": [
     [
       "from",

@@ -5,6 +5,7 @@ import {originalInstructionConceptForms} from "../../../instruction-concept-term
 import {lexInput as lexVocabulary} from "#stock/spellings";
 import {TIMING_ANAPHORA_PHRASES,previousTimeConcept} from "../../../hpsg/lexical-classes";
 import {standingTime,roleEquations} from "./intersection";
+import {civilClock,civilWindowGrammar} from "./civil-window";
 import {originalMeridiemClock} from "./clock-meridiem";
 import {isCivilFrequencyUnit} from "./values";
 import {abbreviationCode,abbreviationFacet,corroboratedCadence} from "./cadence-gloss";
@@ -168,9 +169,10 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
   ...calendarExclusion(certifiedTimePort),
   ...(["weekday","date-event"] as const).map(kind=>deriveUnary({id:"calendar.restrictable/"+kind,input:certifiedTimePort,out:calendarOperands,requires:[is(slot(certifiedTimePort,"kind"),kind)],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,d)=>d.value})),
 ]};
+const clockRanges=civilWindowGrammar(governors[0].port);
 const temporalBase:GrammarFamily={
- lexicalPorts:[...complementSources,originalMeridiemClock,adjustmentHead,inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...otherDayNounRules(unitSource.port,governors[2].port),...contrastRules,...daypartClockRules(located),...measuredClockRules(position),...orderOriginRules(certifiedTimePort),...eventBoundRules(certifiedTimePort,governors[1].port,simplePositions),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...adjustmentRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
+ lexicalPorts:[...clockRanges.lexicalPorts,...complementSources,originalMeridiemClock,adjustmentHead,inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
+ phraseRules:[...clockRanges.phraseRules,...otherDayNounRules(unitSource.port,governors[2].port),...contrastRules,...daypartClockRules(located),...measuredClockRules(position),...orderOriginRules(certifiedTimePort),...eventBoundRules(certifiedTimePort,governors[1].port,simplePositions),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...adjustmentRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
   deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   ...([true,false] as const).map(named=>deriveUnary({id:named?"time.intrinsic-event":"time.intrinsic-unspecified-meal",input:bareEvent,out:position,
    requires:[is(slot(bareEvent,"immediate"),false),named?is(slot(bareEvent,"meal"),"none"):isOneOf(slot(bareEvent,"meal"),"before","after","with")],
@@ -179,11 +181,12 @@ const temporalBase:GrammarFamily={
   ...([true,false] as const).map(named=>deriveUnary({id:named?"time.related-event":"time.related-unspecified-meal",input:governedEvent,out:simplePositions,
    requires:[named?is(slot(governedEvent,"meal"),"none"):isOneOf(slot(governedEvent,"meal"),"before","after","with")],
    assign:{kind:literal(named?"event":"unindexed-event")},selectedInputs:"left",realize:(_f,t)=>t.value})),
-  deriveUnary({id:"time.position/"+clockSource.port.id,input:clockSource.port,out:position,assign:{kind:fromLeft("kind"),governor:fromLeft("kind"),geometry:fromLeft("hour")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveUnary({id:"time.position/"+clockSource.port.id,input:clockSource.port,out:civilClock,assign:{hour:fromLeft("hour")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.position/"+cadenceSource.port.id,input:cadenceSource.port,out:position,assign:{kind:fromLeft("kind"),governor:fromLeft("kind"),geometry:literal(null)},selectedInputs:"left",realize:(_f,t)=>t.value}),
   ...governors.map(s=>deriveUnary({id:"time.governor/"+s.port.id,input:s.port,out:governor,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),
-  deriveUnary({id:"time.clock-meridiem",input:originalMeridiemClock,out:position,assign:{kind:literal("clock"),governor:literal("clock"),geometry:fromLeft("hour")},
+  deriveUnary({id:"time.clock-meridiem",input:originalMeridiemClock,out:civilClock,assign:{hour:fromLeft("hour")},
    selectedInputs:"left",realize:(_f,m)=>originalClockValue(m.value,parseClockToken(m.value.first,m.value.last)!.value)}),
+  deriveUnary({id:"clock.point-position",input:civilClock,out:position,assign:{kind:literal("clock"),governor:literal("clock"),geometry:fromLeft("hour")},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveUnary({id:"time.selected-bare-position",input:position,out:located,assign:{kind:fromLeft("kind"),geometry:fromLeft("geometry")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.position-selection",left:governor,right:position,out:located,
    unify:[agree(slot(governor,"kind"),slot(position,"governor"))],assign:{kind:fromRight("kind"),geometry:fromRight("geometry")},selectedInputs:"both",realize:(_f,l,r)=>endpoint(r.value,l.value,true)}),
@@ -247,8 +250,8 @@ function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:Pars
  const suffix=originalTimeWord<Single,SourceOf,readonly string[]>("time.selected-clock-unit",{original:yes},
   lexicalVocabulary<readonly string[],Token>(rows,r=>r,tokenText<Token>("lower")),single,identity);
  return {lexicalPorts:[...base.lexicalPorts,hourOperand.port,suffix.port],phraseRules:[...base.phraseRules,
-  ...[hourOperand.port,clockSource.port].map(p=>deriveBinary({id:"time.licensed-unit-clock/"+p.id,left:p,right:suffix.port,out:position,
-   assign:{kind:literal("clock"),governor:literal("clock"),geometry:fromLeft("hour")},selectedInputs:"both",realize:(_f,h,u)=>originalClockValue(combined(h.value.lexicalSource!,u.value),h.value.schedule.timeOfDay![0])}))]};
+  ...[hourOperand.port,clockSource.port].map(p=>deriveBinary({id:"time.licensed-unit-clock/"+p.id,left:p,right:suffix.port,out:civilClock,
+   assign:{hour:fromLeft("hour")},selectedInputs:"both",realize:(_f,h,u)=>originalClockValue(combined(h.value.lexicalSource!,u.value),h.value.schedule.timeOfDay![0])}))]};
 }
 export const certifiedTemporalGrammar:GrammarFamily=localizedFamily(temporalVocabulary,{byLocale:true,catalogKeys:["instructionConceptMap","symptomMap","prnReasonMap"],
  using:opts=>temporalVocabulary(getMedicationLexerLocalePack(opts.locale!)?.clockSuffixSequences,opts)});
