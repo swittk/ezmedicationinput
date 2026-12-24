@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {AdviceArgumentRole,parseSig,formatSig,calculateTotalUnits,importCanonicalCourse,toFhirR5Dosages} from "../../src";
+import {AdviceArgumentRole,parseSig,formatSig,calculateTotalUnits,importCanonicalCourse,toFhirR5Dosages,nextDueDoses} from "../../src";
 import {recognize} from "../../src/composition/registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";
@@ -40,4 +40,26 @@ it("admits only the original head's licensed concept, not another predicate or a
  expect(p.meta.canonical.course?.stages.flatMap(s=>s.administrations).some(a=>a.additionalInstructions?.some(i=>i.coding?.some(c=>c.code==="420162004")))).toBe(false);
  const m=chart("Apply 1 g thinly to the skin.").best(completedUtterance)!.value.members[0],a=m.selectedAction!;
  expect(m.administration!.owner).toBe(a.frame);expect(a.site!.actionOwner).toBe(a.frame);expect(a.frame.args).toContain(a.manner!.argument);
+});
+
+it.each([false,true])("keeps the original non-dosing manner and governed substance on the actual care predicate: negative=%s",negative=>{
+ const source=negative?"Do not rinse thoroughly with water after use.":"Rinse thoroughly with water. Shake well after use.";
+ all(source,(carrier,label)=>{
+  const rows=importCanonicalCourse(carrier).stages.flatMap(s=>s.administrations),actions=rows.flatMap(x=>x.syntax?.instructionGraph?.actions??[]);
+  const rinse=actions.find(f=>f.predicate.lemma==="rinse")!;
+  expect(rinse,label).toBeDefined();expect(rinse.polarity==="negate",label).toBe(negative);
+  expect(rinse.args.some(x=>x.role==="manner"&&x.coding?.code==="769407000"),label).toBe(true);
+  expect(rinse.args.some(x=>x.role==="substance"&&x.relation==="with"),label).toBe(true);
+  const actual=negative?rinse:actions.find(f=>f.predicate.lemma==="shake")!;
+  expect(actual.args.some(x=>x.role==="activity"&&x.relation==="after"),label).toBe(true);
+  expect(rows.flatMap(x=>x.amounts??[]),label).toEqual([]);expect(nextDueDoses(carrier,{...env,limit:2}),label).toEqual([]);
+ });
+});
+it("keeps a truly measured sibling independent of the selected procedural site and manner",()=>{
+ all("Wash the left eye gently. Take 2 tablets at noon.",(w,label)=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations),care=rows.flatMap(x=>x.syntax?.instructionGraph?.actions??[]).find(f=>f.predicate.lemma==="wash")!;
+  expect(care.args.some(a=>a.role==="site"&&a.coding?.code==="1290031003"),label).toBe(true);
+  expect(care.args.some(a=>a.role==="manner"&&a.coding?.code==="418449005"),label).toBe(true);
+  expect(rows.flatMap(x=>x.amounts??[]).map(a=>a.quantity.value),label).toEqual([2]);expect(supply(w),label).toBe(14);
+ });
 });

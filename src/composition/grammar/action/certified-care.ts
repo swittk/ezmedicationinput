@@ -14,6 +14,12 @@ const undosed=[is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,
 export const certifiedCareRules=[
  deriveUnary({id:"action.complete-nondosing-material-direction",input:actionSlots,out:originalCareMember,requires:[...undosed,is(slot(actionSlots,"explicitRoute"),false),isOneOf(slot(actionSlots,"material"),"dietary","accompaniment")],
   assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_f,h)=>publishActionMember(h.value,"instruction-only")}),
+ // A registered nondispensing procedural valence may be satisfied by its
+ // own method-licensed manner. A real medication Method or an unresolved
+ // drug Theme cannot acquire an instruction-only interpretation through it.
+ deriveUnary({id:"action.nondosing-procedural-manner",input:actionSlots,out:originalCareMember,requires:[...undosed,
+  is(slot(actionSlots,"guard"),"requires-local-complement"),is(slot(actionSlots,"use"),"preparation"),is(slot(actionSlots,"selectedManner"),true)],
+  assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"instruction-only")}),
  ...(["care","requires-local-complement"] as const).map(kind=>deriveUnary({
   id:"action.complete-care/"+kind,input:actionSlots,out:originalCareMember,
   requires:[...undosed,is(slot(actionSlots,"guard"),kind),

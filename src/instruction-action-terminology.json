@@ -443,6 +443,7 @@
     },
     {
       "code": "clean",
+      "methodBoundMannerConcepts": ["gently", "thoroughly"],
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-action", "code": "clean", "display": "Clean", "i18n": {"th": "ทำความสะอาด"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C65076", "display": "Clean"}],
       "semanticClass": "cleanse",
@@ -461,6 +462,7 @@
     },
     {
       "code": "rinse",
+      "methodBoundMannerConcepts": ["gently", "thoroughly"],
       "semanticClass": "cleanse",
       "display": "Rinse",
       "i18n": {
@@ -507,6 +509,7 @@
     },
     {
       "code": "wash",
+      "methodBoundMannerConcepts": ["gently", "thoroughly"],
       "semanticClass": "cleanse",
       "display": "Wash",
       "i18n": {
@@ -1327,6 +1330,7 @@
     },
     {
       "code": "shampoo",
+      "methodBoundMannerConcepts": ["gently", "thoroughly"],
       "coding": {"system": "http://snomed.info/sct", "code": "420606003", "display": "Shampoo"},
       "semanticClass": "cleanse",
       "display": "Shampoo",
