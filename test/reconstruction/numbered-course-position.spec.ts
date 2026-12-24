@@ -69,3 +69,25 @@ const boundaries: CanonicalCourse = {
     expect(text).toContain("No doses on days 1–4.");
     expect(text.match(/No doses/g)).toHaveLength(1);
   });
+
+it.each(["Days 8–10: Take 1 tablet at noon.","Take 1 tablet at noon on days 8–10.","กิน 1 เม็ด ตอนเที่ยง ในวันที่ 8–10"])("keeps both sides of the same original indexed window through successive normalizations: %s",s=>{
+ paths(s,w=>{
+  const check=(v:ReturnType<typeof wires>[number])=>{expect(nextDueDoses(v,q).map(t=>t.slice(0,16))).toEqual(["2027-01-11T12:00","2027-01-12T12:00","2027-01-13T12:00"]);expect(calculateTotalUnits({...q,dosage:v}).totalUnits).toBe(3);};
+  check(w);const en=formatSig(w,"long",{locale:"en",realizationMode:"normalized"});check(wires(en,"en")[0]);
+ });});
+it.each([["Take 1 tablet at noon on days 8–10; take 2 tablets at bedtime",31,14],
+ ["Take 1 tablet at noon on days 8–10; take 2 tablets at bedtime on days 8–12",13,5]] as const)("does not transfer a patient's indexed closing to another administration: %s",(s,total,evenings)=>{
+ paths(s,w=>{expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(total);
+ const visits=nextDueDoses(w,{...q,limit:36}).filter(t=>t<"2027-01-18");
+ expect(visits.filter(t=>t.includes("T12:00")).length).toBe(3);expect(visits.filter(t=>t.includes("T22:00")).length).toBe(evenings);
+ });});
+
+it("uses an edited local closing rather than restoring its old label or editing a sibling",()=>{
+ const selected=importCanonicalCourse(wires("Take 1 tablet at noon on days 8–10; take 2 tablets at bedtime on days 8–12")[0]);
+ const noon=selected.stages.flatMap(st=>st.administrations).find(m=>m.schedule?.recurrence?.anchors?.includes("NOON"))!;
+ noon.phaseEnd!.displacement!.value=9;
+ for(const locale of ["en","th"] as const){const label=formatSig(selected,"long",{locale,realizationMode:"normalized"});for(const cold of wires(label,locale)){
+  expect(calculateTotalUnits({...q,dosage:cold}).totalUnits).toBe(12);
+  expect(nextDueDoses(cold,q).filter(t=>t.includes("T12:00")).length).toBe(2);
+ }}
+});

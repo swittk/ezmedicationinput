@@ -2368,6 +2368,15 @@ export function formatCanonicalCourse(
       !oneOrCourse.trackCycles?.length && oneOrCourse.stages.length === 1 && !step.start && !datedStart && !datedEnd &&
       step.end?.anchor === "treatment-start" && step.count === undefined && !step.countUnresolved &&
       endDays !== undefined && endDays > 0 && step.administrations.length > 1 && commonCourseDays(step) === endDays;
+    // A local civil start and end are one indexed treatment window even when
+    // another drug in the stage has a different end (or no such window).
+    // Distribute an already shared scalar opening in the *display* only when
+    // a member needs its own closing. An unrelated member's end stays local.
+    const numberedDisplay = style === "long" && !customFormatter && options?.realizationMode === "normalized" &&
+      !cycleStart && step.count === undefined && !step.countUnresolved;
+    const sharedNumberedStart = numberedDisplay && !step.end && step.start?.anchor === "treatment-day-start" &&
+      step.administrations.some(a => a.phaseEnd?.anchor === "treatment-day-start") ? startDays : undefined;
+    let renderedNumberedStarts = 0;
     let renderedWindowMembers = 0;
     let rendered = formatCourseChoices(
       step.administrations,
@@ -2674,6 +2683,17 @@ export function formatCanonicalCourse(
           let body = joinGeneratedClauses([recognized, ...expressions].filter(Boolean));
           if (deferredDirections?.text)
             body = words.withAuthoredDirections(body.replace(/\.\s*$/u, ""), deferredDirections.text);
+          if (numberedDisplay && !origin && !localStart && !localEnd && !component.delayMinutes &&
+              !component.qualifiedDelay && !component.phasePredecessors?.length && !component.cycleDays &&
+              (!component.phaseStart || component.phaseStart.anchor === "treatment-day-start") &&
+              (!component.phaseEnd || component.phaseEnd.anchor === "treatment-day-start")) {
+            const opening = component.phaseStart ? treatmentStepOffsetDays(component.phaseStart) : sharedNumberedStart;
+            const closing = treatmentStepOffsetDays(component.phaseEnd);
+            if (opening !== undefined && (closing !== undefined && closing > opening || !component.phaseEnd && sharedNumberedStart !== undefined)) {
+              if (sharedNumberedStart !== undefined && opening === sharedNumberedStart) renderedNumberedStarts++;
+              return (closing === undefined ? words.fromDay(opening + 1) : words.dayRange(opening + 1, closing)) + ": " + body;
+            }
+          }
           let memberTiming = component.phasePredecessors?.length && !component.phaseStart && !origin
             ? words.afterPreviousPhase : undefined;
           let memberStartPoint: string | undefined, memberEndPoint: string | undefined;
@@ -2811,8 +2831,11 @@ export function formatCanonicalCourse(
     if (!cycleInstructions && postInstructions?.length) rendered = [rendered, ...postInstructions].filter(Boolean).join(" ");
     if (localAllowance?.sharedPreambles.length)
       rendered = localAllowance.sharedPreambles.join(" ") + " " + rendered;
+    const membersStateOpening = renderedNumberedStarts > 0 && renderedNumberedStarts === step.administrations.length;
+    if (membersStateOpening && simpleOpening && sharedNumberedStart !== undefined) simpleOpening.day = sharedNumberedStart + 1;
     const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment,
-      cycleStart, customFormatter, contextualSequence, carriedStageStart || renderedWindowMembers === step.administrations.length && renderedWindowMembers > 0, simpleOpening);
+      cycleStart, customFormatter, contextualSequence, carriedStageStart || membersStateOpening ||
+        renderedWindowMembers === step.administrations.length && renderedWindowMembers > 0, simpleOpening);
     if (scoped) stages.push(contextualSequence && stages.length
       ? words.sequentialPhase!(scoped, style, generatedPrimary) : scoped);
   }

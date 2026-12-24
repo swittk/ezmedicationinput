@@ -1047,8 +1047,15 @@ export function courseFromAdministrations(
       start = first.phaseStart;
       administrations = administrations.map(a => ({ ...a, phaseStart: undefined }));
     }
+    // The closing side of one shared indexed treatment window has the same
+    // owner as its opening. Keep it local if any member has a different end
+    // or lacks one; a peer's cutoff must never restrict such a member.
+    const localEnd = first.phaseEnd, sharedEnd = start?.anchor === "treatment-day-start" &&
+      localEnd?.anchor === "treatment-day-start" &&
+      administrations.every(a => equalStructuredValues(a.phaseEnd, localEnd)) ? localEnd : undefined;
+    if (sharedEnd) administrations = administrations.map(a => ({ ...a, phaseEnd: undefined }));
     const length = first.schedule?.recurrence?.courseLength;
-    const end =
+    const end = sharedEnd ?? (
       key === 1 &&
       !start &&
       administrations.length > 1 &&
@@ -1071,7 +1078,7 @@ export function courseFromAdministrations(
         );
       })
         ? clinicalBoundary({ value: length.value, unit: length.code ?? length.unit! })
-        : undefined;
+        : undefined);
     // These stage ordinals already encode the selected sequential relation.
     // A dated replacement closes only the preceding stage's recurrences;
     // authored event lists and the original duration retain their owners.

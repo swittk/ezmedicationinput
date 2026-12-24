@@ -35,7 +35,7 @@ function position(source:Source,p:Unit&Index,closed:boolean):TimeValue{
   ...(closed?{calendarRestriction:{courseEnd:{anchor:"treatment-day-start" as const,displacement:{value:end,code:"d",unit:"d"}},localRanges:[range],evidence:[{rule:"course.closed-indexed-period",kind:"course-boundary" as const,ranges:[range]}]}}:{}),
   daughters:[{sourceRange:range,value:schedule,argument:{role:AdviceArgumentRole.Time,authoredPhrase:true,text:source.text,span:range,...(!closed?{normalized:"treatment-period-start/"+p.unit,i18n:treatmentPeriodLabels("treatment-period-start/"+p.unit,p.n)}:{})}}]};
 }
-export function treatmentPositionRules(out:Port<{readonly kind:TimingAtom},TimeValue>,unit:CivilUnit,ordinalMarker:Port<{},Source>,article:Port<{},Source>){
+export function treatmentPositionRules(out:Port<{readonly kind:TimingAtom},TimeValue>,unit:CivilUnit,ordinalMarker:Port<{},Source>,article:Port<{},Source>,positionGovernor:Port<{readonly kind:TimingAtom},Source>){
  return [
   deriveUnary({id:"course.indexable-civil-unit",input:unit,out:civil,requires:[is(slot(unit,"basis"),"fixed-civil")],assign:{},selectedInputs:"left",realize:(_f,u)=>u.value}),
   deriveUnary({id:"course.numeric-postindex",input:originalNumber,out:post,requires:[is(slot(originalNumber,"positive"),true),is(slot(originalNumber,"integral"),"yes")],assign:{precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,n)=>({n:n.value.value??n.value.range!.low,high:n.value.range?.high,source:n.value.source})}),
@@ -44,6 +44,8 @@ export function treatmentPositionRules(out:Port<{readonly kind:TimingAtom},TimeV
   deriveBinary({id:"course.index-after",left:civil,right:post,out:namedPeriod,assign:{precision:fromRight("precision")},selectedInputs:"both",realize:(_f,d,n)=>join(d.value,n.value,true)}),
   deriveBinary({id:"course.index-before",left:authenticOrdinal,right:civil,out:namedPeriod,assign:{precision:literal("point")},selectedInputs:"both",realize:(_f,n,d)=>join(d.value,n.value,false)}),
   deriveBinary({id:"course.determined-index",left:article,right:namedPeriod,out:determined,assign:{precision:fromRight("precision")},selectedInputs:"both",realize:(_f,a,p)=>({...p.value,source:through(a.value,p.value.source)})}),
+  deriveBinary({id:"course.governed-indexed-period",left:positionGovernor,right:namedPeriod,out:standingTime,
+   assign:roleEquations(k=>literal(k==="start"||k==="end")),selectedInputs:"both",realize:(_f,p,n)=>position(through(p.value,n.value.source),n.value,true)}),
   deriveBinary({id:"course.closed-indexed-period",left:namedPeriod,right:indexHeadingDelimiter,out:standingTime,assign:roleEquations(k=>literal(k==="start"||k==="end")),selectedInputs:"both",realize:(_f,n,m)=>position(through(n.value.source,m.value),n.value,true)}),
   ...[namedPeriod,determined].map(p=>deriveBinary({id:"course.start-at-index/"+p.id,left:courseStartGovernor,right:p,out:opened,rightRequires:[is(slot(p,"precision"),"point")],assign:{},selectedInputs:"both",realize:(_f,h,i)=>position(through(h.value,i.value.source),i.value,false)})),
   deriveUnary({id:"course.indexed-opening",input:opened,out,assign:{kind:literal("date-start")},selectedInputs:"left",realize:(_f,t)=>t.value}),
