@@ -1,4 +1,5 @@
 import {boundedPort,deriveUnary,deriveBinary,fromLeft,fromRight,literal,slot} from "../../bounded";
+import {objectProductRole,independentObject,governedObjectRole,type ObjectProductRole} from "../preparation/object-role";
 import {substanceOperand} from "../material/operand";
 import {unclassifiedWords} from "./source";
 import {magnitude,quantityExtent} from "../quantity/magnitude";
@@ -15,7 +16,7 @@ import {discharge} from "../action/discharge";
 type ObjectFacet={contact:boolean;containerEligible:boolean;nonmedication:boolean};const objectLayout={contact:flag,containerEligible:flag,nonmedication:flag};
 export const knownProcedureObject=boundedPort<ObjectFacet,LocalNominal>("nominal.original-concrete-object",objectLayout);
 const bare=boundedPort<ObjectFacet,LocalNominal>("nominal.procedure-object",objectLayout);
-export const procedureNoun=boundedPort<ObjectFacet,LocalNominal>("nominal.procedure-object-phrase",objectLayout);
+export const procedureNoun=boundedPort<ObjectFacet&ObjectProductRole,LocalNominal>("nominal.procedure-object-phrase",{...objectLayout,...objectProductRole});
 const objectFacets=(side:typeof fromLeft)=>({contact:side("contact"),containerEligible:side("containerEligible"),nonmedication:side("nonmedication")});
 /** The same original finite predicate consumes its Object once. Its retained
  * Action can take ordinary adjuncts; only its concrete nondrug-object view
@@ -24,7 +25,7 @@ export const directObjectAction=boundedPort<OpenHeadFacet&{nonmedication:boolean
 // The surface predicate may also have a medication-withholding sense. An
 // overt avoidance Object selects the nondosing warning sense instead. Later
 // Time/Activity attach to the same Action using the ordinary open equations.
-const avoidanceObject=boundedPort<{},LocalNominal>("nominal.avoidance-operand",{});
+const avoidanceObject=boundedPort<ObjectProductRole,LocalNominal>("nominal.avoidance-operand",objectProductRole);
 function retainObject(head:LexicalHead,n:LocalNominal):ClinicalAction{
  const {action}=discharge({action:initialAction(head)},n,n.argument.role);
  return {...action,procedureObject:n};
@@ -34,39 +35,42 @@ function selectedObject(head:LexicalHead,object:LocalNominal){
  const a=discharge({action:initialAction(head)},nominal,nominal.argument.role).action;
  return {...a,procedureObject:nominal,method:undefined,route:undefined};
 }
-const procedureValence={use:literal("none"),guard:literal("care"),productSlot:literal("neither"),siteSlot:literal("none"),route:literal(null),method:literal(false),material:literal("governed"),standingTimeEligible:literal(true),localActivityEligible:literal(true)};
+const procedureValence={use:literal("none"),guard:literal("care"),...independentObject,siteSlot:literal("none"),route:literal(null),method:literal(false),material:literal("governed"),standingTimeEligible:literal(true),localActivityEligible:literal(true)};
 export const procedureObjectRules=[
  deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{contact:literal(false),containerEligible:literal(true),nonmedication:literal(true)},selectedInputs:"left",
   realize:(_f,n)=>({source:n.value,argument:{role:R.Object,text:n.value.text,span:n.value.range}})}),
  deriveUnary({id:"nominal.object-reading/"+knownProcedureObject.id,input:knownProcedureObject,out:bare,assign:objectFacets(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveUnary({id:"nominal.unmarked-object",input:bare,out:procedureNoun,assign:objectFacets(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"nominal.unmarked-object",input:bare,out:procedureNoun,assign:{...independentObject,...objectFacets(fromLeft)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  // A count selected by an original concrete noun is not a medication amount
  // or a repeat frequency. A physical medication unit is not an unclassified noun.
  deriveBinary({id:"nominal.counted-procedure-object",left:magnitude,right:bare,out:procedureNoun,
   leftRequires:[is(slot(magnitude,"precision"),"point"),is(slot(magnitude,"positive"),true),is(slot(magnitude,"integral"),"yes")],
-  assign:objectFacets(fromRight),selectedInputs:"both",realize:(_f,n,o)=>{
+  assign:{...independentObject,...objectFacets(fromRight)},selectedInputs:"both",realize:(_f,n,o)=>{
     const source=quantityExtent(n.value.source,o.value.source.last,"counted-object");
     return {...o.value,source,argument:{...o.value.argument,role:R.Object,text:source.text,span:source.range,
       normalized:o.value.argument.normalized??o.value.argument.text,quantity:{value:n.value.value!},components:[{role:"head" as const,text:o.value.argument.text}]}};}}),
- deriveBinary({id:"nominal.determined-object",left:nominalDeterminer,right:bare,out:procedureNoun,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:objectFacets(fromRight),selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
+ deriveBinary({id:"nominal.determined-object",left:nominalDeterminer,right:bare,out:procedureNoun,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{...independentObject,...objectFacets(fromRight)},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
  // Possessives select the same registered nominal role as the bare noun.
  // The shared noun reference construction owns order and morphology.
  deriveUnary({id:"nominal.referenceable-recipient",input:knownProcedureObject,out:referenceable,requires:[is(slot(knownProcedureObject,"contact"),true)],
   assign:{kind:literal("recipient")},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"nominal.qualified-recipient",input:qualifiedReference,out:procedureNoun,requires:[is(slot(qualifiedReference,"kind"),"recipient")],
-  assign:{contact:literal(true),containerEligible:literal(false),nonmedication:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  assign:{...independentObject,contact:literal(true),containerEligible:literal(false),nonmedication:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  // Communication selects a registered clinical contact. Physical contact
  // with an object or device is not an instruction to contact a clinician.
  deriveBinary({id:"action.select-clinical-recipient",left:valenceHead,right:procedureNoun,out:actionSlots,leftRequires:[is(slot(valenceHead,"procedureObject"),"recipient")],rightRequires:[is(slot(procedureNoun,"contact"),true)],
   assign:{...openValenceSlots(),...procedureValence},selectedInputs:"both",realize:(_f,h,n)=>selectedObject(h.value,n.value)}),
- deriveUnary({id:"nominal.avoidance-noun",input:procedureNoun,out:avoidanceObject,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveUnary({id:"nominal.avoidance-substance",input:substanceOperand,out:avoidanceObject,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"nominal.avoidance-noun",input:procedureNoun,out:avoidanceObject,assign:{productSlot:fromLeft("productSlot")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"nominal.avoidance-substance",input:substanceOperand,out:avoidanceObject,assign:independentObject,selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"action.govern-avoidance-operand",left:lexicalMeasuredHead,right:avoidanceObject,out:actionSlots,
   leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"avoidance")],
-  assign:{...freshActionSlots(),use:literal("warning"),guard:literal("none"),negative:literal("none"),standingTimeEligible:literal(true),localActivityEligible:literal(true)},
+  assign:{...freshActionSlots(),...governedObjectRole,use:literal("warning"),guard:literal("none"),negative:literal("none"),standingTimeEligible:literal(true),localActivityEligible:literal(true)},
   selectedInputs:"both",realize:(_f,h,n)=>retainObject(h.value,n.value)}),
+ // The selected Object is the predicate’s actual referent. It cannot
+ // simultaneously consume a preceding preparation as another implicit object.
+ // Actual anaphoric medication themes retain their own registered product right.
  deriveBinary({id:"action.govern-direct-object",left:lexicalMeasuredHead,right:procedureNoun,out:directObjectAction,
-  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"direct")],assign:{...forwardOpenHead(),nonmedication:fromRight("nonmedication")},
+  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"direct")],assign:{...forwardOpenHead(),...governedObjectRole,nonmedication:fromRight("nonmedication")},
   selectedInputs:"both",realize:(_f,h,n)=>retainObject(h.value,n.value)}),
  deriveUnary({id:"action.continue-original-object",input:directObjectAction,out:actionSlots,
   assign:freshActionSlots(),selectedInputs:"left",realize:(_f,h)=>h.value}),

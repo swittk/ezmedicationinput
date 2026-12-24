@@ -62,3 +62,22 @@ it.each([["Mix 1 sachet then give your dopamine at noon",clinic],["Mix 1 sachet 
   expect(rows.flatMap(r=>r.amounts??[])).toHaveLength(0);expect(()=>calculateTotalUnits({...env,dosage:w})).toThrow();
  });
 });
+
+it.each([["chew the Zorbix then mix 1 sachet","chew"],["Mix 1 sachet then chew the Zorbix","chew"],
+ ["Mix 1 sachet then take the Zorbix","take"]] as const)("a determined literal object closes its actual owner's product valence: %s",(s,verb)=>{
+ checks(s+". Take 2 tablets at noon.",{},w=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations),acts=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]);
+  expect(rows.flatMap(r=>r.amounts?.map(a=>[a.quantity.value,a.quantity.unit])??[])).toEqual([[2,"tab"]]);
+  expect(acts.some(a=>a.predicate.lemma==="mix"&&a.args.some(q=>q.quantity?.value===1&&q.quantity.unit==="sachet"))).toBe(true);
+  expect(acts.some(a=>a.predicate.lemma===verb&&a.args.some(q=>/^zorbix$/i.test(q.text)&&!q.coding))).toBe(true);
+  expect(nextDueDoses(w,{...env,limit:2}).map(x=>x.slice(11,16))).toEqual(["12:00","12:00"]);
+  // The undosed, independently named medicine still lacks a complete
+  // dosing-time/amount. Do not return a total for the whole course.
+  expect(()=>calculateTotalUnits({...env,dosage:w})).toThrow();
+ });
+});
+it.each(["Mix 1 sachet then chew at noon","Mix 1 sachet then chew it at noon","Mix 1 sachet then chew the medication at noon"])("a genuinely open or anaphoric object still accepts the actual prepared quantity: %s",s=>{
+ checks(s,{},w=>{const rows=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);
+  expect(rows.flatMap(r=>r.amounts?.map(a=>[a.quantity.value,a.quantity.unit])??[])).toEqual([[1,"sachet"]]);expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(2);
+ });
+});
