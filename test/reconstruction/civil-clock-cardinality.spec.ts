@@ -39,3 +39,23 @@ it.each([
 it.each(["Take 1 tablet every morning at 22:00 weekly","Take 1 tablet every afternoon at 02:05"])("a contradicting point does not turn its broad position into another due dose: %s",s=>{
  for(const v of [parseSig(s).fhir,parseSig(s).fhirNext]){expect(nextDueDoses(v,opt)).toEqual([]);expect(()=>calculateTotalUnits({...opt,dosage:v})).toThrow();}
 });
+
+it.each([
+ ["In the morning and at 20:15, take 2 tablets",["06:21","20:15"],28],
+ ["Take 1 tablet weekly at 8 am and at bedtime",["08:00","21:24"],2],
+ ["Take 1 tablet at bedtime and at 8 am once weekly",["08:00"],1],
+ ["Take 1 tablet in the morning and in the evening and at 21:45",["06:21","19:32","21:45"],21],
+] as const)("coordinated original visit positions preserve fixed and configured clocks, not a substituted guessed hour: %s",(s,hours,total)=>views(s,v=>{
+ const q={...opt,eventClock:{MORN:"06:21",EVE:"19:32",HS:"21:24"}};const due=nextDueDoses(v,q);
+ expect(due.map(d=>d.slice(11,16))).toEqual([0,1,2,3].map(i=>hours[i%hours.length]));
+ expect(calculateTotalUnits({...q,dosage:v}).totalUnits).toBe(total);
+}));
+it.each(["Take 1 tablet at noon or at 20:12 and at 22:16","At noon or at 20:12 and at 22:16, take 1 tablet"])("does not promote the chosen side of heterogeneous OR to a required visit: %s",s=>views(s,v=>{
+ const m=importCanonicalCourse(v).stages.flatMap(s=>s.administrations);
+ const options=m.filter(a=>a.choice).map(a=>a.choice!);expect(options).toHaveLength(2);
+ expect(options[0].groupId).toBe(options[1].groupId);
+ expect(()=>calculateTotalUnits({...opt,dosage:v})).toThrow();
+ const outputs=options.map(c=>{const q={...opt,alternativeChoices:{[c.groupId]:c.branchId}};
+  return [calculateTotalUnits({...q,dosage:v}).totalUnits,nextDueDoses(v,q).slice(0,2).map(d=>d.slice(11,16))]});
+ expect(outputs).toContainEqual([7,["12:00","12:00"]]);expect(outputs).toContainEqual([14,["20:12","22:16"]]);
+}));

@@ -101,7 +101,7 @@ export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,posi
    // Coindexed unit-day determiners may be repeated on separate operands.
    // A non-unit step cannot silently unify with a different marked cadence.
    deriveUnary({id:"time.distributed-civil-event",input:cyclicEvent,out:positionalTime,requires:[is(slot(cyclicEvent,"nonunitStride"),false),is(slot(cyclicEvent,"sort"),"event")],
-    assign:{...roleEquations(k=>literal(k==="position")),kind:literal("event"),daySelection:literal("governed")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+    assign:{...roleEquations(k=>literal(k==="position")),kind:literal("event"),cohort:literal("visit-position"),daySelection:literal("governed")},selectedInputs:"left",realize:(_f,t)=>t.value}),
    deriveUnary({id:"calendar.original-week-members",input:weekday,out:days,assign:{named:fromLeft("single")},selectedInputs:"left",realize:(_f,d)=>d.value}),
    deriveBinary({id:"calendar.week-range-start",left:weekday,right:rangeConnector,out:part,
     leftRequires:[is(slot(weekday,"single"),true)],rightRequires:[is(slot(rangeConnector,"role"),"plain")],assign:{},selectedInputs:"left",realize:(_f,d)=>d.value}),

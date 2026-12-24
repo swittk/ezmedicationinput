@@ -69,6 +69,8 @@ export interface TimeValue {
   /** Bare serial punctuation lists timing opportunities; it does not alone
    * require several visits in a non-daily period. */
   readonly serialOpportunities?:boolean;
+  /** Distinct authored clock and named positions joined within ONE conjunctive arm. */
+  readonly jointVisitCount?:number;
   /** An ordinal civil position (e.g. last Friday) is relative to its
    * named calendar unit, unlike ordinary weekday or month-day membership. */
   readonly calendarBasis?:{readonly cadence:HpsgScheduleFeature;readonly firstDate?:string;readonly obligatoryDays?:number};

@@ -7,7 +7,6 @@ import {completedUtterance} from "../../src/composition/grammar/program/completi
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
 import {is} from "../../src/composition/kernel";
-import {positionalSorts} from "../../src/composition/grammar/temporal/intersection";
 import {boundedPort,deriveBinary,slot,compileBoundedGrammar} from "../../src/composition/bounded";
 const epoch="2027-01-04T00:00:00Z";
 const e={orderedAt:epoch,from:epoch,timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:4,eventClock:{PCM:"08:00",PCV:"19:00"}};
@@ -49,17 +48,19 @@ it("all N distinct original clock members survive without multiplying prefixes o
  // Independent benchmark for the single indexed join: physically separate
  // the same original source kinds before combining; do not copy its index.
  // A dated visit is not a single clock token and may span a real calendar.
- const sink=boundedPort<{},void>("test.list-cohort-proof",{}),kinds=[...positionalSorts,"dated-visit"] as const;
+ const sink=boundedPort<{},void>("test.list-cohort-proof",{});
+ const cohorts=["visit-position","weekday","date-event","dated-visit"] as const;
  const probes=relations.flatMap(r=>{
    if(r.kind!=="binary")throw Error("Missing registered binary list relation");
    expect(r.left.id).toBe("time.coordinable-position");
-   return kinds.map(kind=>deriveBinary({id:r.id+"/witness/"+kind,left:r.left,right:r.right,out:sink,
-     leftRequires:[is(slot(r.left,"kind"),kind)],rightRequires:[...r.rightRequires??[],is(slot(r.right,"kind"),kind)],
-     assign:{},selectedInputs:"none",realize:()=>undefined}));
+   const witness=(field:"kind"|"cohort",value:string)=>deriveBinary({id:r.id+"/witness/"+field+"/"+value,left:r.left,right:r.right,out:sink,
+     leftRequires:[is(slot(r.left,field),value)],rightRequires:[...r.rightRequires??[],is(slot(r.right,field),value)],
+     assign:{},selectedInputs:"none",realize:()=>undefined});
+   return [witness("kind","clock"),...cohorts.map(c=>witness("cohort",c))];
  });
  const scoped=inputClosure({lexicalPorts,phraseRules:[...installed,...probes]},[...relations,...probes]);
  const checked=compileBoundedGrammar(scoped,{requireLexicalWork:true}),c=checked.certificate;
- let last=0;
+ let last=0,lastMixed=0;
  for(const n of [2,4,8,16,32]){const clocks=Array.from({length:n},(_,i)=>"08:"+String(i+1).padStart(2,"0"));
   const raw="Take 1 tablet at "+clocks.join(" and at ")+".",tokens=tokenize(raw,{locale:"en"});
   const ctx={state:new ParserState(raw,tokens),tokens,limit:tokens.length,dateSpans:[],options:{locale:"en"}};
@@ -68,12 +69,17 @@ it("all N distinct original clock members survive without multiplying prefixes o
   expect(p.best(completedUtterance)?.value.members[0].synsem.head.schedule?.timeOfDay).toEqual(clocks.map(x=>x+":00"));
   expect(p.metrics.maxCellWidth).toBeLessThanOrEqual(4);
   if(last)expect(p.metrics.binaryAttempts).toBeLessThan(last*2.7);last=p.metrics.binaryAttempts;
+  const mixed="Take 1 tablet at "+clocks.join(" and at ")+" and at bedtime.", mt=tokenize(mixed,{locale:"en"});
+  const mc={...ctx,tokens:mt,limit:mt.length,state:new ParserState(mixed,mt)},mp=recognize(mc);
+  const ms=mp.best(completedUtterance)?.value.members[0].synsem.head.schedule;
+  expect(ms?.timeOfDay).toEqual(clocks.map(x=>x+":00"));expect(ms?.when).toEqual(["HS"]);
+  if(lastMixed)expect(mp.metrics.binaryAttempts).toBeLessThan(lastMixed*2.7);lastMixed=mp.metrics.binaryAttempts;
  }
  const atomWidth=Number(c.global.find(p=>p.port==="time.original-positional-roles")?.finiteSourceWidth);
  const rows=new Map(c.rows.map(r=>[r.id,r]));expect(Number.isFinite(atomWidth)).toBe(true);
  for(const r of relations){
-   const cohorts=kinds.map(k=>Number(rows.get(r.id+"/witness/"+k)?.pairFactor));expect(cohorts.every(Number.isFinite)).toBe(true);
-   expect(Number(rows.get(r.id+"/witness/clock")?.pairFactor)).toBeLessThanOrEqual(atomWidth);
-   expect(Number(rows.get(r.id)?.pairFactor)).toBeLessThanOrEqual(Math.max(...cohorts));
+   const factors=cohorts.map(k=>Number(rows.get(r.id+"/witness/cohort/"+k)?.pairFactor));expect(factors.every(Number.isFinite)).toBe(true);
+   expect(Number(rows.get(r.id+"/witness/kind/clock")?.pairFactor)).toBeLessThanOrEqual(atomWidth);
+   expect(Number(rows.get(r.id)?.pairFactor)).toBeLessThanOrEqual(Math.max(...factors));
  }
 });
