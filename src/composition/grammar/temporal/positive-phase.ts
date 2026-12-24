@@ -3,12 +3,14 @@ import {is,isOneOf} from "../../kernel";
 import {courseBody,noninitialPositive} from "../program/completion";
 import {punctuationPort} from "../program/terminal";
 import {transition,type Transition} from "./phase-reference";
-import {appendAtPhase,terminalGroup,replaceTerminalUnit} from "../program/sequence";
+import {appendAtPhase,lastProgramMember,terminalGroup,replaceTerminalUnit} from "../program/sequence";
 import {DOSE_TARGET_DAYPART_CLOCK_RANGES} from "../../../timing-period";
 import {EventTiming,type AdviceFrame} from "../../../types";
 import {timeSlots,TimeSlot} from "./values";
 import {sharedDailyOrigin} from "./event-window";
-import type {CompositionMember,CompositionProgram} from "../../domain";
+import {occurrenceSource,type CompositionMember,type CompositionProgram} from "../../domain";
+import {standingTime} from "./intersection";
+import {realizeOwnedTime} from "./owned-time";
 /** A pair of selected, independently authored ordinary day positions can order
  * visits within the day. An elapsed course, cap, calendar, PRN or relative
  * onset is not a routine position. A weekday, inferred clock or another
@@ -85,6 +87,18 @@ export const positivePhaseRules=[
  deriveBinary({id:"phase.local-reference-boundary",left:courseBody,right:punctuationPort,out:introducedPredecessor,atStart:true,
   assign:{tail:fromLeft("tail"),link:literal("dependent")},selectedInputs:"both",
   realize:(_f,p,m)=>({previous:p.value,marker:{kind:"boundary" as const,key:[m.value],sourceRange:{start:m.value.sourceStart,end:m.value.sourceEnd}}})}),
+ // The new phase selects a fresh recurrence but has no authored Amount
+ // of its own. Only an overt step with one original physical dose can
+ // discharge it. Do not copy prior course, rate, timing, or instructions.
+ deriveBinary({id:"phase.inherit-original-dose",left:introducedPredecessor,right:standingTime,out:courseBody,atStart:true,
+  leftRequires:[is(slot(introducedPredecessor,"link"),"overt"),isOneOf(slot(introducedPredecessor,"tail"),"single","immediate")],
+  rightRequires:[is(slot(standingTime,"cadence"),true)],assign:{tail:literal("single")},selectedInputs:"both",realize:(_f,p,t)=>{
+   const {previous,marker}=p.value,prior=lastProgramMember(previous),administration=prior.administration!;
+   const m:CompositionMember={key:[administration.quantity,marker],sourceRange:t.value.range,tokenSpans:[{start:t.start,end:t.end}],administration,
+    synsem:{head:{dose:administration.quantity,method:prior.synsem.head.method,route:prior.synsem.head.route},valence:{site:prior.synsem.valence.site},cont:{}}};
+   const next=realizeOwnedTime(m,t.value,occurrenceSource(administration),"administration");
+   return selectedStep(previous,{key:next.key,members:[next],links:[]},marker);
+  }}),
  deriveBinary({id:"phase.positive-successor",left:introducedPredecessor,right:noninitialPositive,out:courseBody,atStart:true,
   leftRequires:[is(slot(introducedPredecessor,"link"),"overt"),isOneOf(slot(introducedPredecessor,"tail"),"immediate","single","group","qualified")],
   assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(_f,p,g)=>{

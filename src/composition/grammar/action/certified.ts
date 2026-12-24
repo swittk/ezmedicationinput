@@ -65,10 +65,13 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
       realize:(_f,h,count)=>{const {source,n}=count.value,unit=DEFAULT_UNIT_BY_ROUTE[h.value.site!.routeHint!]!,dose={value:n,unit};
         return bindSelectedQuantity({action:h.value},{source,dose,argument:{role:AdviceArgumentRole.Amount,text:source.text,span:source.range,normalized:unit,quantity:dose}},"medication");}}),
     ...nominateRoutes(routes),...routeEquations,
-    deriveUnary({id:"action.complete-measured",input:actionSlots,out:measuredMemberPort,
-      requires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),isOneOf(slot(actionSlots,"basis"),"ordinary","rate")],
-      assign:{singularImmediate:fromLeft("singularImmediate"),kind:literal("measured"),qualified:fromLeft("selectedIndication"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
-      selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)})
+    // "qualified" is the program's reference restriction: a selected
+    // physical flow is a legitimate positive prescription, but is not the
+    // per-administration Amount which an unqualified successor may inherit.
+    ...(["ordinary","rate"] as const).map(basis=>deriveUnary({id:basis==="ordinary"?"action.complete-measured":"action.complete-flow",input:actionSlots,out:measuredMemberPort,
+      requires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),basis)],
+      assign:{singularImmediate:fromLeft("singularImmediate"),kind:literal("measured"),qualified:basis==="rate"?literal(true):fromLeft("selectedIndication"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
+      selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}))
   ]
 };}
 export const measuredActionGrammar=family(stockHeads);

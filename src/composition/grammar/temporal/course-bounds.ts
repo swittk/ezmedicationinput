@@ -8,7 +8,7 @@ import type {GrammarFamily} from "../../family";
 import type {Source} from "../action/terms";
 import {bareMeasure} from "../action/certified-ports";
 import {punctuationPort} from "../program/terminal";
-import {DURATION_LEAD_TOKENS,OCCURRENCE_COUNT_WORDS,SINGLE_OCCURRENCE_PHRASES,OCCURRENCE_CAP_PERIOD_PHRASES,FREQUENCY_ADVERB_UNITS_DATA,MAXIMUM_COUNT_LEAD_SEQUENCES,MAXIMUM_PERIOD_PREPOSITIONS,MAXIMUM_PERIOD_MODIFIERS,INSTRUCTION_NOMINAL_ARTICLES} from "../../../hpsg/lexical-classes";
+import {COURSE_SPAN_LEAD_TOKENS,OCCURRENCE_COUNT_WORDS,SINGLE_OCCURRENCE_PHRASES,OCCURRENCE_CAP_PERIOD_PHRASES,FREQUENCY_ADVERB_UNITS_DATA,MAXIMUM_COUNT_LEAD_SEQUENCES,MAXIMUM_PERIOD_PREPOSITIONS,MAXIMUM_PERIOD_MODIFIERS,INSTRUCTION_NOMINAL_ARTICLES} from "../../../hpsg/lexical-classes";
 import {COUNT_MARKER_TOKENS,mapFrequencyAdverb} from "../../../hpsg/timing-lexicon";
 import vocab from "../../../hpsg/lexical-classes.json";
 import type {Token} from "../../../parser-state";
@@ -27,8 +27,8 @@ type Quantity=BoundQuantity;
 interface Header {readonly mode:Mode;readonly words:readonly string[]}
 const modes=oneOf("for","total","upper"),sorts=oneOf("visits","amount");
 const words:Header[]=[];
-for(const s of DURATION_LEAD_TOKENS)words.push({mode:"for",words:[s]});
-for(const s of COUNT_MARKER_TOKENS)words.push({mode:s==="total"?"total":"for",words:[s]});
+for(const s of COURSE_SPAN_LEAD_TOKENS)words.push({mode:"for",words:[s]});
+for(const s of COUNT_MARKER_TOKENS)if(!COURSE_SPAN_LEAD_TOKENS.has(s))words.push({mode:"total",words:[s]});
 for(const s of vocab.occurrenceTotalHeads)words.push({mode:"total",words:[s]});
 for(const s of MAXIMUM_COUNT_LEAD_SEQUENCES){words.push({mode:"upper",words:s});
  // The source lexer keeps a heading's terminal colon on the same word.

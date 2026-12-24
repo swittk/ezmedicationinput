@@ -715,7 +715,8 @@ export const DURATION_ARGUMENT_LEAD_TOKENS = getAdviceRelationCanonicalSetByGram
 // Pre-compiled regex patterns to avoid allocation on each call
 const COMPACT_FREQUENCY_RE = /^([0-9]+(?:\.[0-9]+)?)(?:[-–—]([0-9]+(?:\.[0-9]+)?))?x\/([^\s/]+)$/iu;
 
-const COMPACT_DURATION_RE = /^([a-z]+)([0-9]+(?:\.[0-9]+)?)([a-z]+)$/u;
+export const COURSE_SPAN_LEAD_TOKENS=new Set([...DURATION_LEAD_TOKENS,...Array.from(COUNT_MARKER_TOKENS_DATA).filter(t=>t!=="total")]);
+const COMPACT_DURATION_RE = /^([a-z]+|[*×])([0-9]+(?:\.[0-9]+)?)([a-z]+)$/u;
 
 /** Compact count-per-period notation, distinct from a compound dose unit.
  * Canonical lexer aliases and the schedule rule use this same lexical fact. */
@@ -734,14 +735,14 @@ export function compactFrequencyParts(surface: string): {
  * HPSG schedule and procedural action grammar consume the same daughter.
  * No semantic meaning is assigned until each consumer licenses the unit. */
 export function compactDurationParts(surface: string): {
-  value: number;
+  numberStart:number; unitStart:number; value: number;
   unitSurface: string;
 } | undefined {
   const match = surface.toLowerCase().match(COMPACT_DURATION_RE);
-  if (!match || !DURATION_LEAD_TOKENS.has(match[1])) return undefined;
+  if (!match || !COURSE_SPAN_LEAD_TOKENS.has(match[1])) return undefined;
   const value = Number(match[2]);
   return Number.isFinite(value) && value > 0
-    ? { value, unitSurface: match[3] }
+    ? { value, unitSurface: match[3], numberStart:match[1].length, unitStart:match[1].length+match[2].length }
     : undefined;
 }
 export const EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES =

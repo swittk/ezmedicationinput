@@ -1,3 +1,4 @@
+import {courseDurationUnit} from "../hpsg/timing-lexicon";
 import {isDoseFormPresentationUnit} from "../unit-lexicon";
 import {annotateLiteralDates} from "./literal-dates";
 import {compactUnitQuotient} from "./quantity-quotient";
@@ -10,7 +11,7 @@ import { EventTiming } from "../types";
 import lexicalVocabulary, {
   hardSegmentBoundaryTokens as fixedLexicalHardSegmentBoundaryTokens
 } from "../hpsg/lexical-classes.json";
-import { FREQUENCY_NUMBER_WORDS_DATA,isOriginalVisitClassifier,normalizeTokenLower,DOSE_UNIT_CONNECTORS,compactFrequencyParts, DOSE_COMPARATOR_SYMBOLS, doseComparatorNumberAt, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
+import { FREQUENCY_NUMBER_WORDS_DATA,isOriginalVisitClassifier,normalizeTokenLower,DOSE_UNIT_CONNECTORS,compactDurationParts,compactFrequencyParts, DOSE_COMPARATOR_SYMBOLS, doseComparatorNumberAt, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
   parseClockToken, parseClockAt, attachedNumberUnitAt, COMPOUND_DOSE_UNITS, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
@@ -221,6 +222,12 @@ function pushSplitParts(
 }
 
 function splitCompactToken(token: string): string[] {
+  // The compact source spelling has the same three original constituents
+  // as "x 7 d". Keep original endpoints, including decimal and uppercase
+  // spellings, and never turn an unknown unit into a treatment length.
+  const duration=compactDurationParts(token);
+  if(duration&&courseDurationUnit(duration.unitSurface))return [token.slice(0,duration.numberStart),
+    token.slice(duration.numberStart,duration.unitStart),token.slice(duration.unitStart)];
   const compactDiscrete = token.match(
     /^((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))([A-Za-z-]+)$/
   );
