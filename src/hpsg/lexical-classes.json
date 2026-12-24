@@ -2617,6 +2617,13 @@
       "requiresDirectiveBoundary": true
     },
     {
+      "parts": ["ไม่", "can"],
+      "polarity": "negate",
+      "modality": "can",
+      "force": "warning",
+      "requiresDirectiveBoundary": true
+    },
+    {
       "parts": [
         "cannot"
       ],

@@ -1653,6 +1653,10 @@ export function resolveAdviceStyleAt(
 /** Installed, finite terminology for an elliptical negative Substance. A
  * lexical warning lead is not a generic negative predicate or a drug. */
 export const negativeNominalLeadForms:readonly string[]=ADVICE_TERMINOLOGY.grammar.negativeNominalLeads;
+/** Original effect nouns license lexical identity, not a free medication or
+ * an assertion that a patient actually has the finding. */
+export const adviceEffectNominals=ADVICE_TERMINOLOGY.concepts.filter(c=>
+ ELLIPTICAL_EFFECT_SEMANTIC_CLASSES.has(c.semanticClass));
 export const adviceSubstanceNominals=ADVICE_TERMINOLOGY.concepts.filter(c=>
  SEMANTIC_CLASS_ROLES[c.semanticClass]===AdviceArgumentRole.Substance&&!c.implicitRelation);
 export function isAdviceNegativeNominalLead(surface: string): boolean {

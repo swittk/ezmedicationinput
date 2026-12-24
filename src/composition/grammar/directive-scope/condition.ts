@@ -1,4 +1,5 @@
 import {unresolvedWording} from "../program/residual";
+import {nominalDeterminer} from "../nominal/determiner";
 import {unclassifiedWords} from "../nominal/source";
 import {is} from "../../kernel";
 import {slot} from "../../bounded";
@@ -40,6 +41,12 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
     leftRequires:[is(slot(conditionLeadPort,"relation"),AdviceRelation.If),is(slot(conditionLeadPort,"restrictive"),false)],
     assign:{},selectedInputs:"both",realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},conditional:true as const,finding:r.value})}),
   deriveUnary({id:"finding.original",selectedInputs:"left",input:findingPort,out:clinicalFindingPort,assign:{known:fromLeft("known"),source:fromLeft("source")},realize:(_f,n)=>n.value}),
+  // The article closes the original nominal only; it does not assert that
+  // the patient has the finding or introduce a second indication.
+  deriveBinary({id:"finding.determined-nominal",left:nominalDeterminer,right:findingPort,out:clinicalFindingPort,
+    leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{known:fromRight("known"),source:fromRight("source")},selectedInputs:"both",
+    realize:(_f,det,n)=>{const v=n.value,range={start:det.value.range.start,end:v.range.end},text=v.input.slice(range.start,range.end);
+     return {...v,range,argument:{...v.argument,span:range,text},state:v.state&&{...v.state,text}};}}),
   deriveUnary({id:"finding.state-proposition",input:predicatedFinding,out:clinicalPredicate,assign:{variable:literal(false),known:fromLeft("known")},selectedInputs:"left",
     realize:(_f,n)=>({input:n.value.input,argument:n.value.argument,condition:n.value.state,text:n.value.argument.text,range:n.value.range})}),
   ...coordinatedPredicates(conditionLeadPort,guardPort,consequentPort)

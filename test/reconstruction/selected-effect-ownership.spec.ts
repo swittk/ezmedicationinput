@@ -1,0 +1,37 @@
+import {expect,it} from "vitest";
+import {parseSig,formatSig,projectCanonicalCourse,importCanonicalCourse,toFhirR5Dosages,nextDueDosesDetailed,calculateTotalUnits,FhirPeriodUnit} from "../../src";
+const q={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone:"UTC",limit:2,durationValue:2,durationUnit:FhirPeriodUnit.Day};
+function wires(text:string,locale?:string){const p=parseSig(text,{locale});expect(p.meta.leftoverText).toBeFalsy();
+ return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)].map(x=>importCanonicalCourse(JSON.parse(JSON.stringify(x))));}
+type Course=ReturnType<typeof importCanonicalCourse>;
+function verify(text:string,check:(c:Course)=>void){for(const c of wires(text)){
+ check(c);for(const locale of ["en","th"])for(const cold of wires(formatSig(c,"long",{locale,realizationMode:"normalized"}),locale))check(cold);
+}}
+it.each([
+ ["May cause drowsiness","may",false,"79519003",true],
+ ["May not cause drowsiness","may",true,"79519003",false],
+ ["Cannot cause drowsiness","can",true,"79519003",false],
+ ["May cause a rash","may",false,"271807003",false],
+ ["Causes nausea",undefined,false,"422587007",false],
+] as const)("preserves the original reported finding and sign without changing an independent dose (%s)",(warning,mode,negative,code,hasCode)=>{
+ const rx="Take 2 tablets at noon";
+ for(const text of [warning+". "+rx+".",rx+". "+warning+"."])verify(text,c=>{
+  const rows=c.stages.flatMap(s=>s.administrations),rxs=rows.filter(r=>r.amounts?.length),g=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]);
+  expect(rxs).toHaveLength(1);expect(rxs[0].amounts![0].quantity?.value).toBe(2);expect(rxs[0].predicate).toBeUndefined();expect(rxs[0].asNeeded).not.toBe(true);
+  const f=g.filter(a=>a.predicate.semanticClass==="effect");expect(f).toHaveLength(1);expect(f[0].modality).toBe(mode);expect(f[0].polarity==="negate").toBe(negative);
+  expect(f[0].args).toContainEqual(expect.objectContaining({role:"object",coding:expect.objectContaining({code})}));
+  const annotated=projectCanonicalCourse(c).fhir.flatMap(d=>d.additionalInstruction??[]).flatMap(n=>n.coding??[]);
+  expect(annotated.some(v=>v.code==="418639000")).toBe(hasCode);
+  expect(nextDueDosesDetailed(c,q).map(v=>[v.time.slice(11,16),v.asNeeded])).toEqual([["12:00",false],["12:00",false]]);
+  expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(4);
+ });
+});
+it("does not manufacture an effect or authorize a drug from unrelated wording",()=>{
+ for(const s of ["May cause 5 tablets.","Do not may cause drowsiness.","May cause q6h."]){
+  const p=parseSig(s);expect(p.meta.leftoverText).toBeTruthy();expect(p.meta.canonical.course!.stages.flatMap(t=>t.administrations).some(m=>m.amounts?.length)).toBe(false);
+ }
+ const custom=parseSig("May cause drowsiness.",{symptomMap:{drowsiness:{coding:{system:"urn:clinic:finding",code:"local-d"},text:"drowsiness"}}});
+ expect(custom.fhir.flatMap(d=>d.additionalInstruction??[]).flatMap(n=>n.coding??[]).some(c=>c.code==="418639000")).toBe(false);
+ const rows=custom.meta.canonical.course!.stages.flatMap(s=>s.administrations),object=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[])[0].args[0];
+ expect(object.coding).toMatchObject({system:"urn:clinic:finding",code:"local-d"});expect(object.conceptId).not.toBe("drowsiness");
+});

@@ -1,3 +1,4 @@
+import {completedEffect,outcomeRule} from "./effect";
 import {modalActionRules} from "./modal";
 import {formReferenceRules} from "./form-reference";
 import {modalOperator} from "./possibility";
@@ -50,6 +51,10 @@ function originalObject(h:LexicalHead,n:LocalNominal){
  return discharge({action:initialAction(h)},n,n.argument.role).action;
 }
 const signedAction=[
+ outcomeRule,
+ deriveUnary({id:"directive.reported-effect",input:completedEffect,out:signedMember,assign:{},selectedInputs:"left",
+  realize:(_f,a)=>warning(directiveReading(a.value,a.value.frame,a.value.frame.span.start))}),
+ deriveUnary({id:"directive.signable-effect",input:completedEffect,out:signable,requires:[is(slot(completedEffect,"directiveMode"),"plain")],assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:literal(false),selectedTime:literal(false)},selectedInputs:"left",realize:(_f,a)=>a.value}),
  deriveBinary({id:"directive-scope.signable-object",left:lexicalMeasuredHead,right:procedureNoun,out:signable,
   leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"direct"),isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable")],
   assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:literal(false)},

@@ -1,11 +1,11 @@
 import {TimeSlot,selectedLocalTimeArgument,type TimeValue} from "../temporal/values";
 import {boundedPort,oneOf} from "../../bounded";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
-import {AdviceArgumentRole,AdviceForce,AdvicePolarity,type AdviceArgument,type AdviceFrame,type TextRange} from "../../../types";
+import {AdviceArgumentRole,AdviceForce,AdvicePolarity,type AdviceModality,type AdviceArgument,type AdviceFrame,type TextRange} from "../../../types";
 import type {HpsgInstructionDirective,HpsgInstructionWithholdingDaughter,HpsgDoseFeature,HpsgRouteFeature} from "../../../hpsg/signature";
 import type {ClinicalAction} from "../action/terms";
 
-export interface NegativeOperator { readonly range:TextRange; readonly occurrence:object; readonly next:number; readonly prefixText:string }
+export interface NegativeOperator { readonly modality?:AdviceModality; readonly range:TextRange; readonly occurrence:object; readonly next:number; readonly prefixText:string }
 export interface SignedAction {
   readonly directive:HpsgInstructionDirective; readonly frame:AdviceFrame; readonly input?:string; readonly start:number; readonly end:number; readonly amount?:HpsgDoseFeature;
   readonly route?:HpsgRouteFeature; readonly target?:HpsgInstructionWithholdingDaughter; readonly operator:object;
@@ -19,7 +19,7 @@ export const originalSigned=boundedPort<SignedValence,SignedAction>("directive-s
 /** Project the selected Action, not a cache keyed only by its lexical frame.
  * Two completions of the same verb can have different owned Time/Need.
  * Nothing here can make a withholding target an executable administration. */
-function scopedReading(a:ClinicalAction,operator:object,start:number,shared:boolean,markerText?:string):SignedAction {
+function scopedReading(a:ClinicalAction,operator:object,start:number,shared:boolean,markerText?:string,modality?:AdviceModality):SignedAction {
   const input=a.head?.source.input,t=a.standingTime,need=a.indication;
   const args:AdviceArgument[]=a.frame.args.slice();
   if(t?.daughters)for(const d of t.daughters)args.push(selectedLocalTimeArgument(d));
@@ -27,13 +27,13 @@ function scopedReading(a:ClinicalAction,operator:object,start:number,shared:bool
     text:input.slice(need.range.start,need.range.end),span:need.range});
   const end=Math.max(a.frame.span.end,t?.range.end??0,need?.range.end??0);
   const span={start:Math.min(start,t?.range.start??start,need?.range.start??start),end};
-  const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args,force:AdviceForce.Warning,polarity:AdvicePolarity.Negate,
+  const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args,...(modality?{modality}:{}),force:AdviceForce.Warning,polarity:AdvicePolarity.Negate,
     ...(shared?{polaritySource:"shared" as const}:{}),sourceText:input?.slice(span.start,end)??((markerText??"")+a.frame.sourceText)});
   const target=signedTemporalTarget(a.withholding,frame,t);
   return {...directiveReading(a,operator,span.start),directive:{...a.directive,frame},frame,target,end};
 }
 export function markNegative(m:NegativeOperator,a:ClinicalAction):SignedAction {
-  return scopedReading(a,m.occurrence,m.range.start,false,m.prefixText);
+  return scopedReading(a,m.occurrence,m.range.start,false,m.prefixText,m.modality);
 }
 export function inheritOperator(witness:object,a:ClinicalAction):SignedAction {
   return scopedReading(a,witness,a.frame.span.start,true);
