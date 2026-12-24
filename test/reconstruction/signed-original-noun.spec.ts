@@ -14,9 +14,11 @@ it.each([
   // For a dual-use action the unspecified named item may be an ordinary
   // object or a medication theme. Neither supplies a recognized medication
   // code or an executable quantity for the negative instruction.
-  const args=frames.filter(f=>f.args.some(a=>a.text==="zorbix"&&(a.role==="object"||a.role==="theme")));
+  // The complete original NP may include its own written article.
+  const names=["zorbix",...(/the zorbix/i.test(src)?["the zorbix"]:/a zorbix/i.test(src)?["a zorbix"]:[])];
+  const args=frames.filter(f=>f.args.some(a=>names.indexOf(a.text)>=0&&(a.role==="object"||a.role==="theme")));
   expect(args).toHaveLength(1);expect(args[0].predicate.lemma).toBe(pred);expect(args[0].polarity).toBe(polarity);
-  expect(args[0].args.find(a=>a.text==="zorbix")?.coding).toBeUndefined();
+  expect(args[0].args.find(a=>names.indexOf(a.text)>=0)?.coding).toBeUndefined();
   expect(meds.flatMap(m=>m.amounts?.map(a=>a.quantity.value)??[])).toEqual([1]);
   expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(2);expect(nextDueDoses(w,q).map(t=>t.slice(11,16))).toEqual(["12:00","12:00"]);};
  for(const w of wires(parseSig(src))){check(w);for(const locale of ["en","th"]){const l=formatSig(w,"long",{locale,realizationMode:"normalized"});for(const v of wires(parseSig(l,{locale})))check(v);}}

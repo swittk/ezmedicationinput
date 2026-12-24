@@ -107,7 +107,7 @@ it.each([
    const f=edge?.toActionIndex!==undefined&&graph?.actions[edge.toActionIndex];
    expect(f).toMatchObject({predicate:{lemma},modality:mode});
    if(!f)throw new Error("missing original modal target");
-   expect(f.args.some(a=>a.role===role&&(a.coding?.code===value||a.normalized===value||a.text===value))).toBe(true);
+   expect(f.args.some(a=>a.role===role&&(a.coding?.code===value||a.normalized===value||a.text===value||role==="object"&&direction.endsWith("the "+value)&&a.text==="the "+value))).toBe(true);
    if(lemma==="take")expect(f.args.some(a=>a.role==="time"&&a.relation==="with"&&a.normalized==="C")).toBe(true);
    for(const condition of [true,false]){
     expect(nextDueDosesDetailed(c,{...query,evaluateCondition:()=>condition}).map(x=>[x.time.slice(11,16),x.asNeeded])).toEqual([["09:00",false],["09:00",false]]);

@@ -111,7 +111,8 @@ it("one direct object stays on its affirmative or prohibited Action through a fu
    expect(med).toHaveLength(1);expect(med[0].amounts![0].quantity.value).toBe(1);expect(med[0].schedule?.recurrence?.activityTiming).toBeUndefined();
    const fs=actions.filter(f=>f.predicate.lemma===lemma);expect(fs).toHaveLength(1);
    expect(fs[0].polarity==="negate").toBe(negative);expect(fs[0].args.filter(a=>a.role==="activity")).toEqual([expect.objectContaining({relation})]);
-   expect(fs[0].args.filter(a=>(a.role==="object"||a.role==="theme")&&(a.conceptId===object||a.text===object))).toHaveLength(1);
+   const originalNames=[object,...(operand.indexOf("the "+object)>=0?["the "+object]:operand.indexOf("a "+object)>=0?["a "+object]:[])];
+   expect(fs[0].args.filter(a=>(a.role==="object"||a.role==="theme")&&(a.conceptId===object||originalNames.indexOf(a.text)>=0))).toHaveLength(1);
    expect(nextDueDosesDetailed(c,q).map(v=>v.time.slice(0,19))).toEqual(["2027-01-04T00:00:00"]);
    expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(1);
  });
