@@ -23,7 +23,9 @@ it.each([
     const effects = graphs.flatMap(graph => graph.actions.flatMap((action, index) =>
       action.predicate.lemma === "cause" ? [{ action, relations: (graph.relations ?? []).filter(r => r.toActionIndex === index) }] : []));
     expect(effects).toHaveLength(1);
-    expect(effects[0].action).toMatchObject({ force: AdviceForce.Warning, modality: AdviceModality.May });
+    expect(effects[0].action).toMatchObject({ force: AdviceForce.Warning, predicate: { semanticClass: "effect" } });
+    // อาจไม่ reports possibility; unlike a directed prohibition, it need not distinguish “may not” from “might not”.
+    expect(signed ? [AdviceModality.May, AdviceModality.Might] : [AdviceModality.May]).toContain(effects[0].action.modality);
     expect(effects[0].action.args.some(arg => arg.role === "object" && (guarded
       ? arg.text === "ง่วงซึม" || arg.conceptId === "drowsiness"
       : arg.coding?.code === "79519003"))).toBe(true);
