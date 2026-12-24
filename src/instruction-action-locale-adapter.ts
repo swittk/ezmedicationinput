@@ -17,7 +17,7 @@ import { quantityOnlyInstructionArgument, selectedActionSiteRelation } from "./a
 import { applyBodySiteNominalModifiersEnglish, pluralizeBodySiteText } from "./body-site-nominal";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
-import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
+import { localizedSiteAttributePrecedes, BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES,
   INSTRUCTION_QUANTITY_UNIT_LABELS, ACTION_COORDINATION_CONNECTOR_I18N, eventTimingExpressionAt, parseClockAt, relativeNoonAt, CLOCK_LEAD_TOKENS, normalizeTokenLower } from "./hpsg/lexical-classes";
 import { applyLocaleLexicon } from "./lexer/locale";
@@ -2726,7 +2726,7 @@ export function applyBodySiteNominalModifiersThai(
     } else if (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word)) {
       const translated = BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word]?.th;
       if (!translated) return translatedBase;
-      attributes.push(translated);
+      (localizedSiteAttributePrecedes(word,"th") ? prefixes : attributes).push(translated);
     }
   }
   return prefixes.join("") + translatedBase + sides.join("") + THAI_COURSE.joinList(attributes);

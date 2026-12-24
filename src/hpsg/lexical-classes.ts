@@ -275,6 +275,11 @@ export const REPEATED_TASK_NOUN_I18N = new Map<string, Record<string, string>>(o
 export const DESTINATION_NOUN_I18N = new Map<string, Record<string, string>>(objectEntries(source.destinationNounI18n));
 export const BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N = source.bodySiteAttributiveModifierI18n as
   Record<string, Record<string, string>>;
+/** Position of a localized attributive lexeme, shared by its licensed surface and its realization. */
+export function localizedSiteAttributePrecedes(lemma:string,locale:string):boolean {
+  const words=(source.bodySiteLocalizedAttributivePrefixes as Record<string,readonly string[]>)[locale];
+  return !!words && words.indexOf(lemma)>=0;
+}
 export const OTIC_SITE_WORDS = setOf(source.oticSiteWords);
 export const OPHTHALMIC_SITE_WORDS = setOf(source.ophthalmicSiteWords);
 export const NASAL_SITE_WORDS = setOf(source.nasalSiteWords);

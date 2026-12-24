@@ -1,6 +1,6 @@
 import {op} from "./locations";
 import {isOneOf} from "../../kernel";
-import {siteFocus,siteFocusLead,focusedSite} from "./focus";
+import {siteFocus,siteFocusLead,leadingSources,leadingRules,focusedSite} from "./focus";
 import {registeredSiteAbbreviations} from "../../../lexer/meaning";
 import {OCULAR_ROUTE_CODES,EYE_SITE_ABBREVIATIONS} from "../../../hpsg/lexical-classes";
 import {inferRouteFromContext} from "../../../context";
@@ -32,6 +32,7 @@ const originalNP=boundedPort<OriginFacet,LocalNominal>("anatomy.lexical-noun-phr
 /** Evidence of a genuine exterior onset, not authorization to assign a target. */
 export const originalSiteOnset=boundedPort<{},undefined>("anatomy.governed-lexical-noun-onset",{});
 const coreNoun=boundedPort<OriginFacet,LocalNominal>("anatomy.core-noun-phrase",originLayout);
+const qualified=boundedPort<OriginFacet,LocalNominal>("anatomy.qualified-noun",originLayout);
 const nominal=boundedPort<OriginFacet,LocalNominal>("anatomy.noun-phrase",originLayout);
 export const anatomicalPhrase=boundedPort<SiteFacet,LocalNominal>("anatomy.argument",layout);
 /** An actual locative governor and selected noun, not a bare site code. */
@@ -86,7 +87,7 @@ export function siteSourceFamily(options?:ParseOptions){
  const short=sourcePort("anatomy.original-abbreviation",rows.filter(r=>!!r.abbreviation),1);
  const noun=(input:typeof words,id:string)=>deriveUnary({id,input,out:bare,
    assign:{...copy(fromLeft),interiorSiteIdentity:fromLeft("interiorSiteIdentity"),interiorHint:fromLeft("interiorHint"),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value});
- return {lexicalPorts:[words,short,siteFocus,siteFocusLead,det,...relativeGrammar.lexicalPorts,...geometry.lexicalPorts],phraseRules:[...relativeGrammar.phraseRules,...geometry.phraseRules,
+ return {lexicalPorts:[words,short,siteFocus,...leadingSources,det,...relativeGrammar.lexicalPorts,...geometry.lexicalPorts],phraseRules:[...leadingRules,...relativeGrammar.phraseRules,...geometry.phraseRules,
    noun(words,"anatomy.original-noun"),noun(short,"anatomy.abbreviated-noun"),
    ...nominalForm(bare,originalNP,""),...nominalForm(derivedNoun,coreNoun,"spatial-"),
    deriveUnary({id:"anatomy.select-lexical-noun-phrase",input:originalNP,out:coreNoun,assign:{...copy(fromLeft),interiorSiteIdentity:fromLeft("interiorSiteIdentity"),interiorHint:fromLeft("interiorHint"),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value}),
@@ -96,10 +97,11 @@ export function siteSourceFamily(options?:ParseOptions){
    deriveBinary({id:"anatomy.original-locative-onset",left:op,right:originalNP,out:originalSiteOnset,
     leftRequires:[isOneOf(slot(op,"use"),"interior","exterior")],assign:{},selectedInputs:"none",realize:()=>undefined}),
    deriveUnary({id:"anatomy.unrestricted-nominal",input:coreNoun,out:nominal,assign:{...copy(fromLeft),interiorSiteIdentity:fromLeft("interiorSiteIdentity"),interiorHint:fromLeft("interiorHint"),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value}),
-   deriveBinary({id:"anatomy.focus-nominal",left:coreNoun,right:siteFocus,out:nominal,
+   deriveBinary({id:"anatomy.focus-nominal",left:coreNoun,right:siteFocus,out:qualified,
     assign:{...copy(fromLeft),siteIdentity:literal(null),interiorSiteIdentity:literal(null),interiorHint:fromLeft("interiorHint"),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"both",realize:(_f,n,r)=>focusedSite(n.value,r.value)}),
-   deriveBinary({id:"anatomy.fronted-focus-nominal",left:siteFocusLead,right:coreNoun,out:nominal,
+   deriveBinary({id:"anatomy.fronted-focus-nominal",left:siteFocusLead,right:coreNoun,out:qualified,
     assign:{...copy(fromRight),siteIdentity:literal(null),interiorSiteIdentity:literal(null),interiorHint:fromRight("interiorHint"),spatialOpen:fromRight("spatialOpen"),origin:fromRight("origin")},selectedInputs:"both",realize:(_f,r,n)=>focusedSite(n.value,r.value)}),
+   ...nominalForm(qualified,nominal,"qualified-"),
    deriveBinary({id:"anatomy.restrict-nominal",left:coreNoun,right:relativeClause,out:nominal,assign:{...copy(fromLeft),siteIdentity:literal(null),interiorSiteIdentity:literal(null),interiorHint:fromLeft("interiorHint"),targetCountEligible:literal(false),spatialOpen:literal(false),origin:fromLeft("origin")},selectedInputs:"both",realize:(_f,n,r)=>restricted(n.value,r.value)}),
    deriveUnary({id:"anatomy.ungoverned-argument",input:nominal,out:anatomicalPhrase,assign:{...copy(fromLeft),compartment:literal(null)},selectedInputs:"left",realize:(_f,n)=>n.value}),
 

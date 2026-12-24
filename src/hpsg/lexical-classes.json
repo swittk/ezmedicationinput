@@ -2242,6 +2242,7 @@
     "จะแห้ง": { "en": "dry", "th": "จะแห้ง" },
     "แห้งสนิท": { "en": "completely dry", "th": "แห้งสนิท" }
   },
+  "bodySiteLocalizedAttributivePrefixes": { "th": ["whole", "entire"] },
   "bodySiteAttributiveModifierI18n": {
     "only": {
       "th": "เท่านั้น"
