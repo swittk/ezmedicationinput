@@ -3584,6 +3584,8 @@
     "observationLeadWords": ["in", "over", "within", "during", "for"],
     "observationUnits": "(?:hours?|hrs?|h|days?|d|weeks?|wk|minutes?|mins?|min)",
     "stateMorphology": [
+      {"registered":true,"direction":"before","gap":"required","variants":[{"degree":true,"wording":{"en":["mild ",""],"th":["","เล็กน้อย"]},"parts":[["mild"]]},{"degree":true,"wording":{"en":["moderate ",""],"th":["","ปานกลาง"]},"parts":[["moderate"]]},{"degree":true,"wording":{"en":["severe ",""],"th":["","รุนแรง"]},"parts":[["severe"]]}]},
+      {"registered":true,"direction":"after","gap":"optional","variants":[{"degree":true,"wording":{"en":["mild ",""],"th":["","เล็กน้อย"]},"parts":[["เล็กน้อย"]]},{"degree":true,"wording":{"en":["moderate ",""],"th":["","ปานกลาง"]},"parts":[["ปานกลาง"]]},{"degree":true,"wording":{"en":["severe ",""],"th":["","รุนแรง"]},"parts":[["รุนแรง"]]}]},
       {"registered":true,"direction":"before","gap":"required","variants":[
         {"presence":true,"parts":[["","the patient","patient","you"],["has","have","having","is experiencing","are experiencing","experiencing","is","are","experience","experiences"],["","a","an"]]},
         {"parts":[["","the patient","patient","you"],["develop","develops"],["","a","an"]],"wording":{"en":[""," develops"],"th":["เกิด",""]}},

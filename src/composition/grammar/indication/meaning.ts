@@ -34,7 +34,7 @@ export function realizeIndication(first:Indication):HpsgPrnFeature{
        triggerPhase:joint.every(j=>j.triggerPhase==="onset")?"onset" as const:undefined};
      requests.push(phrase);reasons.push({text,lookupRequest:phrase,triggerPhase:phrase.triggerPhase,conjuncts:joint,
        selectedConjunction:{operator:"all",operands:leaves!,text,span:range}});joint=undefined;leaves=undefined;
-   }else {requests.push(request);reasons.push({text,lookupRequest:request,...(f.observation?{observed:true as const,...(conditional&&!f.explicitNominal?{selectedPredicate:f.argument}:{})}:{}),...(phase?{triggerPhase:phase}:{})});}
+   }else {requests.push(request);reasons.push({text,lookupRequest:request,...(f.qualified?{selectedPredicate:f.argument,nominalState:true as const}:{}),...(f.observation?{observed:true as const,...(conditional&&!f.explicitNominal?{selectedPredicate:f.argument}:{})}:{}),...(phase?{triggerPhase:phase}:{})});}
  }
  return {enabled:true,sourceRange:first.range,...(observedFrequency?{observedFrequency}:{}),...(first.conditional?{conditional:true}:{}),
    ...(reasons.length?{reasonText:reasons[0].text,lookupRequests:requests,reasons,

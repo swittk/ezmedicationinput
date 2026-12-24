@@ -53,3 +53,28 @@ it("persistent and worsening findings preserve their own typed proposition, not 
    expect(graphs.some(g=>g!.relations?.some(e=>e.condition&&"role" in e.condition&&e.condition.aspect==="persists"&&g!.actions[e.toActionIndex!]?.predicate.lemma==="repeat"))).toBe(true);
  }
 });
+
+it("a genuine degree modifies its own original finding without coding the whole qualified concept or weakening an IF",()=>{
+ for(const [text,head,graded,name] of [
+   ["Take 2 tabs PO q6h PRN severe pain max 8 tablets/day","22253000","severe","pain"],
+   ["Take 2 tablets as needed for moderate nausea.","422587007","moderate","nausea"],
+   ["รับประทาน 1 เม็ด เมื่อปวดเล็กน้อย","22253000","mild","pain"]
+ ] as const){
+   const raw=parseSig(text),wires=(p:typeof raw)=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)].map(w=>JSON.parse(JSON.stringify(w)));
+   for(const w of wires(raw))for(const v of [w,...(["en","th"] as const).flatMap(locale=>wires(parseSig(formatSig(w,"long",{locale,realizationMode:"normalized"}),{locale})))]){
+    const c=importCanonicalCourse(v),r=c.stages.flatMap(s=>s.administrations).find(r=>r.amounts?.length)!;
+    expect(r.asNeeded).toBe(true);expect(r.predicate).toBeUndefined();
+    const reason=r.syntax?.prn?.reasons?.[0],leaf=reason?.predicate;
+    expect(reason?.coding).toBeUndefined();expect(leaf&&"role" in leaf&&leaf.components?.[0]?.coding?.code).toBe(head);
+    expect(leaf&&"role" in leaf&&leaf.components?.[1]?.role).toBe("qualifier");
+    expect(formatSig(c,"long",{locale:"en",realizationMode:"normalized"}).toLowerCase()).toContain(graded+" "+name);
+    if(graded==="severe"){expect(r.schedule?.recurrence).toMatchObject({period:6,periodUnit:"h"});expect(r.limits?.[0]).toMatchObject({amount:{value:8},period:{value:1,unit:"d"}});}
+   }
+ }
+ for(const w of tapes("If severe pain, take 1 tablet at noon.")){
+   const r=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(r=>r.amounts?.length)!;
+   expect(r.asNeeded).not.toBe(true);expect(r.predicate).toMatchObject({kind:"state",name:"severe pain"});
+   expect(evaluateMedicationCondition(r.predicate!,{pain:true})).toBeUndefined();
+ }
+ expect(parseSig("If severe blorz, take 1 tablet.").meta.canonical.course!.stages.flatMap(s=>s.administrations).some(r=>r.amounts?.length)).toBe(false);
+});

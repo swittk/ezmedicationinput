@@ -70,7 +70,7 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT, EVENT_TIMING_TOKENS
 } from "./maps";
-import { retainedStateQualifier, prnPredicateWording, getPrnReasonTextFallbackI18n, selectedPrnReasonTranslation, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
+import { hasCurrentNominalPrnWording, retainedStateQualifier, prnPredicateWording, getPrnReasonTextFallbackI18n, selectedPrnReasonTranslation, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
@@ -1867,7 +1867,7 @@ function formatAsNeededThai(
   // omit the redundant ใช้ ("ทาเมื่อคัน", "ใช้เมื่อปวด").
   // The ordinary “use when [nominal]” form also expresses a bare PRN.
   // Keep a selected finite IF distinct without guessing from its wording.
-  if (reason && clause.prn.reasons?.length && clause.prn.reasons.every(r => !!r.predicate))
+  if (reason && clause.prn.reasons?.length && clause.prn.reasons.every(r => !!r.predicate && !hasCurrentNominalPrnWording(r)))
     return `${lead}จำเป็น หาก${reason}`;
   return reason ? `${lead}${reason}` : `${lead}จำเป็น`;
 }

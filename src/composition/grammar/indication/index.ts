@@ -91,7 +91,7 @@ const baseIndication:GrammarFamily={lexicalPorts:[...observationGrammar.lexicalP
  deriveUnary({id:"indication.condition-supplies-need",input:measuredConditional,out:markedFinding,assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
  deriveBinary({id:"indication.need-selects-condition",left:marker,right:measuredConditional,out:markedFinding,leftRequires:[is(slot(marker,"standalone"),true)],assign:{},selectedInputs:"both",
    realize:(_f,m,c)=>({...c.value,range:{start:m.value.range.start,end:c.value.range.end}})}),
- neutral,bare,governed,phrase,...verbalOperands,markedFinite,embedded,...adjustIndication(markedFinding),...pairedOnset(markedFinding),...coordinatedReasons(markedFinding,completed),...local,
+ neutral,deriveUnary({id:"indication.graded-finding-nominal",input:predicatedFinding,out:nominalFinding,requires:[is(slot(predicatedFinding,"degree"),true)],assign:{},selectedInputs:"left",realize:(_f,x)=>x.value}),bare,governed,phrase,...verbalOperands,markedFinite,embedded,...adjustIndication(markedFinding),...pairedOnset(markedFinding),...coordinatedReasons(markedFinding,completed),...local,
  deriveUnary({id:"indication.single-reason",input:markedFinding,out:completed,assign:{before:literal(true)},selectedInputs:"left",realize:(_f,m)=>m.value}),
  deriveUnary({id:"indication.unqualified-need",selectedInputs:"left",input:marker,out:completed,requires:[is(slot(marker,"standalone"),true)],
   assign:{before:literal(true)},realize:(_f,m)=>({range:m.value.range})})

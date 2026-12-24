@@ -5,18 +5,18 @@ import type {MedicationConditionLexicalFeatures} from "./medication-condition";
 export type FindingWording=Readonly<Record<string,readonly [prefix:string,suffix:string]>>;
 export interface StateMorphology {
  readonly registered:boolean;readonly direction:"before"|"after";readonly gap:"required"|"optional";
- readonly variants:readonly {readonly parts:readonly (readonly string[])[];readonly presence?:true;readonly wording?:FindingWording}[];
+ readonly variants:readonly {readonly parts:readonly (readonly string[])[];readonly presence?:true;readonly degree?:true;readonly wording?:FindingWording}[];
 }
-export interface StateSurface {readonly aspect?:import("./condition-morphology").FindingAspect;readonly surface:string;readonly direction:StateMorphology["direction"];readonly requiredGap:boolean;readonly presence?:true;readonly wording?:FindingWording}
+export interface StateSurface {readonly aspect?:import("./condition-morphology").FindingAspect;readonly surface:string;readonly direction:StateMorphology["direction"];readonly requiredGap:boolean;readonly presence?:true;readonly degree?:true;readonly wording?:FindingWording}
 const literal=(s:string)=>s.replace(/[.*+?${}()|[\]\\]/g,"\\$&").replace(/ +/g,"\\s+");
 function compile(groups:readonly StateMorphology[]){
  const stateLeads:RegExp[]=[],registeredStateLeads:RegExp[]=[],sources=new Map<string,readonly StateSurface[]>();
  for(const group of groups){
-   const forms=new Map<string,{wording?:FindingWording;presence?:true}>();
-   for(const {parts:template,wording,presence} of group.variants){
+   const forms=new Map<string,{wording?:FindingWording;presence?:true;degree?:true}>();
+   for(const {parts:template,wording,presence,degree} of group.variants){
      let phrases=[""];
      for(const words of template){const next:string[]=[];for(const p of phrases)for(const w of words)next.push(p&&w?p+" "+w:p||w);phrases=next;}
-     for(const phrase of phrases)if(phrase)forms.set(phrase,{wording,presence});
+     for(const phrase of phrases)if(phrase)forms.set(phrase,{wording,presence,degree});
    }
    const surfaces=[...forms.keys()].sort((a,b)=>b.length-a.length);
    if(!surfaces.length)continue;

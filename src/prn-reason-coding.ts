@@ -490,14 +490,17 @@ function resolvedPrnReason(internal: ParserState, request: PrnReasonLookupReques
   const joint=internal.prnReasonConjunctions?.get(request);
   const conjunction=joint?.selectedConjunction ?? (!definition && joint?.predicate);
   const coding = codingFromPrnDefinition(definition);
+  const nominal=predicate && "role" in predicate && internal.prnNominalReasonRequests?.has(request)?predicate:undefined;
+  // A qualified finding may have no code for the entire nominal. Its
+  // original head's Coding stays on that head; never collapse its qualifier.
+  const i18n=definition?.i18n ?? nominal?.i18n;
   return {
     text: request.text,
-    i18n: definition?.i18n,
+    i18n,
     spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
     triggerPhase: request.triggerPhase,
     ...(predicate ? { predicate } : {}),
-    ...(predicate && "role" in predicate && definition && internal.prnNominalReasonRequests?.has(request)
-      ? { nominalWording: cloneStructuredValue({ predicate, text: request.text, coding, i18n: definition.i18n }) } : {}),
+    ...(nominal ? { nominalWording: cloneStructuredValue({ predicate:nominal, text:request.text, coding, i18n }) } : {}),
     ...(conjunction ? { conjunction } : {}),
     coding
   };

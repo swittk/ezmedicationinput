@@ -11,32 +11,34 @@ import {is} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
 import {clinicalFindingPort,predicatedFinding,type Finding} from "./index";
 export type MedicationStateForm=StateSurface;
-type Side={side:"before"|"after";presence:boolean};
-const formLayout={side:oneOf("before","after"),presence:oneOf(false,true)};
-type Form={source:Source;wording?:FindingWording;aspect?:FindingAspect};
+type Side={side:"before"|"after";presence:boolean;degree:boolean};
+const formLayout={side:oneOf("before","after"),presence:oneOf(false,true),degree:oneOf(false,true)};
+type Form={source:Source;wording?:FindingWording;aspect?:FindingAspect;degree?:true};
 const stateForm=boundedPort<Side,Form>("finding.source-state-form",formLayout);
 function predication(form:Form,n:Finding,before:boolean):Finding{
  const affix=form.source,range={start:before?affix.range.start:n.range.start,end:before?n.range.end:affix.range.end},text=n.input.slice(range.start,range.end);
  const labels:Record<string,string>={};
  if(form.wording)for(const locale of Object.keys(form.wording)){
    const noun=n.argument.i18n?.[locale]??(locale==="en"?n.lemma:undefined);if(!noun)continue;
-   const [prefix,suffix]=form.wording[locale];labels[locale]=prefix+noun+suffix;
+   const [prefix,suffix]=form.wording[locale];
+   const head=form.degree&&prefix&&n.lemma&&noun===n.lemma.slice(0,1).toUpperCase()+n.lemma.slice(1)?n.lemma:noun;
+   labels[locale]=prefix+head+suffix;
  }
- const argument={...n.argument,text,span:range,...(form.aspect?{aspect:form.aspect,normalized:n.normalized}:{}),...(form.wording?{i18n:labels}:{})};
- return {...n,range,argument,state:n.state&&{...n.state,text,...(form.aspect?{name:form.aspect+":"+(n.lemma??n.state.name)}:{}),...(form.aspect||form.wording?{wording:argument}:{})}};
+ const argument={...n.argument,text,span:range,...(form.degree?{normalized:n.normalized,components:[{role:"head" as const,text:n.argument.text,coding:n.argument.coding},{role:"qualifier" as const,text:affix.text}]}:{}),...(form.aspect?{aspect:form.aspect,normalized:n.normalized}:{}),...(form.wording?{i18n:labels}:{})};
+ return {...n,range,argument,...(form.degree?{qualified:true as const,normalized:text}:{}),state:n.state&&{...n.state,text,...(form.degree?{name:labels.en?.toLowerCase()??text}:{}),...(form.aspect?{name:form.aspect+":"+(n.lemma??n.state.name)}:{}),...(form.aspect||form.wording?{wording:argument}:{})}};
 }
 /** A source state form selects an actual registered finding exactly once.
  * It cannot consume an arbitrary noun or create an extra administration.
  * Full wording/frames are realized after selection; only the daughter's
  * genuine clinical concept and owner are needed to determine applicability. */
 export function registeredFindingForms(locale:string,forms:readonly StateSurface[],id="locale."+locale+".finding-state-form"):GrammarFamily{
- const rows=forms.map(row=>({...row,presence:row.presence===true,tokens:lexVocabulary(row.surface,{locale}).map(t=>t.lower),
+ const rows=forms.map(row=>({...row,presence:row.presence===true,degree:row.degree===true,tokens:lexVocabulary(row.surface,{locale}).map(t=>t.lower),
     precedingGap:row.direction==="after"&&row.requiredGap,followingGap:row.direction==="before"&&row.requiredGap})).filter(r=>r.tokens.length);
  const t=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.tokens,tokenText<Token>("lower"));
  const affix=boundedPort<Side,Form>(id,formLayout,
-  declaredLexical<typeof t,Side,Source,Form>(t,{side:lexRead("row","direction"),presence:lexRead("row","presence")},{realize:({match,source})=>({source,wording:match.row.wording,aspect:match.row.aspect})},{source:"occurrence",
+  declaredLexical<typeof t,Side,Source,Form>(t,{side:lexRead("row","direction"),presence:lexRead("row","presence"),degree:lexRead("row","degree")},{realize:({match,source})=>({source,wording:match.row.wording,aspect:match.row.aspect,degree:match.row.degree||undefined})},{source:"occurrence",
   spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true,requirePrecedingGap:{field:["precedingGap"]},requireFollowingGap:{field:["followingGap"]}})}));
- return {lexicalPorts:[affix],phraseRules:[deriveUnary({id:id+".original",input:affix,out:stateForm,assign:{side:fromLeft("side"),presence:fromLeft("presence")},selectedInputs:"left",realize:(_f,r)=>r.value})]};
+ return {lexicalPorts:[affix],phraseRules:[deriveUnary({id:id+".original",input:affix,out:stateForm,assign:{side:fromLeft("side"),presence:fromLeft("presence"),degree:fromLeft("degree")},selectedInputs:"left",realize:(_f,r)=>r.value})]};
 }
 import {providerRevision} from "../../../native-callbacks";
 const cache=new WeakMap<MedicationConditionLexicalFeatures,Map<string,{revision:number;family:GrammarFamily}>>();
@@ -46,13 +48,13 @@ export function finiteFindingGrammar(features:MedicationConditionLexicalFeatures
  const aspects=finiteAspectForms(getInstructionActionLocaleAdapter(locale)?.conditionAspects);
  const terms=registeredFindingForms(locale,[...registeredStateSurfaces(features),...aspects],"finding.original-finite-state-form");
  const value:GrammarFamily={lexicalPorts:terms.lexicalPorts,phraseRules:[...terms.phraseRules,
- deriveUnary({id:"finding.nominal-proposition",input:clinicalFindingPort,out:predicatedFinding,assign:{known:fromLeft("known"),source:fromLeft("source"),presence:literal(false)},
+ deriveUnary({id:"finding.nominal-proposition",input:clinicalFindingPort,out:predicatedFinding,assign:{known:fromLeft("known"),source:fromLeft("source"),presence:literal(false),degree:literal(false)},
    selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"finding.preposed-state-morphology",left:stateForm,right:clinicalFindingPort,out:predicatedFinding,
-   leftRequires:[is(slot(stateForm,"side"),"before")],assign:{known:fromRight("known"),source:fromRight("source"),presence:fromLeft("presence")},selectedInputs:"both",
+   leftRequires:[is(slot(stateForm,"side"),"before")],assign:{known:fromRight("known"),source:fromRight("source"),presence:fromLeft("presence"),degree:fromLeft("degree")},selectedInputs:"both",
    realize:(_f,p,n)=>predication(p.value,n.value,true)}),
  deriveBinary({id:"finding.postposed-state-morphology",left:clinicalFindingPort,right:stateForm,out:predicatedFinding,
-   rightRequires:[is(slot(stateForm,"side"),"after")],assign:{known:fromLeft("known"),source:fromLeft("source"),presence:fromRight("presence")},selectedInputs:"both",
+   rightRequires:[is(slot(stateForm,"side"),"after")],assign:{known:fromLeft("known"),source:fromLeft("source"),presence:fromRight("presence"),degree:fromRight("degree")},selectedInputs:"both",
    realize:(_f,n,p)=>predication(p.value,n.value,false)})
  ]};langs.set(locale,{revision:providerRevision,family:value});return value;
 }
