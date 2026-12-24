@@ -10,7 +10,7 @@ import {independentObject,occupiedOtherObject} from "../preparation/object-role"
 import {measuredProducts} from "../quantity/product";
 import {adviceSubstanceNominals} from "../../../advice";
 import {getMedicationInstructionConcept} from "../../../instruction-concept-terminology";
-import {pharmaceuticalForm,substanceOperand} from "./operand";
+import {pharmaceuticalForm,substanceOperand,governedSubstance as governed,type GovernedSubstance} from "./operand";
 import {unclassifiedWords} from "../nominal/source";
 import {knownProcedureObject,procedureNoun,procedureObjectRules} from "../nominal/procedure-object";
 import {nominalDeterminer,determined} from "../nominal/determiner";
@@ -22,10 +22,11 @@ import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole as R, type AdviceRelation, type MedicationInstructionConceptDefinition,type ParseOptions} from "../../../types";
 import {originalInstructionConceptForms,argumentFromConceptDefinition,repeatMedicationReference,isClinicalContact} from "../../../instruction-concept-terminology";
 import {getAdviceRelationSurfaceForms,getUniqueAdviceRelationByGrammarFeature,listAdviceRelationDefinitions} from "../../../relation-terminology";
-import {actionSlots} from "../action/certified-ports";
+import {actionSlots,primaryMeasured,measuredMemberPort,forwardMeasured} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import type {LocalNominal,Source} from "../action/terms";
-import {selectMaterial} from "./meaning";
+import {hardBoundaryPort} from "../program/terminal";
+import {accompanyMember,selectMaterial} from "./meaning";
 import type {GrammarFamily} from "../../family";
 
 type Kind="dietary"|"other";
@@ -77,12 +78,12 @@ function relationSource(id:string,rows:typeof rels){
 const governor=relationSource("material.accompaniment-governor",rels.filter(r=>r.relation===withRelation));
 const absent=relationSource("material.absent-accompaniment-governor",rels.filter(r=>r.relation!==withRelation));
 const instrumentGovernor=boundedPort<{},Mark>("material.instrument-governor",{});
-const qualifiedPP=boundedPort<{material:Kind;physical:boolean},Nominal>("material.accompaniment",{...shape,physical:oneOf(false,true)});
-const governed=boundedPort<{material:Kind},Nominal>("material.governed-substance",shape);
+const qualifiedPP=boundedPort<{material:Kind;physical:boolean},GovernedSubstance>("material.accompaniment",{...shape,physical:oneOf(false,true)});
+const sentencePP=boundedPort<{},GovernedSubstance>("material.detached-accompaniment",{});
 const medium=boundedPort<{material:Kind},Nominal>("material.located-substance",shape);
-function govern(h:Source,relation:AdviceRelation,n:Nominal):Nominal{
+function govern(h:Source,relation:AdviceRelation,n:Nominal):GovernedSubstance{
  const s=n.source,range={start:h.range.start,end:s.range.end};
- return {...n,governor:h,source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},argument:{...n.argument,relation}};
+ return {...n,governor:h,nounSource:s,source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},argument:{...n.argument,relation}};
 }
 const unfilled=is(slot(actionSlots,"selectedMaterial"),false);
 const both=[unfilled,isOneOf(slot(actionSlots,"material"),"governed","direct-or-governed")];
@@ -113,6 +114,12 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
   // accompaniment with no physical magnitude cannot supply or replace a
   // missing medicine quantity, even when it has a descriptive Amount.
   ...([false,true] as const).map(physical=>deriveUnary({id:physical?"material.measured-medium":"material.descriptive-accompaniment",input:qualifiedPP,out:physical?medium:governed,requires:[is(slot(qualifiedPP,"physical"),physical)],assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value})),
+  // In an elliptical continuation, a free PP after a stop belongs only to
+  // the preceding selected medication with an exposed right edge. A new
+  // predicate, negative, unknown noun or separate measured liquid is not one.
+  deriveBinary({id:"material.detached-governed-phrase",left:hardBoundaryPort,right:governed,out:sentencePP,assign:{},selectedInputs:"right",realize:(_f,_p,n)=>n.value}),
+  deriveBinary({id:"material.attached-elliptical-advice",left:primaryMeasured,right:sentencePP,out:measuredMemberPort,
+    leftRequires:[is(slot(primaryMeasured,"after"),true)],assign:{...forwardMeasured,after:literal(false)},selectedInputs:"both",realize:(_f,m,n)=>accompanyMember(m.value,n.value)}),
   // An unclassified original noun may name a vehicle, but only an actual
   // preparer can select this governed operand. It is never itself a drug.
   deriveBinary({id:"material.literal-preparation-vehicle",left:governor,right:unclassifiedWords,out:medium,assign:{material:literal("other")},selectedInputs:"both",

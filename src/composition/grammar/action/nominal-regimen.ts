@@ -1,5 +1,7 @@
 import {number as numericDailyFactor} from "../quantity/number-ports";
 import {timesFactor,originalFactors,countedScalar,statedScalar} from "../quantity/daily-factors";
+import {governedSubstance,type GovernedSubstance} from "../material/operand";
+import {accompanyMember} from "../material/meaning";
 import {medicationPresentationUnits} from "../../../unit-lexicon";
 import {overtCommandRegion} from "../coordination/overt-command";
 import {otherDays,relativeDayArm,outstandingDayRef,partition,type Arm,type Remaining} from "../coordination/weekday-contrast";
@@ -42,9 +44,9 @@ const physical=[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"visit
 // selected Place and Time slots close. A prescribed form or physical amount
 // with a visit can own an explicit non-route Site (e.g. hair); that Site,
 // like a course duration alone, cannot turn an arbitrary count into medicine.
-export type Noun={amount:LocalNominal;relativeDay?:Remaining;ellipsis?:{marker:ControlMarker;start:number};place?:Place;time?:TimeValue;need?:Indication};
-type Slots=Occupancy&{relative:boolean;need:boolean;fringe:boolean;formUnit:string|null;ocularPermit:boolean;form:"prescribed"|"route-only"|"unfilled";conjunctive:boolean;place:"none"|"target"|"route";siteIdentity:string|null;timeAuthority:"open-action"|"external-member";singularImmediate:boolean};
-const slots={...roleLayout,relative:flag,need:flag,fringe:flag,formUnit:selectedFormUnit,ocularPermit:flag,form:oneOf("prescribed","route-only","unfilled"),conjunctive:flag,place:oneOf("none","target","route"),siteIdentity,timeAuthority:oneOf("open-action","external-member"),singularImmediate:flag};
+export type Noun={amount:LocalNominal;accompaniment?:GovernedSubstance;relativeDay?:Remaining;ellipsis?:{marker:ControlMarker;start:number};place?:Place;time?:TimeValue;need?:Indication};
+type Slots=Occupancy&{accompaniment:boolean;relative:boolean;need:boolean;fringe:boolean;formUnit:string|null;ocularPermit:boolean;form:"prescribed"|"route-only"|"unfilled";conjunctive:boolean;place:"none"|"target"|"route";siteIdentity:string|null;timeAuthority:"open-action"|"external-member";singularImmediate:boolean};
+const slots={...roleLayout,accompaniment:flag,relative:flag,need:flag,fringe:flag,formUnit:selectedFormUnit,ocularPermit:flag,form:oneOf("prescribed","route-only","unfilled"),conjunctive:flag,place:oneOf("none","target","route"),siteIdentity,timeAuthority:oneOf("open-action","external-member"),singularImmediate:flag};
 export const nominal=boundedPort<Slots,Noun>("action.open-prescription-nominal",slots);
 /** Both daughters of an unmarked measured series must independently own
  * their actual stated amount and visit position; neither a bare amount
@@ -52,8 +54,8 @@ export const nominal=boundedPort<Slots,Noun>("action.open-prescription-nominal",
  * publish the same grammatical role without inventing a governing verb. */
 export const positionedAmount=boundedPort<{},CompositionMember>("coordinate.independently-positioned-amount",{});
 
-const forward=(f:typeof fromLeft)=>({...roleEquations(f),relative:f("relative"),need:f("need"),fringe:f("fringe"),formUnit:f("formUnit"),ocularPermit:f("ocularPermit"),form:f("form"),conjunctive:f("conjunctive"),place:f("place"),siteIdentity:f("siteIdentity"),timeAuthority:f("timeAuthority"),singularImmediate:f("singularImmediate")});
-const nounStart={...roleEquations(()=>literal(false)),relative:literal(false),need:literal(false),fringe:literal(false),place:literal("none"),siteIdentity:literal(null),timeAuthority:literal("external-member"),singularImmediate:literal(false)};
+const forward=(f:typeof fromLeft)=>({...roleEquations(f),accompaniment:f("accompaniment"),relative:f("relative"),need:f("need"),fringe:f("fringe"),formUnit:f("formUnit"),ocularPermit:f("ocularPermit"),form:f("form"),conjunctive:f("conjunctive"),place:f("place"),siteIdentity:f("siteIdentity"),timeAuthority:f("timeAuthority"),singularImmediate:f("singularImmediate")});
+const nounStart={...roleEquations(()=>literal(false)),accompaniment:literal(false),relative:literal(false),need:literal(false),fringe:literal(false),place:literal("none"),siteIdentity:literal(null),timeAuthority:literal("external-member"),singularImmediate:literal(false)};
 const quantityRole=(id:string,requires:typeof physical,form:"prescribed"|"route-only")=>deriveUnary({id:"quantity.prescription-nominal/"+id,input:bareMeasure,out:nominal,requires:[...physical,...requires],assign:{...nounStart,formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),form:literal(form),conjunctive:literal(false)},selectedInputs:"left",realize:(_f,n)=>({amount:n.value})});
 /** This is an unfilled NP, not an administration. Only the coordination
  * relation can supply its missing form from its immediately preceding
@@ -74,7 +76,12 @@ const select=(fronted:boolean)=>{
  deriveBinary({id:"action.place-fills-nominal",left:nominal,right:place,out:nominal,leftRequires:empty,excludes:ocular,
  assign,selectedInputs:"both",realize:(_f,n,s)=>({...n.value,place:s.value})});
 };
-function publish(n:Noun){const m=nominalAdministration(n.amount,n.place);return withSelectedIndication(n.time?realizeOwnedTime(m,n.time,n.amount.argument,"administration"):m,n.need);}
+
+function publish(n:Noun){
+ const m=nominalAdministration(n.amount,n.place),a=n.accompaniment;
+ const owned=a?accompanyMember(m,a):m;
+ return withSelectedIndication(n.time?realizeOwnedTime(owned,n.time,n.amount.argument,"administration"):owned,n.need);
+}
 /** A sourced lateral complement resolves only the missing Site. Keep the
  * other medication's actual amount, modifiers and administration address. */
 export function resolveNominalSite(n:Noun,place:LocalNominal,donor:CompositionMember){
@@ -149,6 +156,12 @@ export const nominalRegimens=[
  deriveUnary({id:"anatomy.nominal-unrouted-target",input:anatomicalPhrase,out:place,requires:[is(slot(anatomicalPhrase,"hint"),null)],
   assign:{siteIdentity:fromLeft("siteIdentity"),ocularPermit:fromLeft("ocularPermit"),role:literal("target")},selectedInputs:"left",realize:(_f,n)=>({source:n.value.source,site:n.value.site})}),
  select(false),select(true),
+ // The prescription still requires its own positive visit/route; WITH is a
+ // governed argument, not an implicit head or a licence for a bare quantity.
+ deriveBinary({id:"material.accompany-prescription-noun",left:nominal,right:governedSubstance,out:nominal,
+  leftRequires:[is(slot(nominal,"accompaniment"),false),isOneOf(slot(nominal,"form"),"prescribed","route-only")],
+  assign:{...forward(fromLeft),accompaniment:literal(true),fringe:literal(true)},selectedInputs:"both",
+  realize:(_f,n,pp)=>({...n.value,accompaniment:pp.value})}),
  // Local slots stay on the noun until it closes. The same registered
  // admissible Time union is used whether a Need or a Place separates them.
  deriveBinary({id:"action.scheduled-presentation-nominal",left:nominal,right:openPostposedTime,out:nominal,leftRequires:[emptyTime],
