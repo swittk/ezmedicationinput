@@ -66,6 +66,11 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  // already selected orthogonal slots. The ordinary disjoint relation licensed
  // these children, and each further nominal is of the same registered sort.
  const unionRoles=roleEquations(k=>finiteMeet(k,k,true,false));
+ const namedWeekday=boundedPort<{},TimeValue>("calendar.original-named-position",{});
+ const single=[is(slot(weekday,"single"),true)];
+ rules.push(deriveUnary({id:"calendar.bare-named-position",input:weekday,out:namedWeekday,requires:single,assign:{},selectedInputs:"left",realize:(_f,h)=>h.value}),
+  deriveBinary({id:"calendar.located-named-position",left:calendarGovernor,right:weekday,out:namedWeekday,rightRequires:single,
+   assign:{},selectedInputs:"both",realize:(_f,g,h)=>located(h.value,g.value,true)}));
  function spine(front:boolean){
    const name=front?"time.fronted-list":"time.list",scope={fromRegion:front?region.prefix:region.suffix};
    const tail=boundedPort<Axes,TimeList>(name+".operand",layout),group=boundedPort<Axes,TimeList>(name+".group",layout);
@@ -98,15 +103,25 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
      const head={...pos,range:{start:pos.range.start,end:m.value.time.range.end}};
      return {sort:"event",head,position:{start:n.start,end:m.end}};
     }}));
-   const single=[is(slot(weekday,"single"),true)],{series:week,assign:jointWeek}=adjacent("named-weekday","weekday",weekday,scope,
-    roleEquations(k=>literal(k==="calendar")),"unavailable",single);
-   // A genuine local weekday governor precedes the first actual name.
-   // When left anchored, it opens only that first member. When right
-   // anchored, the single governor wraps the already completed plural.
-   rules.push(front?deriveBinary({id:name+"-located-weekday-series",left:calendarGovernor,right:weekday,out:week,...scope,
-     rightRequires:single,assign:{plural:literal(false)},selectedInputs:"both",realize:(_f,g,h)=>({sort:"weekday",head:located(h.value,g.value,true),position:{start:g.start,end:h.end}})}):
-    deriveBinary({id:name+"-located-weekday-series",left:calendarGovernor,right:week,out:group,...scope,rightRequires:[is(slot(week,"plural"),true)],assign:jointWeek,
-     selectedInputs:"both",realize:(_f,g,s)=>({...s.value,head:located(s.value.head,g.value,true),position:{start:g.start,end:s.value.position.end}})}));
+   // The same named weekday can continue a list whose other members are
+   // explicitly coordinated. Only an original singleton name may supply the
+   // implicit seam. A whole interval, independent prescription, unrelated
+   // fitting clock or range cannot be promoted to a missing list connector.
+   const week=boundedPort<{distribute:boolean},TimeList>(name+".named-weekdays",{distribute:flag});
+   const weekGroup={...roleEquations(k=>literal(k==="calendar")),kind:literal("weekday"),cohort:literal("weekday"),daySelection:literal("unavailable")};
+   const unit=(h:import("../../kernel").Selected<TimeValue>,t?:TimeList):TimeList=>{
+    if(!t)return {sort:"weekday",head:h.value,position:{start:h.start,end:h.end}};
+    const a=front?t.head.range.end:h.value.range.end,b=front?h.value.range.start:t.head.range.start;
+    return {sort:"weekday",head:h.value,position:{start:h.start,end:h.end},next:t,marker:{kind:"and",implicit:true,listDelimiter:true,sourceRange:{start:a,end:b},key:[h.value,t.head]}};
+   };
+   rules.push(deriveUnary({id:name+"-named-weekday",input:namedWeekday,out:week,...scope,assign:{distribute:literal(false)},selectedInputs:"left",realize:(_f,h)=>unit(h)}),
+    deriveUnary({id:name+"-original-weekday-group",input:group,out:week,...scope,
+     requires:[is(slot(group,"kind"),"weekday"),...occupiedRoleNames.filter(k=>k!=="calendar").map(k=>is(slot(group,k),false))],
+     assign:{distribute:fromLeft("distribute")},selectedInputs:"left",realize:(_f,g)=>g.value}),
+    front?deriveBinary({id:name+"-adjacent-named-weekday",left:week,right:namedWeekday,out:group,...scope,
+      assign:{...weekGroup,distribute:fromLeft("distribute")},selectedInputs:"both",realize:(_f,g,h)=>unit(h,g.value)}):
+     deriveBinary({id:name+"-adjacent-named-weekday",left:namedWeekday,right:week,out:group,...scope,
+      assign:{...weekGroup,distribute:fromRight("distribute")},selectedInputs:"both",realize:(_f,h,g)=>unit(h,g.value)}));
    // A fronted civil selector may govern the entire subsequent list only
    // while all original positions still admit that same civil unit.
    if(front)for(const kind of ["weekday","event"] as const)rules.push(deriveBinary({id:kind==="weekday"?"calendar.fronted-week-list-head":"time.fronted-day-list-head",left:civilPeriodMultiplier,right:positionalTime,out:tail,...scope,
@@ -241,7 +256,7 @@ export function jointPositions(kind:PositionKind,list:TimeList,end?:TimeList,pos
  for(let n:TimeList|undefined=list;n&&n!==end;n=n.next){
    const t=kind==="event"||kind==="mixed-position"?position(n.head):n.head;last.end=t.range.end;for(const origin of t.origins)origins.push(origin);
    for(const d of t.daughters??[])daughters.push(d);for(const r of t.schedule.sourceRanges??[t.range])ranges.push(r);
-   if(n.next&&n.next!==end){hasLink=true;if(!n.marker?.listDelimiter)hasConjunct=true;}
+   if(n.next&&n.next!==end){hasLink=true;if(!n.marker?.listDelimiter||n.marker.implicit)hasConjunct=true;}
    if(n.marker&&n.next!==end)origins.push(n.marker);
    if(kind==="mixed-position")for(const x of t.schedule.timeOfDay??[])times.add(x);
    if(kind==="clock")for(const x of t.schedule.timeOfDay!)times.add(x);

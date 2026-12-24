@@ -5,7 +5,10 @@ function wires(raw:string,locale:string){const p=parseSig(raw,{locale});return [
 it.each([
  ["Take 1 tablet at 08:00 on Monday Wednesday Friday.","en"],
  ["On Monday Wednesday Friday take 1 tablet at 08:00.","en"],
- ["รับประทาน 1 เม็ด เวลา 08:00 วันจันทร์ พุธ ศุกร์","th"]
+ ["รับประทาน 1 เม็ด เวลา 08:00 วันจันทร์ พุธ ศุกร์","th"],
+ ["Take 1 tablet at 08:00 on Mondays Wednesdays and Fridays.","en"],
+ ["On Monday Wednesday and Friday take 1 tablet at 08:00.","en"],
+ ["รับประทาน 1 เม็ด เวลา 08:00 วันจันทร์ พุธ และศุกร์","th"]
 ])("a registered scalar weekday series can share one original local locative: %s",(raw,locale)=>{
  const check=(w:ReturnType<typeof wires>[number])=>{const members=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(members.map(m=>m.schedule?.recurrence?.dayOfWeek)).toEqual([["mon","wed","fri"]]);
  expect(nextDueDosesDetailed(w,{...opts,limit:3}).map(d=>[d.time.slice(8,16),d.administration.amounts?.[0].quantity.value])).toEqual([["04T08:00",1],["06T08:00",1],["08T08:00",1]]);
@@ -14,6 +17,7 @@ it.each([
 });
 it.each([
  ["Take 1 tablet at 08:00 and 20:00 on Monday Tuesday.",[["mon","tue"]],[1],4],
+ ["Take 1 tablet on Mondays Wednesdays and Fridays, and 2 tablets on Saturdays.",[["mon","wed","fri"],["sat"]],[1,2],5],
  ["Take 1 tablet Monday Wednesday Friday and 2 tablets Tuesday Thursday.",[["mon","wed","fri"],["tue","thu"]],[1,2],7]
 ] as const)("distinct clock and dose constituents are not flattened into the weekday list: %s",(raw,calendars,amounts,total)=>{
  const check=(w:ReturnType<typeof wires>[number])=>{const a=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
@@ -25,4 +29,12 @@ it("an overt disjunction is never converted into mandatory adjacent weekdays",()
   const a=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(a.map(m=>m.schedule?.recurrence?.dayOfWeek)).toEqual([["mon"],["wed","fri"]]);expect(new Set(a.map(m=>m.choice?.branchId)).size).toBe(2);
   expect(()=>calculateTotalUnits({...opts,dosage:w})).toThrow();
  }
+});
+it.each([["Take 1 tablet on Monday Wednesday or Friday and Sunday.","en"],["Monday Wednesday or Friday and Sunday take 1 tablet.","en"]])("an original unmarked seam can share OR without swallowing the explicit AND: %s",(raw,locale)=>{
+ const check=(w:ReturnType<typeof wires>[number])=>{const members=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+  expect(members.map(m=>m.schedule?.recurrence?.dayOfWeek)).toEqual([["mon"],["wed"],["fri","sun"]]);
+  expect(new Set(members.map(m=>m.choice?.groupId)).size).toBe(1);expect(new Set(members.map(m=>m.choice?.branchId)).size).toBe(3);
+  for(const [i,m] of members.entries()){const c=m.choice!;expect(calculateTotalUnits({...opts,dosage:w,alternativeChoices:{[c.groupId]:c.branchId}}).totalUnits).toBe(i===2?2:1);}
+ };
+ for(const w of wires(raw,locale)){check(w);for(const l of ["en","th"])for(const d of wires(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l))check(d);}
 });
