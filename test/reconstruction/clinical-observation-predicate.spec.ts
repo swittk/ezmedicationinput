@@ -69,3 +69,16 @@ it("does not extrapolate a replacement measurement provider from a single lucky 
   expect(r.some(m=>m.predicate?.kind==="measurement")).toBe(false);
  }finally{registerAdviceLocaleAdapter(stock);}
 });
+
+it("a time series is not a spot measurement, an administration interval or a treatment stop",()=>{
+ for(const phrase of ["during 2 days","over the last 2 days"]){
+  for(const input of inputs("Give 5 mL every 6 hours if temperature is over 38 C "+phrase+". Take 2 tablets at noon.")){
+   const rows=importCanonicalCourse(input).stages.flatMap(x=>x.administrations).filter(m=>m.amounts?.length);
+   expect(rows.map(r=>r.amounts[0].quantity.value)).toEqual([5,2]);
+   const [observed,other]=rows;expect(observed.predicate).toMatchObject({kind:"text",text:expect.stringContaining(phrase)});
+   expect(evaluateMedicationCondition(observed.predicate!,{temperature:39})).toBeUndefined();
+   expect(observed.schedule?.recurrence).toMatchObject({period:6,periodUnit:"h"});expect(observed.schedule?.recurrence?.courseLength).toBeUndefined();
+   expect(other.predicate).toBeUndefined();expect(nextDueDoses(input,{...base,limit:2,evaluateCondition:()=>false}).map(d=>d.slice(11,16))).toEqual(["12:00","12:00"]);
+  }
+ }
+});
