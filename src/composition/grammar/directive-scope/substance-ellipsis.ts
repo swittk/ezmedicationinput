@@ -5,11 +5,11 @@ import {registerIntrinsicActionDirective} from "../../../hpsg/action-binding";
 import {boundedPort,declaredLexical,deriveBinary,lexRead,lexicalVocabulary,literal,slot,tokenText} from "../../bounded";
 import {is,requiresComplement} from "../../kernel";
 import type {Token} from "../../../parser-state";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Source,LocalNominal} from "../action/terms";
 import {substanceOperand} from "../material/operand";
 import {originalSigned,type SignedAction} from "./signed-result";
-const rows=negativeNominalLeadForms.map(s=>lexInput(s).map(t=>t.lower)),table=lexicalVocabulary(rows,r=>r,tokenText<Token>("canonical","lower"));
+const rows=negativeNominalLeadForms.map(s=>lexVocabulary(s).map(t=>t.lower)),table=lexicalVocabulary(rows,r=>r,tokenText<Token>("canonical","lower"));
 const lead=requiresComplement(boundedPort<{},Source>("directive-scope.original-nominal-negative",{},declaredLexical(table,{},lexRead("source"),{source:"occurrence"})));
 // This construction supplies the omitted INGEST predicate. Its original
 // object is the substance; it never supplies a measured drug or dose target.

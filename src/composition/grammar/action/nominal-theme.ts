@@ -7,7 +7,7 @@ import {literalSpelling} from "../../lexical-spelling";
 import {is} from "../../kernel";
 import {MEDICATION_OBJECT_MODIFIERS} from "../../../hpsg/lexical-classes";
 import {fromLeft,fromRight,oneOf} from "../../bounded";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import type {Source,LocalNominal} from "./terms";
 import {actionSlots,valenceHead} from "./certified-ports";
@@ -19,7 +19,7 @@ const roles=oneOf("product","medication-dose");
 type MedicationNoun=LocalNominal&{readonly definition:MedicationInstructionConceptDefinition};
 type Facet={concept:"product"|"medication-dose"};
 export const medicationNominal=boundedPort<Facet,MedicationNoun>("action.product-noun-phrase",{concept:roles});
-const modifiers=[...MEDICATION_OBJECT_MODIFIERS].map(s=>({words:lexInput(s).map(t=>t.lower)}));
+const modifiers=[...MEDICATION_OBJECT_MODIFIERS].map(s=>({words:lexVocabulary(s).map(t=>t.lower)}));
 const mt=lexicalVocabulary<typeof modifiers[number],Token>(modifiers,r=>r.words,tokenText<Token>("lower"));
 const sameDrug=boundedPort<{},Source>("nominal.original-medication-anaphor",{},declaredLexical(mt,{},lexRead("source"),{source:"occurrence"}));
 /** A selected original drug noun is a Theme, not an Amount, an unrelated
@@ -28,7 +28,7 @@ export function medicationTheme(options?:ParseOptions){
  const rows:{surface:string;words:string[];definition:MedicationInstructionConceptDefinition}[]=[];
  for(const {surface,definition} of originalInstructionConceptForms(options)){
    if(!(definition.role===R.Theme&&definition.code==="product" || definition.role===R.Object&&definition.code==="medication-dose"))continue;
-   const tokens=lexInput(surface);if(tokens.length)rows.push({surface,definition,words:tokens.map(t=>t.lower)});}
+   const tokens=lexVocabulary(surface);if(tokens.length)rows.push({surface,definition,words:tokens.map(t=>t.lower)});}
  const table=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.words,tokenText<Token>("lower"));
  const noun=boundedPort<Facet,MedicationNoun>("action.original-product-noun",{concept:roles},declaredLexical<typeof table,Facet,Source,MedicationNoun>(table,{concept:lexRead("row","definition","code")},
   {realize:({match,source})=>({source,definition:match.row.definition,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range}})},

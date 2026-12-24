@@ -16,7 +16,7 @@ import { selectedSymptomDefinition, symptomVocabularySurfaces } from "../../../s
 import {coordinatedPredicates} from "../finding/coordination";
 import {registeredGuardHeads} from "./guard-source";
 
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {LexToken} from "../../../lexer/token-types";
 import type {ParseOptions,SymptomDefinition} from "../../../types";
 import {boundedPort,declaredLexical,lexRead,lexicalVocabulary,tokenText,oneOf,literal,deriveUnary,deriveBinary,fromLeft,fromRight} from "../../bounded";
@@ -63,7 +63,7 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
   type Entry={tokens:string[];surface:string;definition:SymptomDefinition;known:boolean;state?:Extract<MedicationCondition,{kind:"state"}>};
   const entries:Entry[]=[];
   for(const key of keys){
-    const tokens=lexInput(key).map(t=>t.lower);
+    const tokens=lexVocabulary(key).map(t=>t.lower);
     const match=selectedSymptomDefinition(key,catalog?.symptomMap,catalog?.prnReasonMap);
     const definition=match?.definition;
     if(!tokens.length || !tokens.every(t=>!!t) || !definition)continue;

@@ -6,7 +6,7 @@ import {bindSelectedQuantity} from "../action/quantity";
 import type {CourseLanguage} from "../../../localization";
 import {getRegisteredSigLocalizations} from "../../../localization-registry";
 import {bareInstructionActionVocabulary} from "../../../instruction-action-terminology";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import {hardBoundaryPort} from "../program/terminal";
 import {keyParts} from "../../domain";
 import type {ClinicalAction} from "../action/terms";
@@ -30,7 +30,7 @@ import {doseUnit,runtimeOf} from "./meaning";
 
 type Empty=Record<never,never>;
 function word(id:string,surfaces:readonly string[]){
- const table=lexicalVocabulary<string,Token>([...new Set(surfaces.filter(Boolean))],w=>lexInput(w.trim()).map(t=>t.lower),tokenText<Token>("lower"));
+ const table=lexicalVocabulary<string,Token>([...new Set(surfaces.filter(Boolean))],w=>lexVocabulary(w.trim()).map(t=>t.lower),tokenText<Token>("lower"));
  return boundedPort<Empty,Source>(id,{},declaredLexical(table,{},lexRead("source"),{source:"occurrence"}));
 }
 const inWord=word("dimensional.in",getAdviceRelationSurfaceForms(AdviceRelation.In));

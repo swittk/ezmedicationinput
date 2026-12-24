@@ -2,7 +2,7 @@ import {boundedPort,deriveBinary,deriveUnary,disjointUnion,fromLeft,fromRight,li
 import {is,type Port,type Grammar} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {TreatmentCycleLexicon} from "../../../lexer/locale";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {ParseOptions} from "../../../types";
 import type {Token} from "../../../parser-state";
 import {resolveMedicationInstructionConcept,medicationInstructionConceptCodings} from "../../../instruction-concept-terminology";
@@ -45,7 +45,7 @@ export function namedCycleFeatures(lex:TreatmentCycleLexicon,options:ParseOption
   const c=medicationInstructionConceptCodings(concept)[0];if(!c)continue;
   const tag=(s:string)=>"cycle."+s+"/"+id;
   const frame=words(tag("governed-domain"),(lex.domainFrames??[]).filter(f=>f.concept===id).map(f=>f.words));
-  const noun=words(tag("domain-noun"),[...new Set([...(concept.aliases??[]),concept.display])].map(s=>lexInput(s,options).map(t=>t.lower)));
+  const noun=words(tag("domain-noun"),[...new Set([...(concept.aliases??[]),concept.display])].map(s=>lexVocabulary(s,options).map(t=>t.lower)));
   const denom=boundedPort<{},Frame>(tag("denominator"),{}),seed=boundedPort<Present,Selection>(tag("named-field"),{ordinal:flag,ceiling:flag}),
    facts=boundedPort<Present,Selection>(tag("named-fields"),{ordinal:flag,ceiling:flag});
   lexicalPorts.push(frame,noun);

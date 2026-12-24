@@ -1,4 +1,4 @@
-import { THAI_LEXEME_ALIASES, DECLARATIVE_THAI_CANONICAL } from "./th-lexical-tables";
+import { THAI_LEXEME_ALIASES, DECLARATIVE_THAI_CANONICAL } from "#stock/thai";
 import { getRelationLocalePhrases, resolveActionRelationSurface } from "../../relation-terminology";
 import type { ParseOptions } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";

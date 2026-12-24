@@ -1,3 +1,4 @@
+import type {LocalePhrase, DeclarativeTerminologySource} from "./th-lexical-tables";
 import instructionActionSource from "../../instruction-action-terminology.json";
 import {
   THAI_LEXEME_ALIASES,
@@ -9,10 +10,8 @@ import {
   DECLARATIVE_LOCALE_PHRASES,
   KNOWN_THAI_DOMAIN_TERMS,
   THAI_EVENT_NOMINAL_PREFIXES,
-  type LocalePhrase,
-  type DeclarativeTerminologySource,
   DOSE_UNIT_CANONICALS
-} from "./th-lexical-tables";
+} from "#stock/thai";
 import { lookupThaiLocaleLexeme } from "./th-lexeme-lookup";
 import { scanSurfaceTokens, mergeLexicalSourceSpan as mergeSourceSpan } from "../surface";
 import { compactClockLink, englishCompactClockLexeme, englishRelationPhraseAt } from "./en";

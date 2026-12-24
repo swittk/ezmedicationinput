@@ -2,7 +2,7 @@ import {measurementComparisonSuffix} from "../../../measurement-wording";
 import {measurementComparisons,measurementUnitForms,type Measurement} from "../../../comparison-vocabulary";
 import {registeredMeasurementNames,type MedicationConditionLexicalFeatures} from "../../../medication-condition";
 import {hasStockObservationSyntax} from "../../../advice-locale-adapter";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole} from "../../../types";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,literal,lexRead,tokenText,lexicalVocabulary,slot} from "../../bounded";
@@ -27,7 +27,7 @@ function sourceTable<R extends Row>(rows:readonly R[],locale:string){
  for(const row of rows){
    const seen=new Set<string>();
    for(const f of row.style==="joined"?[row.surface,row.surface.replace(/ /g,"")]:[row.surface]){
-     const tokens=lexInput(f,{locale}).map(t=>t.lower),key=JSON.stringify(tokens);
+     const tokens=lexVocabulary(f,{locale}).map(t=>t.lower),key=JSON.stringify(tokens);
      if(tokens.length&&!seen.has(key)){seen.add(key);r.push({row,surface:row.surface,tokens,mode:row.style==="joined"?"optional-whitespace":"fold-whitespace"});}
    }
  }

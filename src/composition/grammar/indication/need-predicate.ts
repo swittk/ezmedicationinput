@@ -3,7 +3,7 @@ import type {Port} from "../../kernel";
 import {is} from "../../kernel";
 import {boundedPort,declaredLexical,deriveBinary,original,fromLeft,fromRight,lexRead,slot,lexicalVocabulary,tokenText,literal} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole as Role,AdviceRelation,type AdviceArgument,type ParseOptions,type MedicationInstructionConceptDefinition} from "../../../types";
 import type {Source} from "../action/terms";
@@ -19,7 +19,7 @@ export function conditionalNeed(lead:Port<LeadFacet,Lead>,o?:ParseOptions):Gramm
  const rows:{surface:string;tokens:string[];definition:MedicationInstructionConceptDefinition}[]=[];
  for(const {surface,definition} of originalInstructionConceptForms(o)){
    if(definition.role!==Role.Condition||definition.code!=="needed"||resolveSymptomDefinition(surface,o?.prnReasonMap,o?.symptomMap))continue;
-   const tokens=lexInput(surface,{locale:o?.locale}).map(t=>t.lower);if(tokens.length)rows.push({surface,tokens,definition});
+   const tokens=lexVocabulary(surface,{locale:o?.locale}).map(t=>t.lower);if(tokens.length)rows.push({surface,tokens,definition});
  }
  const t=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.tokens,tokenText<Token>("lower"));
  type Needed={source:Source;argument:AdviceArgument};

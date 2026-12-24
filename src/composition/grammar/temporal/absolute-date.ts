@@ -8,7 +8,7 @@ import type {Source} from "../action/terms";
 import type {TimingAtom} from "./intersection";
 import {timeSlots,type TimeValue} from "./values";
 import {calendarDateSchedule} from "../../../hpsg/calendar-date-feature";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import {temporalDateRelations,calendarDateLexicon} from "../../../hpsg/lexical-classes.json";
 import {dateLexicalFeatures} from "../../../date-interpretation";
 import type {MedicationDateRelation as Rel,resolveOriginalDateLiteral} from "../../../date-interpretation";
@@ -53,7 +53,7 @@ function originalHeads(locale:string){
  // Regex-only custom lookaround/backreference inventories are not guessed.
  // Caller-supplied custom calendar meanings still use the original date resolver.
  const lexicon=dateLexicalFeatures(locale);
- function add(rel:Rel,spelling:string){const words=lexInput(spelling,{locale}).map(t=>t.lower);
+ function add(rel:Rel,spelling:string){const words=lexVocabulary(spelling,{locale}).map(t=>t.lower);
   if(words.length)rows.push({rel,kind:rel==="event"?"date-event":rel.startsWith("start")?"date-start":"date-end",spelling,words});}
  if(lexicon.governors){for(const {surface,relation} of lexicon.governors)add(relation,surface);}
  else for(const [rel,p]of lexicon.headPatterns){if(STOCK.has(p))for(const spelling of forms(p))add(rel,spelling);}

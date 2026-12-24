@@ -1,7 +1,7 @@
 import {lexicalVocabulary,tokenText} from "../../bounded";
 import {DEFAULT_ROUTE_SYNONYMS,ROUTE_TEXT} from "../../../maps";
 import {ROUTE_TERMS} from "../../../locales/route-terms";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {LexToken} from "../../../lexer/token-types";
 import type {ParseOptions,RouteCode} from "../../../types";
 type Entry={readonly words:readonly string[];readonly code:RouteCode;readonly text:string};
@@ -20,7 +20,7 @@ for(const locale of Object.keys(ROUTE_TERMS) as (keyof typeof ROUTE_TERMS)[]){
 export function routeVocabulary(map?:ParseOptions["routeMap"]){
  const rows:Entry[]=[],seen=new Set<string>();
  const add=(surface:string,code:RouteCode,text:string,single:boolean)=>{
-  const words=lexInput(surface).map(t=>t.lower);if(!words.length||words.length===1&&!single)return;
+  const words=lexVocabulary(surface).map(t=>t.lower);if(!words.length||words.length===1&&!single)return;
   const key=JSON.stringify([code,...words]);if(!seen.has(key)){seen.add(key);rows.push({words,code,text});}
  };
  const configured=new Map<string,RouteCode>();if(map)for(const name of Object.keys(map))configured.set(name.toLowerCase(),map[name]);

@@ -4,7 +4,7 @@ import {boundedPort,declaredLexical,deriveUnary,lexicalVocabulary,lexRead,tokenT
 import {literalSpelling} from "../../lexical-spelling";
 import type {LexicalFields} from "../../lexical-equations";
 import {ACTION_WORD_SEPARATORS,bareInstructionActionVocabulary,instructionActivityVocabulary,isMedicationInstructionActivityOnlyAlias,configuredInstructionActionSurfaces} from "../../../instruction-action-terminology";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import type {MedicationInstructionActionDefinition,ParseOptions} from "../../../types";
 import {headLayout,lexicalMeasuredHead,type HeadFacet} from "./certified-ports";
@@ -42,7 +42,7 @@ export function actionHeadVocabulary(options?:ParseOptions) {
  const catalog=options?.instructionActionMap?{instructionActionMap:options.instructionActionMap}:undefined;
  function add(row:OriginalRow,dependentRoute=false){
 
-  const tokens=lexInput(row.surface,catalog);if(!tokens.length)return;
+  const tokens=lexVocabulary(row.surface,catalog);if(!tokens.length)return;
   const base=intrinsicRow(row,tokens),intrinsic=dependentRoute?{...base,use:"route-dependent" as const}:base,words=tokens.map(t=>t.lower);
   if(row.activityForm&&!intrinsic.verbalActivity)return;
   if(words.every(Boolean))authored.push({...row,words,intrinsic,preference:"0:"+row.definition.code});

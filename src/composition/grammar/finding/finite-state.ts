@@ -1,6 +1,6 @@
 import {registeredStateSurfaces,type StateSurface,type FindingWording} from "../../../condition-state-vocabulary";
 import type {MedicationConditionLexicalFeatures} from "../../../medication-condition";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import type {Source} from "../action/terms";
 import type {GrammarFamily} from "../../family";
@@ -28,7 +28,7 @@ function predication(form:Form,n:Finding,before:boolean):Finding{
  * Full wording/frames are realized after selection; only the daughter's
  * genuine clinical concept and owner are needed to determine applicability. */
 export function registeredFindingForms(locale:string,forms:readonly StateSurface[],id="locale."+locale+".finding-state-form"):GrammarFamily{
- const rows=forms.map(row=>({...row,tokens:lexInput(row.surface,{locale}).map(t=>t.lower),
+ const rows=forms.map(row=>({...row,tokens:lexVocabulary(row.surface,{locale}).map(t=>t.lower),
     precedingGap:row.direction==="after"&&row.requiredGap,followingGap:row.direction==="before"&&row.requiredGap})).filter(r=>r.tokens.length);
  const t=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.tokens,tokenText<Token>("lower"));
  const affix=boundedPort<Side,Form>(id,{side:sides},

@@ -1,4 +1,4 @@
-import { stockSymptoms } from "./stock-symptom-data";
+import { stockSymptoms } from "#stock/symptoms";
 export type { SymptomDictionaryEntry } from "./stock-symptom-data";
 import { FhirCoding, SymptomDefinition, PrnReasonLookupRequest, PrnReasonSelection } from "./types";
 import { normalizeLoosePhraseKey } from "./utils/text";

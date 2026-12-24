@@ -1,6 +1,6 @@
 import {boundedPort,lexicalVocabulary,declaredLexical,tokenText,lexRead} from "../../bounded";
 import {BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N,BODY_SITE_POSTPOSITIVE_MODIFIERS,BODY_SITE_ATTRIBUTIVE_MODIFIERS} from "../../../hpsg/lexical-classes";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import {argumentPresentation,type PresentationArgument} from "../../../hpsg/argument-presentation";
 import type {NominalSiteWording} from "../../../body-site-nominal-wording";
 import type {Token} from "../../../parser-state";
@@ -9,7 +9,7 @@ const rows:{words:string[];lemma:string}[]=[];
 for(const lemma of BODY_SITE_POSTPOSITIVE_MODIFIERS){
  const aliases=BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[lemma]??{};
  for(const surface of [lemma,...Object.keys(aliases).map(k=>aliases[k])]){
-  const words=lexInput(surface).map(t=>t.lower);if(words.length)rows.push({lemma,words});
+  const words=lexVocabulary(surface).map(t=>t.lower);if(words.length)rows.push({lemma,words});
  }
 }
 const table=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.words,tokenText<Token>("lower"));

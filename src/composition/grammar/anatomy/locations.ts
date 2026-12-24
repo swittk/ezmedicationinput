@@ -1,7 +1,7 @@
 import {boundedPort,declaredLexical,lexRead,lexicalVocabulary,oneOf,tokenText} from "../../bounded";
 import {requiresComplement} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import {listBodySiteRelationDefinitions,listAdviceRelationDefinitions,resolveActionRelationSurfaceCandidates,type BodySiteRelationDefinition} from "../../../relation-terminology";
 import type {Token} from "../../../parser-state";
 import {AdviceRelation} from "../../../types";
@@ -21,7 +21,7 @@ for(const d of listBodySiteRelationDefinitions())if(d.locative){
 }
 function add(surface:string,g:AdviceRelation){let set=governors.get(surface);if(!set)governors.set(surface,set=new Set());set.add(g);}
 for(const d of listAdviceRelationDefinitions())if(d.semanticClass==="locative"){
- const spelling=(s:string)=>{const tokens=lexInput(s);if(resolveActionRelationSurfaceCandidates(s).indexOf(d.relation)>=0||(tokens.length===1&&tokens[0].canonical===d.relation))add(s,d.relation);};
+ const spelling=(s:string)=>{const tokens=lexVocabulary(s);if(resolveActionRelationSurfaceCandidates(s).indexOf(d.relation)>=0||(tokens.length===1&&tokens[0].canonical===d.relation))add(s,d.relation);};
  for(const s of d.actionSurfaces)spelling(s);
  for(const lang of Object.keys(d.realization)){const s=d.realization[lang];if(s)spelling(s);}
  for(const lang in d.localeLexemes)for(const x of d.localeLexemes[lang]??[])if(!x.onlyBefore?.length)spelling(x.surface);
@@ -29,7 +29,7 @@ for(const d of listAdviceRelationDefinitions())if(d.semanticClass==="locative"){
 for(const [s,ds] of spatial)if(ds.some(d=>d.canonical==="inside"))add(s,AdviceRelation.In);
 const rows:Row[]=[];
 for(const surface of new Set([...spatial.keys(),...governors.keys()])){
- const words=lexInput(surface).map(t=>t.lower);if(!words.length)continue;
+ const words=lexVocabulary(surface).map(t=>t.lower);if(!words.length)continue;
  const gs=governors.get(surface),ds=spatial.get(surface);
  if(gs)for(const governor of gs){
   const use=governor===AdviceRelation.In||governor===AdviceRelation.Into?"interior":"exterior";

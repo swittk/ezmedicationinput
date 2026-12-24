@@ -36,7 +36,14 @@ function imports(filename,source) {
 }
 export function auditCompositionBoundary(cwd) {
   const edges=new Map(),missing=new Set(),violations=[];
+  const pkgFile=path.join(cwd,"package.json");
+  const localImports=fs.existsSync(pkgFile)?JSON.parse(fs.readFileSync(pkgFile,"utf8")).imports??{}:{};
   function resolve(from,spec){
+    if(spec.startsWith("#")){
+      const entry=localImports[spec],target=typeof entry==="string"?entry:entry?.default;
+      if(!target?.startsWith("./")){missing.add(from+" -> "+spec);return;}
+      return resolve("package.json",target);
+    }
     if(!spec.startsWith('.'))return;
     const base=path.normalize(path.join(path.dirname(from),spec));
     for(const f of [base,base+'.ts',base+'.js',base+'.json',path.join(base,'index.ts'),base.replace(/\.js$/,'.ts')])

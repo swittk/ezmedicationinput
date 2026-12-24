@@ -13,7 +13,7 @@ import {literalSpelling} from "../../lexical-spelling";
 import {DEFAULT_BODY_SITE_SNOMED,DEFAULT_UNIT_BY_ROUTE} from "../../../maps";
 import {bodySiteCodingTargetCount} from "../../../body-site-selection";
 import {lookupBodySiteDefinition,registeredBodySiteSurfaces,resolveBodySiteLexemeMeaning,routeHintFromAnatomy} from "../../../body-site-grammar";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {type ParseOptions,type RouteCode} from "../../../types";
 import {registeredRoute,flag,siteIdentity} from "../action/certified-ports";
@@ -53,7 +53,7 @@ export function siteSourceFamily(options?:ParseOptions){
   // deliberately uncoded anatomical landmarks. It need not itself be English.
   const meaning=resolveBodySiteLexemeMeaning(canonical,map,context,true)??(registered?.text&&registered.text!==canonical?resolveBodySiteLexemeMeaning(registered.text,map,context,true):undefined);
   if(!meaning?.definition)return;
-  const words=lexInput(surface).map(t=>t.lower);if(!words.length)return;
+  const words=lexVocabulary(surface).map(t=>t.lower);if(!words.length)return;
   const hint=abbreviation??anatomicalRoute({routeHint:routeHintFromAnatomy(meaning.definition,meaning.resolutionCanonical),spatialRelation:meaning.spatialRelation})??null;
   const interiorHint=meaning.definition.internalRouteHint??hint;
   const coding=meaning.coding,targetCount=meaning.definition.administrationTargetCount;

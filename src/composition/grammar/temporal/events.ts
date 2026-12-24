@@ -6,7 +6,7 @@ import type {GrammarFamily} from "../../family";
 import type {Token} from "../../../parser-state";
 import {EN_EVENT_POSITION_TERMS,TH_EVENT_POSITION_TERMS} from "../../../locales/event-terms";
 import {getAdviceRelationSurfaceForms} from "../../../relation-terminology";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import {EVENT_TIMING_TOKENS} from "../../../maps";
 import {FIXED_EVENT_PHRASES,MEAL_RELATION_BY_TOKEN,SLEEP_EVENT_ALIASES,WAKE_EVENT_ALIASES,
  MEAL_TIMING_BY_RELATION,mealTimingForRelation,INSTRUCTION_NOMINAL_ARTICLES,EVENT_PREPOSITIONS,CLOCK_LEAD_TOKENS,eventTimingForRelation} from "../../../hpsg/lexical-classes";
@@ -57,7 +57,7 @@ for(const w of WAKE_EVENT_ALIASES)nominal([w],EVENT_TIMING_TOKENS[w]);
 // governor relation. The whole rendered label never becomes a sentence parser.
 // A role-bearing term ("after sleep") stays selected by After, not a bare Sleep.
 for(const table of [EN_EVENT_POSITION_TERMS,TH_EVENT_POSITION_TERMS])for(const code of Object.keys(table) as EventTiming[]){
- const words=lexInput(table[code]!).map(t=>t.canonical??t.lower);
+ const words=lexVocabulary(table[code]!).map(t=>t.canonical??t.lower);
  if(!words.length)continue;
  const rel=MEAL_RELATION_BY_TOKEN.get(words[0]);let start=0;
  if(rel||EVENT_PREPOSITIONS.has(words[0])||CLOCK_LEAD_TOKENS.has(words[0]))start++;

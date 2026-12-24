@@ -1,7 +1,7 @@
 import {finiteConditionGuardSurfaces} from "../../../advice-locale-adapter";
 import {getInstructionActionLocaleAdapter} from "../../../instruction-locale-providers";
 import {medicationConditionLexicalFeatures} from "../../../medication-condition";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {LexToken} from "../../../lexer/token-types";
 import {AdviceRelation} from "../../../types";
 import {boundedPort,declaredLexical,lexRead,oneOf,lexicalVocabulary,tokenText} from "../../bounded";
@@ -15,7 +15,7 @@ function vocabulary<T>(rows:readonly T[],surfaces:(r:T)=>readonly string[],local
  for(const row of rows){
    const keys=new Set<string>();
    for(const text of surfaces(row)){
-     const words=lexInput(text,{locale}).map(t=>t.lower),key=JSON.stringify(words);
+     const words=lexVocabulary(text,{locale}).map(t=>t.lower),key=JSON.stringify(words);
      if(!words.length||keys.has(key))continue;
      keys.add(key);entries.push({row,words});
    }

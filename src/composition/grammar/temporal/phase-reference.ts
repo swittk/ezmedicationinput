@@ -8,7 +8,7 @@ import type {CompositionProgram,ControlMarker} from "../../domain";
 import type {Source} from "../action/terms";
 import {connectivePort} from "../program/markers";
 import {hardBoundaryPort,courseBody,positiveLocalTerm} from "../program/completion";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import {resolveCourseLanguage} from "../../../localization-registry";
 import type {ParseOptions} from "../../../types";
 import type {Token} from "../../../parser-state";
@@ -34,7 +34,7 @@ function qualified(m:ControlMarker,r:Transition):Transition{
 function originalReferences(options?:ParseOptions){
  const words=resolveCourseLanguage(options?.locale??"en",options?.i18n),rows:Row[]=[];
  function entry(anchor:PhaseOrigin,form:string|undefined){if(!form)return;
-  for(const heading of [false,true]){const spelling=form.trim()+(heading?":":""),parts=lexInput(spelling,options).map(t=>t.lower);
+  for(const heading of [false,true]){const spelling=form.trim()+(heading?":":""),parts=lexVocabulary(spelling,options).map(t=>t.lower);
    if(parts.length&&!rows.some(r=>r.anchor===anchor&&r.spelling===spelling))rows.push({anchor,heading,spelling,parts});}}
  entry("treatment-start",words.treatmentStart);entry("previous-phase-end",words.afterPreviousPhase);
  entry("previous-phase-end",words.previousPhaseEnd);entry("previous-phase-next-day",words.nextDayAfterPreviousPhase);
@@ -48,7 +48,7 @@ const from=boundedPort<{},Source>("phase.from-governor",{},declaredLexical(fromW
 type Closing={readonly spelling:string;readonly parts:readonly string[];readonly heading:boolean;readonly needsStart:boolean};
 const endings:Closing[]=[];
 for(const m of OPEN_ENDED_MARKERS)for(const words of new Set([m.parts.join(" "),m.parts.join("")]))for(const heading of [false,true]){
- const spelling=words+(heading?":":""),parts=lexInput(spelling,{}).map(t=>t.lower);
+ const spelling=words+(heading?":":""),parts=lexVocabulary(spelling,{}).map(t=>t.lower);
  if(parts.length&&!endings.some(row=>row.spelling===spelling))endings.push({spelling,parts,heading,needsStart:m.requiresStartRelation===true});
 }
 const openEndedVocabulary=lexicalVocabulary(endings,r=>r.parts,tokenText<Token>("lower"));

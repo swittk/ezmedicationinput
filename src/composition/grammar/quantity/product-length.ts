@@ -1,7 +1,7 @@
 import {boundedPort,declaredLexical,lexicalVocabulary,tokenText} from "../../bounded";
 import {literalSpelling} from "../../lexical-spelling";
 import {COMPOUND_DOSE_UNITS,INSTRUCTION_QUANTITY_UNIT_LABELS} from "../../../hpsg/lexical-classes";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import type {ParseOptions} from "../../../types";
 import type {Source} from "../action/terms";
@@ -13,7 +13,7 @@ export function contextualLengthWord(config:ParseOptions["unitMap"]){
  const rows:{surface:string;words:string[];unit:string}[]=[],seen=new Set<string>();
  const add=(surface:string,unit:string)=>{
   const key=surface.toLowerCase();if(!key||seen.has(key)||config?.[key]&&config[key]!==unit)return;
-  seen.add(key);const words=lexInput(surface).map(x=>x.lower);if(words.length)rows.push({surface,words,unit});
+  seen.add(key);const words=lexVocabulary(surface).map(x=>x.lower);if(words.length)rows.push({surface,words,unit});
  };
  for(const row of COMPOUND_DOSE_UNITS)if(row.requiresProductContext&&!row.tails.length){
   add(row.head,row.unit);

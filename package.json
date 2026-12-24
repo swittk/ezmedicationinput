@@ -18,7 +18,7 @@
     "test:dist": "npm run build && vitest run test-dist",
     "check:native-combinations": "node build/check-native-combination-registry.mjs",
     "test:native-combinations": "node --test build/check-native-combination-registry.test.mjs",
-    "build": "npm run check:composition && tsup && tsc -p tsconfig.types.json && node build/declaration-imports.mjs",
+    "build": "npm run check:composition && node build/generate-stock.mjs && tsup && tsc -p tsconfig.types.json && node build/declaration-imports.mjs",
     "test": "vitest run --dir test",
     "bench:torture": "npm run build && node bench/real-world-torture.mjs",
     "bench:r6-regression": "npm run build && node bench/compare-r6.mjs",
@@ -59,5 +59,20 @@
     "typescript": "^5.4.0",
     "vitest": "^1.5.0",
     "terser": "5.51.4"
+  },
+  "imports": {
+    "#stock/spellings": {
+      "stock-capture": "./build/capture-spellings.ts",
+      "stock-compiled": "./.generated/spellings.mjs",
+      "default": "./src/lexer/lex.ts"
+    },
+    "#stock/thai": {
+      "stock-compiled": "./.generated/thai.mjs",
+      "default": "./src/lexer/locales/th-lexical-tables.ts"
+    },
+    "#stock/symptoms": {
+      "stock-compiled": "./.generated/symptoms.mjs",
+      "default": "./src/stock-symptom-data.ts"
+    }
   }
 }

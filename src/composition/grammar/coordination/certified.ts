@@ -14,13 +14,13 @@ import {punctuationPort} from "../program/terminal";
 import {connectivePort} from "../program/markers";
 import {literalSpelling} from "../../lexical-spelling";
 import {materialize,type Local} from "./realization";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import {resolveCourseLanguage} from "../../../localization-registry";
 import type {ParseOptions} from "../../../types";
 
 function originalHeading(options?:ParseOptions){
  const language=resolveCourseLanguage(options?.locale??"en",options?.i18n),rows:{label:string;words:string[]}[]=[];
- for(const spelling of new Set([language.choicePrefix,...(language.choiceIntroducers??[])])){const label=spelling.trim(),words=lexInput(label,options).map(t=>t.lower);if(label&&words.length)rows.push({label,words});}
+ for(const spelling of new Set([language.choicePrefix,...(language.choiceIntroducers??[])])){const label=spelling.trim(),words=lexVocabulary(label,options).map(t=>t.lower);if(label&&words.length)rows.push({label,words});}
  const table=lexicalVocabulary<{label:string;words:readonly string[]},Token>(rows,r=>r.words,tokenText<Token>("lower"));
  return boundedPort<{},string>("coordinate.original-choice-heading",{},declaredLexical(table,{},lexRead("row","label"),{
    spelling:literalSpelling({mode:"literal",text:["label"],caseFold:true})}));

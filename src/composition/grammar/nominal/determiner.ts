@@ -1,13 +1,13 @@
 import {boundedPort,declaredLexical,lexRead,lexicalVocabulary,oneOf,tokenText} from "../../bounded";
 import {INSTRUCTION_NOMINAL_ARTICLES} from "../../../hpsg/lexical-classes";
 import {BODY_SITE_SOURCE_LEAD_PREFIXES} from "../../../body-site-context-terminology";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import type {LocalNominal,Source} from "../action/terms";
 // Both are legit on a Site noun. An anatomy-specific prefix is not a
 // determiner on a Substance, equipment, drug, or unknown noun phrase.
 const words=new Set([...INSTRUCTION_NOMINAL_ARTICLES,...BODY_SITE_SOURCE_LEAD_PREFIXES]);
-const rows=[...words].map(surface=>({words:lexInput(surface).map(t=>t.lower),general:INSTRUCTION_NOMINAL_ARTICLES.has(surface)})).filter(r=>r.words.length);
+const rows=[...words].map(surface=>({words:lexVocabulary(surface).map(t=>t.lower),general:INSTRUCTION_NOMINAL_ARTICLES.has(surface)})).filter(r=>r.words.length);
 const table=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.words,tokenText<Token>("lower"));
 export const nominalDeterminer=boundedPort<{general:boolean},Source>("nominal.determiner",{general:oneOf(true,false)},
  declaredLexical(table,{general:lexRead("row","general")},lexRead("source"),{source:"occurrence"}));

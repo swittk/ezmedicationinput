@@ -7,7 +7,7 @@ import type {CompositionProgram,OriginalResidual} from "../../domain";
 import {localizedFamily,type GrammarFamily} from "../../family";
 import {punctuationPort,hardBoundaryPort} from "./terminal";
 import {completedUtterance,courseBody,pendingProgramBoundary} from "./completion";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import {getMedicationLexerLocalePack} from "../../../lexer/locale";
 import type {ParseOptions} from "../../../types";
 import type {Source} from "../action/terms";
@@ -24,7 +24,7 @@ const tail=originalSegments(hardBoundaryVocabulary,terminalDelimiters,connective
 const commaTail=boundedPort<{},Source>("program.original-delimited-remainder",{},declaredLexical(tail,{},lexRead("source"),{source:"occurrence"}));
 function registration(options?:ParseOptions):GrammarFamily{
  const spellings=getMedicationLexerLocalePack(options?.locale??"en")?.nonclinicalClosings??[];
- const words=lexicalVocabulary<string,Token>(spellings,x=>lexInput(x,options).map(t=>t.lower),tokenText<Token>("lower"));
+ const words=lexicalVocabulary<string,Token>(spellings,x=>lexVocabulary(x,options).map(t=>t.lower),tokenText<Token>("lower"));
  const closing=boundedPort<{},Source>("program.original-nonclinical-closing",{},declaredLexical(words,{},lexRead("source"),{source:"occurrence"}));
 
  const retained=boundedPort<Edge,CompositionProgram>("program.with-local-residual",edge);

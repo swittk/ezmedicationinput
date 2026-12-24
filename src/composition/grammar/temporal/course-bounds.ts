@@ -20,7 +20,7 @@ import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import type {TimingAtom} from "./intersection";
 import {timeSlots,type TimeValue} from "./values";
 import {originalTimeWord} from "./word-ports";
-import {THAI_PHRASES} from "../../../lexer/locales/th-lexical-tables";
+import {THAI_PHRASES} from "#stock/thai";
 
 type Mode="for"|"total"|"upper";
 export type BoundSort="visits"|"amount";

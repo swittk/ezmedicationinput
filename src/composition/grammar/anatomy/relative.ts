@@ -1,6 +1,6 @@
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,lexicalVocabulary,lexRead,tokenText} from "../../bounded";
 import {requiresComplement} from "../../kernel";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {inferMedicationLocale} from "../../../locale-detection";
 import {formBodySiteRestriction} from "../../../body-site-grammar";
@@ -10,7 +10,7 @@ import type {BodySiteRestriction,BodySiteRestrictionPredicate,TextRange} from ".
 import {clinicalFindingPort,type Finding} from "../finding";
 import type {LocalNominal,Source} from "../action/terms";
 import type {GrammarFamily} from "../../family";
-const words=(w:string)=>lexInput(w).map(t=>t.lower),fields=tokenText<Token>("lower");
+const words=(w:string)=>lexVocabulary(w).map(t=>t.lower),fields=tokenText<Token>("lower");
 const markerTable=lexicalVocabulary<string,Token>([...SITE_RELATIVE_MARKERS.keys()],words,fields);
 const marker=boundedPort<{},Source>("anatomy.relative-marker",{},declaredLexical(markerTable,{},lexRead("source"),{source:"occurrence"}));
 const introduces=lexicalVocabulary<typeof SITE_RESTRICTION_PREDICATE_INTRODUCERS[number],Token>(SITE_RESTRICTION_PREDICATE_INTRODUCERS,r=>r.parts,fields);

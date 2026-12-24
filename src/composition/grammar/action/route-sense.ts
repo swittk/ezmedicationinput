@@ -1,7 +1,7 @@
 import {boundedPort,declaredLexical,lexRead,lexicalVocabulary,tokenText,deriveBinary,fromRight,literal,slot} from "../../bounded";
 import {agree,is,isOneOf} from "../../kernel";
 import {bareInstructionActionVocabulary,configuredInstructionActionSurfaces,normalizeActionSurface} from "../../../instruction-action-terminology";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import {ROUTE_TEXT} from "../../../maps";
 import type {Token} from "../../../parser-state";
 import type {MedicationInstructionActionDefinition as Definition,ParseOptions,RouteCode} from "../../../types";
@@ -22,7 +22,7 @@ export function methodRouteEntries(options?:ParseOptions){
   const cfg=d.realizerConfig?.locales?.[locale];if(!cfg?.routePhrases)continue;
   for(const code in cfg.routePhrases){const route=code as RouteCode,surface=cfg.routePhrases[code],key=normalizeActionSurface(surface);
    if(!ROUTE_TEXT[route]||options?.routeMap?.[key]&&options.routeMap[key]!==route)continue;
-   const words=lexInput(surface,options).map(t=>t.lower),id=JSON.stringify([sense,route,...words]);if(words.length&&!seenRoute.has(id)){seenRoute.add(id);routes.push({words,route,sense});}
+   const words=lexVocabulary(surface,options).map(t=>t.lower),id=JSON.stringify([sense,route,...words]);if(words.length&&!seenRoute.has(id)){seenRoute.add(id);routes.push({words,route,sense});}
   }
   const authored=cfg.finiteUnmodalLabel??d.i18n?.[locale];if(!authored)continue;
   const k=normalizeActionSurface(authored),prior=genericHeads.get(k),id=sense+"\0"+k;

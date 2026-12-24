@@ -14,7 +14,7 @@ import {directiveReading,withSignedArguments,type SignedAction} from "./signed-r
 import {refineMedicationInstructionWithholdingSense} from "../../../instruction-action-terminology";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {DOSE_TARGET_QUANTIFIERS} from "../../../hpsg/lexical-classes";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {determined} from "../nominal/determiner";
 import type {Source,LocalNominal,ClinicalAction} from "../action/terms";
@@ -26,7 +26,7 @@ import {withClinicalPredicate,withBoundWithholding} from "./eligibility";
 
 const roles=oneOf("whole","selected");
 type Count="all"|"both";
-const countRows=[...DOSE_TARGET_QUANTIFIERS].map(([surface,value])=>({value,words:lexInput(surface).map(t=>t.lower)}));
+const countRows=[...DOSE_TARGET_QUANTIFIERS].map(([surface,value])=>({value,words:lexVocabulary(surface).map(t=>t.lower)}));
 const counts=lexicalVocabulary<typeof countRows[number],Token>(countRows,r=>r.words,tokenText<Token>("lower"));
 export const doseTargetCount=boundedPort<{}, {source:Source;value:Count}>("nominal.dose-target-quantifier",{},
  declaredLexical<typeof counts,{},Source,{source:Source;value:Count}>(counts,{},{realize:({match,source})=>({source,value:match.row.value})},{source:"occurrence"}));

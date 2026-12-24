@@ -2,7 +2,7 @@ import {boundedPort,declaredLexical,deriveUnary,fromRight,lexRead,deriveBinary,l
 import {is} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
 import {listAdviceRelationDefinitions} from "../../../relation-terminology";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole as R,type AdviceRelation,type ParseOptions,type MedicationInstructionConceptDefinition} from "../../../types";
 import {originalInstructionConceptForms,argumentFromConceptDefinition} from "../../../instruction-concept-terminology";
@@ -23,7 +23,7 @@ const rows:Row[]=[];
 for(const def of listAdviceRelationDefinitions())if(def.grammar.activityFallback){
  const forms=new Set([...def.actionSurfaces,...def.adviceSurfaces]);
  for(const locale of Object.keys(def.localeLexemes))for(const e of def.localeLexemes[locale]??[])if(!e.onlyBefore?.length)forms.add(e.surface);
- for(const surface of forms){const words=lexInput(surface).map(t=>t.lower);if(words.length)rows.push({surface,words,relation:def.relation});}
+ for(const surface of forms){const words=lexVocabulary(surface).map(t=>t.lower);if(words.length)rows.push({surface,words,relation:def.relation});}
 }
 const table=lexicalVocabulary<Row,Token>(rows,r=>r.words,tokenText<Token>("lower"));
 const gov=boundedPort<{},{source:Source;relation:AdviceRelation}>("activity.nominal-governor",{},declaredLexical<typeof table,{},Source,{source:Source;relation:AdviceRelation}>(table,{},
@@ -33,7 +33,7 @@ export const activityArgument=boundedPort<{},LocalNominal>("activity.governed-li
 export function originalActivity(options?:ParseOptions){
  const rows:{surface:string;words:string[];definition:MedicationInstructionConceptDefinition}[]=[];
  for(const x of originalInstructionConceptForms(options))if(x.definition.role===R.Activity&&!x.definition.impliedArgument){
-   const words=lexInput(x.surface).map(t=>t.lower);if(words.length)rows.push({...x,words});}
+   const words=lexVocabulary(x.surface).map(t=>t.lower);if(words.length)rows.push({...x,words});}
  const vocab=lexicalVocabulary<typeof rows[number],Token>(rows,x=>x.words,tokenText<Token>("lower"));
  const named=boundedPort<{},LocalNominal>("activity.original-noun",{},declaredLexical<typeof vocab,{},Source,LocalNominal>(vocab,{},
   {realize:({match,source})=>({source,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range}})},

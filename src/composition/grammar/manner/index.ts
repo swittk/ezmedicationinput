@@ -1,7 +1,7 @@
 import {boundedPort,declaredLexical,deriveBinary,lexRead,lexicalVocabulary,literal,slot,tokenText} from "../../bounded";
 import {agree,is} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole,type ParseOptions,type MedicationInstructionConceptDefinition} from "../../../types";
 import {bareInstructionActionVocabulary} from "../../../instruction-action-terminology";
@@ -25,7 +25,7 @@ export function mannerGrammar(options?:ParseOptions):GrammarFamily{
  for(const {definition,surface} of originalInstructionConceptForms(options)){
   if(definition.role!==AdviceArgumentRole.Manner||definition.impliedArgument)continue;
   const receivers=byConcept.get(definition.code)??new Set<string>();if(seen.has(containerManners))receivers.add(containerManners);
-  for(const key of receivers){const words=lexInput(surface).map(t=>t.lower);if(words.length)rows.push({surface,definition,methodManners:key,words});}
+  for(const key of receivers){const words=lexVocabulary(surface).map(t=>t.lower);if(words.length)rows.push({surface,definition,methodManners:key,words});}
  }
  const t=lexicalVocabulary<Row,Token>(rows,r=>r.words,tokenText<Token>("lower")),p=boundedPort<{methodManners:string},LocalNominal>("manner.original-operand",{methodManners:mannerClass},
   declaredLexical<typeof t,{methodManners:string},Source,LocalNominal>(t,{methodManners:lexRead("row","methodManners")},{realize:({match,source})=>({source,

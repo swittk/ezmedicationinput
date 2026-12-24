@@ -8,7 +8,7 @@ import {nominalDeterminer,determined} from "../nominal/determiner";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,lexicalVocabulary,lexRead,literal,oneOf,slot,tokenText} from "../../bounded";
 import {isOneOf,is,requiresComplement} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
-import {lexInput} from "../../../lexer/lex";
+import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole as R, type AdviceRelation, type MedicationInstructionConceptDefinition,type ParseOptions} from "../../../types";
 import {originalInstructionConceptForms,argumentFromConceptDefinition} from "../../../instruction-concept-terminology";
@@ -35,7 +35,7 @@ function originalNoun(o?:ParseOptions){
  function add(surface:string,definition:MedicationInstructionConceptDefinition){
   if(seen.has(surface))return;seen.add(surface);
   if((definition.role!==R.Substance&&definition.role!==R.Material&&definition.role!==R.Object&&definition.role!==R.Container)||definition.impliedArgument)return;
-  const words=lexInput(surface).map(x=>x.lower);if(words.length)rows.push({container:definition.role===R.Container,product:definition.role===R.Material&&definition.measuredProductForm===true,surface,words,definition,warning:definition.role!==R.Substance?"none":senses.has(definition.code)?"implicit":"explicit",material:definition.role===R.Object||definition.role===R.Container?"object":definition.dietaryMaterial?"dietary":"other"});
+  const words=lexVocabulary(surface).map(x=>x.lower);if(words.length)rows.push({container:definition.role===R.Container,product:definition.role===R.Material&&definition.measuredProductForm===true,surface,words,definition,warning:definition.role!==R.Substance?"none":senses.has(definition.code)?"implicit":"explicit",material:definition.role===R.Object||definition.role===R.Container?"object":definition.dietaryMaterial?"dietary":"other"});
  }
  for(const {surface,definition} of originalInstructionConceptForms(o))add(surface,definition);
  // Short forms such as alc come from the original advice lexicon. A configured
@@ -50,7 +50,7 @@ function originalNoun(o?:ParseOptions){
 const withRelation=getUniqueAdviceRelationByGrammarFeature("accompanimentComplement")!;
 const rels:{surface:string;words:string[];relation:AdviceRelation}[]=[];
 for(const d of listAdviceRelationDefinitions())if(d.grammar.accompanimentComplement)
- for(const surface of getAdviceRelationSurfaceForms(d.relation)){const words=lexInput(surface).map(x=>x.lower);if(words.length)rels.push({surface,words,relation:d.relation});}
+ for(const surface of getAdviceRelationSurfaceForms(d.relation)){const words=lexVocabulary(surface).map(x=>x.lower);if(words.length)rels.push({surface,words,relation:d.relation});}
 const rt=lexicalVocabulary<typeof rels[number],Token>(rels,r=>r.words,keys);
 const governor=boundedPort<{},Mark>("material.accompaniment-governor",{},declaredLexical<typeof rt,{},Source,Mark>(rt,{},
  {realize:({match,source})=>({source,relation:match.row.relation})},{source:"occurrence",spelling,score:-1}));

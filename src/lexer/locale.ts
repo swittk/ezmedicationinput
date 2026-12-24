@@ -10,7 +10,7 @@ import { getRelationLocaleSuggestionLexemes } from "../relation-terminology";
 import { LexToken } from "./token-types";
 import lexicalSource from "../hpsg/lexical-classes.json";
 import { setMedicationScriptBoundaries,intlMedicationWordSegmenter,type MedicationSurfaceSegmenter } from "./surface-segmenter";
-import {THAI_PHRASES} from "./locales/th-lexical-tables";
+import {THAI_PHRASES} from "#stock/thai";
 import { applyEnglishLocaleLexicon, englishScriptBoundary } from "./locales/en";
 import {
   applyThaiLocaleLexicon,
