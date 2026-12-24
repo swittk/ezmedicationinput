@@ -17,7 +17,7 @@ export function instructionMember(actions:readonly SignedAction[],sourceRange:Te
     instructions:originalInstructions(frames)};
   if(holding.length)valence.instructionWithholding=holding;
   if(links?.length) valence.instructionCoordinations=links.map((link,i)=>({left:frames[i],right:frames[i+1],
-    coordination:link.kind==="or"?"disjunction":"conjunction",sourceRange:link.sourceRange,...(link.listDelimiter?{implicit:true as const}:{})}));
+    coordination:link.kind==="or"?"disjunction":"conjunction",sourceRange:link.sourceRange,...(link.listDelimiter||link.implicit?{implicit:true as const}:{})}));
   const synsem:HpsgSynsem={head:{},valence,cont:{}};
   const member={key,sourceRange,synsem};
   return scope?withInstructionGuard(member,scope):member;

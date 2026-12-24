@@ -44,6 +44,8 @@ export interface ControlMarker {
   readonly key: SemanticKey;
   readonly terminal?: true;
   readonly listDelimiter?: true;
+  /** No punctuation was authored: the actual following overt coordinator licenses this local joint. */
+  readonly implicit?: true;
 }
 export const memberPort = port<CompositionMember>("clinical.member", member => member.key);
 /** Only live continuation obligations may be inspected by a following production.

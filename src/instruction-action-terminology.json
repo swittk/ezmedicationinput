@@ -962,7 +962,7 @@
       "i18n": {
         "th": "แบ่ง"
       },
-      "aliases": ["split"],
+      "aliases": ["split", "แบ่ง"],
       "procedural": true
     },
     {

@@ -62,3 +62,46 @@ it("only an actual unfilled signed head lends polarity across AND to a bare acti
   "Do not wash both eyes and chew.","Do not crush at noon and chew.","Do not crush, chew."]){
    const p=chart(s).best(completedUtterance)?.value;expect(p?.members.some(m=>m.synsem.valence.instructionActions?.some(a=>a.polaritySource==="shared")),s).toBeFalsy();}
 });
+
+it("an overt terminal disjunction can close several preceding bare actions under one actual prohibition but not an independent prescription",()=>{
+ const warning="Do not split crush chew or dissolve.",names=["split","crush","chew","dissolve"],rx="Take 1 tablet at noon.";
+ for(const source of [warning,warning+" "+rx,rx+" "+warning,"Swallow whole; "+warning,"If dizzy, "+warning+" "+rx]){
+  const raw=parseSig(source);expect(raw.meta.leftoverText).toBeFalsy();
+  const fullyScoped=source.startsWith("If"),hasRx=source.indexOf(rx)>=0;
+  for(const input of wires(raw)){
+   const initial=importCanonicalCourse(input);
+   for(const c of [initial,...(["en","th"] as const).flatMap(locale=>wires(parseSig(formatSig(initial,"long",{locale,realizationMode:"normalized"}),{locale})).map(w=>importCanonicalCourse(w)))]){
+    const rows=c.stages.flatMap(s=>s.administrations),graphs=rows.flatMap(x=>x.syntax?.instructionGraph?[x.syntax.instructionGraph]:[]);
+    const negatives=graphs.flatMap(g=>g.actions.filter(a=>a.polarity==="negate"));
+    expect(negatives.map(a=>a.predicate.lemma)).toEqual(names);
+    if(source.startsWith("Swallow"))expect(graphs.flatMap(g=>g.actions).some(a=>a.predicate.lemma==="swallow"&&a.polarity!=="negate")).toBe(true);
+    const guarded=graphs.flatMap(g=>g.relations?.filter(r=>r.kind==="if").map(r=>g.actions[r.toActionIndex!].predicate.lemma)??[]);
+    expect(guarded).toEqual(fullyScoped?names:[]);
+    if(hasRx){week(c,12);expect(calculateTotalUnits({...env,dosage:c}).totalUnits).toBe(7);expect(rows.find(r=>r.amounts?.length)?.predicate).toBeUndefined();}
+    else expect(nextDueDoses(c,env)).toEqual([]);
+   }
+  }
+ }
+ for(const s of ["Do not split crush chew.","Split crush chew or dissolve.","Do not split crush or take 2 tablets.","Do not split at noon crush or chew.",
+  "Do not split crush or if dizzy take 2 tablets.","Do not split crush or blorz.","Do not split crush or chew 2 tablets."]){
+  const p=chart(s).best(completedUtterance)?.value;
+  expect(p?.members.some(m=>m.synsem.valence.instructionActions?.some(a=>a.polaritySource==="shared")),s).toBeFalsy();
+ }
+});
+
+it("joins each implicit edge to its actual two original bare heads and never manufactures punctuation or a length cutoff",()=>{
+ const joins:number[]=[];
+ for(const n of [2,4,8,16,32,64]){
+   const words=Array.from({length:n},(_,i)=>i%2?"crush":"split");
+   const s="Do not "+words.join(" ")+" or chew.",p=chart(s),program=p.best(completedUtterance)!.value;
+   joins.push(p.metrics.binaryAttempts);
+   const val=program.members[0].synsem.valence,actions=val.instructionActions!,edges=val.instructionCoordinations!;
+   expect(actions.map(a=>a.predicate.lemma)).toEqual([...words,"chew"]);expect(edges).toHaveLength(n);
+   for(let i=0;i<n;i++){
+    expect(edges[i].left).toBe(actions[i]);expect(edges[i].right).toBe(actions[i+1]);expect(edges[i].coordination).toBe("disjunction");
+    const r=edges[i].sourceRange;expect(s.slice(r.start,r.end)).toBe(i===n-1?"or":"");
+    expect(!!edges[i].implicit).toBe(i!==n-1);
+   }
+   if(joins.length>1)expect(joins[joins.length-1]).toBeLessThanOrEqual(2.5*joins[joins.length-2]);
+ }
+});
