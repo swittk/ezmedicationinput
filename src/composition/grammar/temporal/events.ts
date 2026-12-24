@@ -40,8 +40,8 @@ for(const [day,members] of DOSE_TARGET_EVENT_MEMBERS){
 }
 dayparts.set(EventTiming.Night,EventTiming.Dinner);
 for(const mapping of MEAL_TIMING_BY_RELATION.values())for(const meal of namedMeals){const event=mapping.get(meal);if(event)specificMeals.set(event,meal);}
-type Word={compoundMeal:boolean;positionMeal:PositionMeal;bareDaypart:boolean;domain:EventTiming|null;words:readonly string[];license:License;when:EventTiming;meal:MealRole;immediate:boolean};
-type Event={source:Source;when:EventTiming;compoundMeal:boolean};
+type Word={sharedMeal?:NamedMeal;shareable:boolean;compoundMeal:boolean;positionMeal:PositionMeal;bareDaypart:boolean;domain:EventTiming|null;words:readonly string[];license:License;when:EventTiming;meal:MealRole;immediate:boolean};
+type Event={source:Source;when:EventTiming;compoundMeal:boolean;sharedMeal?:NamedMeal};
 const roles=oneOf("unmarked","before","after","with"),yes=oneOf(true);
 const entries:Word[]=[],registered=new Set<string>();
 // Canonical daypart aliases need not be interchangeable inside a compound
@@ -49,7 +49,7 @@ const entries:Word[]=[],registered=new Set<string>();
 // licenses for each meal head (e.g. a bare evening vs a full time phrase).
 const mealHeadComplements=new Map<string,Set<string>>();
 function row(words:readonly string[],license:License,when:EventTiming){
- const key=JSON.stringify([words,license,when]);if(registered.has(key))return;registered.add(key);entries.push({words,license,when,domain:license==="unmarked"&&DOSE_TARGET_DAYPART_CLOCK_RANGES.has(when)?when:null,compoundMeal:words.length>1&&FOOD_EVENT_ALIASES.has(words[0])&&specificMeals.has(when),positionMeal:dayparts.get(when)??specificMeals.get(when)??"none",bareDaypart:license==="unmarked"&&dayparts.has(when),meal:genericMeal(when),immediate:when===EventTiming.Immediate});
+ const key=JSON.stringify([words,license,when]);if(registered.has(key))return;registered.add(key);entries.push({words,license,when,shareable:false,domain:license==="unmarked"&&DOSE_TARGET_DAYPART_CLOCK_RANGES.has(when)?when:null,compoundMeal:words.length>1&&FOOD_EVENT_ALIASES.has(words[0])&&specificMeals.has(when),positionMeal:dayparts.get(when)??specificMeals.get(when)??"none",bareDaypart:license==="unmarked"&&dayparts.has(when),meal:genericMeal(when),immediate:when===EventTiming.Immediate});
 }
 function nominal(words:readonly string[],when?:EventTiming){
  if(when)row(words,"unmarked",when);
@@ -78,6 +78,22 @@ for(const table of [EN_EVENT_POSITION_TERMS,TH_EVENT_POSITION_TERMS])for(const c
  }
  row(words.slice(start),rel??"unmarked",code);
 }
+// Only the same registered noun/meaning that supplies all three licensed
+// governed readings may discharge a heterogeneous list of relation heads.
+const paradigms=new Map<string,Map<NamedMeal,Partial<Record<Relation,EventTiming>>>>();
+for(const w of entries)if(w.license!=="unmarked"&&w.positionMeal!=="none"){
+ // Tokenized lexical rows have no embedded NUL; this key is formed only
+ // while compiling the finite source vocabulary, never during a parse.
+ const spelling=w.words.join("\u0000");let readings=paradigms.get(spelling);
+ if(!readings)paradigms.set(spelling,readings=new Map());
+ const known=readings.get(w.positionMeal)??{};known[w.license]=w.when;readings.set(w.positionMeal,known);
+}
+for(const w of entries)if(w.license==="with"&&w.positionMeal!=="none"){
+ const meal=w.positionMeal,v=paradigms.get(w.words.join("\u0000"))?.get(meal);
+ if(v&&(["before","after","with"] as const).every(r=>v[r]!==undefined&&v[r]===mealTimingForRelation(r,meal))){
+  w.shareable=true;w.sharedMeal=meal;
+ }
+}
 const fields=tokenText<Token>("canonical","lower");
 const events=lexicalVocabulary<Word,Token>(entries,r=>r.words,fields);
 // PC/AC are complete meal-timing abbreviations, not productive governors of
@@ -88,14 +104,22 @@ const relations=lexicalVocabulary<{token:string;role:Relation;physicalRelation:"
  token,role,physicalRelation:role==="before"&&beforeHeads.has(token)?"before":role==="after"&&afterHeads.has(token)?"after":"none"
 })),r=>[r.token],fields);
 const articles=lexicalVocabulary<string,Token>(Array.from(INSTRUCTION_NOMINAL_ARTICLES),s=>[s],fields);
-const word=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMeal:PositionMeal;bareDaypart:boolean;domain:EventTiming|null},Event>("event.original-noun",{role:roles,meal:mealRoles,immediate:oneOf(false,true),positionMeal:mealPositions,bareDaypart:oneOf(false,true),domain:daypartDomain},declaredLexical(events,{role:lexRead("row","license"),meal:lexRead("row","meal"),immediate:lexRead("row","immediate"),positionMeal:lexRead("row","positionMeal"),bareDaypart:lexRead("row","bareDaypart"),domain:lexRead("row","domain")},
- {realize:({match,source})=>({source:source as Source,when:match.row.when,compoundMeal:match.row.compoundMeal})},{source:"occurrence"}));
+const word=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMeal:PositionMeal;bareDaypart:boolean;domain:EventTiming|null;shareable:boolean},Event>("event.original-noun",{role:roles,meal:mealRoles,immediate:oneOf(false,true),positionMeal:mealPositions,bareDaypart:oneOf(false,true),domain:daypartDomain,shareable:oneOf(false,true)},declaredLexical(events,{role:lexRead("row","license"),meal:lexRead("row","meal"),immediate:lexRead("row","immediate"),positionMeal:lexRead("row","positionMeal"),bareDaypart:lexRead("row","bareDaypart"),domain:lexRead("row","domain"),shareable:lexRead("row","shareable")},
+ {realize:({match,source})=>({source:source as Source,when:match.row.when,compoundMeal:match.row.compoundMeal,sharedMeal:match.row.sharedMeal})},{source:"occurrence"}));
 export const eventGovernor=boundedPort<{role:Relation;physicalRelation:"before"|"after"|"none"},{source:Source;relation:Relation}>("event.original-relation",{role:roles,physicalRelation:oneOf("before","after","none")},declaredLexical(relations,{role:lexRead("row","role"),physicalRelation:lexRead("row","physicalRelation")},
  {realize:({match,source})=>({source:source as Source,relation:match.row.role})},{source:"occurrence"}));
 const genuineGoverned=boundedPort<{role:Relation;meal:MealRole;positionMeal:PositionMeal},TimeValue>("event.original-governed-position",{role:roles,meal:mealRoles,positionMeal:mealPositions});
 export const originalDaypart=boundedPort<{positionMeal:PositionMeal},TimeValue>("event.original-daypart",{positionMeal:mealPositions});
 const article=boundedPort<{original:true},Source>("event.article",{original:yes},declaredLexical(articles,{original:lexConst(true)},lexRead("source"),{source:"occurrence"}));
-const np=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMeal:PositionMeal;bareDaypart:boolean;domain:EventTiming|null},Event>("event.nominal",{role:roles,meal:mealRoles,immediate:oneOf(false,true),positionMeal:mealPositions,bareDaypart:oneOf(false,true),domain:daypartDomain});
+const np=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMeal:PositionMeal;bareDaypart:boolean;domain:EventTiming|null;shareable:boolean},Event>("event.nominal",{role:roles,meal:mealRoles,immediate:oneOf(false,true),positionMeal:mealPositions,bareDaypart:oneOf(false,true),domain:daypartDomain,shareable:oneOf(false,true)});
+export type SharedEventNoun={source:Source;meal:NamedMeal;compoundMeal:boolean};
+export const sharedEventNoun=boundedPort<{},SharedEventNoun>("event.nominal-selecting-governors",{});
+export function selectOriginalEvent(h:{source:Source;relation:MealRelation;measure?:TimeValue},n:SharedEventNoun):TimeValue{
+ const when=mealTimingForRelation(h.relation,n.meal)!,original=originalMeal({source:n.source,when,compoundMeal:n.compoundMeal},h);
+ const t=h.measure?displace(original,h.measure,true):original;
+ const ranges=[...(h.measure?[h.measure.range]:[]),h.source.range,n.source.range],schedule={...t.schedule,sourceRanges:ranges},d=t.daughters![0];
+ return {...t,schedule,daughters:[{...d,value:schedule,argument:{...d.argument,text:[h.measure?.lexicalSource?.text,h.source.text,n.source.text].filter(v=>v!==undefined).join(" ")}}]};
+}
 const genuineBare=boundedPort<{meal:MealRole;immediate:boolean;domain:EventTiming|null},TimeValue>("event.unmarked-nominal",{meal:mealRoles,immediate:oneOf(false,true),domain:daypartDomain});
 export const bareEvent=boundedPort<{meal:MealRole;immediate:boolean;domain:EventTiming|null},TimeValue>("event.positive-position",{meal:mealRoles,immediate:oneOf(false,true),domain:daypartDomain});
 export const governedEvent=boundedPort<{meal:MealRole;displaced:boolean},TimeValue>("event.governed-position",{meal:mealRoles,displaced:oneOf(true,false)});
@@ -187,8 +211,9 @@ function genericMealRule<I extends object>(input:Port<I,TimeValue>,id:string,rol
 export const eventGrammar:GrammarFamily={
  lexicalPorts:[word,eventGovernor,article,offsetQualifier],
  phraseRules:[...offsetMeasureRules,
-  deriveUnary({id:"event.selected-noun",input:word,out:np,assign:{role:fromLeft("role"),meal:fromLeft("meal"),immediate:fromLeft("immediate"),positionMeal:fromLeft("positionMeal"),bareDaypart:fromLeft("bareDaypart"),domain:fromLeft("domain")},selectedInputs:"left",realize:(_f,w)=>w.value}),
-  deriveBinary({id:"event.determined-noun",left:article,right:word,out:np,assign:{role:fromRight("role"),meal:fromRight("meal"),immediate:fromRight("immediate"),positionMeal:fromRight("positionMeal"),bareDaypart:fromRight("bareDaypart"),domain:fromRight("domain")},selectedInputs:"both",realize:(_f,a,w)=>({...w.value,source:extend(a.value,w.value.source)})}),
+  deriveUnary({id:"event.selected-noun",input:word,out:np,assign:{role:fromLeft("role"),meal:fromLeft("meal"),immediate:fromLeft("immediate"),positionMeal:fromLeft("positionMeal"),bareDaypart:fromLeft("bareDaypart"),domain:fromLeft("domain"),shareable:fromLeft("shareable")},selectedInputs:"left",realize:(_f,w)=>w.value}),
+  deriveBinary({id:"event.determined-noun",left:article,right:word,out:np,assign:{role:fromRight("role"),meal:fromRight("meal"),immediate:fromRight("immediate"),positionMeal:fromRight("positionMeal"),bareDaypart:fromRight("bareDaypart"),domain:fromRight("domain"),shareable:fromRight("shareable")},selectedInputs:"both",realize:(_f,a,w)=>({...w.value,source:extend(a.value,w.value.source)})}),
+  deriveUnary({id:"event.multi-governor-nominal",input:np,out:sharedEventNoun,requires:[is(slot(np,"shareable"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>({source:n.value.source,meal:n.value.sharedMeal!,compoundMeal:n.value.compoundMeal})}),
   deriveUnary({id:"event.intrinsic-position",input:np,out:genuineBare,requires:[is(slot(np,"role"),"unmarked")],assign:{meal:fromLeft("meal"),immediate:fromLeft("immediate"),domain:fromLeft("domain")},selectedInputs:"left",realize:(_f,n)=>originalMeal(n.value)}),
   deriveUnary({id:"event.bare-position",input:genuineBare,out:bareEvent,assign:{meal:fromLeft("meal"),immediate:fromLeft("immediate"),domain:fromLeft("domain")},selectedInputs:"left",realize:(_f,e)=>e.value}),
   deriveBinary({id:"event.governed-noun",left:eventGovernor,right:np,out:genuineGoverned,unify:[agree(slot(eventGovernor,"role"),slot(np,"role"))],assign:{role:fromLeft("role"),meal:fromRight("meal"),positionMeal:fromRight("positionMeal")},

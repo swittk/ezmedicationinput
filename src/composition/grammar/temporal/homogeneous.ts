@@ -1,4 +1,5 @@
 import {governedOccurrenceDuration} from "./period-port";
+import {sharedEventRules,sharedEventPositions} from "./relational-coordination";
 import {contrastiveLead} from "../coordination/weekday-contrast";
 import {formOnset} from "../action/form-obligation";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
@@ -30,7 +31,7 @@ import {frontedTemporalRoles,preposedTime,openPostposedTime,postposedTime,occupi
 type Extent={readonly start:number;readonly end:number};
 interface Fringe {readonly time:TimeValue;readonly position:SelectedTokenSpan;readonly before:boolean}
 type PositionKind=TimingAtom|"dated-visit"|"mixed-position";
-export interface TimeList {readonly cycle?:{n:number;source:Source;position:SelectedTokenSpan};readonly exterior?:Fringe;readonly fringe?:Fringe;readonly sort:PositionKind;readonly head:TimeValue;readonly position:SelectedTokenSpan;readonly marker?:ControlMarker;readonly next?:TimeList}
+export interface TimeList {readonly sharedArgument?:SelectedTokenSpan;readonly cycle?:{n:number;source:Source;position:SelectedTokenSpan};readonly exterior?:Fringe;readonly fringe?:Fringe;readonly sort:PositionKind;readonly head:TimeValue;readonly position:SelectedTokenSpan;readonly marker?:ControlMarker;readonly next?:TimeList}
 interface Axes extends Occupancy{readonly kind:PositionKind;readonly cohort:PositionCohort;readonly daySelection:DaySelection;readonly distribute:boolean}
 const flag=oneOf(false,true);
 // Both source placements use the SAME positional class, original connector,
@@ -46,7 +47,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  // A separately governed, measured administration duration can also follow
  // a finished visit list. Only the medication can license that duration.
  const region=overtCommandRegion.withEnds(originalSiteOnset,formOnset,contrastiveLead,governedOccurrenceDuration);
- rules.push(...listConnectorRules);
+ rules.push(...listConnectorRules,...sharedEventRules);
  // A genuine following meal relation can close an original daypart noun
  // list. This endpoint is not permission to close arbitrary Time or doses.
  const daypartSuffix=region.withEnds(genericMealModifier).suffix;
@@ -174,12 +175,16 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
        deriveBinary({id:name+"/"+op,left:operand,right:marked,out:group,...scope,
        unify:[agree(slot(operand,"cohort"),slot(marked,"cohort"))],rightRequires:requires,assign,selectedInputs:"both",realize:(f,h,m)=>cons(f,h,m.value)}));}
    if(!front)return group;
-   const offered=boundedPort<Axes,TimeList>("time.fronted-group",layout),assign={...leftRoles,kind:fromLeft("kind"),cohort:fromLeft("cohort"),daySelection:fromLeft("daySelection"),distribute:fromLeft("distribute")};
-   // One physical introductory comma may follow the finished fronted
-   // clause. It is not an extra scheduled position or a new alternative.
-   rules.push(deriveUnary({id:name+"-bare",input:group,out:offered,...scope,assign,selectedInputs:"left",realize:(_f,t)=>inOrder(t.value)}),
-    deriveBinary({id:name+"-delimited",left:group,right:punctuationPort,out:offered,...scope,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],
-     assign,selectedInputs:"left",realize:(_f,t)=>inOrder(t.value)}));
+   const ordered=boundedPort<Axes,TimeList>("time.fronted-ordered-positions",layout),offered=boundedPort<Axes,TimeList>("time.fronted-group",layout),
+    assign={...leftRoles,kind:fromLeft("kind"),cohort:fromLeft("cohort"),daySelection:fromLeft("daySelection"),distribute:fromLeft("distribute")};
+   // Both placements receive the same completed Time list. A physical
+   // introductory comma belongs after the whole selected group, not a visit.
+   rules.push(deriveUnary({id:name+"-ordered",input:group,out:ordered,...scope,assign,selectedInputs:"left",realize:(_f,t)=>inOrder(t.value)}),
+    deriveUnary({id:name+"-coordinate-governors",input:sharedEventPositions,out:ordered,...scope,
+     assign:{...roleEquations(k=>literal(k==="position")),kind:literal("event"),cohort:literal("visit-position"),daySelection:literal("eligible"),distribute:literal(true)},selectedInputs:"left",realize:(_f,t)=>t.value}),
+    deriveUnary({id:name+"-bare",input:ordered,out:offered,...scope,assign,selectedInputs:"left",realize:(_f,t)=>t.value}),
+    deriveBinary({id:name+"-delimited",left:ordered,right:punctuationPort,out:offered,...scope,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],
+     assign,selectedInputs:"left",realize:(_f,t)=>t.value}));
    return offered;
  }
  const extended=boundedPort<{distribute:boolean},TimeList>("time.closed-list-with-adjunct",{distribute:flag});
@@ -190,6 +195,11 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    // produced them. Keep internal sort and witnesses deferred on the group.
    const sealed=boundedPort<Occupancy&{distribute:boolean},TimeList>(name+".adjunct-recipient",{...roleLayout,distribute:flag});
    const out=boundedPort<Occupancy&{distribute:boolean},TimeList>(name+".local-term",{...roleLayout,distribute:flag});
+   // Selection of the actual following nominal is itself a constituent
+   // boundary, even when another genuine adjunct follows the entire group.
+   if(!front)rules.push(deriveUnary({id:"time.nominal-closes-related-positions",input:sharedEventPositions,out:sealed,
+    assign:{...roleEquations(k=>literal(k==="position")),distribute:literal(true)},selectedInputs:"left",
+    realize:(_f,g)=>g.value}));
    const merge=(g:import("../../kernel").Selected<TimeList>,s:import("../../kernel").Selected<TimeValue>):TimeList=>
       ({...g.value,exterior:{time:s.value,position:{start:s.start,end:s.end},before:!front}});
    rules.push(deriveUnary({id:name+"-seal",input:source,out:sealed,...scope,assign:{...leftRoles,distribute:fromLeft("distribute")},selectedInputs:"left",realize:(_f,g)=>g.value}),
@@ -250,7 +260,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
 // The prefix grew from the opposite boundary. Reverse its chosen persistent
 // spine once; no growing member arrays or historical references in admission.
 function inOrder(reversed:TimeList):TimeList{let previous:TimeList|undefined,marker:ControlMarker|undefined;
- for(let n:TimeList|undefined=reversed;n;n=n.next){previous={sort:reversed.sort,head:n.head,position:n.position,fringe:n.fringe,cycle:reversed.cycle,marker,next:previous};marker=n.marker;}
+ for(let n:TimeList|undefined=reversed;n;n=n.next){previous={sharedArgument:n.sharedArgument,sort:reversed.sort,head:n.head,position:n.position,fringe:n.fringe,cycle:reversed.cycle,marker,next:previous};marker=n.marker;}
  return previous!;
 }
 function withNeighbors(t:TimeValue,l:TimeList){return withFringe(withFringe(l.cycle?(l.sort==="weekday"?weeklyPositions:dailyPositions)(l.cycle,t):t,l.fringe),l.exterior);}
@@ -328,6 +338,7 @@ function distributedPositions(member:CompositionMember,recipient:SelectedTokenSp
    const common=member.tokenSpans??[recipient],arm={start:start.position.start,end:last.position.end};
    const spans=arm.end<=recipient.start?[arm,...common]:[...common,arm];
    for(const fringe of [list.fringe,list.exterior,list.cycle])if(fringe){let j=0;while(j<spans.length&&spans[j].start<fringe.position.start)j++;spans.splice(j,0,fringe.position);}
+   if(list.sharedArgument){let j=0;while(j<spans.length&&spans[j].start<list.sharedArgument.start)j++;spans.splice(j,0,list.sharedArgument);}
    const branch={...m,...(allowance?{allowance}:{}),choice,tokenSpans:spans};
    const restricted=modifier?.apply(branch,m.synsem.head.schedule);
    if(restricted)matched=true;
