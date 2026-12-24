@@ -5077,6 +5077,21 @@ function administrationCoordinationSeparator(
   return undefined;
 }
 
+/** The supplying rule selected this prepositional phrase on the measured
+ * Action, not a second independent instruction. Only reuse its stored
+ * phrase when the current advice still agrees with that original frame.
+ * Quantity/description, true unlocalized caller terminology and independent
+ * translations reside on the selected phrase itself, not its head code. */
+function selectedAccompanimentWording(
+  frame: AdviceFrame | undefined, arg: AdviceArgument | undefined,
+  instruction: CanonicalAdditionalInstructionExpr, locale: string
+): string | undefined {
+  if (!frame || !arg || instruction.coding || !instruction.text || frame.sourceText !== instruction.text ||
+      !(arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) ||
+      !relationHasSemanticClass(arg.relation, "accompaniment")) return;
+  return localizedValue(instruction.i18n, locale) ?? instruction.text;
+}
+
 /** A governed purpose or end result is wording of this same Action, not
  * an independent instruction, a clinical IF, or an inferred calendar date. */
 function governedClinicalComplement(argument: AdviceArgument | undefined, locale: string): string | undefined {
@@ -5135,7 +5150,11 @@ export function realizeClauseInstructions(
         ? instruction.frames[0] : undefined;
       const target = frame?.args.length === 1 && !frame.polarity && !frame.modality
         ? frame.args[0] : undefined;
-      const reason = governedClinicalComplement(target, locale);
+      // A separately rendered rich primary already speaks its own selected
+      // arguments. Leave those to the existing graph/row ownership proof.
+      const spokenByPrimary = frame && options.omitRenderedAction && selectedAdviceFrameMatchesGraph(frame, options.omitRenderedAction);
+      const reason = governedClinicalComplement(target, locale) ??
+        (!spokenByPrimary ? selectedAccompanimentWording(frame, target, instruction, locale) : undefined);
       if (!reason || !frame || !actionMatchesCanonicalMethod(frame, clause, options)) continue;
       (administrationComplements ??= []).push(reason);
       alreadyRendered = [...alreadyRendered, instruction];

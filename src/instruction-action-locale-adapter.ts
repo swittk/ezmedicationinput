@@ -2992,9 +2992,32 @@ for (const adapter of [EN_ADAPTER, TH_ADAPTER]) {
   registerNativeInstructionActionLocaleAdapter(adapter);
 }
 
+/** Realize the selected governed noun, including its own quantity, without
+ * using that quantity as the amount of the prescription. */
+export function governedSubstanceWording(arg: AdviceArgument, locale: string): string | undefined {
+  const governor = localizeAdviceRelation(arg.relation, locale, "complement");
+  if (!governor) return undefined;
+  const name = localizedValue(arg.i18n, locale);
+  const quantity = arg.quantity && translatedQuantity(arg.quantity, locale);
+  const noun = quantity && name
+    ? getInstructionActionLocaleAdapter(locale).materialQualifier?.compose(name, quantity, true) ?? arg.text
+    : name ?? arg.text;
+  return joinLocalizedTokens(locale, [governor, noun]);
+}
+
 /** A translated Coding labels its own display, never a separate direction. */
 export function selectedInstructionTranslation(instruction: CanonicalAdditionalInstructionExpr, locale: string): string | undefined {
-  return localizedValue(instruction.i18n, locale) ??
+  const translation = localizedValue(instruction.i18n, locale);
+  const prior = instruction.attachment === "administration" && !instruction.coding &&
+    instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
+  const arg = prior?.args.length === 1 ? prior.args[0] : undefined;
+  // A detached editor can replace only CodeableConcept.text. A translation
+  // of the retained *previous* PP is not a translation of the replacement.
+  if (translation && instruction.text && prior?.sourceText && prior.sourceText !== instruction.text && arg &&
+      (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) &&
+      relationHasSemanticClass(arg.relation, "accompaniment") &&
+      (translation === prior.sourceText || translation === governedSubstanceWording(arg, locale))) return instruction.text;
+  return translation ??
     (!instruction.text?.trim() || instruction.text === instruction.coding?.display
       ? getPrimitiveTranslation(instruction.coding?._display, locale) : undefined);
 }

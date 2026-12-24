@@ -21,7 +21,7 @@ export function measuredSubstances(bare:Noun,layout:Parameters<typeof boundedPor
  // same substance. Only the first supplies a number or a unit.
  const quantifier=boundedPort<{physical:boolean;distinct:boolean},LocalNominal>("material.quantity-modifier",{...quantityMeaning,distinct:oneOf(false,true)});
  const selected=(n:Substance,q:LocalNominal,first:Source,last:Source):Substance=>{
-  const source=quantityExtent(first,last.last,"measured-substance");
+  const source={...quantityExtent(first,last.last,"measured-substance"),sourceLocale:n.source.sourceLocale??q.source.sourceLocale};
   if(q.argument.quantity)return {...n,source,argument:{...n.argument,span:source.range,text:source.text,quantity:q.argument.quantity}};
   const a=n.argument,v=q.argument;
   const argument:PresentationArgument={...a,text:source.text,span:source.range,

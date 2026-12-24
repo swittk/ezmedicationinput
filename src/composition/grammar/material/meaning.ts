@@ -2,7 +2,7 @@ import type {GovernedSubstance} from "./operand";
 import {keyParts,type CompositionMember} from "../../domain";
 import {selectedArgumentPresenter} from "../../../selected-argument-wording";
 import {getAdviceRelationRealizations} from "../../../relation-terminology";
-import {joinLocalizedTokens} from "../../../locale-realization";
+import {governedSubstanceWording} from "../../../instruction-action-locale-adapter";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {planAdditionalInstructionFromFrames} from "../../../advice";
 import type {HpsgInstructionFeature} from "../../../hpsg/signature";
@@ -36,7 +36,9 @@ function nominalAccompaniment(n:GovernedSubstance):HpsgInstructionFeature{
  // An untranslated descriptive noun still has its original wording. It is
  // the complement alone that remains untranslated; the selected governor
  // must not be regenerated as another standalone dosing command.
- if(relations)for(const locale of Object.keys(relations))labels[locale]=joinLocalizedTokens(locale,[relations[locale],arg.i18n?.[locale]??arg.text]);
+ if(relations)for(const locale of Object.keys(relations)){
+  const wording=governedSubstanceWording(arg,locale);if(wording)labels[locale]=wording;
+ }
  if(s.sourceLocale)labels[s.sourceLocale]=s.text;
  const {governor,nounSource}=n;
  return {attachment:"administration",text:s.text,i18n:labels,evidence:[{rule:"material.govern-substance",lexicalCategory:"instruction",
