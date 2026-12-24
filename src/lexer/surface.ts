@@ -5,6 +5,23 @@ import { LexKind, SurfaceToken, SurfaceTokenKind, type LexToken } from "./token-
 import { splitMedicationScriptRuns } from "./surface-segmenter";
 import { objectEntries } from "../utils/object";
 
+// A compact comparison still spells an original subject, operator and scalar.
+// This is tokenization only: these symbols may qualify a measurement or dose,
+// and neither role is assigned here. Match the registered longest operator.
+const comparisonByInitial=new Map<string,string[]>();
+for(const group of lexicalVocabulary.medicationConditionLexicon.comparisonForms)for(const symbol of group.symbols){
+ const xs=comparisonByInitial.get(symbol[0]);if(xs)xs.push(symbol);else comparisonByInitial.set(symbol[0],[symbol]);
+}
+for(const xs of comparisonByInitial.values())xs.sort((a,b)=>b.length-a.length);
+function compactComparator(input:string,i:number):string|undefined{
+ const xs=comparisonByInitial.get(input[i]);if(!xs)return;
+ // Never turn the suffix of an unsupported symbolic operator into a supported one.
+ if(i&&(comparisonByInitial.has(input[i-1])||input[i-1]==="!"))return;
+ for(const op of xs)if(input.startsWith(op,i)){
+  const after=input[i+op.length];
+  if(!after||isWhitespaceChar(after)||HAS_DECIMAL.test(after)||after==="."&&HAS_DECIMAL.test(input[i+op.length+1]??""))return op;
+ }
+}
 const SEPARATOR_CHARS = new Set([",", ";", "(", ")"]);
 const PUNCTUATION_CHARS = new Set(["\\", "+", "&"]);
 
@@ -211,6 +228,11 @@ export function scanSurfaceTokens(input: string,declared?:{readonly segment?:imp
       continue;
     }
 
+    const comparison=compactComparator(input,cursor);
+    if(comparison){
+      tokens.push({original:comparison,lower:comparison,index:tokens.length,kind:SurfaceTokenKind.Text,start:cursor,end:cursor+comparison.length});
+      cursor+=comparison.length;continue;
+    }
     if (isSentenceBoundaryChar(input, cursor)) {
       tokens.push({
         original: char,
@@ -242,7 +264,7 @@ export function scanSurfaceTokens(input: string,declared?:{readonly segment?:imp
     cursor += 1;
     while (cursor < input.length) {
       const next = input[cursor];
-      if (isWhitespaceChar(next) || isStandaloneSurfaceChar(next) || isSentenceBoundaryChar(input, cursor)) {
+      if (isWhitespaceChar(next) || isStandaloneSurfaceChar(next) || compactComparator(input,cursor) || isSentenceBoundaryChar(input, cursor)) {
         break;
       }
       cursor += 1;

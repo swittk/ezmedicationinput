@@ -10,6 +10,14 @@ import { LexKind, SurfaceTokenKind } from "../src/lexer/token-types";
 import { RouteCode, type ParseOptions } from "../src/types";
 
 describe("surface tokenization", () => {
+  it("preserves the exact original variable, operator and scalar boundaries with or without spaces",()=>{
+    for(const input of ["SBP>=160","SBP >=160","SBP>= 160","SBP >= 160"]){
+      const tokens=scanSurfaceTokens(input);
+      expect(tokens.map(t=>input.slice(t.start,t.end))).toEqual(["SBP",">=","160"]);
+    }
+    const tokens=lexInput("IOP>.5 or glucose<70");expect(tokens.map(t=>t.original)).toEqual(["IOP",">",".5","or","glucose","<","70"]);
+  });
+
   it("splits adjacent Thai and Latin script runs without losing spans", () => {
     const input = "มีอาการdizzy";
     const tokens = scanSurfaceTokens(input);

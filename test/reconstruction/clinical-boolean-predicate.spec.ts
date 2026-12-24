@@ -51,3 +51,14 @@ it("retains each original operand and handle over a long local list without impo
   const med=parseSig(source).meta.canonical.course!.stages[0].administrations[0];expect(med.predicate).toMatchObject({kind:"all",conditions:Array.from({length:n},(_,i)=>named(i%2?"hr":"sbp","gt",i))});
  }
 });
+
+it("spaces around a registered symbolic comparison change neither the clinical subjects nor the actual visit",()=>{
+ verify("Take 1 tablet at noon only if SBP>160 AND HR>=60.",{kind:"all",conditions:[named("sbp","gt",160),named("hr","ge",60)]},[
+  [{sbp:161,hr:60},2],[{sbp:160,hr:60},0],[{sbp:161,hr:59},0]]);
+ verify("Take 1 tablet at noon if glucose<70 or >180.",{kind:"any",conditions:[named("glucose","lt",70),named("glucose","gt",180)]},
+  [[{glucose:69},2],[{glucose:90},0],[{glucose:181},2]]);
+ for(const malformed of ["HR!=60","HR<>60","HR>="]){
+   const rx=parseSig("Take 1 tablet at noon if "+malformed+".").meta.canonical.course!;
+   expect(rx.stages.flatMap(s=>s.administrations).some(a=>a.amounts?.length)).toBe(false);
+ }
+});
