@@ -61,7 +61,7 @@ export function publishActionMember(a:ClinicalAction,reading?:"instruction-only"
     const sourceRange={start:Math.min(frame.start,route?.start??frame.start,carriedRange?.start??frame.start),
       end:Math.max(frame.end,route?.end??frame.end,carriedRange?.end??frame.end)};
     const member:CompositionMember={ selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange, synsem: { head, valence, cont: carried?.cont??{} } };
-    const standing=a.occurrenceWord?withOccurrenceWord(a.standingTime,a.occurrenceWord):a.standingTime;
+    const standing=(a.occurrenceWord?withOccurrenceWord(a.standingTime,a.occurrenceWord):a.standingTime)??(administration?a.activityTime:undefined);
     let timed=standing?realizeOwnedTime(member,standing,a.frame,administration||reading==="unmeasured-medication"?"administration":"procedure"):member;
     // Runtime is a dependent adjunct of this selected administration, not
     // the duration of treatment or the denominator of a freestanding rate.

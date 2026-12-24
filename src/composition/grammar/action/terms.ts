@@ -15,12 +15,13 @@ export interface LexicalHead { readonly permission?:Source; readonly surfaceAuth
   readonly frame:AdviceFrame; readonly directive:HpsgInstructionDirective; readonly method?:HpsgMethodFeature;
   readonly route?:HpsgRouteFeature; readonly requiredConcepts?:readonly string[] }
 export interface LocalNominal { readonly productForm?:LocalNominal; readonly infusionVehicle?:LocalNominal; readonly volumeMeasure?:true; readonly source:Source; readonly argument:AdviceArgument; readonly dose?:HpsgDoseFeature;
-  readonly site?:HpsgSiteFeature; readonly governor?:Source }
+  readonly temporalActivity?:import("../../../types").CanonicalActivityTimingExpr["activity"]; readonly site?:HpsgSiteFeature; readonly governor?:Source }
 export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
 export interface ClinicalAction {
   readonly selectedQuantity?:LocalNominal;
   readonly occurrenceWord?:{readonly source:Source; readonly exclusive:boolean};
   readonly occurrenceTime?:TimeValue;
+  readonly activityTime?:TimeValue;
   readonly pendingRuntime?:TimeValue;
   readonly manner?:LocalNominal;
   readonly procedureObject?:LocalNominal;

@@ -38,8 +38,16 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
      if(local)return local;
    }
  }
+ // A separate Count, Clock or Duration does not replace this same
+ // recipient's selected event. A procedure, other Action or headless dose
+ // cannot borrow the event from a neighbouring medication.
+ const activity=selectedScope==="administration" && m.administration?.owner===owner && m.selectedAction?.frame===owner
+   ? m.selectedAction.activityTime : undefined;
+ if(activity && activity!==t && !schedule.activityTiming)schedule={...schedule,activityTiming:activity.schedule.activityTiming};
  const selected="predicate" in owner?{owner}:{nominalOwner:owner};
  const constraints=t.daughters?.map(d=>({...d,...selected,selectedScope}))??[{value:t.schedule,sourceRange:t.range,...selected,selectedScope}];
+ if(activity && activity!==t && !temporal?.constraints?.some(c=>c.owner===owner&&c.value===activity.schedule))
+   for(const d of activity.daughters??[])constraints.push({...d,...selected,selectedScope});
  const r=t.calendarRestriction,prior=m.synsem.cont.clinicalAdjunct;
  const adjunct=r?{...prior,...r,localRanges:[...prior?.localRanges??[],...r.localRanges],evidence:[...prior?.evidence??[],...r.evidence]}:prior;
  if(r&&selectedScope==="administration")schedule=selectCalendarRestriction(schedule,r,constraints)??schedule;

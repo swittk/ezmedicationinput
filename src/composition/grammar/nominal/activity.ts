@@ -1,3 +1,4 @@
+import {timeSlots,type TimeValue} from "../temporal/values";
 import {boundedPort,declaredLexical,deriveUnary,fromRight,lexRead,deriveBinary,lexicalVocabulary,literal,slot,tokenText} from "../../bounded";
 import {is} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
@@ -29,8 +30,23 @@ for(const def of listAdviceRelationDefinitions())if(def.grammar.activityFallback
 const table=lexicalVocabulary<Row,Token>(rows,r=>r.words,tokenText<Token>("lower"));
 const gov=boundedPort<{},{source:Source;relation:AdviceRelation}>("activity.nominal-governor",{},declaredLexical<typeof table,{},Source,{source:Source;relation:AdviceRelation}>(table,{},
  {realize:({match,source})=>({source,relation:match.row.relation})},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true})}));
-export function bindActivity(a:ClinicalAction,operand:LocalNominal){return discharge({action:a},operand,R.Activity).action;}
+export function bindActivity(a:ClinicalAction,operand:LocalNominal):ClinicalAction{
+ const {action,selected}=discharge({action:a},operand,R.Activity),relation=selected.relation;
+ if(!operand.temporalActivity || relation!=="after"&&relation!=="before")return action;
+ // This original noun and governor designate an event, not a known instant.
+ // Keep the same argument on the Action; only an actual administration may
+ // project this temporal operand into its own recurrence.
+ const {source}=operand,{range}=source;
+ const schedule={activityTiming:[{relation,activity:operand.temporalActivity}]};
+ const activityTime:TimeValue={range,lexicalSource:source,schedule,slots:timeSlots(schedule),origins:[source.first,source.last],
+   daughters:[{sourceRange:range,value:schedule,argument:selected}]};
+ return {...action,activityTime};
+}
 export const activityArgument=boundedPort<{},LocalNominal>("activity.governed-literal",{});
+function eventNoun(n:LocalNominal):LocalNominal{
+ const {argument:a,source:s}=n;
+ return {...n,temporalActivity:{text:a.text,sourceLocale:s.sourceLocale,coding:a.coding,i18n:a.i18n}};
+}
 export function originalActivity(options?:ParseOptions){
  const rows:{surface:string;words:string[];definition:MedicationInstructionConceptDefinition}[]=[];
  for(const x of originalInstructionConceptForms(options))if(x.definition.role===R.Activity&&!x.definition.impliedArgument){
@@ -50,8 +66,8 @@ export function originalActivity(options?:ParseOptions){
  deriveBinary({id:"activity.fronted-comma",left:activityArgument,right:punctuationPort,out:front,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"action.select-fronted-activity",left:front,right:lexicalMeasuredHead,out:actionSlots,rightRequires:[is(slot(lexicalMeasuredHead,"standingTimeEligible"),true)],
   assign:{...freshActionSlots(fromRight),selectedActivity:literal(true)},selectedInputs:"both",realize:(_f,n,h)=>bindActivity(initialAction(h.value),n.value)}),
- deriveUnary({id:"activity.registered-noun",input:named,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveUnary({id:"activity.unclassified-noun",input:unclassifiedWords,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>({source:n.value,argument:{role:R.Activity,text:n.value.text,span:n.value.range}})}),
+ deriveUnary({id:"activity.registered-noun",input:named,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>eventNoun(n.value)}),
+ deriveUnary({id:"activity.unclassified-noun",input:unclassifiedWords,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>eventNoun({source:n.value,argument:{role:R.Activity,text:n.value.text,span:n.value.range}})}),
  deriveBinary({id:"activity.govern-local-nominal",left:gov,right:noun,out:activityArgument,assign:{},selectedInputs:"both",
   realize:(_f,g,n)=>{const h=g.value.source,s=n.value.source,range={start:h.range.start,end:s.range.end};
    return {...n.value,source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},governor:h,argument:{...n.value.argument,relation:g.value.relation}};}}),

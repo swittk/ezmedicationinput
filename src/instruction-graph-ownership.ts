@@ -748,7 +748,11 @@ function canonicalActivityArgumentCoverage(
   // argument, so their authored order cannot decide which copy survives.
   let coveredActivityArguments: Set<AdviceArgument> | undefined;
   for (const arg of frame.args) {
-    if (arg.role !== AdviceArgumentRole.Activity || !arg.coding?.code || arg.quantity) continue;
+    if (arg.role !== AdviceArgumentRole.Activity || arg.quantity) continue;
+    // The original sole literal Activity can be represented without a code.
+    // Never elide another argument, independent qualifier, or one side's coding.
+    if (!arg.coding?.code && (activityCount !== 1 || arg.conceptId || arg.components?.length ||
+        arg.codings?.length || arg.relationAlternatives?.length || arg.authoredPhrase)) continue;
     const relation = arg.relation ?? frame.relation;
     const duration = durationIsActivityOffset(activityDuration, relation) ? activityDuration : undefined;
     if (duration && (!ownsActivityOffset || arg.authoredPhrase || arg.relationAlternatives?.length)) continue;
@@ -758,8 +762,8 @@ function canonicalActivityArgumentCoverage(
             timing.activity.text.trim() === arg.normalized?.trim() ||
             clause.instructionGraph?.sourceLocale !== undefined &&
               localizedInstructionConceptText(timing.activity, clause.instructionGraph.sourceLocale)?.trim() === arg.text.trim()) ||
-          timing.activity.coding?.code !== arg.coding.code ||
-          timing.activity.coding?.system !== arg.coding.system || timing.activity.coding?.version !== arg.coding.version ||
+          timing.activity.coding?.code !== arg.coding?.code ||
+          timing.activity.coding?.system !== arg.coding?.system || timing.activity.coding?.version !== arg.coding?.version ||
           !Object.keys(arg.i18n ?? {}).every(locale =>
             arg.i18n![locale] === localizedInstructionConceptText(timing.activity, locale))) continue;
       if (duration && !nativeActivityOffsetWording) {
