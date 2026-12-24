@@ -8,17 +8,17 @@ import type {NominalSiteWording} from "../../../body-site-nominal-wording";
 import type {Token} from "../../../parser-state";
 import type {LocalNominal,Source} from "../action/terms";
 type Attribute = {surface:string;words:string[];lemma:string};
-const leading:Attribute[]=[],trailing:Attribute[]=[],focusTail:Attribute[]=[];
+const leading:Attribute[]=[],trailing:Attribute[]=[];
 function offer(lemma:string,surface:string,position:Attribute[]){
  const words=lexVocabulary(surface).map(t=>t.lower);
  if(words.length)position.push({lemma,surface,words});
 }
 for(const lemma of BODY_SITE_ATTRIBUTIVE_MODIFIERS){
  if(!BODY_SITE_POSTPOSITIVE_MODIFIERS.has(lemma))offer(lemma,lemma,leading);
- if(BODY_SITE_POSTPOSITIVE_MODIFIERS.has(lemma))offer(lemma,lemma,focusTail);
+ if(BODY_SITE_POSTPOSITIVE_MODIFIERS.has(lemma))continue;
  const translated=BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[lemma];
  for(const locale in translated)
-  offer(lemma,translated[locale],BODY_SITE_POSTPOSITIVE_MODIFIERS.has(lemma)?focusTail:localizedSiteAttributePrecedes(lemma,locale)?leading:trailing);
+  offer(lemma,translated[locale],localizedSiteAttributePrecedes(lemma,locale)?leading:trailing);
 }
 const vocabulary=(rows:readonly Attribute[])=>lexicalVocabulary<Attribute,Token>(rows,r=>r.words,tokenText<Token>("lower"));
 const table=vocabulary(trailing),pre=vocabulary(leading);
@@ -26,7 +26,7 @@ export interface Focus{source:Source;lemma:string}
 const mark=(id:string,v:typeof table)=>boundedPort<{},Focus>(id,{},declaredLexical<typeof table,{},Source,Focus>(v,{},
  {realize:({source,match})=>({source,lemma:match.row.lemma})},{source:"occurrence",preference:lexRead("row","lemma"),spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
 export const siteAttributeTail=mark("anatomy.localized-postposed-attribute",table),siteAttributeLead=mark("anatomy.preposed-attribute",pre);
-export const siteFocus=mark("anatomy.postpositive-focus",vocabulary(focusTail));
+
 // A genuine whole-token canonical focus (including an installed localized
 // equivalent of “only”) already licenses a leading particle. A translated
 // qualitative adjective does not acquire this word order from its gloss.

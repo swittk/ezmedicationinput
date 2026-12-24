@@ -9,6 +9,7 @@ import {actionSlots} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import {discharge} from "../action/discharge";
 import type {Source,LocalNominal} from "../action/terms";
+import {positionedDose} from "../directive-scope/dose-slot-nominal";
 import {qualifiedEvent,span} from "../nominal/event-occurrence";
 import type {Finding} from "../finding";
 import {unclassifiedWords} from "../nominal/source";
@@ -23,7 +24,8 @@ export const forMarker=boundedPort<{},Source>("indication.for",{},declaredLexica
 requiresComplement(forMarker);
 type Purpose={finding:Finding;nominal:LocalNominal};
 export const purpose=boundedPort<{literal:boolean},Purpose>("indication.stated-purpose",reasonNounLayout);
-const statedPurpose=boundedPort<{activity:boolean},LocalNominal>("nominal.stated-treatment-purpose",{activity:oneOf(false,true)});
+const purposeObject=boundedPort<{},LocalNominal>("nominal.qualified-purpose-object",{});
+const statedPurpose=boundedPort<{separateFromNeed:boolean},LocalNominal>("nominal.stated-treatment-purpose",{separateFromNeed:oneOf(false,true)});
 export const purposeRules=[
  // A selected NEED is still patient-driven when its reason is unfinished.
  // A bare FOR without a NEED never manufactures a PRN or patient finding.
@@ -42,13 +44,15 @@ export const purposeRules=[
  // naming an activity (e.g. "for 8 pm use") can coexist with that need:
  // its embedded clock qualifies the noun, not the patient's recurrence.
  deriveUnary({id:"indication.therapeutic-purpose",input:purpose,out:statedPurpose,requires:[is(slot(purpose,"literal"),false)],
-  assign:{activity:literal(false)},selectedInputs:"left",realize:(_f,p)=>p.value.nominal}),
- deriveBinary({id:"nominal.purpose-of-qualified-event",left:forMarker,right:qualifiedEvent,out:statedPurpose,assign:{activity:literal(true)},selectedInputs:"both",realize:(_f,g,e)=>{
-  const n=e.value.noun;return {...n,governor:g.value,source:span(g.value,n.source),argument:{...n.argument,relation:Rel.For}};
+  assign:{separateFromNeed:literal(false)},selectedInputs:"left",realize:(_f,p)=>p.value.nominal}),
+ deriveUnary({id:"nominal.activity-purpose-object",input:qualifiedEvent,out:purposeObject,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value.noun}),
+ deriveUnary({id:"nominal.dose-position-purpose-object",input:positionedDose,out:purposeObject,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value.nominal}),
+ deriveBinary({id:"nominal.purpose-of-qualified-event",left:forMarker,right:purposeObject,out:statedPurpose,assign:{separateFromNeed:literal(true)},selectedInputs:"both",realize:(_f,g,e)=>{
+  const n=e.value;return {...n,governor:g.value,source:span(g.value,n.source),argument:{...n.argument,relation:Rel.For}};
  }}),
  deriveBinary({id:"action.select-therapeutic-purpose",left:actionSlots,right:statedPurpose,out:actionSlots,
   leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedPurpose"),false)],
-  excludes:{left:{selectedIndication:true},right:{activity:false}},
+  excludes:{left:{selectedIndication:true},right:{separateFromNeed:false}},
   assign:{...forwardSlots(),selectedPurpose:literal(true)},selectedInputs:"both",realize:(_f,a,p)=>{
    const n=p.value,b=discharge({action:a.value,carrier:a.value.carrier},n,n.argument.role);
    return {...b.action,therapeuticPurpose:n};}})

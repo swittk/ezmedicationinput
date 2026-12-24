@@ -834,6 +834,21 @@ function canonicalActivityArgumentCoverage(
   return coveredActivityArguments;
 }
 
+export function isSelectedTreatmentPurpose(argument:AdviceArgument):boolean{
+  return argument.relation===AdviceRelation.For && (argument.role===AdviceArgumentRole.Condition || argument.role===AdviceArgumentRole.Activity || argument.role===AdviceArgumentRole.Object && argument.conceptId==="medication-dose");
+}
+
+/** A typed purpose projected separately with the same selected action
+ * is already spoken as its governed complement, not as the medication. */
+function governedPurposeCovered(arg:AdviceArgument, frame:AdviceFrame, clause:CanonicalSigClause):boolean {
+  if(!isSelectedTreatmentPurpose(arg) || frame.polarity || frame.modality)return false;
+  return !!clause.additionalInstructions?.some(i=>{
+    const selected=i.attachment==="administration" && i.frames?.length===1 && i.frames[0];
+    return !!selected && !selected.polarity && !selected.modality && selected.args.length===1 &&
+      sameAdviceArgumentMeaning(selected.args[0],arg) && selectedAdviceFrameMatchesGraph(selected,frame);
+  });
+}
+
 /** Apply the selected primary's live schedule/site in one display-only pass.
  * A source graph clock is independent unless the wire source established
  * structured clock ownership. Source arguments and other actions stay intact. */
@@ -869,7 +884,7 @@ export function frameWithCanonicalPrimaryContext(
   const spatialDaughter = site?.spatialRelation ? graphOwnsSpatialSite(clause) : undefined;
   // Both callers have already selected the source primary. A simultaneous
   // method edit cannot revoke its current schedule/site ownership.
-  if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !hasActivities && !ownsSite) return frame;
+  if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !hasActivities && !ownsSite && !frame.args.some(isSelectedTreatmentPurpose)) return frame;
   const canonicalSiteTail = site?.spatialRelation ? !spatialDaughter : canonicalSiteOwnsPrimaryPhrase(clause);
   const args: AdviceArgument[] = [];
   let changed = false, removedFrameTime = false, retainedFrameTime = false, removedFrameRelation = false;
@@ -880,7 +895,7 @@ export function frameWithCanonicalPrimaryContext(
     // Keep the original coded arguments in the saved graph. Native wording
     // renders a selected activity or a complete indication once. Providers
     // still receive the coordinated object when they own the wording.
-    if (coveredActivityArguments?.has(arg) ||
+    if (governedPurposeCovered(arg,frame,clause) || coveredActivityArguments?.has(arg) ||
         nativeActivityOffsetWording && indicationCoveredBySelectedPrn(arg, frame, clause)) {
       changed = true;
       if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;

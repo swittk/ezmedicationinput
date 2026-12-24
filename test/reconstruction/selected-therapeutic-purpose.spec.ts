@@ -56,3 +56,27 @@ it("the negative Action retains its own Monday and qualified use; only the indep
  expect(negative?.args.some(a=>a.role==="time")).toBe(true);expect(rows.flatMap(m=>m.amounts??[]).map(a=>a.quantity.value)).toEqual([2]);
  expect(nextDueDoses(w,{...q,limit:2}).map(x=>x.slice(11,16))).toEqual(["12:00","12:00"]);expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(14);
 }));
+
+it.each(["external","oral","hospital"])("keeps the true product qualification %s only without making a new route, time or dose",modifier=>each("Take 1 tablet for "+modifier+" use only. Take 2 tablets at noon.",w=>{
+ const [initial,next]=members(w),args=initial.syntax?.additionalInstructions?.flatMap(i=>i.frames??[]).flatMap(f=>f.args);
+ expect(args?.find(a=>a.role==="activity"&&a.conceptId==="use"&&a.relation==="for")?.components?.map(c=>c.role)).toEqual(["head","qualifier","qualifier"]);
+ expect([initial,next].map(m=>m.amounts?.[0].quantity.value)).toEqual([1,2]);expect(initial.asNeeded).not.toBe(true);
+ expect(nextDueDoses(w,{...q,limit:2}).map(x=>x.slice(11,16))).toEqual(["12:00","12:00"]);
+}));
+it("a positioned dose noun selected as purpose does not publish a visit or become a second direct medication Object",()=>each("Take 1 tablet as needed for the morning dose. Take 2 tablets at noon.",w=>{
+ const [optional,scheduled]=members(w),argumentsOwned=optional.syntax?.additionalInstructions?.flatMap(i=>i.frames??[]).flatMap(f=>f.args);
+ expect(optional.asNeeded).toBe(true);expect(optional.predicate).toBeUndefined();expect(optional.amounts?.[0].quantity.value).toBe(1);
+ expect(argumentsOwned?.some(a=>a.role==="object"&&a.relation==="for"&&a.conceptId==="medication-dose")).toBe(true);
+ expect(scheduled.amounts?.[0].quantity.value).toBe(2);expect(nextDueDoses(w,{...q,limit:2}).map(x=>x.slice(11,16))).toEqual(["12:00","12:00"]);
+}));
+it("only-if governs the original patient condition, not the noun before it",()=>each("Take 1 tablet at noon for oral use only if dizzy.",w=>{
+ const [m]=members(w),arg=m.syntax?.additionalInstructions?.flatMap(i=>i.frames??[]).flatMap(f=>f.args).find(a=>a.relation==="for");
+ expect(arg?.components?.length).toBe(2);expect(m.predicate).toMatchObject({kind:"state",finding:{code:"404640003"}});
+ expect(calculateTotalUnits({...q,dosage:w,evaluateCondition:()=>false}).totalUnits).toBe(0);
+ expect(calculateTotalUnits({...q,dosage:w,evaluateCondition:()=>true}).totalUnits).toBe(7);
+}));
+it("the modifier cannot change an unrelated registered event or supply a prescription to a bare heading",()=>{
+ for(const s of ["oral use only","Take 1 tablet for oral dialysis only."]){
+  const raw=parseSig(s);for(const w of [raw.fhir,raw.fhirNext])expect(members(w).flatMap(m=>m.syntax?.additionalInstructions??[]).flatMap(i=>i.frames??[]).flatMap(f=>f.args).some(a=>a.conceptId==="use"&&a.relation==="for")).toBe(false);
+ }
+});

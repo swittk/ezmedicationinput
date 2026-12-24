@@ -1,7 +1,8 @@
 import {holdingNoun} from "../material/operand";
 import {op} from "./locations";
 import {isOneOf,is} from "../../kernel";
-import {siteFocus,siteFocusLead,siteAttributeLead,siteAttributeTail,focusedSite} from "./focus";
+import {postpositiveFocus as siteFocus} from "../nominal/restrictor";
+import {siteFocusLead,siteAttributeLead,siteAttributeTail,focusedSite} from "./focus";
 import {registeredSiteAbbreviations} from "../../../lexer/meaning";
 import {OCULAR_ROUTE_CODES,EYE_SITE_ABBREVIATIONS} from "../../../hpsg/lexical-classes";
 import {inferRouteFromContext} from "../../../context";
@@ -109,7 +110,7 @@ export function siteSourceFamily(options?:ParseOptions){
    deriveBinary({id:"anatomy.original-locative-onset",left:op,right:originalNP,out:originalSiteOnset,
     leftRequires:[isOneOf(slot(op,"use"),"interior","exterior")],assign:{},selectedInputs:"none",realize:()=>undefined}),
    deriveUnary({id:"anatomy.unrestricted-nominal",input:coreNoun,out:nominal,assign:{...copy(fromLeft),interiorSiteIdentity:fromLeft("interiorSiteIdentity"),interiorHint:fromLeft("interiorHint"),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value}),
-   deriveBinary({id:"anatomy.focus-nominal",left:coreNoun,right:siteFocus,out:nominal,
+   deriveBinary({id:"anatomy.focus-nominal",left:coreNoun,right:siteFocus,out:nominal,rightRequires:[is(slot(siteFocus,"site"),true)],
     assign:{...copy(fromLeft),siteIdentity:literal(null),interiorSiteIdentity:literal(null),interiorHint:fromLeft("interiorHint"),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"both",realize:(_f,n,r)=>focusedSite(n.value,r.value)}),
    deriveBinary({id:"anatomy.fronted-focus-nominal",left:siteFocusLead,right:coreNoun,out:nominal,
     assign:{...copy(fromRight),siteIdentity:literal(null),interiorSiteIdentity:literal(null),interiorHint:fromRight("interiorHint"),spatialOpen:fromRight("spatialOpen"),origin:fromRight("origin")},selectedInputs:"both",realize:(_f,r,n)=>focusedSite(n.value,r.value)}),

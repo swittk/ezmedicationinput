@@ -36,6 +36,7 @@ function mappedIntervalUnits(): Map<string, FhirPeriodUnit> {
 const INTERVAL_UNITS = mappedIntervalUnits();
 const ADVERB_UNITS=new Map<string,FhirPeriodUnit>();
 for(const [token,label] of objectEntries(source.frequencyAdverbUnits)){const unit=mapPeriodUnitLabel(label);if(unit)ADVERB_UNITS.set(token,unit);}
+export const frequencyAdverbs=():string[]=>Array.from(ADVERB_UNITS.keys());
 export function mapFrequencyAdverb(token:string):FhirPeriodUnit|undefined{return ADVERB_UNITS.get(token);}
 
 

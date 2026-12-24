@@ -1,3 +1,4 @@
+import {nominalDeterminer,determinedObject} from "../nominal/determiner";
 import {DOSE_TARGET_DAYPART_CLOCK_RANGES,DOSE_TARGET_EVENT_MEMBERS} from "../../../timing-period";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,lexRead,lexicalVocabulary,slot,tokenText} from "../../bounded";
 import {is} from "../../kernel";
@@ -19,6 +20,7 @@ const heads=lexicalVocabulary<string,Token>([...DOSE_TARGET_SLOT_HEADS],s=>lexVo
 export const slotClassifier=boundedPort<{},Source>("nominal.original-dose-slot-classifier",{},declaredLexical(heads,{},lexRead("source"),{source:"occurrence"}));
 const slotHead=boundedPort<{},LocalNominal>("nominal.dose-slot-head",{});
 export interface PositionedDose {readonly nominal:LocalNominal;readonly when:EventTiming}
+const bareDosePosition=boundedPort<{},PositionedDose>("nominal.undetermined-dose-position",{});
 export const positionedDose=boundedPort<{},PositionedDose>("nominal.identified-dose-position",{});
 const dose=getMedicationInstructionConcept("medication-dose")!;
 function qualified(n:LocalNominal,t:TimeValue,front:boolean):PositionedDose {
@@ -40,6 +42,9 @@ export const doseSlotNominalRules=[
    assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"nominal.classifier-requires-position",input:slotClassifier,out:slotHead,assign:{},selectedInputs:"left",
    realize:(_f,n)=>({source:n.value,argument:{...argumentFromConceptDefinition(dose,n.value.text),span:n.value.range}})}),
- deriveBinary({id:"nominal.dose-position-before-head",left:originalDaypart,right:slotHead,out:positionedDose,assign:{},selectedInputs:"both",realize:(_f,t,n)=>qualified(n.value,t.value,true)}),
- deriveBinary({id:"nominal.dose-position-after-head",left:slotHead,right:originalDaypart,out:positionedDose,assign:{},selectedInputs:"both",realize:(_f,n,t)=>qualified(n.value,t.value,false)})
+ deriveBinary({id:"nominal.dose-position-before-head",left:originalDaypart,right:slotHead,out:bareDosePosition,assign:{},selectedInputs:"both",realize:(_f,t,n)=>qualified(n.value,t.value,true)}),
+ deriveBinary({id:"nominal.dose-position-after-head",left:slotHead,right:originalDaypart,out:bareDosePosition,assign:{},selectedInputs:"both",realize:(_f,n,t)=>qualified(n.value,t.value,false)}),
+ deriveUnary({id:"nominal.dose-position",input:bareDosePosition,out:positionedDose,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"nominal.determined-dose-position",left:nominalDeterminer,right:bareDosePosition,out:positionedDose,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{},selectedInputs:"both",
+  realize:(_f,d,n)=>({...n.value,nominal:determinedObject(d.value,n.value.nominal)})})
 ];

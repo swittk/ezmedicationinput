@@ -116,7 +116,7 @@ import {
   quantityCoveredByDose,
   sameAdviceArgumentMeaning,
   instructionGraphRichPrimaryAction as selectRichPrimaryAction,
-  primaryActionCoveredByCanonicalClause,
+  primaryActionCoveredByCanonicalClause, isSelectedTreatmentPurpose,
   primaryNominalCoveredBySelectedSource,
   isInstructionGraphDisplayWarning,
   sameTypedWarning,
@@ -5095,10 +5095,6 @@ function selectedAccompanimentWording(
       !(arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material) ||
       !relationHasSemanticClass(arg.relation, "accompaniment")) return;
   return localizedValue(instruction.i18n, locale) ?? instruction.text;
-}
-
-function isSelectedTreatmentPurpose(argument:AdviceArgument):boolean{
-  return argument.relation===AdviceRelation.For && (argument.role===AdviceArgumentRole.Condition || argument.role===AdviceArgumentRole.Activity);
 }
 
 /** A governed purpose or end result is wording of this same Action, not

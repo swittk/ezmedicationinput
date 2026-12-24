@@ -84,6 +84,23 @@ export function clockIntervalLabels(start: string, end: string): Record<string, 
   return labels;
 }
 
+/** Surface, ordering and wording describe a single selected modifier, never a
+ * route for administration. English keys come from the original noun lexicon. */
+const productQualifiers=source.productAttributes as Record<string,Record<string,string>>;
+const productAttributeOrder=source.productAttributeOrder as Record<string,"before"|"after">;
+export function productAttributeWording(lemma:string):["before"|"after",string][]{
+ const labels:Record<string,string>={en:lemma,...productQualifiers[lemma]};
+ return Object.keys(labels).map(locale=>[productAttributeOrder[locale],labels[locale]]);
+}
+export function attributedActivityLabels(head:Readonly<Record<string,string>>|undefined,lemma:string,focus?:Readonly<Record<string,string>>){
+ const out:Record<string,string>={},labels:Record<string,string>={en:lemma,...(focus??productQualifiers[lemma])};
+ for(const locale in labels){
+  const noun=localizedValue(head,locale);if(!noun)continue;
+  const words=focus||productAttributeOrder[locale]==="after"?[noun,labels[locale]]:[labels[locale],noun];
+  out[locale]=joinLocalizedTokens(locale,words);
+ }
+ return out;
+}
 /** An embedded local event is not a scheduled administrative visit. */
 export function positionedActivityLabels(noun:Readonly<Record<string,string>>|undefined,clock?:string,event?:string){
  const labels:Record<string,string>={},templates:Record<string,string>=source.positionedActivity;

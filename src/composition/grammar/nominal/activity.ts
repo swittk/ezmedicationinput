@@ -9,6 +9,8 @@ import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole as R,type AdviceRelation,type ParseOptions,type MedicationInstructionConceptDefinition} from "../../../types";
 import {originalInstructionConceptForms,argumentFromConceptDefinition} from "../../../instruction-concept-terminology";
+import {PRODUCT_PURPOSE_MODIFIERS} from "../../../hpsg/lexical-classes";
+import {productAttribute,productHead,type ProductHead} from "./event-qualification";
 import {originalEventNominalRules} from "./event-occurrence";
 import {unclassifiedWords} from "./source";
 import {punctuationPort} from "../program/terminal";
@@ -66,15 +68,15 @@ function eventNoun(n:LocalNominal):LocalNominal{
  return {...n,temporalActivity:{text:a.text,sourceLocale:s.sourceLocale,coding:a.coding,i18n:a.i18n}};
 }
 export function originalActivity(options?:ParseOptions){
- const rows:{surface:string;words:string[];definition:MedicationInstructionConceptDefinition}[]=[];
+ const rows:{surface:string;words:string[];definition:MedicationInstructionConceptDefinition;head:string|null}[]=[];
  for(const x of originalInstructionConceptForms(options))if(x.definition.role===R.Activity&&!x.definition.impliedArgument){
-   const words=lexVocabulary(x.surface).map(t=>t.lower);if(words.length)rows.push({...x,words});}
+   const words=lexVocabulary(x.surface).map(t=>t.lower);if(words.length)rows.push({...x,words,head:PRODUCT_PURPOSE_MODIFIERS.has(x.definition.code)?x.definition.code:null});}
  const vocab=lexicalVocabulary<typeof rows[number],Token>(rows,x=>x.words,tokenText<Token>("lower"));
- const named=boundedPort<{},LocalNominal>("activity.original-noun",{},declaredLexical<typeof vocab,{},Source,LocalNominal>(vocab,{},
+ const named=boundedPort<ProductHead,LocalNominal>("activity.original-noun",productHead,declaredLexical<typeof vocab,ProductHead,Source,LocalNominal>(vocab,{head:lexRead("row","head")},
   {realize:({match,source})=>({source,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range}})},
   {source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true}),preference:lexRead("row","definition","code")}));
  const noun=boundedPort<{},LocalNominal>("activity.local-noun",{});
- return {lexicalPorts:[gov,named],phraseRules:[
+ return {lexicalPorts:[gov,named,productAttribute],phraseRules:[
  ...originalEventNominalRules(named),
  deriveUnary({id:"activity.original-verbal-noun",input:lexicalMeasuredHead,out:noun,requires:[is(slot(lexicalMeasuredHead,"verbalActivity"),true)],assign:{},selectedInputs:"left",
   realize:(_f,h)=>{const {definition:d,source,frame}=h.value;return eventNoun({source,argument:{role:R.Activity,normalized:d.code,text:source.text,span:source.range,
