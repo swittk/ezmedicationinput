@@ -36,3 +36,15 @@ it("preserves the two individually negated operands without inferring another ne
 it.each(["Take 1 tablet daily if nausea or if zorbix.","If dizzy, take 1 tablet at noon if blorz."])("no known first finding authorizes an irreducible final constraint: %s",src=>each(src,w=>{
  expect(nextDueDoses(w,{...q,limit:1,evaluateCondition:()=>true})).toEqual([]);
 }));
+
+const rash="271807003",itch="418363000";
+it.each(["Take 1 tablet at noon if pain and itching persist.","If pain and itching persist, take 1 tablet at noon.","Take 1 tablet at noon if pain and itching worsen."])("finite plural morphology selects every original finding, never their ordinary transient state: %s",src=>each(src,w=>{
+ const a=src.includes("worsen")?"worsens":"persists";
+ expect(dose(w,{[p]:true,[itch]:true})).toBe(0);expect(dose(w,{[a+p]:true,[itch]:true})).toBe(0);
+ expect(dose(w,{[p]:true,[a+itch]:true})).toBe(0);expect(dose(w,{[a+p]:true,[a+itch]:true})).toBe(1);
+}));
+it("a shared plural predicate cannot cross the actual second IF or become a permanent withholding",()=>each("Take 1 tablet daily. Do not take if rash and if pain and itching persist.",w=>{
+ const a="persists"+p,b="persists"+itch;
+ expect(dose(w,{[rash]:true,[p]:true,[b]:true})).toBe(1);expect(dose(w,{[rash]:true,[a]:true,[itch]:true})).toBe(1);
+ expect(dose(w,{[a]:true,[b]:true})).toBe(1);expect(dose(w,{[rash]:true,[a]:true,[b]:true})).toBe(0);
+}));

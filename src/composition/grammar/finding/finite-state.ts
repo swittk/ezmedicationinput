@@ -13,15 +13,15 @@ import type {TextRange} from "../../../types";
 import {literalSpelling} from "../../lexical-spelling";
 import {clinicalFindingPort,predicatedFinding,clinicalPredicate,type ClinicalPredicate,type Finding} from "./index";
 export type MedicationStateForm=StateSurface;
-type Side={side:"before"|"after";presence:boolean;degree:boolean;absent:boolean};
-const formLayout={side:oneOf("before","after"),presence:oneOf(false,true),degree:oneOf(false,true),absent:oneOf(false,true)};
-type Form={source:Source;wording?:FindingWording;aspect?:FindingAspect;degree?:true};
-const stateForm=boundedPort<Side,Form>("finding.source-state-form",formLayout);
+type Side={side:"before"|"after";presence:boolean;degree:boolean;absent:boolean;plural:boolean};
+const formLayout={side:oneOf("before","after"),presence:oneOf(false,true),degree:oneOf(false,true),absent:oneOf(false,true),plural:oneOf(false,true)};
+export type Form={source:Source;wording?:FindingWording;aspect?:FindingAspect;degree?:true};
+export const stateForm=boundedPort<Side,Form>("finding.source-state-form",formLayout);
 /** A registered state form with an uncovered nominal has real local
  * clause boundaries, but no interpretable clinical condition or code. */
 export const unassessedState=boundedPort<{},TextRange>("finding.unassessed-state",{});
-function predication(form:Form,n:Finding,before:boolean):Finding{
- const affix=form.source,range={start:before?affix.range.start:n.range.start,end:before?n.range.end:affix.range.end},text=n.input.slice(range.start,range.end);
+export function predication(form:Form,n:Finding,before:boolean,shared=false):Finding{
+ const affix=form.source,range=shared?n.range:{start:before?affix.range.start:n.range.start,end:before?n.range.end:affix.range.end},text=n.input.slice(range.start,range.end);
  const labels:Record<string,string>={};
  if(form.wording)for(const locale of Object.keys(form.wording)){
    const noun=n.argument.i18n?.[locale]??(locale==="en"?n.lemma:undefined);if(!noun)continue;
@@ -45,13 +45,13 @@ function absentFinding(f:Form,n:Finding,before:boolean):ClinicalPredicate{
  * Full wording/frames are realized after selection; only the daughter's
  * genuine clinical concept and owner are needed to determine applicability. */
 export function registeredFindingForms(locale:string,forms:readonly StateSurface[],id="locale."+locale+".finding-state-form"):GrammarFamily{
- const rows=forms.map(row=>({...row,presence:row.presence===true,degree:row.degree===true,absent:row.absent===true,tokens:lexVocabulary(row.surface,{locale}).map(t=>t.lower),
+ const rows=forms.map(row=>({...row,plural:row.plural===true,presence:row.presence===true,degree:row.degree===true,absent:row.absent===true,tokens:lexVocabulary(row.surface,{locale}).map(t=>t.lower),
     precedingGap:row.direction==="after"&&row.requiredGap,followingGap:row.direction==="before"&&row.requiredGap})).filter(r=>r.tokens.length);
  const t=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.tokens,tokenText<Token>("lower"));
  const affix=boundedPort<Side,Form>(id,formLayout,
-  declaredLexical<typeof t,Side,Source,Form>(t,{side:lexRead("row","direction"),presence:lexRead("row","presence"),degree:lexRead("row","degree"),absent:lexRead("row","absent")},{realize:({match,source})=>({source,wording:match.row.wording,aspect:match.row.aspect,degree:match.row.degree||undefined})},{source:"occurrence",
+  declaredLexical<typeof t,Side,Source,Form>(t,{side:lexRead("row","direction"),plural:lexRead("row","plural"),presence:lexRead("row","presence"),degree:lexRead("row","degree"),absent:lexRead("row","absent")},{realize:({match,source})=>({source,wording:match.row.wording,aspect:match.row.aspect,degree:match.row.degree||undefined})},{source:"occurrence",
   spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true,requirePrecedingGap:{field:["precedingGap"]},requireFollowingGap:{field:["followingGap"]}})}));
- return {lexicalPorts:[affix],phraseRules:[deriveUnary({id:id+".original",input:affix,out:stateForm,assign:{side:fromLeft("side"),presence:fromLeft("presence"),degree:fromLeft("degree"),absent:fromLeft("absent")},selectedInputs:"left",realize:(_f,r)=>r.value})]};
+ return {lexicalPorts:[affix],phraseRules:[deriveUnary({id:id+".original",input:affix,out:stateForm,assign:{side:fromLeft("side"),plural:fromLeft("plural"),presence:fromLeft("presence"),degree:fromLeft("degree"),absent:fromLeft("absent")},selectedInputs:"left",realize:(_f,r)=>r.value})]};
 }
 import {providerRevision} from "../../../native-callbacks";
 const cache=new WeakMap<MedicationConditionLexicalFeatures,Map<string,{revision:number;family:GrammarFamily}>>();

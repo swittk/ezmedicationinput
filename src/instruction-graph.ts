@@ -3056,7 +3056,7 @@ function conditionOperandsCoverBody(
  * obligations. An aspect on one operand cannot cover a different operand. */
 function conditionGuardCoverage(
   condition: CanonicalInstructionCondition, body: string, locale: string,
-  translated = false, requireComparisons = false
+  translated = false, requireComparisons = false, lead?: string
 ): { wording: boolean; aspects: boolean } {
   if (!("operator" in condition)) {
     const predicate = conditionPredicateBody(condition, body, locale);
@@ -3081,15 +3081,17 @@ function conditionGuardCoverage(
   if (span && span.end - span.start === body.length && condition.text === body && condition.operands.length) {
     let end = 0, complete = true, aspects = true;
     for (const child of condition.operands) {
-      if (!child.span || "operator" in child) { complete = false; break; }
+      if (!child.span) { complete = false; break; }
       const start = child.span.start - span.start, stop = child.span.end - span.start;
-      const gap = body.slice(end, start);
+      const gap = body.slice(end, start), connector = condition.operator === "any" ? "disjunction" : "conjunction";
       if (start < end || stop > body.length || stop <= start ||
-          (/[^\s,]/u.test(gap) && coordinationConnectorKind(gap) !==
-            (condition.operator === "any" ? "disjunction" : "conjunction"))) { complete = false; break; }
-      const coverage = conditionGuardCoverage(child, body.slice(start, stop), locale, translated, requireComparisons);
+          (/[^\s,]/u.test(gap) && coordinationConnectorKind(gap) !== connector &&
+            (!end || !repeatedGuardMarker(gap, body.slice(start, stop), connector, lead)))) { complete = false; break; }
+      const coverage = conditionGuardCoverage(child, body.slice(start, stop), locale, translated, requireComparisons, lead);
       if (!coverage.wording) { complete = false; break; }
-      if (child.aspect && !coverage.aspects) {
+      if ("operator" in child) {
+        if (!coverage.aspects) aspects = false;
+      } else if (child.aspect && !coverage.aspects) {
         const last = condition.operands[condition.operands.length - 1];
         const unqualified = conditionPredicateBody(child, body, locale);
         // A selected final configured finding can own the closing aspect in
@@ -3793,7 +3795,9 @@ function localizeConditionRelationText(
       const prefix = text.slice(0, suffix?.start ?? spanStart).trim();
       const body = conditionRelationBody(prefix, relation.kind) ?? prefix;
       const comparisons = instructionConditionHasMeasurement(condition);
-      const coverage = conditionGuardCoverage(condition, body, wordingLocale, selectedInlineBody !== undefined, comparisons);
+      const marker = prefix.endsWith(body) ? prefix.slice(0, prefix.length - body.length).trim().toLowerCase() : "";
+      const coverage = conditionGuardCoverage(condition, body, wordingLocale, selectedInlineBody !== undefined, comparisons,
+        marker && resolveActionRelationSurface(marker) === relation.kind ? marker : undefined);
       if (coverage.aspects && (!comparisons || coverage.wording)) return retained;
       if (!("operator" in condition) && condition.measurement && !coverage.aspects) {
         const qualified = coverage.wording ? qualifyConditionAspect(body, condition, targetLocale)

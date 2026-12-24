@@ -6,6 +6,8 @@ import {sourceRegion} from "../../kernel";
 import {clinicalSourceRegion} from "../program/source-region";
 import {connectivePort} from "../program/markers";
 import {clinicalPredicate,predicateLayout,type ClinicalPredicate,type PredicateFacet} from "./index";
+import {clinicalFindingPort,type Finding} from "./index";
+import {stateForm,predication,type Form} from "./finite-state";
 import {comparisonThreshold,measuredReading} from "./measurement";
 import {governedSuffix,type OvertLicense,type SuffixOperator} from "../coordination/governed-suffix";
 import type {ControlMarker} from "../../domain";
@@ -14,6 +16,7 @@ import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
 import type {LeadFacet,Lead,GuardFacet} from "../directive-scope/condition";
 type Operation="all"|"any";
 export type Term={original:ClinicalPredicate;previous?:Term;join?:Operation};
+export interface Subjects {last:Finding;previous?:Subjects}
 export interface Clauses {lead:Lead;first:ClinicalPredicate;following?:{op:Operation;rest:Clauses}}
 export const markedPostposedCondition=boundedPort<{},HpsgInstructionConditionDaughter>("finding.local-marked-guard",{});
 type Spine={last:Term};
@@ -47,6 +50,14 @@ function proposition({last}:Spine):ClinicalPredicate{
  * donate its variable/unit to an otherwise complete headless comparison. */
 export function coordinatedPredicates(lead:Port<LeadFacet,Lead>,out:Port<GuardFacet,HpsgInstructionConditionDaughter>,consequent:Port<{},object>){
  const region=clinicalSourceRegion.withStartsAfter(lead);
+ const subject=boundedPort<{plural:boolean},Subjects>("finding.conjoined-subject",{plural:oneOf(false,true)});
+ const adding=boundedPort<{},Subjects>("finding.open-conjoined-subject",{});
+ function distribute(s:Subjects,form:Form):ClinicalPredicate{
+   const leaves:Finding[]=[];for(let rest:Subjects|undefined=s;rest;rest=rest.previous)leaves.push(predication(form,rest.last,false,rest!==s));
+   leaves.reverse();const input=s.last.input,range={start:leaves[0].range.start,end:form.source.range.end},text=input.slice(range.start,range.end);
+   return {input,range,text,condition:{kind:"all",conditions:leaves.map(n=>n.state!)},
+     argument:{operator:"all",operands:leaves.map(n=>n.argument),text,span:range}};
+ }
  const introduced=sourceRegion(hardBoundaryPort).withStartsAfter(lead).prefix;
  // A list closes at its actual local domain end or at an independently
  // offered grammatical successor. A comma does not authorize a medication.
@@ -67,6 +78,18 @@ export function coordinatedPredicates(lead:Port<LeadFacet,Lead>,out:Port<GuardFa
  }
  const append=(prior:{spine:Spine;op:Operation},original:ClinicalPredicate):Spine=>({last:{original,previous:prior.spine.last,join:prior.op}});
  return [
+  // Agreement with a coordinated nominal subject differs from coordination
+  // of already complete clauses. A second IF, separate signed predicate or
+  // measured comparison is not a noun and cannot inherit this state form.
+  deriveUnary({id:"finding.subject-nominal",input:clinicalFindingPort,out:subject,fromRegion:region.prefix,
+    requires:[is(slot(clinicalFindingPort,"known"),true)],assign:{plural:literal(false)},selectedInputs:"left",realize:(_f,n)=>({last:n.value})}),
+  deriveBinary({id:"finding.subject-conjunction",left:subject,right:connectivePort,out:adding,fromRegion:region.prefix,
+    rightRequires:[is(slot(connectivePort,"kind"),"and")],assign:{},selectedInputs:"left",realize:(_f,l)=>l.value}),
+  deriveBinary({id:"finding.coordinate-subject",left:adding,right:clinicalFindingPort,out:subject,fromRegion:region.prefix,
+    rightRequires:[is(slot(clinicalFindingPort,"known"),true)],assign:{plural:literal(true)},selectedInputs:"both",realize:(_f,l,n)=>({previous:l.value,last:n.value})}),
+  deriveBinary({id:"finding.subject-predicate-agreement",weight:1,left:subject,right:stateForm,out:joined,fromRegion:region.prefix,
+    leftRequires:[is(slot(subject,"plural"),true)],rightRequires:[is(slot(stateForm,"plural"),true),is(slot(stateForm,"side"),"after")],
+    assign:{known:literal(true),variable:literal(false)},selectedInputs:"both",realize:(_f,s,p)=>({last:{original:distribute(s.value,p.value)}})}),
   deriveBinary({id:"finding.introduced-consequent-head",left:consequent,right:valenceHead,out:introducedRecipient,assign:{},selectedInputs:"none",realize:()=>undefined}),
   deriveUnary({id:"finding.predicate-operand",input:clinicalPredicate,out:operand,assign:carry,selectedInputs:"left",realize:(_f,r)=>r.value}),
   deriveUnary({id:"finding.first-predicate",input:operand,out:chain,assign:carry,selectedInputs:"left",realize:(_f,r)=>({last:{original:r.value}})}),

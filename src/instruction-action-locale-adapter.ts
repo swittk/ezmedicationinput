@@ -2635,8 +2635,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return prefix + (hasSelectedActionWording(frame, this.locale) ? text : lowerInitial(text));
   },
   conditionAspects: {
-    persists: finiteConditionAffix(["persist","persists","continue","continues","remain","remains"],"after",true,"iu",/^.+$/u),
-    worsens: finiteConditionAffix(["worsen","worsens","get worse","gets worse"],"after",true,"iu",/^.+$/u)
+    persists: finiteConditionAffix([{surface:"persist",plural:true},"persists",{surface:"continue",plural:true},"continues",{surface:"remain",plural:true},"remains"],"after",true,"iu",/^.+$/u),
+    worsens: finiteConditionAffix([{surface:"worsen",plural:true},"worsens",{surface:"get worse",plural:true},"gets worse"],"after",true,"iu",/^.+$/u)
   },
   parseConditionPersistence(body) {
     const nominal = conditionAspectBody(body, this.conditionAspects?.persists);
