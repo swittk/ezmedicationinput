@@ -766,7 +766,7 @@ function renderCourseChoices<T>(
     const text = memberText(render(members[0]));
     return { text, preservePunctuation: preserveMemberPunctuation?.(members[0], text) };
   }
-  type RenderedMember = RenderedText & { source?: T; sharedGroup?: string; choice?: CanonicalAdministration["choice"]; compound?: boolean };
+  type RenderedMember = RenderedText & { source?: T; sharedGroup?: string; choice?: CanonicalAdministration["choice"]; compound?: boolean; nestedChoice?:true };
   let sharedCounts: Map<string, PresentedAllowance> | undefined;
   const groupMembers = (items: readonly RenderedMember[], suppressedGroups?: ReadonlySet<string>, embeddedBranch=false): RenderedText[] => {
     const slots: Array<RenderedMember | { group: string }> = [];
@@ -788,15 +788,19 @@ function renderCourseChoices<T>(
       if ("text" in slot) output.push(slot);
       else {
         const group = groups.get(slot.group)!;
-        const body = joinMembers(group);
         const shared = !memberFormatOverride && !suppressedGroups?.has(slot.group) ? sharedCounts?.get(slot.group) : undefined;
         if(shared?.sameAdministration&&group.length>1&&singleAdministration&&group.every(m=>m.source!==undefined&&!m.preservePunctuation)){
           const factored=singleAdministration(group.map(m=>m.source!));
           if(factored){output.push({text:embeddedBranch?factored.replace(/[.!?]+$/u,""):factored});continue;}
         }
-        if(shared?.naturalOnly){output.push(...group);continue;}
+        // A choice under an unconditional appointment shares its identity
+        // with the actual siblings, not just with the chosen arm. Keep the
+        // choice's own delimiters inside the physical scope of its governor.
+        const nested=!!shared && group.length>1 && group.some(m=>m.nestedChoice);
+        if(shared?.naturalOnly&&!nested){output.push(...group);continue;}
+        const body=joinMembers(nested?group.map(m=>m.nestedChoice?{text:"("+m.text.replace(/[.!?]+$/u,"")+")"}:m):group);
         const inner=shared&&!memberFormatOverride&&!body.preservePunctuation?body.text.replace(/\.\s*$/u,""):body.text;
-        const labelled = shared ? formatSharedAdministration(inner, shared, localization,group.length>1) : body.text;
+        const labelled = shared ? formatSharedAdministration(inner, shared, localization,group.length>1,nested&&!!shared.naturalOnly) : body.text;
         output.push({ text: group.length > 1 ? "(" + labelled + ")" : labelled,
           preservePunctuation: group.length === 1 && labelled === body.text && body.preservePunctuation });
       }
@@ -883,7 +887,7 @@ function renderCourseChoices<T>(
     }
     if (body) output.push({ text: (labels ? "" : words.choicePrefix) + body +
         (embedded || memberFormatOverride || preservePunctuation ? "" : "."),
-      preservePunctuation, sharedGroup: outerGroup });
+      preservePunctuation, sharedGroup: outerGroup,nestedChoice:true });
   }
   return joinMembers(hasSharedGroups ? groupMembers(output) : output);
 }

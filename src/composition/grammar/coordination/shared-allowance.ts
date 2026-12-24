@@ -8,7 +8,7 @@ import type {Token} from "../../../parser-state";
 import {lexInput as lexVocabulary} from "#stock/spellings";
 import {literalSpelling} from "../../lexical-spelling";
 import {resolveCourseLanguage} from "../../../localization-registry";
-import {clinicalSourceRegion} from "../program/source-region";
+import {adjacentEnclosure} from "../program/source-region";
 import {positiveLocalTerm,completeCourse} from "../program/completion";
 import {quantifiedCourseBound,type SelectedBound} from "../temporal/course-bounds";
 import type {Source} from "../action/terms";
@@ -78,7 +78,7 @@ export function sharedAllowance(options?:ParseOptions):GrammarFamily{
  const head=requiresComplement(boundedPort<{},{source:Source;same:boolean}>("allowance.original-scope-heading",{},
   declaredLexical(source,{}, {realize:({match,source:s})=>({source:s as Source,same:match.row.same})},{source:"occurrence",spelling:literalSpelling({mode:"literal",text:["label"],caseFold:true})})));
  return {lexicalPorts:[head],phraseRules:[
-  deriveUnary({id:"allowance.enclosed-measured-scope",input:positiveLocalTerm,out:boxedRegimens,fromRegion:clinicalSourceRegion.exact,requires:[is(slot(positiveLocalTerm,"tail"),"group")],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
+  deriveUnary({id:"allowance.enclosed-measured-scope",input:positiveLocalTerm,out:boxedRegimens,fromRegion:adjacentEnclosure,requires:[is(slot(positiveLocalTerm,"tail"),"group")],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
   deriveBinary({id:"allowance.heading-selects-physical-group",left:head,right:boxedRegimens,out:allowance,assign:{},selectedInputs:"both",realize:(_f,l,r)=>({program:r.value,...l.value,span:{start:l.start,end:r.end}})}),
   deriveUnary({id:"allowance.uncounted-group",input:allowance,out:completeCourse,assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,p)=>publish(p.value)}),
   deriveBinary({id:"allowance.count-for-selected-group",left:allowance,right:quantifiedCourseBound,out:completeCourse,rightRequires:[is(slot(quantifiedCourseBound,"sort"),"visits")],

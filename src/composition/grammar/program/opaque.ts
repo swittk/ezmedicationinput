@@ -8,7 +8,7 @@ import {hardBoundaryVocabulary,terminalDelimiters} from "./terminal";
 import {completeCourse} from "./completion";
 // Sentence punctuation only. An unresolved compound at a semicolon, a
 // coordinated continuation, or a single qualified dose remains wholly editable.
-const segments=originalSegments(hardBoundaryVocabulary,terminalDelimiters,connectiveVocabulary,{start:"sourceStart",end:"sourceEnd",enclosure:"parenthesis",enclosureEnd:"end",cutEvidence:"exteriorSentenceStop",raw:"original",labelEndings:[":","："]});
+const segments=originalSegments(hardBoundaryVocabulary,terminalDelimiters,connectiveVocabulary,{start:"sourceStart",end:"sourceEnd",enclosure:"openingScope",enclosureEnd:"end",cutEvidence:"exteriorSentenceStop",raw:"original",labelEndings:[":","："]});
 const unknown=boundedPort<{},CompositionProgram>("program.original-uncoded-sentence",{},declaredLexical(segments,{},{realize:({match}:{match:VocabularyMatch<Token,boolean>})=>{
  const sourceRange={start:match.first.sourceStart,end:match.last.sourceEnd};return {key:[match],members:[{key:[match],sourceRange,uncoded:true,synsem:{head:{},valence:{},cont:{}}}],links:[]};
 }}));

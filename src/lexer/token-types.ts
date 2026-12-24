@@ -49,6 +49,12 @@ export interface LexToken {
   parenthesis?: { start: number; end: number; previousEnd?: number };
   /** The same balanced group, on its last enclosed token. */
   closingParenthesis?: LexToken["parenthesis"];
+  /** Outermost original scope at its opening, and additional nested
+   * scope not already nominated by the direct closing. Each
+   * orientation stores only its outermost extent. These are local scope
+   * witnesses, NOT new functional paired-Series operands. */
+  openingScope?: LexToken["parenthesis"];
+  closingScope?: LexToken["parenthesis"];
   /** Provider-owned clock suffix extent, starting at this token and retaining all source tokens. */
   clockSuffixLength?: number;
   /** Provider-owned extent of a detached anatomical suffix after a dose. */

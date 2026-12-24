@@ -27,7 +27,7 @@ const residualWording=boundedPort<Edge,OriginalResidual>("program.local-residual
 // In each exterior sentence just one rightward, comma-delimited adjunct
 // interval is offered, never every suffix or a guessed interior medication.
 const tail=originalSegments(hardBoundaryVocabulary,terminalDelimiters,connectiveVocabulary,
- {start:"sourceStart",end:"sourceEnd",enclosure:"parenthesis",enclosureEnd:"end",cutEvidence:"exteriorSentenceStop",raw:"original",labelEndings:[":","："]},commaVocabulary);
+ {start:"sourceStart",end:"sourceEnd",enclosure:"openingScope",enclosureEnd:"end",cutEvidence:"exteriorSentenceStop",raw:"original",labelEndings:[":","："]},commaVocabulary);
 const commaTail=boundedPort<{},Source>("program.original-delimited-remainder",{},declaredLexical(tail,{},lexRead("source"),{source:"occurrence"}));
 function registration(options?:ParseOptions):GrammarFamily{
  const spellings=getMedicationLexerLocalePack(options?.locale??"en")?.nonclinicalClosings??[];

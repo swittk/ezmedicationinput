@@ -11,7 +11,7 @@ import {localizedFamily} from "../../family";
 import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,fromLeft,fromRight,literal,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,isOneOf,requiresComplement} from "../../kernel";
 import {clinicalSourceRegion} from "../program/source-region";
-import {firstPair,pair,physicalEnclosures} from "./enclosures";
+import {enclosureSources,physicalEnclosures} from "./enclosures";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext as Context} from "../../source-context";
 import type {ControlMarker,CompositionProgram} from "../../domain";
@@ -61,7 +61,7 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
  const heading=requiresComplement(originalHeading(options)),laterality=lateralObligation(options),budget=sharedAllowance(options);
  const region=clinicalSourceRegion.withStarts(heading).withStartsAfter(originalSuccessor,originalReferences(options).heading,onwardHeading),beforeForm=clinicalSourceRegion.withEnds(formOnset).suffix,scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
  return {
- lexicalPorts:[heading,pair,firstPair,...laterality.lexicalPorts,...budget.lexicalPorts],
+ lexicalPorts:[heading,...enclosureSources,...laterality.lexicalPorts,...budget.lexicalPorts],
  phraseRules:[...laterality.phraseRules,...budget.phraseRules,...originalFormOnsets(options?.locale??"en"),
   deriveUnary({id:"action.independently-positioned-command",input:actionSlots,out:positionedAmount,
    requires:[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"selectedGuard"),false),is(slot(actionSlots,"position"),true)],

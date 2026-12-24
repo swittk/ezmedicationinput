@@ -1,5 +1,5 @@
 import {punctuationSources,punctuationRules} from "../../src/composition/grammar/program/terminal";
-import {firstPair,pair} from "../../src/composition/grammar/coordination/enclosures";
+import {enclosureSources} from "../../src/composition/grammar/coordination/enclosures";
 import {measurementGrammar} from "../../src/composition/grammar/quantity/measurement";
 import {unitGrammar} from "../../src/composition/grammar/quantity/unit";
 import {magnitudeGrammar} from "../../src/composition/grammar/quantity/magnitude";
@@ -14,7 +14,7 @@ import type {CompositionSourceContext} from "../../src/composition/source-contex
 // Scope can observe only registered original delimiters. Include the same
 // enclosure and punctuation issuers as the complete grammar.
 const slice=[magnitudeGrammar,measurementGrammar,unitGrammar,measuredActionGrammar,
- certifiedTemporalGrammar,certifiedWeeklyGrammar,{lexicalPorts:[firstPair,pair,...punctuationSources],phraseRules:punctuationRules}];
+ certifiedTemporalGrammar,certifiedWeeklyGrammar,{lexicalPorts:[...enclosureSources,...punctuationSources],phraseRules:punctuationRules}];
 const g=compileBoundedGrammar({lexicalPorts:slice.flatMap(f=>f.lexicalPorts),phraseRules:slice.flatMap(f=>f.phraseRules)});
 const configured=install(slice,[periodPort,measuredMemberPort,timedMeasuredMemberPort]);
 function run(s:string){

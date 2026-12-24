@@ -1535,7 +1535,18 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
   const surfaces=scanSurfaceTokens(input,declaredSurfaceTokenizer(locale));
   const output: LexToken[] = [];
   let parentheses: { surface: number; token: number }[] | undefined;
-  let enclosed: NonNullable<LexToken["parenthesis"]>[] | undefined;
+  type Pair=NonNullable<LexToken["parenthesis"]>;
+  let enclosed: {pair:Pair;direct:boolean}[] | undefined;
+  // Built only when adjacent delimiters actually hide a content edge.
+  let nonParens: Uint32Array | undefined;
+  function parensOnly(a:number,b:number){
+    if(a===b)return true;
+    if(!nonParens){nonParens=new Uint32Array(surfaces.length+1);
+      for(let i=0;i<surfaces.length;i++){
+        const s=surfaces[i];nonParens[i+1]=nonParens[i]+(s.kind===SurfaceTokenKind.Separator&&(s.original==="("||s.original===")")?0:1);
+      }}
+    return a<=b&&nonParens[a]===nonParens[b];
+  }
   let hasCompactRange = false;
   let precedingSuffix: ReturnType<typeof parseClockToken>;
   let index = 0;
@@ -1598,10 +1609,14 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
         (parentheses ??= []).push({ surface: index, token: output.length });
       } else if (current.original === ")") {
         const open = parentheses?.pop(), first = open && output[open.token];
-        if (open && first && first.sourceStart === surfaces[open.surface + 1].start &&
-            output[output.length - 1].sourceEnd === surfaces[index - 1].end) {
-          (enclosed ??= []).push({ start: first.sourceStart, end: surfaces[index - 1].end,
-            previousEnd: surfaces[open.surface - 1]?.end });
+        if(open && first){
+          const last=output[output.length-1],a=first.surfaceIndices[0],b=last.surfaceIndices[last.surfaceIndices.length-1];
+          const direct=first.sourceStart===surfaces[open.surface+1].start&&last.sourceEnd===surfaces[index-1].end;
+          if(direct||(surfaces[a]?.start===first.sourceStart && surfaces[b]?.end===last.sourceEnd &&
+             parensOnly(open.surface+1,a) && parensOnly(b+1,index))){
+            (enclosed??=[]).push({pair:{start:first.sourceStart,end:last.sourceEnd,previousEnd:surfaces[open.surface-1]?.end},
+              direct});
+          }
         }
       } else if ([",", ";", ".", "!", "?"].indexOf(current.original) >= 0) {
         output.push(buildToken(current.original, [current], input));
@@ -1638,9 +1653,19 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
       if (!firstAt.has(t.sourceStart)) firstAt.set(t.sourceStart,t);
       lastAt.set(t.sourceEnd,t);
     }
-    for (const group of enclosed) {
-      const first=firstAt.get(group.start), last=lastAt.get(group.end);
-      if (first && last) { first.parenthesis=group; last.closingParenthesis=group; }
+    for(const {pair:group,direct} of enclosed){
+      const first=firstAt.get(group.start),last=lastAt.get(group.end);
+      if(!first||!last)continue;
+      // Keep the exact original double-ended nomination intact. A nested
+      // outer box also contributes to local grammar scope, not to Time's
+      // separately certified two-sided functional-pair population.
+      if(direct){first.parenthesis=group;last.closingParenthesis=group;}
+      // Inside-out closing order: overwrite with the outermost at each
+      // endpoint. A strict box cannot share its left and right endpoints
+      // with two proper ancestors: those ancestors would have to cross.
+      // One orientation therefore retains EVERY distinct source interval.
+      if(first.openingScope?.end!==group.end)first.openingScope=group;
+      if(last.closingParenthesis?.start!==group.start)last.closingScope=group;
     }
   }
   const unitContext={tokens,options};

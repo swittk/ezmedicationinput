@@ -1069,13 +1069,13 @@ export function formatSharedAdministration(
   body: string,
   shared: Pick<NonNullable<CanonicalScheduleExpr["sharedCount"]>, "count" | "countMax" | "sameAdministration">,
   localization?: SigLocalization,
-  concreteGroup = false
+  concreteGroup = false, explicitIdentity = false
 ): string {
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
   const s=words.allowanceScope;
   // A renewable PRN frequency with no whole-course visit count already has
   // its own shared-limit wording. Do not relabel it as a course count.
-  if(s&&concreteGroup&&(shared.count!==undefined||shared.countMax!==undefined)){
+  if(s&&concreteGroup&&(shared.count!==undefined||shared.countMax!==undefined||explicitIdentity&&shared.sameAdministration)){
     const n=shared.count??shared.countMax;
     const v=shared.count!==undefined&&shared.countMax!==undefined&&shared.countMax!==shared.count ? shared.count+"–"+shared.countMax : n;
     const scope=shared.sameAdministration?s.one:s.pooled;
