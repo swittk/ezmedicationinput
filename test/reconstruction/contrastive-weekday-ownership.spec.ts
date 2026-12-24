@@ -31,3 +31,19 @@ it("every other day retains its authored two-day interval rather than taking the
   expect(r[1].schedule?.recurrence).toMatchObject({period:2,periodUnit:"d"});expect(r[1].schedule?.recurrence?.dayOfWeek).toBeUndefined();
  }
 });
+
+it.each([
+ ["Take 1 tablet on Monday and 2 on the other days at 20:00","en"],
+ ["Take 1 tablet on Monday and 2 at 20:00 on the other days","en"],
+ ["Take 1 tablet on Monday and 2 tablets on other days at 20:00","en"],
+ ["กิน 1 เม็ดวันจันทร์ และ 2 เวลา 20:00 วันอื่น","th"]
+])("the locally prescribed clock belongs to the second amount even when its original form is elided: %s",(s,locale)=>{
+ const check=(w:ReturnType<typeof wires>[number])=>{
+  const due=nextDueDosesDetailed(w,opts);
+  expect(due.map(d=>[d.administration.amounts?.[0]?.quantity?.value,d.administration.amounts?.[0]?.quantity?.unit,d.time.slice(11,16)])).toEqual([[1,"tab","00:00"],...Array.from({length:6},()=>[2,"tab","20:00"])]);
+ };
+ for(const w of wires(s,locale)){check(w);for(const l of ["en","th"])for(const d of wires(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l))check(d);}
+});
+it.each(["2 tablets on the other days at 20:00","Take 1 tablet on Monday. Then 2 on other days at 20:00","Take 1 tablet on Monday or 2 on the other days at 20:00"])("does not publish an independently executable unresolved other-days nominal: %s",s=>{
+ for(const w of wires(s,"en"))expect(nextDueDosesDetailed(w,opts).some(d=>d.administration.amounts?.[0]?.quantity?.value===2)).toBe(false);
+});

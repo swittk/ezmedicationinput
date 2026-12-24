@@ -1,7 +1,6 @@
 import {shareFinalCourse} from "./course-extent";
-import {medicationPresentationUnits} from "../../../unit-lexicon";
-import {actionSlots,completedOrdinaryAmount} from "../action/certified-ports";
-import {formOnset} from "../action/form-obligation";
+import {actionSlots} from "../action/certified-ports";
+import {formOnset,suppliesOriginalDoseForm} from "../action/form-obligation";
 import {requiresDoseForm,resolveNominalForm} from "../action/nominal-regimen";
 import {publishActionMember} from "../action/member";
 import {localizedFamily} from "../../family";
@@ -56,7 +55,7 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
  lexicalPorts:[heading,pair,firstPair],
  phraseRules:[
   deriveUnary({id:"coordinate.original-dosage-form",input:actionSlots,out:operand,fromRegion:beforeForm,
-   requires:[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"selectedSite"),false),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"medicationTheme"),"empty"),isOneOf(slot(actionSlots,"prescribedUnit"),...medicationPresentationUnits)],
+   requires:suppliesOriginalDoseForm,
    assign:{allMeasured:literal(true),unitAvailable:literal(true)},selectedInputs:"left",realize:(_f,a)=>{const m=publishActionMember(a.value);return {expr:selectedMember({value:m,start:a.start,end:a.end}),unitDonor:m};}}),
   deriveUnary({id:"coordinate.measured-operand",input:positiveMeasuredTerm,out:operand,assign:{allMeasured:literal(true),unitAvailable:literal(false)},selectedInputs:"left",realize:(_f,m)=>base(m.value)}),
   deriveUnary({id:"coordinate.care-operand",input:positiveCareMember,out:operand,assign:{allMeasured:literal(false),unitAvailable:literal(false)},selectedInputs:"left",realize:(_f,m)=>base(selectedMember(m))}),
