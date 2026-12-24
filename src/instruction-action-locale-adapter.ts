@@ -184,7 +184,7 @@ export interface InstructionActionLocaleAdapter {
   /** Order and realize a registered material modifier in a nominal. */
   materialQualifier?: {
     position: "before" | "after";
-    compose(head: string, modifier: string): string;
+    compose(head: string, modifier: string, partitive?: boolean): string;
   };
   composeAttributiveSite?(head: string, qualifiers: readonly string[], source: string): string;
   /** Realize registered nominal modifiers outside a translated anatomical head. */
@@ -2480,7 +2480,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   locale: "en",eventPositionTerms:EN_EVENT_POSITION_TERMS,
   removeAmountLinker: text => text.replace(/^\s*of\s+/i, ""),
   hasContrastiveNominal: text => /\b(?:new|replacement|another|fresh)\b/i.test(text),
-  materialQualifier: { position: "before", compose: (head, modifier) => lowerInitial(modifier) + " " + head },
+  materialQualifier: { position: "before", compose: (head, modifier, partitive) => lowerInitial(modifier) + (partitive ? " of " : " ") + head },
   composeAttributiveSite: (_head, _qualifiers, source) => source,
   bodySiteObject: renderBodySiteObject,
   matchedSiteObject(text, object) {

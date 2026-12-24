@@ -16,7 +16,7 @@ export type ArgumentPresentation = {
   | { kind: "object-determiner"; determiner: InstructionObjectDeterminer;
       labels?: Readonly<Record<string, string>>; base?: AdviceArgument;
       source?: { locale: string; text: string }; normalize?: true }
-  | { kind: "material-qualifier"; noun: Readonly<Record<string, string>>; modifier: Readonly<Record<string, string>>; sourceLocale: string; source: string }
+  | { kind: "material-qualifier"; partitive?: true; noun: Readonly<Record<string, string>>; modifier: Readonly<Record<string, string>>; sourceLocale?: string; source: string }
   | { kind: "counted-condition"; baseLabels?: Readonly<Record<string, string>>; sourceLocale: string; source: string }
   | { kind: "condition-resolution"; labels: Readonly<Record<string, string>>; sourceLocale: string; sourceWording?: string }
   | { kind: "incorporated-site"; baseI18n: Readonly<Record<string, string>>; englishObjectWording?: BodySiteObjectWording }

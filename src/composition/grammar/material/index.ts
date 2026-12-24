@@ -30,8 +30,8 @@ import type {GrammarFamily} from "../../family";
 
 type Kind="dietary"|"other";
 const kinds=oneOf("dietary","other"),shape={material:kinds};
-type OriginalKind=Kind|"object";
-const originalShape={formUnit:selectedFormUnit,operation:oneOf(true,false),contact:oneOf(true,false),nonmedication:oneOf(true,false),container:oneOf(true,false),product:oneOf(true,false),warning:oneOf("implicit","explicit","none"),material:oneOf("dietary","other","object")};
+type OriginalKind=Kind|"object"|"qualitative";
+const originalShape={formUnit:selectedFormUnit,operation:oneOf(true,false),contact:oneOf(true,false),nonmedication:oneOf(true,false),container:oneOf(true,false),product:oneOf(true,false),warning:oneOf("implicit","explicit","none"),material:oneOf("dietary","other","object","qualitative")};
 type WarningKind="implicit"|"explicit"|"none";
 type Row={formUnit:string|null;operation:boolean;contact:boolean;nonmedication:boolean;container:boolean;product:boolean;warning:WarningKind;surface:string;words:string[];definition:MedicationInstructionConceptDefinition;material:OriginalKind};
 type Nominal=LocalNominal&{dietary:boolean};
@@ -43,10 +43,10 @@ function originalNoun(o?:ParseOptions){
  const senses=new Set(adviceSubstanceNominals.map(r=>r.conceptId));
  function add(surface:string,definition:MedicationInstructionConceptDefinition){
   if(seen.has(surface))return;seen.add(surface);
-  if((definition.role!==R.Substance&&definition.role!==R.Material&&definition.role!==R.Object&&definition.role!==R.Container)||definition.impliedArgument)return;
+  if((definition.role!==R.Substance&&definition.role!==R.Material&&definition.role!==R.Object&&definition.role!==R.Container&&definition.role!==R.Amount)||definition.impliedArgument)return;
   const words=lexVocabulary(surface).map(x=>x.lower);if(!words.length)return;
   const object=definition.role===R.Object?argumentFromConceptDefinition(definition,surface):undefined;
-  rows.push({formUnit:object&&definition.doseFormUnit&&isDoseFormPresentationUnit(definition.doseFormUnit)?definition.doseFormUnit:null,operation:!!object&&definition.operationalObject===true,contact:!!object&&isClinicalContact(object),nonmedication:!object||!repeatMedicationReference(object),container:definition.role===R.Container,product:definition.role===R.Material&&definition.measuredProductForm===true,surface,words,definition,warning:definition.role!==R.Substance?"none":senses.has(definition.code)?"implicit":"explicit",material:definition.role===R.Object||definition.role===R.Container?"object":definition.dietaryMaterial?"dietary":"other"});
+  rows.push({formUnit:object&&definition.doseFormUnit&&isDoseFormPresentationUnit(definition.doseFormUnit)?definition.doseFormUnit:null,operation:!!object&&definition.operationalObject===true,contact:!!object&&isClinicalContact(object),nonmedication:!object||!repeatMedicationReference(object),container:definition.role===R.Container,product:definition.role===R.Material&&definition.measuredProductForm===true,surface,words,definition,warning:definition.role!==R.Substance?"none":senses.has(definition.code)?"implicit":"explicit",material:definition.role===R.Amount?"qualitative":definition.role===R.Object||definition.role===R.Container?"object":definition.dietaryMaterial?"dietary":"other"});
  }
  for(const {surface,definition} of originalInstructionConceptForms(o))add(surface,definition);
  // Short forms such as alc come from the original advice lexicon. A configured
@@ -77,6 +77,7 @@ function relationSource(id:string,rows:typeof rels){
 const governor=relationSource("material.accompaniment-governor",rels.filter(r=>r.relation===withRelation));
 const absent=relationSource("material.absent-accompaniment-governor",rels.filter(r=>r.relation!==withRelation));
 const instrumentGovernor=boundedPort<{},Mark>("material.instrument-governor",{});
+const qualifiedPP=boundedPort<{material:Kind;physical:boolean},Nominal>("material.accompaniment",{...shape,physical:oneOf(false,true)});
 const governed=boundedPort<{material:Kind},Nominal>("material.governed-substance",shape);
 const medium=boundedPort<{material:Kind},Nominal>("material.located-substance",shape);
 function govern(h:Source,relation:AdviceRelation,n:Nominal):Nominal{
@@ -92,6 +93,7 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
  const instrument=boundedPort<{},LocalNominal>("material.original-procedure-companion",{});
  const measured=measuredSubstances(noun,shape);
  return {lexicalPorts:[base,governor,absent,unclassifiedWords,...vessels.lexicalPorts,...products.lexicalPorts],phraseRules:[
+  deriveUnary({id:"material.original-quantity-description",input:base,out:measured.quantifier,requires:[is(slot(base,"material"),"qualitative")],assign:{physical:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value}),
   ...procedureObjectRules,...vessels.phraseRules,...products.phraseRules,...measured.rules,
   deriveUnary({id:"nominal.original-coded-presentation",input:base,out:presentation,requires:[isOneOf(slot(base,"formUnit"),...medicationPresentationUnits)],assign:{unit:fromLeft("formUnit")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.original-product-form",input:base,out:pharmaceuticalForm,requires:[is(slot(base,"product"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
@@ -105,14 +107,16 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
   deriveUnary({id:"material.named-procedural-operand",input:medicationNominal,out:instrument,requires:[is(slot(medicationNominal,"concept"),"named-product")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"material.govern-concrete-operand",left:instrumentGovernor,right:instrument,out:medium,assign:{material:literal("other")},selectedInputs:"both",
     realize:(_f,g,n)=>govern(g.value.source,g.value.relation,{...n.value,dietary:false})}),
-  deriveBinary({id:"material.govern-substance",left:governor,right:noun,out:governed,assign:{material:fromRight("material")},selectedInputs:"both",
+  deriveBinary({id:"material.govern-substance",left:governor,right:measured.full,out:qualifiedPP,assign:{material:fromRight("material"),physical:fromRight("physical")},selectedInputs:"both",
    realize:(_f,g,n)=>govern(g.value.source,g.value.relation,n.value)}),
+  // A positive preparation can own the stated vehicle quantity. An
+  // accompaniment with no physical magnitude cannot supply or replace a
+  // missing medicine quantity, even when it has a descriptive Amount.
+  ...([false,true] as const).map(physical=>deriveUnary({id:physical?"material.measured-medium":"material.descriptive-accompaniment",input:qualifiedPP,out:physical?medium:governed,requires:[is(slot(qualifiedPP,"physical"),physical)],assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value})),
   // An unclassified original noun may name a vehicle, but only an actual
   // preparer can select this governed operand. It is never itself a drug.
   deriveBinary({id:"material.literal-preparation-vehicle",left:governor,right:unclassifiedWords,out:medium,assign:{material:literal("other")},selectedInputs:"both",
    realize:(_f,g,n)=>{const source=n.value;return govern(g.value.source,g.value.relation,{source,dietary:false,argument:{role:R.Substance,text:source.text,normalized:source.text,span:source.range}});}}),
-  deriveBinary({id:"material.measured-medium",left:governor,right:measured.measured,out:medium,assign:{material:fromRight("material")},selectedInputs:"both",
-   realize:(_f,g,n)=>govern(g.value.source,g.value.relation,n.value)}),
   deriveBinary({id:"material.locative-medium",left:location,right:measured.full,out:medium,leftRequires:[is(slot(location,"use"),"interior")],assign:{material:fromRight("material")},selectedInputs:"both",
    realize:(_f,g,n)=>govern(g.value.source,g.value.governor!,n.value)}),
   ...[governed,medium].map(operand=>deriveBinary({id:operand===medium?"action.select-preparation-medium":"action.select-material-oblique",left:actionSlots,right:operand,out:actionSlots,

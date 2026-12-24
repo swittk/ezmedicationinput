@@ -1,4 +1,5 @@
-import {boundedPort,deriveBinary,deriveUnary,fromLeft,fromRight,slot} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,fromLeft,fromRight,slot,oneOf,literal} from "../../bounded";
+import {argumentPresentation,type PresentationArgument} from "../../../hpsg/argument-presentation";
 import {is,type Port} from "../../kernel";
 import {bareMeasure} from "../action/certified-ports";
 import type {LocalNominal,Source} from "../action/terms";
@@ -11,18 +12,30 @@ type Noun=Port<Facet,Substance>;
 /** A physical measure may quantify the substance itself, in either source
  * order. This never creates a medication Amount or a free-standing dose. */
 export function measuredSubstances(bare:Noun,layout:Parameters<typeof boundedPort<Facet,Substance>>[1]){
- const full=boundedPort<Facet,Substance>("material.qualified-substance",layout),measured=boundedPort<Facet,Substance>("material.measured-substance",layout);
+ const quantityMeaning={physical:oneOf(true,false)};
+ const qualified={...layout,...quantityMeaning};
+ const full=boundedPort<Facet&{physical:boolean},Substance>("material.qualified-substance",qualified),measured=boundedPort<Facet&{physical:boolean},Substance>("material.measured-substance",qualified);
  const after=boundedPort<Facet,Substance>("material.measure-complement",layout),positive=is(slot(bareMeasure,"positive"),true);
+ // A numerical amount and a lexical amount ("a little") can modify the
+ // same substance. Only the first supplies a number or a unit.
+ const quantifier=boundedPort<{physical:boolean},LocalNominal>("material.quantity-modifier",quantityMeaning);
  const selected=(n:Substance,q:LocalNominal,first:Source,last:Source):Substance=>{
   const source=quantityExtent(first,last.last,"measured-substance");
-  return {...n,source,argument:{...n.argument,span:source.range,text:source.text,quantity:q.argument.quantity}};
+  if(q.argument.quantity)return {...n,source,argument:{...n.argument,span:source.range,text:source.text,quantity:q.argument.quantity}};
+  const a=n.argument,v=q.argument;
+  const argument:PresentationArgument={...a,text:source.text,span:source.range,
+    components:[{role:"head",text:a.text,coding:a.coding},{role:"amount",text:v.text,coding:v.coding}],
+    [argumentPresentation]:{kind:"material-qualifier",partitive:true,noun:a.i18n??{},modifier:v.i18n??{},sourceLocale:source.sourceLocale,source:source.text}};
+  return {...n,source,argument};
  };
  const lift=(p:Noun,id:string)=>deriveUnary({id,input:bare,out:p,assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value});
- return {full,measured,rules:[lift(full,"material.unmeasured-substance"),deriveUnary({id:"material.qualified-measured-substance",input:measured,out:full,assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value}),lift(after,"material.bare-measure-complement"),
+ return {full,quantifier,rules:[
+  deriveUnary({id:"material.physical-quantity-modifier",input:bareMeasure,out:quantifier,requires:[positive],assign:{physical:literal(true)},selectedInputs:"left",realize:(_f,q)=>q.value}),
+  deriveUnary({id:"material.unmeasured-substance",input:bare,out:full,assign:{material:fromLeft("material"),physical:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value}),deriveUnary({id:"material.qualified-measured-substance",input:measured,out:full,assign:{material:fromLeft("material"),physical:fromLeft("physical")},selectedInputs:"left",realize:(_f,n)=>n.value}),lift(after,"material.bare-measure-complement"),
   deriveBinary({id:"material.partitive-substance",left:partitive,right:bare,out:after,assign:{material:fromRight("material")},selectedInputs:"both",
    realize:(_f,p,n)=>({...n.value,source:quantityExtent(p.value,n.value.source.last,"partitive-substance")})}),
-  deriveBinary({id:"material.preposed-physical-measure",left:bareMeasure,right:after,out:measured,leftRequires:[positive],assign:{material:fromRight("material")},selectedInputs:"both",
+  deriveBinary({id:"material.preposed-quantity",left:quantifier,right:after,out:measured,assign:{material:fromRight("material"),physical:fromLeft("physical")},selectedInputs:"both",
    realize:(_f,q,n)=>selected(n.value,q.value,q.value.source,n.value.source)}),
-  deriveBinary({id:"material.postposed-physical-measure",left:bare,right:bareMeasure,out:measured,rightRequires:[positive],assign:{material:fromLeft("material")},selectedInputs:"both",
+  deriveBinary({id:"material.postposed-quantity",left:bare,right:quantifier,out:measured,assign:{material:fromLeft("material"),physical:fromRight("physical")},selectedInputs:"both",
    realize:(_f,n,q)=>selected(n.value,q.value,n.value.source,q.value.source)})]};
 }

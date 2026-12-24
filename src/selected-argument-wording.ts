@@ -77,8 +77,8 @@ export function selectedArgumentPresenter(sourceLocale?:string) {
       result = { ...rest, ...(site.normalize ? { normalized: i18n.en ?? value.text } : {}), i18n };
     } else if (site.kind === "material-qualifier") {
       const i18n = composeLocalizedRecords([site.noun, site.modifier], ([noun, modifier], locale) =>
-        getInstructionActionLocaleAdapter(locale).materialQualifier?.compose(noun, modifier)) ?? {};
-      i18n[site.sourceLocale] = site.source;
+        getInstructionActionLocaleAdapter(locale).materialQualifier?.compose(noun, modifier, site.partitive)) ?? {};
+      if(site.sourceLocale)i18n[site.sourceLocale] = site.source;
       result = { ...rest, normalized: i18n.en ?? site.source, i18n };
     } else if (site.kind === "counted-condition") {
       const input = { ...rest, i18n: site.baseLabels };
