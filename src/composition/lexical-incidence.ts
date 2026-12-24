@@ -4,7 +4,9 @@ import {lexicalInputVerifier,type Grammar,type Lexeme,type Port} from "./kernel"
 import {hasLexicalMapping} from "./lexical-reading";
 import type {Literal} from "./shape";
 type P=Port<any,any>;
-export interface SourceGeometry {readonly tokens:number;readonly facts:number;coveredWidth(ports:ReadonlySet<P>):number;ribbons(box?:PhysicalBoxes):readonly (readonly number[])[];endpoints(p:P,f:ReadonlyMap<string,Literal>,start:boolean,to:Set<number>):void;reads(p:P,f:ReadonlyMap<string,Literal>):{width:number;start:number;end:number;total:number}}
+export interface SourceGeometry {readonly tokens:number;readonly facts:number;coveredWidth(ports:ReadonlySet<P>):number;
+ /** The finite facets this tape actually offers, by slot. Absent without any fact. */
+ observed(p:P):ReadonlyMap<string,ReadonlySet<Literal>>|undefined;ribbons(box?:PhysicalBoxes):readonly (readonly number[])[];endpoints(p:P,f:ReadonlyMap<string,Literal>,start:boolean,to:Set<number>):void;reads(p:P,f:ReadonlyMap<string,Literal>):{width:number;start:number;end:number;total:number}}
 type Group={finite:Map<string,Literal>;width:number;start:number;end:number;total:number;starts:Map<number,number>;ends:Map<number,number>};
 /** Before any grammar joins: one pass over authentic original lexical facts.
  * Memorize observed finite facet tuples only, never combinations of histories.
@@ -34,7 +36,10 @@ export function originalIncidence(g:Grammar,n:number,entries:readonly Lexeme<any
   let depth=0,width=0,max=0;for(let i=0;i<n;i++){depth+=boundaries[i];width=depth?width+1:0;max=Math.max(max,width);}
   coverCache.set(key,max);return max;
  }
- return {tokens:n,facts:entries.length,coveredWidth,ribbons(box){let rows=ribbonCache.get(box);if(!rows){rows=box?boxedDomain(n,boundedPairs.get(box.opening)??[],boundedPairs.get(box.closing)??[]).ribbons():[Array.from({length:n+1},(_,i)=>i)];ribbonCache.set(box,rows);}
+ function observed(p:P){const row=groups.get(p);if(!row)return undefined;
+  const slots=new Map<string,Set<Literal>>();for(const v of row.values())for(const [k,x] of v.finite){let seen=slots.get(k);if(!seen)slots.set(k,seen=new Set());seen.add(x);}
+  return slots;}
+ return {tokens:n,facts:entries.length,coveredWidth,observed,ribbons(box){let rows=ribbonCache.get(box);if(!rows){rows=box?boxedDomain(n,boundedPairs.get(box.opening)??[],boundedPairs.get(box.closing)??[]).ribbons():[Array.from({length:n+1},(_,i)=>i)];ribbonCache.set(box,rows);}
   return rows;},endpoints(p,f,start,to){const row=groups.get(p);if(row)for(const v of row.values()){
    if(!matches(v,f))continue;for(const n of (start?v.starts:v.ends).keys())to.add(n);
  }},reads(p,f){let width=0,start=0,end=0,total=0;const row=groups.get(p);

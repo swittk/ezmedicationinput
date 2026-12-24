@@ -183,17 +183,84 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  function imposed(p:P,rs?:readonly any[]){const m=new Map<string,Literal>();for(const c of rs??[]){
    const k=slotNames.get(c.field);if(c.kind==="is"&&k&&valid(p,k,c.value))m.set(k,c.value as Literal);
  }return m;}
- const filterId=(p:P,f:Filters)=>JSON.stringify([p.id,[...f].sort((x,y)=>x[0]<y[0]?-1:1)]);
+ // Constraint sets are never edited once made. A proof visits few distinct
+ // ones from many states, so equal sets are one object: a node in a tree of
+ // numbered conditions, reached by adding them in ascending order.
+ type Condition={readonly name:string;readonly value:Literal};
+ type Interned={readonly id:number;readonly codes:readonly number[];readonly filters:Filters;readonly next:Map<number,Interned>};
+ const conditions:Condition[]=[],conditionCodes=new Map<string,Map<Literal,number>>(),interned=new WeakMap<Filters,Interned>();
+ const code=(name:string,value:Literal)=>{let of=conditionCodes.get(name);if(!of)conditionCodes.set(name,of=new Map());
+   let n=of.get(value);if(n===undefined){of.set(value,n=conditions.length);conditions.push({name,value});}return n;};
+ const filterSets:Filters[]=[empty];const noConditions:Interned={id:0,codes:[],filters:empty,next:new Map()};interned.set(empty,noConditions);
+ /** The one set holding these conditions; the codes ascend. */
+ function internCodes(codes:readonly number[]):Interned{let at=noConditions;
+   for(const c of codes){let to=at.next.get(c);
+     if(!to){const filters=new Map(at.filters);filters.set(conditions[c].name,conditions[c].value);
+       at.next.set(c,to={id:filterSets.length,codes:[...at.codes,c],filters,next:new Map()});interned.set(filters,to);filterSets.push(filters);}
+     at=to;}return at;}
+ const intern=(f:Filters):Interned=>{let known=interned.get(f);
+   if(!known)interned.set(f,known=internCodes([...f].map(([k,v])=>code(k,v)).sort((a,b)=>a-b)));return known;};
+ const shared=(f:Filters)=>intern(f).filters;
+ const portNumbers=new Map<P,number>([...ps].map((p,i)=>[p,i]));
+ const filterId=(p:P,f:Filters)=>intern(f).id*ps.size+portNumbers.get(p)!;
+ // The rules that can still produce a state, each with the states it needs.
+ // Widths, densities, endpoints and roots all walk these same transitions,
+ // so each is derived once and kept as three numbers: the rule and the
+ // constraint sets of its operands. The table grows with the distinct
+ // states of the grammar, never with the queries made about them.
+ const ruleList=g.phraseRules,transitions=new Map<number,Int32Array>(),ruleIndex=new Map(ruleList.map((r,i)=>[r,i]));
+ type Arrival={readonly r:RegisteredRule;readonly ds:readonly (readonly [P,Filters])[]};
+ function arrivals(p:P,f:Filters):Arrival[]{
+   const tag=filterId(p,f);let rows=transitions.get(tag);
+   if(!rows){const found:number[]=[];for(const r of producers.get(p)??[]){const ds=dependencies(r,f);
+       if(ds)found.push(ruleIndex.get(r)!,intern(ds[0][1]).id,ds.length>1?intern(ds[1][1]).id:-1);}
+     transitions.set(tag,rows=Int32Array.from(found));}
+   const all:Arrival[]=[];for(let i=0;i<rows.length;i+=3){const r=ruleList[rows[i]],{operands}=declaredOperands(r),left:[P,Filters]=[operands[0],filterSets[rows[i+1]]];
+     all.push({r,ds:rows[i+2]<0?[left]:[left,[operands[1],filterSets[rows[i+2]]]]});}
+   return all;
+ }
+ function dependencies(r:RegisteredRule,want:Filters):readonly [P,Filters][]|null{
+   if(!live.has(r))return null;
+   const back=backward(r);return back?project(back,intern(want).codes):deriveDependencies(r,want);
+ }
  // Back-propagate only genuine finite equality conditions through the same
  // immutable slot substitutions consumed by runtime. A missing constraint
  // over-approximates possible producers; it never licenses a shortcut.
- function dependencies(r:RegisteredRule,want:Filters):[P,Filters][]|null{
-   const operands=r.kind==="binary"?[r.left,r.right]:[r.input];
-   const filters=r.kind==="binary"?[imposed(r.left,r.leftRequires),imposed(r.right,r.rightRequires)]:[imposed(r.input,r.requires)];
-   const plan=assignmentInfo.get(r);
-   if(plan)for(const [name,v] of want){const a=plan[name];if(!a)continue;
-     if("literal" in a){if(a.literal!==v)return null;}
-     else if("from" in a){const f=filters[a.from];if(!valid(operands[a.from],a.name,v)||f.has(a.name)&&f.get(a.name)!==v)return null;f.set(a.name,v);}
+ const operandInfo=new Map<RegisteredRule,{operands:readonly P[];own:readonly Filters[]}>();
+ /** A rule's daughters with the constraints it imposes on them itself. */
+ function declaredOperands(r:RegisteredRule){let info=operandInfo.get(r);
+   if(!info)operandInfo.set(r,info=r.kind==="binary"?{operands:[r.left,r.right],own:[imposed(r.left,r.leftRequires),imposed(r.right,r.rightRequires)]}
+     :{operands:[r.input],own:[imposed(r.input,r.requires)]});return info;}
+ // A rule without equalities between slots sends every single condition on its
+ // result to a fixed place: nowhere, one operand condition, or a conflict.
+ // Work that out once per condition; a set of them is then a sorted merge.
+ type Backward={operands:readonly P[];own:readonly (readonly number[])[];plan?:Record<string,Ref>;steps:(readonly [operand:number,code:number]|"free"|"never"|undefined)[]};
+ const backwards=new Map<RegisteredRule,Backward|null>();
+ function backward(r:RegisteredRule):Backward|null{const old=backwards.get(r);if(old!==undefined)return old;
+   const {operands,own}=declaredOperands(r),reqs=r.kind==="binary"?[...r.leftRequires??[],...r.rightRequires??[]]:r.requires??[];
+   const plain=!(r.kind==="binary"&&r.unify?.length)&&!reqs.some(x=>x.kind==="same"),settled=plain?operands.map((q,i)=>settle(q,own[i])):[];
+   const made=plain&&settled.every(f=>f)?{operands,own:settled.map(f=>intern(f!).codes),plan:assignmentInfo.get(r),steps:[]}:null;
+   backwards.set(r,made);return made;}
+ function step(b:Backward,c:number){const known=b.steps[c];if(known)return known;
+   const {name,value}=conditions[c],a=b.plan?.[name];let to:Backward["steps"][number]="free";
+   if(a&&"literal" in a)to=a.literal===value?"free":"never";
+   else if(a&&"from" in a){const q=b.operands[a.from],values=reach.get(q)?.get(a.name);
+     to=!valid(q,a.name,value)||values&&!values.has(value)?"never":values?.size===1?"free":[a.from,code(a.name,value)];}
+   return b.steps[c]=to;}
+ function project(b:Backward,want:readonly number[]):[P,Filters][]|null{
+   const codes=b.own.map(own=>own.slice());
+   for(const c of want){const to=step(b,c);if(to==="never")return null;if(to==="free")continue;
+     const [i,add]=to,list=codes[i],{name,value}=conditions[add];let at=list.length,present=false;
+     for(let k=0;k<list.length;k++){if(list[k]===add){present=true;break;}if(conditions[list[k]].name===name&&conditions[list[k]].value!==value)return null;}
+     if(present)continue;while(at&&list[at-1]>add)at--;list.splice(at,0,add);}
+   return b.operands.map((p,i)=>[p,internCodes(codes[i]).filters]);
+ }
+ function deriveDependencies(r:RegisteredRule,want:Filters):[P,Filters][]|null{
+   const {operands,own}=declaredOperands(r),plan=assignmentInfo.get(r);
+   if(plan)for(const [name,v] of want){const a=plan[name];if(a&&"literal" in a&&a.literal!==v)return null;}
+   const filters=own.map(f=>new Map(f));
+   if(plan)for(const [name,v] of want){const a=plan[name];
+     if(a&&"from" in a){const f=filters[a.from];if(!valid(operands[a.from],a.name,v)||f.has(a.name)&&f.get(a.name)!==v)return null;f.set(a.name,v);}
    }
    // True equality can refine a remote daughter even when the result only
    // forwards one side. A variable-span sibling must not poison a conditioned
@@ -206,12 +273,71 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      if(bv!==undefined){if(!valid(operands[i],a,bv))return 0;filters[i].set(a,bv);return 1;}
      return 0;
    };
+   const reqs=r.kind==="binary"?[r.leftRequires,r.rightRequires]:[r.requires];
    for(let change=1;change;){change=0;
      if(r.kind==="binary")for(const x of r.unify??[]){const n=pair(0,x.left,1,x.right);if(n<0)return null;change+=n;}
-     const reqs=r.kind==="binary"?[r.leftRequires,r.rightRequires]:[r.requires];
      for(let i=0;i<reqs.length;i++)for(const x of reqs[i]??[])if(x.kind==="same"){const n=pair(i,x.field,i,x.other);if(n<0)return null;change+=n;}
    }
-   return operands.map((p,i)=>[p,filters[i]]);
+   const settled:[P,Filters][]=[];
+   for(let i=0;i<operands.length;i++){const f=settle(operands[i],filters[i]);if(!f)return null;settled.push([operands[i],f]);}
+   return settled;
+ }
+ // Which values can a finite slot ever carry? The least fixed point of the
+ // same slot equations over the registered sources, or over the facts of one
+ // tape. It over-approximates each slot separately, so a value outside it
+ // occurs in no derivation, and a rule without all its operands never fires.
+ type Reach=ReadonlyMap<string,ReadonlySet<Literal>>;
+ const live=new Set<RegisteredRule>(),reach=reachable();
+ function reachable():ReadonlyMap<P,Reach>{
+   const found=new Map<P,Map<string,Set<Literal>>>(),none:ReadonlySet<Literal>=new Set();
+   const finite=(p:P)=>{const layout=shapes.get(p)?.layout??{},all:[string,readonly Literal[]][]=[];
+     for(const k of Object.keys(layout)){const d=layout[k];if(d.kind==="finite")all.push([k,d.values]);}return all;};
+   let changed=true;
+   const offer=(p:P,k:string,values:Iterable<Literal>)=>{const at=found.get(p)!;let to=at.get(k);if(!to)at.set(k,to=new Set());
+     for(const v of values)if(!to.has(v)){to.add(v);changed=true;}};
+   const occurs=(p:P)=>{if(!found.has(p)){found.set(p,new Map());changed=true;}};
+   for(const p of lex){const seen=input?input.observed(p):undefined;if(input&&!seen)continue;
+     occurs(p);for(const [k,values] of finite(p))offer(p,k,seen?.get(k)??values);}
+   /** Operand values that survive the rule's own requirements and equalities. */
+   const admitted=(r:RegisteredRule)=>{
+     const {operands}=declaredOperands(r);if(operands.some(q=>!found.has(q)))return null;
+     const local=operands.map(q=>new Map<string,ReadonlySet<Literal>>(found.get(q)!));
+     const keep=(i:number,k:string|undefined,test:(v:Literal)=>boolean)=>{const now=k===undefined?undefined:local[i].get(k);if(!now)return true;
+       const left=new Set([...now].filter(test));local[i].set(k!,left);return left.size>0;};
+     const equal=(i:number,x:Field<Any>,j:number,y:Field<Any>)=>{const a=slotNames.get(x),b=slotNames.get(y);
+       if(a===undefined||b===undefined||x.port!==operands[i]||y.port!==operands[j])return true;
+       const av=local[i].get(a),bv=local[j].get(b);return !av||!bv||keep(i,a,v=>bv.has(v))&&keep(j,b,v=>av.has(v));};
+     const reqs=r.kind==="binary"?[r.leftRequires,r.rightRequires]:[r.requires];
+     for(let i=0;i<reqs.length;i++)for(const x of reqs[i]??[]){
+       if(x.field.port!==operands[i])continue;
+       if(x.kind==="is"&&!keep(i,slotNames.get(x.field),v=>v===x.value))return null;
+       if(x.kind==="oneOf"&&!keep(i,slotNames.get(x.field),v=>x.values.indexOf(v)>=0))return null;
+       if(x.kind==="same"&&!equal(i,x.field,i,x.other))return null;}
+     if(r.kind==="binary")for(const x of r.unify??[])if(!equal(0,x.left,1,x.right))return null;
+     return local;
+   };
+   while(changed){changed=false;for(const r of g.phraseRules){
+     const local=admitted(r);if(!local)continue;
+     live.add(r);occurs(r.out);const plan=assignmentInfo.get(r),roles=disjointUnions.get(r);
+     for(const [k,values] of finite(r.out)){const e=plan?.[k];
+       // A union repeats its operands' own roles and clears the others.
+       if(roles)offer(r.out,k,roles.indexOf(k)<0?[false]:none);
+       else if(e&&"literal" in e)offer(r.out,k,[e.literal]);
+       else if(e&&"from" in e)offer(r.out,k,local[e.from].get(e.name)??values);
+       else offer(r.out,k,values);}
+   }}
+   return found;
+ }
+ /** How many values one finite slot can take here. */
+ const choices=(p:P,k:string,values:readonly unknown[])=>reach.get(p)?.get(k)?.size??values.length;
+ /** Conditions that every reachable value meets say nothing, and one that none
+  * meets excludes the state. Only the others distinguish states, so the proof
+  * enumerates the slots that can vary here, not every declared combination. */
+ function settle(p:P,f:Filters):Filters|null{
+   const at=reach.get(p);if(!at)return null;
+   let open=f;for(const [k,v] of f){const values=at.get(k);if(!values)continue;if(!values.has(v))return null;
+     if(values.size===1){if(open===f)open=new Map(f);(open as Map<string,Literal>).delete(k);}}
+   return shared(open);
  }
  // A disjoint union expression over k Boolean slots contains at most k
  // nonempty leaves. Other routes out of the same port may not reset its
@@ -242,13 +368,33 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
     for(const r of producers.get(q)??[])if(r.kind==="binary")todo.push(r.left,r.right);else todo.push(r.input);}
    const width=input!.coveredWidth(sources);coverWidths.set(p,width);return width;
  }
- const widths=new Map<string,Capacity|null>(),visiting=new Set<string>();
- const width=(p:P,f:Filters=empty):Capacity|null=>{const tag=filterId(p,f);if(widths.has(tag))return widths.get(tag)!;if(visiting.has(tag))return null;
-   visiting.add(tag);const origin=shapes.get(p)?.lexical;let max:Capacity|null=lex.has(p)?(input?input.reads(p,f).width:origin==="unit"?1:isVocabulary(origin)?origin.maxWidth:null):0;
-   for(const r of producers.get(p)??[]){if(max===null)break;if(unionRanks.has(p)&&disjointUnions.has(r))continue;const deps=dependencies(r,unionRanks.has(p)?empty:f);if(!deps)continue;
-     let n:Capacity|null=0;for(const [q,cond] of deps){const v=width(q,cond);if(v===0){n=0;break;}n=v===null||n===null?null:cap.add(n,v);}
+ const widths=new Map<number,Capacity|null>(),visiting=new Set<number>();
+ // On one tape every width is capped by the original cover, so the width
+ // equations have a least solution that upward iteration reaches. Each finite
+ // derivation stays within it, and recursion needs no guess: the answer does
+ // not depend on which state the proof happened to ask for first.
+ type WidthState={tag:number;cap:number;own:number;rank:number;terms:number[][]};
+ function solveWidths(p:P,f:Filters):number{
+   const states=new Map<number,WidthState>(),users=new Map<number,Set<number>>(),todo:[P,Filters][]=[[p,f]];
+   while(todo.length){const [q,c]=todo.pop()!,tag=filterId(q,c);if(states.has(tag)||widths.has(tag))continue;
+     const rank=unionRanks.get(q),state:WidthState={tag,cap:coverWidth(q),own:lex.has(q)?input!.reads(q,c).width:0,rank:rank??1,terms:[]};states.set(tag,state);
+     if(state.cap)for(const {r,ds:deps} of arrivals(q,rank===undefined?c:empty)){if(rank!==undefined&&disjointUnions.has(r))continue;
+       state.terms.push(deps.map(([kid,cond])=>{const id=filterId(kid,cond);let of=users.get(id);if(!of)users.set(id,of=new Set());of.add(tag);todo.push([kid,cond]);return id;}));}}
+   const value=new Map<number,number>(),at=(id:number)=>value.get(id)??(widths.get(id) as number|undefined)??0;
+   const work=new Set(states.keys());
+   for(const tag of work){work.delete(tag);const {cap:most,own,rank,terms}=states.get(tag)!;let max=own;
+     for(const term of terms){let sum=0;for(const id of term){const w=at(id);if(!w){sum=0;break;}sum+=w;}if(sum>max)max=sum;}
+     max=Math.min(most,max*rank);if(max>at(tag)){value.set(tag,max);for(const user of users.get(tag)??[])work.add(user);}}
+   for(const tag of states.keys())widths.set(tag,at(tag));
+   return at(filterId(p,f));
+ }
+ const width=(p:P,f:Filters=empty):Capacity|null=>{const tag=filterId(p,f);if(widths.has(tag))return widths.get(tag)!;if(input)return solveWidths(p,f);if(visiting.has(tag))return null;
+   visiting.add(tag);const origin=shapes.get(p)?.lexical;let max:Capacity|null=lex.has(p)?(origin==="unit"?1:isVocabulary(origin)?origin.maxWidth:null):0;
+   if(max!==null)for(const {r,ds:deps} of arrivals(p,unionRanks.has(p)?empty:f)){if(max===null)break;if(unionRanks.has(p)&&disjointUnions.has(r))continue;
+     // One operand of zero width decides the sum, so visit a recursive one last.
+     let n:Capacity|null=0;for(const [q,cond] of deps.length===2&&deps[0][0]===p?[deps[1],deps[0]]:deps){const v=width(q,cond);if(v===0){n=0;break;}n=v===null||n===null?null:cap.add(n,v);}
      if(n===null)max=null;else max=cap.max(max,n);
-   }if(max!==null&&unionRanks.has(p)){max=product([max,unionRanks.get(p)!]);}visiting.delete(tag);if(input){const physical=coverWidth(p);max=max===null?physical:cap.min(physical,max);}widths.set(tag,max);return max;};
+   }if(max!==null&&unionRanks.has(p)){max=product([max,unionRanks.get(p)!]);}visiting.delete(tag);widths.set(tag,max);return max;};
  // At a fixed start, each left reading determines exactly one start for
  // its adjacent right. Thus per-start incidence of a fixed production is
  // Lstart*Rstart, independent of both widths. At a fixed end the symmetric
@@ -270,7 +416,8 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    const rootTag=JSON.stringify([filterId(p,f),start,keys,fenceId(wanted)]);if(rootedCache.has(rootTag))return rootedCache.get(rootTag)!;
    type Axis={field:string}|{literal:Literal};
    type Point={port:P;f:Filters;a:readonly Axis[];wanted?:object};
-   const pointKey=(x:Point)=>JSON.stringify([x.port.id,x.a,filterId(x.port,x.f),fenceId(x.wanted)]);
+   const pointKey=(x:Point)=>{let key=filterId(x.port,x.f)+":"+fenceId(x.wanted);
+     for(const e of x.a)key+="field" in e?"\u0000"+e.field:"\u0001"+JSON.stringify(e.literal);return key;};
    const root:Point={port:p,f,a:keys.map(field=>({field})),wanted},next=[root],seen=new Set<string>();
    const edges:{from:string;to:string;shift:number}[]=[],sinks:{at:string;source:string;per:Capacity;literal:boolean}[]=[];
    let failed=false;
@@ -284,8 +431,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
          const d=sh.layout[e.field];if(d.kind==="finite")parts.push(d.values.length);else if(d.kind!=="token"){ok=false;break;}}if(ok)bound=product(parts);}
        if(bound===null){failed=true;break;}sinks.push({at:tag,source:JSON.stringify([q.id,a]),per:bound,literal:false});
      }
-     for(const r of producers.get(q)??[]){
-       const ds=dependencies(r,condition);if(!ds)continue;
+     for(const {r,ds} of arrivals(q,condition)){
        // Impossibility of either original daughter excludes this producer;
        // no pruning by score, and unknown widths remain fully eligible.
        if(input&&ds.some(([kid,v])=>width(kid,v)===0))continue;
@@ -337,14 +483,14 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  function originalPointSet(p:P,f:Filters,left:boolean):ReadonlySet<number>{
    if(!input)throw Error("Original endpoints need the actual lexical tape");
    const tag=(left?"L":"R")+filterId(p,f),old=pointCache.get(tag);if(old!==undefined)return old;
-   const positions=new Set<number>(),seen=new Set<string>(),todo:[P,Filters][]=[[p,f]];
+   const positions=new Set<number>(),seen=new Set<number>(),todo:[P,Filters][]=[[p,f]];
    while(todo.length){const [q,c]=todo.pop()!,id=filterId(q,c);if(seen.has(id))continue;seen.add(id);
      if(lex.has(q))input.endpoints(q,c,left,positions);
-     for(const r of producers.get(q)??[]){const ds=dependencies(r,disjointUnions.has(r)?empty:c);if(!ds)continue;
+     for(const {ds} of arrivals(q,c)){
        // Disjoint self-daughters should not erase a requested false role:
        // relaxing all filters is conservative. No history/role guessing.
        if(ds.length===2&&width(ds[left?1:0][0],ds[left?1:0][1])===0)continue;
-       todo.push(ds.length===2&&!left?ds[1]:ds[0]);
+       const [kid,cond]=ds.length===2&&!left?ds[1]:ds[0];todo.push([kid,cond]);
      }
    }pointCache.set(tag,positions);return positions;
  }
@@ -368,11 +514,11 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  // Under actual filtered productions this remains bounded at both ends;
  // neither an arbitrary functional callback nor an open substring qualifies.
  const boxUsers=new Map<P,PhysicalBoxes>();for(const r of g.phraseRules){const b=boxedUnions.get(r);if(b)boxUsers.set(r.out,b);}
- const exactBoxes=new Map<PhysicalBoxes,Map<string,boolean>>(),checkingBox=new Set<string>();
+ const exactBoxes=new Map<PhysicalBoxes,Map<number,boolean>>(),checkingBox=new Set<number>();
  function exactBox(q:P,f:Filters,box:PhysicalBoxes):boolean{
    const tag=filterId(q,f);let memo=exactBoxes.get(box);if(!memo)exactBoxes.set(box,memo=new Map());if(memo.has(tag))return memo.get(tag)!;
    if(checkingBox.has(tag)||lex.has(q))return false;checkingBox.add(tag);
-   let seen=false,yes=true;for(const r of producers.get(q)??[]){const ds=dependencies(r,f);if(!ds)continue;seen=true;
+   let seen=false,yes=true;for(const {r,ds} of arrivals(q,f)){seen=true;
      const matched=pairedRelations.get(r);if(matched){if(matched.boxes!==box){yes=false;break;}continue;}
      if(r.kind!=="unary"||ds.length!==1||!exactBox(ds[0][0],ds[0][1],box)){yes=false;break;}
    }
@@ -501,8 +647,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
   const id=(start?"+":"-")+filterId(p,f);
   if(floatingCache.has(id))return floatingCache.get(id)!;if(floatingStack.has(id)||lex.has(p)||unionRanks.has(p))return null;
   floatingStack.add(id);let total:Footprint|null=physicalWidth(0);
-  for(const r of producers.get(p)??[]){
-   const deps=dependencies(r,f);if(!deps)continue;
+  for(const {r,ds:deps} of arrivals(p,f)){
    const region=r.fromRegion?.mode===(start?"suffix":"prefix")?r.fromRegion.region:undefined;
    if(region|| (start?r.atEnd:r.atStart)){include(total,onePhysicalFence(region??absoluteFence));if(start&&region)for(const e of region.endFences)include(total,onePhysicalFence(e));continue;}
    if(deps.some(([q,c])=>width(q,c)===0))continue;
@@ -528,12 +673,12 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    let geometry:Capacity|null=input?originalPoints(p,f,!start):w;
    if(input&&w!==null)geometry=cap.min(geometry!,w);
    if(geometry!==null)for(const k of axes){const d=shape?.layout[k];
-     if(d?.kind==="finite")geometry=product([geometry,d.values.length]);
+     if(d?.kind==="finite")geometry=product([geometry,choices(p,k,d.values)]);
      else if(d?.kind==="token")geometry=product([geometry,w??input!.tokens]);else{geometry=null;break;}}
    if(w!==null){const originalAxes=axes.filter(k=>shape?.layout[k]?.kind!=="finite");
      const joint=rooted(p,f,start,axes);if(joint!==null){const n=product([w,joint]);geometry=geometry===null?n:cap.min(geometry,n);}
      else if(originalAxes.length){const orig=rooted(p,f,start,originalAxes);
-       if(orig!==null){const n=product([w,orig,...axes.filter(k=>shape?.layout[k]?.kind==="finite").map(k=>(shape!.layout[k] as {values:readonly unknown[]}).values.length)]);
+       if(orig!==null){const n=product([w,orig,...axes.filter(k=>shape?.layout[k]?.kind==="finite").map(k=>choices(p,k,(shape!.layout[k] as {values:readonly unknown[]}).values))]);
          geometry=geometry===null?n:cap.min(geometry,n);}}
    }
    // Remove exactly the empty tuple only if every registered seed or
@@ -550,8 +695,8 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
        if(n!==null)n=product(fs);
      }else n=null;
    }
-   for(const r of producers.get(p)??[]){if(n===null)break;if(u&&disjointUnions.has(r))continue;
-     const ds=dependencies(r,u?empty:f);if(!ds)continue;const plan=assignmentInfo.get(r);
+   if(n!==null)for(const {r,ds} of arrivals(p,u?empty:f)){if(n===null)break;if(u&&disjointUnions.has(r))continue;
+     const plan=assignmentInfo.get(r);
      const sub=ds.map(([q])=>new Set<string>(u||!plan?fullAxes(q):[]));
      if(plan&&!u)for(const k of axes){const a=plan[k];if(a&&"from" in a)sub[a.from].add(a.name);else if(a&&"meet" in a){sub[0].add(a.left);sub[1].add(a.right);}}
      // A producer's own original scope gives at most one far endpoint
@@ -561,14 +706,14 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      const single=start?(r.atEnd||r.fromRegion?.mode==="suffix"):
        (r.atStart||r.fromBoundary||r.fromRegion?.mode==="prefix"||r.fromRegion?.mode==="enclosedPrefix");
      let scoped:Capacity|null=null;if(single){let finite:Capacity=start&&r.fromRegion?1+r.fromRegion.region.ends.length:1,possible=true;
-       for(const k of axes){const d=shape?.layout[k];const bound=d?.kind==="finite"?d.values.length:(rooted(p,f,start,[k])??rooted(p,f,!start,[k]));
+       for(const k of axes){const d=shape?.layout[k];const bound=d?.kind==="finite"?choices(p,k,d.values):(rooted(p,f,start,[k])??rooted(p,f,!start,[k]));
         if(bound===null){possible=false;break;}finite=product([finite,bound]);}
        if(possible)scoped=finite;
      }
      let v:Capacity|null=1;if(scoped!==1)for(let i=0;i<ds.length;i++){const [q,c]=ds[i],m=density(q,c,start,[...sub[i]]);if(m===null){v=null;break;}v=product([v,m]);}
      const pair=pairedRelations.get(r);if(pair&&r.kind==="unary"){
        const loc=shapes.get(start?r.input:pair.reverse)?.lexical;if(isVocabulary(loc)){
-        const n=start?loc.perStart:loc.perEnd;if(n!==null){let sz:Capacity=n;for(const k of axes){const d=shape?.layout[k];if(d?.kind!=="finite"){sz=null as any;break;}sz=product([sz,d.values.length]);}
+        const n=start?loc.perStart:loc.perEnd;if(n!==null){let sz:Capacity=n;for(const k of axes){const d=shape?.layout[k];if(d?.kind!=="finite"){sz=null as any;break;}sz=product([sz,choices(p,k,d.values)]);}
            if(sz!==null)v=v===null?sz:cap.min(v,sz);}}}
      if(scoped!==null)v=v===null?scoped:cap.min(v,scoped);
      n=v===null?null:cap.add(n,v);
@@ -596,8 +741,8 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  for(const p of ps)visit(p);
  // A demanded series is a sequence of positively evidenced grammar terms,
  // never a shortcut that turns an uncoded partition into a coded constituent.
- const originalSeriesReads=new Map<string,boolean>();
- function solelyOriginal(p:P,f:Filters,seen=new Set<string>()):boolean{
+ const originalSeriesReads=new Map<number,boolean>();
+ function solelyOriginal(p:P,f:Filters,seen=new Set<number>()):boolean{
   const k=filterId(p,f);if(originalSeriesReads.has(k))return originalSeriesReads.get(k)!;if(seen.has(k))return true;
   if(opaqueCoverageSource(shapes.get(p)?.lexical))return false;
   seen.add(k);let genuine=true;for(const r of producers.get(p)??[]){const ds=dependencies(r,f);if(!ds)continue;
@@ -666,15 +811,16 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
        }
        const factors:Capacity[]=[extent];for(const k of Object.keys(shape.layout))if(!bound.has(k)&&!f.has(k)){const d=shape.layout[k];
          if(d.kind==="token"&&w!==null){factors.push(w);continue;}
-         if(d.kind!=="finite")return oriented;factors.push(d.values.length);}
+         if(d.kind!=="finite")return oriented;factors.push(choices(p,k,d.values));}
        const result=product(factors);return oriented===null?result:cap.min(result,oriented);}
-     function conditionedBucket(p:P,bound:Set<string>,left:boolean,f:Filters){
+     function conditionedBucket(p:P,bound:Set<string>,left:boolean,own:Filters){
+       const f=settle(p,own);if(!f)return 0;
        let best=bucket(p,bound,left,f);if(best===0||best===1)return best;
        // The runtime indexes the exact original finite match, not all
        // possible kinds together. Each posting has one fixed key. Take a
        // maximum over its finite alternatives, never multiply key domains.
        for(const key of bound){const d=shapes.get(p)?.layout[key];if(d?.kind!=="finite"||f.has(key))continue;
-         let worst:Capacity|null=0;for(const v of d.values){const filters=new Map(f);filters.set(key,v);const b=bucket(p,bound,left,filters);if(b===null){worst=null;break;}worst=cap.max(worst,b);}
+         let worst:Capacity|null=0;for(const v of d.values){const filters=new Map(f);filters.set(key,v);const possible=settle(p,filters);if(!possible)continue;const b=bucket(p,bound,left,possible);if(b===null){worst=null;break;}worst=cap.max(worst,b);}
          if(worst!==null)best=best===null?worst:cap.min(best,worst);
        }
        // Every actual opposite mask is nonempty. The inverse posting never
@@ -687,7 +833,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
          let worst:Capacity=0;
          for(const omit of license){if(f.get(omit)===true)continue;let sets:Capacity=fence;
            for(const k of Object.keys(dims))if(k!==omit&&!bound.has(k)&&!f.has(k)){
-             const axis=dims[k];if(axis.kind==="finite")sets=product([sets,axis.values.length]);}
+             const axis=dims[k];if(axis.kind==="finite")sets=product([sets,choices(p,k,axis.values)]);}
            worst=cap.max(worst,sets);
          }best=best===null?worst:cap.min(best,worst);
        }return best;
@@ -741,7 +887,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  // Finite-height valences may be cyclic at the *port* but acyclic at
  // its actual requirements. Check dependencies at those original finite
  // slot conditions, not a hardcoded ordinal or user-asserted recursion cap.
- const closed=new Map<string,boolean>(),stack=new Set<string>();
+ const closed=new Map<number,boolean>(),stack=new Set<number>();
  function stratified(p:P,f:Filters):boolean{
    if(pop.has(p))return true;const k=filterId(p,f);if(closed.has(k))return closed.get(k)!;if(stack.has(k))return false;
    const rs=producers.get(p)??[];if(!rs.length)return lex.has(p);stack.add(k);
