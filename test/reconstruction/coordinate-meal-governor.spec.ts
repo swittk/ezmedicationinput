@@ -20,3 +20,7 @@ it.each(["Take 1 tablet before breakfast and dinner","รับประทา�
 it("a scoped After travels across an actual disjunction, but only the chosen branch executes",()=>verify("Take 1 tablet after breakfast or dinner",["PCM","PCV"],["08:35","19:50"],true));
 it("a new explicit governor owns its following terms",()=>verify("Take 1 tablet before breakfast and after lunch and dinner",["ACM","PCD","PCV"],["07:50","13:01","19:50"]));
 it.each(["Take 1 tablet before breakfast and in the evening","Take 1 tablet before breakfast and evening"])("a separate daypart is not an elided meal without a real meal head: %s",s=>verify(s,["ACM","EVE"],["07:50","17:42"]));
+
+it.each(["กินยาครั้งละ 1 เม็ด วันละ 2 ครั้ง เช้าเย็น หลังอาหาร","กิน 1 เม็ด เช้าเย็น หลังอาหาร",
+ "Take 1 tablet morning evening after meals"])("one genuine After qualifies the selected daypart list: %s",s=>verify(s,["PCM","PCV"],["08:35","19:50"]));
+it("one genuine Before qualifies only the authored dayparts",()=>verify("กิน 1 เม็ด เช้าเย็น ก่อนอาหาร",["ACM","ACV"],["07:50","18:55"]));

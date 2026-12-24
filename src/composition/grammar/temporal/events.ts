@@ -94,7 +94,8 @@ const np=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMeal:
 const genuineBare=boundedPort<{meal:MealRole;immediate:boolean},TimeValue>("event.unmarked-nominal",{meal:mealRoles,immediate:oneOf(false,true)});
 export const bareEvent=boundedPort<{meal:MealRole;immediate:boolean},TimeValue>("event.positive-position",{meal:mealRoles,immediate:oneOf(false,true)});
 export const governedEvent=boundedPort<{meal:MealRole},TimeValue>("event.governed-position",{meal:mealRoles});
-export const genericMealModifier=boundedPort<{meal:MealRole},{time:TimeValue;relation:MealRelation}>("event.generic-meal-relation",{meal:mealRoles});
+export interface MealModifier {readonly time:TimeValue;readonly relation:MealRelation}
+export const genericMealModifier=boundedPort<{meal:MealRole},MealModifier>("event.generic-meal-relation",{meal:mealRoles});
 function extend(left:Source,right:Source):Source {const range={start:left.range.start,end:right.range.end};
  return {...left,last:right.last,range,text:left.input.slice(range.start,range.end)};}
 const relationsToAdvice={before:AdviceRelation.Before,after:AdviceRelation.After,with:AdviceRelation.With};
@@ -135,6 +136,15 @@ function refined(first:TimeValue,second:TimeValue,when:EventTiming,relation?:Adv
  const schedule={...v.schedule,sourceRanges:[first.range,second.range]};
  return {...v,schedule,daughters:[{...d,value:schedule,argument:{...d.argument,relation}}],origins:[...first.origins,...second.origins]};
 }
+/** One original relation qualifies a meal-eligible daypart. In a selected
+ * noun group the same modifier is shared; each named position retains its own
+ * original noun span rather than claiming the adjacent sibling's words. */
+export function qualifiedDaypart(d:TimeValue,m:MealModifier,front:boolean,shared=false):TimeValue{
+ const when=mealTimingForRelation(m.relation,dayparts.get(d.schedule.when![0])!)!,relation=relationsToAdvice[m.relation];
+ if(!shared)return front?refined(m.time,d,when,relation):refined(d,m.time,when,relation);
+ const value=complete(d.lexicalSource!,when),child=value.daughters![0],ranges=front?[m.time.range,d.range]:[d.range,m.time.range],schedule={...value.schedule,sourceRanges:ranges};
+ return {...value,schedule,daughters:[{...child,value:schedule,argument:{...child.argument,relation}}],origins:[...d.origins,...m.time.origins]};
+}
 /** A physical displacement modifies the original directional event, not
  * the period, treatment duration, or frequency of the administered drug. The
  * before/after event code itself supplies direction in the interchange model. */
@@ -173,9 +183,9 @@ export const eventGrammar:GrammarFamily={
    assign:{meal:literal("none"),immediate:literal(false)},selectedInputs:"both",realize:(_f,d,m)=>refined(d.value,m.value,m.value.schedule.when![0],m.value.daughters?.[0].argument.relation)}),
   ...[false,true].map(front=>front?
    deriveBinary({id:"event.meal-before-daypart",left:genericMealModifier,right:originalDaypart,out:bareEvent,assign:{meal:literal("none"),immediate:literal(false)},selectedInputs:"both",
-    realize:(_f,m,d)=>refined(m.value.time,d.value,mealTimingForRelation(m.value.relation,dayparts.get(d.value.schedule.when![0])!)!,relationsToAdvice[m.value.relation])}):
+    realize:(_f,m,d)=>qualifiedDaypart(d.value,m.value,true)}):
    deriveBinary({id:"event.meal-after-daypart",left:originalDaypart,right:genericMealModifier,out:bareEvent,assign:{meal:literal("none"),immediate:literal(false)},selectedInputs:"both",
-    realize:(_f,d,m)=>refined(d.value,m.value.time,mealTimingForRelation(m.value.relation,dayparts.get(d.value.schedule.when![0])!)!,relationsToAdvice[m.value.relation])})),
+    realize:(_f,d,m)=>qualifiedDaypart(d.value,m.value,false)})),
   genericMealRule(genuineBare,bareEvent.id,slot(genuineBare,"meal")),genericMealRule(genuineGoverned,governedEvent.id,slot(genuineGoverned,"meal"))
  ]
 };

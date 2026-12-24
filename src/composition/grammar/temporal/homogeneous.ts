@@ -3,7 +3,7 @@ import {listConnector as separator,listConnectorRules} from "../program/list-con
 import {overtNextMedication,overtWithholdingRules,overtCommandRegion} from "../coordination/overt-command";
 import {civilPeriodMultiplier} from "./period-multiplier";
 import {weeklyPositions,dailyPositions} from "./weekly";
-import {originalDaypart,sharedMealGovernor} from "./events";
+import {originalDaypart,sharedMealGovernor,genericMealModifier,qualifiedDaypart} from "./events";
 import {originalSiteOnset} from "../anatomy/certified-nominal";
 import type {Source} from "../action/terms";
 import {FhirPeriodUnit} from "../../../types";
@@ -40,6 +40,9 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  // must still discharge its own independent, route-compatible Site slot.
  const region=overtCommandRegion.withEnds(originalSiteOnset,formOnset);
  rules.push(...listConnectorRules,...originalFormOnsets);
+ // A genuine following meal relation can close an original daypart noun
+ // list. This endpoint is not permission to close arbitrary Time or doses.
+ const daypartSuffix=region.withEnds(genericMealModifier).suffix;
  const and=boundedPort<{},ControlMarker>("time.conjunctive-list-marker",{});rules.push(deriveUnary({id:"time.conjunctive-link",input:separator,out:and,requires:[is(slot(separator,"op"),"and")],assign:{},selectedInputs:"left",realize:(_f,m)=>m.value}));
  const enclosed=boundedPort<{readonly kind:TimingAtom},TimeValue>("time.paired-joint",{kind:positionalDomain});
  for(const k of positionalSorts)rules.push(pairedSeries({id:"time.paired-series/"+k,boxes:physicalEnclosures,out:enclosed,stem:atom,key:"kind",kind:k,link:and,assign:{kind:literal(k)},
@@ -76,13 +79,21 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    // implicit AND after an OR). One anchored endpoint, two finite length
    // classes; retain each selected leaf once in the same position spine.
    const serial=boundedPort<{plural:boolean},TimeList>(name+".dayparts",{plural:flag});
+   const dayScope=front?scope:{fromRegion:daypartSuffix};
    const day=(v:import("../../kernel").Selected<TimeValue>,next?:TimeList):TimeList=>({sort:"event",head:v.value,position:{start:v.start,end:v.end},next});
-   rules.push(deriveUnary({id:name+"-daypart",input:originalDaypart,out:serial,...scope,assign:{plural:literal(false)},
+   rules.push(deriveUnary({id:name+"-daypart",input:originalDaypart,out:serial,...dayScope,assign:{plural:literal(false)},
      selectedInputs:"left",realize:(_f,d)=>day(d)}),
-    front?deriveBinary({id:name+"-adjacent-daypart",left:serial,right:originalDaypart,out:serial,...scope,assign:{plural:literal(true)},
+    front?deriveBinary({id:name+"-adjacent-daypart",left:serial,right:originalDaypart,out:serial,...dayScope,assign:{plural:literal(true)},
      selectedInputs:"both",realize:(_f,t,d)=>day(d,t.value)}):
-     deriveBinary({id:name+"-adjacent-daypart",left:originalDaypart,right:serial,out:serial,...scope,assign:{plural:literal(true)},
+     deriveBinary({id:name+"-adjacent-daypart",left:originalDaypart,right:serial,out:serial,...dayScope,assign:{plural:literal(true)},
      selectedInputs:"both",realize:(_f,d,t)=>day(d,t.value)}),
+    deriveBinary({id:name+"-qualified-daypart-nominal",left:serial,right:genericMealModifier,out:group,...scope,
+     leftRequires:[is(slot(serial,"plural"),true)],assign:{...roleEquations(k=>literal(k==="position")),kind:literal("event"),daySelection:literal("eligible"),distribute:literal(false)},
+     selectedInputs:"both",realize:(_f,n,m)=>{
+      const pos=jointPositions("event",front?inOrder(n.value):n.value,undefined,t=>qualifiedDaypart(t,m.value,false,true));
+      const head={...pos,range:{start:pos.range.start,end:m.value.time.range.end}};
+      return {sort:"event",head,position:{start:n.start,end:m.end}};
+     }}),
     deriveUnary({id:name+"-joint-dayparts",input:serial,out:group,...scope,requires:[is(slot(serial,"plural"),true)],
      assign:{...roleEquations(k=>literal(k==="position")),kind:literal("event"),daySelection:literal("eligible"),distribute:literal(false)},selectedInputs:"left",realize:(_f,s)=>s.value}));
    // A fronted civil selector may govern the entire subsequent list only
