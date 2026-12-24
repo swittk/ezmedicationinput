@@ -5105,9 +5105,15 @@ describe("round74 ancillary advice and independent authored directions", () => {
     expect(source).toEqual(original);
   });
 
-  it("keeps independent header dose directions beside a graph-owned administration head", () => {
+  it("keeps independent header dose directions beside a graph-owned swallowing instruction", () => {
     const graph = parseSig("Swallow slowly with water at 10:00").meta.canonical.clauses[0].instructionGraph!;
-    expect(graph.primaryOwnership).toEqual({ administrationActionIndex: 0 });
+    const action=graph.actions.find(a=>a.predicate.lemma==="swallow");
+    expect(action?.args).toEqual(expect.arrayContaining([
+      expect.objectContaining({role:"manner",coding:expect.objectContaining({system:"http://snomed.info/sct",code:"419443000"})}),
+      expect.objectContaining({role:"substance",coding:expect.objectContaining({system:"http://snomed.info/sct",code:"11713004"})}),
+      expect.objectContaining({role:"time",text:expect.stringContaining("10:00")})
+    ]));
+    expect(action?.args.some(a=>a.quantity)).toBe(false);
     expect(graph.primaryOwnership?.dose).toBeUndefined();
     const source: FhirR6DosageInstruction = { renderedInstruction: header, step: [{ component: [{
       timing, extension: [buildInstructionGraphExtension(graph)!],
@@ -5119,6 +5125,8 @@ describe("round74 ancillary advice and independent authored directions", () => {
         expect(text.split(header).length - 1).toBe(1);
         expect(text).toMatch(locale === "en" ? /twice daily/iu : /วันละ ?2/u);
         expect(text).toMatch(locale === "en" ? /swallow.*water/iu : /กลืน.*น้ำ/u);
+        expect(text).toMatch(locale==="en"?/slowly/iu:/ช้า/u);
+        expect(text).toContain("10:00");
       }
     }
     expect(source).toEqual(before);
