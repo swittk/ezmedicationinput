@@ -11,7 +11,8 @@ import {EVENT_TIMING_TOKENS} from "../../../maps";
 import {FIXED_EVENT_PHRASES,MEAL_RELATION_BY_TOKEN,SLEEP_EVENT_ALIASES,WAKE_EVENT_ALIASES,
  MEAL_TIMING_BY_RELATION,mealTimingForRelation,INSTRUCTION_NOMINAL_ARTICLES,EVENT_PREPOSITIONS,CLOCK_LEAD_TOKENS,eventTimingForRelation} from "../../../hpsg/lexical-classes";
 import {AdviceArgumentRole,AdviceRelation,EventTiming} from "../../../types";
-import {DOSE_TARGET_EVENT_MEMBERS} from "../../../timing-period";
+import {originalDuration} from "./period-port";
+import {fixedIntervalMinutes,DOSE_TARGET_EVENT_MEMBERS} from "../../../timing-period";
 import {TimeSlot,type TimeValue} from "./values";
 
 type Relation="before"|"after"|"with";
@@ -77,7 +78,7 @@ const word=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMea
  {realize:({match,source})=>({source:source as Source,when:match.row.when})},{source:"occurrence"}));
 export const eventGovernor=boundedPort<{role:Relation;elapsed:boolean},{source:Source;relation:Relation}>("event.original-relation",{role:roles,elapsed:oneOf(false,true)},declaredLexical(relations,{role:lexRead("row","role"),elapsed:lexRead("row","elapsed")},
  {realize:({match,source})=>({source:source as Source,relation:match.row.role})},{source:"occurrence"}));
-const genuineGoverned=boundedPort<{meal:MealRole;positionMeal:PositionMeal},TimeValue>("event.original-governed-position",{meal:mealRoles,positionMeal:mealPositions});
+const genuineGoverned=boundedPort<{role:Relation;meal:MealRole;positionMeal:PositionMeal},TimeValue>("event.original-governed-position",{role:roles,meal:mealRoles,positionMeal:mealPositions});
 export const originalDaypart=boundedPort<{positionMeal:PositionMeal},TimeValue>("event.original-daypart",{positionMeal:mealPositions});
 const article=boundedPort<{original:true},Source>("event.article",{original:yes},declaredLexical(articles,{original:lexConst(true)},lexRead("source"),{source:"occurrence"}));
 const np=boundedPort<{role:License;meal:MealRole;immediate:boolean;positionMeal:PositionMeal;bareDaypart:boolean},Event>("event.nominal",{role:roles,meal:mealRoles,immediate:oneOf(false,true),positionMeal:mealPositions,bareDaypart:oneOf(false,true)});
@@ -98,6 +99,18 @@ function refined(first:TimeValue,second:TimeValue,when:EventTiming,relation?:Adv
  const schedule={...v.schedule,sourceRanges:[first.range,second.range]};
  return {...v,schedule,daughters:[{...d,value:schedule,argument:{...d.argument,relation}}],origins:[...first.origins,...second.origins]};
 }
+/** A physical displacement modifies the original directional event, not
+ * the period, treatment duration, or frequency of the administered drug. The
+ * before/after event code itself supplies direction in the interchange model. */
+function displace(event:TimeValue,elapsed:TimeValue,front:boolean):TimeValue{
+ const m=elapsed.magnitude!,e=event.lexicalSource!,source=front?extend(m.source,e):extend(e,m.source);
+ const low=fixedIntervalMinutes(m.value,m.unit)!,high=m.high===undefined?undefined:fixedIntervalMinutes(m.high,m.unit)!;
+ const schedule={...event.schedule,...(high===undefined?{offset:low}:{offsetMin:low,offsetMax:high}),sourceRanges:[source.range]};
+ const child=event.daughters![0],quantity=high===undefined?{value:m.value,unit:m.unit}:{range:{low:m.value,high:m.high!},unit:m.unit};
+ return {...event,lexicalSource:source,range:source.range,schedule,origins:front?[...elapsed.origins,...event.origins]:[...event.origins,...elapsed.origins],
+  daughters:[{value:schedule,sourceRange:source.range,argument:{...child.argument,text:source.text,span:source.range,quantity}}]};
+}
+const directional=[isOneOf(slot(genuineGoverned,"role"),"before","after")],physical=[is(slot(originalDuration,"basis"),"elapsed")];
 function genericMealRule<I extends object>(input:Port<I,TimeValue>,id:string,role:Field<I,MealRole>){
  return deriveUnary({id:"event.generic-meal/"+id,input,out:genericMealModifier,requires:[isOneOf(role,"before","after","with")],
   assign:{meal:fromLeft("meal")},selectedInputs:"left",realize:(f,t)=>({time:t.value,relation:f.meal as MealRelation})});
@@ -112,8 +125,12 @@ export const eventGrammar:GrammarFamily={
   deriveBinary({id:"event.determined-noun",left:article,right:word,out:np,assign:{role:fromRight("role"),meal:fromRight("meal"),immediate:fromRight("immediate"),positionMeal:fromRight("positionMeal"),bareDaypart:fromRight("bareDaypart")},selectedInputs:"both",realize:(_f,a,w)=>({...w.value,source:extend(a.value,w.value.source)})}),
   deriveUnary({id:"event.intrinsic-position",input:np,out:genuineBare,requires:[is(slot(np,"role"),"unmarked")],assign:{meal:fromLeft("meal"),immediate:fromLeft("immediate")},selectedInputs:"left",realize:(_f,n)=>complete(n.value.source,n.value.when)}),
   deriveUnary({id:"event.bare-position",input:genuineBare,out:bareEvent,assign:{meal:fromLeft("meal"),immediate:fromLeft("immediate")},selectedInputs:"left",realize:(_f,e)=>e.value}),
-  deriveBinary({id:"event.governed-noun",left:eventGovernor,right:np,out:genuineGoverned,unify:[agree(slot(eventGovernor,"role"),slot(np,"role"))],assign:{meal:fromRight("meal"),positionMeal:fromRight("positionMeal")},
+  deriveBinary({id:"event.governed-noun",left:eventGovernor,right:np,out:genuineGoverned,unify:[agree(slot(eventGovernor,"role"),slot(np,"role"))],assign:{role:fromLeft("role"),meal:fromRight("meal"),positionMeal:fromRight("positionMeal")},
    selectedInputs:"both",realize:(_f,m,n)=>complete(extend(m.value.source,n.value.source),n.value.when,m.value.relation)}),
+  deriveBinary({id:"event.elapsed-before-position",left:originalDuration,right:genuineGoverned,out:governedEvent,
+   leftRequires:physical,rightRequires:directional,assign:{meal:fromRight("meal")},selectedInputs:"both",realize:(_f,m,e)=>displace(e.value,m.value,true)}),
+  deriveBinary({id:"event.elapsed-after-position",left:genuineGoverned,right:originalDuration,out:governedEvent,
+   leftRequires:directional,rightRequires:physical,assign:{meal:fromLeft("meal")},selectedInputs:"both",realize:(_f,e,m)=>displace(e.value,m.value,false)}),
   deriveUnary({id:"event.governed-position",input:genuineGoverned,out:governedEvent,assign:{meal:fromLeft("meal")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"event.daypart-nominal",input:np,out:originalDaypart,requires:[is(slot(np,"bareDaypart"),true)],assign:{positionMeal:fromLeft("positionMeal")},selectedInputs:"left",realize:(_f,n)=>complete(n.value.source,n.value.when)}),
   deriveBinary({id:"event.matching-daypart-meal",left:originalDaypart,right:genuineGoverned,out:bareEvent,

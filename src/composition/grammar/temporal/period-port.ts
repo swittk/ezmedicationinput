@@ -12,3 +12,7 @@ import type {TimeValue} from "./values";
 /** The same scalar number + Time unit may be owned by a clinical window,
  * treatment length, reset interval or other selected period governor. */
 export const measuredDuration=boundedPort<DurationFacet,TimeValue>("time.measured-period",durationLayout);
+
+/** A measured duration need not be a licensed repeating interval (seconds
+ * can displace a meal without implying a seconds-frequency regimen). */
+export const originalDuration=boundedPort<DurationFacet&{interval:boolean},TimeValue>("time.original-duration",{...durationLayout,interval:oneOf(false,true)});
