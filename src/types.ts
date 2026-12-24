@@ -2547,6 +2547,9 @@ export interface CanonicalSigClause {
   renderedRateArgument?: AdviceArgument;
   /** Current dose/timing proof for replaying retained source, including dose-less clauses. */
   sourceProjectionVerified?: boolean;
+  /** Presentation-only: the imported row's original default wording belongs
+   * to its structured administration, not merely a free-text FHIR note. */
+  sourceWordingAgreed?: true;
   /** Retained wire-source evidence that this primary's structured schedule owned clocks. */
   sourceHasStructuredClocks?: boolean;
   /** Retained wire-source evidence that this primary's structured schedule owned event anchors. */

@@ -149,7 +149,7 @@ import {
   assertCurrentR6DosageInstruction,
   withDosageEditProvenance,
   dosageMatchesSavedProjection, markFreshDoseSource, getFreshDoseSource,
-  getDosageSourceTextAgreement, isRenderedInstructionMarker,
+  dosageHasAgreedSourceText, getDosageSourceTextAgreement, isRenderedInstructionMarker,
   getDosageSourceOwnership,
   getDosageSourceTextFingerprint, dosageTextFingerprint,
   DOSAGE_DETAILS_R5_URL, DOSAGE_CONDITION_R5_URL, PARALLEL_COMPONENT_PHASE_ORIGIN_URL, R5_EXPRESSION_SLOT_SOURCE_URL,
@@ -1199,6 +1199,8 @@ export function formatSig(
   // auxiliary action graph only when the persisted R5 clinical projection
   // STILL matches. A newly added/edited dose invalidates that source replay.
   // Other format modes need that proof only when the live dose was removed.
+  if (options?.realizationMode === "normalized" && clause.dose && !clause.method &&
+      dosageHasAgreedSourceText(dosage)) clause.sourceWordingAgreed = true;
   markOriginalGraphSource(dosage,clause,options);
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
   const nativeDefault = clause.clinicalAdjuncts

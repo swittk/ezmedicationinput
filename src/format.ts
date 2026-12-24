@@ -903,7 +903,10 @@ export function rendersPrescriptionNominal(clause:CanonicalSigClause,mode:Timing
  // A wholly source-less exchange has no authored nominal presentation to
  // preserve. Retain its ordinary generic directions unless the typed
  // Route + target would otherwise manufacture a specific Method.
- const stated=clause.raw.end>clause.raw.start || !!clause.route?.code&&!!clause.site?.coding?.code;
+ // A native selected member has an authored span. An imported row can
+ // carry the equivalent verified source agreement; the presence or length
+ // of arbitrary Dosage.text does not establish an authored presentation.
+ const stated=!!clause.span || clause.sourceWordingAgreed || !!clause.route?.code&&!!clause.site?.coding?.code;
  return mode==="normalized" && stated && !!clause.dose && !hasExplicitAdministrationMethod(clause) &&
    !clause.administrationTechnique && o?.administrationActionIndex===undefined && !o?.dose?.preparation;
 }

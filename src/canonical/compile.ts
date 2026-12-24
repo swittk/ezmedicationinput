@@ -727,6 +727,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     kind:"administration",rawText,raw:{text:rawText,start:0,end:rawText.length,tokenIndices:[]},
     leftovers:[],evidence:[],confidence:1
   };
+  if (a.provenance?.sourceTextAgreed === true) result.sourceWordingAgreed = true;
   if (a.provenance?.sourceTextVerified !== undefined)
     result.sourceProjectionVerified = a.provenance.sourceTextVerified;
   if (a.provenance?.sourceHasStructuredClocks !== undefined)

@@ -16,3 +16,14 @@ it.each([
    const r=parseSig(label,{locale});expect(r.meta.leftoverText).toBeUndefined();for(const view of wires(r))test(view);
  }}
 });
+
+it("a newly supplied structured FHIR dose keeps its neutral direction with or without unrelated patient text",()=>{
+ const bare={doseAndRate:[{doseQuantity:{value:2,unit:"g"}}],timing:{repeat:{frequency:2,period:1,periodUnit:"d" as const}}};
+ for(const text of [undefined,"Apply a thin layer after review."]){
+  const imported=[{...bare,text}];const course=importCanonicalCourse(imported);
+  expect(course.stages[0].administrations[0].method).toBeUndefined();
+  for(const w of [imported,course]){const label=formatSig(w,"long",{locale:"en",realizationMode:"normalized"});
+   expect(label).toMatch(/Use 2 g twice daily/i);if(text)expect(label).toContain(text);
+  }
+ }
+});
