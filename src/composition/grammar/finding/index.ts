@@ -8,9 +8,10 @@ export const findingLayout={known:oneOf(false,true),source:original()};
 /** Stable grammatical interface; each configured original catalog publishes
  * the same finding while retaining its own exact source identity and code. */
 export const clinicalFindingPort=boundedPort<FindingFacet,Finding>("finding.original",findingLayout);
-/** Finite predication and a bare clinical finding reach the same condition
- * consumer. Only the original nominal is an operand to state morphology. */
-export const predicatedFinding=boundedPort<FindingFacet&{presence:boolean;degree:boolean},Finding>("finding.original-proposition",{...findingLayout,presence:oneOf(false,true),degree:oneOf(false,true)});
+/** A graded finding is still a nominal. Finite morphology, coordinated
+ * subjects and true indications all consume this same selected noun. */
+export const findingNoun=boundedPort<FindingFacet,Finding>("finding.selected-nominal",findingLayout);
+export const predicatedFinding=boundedPort<FindingFacet&{presence:boolean},Finding>("finding.original-proposition",{...findingLayout,presence:oneOf(false,true)});
 
 /** The guard selects a whole proposition, not a particular species of finding
  * nominal. Its finite state and measured observation are distinct producers. */

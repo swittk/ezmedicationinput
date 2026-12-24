@@ -6,7 +6,7 @@ import {sourceRegion} from "../../kernel";
 import {clinicalSourceRegion} from "../program/source-region";
 import {connectivePort} from "../program/markers";
 import {clinicalPredicate,predicateLayout,type ClinicalPredicate,type PredicateFacet} from "./index";
-import {clinicalFindingPort,type Finding} from "./index";
+import {findingNoun,type Finding} from "./index";
 import {stateForm,predication,type Form} from "./finite-state";
 import {comparisonThreshold,measuredReading} from "./measurement";
 import {governedSuffix,type OvertLicense,type SuffixOperator} from "../coordination/governed-suffix";
@@ -81,12 +81,12 @@ export function coordinatedPredicates(lead:Port<LeadFacet,Lead>,out:Port<GuardFa
   // Agreement with a coordinated nominal subject differs from coordination
   // of already complete clauses. A second IF, separate signed predicate or
   // measured comparison is not a noun and cannot inherit this state form.
-  deriveUnary({id:"finding.subject-nominal",input:clinicalFindingPort,out:subject,fromRegion:region.prefix,
-    requires:[is(slot(clinicalFindingPort,"known"),true)],assign:{plural:literal(false)},selectedInputs:"left",realize:(_f,n)=>({last:n.value})}),
+  deriveUnary({id:"finding.subject-nominal",input:findingNoun,out:subject,fromRegion:region.prefix,
+    requires:[is(slot(findingNoun,"known"),true)],assign:{plural:literal(false)},selectedInputs:"left",realize:(_f,n)=>({last:n.value})}),
   deriveBinary({id:"finding.subject-conjunction",left:subject,right:connectivePort,out:adding,fromRegion:region.prefix,
     rightRequires:[is(slot(connectivePort,"kind"),"and")],assign:{},selectedInputs:"left",realize:(_f,l)=>l.value}),
-  deriveBinary({id:"finding.coordinate-subject",left:adding,right:clinicalFindingPort,out:subject,fromRegion:region.prefix,
-    rightRequires:[is(slot(clinicalFindingPort,"known"),true)],assign:{plural:literal(true)},selectedInputs:"both",realize:(_f,l,n)=>({previous:l.value,last:n.value})}),
+  deriveBinary({id:"finding.coordinate-subject",left:adding,right:findingNoun,out:subject,fromRegion:region.prefix,
+    rightRequires:[is(slot(findingNoun,"known"),true)],assign:{plural:literal(true)},selectedInputs:"both",realize:(_f,l,n)=>({previous:l.value,last:n.value})}),
   deriveBinary({id:"finding.subject-predicate-agreement",weight:1,left:subject,right:stateForm,out:joined,fromRegion:region.prefix,
     leftRequires:[is(slot(subject,"plural"),true)],rightRequires:[is(slot(stateForm,"plural"),true),is(slot(stateForm,"side"),"after")],
     assign:{known:literal(true),variable:literal(false)},selectedInputs:"both",realize:(_f,s,p)=>({last:{original:distribute(s.value,p.value)}})}),

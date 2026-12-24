@@ -15,7 +15,7 @@ import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromRight,lexRead,l
 import type {LexToken} from "../../../lexer/token-types";
 import {AS_NEEDED_LEAD_PHRASES,EMBEDDED_VERBAL_NEED,PRN_LEADS,SYMPTOM_ONSET_PREFIX_PATTERNS} from "../../../hpsg/lexical-classes";
 import {resolveActionRelationSurface,relationHasGrammarFeature} from "../../../relation-terminology";
-import {clinicalFindingPort,predicatedFinding,type Finding} from "../finding";
+import {findingNoun,predicatedFinding,type Finding} from "../finding";
 import {actionSlots} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import type {Indication} from "./meaning";
@@ -42,7 +42,7 @@ const marker=indicationOperator;
 requiresComplement(marker);requiresComplement(adjustmentBasis);
 
 export {completed as completedIndication};
-const neutral=deriveUnary({id:"indication.nominal",selectedInputs:"left",input:clinicalFindingPort,out:nominalFinding,assign:{},realize:(_f,n)=>n.value});
+const neutral=deriveUnary({id:"indication.nominal",selectedInputs:"left",input:findingNoun,out:nominalFinding,assign:{},realize:(_f,n)=>n.value});
 const bare=deriveUnary({id:"indication.unmarked-reason",input:nominalFinding,out:reason,assign:{},selectedInputs:"left",realize:(_f,r)=>r.value});
 const phrase=deriveBinary({id:"indication.governed-reason",selectedInputs:"both",left:marker,right:reason,out:markedFinding,assign:{},
  realize:(_f,m,r)=>({range:{start:m.value.range.start,end:r.value.range.end},finding:r.value,
@@ -89,7 +89,7 @@ const baseIndication:GrammarFamily={lexicalPorts:[...observationGrammar.lexicalP
  deriveUnary({id:"indication.condition-supplies-need",input:measuredConditional,out:markedFinding,assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
  deriveBinary({id:"indication.need-selects-condition",left:marker,right:measuredConditional,out:markedFinding,leftRequires:[is(slot(marker,"standalone"),true)],assign:{},selectedInputs:"both",
    realize:(_f,m,c)=>({...c.value,range:{start:m.value.range.start,end:c.value.range.end}})}),
- neutral,deriveUnary({id:"indication.graded-finding-nominal",input:predicatedFinding,out:nominalFinding,requires:[is(slot(predicatedFinding,"degree"),true)],assign:{},selectedInputs:"left",realize:(_f,x)=>x.value}),bare,...purposeRules,phrase,...verbalOperands,markedFinite,embedded,...adjustIndication(markedFinding),...pairedOnset(markedFinding),...coordinatedReasons(markedFinding,completed),...local,
+ neutral,bare,...purposeRules,phrase,...verbalOperands,markedFinite,embedded,...adjustIndication(markedFinding),...pairedOnset(markedFinding),...coordinatedReasons(markedFinding,completed),...local,
  deriveUnary({id:"indication.single-reason",input:markedFinding,out:completed,assign:{before:literal(true)},selectedInputs:"left",realize:(_f,m)=>m.value}),
  deriveUnary({id:"indication.unqualified-need",selectedInputs:"left",input:marker,out:completed,requires:[is(slot(marker,"standalone"),true)],
   assign:{before:literal(true)},realize:(_f,m)=>({range:m.value.range})})

@@ -11,7 +11,7 @@ import {is} from "../../kernel";
 import {unclassifiedWords} from "../nominal/source";
 import type {TextRange} from "../../../types";
 import {literalSpelling} from "../../lexical-spelling";
-import {clinicalFindingPort,predicatedFinding,clinicalPredicate,type ClinicalPredicate,type Finding} from "./index";
+import {clinicalFindingPort,findingNoun,predicatedFinding,clinicalPredicate,type ClinicalPredicate,type Finding} from "./index";
 export type MedicationStateForm=StateSurface;
 type Side={side:"before"|"after";presence:boolean;degree:boolean;absent:boolean;plural:boolean};
 const formLayout={side:oneOf("before","after"),presence:oneOf(false,true),degree:oneOf(false,true),absent:oneOf(false,true),plural:oneOf(false,true)};
@@ -30,7 +30,7 @@ export function predication(form:Form,n:Finding,before:boolean,shared=false):Fin
    labels[locale]=prefix+head+suffix;
  }
  const argument={...n.argument,text,span:range,...(form.degree?{normalized:n.normalized,components:[{role:"head" as const,text:n.argument.text,coding:n.argument.coding},{role:"qualifier" as const,text:affix.text}]}:{}),...(form.aspect?{aspect:form.aspect,normalized:n.normalized}:{}),...(form.wording?{i18n:labels}:{})};
- return {...n,range,last:before?(n.last??n.origin.last):affix.last,argument,...(form.degree?{qualified:true as const,normalized:text}:{}),state:n.state&&{...n.state,text,...(form.degree?{name:labels.en?.toLowerCase()??text}:{}),...(form.aspect?{name:form.aspect+":"+(n.lemma??n.state.name)}:{}),...(form.aspect||form.wording?{wording:argument}:{})}};
+ return {...n,range,last:before?(n.last??n.origin.last):affix.last,argument,...(form.degree?{qualified:true as const,normalized:text}:{}),state:n.state&&{...n.state,text,...(form.degree?{name:labels.en?.toLowerCase()??text}:{}),...(form.aspect?{name:form.aspect+":"+(n.qualified?n.state.name:(n.lemma??n.state.name))}:{}),...(form.aspect||form.wording?{wording:argument}:{})}};
 }
 /** The negative is an operator over the whole original finding, not
  * part of a positive lexical label. Its semantic argument remains intact. */
@@ -74,13 +74,18 @@ export function finiteFindingGrammar(features:MedicationConditionLexicalFeatures
  deriveBinary({id:"finding.unassessed-postposed-state",left:unclassifiedWords,right:stateForm,out:unassessedState,
    rightRequires:[is(slot(stateForm,"side"),"after")],assign:{},selectedInputs:"both",
    realize:(_f,n,p)=>({start:n.value.range.start,end:p.value.source.range.end})}),
- deriveUnary({id:"finding.nominal-proposition",input:clinicalFindingPort,out:predicatedFinding,assign:{known:fromLeft("known"),source:fromLeft("source"),presence:literal(false),degree:literal(false)},
+ deriveUnary({id:"finding.original-noun",input:clinicalFindingPort,out:findingNoun,assign:{known:fromLeft("known"),source:fromLeft("source")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"finding.preposed-degree",left:stateForm,right:clinicalFindingPort,out:findingNoun,
+   leftRequires:[is(slot(stateForm,"side"),"before"),is(slot(stateForm,"degree"),true)],assign:{known:fromRight("known"),source:fromRight("source")},selectedInputs:"both",realize:(_f,p,n)=>predication(p.value,n.value,true)}),
+ deriveBinary({id:"finding.postposed-degree",left:clinicalFindingPort,right:stateForm,out:findingNoun,
+   rightRequires:[is(slot(stateForm,"side"),"after"),is(slot(stateForm,"degree"),true)],assign:{known:fromLeft("known"),source:fromLeft("source")},selectedInputs:"both",realize:(_f,n,p)=>predication(p.value,n.value,false)}),
+ deriveUnary({id:"finding.nominal-proposition",input:findingNoun,out:predicatedFinding,assign:{known:fromLeft("known"),source:fromLeft("source"),presence:literal(false)},
    selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"finding.preposed-state-morphology",left:stateForm,right:clinicalFindingPort,out:predicatedFinding,
-   leftRequires:[is(slot(stateForm,"side"),"before"),is(slot(stateForm,"absent"),false)],assign:{known:fromRight("known"),source:fromRight("source"),presence:fromLeft("presence"),degree:fromLeft("degree")},selectedInputs:"both",
+ deriveBinary({id:"finding.preposed-state-morphology",left:stateForm,right:findingNoun,out:predicatedFinding,
+   leftRequires:[is(slot(stateForm,"side"),"before"),is(slot(stateForm,"absent"),false),is(slot(stateForm,"degree"),false)],assign:{known:fromRight("known"),source:fromRight("source"),presence:fromLeft("presence")},selectedInputs:"both",
    realize:(_f,p,n)=>predication(p.value,n.value,true)}),
- deriveBinary({id:"finding.postposed-state-morphology",left:clinicalFindingPort,right:stateForm,out:predicatedFinding,
-   rightRequires:[is(slot(stateForm,"side"),"after"),is(slot(stateForm,"absent"),false)],assign:{known:fromLeft("known"),source:fromLeft("source"),presence:fromRight("presence"),degree:fromRight("degree")},selectedInputs:"both",
+ deriveBinary({id:"finding.postposed-state-morphology",left:findingNoun,right:stateForm,out:predicatedFinding,
+   rightRequires:[is(slot(stateForm,"side"),"after"),is(slot(stateForm,"absent"),false),is(slot(stateForm,"degree"),false)],assign:{known:fromLeft("known"),source:fromLeft("source"),presence:fromRight("presence")},selectedInputs:"both",
    realize:(_f,n,p)=>predication(p.value,n.value,false)})
  ]};langs.set(locale,{revision:providerRevision,family:value});return value;
 }
