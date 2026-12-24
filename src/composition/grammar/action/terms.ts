@@ -15,7 +15,7 @@ export interface LexicalHead { readonly permission?:Source; readonly surfaceAuth
   readonly frame:AdviceFrame; readonly directive:HpsgInstructionDirective; readonly method?:HpsgMethodFeature;
   readonly route?:HpsgRouteFeature; readonly requiredConcepts?:readonly string[] }
 export interface LocalNominal { readonly formRoute?:HpsgRouteFeature; readonly productForm?:LocalNominal; readonly infusionVehicle?:LocalNominal; readonly volumeMeasure?:true; readonly source:Source; readonly argument:AdviceArgument; readonly dose?:HpsgDoseFeature;
-  readonly temporalActivity?:import("../../../types").CanonicalActivityTimingExpr["activity"]; readonly site?:HpsgSiteFeature; readonly governor?:Source }
+  readonly activityDisplacement?:TimeValue["magnitude"]; readonly temporalActivity?:import("../../../types").CanonicalActivityTimingExpr["activity"]; readonly site?:HpsgSiteFeature; readonly governor?:Source }
 export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
 export interface ClinicalAction {
   /** Only the authentic explicitly bound Route; not an intrinsic Method/Site implication. */

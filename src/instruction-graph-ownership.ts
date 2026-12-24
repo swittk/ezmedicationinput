@@ -757,7 +757,11 @@ function canonicalActivityArgumentCoverage(
     const duration = durationIsActivityOffset(activityDuration, relation) ? activityDuration : undefined;
     if (duration && (!ownsActivityOffset || arg.authoredPhrase || arg.relationAlternatives?.length)) continue;
     for (const timing of schedule!.activityTiming!) {
-      if (timing.relation !== relation || !offsetCoversDuration(timing, duration) ||
+      const agrees=offsetCoversDuration(timing,duration);
+      // A detached edit to this one explicitly linked schedule displacement
+      // replaces its historical wording, not another duration on the frame.
+      const linked=duration?.activityOffset && ownsActivityOffset && schedule.activityTiming!.length===1;
+      if (timing.relation !== relation || !agrees && !linked ||
           !(timing.activity.text.trim() === arg.text.trim() ||
             timing.activity.text.trim() === arg.normalized?.trim() ||
             clause.instructionGraph?.sourceLocale !== undefined &&
@@ -766,7 +770,7 @@ function canonicalActivityArgumentCoverage(
           timing.activity.coding?.system !== arg.coding?.system || timing.activity.coding?.version !== arg.coding?.version ||
           !Object.keys(arg.i18n ?? {}).every(locale =>
             arg.i18n![locale] === localizedInstructionConceptText(timing.activity, locale))) continue;
-      if (duration && !nativeActivityOffsetWording) {
+      if (duration && agrees && !nativeActivityOffsetWording) {
         // A registered formatter receives the complete original arguments.
         // That selected frame owns this exact Activity's display; the
         // canonical formatter must not append the same offset again.

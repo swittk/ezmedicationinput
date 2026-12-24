@@ -1253,6 +1253,9 @@ export interface AdviceArgument {
    * occurrence, or an authored contextual qualification on advice only. */
   conditionDomain?: "medication-occurrence"|"advice-context";
   role: AdviceArgumentRole;
+  /** This original Duration supplies the offset of the primary's one selected Activity.
+   * It is not an independent instruction to wait or a course duration. */
+  activityOffset?: true;
   /** This Manner carries its own Action's PRN, independent of the dose. */
   asNeeded?: true;
   text: string;

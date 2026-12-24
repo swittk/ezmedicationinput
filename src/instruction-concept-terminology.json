@@ -819,12 +819,12 @@
     },
     {
       "code": "showering",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "showering", "display": "showering", "i18n": {"th": "การอาบน้ำ"}},
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "showering", "display": "showering", "i18n": {"th": "การอาบน้ำด้วยฝักบัว"}},
       "components": [{"role": "head", "text": "washing", "coding": {"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C65077", "display": "Wash"}}, {"role": "qualifier", "text": "showering"}],
       "role": "activity",
       "display": "showering",
       "i18n": {
-        "th": "การอาบน้ำ"
+        "th": "การอาบน้ำด้วยฝักบัว"
       },
       "aliases": [
         "showering",
@@ -832,8 +832,8 @@
       ],
       "localeAliases": {
         "th": [
-          "การอาบน้ำ",
-          "อาบน้ำ"
+          "การอาบน้ำด้วยฝักบัว",
+          "อาบน้ำด้วยฝักบัว"
         ]
       }
     },

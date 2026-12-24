@@ -274,6 +274,7 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
     add(nested, valueCode("relationAlternative", relation));
   add(nested, valueString("text", argument.text || undefined));
   add(nested, valueBoolean("authoredPhrase", argument.authoredPhrase));
+  if (argument.role === AdviceArgumentRole.Duration) add(nested,valueBoolean("activityOffset",argument.activityOffset));
   if (argument.role === AdviceArgumentRole.Manner) add(nested, valueBoolean("asNeeded", argument.asNeeded));
   add(nested, valueString("normalized", argument.normalized));
   if (argument.clockAlternatives) for (const option of argument.clockAlternatives) {
@@ -695,7 +696,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     relationCoding:FhirExtension|undefined,normalized:FhirExtension|undefined,concept:FhirExtension|undefined,
     coding:FhirExtension|undefined,administrationTargetCount:FhirExtension|undefined,
     spanStart:FhirExtension|undefined,spanEnd:FhirExtension|undefined,
-    quantity:FhirExtension|undefined,authoredPhrase:FhirExtension|undefined,asNeeded:FhirExtension|undefined;
+    quantity:FhirExtension|undefined,authoredPhrase:FhirExtension|undefined,asNeeded:FhirExtension|undefined,activityOffset:FhirExtension|undefined;
   let localCap:AdviceArgument["occurrenceCap"];
   const codings:FhirCoding[]=[],components:NonNullable<AdviceArgument["components"]>=[];
   let clockAlternatives: AdviceArgument["clockAlternatives"];
@@ -718,6 +719,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     case "text":
       if(!text)text=entry;
       if(hasFieldMetadata(entry,"valueString"))(sourceExtensions??=[]).push(entry);
+      break;
+    case "activityOffset":
+      if (!activityOffset && entry.valueBoolean===true) activityOffset=entry;
+      else (sourceExtensions??=[]).push(entry);
       break;
     case "asNeeded":
       if (!asNeeded && entry.valueBoolean === true) asNeeded = entry;
@@ -871,6 +876,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     coding:readCoding(coding?.valueCoding),codings};
   if(localCap)result.occurrenceCap=localCap;
   if(authoredPhrase?.valueBoolean===true)result.authoredPhrase=true;
+  if(activityOffset){
+    if(result.role===AdviceArgumentRole.Duration)result.activityOffset=true;
+    if(!result.activityOffset||hasFieldMetadata(activityOffset,"valueBoolean"))(sourceExtensions??=[]).push(activityOffset);
+  }
   if (asNeeded) {
     if (result.role === AdviceArgumentRole.Manner) result.asNeeded = true;
     if (!result.asNeeded || hasFieldMetadata(asNeeded, "valueBoolean")) (sourceExtensions ??= []).push(asNeeded);

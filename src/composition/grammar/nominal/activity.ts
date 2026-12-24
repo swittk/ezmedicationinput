@@ -1,6 +1,7 @@
 import {originalCopula} from "./copula";
+import {offsetMeasure,elapsedDisplacement,displacementQuantity} from "../temporal/elapsed-displacement";
 import {timeSlots,type TimeValue} from "../temporal/values";
-import {boundedPort,declaredLexical,deriveUnary,fromRight,lexRead,deriveBinary,lexicalVocabulary,literal,slot,tokenText} from "../../bounded";
+import {boundedPort,declaredLexical,deriveUnary,fromLeft,oneOf,fromRight,lexRead,deriveBinary,lexicalVocabulary,literal,slot,tokenText} from "../../bounded";
 import {is} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
 import {listAdviceRelationDefinitions} from "../../../relation-terminology";
@@ -20,24 +21,28 @@ import type {ClinicalAction,Source,LocalNominal} from "../action/terms";
  * ordinary activity name. The noun is local written advice, never a clock,
  * an elapsed duration or a new prescription. Known typed spans remain with
  * the original meal, clock, course, dose, location or predicate source. */
-type Row={surface:string;words:string[];relation:AdviceRelation};
+type Row={directional:boolean;surface:string;words:string[];relation:AdviceRelation};
 const rows:Row[]=[];
 for(const def of listAdviceRelationDefinitions())if(def.grammar.activityFallback){
  const forms=new Set([...def.actionSurfaces,...def.adviceSurfaces]);
  for(const locale of Object.keys(def.localeLexemes))for(const e of def.localeLexemes[locale]??[])if(!e.onlyBefore?.length)forms.add(e.surface);
- for(const surface of forms){const words=lexVocabulary(surface).map(t=>t.lower);if(words.length)rows.push({surface,words,relation:def.relation});}
+ for(const surface of forms){const words=lexVocabulary(surface).map(t=>t.lower);if(words.length)rows.push({surface,words,relation:def.relation,directional:def.relation==="after"||def.relation==="before"});}
 }
 const table=lexicalVocabulary<Row,Token>(rows,r=>r.words,tokenText<Token>("lower"));
-const gov=boundedPort<{},{source:Source;relation:AdviceRelation}>("activity.nominal-governor",{},declaredLexical<typeof table,{},Source,{source:Source;relation:AdviceRelation}>(table,{},
+const directionLayout={directional:oneOf(true,false)};
+const gov=boundedPort<{directional:boolean},{source:Source;relation:AdviceRelation}>("activity.nominal-governor",directionLayout,declaredLexical<typeof table,{directional:boolean},Source,{source:Source;relation:AdviceRelation}>(table,{directional:lexRead("row","directional")},
  {realize:({match,source})=>({source,relation:match.row.relation})},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true})}));
 export function bindActivity(a:ClinicalAction,operand:LocalNominal):ClinicalAction{
- const {action,selected}=discharge({action:a},operand,R.Activity),relation=selected.relation;
+ let {action,selected}=discharge({action:a},operand,R.Activity),relation=selected.relation;
  if(!operand.temporalActivity || relation!=="after"&&relation!=="before")return action;
  // This original noun and governor designate an event, not a known instant.
  // Keep the same argument on the Action; only an actual administration may
  // project this temporal operand into its own recurrence.
  const {source}=operand,{range}=source;
- const schedule={activityTiming:[{relation,activity:operand.temporalActivity}]};
+ const m=operand.activityDisplacement;
+ if(m)action=discharge({action},{source:m.source,argument:{role:R.Duration,activityOffset:true,text:m.source.text,span:m.source.range,relation,
+   quantity:displacementQuantity(m)}},R.Duration).action;
+ const schedule={activityTiming:[{relation,activity:operand.temporalActivity,...(m?elapsedDisplacement(m):{})}]};
  const activityTime:TimeValue={range,lexicalSource:source,schedule,slots:timeSlots(schedule),origins:[source.first,source.last],
    daughters:[{sourceRange:range,value:schedule,argument:selected}]};
  return {...action,activityTime};
@@ -49,6 +54,11 @@ function literalEvent(source:Source):LocalNominal{
 // written subject/predicate have no independent chart reading. In particular,
 // neither a known drug nor a numeric threshold is an unrestricted complement.
 const linkedSubject=boundedPort<{},Source>("activity.linked-literal-subject",{});
+const governed=boundedPort<{directional:boolean},LocalNominal>("activity.original-governed",directionLayout);
+function displaced(n:LocalNominal,t:TimeValue,front:boolean):LocalNominal{
+ const m=t.magnitude!,a=front?m.source:n.source,b=front?n.source:m.source,range={start:a.range.start,end:b.range.end};
+ return {...n,source:{...a,range,text:a.input.slice(range.start,range.end),last:b.last},activityDisplacement:m};
+}
 export const activityArgument=boundedPort<{},LocalNominal>("activity.governed-literal",{});
 export const frontedActivity=boundedPort<{},LocalNominal>("activity.fronted-argument",{});
 function eventNoun(n:LocalNominal):LocalNominal{
@@ -80,9 +90,14 @@ export function originalActivity(options?:ParseOptions){
    const a=n.value,b=p.value,range={start:a.range.start,end:b.range.end};
    return literalEvent({...a,last:b.last,range,text:a.input.slice(range.start,range.end)});
  }}),
- deriveBinary({id:"activity.govern-local-nominal",left:gov,right:noun,out:activityArgument,assign:{},selectedInputs:"both",
+ deriveBinary({id:"activity.govern-local-nominal",left:gov,right:noun,out:governed,assign:{directional:fromLeft("directional")},selectedInputs:"both",
   realize:(_f,g,n)=>{const h=g.value.source,s=n.value.source,range={start:h.range.start,end:s.range.end};
    return {...n.value,source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},governor:h,argument:{...n.value.argument,relation:g.value.relation}};}}),
+ deriveUnary({id:"activity.original-argument",input:governed,out:activityArgument,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"activity.displace-before",left:offsetMeasure,right:governed,out:activityArgument,
+  rightRequires:[is(slot(governed,"directional"),true)],assign:{},selectedInputs:"both",realize:(_f,t,n)=>displaced(n.value,t.value,true)}),
+ deriveBinary({id:"activity.displace-after",left:governed,right:offsetMeasure,out:activityArgument,
+  leftRequires:[is(slot(governed,"directional"),true)],assign:{},selectedInputs:"both",realize:(_f,n,t)=>displaced(n.value,t.value,false)}),
  deriveBinary({id:"action.select-local-activity",left:actionSlots,right:activityArgument,out:actionSlots,
   leftRequires:[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedActivity"),false)],assign:{...forwardSlots(),selectedActivity:literal(true)},selectedInputs:"both",
   realize:(_f,h,n)=>bindActivity(h.value,n.value)})

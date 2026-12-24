@@ -2223,6 +2223,14 @@ function realizeAction(
   }
   // Parallel Times form one rendering group only when the selected graph
   // retains a conjunction between every pair of actual argument daughters.
+  // When the selected offset and its event belong to a separate adjunct,
+  // render that one constituent. Rendering its duration as an independent
+  // wait would turn "30 minutes after dialysis" into "after 30 minutes after dialysis".
+  const measured=firstArguments[AdviceArgumentRole.Duration];
+  const displacedActivity=measured?.activityOffset && measured.quantity && !registeredWording &&
+    !firstArguments[AdviceArgumentRole.Activity] && temporalAdjuncts?.find(a=>
+      a.role===AdviceArgumentRole.Activity && durationIsActivityOffset(measured,a.relation));
+  if(displacedActivity)delete firstArguments[AdviceArgumentRole.Duration];
   const headTime = firstArguments[AdviceArgumentRole.Time];
   const timeRelation = headTime?.relation ?? inheritedTimeRelation;
   const selectedGraph = graph ?? clause?.instructionGraph;
@@ -2454,7 +2462,9 @@ function realizeAction(
         locale, time: value, selectedTime: adjunct, timeRelation: adjunct.relation, frame,
         timeWasRendered: coverage && adjunct.quantity ? false : undefined
       } : undefined;
-      const temporalPhrase = adjunct.role === AdviceArgumentRole.Duration
+      const temporalPhrase = adjunct === displacedActivity
+        ? resolveCourseLanguage(locale).relativeEvent(translatedQuantity(measured!.quantity!,locale),value,adjunct.relation===AdviceRelation.Before)
+        : adjunct.role === AdviceArgumentRole.Duration
         ? [localizeAdviceRelation(adjunct.relation, locale, "duration") ?? adjunct.relation, value]
           .join(localeRealizationProfile(locale).quantitySeparator)
         : selectedActivitySourcePhrase(frame, adjunct, value, locale, clause) ??
