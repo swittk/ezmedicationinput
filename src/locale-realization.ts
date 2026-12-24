@@ -84,6 +84,15 @@ export function clockIntervalLabels(start: string, end: string): Record<string, 
   return labels;
 }
 
+/** An embedded local event is not a scheduled administrative visit. */
+export function positionedActivityLabels(noun:Readonly<Record<string,string>>|undefined,clock?:string,event?:string){
+ const labels:Record<string,string>={},templates:Record<string,string>=source.positionedActivity;
+ for(const locale of Object.keys(templates)){
+   const head=localizedValue(noun,locale),time=(clock?.length===8 && clock.endsWith(":00")?clock.slice(0,5):clock)??(event&&registeredTimeArgument(event,locale));
+   if(head&&time)labels[locale]=renderLocaleTemplate(templates[locale],{event:head,time});
+ }
+ return Object.keys(labels).length?labels:undefined;
+}
 /** A lexical clock qualifies this dose head without changing the head's code. */
 export function clockDoseSlotLabels(clock: string): Record<string, string> {
   const labels: Record<string, string> = {};

@@ -9,7 +9,7 @@ import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole as R,type AdviceRelation,type ParseOptions,type MedicationInstructionConceptDefinition} from "../../../types";
 import {originalInstructionConceptForms,argumentFromConceptDefinition} from "../../../instruction-concept-terminology";
-import {courseEventNominalRules} from "../temporal/event-course-boundary";
+import {originalEventNominalRules} from "./event-occurrence";
 import {unclassifiedWords} from "./source";
 import {punctuationPort} from "../program/terminal";
 import {actionSlots,lexicalMeasuredHead} from "../action/certified-ports";
@@ -75,7 +75,7 @@ export function originalActivity(options?:ParseOptions){
   {source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true}),preference:lexRead("row","definition","code")}));
  const noun=boundedPort<{},LocalNominal>("activity.local-noun",{});
  return {lexicalPorts:[gov,named],phraseRules:[
- ...courseEventNominalRules(named),
+ ...originalEventNominalRules(named),
  deriveUnary({id:"activity.original-verbal-noun",input:lexicalMeasuredHead,out:noun,requires:[is(slot(lexicalMeasuredHead,"verbalActivity"),true)],assign:{},selectedInputs:"left",
   realize:(_f,h)=>{const {definition:d,source,frame}=h.value;return eventNoun({source,argument:{role:R.Activity,normalized:d.code,text:source.text,span:source.range,
    i18n:{...frame.predicate.i18n,...d.activityI18n,...source.sourceLocale?{[source.sourceLocale]:source.text}:{}}}});}}),

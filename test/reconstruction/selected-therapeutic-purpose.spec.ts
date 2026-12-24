@@ -35,3 +35,24 @@ it("negative treatment reason stays on the signed Action, never the other tablet
  expect(rows.flatMap(m=>m.amounts??[]).map(a=>a.quantity?.value)).toEqual([1]);expect(rows.filter(m=>m.amounts?.length).flatMap(reasons)).toEqual([]);
  expect(nextDueDoses(w,{...q,limit:1})[0]?.slice(11,16)).toBe("12:00");expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(7);
 }));
+
+it.each(["8 pm use","evening use"])("the qualified %s is a purpose, not a visit or a diagnosis",surface=>each("Take 1 tablet as needed for "+surface+", 2 tablets daily.",w=>{
+ const [optional,standing]=members(w);expect([optional,standing].map(a=>a.amounts?.[0].quantity.value)).toEqual([1,2]);
+ const arg=optional.syntax?.additionalInstructions?.flatMap(i=>i.frames??[]).flatMap(f=>f.args).find(a=>a.relation==="for");
+ expect(arg).toMatchObject({role:"activity",conceptId:"use"});expect(arg?.components?.map(c=>c.role)).toEqual(["head","qualifier"]);
+ expect(optional.predicate).toBeUndefined();expect(optional.asNeeded).toBe(true);expect(standing.asNeeded).not.toBe(true);
+ expect(optional.schedule?.recurrence?.clocks??[]).toEqual([]);expect(standing.syntax?.additionalInstructions??[]).toEqual([]);
+ expect(nextDueDoses(w,{...q,limit:2}).map(x=>x.slice(11,16))).toEqual(["09:00","09:00"]);
+}));
+it("prefers an explicitly declared indication over incidental interpretation of the same words as a purpose",()=>{
+ const text="evening use", source="Take 1 tablet as needed for "+text+".";
+ const parsed=parseSig(source,{prnReasonMap:{[text]:{text,coding:{system:"urn:test",code:"P1"}}}});
+ expect(parsed.meta.canonical.clauses[0].prn?.reason?.coding?.code).toBe("P1");
+ expect(nextDueDoses(parsed.fhir,q)).toEqual([]);
+});
+it("the negative Action retains its own Monday and qualified use; only the independent 2 tablets are due",()=>each("Do not take 1 tablet for 8 pm use on Monday. Take 2 tablets at noon.",w=>{
+ const rows=members(w),negative=rows.flatMap(m=>m.syntax?.instructionGraph?.actions??[]).find(f=>f.polarity==="negate");
+ expect(negative?.args.some(a=>a.role==="activity"&&a.relation==="for"&&a.conceptId==="use")).toBe(true);
+ expect(negative?.args.some(a=>a.role==="time")).toBe(true);expect(rows.flatMap(m=>m.amounts??[]).map(a=>a.quantity.value)).toEqual([2]);
+ expect(nextDueDoses(w,{...q,limit:2}).map(x=>x.slice(11,16))).toEqual(["12:00","12:00"]);expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(14);
+}));

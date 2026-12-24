@@ -29,6 +29,7 @@
     }
   },
   "clockInterval": { "en": "from {start} to {end}", "th": "ตั้งแต่เวลา {start} ถึง {end} นาฬิกา" },
+  "positionedActivity": {"en":"{time} {event}","th":"{event} {time}"},
   "clockDoseSlot": { "en": "the {clock} dose", "th": "มื้อ {clock} น." },
   "medicationDoseSlotNominals": {
     "MORN": { "en": "the morning dose", "th": "มื้อเช้า" },

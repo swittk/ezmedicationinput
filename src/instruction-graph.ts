@@ -2152,9 +2152,14 @@ function realizeAction(
   }
   const definition = instructionActionDefinitionForRealization(frame);
   const realizerKey = frame.predicate.realizer ?? definition?.realizer ?? "default";
+  // A signed prescription's selected treatment purpose belongs to its
+  // original Action but is not a temporal adjunct or a direct Object.
+  const signedPurpose = frame.polarity === AdvicePolarity.Negate
+    ? frame.args.find(isSelectedTreatmentPurpose)
+    : undefined;
   const relationChoices = frame.args.filter(argument => argument.relationAlternatives?.length);
-  const argumentFrame = relationChoices.length
-    ? { ...frame, args: frame.args.filter(argument => !argument.relationAlternatives?.length) } : frame;
+  const argumentFrame = relationChoices.length || signedPurpose
+    ? { ...frame, args: frame.args.filter(argument => argument !== signedPurpose && !argument.relationAlternatives?.length) } : frame;
   const defaultArguments = realizerKey === "default" || realizerKey === "relation-duration"
     ? defaultActionArguments(argumentFrame) : undefined;
   const firstArguments: Partial<Record<AdviceArgumentRole, AdviceArgument>> = {};
@@ -2438,6 +2443,8 @@ function realizeAction(
   // Independent typed event adjuncts compose AFTER their head action's
   // material/site valence. Never infer a temporal relation from display text.
   let complete = realized;
+  const purposeWording=governedClinicalComplement(signedPurpose,locale);
+  if(purposeWording)complete=joinLocalizedTokens(locale,[complete,purposeWording]);
   const routeArg=firstArguments[AdviceArgumentRole.Route];
   if(routeArg)complete=joinLocalizedTokens(locale,[complete,argumentText(routeArg)]);
   if (negated && input.time && !input.timeWasRendered)
@@ -2549,8 +2556,6 @@ function realizeAction(
       ? localizedValue(argument.i18n, locale) ?? argument.text : translatedArgumentConcept(argument, locale);
     complete = joinLocalizedTokens(locale, [complete, realizeArgumentRelationAlternatives(argument, locale, nominal)]);
   }
-  const signedReason = negated && governedClinicalComplement(firstArguments[AdviceArgumentRole.Condition], locale);
-  if (signedReason) complete = joinLocalizedTokens(locale, [complete, signedReason]);
   const purpose = firstArguments[AdviceArgumentRole.Free];
   if (purpose && relationHasSemanticClass(purpose.relation, "purpose"))
     complete += localeRealizationProfile(locale).quantitySeparator + purpose.text;
@@ -5092,12 +5097,16 @@ function selectedAccompanimentWording(
   return localizedValue(instruction.i18n, locale) ?? instruction.text;
 }
 
+function isSelectedTreatmentPurpose(argument:AdviceArgument):boolean{
+  return argument.relation===AdviceRelation.For && (argument.role===AdviceArgumentRole.Condition || argument.role===AdviceArgumentRole.Activity);
+}
+
 /** A governed purpose or end result is wording of this same Action, not
  * an independent instruction, a clinical IF, or an inferred calendar date. */
 function governedClinicalComplement(argument: AdviceArgument | undefined, locale: string): string | undefined {
-  if (!argument || !(argument.role === AdviceArgumentRole.Condition && argument.relation === AdviceRelation.For ||
+  if (!argument || !(isSelectedTreatmentPurpose(argument) ||
       argument.role === AdviceArgumentRole.Result && argument.relation === AdviceRelation.Until)) return;
-  const relation = localizeAdviceRelation(argument.relation, locale);
+  const relation = localizeAdviceRelation(argument.relation!, locale);
   return relation && joinLocalizedTokens(locale, [relation, translatedArgumentConcept(argument, locale)]);
 }
 
