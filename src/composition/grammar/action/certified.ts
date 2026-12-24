@@ -17,12 +17,12 @@ import type {CompositionSourceContext} from "../../source-context";
 import {bindSelectedQuantity} from "./quantity";
 import {publishActionMember} from "./member";
 import {initialAction} from "./initial";
-import {freshActionSlots,forwardSlots} from "./slot-projection";
+import {forwardValenceHead,openValenceSlots,forwardSlots} from "./slot-projection";
 import {routeEquations,nominateRoutes} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {originalRoute} from "./route-source";
 import {nominalRegimens} from "./nominal-regimen";
-import {copyAddress,completedOrdinaryAmount,lexicalMeasuredHead,bareMeasure,lexicalPerDose,markedMeasure,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
+import {copyAddress,completedOrdinaryAmount,lexicalMeasuredHead,valenceHead,bareMeasure,lexicalPerDose,markedMeasure,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
 export * from "./certified-ports";
 
 /** One source pass: a finite registered head and an independently measured NP
@@ -53,8 +53,9 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
     deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:unmarkedQuantifiedNominal,out:markedMeasure,
       rightRequires:[isOneOf(slot(unmarkedQuantifiedNominal,"basis"),"ordinary","carrier")],
       assign:{formUnit:fromRight("formUnit"),ocularPermit:fromRight("ocularPermit"),quantity:fromRight("quantity"),basis:fromRight("basis"),runtime:fromRight("runtime")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
-    deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
-      assign:freshActionSlots(),selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
+    deriveUnary({id:"action.unmarked-valence-head",input:lexicalMeasuredHead,out:valenceHead,assign:{...forwardValenceHead(),directiveMode:literal("plain")},selectedInputs:"left",realize:(_f,h)=>h.value}),
+    deriveUnary({id:"action.open-valence",input:valenceHead,out:actionSlots,
+      assign:openValenceSlots(),selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
     ...measuredQuantity(false),...measuredQuantity(true),
     // In this word order the licensed unit belongs to the actual original
     // selected recipient, not to the count noun or a neighboring administration.

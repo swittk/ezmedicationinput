@@ -1,12 +1,11 @@
 import {deriveBinary,deriveUnary,boundedPort,slot,fromLeft,fromRight,literal} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
-import {lexicalMeasuredHead} from "../action/certified-ports";
+import {valenceHead} from "../action/certified-ports";
 import {hardBoundaryPort,punctuationPort} from "../program/terminal";
 import {sourceRegion} from "../../kernel";
 import {clinicalSourceRegion} from "../program/source-region";
 import {connectivePort} from "../program/markers";
 import {clinicalPredicate,predicateLayout,type ClinicalPredicate,type PredicateFacet} from "./index";
-import {finiteModalHead} from "../directive-scope/possibility";
 import {comparisonThreshold,measuredReading} from "./measurement";
 import {type CanonicalInstructionCondition,type MedicationCondition} from "../../../types";
 import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
@@ -48,11 +47,11 @@ export function coordinatedPredicates(lead:Port<LeadFacet,Lead>,out:Port<GuardFa
  // A list closes at its actual local domain end or at an independently
  // offered grammatical successor. A comma does not authorize a medication.
  const introducedRecipient=boundedPort<{},undefined>("finding.introduced-consequent",{});
- const closed=clinicalSourceRegion.withEnds(punctuationPort,lexicalMeasuredHead,finiteModalHead,introducedRecipient).suffix;
+ const closed=clinicalSourceRegion.withEnds(punctuationPort,valenceHead,introducedRecipient).suffix;
  function guard(l:Lead,p:ClinicalPredicate):HpsgInstructionConditionDaughter{return {relation:l.relation,sourceStart:l.range.start,sourceEnd:p.range.end,...(l.restrictive?{restrictive:true as const}:{}),text:p.text,predicate:p.argument,clinicalCondition:p.condition};}
  const append=(prior:{spine:Spine;op:Operation},original:ClinicalPredicate):Spine=>({last:{original,previous:prior.spine.last,join:prior.op}});
  return [
-  deriveBinary({id:"finding.introduced-consequent-head",left:consequent,right:lexicalMeasuredHead,out:introducedRecipient,assign:{},selectedInputs:"none",realize:()=>undefined}),
+  deriveBinary({id:"finding.introduced-consequent-head",left:consequent,right:valenceHead,out:introducedRecipient,assign:{},selectedInputs:"none",realize:()=>undefined}),
   deriveUnary({id:"finding.predicate-operand",input:clinicalPredicate,out:operand,assign:carry,selectedInputs:"left",realize:(_f,r)=>r.value}),
   deriveUnary({id:"finding.first-predicate",input:operand,out:chain,assign:carry,selectedInputs:"left",realize:(_f,r)=>({last:{original:r.value}})}),
   deriveBinary({id:"finding.predicate-coordinator",left:chain,right:connectivePort,out:open,fromRegion:region.prefix,

@@ -60,6 +60,7 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "วันนัดครั้งถัดไป": "next-appointment",
   "บางๆ": "thinly",
   "ห้าม": "avoid",
+  "สามารถ": "can",
   "ควร": "should",
   "ต้อง": "must",
   "ให้": "do",

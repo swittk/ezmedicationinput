@@ -10,10 +10,10 @@ import {fromLeft,fromRight,oneOf} from "../../bounded";
 import {lexInput} from "../../../lexer/lex";
 import type {Token} from "../../../parser-state";
 import type {Source,LocalNominal} from "./terms";
-import {actionSlots,lexicalMeasuredHead} from "./certified-ports";
+import {actionSlots,valenceHead} from "./certified-ports";
 import {initialAction} from "./initial";
 import {discharge} from "./discharge";
-import {freshActionSlots} from "./slot-projection";
+import {openValenceSlots} from "./slot-projection";
 export const selectedProduct=boundedPort<{},LocalNominal>("action.selected-drug-nominal",{});
 const roles=oneOf("product","medication-dose");
 type MedicationNoun=LocalNominal&{readonly definition:MedicationInstructionConceptDefinition};
@@ -42,7 +42,7 @@ export function medicationTheme(options?:ParseOptions){
   // original word span ends before any independently recognized clinical fact.
   deriveUnary({id:"nominal.unclassified-product-wording",input:unclassifiedWords,out:selectedProduct,assign:{},selectedInputs:"left",
    realize:(_f,n)=>({source:n.value,argument:{role:R.Theme,text:n.value.text,normalized:n.value.text,i18n:n.value.sourceLocale?{[n.value.sourceLocale]:n.value.text}:undefined,components:[{role:"head" as const,text:n.value.text}],span:n.value.range}})}),
-  deriveBinary({id:"action.govern-medication-theme",left:lexicalMeasuredHead,right:selectedProduct,out:actionSlots,
-   leftRequires:[is(slot(lexicalMeasuredHead,"use"),"medication"),is(slot(lexicalMeasuredHead,"method"),true)],
-   assign:{...freshActionSlots(),namedMedication:literal(true)},selectedInputs:"both",realize:(_f,h,n)=>discharge({action:initialAction(h.value)},n.value,R.Theme).action})]};
+  deriveBinary({id:"action.govern-medication-theme",left:valenceHead,right:selectedProduct,out:actionSlots,
+   leftRequires:[is(slot(valenceHead,"use"),"medication"),is(slot(valenceHead,"method"),true)],
+   assign:{...openValenceSlots(),namedMedication:literal(true)},selectedInputs:"both",realize:(_f,h,n)=>discharge({action:initialAction(h.value)},n.value,R.Theme).action})]};
 }

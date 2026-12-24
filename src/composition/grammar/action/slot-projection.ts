@@ -9,6 +9,7 @@ function preserve<T extends object>(layout:T,from:typeof fromLeft){
 }
 export const forwardHead=(from=fromLeft)=>preserve(headLayout,from);
 export const forwardOpenHead=(from=fromLeft)=>preserve(openHeadLayout,from);
+export const forwardValenceHead=(from=fromLeft)=>({...forwardOpenHead(from),procedureObject:from("procedureObject")});
 // A further complement on the right closes the immediate per-target count slot.
 export const forwardSlots=(from=fromLeft)=>({...preserve(actionLayout,from),
  temporalFringe:from===fromLeft?from("selectedTime"):from("temporalFringe"),
@@ -17,3 +18,5 @@ export const forwardSlots=(from=fromLeft)=>({...preserve(actionLayout,from),
 /** Fresh Action occurrences start with the same unsatisfied arguments,
  * whether the predicate itself was lexical or already selected a finding. */
 export const freshActionSlots=(source=fromLeft)=>({...forwardOpenHead(source),prescribedUnit:literal(null),prescribedSite:literal(null),...roleEquations(()=>literal(false)),directiveMode:literal("plain"),selectedOccurrenceWord:literal(false),temporalFringe:literal(false),selectedRuntime:literal(false),singularImmediate:literal(false),ocularPermit:literal(true),selectedManner:literal(false),selectedActivity:literal(false),namedMedication:literal(false),selectedMaterial:literal(false),selectedIndication:literal(false),selectedTime:literal(false),targetCountEligible:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")});
+
+export const openValenceSlots=(source=fromLeft)=>({...freshActionSlots(source),directiveMode:source("directiveMode")});

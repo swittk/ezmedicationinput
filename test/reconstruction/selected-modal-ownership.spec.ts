@@ -90,3 +90,29 @@ it("uses the current event-wording provider for the original local nominal, not 
   }
  }finally{registerInstructionActionLocaleAdapter(original);}
 });
+
+it.each([
+ ["If dizzy you may take it with food","take","may","theme","it","404640003"],
+ ["If dizzy you may take the medication with food","take","may","theme","product","404640003"],
+ ["If dizzy you may rinse with water","rinse","may","substance","11713004","404640003"],
+ ["If rash you can wash the blue bowl","wash","can","object","blue bowl","271807003"]
+])("retains the original object's valence on the qualified head: %s", (direction,lemma,mode,role,value,code)=>{
+ for(const source of ["Take 1 tablet at 09:00 daily. "+direction+".",direction+". Take 1 tablet at 09:00 daily."]){
+  all(source,c=>{
+   const rows=c.stages.flatMap(s=>s.administrations),actual=rows.filter(r=>r.amounts?.length);
+   expect(actual).toHaveLength(1);expect(actual[0].amounts![0].quantity?.value).toBe(1);
+   expect(actual[0].predicate).toBeUndefined();expect(actual[0].asNeeded).not.toBe(true);
+   const graph=rows.map(r=>r.syntax?.instructionGraph).find(g=>g?.relations?.some(e=>e.kind==="if"));
+   const edge=graph?.relations?.find(r=>r.kind==="if"&&r.condition&&!("operator" in r.condition)&&r.condition.coding?.code===code);
+   const f=edge?.toActionIndex!==undefined&&graph?.actions[edge.toActionIndex];
+   expect(f).toMatchObject({predicate:{lemma},modality:mode});
+   if(!f)throw new Error("missing original modal target");
+   expect(f.args.some(a=>a.role===role&&(a.coding?.code===value||a.normalized===value||a.text===value))).toBe(true);
+   if(lemma==="take")expect(f.args.some(a=>a.role==="time"&&a.relation==="with"&&a.normalized==="C")).toBe(true);
+   for(const condition of [true,false]){
+    expect(nextDueDosesDetailed(c,{...query,evaluateCondition:()=>condition}).map(x=>[x.time.slice(11,16),x.asNeeded])).toEqual([["09:00",false],["09:00",false]]);
+    expect(calculateTotalUnits({...query,dosage:c,evaluateCondition:()=>condition}).totalUnits).toBe(2);
+   }
+  });
+ }
+});

@@ -1,5 +1,4 @@
 import {preserveSelectedActionOrigin} from "../../../action-origin";
-import {openHeadLayout,type OpenHeadFacet} from "../action/certified-ports";
 import type {LexicalHead} from "../action/terms";
 import {ACTION_DIRECTIVE_PREFIXES,ACTION_DIRECTIVE_SUBJECTS} from "../../../hpsg/lexical-classes";
 import {AdviceModality,type AdviceFrame} from "../../../types";
@@ -40,5 +39,3 @@ export function qualifiedHead<T extends LexicalHead>(op:ModalOperator,h:T):T{
  const frame=modalFrame(op,h.frame);
  return {...h,source,permission:op.mode==="permission"?op.source:undefined,frame,directive:{...h.directive,frame}};
 }
-
-export const finiteModalHead=boundedPort<OpenHeadFacet&{mode:Mode},LexicalHead>("directive-scope.modal-predicate",{...openHeadLayout,mode:modes});
