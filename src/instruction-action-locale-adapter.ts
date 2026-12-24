@@ -17,7 +17,7 @@ import { quantityOnlyInstructionArgument, selectedActionSiteRelation } from "./a
 import { applyBodySiteNominalModifiersEnglish, pluralizeBodySiteText } from "./body-site-nominal";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
-import { localizedSiteAttributePrecedes, BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
+import { localizedSiteAttributePrecedes, BODY_SITE_POSTPOSITIVE_MODIFIERS, BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES,
   INSTRUCTION_QUANTITY_UNIT_LABELS, ACTION_COORDINATION_CONNECTOR_I18N, eventTimingExpressionAt, parseClockAt, relativeNoonAt, CLOCK_LEAD_TOKENS, normalizeTokenLower } from "./hpsg/lexical-classes";
 import { applyLocaleLexicon } from "./lexer/locale";
@@ -2714,7 +2714,7 @@ export function applyBodySiteNominalModifiersThai(
   modifierWords: readonly string[] | undefined
 ): string {
   if (!modifierWords?.length) return translatedBase;
-  const prefixes: string[] = [], sides: string[] = [], attributes: string[] = [];
+  const prefixes: string[] = [], sides: string[] = [], attributes: string[] = [], focus: string[] = [];
   for (const word of modifierWords) {
     if (BODY_SITE_BARE_NOMINAL_PREFIXES.has(word)) {
       const laterality = BODY_SITE_LATERALITIES.find(value => value.textPrefix === word);
@@ -2726,10 +2726,10 @@ export function applyBodySiteNominalModifiersThai(
     } else if (BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(word)) {
       const translated = BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N[word]?.th;
       if (!translated) return translatedBase;
-      (localizedSiteAttributePrecedes(word,"th") ? prefixes : attributes).push(translated);
+      (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(word) ? focus : localizedSiteAttributePrecedes(word,"th") ? prefixes : attributes).push(translated);
     }
   }
-  return prefixes.join("") + translatedBase + sides.join("") + THAI_COURSE.joinList(attributes);
+  return prefixes.join("") + translatedBase + sides.join("") + THAI_COURSE.joinList(attributes) + focus.join("");
 }
 
 // A stock nominal can realize the selected side without publishing a new
