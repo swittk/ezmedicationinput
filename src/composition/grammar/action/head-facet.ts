@@ -32,6 +32,7 @@ export function witnessedHead(h:LexicalHead):HeadFacet {
   const cfg=d.argumentParserConfig;
   const effect=finite&&d.semanticClass==="effect"&&d.adviceClauseHead===true;
   const procedureObject=effect?"effect":!finite||!d.procedural||h.requiredConcepts?.length?"none":
+    cfg?.directObjectCategory==="recipient"?"recipient":
     d.argumentParser==="container-activity"?"container":
     d.semanticClass==="cleanse"||d.semanticClass==="discard"||cfg?.directObjectDuration?"care":
     d.semanticClass==="avoidance"&&d.defaultForce==="warning"&&d.argumentParser==="object-duration"?"avoidance":
