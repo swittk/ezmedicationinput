@@ -44,3 +44,13 @@ it("filters only original registered categorical pairs, without reinterpreting h
  expect(()=>compileCategoricalPairs({key:original()},{side:kind},{left:"key",right:"side",rows})).toThrow();
  expect(()=>compileCategoricalPairs({key:d},{side:kind},{left:"key",right:"side",rows:[["urn:a|x","unknown"]]})).toThrow();
 });
+
+it("distinguishes a genuinely unrequested selection from a required but unavailable identity",()=>{
+ const site=observedScalar("string",true),method=observedScalar("string",true),required=oneOf(true,false),layout={site,method,required};
+ const table=selectionCover([]),modes:CoverResult[]=["contains","disjoint","unresolved"];
+ const tests=modes.map(result=>compileCoverTest(layout,layout,{table,member:"site",selector:"site",result,qualifiers:[["method","method"]],requiredBy:"required"}));
+ const source=sourceAtoms(),row=(m:string|null,r:boolean)=>source(layout,{site:null,method:m,required:r},{source:{},start:0,end:1});
+ for(const [have,want,needed,mode] of [["a","a",false,"contains"],["a","a",true,"unresolved"],["b","a",true,"disjoint"],[null,"a",false,"unresolved"]] as const)
+  expect(modes.filter((_,i)=>tests[i].accept(row(have,true),row(want,needed)))).toEqual([mode]);
+ expect(()=>compileCoverTest(layout,layout,{table,member:"site",selector:"site",result:"contains",requiredBy:"method"})).toThrow(/Boolean/);
+});

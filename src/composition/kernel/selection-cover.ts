@@ -20,11 +20,15 @@ export function selectionCover(rows:Iterable<readonly [string,Row]>):SelectionCo
 export function registerSelectionValue(domain:Domain,atom:object,key:string){
  if(observed.has(domain))originalKeys.set(atom,{domain,key});
 }
-export type CoverTest={readonly member:string;readonly selector:string;readonly table:SelectionCover;readonly result:CoverResult;readonly qualifiers?:readonly (readonly [string,string])[]};
+export type CoverTest={readonly member:string;readonly selector:string;readonly table:SelectionCover;readonly result:CoverResult;readonly requiredBy?:string;readonly qualifiers?:readonly (readonly [string,string])[]};
 export function compileCoverTest(left:Layout,right:Layout,s:CoverTest){
  const d=left[s.member],t=tables.get(s.table),result=s.result,m=s.member,k=s.selector;
  if(!t||d?.kind!=="scalar"||d.type!=="string"||d!==right[k]||["contains","disjoint","unresolved"].indexOf(result)<0)
   throw TypeError("Selection coverage requires one authenticated categorical domain");
+ const required=s.requiredBy;
+ if(required!==undefined){
+  const f=right[required];if(!f||f.kind!=="finite"||f.values.some(x=>typeof x!=="boolean"))throw TypeError("An optional selection must have an original Boolean requirement");
+ }
  const qualifiers=Object.freeze((s.qualifiers??[]).map(([a,b])=>{
   const f=left[a];if(!f||f!==right[b]||(f.kind!=="finite"&&f.kind!=="scalar"))throw TypeError("Selection qualifier needs one authenticated categorical domain");
   return Object.freeze([a,b] as const);
@@ -44,11 +48,13 @@ export function compileCoverTest(left:Layout,right:Layout,s:CoverTest){
  // dimensions. An absent selector dimension is not a restriction; an unfilled
  // recipient dimension cannot establish equality OR difference. One definite
  // disjoint dimension decides the intersection, regardless of other unknowns.
- return {steps:8+t.maxMembers+4*qualifiers.length,accept:(left:Record<string,unknown>,right:Record<string,unknown>)=>{
+ return {steps:8+(required===undefined?0:1)+t.maxMembers+4*qualifiers.length,accept:(left:Record<string,unknown>,right:Record<string,unknown>)=>{
   let missing=false;for(const [a,b] of qualifiers){
    if(right[b]==null)continue;if(left[a]==null)missing=true;else if(left[a]!==right[b])return result==="disjoint";
   }
-  const base=inclusion(left,right);return result===(missing&&base==="contains"?"unresolved":base);
+  // Absence of a *requirement* differs from a required but unknown
+  // selector value. Other observed dimensions still have to agree.
+  const base=required!==undefined&&right[required]===false?"contains":inclusion(left,right);return result===(missing&&base==="contains"?"unresolved":base);
  }};
 }
 
