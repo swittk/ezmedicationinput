@@ -87,6 +87,19 @@ function findingPostings(catalog: SymptomCatalog): SymptomPostings {
   return postings;
 }
 
+/** Read a configured indication with the original catalog's registered
+ * spellings and precedence. Prefer explicit canonical keys, then the
+ * first selected alias (including localized nominal or finite wording).
+ * No stock fallback here: an independent caller selection or resolver
+ * keeps its own priority in the outer terminology pipeline. */
+export function readConfiguredFinding(catalog:SymptomCatalog|undefined,canonical:string|string[]):Readonly<SymptomDefinition>|undefined {
+ if(!catalog)return;
+ const keys=Array.isArray(canonical)?canonical.map(normalizeSymptomKey):[normalizeSymptomKey(canonical)];
+ for(const key of keys)if(key&&catalog[key])return catalog[key];
+ const exact=findingPostings(catalog).exact;
+ for(const key of keys){const value=key&&exact.get(key);if(value)return value.definition;}
+}
+
 /** Registration consumes exactly the terminology provider's real configured
  * keys (including localized aliases), not an independently maintained list. */
 export function symptomVocabularySurfaces(map?: SymptomCatalog): readonly string[] {

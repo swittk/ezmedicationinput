@@ -45,3 +45,18 @@ it("two configured findings with the same external code do not borrow each other
   }
  }
 });
+
+it("the genuine Need keeps the original clinic code on both localized aliases and distinct PRN-specific overrides",async()=>{
+ const specific={...term,coding:{system:"urn:clinic/prn",code:"per-request"},aliases:[term.text!],i18n:term.i18n};
+ for(const [opts,expected] of [[options,"Z"],[{...options,prnReasonMap:{indication:specific}},"per-request"]] as const){
+  for(const p of [parseSig("Take 1 tablet at noon as needed for Zorbix.",opts),await parseSigAsync("Take 1 tablet at noon as needed for Zorbix.",opts)])for(const w of wires(p)){
+   for(const locale of ["en","th"] as const){const label=formatSig(w,"long",{locale,realizationMode:"normalized"});expect(label).toContain(term.i18n[locale]);
+    for(const x of [w,...wires(parseSig(label,{...opts,locale}))]){const a=importCanonicalCourse(x).stages[0].administrations[0];
+     expect(a.amounts[0]?.quantity?.value).toBe(1);expect(a.asNeeded).toBe(true);expect(a.predicate).toBeUndefined();
+     expect(a.syntax?.prn?.reasons?.[0]?.coding?.code).toBe(expected);
+     expect(calculateTotalUnits({...q,dosage:x})).toMatchObject({totalUnits:1,quantityKind:"maximum"});
+    }
+   }
+  }
+ }
+});

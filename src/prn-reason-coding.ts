@@ -11,7 +11,7 @@ import {
 import {
   DEFAULT_SYMPTOM_DEFINITIONS as DEFAULT_PRN_REASON_DEFINITIONS,
   DEFAULT_SYMPTOM_ENTRIES as DEFAULT_PRN_REASON_ENTRIES,
-  normalizeSymptomKey as normalizePrnReasonKey,
+  normalizeSymptomKey as normalizePrnReasonKey, readConfiguredFinding,
   buildCombinedPrnReasonCanonical, collectPrnReasonLookupCanonicals, matchPrnReasonSelection
 } from "./symptom-terminology";
 import { ParserState } from "./parser-state";
@@ -135,44 +135,12 @@ function buildPostcoordinatedPrnReasonDefinition(
   };
 }
 
-function lookupPrnReasonDefinition(
-  map: Record<string, PrnReasonDefinition> | undefined,
-  canonical: string | string[]
-): PrnReasonDefinition | undefined {
-  if (!map) {
-    return undefined;
-  }
-  const canonicals = Array.isArray(canonical)
-    ? canonical.map((value) => normalizePrnReasonKey(value)).filter(Boolean) as string[]
-    : [normalizePrnReasonKey(canonical)].filter(Boolean) as string[];
-  for (const key of canonicals) {
-    const direct = map[key];
-    if (direct) {
-      return direct;
-    }
-  }
-  for (const [key, definition] of objectEntries(map)) {
-    const normalizedKey = normalizePrnReasonKey(key);
-    if (arrayIncludes(canonicals, normalizedKey)) {
-      return definition;
-    }
-    if (definition.aliases) {
-      for (const alias of definition.aliases) {
-        if (arrayIncludes(canonicals, normalizePrnReasonKey(alias))) {
-          return definition;
-        }
-      }
-    }
-  }
-  return undefined;
-}
-
 function lookupConfiguredPrnReasonDefinition(
   options: ParseOptions | undefined,
   canonical: string | string[]
 ): PrnReasonDefinition | undefined {
-  return lookupPrnReasonDefinition(options?.prnReasonMap, canonical) ??
-    lookupPrnReasonDefinition(options?.symptomMap, canonical);
+  return readConfiguredFinding(options?.prnReasonMap, canonical) ??
+    readConfiguredFinding(options?.symptomMap, canonical);
 }
 
 function lookupDefaultPrnReasonDefinition(
