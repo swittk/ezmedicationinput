@@ -1,18 +1,18 @@
 import {expect,it} from "vitest";
 import {chartFor} from "./original-runtime-chart";
-import {timedMeasuredMemberPort} from "../../src/composition/grammar/temporal/certified";
+import {measuredMemberPort} from "../../src/composition/grammar/action/certified-ports";
 import {standingTime} from "../../src/composition/grammar/temporal/intersection";
 import {parseSig,formatSig,toFhirR5Dosages,calculateTotalUnits,nextDueDoses,importCanonicalCourse} from "../../src";
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
-const run=chartFor([standingTime,timedMeasuredMemberPort]);
+const run=chartFor([standingTime,measuredMemberPort]);
 function chart(s:string){const tokens=tokenize(s,{});return run({state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]});}
 const env={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:8,durationUnit:"d" as const,limit:2};
 const orders=[
  "on Monday at 08:00 daily","on Monday daily at 08:00","at 08:00 on Monday daily","at 08:00 daily on Monday","daily at 08:00 on Monday","daily on Monday at 08:00"];
 it.each(orders)("a single conjunction of independent dimension constraints is bracket-independent: %s",s=>{
  for(const raw of ["Take 2 tablets "+s,s+" take 2 tablets"]){
-  const m=chart(raw).best(timedMeasuredMemberPort)!.value;
+  const m=chart(raw).best(measuredMemberPort)!.value;
   expect(m.synsem.head.schedule).toMatchObject({dayOfWeek:["mon"],timeOfDay:["08:00:00"],period:1,periodUnit:"d"});
   const c=m.synsem.valence.temporal!.constraints!;
   expect(c).toHaveLength(3);expect(c.every(d=>d.owner===m.administration!.owner)).toBe(true);
