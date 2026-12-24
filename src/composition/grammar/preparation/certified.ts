@@ -1,3 +1,4 @@
+import {forwardSlots} from "../action/slot-projection";
 import {boundedPort,deriveBinary,deriveUnary,slot,literal,fromRight,fromLeft} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import type {GrammarFamily} from "../../family";
@@ -22,10 +23,11 @@ const recipient=boundedPort<{owner:object;negative:NegativeLicense;qualified:boo
  * quantity, disjunctive alternative, inhibitory target, or care-only Amount
  * cannot consume the product. A product is not itself a clinical member. */
 export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],phraseRules:[
- deriveBinary({id:"product.prepare-material",left:actionSlots,right:quantifiedNominal,out:product,
-   leftRequires:[is(slot(actionSlots,"productSlot"),"supply"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
-   rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],assign:{},
+ deriveBinary({id:"product.prepare-material",left:actionSlots,right:quantifiedNominal,out:actionSlots,
+   leftRequires:[is(slot(actionSlots,"productSlot"),"supply"),is(slot(actionSlots,"use"),"preparation"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
+   rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("ordinary")},
    selectedInputs:"both",realize:(_f,a,n)=>bindSelectedQuantity({action:a.value},n.value,"preparation")}),
+ deriveUnary({id:"product.selected-preparation",input:actionSlots,out:product,requires:[is(slot(actionSlots,"use"),"preparation"),is(slot(actionSlots,"productSlot"),"supply"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
  // A prepared amount is also an authored instruction. Without a lawful
  // transfer it remains on the preparation, never a patient dose.
  deriveUnary({id:"product.complete-preparation-instruction",input:product,out:preparationInstruction,assign:{},selectedInputs:"left",realize:(_f,p)=>publishActionMember(p.value,"instruction-only")}),

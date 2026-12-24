@@ -1,3 +1,5 @@
+import {measuredSubstances} from "./measured";
+import {op as location} from "../anatomy/locations";
 import {measuredProductForm,measuredProducts} from "../quantity/product";
 import {adviceSubstanceNominals} from "../../../advice";
 import {getMedicationInstructionConcept} from "../../../instruction-concept-terminology";
@@ -58,12 +60,18 @@ const governor=boundedPort<{},Mark>("material.accompaniment-governor",{},declare
 // composed accompaniment of the same words. Neither reading invents a time.
 requiresComplement(governor);
 const governed=boundedPort<{material:Kind},Nominal>("material.governed-substance",shape);
+const medium=boundedPort<{material:Kind},Nominal>("material.located-substance",shape);
+function govern(h:Source,relation:AdviceRelation,n:Nominal):Nominal{
+ const s=n.source,range={start:h.range.start,end:s.range.end};
+ return {...n,governor:h,source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},argument:{...n.argument,relation}};
+}
 const unfilled=is(slot(actionSlots,"selectedMaterial"),false);
 const both=[unfilled,isOneOf(slot(actionSlots,"material"),"governed","direct-or-governed")];
 export function materialGrammar(o?:ParseOptions):GrammarFamily{
  const products=measuredProducts(o),base=originalNoun(o),noun=boundedPort<{material:Kind},Nominal>("material.noun-phrase",shape),assignment={...forwardSlots(),material:fromRight("material"),selectedMaterial:literal(true)};
+ const measured=measuredSubstances(noun,shape);
  return {lexicalPorts:[base,governor,unclassifiedWords,...products.lexicalPorts],phraseRules:[
-  ...procedureObjectRules,...products.phraseRules,
+  ...procedureObjectRules,...products.phraseRules,...measured.rules,
   deriveUnary({id:"material.original-product-form",input:base,out:measuredProductForm,requires:[is(slot(base,"product"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.original-warning-substance",input:base,out:substanceOperand,requires:[isOneOf(slot(base,"warning"),"implicit","explicit")],
    assign:{warning:fromLeft("warning")},selectedInputs:"left",realize:(_f,n)=>n.value}),
@@ -71,10 +79,14 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
   deriveUnary({id:"material.bare-noun",input:base,out:noun,requires:[isOneOf(slot(base,"material"),"dietary","other")],assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"material.determined-noun",left:nominalDeterminer,right:base,out:noun,rightRequires:[isOneOf(slot(base,"material"),"dietary","other")],leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{material:fromRight("material")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
   deriveBinary({id:"material.govern-substance",left:governor,right:noun,out:governed,assign:{material:fromRight("material")},selectedInputs:"both",
-   realize:(_f,g,n)=>{const s=n.value.source,h=g.value.source,range={start:h.range.start,end:s.range.end};return {...n.value,governor:h,
-    source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},argument:{...n.value.argument,relation:g.value.relation}};}}),
-  deriveBinary({id:"action.select-material-oblique",left:actionSlots,right:governed,out:actionSlots,leftRequires:both,assign:{...assignment,material:literal("accompaniment")},
-    selectedInputs:"both",realize:(_f,a,n)=>selectMaterial(a.value,n.value,n.value.dietary)}),
+   realize:(_f,g,n)=>govern(g.value.source,g.value.relation,n.value)}),
+  deriveBinary({id:"material.measured-medium",left:governor,right:measured.measured,out:medium,assign:{material:fromRight("material")},selectedInputs:"both",
+   realize:(_f,g,n)=>govern(g.value.source,g.value.relation,n.value)}),
+  deriveBinary({id:"material.locative-medium",left:location,right:measured.full,out:medium,leftRequires:[is(slot(location,"use"),"interior")],assign:{material:fromRight("material")},selectedInputs:"both",
+   realize:(_f,g,n)=>govern(g.value.source,g.value.governor!,n.value)}),
+  ...[governed,medium].map(operand=>deriveBinary({id:operand===medium?"action.select-preparation-medium":"action.select-material-oblique",left:actionSlots,right:operand,out:actionSlots,
+    leftRequires:operand===medium?[...both,is(slot(actionSlots,"productSlot"),"supply")]:both,assign:{...assignment,material:literal("accompaniment")},
+    selectedInputs:"both",realize:(_f,a,n)=>selectMaterial(a.value,n.value,n.value.dietary)})),
   deriveBinary({id:"action.select-incorporated-material",left:actionSlots,right:noun,out:actionSlots,
     leftRequires:[unfilled,is(slot(actionSlots,"material"),"incorporated")],assign:{...assignment,material:literal("accompaniment")},selectedInputs:"both",
     realize:(_f,a,n)=>selectMaterial(a.value,{...n.value,governor:a.value.head!.source,argument:{...n.value.argument,relation:withRelation}},n.value.dietary)}),
