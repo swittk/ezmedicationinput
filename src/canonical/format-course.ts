@@ -2322,7 +2322,7 @@ export function formatCanonicalCourse(
         // A still-unresolved local qualification is not allowed to absorb
         // the next independently authored administration in the rendered SIG.
         const following=step.administrations[i+1];
-        if(m.provisionalSchedule&&r?.length&&!m.choice&&following&&!following.choice){
+        if(r?.length&&(m.provisionalSchedule||r[r.length-1].administrationModifier)&&!m.choice&&following&&!following.choice){
           const part=r[r.length-1];let end=part.end;
           // Editing a detached R5 field can invalidate the old full-course
           // text without changing the two separate clinical components.
