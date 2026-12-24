@@ -1,4 +1,4 @@
-import {dailyClockCountConflict,dailyEventCountConflict} from "../../../timing-summary";
+import {dailyClockCountConflict,dailyClockPositions,dailyEventCountConflict,namedDailyEventCount} from "../../../timing-summary";
 import {timingCodeForDailyFrequency} from "../../../timing-period";
 import {physicalEnclosures} from "../coordination/enclosures";
 import {punctuationPort} from "../program/terminal";
@@ -49,7 +49,15 @@ export function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
  schedule.sourceRanges=[...(a.schedule.sourceRanges??[a.range]),...(b.schedule.sourceRanges??[b.range])];
  const implicitCivilVisits=a.implicitCivilVisits??b.implicitCivilVisits;
  if(implicitCivilVisits && (schedule.when?.length || schedule.timeOfDay?.length)){
-   delete schedule.frequency;delete schedule.timingCode;
+   // A civil day repeats the actual selected positions. Its implicit
+   // one-visit abbreviation is valid for one fixed position only. A clock
+   // and an Event may identify the same visit; a generic meal is not a
+   // fixed count. Never synthesize a coded BID from a pair of clock points.
+   const clocks=schedule.timeOfDay,events=schedule.when;
+   const n=clocks?.length ? (events?.length?undefined:dailyClockPositions(clocks)?.size)
+     : events?.length ? namedDailyEventCount(events) : undefined;
+   if(n!==1)delete schedule.timingCode;
+   if(n===undefined)delete schedule.frequency;else schedule.frequency=n;
  }else if(schedule.frequency!==undefined&&!schedule.timingCode&&(schedule.when?.length||schedule.timeOfDay?.length)){
    // The count was authored, not supplied by a period by default. Preserve
    // the canonical contradiction only when those exact named visits exceed it;

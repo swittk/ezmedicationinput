@@ -77,7 +77,7 @@ const governorWords={clock:CLOCK_LEAD_TOKENS,event:positionPrepositions,weekday:
 const governors=(["clock","event","weekday"] as const).map(kind=>originalTimeWord<TF,SourceOf,string>("time.governor."+kind,{kind:kinds},
  wordTable([...governorWords[kind]],s=>s),{kind:lexConst(kind)},identity));
 const periodSource=originalTimeWord<Period,TimeValue,Annotation<"periodWord">>("time.lexical-period",{kind:period,precision},
- tokenReading("periodWord"),{kind:lexConst("period"),precision:lexRead("row","precision")},(v,s)=>({...time(s,interval(v.n,v.unit,v.high)),implicitCivilVisits:v.unit===FhirPeriodUnit.Day&&v.high===undefined?true:undefined}));
+ tokenReading("periodWord"),{kind:lexConst("period"),precision:lexRead("row","precision")},(v,s)=>({...time(s,interval(v.n,v.unit,v.high)),implicitCivilVisits:v.unit===FhirPeriodUnit.Day&&v.high===undefined&&!s.first.countedFrequency?true:undefined}));
 const singularUnits=new Set(originalTimeLexicon.singularCourseUnitSpellings);
 const units:{word:string;unit:FhirPeriodUnit;basis:UnitBasis;interval:boolean;implicitSingle:boolean}[]=[];
 for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(word);if(unit)units.push({word,unit,interval:true,implicitSingle:singularUnits.has(word),basis:unit===FhirPeriodUnit.Day||unit===FhirPeriodUnit.Week?"fixed-civil":unit===FhirPeriodUnit.Month||unit===FhirPeriodUnit.Year?"calendar":"elapsed"});}

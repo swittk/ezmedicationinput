@@ -146,7 +146,7 @@ type DailyClockCadence = Pick<CanonicalRecurrence, "frequency" | "frequencyMax" 
 
 // Use the clock reader's civil millisecond precision for position counts.
 // Keep the original fractional strings in the supplied schedule.
-function dailyClockPositions(clocks: readonly string[]): Set<number> | undefined {
+export function dailyClockPositions(clocks: readonly string[]): Set<number> | undefined {
   const positions = new Set<number>();
   for (const clock of clocks) {
     try {
