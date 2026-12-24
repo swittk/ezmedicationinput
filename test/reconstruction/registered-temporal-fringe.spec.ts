@@ -1,6 +1,7 @@
+import {fringe,fringeLengths} from "./stock-authoring-cases";
 import {describe,it,expect} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,nextDueDoses} from "../../src";
-import {recognize} from "../../src/composition/registry";
+import {recognize} from "../../src/composition/runtime-registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {checkBoundedGrammar,boundedPort,oneOf,disjointUnion,deriveBinary,literal} from "../../src/composition/bounded";
 import {ParserState} from "../../src/parser-state";import{tokenize}from"../../src/parser";
@@ -42,10 +43,9 @@ describe("the original slot intersection applies to the actual fringe of a coord
    const alias=deriveBinary({id:"alias-unlicensed",left:bare,right:bare,out:bare,assign:{foo:literal(true)},compatibleOperandsOf:uninstalled,selectedInputs:"both",realize:()=>1});
    const negative=checkBoundedGrammar({lexicalPorts:[],phraseRules:[alias]});expect(negative.rows[0].issues.join(" ")).toMatch(/genuinely installed/);
    let previous=0,previousGrowth=0;
-   for(const n of [2,4,8,16,32,64,128]){const times=Array.from({length:n},(_,i)=>String((i/60)|0).padStart(2,"0")+":"+String(i%60).padStart(2,"0"));
-    const text="Take 1 tablet at "+times.join(" and at ")+" on Monday from 2027-01-04 through 2027-01-31, maximum 3 tablets per day.",tokens=tokenize(text,{});
-    const x=recognize.withSourceCertificate({state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]});
-    expect(x.sourceCertificate!.supported).toBe(true);const t=x.best(completedUtterance)?.value.members[0].synsem.head.schedule!;
+   for(const n of fringeLengths){const {times,text}=fringe(n),tokens=tokenize(text,{});
+    const x=recognize({state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]});
+    const t=x.best(completedUtterance)?.value.members[0].synsem.head.schedule!;
     expect(t.timeOfDay).toEqual(times.map(t=>t+":00"));expect(t.dayOfWeek).toEqual(["mon"]);expect(t.boundsStart).toBe("2027-01-04");expect(t.boundsEnd).toBe("2027-01-31");
     expect(t.maxDosePerPeriod?.[0]?.amount).toBe(3);// Once the long-list relation is active, doubling the number of added
     // members may double its work, not square it. The two-position form

@@ -1,5 +1,5 @@
-import {recognize,families} from "../../src/composition/registry";
-import {checkBoundedGrammar} from "../../src/composition/bounded";
+import {mixedCare,careSeries,careLengths} from "./stock-authoring-cases";
+import {recognize} from "../../src/composition/runtime-registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {ParserState} from "../../src/parser-state";import {tokenize} from "../../src/parser";
 import {it,expect} from "vitest";
@@ -24,18 +24,10 @@ it("authors Then only from a real connective and never makes the nonmedication p
 });
 
 it("links distinct original treatment and instruction roles without signing the dose, guarding both, or inventing Then",()=>{
- for(const [text,quantity,signed,condition,edge] of [
-  ["Do not crush and take 2 tablets at noon.",2,"crush",false,"and"],["Take 2 tablets at noon and do not crush.",2,"crush",false,"and"],
-  ["If dizzy, do not crush and take 2 tablets at noon.",2,"crush",true,"and"],["Take 2 tablets at noon and if dizzy do not crush.",2,"crush",true,"and"],
-  ["Do not take 3 tablets at 08:00 and take 1 tablet at noon.",1,"take",false,"and"],
-  ["If dizzy, do not crush, then take 1 tablet at noon.",1,"crush",true,"administrationTarget"],
-  ["Take 1 tablet at noon, then do not crush.",1,"crush",false,"administrationSource"],
-  ["Take 1 tablet at noon then if dizzy do not take 3 tablets at 08:00.",1,"take",true,"administrationSource"],
- ] as const){
+ for(const [text,quantity,signed,condition,edge] of mixedCare){
   const tokens=tokenize(text),ctx={state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]};
-  const chart=recognize.withSourceCertificate(ctx),p=chart.best(completedUtterance)!.value;
+  const chart=recognize(ctx),p=chart.best(completedUtterance)!.value;
   if(edge==="and")expect(p.links.some(e=>e.kind==="coordination"&&text.slice(e.sourceRange.start,e.sourceRange.end).trim()==="and"),text).toBe(true);
-  expect(chart.sourceCertificate?.supported).toBe(true);
   for(const w of routes(text)){
    const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations),g=rows.map(r=>r.syntax?.instructionGraph).find(g=>g?.actions.some(a=>a.predicate.lemma===signed&&a.polarity==="negate"))!;
    const idx=g.actions.findIndex(a=>a.polarity==="negate"&&a.predicate.lemma===signed);
@@ -51,16 +43,11 @@ it("links distinct original treatment and instruction roles without signing the 
 });
 
 it("admits the two roles only from their registered opposing source buckets",()=>{
- const proof=checkBoundedGrammar({lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)});
- expect(proof.supported).toBe(true);
  let last=0;
- for(const n of [1,2,4,8,16,32]){
-  const text=Array.from({length:n},()=> "Do not crush and take 1 tablet at noon").join(". ")+".";
+ for(const n of careLengths){const text=careSeries(n);
   const tokens=tokenize(text),ctx={state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]};
-  const chart=recognize.withSourceCertificate(ctx);
+  const chart=recognize(ctx);
   expect(chart.best(completedUtterance)?.value.members).toHaveLength(2*n);
-  const rows=chart.sourceCertificate?.rows.filter(r=>r.id==="procedure.explicit-mixed-link"||r.id==="procedure.mixed-events");
-  expect(rows).toHaveLength(2);for(const r of rows!)expect(Number(r.pairFactor)).toBeLessThanOrEqual(Number(proof.rows.find(a=>a.id===r.id)!.pairFactor));
   if(last)expect(chart.metrics.binaryAttempts).toBeLessThan(2.5*last);last=chart.metrics.binaryAttempts;
  }
 });

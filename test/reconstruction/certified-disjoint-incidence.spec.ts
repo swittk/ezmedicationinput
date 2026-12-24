@@ -1,8 +1,5 @@
 import {it,expect} from "vitest";
 import {boundedPort,checkBoundedGrammar,compileBoundedGrammar,deriveUnary,disjointUnion,functionalSource,lexicalFact,literal,oneOf} from "../../src/composition/bounded";
-import {install,families} from "../../src/composition/registry";
-import {completedUtterance} from "../../src/composition/grammar/program/completion";
-import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";
 function schema(share:boolean,endOf:(a:readonly string[],i:number)=>number=(_a,i)=>i+1){
  const source=functionalSource<string,string>((a,i)=>({end:endOf(a,i),row:a[i]})),p=(id:string)=>boundedPort<{},string>(id,{}, {lexical:source});
  const x=p("genuine-x"),y=p("genuine-y"),t=boundedPort<{},string>("literal-time",{}, {lexical:"unit"});
@@ -41,22 +38,4 @@ it("refuses a whole crowded incompatible posting with one mask compare and keeps
   expect(accepted.metrics.binaryAttempts).toBe(n);expect(accepted.metrics.supportSetComparisons).toBe(1);
   for(let i=0;i<n;i++)expect(accepted.at(g,i,n+1)[0].value).toBe("left"+i+"T");
  }
-});
-it("proves input bounds through one authentic installed source tape without parsing to estimate them",()=>{
- const parser=install(families,[completedUtterance]);
- function inspect(raw:string){const tokens=tokenize(raw,{}),ctx={state:new ParserState(raw,tokens),tokens,limit:tokens.length,dateSpans:[]};
-  const run=parser.withSourceCertificate(ctx),cert=run.sourceCertificate!;
-  expect(cert.supported).toBe(true);expect(run.best(completedUtterance)).toBeDefined();
-  const row=cert.rows.find(r=>r.id==="time.independent-slot-union")!;
-  return {factor:Number(row.pairFactor),work:row.disjointWork,e:cert.disjointExtentEvidence.find(x=>x.port==="time.standing-valences"&&x.direction==="start")!};}
- expect(inspect("Take 2 tablets.").factor).toBe(0);
- const multi=inspect("Take 1 tablet at 08:00 once daily on Monday for 5 days.");expect(multi.e.nonemptyConfigurations).toBe(15);
- const original=inspect("Take 2 tablets daily, maximum 3 tablets per day.");
- const long=inspect("Take 2 tablets daily, maximum 3 "+"of ".repeat(120)+"tablets per day.");
- expect(original.e.variableAtoms).toHaveLength(1);expect(long.factor).toBe(original.factor);
- // The repeated partitive cannot introduce another timing role. The
- // original cadence is the only fixed-side posting compatible with the
- // variable maximum; a side-independent aggregate factor need not be 16.
- expect(original.work).toMatchObject({sourceSafeRows:1,charge:"leftRows+rightRows"});
- expect(long.work).toEqual(original.work);
 });

@@ -10,19 +10,29 @@ import type {GrammarFamily} from "./family";
 import type {CompositionSourceContext} from "./source-context";
 export {families,configuredFamily} from "./runtime-registry";
 export type {GrammarFamily} from "./family";
-function authoring(declarations:readonly GrammarFamily[],eager:boolean,roots?:Grammar["lexicalPorts"],
-  getExtensions?:(locale:string)=>readonly GrammarFamily[]){
+/** Explicit authoring only. Different chart queries on the same authenticated
+ * source tape may use the same complete check; the prospective report itself
+ * never depends on which result ports its consumer asks the chart to return. */
+export function inspectConfigured(declarations:readonly GrammarFamily[],
+  getExtensions?:(locale:string)=>readonly GrammarFamily[],eager=false){
   return installation(declarations,eager,g=>{
     assertOriginalLexicalSources(g.lexicalPorts);
     if(new Set(g.lexicalPorts).size!==g.lexicalPorts.length)throw TypeError("Duplicate original lexical port owner");
     const checked=compileBoundedGrammar(g,{requireLexicalWork:true});
-    return (ctx:CompositionSourceContext,withProof=false)=>{
-      // The proof and parse use the very same complete original tape.
+    return (ctx:CompositionSourceContext)=>{
       const facts=originalReceipts(g.lexicalPorts,ctx);
-      const sourceCertificate=withProof?checked.sourceCertificate(ctx.limit,facts,ctx.tokens,ctx):undefined;
-      return {...checked.parse(ctx.limit,facts,roots,ctx.tokens,ctx),sourceCertificate};
+      return {chart:(roots?:Grammar["lexicalPorts"])=>checked.parse(ctx.limit,facts,roots,ctx.tokens,ctx),
+        certificate:()=>checked.sourceCertificate(ctx.limit,facts,ctx.tokens,ctx)};
     };
   },getExtensions);
+}
+function authoring(declarations:readonly GrammarFamily[],eager:boolean,roots?:Grammar["lexicalPorts"],
+  getExtensions?:(locale:string)=>readonly GrammarFamily[]){
+  const prepare=inspectConfigured(declarations,getExtensions,eager);
+  return (ctx:CompositionSourceContext,withProof=false)=>{
+    const original=prepare(ctx),sourceCertificate=withProof?original.certificate():undefined;
+    return {...original.chart(roots),sourceCertificate};
+  };
 }
 export function install(declarations:readonly GrammarFamily[],roots?:Grammar["lexicalPorts"],
   getExtensions?:(locale:string)=>readonly GrammarFamily[]){

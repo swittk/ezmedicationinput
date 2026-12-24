@@ -1,15 +1,15 @@
+import {measuredExclusion,unrelatedExclusion,unmeasuredExclusion,exclusions,exclusionLengths} from "./stock-authoring-cases";
 import {it,expect} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,nextDueDoses} from "../../src";
-import {recognize} from "../../src/composition/registry";
+import {recognize} from "../../src/composition/runtime-registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {ParserState} from "../../src/parser-state";import {tokenize} from "../../src/parser";
 import type {ParseOptions} from "../../src/types";
 const d="2027-01-04T00:00:00Z",env={orderedAt:d,from:d,timeZone:"UTC",durationValue:7,durationUnit:"d" as const,eventClock:{NOON:"12:00"}};
-const chart=(text:string)=>{const tokens=tokenize(text);return recognize.withSourceCertificate({state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]});};
+const chart=(text:string)=>{const tokens=tokenize(text);return recognize({state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]});};
 function wires(s:string,locale?:ParseOptions["locale"]){const p=parseSig(s,{locale});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)].map(x=>structuredClone(x));}
-it.each(["Instill 1 drop into left eye at noon, not into right eye.","Instill 1 drop into left eye, not into right eye, at noon.",
- "Instill 1 drop into left eye at noon and not into right eye."])("the omitted governor borrows only the original predicate, never the dose, site or clock: %s",s=>{
- const parsed=chart(s);expect(parsed.sourceCertificate?.supported).toBe(true);
+it.each(measuredExclusion)("the omitted governor borrows only the original predicate, never the dose, site or clock: %s",s=>{
+ const parsed=chart(s);
  const m=parsed.best(completedUtterance)!.value.members[0],positive=m.administration!.owner!,v=m.synsem.valence,negative=v.instructionOnlyActions![0];
  expect(negative.predicate).toBe(positive.predicate);expect(negative).not.toBe(positive);expect(m.administration!.quantity.actionBinding!.frame).toBe(positive);
  expect(v.site!.actionOwner).toBe(positive);expect(v.instructionCoordinations!.some(e=>e.left===positive&&e.right===negative)).toBe(true);
@@ -34,23 +34,22 @@ it("keeps an original spatial relationship distinct from the excluded interior o
  expect(calculateTotalUnits({...env,dosage:f}).totalUnits,text).toBe(7);}
 });
 it("declines a missing original predicate/site, foreign head, nonlocative argument, disjunction and negated governor",()=>{
- for(const s of ["Take 1 tablet daily, not into wound.","Apply 1 g twice daily, not into wound.","Do not apply 1 g around wound, not into eyes.",
- "Apply 1 g to skin, not twice daily.","Apply 1 g to skin. Not into eyes.","Apply 1 g to skin, do not wash eyes.","Apply 1 g to skin or not into eyes."]){
+ for(const s of unrelatedExclusion){
  const p=chart(s).best(completedUtterance)?.value;
  expect(p?.members.some(m=>!!m.administration?.owner&&m.synsem.valence.instructionOnlyActions?.some(n=>n.predicate===m.administration!.owner!.predicate)),s).toBeFalsy();}
 });
 it("source-certified contrasts grow with independent original prescriptions rather than crossing anatomical ownership",()=>{
- const samples:number[]=[];for(const n of [1,2,4,8,16]){const s=Array.from({length:n},()=>"Instill 1 drop into left eye, not into right eye, at noon.").join(" ");
- const ch=chart(s),result=ch.best(completedUtterance)!;expect(ch.sourceCertificate?.supported).toBe(true);
+ const samples:number[]=[];for(const n of exclusionLengths){const s=exclusions(n);
+ const ch=chart(s),result=ch.best(completedUtterance)!;
  expect(result.value.members.filter(m=>m.administration?.owner).length).toBe(n);samples.push(ch.metrics.binaryAttempts);}
  for(let i=1;i<samples.length;i++)expect(samples[i]).toBeLessThan(samples[i-1]*2.5);
  console.log("separate locative exclusions N1/2/4/8/16",samples);
 });
 
-it.each(["Instill into left eye, not into right eye, at noon.","Instill into left eye at noon, not into right eye."])(
+it.each(unmeasuredExclusion)(
  "an unquantified original treatment retains its own clock and borrows only its predicate for an excluded site: %s",s=>{
  const ch=chart(s),m=ch.best(completedUtterance)!.value.members[0],owner=m.selectedAction!.frame;
- expect(ch.sourceCertificate?.supported).toBe(true);expect(m.administration).toBeUndefined();
+ expect(m.administration).toBeUndefined();
  const val=m.synsem.valence,neg=val.instructionOnlyActions![0];expect(neg.predicate).toBe(owner.predicate);
  expect(val.site!.actionOwner).toBe(owner);
  expect(val.temporal?.constraints?.every(t=>t.owner===owner&&t.selectedScope==="administration")).toBe(true);

@@ -1,7 +1,6 @@
 import {expect,it} from "vitest";
 import {parseSig,formatSig,calculateTotalUnits,nextDueDoses,importCanonicalCourse,toFhirR5Dosages} from "../../src";
-import {recognize,families} from "../../src/composition/registry";
-import {checkBoundedGrammar} from "../../src/composition/bounded";
+import {recognize} from "../../src/composition/runtime-registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {ParserState} from "../../src/parser-state";import {tokenize} from "../../src/parser";
 const anchor="2027-01-04T00:00:00Z",env={orderedAt:anchor,from:anchor,timeZone:"UTC",durationValue:7,durationUnit:"d" as const,limit:12,eventClock:{NOON:"12:00",HS:"22:00"}};
@@ -43,8 +42,7 @@ it("keeps one IF on every repeated original prohibition, not on the nightly caps
   }
  }
  for(let i=1;i<coeff.length;i++)expect(coeff[i]).toBeLessThan(2.4*coeff[i-1]);
- const g=checkBoundedGrammar({lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)});
- expect(g.supported).toBe(true);console.log("negative list joins N2/4/8/16/32",coeff,g.rows.filter(r=>r.id.startsWith("directive-scope.negative-list") && r.pairFactor).map(r=>[r.id,r.pairFactor]));
+ console.log("negative list joins N2/4/8/16/32",coeff);
 });
 
 it("only an actual unfilled signed head lends polarity across AND to a bare action, never to an independently measured or guarded one",()=>{

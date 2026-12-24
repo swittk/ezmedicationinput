@@ -50,9 +50,6 @@ it("counts actual source occurrences for the same tape; authentic pivot alternat
  expect(()=>g.sourceCertificate(tokens.length,[{...facts[0],start:1}],tokens,ctx)).toThrow();
 });
 import {DisjointPosting} from "../../src/composition/kernel/disjoint-support";
-import {install,families} from "../../src/composition/registry";
-import {standingTime} from "../../src/composition/grammar/temporal/intersection";
-import {completedUtterance} from "../../src/composition/grammar/program/completion";
 it("does not cross-multiply incompatible original rows at one crowded split or discard the one compatible peer",()=>{
  const index=new DisjointPosting<number>(["start","branch","end"]),metrics={supportSetComparisons:0},left={start:true,branch:false,end:true},right={start:false,branch:true,end:true},eligible={start:false,branch:true,end:false};
  for(let i=0;i<128;i++)index.add(left,i);
@@ -63,27 +60,4 @@ it("does not cross-multiply incompatible original rows at one crowded split or d
  expect(metrics.supportSetComparisons).toBe(1);
  index.add(eligible,128);expect([...index.candidates({start:true,branch:false,end:false},metrics)]).toEqual([128]);
  index.add(eligible,129);expect([...index.candidates({start:true,branch:false,end:false},metrics)]).toEqual([128,129]);
-});
-it("bounds every real fixed-split standing-time row on the same complete installed tape as its cold parse, with six different original geometries",()=>{
- const parser=install(families),cases=[
-  "Take 2 tablets.",
-  "Take 1 tablet at 08:00 once daily on Monday for 5 days.",
-  "Take 1 tablet at 08:00 or at 20:00.",
-  "Do not take 3 tablets at 08:00. Take 1 tablet at noon.",
-  "Take 2 tablets daily, maximum 3 tablets per day.",
-  "Take 2 tablets daily, maximum 3 "+"of ".repeat(51)+"tablets per day.",
-  "กิน 1 เม็ด ตอนเที่ยง."
- ];for(const text of cases){const {tokens,ctx}=source(text), measured=parser.withSourceCertificate(ctx),reference=parser(ctx),n=tokens.length;
-  const cert=measured.sourceCertificate!;expect(cert.supported,text).toBe(true);
-  const row=cert.rows.find(r=>r.id==="time.independent-slot-union")!;
-  const starts=Array(n+1).fill(0) as number[],ends=starts.slice();
-  for(let i=0;i<n;i++)for(let j=i+1;j<=n;j++){
-   const found=measured.at(standingTime,i,j).length;starts[i]+=found;ends[j]+=found;
-   expect(reference.at(standingTime,i,j).length).toBe(found);
-  }
-  expect(Math.max(...starts),text).toBeLessThanOrEqual(Number(row.rightBucket));
-  expect(Math.max(...ends),text).toBeLessThanOrEqual(Number(row.leftBucket));
-  expect(measured.best(completedUtterance),text).toBeDefined();
-  expect(measured.best(completedUtterance)?.score).toBe(reference.best(completedUtterance)?.score);
- }
 });

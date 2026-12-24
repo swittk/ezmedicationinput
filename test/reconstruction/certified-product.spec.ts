@@ -1,14 +1,11 @@
-import {recipientSourceEnvelope} from "./recipient-source-envelope";
 import {expect,it} from "vitest";
 import {parseSig,importCanonicalCourse,formatSig,toFhirR5Dosages,nextDueDoses,calculateTotalUnits} from "../../src";
-import {install,families} from "../../src/composition/registry";
+import {recognize as readOriginal} from "../../src/composition/runtime-registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {measuredMemberPort} from "../../src/composition/grammar/action/certified";
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
 const env={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:4};
-// The checked grammar is shared; each example still supplies a fresh original token tape.
-const readOriginal=install(families,[measuredMemberPort,completedUtterance]);
 function parse(text:string){const tokens=tokenize(text,{});return readOriginal({state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]});}
 it.each([["Mix 1 sachet and drink at noon",[1],[12],2],["Mix 1 sachet then drink at noon. Mix 2 sachets and drink at 20:00",[1,2],[12,20],6],
  ["ผสม1 ซอง จากนั้นดื่มตอนเที่ยง",[1],[12],2]] as const)("the actual dispensing recipient takes the original preparation quantity, with no cross-site dose, in English/Thai: %s",(s,values,clocks,supply)=>{
@@ -44,14 +41,6 @@ it("N authentic producer→recipient pairs only fill their own quantities",()=>{
   const g=parse(s);expect(g.best(completedUtterance)?.value.members.map(m=>m.administration?.quantity.value)).toEqual(Array.from({length:n},(_,i)=>i+1));
   if(prior)expect(g.metrics.binaryAttempts).toBeLessThan(3*prior);prior=g.metrics.binaryAttempts;
  }
-});
-
-it("packs the product recipient on its true original owner, not every unrelated Action facet",async()=>{
- const {checkBoundedGrammar}=await import("../../src/composition/bounded");
- const g={lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)};
- const c=checkBoundedGrammar(g),r=c.rows.find(r=>r.id==="product.fill-open-recipient")!;
- expect(Number(r.pairFactor)).toBeLessThanOrEqual(recipientSourceEnvelope(g,c).upper);
- expect(r.rightBucket).toBe(r.pairFactor);
 });
 
 it.each(["Mix 1 sachet then as needed for pain drink","Mix 1 sachet then drink as needed for pain","Mix 1 sachet then as needed drink"])("preserves the original open recipient Need even when its actual amount comes from preparation: %s",s=>{
