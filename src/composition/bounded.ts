@@ -592,8 +592,11 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    const tag=(left?"L":"R")+filterId(p,f),old=pointCache.get(tag);if(old!==undefined)return old;
    const positions=new Set<number>(),seen=new Set<number>(),todo:[P,Filters][]=[[p,f]];
    while(todo.length){const [q,c]=todo.pop()!,id=filterId(q,c);if(seen.has(id))continue;seen.add(id);
-     if(lex.has(q))input.endpoints(q,c,left,positions);
-     for(const {ds} of arrivals(q,c)){
+     // A combined role filter can be true of the union without being
+     // true of either original seed that supplies its outer endpoint.
+     const seeds=unionRanks.has(q)?empty:c;
+     if(lex.has(q))input.endpoints(q,seeds,left,positions);
+     for(const {ds} of arrivals(q,seeds)){
        // Disjoint self-daughters should not erase a requested false role:
        // relaxing all filters is conservative. No history/role guessing.
        if(ds.length===2&&width(ds[left?1:0][0],ds[left?1:0][1])===0)continue;
@@ -602,6 +605,16 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    }pointCache.set(tag,positions);return positions;
  }
  function originalPoints(p:P,f:Filters,left:boolean){return originalPointSet(p,f,left).size;}
+ // A binary producer needs a shared physical split. If even the two
+ // projected supersets of original endpoints do not intersect, no pair of
+ // readings can contribute. An intersection is only a possibility: it never
+ // installs an edge or grants a smaller positive posting multiplicity.
+ function possibleSeam(l:readonly [P,Filters],r:readonly [P,Filters]){
+   const ends=originalPointSet(l[0],l[1],false),starts=originalPointSet(r[0],r[1],true);
+   const [small,large]=ends.size<=starts.size?[ends,starts]:[starts,ends];
+   for(const boundary of small)if(large.has(boundary))return true;
+   return false;
+ }
  // A disjoint finite-feature term is a sequence of nonempty original atoms.
  // Many bracketings or orders can land at the SAME (end, live feature set).
  // Count that state once. One genuinely variable-width atom may occur if
@@ -830,6 +843,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
         const n=start?loc.perStart:loc.perEnd;if(n!==null){let sz:Capacity=n;for(const k of axes){const d=shape?.layout[k];if(d?.kind!=="finite"){sz=null as any;break;}sz=product([sz,choices(p,k,d.values)]);}
            if(sz!==null)v=v===null?sz:cap.min(v,sz);}}}
      if(scoped!==null)v=v===null?scoped:cap.min(v,scoped);
+     if(input&&v!==0&&ds.length===2&&!possibleSeam(ds[0],ds[1]))continue;
      n=v===null?null:cap.add(n,v);
    }
    if(n!==null&&u){const base=n;n=0;let power:Capacity=1;for(let j=0;j<u;j++){power=product([power,base]);n=cap.add(n,power);}}
