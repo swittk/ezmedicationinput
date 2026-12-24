@@ -1,4 +1,4 @@
-import {boundedPort,declaredLexical,deriveUnary,fromLeft,lexRead} from "../../bounded";
+import {boundedPort,declaredLexical,deriveUnary,fromLeft,lexRead,literal} from "../../bounded";
 import {requiresComplement} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
 import {surfaceTerms} from "../../language-surfaces";
@@ -20,7 +20,7 @@ export function registeredScopeForms(locale:string,negative:readonly MedicationP
  if(negative.length){
   const table=surfaceTerms(negative,locale),p=requiresComplement(boundedPort<{},NegativeOperator>("locale."+locale+".prohibition",{},
    declaredLexical<typeof table,{},Physical,NegativeOperator>(table,{},{realize:({source})=>originalNegative(source)},{source:"occurrence",spelling})));
-  lex.push(p);rules.push(deriveUnary({id:p.id+".governor",input:p,out:negativeOperator,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}));
+  lex.push(p);rules.push(deriveUnary({id:p.id+".governor",input:p,out:negativeOperator,assign:{prohibits:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}));
  }
  if(leads.length){
   const rows=leads.map(r=>({...r,standalone:!!r.standalone,conditional:!!r.conditional,finite:!!r.finite})),table=surfaceTerms(rows,locale);

@@ -1,4 +1,5 @@
 import {boundedPort,deriveUnary,deriveBinary,fromLeft,fromRight,slot,literal} from "../../bounded";
+import {attachVisitWithholding,disjointStatedDose} from "./dated-withholding";
 import {addressedRestriction,guardedRestriction} from "./addressed-restriction";
 import {clinicalSourceRegion} from "../program/source-region";
 import {anatomicalSelections} from "../anatomy/selection-semantics";
@@ -6,7 +7,7 @@ import {originalMedicationSite} from "../action/undosed";
 import type {ClinicalAction} from "../action/terms";
 import {agree,is,isOneOf} from "../../kernel";
 import type {CompositionMember} from "../../domain";
-import {actionSlots,completedOrdinaryAmount,lexicalMeasuredHead,methodIdentity,flag,siteIdentity} from "../action/certified-ports";
+import {actionSlots,selectedAddressLayout,copySelectedAddress,type SelectedAddress,completedOrdinaryAmount,lexicalMeasuredHead,methodIdentity,flag,siteIdentity} from "../action/certified-ports";
 import {initialAction} from "../action/initial";
 import {publishActionMember} from "../action/member";
 import {positiveMeasuredTerm,positiveLocalTerm} from "../program/completion";
@@ -29,6 +30,8 @@ const refLayout={...located,visit:flag};
 const ref=boundedPort<Ref,CompositionMember>("directive-reference.method-object",refLayout),bound=boundedPort<Ref,Governed>("directive-reference.governed-method",refLayout);
 const visitRef=boundedPort<Method,Governed>("directive-reference.completed-visit-address",method);
 const overtDose=boundedPort<Method,SignedAction>("directive-reference.explicit-method-dose",method);
+type MeasuredAddress=SelectedAddress&{siteRequired:boolean};
+const quantified=boundedPort<MeasuredAddress,SignedAction>("directive-reference.quantified-method",{...selectedAddressLayout,siteRequired:flag});
 const positive=boundedPort<Method,CompositionMember>("directive-reference.measured-method",method),
  guardedPositive=boundedPort<Method,CompositionMember>("directive-reference.conditioned-method",method),
  local=boundedPort<Method,CompositionMember>("directive-reference.same-clause-method",method),
@@ -61,6 +64,26 @@ export const methodReferenceRules=[
      administrationTargetCount:site.administrationTargetCount,range:site.range,spatialRelation:site.spatialRelation}:undefined;
    const scoped={...s,target:{frame,targetComplete:true as const,targetSource:[site?.range??frame.span],target:{site:targetSite,sourceActionRanges:[frame.span]}}};
    return instructionMember([scoped],frame.span,[frame]);}}),
+ // The actual medication head has already selected its Amount and optional
+ // anatomical argument. A modal permission and a physically qualified
+ // procedure cannot donate this plain prohibition to an earlier medication.
+ deriveBinary({id:"directive-reference.prohibited-measured-method",left:negativeOperator,right:actionSlots,out:quantified,
+  leftRequires:[is(slot(negativeOperator,"prohibits"),true)],rightRequires:[...completedOrdinaryAmount,
+   is(slot(actionSlots,"negative"),"switchable"),is(slot(actionSlots,"method"),true),is(slot(actionSlots,"directiveMode"),"plain"),
+   is(slot(actionSlots,"medicationTheme"),"empty"),...(["selectedTime","selectedManner","selectedIndication","selectedMaterial","selectedPurpose","selectedActivity","selectedRuntime","explicitRoute"] as const).map(k=>is(slot(actionSlots,k),false))],
+  assign:{...copySelectedAddress(fromRight),siteRequired:fromRight("selectedSite")},selectedInputs:"both",realize:(_f,op,h)=>{
+   const a=h.value,s=markNegative(op.value,a),f=s.frame,dose=a.amount!,site=a.site;
+   const originalAmount=a.selectedQuantity?.source.range??dose.actionBinding?.argument.span??f.span;
+   const target={...s.target?.target,dose:{value:dose.value,unit:dose.unit,range:dose.range,comparator:dose.comparator},sourceActionRanges:[f.span],
+     ...(site?{site:{text:site.text,coding:site.coding?.code?{...site.coding,code:site.coding.code}:undefined,i18n:site.i18n,
+        administrationTargetCount:site.administrationTargetCount,range:site.range,spatialRelation:site.spatialRelation}}:{})};
+   return {...s,target:{frame:f,targetComplete:true as const,targetSource:[originalAmount,...(site?.range?[site.range]:[])],target}};
+  }}),
+ deriveBinary({id:"directive-reference.measured-window-address",left:quantified,right:referencePosition,out:addressedRestriction,fromRegion:clinicalSourceRegion.suffix,
+  rightRequires:[is(slot(referencePosition,"closedWindow"),true)],assign:{...copySelectedAddress(fromLeft),siteRequired:fromLeft("siteRequired")},selectedInputs:"both",
+  realize:(_f,a,t)=>{const w=withSignedArguments(a.value,t.value);return {
+   apply:(m,partial,span)=>{if(disjointStatedDose(m,w))return;const result=attachVisitWithholding(m,w,span,partial);return {members:[result],key:result.key,links:[]};},
+   unbound:()=>instructionMember([w],w.frame.span,[w.frame])};}}),
  // A negated finite medication verb can select the original whole-dose
  // noun. It retains its genuine Method (not the unrelated sense of Hold).
  deriveBinary({id:"directive-reference.signed-method-selects-dose",left:lexical,right:medicationNominal,out:overtDose,

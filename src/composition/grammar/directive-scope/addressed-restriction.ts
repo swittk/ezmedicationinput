@@ -17,7 +17,7 @@ import type {Governed} from "./scope-attachment";
  * previous schedule. Only the finite registered projection is visible in
  * the chart. Original clinical graphs are attached on the winning proof. */
 export interface Effect {
- apply:(m:CompositionMember,partial:boolean,span:SelectedTokenSpan)=>CompositionProgram;
+ apply:(m:CompositionMember,partial:boolean,span:SelectedTokenSpan)=>CompositionProgram|undefined;
  // Original signed instruction, without inventing a beneficiary.
  unbound:()=>CompositionMember;
 }
@@ -36,17 +36,22 @@ const pending=boundedPort<SelectedAddress&{hit:boolean;siteRequired:boolean},Dem
 const carryAddress={...copySelectedAddress(fromRight),siteRequired:fromRight("siteRequired")};
 function build(x:Demand,unbound=false):CompositionProgram{
  const members:CompositionMember[]=[],links:CompositionProgram["links"][number][]=[];
+ let applied=false;
  for(let n:Demand|undefined=x;n?.member;n=n.rest){
   if(n.match==="disjoint")members.push(n.member);
   else {const start=members.length,p=n.effect.apply(n.member,n.match==="unresolved",n.extent);
-   for(const m of p.members)members.push(m);
-   for(const e of p.links)links.push({...e,from:e.from+start,to:e.to+start});}
+   if(!p)members.push(n.member);
+   else {applied=true;for(const m of p.members)members.push(m);
+    for(const e of p.links)links.push({...e,from:e.from+start,to:e.to+start});}}
   if(n.mark)links.push({kind:"coordination",from:members.length-1,to:members.length,sourceRange:n.mark.sourceRange});
  }
  // Releasing a bound reference after one disjoint neighbour would be
  // wrong: an earlier member can be its real target. Only a complete independent block with every
  // registered positive daughter proved disjoint requests the unbound member.
- if(unbound){links.push({kind:"independent",implicit:true,from:members.length-1,to:members.length,sourceRange:x.seam});
+ // The address is already bound by the chart. An explicit clinical dose
+ // restriction may be inapplicable to a particular winning dose. Keep the
+ // original note exactly once when none of the addressed doses was covered.
+ if(unbound||!applied){links.push({kind:"independent",implicit:true,from:members.length-1,to:members.length,sourceRange:x.seam});
   members.push({...x.effect.unbound(),tokenSpans:[x.extent]});}
  return {members,links,key:[x]};
 }

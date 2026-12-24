@@ -1,5 +1,6 @@
 import {keyParts,type CompositionMember,type SelectedTokenSpan,type ControlMarker} from "../../domain";
 import type {SignedAction} from "./signed-result";
+import {convertQuantityValue,sameConvertedQuantityValue} from "../../../utils/units";
 import {AdviceRelation} from "../../../types";
 export type Dated={action:SignedAction;next?:Dated;link?:ControlMarker};
 /** Both a specifically addressed restriction and a uniquely received whole-dose
@@ -8,8 +9,23 @@ export type Dated={action:SignedAction;next?:Dated;link?:ControlMarker};
 export function attachDatedWithholding(m:CompositionMember,chain:Dated,span:SelectedTokenSpan,partial:boolean):CompositionMember{
  return attachRestriction(m,chain,span,partial?"partial-weekday":"whole-weekday");
 }
-export function attachVisitWithholding(m:CompositionMember,action:SignedAction,span:SelectedTokenSpan):CompositionMember{
- return attachRestriction(m,{action},span,"selected-visit");
+export function attachVisitWithholding(m:CompositionMember,action:SignedAction,span:SelectedTokenSpan,uncertainAddress=false):CompositionMember{
+ const bound=attachRestriction(m,{action},span,"selected-visit");
+ return uncertainAddress?{...bound,synsem:{...bound.synsem,valence:{...bound.synsem.valence,
+   unresolvedAdministrationScope:"adjacent"}}}:bound;
+}
+export function disjointStatedDose(m:CompositionMember,action:SignedAction):boolean{
+ const wanted=action.target!.target.dose,actual=m.synsem.head.dose;
+ // This instruction still concerns the selected medication. A wholly distinct
+ // stated dose cannot suppress one of its visits; retain the note itself.
+ // Never infer a dose value for a default, range, allocation, or incomparable unit.
+ if(wanted?.value!==undefined&&actual?.value!==undefined&&wanted.unit&&actual.unit&&
+   !actual.defaulted&&!actual.unresolvedAmount&&!actual.divisionCount&&!actual.clinicalQuantity&&!wanted.range&&!actual.range&&!wanted.comparator&&!actual.comparator&&!actual.allocation&&!wanted.allocation){
+   const from=wanted.unitIdentity?{unit:wanted.unitIdentity}:wanted;
+   const selected=convertQuantityValue(wanted.value,from,actual);
+   return selected!==null&&!sameConvertedQuantityValue(selected,actual.value,from,actual);
+ }
+ return false;
 }
 function attachRestriction(m:CompositionMember,chain:Dated,span:SelectedTokenSpan,mode:"whole-weekday"|"partial-weekday"|"selected-visit"):CompositionMember{
  const v=m.synsem.valence,c=m.synsem.cont,adj=c.clinicalAdjunct;

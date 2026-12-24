@@ -44,7 +44,7 @@ export const doseTargetCount=boundedPort<{}, {source:Source;value:Count}>("nomin
 export const doseObject=boundedPort<Facet,{nominal:LocalNominal;quantifier?:Count;when?:import("../../../types").EventTiming}>("directive-reference.dose-nominal",address);
 const nounTarget=boundedPort<Facet&{complete:boolean},SignedAction>("directive-reference.signed-object",{...address,complete:flag});
 export const selectedWithholdingTarget=boundedPort<{extent:"whole"|"selected";selection:"none"|"day"|"visit"},SignedAction>("directive-reference.complete-selector",{extent:roles,selection:oneOf("none","day","visit")});
-export const referencePosition=boundedPort<{position:boolean;weekday:boolean},TimeValue>("directive-reference.position",{position:flag,weekday:flag});
+export const referencePosition=boundedPort<{position:boolean;weekday:boolean;closedWindow:boolean},TimeValue>("directive-reference.position",{position:flag,weekday:flag,closedWindow:flag});
 // A suspension endpoint belongs to the signed verb, NOT to the regimen's
 // set of dose positions. One registered clock governor selects its actual
 // civil point, with or without an overt locative on the clock.
@@ -53,7 +53,7 @@ const endpointOwner={intrinsic:flag,methodIdentity};
 export const openWithholdingEnd=boundedPort<EndpointOwner,SignedAction>("directive-reference.endpoint-owner",endpointOwner);
 export const signedWithholdingEnd=boundedPort<EndpointOwner,SignedAction>("directive-reference.signed-endpoint",endpointOwner);
 const clockEnd=boundedPort<{},TimeValue>("time.local-clock-end",{});
-const selectedCivil=boundedPort<{},TimeValue>("directive-reference.original-civil-selector",{});
+const selectedCivil=boundedPort<{closedWindow:boolean},TimeValue>("directive-reference.original-civil-selector",{closedWindow:flag});
 const selectedDays=boundedPort<{},TimeValue>("directive-reference.original-weekday-selector",{});
 const priorVisit=boundedPort<{},SignedAction>("directive-reference.prior-visit-selector",{});
 const subset=boundedPort<{},CompositionMember>("directive-reference.authored-selector",{});
@@ -134,21 +134,21 @@ export function doseReferenceRules(){return [overtInstructionBoundary,...doseSlo
  // A clock or Event occupies the visit-position valence; a genuine
  // intersective group of weekdays, like one weekday, does not. The Time
  // family proves group vs alternative and original local enclosure.
- ...[civilWindow,incompleteCivilWindow].map(w=>deriveUnary({id:w===civilWindow?"directive-reference.original-clock-window":"directive-reference.incomplete-clock-window",input:w,out:selectedCivil,assign:{},selectedInputs:"left",realize:(_f,t)=>t.value})),
+ ...[civilWindow,incompleteCivilWindow].map(w=>deriveUnary({id:w===civilWindow?"directive-reference.original-clock-window":"directive-reference.incomplete-clock-window",input:w,out:selectedCivil,assign:{closedWindow:literal(w===civilWindow)},selectedInputs:"left",realize:(_f,t)=>t.value})),
  deriveUnary({id:"directive-reference.scalar-clock-selector",input:civilWindowEndpoint,out:selectedCivil,
-  requires:[is(slot(civilWindowEndpoint,"complete"),true)],assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
- deriveUnary({id:"directive-reference.civil-position",input:selectedCivil,out:referencePosition,assign:{position:literal(true),weekday:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  requires:[is(slot(civilWindowEndpoint,"complete"),true)],assign:{closedWindow:literal(false)},selectedInputs:"left",realize:(_f,c)=>c.value}),
+ deriveUnary({id:"directive-reference.civil-position",input:selectedCivil,out:referencePosition,assign:{position:literal(true),weekday:literal(false),closedWindow:fromLeft("closedWindow")},selectedInputs:"left",realize:(_f,t)=>t.value}),
  // A civil point/window qualifies one actual weekday constituent in either
  // order. Its finite original clock boundaries do not depend on the number
  // of weekdays; neither side need enumerate unrelated Time-mask histories.
  ...[true,false].map(first=>deriveBinary({id:"directive-reference.civil-weekday/"+(first?"clock-first":"day-first"),
   left:first?selectedCivil:selectedDays,right:first?selectedDays:selectedCivil,out:referencePosition,
-  assign:{position:literal(true),weekday:literal(true)},selectedInputs:"both",realize:(_f,l,r)=>selectedUnion(l.value,r.value)})),
+  assign:{position:literal(true),weekday:literal(true),closedWindow:(first?fromLeft:fromRight)("closedWindow")},selectedInputs:"both",realize:(_f,l,r)=>selectedUnion(l.value,r.value)})),
  deriveUnary({id:"directive-reference.original-position",input:positionalTime,out:referencePosition,
-  requires:[isOneOf(slot(positionalTime,"kind"),"clock","event")],assign:{position:fromLeft("position"),weekday:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  requires:[isOneOf(slot(positionalTime,"kind"),"clock","event")],assign:{position:fromLeft("position"),weekday:literal(false),closedWindow:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
  ...[calendarOperands,fencedCalendarOperands].map(days=>deriveUnary({id:days===calendarOperands?"directive-reference.original-weekday":"directive-reference.original-day-set",input:days,out:selectedDays,
   requires:[is(slot(days,"kind"),"weekday")],assign:{},selectedInputs:"left",realize:(_f,t)=>t.value})),
- deriveUnary({id:"directive-reference.weekday-position",input:selectedDays,out:referencePosition,assign:{position:literal(false),weekday:literal(true)},selectedInputs:"left",realize:(_f,t)=>t.value}),
+ deriveUnary({id:"directive-reference.weekday-position",input:selectedDays,out:referencePosition,assign:{position:literal(false),weekday:literal(true),closedWindow:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
  ...([["deictic-day",true,false,"day"],["deictic-visit",true,true,"visit"],["qualified",false,null,"none"]] as const).map(([reading,whole,position,selection])=>
   deriveBinary({id:reading==="deictic-day"?"directive-reference.selected-position":"directive-reference.selected-position/"+reading,left:nounTarget,right:referencePosition,out:selectedWithholdingTarget,
    leftRequires:[is(slot(nounTarget,"wholeDose"),whole)],rightRequires:position===null?undefined:[is(slot(referencePosition,"position"),position)],
