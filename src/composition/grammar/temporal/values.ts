@@ -16,7 +16,7 @@ export const enum TimeSlot {
   OccurrenceDuration=64, OccurrenceLimit=128, DoseLimit=256, Window=512,
   Relative=1024, Reference=2048, Cycle=4096, Start=8192, End=16384, Exclusion=32768
 }
-export interface TimeDaughter { /** Explicitly marked as requiring review; not an independently executable cadence. */
+export interface TimeDaughter { readonly nonCalendarOutcome?:(import("../../../hpsg/signature").HpsgInstructionFeature & {readonly text:string}); /** Explicitly marked as requiring review; not an independently executable cadence. */
   readonly reviewRange?:TextRange; readonly courseOrigin?:import("../../../hpsg/signature").HpsgDurationComplement; readonly value:HpsgScheduleFeature; readonly sourceRange:TextRange; readonly argument:AdviceArgument }
 /** An authored interval measures the distance between positions, not how
  * many actions may occur in it. A weekday may supply the unit of "every"

@@ -1566,7 +1566,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (sitePart && !siteWithDose && !(siteBeforeNeed && asNeededPart)) {
       segments.push(sitePart);
     }
-    if (instructionPreview.administrationPurposes) segments.push(...instructionPreview.administrationPurposes);
+    if (instructionPreview.administrationComplements) segments.push(...instructionPreview.administrationComplements);
     body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
     const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
       ? richGraphAdministrationTail(clause, richPrimaryGraphAction, timingParts, {
@@ -1579,7 +1579,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       : [];
     richGraphAdministrationSentence = richPrimaryGraphText
       ? formatPatientInstructionSentence(
-          [richPrimaryGraphText, ...graphRegimenTail, ...(instructionPreview.administrationPurposes ?? []), ...(richPrimaryPreparations ?? []), ...(stopPhrases ?? [])]
+          [richPrimaryGraphText, ...graphRegimenTail, ...(instructionPreview.administrationComplements ?? []), ...(richPrimaryPreparations ?? []), ...(stopPhrases ?? [])]
             .filter(Boolean).join(" ")
         )
       : undefined;

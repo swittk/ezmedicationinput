@@ -1626,6 +1626,15 @@
       }
     }
   ],
+  "outcomeStateTransitions": [
+    {"kind":"resolution","sources":{"en":["resolve","resolves","subside","subsides"],"th":["หาย","จะหาย"]},"labels":{"en":["resolution of ",""],"th":["","จะหาย"]}},
+    {"kind":"improvement","sources":{"en":["improve","improves","get better","gets better"],"th":["ดีขึ้น","จะดีขึ้น"]},"labels":{"en":["improvement in ",""],"th":["","จะดีขึ้น"]}},
+    {"kind":"worsening","sources":{"en":[],"th":["จะมากขึ้น","จะแย่ลง"]},"labels":{"en":["worsening of ",""],"th":["","จะแย่ลง"]}}
+  ],
+  "outcomeSubjects": [
+    {"forms":["symptom","symptoms","อาการ"],"labels":{"en":"symptoms","th":"อาการ"}},
+    {"forms":["redness","รอยแดง"],"labels":{"en":"redness","th":"รอยแดง"}}
+  ],
   "frequencyTimesWords": [
     "time",
     "times",

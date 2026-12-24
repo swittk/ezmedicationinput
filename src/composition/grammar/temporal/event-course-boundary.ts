@@ -19,8 +19,8 @@ const occurrence=boundedPort<{},Occurrence>("course.selected-event-occurrence",{
 export function courseEventNominalRules(named:Port<{},LocalNominal>){return [
  deriveUnary({id:"course.original-event-nominal",input:named,out:nominal,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"course.determined-event-nominal",left:nominalDeterminer,right:named,out:nominal,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)})];}
-const vocabulary=lexicalVocabulary([...OPEN_ENDED_COURSE_END_LEADS],s=>[s],tokenText<Token>("lower"));
-const until=boundedPort<{},Source>("course.original-event-end",{},declaredLexical(vocabulary,{},lexRead("source"),{source:"occurrence"}));
+const vocabulary=lexicalVocabulary([...OPEN_ENDED_COURSE_END_LEADS],s=>[s],tokenText<Token>("canonical","lower"));
+export const until=boundedPort<{},Source>("course.original-event-end",{},declaredLexical(vocabulary,{},lexRead("source"),{source:"occurrence"}));
 export const eventBoundGovernors=[until];
 const lead=boundedPort<{kind:Edge},Source>("course.event-boundary-head",{kind:oneOf("date-start","date-end")});
 function span(a:Source,b:Source):Source{const range={start:a.range.start,end:b.range.end};return {...a,last:b.last,range,text:a.input.slice(range.start,range.end)};}

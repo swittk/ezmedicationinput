@@ -1,10 +1,11 @@
+import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {conflictingDailyCadence,dailyEventCountConflict,dailyClockCountConflict} from "../../../timing-summary";
 import {selectCalendarRestriction} from "../../../hpsg/calendar-restriction";
 import {type CompositionMember,keyParts} from "../../domain";
 import type {AdviceFrame,AdviceArgument} from "../../../types";
 import {bindProcedureArguments} from "../procedure/local-time";
 import {TimeSlot,selectedLocalTimeArgument,timeSlots,type TimeValue} from "./values";
-import type {HpsgScheduleFeature} from "../../../hpsg/signature";
+import type {HpsgScheduleFeature,HpsgInstructionFeature} from "../../../hpsg/signature";
 
 /** A numeric date membership can filter arbitrary cadence. An ordinal weekday
  * specifically requires a monthly calendar basis. Do not flatten a competing
@@ -40,7 +41,7 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
  // Action. A duration on an administered drug remains a regimen constraint.
  // Only move the typed daughters if they describe the complete selected scope.
  if(!t.calendarRestriction&&selectedScope==="procedure"&&m.selectedAction?.frame===owner&&t.daughters?.length){
-   let covered=0;for(const d of t.daughters)covered|=timeSlots(d.value);
+   let covered=0;for(const d of t.daughters)covered|=d.nonCalendarOutcome?TimeSlot.End:timeSlots(d.value);
    if(covered===t.slots){
      const local=bindProcedureArguments(m,t.daughters.map(selectedLocalTimeArgument),{start,end},schedule);
      if(local)return local;
@@ -54,6 +55,15 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
  if(activity && activity!==t && !schedule.activityTiming)schedule={...schedule,activityTiming:activity.schedule.activityTiming};
  const selected="predicate" in owner?{owner}:{nominalOwner:owner};
  const courseOrigin=selectedScope==="administration"&&t.daughters?.find(d=>d.courseOrigin?.followsCourse&&owner.span&&d.sourceRange.end<=owner.span.start)?.courseOrigin;
+ let outcomes:HpsgInstructionFeature[]|undefined;
+ for(const d of t.daughters??[]){
+   let note=d.nonCalendarOutcome;if(!note)continue;
+   if(selectedScope==="administration"&&"predicate" in owner&&m.selectedAction?.frame===owner){
+     const frame=preserveSelectedActionOrigin(owner,{...owner,args:[d.argument],span:d.sourceRange,sourceText:note.text});
+     note={...note,frames:[frame]};
+   }
+   (outcomes??=[]).push(note);
+ }
  const constraints=t.daughters?.map(d=>({...d,...selected,selectedScope}))??[{value:t.schedule,sourceRange:t.range,...selected,selectedScope}];
  if(activity && activity!==t && !temporal?.constraints?.some(c=>c.owner===owner&&c.value===activity.schedule))
    for(const d of activity.daughters??[])constraints.push({...d,...selected,selectedScope});
@@ -65,6 +75,6 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
  const adjunct=r?{...prior,...r,localRanges:[...prior?.localRanges??[],...r.localRanges],evidence:[...prior?.evidence??[],...r.evidence]}:prior;
  if(r&&selectedScope==="administration")schedule=selectCalendarRestriction(schedule,r,constraints)??schedule;
  return {...m,...(t.jointVisitCount!==undefined?{originalJointVisits:t.jointVisitCount}:{}),...(schedule.timingReference==="previous"?{referencedPosition:{implicitCivilVisits:t.implicitCivilVisits,serialOpportunities:t.serialOpportunities}}:{}),key:[...keyParts(m.key),...t.origins],sourceRange:{start,end},synsem:{...m.synsem,
-  cont:{...m.synsem.cont,clinicalAdjunct:adjunct},head:{...head,schedule:selectedScope==="administration"?schedule:{...schedule,attachmentClass:"procedure"}},valence:{...valence,
+  cont:{...m.synsem.cont,clinicalAdjunct:adjunct},head:{...head,schedule:selectedScope==="administration"?schedule:{...schedule,attachmentClass:"procedure"}},valence:{...valence,...(outcomes?.length?{instructions:[...valence.instructions??[],...outcomes]}:{}),
    temporal:{...temporal,...(courseOrigin?{durations:[...temporal?.durations??[],courseOrigin]}:{}),...(conflictingRanges?.length===2?{recurrenceRanges:conflictingRanges}:{}),constraints:[...(temporal?.constraints??[]),...constraints]}}}};
 }

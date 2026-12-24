@@ -21,6 +21,7 @@ import {occurrenceCount as count,type OccurrenceCount as NumberValue} from "../q
 import {durationLayout,type UnitBasis,unitBasis,type DurationFacet,treatmentCycleFamily} from "./treatment-cycle";
 import {originalAdministrationReference} from "./administration-reference";
 import {dependentRepeatRules} from "./dependent-repeat";
+import {courseOutcomeFamily} from "./clinical-outcome";
 import {eventBoundGovernors,eventBoundRules} from "./event-course-boundary";
 import {absoluteDateGrammar} from "./absolute-date";
 import {weeklyFamily} from "./weekly";
@@ -226,7 +227,7 @@ const temporalBase:GrammarFamily={
  * The complete unit may include punctuation in the provider vocabulary. */
 const hourOperand=originalTimeWord<TF&{hour:number},TimeValue,Annotation<"wholeHourOperand">>("time.unit-licensed-hour",{kind:kinds,hour:oneOf(...civilHours)},tokenReading("wholeHourOperand"),{kind:lexConst("clock"),hour:lexRead("row","hour")},(v,s)=>originalClockValue(s,v.value));
 function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:ParseOptions):GrammarFamily {
- const references=originalAdministrationReference(options);
+ const references=originalAdministrationReference(options),outcomes=courseOutcomeFamily(certifiedTimePort,options);
  // A definite anaphoric position has a real original bearer but no clock
  // yet. It is NOT a member of a clock list or an inferred daily frequency.
  const forms=TIMING_ANAPHORA_PHRASES.map(words=>[...words]);
@@ -241,7 +242,7 @@ function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:Pars
  const continuation=deriveBinary({id:"time.continuing-referenced-position",left:source.port,right:continues.port,out:definitePositionReference,assign:{},
   selectedInputs:"both",realize:(_f,t,m)=>{const s=combined(t.value.lexicalSource!,m.value);return time(s,{timingReference:"previous",unresolvedClock:s.range});}});
  const ordinary=deriveUnary({id:"time.definite-position-role",input:definitePositionReference,out:standingTime,assign:roleEquations(k=>literal(k==="position")),selectedInputs:"left",realize:(_f,t)=>t.value});
- const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts,source.port,continues.port],phraseRules:[...temporalBase.phraseRules,...gloss.phraseRules,...references.phraseRules,asPosition,continuation,ordinary]};
+ const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...outcomes.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts,source.port,continues.port],phraseRules:[...temporalBase.phraseRules,...outcomes.phraseRules,...gloss.phraseRules,...references.phraseRules,asPosition,continuation,ordinary]};
  if(!rows.length)return base;
  const suffix=originalTimeWord<Single,SourceOf,readonly string[]>("time.selected-clock-unit",{original:yes},
   lexicalVocabulary<readonly string[],Token>(rows,r=>r,tokenText<Token>("lower")),single,identity);
@@ -249,5 +250,5 @@ function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:Pars
   ...[hourOperand.port,clockSource.port].map(p=>deriveBinary({id:"time.licensed-unit-clock/"+p.id,left:p,right:suffix.port,out:position,
    assign:{kind:literal("clock"),governor:literal("clock"),geometry:fromLeft("hour")},selectedInputs:"both",realize:(_f,h,u)=>originalClockValue(combined(h.value.lexicalSource!,u.value),h.value.schedule.timeOfDay![0])}))]};
 }
-export const certifiedTemporalGrammar:GrammarFamily=localizedFamily(temporalVocabulary,{byLocale:true,catalogKeys:["instructionConceptMap"],
+export const certifiedTemporalGrammar:GrammarFamily=localizedFamily(temporalVocabulary,{byLocale:true,catalogKeys:["instructionConceptMap","symptomMap","prnReasonMap"],
  using:opts=>temporalVocabulary(getMedicationLexerLocalePack(opts.locale!)?.clockSuffixSequences,opts)});
