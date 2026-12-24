@@ -1,5 +1,5 @@
 import {boundedPort,deriveUnary,deriveBinary,fromLeft,fromRight,literal,slot} from "../../bounded";
-import {objectProductRole,independentObject,governedObjectRole,type ObjectProductRole} from "../preparation/object-role";
+import {objectProductRole,independentObject,governedObjectRole,occupiedOtherObject,type ObjectProductRole} from "../preparation/object-role";
 import {substanceOperand} from "../material/operand";
 import {unclassifiedWords} from "./source";
 import {magnitude,quantityExtent} from "../quantity/magnitude";
@@ -35,7 +35,7 @@ function selectedObject(head:LexicalHead,object:LocalNominal){
  const a=discharge({action:initialAction(head)},nominal,nominal.argument.role).action;
  return {...a,procedureObject:nominal,method:undefined,route:undefined};
 }
-const procedureValence={use:literal("none"),guard:literal("care"),...independentObject,siteSlot:literal("none"),route:literal(null),method:literal(false),material:literal("governed"),standingTimeEligible:literal(true),localActivityEligible:literal(true)};
+const procedureValence={...occupiedOtherObject,use:literal("none"),guard:literal("care"),...independentObject,siteSlot:literal("none"),route:literal(null),method:literal(false),material:literal("governed"),standingTimeEligible:literal(true),localActivityEligible:literal(true)};
 export const procedureObjectRules=[
  deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{contact:literal(false),containerEligible:literal(true),nonmedication:literal(true)},selectedInputs:"left",
   realize:(_f,n)=>({source:n.value,argument:{role:R.Object,text:n.value.text,span:n.value.range}})}),
@@ -64,7 +64,7 @@ export const procedureObjectRules=[
  deriveUnary({id:"nominal.avoidance-substance",input:substanceOperand,out:avoidanceObject,assign:independentObject,selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"action.govern-avoidance-operand",left:lexicalMeasuredHead,right:avoidanceObject,out:actionSlots,
   leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"avoidance")],
-  assign:{...freshActionSlots(),...governedObjectRole,use:literal("warning"),guard:literal("none"),negative:literal("none"),standingTimeEligible:literal(true),localActivityEligible:literal(true)},
+  assign:{...freshActionSlots(),...governedObjectRole,...occupiedOtherObject,use:literal("warning"),guard:literal("none"),negative:literal("none"),standingTimeEligible:literal(true),localActivityEligible:literal(true)},
   selectedInputs:"both",realize:(_f,h,n)=>retainObject(h.value,n.value)}),
  // The selected Object is the predicate’s actual referent. It cannot
  // simultaneously consume a preceding preparation as another implicit object.
@@ -73,7 +73,7 @@ export const procedureObjectRules=[
   leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"direct")],assign:{...forwardOpenHead(),...governedObjectRole,nonmedication:fromRight("nonmedication")},
   selectedInputs:"both",realize:(_f,h,n)=>retainObject(h.value,n.value)}),
  deriveUnary({id:"action.continue-original-object",input:directObjectAction,out:actionSlots,
-  assign:freshActionSlots(),selectedInputs:"left",realize:(_f,h)=>h.value}),
+  assign:{...freshActionSlots(),...occupiedOtherObject},selectedInputs:"left",realize:(_f,h)=>h.value}),
  // The written finite care head can select a direct ordinary Object
  // before its governed complements. This reading is not a drug recipient.
  deriveBinary({id:"action.select-procedural-object",left:valenceHead,right:procedureNoun,out:actionSlots,leftRequires:[isOneOf(slot(valenceHead,"procedureObject"),"care","container")],excludes:{left:{procedureObject:"container"},right:{containerEligible:false}},

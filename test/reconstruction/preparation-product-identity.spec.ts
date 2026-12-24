@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {AdviceArgumentRole,parseSig,importCanonicalCourse,formatSig,toFhirR5Dosages,calculateTotalUnits,nextDueDoses,type ParseOptions} from "../../src";
+import {AdviceArgumentRole,AdviceForce,getMedicationInstructionAction,parseSig,importCanonicalCourse,formatSig,toFhirR5Dosages,calculateTotalUnits,nextDueDoses,type ParseOptions} from "../../src";
 const env={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const};
 const clinic={instructionConceptMap:{dopamine:{code:"clinic-dopamine",role:AdviceArgumentRole.Theme,display:"dopamine",i18n:{th:"โดพามีน"},localeAliases:{th:["โดพามีน"]}}}} satisfies ParseOptions;
 function carriers(text:string,options:ParseOptions={}){const p=parseSig(text,options);return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(x=>structuredClone(x));}
@@ -80,4 +80,25 @@ it.each(["Mix 1 sachet then chew at noon","Mix 1 sachet then chew it at noon","M
  checks(s,{},w=>{const rows=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);
   expect(rows.flatMap(r=>r.amounts?.map(a=>[a.quantity.value,a.quantity.unit])??[])).toEqual([[1,"sachet"]]);expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(2);
  });
+});
+
+// A configured medication predicate may accept BOTH a concrete Object and a
+// body Site. Matching Method and Site is not enough when its object already
+// names a different medicine. Conversely the genuinely bare predicate can
+// still refer to the preceding treatment at that exact selected Site.
+it("requires an actually unoccupied referent when a located signed Method matches a previous prescription",()=>{
+ const th="ป้ายทดสอบ",definition={...getMedicationInstructionAction("chew")!,code:"topical-chew",display:"Testapply",
+  aliases:["testapply",th],i18n:{en:"testapply",th},localeAliases:{th:[th]},defaultForce:AdviceForce.Instruction,
+  applicationVerb:true,activityAliases:[],verbRouteHint:undefined,administrationMethod:{system:"urn:test",code:"testapply",display:"Testapply"}};
+ const options:ParseOptions={instructionActionMap:{testapply:definition,[th]:definition}};
+ for(const object of ["","the Zorbix "])for(const boundary of [". ","; "])checks(
+   "Testapply 2 g in the left eye at noon"+boundary+"Do not testapply "+object+"in the left eye if dizzy.",options,w=>{
+    const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations),rx=rows.find(r=>r.amounts?.[0]?.quantity?.value===2)!;
+    expect(rx).toBeDefined();const guards=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).filter(f=>f.predicate.lemma==="topical-chew"&&f.polarity==="negate");
+    expect(guards.length).toBeGreaterThan(0);
+    if(object){
+     expect(rx.predicate).toBeUndefined();expect(guards.some(f=>f.args.some(a=>a.text.toLowerCase()==="zorbix"))).toBe(true);
+     expect(nextDueDoses(w,{...env,limit:2,evaluateCondition:()=>false}).map(t=>t.slice(11,16))).toEqual(["12:00","12:00"]);
+    }else expect(rx.predicate).toMatchObject({kind:"not",condition:{kind:"state",finding:{code:"404640003"}}});
+   });
 });

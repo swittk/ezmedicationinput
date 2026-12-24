@@ -1,6 +1,6 @@
 import {measuredSubstances} from "./measured";
 import {op as location} from "../anatomy/locations";
-import {independentObject} from "../preparation/object-role";
+import {independentObject,occupiedOtherObject} from "../preparation/object-role";
 import {measuredProductForm,measuredProducts} from "../quantity/product";
 import {adviceSubstanceNominals} from "../../../advice";
 import {getMedicationInstructionConcept} from "../../../instruction-concept-terminology";
@@ -94,7 +94,7 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
     leftRequires:[unfilled,is(slot(actionSlots,"material"),"incorporated")],assign:{...assignment,material:literal("accompaniment")},selectedInputs:"both",
     realize:(_f,a,n)=>selectMaterial(a.value,{...n.value,governor:a.value.head!.source,argument:{...n.value.argument,relation:withRelation}},n.value.dietary)}),
   deriveBinary({id:"action.select-material-object",left:actionSlots,right:measured.full,out:actionSlots,
-    leftRequires:[unfilled,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"material"),"direct-or-governed")],assign:{...assignment,use:literal("none"),...independentObject},selectedInputs:"both",
+    leftRequires:[unfilled,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"material"),"direct-or-governed")],assign:{...assignment,use:literal("none"),...independentObject,...occupiedOtherObject},selectedInputs:"both",
     realize:(_f,a,n)=>selectMaterial(a.value,n.value,n.value.dietary)})
  ]};
 }

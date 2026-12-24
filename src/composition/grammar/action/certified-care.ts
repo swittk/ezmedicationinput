@@ -10,7 +10,7 @@ import {publishActionMember} from "./member";
  * already selected local complement before offering this reading. */
 export const positiveCareMember=boundedPort<{owner:object},CompositionMember>("action.positive-care",{owner:ownerOccurrence});
 export const originalCareMember=boundedPort<{owner:object},CompositionMember>("action.original-care",{owner:ownerOccurrence});
-const undosed=[is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"medicationTheme"),"empty")];
+const undosed=[is(slot(actionSlots,"selectedAmount"),false),isOneOf(slot(actionSlots,"medicationTheme"),"empty","occupied-other")];
 export const certifiedCareRules=[
  deriveUnary({id:"action.complete-nondosing-material-direction",input:actionSlots,out:originalCareMember,requires:[...undosed,is(slot(actionSlots,"explicitRoute"),false),isOneOf(slot(actionSlots,"material"),"dietary","accompaniment")],
   assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_f,h)=>publishActionMember(h.value,"instruction-only")}),
