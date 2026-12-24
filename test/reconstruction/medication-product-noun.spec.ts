@@ -20,3 +20,23 @@ it("keeps the original named drug beside a true rate; a material, package, or fr
  for(const s of ["Take 1 tablet of water at noon","Take 1 tablet thanks","Drink water","Mix 30 mL water"])for(const w of wires(s))
   expect(rows(w).some(m=>m.syntax?.instructionGraph?.actions?.some(f=>f.args.some(n=>n.role==="theme"&&["water","thanks"].includes(n.text))))).toBe(false);
 });
+it("retains a registered pharmaceutical form as the authored product, not a dose or prepared antecedent",()=>{
+ const period={from:"2027-01-04",orderedAt:"2027-01-04",timeZone:"UTC",durationValue:7,durationUnit:"d" as const};
+ function reopened(source:string){const raw=wires(source),f=new Map<string,string>();for(const d of raw)for(const lang of ["en","th"])f.set(formatSig(d,"long",{locale:lang,realizationMode:"normalized"}),lang);return [...raw,...Array.from(f,([s,l])=>wires(s,l)).flat()];}
+ for(const [source,form,code] of [["Apply cream every other day to the face","cream","385099005"],["Apply the ointment to the face every other day","ointment","385101003"]] as const)
+  for(const w of reopened(source)){
+   const a=rows(w).find(x=>x.method?.coding?.some(c=>c.code==="738991002"))!;
+   expect(a?.target?.coding?.[0]?.code).toBe("89545001");
+   expect(a.schedule?.recurrence).toMatchObject({period:2,periodUnit:"d"});
+   const argument=a.syntax?.instructionGraph?.actions.find(f=>f.predicate.lemma==="apply")?.args.find(n=>n.conceptId===form);
+   expect(argument?.role).toBe("material");expect(argument?.coding?.code).toBe(code);expect(a.amounts?.length??0).toBe(0);
+   try {calculateTotalUnits({...period,dosage:w});throw new Error("expected missing-dose");} catch(e){expect(e).toMatchObject({code:"missing-dose"});}
+  }
+ for(const w of reopened("Mix 1 sachet then apply gel at noon")){
+   const all=rows(w),actions=all.flatMap(m=>m.syntax?.instructionGraph?.actions??[]);
+   expect(actions.some(f=>f.predicate.lemma==="mix")).toBe(true);
+   expect(actions.some(f=>f.predicate.lemma==="apply"&&f.args.some(a=>a.conceptId==="gel"))).toBe(true);
+   expect(all.some(m=>m.amounts?.length)).toBe(false);
+ }
+ for(const w of reopened("Apply 1 cm of ointment at noon"))expect(calculateTotalUnits({...period,dosage:w}).totalUnits).toBe(7);
+});

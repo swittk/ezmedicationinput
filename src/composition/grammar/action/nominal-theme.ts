@@ -1,3 +1,4 @@
+import {pharmaceuticalForm} from "../material/operand";
 import {presentationGrammar,presentationNP} from "../nominal/presentation";
 import {referenceable,qualifiedReference} from "../nominal/reference";
 import {objectProductRole,independentObject,governedObjectRole,type ObjectProductRole} from "../preparation/object-role";
@@ -17,6 +18,7 @@ import type {Source,LocalNominal} from "./terms";
 import {actionSlots} from "./certified-ports";
 import {discharge} from "./discharge";
 import {forwardSlots} from "./slot-projection";
+const bareStatedProduct=boundedPort<{},LocalNominal>("nominal.bare-stated-product",{});
 const namedProduct=boundedPort<Record<never,never>,LocalNominal>("nominal.named-product",{});
 type ProductOperand=ObjectProductRole&{medicationTheme:"stated"|"anaphoric"};
 export const selectedProduct=boundedPort<ProductOperand,LocalNominal>("action.selected-drug-nominal",{
@@ -70,12 +72,14 @@ export function medicationTheme(options?:ParseOptions){
    deriveUnary({id,input:medicationNominal,out:selectedProduct,requires:[is(slot(medicationNominal,"concept"),kind)],
     assign:{medicationTheme:literal(theme),productSlot:literal(product)},selectedInputs:"left",realize:(_f,n)=>n.value})),
   deriveUnary({id:"nominal.registered-medication-theme",input:medicationNominal,out:namedProduct,requires:[is(slot(medicationNominal,"concept"),"named-product")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
-  deriveUnary({id:"nominal.unclassified-product-wording",input:unclassifiedWords,out:namedProduct,
+  deriveUnary({id:"nominal.pharmaceutical-product",input:pharmaceuticalForm,out:bareStatedProduct,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"nominal.unclassified-product-wording",input:unclassifiedWords,out:bareStatedProduct,
    assign:{},selectedInputs:"left",
    realize:(_f,n)=>unclassifiedTheme(n.value)}),
-  deriveBinary({id:"nominal.determined-unclassified-product",left:nominalDeterminer,right:unclassifiedWords,out:selectedProduct,
+  deriveUnary({id:"nominal.stated-product-name",input:bareStatedProduct,out:namedProduct,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveBinary({id:"nominal.determined-stated-product",left:nominalDeterminer,right:bareStatedProduct,out:selectedProduct,
    leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{medicationTheme:literal("stated"),...independentObject},selectedInputs:"both",
-   realize:(_f,d,n)=>determined(d.value,unclassifiedTheme(n.value))}),
+   realize:(_f,d,n)=>determined(d.value,n.value)}),
   // The same selected Theme fills this actual head. Only a true receiving
   // head plus an eligible generic/anaphoric object leaves a transfer open.
   deriveBinary({id:"action.govern-medication-theme",left:actionSlots,right:selectedProduct,out:actionSlots,

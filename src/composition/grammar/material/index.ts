@@ -1,10 +1,10 @@
 import {measuredSubstances} from "./measured";
 import {op as location} from "../anatomy/locations";
 import {independentObject,occupiedOtherObject} from "../preparation/object-role";
-import {measuredProductForm,measuredProducts} from "../quantity/product";
+import {measuredProducts} from "../quantity/product";
 import {adviceSubstanceNominals} from "../../../advice";
 import {getMedicationInstructionConcept} from "../../../instruction-concept-terminology";
-import {substanceOperand} from "./operand";
+import {pharmaceuticalForm,substanceOperand} from "./operand";
 import {unclassifiedWords} from "../nominal/source";
 import {knownProcedureObject,procedureObjectRules} from "../nominal/procedure-object";
 import {nominalDeterminer,determined} from "../nominal/determiner";
@@ -75,7 +75,7 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
  const measured=measuredSubstances(noun,shape);
  return {lexicalPorts:[base,governor,unclassifiedWords,...products.lexicalPorts],phraseRules:[
   ...procedureObjectRules,...products.phraseRules,...measured.rules,
-  deriveUnary({id:"material.original-product-form",input:base,out:measuredProductForm,requires:[is(slot(base,"product"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"material.original-product-form",input:base,out:pharmaceuticalForm,requires:[is(slot(base,"product"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.original-warning-substance",input:base,out:substanceOperand,requires:[isOneOf(slot(base,"warning"),"implicit","explicit")],
    assign:{warning:fromLeft("warning")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"nominal.select-original-object",input:base,out:knownProcedureObject,requires:[is(slot(base,"material"),"object")],assign:{contact:fromLeft("contact"),containerEligible:fromLeft("container"),nonmedication:fromLeft("nonmedication")},selectedInputs:"left",realize:(_f,n)=>n.value}),
