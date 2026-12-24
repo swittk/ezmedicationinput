@@ -41,7 +41,10 @@ export function spatialFamily(core:Port<Noun,LocalNominal>,bare:Port<Noun,LocalN
  // The original head and the landmark have different owners. The relation
  // closes exactly one location slot and cannot overwrite or recursively
  // invent another location on the same head.
- const site=(id:string,head:"locus"|"coded")=>deriveBinary({id:"anatomy."+id,left:core,right:location,out:bare,weight:1,
+ const site=(id:string,head:"locus"|"coded")=>deriveBinary({id:"anatomy."+id,left:core,right:location,out:bare,
+  // Prefer retaining both independently named anatomical terms over the
+  // reading where the first word merely restates the administration route.
+  weight:2,
   leftRequires:[openHead,head==="locus"?isOneOf(slot(core,"origin"),"locus","coded-locus"):isOneOf(slot(core,"origin"),"coded")],
   rightRequires:head==="coded"?[openTarget,isOneOf(slot(location,"origin"),"coded","coded-locus","shorthand")]:[openTarget],
   assign:{siteIdentity:literal(null),interiorSiteIdentity:literal(null),interiorHint:fromLeft("hint"),ocularPermit:fromLeft("ocularPermit"),targetCountEligible:literal(false),spatialOpen:literal(false),origin:fromLeft("origin"),hint:fromLeft("hint"),compartment:fromLeft("compartment"),anchored:fromLeft("anchored")},selectedInputs:"both",realize:(_f,h,l)=>placed(l.value,h.value)});

@@ -37,3 +37,16 @@ it.each([
   if(raw.includes(" OD")){expect(a?.siteSpatialRelation).toBeUndefined();expect(a?.target?.coding?.[0]?.code).toBe(raw.includes("left")?"1290031003":"1290032005");}
  }
 });
+
+it("preserves the governed site and the real undosed treatment when its localized words touch",()=>{
+ for(const s of ["Apply around wound once daily.","ทารอบแผล วันละครั้ง."]) for(const first of wires(s))
+  for(const source of [s,...["en","th"].map(locale=>formatSig(first,"long",{locale,realizationMode:"normalized"}))])for(const w of wires(source)){
+   const a=importCanonicalCourse(w).stages.flatMap(st=>st.administrations).find(a=>a.method?.coding?.some(c=>c.code==="738991002"));
+   expect(a?.siteSpatialRelation?.relationCoding?.code,source).toBe("355648006");
+   expect(a?.siteSpatialRelation?.targetText,source).toBe("wound");
+   expect(a?.schedule?.recurrence,source).toMatchObject({frequency:1,period:1,periodUnit:"d"});
+   expect(a?.amounts?.length??0,source).toBe(0);
+   try{calculateTotalUnits({...e,dosage:w});throw Error("Unexpected dose");}
+   catch(error){expect((error as {code:string}).code,source).toBe("missing-dose");}
+  }
+});

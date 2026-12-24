@@ -1,6 +1,6 @@
 import { DAY_OF_WEEK_TOKENS, DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, DEFAULT_UNIT_SYNONYMS, EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS } from "../../maps";
 import { DEFAULT_SYMPTOM_DEFINITIONS } from "../../symptom-terminology";
-import { getRelationLocaleLexemeAliases, getRelationLocalePhrases, getRelationSplitPrefixes, relationHasGrammarFeature, resolveActionRelationSurface } from "../../relation-terminology";
+import { listBodySiteRelationDefinitions, getRelationLocaleLexemeAliases, getRelationLocalePhrases, getRelationSplitPrefixes, relationHasGrammarFeature, resolveActionRelationSurface } from "../../relation-terminology";
 import unitTerminologySource from "../../unit-terminology.json";
 import instructionActionSource from "../../instruction-action-terminology.json";
 import instructionConceptSource from "../../instruction-concept-terminology.json";
@@ -323,6 +323,13 @@ registerKnownThaiTerms(["สบู่", "เกลือ"]);
 // A word breaker can split a declared quantifier before a dose noun.
 registerKnownThaiTerms(Object.keys(lexicalSource.doseTargetQuantifiers));
 registerKnownThaiTerms(Object.keys(DEFAULT_BODY_SITE_SNOMED));
+// The same original spatial lexemes are words even when an ICU break
+// falls inside one. This supplies boundaries only, never a Site or Route.
+for(const definition of listBodySiteRelationDefinitions())if(definition.locative){
+  registerKnownThaiTerms(definition.aliases);
+  const form=definition.realization.th;
+  if(form?.strategy==="prefix")registerKnownThaiTerms([form.surface]);
+}
 registerKnownThaiTerms(Object.keys(DEFAULT_SYMPTOM_DEFINITIONS));
 registerKnownThaiTerms(Object.keys(DEFAULT_ROUTE_SYNONYMS));
 registerKnownThaiTerms(Object.keys(DEFAULT_UNIT_SYNONYMS));

@@ -269,7 +269,14 @@ export function thaiWordSegmenter(platform?: (text: string) => Iterable<Medicati
         const afterProduct = crossed && marker === 0 && canonicalLocaleLexeme(joined[0].segment) === "product" &&
           LOCALE_PHRASES_BY_FIRST_WORD.get(last.segment)?.some(phrase =>
             phrase.parts.length > 1 && text.startsWith(phrase.parts.join(""), start));
-        if (conditional || afterProduct) {
+        // Two unrecognized neighboring platform fragments do not outrank
+        // an unambiguous, crossing cover by complete registered words.
+        // Do not split a known word or accept a merely partial cover.
+        const originalWords = crossed && joined.length > 1 &&
+          !KNOWN_THAI_DOMAIN_TERMS.has(part.segment) &&
+          joined.every(piece => KNOWN_THAI_DOMAIN_TERMS.has(piece.segment) ||
+            canonicalLocaleLexeme(piece.segment) !== undefined);
+        if (conditional || afterProduct || originalWords) {
           parts.pop();
           for (const piece of joined) parts.push({ segment: piece.segment, index: pending.index + piece.index });
           changed = true;
