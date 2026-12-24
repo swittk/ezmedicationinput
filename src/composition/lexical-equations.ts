@@ -1,21 +1,21 @@
 import {wordWindowSteps,windowMatches,type WordWindow} from "../utils/lexical-window";
 import {mappedLexical,lexicalDeclaration} from "./lexical-reading";
-import {ownData,sourceWork,type Vocabulary} from "./vocabulary";
+import {ownData,sourceWork,finiteCatalog,type Vocabulary} from "./vocabulary";
 import {spellingWork,type LiteralSpelling} from "./lexical-spelling";
 import type {Grammar} from "./kernel";
 import type {Literal} from "./shape";
 type Root="row"|"first"|"last"|"source";
 type EV={row:unknown;first:unknown;last:unknown;source:object;tokens:readonly unknown[];start:number};
-interface E {readonly cost:number;readonly evaluate:(e:EV)=>unknown}
-const expressions=new WeakSet<object>(),reads=new WeakMap<object,{steps:number;selected:"projected"|"deferred"}>();
-function express(cost:number,evaluate:(e:EV)=>unknown):E{const x=Object.freeze({cost,evaluate});expressions.add(x);return x;}
+interface E {readonly rowPath?:readonly string[]; readonly cost:number;readonly evaluate:(e:EV)=>unknown}
+const expressions=new WeakSet<object>(),reads=new WeakMap<object,{steps:number;selected:"projected"|"deferred";assignments:readonly (readonly [string,E])[]}>();
+function express(cost:number,evaluate:(e:EV)=>unknown,rowPath?:readonly string[]):E{const x=Object.freeze({cost,evaluate,rowPath});expressions.add(x);return x;}
 export const lexConst=(v:Literal):E=>{
  if(v!==null&&typeof v!=="number"&&typeof v!=="string"&&typeof v!=="boolean")throw TypeError("Literal must be primitive");
  return express(1,()=>v);
 };
 export function lexRead(root:Root,...path:string[]):E{
  if(["row","first","last","source"].indexOf(root)<0||path.some(k=>typeof k!=="string"))throw TypeError("Invalid original lexical field");
- const keys=Object.freeze(path.slice());return express(1+keys.length,e=>ownData(e[root],keys));
+ const keys=Object.freeze(path.slice());return express(1+keys.length,e=>ownData(e[root],keys),root==="row"?keys:undefined);
 }
 export function lexWindow(plan:WordWindow):E{return express(wordWindowSteps(plan),e=>windowMatches(plan,e.tokens,e.start));}
 function checked(x:E){if(!x||!expressions.has(x))throw TypeError("Unlicensed lexical expression");return x;}
@@ -50,8 +50,20 @@ export function declaredLexical<V extends Vocabulary,I extends object,S extends 
     if(!chosen){value=callback?callback({match,source}):sel!.evaluate(e) as R;chosen=true;}return value;
    }};
  };
- reads.set(reader,{steps:3+assignments.reduce((n,a)=>n+a[1].cost,0)+(pref?.cost??0)+(where?.cost??0),selected:callback?"deferred":"projected"});
+ reads.set(reader,{assignments,steps:3+assignments.reduce((n,a)=>n+a[1].cost,0)+(pref?.cost??0)+(where?.cost??0),selected:callback?"deferred":"projected"});
  return mappedLexical(v,reader,{source:physical?.source??"match",spelling:physical?.spelling});
+}
+const seenColumns=new WeakMap<object,Map<string,ReadonlySet<Literal>|null>>();
+/** Only a direct scalar projection of the immutable table row has this closed
+ * codomain. Token/occurrence projections and supplied mappers remain open. */
+export function catalogColumn(p:object,k:string):ReadonlySet<Literal>|null{
+ let cols=seenColumns.get(p);if(cols?.has(k))return cols.get(k)!;
+ const d=lexicalDeclaration(p),path=d&&reads.get(d.read)?.assignments.find(a=>a[0]===k)?.[1].rowPath;
+ const rows=path&&finiteCatalog(d!.v);if(!rows||!path)return null;
+ if(!cols)seenColumns.set(p,cols=new Map());
+ const out=new Set<Literal>();for(const row of rows){const v=ownData(row,path);
+   if(v!==null&&typeof v!=="string"&&typeof v!=="number"&&typeof v!=="boolean"){cols.set(k,null);return null;}out.add(v as Literal);}
+ cols.set(k,out);return out;
 }
 export function checkLexicalWork(g:Pick<Grammar,"lexicalPorts">){
  const ports=g.lexicalPorts.map(port=>{const d=lexicalDeclaration(port),work=d&&sourceWork(d.v),map=d&&reads.get(d.read),issues:string[]=[];

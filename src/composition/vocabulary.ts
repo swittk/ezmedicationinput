@@ -9,6 +9,11 @@ type Entry<R>={readonly row:R;readonly serial:number};
 type Node<R>={children:Map<string,Node<R>>;leaves:Entry<R>[]};
 export interface SourceWork {readonly basis:"immutable-trie"|"token-record"|"indexed-original-endpoints"|"indexed-token-run"|"original-partition"|"uncovered-original-words";readonly perOrdinaryPostingReads?:number;readonly setupUnitReads:number;readonly maxPointReads:number;readonly maxValidationReads:number}
 const work=new WeakMap<object,SourceWork>();export function sourceWork(v:object){return work.get(v);}
+// Static codomain queries use this same immutable set of registered rows.
+const finiteCatalogs=new WeakMap<object,Node<unknown>>();
+function* installedRows(root:Node<unknown>){const pending=[root];while(pending.length){const n=pending.pop()!;
+ for(const entry of n.leaves)yield entry.row;for(const child of n.children.values())pending.push(child);}}
+export function finiteCatalog(v:Vocabulary){const root=finiteCatalogs.get(v);return root&&installedRows(root);}
 const tables=new WeakSet<object>(), evidence=new WeakMap<object,{table:Vocabulary;input:readonly unknown[];start:number;end:number;context?:object;valid?:()=>boolean}>();
 /** Choose existing lexical-token fields, never a callback over the utterance.
  * No projection means the input tokens themselves are strings. */
@@ -42,7 +47,7 @@ export function lexicalVocabulary<R,T=string>(rows:readonly R[],sequence:(r:R)=>
       evidence.set(match,{table,input,start,end,valid:()=>{for(let j=start;j<end;j++){const stored=cache.keys.get(j)!;if(input[j]!==stored.ref||readKey(input[j],fields)!==stored.text)return false;}return true;}});out.push(match);}}
    state.matches.set(start,Object.freeze(out));return out;
  }});
- tables.add(table);work.set(table,Object.freeze({basis:"immutable-trie",setupUnitReads:0,maxPointReads:maxWidth*(1+(fields?.length??0))+1,maxValidationReads:maxWidth*(1+(fields?.length??0))}));return table;
+ finiteCatalogs.set(table,root);tables.add(table);work.set(table,Object.freeze({basis:"immutable-trie",setupUnitReads:0,maxPointReads:maxWidth*(1+(fields?.length??0))+1,maxValidationReads:maxWidth*(1+(fields?.length??0))}));return table;
 }
 export function isVocabulary(x:unknown):x is Vocabulary{return !!x&&typeof x==="object"&&tables.has(x);}
 export function verifyVocabulary(v:Vocabulary,match:object,input:readonly unknown[]|undefined,start:number,end:number,context?:object){

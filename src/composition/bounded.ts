@@ -14,7 +14,7 @@ import { binary, unary, field, factoredPort, compileGrammar, type Port, type Gra
 import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
 import {genuineRegion} from "./region";
 import {capacities,type BoundExpression,type Capacity} from "./cardinality";
-import {checkLexicalWork,requireLexicalWork} from "./lexical-equations";
+import {catalogColumn,checkLexicalWork,requireLexicalWork} from "./lexical-equations";
 export {checkLexicalWork,requireLexicalWork,declaredLexical,lexRead,lexCase,lexConst} from "./lexical-equations";
 import { bindLexicalMapping } from "./lexical-reading";
 export { mappedLexical,readMatched,hasLexicalMapping } from "./lexical-reading";
@@ -410,6 +410,21 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  // union of the originating lexical postings, not the sum of all paths.
  // A near daughter inherits the endpoint. A far daughter needs a finite
  // original displacement; recursive positive shifts do not qualify.
+ // A semantic scalar (not an occurrence handle) may come exclusively from
+ // a closed, immutable registry column. Copies and literal assignments,
+ // even around a cycle, can never add any different scalar.
+ const catalogBounds=new Map<P,Map<string,number|null>>();
+ function catalogBound(p:P,k:string):number|null{
+   if(shapes.get(p)?.layout[k]?.kind!=="scalar")return null;
+   let memo=catalogBounds.get(p);if(!memo)catalogBounds.set(p,memo=new Map());if(memo.has(k))return memo.get(k)!;
+   const agenda:[P,string][]=[[p,k]],seen=new Map<P,Set<string>>(),values=new Set<Literal>();
+   const fail=()=>{memo!.set(k,null);return null;};
+   while(agenda.length){const [q,key]=agenda.pop()!;let ks=seen.get(q);if(!ks)seen.set(q,ks=new Set());if(ks.has(key))continue;ks.add(key);
+     if(lex.has(q)){const col=catalogColumn(q,key);if(!col)return fail();for(const v of col)values.add(v);}
+     for(const r of producers.get(q)??[]){const a=assignmentInfo.get(r)?.[key];if(!a)return fail();
+       if("literal" in a)values.add(a.literal);else if("from" in a)agenda.push([declaredOperands(r).operands[a.from],a.name]);else return fail();}
+   }memo.set(k,values.size);return values.size;
+ }
  const rootedCache=new Map<string,Capacity|null>(),fenceIds=new Map<object,number>();
  function fenceId(x:object|undefined){if(!x)return 0;const prior=fenceIds.get(x);if(prior)return prior;
    const id=fenceIds.size+1;fenceIds.set(x,id);return id;}
@@ -708,7 +723,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      const single=start?(r.atEnd||r.fromRegion?.mode==="suffix"):
        (r.atStart||r.fromBoundary||r.fromRegion?.mode==="prefix"||r.fromRegion?.mode==="enclosedPrefix");
      let scoped:Capacity|null=null;if(single){let finite:Capacity=start&&r.fromRegion?1+r.fromRegion.region.ends.length:1,possible=true;
-       for(const k of axes){const d=shape?.layout[k];const bound=d?.kind==="finite"?choices(p,k,d.values):(rooted(p,f,start,[k])??rooted(p,f,!start,[k]));
+       for(const k of axes){const d=shape?.layout[k];const bound=d?.kind==="finite"?choices(p,k,d.values):(rooted(p,f,start,[k])??rooted(p,f,!start,[k])??catalogBound(p,k));
         if(bound===null){possible=false;break;}finite=product([finite,bound]);}
        if(possible)scoped=finite;
      }
@@ -875,7 +890,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    const w=width(p);if(w!==null){const n=cap.show(w);claimedWidth.set(p,n);pop.set(p,"finite source neighborhood W="+n);continue;}
    if(unionRanks.has(p)&&(density(p,empty,true)!==null||density(p,empty,false)!==null)){
      pop.set(p,"disjoint original slot union: <= "+unionRanks.get(p)+" nonempty seed daughters, finite oriented incidence");continue;}
-   if((atStart.get(p)||atEnd.get(p)||localRegionPopulation.has(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k)||rooted(p,empty,true,[k])!==null||rooted(p,empty,false,[k])!==null)){
+   if((atStart.get(p)||atEnd.get(p)||localRegionPopulation.has(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k)||rooted(p,empty,true,[k])!==null||rooted(p,empty,false,[k])!==null||catalogBound(p,k)!==null)){
      pop.set(p,localRegionPopulation.has(p)?"original registered boundary partition or exact enclosure: n + original lexical intervals, bounded live endpoint axes":"declared root/end relation + live source axes with oriented, provider-derived endpoint density");}
  }
  // A nonrecursive chain of functional joins transports a constant amount of
