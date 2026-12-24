@@ -242,7 +242,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    const back=backward(r),goSlow=!back||back.meets?.some(([k,b])=>want.has(k)&&want.get(k)!==b);
    const ds=goSlow?deriveDependencies(r,want):project(back!,intern(want).codes);
    if(ds){const list=memberships.get(r);if(list)for(const {side,key,allowed} of list){
-     const values=ds[side][1];if(values.has(key)&&!allowed.includes(values.get(key)!))return null;
+     const values=ds[side][1];if(values.has(key)&&allowed.indexOf(values.get(key)!)<0)return null;
    }}
    return ds;
  }
