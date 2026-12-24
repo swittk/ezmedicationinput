@@ -5,7 +5,7 @@ import {boundedPort,oneOf} from "../../bounded";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {AdviceArgumentRole,AdviceForce,AdvicePolarity,type AdviceModality,type AdviceArgument,type AdviceFrame,type TextRange} from "../../../types";
 import type {HpsgInstructionDirective,HpsgInstructionWithholdingDaughter,HpsgDoseFeature,HpsgRouteFeature} from "../../../hpsg/signature";
-import type {ClinicalAction} from "../action/terms";
+import type {ClinicalAction,LocalNominal} from "../action/terms";
 
 export interface NegativeOperator { readonly modality?:AdviceModality; readonly range:TextRange; readonly occurrence:object; readonly next:number; readonly prefixText:string }
 export interface SignedAction {
@@ -15,8 +15,8 @@ export interface SignedAction {
 /** Only a genuine negative on the original bare medication head can
  * select a governed duration ceiling; a completed or nonmedication Action
  * retains ordinary signed semantics but cannot offer that unused valence. */
-export type SignedValence={bareWitness:boolean;bareMedication:boolean;standingTimeEligible:boolean;selectedTime:boolean};
-export const signedValence={bareWitness:oneOf(false,true),bareMedication:oneOf(false,true),standingTimeEligible:oneOf(false,true),selectedTime:oneOf(false,true)};
+export type SignedValence={bareWitness:boolean;bareMedication:boolean;localActivityEligible:boolean;standingTimeEligible:boolean;selectedTime:boolean};
+export const signedValence={bareWitness:oneOf(false,true),bareMedication:oneOf(false,true),localActivityEligible:oneOf(false,true),standingTimeEligible:oneOf(false,true),selectedTime:oneOf(false,true)};
 export const originalSigned=boundedPort<SignedValence,SignedAction>("directive-scope.selected-negative",signedValence);
 /** Project the selected Action, not a cache keyed only by its lexical frame.
  * Two completions of the same verb can have different owned Time/Need.
@@ -62,9 +62,14 @@ function signedTemporalTarget(target:SignedAction["target"],frame:AdviceFrame,t?
 /** A selected local modifier belongs to the same signed occurrence, never
  * an executable medication or an independently selected dose. */
 export function withSignedArguments(a:SignedAction,t:TimeValue):SignedAction{
- const span={start:Math.min(a.start,t.range.start),end:Math.max(a.end,t.range.end)};
- const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args:[...a.frame.args,...t.daughters?.map(selectedLocalTimeArgument)??[]],
+ return appendSignedArguments(a,t.range,t.daughters?.map(selectedLocalTimeArgument)??[],t);
+}
+export function withSignedActivity(a:SignedAction,n:LocalNominal):SignedAction{
+ return appendSignedArguments(a,n.source.range,[n.argument]);
+}
+function appendSignedArguments(a:SignedAction,range:TextRange,args:readonly AdviceArgument[],timing?:TimeValue):SignedAction{
+ const span={start:Math.min(a.start,range.start),end:Math.max(a.end,range.end)};
+ const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args:[...a.frame.args,...args],
   sourceText:a.input?.slice(span.start,span.end)??a.frame.sourceText});
- return {...a,...span,frame,directive:{...a.directive,frame},
-  target:signedTemporalTarget(a.target,frame,t)};
+ return {...a,...span,frame,directive:{...a.directive,frame},target:signedTemporalTarget(a.target,frame,timing)};
 }

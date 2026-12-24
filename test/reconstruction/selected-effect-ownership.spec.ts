@@ -133,3 +133,25 @@ it("an original avoidance object licenses local warning Time or Activity, never 
  const unresolved=parseSig("Avoid 5 mL at noon.").meta.canonical.course!;
  expect(nextDueDosesDetailed(unresolved,q)).toEqual([]);
 });
+
+it("a fronted event stays on the selected signed or affirmative warning, not on the next prescription",()=>{
+ for(const [prefix,lemma,relation,negative] of [
+   ["After dialysis, do not drive.","drive","after",true],["Before taking, do not operate machinery.","operate","before",true],
+   ["After rinsing, do not take 3 tablets.","take","after",true],["After dialysis, avoid alcohol.","avoid","after",false]
+ ] as const)for(const source of [prefix+" Take 1 tablet at noon.","Take 1 tablet at noon. "+prefix])verify(source,c=>{
+   const rows=c.stages.flatMap(s=>s.administrations),drug=rows.filter(r=>r.amounts?.length),fs=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).filter(f=>f.predicate.lemma===lemma);
+   expect(drug).toHaveLength(1);expect(drug[0].amounts![0].quantity.value).toBe(1);expect(drug[0].schedule?.recurrence?.activityTiming).toBeUndefined();
+   expect(fs).toHaveLength(1);expect(fs[0].polarity==="negate").toBe(negative);
+   const activities=fs[0].args.filter(a=>a.role==="activity");expect(activities).toHaveLength(1);expect(activities[0].relation).toBe(relation);
+   if(lemma==="take")expect(fs[0].args).toContainEqual(expect.objectContaining({quantity:expect.objectContaining({value:3})}));
+   expect(nextDueDosesDetailed(c,q).map(v=>v.time.slice(11,16))).toEqual(["12:00","12:00"]);expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(2);
+ });
+ // A fronted event on an actual measured one-time administration requires
+ // the event. Being first does not license an implicit order-time visit.
+ for(const source of ["Before dialysis take 3 tablets once. Take 1 tablet at noon.",
+   "Take 1 tablet at noon. Before dialysis, take 3 tablets once."])verify(source,c=>{
+   const rows=c.stages.flatMap(s=>s.administrations),rx=rows.find(r=>r.amounts?.[0].quantity.value===3)!;
+   expect(rx.schedule?.recurrence?.activityTiming?.[0].relation).toBe("before");
+   expect(nextDueDosesDetailed(c,q).map(v=>v.time.slice(11,16))).toEqual(["12:00","12:00"]);
+ });
+});

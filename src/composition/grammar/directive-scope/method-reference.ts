@@ -45,7 +45,7 @@ export const methodReferenceRules=[
   assign:{...transport(fromRight),standingTimeEligible:fromRight("standingTimeEligible"),method:fromRight("method")},selectedInputs:"both",
   realize:(_f,op,h)=>({signed:markNegative(op.value,h.value),action:h.value})}),
  deriveUnary({id:"directive-scope.signable-lexical-head",input:lexical,out:originalSigned,assign:{
-  bareWitness:fromLeft("bare"),bareMedication:fromLeft("bare"),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:literal(false)},
+  bareWitness:fromLeft("bare"),bareMedication:fromLeft("bare"),localActivityEligible:fromLeft("standingTimeEligible"),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:literal(false)},
   selectedInputs:"left",realize:(_f,x)=>x.value.signed}),
  deriveUnary({id:"directive-reference.implicit-method-target",input:lexical,out:ref,requires:[is(slot(lexical,"method"),true)],assign:transport(fromLeft),selectedInputs:"left",
   realize:(_f,x)=>{const {signed:s,action}=x.value,frame=s.frame,site=action.site;

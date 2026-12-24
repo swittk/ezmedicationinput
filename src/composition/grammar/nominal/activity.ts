@@ -10,9 +10,8 @@ import {originalInstructionConceptForms,argumentFromConceptDefinition} from "../
 import {courseEventNominalRules} from "../temporal/event-course-boundary";
 import {unclassifiedWords} from "./source";
 import {punctuationPort} from "../program/terminal";
-import {initialAction} from "../action/initial";
 import {actionSlots,lexicalMeasuredHead} from "../action/certified-ports";
-import {freshActionSlots,forwardSlots} from "../action/slot-projection";
+import {forwardSlots} from "../action/slot-projection";
 import {discharge} from "../action/discharge";
 import type {ClinicalAction,Source,LocalNominal} from "../action/terms";
 
@@ -43,6 +42,7 @@ export function bindActivity(a:ClinicalAction,operand:LocalNominal):ClinicalActi
  return {...action,activityTime};
 }
 export const activityArgument=boundedPort<{},LocalNominal>("activity.governed-literal",{});
+export const frontedActivity=boundedPort<{},LocalNominal>("activity.fronted-argument",{});
 function eventNoun(n:LocalNominal):LocalNominal{
  const {argument:a,source:s}=n;
  return {...n,temporalActivity:{text:a.text,sourceLocale:s.sourceLocale,coding:a.coding,i18n:a.i18n}};
@@ -56,23 +56,22 @@ export function originalActivity(options?:ParseOptions){
   {realize:({match,source})=>({source,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),span:source.range}})},
   {source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true}),preference:lexRead("row","definition","code")}));
  const noun=boundedPort<{},LocalNominal>("activity.local-noun",{});
- const front=boundedPort<{},LocalNominal>("activity.fronted-argument",{});
  return {lexicalPorts:[gov,named],phraseRules:[
  ...courseEventNominalRules(named),
  deriveUnary({id:"activity.original-verbal-noun",input:lexicalMeasuredHead,out:noun,requires:[is(slot(lexicalMeasuredHead,"verbalActivity"),true)],assign:{},selectedInputs:"left",
   realize:(_f,h)=>{const {definition:d,source,frame}=h.value;return eventNoun({source,argument:{role:R.Activity,normalized:d.code,text:source.text,span:source.range,
    i18n:{...frame.predicate.i18n,...d.activityI18n,...source.sourceLocale?{[source.sourceLocale]:source.text}:{}}}});}}),
- deriveUnary({id:"activity.fronted",input:activityArgument,out:front,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"activity.fronted-comma",left:activityArgument,right:punctuationPort,out:front,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"action.select-fronted-activity",left:front,right:lexicalMeasuredHead,out:actionSlots,rightRequires:[is(slot(lexicalMeasuredHead,"localActivityEligible"),true)],
-  assign:{...freshActionSlots(fromRight),selectedActivity:literal(true)},selectedInputs:"both",realize:(_f,n,h)=>bindActivity(initialAction(h.value),n.value)}),
+ deriveUnary({id:"activity.fronted",input:activityArgument,out:frontedActivity,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"activity.fronted-comma",left:activityArgument,right:punctuationPort,out:frontedActivity,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"action.select-fronted-activity",left:frontedActivity,right:actionSlots,out:actionSlots,rightRequires:[is(slot(actionSlots,"localActivityEligible"),true)],
+  assign:{...forwardSlots(fromRight),selectedActivity:literal(true),localActivityEligible:literal(false)},selectedInputs:"both",realize:(_f,n,h)=>bindActivity(h.value,n.value)}),
  deriveUnary({id:"activity.registered-noun",input:named,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>eventNoun(n.value)}),
  deriveUnary({id:"activity.unclassified-noun",input:unclassifiedWords,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>eventNoun({source:n.value,argument:{role:R.Activity,text:n.value.text,span:n.value.range}})}),
  deriveBinary({id:"activity.govern-local-nominal",left:gov,right:noun,out:activityArgument,assign:{},selectedInputs:"both",
   realize:(_f,g,n)=>{const h=g.value.source,s=n.value.source,range={start:h.range.start,end:s.range.end};
    return {...n.value,source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},governor:h,argument:{...n.value.argument,relation:g.value.relation}};}}),
  deriveBinary({id:"action.select-local-activity",left:actionSlots,right:activityArgument,out:actionSlots,
-  leftRequires:[is(slot(actionSlots,"localActivityEligible"),true),is(slot(actionSlots,"selectedActivity"),false)],assign:{...forwardSlots(),selectedActivity:literal(true)},selectedInputs:"both",
+  leftRequires:[is(slot(actionSlots,"localActivityEligible"),true)],assign:{...forwardSlots(),selectedActivity:literal(true),localActivityEligible:literal(false)},selectedInputs:"both",
   realize:(_f,h,n)=>bindActivity(h.value,n.value)})
 ]};
 }
