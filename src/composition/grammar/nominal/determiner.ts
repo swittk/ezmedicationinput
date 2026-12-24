@@ -23,3 +23,12 @@ export function determinedObject<T extends LocalNominal>(d:Source,n:T):T{
  const full=determined(d,n),s=full.source,a=full.argument;
  return {...full,argument:{...a,text:s.text,span:s.range,...(s.sourceLocale?{i18n:{...a.i18n,[s.sourceLocale]:s.text}}:{})}};
 }
+
+/** A descriptive modifier on a genuinely selected concrete head is not a
+ * newly coded material or piece of equipment. The full literal phrase
+ * stays editable; only the original head component owns its coding. */
+export function describedNominal<T extends LocalNominal>(m:Source,n:T):T{
+ const full=determined(m,n),source=full.source;
+ return {...full,argument:{...n.argument,text:source.text,span:source.range,i18n:undefined,
+   normalized:source.text,components:[{role:"qualifier",text:m.text},{role:"head",text:n.argument.text,coding:n.argument.coding}]}};
+}

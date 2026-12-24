@@ -44,7 +44,7 @@ it("retains an untimed opaque exclusion without turning it into a dose time or a
     expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
     expect(rows[0].schedule?.recurrence).toBeUndefined();
     expect(nextDueDoses(input, query)).toEqual([]);
-    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("without green tea");
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("without green tea");
   }
 });
 

@@ -1,7 +1,6 @@
 import type {GovernedSubstance} from "./operand";
 import {keyParts,type CompositionMember} from "../../domain";
 import {selectedArgumentPresenter} from "../../../selected-argument-wording";
-import {composeLocalizedRecords} from "../../../localization";
 import {getAdviceRelationRealizations} from "../../../relation-terminology";
 import {joinLocalizedTokens} from "../../../locale-realization";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
@@ -21,6 +20,10 @@ export function materialInstruction(a:ClinicalAction,administration=!!a.amount):
    args:a.procedureObject?[a.procedureObject.argument,n.argument]:[n.argument],relation:n.argument.relation,span:{start:a.frame.span.start,end:source.range.end},
    sourceText:a.procedureObject?a.frame.sourceText:n.governor?source.text:n.argument.text});
  const {instruction}=planAdditionalInstructionFromFrames(local.sourceText,[local]);
+ // The dose already publishes its Action. An uncoded governed phrase is
+ // its adjunct, not a second independent command headed by that Action.
+ if(administration&&!a.procedureObject&&!instruction.coding&&"nounSource" in n)
+   return {...nominalAccompaniment(n as GovernedSubstance),frames:[local]};
  return {...instruction,text:instruction.text||local.sourceText,frames:[local],
    attachment:administration?"administration":"independent",wordingIntent:instruction.coding?"selected-action-with-locales":"selected-action-or-source"};
 }
@@ -29,7 +32,11 @@ export function materialInstruction(a:ClinicalAction,administration=!!a.amount):
  * an administration instruction; its substance code is not a code for the PP. */
 function nominalAccompaniment(n:GovernedSubstance):HpsgInstructionFeature{
  const s=n.source,arg=selectedArgumentPresenter(s.sourceLocale).argument(n.argument);
- const labels=composeLocalizedRecords([getAdviceRelationRealizations(arg.relation,"complement"),arg.i18n],(words,locale)=>joinLocalizedTokens(locale,words))??{};
+ const relations=getAdviceRelationRealizations(arg.relation,"complement"),labels:Record<string,string>={};
+ // An untranslated descriptive noun still has its original wording. It is
+ // the complement alone that remains untranslated; the selected governor
+ // must not be regenerated as another standalone dosing command.
+ if(relations)for(const locale of Object.keys(relations))labels[locale]=joinLocalizedTokens(locale,[relations[locale],arg.i18n?.[locale]??arg.text]);
  if(s.sourceLocale)labels[s.sourceLocale]=s.text;
  const {governor,nounSource}=n;
  return {attachment:"administration",text:s.text,i18n:labels,evidence:[{rule:"material.govern-substance",lexicalCategory:"instruction",

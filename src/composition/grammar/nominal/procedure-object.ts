@@ -8,7 +8,7 @@ import {is,isOneOf} from "../../kernel";
 import {AdviceArgumentRole as R} from "../../../types";
 import type {LocalNominal,LexicalHead,ClinicalAction} from "../action/terms";
 import {referenceable,qualifiedReference} from "./reference";
-import {nominalDeterminer,determinedObject} from "./determiner";
+import {nominalDeterminer,determinedObject,describedNominal} from "./determiner";
 import {valenceHead,lexicalMeasuredHead,actionSlots,flag,openHeadLayout,type OpenHeadFacet} from "../action/certified-ports";
 import {openValenceSlots,freshActionSlots,forwardOpenHead} from "../action/slot-projection";
 import {initialAction} from "../action/initial";
@@ -59,10 +59,7 @@ export const procedureObjectRules=[
  // unclassified modifier doesn't create a new material, patient or drug.
  // The noun's original coding (if any) still belongs to the head only.
  deriveBinary({id:"nominal.described-concrete-head",left:unclassifiedWords,right:knownProcedureObject,out:classifiedObject,
-  rightRequires:[is(slot(knownProcedureObject,"nonmedication"),true)],assign:objectFacets(fromRight,literal(false)),selectedInputs:"both",realize:(_f,m,n)=>{
-    const source=quantityExtent(m.value,n.value.source.last,"described-object");
-    return {...n.value,source,argument:{...n.value.argument,text:source.text,span:source.range,i18n:undefined,
-     normalized:source.text,components:[{role:"qualifier" as const,text:m.value.text},{role:"head" as const,text:n.value.argument.text,coding:n.value.argument.coding}]}};}}),
+  rightRequires:[is(slot(knownProcedureObject,"nonmedication"),true)],assign:objectFacets(fromRight,literal(false)),selectedInputs:"both",realize:(_f,m,n)=>describedNominal(m.value,n.value)}),
  deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{wholeCaller:literal(false),declared:literal(false),operation:literal(false),contact:literal(false),containerEligible:literal(true),nonmedication:literal(true)},selectedInputs:"left",
   realize:(_f,n)=>({source:n.value,argument:{role:R.Object,text:n.value.text,span:n.value.range}})}),
  deriveUnary({id:"nominal.object-reading/"+knownProcedureObject.id,input:classifiedObject,out:bare,assign:{...objectFacets(fromLeft),declared:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),

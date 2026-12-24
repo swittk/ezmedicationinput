@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {AdviceArgumentRole as R,calculateTotalUnits,formatSig,importCanonicalCourse,parseSig,toFhirR5Dosages,type ParseOptions} from "../../src";
+import {AdviceArgumentRole as R,calculateTotalUnits,nextDueDosesDetailed,formatSig,importCanonicalCourse,parseSig,toFhirR5Dosages,type ParseOptions} from "../../src";
 const opts={from:"2027-01-04",orderedAt:"2027-01-04",durationValue:2,durationUnit:"d" as const,timeZone:"UTC"};
 function wires(p:ReturnType<typeof parseSig>){return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(x=>structuredClone(x));}
 function check(text:string,o:ParseOptions,checkWire:(w:ReturnType<typeof wires>[number])=>void){
@@ -43,5 +43,17 @@ it("a numeral that describes a preparation vehicle stays on that actual water, n
   expect(f.args.find(a=>a.conceptId==="water")).toMatchObject({role:R.Substance,relation:"with",quantity:{value:30,unit:"mL"}});
   expect(rows.flatMap(r=>r.amounts??[]).map(q=>[q.quantity?.value,q.quantity?.unit])).toEqual([[1,"sachet"]]);
   expect(calculateTotalUnits({...opts,dosage:w}).totalUnits).toBe(2);
+ });
+});
+
+it("keeps the excluded described substance on its true medication and the independent breakfast dose on its own schedule",()=>{
+ check("Take 1 tablet without black coffee daily. Take 2 tablets at breakfast daily.",{},w=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations),med=rows.filter(a=>a.amounts?.length);
+  expect(med.map(a=>a.amounts![0].quantity?.value)).toEqual([1,2]);
+  expect(med[0].additionalInstructions?.map(n=>n.text)).toEqual([expect.stringMatching(/(?:without|โดยไม่).*black coffee/i)]);
+  expect(med[1].additionalInstructions?.length??0).toBe(0);
+  expect(med.every(r=>!r.predicate&&r.asNeeded!==true)).toBe(true);
+  expect(nextDueDosesDetailed(w,{...opts,limit:2}).map(v=>[v.time.slice(11,16),v.administration.amounts?.[0].quantity?.value])).toEqual([["08:00",2],["09:00",1]]);
+  expect(calculateTotalUnits({...opts,dosage:w}).totalUnits).toBe(6);
  });
 });

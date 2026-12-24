@@ -13,8 +13,8 @@ import {getMedicationInstructionConcept} from "../../../instruction-concept-term
 import {pharmaceuticalForm,substanceOperand,governedSubstance as governed,type GovernedSubstance} from "./operand";
 import {unclassifiedWords} from "../nominal/source";
 import {knownProcedureObject,procedureNoun,procedureObjectRules} from "../nominal/procedure-object";
-import {nominalDeterminer,determined} from "../nominal/determiner";
-import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,lexicalVocabulary,lexRead,literal,oneOf,slot,tokenText} from "../../bounded";
+import {nominalDeterminer,determined,describedNominal} from "../nominal/determiner";
+import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,finiteMeet,lexicalVocabulary,lexRead,literal,oneOf,slot,tokenText} from "../../bounded";
 import {isOneOf,is,requiresComplement} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
 import {lexInput as lexVocabulary} from "#stock/spellings";
@@ -77,8 +77,8 @@ function relationSource(id:string,rows:typeof rels){
 // implement can be reported but is not an ingredient or an ingestion.
 const governor=relationSource("material.accompaniment-governor",rels.filter(r=>r.relation===withRelation));
 const absent=relationSource("material.absent-accompaniment-governor",rels.filter(r=>r.relation!==withRelation));
-const instrumentGovernor=boundedPort<{},Mark>("material.instrument-governor",{});
-const qualifiedPP=boundedPort<{material:Kind;physical:boolean},GovernedSubstance>("material.accompaniment",{...shape,physical:oneOf(false,true)});
+const accompanimentGovernor=boundedPort<{present:boolean},Mark>("material.instrument-governor",{present:oneOf(false,true)});
+const qualifiedPP=boundedPort<{material:Kind;suppliedMeasure:boolean},GovernedSubstance>("material.accompaniment",{...shape,suppliedMeasure:oneOf(false,true)});
 const sentencePP=boundedPort<{},GovernedSubstance>("material.detached-accompaniment",{});
 const medium=boundedPort<{material:Kind},Nominal>("material.located-substance",shape);
 function govern(h:Source,relation:AdviceRelation,n:Nominal):GovernedSubstance{
@@ -102,18 +102,20 @@ export function materialGrammar(o?:ParseOptions):GrammarFamily{
    assign:{warning:fromLeft("warning")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"nominal.select-original-object",input:base,out:knownProcedureObject,requires:[is(slot(base,"material"),"object")],assign:{wholeCaller:fromLeft("wholeCaller"),operation:fromLeft("operation"),contact:fromLeft("contact"),containerEligible:fromLeft("container"),nonmedication:fromLeft("nonmedication")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.bare-noun",input:base,out:noun,requires:[isOneOf(slot(base,"material"),"dietary","other")],assign:{wholeCaller:fromLeft("wholeCaller"),material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveBinary({id:"material.described-substance",declaredArgument:{side:"right",slot:"wholeCaller"},left:unclassifiedWords,right:base,out:noun,
+   rightRequires:[isOneOf(slot(base,"material"),"dietary","other")],assign:{wholeCaller:literal(false),material:fromRight("material")},selectedInputs:"both",realize:(_f,m,n)=>describedNominal(m.value,n.value)}),
   deriveBinary({id:"material.determined-noun",declaredArgument:{side:"right",slot:"wholeCaller"},left:nominalDeterminer,right:base,out:noun,rightRequires:[isOneOf(slot(base,"material"),"dietary","other")],leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{wholeCaller:literal(false),material:fromRight("material")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
-  ...[governor,absent].map(input=>deriveUnary({id:"material.instrument-relation/"+input.id,input,out:instrumentGovernor,assign:{},selectedInputs:"left",realize:(_f,g)=>g.value})),
+  ...[governor,absent].map(input=>deriveUnary({id:"material.instrument-relation/"+input.id,input,out:accompanimentGovernor,assign:{present:literal(input===governor)},selectedInputs:"left",realize:(_f,g)=>g.value})),
   deriveUnary({id:"material.registered-procedural-operand",input:procedureNoun,out:instrument,requires:[is(slot(procedureNoun,"declared"),true),is(slot(procedureNoun,"nonmedication"),true),is(slot(procedureNoun,"contact"),false)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"material.named-procedural-operand",input:medicationNominal,out:instrument,requires:[is(slot(medicationNominal,"concept"),"named-product")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
-  deriveBinary({id:"material.govern-concrete-operand",left:instrumentGovernor,right:instrument,out:medium,assign:{material:literal("other")},selectedInputs:"both",
+  deriveBinary({id:"material.govern-concrete-operand",left:accompanimentGovernor,right:instrument,out:medium,assign:{material:literal("other")},selectedInputs:"both",
     realize:(_f,g,n)=>govern(g.value.source,g.value.relation,{...n.value,dietary:false})}),
-  deriveBinary({id:"material.govern-substance",declaredArgument:{side:"right",slot:"wholeCaller"},left:governor,right:measured.full,out:qualifiedPP,assign:{material:fromRight("material"),physical:fromRight("physical")},selectedInputs:"both",
+  deriveBinary({id:"material.govern-substance",declaredArgument:{side:"right",slot:"wholeCaller"},left:accompanimentGovernor,right:measured.full,out:qualifiedPP,assign:{material:fromRight("material"),suppliedMeasure:finiteMeet("present","physical",false,true)},selectedInputs:"both",
    realize:(_f,g,n)=>govern(g.value.source,g.value.relation,n.value)}),
   // A positive preparation can own the stated vehicle quantity. An
   // accompaniment with no physical magnitude cannot supply or replace a
   // missing medicine quantity, even when it has a descriptive Amount.
-  ...([false,true] as const).map(physical=>deriveUnary({id:physical?"material.measured-medium":"material.descriptive-accompaniment",input:qualifiedPP,out:physical?medium:governed,requires:[is(slot(qualifiedPP,"physical"),physical)],assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value})),
+  ...([false,true] as const).map(physical=>deriveUnary({id:physical?"material.measured-medium":"material.descriptive-accompaniment",input:qualifiedPP,out:physical?medium:governed,requires:[is(slot(qualifiedPP,"suppliedMeasure"),physical)],assign:{material:fromLeft("material")},selectedInputs:"left",realize:(_f,n)=>n.value})),
   // In an elliptical continuation, a free PP after a stop belongs only to
   // the preceding selected medication with an exposed right edge. A new
   // predicate, negative, unknown noun or separate measured liquid is not one.
