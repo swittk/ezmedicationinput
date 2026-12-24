@@ -57,6 +57,28 @@ it("retains the choice between a point and a three-day course", () => {
   }
 });
 
+it.each([
+  { source: "1 tablet now, 2 tablets daily for 3 days", firstUnit:"tab", daily:[2] },
+  { source: "1 capsule now, 2 tablets daily for 3 days", firstUnit:"cap", daily:[2] },
+  { source: "1 tablet now, 2 tablets morning, 3 tablets evening for 3 days", firstUnit:"tab", daily:[2,3] }
+])("retains the separate order visit and the whole recurring suffix across normalized carriers: $source", ({source,firstUnit,daily}) => {
+  const wires=(p:ReturnType<typeof parseSig>)=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(w=>structuredClone(w));
+  function check(w:ReturnType<typeof wires>[number]){
+    const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+    expect(rows.map(m=>m.schedule?.recurrence?.courseLength?.value)).toEqual([undefined,...daily.map(()=>3)]);
+    const due=nextDueDosesDetailed(w,{...query,eventClock:{MORN:"07:10",EVE:"18:24"}});
+    expect(due.map(e=>[e.time.slice(0,10),e.administration.amounts?.[0]?.quantity.value,e.administration.amounts?.[0]?.quantity.unit])).toEqual([
+      ["2027-01-01",1,firstUnit],...["01","02","03"].flatMap(d=>daily.map(value=>["2027-01-"+d,value,"tab"]))]);
+    expect(due[0].time).toBe("2027-01-01T00:00:00+00:00");
+    if(firstUnit==="tab")expect(calculateTotalUnits({...query,dosage:w}).totalUnits).toBe(1+3*daily.reduce((a,b)=>a+b));
+    else expect(()=>calculateTotalUnits({...query,dosage:w})).toThrowError(expect.objectContaining({code:"incompatible-dose-units"}));
+  }
+  const p=parseSig(source);for(const w of wires(p)){check(w);for(const locale of ["en","th"] as const){
+    const label=formatSig(w,"long",{locale,realizationMode:"normalized"});
+    const q=parseSig(label,{locale});expect(q.meta.leftoverText,label).toBeFalsy();for(const fresh of wires(q))check(fresh);
+  }}
+});
+
 it("uses the clinic lunch clock when opening a finite course after an immediate dose", () => {
   const tablets = (value: number) => [{ quantity: { value, unit: "tab" } }];
   const course: CanonicalCourse = { kind: "course", stages: [

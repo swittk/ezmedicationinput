@@ -1,5 +1,5 @@
 import {occurrenceSource,type CompositionMember,type CompositionProgram} from "../../domain";
-import {AdviceArgumentRole as R} from "../../../types";
+import {AdviceArgumentRole as R,EventTiming} from "../../../types";
 import {realizeOwnedTime} from "../temporal/owned-time";
 import {TimeSlot,type TimeValue} from "../temporal/values";
 import type {Expr,Local} from "./realization";
@@ -35,7 +35,16 @@ export function shareFinalCourse(local:Local,p:CompositionProgram):CompositionPr
  for(const m of terms(local.expr)){
   if(!m.administration||m.choice||m.synsem.valence.prn||m.synsem.cont.guard||m.synsem.cont.condition)break;
   const schedule=m.synsem.head.schedule;
-  if(m!==last&&(schedule?.duration!==undefined||schedule?.boundsEnd!==undefined))break;
+  if(m!==last){
+   // A course can bound other recurring positions of this regimen, not an
+   // already closed set of visits. An order point or specific date remains
+   // a point even if it happens to use the same dose form as its successor.
+   if(!schedule||schedule.duration!==undefined||schedule.boundsEnd!==undefined||
+      schedule.count!==undefined||schedule.countMax!==undefined||schedule.calendarEvents?.length||
+      schedule.when?.some(w=>w===EventTiming.Immediate))break;
+   if(!(schedule.period||schedule.timeOfDay?.length||schedule.when?.length||
+        schedule.dayOfWeek?.length||schedule.dayOfMonth?.length))break;
+  }
   if(!m.administration.nominal||m.administration.quantity.unit!==last.administration!.quantity.unit||
     (m!==last&&(m.synsem.valence.site||last.synsem.valence.site))||
     m.synsem.head.route?.code!==last.synsem.head.route?.code)nominalList=false;
