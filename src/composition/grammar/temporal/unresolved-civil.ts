@@ -46,7 +46,6 @@ export function referencedCivilGrammar(heads:Port<{kind:TimingAtom;inclusiveBoun
   deriveBinary({id:"calendar.determined-reference-noun",left:nominalDeterminer,right:noun,out:head,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{},selectedInputs:"both",realize:(_f,d,n)=>extent(d.value,n.value)}),
   deriveBinary({id:"calendar.reference-complement-position",left:head,right:partitive,out:of,assign:{},selectedInputs:"both",realize:(_f,n,g)=>extent(n.value,g.value)}),
   deriveBinary({id:"calendar.date-of-unknown-event",left:of,right:unclassifiedWords,out:np,assign:{},selectedInputs:"both",realize:(_f,h,n)=>extent(h.value,n.value)}),
-  deriveUnary({id:"calendar.unknown-date-name",input:unclassifiedWords,out:np,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   ...closedRules("start"),...closedRules("end")
  ]};
  function closedRules(role:"start"|"end"){
