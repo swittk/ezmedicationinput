@@ -2803,7 +2803,12 @@ export function formatCanonicalCourse(
       },
       (member) => member.choice,
       words,
-      options?.separator,
+      // A following phase owns all its affirmative administrations. A plain
+      // sentence separator would present its second member as an independent
+      // regimen, potentially starting it on the order day instead.
+      options?.separator ?? (contextualSequence && index>0 && options?.realizationMode==="normalized" &&
+        step.administrations.length>1 && step.administrations.every(a=>a.amounts?.length&&!a.choice&&!a.predicate)
+        ? words.allSeparator : undefined),
       labels,
       (member) => {
         const recurrence = member.schedule?.recurrence, shared = recurrence?.sharedCount;

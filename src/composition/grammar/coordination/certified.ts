@@ -11,7 +11,7 @@ import type {Token} from "../../../parser-state";
 import {hardBoundaryPort,positiveMeasuredTerm,positiveLocalTerm,completeCourse,selectedMember} from "../program/completion";
 import {positiveCareMember} from "../action/certified-care";
 import {punctuationPort} from "../program/terminal";
-import {connectivePort} from "../program/markers";
+import {connectivePort,originalSuccessor} from "../program/markers";
 import {literalSpelling} from "../../lexical-spelling";
 import {materialize,type Local} from "./realization";
 import {lexInput as lexVocabulary} from "#stock/spellings";
@@ -39,7 +39,7 @@ const groupMeaning=(_f:Requirements,l:{value:{local:Local;operator:ControlMarker
 const punctuation=(t:Token,list=false):ControlMarker=>({kind:"boundary",...(list?{listDelimiter:true as const}:{}),sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
 function installedCoordination(options?:ParseOptions):GrammarFamily{
  const heading=requiresComplement(originalHeading(options));
- const region=clinicalSourceRegion.withStarts(heading),scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
+ const region=clinicalSourceRegion.withStarts(heading).withStartsAfter(originalSuccessor),scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
  return {
  lexicalPorts:[heading,pair,firstPair],
  phraseRules:[

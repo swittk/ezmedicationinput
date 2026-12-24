@@ -15,6 +15,7 @@ import {eventBoundGovernors,eventBoundRules} from "./event-course-boundary";
 import {absoluteDateGrammar} from "./absolute-date";
 import {weeklyFamily} from "./weekly";
 import {monthlyFamily} from "./monthly";
+import {adjustmentHead,adjustmentRules} from "./regimen-adjustment";
 import {positivePhaseRules} from "./positive-phase";
 import {magnitude} from "../quantity/magnitude";
 import {objectEntries} from "../../../utils/object";
@@ -157,8 +158,8 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
   ...(["weekday","date-event"] as const).map(kind=>deriveUnary({id:"calendar.restrictable/"+kind,input:certifiedTimePort,out:calendarOperands,requires:[is(slot(certifiedTimePort,"kind"),kind)],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,d)=>d.value})),
 ]};
 const temporalBase:GrammarFamily={
- lexicalPorts:[inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...measuredClockRules(position),...orderOriginRules(certifiedTimePort),...eventBoundRules(certifiedTimePort,governors[1].port,simplePositions),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
+ lexicalPorts:[adjustmentHead,inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
+ phraseRules:[...measuredClockRules(position),...orderOriginRules(certifiedTimePort),...eventBoundRules(certifiedTimePort,governors[1].port,simplePositions),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...adjustmentRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
   deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   ...([true,false] as const).map(named=>deriveUnary({id:named?"time.intrinsic-event":"time.intrinsic-unspecified-meal",input:bareEvent,out:position,
    requires:[is(slot(bareEvent,"immediate"),false),named?is(slot(bareEvent,"meal"),"none"):isOneOf(slot(bareEvent,"meal"),"before","after","with")],

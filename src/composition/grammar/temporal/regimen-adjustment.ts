@@ -1,0 +1,73 @@
+import {boundedPort,declaredLexical,deriveBinary,fromRight,fromLeft,lexicalVocabulary,lexRead,literal,oneOf,slot,tokenText} from "../../bounded";
+import {is} from "../../kernel";
+import type {Token} from "../../../parser-state";
+import {PHASE_ADDITION_LEAD_SEQUENCES,PHASE_ADJUSTMENT_LEAD_SEQUENCES,SUPPLEMENTAL_DOSE_MODIFIERS} from "../../../hpsg/lexical-classes";
+import lexicalClasses from "../../../hpsg/lexical-classes.json";
+import {bareMeasure} from "../action/certified-ports";
+import type {LocalNominal,Source} from "../action/terms";
+import {courseBody} from "../program/completion";
+import {appendAtPhase,lastProgramMember,refineTerminalMember} from "../program/sequence";
+import {introducedPredecessor} from "./positive-phase";
+import {standingTime} from "./intersection";
+import {type TimeValue} from "./values";
+import {realizeOwnedTime} from "./owned-time";
+import type {HpsgScheduleFeature} from "../../../hpsg/signature";
+import {type CompositionMember,type CompositionProgram} from "../../domain";
+
+/** Add retains the previously selected regimen; a resultative change
+ * replaces it. A resumption is not a transitive resultative. The old
+ * multilingual spelling inventory supplies original heads and linkers;
+ * constituent recognition never seeks an earlier/later Amount by text. */
+type Tail="group"|"single";
+interface Op {tail:Tail;source:Source}
+interface MeasuredChange extends Op {quantity:LocalNominal; time?:TimeValue}
+const endings=new Set(lexicalClasses.phaseTargetLinkers);
+const rows:{parts:readonly string[];tail:Tail}[]=[];
+for(const parts of PHASE_ADJUSTMENT_LEAD_SEQUENCES)if(parts.length>1&&endings.has(parts[parts.length-1]))
+ rows.push({parts,tail:"single"});
+for(const s of PHASE_ADDITION_LEAD_SEQUENCES){const parts=s.length>1&&SUPPLEMENTAL_DOSE_MODIFIERS.has(s[s.length-1])?s.slice(0,-1):s;
+ rows.push({parts,tail:"group"});}
+const inventory=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.parts,tokenText<Token>("canonical","lower"));
+const layout={tail:oneOf("group","single")};
+export const adjustmentHead=boundedPort<{tail:Tail},Op>("phase.original-measured-adjustment",layout,declaredLexical(inventory,
+ {tail:lexRead("row","tail")},{realize:({match,source})=>({tail:match.row.tail,source:source as Source})},{source:"occurrence"}));
+const measured=boundedPort<{tail:Tail},MeasuredChange>("phase.selected-change-quantity",layout);
+const scheduled=boundedPort<{tail:Tail},MeasuredChange>("phase.selected-change-time",layout);
+function nextExtent(t:TimeValue):HpsgScheduleFeature{
+ const s=t.schedule;return {duration:s.duration,durationMax:s.durationMax,durationUnit:s.durationUnit,
+ durationMaxUnit:s.durationMaxUnit,durationComparator:s.durationComparator,boundsStart:s.boundsStart,boundsEnd:s.boundsEnd,phaseStartReference:s.phaseStartReference};
+}
+function nextParticipants(old:CompositionMember,r:MeasuredChange):CompositionProgram{
+ const t=r.time!,a=r.quantity,prev=old.synsem;
+ const m:CompositionMember={key:[r.source.first,a.argument],sourceRange:{start:r.source.range.start,end:t.range.end},
+  administration:{nominal:a.argument,quantity:a.dose!},synsem:{head:{dose:a.dose,method:prev.head.method,route:prev.head.route},
+  valence:{site:prev.valence.site},cont:{regimenAdjustment:r.tail==="group"?"add":"replace"}}};
+ const changed=realizeOwnedTime(m,t,a.argument,"administration");
+ if(r.tail==="single")return {key:changed.key,members:[changed],links:[]};
+ // An additive transition does not repeat the old *stage*. Carry only
+ // the admitted drug and its own recurring visit into the NEW stage.
+ // Its previously finite extent is replaced by the new stage's extent.
+ const s=prev.head.schedule,temporal=prev.valence.temporal,extent=nextExtent(t);
+ const held:CompositionMember={...old,key:[old,r.source.first],phase:undefined,synsem:{...prev,head:{...prev.head,schedule:{...s,...extent}},valence:{...prev.valence,
+  temporal:temporal&&{...temporal,constraints:temporal.constraints?.filter(c=>c.value.duration===undefined&&c.value.boundsEnd===undefined&&c.value.boundsStart===undefined)}}}};
+ return {key:[held,changed],members:[held,changed],links:[{kind:"coordination",from:0,to:1,sourceRange:r.source.range}]};
+}
+export const adjustmentRules=[
+ // An actually recognized resultative with no supplied target amount
+ // cannot create a visit. Keep its original words unresolved and the
+ // previously completed regimen, not a generic salvage of a safe prefix.
+ deriveBinary({id:"phase.unfilled-resultative",left:introducedPredecessor,right:adjustmentHead,out:courseBody,atStart:true,
+  assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,p,h)=>
+   refineTerminalMember(p.value.previous,m=>({...m,residual:{range:h.value.source.range,tokens:{start:h.start,end:h.end}}}))}),
+ deriveBinary({id:"phase.adjustment-amount",left:adjustmentHead,right:bareMeasure,out:measured,
+  rightRequires:[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"visitClassifier"),false)],
+  assign:{tail:fromLeft("tail")},selectedInputs:"both",realize:(_f,h,a)=>({...h.value,quantity:a.value})}),
+ deriveBinary({id:"phase.adjustment-owned-time",left:measured,right:standingTime,out:scheduled,
+  assign:{tail:fromLeft("tail")},selectedInputs:"both",realize:(_f,c,t)=>({...c.value,time:t.value})}),
+ deriveBinary({id:"phase.change-selected-regimen",left:introducedPredecessor,right:scheduled,out:courseBody,atStart:true,
+  leftRequires:[is(slot(introducedPredecessor,"link"),"overt"),is(slot(introducedPredecessor,"tail"),"single")],
+  assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(_f,p,c)=>{
+   const {previous,marker}=p.value,changed=nextParticipants(lastProgramMember(previous),c.value);
+   return appendAtPhase(previous,changed,{kind:"sequence",phaseBoundary:true,sourceRange:marker.sourceRange},marker.key,true);
+  }})
+];

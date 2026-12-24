@@ -26,18 +26,30 @@ for(const s of ACTION_SEQUENCE_MARKERS)sequence([s]);
 for(const parts of REGIMEN_SEQUENCE_CONNECTOR_PHRASES)sequence(parts);
 export const connectiveVocabulary=lexicalVocabulary<Entry,Token>(rows,r=>r.words,tokenText<Token>("canonical","lower"));
 type Source=ReturnType<typeof sourceOccurrence>;
-const original=boundedPort<{kind:Kind;postposed:boolean},ControlMarker>("program.connective-atom",{kind:oneOf("and","or","then"),postposed:oneOf(false,true)},declaredLexical(connectiveVocabulary,
- {kind:lexRead("row","kind"),postposed:lexRead("row","postposed")},{realize:({match,source}:{match:import("../../vocabulary").VocabularyMatch<Token,Entry>;source:Source})=>({
- kind:match.row.kind,sourceRange:source.range,key:[match.row.kind,source.first,source.last]
- })},{source:"occurrence",where:lexCase(lexRead("row","kind"),[["then",lexCase(lexWindow(durationSequenceWindow),[[true,lexConst(false)]],lexConst(true))]],lexConst(true))}));
-requiresComplement(original);
+const spellingFacet={kind:oneOf("and","or","then"),postposed:oneOf(false,true)};
+function originalSource(id:string,rows:Entry[]){
+ const table=lexicalVocabulary<Entry,Token>(rows,r=>r.words,tokenText<Token>("canonical","lower"));
+ return requiresComplement(boundedPort<{kind:Kind;postposed:boolean},ControlMarker>(id,spellingFacet,declaredLexical(table,
+  {kind:lexRead("row","kind"),postposed:lexRead("row","postposed")},{realize:({match,source}:{match:import("../../vocabulary").VocabularyMatch<Token,Entry>;source:Source})=>({
+   kind:match.row.kind,sourceRange:source.range,key:[match.row.kind,source.first,source.last]
+  })},{source:"occurrence",where:lexCase(lexRead("row","kind"),[["then",lexCase(lexWindow(durationSequenceWindow),[[true,lexConst(false)]],lexConst(true))]],lexConst(true))})));
+}
+const opensSuccessor=(r:Entry)=>r.kind==="then"&&!r.postposed;
+/** Original positive prefix 'Then' opens a local right operand. A postfix
+ * 'afterwards', an ordinary AND/OR, or duration-selected 'next' does not.
+ * Disjoint original rows discharge exactly the same connective equations. */
+export const originalSuccessor=originalSource("program.original-sequence-opener",rows.filter(opensSuccessor));
+const other=originalSource("program.connective-atom",rows.filter(r=>!opensSuccessor(r)));
+const original=boundedPort<{kind:Kind;postposed:boolean},ControlMarker>("program.unpunctuated-connector",spellingFacet);
 export const postposedSequence=boundedPort<{},ControlMarker>("program.postposed-sequence-adverb",{});
 export const connectivePort=boundedPort<{kind:Kind},ControlMarker>("program.original-connective",{kind:oneOf("and","or","then")});
 /** Original connective dictionary, not a command to join. The same selected
  * operator is available to temporal, product, and clinical coordination.
  * Punctuation and negative list linkers are not aliases for positive AND. */
 export const connectiveGrammar:GrammarFamily={
- lexicalPorts:[original],phraseRules:[
+ lexicalPorts:[other,originalSuccessor],phraseRules:[
+  ...[other,originalSuccessor].map(p=>deriveUnary({id:"connective.membership/"+p.id,input:p,out:original,assign:{kind:fromLeft("kind"),postposed:fromLeft("postposed")},
+    selectedInputs:"left",realize:(_f,m)=>m.value})),
   deriveUnary({id:"connective.postposed-sequence",input:original,out:postposedSequence,requires:[is(slot(original,"postposed"),true)],assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveUnary({id:"connective.bare",input:original,out:connectivePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveBinary({id:"connective.punctuated",left:punctuationPort,right:original,out:connectivePort,
