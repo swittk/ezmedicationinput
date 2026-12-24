@@ -1,27 +1,26 @@
 import {INSTRUCTION_QUANTITY_UNIT_LABELS} from "../../../hpsg/lexical-classes";
 import {boundedPort,deriveUnary,deriveBinary,literal,slot,fromLeft,fromRight} from "../../bounded";
-import {agree,is,isOneOf} from "../../kernel";
-import type {CompositionMember,CompositionProgram,SelectedTokenSpan} from "../../domain";
+import {agree,is,isOneOf,type Port} from "../../kernel";
+import type {CompositionMember,CompositionProgram,SelectedTokenSpan,ControlMarker} from "../../domain";
 import {keyParts} from "../../domain";
 import {addressLayout,copyAddress,flag,type PrescriptionAddress,lexicalMeasuredHead,measuredMemberPort} from "../action/certified-ports";
-import type {ClinicalAction,LocalNominal} from "../action/terms";
+import type {LocalNominal} from "../action/terms";
 import {initialAction} from "../action/initial";
 import {discharge} from "../action/discharge";
 import {bareDoseUnit,selectedFormUnit} from "../quantity/unit";
 import {nominalDeterminer,determined} from "../nominal/determiner";
-import {governedAnatomicalSite} from "../anatomy/certified-nominal";
+import {anatomicalPhrase,governedAnatomicalSite} from "../anatomy/certified-nominal";
 import {positionalTime} from "../temporal/intersection";
 import {timedMeasuredMemberPort} from "../temporal/certified";
 import {type SignedAction,withSignedArguments} from "./signed-result";
-import {signedTarget} from "./dose-reference";
-import {AdviceArgumentRole} from "../../../types";
+import {signedTarget,projectDoseReference} from "./dose-reference";
+import {guardAttachments,realizeScope,type Governed} from "./scope-attachment";
+import {instructionMember} from "./publication";
+import {AdviceArgumentRole,AdviceRelation} from "../../../types";
 import {clinicalSourceRegion} from "../program/source-region";
 import {connectivePort} from "../program/markers";
-import {AdviceRelation} from "../../../types";
-import type {ControlMarker} from "../../domain";
 import {positiveLocalTerm,selectedMember} from "../program/completion";
 import {punctuationPort} from "../program/terminal";
-
 
 /** A drug presentation can be referenced independently of any quantity.
  * A negative frame selects its own presentation and full coded location.
@@ -32,7 +31,9 @@ import {punctuationPort} from "../program/terminal";
 const formLayout={unit:selectedFormUnit};
 const form=boundedPort<{unit:string},LocalNominal>("nominal.medication-presentation",formLayout);
 const formNP=boundedPort<{unit:string},LocalNominal>("nominal.determined-presentation",formLayout);
-const signed=boundedPort<{unit:string},ClinicalAction>("directive-reference.signed-presentation",formLayout);
+type LocatedForm={form:LocalNominal;site:LocalNominal};
+const siteComplement=boundedPort<Pick<PrescriptionAddress,"prescribedSite">,LocalNominal>("nominal.presentation-location",{prescribedSite:addressLayout.prescribedSite});
+const addressedForm=boundedPort<PrescriptionAddress,LocatedForm>("nominal.situated-presentation",addressLayout);
 const located=boundedPort<PrescriptionAddress,SignedAction>("directive-reference.located-presentation",addressLayout);
 const dated=boundedPort<PrescriptionAddress,SignedAction>("directive-reference.dated-presentation",addressLayout);
 type Dated={action:SignedAction;next?:Dated;link?:ControlMarker};
@@ -40,7 +41,10 @@ const series=boundedPort<PrescriptionAddress,Dated>("directive-reference.same-ad
 const next=boundedPort<PrescriptionAddress,{link:ControlMarker;chain:Dated}>("directive-reference.weekday-successor",addressLayout);
 const suffix=clinicalSourceRegion.suffix;
 const positive=boundedPort<PrescriptionAddress,CompositionProgram>("directive-reference.located-prescription",addressLayout);
-type Demand={warnings:Dated;extent:SelectedTokenSpan;member?:CompositionMember;rest?:Demand;mark?:ControlMarker;connector?:ControlMarker;matched?:boolean};
+type Effect={kind:"calendar";warnings:Dated}|{kind:"guard";warning:Governed};
+const effect=boundedPort<PrescriptionAddress,Effect>("directive-reference.selected-restriction",addressLayout);
+const scoped=boundedPort<PrescriptionAddress,Effect>("directive-reference.scoped-form",addressLayout);
+type Demand={effect:Effect;extent:SelectedTokenSpan;member?:CompositionMember;rest?:Demand;mark?:ControlMarker;connector?:ControlMarker;matched?:boolean};
 
 const matchBit=boundedPort<PrescriptionAddress&{hit:boolean},Demand>("directive-reference.address-bearing-sequence",{...addressLayout,hit:flag});
 // An unresolved original target is the same relation at every conjunct. The
@@ -66,15 +70,16 @@ function attach(m:CompositionMember,chain:Dated,span:SelectedTokenSpan):Composit
 }
 function build(x:Demand):CompositionProgram{
  const members:CompositionMember[]=[],links:CompositionProgram["links"][number][]=[];
- for(let n:Demand|undefined=x;n?.member;n=n.rest){members.push(n.matched?attach(n.member,n.warnings,n.extent):n.member);
+ for(let n:Demand|undefined=x;n?.member;n=n.rest){members.push(!n.matched?n.member:n.effect.kind==="calendar"?attach(n.member,n.effect.warnings,n.extent):
+     projectDoseReference(n.member,n.effect.warning,false,n.extent).members[0]);
   if(n.mark)links.push({kind:"coordination",from:members.length-1,to:members.length,sourceRange:n.mark.sourceRange});}
  return {members,links,key:[x]};
 }
 function bindTarget(hit:boolean){return deriveBinary({id:"directive-reference."+(hit?"matching":"distinct")+"-recipient",
   left:positive,right:pending,out:matchBit,fromRegion:clinicalSourceRegion.followingSuffix,...(hit?{unify:compare(pending)}:{different:difference}),
   assign:{...carryAddress,hit:hit?literal(true):fromRight("hit")},selectedInputs:"both",realize:(_f,m,d)=>{
-   const r=d.value;return {warnings:r.warnings,extent:r.extent,member:m.value.members[0],rest:r.member?r:undefined,mark:r.connector,matched:hit};}});}
-export function formReferenceRules(){return [
+   const r=d.value;return {effect:r.effect,extent:r.extent,member:m.value.members[0],rest:r.member?r:undefined,mark:r.connector,matched:hit};}});}
+export function formReferenceRules(signedMember:Port<{},CompositionMember>){return [
  deriveUnary({id:"nominal.medication-as-presentation",input:bareDoseUnit,out:form,
   requires:[is(slot(bareDoseUnit,"presentation"),true),is(slot(bareDoseUnit,"visitClassifier"),false)],assign:{unit:fromLeft("formUnit")},selectedInputs:"left",realize:(_v,n)=>{
    const {source,unit}=n.value;
@@ -84,16 +89,24 @@ export function formReferenceRules(){return [
  deriveUnary({id:"nominal.bare-presentation",input:form,out:formNP,assign:{unit:fromLeft("unit")},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"nominal.determined-presentation",left:nominalDeterminer,right:form,out:formNP,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{unit:fromRight("unit")},
   selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
- deriveBinary({id:"directive-reference.original-presentation",left:lexicalMeasuredHead,right:formNP,out:signed,
-  leftRequires:[is(slot(lexicalMeasuredHead,"use"),"withholding")],assign:{unit:fromRight("unit")},selectedInputs:"both",
-  realize:(_f,h,n)=>discharge({action:initialAction(h.value)},n.value,AdviceArgumentRole.Object).action}),
- deriveBinary({id:"directive-reference.presentation-site",left:signed,right:governedAnatomicalSite,out:located,
-  assign:{prescribedUnit:fromLeft("unit"),prescribedSite:fromRight("siteIdentity")},selectedInputs:"both",realize:(_f,h,n)=>{
-   const {action:a}=discharge({action:h.value},n.value,AdviceArgumentRole.Site),frame=a.frame,s=n.value.site!;
-   return signedTarget(a,{frame,targetComplete:true,targetSource:[...frame.args.map(arg=>arg.span!).filter(Boolean)],
+ // The presentation is the nominal head in both constituent orders. An
+ // attributive Site and a governed postmodifier name the same referent;
+ // neither can remove a dose or turn a standalone body part into a drug.
+ ...[anatomicalPhrase,governedAnatomicalSite].map(input=>deriveUnary({id:"nominal.presentation-site/"+input.id,input,out:siteComplement,assign:{prescribedSite:fromLeft("siteIdentity")},selectedInputs:"left",realize:(_f,n)=>n.value})),
+ deriveBinary({id:"nominal.presentation-with-site",left:formNP,right:siteComplement,out:addressedForm,
+  assign:{prescribedUnit:fromLeft("unit"),prescribedSite:fromRight("prescribedSite")},selectedInputs:"both",realize:(_f,n,s)=>({form:n.value,site:s.value})}),
+ deriveBinary({id:"nominal.site-attributed-presentation",left:anatomicalPhrase,right:form,out:addressedForm,
+  assign:{prescribedUnit:fromRight("unit"),prescribedSite:fromLeft("siteIdentity")},selectedInputs:"both",realize:(_f,s,n)=>({form:n.value,site:s.value})}),
+ deriveBinary({id:"directive-reference.original-presentation",left:lexicalMeasuredHead,right:addressedForm,out:located,
+  leftRequires:[is(slot(lexicalMeasuredHead,"use"),"withholding")],assign:copyAddress(fromRight),selectedInputs:"both",
+  realize:(_f,h,n)=>{const {form,site}=n.value,base=discharge({action:initialAction(h.value)},form,AdviceArgumentRole.Object).action;
+   const {action:a}=discharge({action:base},site,AdviceArgumentRole.Site),frame=a.frame,s=site.site!;
+   return signedTarget(a,{frame,targetComplete:true,targetSource:frame.args.map(arg=>arg.span!).filter(Boolean),
     target:{site:{text:s.text,coding:s.coding?.code?{...s.coding,code:s.coding.code}:undefined,i18n:s.i18n,range:s.range,spatialRelation:s.spatialRelation},sourceActionRanges:[frame.span]}});}}),
  deriveBinary({id:"directive-reference.located-weekday",left:located,right:positionalTime,out:dated,
   rightRequires:[is(slot(positionalTime,"kind"),"weekday")],assign:copyAddress(fromLeft),selectedInputs:"both",realize:(_f,h,t)=>withSignedArguments(h.value,t.value)}),
+ ...[located,dated].map(input=>deriveUnary({id:"directive-reference.standalone/"+input.id,input,out:signedMember,
+   assign:{},selectedInputs:"left",realize:(_f,n)=>{const a=n.value;return instructionMember([a],{start:a.start,end:a.end},[a.frame]);}})),
  deriveUnary({id:"directive-reference.terminal-dated-target",input:dated,out:series,fromRegion:suffix,assign:copyAddress(fromLeft),selectedInputs:"left",realize:(_f,a)=>({action:a.value})}),
  deriveBinary({id:"directive-reference.dated-successor-link",left:connectivePort,right:series,out:next,fromRegion:suffix,leftRequires:[is(slot(connectivePort,"kind"),"then")],
   assign:copyAddress(fromRight),selectedInputs:"both",realize:(_f,l,r)=>({link:l.value,chain:r.value})}),
@@ -102,9 +115,13 @@ export function formReferenceRules(){return [
   selectedInputs:"both",realize:(_f,a,b)=>({action:a.value,next:b.value.chain,link:b.value.link})}),
  ...[measuredMemberPort,timedMeasuredMemberPort].map(input=>deriveUnary({id:"directive-reference.located-receiver/"+input.id,input,out:positive,
   assign:copyAddress(fromLeft),selectedInputs:"left",realize:(_f,m)=>selectedMember(m)})),
- deriveBinary({id:"directive-reference.open-dated-obligation",left:punctuationPort,right:series,out:pending,
+ deriveUnary({id:"directive-reference.seal-calendar",input:series,out:effect,assign:copyAddress(fromLeft),selectedInputs:"left",realize:(_f,w)=>({kind:"calendar" as const,warnings:w.value})}),
+ ...guardAttachments(located,scoped,copyAddress,(_f,w,g)=>({kind:"guard" as const,
+   warning:realizeScope(instructionMember([w],w.frame.span,[w.frame]),g,"dose-reference")}),"directive-reference.located-scope"),
+ deriveUnary({id:"directive-reference.seal-governed",input:scoped,out:effect,fromRegion:suffix,assign:copyAddress(fromLeft),selectedInputs:"left",realize:(_f,x)=>x.value}),
+ deriveBinary({id:"directive-reference.open-target-obligation",left:punctuationPort,right:effect,out:pending,
   leftRequires:[isOneOf(slot(punctuationPort,"kind"),"sentence","semicolon")],assign:{...carryAddress,hit:literal(false)},selectedInputs:"right",
-  realize:(_f,_p,w)=>({warnings:w.value,extent:{start:w.start,end:w.end}})}),
+  realize:(_f,_p,w)=>({effect:w.value,extent:{start:w.start,end:w.end}})}),
  bindTarget(true),bindTarget(false),
  deriveBinary({id:"directive-reference.preceding-conjunct",left:connectivePort,right:matchBit,out:pending,fromRegion:clinicalSourceRegion.followingSuffix,
    leftRequires:[is(slot(connectivePort,"kind"),"and")],assign:{...carryAddress,hit:fromRight("hit")},selectedInputs:"both",
