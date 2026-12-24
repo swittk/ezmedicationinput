@@ -20,9 +20,9 @@ export function unpackSpelling(fields:Layout,rows:readonly Row[],surface:string)
   });
 }
 
-export function compiledSpellingLexer(fields:Layout,table:Readonly<Record<string,readonly Row[]>>):typeof liveLex {
+export function compiledSpellingLexer(fields:Layout,programs:readonly (readonly Row[])[],byKey:Readonly<Record<string,number>>):typeof liveLex {
   return (surface,options)=>{
-    const key=spellingKey(surface,options),rows=key===undefined?undefined:table[key];
-    return rows?unpackSpelling(fields,rows,surface):liveLex(surface,options);
+    const key=spellingKey(surface,options),id=key===undefined?undefined:byKey[key];
+    return typeof id==="number"?unpackSpelling(fields,programs[id],surface):liveLex(surface,options);
   };
 }
