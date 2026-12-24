@@ -1,8 +1,10 @@
+import {hardBoundaryPort} from "../../src/composition/grammar/program/terminal";
+import {unary} from "../../src/composition/kernel";
 import {cycleSource} from "../reconstruction/stock-authoring-cases";
 import {calendarExceptionLengths,calendarExceptionCase,requiredRelativeLengths,requiredRelativeChain,unmeasuredTreatmentCases} from "../reconstruction/stock-authoring-cases";
 import {expect,it} from "vitest";
-import {checkBoundedGrammar} from "../../src/composition/bounded";
-import {families,inspectConfigured} from "../../src/composition/registry";
+import {boundedPort,checkBoundedGrammar} from "../../src/composition/bounded";
+import {families,install,inspectConfigured} from "../../src/composition/registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {TimeSlot} from "../../src/composition/grammar/temporal/values";
 import {standingTime} from "../../src/composition/grammar/temporal/intersection";
@@ -160,4 +162,12 @@ it("certifies source incidence for the actual course receiver and both original 
 it("certifies the original scalar same-method receiving relation",()=>{
  const cert=defaultCertificate(),binding=cert.rows.find(r=>r.id==="directive-reference.same-licensed-method")!;
  expect(cert.supported).toBe(true);expect(binding.issues).toEqual([]);expect(Number.isFinite(Number(binding.pairFactor))).toBe(true);
+});
+
+it("refuses an uncertified extra rule at the same entry used to install the live grammar",()=>{
+  const port=hardBoundaryPort,out=boundedPort<{},number>("test.tainted",{});
+  expect(()=>install([...families,{lexicalPorts:[],phraseRules:[
+    unary({id:"test.undeclared-admission",input:port,out,apply:()=>({}),realize:()=>1})
+  ]}])).toThrow(/Uncertified composition registry/);
+  expect(defaultCertificate().supported).toBe(true);
 });

@@ -2,19 +2,10 @@ import {readFileSync,readdirSync} from "node:fs";
 import {join} from "node:path";
 import {it,expect} from "vitest";
 import {parseSig,importCanonicalCourse,toFhirR5Dosages} from "../../src/index";
-import {boundedPort,checkBoundedGrammar} from "../../src/composition/bounded";
-import {hardBoundaryPort} from "../../src/composition/grammar/program/terminal";
-import {unary} from "../../src/composition/kernel";
-import {families,configuredFamily,install} from "../../src/composition/registry";
+import {families,configuredFamily} from "../../src/composition/runtime-registry";
 
-it("refuses an uncertified extra rule at the same entry used to install the live grammar",()=>{
-  const port=hardBoundaryPort,out=boundedPort<{},number>("test.tainted",{});
-  expect(()=>install([...families,{lexicalPorts:[],phraseRules:[
-    unary({id:"test.undeclared-admission",input:port,out,apply:()=>({}),realize:()=>1})
-  ]}])).toThrow(/Uncertified composition registry/);
+it("accounts for every declared and configured production in the original migration ledger",()=>{
   const rules=families.reduce((r,f)=>r.concat(f.phraseRules),[] as Array<(typeof families)[number]["phraseRules"][number]>);
-  const ports=families.reduce((r,f)=>r.concat(f.lexicalPorts),[] as Array<(typeof families)[number]["lexicalPorts"][number]>);
-  expect(checkBoundedGrammar({phraseRules:rules,lexicalPorts:ports}).supported).toBe(true);
   const dir=join(process.cwd(),"docs/composition-migration"), claimed:string[]=[];
   for(const file of readdirSync(dir))if(file.endsWith(".jsonl")){
     for(const line of readFileSync(join(dir,file),"utf8").trim().split("\n"))
