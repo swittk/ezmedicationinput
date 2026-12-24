@@ -65,6 +65,9 @@ it.each(["Take 1 tablet now then may repeat 2 tablets after 6 hours.","1 tablet 
 });
 
 it.each([
+ ["Take 1 tablet now, repeat 2 tablets daily PRN at bedtime","HS",true],
+ ["Take 1 tablet now, repeat 2 tablets daily if dizzy at 08:00","08:00",true],
+ ["Take 1 tablet now, repeat 2 tablets daily as needed for pain at bedtime","HS",true],
  ["Take 1 tablet now, repeat 2 tablets PRN daily at 08:00","08:00",true],
  ["Take 1 tablet now then repeat 2 tablets daily at 08:00 if dizzy","08:00",true],
  ["กิน 1 เม็ดทันที แล้วกินซ้ำ 2 เม็ด วันละครั้ง ก่อนนอน PRN","HS",true],
@@ -88,3 +91,20 @@ it("an unconditional explicitly measured recurrence uses its own quantity, unlik
  publicCases(s,w=>{const m=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);expect(m.map(a=>a.amounts[0].quantity?.value)).toEqual([1,d]);
  expect(calculateTotalUnits({...cfg,dosage:w}).totalUnits).toBe(1+d*7);});
 });
+
+it.each([["repeat",false,false],["repeat the dose",false,false],["repeat 2 tablets",true,false],["repeat if needed",false,true],["repeat 2 tablets if needed",true,true]] as const)
+("retains a genuinely written dependent without inventing an appointment: %s",(tail,measured,needed)=>publicCases("Take 1 tablet now, "+tail,w=>{
+ const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+ expect(rows.flatMap(r=>r.amounts??[]).map(q=>[q.quantity.value,q.quantity.unit])).toEqual([[1,"tab"]]);
+ const r=rows.find(r=>r.amounts?.length)!,a=r.syntax?.instructionGraph?.actions.find(a=>a.predicate.semanticClass==="repeat")!;
+ expect(a).toBeDefined();expect(a.args.some(a=>a.role==="amount"&&a.quantity?.value===2)).toBe(measured);
+ expect(a.args.some(a=>a.role==="manner"&&a.asNeeded)).toBe(needed);
+ expect(a.args.some(a=>a.role==="time"||a.role==="duration")).toBe(false);expect(r.asNeeded).toBeFalsy();
+ expect(nextDueDoses(w,cfg)).toEqual(["2027-01-04T00:00:00+00:00"]);expect(()=>calculateTotalUnits({...cfg,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));
+}));
+it("keeps permission and elapsed-course separate from the Time and possession of the prior tablet",()=>publicCases("Take 1 tablet now, repeat 2 tablets daily PRN at bedtime for 3 days",w=>{
+ const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations),a=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(a=>a.predicate.semanticClass==="repeat")!;
+ expect(a.args).toEqual(expect.arrayContaining([expect.objectContaining({role:"amount",quantity:expect.objectContaining({value:2,unit:"tab"})}),expect.objectContaining({role:"manner",asNeeded:true}),expect.objectContaining({role:"duration",quantity:expect.objectContaining({value:3,unit:"d"})})]));
+ expect(a.args.some(v=>v.role==="time"&&v.coding?.code==="QD")).toBe(true);expect(a.args.some(v=>v.role==="time"&&v.normalized==="HS")).toBe(true);
+ expect(nextDueDoses(w,cfg)).toEqual(["2027-01-04T00:00:00+00:00"]);
+}));

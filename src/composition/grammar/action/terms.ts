@@ -3,7 +3,7 @@ import type {TimeValue} from "../temporal/values";
 import type { CompositionMember } from "../../domain";
 import { port, type SemanticKey } from "../../kernel";
 import type { AdviceArgument, AdviceFrame, AdviceRelation, MedicationInstructionActionDefinition, TextRange } from "../../../types";
-import type { HpsgDoseFeature, HpsgInstructionDirective, HpsgInstructionWithholdingDaughter,
+import type { HpsgDoseFeature, HpsgInstructionDirective,HpsgInstructionConditionDaughter, HpsgInstructionWithholdingDaughter,
   HpsgScheduleFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgSiteFeature } from "../../../hpsg/signature";
 import type { CompositionSourceContext } from "../../source-context";
 
@@ -26,6 +26,7 @@ export interface ClinicalAction {
   readonly procedureObject?:LocalNominal;
   readonly selectedMaterial?:{readonly operand:LocalNominal; readonly dietary:boolean};
   readonly indication?:Indication;
+  readonly followUpCondition?:HpsgInstructionConditionDaughter;
   readonly standingTime?:TimeValue;
   /** Immutable envelope of an already selected adjunct; no source is re-read to regain this Action. */
   readonly carrier?:CompositionMember;
