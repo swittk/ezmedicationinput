@@ -59,6 +59,9 @@ it("spaces around a registered symbolic comparison change neither the clinical s
   [[{glucose:69},2],[{glucose:90},0],[{glucose:181},2]]);
  for(const malformed of ["HR!=60","HR<>60","HR>="]){
    const rx=parseSig("Take 1 tablet at noon if "+malformed+".").meta.canonical.course!;
-   expect(rx.stages.flatMap(s=>s.administrations).some(a=>a.amounts?.length)).toBe(false);
+   // Safe partial interpretation may retain the authored 1 and provisional
+   // noon. None of these unsupported/incomplete operators may release it.
+   expect(nextDueDoses(rx,{...base,limit:2})).toEqual([]);
+   expect(()=>calculateTotalUnits({...base,dosage:rx})).toThrow();
  }
 });
