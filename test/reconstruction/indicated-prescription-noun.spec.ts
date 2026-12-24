@@ -20,3 +20,15 @@ it.each([
 it.each(["1 bottle as needed for pain","1 hour PRN","2 mL water as needed","3 as needed","1 tablet for pain","1 tablet"])("no attested pharmaceutical form and Need pair: %s",s=>checkEvery(s,w=>{
  expect(nextDueDosesDetailed(w,env)).toEqual([]);expect(importCanonicalCourse(w).stages.flatMap(st=>st.administrations).some(a=>a.asNeeded&&a.amounts?.length)).toBe(false);
 }));
+it.each([
+ ["1 tablet as needed up to 4 times daily",true],["1 tablet up to 4 times daily as needed",true],
+ ["1 tablet as needed for pain up to 4 times daily",true],["1 tablet up to 4 times daily",false],
+] as const)("a real governed upper frequency on a prescription noun is not a standing appointment: %s",(s,need)=>checkEvery(s,w=>{
+ const a=importCanonicalCourse(w).stages[0].administrations[0];expect(a.amounts?.[0].quantity?.value).toBe(1);
+ expect(!!a.asNeeded).toBe(need);expect(a.schedule?.recurrence?.occurrenceCap).toEqual({max:4,period:1,periodUnit:"d"});
+ expect(nextDueDosesDetailed(w,env)).toEqual([]);expect(calculateTotalUnits({...env,durationValue:7,dosage:w}).totalUnits).toBe(28);
+}));
+it("a separate earlier affirmative daily cadence keeps its finite overall maximum",()=>checkEvery("1 tablet daily up to 4 times",w=>{
+ const a=importCanonicalCourse(w).stages[0].administrations[0];expect(a.schedule?.recurrence?.countMax).toBe(4);
+ expect(a.schedule?.recurrence?.occurrenceCap).toBeUndefined();expect(calculateTotalUnits({...env,durationValue:7,dosage:w}).totalUnits).toBe(4);
+}));
