@@ -1,5 +1,5 @@
 import type {sourceOccurrence} from "../../original-source";
-import type {AdviceArgument,MedicationCondition,TextRange} from "../../../types";
+import type {AdviceArgument,CanonicalInstructionCondition,MedicationCondition,TextRange} from "../../../types";
 import {boundedPort,oneOf,original} from "../../bounded";
 export interface Finding { readonly origin:ReturnType<typeof sourceOccurrence>;readonly observation?:TextRange; readonly explicitNominal?:true; readonly lemma?:string; readonly argument:AdviceArgument;readonly range:TextRange;readonly state?:Extract<MedicationCondition,{kind:"state"}>;
  readonly input:string;readonly normalized:string }
@@ -11,3 +11,8 @@ export const clinicalFindingPort=boundedPort<FindingFacet,Finding>("finding.orig
 /** Finite predication and a bare clinical finding reach the same condition
  * consumer. Only the original nominal is an operand to state morphology. */
 export const predicatedFinding=boundedPort<FindingFacet,Finding>("finding.original-proposition",findingLayout);
+
+/** The guard selects a whole proposition, not a particular species of finding
+ * nominal. Its finite state and measured observation are distinct producers. */
+export interface ClinicalPredicate {readonly argument:CanonicalInstructionCondition;readonly condition?:MedicationCondition;readonly range:TextRange;readonly text:string}
+export const clinicalPredicate=boundedPort<FindingFacet,ClinicalPredicate>("finding.clinical-predicate",findingLayout);

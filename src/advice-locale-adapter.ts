@@ -1,3 +1,4 @@
+import {measurementOperatorMeanings,measurementOperatorPattern,measurementUnitPattern} from "./comparison-vocabulary";
 import {stockStateMorphology} from "./condition-state-vocabulary";
 import {finiteGuardCompatibility,explicitGuardExpression,unlessExpression,bareGuardGroups,registeredGuardSurfaces,type ConditionMarkerSurface} from "./condition-guard-vocabulary";
 import { hasRegisteredInstructionActionWording } from "./instruction-locale-providers";
@@ -51,7 +52,7 @@ function weekdayPattern(pattern: { source: string; flags: string; excludedLeftCl
 // The existing unit grammar captures neutral symbols separately from authored words.
 // Whole-field matching preserves added qualifications as translation obligations.
 const MEASUREMENT_UNIT_WORDING = new RegExp(
-  "^" + lexicalSource.medicationConditionLexicon.measurementUnit + "$", "iu"
+  "^" + measurementUnitPattern + "$", "iu"
 );
 export function isRegisteredMeasurementUnitSymbol(unit: string): boolean {
   return unit === "mm[Hg]" || Boolean(MEASUREMENT_UNIT_WORDING.exec(unit)?.[1]);
@@ -278,9 +279,7 @@ export function guardPredicatesShareBareHead(features: MedicationConditionLexica
 
 const STOCK_MEDICATION_CONDITIONS: MedicationConditionLexicalFeatures = (() => {
 const conditionLexicon = fixedLexicalMedicationConditionLexicon;
-const OPERATOR_MEANINGS = conditionLexicon.operators.map(entry => ({
-  operation: entry.operation as "ge" | "le" | "gt" | "lt", pattern: new RegExp(entry.pattern, "iu")
-}));
+const OPERATOR_MEANINGS=measurementOperatorMeanings;
 const STATE_LEADS=stockStateMorphology.stateLeads;
 const REGISTERED_STATE_LEADS=stockStateMorphology.registeredStateLeads;
 const MEASUREMENT_COPULA = new RegExp(conditionLexicon.measurementCopula, "iu");
@@ -299,7 +298,7 @@ const GUARD_LEAD = new RegExp(explicitGuardExpression, "iu");
 // later advice remains available to the shared procedural grammar.
 const OTHERWISE_HOLD = new RegExp(conditionLexicon.otherwiseHold, "iu");
 const NUMBER = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)`;
-const OPERATOR = conditionLexicon.operator;
+const OPERATOR = measurementOperatorPattern;
 // The guard lead and its measurement daughter share one comparison grammar.
 // Otherwise a valid operator (e.g. "under") can be consumed as mere advice.
 // A PRN lead cannot borrow a comparison from a later registered guard.
@@ -319,7 +318,7 @@ const CONTEXT_DAY_IF_GUARD = new RegExp(stockLetterClass(contextDay), "iu");
 requiredGuardHeads.set(NUMERIC_IF_GUARD, BARE_CONDITIONAL_LEAD);
 requiredGuardHeads.set(CONTEXT_DAY_IF_GUARD, BARE_CONDITIONAL_LEAD);
 const CONTEXT_DAY_NOMINAL = new RegExp(stockLetterClass(conditionLexicon.contextDayNominal), "iu");
-const MEASUREMENT_UNIT = conditionLexicon.measurementUnit;
+const MEASUREMENT_UNIT = measurementUnitPattern;
 const MEASUREMENT = new RegExp(`^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
 const MEASUREMENT_OPERAND = `^(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?`;
 const HEADLESS_MEASUREMENT = new RegExp(MEASUREMENT_OPERAND + "$", "iu");
@@ -431,6 +430,15 @@ export function finiteConditionGuardSurfaces(features:MedicationConditionLexical
   features.numericGuard===stock.numericGuard && features.contextDayGuard===stock.contextDayGuard?registeredGuardSurfaces:undefined;
 }
 
+/** A finite observation registration is never inferred from one successful
+ * sample of an arbitrary caller-supplied expression. */
+export function hasStockObservationSyntax(f:MedicationConditionLexicalFeatures):boolean{
+ const s=STOCK_MEDICATION_CONDITIONS;
+ return f.measurement===s.measurement&&f.headlessMeasurement===s.headlessMeasurement&&
+   f.measurementCopula===s.measurementCopula&&f.measurementChange===s.measurementChange&&
+   f.observationWindow===s.observationWindow&&f.operators.length===s.operators.length&&
+   f.operators.every((v,i)=>v.operation===s.operators[i].operation&&v.pattern===s.operators[i].pattern);
+}
 const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May",
   [AdviceModality.Can]: "Can",

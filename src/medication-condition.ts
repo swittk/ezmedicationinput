@@ -121,6 +121,13 @@ MEASUREMENT_NAME_ALIASES.forEach((name, alias) => {
   else MEASUREMENT_OBSERVATION_ALIASES.set(name, [alias]);
 });
 
+/** Finite selected labels. Unknown authored variables are not assigned a
+ * standardized code merely for being the subject of a comparison. */
+export function registeredMeasurementNames(features:MedicationConditionLexicalFeatures){
+ const names=new Map(MEASUREMENT_NAME_ALIASES);
+ if(features.measurementNameAliases)for(const alias of Object.keys(features.measurementNameAliases))names.set(alias,features.measurementNameAliases[alias]);
+ return names;
+}
 function canonicalOperator(value: string, lexicon: MedicationConditionLexicalFeatures): "gt" | "ge" | "lt" | "le" | "eq" {
   const term = value.toLowerCase().replace(/\s+/gu, " ").trim();
   for (const entry of lexicon.operators) if (entry.pattern.test(term)) return entry.operation;

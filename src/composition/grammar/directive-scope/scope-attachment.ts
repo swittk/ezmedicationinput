@@ -46,12 +46,14 @@ export function guardAttachments<I extends object,O extends object,A,B>(subject:
 ];}
 export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Port<{},TextRange>)=>[
  ...oppositeRules(alternative),
- // An unpunctuated or comma-delimited antecedent, optionally followed by
+ // A complete marked antecedent can be separated from its still-missing
+ // consequent by a comma or sentence stop. No opaque fragment is eligible.
+ // That antecedent may optionally be followed by
  // an overt consequent introducer. These transports have no clinical say.
  deriveUnary({id:"directive-scope.bare-guard",input:guardPort,out:lead,requires:[known],
    assign:{overt:literal(false)},selectedInputs:"left",realize:(_f,g)=>g.value}),
  deriveBinary({id:"directive-scope.predicate-comma",selectedInputs:"left",left:guardPort,right:punctuationPort,out:lead,
-   leftRequires:[known],rightRequires:[is(slot(punctuationPort,"kind"),"comma")],
+   leftRequires:[known],rightRequires:[isOneOf(slot(punctuationPort,"kind"),"comma","sentence")],
    assign:{overt:literal(false)},realize:(_f,g)=>g.value}),
  deriveBinary({id:"directive-scope.overt-consequent",selectedInputs:"left",left:lead,right:consequentPort,out:lead,
    leftRequires:[is(slot(lead,"overt"),false)],assign:{overt:literal(true)},realize:(_f,g)=>g.value}),

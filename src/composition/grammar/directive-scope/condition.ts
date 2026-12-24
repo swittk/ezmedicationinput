@@ -1,10 +1,11 @@
 import {is} from "../../kernel";
 import {slot} from "../../bounded";
 import {observedFinding,measuredConditional} from "../indication/observation-ports";
+import {measuredPredicates} from "../finding/measurement";
 import {finiteFindingGrammar} from "../finding/finite-state";
 import {requiresComplement} from "../../kernel";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type TextRange, type MedicationCondition } from "../../../types";
-import {clinicalFindingPort,predicatedFinding,findingLayout,type Finding,type FindingFacet} from "../finding";
+import {clinicalFindingPort,predicatedFinding,clinicalPredicate,findingLayout,type Finding,type FindingFacet} from "../finding";
 import {literalSpelling} from "../../lexical-spelling";
 import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionAtomLexeme } from "../../../medication-condition";
@@ -31,10 +32,12 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
     leftRequires:[is(slot(conditionLeadPort,"relation"),AdviceRelation.If),is(slot(conditionLeadPort,"restrictive"),false)],
     assign:{},selectedInputs:"both",realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},conditional:true as const,finding:r.value})}),
   deriveUnary({id:"finding.original",selectedInputs:"left",input:findingPort,out:clinicalFindingPort,assign:{known:fromLeft("known"),source:fromLeft("source")},realize:(_f,n)=>n.value}),
-  deriveBinary({id:"directive-scope.condition",left:conditionLeadPort,right:predicatedFinding,out:guardPort,
+  deriveUnary({id:"finding.state-proposition",input:predicatedFinding,out:clinicalPredicate,assign:{known:fromLeft("known"),source:fromLeft("source")},selectedInputs:"left",
+    realize:(_f,n)=>({argument:n.value.argument,condition:n.value.state,text:n.value.argument.text,range:n.value.range})}),
+  deriveBinary({id:"directive-scope.condition",left:conditionLeadPort,right:clinicalPredicate,out:guardPort,
     assign:{relation:fromLeft("relation"),known:fromRight("known"),source:fromRight("source")},
-    selectedInputs:"both",realize:(_f,{value:lead},{value:finding})=>({relation:lead.relation,text:finding.argument.text,
-      sourceStart:lead.range.start,sourceEnd:finding.range.end,predicate:finding.argument,clinicalCondition:finding.state,
+    selectedInputs:"both",realize:(_f,{value:lead},{value:finding})=>({relation:lead.relation,text:finding.text,
+      sourceStart:lead.range.start,sourceEnd:finding.range.end,predicate:finding.argument,clinicalCondition:finding.condition,
       ...(lead.restrictive?{restrictive:true as const}:{})})})
 ];}
 type CatalogOptions=Pick<ParseOptions,"symptomMap"|"prnReasonMap"|"locale">;
@@ -70,7 +73,8 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
         ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}};
     }},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
   const finite=finiteFindingGrammar(language,catalog?.locale??"en");
-  return {statePorts:finite.lexicalPorts,conditionRules:[...finite.phraseRules,...registeredConditionRules(conditionLeadPort,findingPort)],findingPort,vocabulary,conditionLeadPort,consequentPort};
+  const m=measuredPredicates(language,catalog?.locale??"en");
+  return {statePorts:[...finite.lexicalPorts,...m.lexicalPorts],conditionRules:[...m.phraseRules,...finite.phraseRules,...registeredConditionRules(conditionLeadPort,findingPort)],findingPort,vocabulary,conditionLeadPort,consequentPort};
 }
 export const stockConditionVocabulary=registeredConditionVocabulary();
 export const {conditionRules,findingPort,conditionLeadPort,consequentPort}=stockConditionVocabulary;
