@@ -104,8 +104,9 @@ it("retains a clinic's complete registered translation in both resolution paths"
   for (const parsed of [parseSig(source, options), await parseSigAsync(source, options)]) {
     for (const v of views(parsed)) {
       expect(formatSig(v, "long", { locale: "th", realizationMode: "normalized" })).toContain("อาการพิเศษยังอยู่");
-      expect(importCanonicalCourse(v).stages[0].administrations[0].syntax?.prn?.reasons)
-        .toMatchObject([{ coding: { system: "urn:clinic", code: "zp" } }]);
+      const m=importCanonicalCourse(v).stages[0].administrations[0];
+      expect(m.predicate?.kind==="state"?m.predicate.finding:m.syntax?.prn?.reasons?.[0]?.coding).toMatchObject({system:"urn:clinic",code:"zp"});
+      expect(m.amounts?.[0]?.quantity?.value).toBe(1);
     }
   }
 });
@@ -120,37 +121,44 @@ it("retains the selected scope of the finite aspect in both synchronous and asyn
  }
 });
 
-it.each([
-  ["Take 1 tablet if you have severe pain", "you have severe pain"],
-  ["If you develop severe vomiting, take 1 tablet", "you develop severe vomiting"],
-  ["Take 1 tablet when you have severe pain", "you have severe pain"],
-  ["Take 1 tablet if you are experiencing pain in the left knee", "you are experiencing pain in the left knee"],
-  ["Take 1 tablet if you have Koryl", "you have Koryl"],
-  ["Take 1 tablet if Koryl occurs", "Koryl occurs"],
-  ["Take 1 tablet if you have severe pain or headache", "you have severe pain or for headache"],
-  ["Take 1 tablet if there is severe pain and fever", "there is severe pain and fever"],
-  ["กิน 1 เม็ด ถ้ามีอาการวูบรุนแรง", "มีอาการวูบรุนแรง"],
-  ["ถ้าเกิดอาการวูบรุนแรง กิน 1 เม็ด", "เกิดอาการวูบรุนแรง"]
-])("retains the selected finite state without shortening an uncoded qualification in %s", (source, surface) => {
-  for (const v of views(parseSig(source))) {
-    const row = importCanonicalCourse(v).stages[0].administrations[0];
-    expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" }))
-      .toBe("Take 1 tablet orally as needed if " + surface + ".");
-    expect(row.predicate).toBeUndefined();
-    expect(nextDueDoses(v, query)).toEqual([]);
-    expect(() => calculateTotalUnits({ ...query, dosage: v })).toThrowError(expect.objectContaining({ code: "timing-required" }));
-    if (!/[\u0E00-\u0E7F]/u.test(source)) expect(hasUntranslatedText(v, "th")).toBe(true);
-  }
-});
-
-it.each(["severe pain", "pain at the left knee", "pain behind the ear", "Koryl"])(
-  "leaves an opaque nominal indication without inventing a finite form for %s", reason => {
-    for (const v of views(parseSig("Take 1 tablet if " + reason))) {
-      expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" }))
-        .toContain("as needed for " + reason);
+type StateExpectation={code:string;graded?:true};
+const hardPain:StateExpectation={code:pain,graded:true},hardVomiting:StateExpectation={code:"422400008",graded:true};
+type WordingCase={source:string;op?:"any"|"all";leaves?:StateExpectation[];unresolved?:string};
+it.each<WordingCase>([
+  {source:"Take 1 tablet if you have severe pain",leaves:[hardPain]},
+  {source:"If you develop severe vomiting, take 1 tablet",leaves:[hardVomiting]},
+  {source:"Take 1 tablet when you have severe pain",leaves:[hardPain]},
+  {source:"Take 1 tablet if you are experiencing pain in the left knee",unresolved:"left knee"},
+  {source:"Take 1 tablet if you have Koryl",unresolved:"Koryl"},
+  {source:"Take 1 tablet if Koryl occurs",unresolved:"Koryl occurs"},
+  {source:"Take 1 tablet if you have severe pain or headache",op:"any",leaves:[hardPain,{code:"25064002"}]},
+  {source:"Take 1 tablet if there is severe pain and fever",op:"all",leaves:[hardPain,{code:fever}]},
+  {source:"กิน 1 เม็ด ถ้ามีอาการวูบรุนแรง",unresolved:"วูบรุนแรง"},
+  {source:"ถ้าเกิดอาการวูบรุนแรง กิน 1 เม็ด",unresolved:"วูบรุนแรง"}
+])("retains the explicit tablet and the complete finite condition in $source", ({source,op,leaves,unresolved})=>{
+ for(const v of views(parseSig(source)))for(const locale of ["en","th"] as const){
+   const label=formatSig(v,"long",{locale,realizationMode:"normalized"});
+   if(unresolved)expect(label.toLowerCase()).toContain(unresolved.toLowerCase());
+   for(const w of [v,...views(parseSig(label,{locale}))]){
+    const m=importCanonicalCourse(w).stages[0].administrations.find(a=>a.amounts?.some(d=>d.quantity?.value===1));expect(m).toBeDefined();
+    if(leaves){
+      const c=m!.predicate;expect(c?.kind).toBe(op??"state");
+      const selected=c?.kind==="any"||c?.kind==="all"?c.conditions:[c];
+      expect(selected.map(x=>x?.kind==="state"?{code:x.finding?.code,...(x.wording?.components?.some(k=>k.role==="qualifier")?{graded:true}:{})}:null)).toEqual(leaves);
     }
+    expect(nextDueDoses(w,{...query,evaluateCondition:()=>true})).toEqual([]);
+    expect(()=>calculateTotalUnits({...query,dosage:w,evaluateCondition:()=>true})).toThrowError(expect.objectContaining({code:"timing-required"}));
+   }
+ }
+});
+it.each(["severe pain","pain at the left knee","pain behind the ear","Koryl"])(
+  "retains the nominal's actual qualification without inventing a finite form for %s",reason=>{
+   for(const w of views(parseSig("Take 1 tablet if "+reason))){
+    const label=formatSig(w,"long",{locale:"en",realizationMode:"normalized"});expect(label.toLowerCase()).toContain(reason.toLowerCase());
+    if(reason==="severe pain"){const c=importCanonicalCourse(w).stages[0].administrations[0].predicate;expect(c?.kind==="state"&&c.wording?.components?.some(x=>x.role==="qualifier")).toBe(true);}
+    expect(nextDueDoses(w,{...query,evaluateCondition:()=>true})).toEqual([]);
+   }
   });
-
 it("uses a registered state form for an opaque predicate without adding terminology or translation", async () => {
   const base = getAdviceLocaleAdapter("en"), locale = "qv-opaque-prn-state";
   registerAdviceLocaleAdapter({ ...base, locale, medicationConditions: {
@@ -212,20 +220,23 @@ it("retains nominal WHEN wording and its complete selected predicate through fre
   }
 });
 
-it("keeps a registered nominal finding's supplied words in both output languages", () => {
-  const p = parseSig("Take 1 tablet when the patient has Zorbix", { symptomMap: {
-    zorbix: { text: "Zorbix", coding: { system: "urn:clinic", code: "zorbix" },
-      i18n: { en: "the clinic symptom", th: "อาการเฉพาะ" },
-      conditionI18n: { en: "the clinic symptom is present", th: "มีอาการเฉพาะ" } }
-  } });
-  for (const value of views(p)) {
-    const reason = importCanonicalCourse(value).stages[0].administrations[0].syntax?.prn?.reasons?.[0];
-    expect(reason?.nominalWording).toBeDefined();
-    expect(reason?.predicate).toMatchObject({ coding: { system: "urn:clinic", code: "zorbix" } });
-    expect(formatSig(value, "long", { locale: "en", realizationMode: "normalized" }))
-      .toContain("as needed for the clinic symptom");
-    expect(formatSig(value, "long", { locale: "th", realizationMode: "normalized" })).toContain("อาการเฉพาะ");
+it("uses the clinic's nominal for a true PRN and its finite wording for a clinical condition",()=>{
+ const options={symptomMap:{zorbix:{text:"Zorbix",coding:{system:"urn:clinic",code:"zorbix"},i18n:{en:"the clinic symptom",th:"อาการเฉพาะ"},conditionI18n:{en:"the clinic symptom is present",th:"มีอาการเฉพาะ"}}}};
+ for(const [source,nominal] of [["Take 1 tablet when the patient has Zorbix",false],["Take 1 tablet as needed for Zorbix",true]] as const){
+  for(const v of views(parseSig(source,options))){
+   const m=importCanonicalCourse(v).stages[0].administrations[0];
+   if(nominal){expect(m.asNeeded).toBe(true);expect(m.syntax?.prn?.reasons?.[0]?.coding?.code).toBe("zorbix");}
+   else expect(m.predicate).toMatchObject({kind:"state",finding:{system:"urn:clinic",code:"zorbix"}});
+   for(const locale of ["en","th"] as const){
+    const label=formatSig(v,"long",{locale,realizationMode:"normalized"});
+    expect(label).toContain((nominal?options.symptomMap.zorbix.i18n:options.symptomMap.zorbix.conditionI18n)[locale]);
+    for(const x of views(parseSig(label,{...options,locale}))){
+      const cold=importCanonicalCourse(x).stages[0].administrations[0];expect(cold.amounts?.[0]?.quantity?.value).toBe(1);
+      expect(nominal?cold.syntax?.prn?.reasons?.[0]?.coding?.code:cold.predicate?.kind==="state"&&cold.predicate.finding?.code).toBe("zorbix");
+    }
+   }
   }
+ }
 });
 
 it.each(["qualification", "finding"] as const)(
