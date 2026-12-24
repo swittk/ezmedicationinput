@@ -1227,6 +1227,7 @@
     "sixty": 60,
     "ninety": 90
   },
+  "singularCourseUnitSpellings": ["min","minute","h","hour","d","day","wk","week","mo","month","a","year","นาที","ชั่วโมง","วัน","สัปดาห์","เดือน","ปี"],
   "courseInitialModifiers": [
     "first",
     "initial"
@@ -1994,7 +1995,8 @@
   "sleepEventAliases": [
     "bed",
     "bedtime",
-    "sleep"
+    "sleep",
+    "sleeping"
   ],
   "wakeEventAliases": [
     "wake",

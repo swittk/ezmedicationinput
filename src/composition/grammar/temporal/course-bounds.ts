@@ -1,3 +1,5 @@
+import {clinicalSourceRegion} from "../program/source-region";
+import {connectivePort} from "../program/markers";
 import {magnitude} from "../quantity/magnitude";
 import {measuredQuotient} from "../quantity-division/period-total";
 import {reviewOnlyLimits,reviewAdministrationMaximum} from "./unresolved-limit";
@@ -6,9 +8,10 @@ import {boundedPort,deriveUnary,deriveBinary,oneOf,literal,fromLeft,fromRight,sl
 import {is,isOneOf,type Port} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {Source} from "../action/terms";
-import {bareMeasure} from "../action/certified-ports";
+import {bareMeasure,lexicalMeasuredHead} from "../action/certified-ports";
+import {indicationOperator} from "../indication";
 import {punctuationPort} from "../program/terminal";
-import {COURSE_SPAN_LEAD_TOKENS,OCCURRENCE_COUNT_WORDS,SINGLE_OCCURRENCE_PHRASES,OCCURRENCE_CAP_PERIOD_PHRASES,FREQUENCY_ADVERB_UNITS_DATA,MAXIMUM_COUNT_LEAD_SEQUENCES,MAXIMUM_PERIOD_PREPOSITIONS,MAXIMUM_PERIOD_MODIFIERS,INSTRUCTION_NOMINAL_ARTICLES} from "../../../hpsg/lexical-classes";
+import {COURSE_INITIAL_MODIFIERS,EVENT_ARTICLE_TOKENS,COURSE_SPAN_LEAD_TOKENS,OCCURRENCE_COUNT_WORDS,SINGLE_OCCURRENCE_PHRASES,OCCURRENCE_CAP_PERIOD_PHRASES,FREQUENCY_ADVERB_UNITS_DATA,MAXIMUM_COUNT_LEAD_SEQUENCES,MAXIMUM_PERIOD_PREPOSITIONS,MAXIMUM_PERIOD_MODIFIERS,INSTRUCTION_NOMINAL_ARTICLES} from "../../../hpsg/lexical-classes";
 import {COUNT_MARKER_TOKENS,mapFrequencyAdverb} from "../../../hpsg/timing-lexicon";
 import vocab from "../../../hpsg/lexical-classes.json";
 import type {Token} from "../../../parser-state";
@@ -40,6 +43,17 @@ export const singlePhrases:readonly (readonly string[])[]=[...SINGLE_OCCURRENCE_
  ...THAI_PHRASES.filter(p=>p.canonical==="once").map(p=>[p.parts.join("")])];
 export const singleVisit=originalTimeWord<Record<never,never>,Source,readonly string[]>("bound.single-treatment",{},
  lexicalVocabulary(singlePhrases,r=>r,tokenText<Token>("lower")),{},(_r,s)=>s).port;
+// Original ordinal span qualifier: "first/initial" selects the leading
+// extent of the same course. It is neither Day 1 of a recurring calendar
+// nor a new stage. Only the actual For operator licenses implicit one unit.
+const initialForms:string[][]=[];
+for(const m of COURSE_INITIAL_MODIFIERS){initialForms.push([m]);for(const a of EVENT_ARTICLE_TOKENS)initialForms.push([a,m]);}
+const initialModifier=originalTimeWord<{},Source,readonly string[]>("bound.initial-modifier",{},
+ lexicalVocabulary(initialForms,r=>r,tokenText<Token>("canonical","lower")),{},(_r,s)=>s).port;
+const initialHead=boundedPort<{},Source>("bound.initial-course-operator",{});
+const followingTransition=boundedPort<{},undefined>("bound.following-sequence",{});
+const initialRightEdge=clinicalSourceRegion.withEnds(followingTransition,punctuationPort,lexicalMeasuredHead,indicationOperator).suffix;
+
 const headSource=originalTimeWord<{mode:Mode},Source,Header>("bound.original-operator",{mode:modes},
  lexicalVocabulary<Header,Token>(words,r=>r.words,tokenText<Token>("canonical","lower")),{mode:lexRead("row","mode")},(_row,s)=>s).port;
 // Formal scoped headings can name the same administration but do not by
@@ -96,7 +110,10 @@ function receipt(h:Source,quant:Quantity,s:HpsgScheduleFeature,argument:Partial<
 /** Both explicit and unmarked genuine course spans preserve the selected
  * time-unit quantity. A span, unlike a periodic interval, supplies no visits. */
 export function courseLength(t:TimeValue,governor?:Source):TimeValue{
- const m=t.magnitude!,n={n:m.value,high:m.high,unit:m.unit,source:m.source},first=governor??m.source;
+ return courseMagnitude(t.magnitude!,governor);
+}
+function courseMagnitude(m:NonNullable<TimeValue["magnitude"]>,governor?:Source):TimeValue{
+ const n={n:m.value,high:m.high,unit:m.unit,source:m.source},first=governor??m.source;
  return {...receipt(first,n,{duration:n.n,durationMax:n.high,durationUnit:m.unit},{role:R.Duration,...(governor?{relation:AdviceRelation.For}:{}),
   quantity:n.high===undefined?{value:n.n,unit:n.unit}:{range:{low:n.n,high:n.high},unit:n.unit}}),lexicalSource:through(first,m.source)};
 }
@@ -106,8 +123,9 @@ export function courseLength(t:TimeValue,governor?:Source):TimeValue{
  * own original denominator. All number/Unit/order evidence is deferred. */
 export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,
  unit:Port<{readonly original:true;basis:UnitBasis},{readonly unit:FhirPeriodUnit;readonly source:Source}>,
- duration:Port<DurationFacet,TimeValue>):GrammarFamily{
- return {lexicalPorts:[headSource,nounSource,perSource,rollingTerm,perWord,singleVisit],phraseRules:[
+ duration:Port<DurationFacet,TimeValue>,
+ originalUnit:Port<{original:true;basis:UnitBasis;interval:boolean;implicitSingle:boolean},{unit:FhirPeriodUnit;source:Source}>):GrammarFamily{
+ return {lexicalPorts:[headSource,nounSource,perSource,rollingTerm,perWord,singleVisit,initialModifier],phraseRules:[
   deriveUnary({id:"bound.stated-single-occurrence",input:singleVisit,out,assign:{kind:literal("count")},selectedInputs:"left",
    realize:(_f,t)=>receipt(t.value,{n:1,unit:"1",source:t.value},{count:1},{quantity:{value:1,unit:"1"}})}),
   deriveUnary({id:"bound.bare-operator",input:headSource,out:header,assign:{mode:fromLeft("mode")},selectedInputs:"left",realize:(_f,h)=>h.value}),
@@ -121,8 +139,17 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
    assign:{sort:literal("amount"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,v)=>({n:v.value.dose!.value??v.value.dose!.range!.low!,high:v.value.dose!.range?.high,unit:v.value.dose!.unit!,source:v.value.source})}),
   deriveBinary({id:"bound.operator-selects-quantity",left:header,right:q,out:bound,assign:{mode:fromLeft("mode"),sort:fromRight("sort"),precision:fromRight("precision")},
    selectedInputs:"both",realize:(f,h,n)=>({mode:f.mode,sort:f.sort,governor:h.value,q:n.value})}),
-  deriveBinary({id:"bound.course-span",left:header,right:duration,out:courseSpan,leftRequires:[is(slot(header,"mode"),"for")],
-   assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral")},selectedInputs:"both",realize:(_f,h,t)=>courseLength(t.value,h.value)}),
+  // A first-course extent closes at its actual end or at an original then
+  // transition. An open complement "of the month"/"after surgery" cannot
+  // become an order-relative treatment duration merely by dropping its anchor.
+  deriveUnary({id:"bound.following-sequence-boundary",input:connectivePort,out:followingTransition,requires:[is(slot(connectivePort,"kind"),"then")],
+   assign:{},selectedInputs:"none",realize:()=>undefined}),
+  deriveBinary({id:"bound.initial-course-governor",left:header,right:initialModifier,out:initialHead,leftRequires:[is(slot(header,"mode"),"for")],
+   assign:{},selectedInputs:"both",realize:(_f,h,m)=>through(h.value,m.value)}),
+  deriveBinary({id:"bound.initial-course-unit",left:initialHead,right:originalUnit,out:courseSpan,fromRegion:initialRightEdge,rightRequires:[is(slot(originalUnit,"implicitSingle"),true)],
+   assign:{precision:literal("point"),basis:fromRight("basis"),integral:literal("yes")},selectedInputs:"both",realize:(_f,h,u)=>courseMagnitude({value:1,unit:u.value.unit,source:u.value.source},h.value)}),
+  ...[{id:"bound.course-span",left:header,leftRequires:[is(slot(header,"mode"),"for")]},{id:"bound.initial-course-span",left:initialHead,fromRegion:initialRightEdge}].map(g=>
+    deriveBinary({...g,right:duration,out:courseSpan,assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral")},selectedInputs:"both",realize:(_f,h,t)=>courseLength(t.value,h.value)})),
   ordinaryCourseSpan(out),
   deriveUnary({id:"bound.whole-course-count",input:bound,out,requires:[isOneOf(slot(bound,"mode"),"total","for"),is(slot(bound,"sort"),"visits"),is(slot(bound,"precision"),"point")],
    assign:{kind:literal("count")},selectedInputs:"left",realize:(_f,v)=>{const {governor:h,q:n}=v.value;return receipt(h,n,{count:n.n},{quantity:{value:n.n,unit:"1"}});}}),

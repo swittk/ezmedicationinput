@@ -1,3 +1,4 @@
+import originalTimeLexicon from "../../../hpsg/lexical-classes.json";
 import {getMedicationLexerLocalePack} from "../../../lexer/locale";
 import {lexicalVocabulary,tokenText,declaredLexical} from "../../bounded";
 import type {Token} from "../../../parser-state";
@@ -73,11 +74,12 @@ const governors=(["clock","event","weekday"] as const).map(kind=>originalTimeWor
  wordTable([...governorWords[kind]],s=>s),{kind:lexConst(kind)},identity));
 const periodSource=originalTimeWord<Period,TimeValue,Annotation<"periodWord">>("time.lexical-period",{kind:period,precision},
  tokenReading("periodWord"),{kind:lexConst("period"),precision:lexRead("row","precision")},(v,s)=>time(s,interval(v.n,v.unit,v.high)));
-const units:{word:string;unit:FhirPeriodUnit;basis:UnitBasis;interval:boolean}[]=[];
-for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(word);if(unit)units.push({word,unit,interval:true,basis:unit===FhirPeriodUnit.Day||unit===FhirPeriodUnit.Week?"fixed-civil":unit===FhirPeriodUnit.Month||unit===FhirPeriodUnit.Year?"calendar":"elapsed"});}
-for(const [word,unit] of INSTRUCTION_DURATION_UNITS)if(unit===FhirPeriodUnit.Second)units.push({word,unit,interval:false,basis:"elapsed"});
-const unitSource=originalTimeWord<Single&{basis:UnitBasis;interval:boolean},PeriodValue,typeof units[number]>("time.unit-nominal",{original:yes,basis:unitBasis,interval:flag},wordTable(units,r=>r.word),
- {...single,basis:lexRead("row","basis"),interval:lexRead("row","interval")},(r,source)=>({unit:r.unit,source}));
+const singularUnits=new Set(originalTimeLexicon.singularCourseUnitSpellings);
+const units:{word:string;unit:FhirPeriodUnit;basis:UnitBasis;interval:boolean;implicitSingle:boolean}[]=[];
+for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(word);if(unit)units.push({word,unit,interval:true,implicitSingle:singularUnits.has(word),basis:unit===FhirPeriodUnit.Day||unit===FhirPeriodUnit.Week?"fixed-civil":unit===FhirPeriodUnit.Month||unit===FhirPeriodUnit.Year?"calendar":"elapsed"});}
+for(const [word,unit] of INSTRUCTION_DURATION_UNITS)if(unit===FhirPeriodUnit.Second)units.push({word,unit,interval:false,implicitSingle:false,basis:"elapsed"});
+const unitSource=originalTimeWord<Single&{basis:UnitBasis;interval:boolean;implicitSingle:boolean},PeriodValue,typeof units[number]>("time.unit-nominal",{original:yes,basis:unitBasis,interval:flag,implicitSingle:flag},wordTable(units,r=>r.word),
+ {...single,basis:lexRead("row","basis"),interval:lexRead("row","interval"),implicitSingle:lexRead("row","implicitSingle")},(r,source)=>({unit:r.unit,source}));
 const everySource=originalTimeWord<Single,SourceOf,string>("time.period-governor",{original:yes},wordTable([...EVERY_INTERVAL_TOKENS],s=>s),single,identity);
 // A denominator determiner ("a day", "per hour") needs its own
 // frequency numerator. It is not an independent recurring time.
@@ -132,7 +134,7 @@ function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
 }
 const simplePositions=boundedPort<TF,TimeValue>("time.original-local-expression",{kind:kinds});
 export const certifiedAbsoluteDates=localizedFamily(()=>absoluteDateGrammar(simplePositions),{byLocale:true,catalogKeys:[],using:o=>absoluteDateGrammar(simplePositions,o)});
-const bounds=courseBoundFamily(certifiedTimePort,unit,measuredDuration);
+const bounds=courseBoundFamily(certifiedTimePort,unit,measuredDuration,unitSource.port);
 export const certifiedTreatmentCycles=treatmentCycleFamily(courseBoundOperator,measuredDuration,periodPort,certifiedTimePort);
 export const certifiedWeeklyGrammar=weeklyFamily(certifiedTimePort,position,weekdaySource.port,unit,every,periodPort);
 export const certifiedMonthlyGrammar=monthlyFamily(certifiedTimePort,weekdaySource.port,every,governors[2].port);

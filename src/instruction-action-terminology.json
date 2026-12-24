@@ -2800,6 +2800,7 @@
       "i18n": {
         "th": "ใส่"
       },
+      "localeAliases": { "th": ["ใส่"] },
       "aliases": [
         "place",
         "placing",
