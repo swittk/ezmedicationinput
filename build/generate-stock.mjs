@@ -63,10 +63,19 @@ function generateSpellings(rows) {
     });
   }
   const fields=Array.from(shapes.keys(),s=>JSON.parse(s));
+  // Thousands of different spellings have exactly the same lossless token
+  // layout and offsets. Write each layout once, referenced by its lexical key.
+  const programs=[],ids=new Map(),byKey=Object.create(null);
+  for(const [id,program] of Object.entries(table)){
+    const signature=JSON.stringify(program);
+    let ref=ids.get(signature);
+    if(ref===undefined){ref=programs.length;ids.set(signature,ref);programs.push(program);}
+    byKey[id]=ref;
+  }
   for(const [id,tokens] of rows){
     const surface=JSON.parse(id)[2];
-    if(!isDeepStrictEqual(tokens,unpackSpelling(fields,table[id],surface))) throw Error("Lossy spelling "+id);
+    if(!isDeepStrictEqual(tokens,unpackSpelling(fields,programs[byKey[id]],surface))) throw Error("Lossy spelling "+id);
   }
   return 'import {compiledSpellingLexer} from "../src/lexer/compiled-spelling";\n' +
-    'export const lexInput=compiledSpellingLexer('+JSON.stringify(fields)+','+JSON.stringify(table)+');\n';
+    'export const lexInput=compiledSpellingLexer('+JSON.stringify(fields)+','+JSON.stringify(programs)+','+JSON.stringify(byKey)+');\n';
 }
