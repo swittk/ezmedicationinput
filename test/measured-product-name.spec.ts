@@ -127,3 +127,27 @@ it("keeps a clinic's label for a measured medication even when it uses the gener
       .toBe("ตวงสีฟ้า 3 เม็ด. จากนั้นกลืน.");
   }
 });
+
+it("keeps an original configured instrument's translated spelling without taking another stock noun", () => {
+ const term={role:AdviceArgumentRole.Material,code:"tool",display:"syringe",i18n:{th:"ไซริงค์"}};
+ const options={instructionConceptMap:{syringe:term,Fablephen:{role:AdviceArgumentRole.Theme,code:"drug",display:"Blue",i18n:{th:"สีฟ้า"}}}};
+ const all=(source:string,opts:ParseOptions)=>{const p=parseSig(source,opts);return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(v=>structuredClone(v))};
+ for(const v of all("Measure 5 mL of Fablephen with syringe and take by mouth PRN nausea.",options)){
+  for(const locale of ["en","th"]){
+   const label=formatSig(v,"long",{locale,realizationMode:"normalized"});
+   if(locale==="th")expect(label).toContain("ด้วยไซริงค์");
+   for(const cold of all(label,{...options,locale})){
+    const row=importCanonicalCourse(cold).stages.flatMap(s=>s.administrations).find(a=>a.amounts?.length)!;
+    expect(row.amounts?.[0].quantity).toMatchObject({value:5,unit:"mL"});
+    const measure=row.syntax?.instructionGraph?.actions.find(a=>a.predicate.lemma==="measure");
+    expect(measure?.args.map(a=>[a.role,a.coding?.code,a.relation])).toContainEqual(["theme","drug",undefined]);
+    expect(measure?.args.map(a=>[a.role,a.coding?.code,a.relation])).toContainEqual(["material","tool","with"]);
+    expect(nextDueDoses(cold,q)).toEqual([]);
+   }
+  }
+ }
+ const unrelated={instructionConceptMap:{newtool:term}},v=parseSig("ตวง 5 มิลลิลิตรด้วยไซริงค์",unrelated);
+ const args=v.meta.canonical.course!.stages.flatMap(s=>s.administrations).flatMap(r=>r.syntax?.instructionGraph?.actions??[]).flatMap(a=>a.args);
+ expect(args.some(a=>a.coding?.code==="61968008")).toBe(true);
+ expect(args.some(a=>a.coding?.code==="tool")).toBe(false);
+});

@@ -270,8 +270,15 @@ function conceptPostings(map: CustomConceptMap) {
       if (key) labels.set(key, !labels.has(key) || labels.get(key)?.input === input ? row : null);
     }
   }
-  for (const [label, row] of labels)
-    if (row && !index.exact.has(label) && !DEFAULT_BY_ALIAS.has(label)) index.add(label, row);
+  for (const [label, row] of labels) {
+    if (!row || index.exact.has(label)) continue;
+    const stock = DEFAULT_BY_ALIAS.get(label);
+    // A caller can replace a stock concept in both languages by declaring
+    // its actual stock key and that same stock noun's translated spelling.
+    // An unrelated caller label still cannot take another stock noun.
+    if (!stock || stock === DEFAULT_BY_ALIAS.get(normalizeConceptSurface(row.surface)))
+      index.add(label, row);
+  }
   customConceptPostings.set(map, index);
   return index;
 }
