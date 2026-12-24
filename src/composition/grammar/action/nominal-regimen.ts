@@ -65,7 +65,10 @@ export const nominalRegimens=[
  deriveUnary({id:"anatomy.nominal-prescription-target",input:anatomicalPhrase,out:place,requires:[is(slot(anatomicalPhrase,"anchored"),true),isOneOf(slot(anatomicalPhrase,"hint"),...SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR)],assign:{siteIdentity:fromLeft("siteIdentity"),ocularPermit:fromLeft("ocularPermit"),role:literal("route")},selectedInputs:"left",realize:(_f,n)=>{
    const {source,site}=n.value,code=site!.routeHint!;return {source,site,route:{code,text:ROUTE_TEXT[code],sourceRange:site!.range}};
  }}),
- deriveUnary({id:"anatomy.nominal-governed-target",input:anatomicalPhrase,out:place,requires:[is(slot(anatomicalPhrase,"anchored"),true),is(slot(anatomicalPhrase,"hint"),null)],
+ // An explicit visit licenses the measured noun, not its Site. A true
+ // original unrouted anatomical NP may therefore fill its target even
+ // without a preposition; it cannot close a prescription on its own.
+ deriveUnary({id:"anatomy.nominal-unrouted-target",input:anatomicalPhrase,out:place,requires:[is(slot(anatomicalPhrase,"hint"),null)],
   assign:{siteIdentity:fromLeft("siteIdentity"),ocularPermit:fromLeft("ocularPermit"),role:literal("target")},selectedInputs:"left",realize:(_f,n)=>({source:n.value.source,site:n.value.site})}),
  select(false),select(true),
  // Local slots stay on the noun until it closes. The same registered

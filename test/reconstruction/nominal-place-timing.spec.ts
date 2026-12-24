@@ -11,7 +11,7 @@ it.each([["1 drop OD to left eye","1290031003","54485002",1],["1 drop daily to l
    expect(a[0].amounts?.[0].quantity).toMatchObject({value:1,unit:"drop"});expect(a[0].route?.coding?.[0]?.code).toBe(route);
    expect(a[0].target?.coding?.[0]?.code).toBe(site);expect(a[0].schedule?.recurrence?.frequency).toBe(freq);expect(calculateTotalUnits({...days,dosage:w}).totalUnits).toBe(2*freq);}
  });
-it.each(["1 bottle once daily to hair","2 visits at noon to left eye","1 drop to skin","1 drop for 2 days to skin","maximum 1 drop to skin once daily"])("doesn't use a weak Site or nondose to create an administration: %s",text=>{
+it.each(["1 g clean skin","1 bottle clean skin BID","1 g skin for 2 days","1 bottle once daily to hair","2 visits at noon to left eye","1 drop to skin","1 drop for 2 days to skin","maximum 1 drop to skin once daily"])("doesn't use a weak Site or nondose to create an administration: %s",text=>{
  for(const w of wires(text))expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).some(r=>r.amounts?.length)).toBe(false);
 });
 
@@ -40,5 +40,16 @@ it("keeps a local indication, displaced maximum, and cadence on the original mea
  }
  for(const text of ["2 visits at noon as needed for pain","1 bottle as needed for pain","Mix 3 mL with water as needed for pain"]){
   expect(parseSig(text).meta.canonical.course!.stages.flatMap(s=>s.administrations).some(r=>r.amounts?.length)).toBe(false);
+ }
+});
+
+it("attaches an ungoverned anatomical noun only to an independently scheduled actual medication amount",()=>{
+ const source="1 g clean skin BID";
+ for(const w of wires(source))expect(importCanonicalCourse(w).stages[0].administrations[0].method?.coding?.length??0).toBe(0);
+ for(const w of cold(source)){
+  const row=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(x=>x.amounts?.length)!;
+  expect(row.target).toMatchObject({text:"clean skin",coding:[{code:"181469002"}]});
+  expect(row.amounts[0].quantity).toMatchObject({value:1,unit:"g"});expect(row.route?.coding?.length??0).toBe(0);
+  expect(calculateTotalUnits({...days,dosage:w}).totalUnits).toBe(4);
  }
 });
