@@ -10,7 +10,7 @@ export const findingLayout={known:oneOf(false,true),source:original()};
 export const clinicalFindingPort=boundedPort<FindingFacet,Finding>("finding.original",findingLayout);
 /** Finite predication and a bare clinical finding reach the same condition
  * consumer. Only the original nominal is an operand to state morphology. */
-export const predicatedFinding=boundedPort<FindingFacet,Finding>("finding.original-proposition",findingLayout);
+export const predicatedFinding=boundedPort<FindingFacet&{presence:boolean},Finding>("finding.original-proposition",{...findingLayout,presence:oneOf(false,true)});
 
 /** The guard selects a whole proposition, not a particular species of finding
  * nominal. Its finite state and measured observation are distinct producers. */

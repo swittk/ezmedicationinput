@@ -3585,7 +3585,7 @@
     "observationUnits": "(?:hours?|hrs?|h|days?|d|weeks?|wk|minutes?|mins?|min)",
     "stateMorphology": [
       {"registered":true,"direction":"before","gap":"required","variants":[
-        {"parts":[["","the patient","patient","you"],["has","have","having","is experiencing","are experiencing","experiencing","is","are","experience","experiences"],["","a","an"]]},
+        {"presence":true,"parts":[["","the patient","patient","you"],["has","have","having","is experiencing","are experiencing","experiencing","is","are","experience","experiences"],["","a","an"]]},
         {"parts":[["","the patient","patient","you"],["develop","develops"],["","a","an"]],"wording":{"en":[""," develops"],"th":["เกิด",""]}},
         {"parts":[["the patient","patient","you"],["feel","feels","get","gets"],["","a","an"]]},
         {"parts":[["there is","there are"],["","a","an"]]}
@@ -3601,7 +3601,7 @@
         {"parts":[["","the"],["","patient"],["has","have","is","experiences","develops"]]}
       ]},
       {"registered":false,"direction":"before","gap":"optional","variants":[
-        {"parts":[["มีอาการ","มี"]]}
+        {"presence":true,"parts":[["มีอาการ","มี"]]}
       ]}
     ],
     "measurementCopula": "\\s+(?:is|are)$",

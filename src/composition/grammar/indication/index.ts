@@ -14,27 +14,28 @@ import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromRight,lexRead,l
 import type {LexToken} from "../../../lexer/token-types";
 import {AS_NEEDED_LEAD_PHRASES,EMBEDDED_VERBAL_NEED,PRN_LEADS,SYMPTOM_ONSET_PREFIX_PATTERNS} from "../../../hpsg/lexical-classes";
 import {resolveActionRelationSurface,relationHasGrammarFeature} from "../../../relation-terminology";
-import {clinicalFindingPort,type Finding} from "../finding";
+import {clinicalFindingPort,predicatedFinding,type Finding} from "../finding";
 import {actionSlots} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import type {Indication} from "./meaning";
 import type {TextRange} from "../../../types";
 type Physical=ReturnType<typeof sourceOccurrence>;
-export type IndicationLead={kind:"plain"|"onset";standalone:boolean;conditional:boolean;range:TextRange};
+export type IndicationLead={kind:"plain"|"onset";standalone:boolean;conditional:boolean;finite:boolean;range:TextRange};
 const markKind=oneOf("plain","onset"),flag=oneOf(false,true),wordFields=tokenText<LexToken>("canonical","lower");
-const heads:{words:readonly string[];kind:IndicationLead["kind"];standalone:boolean;conditional:boolean}[]=[];
+const heads:{words:readonly string[];kind:IndicationLead["kind"];standalone:boolean;conditional:boolean;finite:boolean}[]=[];
 function head(words:readonly string[],kind:IndicationLead["kind"],standalone=false){
  const conditional=relationHasGrammarFeature(resolveActionRelationSurface(words[0]),"conditionalTail");
- heads.push({words,kind,standalone,conditional});
+ const finite=relationHasGrammarFeature(resolveActionRelationSurface(words[words.length-1]),"conditionalTail");
+ heads.push({words,kind,standalone,conditional,finite});
 }
 for(const w of PRN_LEADS)head([w],"plain",true);
 for(const phrase of AS_NEEDED_LEAD_PHRASES){const parts=phrase.split(" ");head(parts,"plain",parts[parts.length-1]==="needed");}
 for(const parts of SYMPTOM_ONSET_PREFIX_PATTERNS)head(parts,"onset");
 const table=lexicalVocabulary<typeof heads[number],LexToken>(heads,r=>r.words,wordFields);
-export const indicationLeadLayout={kind:markKind,standalone:flag,conditional:flag};
-export const indicationOperator=boundedPort<Pick<IndicationLead,"kind"|"standalone"|"conditional">,IndicationLead>("indication.licensing-head",indicationLeadLayout,
- declaredLexical<typeof table,Pick<IndicationLead,"kind"|"standalone"|"conditional">,Physical,IndicationLead>(table,
-  {kind:lexRead("row","kind"),standalone:lexRead("row","standalone"),conditional:lexRead("row","conditional")},
+export const indicationLeadLayout={kind:markKind,standalone:flag,conditional:flag,finite:flag};
+export const indicationOperator=boundedPort<Pick<IndicationLead,"kind"|"standalone"|"conditional"|"finite">,IndicationLead>("indication.licensing-head",indicationLeadLayout,
+ declaredLexical<typeof table,Pick<IndicationLead,"kind"|"standalone"|"conditional"|"finite">,Physical,IndicationLead>(table,
+  {kind:lexRead("row","kind"),standalone:lexRead("row","standalone"),conditional:lexRead("row","conditional"),finite:lexRead("row","finite")},
   {realize:({match,source})=>({...match.row,range:source.range})},{source:"occurrence"}));
 const marker=indicationOperator;
 const forTable=lexicalVocabulary<string,LexToken>(["for"],w=>[w],wordFields);
@@ -55,13 +56,24 @@ const phrase=deriveBinary({id:"indication.governed-reason",selectedInputs:"both"
 const verbalTable=lexicalVocabulary<string,LexToken>(Object.keys(EMBEDDED_VERBAL_NEED).map(k=>EMBEDDED_VERBAL_NEED[k as keyof typeof EMBEDDED_VERBAL_NEED]),s=>[s],tokenText<LexToken>("lower"));
 const verbalSuffix=boundedPort<{},Physical>("indication.medication-verb-suffix",{},declaredLexical(verbalTable,{},lexRead("source"),{source:"occurrence"}));
 const verbalNeed=boundedPort<{},Indication>("indication.verbal-local-need",{});
-const embedded=deriveBinary({id:"indication.verbal-finding",left:verbalSuffix,right:nominalFinding,out:verbalNeed,assign:{},selectedInputs:"both",
+// WHEN can introduce a present symptom or a genuinely observed threshold,
+// not an arbitrary numerical condition, an onset, or an unresolved clause.
+// Its argument is the same already-registered finding used in predication.
+const verbalSymptom=boundedPort<{},Finding>("indication.verbal-symptom",{});
+const verbalOperands=[
+ deriveUnary({id:"indication.present-symptom",input:predicatedFinding,out:verbalSymptom,requires:[is(slot(predicatedFinding,"presence"),true)],assign:{},selectedInputs:"left",realize:(_f,v)=>v.value}),
+ deriveUnary({id:"indication.nominal-verbal-symptom",input:nominalFinding,out:verbalSymptom,assign:{},selectedInputs:"left",realize:(_f,v)=>v.value})];
+// Overt NEED+WHEN/IF also selects the original finite present finding;
+// a plain nominal introducer (e.g. FOR) has no predicative complement.
+const markedFinite=deriveBinary({id:"indication.licensed-finite-reason",left:marker,right:predicatedFinding,out:markedFinding,
+ leftRequires:[is(slot(marker,"finite"),true)],rightRequires:[is(slot(predicatedFinding,"presence"),true)],assign:{},selectedInputs:"both",
+ realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},finding:r.value,...(l.value.conditional?{conditional:true as const}:{})})});
+const embedded=deriveBinary({id:"indication.verbal-finding",left:verbalSuffix,right:verbalSymptom,out:verbalNeed,assign:{},selectedInputs:"both",
  realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},finding:r.value})});
 const unsigned=is(slot(actionSlots,"use"),"medication"),open=is(slot(actionSlots,"selectedIndication"),false);
 const nondosing=[is(slot(actionSlots,"use"),"none"),is(slot(actionSlots,"guard"),"care"),is(slot(actionSlots,"selectedAmount"),false),open];
 function attachRight<I extends object>(p:Port<I,Indication>,id:string,verbal=false,care=false){return deriveBinary({id,left:actionSlots,right:p,out:actionSlots,selectedInputs:"both",
- leftRequires:verbal?[unsigned,open,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedSite"),false),
-   is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"explicitRoute"),false)]:care?nondosing:[unsigned,open],
+ leftRequires:care?nondosing:[unsigned,open],
  assign:{...forwardSlots(),selectedIndication:literal(true),...(verbal?{negative:literal("none")}:{})},
  realize:(_f,a,r)=>({...a.value,indication:r.value})});}
 // A comma may close a preposed modifier; it cannot make an indication
@@ -81,7 +93,7 @@ const baseIndication:GrammarFamily={lexicalPorts:[...observationGrammar.lexicalP
  deriveUnary({id:"indication.condition-supplies-need",input:measuredConditional,out:markedFinding,assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
  deriveBinary({id:"indication.need-selects-condition",left:marker,right:measuredConditional,out:markedFinding,leftRequires:[is(slot(marker,"standalone"),true)],assign:{},selectedInputs:"both",
    realize:(_f,m,c)=>({...c.value,range:{start:m.value.range.start,end:c.value.range.end}})}),
- neutral,bare,governed,phrase,embedded,...adjustIndication(markedFinding),...pairedOnset(markedFinding),...coordinatedReasons(markedFinding,completed),...local,
+ neutral,bare,governed,phrase,...verbalOperands,markedFinite,embedded,...adjustIndication(markedFinding),...pairedOnset(markedFinding),...coordinatedReasons(markedFinding,completed),...local,
  deriveUnary({id:"indication.single-reason",input:markedFinding,out:completed,assign:{before:literal(true)},selectedInputs:"left",realize:(_f,m)=>m.value}),
  deriveUnary({id:"indication.unqualified-need",selectedInputs:"left",input:marker,out:completed,requires:[is(slot(marker,"standalone"),true)],
   assign:{before:literal(true)},realize:(_f,m)=>({range:m.value.range})})

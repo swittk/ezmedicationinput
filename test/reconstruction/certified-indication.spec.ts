@@ -49,11 +49,18 @@ it("a positive verbal suffix may govern a symptom; fronted WHEN, explicit IF and
    expect(d.syntax?.prn?.reason?.coding?.code).toBe("22253000");
    expect(d.syntax?.instructionGraph?.actions.map(a=>a.predicate.lemma)).toEqual(["mix","drink"]);
   }
- for(const text of ["เมื่อเวียนศีรษะ กิน 1 เม็ดตอนเที่ยง","ถ้าเวียนศีรษะ กิน 1 เม็ดตอนเที่ยง","กิน 1 เม็ดเมื่อปวด"])
+ for(const text of ["เมื่อเวียนศีรษะ กิน 1 เม็ดตอนเที่ยง","ถ้าเวียนศีรษะ กิน 1 เม็ดตอนเที่ยง"])
   for(const w of views(text)){
    const d=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(x=>x.amounts?.length)!;
    expect(d?.predicate?.kind).toBe("state");expect(d.asNeeded).not.toBe(true);
   }
+ // Unmarked WHEN on a selected medication can also describe a condition;
+ // do not require one reading of ambiguous wording or lose the actual pain.
+ for(const w of views("กิน 1 เม็ดเมื่อปวด")){
+   const r=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(a=>a.amounts?.length)!;
+   expect(r.amounts?.[0]?.quantity.value).toBe(1);
+   expect(r.asNeeded?r.syntax?.prn?.reason?.coding?.code:JSON.stringify(r.predicate)).toContain("22253000");
+ }
  for(const w of views("ห้ามกิน 3 เม็ดเมื่อเวียนศีรษะ. กิน 1 เม็ดตอนเที่ยง")){
    const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
    const g=rows.map(r=>r.syntax?.instructionGraph).find(v=>v?.relations?.some(k=>k.kind==="if"))!;
@@ -84,5 +91,33 @@ it("does not distribute a signed symptom list onto a different positive dose in 
   const neg=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(a=>a.polarity==="negate");
   expect(neg?.args.some(a=>a.role==="manner"&&a.text.indexOf("fever")!==-1)).toBe(true);
   expect(calculateTotalUnits({dosage:w,from:epoch,orderedAt:epoch,timeZone:"UTC",eventClock:{NOON:"12:00"},durationValue:7,durationUnit:"d"}).totalUnits).toBe(7);
+ }
+});
+
+it("keeps a postverbal present symptom optional on the original quantified and timed medication across all detached labels",()=>{
+ for(const [text,n,hours,code] of [
+  ["รับประทานยา 1 เม็ด ทุก 6 ชั่วโมง เมื่อมีอาการปวด",1,6,"22253000"],
+  ["สูดยา 2 พัฟ ทุก 4 ชั่วโมงเมื่อหอบ",2,4,"267036007"],
+  ["รับประทานยา 1 เม็ด ทุก 6 ชั่วโมง เมื่อมีอาการปวด. กิน 2 แคปซูลตอนเที่ยง",1,6,"22253000"]
+ ] as const){
+   const raw=parseSig(text),sources=(p:typeof raw)=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)].map(w=>JSON.parse(JSON.stringify(w)));
+   for(const original of sources(raw)){
+     const course=importCanonicalCourse(original);
+     const wires=[original,...(["th","en"] as const).flatMap(locale=>sources(parseSig(formatSig(course,"long",{locale,realizationMode:"normalized"}),{locale})))];
+     for(const wire of wires){
+       const rows=importCanonicalCourse(wire).stages.flatMap(s=>s.administrations).filter(r=>r.amounts?.length);
+       const prn=rows.find(r=>r.asNeeded)!;
+       expect(prn?.amounts?.[0]?.quantity.value).toBe(n);
+       expect(prn.syntax?.prn?.reason?.coding?.code).toBe(code);expect(prn.predicate).toBeUndefined();
+       expect(prn.schedule?.recurrence?.period).toBe(hours);expect(prn.schedule?.recurrence?.periodUnit).toBe("h");
+       if(text.includes("แคปซูล")){const independent=rows.find(r=>!r.asNeeded)!;expect(independent?.amounts?.[0]?.quantity.value).toBe(2);expect(independent.predicate).toBeUndefined();}
+     }
+   }
+ }
+ for(const t of ["รับประทาน 1 เม็ด เมื่อเกิดอาการปวด","ถ้ามีอาการปวด กิน 1 เม็ดตอนเที่ยง"]){
+   for(const wire of views(t)){
+    const r=importCanonicalCourse(wire).stages.flatMap(s=>s.administrations).find(r=>r.amounts?.length)!;
+    expect(r.asNeeded).not.toBe(true);expect(r.predicate?.kind).toBe("state");
+   }
  }
 });
