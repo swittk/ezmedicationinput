@@ -25,6 +25,7 @@ export interface MedicationLocaleLexeme {
 /** Original words licensed by a language pack; numbered calendar, position and
  * interval relations are shared. Missing terminology grants no surface form. */
 /** Local nouns referring to one complete program, its repetitions, and whether the first one is included. */
+export interface RelativeCourseGovernor {readonly words:readonly string[];readonly kind:"initial"|"following"}
 export interface TreatmentCycleLexicon {
  /** An ordinary day ordinal requires an overt cycle frame. A named head
   * already supplies that domain; starting day is not a list of visits. */
@@ -61,6 +62,7 @@ export interface MedicationLexerLocalePack {
   relativeCivilDates?:RelativeCivilDateLexicon;
   readonly nonclinicalClosings?:readonly string[];
   treatmentCycle?:TreatmentCycleLexicon;
+  readonly relativeCourseGovernors?:readonly RelativeCourseGovernor[];
   readonly periodMultipliers?:readonly PeriodMultiplierTerm[];
   /** Original distributive-period words which may remain separate tokens in mixed-language text. */
   readonly distributivePeriodForms?:readonly (readonly string[])[];
@@ -128,6 +130,7 @@ function installLexer(pack:MedicationLexerLocalePack,replacing:boolean):void {
   LOCALE_PACKS.set(locale, { ...pack, locale, scriptBoundary,
     relativeCivilDates:"relativeCivilDates" in pack?pack.relativeCivilDates:previous?.relativeCivilDates,
     nonclinicalClosings:"nonclinicalClosings" in pack?pack.nonclinicalClosings:previous?.nonclinicalClosings,
+    relativeCourseGovernors:"relativeCourseGovernors" in pack?pack.relativeCourseGovernors:previous?.relativeCourseGovernors,
     treatmentCycle:"treatmentCycle" in pack?pack.treatmentCycle:previous?.treatmentCycle,
     distributivePeriodForms:"distributivePeriodForms" in pack?pack.distributivePeriodForms:previous?.distributivePeriodForms,
     periodMultipliers:"periodMultipliers" in pack?pack.periodMultipliers:previous?.periodMultipliers,
@@ -253,7 +256,7 @@ registerMedicationLexerLocalePack({
 });
 
 registerMedicationLexerLocalePack({
-  locale: "th",relativeCivilDates:stockRelativeDates,nonclinicalClosings:stockClosings,treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:lexicalSource.alternateEventCadences
+  locale: "th",relativeCourseGovernors:[{words:["ต่อ","อีก"],kind:"following"}],relativeCivilDates:stockRelativeDates,nonclinicalClosings:stockClosings,treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:lexicalSource.alternateEventCadences
     .filter(r=>lexicalSource.everyIntervalTokens.indexOf(r.parts[0])<0).map(r=>({words:r.parts,scope:"standalone",
       multiplier:r.period,position:{when:EventTiming[r.when as keyof typeof EventTiming],unit:r.periodUnit as FhirPeriodUnit}})),monthlyCalendar:{unitOrdinalMarker:originalUnitOrdinalMarkers,
     dayHeads:[["วัน","ที่"],["วันที่"]],monthFrames:[["ของ","ทุกเดือน"],["ทุกเดือน"],["ของ","แต่ละ","เดือน"]],

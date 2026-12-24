@@ -1,3 +1,4 @@
+import {selectedClinicalCondition} from "../directive-scope/eligibility";
 import {mannerInstruction} from "../manner/meaning";
 import {materialInstruction} from "../material/meaning";
 import {withSelectedIndication,therapeuticInstruction} from "../indication/meaning";
@@ -75,5 +76,6 @@ export function publishSelectedActionAdjuncts(member:CompositionMember,a:Clinica
     // the duration of treatment or the denominator of a freestanding rate.
     if(a.occurrenceTime&&administration)timed=realizeOwnedTime(timed,a.occurrenceTime,a.frame,"administration",
       {...timed.synsem.head.schedule,...a.occurrenceTime.schedule});
-    return withSelectedIndication(timed,a.indication);
+    const qualified=a.clinicalGuard&&administration?selectedClinicalCondition(timed,a.clinicalGuard):timed;
+    return withSelectedIndication(qualified,a.indication);
 }

@@ -27,3 +27,8 @@ export const occurrenceMeasure=boundedPort<{basis:UnitBasis},TimeValue>("time.oc
 
 /** The independently measured duration of a single administration, including its governor. */
 export const governedOccurrenceDuration=boundedPort<{basis:UnitBasis},TimeValue>("dimensional.occurrence-duration",{basis:unitBasis});
+
+/** An explicitly qualified initial/following course governor opens the
+ * prescription's own prospective extent, not a patient's observation. */
+export type RelativeCourseExtent="initial"|"following";
+export const originalCourseExtentHead=boundedPort<{},Source&{kind:RelativeCourseExtent}>("bound.initial-course-operator",{});

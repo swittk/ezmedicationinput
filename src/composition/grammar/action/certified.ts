@@ -1,3 +1,4 @@
+import {qualifiedAction} from "./slot-projection";
 import {identicalSlots} from "./slot-projection";
 import {distinctPresentations,otherMeasures,themeMeasures} from "../quantity/product-compatibility";
 import {factorOperator,countedScalar,scalarArguments,countedScalarRules} from "../quantity/daily-factors";
@@ -103,7 +104,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
       .map(([basis,carried])=>deriveUnary({id:
       (basis==="ordinary"?"action.complete-measured":basis==="rate"?"action.complete-flow":"action.complete-optional-measured")+(carried?"/admixture":""),input:actionSlots,out:primaryMeasured,
       requires:[basis==="rate"?isOneOf(slot(actionSlots,"use"),"medication","flow-dependent"):is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),...(carried?[is(slot(actionSlots,"carrierRuntime"),true)]:[]),...(basis==="rate"?[is(slot(actionSlots,"basis"),"rate")]:[carried?is(slot(actionSlots,"basis"),"carrier"):isOneOf(slot(actionSlots,"basis"),"ordinary","allocated"),(basis==="possible"?is(slot(actionSlots,"directiveMode"),"permission"):isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"))])],
-      assign:{...copySelectedAddress(fromLeft),basis:carried?literal("ordinary"):fromLeft("basis"),singularImmediate:fromLeft("singularImmediate"),kind:literal("measured"),qualified:basis==="ordinary"?fromLeft("selectedIndication"):literal(true),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
+      assign:{...copySelectedAddress(fromLeft),basis:carried?literal("ordinary"):fromLeft("basis"),singularImmediate:fromLeft("singularImmediate"),kind:literal("measured"),qualified:basis==="ordinary"?qualifiedAction:literal(true),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
       selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}))
   ]
 };}

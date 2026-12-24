@@ -33,6 +33,7 @@ export interface ClinicalAction {
   readonly procedureObject?:LocalNominal;
   readonly selectedMaterial?:{readonly operand:LocalNominal; readonly dietary:boolean};
   readonly indication?:Indication;
+  readonly clinicalGuard?:HpsgInstructionConditionDaughter;
   readonly followUpCondition?:HpsgInstructionConditionDaughter;
   readonly standingTime?:TimeValue;
   /** Immutable envelope of an already selected adjunct; no source is re-read to regain this Action. */

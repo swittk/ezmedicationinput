@@ -34,7 +34,7 @@ import {adjustmentHead,adjustmentRules} from "./regimen-adjustment";
 import {positivePhaseRules} from "./positive-phase";
 import {magnitude} from "../quantity/magnitude";
 import {objectEntries} from "../../../utils/object";
-import {courseBoundFamily,courseBoundOperator,singleVisit,singlePhrases} from "./course-bounds";
+import {packedCourseGovernors,courseBoundFamily,courseBoundOperator,singleVisit,singlePhrases} from "./course-bounds";
 import {openActionTimeRules} from "./open-action";
 import {temporalIntersection,type TimingAtom} from "./intersection";
 import {registeredTimeLists} from "./homogeneous";
@@ -238,6 +238,7 @@ const temporalBase:GrammarFamily={
  * The complete unit may include punctuation in the provider vocabulary. */
 
 function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:ParseOptions):GrammarFamily {
+ const extent=packedCourseGovernors(options?.locale?getMedicationLexerLocalePack(options.locale)?.relativeCourseGovernors:undefined);
  const events=eventGrammar(options),immediate=eventImmediacy(options),references=originalAdministrationReference(options),outcomes=courseOutcomeFamily(certifiedTimePort,options);
  // A definite anaphoric position has a real original bearer but no clock
  // yet. It is NOT a member of a clock list or an inferred daily frequency.
@@ -253,7 +254,7 @@ function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:Pars
  const continuation=deriveBinary({id:"time.continuing-referenced-position",left:source.port,right:continues.port,out:definitePositionReference,assign:{},
   selectedInputs:"both",realize:(_f,t,m)=>{const s=combined(t.value.lexicalSource!,m.value);return time(s,{timingReference:"previous",unresolvedClock:s.range});}});
  const ordinary=deriveUnary({id:"time.definite-position-role",input:definitePositionReference,out:standingTime,assign:roleEquations(k=>literal(k==="position")),selectedInputs:"left",realize:(_f,t)=>t.value});
- const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...events.lexicalPorts,...immediate.lexicalPorts,...outcomes.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts,source.port,continues.port],phraseRules:[...temporalBase.phraseRules,...events.phraseRules,...immediate.phraseRules,...outcomes.phraseRules,...gloss.phraseRules,...unresolvedPhaseReview(gloss.reviewLead),...references.phraseRules,asPosition,continuation,ordinary]};
+ const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...extent.lexicalPorts,...temporalBase.lexicalPorts,...events.lexicalPorts,...immediate.lexicalPorts,...outcomes.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts,source.port,continues.port],phraseRules:[...extent.phraseRules,...temporalBase.phraseRules,...events.phraseRules,...immediate.phraseRules,...outcomes.phraseRules,...gloss.phraseRules,...unresolvedPhaseReview(gloss.reviewLead),...references.phraseRules,asPosition,continuation,ordinary]};
  if(!rows.length)return base;
  // A period can finish an abbreviation AND end a clause. Keep the
  // complete registered unit, and its nucleus only with that very same

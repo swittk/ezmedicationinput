@@ -64,7 +64,7 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
  lexicalPorts:[heading,pair,firstPair,...laterality.lexicalPorts,...budget.lexicalPorts],
  phraseRules:[...laterality.phraseRules,...budget.phraseRules,...originalFormOnsets(options?.locale??"en"),
   deriveUnary({id:"action.independently-positioned-command",input:actionSlots,out:positionedAmount,
-   requires:[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"position"),true)],
+   requires:[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"selectedGuard"),false),is(slot(actionSlots,"position"),true)],
    assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}),
   deriveUnary({id:"coordinate.independent-visit-operand",input:positionedAmount,out:operand,
    assign:{allMeasured:literal(true),next:literal("position")},selectedInputs:"left",realize:(_f,m)=>base(selectedMember(m))}),

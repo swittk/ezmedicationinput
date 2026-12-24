@@ -28,5 +28,5 @@ export const originalFormOnsets=(locale:string)=>{
  * form. Its ordinary Time and Route may be present; restrictions, named
  * products and separately selected anatomy are not default referents. */
 export const suppliesOriginalDoseForm=[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),
- is(slot(actionSlots,"selectedSite"),false),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"medicationTheme"),"empty"),
+ is(slot(actionSlots,"selectedSite"),false),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"selectedGuard"),false),is(slot(actionSlots,"medicationTheme"),"empty"),
  isOneOf(slot(actionSlots,"prescribedUnit"),...medicationPresentationUnits)];

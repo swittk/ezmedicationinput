@@ -1,4 +1,4 @@
-import {originalDuration,durationLayout} from "./period-port";
+import {originalDuration,durationLayout,originalCourseExtentHead as initialHead,type RelativeCourseExtent as RelativeExtent} from "./period-port";
 import {forwardSlots} from "../action/slot-projection";
 import {discharge} from "../action/discharge";
 import {actionSlots,openActionSlots} from "../action/certified-ports";
@@ -51,13 +51,19 @@ export const singleVisit=originalTimeWord<Record<never,never>,Source,readonly st
 // Original ordinal span qualifier: "first/initial" selects the leading
 // extent of the same course. It is neither Day 1 of a recurring calendar
 // nor a new stage. Only the actual For operator licenses implicit one unit.
-type RelativeExtent="initial"|"following";
 const relativeForms:Array<{parts:string[];kind:RelativeExtent}>=[];
 for(const [kind,modifiers] of [["initial",COURSE_INITIAL_MODIFIERS],["following",COURSE_CONTINUATION_MODIFIERS]] as const)
  for(const m of modifiers){relativeForms.push({kind,parts:[m]});for(const a of EVENT_ARTICLE_TOKENS)relativeForms.push({kind,parts:[a,m]});}
 const initialModifier=originalTimeWord<{},Source&{kind:RelativeExtent},typeof relativeForms[number]>("bound.initial-modifier",{},
  lexicalVocabulary(relativeForms,r=>r.parts,tokenText<Token>("canonical","lower")),{},(r,s)=>({...s,kind:r.kind})).port;
-const initialHead=boundedPort<{},Source&{kind:RelativeExtent}>("bound.initial-course-operator",{});
+/** A pack may express the complete prospective governor as a lexical unit.
+ * Its temporal valence is exactly that of the compositional For+modifier. */
+export function packedCourseGovernors(rows:readonly import("../../../lexer/locale").RelativeCourseGovernor[]=[]):GrammarFamily{
+ if(!rows.length)return {lexicalPorts:[],phraseRules:[]};
+ const src=originalTimeWord<{},Source&{kind:RelativeExtent},typeof rows[number]>("bound.original-relative-course-head",{},
+  lexicalVocabulary(rows,r=>r.words,tokenText<Token>("lower")),{},(r,s)=>({...s,kind:r.kind})).port;
+ return {lexicalPorts:[src],phraseRules:[deriveUnary({id:"bound.lexical-course-governor",input:src,out:initialHead,assign:{},selectedInputs:"left",realize:(_f,h)=>h.value})]};
+}
 function qualifiedExtent(kind:RelativeExtent,t:TimeValue):TimeValue{
  if(kind!=="following")return t;
  return {...t,daughters:t.daughters?.map(d=>({...d,courseOrigin:{kind:"duration" as const,relation:AdviceRelation.For,sourceRange:d.sourceRange,followsCourse:true as const}}))};

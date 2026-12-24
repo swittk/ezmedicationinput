@@ -1,5 +1,6 @@
 import {keyParts,type CompositionMember} from "../../domain";
-import type {MedicationCondition,TextRange} from "../../../types";
+import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
+import {AdviceRelation,type MedicationCondition,type TextRange} from "../../../types";
 /** Project the already selected positive prescription's clinical predicate.
  * This is not a search for a suitable recipient, and never creates a dose. */
 function sameState(a:MedicationCondition,b:MedicationCondition){
@@ -28,4 +29,11 @@ export function withBoundWithholding(restricted:CompositionMember,warning:Compos
      instructionDirectives:[...mv.instructionDirectives??[],...v.instructionDirectives!],
      instructionWithholding:[...mv.instructionWithholding??[],...v.instructionWithholding!]},
     cont:{...syn.cont,scopedAdministrations:[...syn.cont.scopedAdministrations??[],{...scope,condition:{...scope.condition,boundWithholdingActions:[frame]}}]}}};
+}
+
+/** The registered conditional operator, not its underlying comparison alone,
+ * controls the medication's eligibility. Both existing envelopes use it. */
+export function selectedClinicalCondition(m:CompositionMember,g:HpsgInstructionConditionDaughter){
+ const p=g.clinicalCondition!,range={start:g.sourceStart,end:g.sourceEnd},out=withClinicalPredicate(m,g.relation===AdviceRelation.Unless?{kind:"not",condition:p}:p,range);
+ return {...out,sourceRange:{start:Math.min(m.sourceRange.start,range.start),end:Math.max(m.sourceRange.end,range.end)}};
 }

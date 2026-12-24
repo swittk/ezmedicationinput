@@ -60,7 +60,7 @@ function remainder(ref:Source,given:ReadonlySet<FhirDayOfWeek>,antecedents:TimeV
 }
 const suffix=overtCommandRegion.suffix;
 const eligibleHeading=[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),
- is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"calendar"),false),is(slot(actionSlots,"exclusion"),false)];
+ is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"selectedGuard"),false),is(slot(actionSlots,"calendar"),false),is(slot(actionSlots,"exclusion"),false)];
 export const contrastRules=[
  deriveUnary({id:"calendar.open-reference-introduction",input:otherDays,out:contrastiveLead,assign:{},selectedInputs:"left",
   realize:(_f,d)=>({ref:d.value,tokens:{start:d.start,end:d.end},marker:{kind:"boundary" as const,sourceRange:d.value.range,key:[d.value.first]}})}),
@@ -92,7 +92,7 @@ export const contrastRules=[
  // daughters. No selected program or lexical history is searched.
  deriveBinary({id:"calendar.antecedent-other-days",left:namedWeekDomain,right:linked,out:partition,fromRegion:suffix,assign:{cadence:fromLeft("cadence"),needsForm:fromRight("needsForm")},selectedInputs:"both",realize:(_f,d,r)=>({...r.value,days:d.value,dayEnd:d.end})}),
  ...[false,true].map(elided=>deriveBinary({id:"calendar.bind-contrasted-prescriptions"+(elided?"/elided-form":""),left:actionSlots,right:partition,out:positiveLocalTerm,fromRegion:clinicalSourceRegion.through,
-  rightRequires:[is(slot(partition,"needsForm"),elided)],leftRequires:[...(elided?suppliesOriginalDoseForm:completedOrdinaryAmount),isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"calendar"),false),is(slot(actionSlots,"exclusion"),false)],
+  rightRequires:[is(slot(partition,"needsForm"),elided)],leftRequires:[...(elided?suppliesOriginalDoseForm:completedOrdinaryAmount),isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"selectedGuard"),false),is(slot(actionSlots,"calendar"),false),is(slot(actionSlots,"exclusion"),false)],
   excludes:{left:{cadence:true},right:{cadence:true}},
   assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,l,r)=>{
    let part=r.value;

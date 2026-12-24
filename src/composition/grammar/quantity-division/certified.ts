@@ -1,3 +1,4 @@
+import {qualifiedAction} from "../action/slot-projection";
 import {compact,periodTotalGrammar} from "./period-total";
 import {boundedPort,deriveBinary,deriveUnary,fromLeft,slot,literal} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
@@ -64,7 +65,7 @@ export const certifiedDivisionGrammar:GrammarFamily={
    // The selected count without a period stays on its own measured Action.
    // Neither the unpartitioned amount nor this count defines a visit.
    deriveBinary({id:"quantity.undated-divisor",left:actionSlots,right:divisor,out:done,
-     leftRequires:[...completedOrdinaryAmount,is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"selectedIndication"),false)],
+     leftRequires:[...completedOrdinaryAmount,is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"selectedGuard"),false)],
      assign:{},selectedInputs:"both",realize:(_f,a,d)=>finish(publishActionMember(a.value),d.value)}),
    deriveBinary({id:"quantity.unresolved-total-divisor",left:actionSlots,right:divisor,out:done,rightRequires:[is(slot(divisor,"precision"),"range")],
      leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),isOneOf(slot(actionSlots,"basis"),"periodTotal","unallocatedTotal")],
@@ -73,7 +74,7 @@ export const certifiedDivisionGrammar:GrammarFamily={
    // not a pump flow and not a second division of an already allocated dose.
    deriveUnary({id:"quantity.one-per-original-period",input:actionSlots,out:measuredMemberPort,
      requires:[is(slot(actionSlots,"use"),"medication"),isOneOf(slot(actionSlots,"durationValence"),"none","contact"),is(slot(actionSlots,"basis"),"periodTotal"),is(slot(actionSlots,"selectedTime"),false)],
-     assign:{...copySelectedAddress(fromLeft),basis:literal("allocated"),singularImmediate:literal(false),kind:literal("measured"),qualified:fromLeft("selectedIndication"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
+     assign:{...copySelectedAddress(fromLeft),basis:literal("allocated"),singularImmediate:literal(false),kind:literal("measured"),qualified:qualifiedAction,timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
      selectedInputs:"left",realize:(_f,h)=>{const a=h.value,d=a.amount as PeriodDose,t=d.periodTotal!,n=t.numerator,den=t.denominators.find(x=>x.dimension==="time")!,source=a.selectedQuantity!.source;
        const schedule={frequency:1,period:den.value,periodUnit:den.unit as FhirPeriodUnit};
        const amount:PeriodDose={...d,divisionInstruction:undefined,periodTotal:undefined,...("value" in n?{value:n.value}:{range:n.range})};

@@ -117,7 +117,7 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
         ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}};
     }},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
   const finite=finiteFindingGrammar(language,catalog?.locale??"en");
-  const m=measuredPredicates(language,catalog?.locale??"en");
+  const m=measuredPredicates(language,catalog?.locale??"en",findingPort);
   return {statePorts:[...finite.lexicalPorts,...m.lexicalPorts],conditionRules:[...m.phraseRules,...finite.phraseRules,...registeredConditionRules(conditionLeadPort,findingPort,consequentPort)],findingPort,vocabulary,conditionLeadPort,consequentPort};
 }
 export const stockConditionVocabulary=registeredConditionVocabulary();

@@ -1,3 +1,4 @@
+import {qualifiedAction} from "../action/slot-projection";
 import {openActionSlots} from "../action/certified-ports";
 import {localPreparation,processSteps,preparationInstructions,type Processed} from "./process";
 import {supplierKinds} from "./valence";
@@ -25,7 +26,7 @@ const patientLayout={negative:negativeLicense,qualified:flag,singularImmediate:f
 const recipient=boundedPort<Patient,ClinicalAction>("product.open-recipient",patientLayout);
 const scopedPatient=boundedPort<Patient,ClinicalAction>("product.selected-final-patient",patientLayout);
 const patientRequirements=[is(slot(actionSlots,"productSlot"),"receive"),is(slot(actionSlots,"selectedAmount"),false)];
-const patientFields={negative:fromLeft("negative"),qualified:fromLeft("selectedIndication"),singularImmediate:fromLeft("singularImmediate")};
+const patientFields={negative:fromLeft("negative"),qualified:qualifiedAction,singularImmediate:fromLeft("singularImmediate")};
 function discharge(id:string,right:typeof recipient,open:boolean){return deriveBinary({id,left:linked,right,out:measuredMemberPort,
   assign:{methodIdentity:literal(null),prescribedUnit:literal(null),prescribedSite:literal(null),basis:literal("ordinary"),singularImmediate:fromRight("singularImmediate"),kind:literal("measured"),qualified:fromRight("qualified"),timeAuthority:literal(open?"postposed-action":"open-action"),before:literal(false),after:literal(true),negative:fromRight("negative")},
   selectedInputs:"both",realize:(_f,p,b)=>({...realizeProductRecipient(p.value,b.value),exteriorAction:{action:b.value,publish:(refined:ClinicalAction)=>realizeProductRecipient(p.value,refined)}})});}

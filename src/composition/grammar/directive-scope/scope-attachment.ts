@@ -7,7 +7,9 @@ import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRig
 import {is,isOneOf,type Port} from "../../kernel";
 import {keyParts,type CompositionMember,type CompositionProgram} from "../../domain";
 import {publishMember,publishMeasuredMember,completeCourse,type MemberRequirements} from "../program/completion";
-import {withClinicalPredicate} from "./eligibility";
+import {openActionSlots} from "../action/certified-ports";
+import {forwardSlots} from "../action/slot-projection";
+import {selectedClinicalCondition,withClinicalPredicate} from "./eligibility";
 import {withInstructionGuard} from "./publication";
 import {guardPort} from "./condition";
 import {clinicalSourceRegion as region} from "../program/source-region";
@@ -28,10 +30,7 @@ export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role,reading
   return deriveUnary({id:"directive-scope.offer/"+p.id,input:p,out:subject,assign:{role:literal(role)},selectedInputs:"left",realize:(_f,x)=>reading?reading(x.value):x.value});
 }
 export function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role,fronted=false):Governed {
-  const range={start:g.sourceStart,end:g.sourceEnd};
-  const p=g.clinicalCondition!;
-  const result=role!=="instruction" && role!=="dose-reference" && role!=="subset-reference"?withClinicalPredicate(m,
-    g.relation===AdviceRelation.Unless?{kind:"not",condition:p}:p,range):withInstructionGuard(m,g);
+  const result=role!=="instruction" && role!=="dose-reference" && role!=="subset-reference"?selectedClinicalCondition(m,g):withInstructionGuard(m,g);
   return {...result,...(fronted&&role==="medication"&&m.administration?.owner?{frontedMedicationGuard:g}:{}),governingGuard:g,key:[...keyParts(result.key),g],sourceRange:{
     start:Math.min(m.sourceRange.start,g.sourceStart),end:Math.max(m.sourceRange.end,g.sourceEnd)}};
 }
@@ -69,6 +68,12 @@ export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRa
    assign:{overt:literal(false),clinical:fromLeft("clinical")},realize:(_f,g)=>g.value}),
  deriveBinary({id:"directive-scope.overt-consequent",selectedInputs:"both",left:lead,right:consequentPort,out:lead,
    leftRequires:[is(slot(lead,"overt"),false)],assign:{overt:literal(true),clinical:fromLeft("clinical")},realize:(_f,g,m)=>({...g.value,consequentMarker:{kind:AdviceRelation.Then,sourceRange:m.value.range}})}),
+ // A measured positive predicate can still receive orthogonal arguments.
+ // Mark its genuine guard here, before projection; a final signed directive,
+ // an unmeasured procedure or an independent next prescription is not this owner.
+ deriveBinary({id:"directive-scope.select-open-clinical-qualifier",left:openActionSlots,right:receivableGuard,out:openActionSlots,
+  leftRequires:[is(slot(openActionSlots,"use"),"medication"),is(slot(openActionSlots,"selectedAmount"),true),is(slot(openActionSlots,"selectedGuard"),false)],rightRequires:[is(slot(receivableGuard,"clinical"),true)],
+  assign:{...forwardSlots(),selectedGuard:literal(true),negative:literal("none")},selectedInputs:"both",realize:(_f,a,g)=>({...a.value,clinicalGuard:g.value})}),
  deriveUnary({id:"directive-scope.single-consequent",input:subject,out:scopedSubject,assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,m)=>m.value}),
  ...coordinatedConsequents(subject,scopedSubject),
  // A postposed clinical adjunct did not fill the preposed valence. The

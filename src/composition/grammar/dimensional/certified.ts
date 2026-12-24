@@ -1,3 +1,4 @@
+import {qualifiedAction} from "../action/slot-projection";
 import {occurrenceMeasure,governedOccurrenceDuration as runtime} from "../temporal/period-port";
 import {compact,measuredQuotient,periodQuantity,type PeriodTotal} from "../quantity-division/period-total";
 import {measuredUnitDimensions} from "../../../utils/units";
@@ -118,7 +119,7 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
    rightRequires:[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"point")],assign:{},selectedInputs:"right",realize:(_f,_l,v)=>v.value}),
  deriveBinary({id:"dimensional.select-labelled-vehicle",left:actionSlots,right:labelledCarrier,out:done,
    leftRequires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"carrierRuntime"),true),is(slot(actionSlots,"basis"),"ordinary")],
-   assign:{qualified:fromLeft("selectedIndication")},selectedInputs:"both",realize:(_f,h,v)=>{
+   assign:{qualified:qualifiedAction},selectedInputs:"both",realize:(_f,h,v)=>{
     const a=h.value,volume=v.value,original=a.selectedQuantity!,point=a.amount!.clinicalQuantity?.administrationDuration;
     const member=publishActionMember({...a,amount:{...a.amount!,clinicalQuantity:infusate({drug:original,volume},point)}});
     return {...member,key:[...keyParts(member.key),volume.source.first,volume.source.last],sourceRange:{start:member.sourceRange.start,end:volume.source.range.end}};
@@ -137,7 +138,7 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
  deriveUnary({id:"quantity.stated-period-amount",input:labelledQuotient,out:quantifiedNominal,assign:statedAmount,selectedInputs:"left",realize:(_f,q)=>q.value}),
  deriveUnary({id:"dimensional.stated-period-flow",input:labelledQuotient,out:calendarFlow,assign:{},selectedInputs:"left",realize:(_f,q)=>asFlow(q.value)}),
  deriveBinary({id:"dimensional.select-directed-rate",left:actionSlots,right:appendRate,out:done,rightRequires:[is(slot(appendRate,"dimension"),"volume")],
-   leftRequires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"carrierRuntime"),true),is(slot(actionSlots,"basis"),"ordinary")],assign:{qualified:fromLeft("selectedIndication")},selectedInputs:"both",realize:(_f,a,r)=>attachLabel(a.value,r.value)}),
+   leftRequires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"carrierRuntime"),true),is(slot(actionSlots,"basis"),"ordinary")],assign:{qualified:qualifiedAction},selectedInputs:"both",realize:(_f,a,r)=>attachLabel(a.value,r.value)}),
  deriveBinary({id:"dimensional.runtime",left:overWord,right:occurrenceMeasure,out:runtime,
    assign:{basis:fromRight("basis")},selectedInputs:"both",realize:(_f,g,d)=>({...d.value,range:{start:g.value.range.start,end:d.value.range.end},origins:[g.value.first,...d.value.origins]})}),
  // A neutral medicinal support verb can carry an explicitly elapsed

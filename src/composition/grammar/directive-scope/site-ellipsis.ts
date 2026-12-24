@@ -1,3 +1,4 @@
+import {qualifiedAction} from "../action/slot-projection";
 import {AdviceForce,AdvicePolarity,type AdviceFrame} from "../../../types";
 import {DIRECTIVES_BY_FIRST} from "../../../hpsg/lexical-classes";
 import type {Token} from "../../../parser-state";
@@ -40,7 +41,7 @@ export const negativeSiteEllipsis:GrammarFamily={lexicalPorts:[negativeLocativeM
  deriveUnary({id:"directive-scope.site-list",input:punctuationPort,out:link,requires:[is(slot(punctuationPort,"kind"),"comma")],assign:{},selectedInputs:"left",realize:(_f,o):ControlMarker=>({kind:"and",listDelimiter:true,sourceRange:{start:o.value.sourceStart,end:o.value.sourceEnd},key:[o.value]})}),
  ...([true,false] as const).map(measured=>deriveBinary({id:measured?"directive-scope.retain-applied-predicate":"directive-scope.retain-unquantified-site",left:actionSlots,right:link,out:marked,fromRegion:clinicalSourceRegion.prefix,
   leftRequires:[...originalMedicationSite,...(measured?completedOrdinaryAmount:[is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"guard"),"none")])],
-  assign:{measured:literal(measured),timed:fromLeft("selectedTime"),qualified:fromLeft("selectedIndication")},selectedInputs:"both",realize:(_f,a,c)=>({action:a.value,link:c.value,span:{start:a.start,end:a.end}})})),
+  assign:{measured:literal(measured),timed:fromLeft("selectedTime"),qualified:qualifiedAction},selectedInputs:"both",realize:(_f,a,c)=>({action:a.value,link:c.value,span:{start:a.start,end:a.end}})})),
  deriveBinary({id:"directive-scope.excluded-locative",left:negativeLocativeMarker,right:governedAnatomicalSite,out:loc,assign:{},selectedInputs:"both",
   realize:(_f,m,n)=>({marker:m.value,site:n.value})}),
  deriveUnary({id:"directive-scope.simple-locative-exclusion",input:loc,out:complement,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),

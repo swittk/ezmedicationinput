@@ -1,5 +1,5 @@
 import {roleEquations} from "../temporal/role-layout";
-import {fromLeft,fromRight,literal} from "../../bounded";
+import {fromLeft,fromRight,literal,eitherFlag} from "../../bounded";
 import {headLayout,openHeadLayout,actionLayout} from "./certified-ports";
 /** Identity equations come from the one installed live layout. A new
  * independent argument refines its own field; no old selector must learn
@@ -17,8 +17,12 @@ export const forwardSlots=(from=fromLeft)=>({...preserve(actionLayout,from),
 
 /** Fresh Action occurrences start with the same unsatisfied arguments,
  * whether the predicate itself was lexical or already selected a finding. */
-export const freshActionSlots=(source=fromLeft)=>({...forwardOpenHead(source),sharedPositions:literal(false),prescribedUnit:literal(null),prescribedSite:literal(null),...roleEquations(()=>literal(false)),directiveMode:literal("plain"),selectedOccurrenceWord:literal(false),temporalFringe:literal(false),selectedRuntime:literal(false),singularImmediate:literal(false),ocularPermit:literal(true),selectedPurpose:literal(false),selectedManner:literal(false),selectedActivity:literal(false),medicationTheme:literal("empty"),selectedMaterial:literal(false),selectedIndication:literal(false),selectedTime:literal(false),targetCountEligible:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")});
+export const freshActionSlots=(source=fromLeft)=>({...forwardOpenHead(source),sharedPositions:literal(false),prescribedUnit:literal(null),prescribedSite:literal(null),...roleEquations(()=>literal(false)),directiveMode:literal("plain"),selectedOccurrenceWord:literal(false),temporalFringe:literal(false),selectedRuntime:literal(false),singularImmediate:literal(false),ocularPermit:literal(true),selectedPurpose:literal(false),selectedManner:literal(false),selectedActivity:literal(false),medicationTheme:literal("empty"),selectedMaterial:literal(false),selectedGuard:literal(false),selectedIndication:literal(false),selectedTime:literal(false),targetCountEligible:literal(false),selectedSite:literal(false),selectedAmount:literal(false),explicitRoute:literal(false),basis:literal("none")});
 
 export const openValenceSlots=(source=fromLeft)=>({...freshActionSlots(source),directiveMode:source("directiveMode")});
 
 export const identicalSlots=(from=fromLeft)=>preserve(actionLayout,from);
+
+/** An original clinical guard and an explicit indication are independent
+ * valences; either prevents an unconditional downstream dose reference. */
+export const qualifiedAction=eitherFlag(0,"selectedGuard","selectedIndication");

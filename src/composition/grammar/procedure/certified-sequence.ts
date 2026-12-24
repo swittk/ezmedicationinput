@@ -1,3 +1,4 @@
+import {qualifiedAction} from "../action/slot-projection";
 import {standingTime} from "../temporal/intersection";
 import {realizeOwnedTime} from "../temporal/owned-time";
 import {occurrenceSource} from "../../domain";
@@ -78,7 +79,7 @@ export const finiteCareSequence:GrammarFamily={lexicalPorts:[],phraseRules:[
   realize:(_f,op,h)=>({care:selectedMember({start:h.start,end:h.end,value:publishActionMember(initialAction(h.value),"instruction-only")}),op:op.value,span:{start:op.start,end:op.end}})}),
  deriveBinary({id:"procedure.close-measured-disposition",left:actionSlots,right:finalDisposition,out:disposed,
   leftRequires:[is(slot(actionSlots,"durationValence"),"contact"),is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"basis"),"ordinary"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"directiveMode"),"plain")],
-  assign:{...copySelectedAddress(fromLeft),qualified:fromLeft("selectedIndication"),negative:fromLeft("negative")},
+  assign:{...copySelectedAddress(fromLeft),qualified:qualifiedAction,negative:fromLeft("negative")},
   selectedInputs:"both",realize:(_f,a,t)=>{const {care,op,span}=t.value;return result(selectedMember({start:a.start,end:a.end,value:publishActionMember(a.value)}),care,op,span,false).members[0];}}),
 
  // A bare time of day or local conditional can belong to Spit. Only an

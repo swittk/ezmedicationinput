@@ -23,6 +23,7 @@ export interface DeclaredMedicationLexicon {
  readonly clockSuffixSequences?:readonly (readonly string[])[];
  readonly monthlyCalendar?:MonthlyCalendarLexicon;
  readonly treatmentCycle?:TreatmentCycleLexicon;
+ readonly relativeCourseGovernors?:MedicationLexerLocalePack["relativeCourseGovernors"];
  readonly periodMultipliers?:readonly PeriodMultiplierTerm[];
  /** The caller may explicitly override this civil numeric ordering per parse. */
  readonly dateOrder?:import("../types").MedicationDateOrder;
@@ -51,7 +52,7 @@ export function declaredLocaleLexer(locale:string,declaration:DeclaredMedication
  const dateLexicon={months:declaration.months,governors:declaration.dateGovernors,namedLayouts:declaration.namedDateLayouts};
  // Reading is linear in original tokens and their spelling; no callback from
  // the pack is invoked. Each lookup changes only the meaning of that token.
- return {locale,relativeCivilDates:declaration.relativeCivilDates,nonclinicalClosings:declaration.nonclinicalClosings,dateOrder:declaration.dateOrder,clockSuffixSequences:declaration.clockSuffixSequences,monthlyCalendar:declaration.monthlyCalendar,periodMultipliers:declaration.periodMultipliers,treatmentCycle:declaration.treatmentCycle,defaultCalendars:declaration.calendars?.slice(),dateLexicon,
+ return {locale,relativeCivilDates:declaration.relativeCivilDates,nonclinicalClosings:declaration.nonclinicalClosings,dateOrder:declaration.dateOrder,clockSuffixSequences:declaration.clockSuffixSequences,monthlyCalendar:declaration.monthlyCalendar,periodMultipliers:declaration.periodMultipliers,treatmentCycle:declaration.treatmentCycle,relativeCourseGovernors:declaration.relativeCourseGovernors,defaultCalendars:declaration.calendars?.slice(),dateLexicon,
   apply(tokens){const result=new Array<LexToken>(tokens.length);
    for(let i=0;i<tokens.length;i++){const t=tokens[i],row=words.get(t.lower),x={...t,index:i};result[i]=x;if(!row)continue;
     if(row.lexeme!==undefined)x.canonical=row.lexeme;

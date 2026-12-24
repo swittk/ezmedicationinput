@@ -7,13 +7,13 @@ import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import {AdviceArgumentRole} from "../../../types";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,literal,lexRead,tokenText,lexicalVocabulary,slot} from "../../bounded";
-import {is} from "../../kernel";
+import {is,type Port} from "../../kernel";
 import {literalSpelling} from "../../lexical-spelling";
 import type {GrammarFamily} from "../../family";
 import type {Source} from "../action/terms";
 import {unclassifiedWords} from "../nominal/source";
 import {magnitude,quantityExtent} from "../quantity/number-ports";
-import {clinicalPredicate,findingLayout,type ClinicalPredicate} from "./index";
+import {type Finding,type FindingFacet,clinicalPredicate,findingLayout,type ClinicalPredicate} from "./index";
 
 interface Var {source:Source;name:string}
 export interface Threshold {source:Source;value:number;operation:Measurement["operation"];unit?:string}
@@ -43,7 +43,7 @@ export function measuredReading(name:string,first:Source,threshold:Threshold):Cl
  const condition:Measurement={kind:"measurement",name,operation,value,...(unit?{unit}:{}),text:s.text};
  return {condition,input:s.input,text:s.text,range:s.range,argument:{role:AdviceArgumentRole.Condition,text:s.text,normalized:name+measurementComparisonSuffix(condition),span:s.range,measurement:condition}};
 }
-export function measuredPredicates(features:MedicationConditionLexicalFeatures,locale:string):GrammarFamily {
+export function measuredPredicates(features:MedicationConditionLexicalFeatures,locale:string,originalFinding:Port<FindingFacet&{finite:boolean},Finding>):GrammarFamily {
  if(!hasStockObservationSyntax(features))return {lexicalPorts:[],phraseRules:[]};
  const names=sourceTable([...registeredMeasurementNames(features)].map(([surface,name])=>({surface,name,style:"words" as const})),locale);
  const n=boundedPort<{},Var>("finding.named-observation",{},declaredLexical<typeof names,{},Source,Var>(names,{},
@@ -60,6 +60,11 @@ export function measuredPredicates(features:MedicationConditionLexicalFeatures,l
  return {lexicalPorts:[n,cmp,unit,copula],phraseRules:[
    deriveUnary({id:"nominal.original-copula",input:copula,out:originalCopula,assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
    deriveUnary({id:"finding.registered-observation-name",input:n,out:variable,assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
+   // A finding name can be the authored variable of an actual numerical
+   // comparison (e.g. fever above 38 degrees). It is not a measurement until
+   // an original comparator and number are selected; never infer a unit.
+   deriveUnary({id:"finding.observed-state-variable",input:originalFinding,out:variable,requires:[is(slot(originalFinding,"known"),true),is(slot(originalFinding,"finite"),false)],assign:{},selectedInputs:"left",
+    realize:(_f,n)=>({source:n.value.origin,name:n.value.origin.text.toLowerCase()})}),
    deriveUnary({id:"finding.authored-observation-name",input:unclassifiedWords,out:variable,assign:{},selectedInputs:"left",
     realize:(_f,a)=>({source:a.value,name:a.value.text.toLowerCase().trim().replace(/\s+/gu," ")})}),
    deriveUnary({id:"finding.observation-subject",input:variable,out:subject,assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),

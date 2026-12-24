@@ -1,3 +1,4 @@
+import {originalCourseExtentHead} from "../temporal/period-port";
 import {deriveBinary,deriveUnary,boundedPort,slot,oneOf,fromLeft,fromRight,literal} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
 import {valenceHead} from "../action/certified-ports";
@@ -62,7 +63,7 @@ export function coordinatedPredicates(lead:Port<LeadFacet,Lead>,out:Port<GuardFa
  // A list closes at its actual local domain end or at an independently
  // offered grammatical successor. A comma does not authorize a medication.
  const introducedRecipient=boundedPort<{},undefined>("finding.introduced-consequent",{});
- const closed=clinicalSourceRegion.withEnds(punctuationPort,valenceHead,introducedRecipient).suffix;
+ const closed=clinicalSourceRegion.withEnds(punctuationPort,valenceHead,introducedRecipient,originalCourseExtentHead).suffix;
  function guard(l:Lead,p:ClinicalPredicate):HpsgInstructionConditionDaughter{return {relation:l.relation,sourceStart:l.range.start,sourceEnd:p.range.end,...(l.restrictive?{restrictive:true as const}:{}),text:p.text,predicate:p.argument,clinicalCondition:p.condition};}
  const clause=boundedPort<{known:boolean;relation:LeadFacet["relation"];restrictive:boolean},{lead:Lead;p:ClinicalPredicate}>("finding.introduced-clinical-clause",{known:predicateLayout.known,relation:oneOf(AdviceRelation.If,AdviceRelation.Unless),restrictive:oneOf(false,true)});
  const clauseItem=boundedPort<OvertLicense,Clauses>("finding.marked-clause-operand",{licensed:oneOf(true)});

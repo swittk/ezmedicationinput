@@ -82,3 +82,51 @@ it("a time series is not a spot measurement, an administration interval or a tre
   }
  }
 });
+
+it("an open measured owner conserves its IF across prospective time, excluding a spot reading from a patient observation window",()=>{
+ for(const input of inputs("Give 5 mL every 6 hours if temperature is over 38 C for the next 2 days.")){
+  const [member]=importCanonicalCourse(input).stages.flatMap(s=>s.administrations);
+  expect(member.amounts[0].quantity).toMatchObject({value:5,unit:"mL"});expect(member.predicate).toMatchObject({kind:"measurement",name:"temperature",operation:"gt",value:38,unit:"C"});
+  expect(member.schedule?.recurrence).toMatchObject({period:6,periodUnit:"h",courseLength:{value:2}});
+  for(const [temperature,units] of [[38,0],[39,40]])expect(calculateTotalUnits({...base,durationValue:4,dosage:input,evaluateCondition:p=>evaluateMedicationCondition(p,{temperature})}).totalUnits).toBe(units);
+ }
+ for(const input of inputs("Take 1 tablet q6h if systolic BP is above 100 and below 150 for the next 2 to 3 days.")){
+  const [a]=importCanonicalCourse(input).stages.flatMap(s=>s.administrations);
+  expect(a.predicate).toMatchObject({kind:"all",conditions:[{kind:"measurement",name:"sbp",operation:"gt",value:100},{kind:"measurement",name:"sbp",operation:"lt",value:150}]});
+  expect(a.schedule?.recurrence?.courseLengthRange).toMatchObject({low:{value:2},high:{value:3}});
+ }
+});
+it("a clinical guard and Need are two independently selected qualifications of the same medication",()=>{
+ for(const s of ["Take 1 tablet q6h if dizzy as needed for pain.","Take 1 tablet q6h as needed for pain if dizzy."]){
+  for(const input of inputs(s)){
+   const a=importCanonicalCourse(input).stages[0].administrations[0];expect(a.amounts[0].quantity.value).toBe(1);expect(a.asNeeded).toBe(true);
+   expect(a.predicate).toMatchObject({kind:"state",finding:{code:"404640003"}});
+   expect(a.schedule?.recurrence).toMatchObject({period:6,periodUnit:"h"});
+   expect(calculateTotalUnits({...base,dosage:input,evaluateCondition:()=>false}).totalUnits).toBe(0);
+  }
+ }
+});
+
+it("a registered prospective course governor spans the current treatment only; an actual subsequent phase receives its own duration",()=>{
+ for(const [s,conditional] of [
+  ["รับประทาน 5 มล. ทุก 6 ชั่วโมง ต่ออีก 2 วัน",false],
+  ["รับประทาน 5 มล. ทุก 6 ชั่วโมง ถ้าไข้สูงกว่า 38 องศา ต่ออีก 2 วัน",true],
+ ] as const)for(const input of inputs(s,"th")){
+   const [m]=importCanonicalCourse(input).stages.flatMap(x=>x.administrations);expect(m.amounts[0].quantity).toMatchObject({value:5,unit:"mL"});
+   expect(m.schedule?.recurrence).toMatchObject({period:6,periodUnit:"h",courseLength:{value:2}});
+   if(conditional)expect(m.predicate).toMatchObject({kind:"measurement",name:"ไข้",operation:"gt",value:38});else expect(m.predicate).toBeUndefined();
+   for(const [temperature,units] of [[38,conditional?0:40],[39,40]])expect(calculateTotalUnits({...base,durationValue:5,dosage:input,evaluateCondition:p=>evaluateMedicationCondition(p,{"ไข้":temperature})}).totalUnits).toBe(units);
+ }
+ for(const input of inputs("Take 1 tablet at noon for 2 days then take 2 tablets at noon for another 3 days.")){
+   const c=importCanonicalCourse(input),measured=c.stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+   expect(measured.map(a=>[a.amounts[0].quantity.value,a.schedule?.recurrence?.courseLength?.value])).toEqual([[1,2],[2,3]]);
+   expect(calculateTotalUnits({...base,durationValue:6,dosage:input}).totalUnits).toBe(8);
+ }
+});
+it("a clinical condition never offers an unconditional dose to a subsequent implicit Repeat",()=>{
+ for(const input of inputs("Take 1 tablet q6h only if dizzy. Repeat every 6 hours twice.")){
+  const meds=importCanonicalCourse(input).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+  expect(meds).toHaveLength(1);expect(meds[0].predicate).toMatchObject({kind:"state",finding:{code:"404640003"}});
+  expect(calculateTotalUnits({...base,dosage:input,evaluateCondition:()=>false}).totalUnits).toBe(0);
+ }
+});
