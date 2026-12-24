@@ -1,5 +1,5 @@
 import {originalConditionalBoundary} from "../coordination/overt-command";
-import {unresolvedWording} from "../program/residual";
+import {unresolvedWording,unresolvedLocalModifier} from "../program/residual";
 import {nominalDeterminer} from "../nominal/determiner";
 import {is} from "../../kernel";
 import {slot} from "../../bounded";
@@ -38,8 +38,7 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
   deriveUnary({id:"directive-scope.original-conditional-boundary",input:conditionLeadPort,out:originalConditionalBoundary,assign:{},selectedInputs:"none",realize:()=>undefined}),
   // The overt governor is editable evidence, not a true or false patient
   // condition. Only the existing local residual receiver can use it.
-  deriveUnary({id:"directive-scope.unsaturated-governor",input:conditionLeadPort,out:unresolvedWording,
-    assign:{closed:literal("dangling")},selectedInputs:"left",realize:(_f,m)=>({review:"adjacent" as const,range:m.value.range,tokens:{start:m.start,end:m.end}})}),
+  unresolvedLocalModifier("directive-scope.unsaturated-governor",conditionLeadPort,"dangling"),
   // A genuine conditional governor with an unclassified complement remains
   // attached to its original administration but never licenses a predicate.
   deriveBinary({id:"directive-scope.unresolved-conditional-wording",left:conditionLeadPort,right:unassessedState,out:unresolvedWording,

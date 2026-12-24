@@ -4,6 +4,7 @@ import {getAdviceRelationRealizations} from "../../../relation-terminology";
 import {AdviceArgumentRole as Role,AdviceRelation as Rel} from "../../../types";
 import {lexInput as spell} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
+import {unresolvedLocalModifier} from "../program/residual";
 import {actionSlots} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import {discharge} from "../action/discharge";
@@ -21,6 +22,9 @@ requiresComplement(forMarker);
 type Purpose={finding:Finding;nominal:LocalNominal};
 export const purpose=boundedPort<{},Purpose>("indication.stated-purpose",{});
 export const purposeRules=[
+ // A selected NEED is still patient-driven when its reason is unfinished.
+ // A bare FOR without a NEED never manufactures a PRN or patient finding.
+ unresolvedLocalModifier("indication.unsaturated-purpose",forMarker,"dangling"),
  deriveBinary({id:"indication.for-nominal",left:forMarker,right:nominalFinding,out:purpose,assign:{},selectedInputs:"both",
   realize:(_f,l,r)=>{const finding=r.value,governor=l.value,s=quantityExtent(governor,finding.last??finding.origin.last,"indication.stated-purpose");
    return {finding:{...finding,explicitNominal:true as const},nominal:{governor,source:{...s,sourceLocale:governor.sourceLocale},argument:{...finding.argument,role:Role.Condition,relation:Rel.For}}};}}),

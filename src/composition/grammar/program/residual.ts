@@ -19,8 +19,8 @@ const edge={closed:oneOf(true,false,"if","unless","dangling")};type Edge={readon
 export const unresolvedWording=uninterpretedInterval(boundedPort<Edge,OriginalResidual>("program.unresolved-wording",edge));
 /** The source exists but lacks a licensed interpretation at this position.
  * Retain its exact text on the measured owner, never a positive clinical fact. */
-export function unresolvedLocalModifier<I extends object>(id:string,input:Port<I,Source>){
- return deriveUnary({id,input,out:unresolvedWording,assign:{closed:literal(true)},selectedInputs:"left",
+export function unresolvedLocalModifier<I extends object,T extends Pick<Source,"range">>(id:string,input:Port<I,T>,closed:true|"dangling"=true){
+ return deriveUnary({id,input,out:unresolvedWording,assign:{closed:literal(closed)},selectedInputs:"left",
   realize:(_f,x)=>({review:"adjacent" as const,range:x.value.range,tokens:{start:x.start,end:x.end}})});
 }
 const residualWording=boundedPort<Edge,OriginalResidual>("program.local-residual",edge);

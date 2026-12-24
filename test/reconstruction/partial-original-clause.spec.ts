@@ -40,6 +40,22 @@ describe("local residual remains attached without a second parse",()=>{
   expect(m[0].provisionalSchedule?.recurrence?.anchors).toEqual(["NOON"]);expect(m[1].provisionalSchedule).toBeUndefined();
   expect(nextDueDosesDetailed(w,{...opt,limit:2}).map(d=>[d.time,d.administration.amounts?.[0]?.quantity?.value])).toEqual([["2027-01-04T22:00:00+00:00",2],["2027-01-05T22:00:00+00:00",2]]);
  }));
+ it.each([
+ ["Take 1 tablet every 6 hours as needed for ",true],["1 tab po PRN for",true],
+ ["Apply 1 patch as needed for ",true],["Take 1 tablet at noon for.",false]
+ ] as const)("a missing purpose neither fills its own reason nor changes the original need: %s",(text,prn)=>views(text,w=>{
+  const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+  expect(m.map(a=>a.amounts![0].quantity.value)).toEqual([1]);expect(m[0].asNeeded===true).toBe(prn);
+  expect(m[0].predicate).toBeUndefined();expect(m[0].syntax?.prn?.reasons?.length??0).toBe(0);
+  expect(m[0].syntax?.instructionGraph?.opaqueSpans?.some(s=>s.text==="for")).toBe(true);
+  expect(nextDueDoses(w,opt)).toEqual([]);expect(()=>calculateTotalUnits({...opt,dosage:w})).toThrow();
+ }));
+ it("the unfinished purpose and stated Need stay together before a separately complete prescription",()=>views("Take 1 tablet q6h as needed for. Take 2 tablets at bedtime.",w=>{
+  const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+  expect(m.map(a=>[a.amounts![0].quantity.value,a.asNeeded===true])).toEqual([[1,true],[2,false]]);
+  expect(m[0].schedule).toBeUndefined();expect(m[0].provisionalSchedule?.recurrence).toMatchObject({period:6,periodUnit:"h"});
+  expect(nextDueDosesDetailed(w,{...opt,limit:2}).map(d=>[d.time.slice(11,16),d.administration.amounts?.[0]?.quantity?.value])).toEqual([["22:00",2],["22:00",2]]);
+ }));
  it("normalizes current amount, not stale wording, without losing the local qualifier",()=>{
  const p=parseSig("Take 1 tablet twice daily, hold if blorz"),d=JSON.parse(JSON.stringify(p.fhir));d[0].doseAndRate[0].doseQuantity.value=3;
  for(const l of ["en","th"] as const)for(const w of wires(formatSig(d,"long",{locale:l,realizationMode:"normalized"}),l))retained(w,3,2,"hold if blorz",true);
