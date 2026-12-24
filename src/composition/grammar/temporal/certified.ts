@@ -1,5 +1,5 @@
 import {getMedicationLexerLocalePack} from "../../../lexer/locale";
-import {lexicalVocabulary,tokenText} from "../../bounded";
+import {lexicalVocabulary,tokenText,declaredLexical} from "../../bounded";
 import type {Token} from "../../../parser-state";
 import {originalWindow,eventWindowRules} from "./event-window";
 import {elapsedPointRules} from "./elapsed-point";
@@ -13,7 +13,7 @@ import {monthlyFamily} from "./monthly";
 import {positivePhaseRules} from "./positive-phase";
 import {magnitude} from "../quantity/magnitude";
 import {objectEntries} from "../../../utils/object";
-import {courseBoundFamily,courseBoundOperator} from "./course-bounds";
+import {courseBoundFamily,courseBoundOperator,singleVisit,singlePhrases} from "./course-bounds";
 import {openActionTimeRules} from "./open-action";
 import {temporalIntersection,type TimingAtom} from "./intersection";
 import {registeredTimeLists} from "./homogeneous";
@@ -25,6 +25,7 @@ import {agree,is,type Lexeme} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext} from "../../source-context";
 import type {CompositionMember} from "../../domain";
+import {unmarkedOccurrenceWord} from "./occurrence-adverb";
 import {externalPrescriptionTime} from "./held-prescription";
 import {addressLayout,timeAuthority,negativeLicense,flag,type MeasuredFrontier} from "../action/certified";
 import type {Source as SourceOf} from "../action/terms";
@@ -88,9 +89,14 @@ const frequencyNumerator=boundedPort<{},NumberValue>("time.frequency-numerator",
 const classifiers=[...FREQUENCY_TIMES_WORDS].map(word=>({word,countNoun:word==="time"||word==="times"}));
 const timesSource=originalTimeWord<{countNoun:boolean},SourceOf,typeof classifiers[number]>("time.frequency-classifier",{countNoun:flag},
  wordTable(classifiers,s=>s.word),{countNoun:lexRead("row","countNoun")},identity);
-const countWords=objectEntries(FREQUENCY_SIMPLE_WORDS).filter(x=>x[1]>0);
-const exactSource=originalTimeWord<Single,NumberValue,typeof countWords[number]>("time.simple-frequency",{original:yes},wordTable(countWords,r=>r[0]),
- single,([,n],source)=>({n,source}));
+const countWords=objectEntries(FREQUENCY_SIMPLE_WORDS).filter(x=>x[1]>0).map(([word,n])=>({word,n,single:n===1}));
+// An actually exclusive lexical phrase is the original single-treatment
+// operator even if a locale gives its physical token the gloss "once".
+const exclusiveWords=[...new Set(singlePhrases.filter(r=>r.length===1).map(r=>r[0]))];
+const exactSource={port:boundedPort<{single:boolean},NumberValue>("time.simple-frequency",{single:flag},
+ declaredLexical(wordTable(countWords,r=>r.word),{single:lexRead("row","single")},
+ {realize:({match,source})=>({n:match.row.n,source:source as SourceOf})},{source:"occurrence",
+ where:lexCase(lexRead("first","lower"),exclusiveWords.map(w=>[w,lexConst(false)] as const),lexConst(true))}))};
 const positions=[clockSource,cadenceSource];
 const sources=[...positions,weekdaySource,hourSource,meridiemSource,...governors,periodSource,unitSource,everySource,denominatorSource,timesSource,exactSource];
 const hour=hourSource.port,meridiem=meridiemSource.port,barePeriod=periodSource.port,unit=boundedPort<Single&{basis:UnitBasis},PeriodValue>("time.interval-unit",{original:yes,basis:unitBasis}),
@@ -158,6 +164,7 @@ const temporalBase:GrammarFamily={
   deriveBinary({id:"time.period-of-measure",left:every,right:measuredDuration,out:periodPort,assign:{kind:literal("period"),precision:fromRight("precision")},
    selectedInputs:"both",realize:(_f,g,u)=>endpoint(u.value,g.value,true)}),
   deriveUnary({id:"time.absolute-period",input:periodPort,out:certifiedTimePort,assign:{kind:literal("cadence")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  ...unmarkedOccurrenceWord(exactCount,singleVisit),
   deriveUnary({id:"time.single-word-frequency",input:exactCount,out:count,assign:{precision:literal("point"),countNoun:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.classified-frequency",left:magnitude,right:times,out:count,leftRequires:[is(slot(magnitude,"integral"),"yes"),is(slot(magnitude,"upperPositive"),true)],
    assign:{precision:fromLeft("precision"),countNoun:fromRight("countNoun")},selectedInputs:"both",

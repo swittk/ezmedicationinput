@@ -19,6 +19,7 @@ export interface LocalNominal { readonly productForm?:LocalNominal; readonly inf
 export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
 export interface ClinicalAction {
   readonly selectedQuantity?:LocalNominal;
+  readonly occurrenceWord?:{readonly source:Source; readonly exclusive:boolean};
   readonly occurrenceTime?:TimeValue;
   readonly pendingRuntime?:TimeValue;
   readonly manner?:LocalNominal;

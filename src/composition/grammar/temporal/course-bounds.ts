@@ -36,9 +36,9 @@ for(const s of MAXIMUM_COUNT_LEAD_SEQUENCES){words.push({mode:"upper",words:s});
 // These are explicit single-treatment forms, not the open numerator in
 // "once daily". Read the registered original phrase, including a reconstructed
 // physical Thai lexeme whose spelling otherwise collapses to the numerator.
-const singlePhrases:readonly (readonly string[])[]=[...SINGLE_OCCURRENCE_PHRASES,
+export const singlePhrases:readonly (readonly string[])[]=[...SINGLE_OCCURRENCE_PHRASES,
  ...THAI_PHRASES.filter(p=>p.canonical==="once").map(p=>[p.parts.join("")])];
-const singleVisit=originalTimeWord<Record<never,never>,Source,readonly string[]>("bound.single-treatment",{},
+export const singleVisit=originalTimeWord<Record<never,never>,Source,readonly string[]>("bound.single-treatment",{},
  lexicalVocabulary(singlePhrases,r=>r,tokenText<Token>("lower")),{},(_r,s)=>s).port;
 const headSource=originalTimeWord<{mode:Mode},Source,Header>("bound.original-operator",{mode:modes},
  lexicalVocabulary<Header,Token>(words,r=>r.words,tokenText<Token>("canonical","lower")),{mode:lexRead("row","mode")},(_row,s)=>s).port;

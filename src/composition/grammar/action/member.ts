@@ -1,6 +1,7 @@
 import {mannerInstruction} from "../manner/meaning";
 import {materialInstruction} from "../material/meaning";
 import {withSelectedIndication} from "../indication/meaning";
+import {withOccurrenceWord} from "../temporal/occurrence-adverb";
 import {realizeOwnedTime} from "../temporal/owned-time";
 import { selectedQuantityFreeCare } from "./care";
 import { unary } from "../../kernel";
@@ -60,7 +61,8 @@ export function publishActionMember(a:ClinicalAction,reading?:"instruction-only"
     const sourceRange={start:Math.min(frame.start,route?.start??frame.start,carriedRange?.start??frame.start),
       end:Math.max(frame.end,route?.end??frame.end,carriedRange?.end??frame.end)};
     const member:CompositionMember={ selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange, synsem: { head, valence, cont: carried?.cont??{} } };
-    let timed=a.standingTime?realizeOwnedTime(member,a.standingTime,a.frame,administration||reading==="unmeasured-medication"?"administration":"procedure"):member;
+    const standing=a.occurrenceWord?withOccurrenceWord(a.standingTime,a.occurrenceWord):a.standingTime;
+    let timed=standing?realizeOwnedTime(member,standing,a.frame,administration||reading==="unmeasured-medication"?"administration":"procedure"):member;
     // Runtime is a dependent adjunct of this selected administration, not
     // the duration of treatment or the denominator of a freestanding rate.
     if(a.occurrenceTime&&administration)timed=realizeOwnedTime(timed,a.occurrenceTime,a.frame,"administration",
