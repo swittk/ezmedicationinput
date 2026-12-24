@@ -30,7 +30,7 @@ function predication(form:Form,n:Finding,before:boolean):Finding{
    labels[locale]=prefix+head+suffix;
  }
  const argument={...n.argument,text,span:range,...(form.degree?{normalized:n.normalized,components:[{role:"head" as const,text:n.argument.text,coding:n.argument.coding},{role:"qualifier" as const,text:affix.text}]}:{}),...(form.aspect?{aspect:form.aspect,normalized:n.normalized}:{}),...(form.wording?{i18n:labels}:{})};
- return {...n,range,argument,...(form.degree?{qualified:true as const,normalized:text}:{}),state:n.state&&{...n.state,text,...(form.degree?{name:labels.en?.toLowerCase()??text}:{}),...(form.aspect?{name:form.aspect+":"+(n.lemma??n.state.name)}:{}),...(form.aspect||form.wording?{wording:argument}:{})}};
+ return {...n,range,last:before?(n.last??n.origin.last):affix.last,argument,...(form.degree?{qualified:true as const,normalized:text}:{}),state:n.state&&{...n.state,text,...(form.degree?{name:labels.en?.toLowerCase()??text}:{}),...(form.aspect?{name:form.aspect+":"+(n.lemma??n.state.name)}:{}),...(form.aspect||form.wording?{wording:argument}:{})}};
 }
 /** The negative is an operator over the whole original finding, not
  * part of a positive lexical label. Its semantic argument remains intact. */

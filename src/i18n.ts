@@ -2316,6 +2316,7 @@ function formatLongThai(
     else segments.push(asNeeded);
   }
   if (!siteBeforePrn && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
+  if (instructionPreview?.administrationPurposes) segments.push(...instructionPreview.administrationPurposes);
   const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   if (hasCanonicalAdministration && !instructionPreview && !richPrimaryGraphText &&
       !authoredPrimary && !deferredDirections?.courseEvent && !deferredDirections?.current && !deferredDirections?.postInstructions &&
@@ -2447,7 +2448,7 @@ function finalizeLongThaiComplex(
       })
     : [];
   const richGraphAdministrationText = richPrimaryGraphText
-    ? [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? []), ...(richPrimaryStopPhrases ?? [])].filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
+    ? [richPrimaryGraphText, ...graphRegimenTail, ...(instructionPreview.administrationPurposes ?? []), ...(richPrimaryPreparations ?? []), ...(richPrimaryStopPhrases ?? [])].filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
     : undefined;
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;

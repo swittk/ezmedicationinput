@@ -1,6 +1,6 @@
 import {mannerInstruction} from "../manner/meaning";
 import {materialInstruction} from "../material/meaning";
-import {withSelectedIndication} from "../indication/meaning";
+import {withSelectedIndication,therapeuticInstruction} from "../indication/meaning";
 import {withOccurrenceWord} from "../temporal/occurrence-adverb";
 import {realizeOwnedTime} from "../temporal/owned-time";
 import { selectedQuantityFreeCare } from "./care";
@@ -27,6 +27,7 @@ export function publishActionMember(a:ClinicalAction,reading?:"instruction-only"
     // original instruction. An extra standalone Manner would erase its
     // Container, Activity and action/sequence linkage during realization.
     if(a.manner&&!valence.instructionOnlyActions)valence.instructions=[...valence.instructions??[],mannerInstruction(a)];
+    if(a.therapeuticPurpose&&!valence.instructionOnlyActions)valence.instructions=[...valence.instructions??[],therapeuticInstruction(a)];
     if(a.selectedMaterial){
       const instruction=materialInstruction(a,!!a.amount||reading==="unmeasured-medication");
       // A selected care frame already owns all of its Site, Activity, Time

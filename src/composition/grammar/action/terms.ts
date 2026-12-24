@@ -25,6 +25,7 @@ export interface ClinicalAction {
   readonly occurrenceTime?:TimeValue;
   readonly activityTime?:TimeValue;
   readonly pendingRuntime?:TimeValue;
+  readonly therapeuticPurpose?:LocalNominal;
   readonly manner?:LocalNominal;
   readonly procedureObject?:LocalNominal;
   readonly selectedMaterial?:{readonly operand:LocalNominal; readonly dietary:boolean};

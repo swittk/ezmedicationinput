@@ -46,6 +46,6 @@ export const observationGrammar:GrammarFamily={lexicalPorts:[episode,comparison,
  deriveBinary({id:"finding.measured-by-occurrence",left:predicatedFinding,right:measured,out:observedFinding,assign:{},selectedInputs:"both",
   realize:(_f,l,r)=>{const f=l.value,range={start:f.range.start,end:r.value.range.end},text=f.input.slice(range.start,range.end);
    // A code for a bare symptom is not a code for its complete threshold.
-   return {origin:f.origin,input:f.input,range,normalized:text,observation:r.value.range,argument:{role:AdviceArgumentRole.Condition,text,span:range}};}}),
+   return {origin:f.origin,last:r.value.last,input:f.input,range,normalized:text,observation:r.value.range,argument:{role:AdviceArgumentRole.Condition,text,span:range}};}}),
  deriveUnary({id:"indication.observed-reason",input:observedFinding,out:nominalFinding,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value})
 ]};

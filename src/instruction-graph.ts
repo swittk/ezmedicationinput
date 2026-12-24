@@ -2543,6 +2543,8 @@ function realizeAction(
       ? localizedValue(argument.i18n, locale) ?? argument.text : translatedArgumentConcept(argument, locale);
     complete = joinLocalizedTokens(locale, [complete, realizeArgumentRelationAlternatives(argument, locale, nominal)]);
   }
+  const signedReason = negated && therapeuticReasonText(firstArguments[AdviceArgumentRole.Condition], locale);
+  if (signedReason) complete = joinLocalizedTokens(locale, [complete, signedReason]);
   const purpose = firstArguments[AdviceArgumentRole.Free];
   if (purpose && relationHasSemanticClass(purpose.relation, "purpose"))
     complete += localeRealizationProfile(locale).quantitySeparator + purpose.text;
@@ -5063,11 +5065,20 @@ function administrationCoordinationSeparator(
   return undefined;
 }
 
+/** A governed reason states the purpose of the selected act, unlike a
+ * conditional permission. Use the same selected argument for either sign. */
+function therapeuticReasonText(argument: AdviceArgument | undefined, locale: string): string | undefined {
+  if (argument?.role !== AdviceArgumentRole.Condition || argument.relation !== AdviceRelation.For) return;
+  const relation = localizeAdviceRelation(argument.relation, locale);
+  return relation && joinLocalizedTokens(locale, [relation, translatedArgumentConcept(argument, locale)]);
+}
+
 interface ClauseInstructionRealization {
   pre?: string;
   post?: string;
   whole?: string;
   patient?: string;
+  administrationPurposes?: string[];
   preFlowsIntoAdministration?: boolean;
   preAdministrationSeparator?: string;
   preAdministrationSequence?: boolean;
@@ -5102,6 +5113,21 @@ export function realizeClauseInstructions(
   presentGraphAction?: (text: string) => string | undefined
 ): ClauseInstructionRealization {
   const instructions = clause.additionalInstructions ?? [];
+  let administrationPurposes: string[] | undefined;
+  // A selected 'for' complement to this administration is a reason to
+  // treat, not a separate imperative sentence or contingent eligibility.
+  if (options.omitCanonicalAdministration === clause && clause.dose) {
+    for (const instruction of instructions) {
+      const frame = instruction.attachment === "administration" && instruction.frames?.length === 1
+        ? instruction.frames[0] : undefined;
+      const target = frame?.args.length === 1 && !frame.polarity && !frame.modality
+        ? frame.args[0] : undefined;
+      const reason = therapeuticReasonText(target,locale);
+      if (!reason || !frame || !actionMatchesCanonicalMethod(frame, clause, options)) continue;
+      (administrationPurposes ??= []).push(reason);
+      alreadyRendered = [...alreadyRendered, instruction];
+    }
+  }
   if (!clause.instructionGraph) {
     let whole = "";
     for (const instruction of instructions) {
@@ -5109,7 +5135,7 @@ export function realizeClauseInstructions(
       const text = render(instruction);
       if (text) whole += (whole ? " " : "") + text;
     }
-    return { whole: whole || undefined,
+    return { administrationPurposes, whole: whole || undefined,
       patient: localizedValue(clause.patientInstructionI18n, locale) ?? clause.patientInstruction };
   }
   const source = graphSource(clause.instructionGraph,true);
@@ -5117,7 +5143,7 @@ export function realizeClauseInstructions(
     clause, source, amountOwner: options.amountOwner,
     bindings: collectGraphInstructionOwnership(clause.instructionGraph, instructions, alreadyRendered, source, locale),
     render, presentGraphAction,
-    result: {}
+    result: {administrationPurposes}
   };
   realizeInstructionGraphInternal(clause.instructionGraph, locale, options, context);
   if (context.result.patient && context.result.patient === clause.patientInstruction)

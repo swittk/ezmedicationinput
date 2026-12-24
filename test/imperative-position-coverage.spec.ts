@@ -19,7 +19,7 @@ it.each([
   ["every morning for 3 days every week", 1, "wk", "", false],
   ["every morning at 08:00 every week", 1, "wk", "01-08", false],
   ["every night every week", 1, "wk", "01-08", false],
-  ["every morning weekly for pain", 1, "wk", "01-08", true],
+  ["every morning weekly for pain", 1, "wk", "01-08", false],
   ["every morning every 2 days", 2, "d", "01-03", false]
 ] as const)("keeps the complete second imperative's calendar in %s", (tail, period, periodUnit, next, prn) => {
   for (const dosage of views("Take 1 tablet now, take 2 tablets " + tail)) {
@@ -29,6 +29,12 @@ it.each([
     expect(rows[0].schedule?.recurrence?.courseLength).toBeUndefined();
     expect(rows[1].amounts?.[0].quantity?.value).toBe(2);
     expect(rows[1].schedule?.recurrence).toMatchObject({ period, periodUnit });
+    if (tail.endsWith("for pain")) {
+      const reasons = (row: typeof rows[number]) => row.syntax?.additionalInstructions?.flatMap(i => i.frames ?? [])
+        .flatMap(f => f.args).filter(a => a.role === "condition" && a.relation === "for").map(a => a.coding?.code);
+      expect(reasons(rows[1])).toEqual(["22253000"]);
+      expect(reasons(rows[0]) ?? []).toEqual([]);
+    }
     if (!next) expect(rows[1].schedule?.recurrence?.courseLength?.value).toBe(3);
     const time = tail.includes("night") ? "T21:00" : "T08:00";
     const due = nextDueDosesDetailed(dosage, query);

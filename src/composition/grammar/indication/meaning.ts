@@ -1,3 +1,8 @@
+import {composeLocalizedRecords} from "../../../localization";
+import {getAdviceRelationRealizations} from "../../../relation-terminology";
+import {joinLocalizedTokens} from "../../../locale-realization";
+import {preserveSelectedActionOrigin} from "../../../action-origin";
+import type {ClinicalAction} from "../action/terms";
 import {appendProcedureArguments} from "../procedure/local-time";
 import type {HpsgPrnFeature,HpsgInstructionDirective} from "../../../hpsg/signature";
 import {AdviceArgumentRole,type AdviceArgument,type TextRange,type PrnReasonLookupRequest} from "../../../types";
@@ -57,4 +62,14 @@ export function withSelectedIndication(m:CompositionMember,i:Indication|undefine
     patientInstruction:{text:i.adjustment.frame.sourceText,sourceRange:i.adjustment.frame.span,selectedBy:i.adjustment.head},
     instructionActions:[...(m.synsem.valence.instructionActions??[]),i.adjustment.frame],
     instructionDirectives:[...(m.synsem.valence.instructionDirectives??[]),i.adjustment]}:{})}}};
+}
+
+/** The finding code denotes the reason, not an administration trigger or
+ * a code for the whole instruction. Project its original For relation. */
+export function therapeuticInstruction(a:ClinicalAction){
+ const n=a.therapeuticPurpose!,s=n.source,arg=n.argument,relation=arg.relation!;
+ const labels=composeLocalizedRecords([getAdviceRelationRealizations(relation),arg.i18n],([g,target],loc)=>joinLocalizedTokens(loc,[g,target]))??{};
+ if(s.sourceLocale)labels[s.sourceLocale]=s.text;
+ const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,args:[arg],span:s.range,sourceText:s.text});
+ return {attachment:"administration" as const,text:s.text,i18n:labels,frames:[frame]};
 }

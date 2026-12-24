@@ -1,3 +1,4 @@
+import {forMarker,purposeRules} from "./purpose";
 import {localizedFamily} from "../../family";
 import {distributionForms} from "./observation-period";
 import {observationGrammar} from "./observation";
@@ -38,14 +39,11 @@ export const indicationOperator=boundedPort<Pick<IndicationLead,"kind"|"standalo
   {kind:lexRead("row","kind"),standalone:lexRead("row","standalone"),conditional:lexRead("row","conditional"),finite:lexRead("row","finite")},
   {realize:({match,source})=>({...match.row,range:source.range})},{source:"occurrence"}));
 const marker=indicationOperator;
-const forTable=lexicalVocabulary<string,LexToken>(["for"],w=>[w],wordFields);
-const forMarker=boundedPort<{},Physical>("indication.for",{ },declaredLexical(forTable,{},lexRead("source"),{source:"occurrence"}));
-requiresComplement(marker);requiresComplement(forMarker);requiresComplement(adjustmentBasis);
+requiresComplement(marker);requiresComplement(adjustmentBasis);
 
 export {completed as completedIndication};
 const neutral=deriveUnary({id:"indication.nominal",selectedInputs:"left",input:clinicalFindingPort,out:nominalFinding,assign:{},realize:(_f,n)=>n.value});
 const bare=deriveUnary({id:"indication.unmarked-reason",input:nominalFinding,out:reason,assign:{},selectedInputs:"left",realize:(_f,r)=>r.value});
-const governed=deriveBinary({id:"indication.for-nominal",selectedInputs:"right",left:forMarker,right:nominalFinding,out:reason,assign:{},realize:(_f,l,r)=>({...r.value,explicitNominal:true as const})});
 const phrase=deriveBinary({id:"indication.governed-reason",selectedInputs:"both",left:marker,right:reason,out:markedFinding,assign:{},
  realize:(_f,m,r)=>({range:{start:m.value.range.start,end:r.value.range.end},finding:r.value,
    ...(m.value.kind==="onset"?{phase:"onset" as const}:{}),...(m.value.conditional?{conditional:true as const}:{})})});
@@ -91,7 +89,7 @@ const baseIndication:GrammarFamily={lexicalPorts:[...observationGrammar.lexicalP
  deriveUnary({id:"indication.condition-supplies-need",input:measuredConditional,out:markedFinding,assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
  deriveBinary({id:"indication.need-selects-condition",left:marker,right:measuredConditional,out:markedFinding,leftRequires:[is(slot(marker,"standalone"),true)],assign:{},selectedInputs:"both",
    realize:(_f,m,c)=>({...c.value,range:{start:m.value.range.start,end:c.value.range.end}})}),
- neutral,deriveUnary({id:"indication.graded-finding-nominal",input:predicatedFinding,out:nominalFinding,requires:[is(slot(predicatedFinding,"degree"),true)],assign:{},selectedInputs:"left",realize:(_f,x)=>x.value}),bare,governed,phrase,...verbalOperands,markedFinite,embedded,...adjustIndication(markedFinding),...pairedOnset(markedFinding),...coordinatedReasons(markedFinding,completed),...local,
+ neutral,deriveUnary({id:"indication.graded-finding-nominal",input:predicatedFinding,out:nominalFinding,requires:[is(slot(predicatedFinding,"degree"),true)],assign:{},selectedInputs:"left",realize:(_f,x)=>x.value}),bare,...purposeRules,phrase,...verbalOperands,markedFinite,embedded,...adjustIndication(markedFinding),...pairedOnset(markedFinding),...coordinatedReasons(markedFinding,completed),...local,
  deriveUnary({id:"indication.single-reason",input:markedFinding,out:completed,assign:{before:literal(true)},selectedInputs:"left",realize:(_f,m)=>m.value}),
  deriveUnary({id:"indication.unqualified-need",selectedInputs:"left",input:marker,out:completed,requires:[is(slot(marker,"standalone"),true)],
   assign:{before:literal(true)},realize:(_f,m)=>({range:m.value.range})})
