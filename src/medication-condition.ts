@@ -1,3 +1,4 @@
+import {preserveStateAffix} from "./condition-state-vocabulary";
 import { conditionAffixEnd } from "./condition-morphology";
 import { getAdviceLocaleAdapter, guardPredicatesShareBareHead } from "./advice-locale-adapter";
 import { MedicationCondition, type FhirDayOfWeek } from "./types";
@@ -39,6 +40,8 @@ export interface MedicationConditionLexicalFeatures {
   /** Complete original spellings for providers replacing unbounded regex
    * morphology. The reconstructed grammar never runs arbitrary suffix scans. */
   finiteGuardSurfaces?: readonly import("./condition-guard-vocabulary").ConditionMarkerSurface[];
+  /** Original finite affixes that assert absence, including their operand side. */
+  stateAbsence?:readonly import("./condition-state-vocabulary").StateSurface[];
   /** Complete object references; medication meaning still requires a selected action and dose target. */
   medicationTargetReferences?: ReadonlyMap<string, Readonly<Record<string, string>>>;
   /** Nominal in a complete negative condition statement. */
@@ -136,10 +139,11 @@ function canonicalOperator(value: string, lexicon: MedicationConditionLexicalFea
 
 /** Remove registered state leads without interpreting the remaining predicate. */
 export function normalizeMedicationConditionStateText(value: string, lexicon: MedicationConditionLexicalFeatures,
-  registeredFinding = false): string {
+  registeredFinding = false, preserveMeaningful = false): string {
   let result = value.trim();
-  if (registeredFinding) for (const prefix of lexicon.registeredStateLeads ?? []) result = result.replace(prefix, "");
-  for (const prefix of lexicon.stateLeads) result = result.replace(prefix, "");
+  for(const patterns of [registeredFinding?lexicon.registeredStateLeads??[]:[],lexicon.stateLeads])for(const p of patterns){
+    result=preserveMeaningful?result.replace(p,m=>preserveStateAffix(p,m)?m:""):result.replace(p,"");
+  }
   return result.replace(/[\s,.;]+$/gu, "").trim();
 }
 

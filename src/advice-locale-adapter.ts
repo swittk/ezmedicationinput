@@ -1,5 +1,5 @@
 import {measurementOperatorMeanings,measurementOperatorPattern,measurementUnitPattern} from "./comparison-vocabulary";
-import {stockStateMorphology} from "./condition-state-vocabulary";
+import {stockStateMorphology,stockAbsenceForms,stockNegativePrefix,stockAbsentStateName} from "./condition-state-vocabulary";
 import {finiteGuardCompatibility,explicitGuardExpression,unlessExpression,bareGuardGroups,registeredGuardSurfaces,type ConditionMarkerSurface} from "./condition-guard-vocabulary";
 import { hasRegisteredInstructionActionWording } from "./instruction-locale-providers";
 import { changeProvider } from "./native-callbacks";
@@ -285,7 +285,7 @@ const REGISTERED_STATE_LEADS=stockStateMorphology.registeredStateLeads;
 const MEASUREMENT_COPULA = new RegExp(conditionLexicon.measurementCopula, "iu");
 const STATE_NOISE = new RegExp(conditionLexicon.stateNoise, "iu");
 const APPROVAL_PREDICATE = new RegExp(conditionLexicon.approvalPredicate, "u");
-const NEGATION_PREFIX = new RegExp(conditionLexicon.negationPrefix, "iu");
+const NEGATION_PREFIX = stockNegativePrefix;
 const UNLESS_LEAD = new RegExp(unlessExpression, "iu");
 const CONDITION_DISJUNCTION = new RegExp(conditionLexicon.disjunction, "iu");
 const MEDICATION_GUARD_TOKEN_CUE = new RegExp(conditionLexicon.tokenCue, "iu");
@@ -359,6 +359,8 @@ const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
     operators: OPERATOR_MEANINGS,
     comparisonOperator: new RegExp(OPERATOR, "giu"),
     stateLeads: STATE_LEADS,
+    stateAbsence:stockAbsenceForms,
+    absentStateName:stockAbsentStateName,
     registeredStateLeads: REGISTERED_STATE_LEADS,
     measurementCopula: MEASUREMENT_COPULA,
     stateNoise: STATE_NOISE,
@@ -459,8 +461,7 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
   locale: "en",
   medicationConditions: {
     ...STOCK_MEDICATION_CONDITIONS,
-    absentStateName: text => /^(?:only\s+if\s+|if\s+)?(.+?)\s+(?:is|are)\s+absent[.]?$/iu.exec(text)?.[1] ??
-      /^no\s+(.+?)[.]?$/iu.exec(text)?.[1],
+    absentStateName:text=>stockAbsentStateName(text.replace(/^(?:only\s+if|if)\s+/iu,"")),
     qualifiesFindingWording(text, finding) {
       const phrase = text.trim().toLowerCase(), nominal = finding.trim().toLowerCase();
       const start = nominal ? phrase.indexOf(nominal) : -1, end = start + nominal.length;

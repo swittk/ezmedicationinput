@@ -3610,7 +3610,11 @@
     "measurementCopula": "\\s+(?:is|are)$",
     "stateNoise": "^(?:the|and|or|then|only|when|if)$",
     "approvalPredicate": "\\b(?:approves?|decides?|allowed|requested|instructed|told|agrees?)\\b|อนุญาต|สั่งโดย",
-    "negationPrefix": "^(?:not\\s+|no\\s+|ไม่มี|ไม่)",
+    "stateAbsence": [
+      {"direction":"before","requiredGap":true,"surfaces":["not","no"]},
+      {"direction":"before","requiredGap":false,"surfaces":["ไม่มี","ไม่"]},
+      {"direction":"after","requiredGap":true,"surfaces":["is absent","are absent","absent"]}
+    ],
     "connectors": "\\s+or\\s+|\\s*หรือ\\s*|\\s+and\\s+|\\s*และ\\s*",
     "disjunction": "^(?:or|หรือ)$",
     "tokenCue": "(?:\\bonly\\b|\\bunless\\b|\\bif\\b|เฉพาะ|เว้นแต่|ยกเว้น|หาก|ถ้า|เมื่อ)",

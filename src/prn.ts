@@ -109,17 +109,23 @@ export function resolveConditionFindingWording(
 export function retainedStateQualifier(
   name: string, text: string, coding: FhirCoding | undefined,
   definition: Readonly<SymptomDefinition>, expected: boolean
-): { text: string; coversAbsence: boolean } | undefined {
+): { text: string; coversAbsence: boolean; qualifiesSameFinding:boolean } | undefined {
   const source = text?.trim();
   if (!source || source === name) return undefined;
   const locale = inferMedicationLocale(source);
-  const absent = !expected && medicationConditionLexicalFeatures(locale).absentStateName?.(source);
+  const absent = medicationConditionLexicalFeatures(locale).absentStateName?.(source);
   const system = codingSystemWithSnomedDefault(coding);
-  const selected = system && coding?.code && conditionFindingSelection(system, coding.code, absent || source)?.definition;
-  return selected && selected.text === definition.text ? undefined : {
-    text: source,
-    coversAbsence: Boolean(absent && hasQualifiedPrnWording(absent, definition.text, definition.i18n ?? {}, locale))
-  };
+  const body=absent||source,features=medicationConditionLexicalFeatures(locale);
+  const unqualified=normalizeMedicationConditionStateText(body,features,true,true);
+  const covered=defaultSymptomForWording(system,coding?.code,unqualified);
+  if(covered&&covered.text===definition.text)return undefined;
+  const selected=system&&coding?.code&&conditionFindingSelection(system,coding.code,body,locale)?.definition;
+  const qualifiesSameFinding=!!selected&&selected.text===definition.text;
+  // A supported Boolean edit can invalidate the old external sentence's
+  // polarity without invalidating its condition qualifier (e.g. severity).
+  // The normalized direction follows the typed Boolean, never the stale sign.
+  return {text:expected&&absent&&qualifiesSameFinding?body:source,qualifiesSameFinding,coversAbsence:!expected&&!!absent&&(qualifiesSameFinding||
+    hasQualifiedPrnWording(absent,definition.text,definition.i18n??{},locale))};
 }
 
 /** Match the complete registered symptom, allowing only its existing predicative state lead. */

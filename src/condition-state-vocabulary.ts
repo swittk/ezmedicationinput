@@ -7,7 +7,7 @@ export interface StateMorphology {
  readonly registered:boolean;readonly direction:"before"|"after";readonly gap:"required"|"optional";
  readonly variants:readonly {readonly parts:readonly (readonly string[])[];readonly presence?:true;readonly degree?:true;readonly wording?:FindingWording}[];
 }
-export interface StateSurface {readonly aspect?:import("./condition-morphology").FindingAspect;readonly surface:string;readonly direction:StateMorphology["direction"];readonly requiredGap:boolean;readonly presence?:true;readonly degree?:true;readonly wording?:FindingWording}
+export interface StateSurface {readonly absent?:true;readonly aspect?:import("./condition-morphology").FindingAspect;readonly surface:string;readonly direction:StateMorphology["direction"];readonly requiredGap:boolean;readonly presence?:true;readonly degree?:true;readonly wording?:FindingWording}
 const literal=(s:string)=>s.replace(/[.*+?${}()|[\]\\]/g,"\\$&").replace(/ +/g,"\\s+");
 function compile(groups:readonly StateMorphology[]){
  const stateLeads:RegExp[]=[],registeredStateLeads:RegExp[]=[],sources=new Map<string,readonly StateSurface[]>();
@@ -28,6 +28,15 @@ function compile(groups:readonly StateMorphology[]){
  return {stateLeads,registeredStateLeads,sources};
 }
 export const stockStateMorphology=compile(stock.stateMorphology as unknown as StateMorphology[]);
+/** Identifying the lexical noun and preserving a whole predicate are
+ * different operations. Only a source form with no independent meaning
+ * may be discarded when the caller already owns the finding. */
+export function preserveStateAffix(pattern:RegExp,matched:string):boolean{
+ const forms=stockStateMorphology.sources.get(pattern.source);
+ if(!forms)return true; // An arbitrary provider affix has not asserted equivalence.
+ const s=matched.trim().replace(/\s+/gu," ").toLowerCase(),form=forms.find(f=>f.surface.toLowerCase()===s);
+ return !form || !!form.degree || !!form.wording || !!form.aspect;
+}
 export function registeredStateSurfaces(features:MedicationConditionLexicalFeatures){
  const seen=new Set<string>(),rows:StateSurface[]=[];
  // Replacing a provider expression cannot silently retain the old stock
@@ -38,4 +47,22 @@ export function registeredStateSurfaces(features:MedicationConditionLexicalFeatu
       const key=s.direction+":"+s.requiredGap+":"+s.surface;if(!seen.has(key)){seen.add(key);rows.push(s);}
    }
  }return rows;
+}
+
+/** These original affixes serve both complete external wording and the
+ * registered finite proposition rule. No locale-specific negation is
+ * inferred from a finding's name or from its following medication. */
+export const stockAbsenceForms:StateSurface[]=[];
+for(const g of stock.stateAbsence)for(const surface of g.surfaces)stockAbsenceForms.push({
+  surface,direction:g.direction as "before"|"after",requiredGap:g.requiredGap,absent:true});
+function affixList(direction:"before"|"after"){
+ return stockAbsenceForms.filter(r=>r.direction===direction).map(r=>{
+  const term=literal(r.surface),space=r.requiredGap?"\\s+":"\\s*";return direction==="before"?term+space:space+term;
+ }).join("|");
+}
+export const stockNegativePrefix=new RegExp("^(?:"+affixList("before")+")","iu");
+const stockNegativeEnd=new RegExp("(?:"+affixList("after")+")$","iu");
+export function stockAbsentStateName(text:string):string|undefined{
+ const body=text.trim().replace(/[.]$/u,""),prefix=stockNegativePrefix.exec(body),suffix=stockNegativeEnd.exec(body);
+ return prefix?body.slice(prefix[0].length).trim()||undefined:suffix?body.slice(0,suffix.index).trim()||undefined:undefined;
 }

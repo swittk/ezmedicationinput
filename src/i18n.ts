@@ -140,7 +140,7 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       const qualifier = !condition.wording && definition &&
         retainedStateQualifier(condition.name, condition.text, finding, definition, condition.expected);
       if (qualifier && qualifier.coversAbsence) return qualifier.text;
-      if (qualifier) name = qualifier.text.toLowerCase().includes(name.toLowerCase())
+      if (qualifier) name = qualifier.qualifiesSameFinding || qualifier.text.toLowerCase().includes(name.toLowerCase())
         ? qualifier.text : words.withAuthoredDirections(name, qualifier.text);
       if (condition.expected) return name;
       if (!qualifier && findingName !== undefined) {
