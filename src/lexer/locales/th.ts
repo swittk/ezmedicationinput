@@ -1117,6 +1117,7 @@ function mergePhrase(
   );
   if (phrase.unitDenominator) token.unitDenominator = true;
   if (phrase.countedFrequency) token.countedFrequency = true;
+  if (phrase.universalPeriod) token.universalPeriod = true;
   if (phrase.distributivePeriod) token.distributivePeriod = true;
   return token;
 }

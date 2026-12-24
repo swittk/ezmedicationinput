@@ -57,6 +57,8 @@ export interface LexToken {
   unitDenominator?: true;
   /** This frequency lexeme states its own count and cannot accept another cardinal. */
   countedFrequency?: true;
+  /** The original spelling quantifies a complete civil unit (every day); not a per-unit count. */
+  universalPeriod?: true;
   /** A period that distributes a following count or bound, e.g. per day before a maximum. */
   distributivePeriod?: true;
   /** Canonical meaning of an explicitly registered adjacent dotted spelling. */

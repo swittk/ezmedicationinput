@@ -34,3 +34,24 @@ it("applies an authored exception only to its own medication and keeps a fully e
  for(const w of wires(parseSig("Take 1 tablet on Monday except Monday."))){expect(nextDueDoses(w,q)).toEqual([]);
  const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(m.some(x=>x.excludedWeekdays?.some(day=>day==="mon"))).toBe(true);}
 });
+
+it.each([
+ ["รับประทาน 1 เม็ด วันละครั้ง ทุกวันยกเว้นวันอาทิตย์",1],
+ ["Take 1 tablet twice daily every day except Sunday",2],
+ ["Take 1 tablet once daily every day except Sunday",1],
+ ["รับประทาน 1 เม็ด วันละ 2 ครั้ง ทุกวัน ยกเว้นวันอาทิตย์",2]
+] as const)("the civil domain of an exception does not replace separately authored visits: %s",(s,count)=>{
+ const query={...q,limit:14,frequencyDefaults:{byCode:{QD:["08:00"],BID:["08:00","20:00"]},byFrequency:{"freq:1/d":["08:00"],"freq:2/d":["08:00","20:00"]}}};
+ function check(w:ReturnType<typeof wires>[number]){
+  const a=importCanonicalCourse(w).stages.flatMap(st=>st.administrations).find(a=>a.amounts?.length)!;
+  expect(a.schedule?.recurrence?.frequency).toBe(count);expect(a.excludedWeekdays).toEqual(["sun"]);
+  expect(calculateTotalUnits({...query,dosage:w}).totalUnits).toBe(count*6);
+  const dates=nextDueDoses(w,query).map(t=>t.slice(0,10)).filter(d=>d<=all[6]);
+  expect(dates).toEqual(all.slice(0,6).flatMap(d=>Array.from({length:count},()=>d)));
+ }
+ const p=parseSig(s);expect(p.meta.leftoverText).toBeFalsy();
+ for(const w of wires(p)){check(w);for(const locale of ["en","th"]){const cold=parseSig(formatSig(w,"long",{locale,realizationMode:"normalized"}),{locale});expect(cold.meta.leftoverText).toBeFalsy();for(const v of wires(cold))check(v);}}
+});
+it.each(["Take 1 tablet twice daily once daily except Sunday","รับประทาน 1 เม็ด วันละ 2 ครั้ง วันละครั้ง ยกเว้นวันอาทิตย์","Take 1 tablet BID QD except Sunday"])("an explicit incompatible count is never a universal-day noun: %s",s=>{
+ for(const v of wires(parseSig(s)))expect(()=>calculateTotalUnits({...q,dosage:v})).toThrow();
+});

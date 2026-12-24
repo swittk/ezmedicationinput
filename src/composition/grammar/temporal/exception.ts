@@ -18,11 +18,17 @@ export const calendarExceptionHead=requiresComplement(boundedPort<{},Source>("ca
  declaredLexical<typeof table,{},Source,Source>(table,{},lexRead("source"),{source:"occurrence"})));
 export const calendarOperands=boundedPort<{kind:TimingAtom},TimeValue>("calendar.restrictable-positions",{kind:oneOf("date-event","weekday")});
 export const fencedCalendarOperands=boundedPort<{kind:TimingAtom},TimeValue>("calendar.right-bound-positions",{kind:oneOf("date-event","weekday")});
+/** An uncounted universal day is the domain of an Except phrase. It
+ * supplies the customary daily cadence only if the prescription has no
+ * own cadence; it never replaces an independently authored visit count. */
+export const universalCivilDay=boundedPort<{},TimeValue>("calendar.universal-civil-day",{});
+type Subtraction={governor:Source;domain?:TimeValue};
+const subtraction=boundedPort<{},Subtraction>("calendar.subtract-members",{});
 const closedException=boundedPort<{},TimeValue>("calendar.right-bound-exception",{});
-function restrict(h:Source,t:TimeValue):TimeValue{
- const range={start:h.range.start,end:t.range.end},s=t.schedule;
+function restrict({governor:h,domain}:Subtraction,t:TimeValue):TimeValue{
+ const range={start:domain?.range.start??h.range.start,end:t.range.end},s=t.schedule;
  const restriction=s.dayOfWeek?{excludedWeekdays:s.dayOfWeek}:{excludedDates:s.calendarEvents!.map(e=>e.isoDate)};
- return {range,slots:TimeSlot.Exclusion,schedule:{sourceRanges:[range]},origins:[h.first,...t.origins],daughters:[],
+ return {range,slots:TimeSlot.Exclusion,schedule:{sourceRanges:[range]},defaultCadence:domain?.schedule,origins:[...domain?.origins??[],h.first,...t.origins],daughters:[],
   calendarRestriction:{...restriction,localRanges:[range],evidence:[{rule:"calendar.excluded-positions",kind:"calendar-exclusion",ranges:[range]}]}};
 }
 /** A physically closed temporal operand cannot become another unrestricted
@@ -36,12 +42,14 @@ export function terminalTimeRole(role:keyof Occupancy,closed:Port<{},TimeValue>,
 }
 export function calendarExclusion(out:Port<{readonly kind:TimingAtom},TimeValue>):import("../../family").GrammarFamily["phraseRules"]{
  const suffix=clinicalSourceRegion.suffix;
- return [deriveBinary({id:"calendar.excluded-positions",left:calendarExceptionHead,right:calendarOperands,out,
+ return [deriveUnary({id:"calendar.implicit-exclusion-domain",input:calendarExceptionHead,out:subtraction,assign:{},selectedInputs:"left",realize:(_f,h)=>({governor:h.value})}),
+  deriveBinary({id:"calendar.overt-exclusion-domain",left:universalCivilDay,right:calendarExceptionHead,out:subtraction,assign:{},selectedInputs:"both",realize:(_f,d,h)=>({domain:d.value,governor:h.value})}),
+  deriveBinary({id:"calendar.excluded-positions",left:subtraction,right:calendarOperands,out,
   assign:{kind:literal("calendar-exception")},selectedInputs:"both",realize:(_f,h,d)=>restrict(h.value,d.value)}),
   // A right-closed list cannot return as a free interior modifier. Its real
   // boundary permits a prefix Time followed by this qualified end, not an
   // unrestricted Cartesian product with another arbitrary-length modifier.
-  deriveBinary({id:"calendar.excluded-closed-positions",left:calendarExceptionHead,right:fencedCalendarOperands,out:closedException,
+  deriveBinary({id:"calendar.excluded-closed-positions",left:subtraction,right:fencedCalendarOperands,out:closedException,
    fromRegion:suffix,assign:{},selectedInputs:"both",realize:(_f,h,d)=>restrict(h.value,d.value)}),
   ...terminalTimeRole("exclusion",closedException,"calendar.closed-exception-time","calendar.time-with-closed-exception")];
 }

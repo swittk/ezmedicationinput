@@ -1,6 +1,6 @@
 import {wholeHourOperand,normalizeTokenLower,parseClockToken} from "./clock-reading";
 import {compactIntervalParts,mapIntervalUnit,mapFrequencyAdverb} from "../timing-period";
-import type {FhirPeriodUnit} from "../types";
+import {FhirPeriodUnit} from "../types";
 import {
   DAY_OF_WEEK_TOKENS,
   DEFAULT_ROUTE_SYNONYMS,
@@ -242,7 +242,7 @@ export interface RouteMeaningCandidate extends RouteSynonym {
   source: string;
 }
 
-interface PeriodWord {readonly n:number;readonly high?:number;readonly unit:FhirPeriodUnit;readonly precision:"point"|"range"}
+interface PeriodWord {readonly civilDomain:boolean;readonly n:number;readonly high?:number;readonly unit:FhirPeriodUnit;readonly precision:"point"|"range"}
 export interface TokenAnnotations {
   clockValue?: string;
   wholeHourOperand?:string;
@@ -390,7 +390,7 @@ export function annotateLexToken(token: LexToken, options?:Pick<ParseOptions,"ro
     (annotations??={}).twelveHour=true;
   const adverb=mapFrequencyAdverb(word),compact=adverb?undefined:compactIntervalParts(word);
   const periodUnit=adverb??(compact&&mapIntervalUnit(compact.unitSurface));
-  if(periodUnit)(annotations??={}).periodWord={n:adverb?1:compact!.period,high:compact?.periodMax,unit:periodUnit,
+  if(periodUnit)(annotations??={}).periodWord={civilDomain:adverb===FhirPeriodUnit.Day&&!!token.universalPeriod,n:adverb?1:compact!.period,high:compact?.periodMax,unit:periodUnit,
     precision:compact?.periodMax===undefined?"point":"range"};
   const abbr=timingAbbreviation??TIMING_ABBREVIATIONS[word];
   if(abbr&&!adverb&&!compact&&!(EVENT_TIMING_TOKENS[word]&&abbr.frequency===undefined&&abbr.period===undefined))

@@ -14,6 +14,7 @@ export interface LocalePhrase {
   canonical: string;
   unitDenominator?: true;
   countedFrequency?: true;
+  universalPeriod?: true;
   distributivePeriod?: true;
 }
 
@@ -403,7 +404,7 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["ทุก", "สัปดาห์"], canonical: "weekly" },
   { parts: ["ทุก", "เดือน"], canonical: "monthly" },
   { parts: ["ทุก", "ปี"], canonical: "yearly" },
-  { parts: ["ทุก", "วัน"], canonical: "daily" },
+  { parts: ["ทุก", "วัน"], canonical: "daily", universalPeriod: true },
   // Keep the distributive ละ with ต่อ + period, not as an orphan count token.
   { parts: ["ต่อ", "สัปดาห์", "ละ"], canonical: "weekly", unitDenominator: true },
   { parts: ["ต่อ", "เดือน", "ละ"], canonical: "monthly", unitDenominator: true },

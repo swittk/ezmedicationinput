@@ -7,7 +7,7 @@ import {localizedFamily} from "../../family";
 import {originalWindow,eventWindowRules} from "./event-window";
 import {inElapsedGovernor,orderOriginRules} from "./order-origin";
 import {elapsedPointRules} from "./elapsed-point";
-import {calendarOperands,calendarExceptionHead,calendarExclusion} from "./exception";
+import {calendarOperands,calendarExceptionHead,calendarExclusion,universalCivilDay} from "./exception";
 import {occurrenceCount as count,type OccurrenceCount as NumberValue} from "../quantity/occurrence-count";
 import {durationLayout,type UnitBasis,unitBasis,type DurationFacet,treatmentCycleFamily} from "./treatment-cycle";
 import {dependentRepeatRules} from "./dependent-repeat";
@@ -79,14 +79,14 @@ for(const s of EVENT_PREPOSITIONS){const r=resolveActionRelationSurface(s);
 const governorWords={clock:CLOCK_LEAD_TOKENS,event:positionPrepositions,weekday:weekdayPrepositions};
 const governors=(["clock","event","weekday"] as const).map(kind=>originalTimeWord<TF,SourceOf,string>("time.governor."+kind,{kind:kinds},
  wordTable([...governorWords[kind]],s=>s),{kind:lexConst(kind)},identity));
-const periodSource=originalTimeWord<Period,TimeValue,Annotation<"periodWord">>("time.lexical-period",{kind:period,precision},
- tokenReading("periodWord"),{kind:lexConst("period"),precision:lexRead("row","precision")},(v,s)=>({...time(s,interval(v.n,v.unit,v.high)),implicitCivilVisits:v.unit===FhirPeriodUnit.Day&&v.high===undefined&&!s.first.countedFrequency?true:undefined}));
+const periodSource=originalTimeWord<Period&{civilDomain:boolean},TimeValue,Annotation<"periodWord">>("time.lexical-period",{kind:period,precision,civilDomain:flag},
+ tokenReading("periodWord"),{kind:lexConst("period"),civilDomain:lexRead("row","civilDomain"),precision:lexRead("row","precision")},(v,s)=>({...time(s,interval(v.n,v.unit,v.high)),implicitCivilVisits:v.unit===FhirPeriodUnit.Day&&v.high===undefined&&!s.first.countedFrequency?true:undefined}));
 const singularUnits=new Set(originalTimeLexicon.singularCourseUnitSpellings);
 const units:{word:string;unit:FhirPeriodUnit;basis:UnitBasis;interval:boolean;implicitSingle:boolean}[]=[];
 for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(word);if(unit)units.push({word,unit,interval:true,implicitSingle:singularUnits.has(word),basis:unit===FhirPeriodUnit.Day||unit===FhirPeriodUnit.Week?"fixed-civil":unit===FhirPeriodUnit.Month||unit===FhirPeriodUnit.Year?"calendar":"elapsed"});}
 for(const [word,unit] of INSTRUCTION_DURATION_UNITS)if(unit===FhirPeriodUnit.Second)units.push({word,unit,interval:false,implicitSingle:false,basis:"elapsed"});
-const unitSource=originalTimeWord<Single&{basis:UnitBasis;interval:boolean;implicitSingle:boolean},PeriodValue,typeof units[number]>("time.unit-nominal",{original:yes,basis:unitBasis,interval:flag,implicitSingle:flag},wordTable(units,r=>r.word),
- {...single,basis:lexRead("row","basis"),interval:lexRead("row","interval"),implicitSingle:lexRead("row","implicitSingle")},(r,source)=>({unit:r.unit,source}));
+const unitSource=originalTimeWord<Single&{basis:UnitBasis;interval:boolean;implicitSingle:boolean;civilDay:boolean},PeriodValue,typeof units[number]>("time.unit-nominal",{original:yes,basis:unitBasis,interval:flag,implicitSingle:flag,civilDay:flag},wordTable(units,r=>r.word),
+ {...single,civilDay:lexCase(lexRead("row","unit"),[[FhirPeriodUnit.Day,lexConst(true)]],lexConst(false)),basis:lexRead("row","basis"),interval:lexRead("row","interval"),implicitSingle:lexRead("row","implicitSingle")},(r,source)=>({unit:r.unit,source}));
 const everySource=originalTimeWord<Single,SourceOf,string>("time.period-governor",{original:yes},wordTable([...EVERY_INTERVAL_TOKENS],s=>s),single,identity);
 // A denominator determiner ("a day", "per hour") needs its own
 // frequency numerator. It is not an independent recurring time.
@@ -154,6 +154,8 @@ export const certifiedMonthlyGrammar=monthlyFamily(certifiedTimePort,weekdaySour
 const lists=registeredTimeLists(simplePositions);
 export const certifiedTimeLists:GrammarFamily={lexicalPorts:[],phraseRules:lists};
 export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarExceptionHead],phraseRules:[
+  deriveUnary({id:"calendar.lexical-universal-day",input:barePeriod,out:universalCivilDay,requires:[is(slot(barePeriod,"civilDomain"),true)],assign:{},selectedInputs:"left",realize:(_f,d)=>d.value}),
+  deriveBinary({id:"calendar.quantified-universal-day",left:every,right:unitSource.port,out:universalCivilDay,rightRequires:[is(slot(unitSource.port,"civilDay"),true),is(slot(unitSource.port,"implicitSingle"),true)],assign:{},selectedInputs:"both",realize:(_f,q,u)=>time(combined(q.value,u.value.source),interval(1,u.value.unit))}),
   ...calendarExclusion(certifiedTimePort),
   ...(["weekday","date-event"] as const).map(kind=>deriveUnary({id:"calendar.restrictable/"+kind,input:certifiedTimePort,out:calendarOperands,requires:[is(slot(certifiedTimePort,"kind"),kind)],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,d)=>d.value})),
 ]};

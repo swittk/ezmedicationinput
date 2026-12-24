@@ -129,7 +129,7 @@ function courseMagnitude(m:NonNullable<TimeValue["magnitude"]>,governor?:Source)
 export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,
  unit:Port<{readonly original:true;basis:UnitBasis},{readonly unit:FhirPeriodUnit;readonly source:Source}>,
  duration:Port<DurationFacet,TimeValue>,
- originalUnit:Port<{original:true;basis:UnitBasis;interval:boolean;implicitSingle:boolean},{unit:FhirPeriodUnit;source:Source}>):GrammarFamily{
+ originalUnit:Port<{original:true;basis:UnitBasis;interval:boolean;implicitSingle:boolean;civilDay:boolean},{unit:FhirPeriodUnit;source:Source}>):GrammarFamily{
  return {lexicalPorts:[headSource,nounSource,perSource,rollingTerm,perWord,singleVisit,initialModifier],phraseRules:[
   deriveUnary({id:"bound.stated-single-occurrence",input:singleVisit,out,assign:{kind:literal("count")},selectedInputs:"left",
    realize:(_f,t)=>receipt(t.value,{n:1,unit:"1",source:t.value},{count:1},{quantity:{value:1,unit:"1"}})}),
