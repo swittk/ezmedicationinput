@@ -181,6 +181,7 @@ interface ConceptSource {
   eventTiming?: MedicationInstructionConceptDefinition["eventTiming"];
   conditionEvent?: true;
   conditionDomain?: AdviceArgument["conditionDomain"];
+  indicationNoun?: MedicationInstructionConceptDefinition["indicationNoun"];
   measuredActivity?: true;
   administrationSiteReference?: true;
   impliedArgument?: MedicationInstructionConceptDefinition["impliedArgument"];
@@ -262,7 +263,7 @@ function conceptPostings(map: CustomConceptMap) {
     index.add(normalizeConceptSurface(input.code ?? ""), row);
     for (const alias of input.aliases ?? []) index.add(normalizeConceptSurface(alias), row);
     for (const alias of flattenLocaleAliases(input.localeAliases)) index.add(normalizeConceptSurface(alias), row);
-    for (const label of [input.display, ...objectValues(input.i18n ?? {})]) {
+    for (const label of [input.display, ...objectValues(input.i18n ?? {}),...objectValues(input.indicationNoun ?? {})]) {
       if (!label) continue;
       const key = normalizeConceptSurface(label);
       if (key) labels.set(key, !labels.has(key) || labels.get(key)?.input === input ? row : null);
@@ -371,6 +372,7 @@ function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstruc
     eventTiming: sourceDefinition.eventTiming,
     conditionEvent: sourceDefinition.conditionEvent,
     conditionDomain: sourceDefinition.conditionDomain,
+    indicationNoun: sourceDefinition.indicationNoun,
     measuredActivity: sourceDefinition.measuredActivity,
     administrationSiteReference: sourceDefinition.administrationSiteReference,
     impliedArgument: sourceDefinition.impliedArgument ? { ...sourceDefinition.impliedArgument } : undefined,
@@ -403,6 +405,7 @@ function normalizeCustomDefinition(
     eventTiming: input.eventTiming,
     conditionEvent: input.conditionEvent,
     conditionDomain: input.conditionDomain,
+    indicationNoun: input.indicationNoun,
     measuredActivity: input.measuredActivity,
     administrationSiteReference: input.administrationSiteReference,
     impliedArgument: input.impliedArgument ? { ...input.impliedArgument } : undefined,

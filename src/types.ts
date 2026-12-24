@@ -1764,6 +1764,9 @@ export interface MedicationInstructionConceptDefinition {
   conditionEvent?: true;
   /** This condition is about a medication occurrence rather than a patient finding. */
   conditionDomain?: AdviceArgument["conditionDomain"];
+  /** This situation also names a patient-driven symptom indication. These are
+   * its nominal wordings (e.g. "symptoms"), not a clinical diagnosis. */
+  indicationNoun?: Readonly<Record<string,string>>;
   /** An authored following duration measures this selected activity. */
   measuredActivity?: true;
   /** A complete unqualified nominal refers to the administration's selected site. */

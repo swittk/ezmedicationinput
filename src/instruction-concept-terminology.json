@@ -1232,9 +1232,10 @@
       "code": "contextually-affected",
       "role": "condition",
       "conditionDomain": "advice-context",
+      "indicationNoun": {"en":"symptoms"},
       "display": "affected",
       "i18n": { "th":"มีอาการ" },
-      "aliases": ["affected","มีอาการ"]
+      "aliases": ["affected","symptomatic","symptoms","มีอาการ"]
     },
     {
       "code": "needed",
