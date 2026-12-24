@@ -40,11 +40,22 @@ it.each([
   }
 });
 
-it.each(["Zorbix develops", "nausea persists despite rest", "fever develops rapidly", "pain resolves"])(
-  "does not turn an unresolved qualifier into a translated finding alone for %s", reason => {
-    for (const v of views(parseSig("Take 1 tablet if " + reason))) {
-      expect(formatSig(v, "long", { locale: "th", realizationMode: "normalized" })).toContain(reason);
-      expect(hasUntranslatedText(v, "th")).toBe(true);
+it.each([["Zorbix develops","Zorbix develops"], ["nausea persists despite rest","despite rest"], ["fever develops rapidly","rapidly"], ["pain resolves","resolves"]])(
+  "does not turn an unresolved qualifier into a translated finding alone for %s", (reason, unresolved) => {
+    const p=parseSig("Take 1 tablet at noon if "+reason);
+    for(const v of [...views(p),p.fhir]){
+      // A known finding may be translated. The unclassified qualification
+      // must stay visible and a matching bare finding must NEVER release it.
+      expect(formatSig(v,"long",{locale:"th",realizationMode:"normalized"})).toContain(unresolved);
+      expect(hasUntranslatedText(v,"th")).toBe(true);
+      for(const locale of ["en","th"] as const){
+        const cold=parseSig(formatSig(v,"long",{locale,realizationMode:"normalized"}),{locale});
+        for(const wire of [v,...views(cold),cold.fhir]){
+          const dosage=importCanonicalCourse(wire);
+          expect(nextDueDoses(dosage,{...query,evaluateCondition:()=>true})).toEqual([]);
+          expect(()=>calculateTotalUnits({...query,dosage,evaluateCondition:()=>true})).toThrowError(expect.objectContaining({code:"timing-required"}));
+        }
+      }
     }
   });
 

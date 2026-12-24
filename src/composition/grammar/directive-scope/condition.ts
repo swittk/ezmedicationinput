@@ -1,12 +1,11 @@
 import {originalConditionalBoundary} from "../coordination/overt-command";
 import {unresolvedWording} from "../program/residual";
 import {nominalDeterminer} from "../nominal/determiner";
-import {unclassifiedWords} from "../nominal/source";
 import {is} from "../../kernel";
 import {slot} from "../../bounded";
 import {observedFinding,measuredConditional} from "../indication/observation-ports";
 import {measuredPredicates} from "../finding/measurement";
-import {finiteFindingGrammar} from "../finding/finite-state";
+import {finiteFindingGrammar,unassessedState} from "../finding/finite-state";
 import {requiresComplement} from "../../kernel";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type TextRange, type MedicationCondition } from "../../../types";
 import {clinicalFindingPort,predicatedFinding,clinicalPredicate,findingLayout,type Finding,type FindingFacet} from "../finding";
@@ -39,8 +38,8 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
   deriveUnary({id:"directive-scope.original-conditional-boundary",input:conditionLeadPort,out:originalConditionalBoundary,assign:{},selectedInputs:"none",realize:()=>undefined}),
   // A genuine conditional governor with an unclassified complement remains
   // attached to its original administration but never licenses a predicate.
-  deriveBinary({id:"directive-scope.unresolved-conditional-wording",left:conditionLeadPort,right:unclassifiedWords,out:unresolvedWording,
-    assign:{closed:fromLeft("relation")},selectedInputs:"both",realize:(_f,l,r)=>({review:"adjacent" as const,range:{start:l.value.range.start,end:r.value.range.end},
+  deriveBinary({id:"directive-scope.unresolved-conditional-wording",left:conditionLeadPort,right:unassessedState,out:unresolvedWording,
+    assign:{closed:fromLeft("relation")},selectedInputs:"both",realize:(_f,l,r)=>({review:"adjacent" as const,range:{start:l.value.range.start,end:r.value.end},
       tokens:{start:l.start,end:r.end}})}),
   deriveBinary({id:"indication.observed-condition",left:conditionLeadPort,right:observedFinding,out:measuredConditional,
     leftRequires:[is(slot(conditionLeadPort,"relation"),AdviceRelation.If),is(slot(conditionLeadPort,"restrictive"),false)],

@@ -54,12 +54,13 @@ describe("local residual remains attached without a second parse",()=>{
    expect(m[1].schedule?.recurrence?.anchors).toEqual(["NOON"]);expect(m[1].provisionalSchedule).toBeUndefined();
   })
  });
- it("preserves the unknown predicate locally on its dose without swallowing a new measured sentence",()=>{
-  views("Take 1 tablet at noon if blorz. Take 2 tablets at 08:00.",w=>{
+ it.each(["blorz","Zorbix develops","you have Zorbix","Zorbix persists"])("preserves the unknown predicate %s on its dose without swallowing a new measured sentence",reason=>{
+  views("Take 1 tablet at noon if "+reason+". Take 2 tablets at 08:00.",w=>{
    const meds=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
    expect(meds.map(a=>a.amounts?.[0]?.quantity.value)).toEqual([1,2]);expect(meds[0].schedule).toBeUndefined();
    expect(meds[0].provisionalSchedule?.recurrence?.anchors).toEqual(["NOON"]);
-   expect(meds[0].syntax?.instructionGraph?.opaqueSpans?.some(x=>x.text==="if blorz")).toBe(true);
+   expect(meds[0].syntax?.instructionGraph?.opaqueSpans?.some(x=>x.text==="if "+reason)).toBe(true);
+   expect(meds[0].predicate).toBeUndefined();
    expect(nextDueDosesDetailed(w,{...opt,limit:2}).map(x=>[x.time,x.administration.amounts?.[0]?.quantity.value])).toEqual([["2027-01-04T08:00:00+00:00",2],["2027-01-05T08:00:00+00:00",2]]);
    expect(()=>calculateTotalUnits({...opt,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));
   })
@@ -83,5 +84,5 @@ describe("local residual remains attached without a second parse",()=>{
    expect(nextDueDosesDetailed(w,opt)).toEqual([]);
    expect(()=>calculateTotalUnits({...opt,dosage:w})).toThrow();
  }));
- it.each(["If blorz take 2 tablets","Do not (blorz. Take 5 tablets at noon.","Either. Take 2 tablets at noon.","Take 3 tablets. Or blorz."])("does not elevate an interior medication under an unresolved original owner: %s",s=>expect(nextDueDoses(parseSig(s).fhir,opt)).toEqual([]));
+ it.each(["If Zorbix develops. Take 2 tablets at noon.","Take 1 tablet at noon if Zorbix take 3 tablets. Take 2 tablets at 08:00.","If blorz take 2 tablets","Do not (blorz. Take 5 tablets at noon.","Either. Take 2 tablets at noon.","Take 3 tablets. Or blorz."])("does not elevate an interior medication under an unresolved original owner: %s",s=>expect(nextDueDoses(parseSig(s).fhir,opt)).toEqual([]));
 });

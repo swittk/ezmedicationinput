@@ -8,6 +8,8 @@ import type {Source} from "../action/terms";
 import type {GrammarFamily} from "../../family";
 import {boundedPort,declaredLexical,deriveUnary,deriveBinary,fromLeft,fromRight,literal,lexRead,lexicalVocabulary,oneOf,tokenText,slot} from "../../bounded";
 import {is} from "../../kernel";
+import {unclassifiedWords} from "../nominal/source";
+import type {TextRange} from "../../../types";
 import {literalSpelling} from "../../lexical-spelling";
 import {clinicalFindingPort,predicatedFinding,type Finding} from "./index";
 export type MedicationStateForm=StateSurface;
@@ -15,6 +17,9 @@ type Side={side:"before"|"after";presence:boolean;degree:boolean};
 const formLayout={side:oneOf("before","after"),presence:oneOf(false,true),degree:oneOf(false,true)};
 type Form={source:Source;wording?:FindingWording;aspect?:FindingAspect;degree?:true};
 const stateForm=boundedPort<Side,Form>("finding.source-state-form",formLayout);
+/** A registered state form with an uncovered nominal has real local
+ * clause boundaries, but no interpretable clinical condition or code. */
+export const unassessedState=boundedPort<{},TextRange>("finding.unassessed-state",{});
 function predication(form:Form,n:Finding,before:boolean):Finding{
  const affix=form.source,range={start:before?affix.range.start:n.range.start,end:before?n.range.end:affix.range.end},text=n.input.slice(range.start,range.end);
  const labels:Record<string,string>={};
@@ -48,6 +53,13 @@ export function finiteFindingGrammar(features:MedicationConditionLexicalFeatures
  const aspects=finiteAspectForms(getInstructionActionLocaleAdapter(locale)?.conditionAspects);
  const terms=registeredFindingForms(locale,[...registeredStateSurfaces(features),...aspects],"finding.original-finite-state-form");
  const value:GrammarFamily={lexicalPorts:terms.lexicalPorts,phraseRules:[...terms.phraseRules,
+ deriveUnary({id:"finding.unknown-nominal",input:unclassifiedWords,out:unassessedState,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value.range}),
+ deriveBinary({id:"finding.unassessed-preposed-state",left:stateForm,right:unclassifiedWords,out:unassessedState,
+   leftRequires:[is(slot(stateForm,"side"),"before")],assign:{},selectedInputs:"both",
+   realize:(_f,p,n)=>({start:p.value.source.range.start,end:n.value.range.end})}),
+ deriveBinary({id:"finding.unassessed-postposed-state",left:unclassifiedWords,right:stateForm,out:unassessedState,
+   rightRequires:[is(slot(stateForm,"side"),"after")],assign:{},selectedInputs:"both",
+   realize:(_f,n,p)=>({start:n.value.range.start,end:p.value.source.range.end})}),
  deriveUnary({id:"finding.nominal-proposition",input:clinicalFindingPort,out:predicatedFinding,assign:{known:fromLeft("known"),source:fromLeft("source"),presence:literal(false),degree:literal(false)},
    selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"finding.preposed-state-morphology",left:stateForm,right:clinicalFindingPort,out:predicatedFinding,
