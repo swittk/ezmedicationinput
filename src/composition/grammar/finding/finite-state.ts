@@ -25,7 +25,8 @@ const linkedNoun=boundedPort<FindingFacet,Finding>("finding.copular-subject",fin
 const negativeComplement=boundedPort<{known:boolean},ClinicalPredicate>("finding.negative-complement",{known:findingLayout.known});
 /** A registered state form with an uncovered nominal has real local
  * clause boundaries, but no interpretable clinical condition or code. */
-export const unassessedState=boundedPort<{},TextRange>("finding.unassessed-state",{});
+const unassessedNoun=boundedPort<{},TextRange>("finding.unassessed-noun",{});
+export const unassessedState=boundedPort<{finite:boolean},TextRange>("finding.unassessed-state",{finite:oneOf(false,true)});
 export function predication(form:Form,n:Finding,before:boolean,shared=false):Finding{
  const affix=form.source,range=shared?n.range:{start:before?affix.range.start:n.range.start,end:before?n.range.end:affix.range.end},text=n.input.slice(range.start,range.end);
  const labels:Record<string,string>={};
@@ -52,12 +53,25 @@ function absentFinding(f:Form,n:Finding,before:boolean):ClinicalPredicate{
  * genuine clinical concept and owner are needed to determine applicability. */
 export function registeredFindingForms(locale:string,forms:readonly StateSurface[],id="locale."+locale+".finding-state-form"):GrammarFamily{
  const rows:Array<Omit<StateSurface,"plural"|"presence"|"degree"|"absent">&{side:Side["side"];tokens:string[];precedingGap:boolean;followingGap:boolean;plural:boolean;presence:boolean;degree:boolean;absent:boolean}>=[];
+ const spell=(s:string)=>lexVocabulary(s,{locale}).map(t=>t.lower);
+ // A compound affix can surface split at an independently registered
+ // affix boundary in connected writing. Enumerate only this vocabulary's
+ // real shorter forms, at installation. Every alternative still has to
+ // match the exact same whole spelling on the physical source.
+ const compactStems=new Set(forms.filter(f=>!f.requiredGap).map(f=>f.surface));
  for(const row of forms){
-   const tokens=lexVocabulary(row.surface,{locale}).map(t=>t.lower);
-   if(!tokens.length)continue;
-   const add=(side:Side["side"])=>rows.push({...row,side,plural:row.plural===true,presence:row.presence===true,degree:row.degree===true,absent:row.absent===true,tokens,
-     precedingGap:side!=="before"&&row.requiredGap,followingGap:side==="before"&&row.requiredGap});
-   add(row.direction);if(row.complement)add("predicate");
+   const variants=[spell(row.surface)];
+   if(!row.requiredGap)for(let i=1;i<row.surface.length;i++){
+    const stem=row.surface.slice(0,i);if(!compactStems.has(stem))continue;
+    variants.push([...spell(stem),...spell(row.surface.slice(i))]);
+   }
+   const seen=new Set<string>();
+   for(const tokens of variants){
+    const key=JSON.stringify(tokens);if(!tokens.length||seen.has(key))continue;seen.add(key);
+    const add=(side:Side["side"])=>rows.push({...row,side,plural:row.plural===true,presence:row.presence===true,degree:row.degree===true,absent:row.absent===true,tokens,
+      precedingGap:side!=="before"&&row.requiredGap,followingGap:side==="before"&&row.requiredGap});
+    add(row.direction);if(row.complement)add("predicate");
+   }
  }
  const t=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.tokens,tokenText<Token>("lower"));
  const affix=boundedPort<Side,Form>(id,formLayout,
@@ -90,13 +104,22 @@ export function finiteFindingGrammar(features:MedicationConditionLexicalFeatures
  deriveBinary({id:"finding.absent-state",left:predicatedFinding,right:stateForm,out:clinicalPredicate,
   leftRequires:[is(slot(predicatedFinding,"presence"),false)],rightRequires:[is(slot(stateForm,"side"),"after"),is(slot(stateForm,"absent"),true)],
   assign:{known:fromLeft("known"),variable:literal(false)},selectedInputs:"both",realize:(_f,n,p)=>absentFinding(p.value,n.value,false)}),
- deriveUnary({id:"finding.unknown-nominal",input:unclassifiedWords,out:unassessedState,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value.range}),
- deriveBinary({id:"finding.unassessed-preposed-state",left:stateForm,right:unclassifiedWords,out:unassessedState,
-   leftRequires:[is(slot(stateForm,"side"),"before")],assign:{},selectedInputs:"both",
-   realize:(_f,p,n)=>({start:p.value.source.range.start,end:n.value.range.end})}),
- deriveBinary({id:"finding.unassessed-postposed-state",left:unclassifiedWords,right:stateForm,out:unassessedState,
-   rightRequires:[is(slot(stateForm,"side"),"after")],assign:{},selectedInputs:"both",
-   realize:(_f,n,p)=>({start:n.value.range.start,end:p.value.source.range.end})}),
+ // A degree can describe an original unmatched noun; it still does not
+ // create a finding code. A finite subject/state construction is distinct
+ // from both a bare unknown term and its purely nominal degree modifier.
+ deriveUnary({id:"finding.unknown-nominal",input:unclassifiedWords,out:unassessedNoun,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value.range}),
+ ...(["before","after"] as const).map(side=>side==="before"?
+  deriveBinary({id:"finding.unassessed-initial-degree",left:stateForm,right:unclassifiedWords,out:unassessedNoun,
+   leftRequires:[is(slot(stateForm,"side"),side),is(slot(stateForm,"degree"),true)],assign:{},selectedInputs:"both",realize:(_f,p,n)=>({start:p.value.source.range.start,end:n.value.range.end})}):
+  deriveBinary({id:"finding.unassessed-final-degree",left:unclassifiedWords,right:stateForm,out:unassessedNoun,
+   rightRequires:[is(slot(stateForm,"side"),side),is(slot(stateForm,"degree"),true)],assign:{},selectedInputs:"both",realize:(_f,n,p)=>({start:n.value.range.start,end:p.value.source.range.end})})),
+ deriveUnary({id:"finding.unassessed-nominal-wording",input:unassessedNoun,out:unassessedState,assign:{finite:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"finding.unassessed-preposed-state",left:stateForm,right:unassessedNoun,out:unassessedState,
+   leftRequires:[is(slot(stateForm,"side"),"before"),is(slot(stateForm,"degree"),false)],assign:{finite:literal(true)},selectedInputs:"both",
+   realize:(_f,p,n)=>({start:p.value.source.range.start,end:n.value.end})}),
+ deriveBinary({id:"finding.unassessed-postposed-state",left:unassessedNoun,right:stateForm,out:unassessedState,
+   rightRequires:[is(slot(stateForm,"side"),"after"),is(slot(stateForm,"degree"),false)],assign:{finite:literal(true)},selectedInputs:"both",
+   realize:(_f,n,p)=>({start:n.value.start,end:p.value.source.range.end})}),
  deriveUnary({id:"finding.original-noun",input:clinicalFindingPort,out:unlocatedNoun,assign:{known:fromLeft("known"),source:fromLeft("source")},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"finding.preposed-degree",left:stateForm,right:clinicalFindingPort,out:unlocatedNoun,
    leftRequires:[is(slot(stateForm,"side"),"before"),is(slot(stateForm,"degree"),true)],assign:{known:fromRight("known"),source:fromRight("source")},selectedInputs:"both",realize:(_f,p,n)=>predication(p.value,n.value,true)}),

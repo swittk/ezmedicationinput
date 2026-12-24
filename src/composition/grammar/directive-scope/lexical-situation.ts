@@ -43,7 +43,7 @@ export function lexicalSituations(lead:Port<LeadFacet,Lead>,o?:ParseOptions):Gra
    assign:{},selectedInputs:"left",realize:(_f,n)=>{const {source,argument}=n.value;
     return {range:source.range,input:source.input,origin:source,argument:{...argument,i18n:{...argument.i18n,...n.value.nominalLabels}},normalized:argument.normalized??source.text,qualified:true as const};}}),
   deriveUnary({id:"finding.original-unassessed-situation",input:situation,out:unassessedState,requires:[isOneOf(slot(situation,"use"),"reported","medication-occurrence")],
-    assign:{},selectedInputs:"left",realize:(_f,n)=>n.value.source.range}),
+    assign:{finite:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value.source.range}),
   deriveBinary({id:"indication.condition-selects-needed",left:lead,right:situation,out:indicationOperator,rightRequires:[is(slot(situation,"use"),"needed")],
    leftRequires:[is(slot(lead,"relation"),AdviceRelation.If),is(slot(lead,"restrictive"),false)],
    assign:{kind:literal("plain"),standalone:literal(true),conditional:literal(false),finite:literal(false)},selectedInputs:"both",

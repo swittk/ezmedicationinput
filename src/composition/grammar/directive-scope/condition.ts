@@ -1,3 +1,5 @@
+import {frontedUnassessedGuard} from "./unassessed";
+import type {OriginalResidual} from "../../domain";
 import {originalConditionalBoundary} from "../coordination/overt-command";
 import {unresolvedWording,unresolvedLocalModifier} from "../program/residual";
 import {nominalDeterminer} from "../nominal/determiner";
@@ -32,7 +34,9 @@ export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>(
 /** The live result contains only a finite relation/state class and the
  * authenticated original predicate occurrence. Code, wording, span and
  * observation payload can be recovered only from the selected daughters. */
-function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<LexicalFindingFacet,Finding>>,consequentPort:ReturnType<typeof registeredGuardHeads>["consequentPort"]) {return [
+function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<LexicalFindingFacet,Finding>>,consequentPort:ReturnType<typeof registeredGuardHeads>["consequentPort"]) {
+ const unsupported=boundedPort<{relation:LeadFacet["relation"];finite:boolean},OriginalResidual>("directive-scope.unassessed-condition",{relation,finite:oneOf(false,true)});
+ return [
   // The same overt governor can mark the exterior of a preceding local
   // term; its own condition and consequent still require full derivations.
   deriveUnary({id:"directive-scope.original-conditional-boundary",input:conditionLeadPort,out:originalConditionalBoundary,assign:{},selectedInputs:"none",realize:()=>undefined}),
@@ -41,9 +45,11 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
   unresolvedLocalModifier("directive-scope.unsaturated-governor",conditionLeadPort,"dangling"),
   // A genuine conditional governor with an unclassified complement remains
   // attached to its original administration but never licenses a predicate.
-  deriveBinary({id:"directive-scope.unresolved-conditional-wording",left:conditionLeadPort,right:unassessedState,out:unresolvedWording,
-    assign:{closed:fromLeft("relation")},selectedInputs:"both",realize:(_f,l,r)=>({review:"adjacent" as const,range:{start:l.value.range.start,end:r.value.end},
+  deriveBinary({id:"directive-scope.unresolved-conditional-wording",left:conditionLeadPort,right:unassessedState,out:unsupported,
+    assign:{relation:fromLeft("relation"),finite:fromRight("finite")},selectedInputs:"both",realize:(_f,l,r)=>({review:"adjacent" as const,range:{start:l.value.range.start,end:r.value.end},
       tokens:{start:l.start,end:r.end}})}),
+  deriveUnary({id:"directive-scope.unassessed-wording",input:unsupported,out:unresolvedWording,assign:{closed:fromLeft("relation")},selectedInputs:"left",realize:(_f,x)=>x.value}),
+  ...frontedUnassessedGuard(unsupported),
   deriveBinary({id:"indication.observed-condition",left:conditionLeadPort,right:observedFinding,out:measuredConditional,
     leftRequires:[is(slot(conditionLeadPort,"relation"),AdviceRelation.If),is(slot(conditionLeadPort,"restrictive"),false)],
     assign:{},selectedInputs:"both",realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},conditional:true as const,finding:r.value})}),

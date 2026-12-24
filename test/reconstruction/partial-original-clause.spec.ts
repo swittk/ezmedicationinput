@@ -2,7 +2,7 @@ import {describe,expect,it} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,nextDueDoses,nextDueDosesDetailed,calculateTotalUnits} from "../../src";
 const opt={orderedAt:"2027-01-04T00:00Z",from:"2027-01-04T00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:4};
 function wires(text:string,locale:"en"|"th"="en"){const p=parseSig(text,{locale});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)];}
-function views(text:string,check:(w:any)=>void){for(const raw of wires(text)){
+function views(text:string,check:(w:any)=>void,sourceLocale:"en"|"th"="en"){for(const raw of wires(text,sourceLocale)){
  const d=JSON.parse(JSON.stringify(raw)); check(d);
  for(const locale of ["en","th"] as const) for(const w of wires(formatSig(d,"long",{locale,realizationMode:"normalized"}),locale))check(w);
 }}
@@ -33,6 +33,24 @@ describe("local residual remains attached without a second parse",()=>{
  }));
  it.each(["If.","When.", "Unless."])("a fronted bare governor cannot release a later timed medicine: %s",op=>views(op+" Take 2 tablets at bedtime.",w=>{
   expect(nextDueDosesDetailed(w,opt)).toEqual([]);expect(()=>calculateTotalUnits({...opt,dosage:w})).toThrow();
+ }));
+ it.each([
+  ["If you develop severe Koryl, take 1 tablet at noon. Take 2 tablets at bedtime.","If you develop severe Koryl"],
+  ["Take 2 tablets at bedtime; If severe Koryl develops take 1 tablet at noon.","If severe Koryl develops"],
+  ["If Koryl develops, take 1 tablet at noon; Take 2 tablets at bedtime.","If Koryl develops"],
+  ["Take 1 tablet at noon ถ้ามีอาการวูบรุนแรง. Take 2 tablets at bedtime.","ถ้ามีอาการวูบรุนแรง"],
+  ["ถ้าเกิดอาการวูบรุนแรง กิน 1 เม็ด ตอนเที่ยง. Take 2 tablets at bedtime.","ถ้าเกิดอาการวูบรุนแรง"]
+ ])("a finite unassessed condition retains its own provisional amount without blocking an independent dose: %s",(s,original)=>views(s,w=>{
+  const ms=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(m=>m.amounts?.length);
+  expect(ms.map(m=>m.amounts![0].quantity.value).sort()).toEqual([1,2]);
+  const m=ms.find(m=>m.amounts![0].quantity.value===1)!;
+  expect(m.schedule).toBeUndefined();expect(m.asNeeded===true).toBe(false);expect(m.predicate).toBeUndefined();
+  expect(m.provisionalSchedule?.recurrence?.anchors).toEqual(["NOON"]);
+  expect(m.syntax?.instructionGraph?.opaqueSpans?.some(x=>x.text===original)).toBe(true);
+  expect(nextDueDosesDetailed(w,{...opt,evaluateCondition:()=>true,limit:2}).map(d=>[d.time.slice(11,16),d.administration.amounts?.[0]?.quantity.value])).toEqual([["22:00",2],["22:00",2]]);
+ },s.startsWith("ถ้า")?"th":"en"));
+ it.each(["If blorz. Take 1 tablet at noon.","If blorz may take 3 tablets at noon.","If Koryl develops; take 1 tablet at noon."])("neither a bare unknown nor an intervening hard stop supplies a consequent: %s",s=>views(s,w=>{
+  expect(nextDueDosesDetailed(w,{...opt,evaluateCondition:()=>true})).toEqual([]);
  }));
  it("an unfinished postposed governor does not consume the dose of a separate complete sentence",()=>views("Take 1 tablet at noon unless. Take 2 tablets at bedtime.",w=>{
   const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
