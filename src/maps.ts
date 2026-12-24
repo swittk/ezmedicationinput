@@ -551,11 +551,13 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         "ear canal",
         "inside ear canal",
         "external auditory canal",
-        "external ear canal"
+        "external ear canal",
+        "ช่องหู", "ช่องหูชั้นนอก"
       ],
       definition: {
         coding: { code: "181178004", display: "Entire external auditory canal" },
         text: "ear canal",
+        i18n: { th: "ช่องหู" },
         routeHint: RouteCode["Otic route"]
       }
     },
@@ -566,12 +568,17 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         "each ear canal",
         "inside ear canals",
         "both external auditory canals",
-        "each external auditory canal"
+        "each external auditory canal",
+        ...thaiBilateralSiteNames("ช่องหู"), "ช่องหูสองข้าง", "ช่องหูข้างละ"
       ],
       definition: {
         coding: { code: "181178004", display: "Entire external auditory canal" },
         text: "both ear canals",
         administrationTargetCount: 2,
+        perTargetText: "each ear canal",
+        perTargetI18n: { th: "ช่องหูข้างละ" },
+        pairedDoseScopeI18n: { en: "per ear canal", th: "ทั้งสองข้าง" },
+        i18n: { th: "ช่องหูทั้งสองข้าง" },
         routeHint: RouteCode["Otic route"]
       }
     },

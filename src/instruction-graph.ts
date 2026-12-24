@@ -2547,7 +2547,7 @@ export function realizeInstructionAction(
 /** Realize one selected action with its existing external graph scope, when supplied. */
 export function realizeSelectedInstructionAction(
   frame: AdviceFrame, locale = "en", graph?: CanonicalInstructionGraph, useAdviceWording = true,
-  presentation?: "adjunct"
+  presentation?: "adjunct", scope: "complete" | "action-row" = "complete"
 ): string {
   const sourceLocale = graph?.sourceLocale ?? "en";
   const sourceLanguage = baseLanguageTag(sourceLocale) ?? sourceLocale.toLowerCase();
@@ -2574,6 +2574,10 @@ export function realizeSelectedInstructionAction(
     // body. Its typed relation is realized with both endpoints by the clause.
     if (relation.fromActionIndex !== undefined || relation.toActionIndex !== actionIndex ||
         relation.administrationTarget || relation.administrationSource) continue;
+    // A FHIR translation belongs to this original action row. A separately
+    // owned prefix/suffix guard remains on the full instruction graph and
+    // will be rendered there, once. Keep real conditions inside the row.
+    if (scope === "action-row" && relation.span && (relation.span.end <= frame.span.start || relation.span.start >= frame.span.end)) continue;
     const condition = instructionGraphCondition(conditionWordingRelation(graph!, relation), frame, sourceLocale, actionLocale);
     if (condition) conditions.push(condition);
   }
@@ -2582,7 +2586,7 @@ export function realizeSelectedInstructionAction(
   if (sourceLanguage !== targetLanguage && frame.polarity !== AdvicePolarity.Negate &&
       frame.polaritySource !== "shared" && prefersAuthoredAction(frame, locale) &&
       conditions.some(condition => condition.sourceLocale !== undefined))
-    return realizeSelectedInstructionAction(frame, sourceLocale, graph, useAdviceWording, presentation);
+    return realizeSelectedInstructionAction(frame, sourceLocale, graph, useAdviceWording, presentation, scope);
   return attachInstructionGraphPrimaryConditions(
     realizeAction(frame, actionLocale, false, undefined, undefined, useAdviceWording, undefined, presentation, graph), conditions, actionLocale);
 }
@@ -4897,7 +4901,8 @@ export function generateInstructionAdviceTranslations(
       }
       const translated = localizedValue(sourceLabels, locale) ??
         realizeSelectedInstructionAction(frame, locale, graph, true,
-          instruction.attachment === "administration" ? "adjunct" : undefined);
+          instruction.attachment === "administration" ? "adjunct" : undefined,
+          instruction.attachment === "independent" && frame.authoredOccurrenceId !== undefined ? "action-row" : "complete");
       if (translated) {
         let i18n = translations.get(instruction);
         if (!i18n) translations.set(instruction, i18n = {});

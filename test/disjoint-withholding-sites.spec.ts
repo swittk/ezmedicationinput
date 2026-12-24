@@ -13,11 +13,11 @@ function views(source: string, options?: ParseOptions) {
 }
 
 it.each([
-  { site: "both eyes", target: "both nostrils", total: 4 },
-  { site: "both ear canals", target: "the left eye", total: 4 },
-  { site: "the right nostril", target: "the left ear", total: 2 },
-  { site: "both ears", target: "the left nostril", total: 4, thai: true }
-])("keeps the warning for $target independent of drops in $site", ({ site, target, total, thai }) => {
+  { site: "both eyes", target: "both nostrils", targetCode:"244506005", total: 4 },
+  { site: "both ear canals", target: "the left eye", targetCode:"1290031003", total: 4 },
+  { site: "the right nostril", target: "the left ear", targetCode:"89644007", total: 2 },
+  { site: "both ears", target: "the left nostril", targetCode:"723608007", total: 4, thai: true }
+])("keeps the warning for $target independent of drops in $site", ({ site, target, targetCode, total, thai }) => {
   const source = thai ? "หยอด 1 หยด หูทั้งสองข้าง ทุกวัน เวลา 08:00 นาน 2 วัน. ถ้าคัน ห้ามหยอด รูจมูกซ้าย." :
     "Instill 1 drop in " + site + " daily at 08:00 for 2 days. If itchy, do not instill in " + target + ".";
   for (const input of views(source, thai ? { locale: "th" } : undefined)) {
@@ -28,7 +28,15 @@ it.each([
     expect(m.conditionAllocationUnresolved).not.toBe(true);
     const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
     expect(english).toContain("do not instill");
-    expect(english).toContain(target);
+    // A normalized article isn't a clinical target. Reopen the actual
+    // label and require the original coded Site on the negative Action.
+    for(const locale of ["en","th"]as const){
+      const label=locale==="en"?english:formatSig(input,"long",{locale,realizationMode:"normalized"});
+      const reopened=parseSig(label,{locale}).meta.canonical.course!;
+      const actions=reopened.stages.flatMap(s=>s.administrations).flatMap(a=>a.syntax?.instructionGraph?.actions??[]);
+      expect(actions.some(f=>f.polarity==="negate"&&f.args.some(a=>a.role==="site"&&a.coding?.system==="http://snomed.info/sct"&&a.coding.code===targetCode)),label).toBe(true);
+      for(const enabled of [false,true])expect(calculateTotalUnits({...query,dosage:reopened,evaluateCondition:()=>enabled}).totalUnits).toBe(total);
+    }
     if (thai) expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("รูจมูกซ้าย");
     for (const enabled of [false, true]) {
       const q = { ...query, evaluateCondition: () => enabled };
