@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, importCanonicalCourse,
+  calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse,
   nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages
 } from "../src";
 
@@ -99,7 +99,7 @@ it("preserves the clinic policy for coincident events while withholding both Mon
   }
 });
 
-it("leaves a non-pair or a disjoint hold unresolved and propagates clinician errors", () => {
+it("refuses a non-pair on the affected day but does not allocate a Friday hold to Monday or Thursday", () => {
   for (const source of ["Take 1 tablet at bedtime" + suffix,
     "Take 1 tablet at bedtime and in the morning and at noon" + suffix]) {
     for (const dosage of views(source)) refuses(dosage, { ...week, evaluateCondition: () => false });
@@ -107,7 +107,10 @@ it("leaves a non-pair or a disjoint hold unresolved and propagates clinician err
   const failure = new Error("caller refusal");
   const options = { ...week, evaluateCondition: () => { throw failure; } };
   for (const dosage of views("Take 1 tablet at bedtime on Mondays and Thursdays, hold 2 tablets on Friday if dizzy.")) {
-    refuses(dosage, options);
+    expect(times(dosage, options)).toEqual(["04T22:00","07T22:00"]);
+    expect(calculateTotalUnits({dosage,...options}).totalUnits).toBe(2);
+    // A separate, unapplied instruction is still present in detached records.
+    expect(formatSig(dosage,"long",{locale:"en",realizationMode:"normalized"})).toMatch(/hold 2 tablets on friday if dizzy/i);
   }
   for (const source of [mismatch, pair]) for (const dosage of views(source)) {
     for (const read of reads(dosage, options)) expect(read).toThrow(failure);
