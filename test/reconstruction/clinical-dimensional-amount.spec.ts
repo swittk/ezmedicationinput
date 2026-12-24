@@ -168,8 +168,9 @@ it("uses edited fluid and runtime endpoints on detached wires rather than stale 
  }
 });
 
-it.each([false,true])("reopens a neutral measured administration duration without inventing a fluid rate, route or schedule (range %s)",range=>{
- const ur="urn:ezmedicationinput:StructureDefinition:timing-administration-duration",low={value:1,unit:"h"},high={value:2,unit:"h"};
+it.each([undefined,0,1])("reopens a neutral measured administration duration without inventing a fluid rate, route or schedule (lower endpoint %s)",lower=>{
+ const range=lower!==undefined;
+ const ur="urn:ezmedicationinput:StructureDefinition:timing-administration-duration",low={value:lower,unit:"h"},high={value:2,unit:"h"};
  const original={doseAndRate:[{doseQuantity:{value:1,unit:"mL"}}],timing:{repeat:{extension:[range?{url:ur,valueRange:{low,high}}:{url:ur,valueQuantity:high}]}}};
  const next=toDosageDetails([original]),options={orderedAt:"2027-01-01",from:"2027-01-01",timeZone:"UTC",durationValue:2,durationUnit:"d" as const};
  for(const w of [[original],next,toFhirR5Dosages(next)])for(const l of ["en","th"] as const){
@@ -195,5 +196,13 @@ it("does not make a neutral elapsed duration into a course or copy it to a secon
  }
  for(const rows of members("Use 1 mL daily for 2 days")){
   const r=rows.find(m=>m.amounts?.length)!.schedule?.recurrence;expect(r?.courseLength?.value).toBe(2);expect(r?.courseLength?.code??r?.courseLength?.unit).toBe("d");expect(r?.occurrenceDuration).toBeUndefined();
+ }
+});
+
+it.each(["Use 1 mL every 0 to 2 hours","Use 1 mL every 0 hours","Use 1 mL over -2 to 2 hours","Use 1 mL over 0 hours","Use 1 mL over 2 to 0 hours"])("rejects an invalid interval without losing the distinction between zero and positive bounds: %s",text=>{
+ for(const rows of members(text))for(const term of rows){
+  const r=term.schedule?.recurrence;
+  expect(r?.occurrenceDurationRange).toBeUndefined();expect(r?.occurrenceDuration).toBeUndefined();
+  expect(r?.period).toBeUndefined();expect(r?.frequency).toBeUndefined();
  }
 });

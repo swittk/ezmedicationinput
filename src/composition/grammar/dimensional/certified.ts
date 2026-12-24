@@ -1,4 +1,4 @@
-import {unitBasis,type UnitBasis} from "../temporal/period-port";
+import {occurrenceMeasure,unitBasis,type UnitBasis} from "../temporal/period-port";
 import {compact,measuredQuotient,periodQuantity,type PeriodTotal} from "../quantity-division/period-total";
 import {measuredUnitDimensions} from "../../../utils/units";
 import {courseSpan} from "../temporal/treatment-cycle";
@@ -139,7 +139,7 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
  deriveUnary({id:"dimensional.stated-period-flow",input:labelledQuotient,out:calendarFlow,assign:{},selectedInputs:"left",realize:(_f,q)=>asFlow(q.value)}),
  deriveBinary({id:"dimensional.select-directed-rate",left:actionSlots,right:appendRate,out:done,rightRequires:[is(slot(appendRate,"dimension"),"volume")],
    leftRequires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"carrierRuntime"),true),is(slot(actionSlots,"basis"),"ordinary")],assign:{qualified:fromLeft("selectedIndication")},selectedInputs:"both",realize:(_f,a,r)=>attachLabel(a.value,r.value)}),
- deriveBinary({id:"dimensional.runtime",left:overWord,right:measuredDuration,out:runtime,
+ deriveBinary({id:"dimensional.runtime",left:overWord,right:occurrenceMeasure,out:runtime,
    assign:{basis:fromRight("basis")},selectedInputs:"both",realize:(_f,g,d)=>({...d.value,range:{start:g.value.range.start,end:d.value.range.end},origins:[g.value.first,...d.value.origins]})}),
  // A neutral medicinal support verb can carry an explicitly elapsed
  // administration duration without implying a specific delivery method,

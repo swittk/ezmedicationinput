@@ -119,7 +119,7 @@ const exactSource={port:boundedPort<{single:boolean},NumberValue>("time.simple-f
 const sources=[clockSource,cadenceSource,weekdaySource,...governors,periodSource,unitSource,everySource,denominatorSource,timesSource,exactSource];
 const barePeriod=periodSource.port,unit=boundedPort<Single&{basis:UnitBasis},PeriodValue>("time.interval-unit",{original:yes,basis:unitBasis}),
  every=everySource.port,times=timesSource.port,exactCount=exactSource.port;
-import {measuredDuration,originalDuration} from "./period-port";
+import {measuredDuration,originalDuration,originalTimeMeasure,occurrenceMeasure} from "./period-port";
 export {measuredDuration} from "./period-port";
 export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:period,precision});
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});
@@ -191,9 +191,17 @@ const temporalBase:GrammarFamily={
   deriveUnary({id:"time.standing-period",input:barePeriod,out:periodPort,assign:{kind:fromLeft("kind"),precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.interval-unit-selection",input:unitSource.port,out:unit,requires:[is(slot(unitSource.port,"interval"),true)],assign:{original:literal(true),basis:fromLeft("basis")},selectedInputs:"left",realize:(_f,u)=>u.value}),
   deriveUnary({id:"time.interval-quantity-selection",input:originalDuration,out:measuredDuration,requires:[is(slot(originalDuration,"interval"),true)],assign:{precision:fromLeft("precision"),basis:fromLeft("basis"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,u)=>u.value}),
-  deriveBinary({id:"time.interval-quantity",left:magnitude,right:unitSource.port,out:originalDuration,leftRequires:[is(slot(magnitude,"positive"),true)],assign:{precision:fromLeft("precision"),basis:fromRight("basis"),integral:fromLeft("integral"),interval:fromRight("interval")},
+  deriveBinary({id:"time.number-and-unit",left:magnitude,right:unitSource.port,out:originalTimeMeasure,leftRequires:[is(slot(magnitude,"upperPositive"),true)],
+   assign:{precision:fromLeft("precision"),basis:fromRight("basis"),integral:fromLeft("integral"),interval:fromRight("interval"),positive:fromLeft("positive"),zeroLower:fromLeft("zeroLower")},
    selectedInputs:"both",realize:(_f,n,u)=>{const value=n.value.value??n.value.range!.low,high=n.value.range?.high,unit=u.value.unit,source=combined(n.value.source,u.value.source);
-     return {...time(source,interval(value,unit,high)),implicitCivilVisits:isCivilFrequencyUnit(unit)&&high===undefined?true:undefined,magnitude:{value,high,unit,source}};}}),
+     return {...time(source,{}),magnitude:{value,high,unit,source}};}}),
+  deriveUnary({id:"time.interval-quantity",input:originalTimeMeasure,out:originalDuration,requires:[is(slot(originalTimeMeasure,"positive"),true)],
+   assign:{precision:fromLeft("precision"),basis:fromLeft("basis"),integral:fromLeft("integral"),interval:fromLeft("interval")},
+   selectedInputs:"left",realize:(_f,t)=>{const m=t.value.magnitude!;return {...time(m.source,interval(m.value,m.unit,m.high)),implicitCivilVisits:isCivilFrequencyUnit(m.unit)&&m.high===undefined?true:undefined,magnitude:m};}}),
+  deriveUnary({id:"time.positive-occurrence-measure",input:measuredDuration,out:occurrenceMeasure,assign:{basis:fromLeft("basis")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveUnary({id:"time.zero-bounded-occurrence-measure",input:originalTimeMeasure,out:occurrenceMeasure,
+   requires:[is(slot(originalTimeMeasure,"precision"),"range"),is(slot(originalTimeMeasure,"zeroLower"),true),is(slot(originalTimeMeasure,"basis"),"elapsed")],
+   assign:{basis:fromLeft("basis")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.period-of-measure",left:every,right:measuredDuration,out:periodPort,assign:{kind:literal("period"),precision:fromRight("precision")},
    selectedInputs:"both",realize:(_f,g,u)=>endpoint(u.value,g.value,true)}),
   deriveUnary({id:"time.absolute-period",input:periodPort,out:certifiedTimePort,assign:{kind:literal("cadence")},selectedInputs:"left",realize:(_f,t)=>measuredIntervalTime(t.value)}),

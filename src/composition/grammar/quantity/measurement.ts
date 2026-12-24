@@ -20,7 +20,7 @@ export const partitive=marker("quantity.unit-of",DOSE_PARTITIVE_CONNECTORS);
 const ofOne=boundedPort<{},Source>("quantity.unit-singular-partitive",{}),eligible=boundedPort<PointFacet,NumberValue>("quantity.measure-point",pointLayout);
 const eligibleRange=boundedPort<{positive:boolean},NumberValue>("quantity.measure-range",{positive:bits});
 const tail=(n:string,d:string)=>({op:"divide",left:n,right:d} as const);
-const carry={...form(),positive:fromLeft("positive"),integral:fromLeft("integral"),scaled:fromLeft("scaled"),scalarUnit:fromLeft("scalarUnit")};
+const carry={...form(),zeroLower:fromLeft("zeroLower"),positive:fromLeft("positive"),integral:fromLeft("integral"),scaled:fromLeft("scaled"),scalarUnit:fromLeft("scalarUnit")};
 export const measurementGrammar:GrammarFamily={lexicalPorts:[partitive],phraseRules:[
  deriveBinary({id:"quantity.singular-partitive",left:partitive,right:number,out:ofOne,rightRequires:[is(slot(number,"precision"),"point")],
   // Original article ‘one’ is licensed only when its complete selected value is one.
@@ -29,7 +29,7 @@ export const measurementGrammar:GrammarFamily={lexicalPorts:[partitive],phraseRu
  deriveBinary({id:"quantity.fraction-of-one",left:point,right:ofOne,out:eligible,leftRequires:[is(slot(point,"scaled"),false)],atMost:[{lower:tail("numerator","denominator"),upper:1,strict:true},{lower:"numerator",upper:0,reverse:true,strict:true}],assign:carry,selectedInputs:"both",
   realize:(_f,n,d)=>({...n.value,source:quantityExtent(n.value.source,d.value.last,"measured-fraction")})}),
  deriveBinary({id:"quantity.number-and-unit",left:eligible,right:doseUnitTerm,out:endpoint,
-  assign:{...form(),formUnit:fromRight("formUnit"),kind:literal("measure"),unit:fromRight("unit"),dimension:fromRight("dimension"),ocularPermit:fromRight("ocularPermit"),visitClassifier:fromRight("visitClassifier"),presentation:fromRight("presentation"),positive:fromLeft("positive"),scaled:fromLeft("scaled"),integral:fromLeft("integral")},
+  assign:{...form(),formUnit:fromRight("formUnit"),kind:literal("measure"),zeroLower:fromLeft("zeroLower"),unit:fromRight("unit"),dimension:fromRight("dimension"),ocularPermit:fromRight("ocularPermit"),visitClassifier:fromRight("visitClassifier"),presentation:fromRight("presentation"),positive:fromLeft("positive"),scaled:fromLeft("scaled"),integral:fromLeft("integral")},
   selectedInputs:"both",realize:(_f,n,u)=>({...n.value,source:quantityExtent(n.value.source,u.value.last,"measured-nominal"),selectedUnit:u.value})}),
  deriveUnary({id:"quantity.single-physical-measure",input:endpoint,out:bareMeasure,
   requires:[is(slot(endpoint,"kind"),"measure"),isOneOf(slot(endpoint,"dimension"),...measuredUnitDimensions)],
