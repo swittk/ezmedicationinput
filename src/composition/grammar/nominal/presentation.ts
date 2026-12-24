@@ -17,7 +17,11 @@ export function presentationGrammar(options?:ParseOptions){
     if(concept?.role===AdviceArgumentRole.Object||concept?.role===AdviceArgumentRole.Material)return {source,argument:{...argumentFromConceptDefinition(concept,source.text),span:source.range}};
     const labels=INSTRUCTION_QUANTITY_UNIT_LABELS.get(unit)?.locales,i18n:Record<string,string>={};
     if(labels)for(const locale in labels)i18n[locale]=labels[locale].other??labels[locale].one;
-    return {source,argument:{role:AdviceArgumentRole.Object,text:source.text,normalized:unit,i18n,span:source.range}};
+    // This is the original head of the selected pharmaceutical nominal,
+    // not a numeric Amount. The selected head remains publishable even
+    // when that locale supplies a unit alias rather than a SNOMED concept.
+    if(source.sourceLocale && !i18n[source.sourceLocale])i18n[source.sourceLocale]=source.text;
+    return {source,argument:{role:AdviceArgumentRole.Object,text:source.text,normalized:unit,i18n,components:[{role:"head" as const,text:source.text}],span:source.range}};
   }}),
   deriveUnary({id:"nominal.bare-presentation",input:presentation,out:presentationNP,assign:{unit:fromLeft("unit")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"nominal.determined-presentation",left:nominalDeterminer,right:presentation,out:presentationNP,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{unit:fromRight("unit")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),

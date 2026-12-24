@@ -38,8 +38,24 @@ it.each([
   expect(l).toMatch(/^Tome (dos comprimidos|un comprimido) por vía oral a (las ocho|la una)/);
   const q=parseSig(l,es);expect(q.meta.leftoverText).toBeUndefined();for(const v of wires(q))check(v);}
 });
-it.each(["Tome dos comprimidos por vía oral a la ocho.","Tome un comprimido por vía oral a las una.","Tome comprimidos por vía oral a las ocho.","Tome dos incógnitas por vía oral a las ocho.","Tome dos comprimidos por vía oral a las ocho el 31 de junio de 2027."])("does not publish unattested administrations or repair wrong local syntax: %s",raw=>{
+it.each(["Tome dos comprimidos por vía oral a la ocho.","Tome un comprimido por vía oral a las una.","Tome dos incógnitas por vía oral a las ocho.","Tome dos comprimidos por vía oral a las ocho el 31 de junio de 2027."])("does not publish unattested administrations or repair wrong local syntax: %s",raw=>{
  registerMedicationLanguagePack(spanish);for(const d of wires(parseSig(raw,es)))expect(nextDueDoses(d,opts)).toEqual([]);
+});
+it("retains an explicitly scheduled imperative and its original uncounted form without inventing a supply",()=>{
+ const locale="qax-form";registerMedicationLanguagePack({...spanish,locale});
+ const raw="Tome comprimidos por vía oral a las ocho.";
+ const check=(w:ReturnType<typeof wires>[number])=>{
+  const [a]=importCanonicalCourse(w).stages.flatMap(p=>p.administrations);expect(a.amounts??[]).toEqual([]);
+  expect(a.method?.coding?.[0]?.code).toBe("738990001");expect(a.route?.coding?.[0]?.code).toBe(RouteCode["Oral route"]);
+  expect(a.syntax?.instructionGraph?.actions.flatMap(f=>f.args).some(o=>o.role==="object"&&(o.conceptId==="medication-tablet"||o.normalized==="tab"&&o.components?.some(c=>c.role==="head")))).toBe(true);
+  expect(nextDueDoses(w,{...opts,limit:2}).map(t=>t.slice(0,16))).toEqual(["2027-01-04T08:00","2027-01-05T08:00"]);
+  expect(()=>calculateTotalUnits({...opts,dosage:w})).toThrow(expect.objectContaining({code:"missing-dose"}));
+ };
+ for(const w of wires(parseSig(raw,{locale}))){
+  check(w);for(const l of [locale,"en","th"])for(const q of wires(parseSig(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),{locale:l})))check(q);
+ }
+ // The form and clock alone never supply a missing prescriptive head.
+ for(const w of wires(parseSig("Comprimidos por vía oral a las ocho.",{locale})))expect(nextDueDoses(w,opts)).toEqual([]);
 });
 it("proves admission of the real article-hour relation from native vocabulary rows, including repeated inputs",()=>{
  registerMedicationLanguagePack(spanish);const fs=medicationGrammarFamilies("es");const report=checkLexicalWork({lexicalPorts:fs.flatMap(f=>f.lexicalPorts),phraseRules:fs.flatMap(f=>f.phraseRules)});
