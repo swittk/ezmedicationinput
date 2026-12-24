@@ -2,6 +2,7 @@ import {boundedPort,deriveUnary,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import type {CompositionMember} from "../../domain";
 import {actionSlots} from "./certified-ports";
+import {offerUnmeasuredTreatment} from "../procedure/certified-sequence";
 import {publishMember} from "../program/completion";
 import {publishActionMember} from "./member";
 /** The clinician selected a positive medication Method and its own anatomical
@@ -19,5 +20,5 @@ export const undosedTreatmentRules=[
   assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"unmeasured-medication")}),
  deriveUnary({id:"action.named-medication-without-amount",input:actionSlots,out:unmeasuredTreatment,
   requires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"namedMedication"),true),is(slot(actionSlots,"selectedAmount"),false)],
-  assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"unmeasured-medication")}),publishMember(unmeasuredTreatment)
+  assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"unmeasured-medication")}),offerUnmeasuredTreatment(unmeasuredTreatment),publishMember(unmeasuredTreatment)
 ];

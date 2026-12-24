@@ -1,12 +1,17 @@
 import {boundedPort,deriveBinary,deriveUnary,slot,literal,fromRight,fromLeft} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import type {GrammarFamily} from "../../family";
+import {offerInstruction} from "../procedure/certified-sequence";
+import {publishMember} from "../program/completion";
+import {publishActionMember} from "../action/member";
+import type {CompositionMember} from "../../domain";
 import {connectivePort} from "../program/markers";
 import {actionSlots,measuredMemberPort,quantifiedNominal,flag,ownerOccurrence,negativeLicense,type NegativeLicense} from "../action/certified";
 import {bindSelectedQuantity} from "../action/quantity";
 import type {ClinicalAction} from "../action/terms";
 import {realizeProductRecipient,type PendingProduct} from "./discharge";
 const product=boundedPort<Record<never,never>,ClinicalAction>("product.selected-material",{});
+const preparationInstruction=boundedPort<{},CompositionMember>("product.preparation-instruction",{});
 const linked=boundedPort<Record<never,never>,PendingProduct>("product.original-linked-material",{});
 // Preparation only needs the actual still-open medication owner. Site,
 // Route and other prior selections remain on that original packed Action;
@@ -21,6 +26,10 @@ export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],phraseRules:
    leftRequires:[is(slot(actionSlots,"productSlot"),"supply"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
    rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],assign:{},
    selectedInputs:"both",realize:(_f,a,n)=>bindSelectedQuantity({action:a.value},n.value,"preparation")}),
+ // A prepared amount is also an authored instruction. Without a lawful
+ // transfer it remains on the preparation, never a patient dose.
+ deriveUnary({id:"product.complete-preparation-instruction",input:product,out:preparationInstruction,assign:{},selectedInputs:"left",realize:(_f,p)=>publishActionMember(p.value,"instruction-only")}),
+ offerInstruction(preparationInstruction,undefined,true),publishMember(preparationInstruction),
  deriveBinary({id:"product.link",left:product,right:connectivePort,out:linked,
    rightRequires:[isOneOf(slot(connectivePort,"kind"),"and","then")],assign:{},
    selectedInputs:"both",realize:(_f,a,m)=>({action:a.value,link:m.value})}),

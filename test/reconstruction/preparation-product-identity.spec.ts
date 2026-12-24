@@ -14,6 +14,9 @@ it.each([["Mix 1 sachet then give dopamine at noon",clinic],["Mix 1 sachet then 
  checks(s,o,w=>{
   const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations);
   expect(rows.flatMap(r=>r.amounts??[])).toHaveLength(0);
+  const acts=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]);
+  expect(acts.some(a=>a.predicate.lemma==="mix"&&a.args.some(q=>q.quantity?.value===1&&q.quantity.unit==="sachet"))).toBe(true);
+  expect(acts.some(a=>["give","administer"].includes(a.predicate.lemma)&&a.args.some(q=>/dopamine|โดพามีน|zorbix/i.test(q.text)))).toBe(true);
   expect(()=>calculateTotalUnits({...env,dosage:w})).toThrow();
   expect(formatSig(w,"long",{locale:"en",realizationMode:"normalized"})).toMatch(/dopamine|โดพามีน|zorbix/i);
  });
@@ -31,5 +34,14 @@ it("preserves a true caller-defined medicine's own Amount and identity",()=>{
   expect(rows.flatMap(r=>r.amounts?.map(a=>[a.quantity.value,a.quantity.unit])??[])).toEqual([[2,"mg"]]);
   expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(4);
   expect(rows.some(r=>r.syntax?.instructionGraph?.actions.some(f=>f.args.some(a=>a.conceptId==="clinic-dopamine")))).toBe(true);
+ });
+});
+
+it.each(["Mix 1 sachet then give dopamine 2 mg at noon","Give dopamine 2 mg at noon then mix 1 sachet"])("separates two genuine quantities in either order: %s",s=>{
+ checks(s,{},w=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations);
+  expect(rows.flatMap(r=>r.amounts?.map(a=>[a.quantity.value,a.quantity.unit])??[])).toEqual([[2,"mg"]]);
+  expect(rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).some(a=>a.predicate.lemma==="mix"&&a.args.some(q=>q.quantity?.value===1&&q.quantity.unit==="sachet"))).toBe(true);
+  expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(4);
  });
 });
