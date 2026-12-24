@@ -845,6 +845,15 @@ export function hasExplicitAdministrationMethod(clause: CanonicalSigClause): boo
   return Boolean(clause.method?.text?.trim() || clause.method?.coding?.code);
 }
 
+/** A measured, routed anatomical dosage already forms a complete nominal
+ * prescription. Normalized text must not manufacture a specific Method
+ * from its Route; that would also change which signed Method can govern it. */
+export function rendersLocatedNominal(clause:CanonicalSigClause,mode:TimingSummaryOptions["realizationMode"]){
+  return mode==="normalized" && !!clause.dose && !!clause.route?.code && !!clause.site?.coding?.code &&
+    !hasExplicitAdministrationMethod(clause) && !clause.administrationTechnique &&
+    clause.instructionGraph?.primaryOwnership?.administrationActionIndex===undefined;
+}
+
 export function instructionGraphCanStandAlone(
   clause: CanonicalSigClause,
   timingText: string | undefined,

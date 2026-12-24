@@ -35,3 +35,22 @@ it("retains a dated selective hold on the original subsite instead of cancelling
   expect(m.conditionAllocationUnresolved).toBe(true);expect(m.conditionTarget?.site?.coding?.code).toBe("1290032005");expect(m.conditionTarget?.excludedWeekdays).toEqual(["mon"]);};
  for(const raw of wires(parseSig(text))){check(raw);for(const locale of ["en","th"]as const)for(const w of wires(parseSig(formatSig(raw,"long",{locale,realizationMode:"normalized"}),{locale})))check(w);}
 });
+
+it.each([
+ ["instill", "right eye", "right"], ["instill","left eye","left"], ["instill","both eyes","both"],
+ ["apply","left eye","neither"], ["","right eye","right"], ["","left eye","unresolved"],
+ ["","right ear","neither"]
+] as const)("compares the original Method and Site for each conjunct without inventing the missing Method (%s, %s)",(second,target,kind)=>{
+ const src="Instill 1 drop in the right eye at 08:00 and "+(second?second+" ":"")+"2 drops in the left eye at 20:00. If itchy, do not instill in the "+target+".";
+ const check=(wire:any)=>{
+  const arms=importCanonicalCourse(wire).stages.flatMap(s=>s.administrations).filter(m=>m.amounts?.length);
+  expect(arms.map(m=>m.target?.coding?.[0]?.code)).toEqual(["1290032005","1290031003"]);
+  expect(arms.map(m=>m.amounts[0].quantity?.value)).toEqual([1,2]);
+  expect(arms.map(m=>m.method?.coding?.[0]?.code)).toEqual(["738994005",second==="instill"?"738994005":second==="apply"?"738991002":undefined]);
+  const qty=(on:boolean)=>calculateTotalUnits({...query,dosage:wire,evaluateCondition:p=>{const a=p.kind==="not"?p.condition:p;if(a.kind!=="state"||a.finding?.code!==code)throw Error("changed original guard");return evaluateMedicationCondition(p,{[a.name]:on});}}).totalUnits;
+  expect(qty(false)).toBe(6);
+  if(kind==="unresolved"){expect(arms[1].conditionAllocationUnresolved).toBe(true);expect(()=>qty(true)).toThrowError(expect.objectContaining({code:"condition-allocation-unresolved"}));}
+  else expect(qty(true)).toBe(kind==="right"?4:kind==="left"?2:kind==="both"?0:6);
+ };
+ for(const w of wires(parseSig(src))){check(w);for(const l of ["en","th"] as const)for(const c of wires(parseSig(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),{locale:l})))check(c);}
+});

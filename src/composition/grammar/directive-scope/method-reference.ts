@@ -1,4 +1,6 @@
 import {boundedPort,deriveUnary,deriveBinary,fromLeft,fromRight,slot,literal} from "../../bounded";
+import {addressedRestriction,guardedRestriction} from "./addressed-restriction";
+import {clinicalSourceRegion} from "../program/source-region";
 import {anatomicalSelections} from "../anatomy/selection-semantics";
 import {originalMedicationSite} from "../action/undosed";
 import type {ClinicalAction} from "../action/terms";
@@ -14,7 +16,7 @@ import {originalSigned,markNegative,type SignedAction} from "./signed-result";
 import {instructionMember} from "./publication";
 import {guardAttachments,realizeScope,type Governed} from "./scope-attachment";
 import {projectDoseReference} from "./dose-reference";
-type Method={methodIdentity:string;prescribedSite:string|null};
+type Method={methodIdentity:string|null;prescribedSite:string|null};
 const method={methodIdentity,prescribedSite:siteIdentity},located={...method,bare:flag};
 type Bearer=Method&{bare:boolean;standingTimeEligible:boolean;method:boolean};
 const bearerLayout={...located,standingTimeEligible:flag,method:flag};
@@ -22,6 +24,7 @@ const bearer=boundedPort<Bearer,ClinicalAction>("directive-scope.addressable-met
 const lexical=boundedPort<Bearer,{signed:SignedAction;action:ClinicalAction}>("directive-scope.bare-signed-administration",bearerLayout);
 const ref=boundedPort<Method&{bare:boolean},CompositionMember>("directive-reference.method-object",located),bound=boundedPort<Method&{bare:boolean},Governed>("directive-reference.governed-method",located);
 const positive=boundedPort<Method,CompositionMember>("directive-reference.measured-method",method),
+ local=boundedPort<Method,CompositionMember>("directive-reference.same-clause-method",method),
  ready=boundedPort<Method,CompositionMember>("directive-reference.adjacent-measured-method",method);
 const mirror=(side:typeof fromLeft)=>({methodIdentity:side("methodIdentity"),prescribedSite:side("prescribedSite")});
 const transport=(side:typeof fromLeft)=>({...mirror(side),bare:side("bare")});
@@ -51,15 +54,21 @@ export const methodReferenceRules=[
    const scoped={...s,target:{frame,targetComplete:true as const,targetSource:[site?.range??frame.span],target:{site:targetSite,sourceActionRanges:[frame.span]}}};
    return instructionMember([scoped],frame.span,[frame]);}}),
  ...guardAttachments(ref,bound,transport,(_f,m,g)=>realizeScope(m,g,"dose-reference"),"directive-reference.method-condition"),
+ deriveUnary({id:"directive-reference.located-method-obligation",input:bound,out:addressedRestriction,fromRegion:clinicalSourceRegion.suffix,requires:[is(slot(bound,"bare"),false)],
+  assign:{prescribedSite:fromLeft("prescribedSite"),methodIdentity:fromLeft("methodIdentity"),prescribedUnit:literal(null)},selectedInputs:"left",realize:(_f,x)=>guardedRestriction(x.value)}),
  deriveUnary({id:"directive-reference.measured-method",input:actionSlots,out:positive,
   requires:[...completedOrdinaryAmount,is(slot(actionSlots,"method"),true)],assign:mirror(fromLeft),selectedInputs:"left",
   realize:(_f,x)=>{const m=publishActionMember(x.value);return {...m,tokenSpans:m.tokenSpans??[{start:x.start,end:x.end}]};}}),
- deriveUnary({id:"directive-reference.contiguous-method",input:positive,out:ready,assign:mirror(fromLeft),selectedInputs:"left",realize:(_f,x)=>x.value}),
- deriveBinary({id:"directive-reference.local-method",left:positive,right:punctuationPort,out:ready,assign:mirror(fromLeft),selectedInputs:"left",realize:(_f,x)=>x.value}),
- ...(["bare","contains","unresolved"] as const).map(selection=>deriveBinary({id:"directive-reference.same-licensed-method"+(selection==="bare"?"":"/"+selection),left:ready,right:bound,out:positiveMeasuredTerm,
+ deriveUnary({id:"directive-reference.contiguous-method",input:positive,out:local,assign:mirror(fromLeft),selectedInputs:"left",realize:(_f,x)=>x.value}),
+ deriveBinary({id:"directive-reference.same-clause-method",left:positive,right:punctuationPort,out:local,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:mirror(fromLeft),selectedInputs:"left",realize:(_f,x)=>x.value}),
+ // The bare anaphor is an immediate singular reference. Addressed references
+ // beyond a hard seam use the same obligation across all true conjuncts.
+ deriveUnary({id:"directive-reference.unmarked-method-antecedent",input:local,out:ready,assign:mirror(fromLeft),selectedInputs:"left",realize:(_f,x)=>x.value}),
+ deriveBinary({id:"directive-reference.local-method",left:positive,right:punctuationPort,out:ready,rightRequires:[isOneOf(slot(punctuationPort,"kind"),"sentence","semicolon")],assign:mirror(fromLeft),selectedInputs:"left",realize:(_f,x)=>x.value}),
+ ...(["bare","contains","unresolved"] as const).map(selection=>{const pos=selection==="bare"?ready:local;return deriveBinary({id:"directive-reference.same-licensed-method"+(selection==="bare"?"":"/"+selection),left:pos,right:bound,out:positiveMeasuredTerm,
   rightRequires:[is(slot(bound,"bare"),selection==="bare")],
-  unify:[agree(slot(ready,"methodIdentity"),slot(bound,"methodIdentity"))],
+  unify:[agree(slot(pos,"methodIdentity"),slot(bound,"methodIdentity"))],
   ...(selection==="bare"?{}:{cover:{table:anatomicalSelections,member:"prescribedSite",selector:"prescribedSite",result:selection}}),
   assign:{singularImmediate:literal(false),qualified:literal(true),plural:literal(false)},selectedInputs:"both",
-  realize:(_f,l,r)=>projectDoseReference(l.value,r.value,selection==="unresolved",{start:r.start,end:r.end})}))
+  realize:(_f,l,r)=>projectDoseReference(l.value,r.value,selection==="unresolved",{start:r.start,end:r.end})});})
 ];

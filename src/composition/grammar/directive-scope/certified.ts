@@ -1,5 +1,6 @@
 import {completedEffect,outcomeRule} from "./effect";
 import {modalActionRules} from "./modal";
+import {addressedRestrictionRules} from "./addressed-restriction";
 import {formReferenceRules} from "./form-reference";
 import {modalOperator} from "./possibility";
 import {localizedFamily} from "../../family";
@@ -91,7 +92,7 @@ export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily
   const alt=alternativeLead(catalog),need=conditionalNeed(conditionLeadPort,catalog);
   return {lexicalPorts:[...statePorts,doseTargetCount,modalOperator,...need.lexicalPorts,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...modalActionRules,...need.phraseRules,...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
     scopeHolder(unmeasuredTreatment,"unmeasured-treatment"),scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
-    ...scopeAttachmentRules(consequentPort,alt),...doseReferenceRules(),...formReferenceRules(signedMember),offerInstruction(signedMember),publishMember(signedMember)]};
+    ...scopeAttachmentRules(consequentPort,alt),...doseReferenceRules(),...formReferenceRules(signedMember),...addressedRestrictionRules,offerInstruction(signedMember),publishMember(signedMember)]};
 }
 export const certifiedDirectiveGrammar:GrammarFamily=localizedFamily(()=>createDirectiveScopeGrammar(),{
   catalogKeys:["symptomMap","prnReasonMap","instructionConceptMap","i18n"],byLocale:true,using:createDirectiveScopeGrammar

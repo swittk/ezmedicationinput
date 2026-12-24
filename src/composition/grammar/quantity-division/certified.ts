@@ -4,7 +4,7 @@ import {is,isOneOf} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import {divisor,divisorGrammar} from "./cardinality";
 import {occurrenceSource,type CompositionMember} from "../../domain";
-import {copyAddress,actionSlots,measuredMemberPort,quantifiedNominal} from "../action/certified-ports";
+import {copySelectedAddress,actionSlots,measuredMemberPort,quantifiedNominal} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
 import {periodPort} from "../temporal/certified";
 import type {TimeValue} from "../temporal/values";
@@ -68,7 +68,7 @@ export const certifiedDivisionGrammar:GrammarFamily={
    // not a pump flow and not a second division of an already allocated dose.
    deriveUnary({id:"quantity.one-per-original-period",input:actionSlots,out:measuredMemberPort,
      requires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"elapsedFor"),false),is(slot(actionSlots,"basis"),"periodTotal"),is(slot(actionSlots,"selectedTime"),false)],
-     assign:{...copyAddress(fromLeft),basis:literal("allocated"),singularImmediate:literal(false),kind:literal("measured"),qualified:fromLeft("selectedIndication"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
+     assign:{...copySelectedAddress(fromLeft),basis:literal("allocated"),singularImmediate:literal(false),kind:literal("measured"),qualified:fromLeft("selectedIndication"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
      selectedInputs:"left",realize:(_f,h)=>{const a=h.value,d=a.amount as PeriodDose,t=d.periodTotal!,n=t.numerator,den=t.denominators.find(x=>x.dimension==="time")!,source=a.selectedQuantity!.source;
        const schedule={frequency:1,period:den.value,periodUnit:den.unit as FhirPeriodUnit};
        const amount:PeriodDose={...d,divisionInstruction:undefined,periodTotal:undefined,...("value" in n?{value:n.value}:{range:n.range})};

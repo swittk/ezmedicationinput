@@ -29,7 +29,7 @@ import type {CompositionSourceContext} from "../../source-context";
 import type {CompositionMember} from "../../domain";
 import {unmarkedOccurrenceWord} from "./occurrence-adverb";
 import {externalPrescriptionTime} from "./held-prescription";
-import {addressLayout,timeAuthority,negativeLicense,flag,type MeasuredFrontier} from "../action/certified";
+import {selectedAddressLayout,timeAuthority,negativeLicense,flag,type MeasuredFrontier} from "../action/certified";
 import type {Source as SourceOf} from "../action/terms";
 import {INSTRUCTION_DURATION_UNITS,parseClockToken,MERIDIEM_TOKENS,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
 import {buildPeriodScheduleFeature,EVERY_INTERVAL_TOKENS,FREQUENCY_CONNECTOR_WORDS,FREQUENCY_SIMPLE_WORDS,FREQUENCY_TIMES_WORDS} from "../../../hpsg/timing-lexicon";
@@ -109,7 +109,7 @@ export {measuredDuration} from "./period-port";
 export const periodPort=boundedPort<Period,TimeValue>("time.period-only",{kind:period,precision});
 export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expression",{kind:kinds});
 export type TimedFrontier=MeasuredFrontier;
-export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{...addressLayout,
+export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{...selectedAddressLayout,
  singularImmediate:flag,kind:oneOf("measured"),qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
 function time(source:SourceOf,s:HpsgScheduleFeature,argument?:Pick<import("../../../types").AdviceArgument,"normalized"|"relation">):TimeValue{
  const range=source.range,schedule={...s,sourceRanges:[range]};return {lexicalSource:source,range,slots:timeSlots(s),schedule,origins:[source.first,source.last],

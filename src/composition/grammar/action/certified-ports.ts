@@ -34,8 +34,8 @@ export type SiteSlot="compartment"|"med-site"|"direct"|"locative"|"destination"|
 export const siteSlots=oneOf("compartment","med-site","direct","locative","destination","none");
 export type MaterialState='none'|'governed'|'direct-or-governed'|'incorporated'|'dietary'|'other'|'accompaniment';
 export const materialState=oneOf('none','governed','direct-or-governed','incorporated','dietary','other','accompaniment');
-export const mannerClass=observedScalar("string"),methodIdentity=observedScalar("string");
-export interface HeadFacet {readonly acceptsModal:boolean;readonly elapsedFor:boolean;readonly methodRouteSense:string;readonly methodIdentity:string;readonly implicitDoseReference:boolean;readonly verbalActivity:boolean;readonly methodManners:string;readonly procedureObject:"none"|"care"|"container"|"direct"|"avoidance"|"effect";readonly material:MaterialState;readonly courseOperator:"pause"|"repeat"|"none";readonly adjustment:boolean;readonly carrierRuntime:boolean;readonly standingTimeEligible:boolean;readonly siteSlot:SiteSlot;readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
+export const mannerClass=observedScalar("string"),methodIdentity=observedScalar("string",true);
+export interface HeadFacet {readonly acceptsModal:boolean;readonly elapsedFor:boolean;readonly methodRouteSense:string;readonly methodIdentity:string|null;readonly implicitDoseReference:boolean;readonly verbalActivity:boolean;readonly methodManners:string;readonly procedureObject:"none"|"care"|"container"|"direct"|"avoidance"|"effect";readonly material:MaterialState;readonly courseOperator:"pause"|"repeat"|"none";readonly adjustment:boolean;readonly carrierRuntime:boolean;readonly standingTimeEligible:boolean;readonly siteSlot:SiteSlot;readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
 export const headLayout={acceptsModal:flag,elapsedFor:flag,methodRouteSense:mannerClass,methodIdentity,implicitDoseReference:flag,verbalActivity:flag,methodManners:mannerClass,procedureObject:oneOf("none","care","container","direct","avoidance","effect"),material:materialState,courseOperator:oneOf("pause","repeat","none"),adjustment:flag,carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
 export type DirectiveMode="plain"|"permission"|"direction";
@@ -76,12 +76,17 @@ export type PrescriptionAddress={prescribedUnit:string|null;prescribedSite:strin
 export const addressLayout={prescribedUnit:selectedFormUnit,prescribedSite:siteIdentity};
 export const absentAddress={prescribedUnit:literal(null),prescribedSite:literal(null)};
 export const copyAddress=(side:typeof fromLeft)=>({prescribedUnit:side("prescribedUnit"),prescribedSite:side("prescribedSite")});
+/** A selected medication can be addressed by its actual Method, presentation
+ * and anatomical Site; an authored headless phrase supplies no Method. */
+export type SelectedAddress=PrescriptionAddress&{methodIdentity:string|null};
+export const selectedAddressLayout={...addressLayout,methodIdentity};
+export const copySelectedAddress=(side:typeof fromLeft)=>({...copyAddress(side),methodIdentity:side("methodIdentity")});
 export const actionLayout={...openHeadLayout,...addressLayout,...roleLayout,directiveMode:directiveModes,selectedOccurrenceWord:flag,temporalFringe:flag,selectedRuntime:flag,singularImmediate:flag,ocularPermit:flag,selectedManner:flag,selectedActivity:flag,namedMedication:flag,selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);
 export const timeAuthority=oneOf("open-action","external-member","postposed-action");
-export interface MeasuredFrontier extends PrescriptionAddress {readonly singularImmediate:boolean;readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member"|"postposed-action";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}
+export interface MeasuredFrontier extends SelectedAddress {readonly singularImmediate:boolean;readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member"|"postposed-action";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}
 export const measuredMemberPort=boundedPort<MeasuredFrontier&{readonly basis:"ordinary"|"allocated"|"rate"},CompositionMember>("action.measured-member",
-  {...addressLayout,basis:oneOf("ordinary","allocated","rate"),singularImmediate:flag,kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
+  {...selectedAddressLayout,basis:oneOf("ordinary","allocated","rate"),singularImmediate:flag,kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
 
 /** Ordinary measured completion and structure-preserving choice lifts must
  * observe the same original dose valence, not their own interpretation. */

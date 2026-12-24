@@ -3,6 +3,7 @@ import {TH_EVENT_POSITION_TERMS as WHEN_TEXT_THAI} from "./locales/event-terms";
 import { REGISTERED_LOCALIZATIONS, NATIVE_CLAUSE_RENDERING, type NativeClauseRendering, type NativeLocalization,
   registeredLocalization, registeredNativeClauseRendering, registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
 export { registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
+import {rendersLocatedNominal} from "./format";
 import type { NativePrimaryDirections } from "./format";
 import { ROUTE_TERMS, type RouteWording as ThaiRouteGrammar } from "./locales/route-terms";
 import { THAI_SITE_TRANSLATIONS } from "./locales/site-terms";
@@ -718,6 +719,7 @@ function joinThaiVerbAndBody(
 ): string {
   const trimmedBody = body.trim();
   if (!trimmedBody) return verb;
+  if (!verb) return trimmedBody;
   // Thai normally joins a verbal head to a Thai complement, but an Arabic/Latin
   // token needs a visible boundary. A declared verbal qualifier (e.g. บางๆ)
   // also closes its phrase before the following site/dose phrase.
@@ -2077,7 +2079,8 @@ function formatLongThai(
     "th"
   );
   const methodLocale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale;
-  const selectedVerb = resolveThaiMethodVerb(clause, grammar, resolvedMethod, methodLocale);
+  const nominal=rendersLocatedNominal(clause,options?.realizationMode);
+  const selectedVerb = nominal ? "" : resolveThaiMethodVerb(clause, grammar, resolvedMethod, methodLocale);
   // A stock localized display can be shared between actual Methods. Only
   // replace that exact default, never a different edited/authored translation.
   const baseVerb = options?.realizationMode==="normalized" && methodDefinition?.roundtripI18n?.th &&
@@ -2120,7 +2123,7 @@ function formatLongThai(
   const perTargetSite = perTargetSiteThai(clause);
   const distributedPerTarget = options?.realizationMode !== "roundtrip" && Boolean(perTargetSite);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
-  const explicitDosePart = preparationSuppliesDose ? undefined : distributedPerTarget || methodLocaleConfig?.directDose
+  const explicitDosePart = preparationSuppliesDose ? undefined : nominal ? formatDoseThaiQuantity(clause.dose) : distributedPerTarget || methodLocaleConfig?.directDose
     ? formatDoseThaiQuantity(clause.dose, true)
     : formatDoseThaiLong(clause.dose);
   const explicitPair = Boolean(explicitDosePart) && distributedPerTarget && usesExplicitPairedSiteWording(options);
@@ -2283,8 +2286,8 @@ function formatLongThai(
     segments.push(routePart);
   }
   // A trailing spatial complement would read as the activity's own site.
-  const siteWithDose = !siteFirst && options?.sitePlacement !== "trailing" &&
-    clause.site?.spatialRelation && timingParts.activities.length > 0;
+  const siteWithDose = !siteFirst && (nominal || options?.sitePlacement !== "trailing" &&
+    clause.site?.spatialRelation && timingParts.activities.length > 0);
   if (siteWithDose && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
   appendLongAdministrationTiming(segments, timingParts);
   const technique = administrationTechniqueWordingThai(clause.administrationTechnique);

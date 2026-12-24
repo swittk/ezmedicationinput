@@ -20,3 +20,13 @@ it("does not cap the number of authored alternatives in a predefined selection",
  const issue=sourceAtoms(),atom=(key:string)=>issue(layout,{key},{source:{},start:0,end:1});
  expect(t.steps).toBeGreaterThanOrEqual(77);expect(t.accept(atom("tail"),atom("all"))).toBe(true);expect(t.accept(atom("all"),atom("tail"))).toBe(false);
 });
+
+it("intersects only specified qualifications; an absent member key cannot assert difference",()=>{
+ const site=observedScalar("string",true),kind=observedScalar("string",true),layout={site,kind};
+ const table=selectionCover([["left",{partition:"p",members:["left"]}],["right",{partition:"p",members:["right"]}]]);
+ const modes:CoverResult[]=["contains","disjoint","unresolved"],tests=modes.map(result=>compileCoverTest(layout,layout,{table,member:"site",selector:"site",qualifiers:[["kind","kind"]],result}));
+ const source=sourceAtoms(),issued=(site:string,kind:string|null)=>source(layout,{site,kind},{source:{},start:0,end:1});
+ for(const [s,k,r,w] of [["left","X","X","contains"],["left","X","Y","disjoint"],["left",null,"X","unresolved"],["right",null,"X","disjoint"],["left","X",null,"contains"]] as const)
+   expect(modes.filter((_,i)=>tests[i].accept(issued(s,k),issued("left",r)))).toEqual([w]);
+ expect(()=>compileCoverTest(layout,layout,{table,member:"site",selector:"site",qualifiers:[["kind","site"]],result:"contains"})).toThrow(/qualifier/);
+});
