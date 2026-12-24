@@ -11,7 +11,7 @@ import {actionSlots,measuredMemberPort,quantifiedNominal,flag,ownerOccurrence,ne
 import {bindSelectedQuantity} from "../action/quantity";
 import type {ClinicalAction} from "../action/terms";
 import {realizeProductRecipient,type PendingProduct} from "./discharge";
-const product=boundedPort<Record<never,never>,ClinicalAction>("product.selected-material",{});
+const product=boundedPort<{committedDestination:boolean},ClinicalAction>("product.selected-material",{committedDestination:flag});
 const preparationInstruction=boundedPort<{},CompositionMember>("product.preparation-instruction",{});
 const linked=boundedPort<Record<never,never>,PendingProduct>("product.original-linked-material",{});
 // Preparation only needs the actual still-open medication owner. Site,
@@ -27,13 +27,13 @@ export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],phraseRules:
    leftRequires:[is(slot(actionSlots,"productSlot"),"supply"),is(slot(actionSlots,"use"),"preparation"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
    rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("ordinary")},
    selectedInputs:"both",realize:(_f,a,n)=>bindSelectedQuantity({action:a.value},n.value,"preparation")}),
- deriveUnary({id:"product.selected-preparation",input:actionSlots,out:product,requires:[is(slot(actionSlots,"use"),"preparation"),is(slot(actionSlots,"productSlot"),"supply"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
+ deriveUnary({id:"product.selected-preparation",input:actionSlots,out:product,requires:[is(slot(actionSlots,"use"),"preparation"),is(slot(actionSlots,"productSlot"),"supply"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],assign:{committedDestination:fromLeft("selectedSite")},selectedInputs:"left",realize:(_f,a)=>a.value}),
  // A prepared amount is also an authored instruction. Without a lawful
  // transfer it remains on the preparation, never a patient dose.
  deriveUnary({id:"product.complete-preparation-instruction",input:product,out:preparationInstruction,assign:{},selectedInputs:"left",realize:(_f,p)=>publishActionMember(p.value,"instruction-only")}),
  offerInstruction(preparationInstruction,undefined,true),publishMember(preparationInstruction),
  deriveBinary({id:"product.link",left:product,right:connectivePort,out:linked,
-   rightRequires:[isOneOf(slot(connectivePort,"kind"),"and","then")],assign:{},
+   leftRequires:[is(slot(product,"committedDestination"),false)],rightRequires:[isOneOf(slot(connectivePort,"kind"),"and","then")],assign:{},
    selectedInputs:"both",realize:(_f,a,m)=>({action:a.value,link:m.value})}),
  deriveUnary({id:"product.selected-recipient",input:actionSlots,out:recipient,
    requires:[is(slot(actionSlots,"productSlot"),"receive"),is(slot(actionSlots,"selectedActivity"),false),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],

@@ -68,6 +68,20 @@ describe("typed prepared product",()=>{
     const d=parseSig(s).fhirNext;expect(nextDueDoses(d,e)).toHaveLength(0);
     expect(importCanonicalCourse(d).stages.flatMap(s=>s.administrations).flatMap(a=>a.amounts??[])).toEqual([]);
  });
+ it.each(["left eye","left nostril"])("a measured portion already directed to %s cannot supply a new wound treatment",destination=>{
+  actual("Pour 2 mL into "+destination+" and apply to the wound at noon",d=>{
+   const rows=importCanonicalCourse(d).stages.flatMap(s=>s.administrations);
+   expect(rows.flatMap(r=>r.amounts??[])).toEqual([]);
+   const pour=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(a=>a.predicate.lemma==="pour");
+   expect(pour?.args).toEqual(expect.arrayContaining([expect.objectContaining({role:"destination"}),expect.objectContaining({quantity:expect.objectContaining({value:2,unit:"mL"})})]));
+   expect(()=>calculateTotalUnits({...e,dosage:d})).toThrowError(expect.objectContaining({code:"missing-dose"}));
+  });
+  actual("Pour 2 mL into "+destination+" and apply 3 g to the wound at noon",d=>{
+   const rows=importCanonicalCourse(d).stages.flatMap(s=>s.administrations);
+   expect(rows.flatMap(r=>r.amounts??[]).map(a=>[a.quantity.value,a.quantity.unit])).toEqual([[3,"g"]]);
+   expect(calculateTotalUnits({...e,dosage:d})).toMatchObject({totalUnits:6,unit:"g"});
+  });
+ });
  it("independent pairs do not produce an all-products by all-consumers join",()=>{
    let prior=0;
    for(const n of [2,4,8,16]){
