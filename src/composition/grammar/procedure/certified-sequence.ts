@@ -11,7 +11,7 @@ import type {GrammarFamily} from "../../family";
 import type {CompositionMember,CompositionProgram,ControlMarker,SelectedTokenSpan} from "../../domain";
 import {clinicalSourceRegion} from "../program/source-region";
 import {punctuationPort} from "../program/terminal";
-import {connectivePort} from "../program/markers";
+import {connectivePort,postposedSequence} from "../program/markers";
 import {completeCourse,positiveLocalTerm,selectedMember,type MemberRequirements} from "../program/completion";
 import {AdviceRelation} from "../../../types";
 import {keyParts,occurrenceRange} from "../../domain";
@@ -58,6 +58,8 @@ function result(l:CompositionProgram,r:CompositionProgram,op:ControlMarker,span:
     instructionRelations:[...left.synsem.cont.instructionRelations??[],edge,...right.synsem.cont.instructionRelations??[]]}}};
  return {key:member.key,members:[member],links:[]};
 }
+const antecedent=boundedPort<{}, {prior:CompositionProgram;span:SelectedTokenSpan}>("procedure.original-sequence-antecedent",{});
+const subsequent=boundedPort<{}, {care:CompositionProgram;adverb:ControlMarker}>("procedure.subsequent-local-instruction",{});
 const careGroup=boundedPort<{},CompositionProgram>("procedure.positive-care-sequence",{});
 /** A comma can detach a *completed positive local care instruction*. It
  * is never an independent program boundary or a substitute for Then. The
@@ -99,6 +101,19 @@ export const finiteCareSequence:GrammarFamily={lexicalPorts:[],phraseRules:[
  deriveUnary({id:"procedure.start-selection",input:operand,out:first,fromRegion:clinicalSourceRegion.prefix,assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility"),tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,v)=>v.value}),
  deriveBinary({id:"procedure.explicit-mixed-link",left:first,right:connectivePort,out:marked,rightRequires:[isOneOf(slot(connectivePort,"kind"),"then","and")],
   assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility"),tail:fromLeft("tail")},selectedInputs:"both",realize:(f,s,c)=>({l:s.value,op:c.value,span:{start:c.start,end:c.end},careFirst:f.opposite==="treatment"})}),
+ // "Afterwards" refers to a genuine preceding event; it is neither an
+ // order-relative point nor a local frequency. Keep the selected adverb and
+ // the written coordinating link as separate physical source occurrences.
+ deriveUnary({id:"procedure.linked-sequence-antecedent",input:marked,out:antecedent,requires:[is(slot(marked,"eligibility"),"treatment")],
+  assign:{},selectedInputs:"left",realize:(_f,l)=>({prior:l.value.l,span:l.value.span})}),
+ deriveBinary({id:"procedure.delimited-sequence-antecedent",left:first,right:punctuationPort,out:antecedent,leftRequires:[is(slot(first,"eligibility"),"treatment")],
+  rightRequires:[isOneOf(slot(punctuationPort,"kind"),"sentence","semicolon")],assign:{},selectedInputs:"both",realize:(_f,p,b)=>({prior:p.value,span:{start:b.start,end:b.end}})}),
+ deriveBinary({id:"procedure.subsequent-care",left:operand,right:postposedSequence,out:subsequent,leftRequires:[is(slot(operand,"eligibility"),"care")],assign:{},selectedInputs:"both",
+  realize:(_f,p,t)=>{const m=p.value.members[0],adverb=t.value;
+   const member={...m,sourceRange:{start:m.sourceRange.start,end:adverb.sourceRange.end},tokenSpans:[...m.tokenSpans??[],{start:t.start,end:t.end}]};
+   return {care:{key:p.value.key,members:[member],links:[]},adverb};}}),
+ deriveBinary({id:"procedure.resolve-subsequent-care",left:antecedent,right:subsequent,out:completeCourse,assign:{tail:literal("group")},selectedInputs:"both",
+  realize:(_f,l,r)=>result(l.value.prior,r.value.care,r.value.adverb,l.value.span,false)}),
  deriveBinary({id:"procedure.local-instructions",left:marked,right:operand,out:careGroup,leftRequires:[is(slot(marked,"eligibility"),"care")],rightRequires:[is(slot(operand,"eligibility"),"care")],assign:{},selectedInputs:"both",
   realize:(_f,s,r)=>joinCare(s.value.l,r.value,s.value.op,s.value.span)}),
  deriveUnary({id:"procedure.continue-local-instructions",input:careGroup,out:first,fromRegion:clinicalSourceRegion.prefix,assign:{opposite:literal("treatment"),eligibility:literal("care"),tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,s)=>s.value}),

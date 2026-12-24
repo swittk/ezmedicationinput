@@ -8,12 +8,12 @@ import {lexWindow} from "../../lexical-equations";
 import type {GrammarFamily} from "../../family";
 import type {Token} from "../../../parser-state";
 import {CONJUNCTIVE_COORDINATION_SURFACES,DISJUNCTIVE_COORDINATION_SURFACES,ACTION_SEQUENCE_MARKERS,
- REGIMEN_SEQUENCE_CONNECTOR_PHRASES,durationSequenceWindow} from "../../../hpsg/lexical-classes";
+ REGIMEN_SEQUENCE_CONNECTOR_PHRASES,TRAILING_PHASE_RELATION_ADVERBS,durationSequenceWindow} from "../../../hpsg/lexical-classes";
 type Kind=Exclude<ControlMarker["kind"],"boundary">;
-interface Entry {readonly words:readonly string[];readonly kind:Kind}
+interface Entry {readonly words:readonly string[];readonly kind:Kind;readonly postposed:boolean}
 const rows:Entry[]=[],seen=new Set<string>();
 function entry(words:readonly string[],kind:Kind){
- const key=JSON.stringify([kind,...words]);if(seen.has(key))return;seen.add(key);rows.push({words,kind});
+ const key=JSON.stringify([kind,...words]);if(seen.has(key))return;seen.add(key);rows.push({words,kind,postposed:kind==="then"&&words.length===1&&TRAILING_PHASE_RELATION_ADVERBS.has(words[0])});
 }
 for(const s of CONJUNCTIVE_COORDINATION_SURFACES)entry(s.split(/\s+/u),"and");
 for(const s of DISJUNCTIVE_COORDINATION_SURFACES)entry(s.split(/\s+/u),"or");
@@ -26,17 +26,19 @@ for(const s of ACTION_SEQUENCE_MARKERS)sequence([s]);
 for(const parts of REGIMEN_SEQUENCE_CONNECTOR_PHRASES)sequence(parts);
 export const connectiveVocabulary=lexicalVocabulary<Entry,Token>(rows,r=>r.words,tokenText<Token>("canonical","lower"));
 type Source=ReturnType<typeof sourceOccurrence>;
-const original=boundedPort<{kind:Kind},ControlMarker>("program.connective-atom",{kind:oneOf("and","or","then")},declaredLexical(connectiveVocabulary,
- {kind:lexRead("row","kind")},{realize:({match,source}:{match:import("../../vocabulary").VocabularyMatch<Token,Entry>;source:Source})=>({
+const original=boundedPort<{kind:Kind;postposed:boolean},ControlMarker>("program.connective-atom",{kind:oneOf("and","or","then"),postposed:oneOf(false,true)},declaredLexical(connectiveVocabulary,
+ {kind:lexRead("row","kind"),postposed:lexRead("row","postposed")},{realize:({match,source}:{match:import("../../vocabulary").VocabularyMatch<Token,Entry>;source:Source})=>({
  kind:match.row.kind,sourceRange:source.range,key:[match.row.kind,source.first,source.last]
  })},{source:"occurrence",where:lexCase(lexRead("row","kind"),[["then",lexCase(lexWindow(durationSequenceWindow),[[true,lexConst(false)]],lexConst(true))]],lexConst(true))}));
 requiresComplement(original);
+export const postposedSequence=boundedPort<{},ControlMarker>("program.postposed-sequence-adverb",{});
 export const connectivePort=boundedPort<{kind:Kind},ControlMarker>("program.original-connective",{kind:oneOf("and","or","then")});
 /** Original connective dictionary, not a command to join. The same selected
  * operator is available to temporal, product, and clinical coordination.
  * Punctuation and negative list linkers are not aliases for positive AND. */
 export const connectiveGrammar:GrammarFamily={
  lexicalPorts:[original],phraseRules:[
+  deriveUnary({id:"connective.postposed-sequence",input:original,out:postposedSequence,requires:[is(slot(original,"postposed"),true)],assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveUnary({id:"connective.bare",input:original,out:connectivePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveBinary({id:"connective.punctuated",left:punctuationPort,right:original,out:connectivePort,
    leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma")],assign:{kind:fromRight("kind")},

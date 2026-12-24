@@ -5397,7 +5397,13 @@ function realizeInstructionGraphInternal(
       const target = graph.actions[relation.toActionIndex];
       if (relation.kind !== AdviceRelation.Then || relation.implicit || !relation.administrationSource ||
           relation.fromActionIndex !== undefined || relation.administrationTarget || !relation.span || !target ||
-          primary.end > relation.span.start || relation.span.end > target.span.start) continue;
+          primary.end > target.span.start || primary.end > relation.span.start) continue;
+      // An authored ordering word can follow its target ("rinse afterwards")
+      // rather than occupy the gap between that target and the administration.
+      if (relation.span.end > target.span.start && !(target.span.end <= relation.span.start &&
+          relation.text && containsGraphSource(graph,relation.span.start,relation.span.end) &&
+          graphSource(graph).slice(relation.span.start,relation.span.end) === relation.text &&
+          graphBlank(graph,target.span.end,relation.span.start))) continue;
       if (authoredPrimaryThen) { authoredPrimaryThen = undefined; break; }
       authoredPrimaryThen = relation;
     }
