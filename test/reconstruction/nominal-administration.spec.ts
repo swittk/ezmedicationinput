@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits} from "../../src";
+import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,nextDueDosesDetailed} from "../../src";
 import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";
 import {recognize} from "../../src/composition/runtime-registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
@@ -59,8 +59,22 @@ it.each([["5 mL TID",30],["2 mL daily",4],["1 mg q6h",8],["๕ มิลลิ�
  for(const w of [...views,...Array.from(labels).flatMap(wires)])expect(calculateTotalUnits({...days,dosage:w}).totalUnits).toBe(n);
 });
 it("requires an actual measured presentation and affirmative cadence; packaging, positive care, warnings and ceilings cannot dispense it",()=>{
- for(const raw of ["1 tablet","1 tablet after 6 hours","1 tablet for 3 days","1 bottle now","2 visits at noon","1 tablet max 3 doses/day","1 bottle q6h","1 vial q6h","5 mL water TID","1 mg in 5 mL water TID","5 mL for 3 days","1 dose twice daily","1 swab daily","Dissolve 1 tablet daily","Do not take 1 tab q6h","1 tablet in 5 mL water every 6 hours"])
+ for(const raw of ["1 tablet","1 tablet after 6 hours","1 tablet for 3 days","1 bottle now","2 visits at noon","1 bottle q6h","1 vial q6h","5 mL water TID","1 mg in 5 mL water TID","5 mL for 3 days","1 dose twice daily","1 swab daily","Dissolve 1 tablet daily","Do not take 1 tab q6h","1 tablet in 5 mL water every 6 hours"])
  for(const w of wires(raw))expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length),raw).toEqual([]);
+});
+it("separates the explicitly measured tablet from its upper-only allowance and assigns no visits",()=>{
+ const verify=(w:ReturnType<typeof wires>[number])=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+  expect(rows).toHaveLength(1);expect(rows[0].amounts?.[0]?.quantity).toMatchObject({value:1,unit:"tab"});
+  const t=rows[0].schedule?.recurrence;
+  expect(t?.occurrenceCap).toMatchObject({max:3,period:1,periodUnit:"d"});
+  expect(t?.frequency).toBeUndefined();expect(nextDueDosesDetailed(w,{...days,limit:4})).toEqual([]);
+  expect(calculateTotalUnits({...days,dosage:w})).toMatchObject({totalUnits:6,unit:"tab",quantityKind:"maximum"});
+ };
+ for(const w of wires("1 tablet max 3 doses/day")){verify(w);for(const locale of ["en","th"]){
+  const label=formatSig(w,"long",{locale,realizationMode:"normalized"}),p=parseSig(label,{locale});
+  for(const x of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)])verify(x);
+ }}
 });
 it("binds the actual original nominal occurrence through every selected temporal component",()=>{
  const source="1 tablet q6h. 1 tablet q8h.",ts=tokenize(source),chart=recognize({tokens:ts,state:new ParserState(source,ts),limit:ts.length,dateSpans:[]});
