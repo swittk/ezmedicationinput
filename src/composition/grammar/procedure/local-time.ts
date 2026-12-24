@@ -18,11 +18,7 @@ export function bindProcedureArguments(m:CompositionMember, args:readonly Advice
  * temporal qualifier and an indication belong to that exact frame. */
 export function appendProcedureArguments(m:CompositionMember,a:ClinicalAction,args:readonly AdviceArgument[],range:TextRange,
   localSchedule?:HpsgScheduleFeature):CompositionMember {
-  const v=m.synsem.valence,prior=a.frame,input=a.head!.source.input;
-  const frame=preserveSelectedActionOrigin(prior,{...prior,span:range,args:[...prior.args,...args],sourceText:input.slice(range.start,range.end)});
-  const child:ClinicalAction={...a,frame,directive:{...a.directive,frame},
-    method:a.method?{...a.method,actionOwner:frame}:undefined,site:a.site?{...a.site,actionOwner:frame}:undefined,
-    receipts:[...a.receipts??[],...args],localSchedule:localSchedule??a.localSchedule};
+  const v=m.synsem.valence,prior=a.frame,child=withProcedureArguments(a,args,range,localSchedule),frame=child.frame;
   const frames=[frame];
   // Rebind any already selected complete instruction to the same newly
   // refined original care frame. A duration must not discard an independently
@@ -33,4 +29,22 @@ export function appendProcedureArguments(m:CompositionMember,a:ClinicalAction,ar
   return {key:[m,...args],selectedAction:child,sourceRange:range,temporalBoundary:{before:frame,after:frame},
     synsem:{head:{},valence:{...v,site:child.site??v.site,instructionActions:frames,instructionOnlyActions:frames,instructionDirectives:[child.directive],instructions},
       cont:m.synsem.cont}};
+}
+
+/** One selected procedural occurrence owns these adjuncts in its original
+ * source order. A preparation may already own a physical Theme or Amount;
+ * refining its frame must not disconnect that amount from its actual owner. */
+export function withProcedureArguments(a:ClinicalAction,args:readonly AdviceArgument[],range:TextRange,
+  localSchedule?:HpsgScheduleFeature):ClinicalAction {
+  const prior=a.frame,input=a.head!.source.input,argumentsInOrder:AdviceArgument[]=[];
+  let i=0;for(const arg of prior.args){
+    while(i<args.length&&(args[i].span?.start??range.end)<(arg.span?.start??range.start))argumentsInOrder.push(args[i++]);
+    argumentsInOrder.push(arg);
+  }
+  while(i<args.length)argumentsInOrder.push(args[i++]);
+  const frame=preserveSelectedActionOrigin(prior,{...prior,span:range,args:argumentsInOrder,sourceText:input.slice(range.start,range.end)});
+  const dose=a.amount,b=dose?.actionBinding;
+  return {...a,frame,directive:{...a.directive,frame},method:a.method?{...a.method,actionOwner:frame}:undefined,
+    site:a.site?{...a.site,actionOwner:frame}:undefined,amount:b?{...dose,actionBinding:{...b,frame}}:dose,
+    receipts:[...a.receipts??[],...args],localSchedule:localSchedule??a.localSchedule};
 }

@@ -1,4 +1,4 @@
-import {processSteps,preparationInstructions,type Processed} from "./process";
+import {localPreparation,processSteps,preparationInstructions,type Processed} from "./process";
 import {supplierKinds} from "./valence";
 import {forwardSlots} from "../action/slot-projection";
 import {boundedPort,deriveBinary,deriveUnary,slot,literal,fromRight,fromLeft} from "../../bounded";
@@ -34,10 +34,10 @@ function discharge(id:string,right:typeof recipient,open:boolean){return deriveB
  * cannot consume the product. A product is not itself a clinical member. */
 export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],phraseRules:[
  deriveBinary({id:"product.prepare-material",left:actionSlots,right:quantifiedNominal,out:actionSlots,
-   leftRequires:[isOneOf(slot(actionSlots,"productSlot"),...supplierKinds),is(slot(actionSlots,"use"),"preparation"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
+   leftRequires:[isOneOf(slot(actionSlots,"productSlot"),...supplierKinds),is(slot(actionSlots,"use"),"preparation"),is(slot(actionSlots,"selectedAmount"),false)],
    rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("ordinary")},
    selectedInputs:"both",realize:(_f,a,n)=>bindSelectedQuantity({action:a.value},n.value,"preparation")}),
- deriveUnary({id:"product.selected-preparation",input:actionSlots,out:product,requires:[is(slot(actionSlots,"use"),"preparation"),isOneOf(slot(actionSlots,"productSlot"),...supplierKinds),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],assign:{committedDestination:fromLeft("selectedSite")},selectedInputs:"left",realize:(_f,a)=>({action:a.value})}),
+ deriveUnary({id:"product.selected-preparation",input:actionSlots,out:product,requires:[is(slot(actionSlots,"use"),"preparation"),isOneOf(slot(actionSlots,"productSlot"),...supplierKinds),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],assign:{committedDestination:fromLeft("selectedSite")},selectedInputs:"left",realize:(_f,a)=>localPreparation(a.value)}),
  ...processSteps(product),
  // A prepared amount is also an authored instruction. Without a lawful
  // transfer it remains on the preparation, never a patient dose.

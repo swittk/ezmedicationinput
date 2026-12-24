@@ -32,9 +32,16 @@ export function measuredIntervalTime(t:TimeValue):TimeValue{
  * lexical and composed cadences without reading the patient's text again. */
 export function selectedLocalTimeArgument(d:TimeDaughter):AdviceArgument{
  const a=d.argument,when=d.value.when;
+ // A procedural cap is a true Number per period, not a point with unit "1".
+ // Selected Time and ordinary capped Repeat share the same wire argument.
+ if(d.value.occurrenceCap)return {...a,quantity:undefined,occurrenceCap:d.value.occurrenceCap,authoredPhrase:true};
  // These registered event codes encode the complete governed position
  // (e.g. ACV = before dinner), not the nominal that follows “before”.
  // Leave quantities, offsets, ranges and caller-supplied wording alone.
+ // The graph has no dedicated dosage-maximum argument. Keep the entire
+ // selected local bound, including the denominator, instead of rendering
+ // its numerator as if it were a clock. This is never a standing dosage cap.
+ if(d.value.maxDosePerPeriod?.length||d.value.maxDosePerAdministration)return {...a,authoredPhrase:true};
  if(when?.length===1&&a.normalized===when[0]&&a.relation&&!a.quantity&&!a.authoredPhrase&&!a.i18n&&
     d.value.offset===undefined&&d.value.offsetMin===undefined&&d.value.offsetMax===undefined){
   const labels:Record<string,string>={},nominal=eventTimingNominalFacts(when[0]);
