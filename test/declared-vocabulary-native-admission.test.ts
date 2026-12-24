@@ -26,10 +26,20 @@ describe("Actual source incidence controls lexical dependencies", () => {
       "other term": { role: AdviceArgumentRole.Activity, aliases: ["zindle shared", "clinic stretch"],
         display: "spurious display", localeAliases: { th: ["กิจกรรมคลินิก"] } }
     } };
-    for (const blocked of ["taking the medicat", "zindle shar", "spurious disp", ""])
+    for (const blocked of ["taking the medicat", "zindle shar", ""])
       expect(hasRegisteredConceptRolePrefix(blocked, AdviceArgumentRole.Activity, options)).toBe(false);
-    for (const admitted of ["taking the medicin", "clinic str", "กิจกรรมค"])
+    for (const admitted of ["taking the medicin", "clinic str", "กิจกรรมค", "spurious disp"])
       expect(hasRegisteredConceptRolePrefix(admitted, AdviceArgumentRole.Activity, options)).toBe(true);
+    // A unique declared display is a real alternate spelling on cold
+    // reparse; an ambiguous display or a different explicit noun is not.
+    expect(resolveMedicationInstructionConcept("spurious display",options)?.code).toBe("other-term");
+    for(const extra of [{"different activity context":{role:AdviceArgumentRole.Site,display:"spurious display"}},
+        {"spurious display":{role:AdviceArgumentRole.Site}}]){
+      const competing={instructionConceptMap:{...options.instructionConceptMap,...extra}};
+      expect(hasRegisteredConceptRolePrefix("spurious disp",AdviceArgumentRole.Activity,competing)).toBe(false);
+      expect(resolveMedicationInstructionConcept("spurious display",competing)?.role).not.toBe(AdviceArgumentRole.Activity);
+      expect(resolveMedicationInstructionConcept("clinic stretch",competing)?.code).toBe("other-term");
+    }
     expect(resolveMedicationInstructionConcept("taking the medication", options)?.role).toBe(AdviceArgumentRole.Site);
     expect(resolveMedicationInstructionConcept("zindle shared", options)?.role).toBe(AdviceArgumentRole.Object);
   });
