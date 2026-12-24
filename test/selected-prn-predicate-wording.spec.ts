@@ -143,14 +143,14 @@ it("retains the selected scope of the finite aspect in both synchronous and asyn
  }
 });
 
-type StateExpectation={code:string;graded?:true};
+type StateExpectation={code:string;graded?:true;location?:string};
 const hardPain:StateExpectation={code:pain,graded:true},hardVomiting:StateExpectation={code:"422400008",graded:true};
 type WordingCase={source:string;op?:"any"|"all";leaves?:StateExpectation[];unresolved?:string};
 it.each<WordingCase>([
   {source:"Take 1 tablet if you have severe pain",leaves:[hardPain]},
   {source:"If you develop severe vomiting, take 1 tablet",leaves:[hardVomiting]},
   {source:"Take 1 tablet when you have severe pain",leaves:[hardPain]},
-  {source:"Take 1 tablet if you are experiencing pain in the left knee",unresolved:"left knee"},
+  {source:"Take 1 tablet if you are experiencing pain in the left knee",leaves:[{code:"22253000:363698007=82169009",location:"82169009"}]},
   {source:"Take 1 tablet if you have Koryl",unresolved:"Koryl"},
   {source:"Take 1 tablet if Koryl occurs",unresolved:"Koryl occurs"},
   {source:"Take 1 tablet if you have severe pain or headache",op:"any",leaves:[hardPain,{code:"25064002"}]},
@@ -166,7 +166,12 @@ it.each<WordingCase>([
     if(leaves){
       const c=m!.predicate;expect(c?.kind).toBe(op??"state");
       const selected=c?.kind==="any"||c?.kind==="all"?c.conditions:[c];
-      expect(selected.map(x=>x?.kind==="state"?{code:x.finding?.code,...(x.wording?.components?.some(k=>k.role==="qualifier")?{graded:true}:{})}:null)).toEqual(leaves);
+      expect(selected.map(x=>{
+       if(x?.kind!=="state")return null;const parts=x.wording?.components??[];
+       const location=parts.find(k=>k.role==="qualifier"&&k.coding?.code)?.coding?.code;
+       if(location)expect(parts.find(k=>k.role==="head")?.coding?.code).toBe(pain);
+       return {code:x.finding?.code,...(location?{location}:{}),...(parts.some(k=>k.role==="qualifier"&&!k.coding)?{graded:true}:{})};
+      })).toEqual(leaves);
     }
     expect(nextDueDoses(w,{...query,evaluateCondition:()=>true})).toEqual([]);
     expect(()=>calculateTotalUnits({...query,dosage:w,evaluateCondition:()=>true})).toThrowError(expect.objectContaining({code:"timing-required"}));
@@ -176,7 +181,16 @@ it.each<WordingCase>([
 it.each(["severe pain","pain at the left knee","pain behind the ear","Koryl"])(
   "retains the nominal's actual qualification without inventing a finite form for %s",reason=>{
    for(const w of views(parseSig("Take 1 tablet if "+reason))){
-    const label=formatSig(w,"long",{locale:"en",realizationMode:"normalized"});expect(label.toLowerCase()).toContain(reason.toLowerCase());
+    const label=formatSig(w,"long",{locale:"en",realizationMode:"normalized"});
+    if(reason==="pain at the left knee"){
+     const current=importCanonicalCourse(w).stages[0].administrations[0].predicate;
+     expect(current).toMatchObject({kind:"state",expected:true,finding:{code:"22253000:363698007=82169009"}});
+     for(const locale of ["en","th"] as const)for(const cold of views(parseSig(formatSig(w,"long",{locale,realizationMode:"normalized"}),{locale}))){
+      const m=importCanonicalCourse(cold).stages[0].administrations[0];
+      expect(m.predicate).toMatchObject({kind:"state",name:current?.kind==="state"?current.name:undefined,finding:{code:"22253000:363698007=82169009"},wording:{components:[{role:"head",coding:{code:pain}},{role:"qualifier",coding:{code:"82169009"}}]}});
+      expect(m.amounts?.[0]?.quantity.value).toBe(1);expect(nextDueDoses(cold,{...query,evaluateCondition:()=>true})).toEqual([]);
+     }
+    }else expect(label.toLowerCase()).toContain(reason.toLowerCase());
     if(reason==="severe pain"){const c=importCanonicalCourse(w).stages[0].administrations[0].predicate;expect(c?.kind==="state"&&c.wording?.components?.some(x=>x.role==="qualifier")).toBe(true);}
     expect(nextDueDoses(w,{...query,evaluateCondition:()=>true})).toEqual([]);
    }
