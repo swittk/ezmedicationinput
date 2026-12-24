@@ -61,14 +61,14 @@ const eligibleHeading=[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"dire
  is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"calendar"),false),is(slot(actionSlots,"exclusion"),false)];
 export const contrastRules=[
  deriveUnary({id:"calendar.open-reference-introduction",input:otherDays,out:contrastiveLead,assign:{},selectedInputs:"left",
-  realize:(_f,d)=>({ref:d.value,refStart:d.start,marker:{kind:"boundary",sourceRange:d.value.range,key:d.value.first}})}),
+  realize:(_f,d)=>({ref:d.value,refStart:d.start,marker:{kind:"boundary" as const,sourceRange:d.value.range,key:[d.value.first]}})}),
  deriveBinary({id:"calendar.conjoined-reference-introduction",left:listConnector,right:otherDays,out:contrastiveLead,leftRequires:[is(slot(listConnector,"op"),"and")],assign:{},selectedInputs:"both",
   realize:(_f,c,d)=>({ref:d.value,refStart:d.start,marker:c.value})}),
  deriveBinary({id:"calendar.fronted-reference-prescription",left:contrastiveLead,right:actionSlots,out:linked,fromRegion:suffix,rightRequires:eligibleHeading,
-  assign:{needsForm:literal(false)},selectedInputs:"both",realize:(_f,h,n)=>({marker:h.value.marker,arm:{completion:{kind:"remainder",ref:h.value.ref},
+  assign:{needsForm:literal(false)},selectedInputs:"both",realize:(_f,h,n)=>({marker:h.value.marker,arm:{completion:{kind:"remainder" as const,ref:h.value.ref},
    start:h.value.refStart,end:n.end,recipient:()=>publishActionMember(n.value)}})}),
  deriveBinary({id:"calendar.postposed-reference-prescription",left:actionSlots,right:otherDays,out:relativeDayArm,fromRegion:suffix,leftRequires:eligibleHeading,
-  assign:{needsForm:literal(false)},selectedInputs:"both",realize:(_f,n,r)=>({completion:{kind:"remainder",ref:r.value},start:n.start,end:r.end,recipient:()=>publishActionMember(n.value)})}),
+  assign:{needsForm:literal(false)},selectedInputs:"both",realize:(_f,n,r)=>({completion:{kind:"remainder" as const,ref:r.value},start:n.start,end:r.end,recipient:()=>publishActionMember(n.value)})}),
  ...[calendarOperands,fencedCalendarOperands].map(p=>deriveUnary({id:"calendar.week-domain/"+p.id,input:p,out:namedWeekDomain,
   requires:[is(slot(p,"kind"),"weekday")],assign:{cadence:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value})),
  deriveBinary({id:"calendar.conjoined-day-reference",left:listConnector,right:relativeDayArm,out:linked,fromRegion:suffix,leftRequires:[is(slot(listConnector,"op"),"and")],rightRequires:[is(slot(relativeDayArm,"needsForm"),false)],
