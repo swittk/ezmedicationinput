@@ -53,3 +53,22 @@ it("licenses one original finite preface without licensing a recursively shiftin
  const bad=checkBoundedGrammar({...base,phraseRules:[...rs,infinite]});
  expect(bad.supported).toBe(false);expect(bad.rows.find(x=>x.id==="accept.shift")?.rightBucket).toBe("unbounded");
 });
+
+it("bounds a scoped producer by its own literals and exact copies, not another producer's full destination",()=>{
+ const bit=oneOf(false,true),named=oneOf("none","A","B","C");
+ const any=boundedPort<{},string>("scope.open",{}, {lexical:"span"});
+ const h=boundedPort<{x:boolean;y:boolean},string>("scope.head",{x:bit,y:bit},{lexical:"unit"});
+ const base={a:bit,b:bit,name:named};
+ const alias=boundedPort<{a:boolean;b:boolean;name:string},string>("scope.alias",base);
+ const independent=boundedPort<{a:boolean;b:boolean;name:string},string>("scope.independent",base);
+ const out=boundedPort<{},string>("scope.out",{});
+ const suffix=(p:typeof alias,b:ReturnType<typeof fromRight>)=>deriveBinary({
+  id:p.id+".suffix",left:any,right:h,out:p,atEnd:true,
+  assign:{a:fromRight("x"),b,name:literal("none")},selectedInputs:"right",realize:(_v,_left,r)=>r.value});
+ const admit=(p:typeof alias)=>deriveBinary({id:"before."+p.id,left:any,right:p,out,
+  assign:{},selectedInputs:"right",realize:(_v,_left,r)=>r.value});
+ const rows=checkBoundedGrammar({lexicalPorts:[any,h],phraseRules:[
+  suffix(alias,fromRight("x")),suffix(independent,fromRight("y")),admit(alias),admit(independent)]}).rows;
+ expect(rows.find(row=>row.id==="before."+alias.id)?.rightBucket).toBe("2");
+ expect(rows.find(row=>row.id==="before."+independent.id)?.rightBucket).toBe("4");
+});

@@ -727,7 +727,14 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      const single=start?(r.atEnd||r.fromRegion?.mode==="suffix"):
        (r.atStart||r.fromBoundary||r.fromRegion?.mode==="prefix"||r.fromRegion?.mode==="enclosedPrefix");
      let scoped:Capacity|null=null;if(single){let finite:Capacity=start&&r.fromRegion?1+r.fromRegion.region.ends.length:1,possible=true;
-       for(const k of axes){const d=shape?.layout[k];const bound=d?.kind==="finite"?choices(p,k,d.values):(rooted(p,f,start,[k])??rooted(p,f,!start,[k])??catalogBound(p,k));
+       // Count tuples actually permitted by THIS equation. Literals
+       // are singletons, and two projections of the same operand field
+       // are one axis. Equal field names on different daughters are not.
+       const copied=ds.map(()=>new Set<string>());
+       for(const k of axes){const a=plan?.[k];if(a&&"literal" in a)continue;
+        if(a&&"from" in a){if(ds[a.from][1].has(a.name)||copied[a.from].has(a.name))continue;copied[a.from].add(a.name);}
+        const d=shape?.layout[k],from=a&&"from" in a?shapes.get(ds[a.from][0])?.layout[a.name]:undefined;
+        const bound=d?.kind==="finite"?(a&&"from" in a&&from?.kind==="finite"?Math.min(choices(p,k,d.values),choices(ds[a.from][0],a.name,from.values)):choices(p,k,d.values)):(rooted(p,f,start,[k])??rooted(p,f,!start,[k])??catalogBound(p,k));
         if(bound===null){possible=false;break;}finite=product([finite,bound]);}
        if(possible)scoped=finite;
      }
