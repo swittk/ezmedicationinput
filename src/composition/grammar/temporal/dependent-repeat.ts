@@ -21,6 +21,7 @@ import {bindSelectedQuantity} from "../action/quantity";
 import {medicationNominal} from "../action/nominal-theme";
 import {discharge} from "../action/discharge";
 import {initialAction} from "../action/initial";
+import {administrationReference} from "./administration-reference";
 import {elapsedPoint} from "./elapsed-point";
 import type {LexicalHead,ClinicalAction} from "../action/terms";
 import {courseBody} from "../program/completion";
@@ -67,7 +68,11 @@ function qualifyPossibility(op:ModalOperator,v:FollowUp):FollowUp{
 }
 const limited=boundedPort<{},TimeValue>("repeat.elapsed-review",{});
 function retained(m:CompositionMember|undefined,h:RepeatHead,t:TimeValue|undefined,marker:Transition):CompositionMember{
- const span={start:Math.min(h.source.range.start,t?.range.start??h.source.range.start,h.qualification?.range.start??h.source.range.start),end:Math.max(h.frame.span.end,t?.range.end??0,h.qualification?.range.end??0)},text=h.source.input.slice(span.start,span.end);
+ const noun=h.qualification?.indication?h.qualification.range:undefined;
+ const span={start:Math.min(h.source.range.start,t?.range.start??h.source.range.start,noun?.start??h.source.range.start),end:Math.max(h.frame.span.end,t?.range.end??0,noun?.end??0)},text=h.source.input.slice(span.start,span.end);
+ // A finite IF scopes the dependent Action from outside; it is not one of
+ // its original arguments or part of its predicate's wording.
+ const extent={start:Math.min(span.start,h.qualification?.range.start??span.start),end:Math.max(span.end,h.qualification?.range.end??span.end)};
  const args=[...h.frame.args];for(const c of t?.daughters??[]){
   // Here a counted visit is an argument of the instruction, not a new
   // administration, time-of-day or a quantity of medicinal product.
@@ -88,10 +93,10 @@ function retained(m:CompositionMember|undefined,h:RepeatHead,t:TimeValue|undefin
  const instruction={frames:[frame],text,...(!elapsed?{wordingIntent:"selected-action-or-source" as const}:{}),attachment:"independent" as const};
  const guard=h.qualification?.guard;
  const scopes=guard?[{head:{},instructions:[instruction],condition:selectedInstructionCondition([frame],guard)}]:[];
- if(!m)return {key:[frame],sourceRange:span,synsem:{head:{},valence:{instructionActions:[frame],instructionOnlyActions:[frame],
+ if(!m)return {key:[frame],sourceRange:extent,synsem:{head:{},valence:{instructionActions:[frame],instructionOnlyActions:[frame],
   instructionDirectives:[directive],instructions:[instruction]},cont:{...(scopes.length?{scopedAdministrations:scopes}:{}),...(marker.kind==="then"?{instructionRelationMarkers:[{kind:AdviceRelation.Then,sourceRange:marker.sourceRange}]}:{})}}};
  const v=m.synsem.valence,cont=scopes.length?{...m.synsem.cont,scopedAdministrations:[...(m.synsem.cont.scopedAdministrations??[]),...scopes]}:m.synsem.cont;
- return {...m,key:[m,frame],temporalBoundary:{before:m.temporalBoundary?.before},sourceRange:{start:m.sourceRange.start,end:span.end},synsem:{...m.synsem,cont:marker.kind==="then"?{...cont,
+ return {...m,key:[m,frame],temporalBoundary:{before:m.temporalBoundary?.before},sourceRange:{start:m.sourceRange.start,end:extent.end},synsem:{...m.synsem,cont:marker.kind==="then"?{...cont,
   instructionRelations:[...(m.synsem.cont.instructionRelations??[]),{kind:AdviceRelation.Then,
     from:{administration:true,sourceRange:occurrenceRange(m.administration!)},to:{action:frame,sourceRange:span},sourceRange:marker.sourceRange}]}:cont,valence:{...v,...unresolved,
   instructionActions:[...(v.instructionActions??[]),frame],instructionDirectives:[...(v.instructionDirectives??[]),directive],
@@ -151,6 +156,13 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  deriveBinary({id:"repeat.qualified-elapsed-point",left:governedHead,right:relative,out:demand,assign:{tail:literal("nonpositive")},selectedInputs:"both",
   realize:(_f,h,t)=>({head:h.value,time:t.value})}),
  deriveBinary({id:"repeat.final-indication",left:elapsedDemand,right:qualification,out:demand,assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,t,q)=>({...t.value,head:withNeed(t.value.head,q.value)})}),
+ // A measured original medication can refer to an earlier administration
+ // without becoming a second standing prescription. Both the required
+ // medicine and the measured reference are genuine selected constituents.
+ deriveBinary({id:"action.measured-reference-obligation",left:actionSlots,right:administrationReference,out:elapsedDemand,
+  leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary"),
+   is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"directiveMode"),"plain")],
+  assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,a,t)=>({head:{...selectedHead(a.value),quantityReferenceOnly:true as const},time:t.value})}),
  deriveUnary({id:"repeat.unmarked-obligation",input:localDemand,out:demand,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,v)=>v.value}),
  deriveBinary({id:"directive.possible-dependent-action",left:possibility,right:localDemand,out:demand,assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,p,v)=>qualifyPossibility(p.value,v.value)}),
  // The contingent prescription remains visible with its original condition.

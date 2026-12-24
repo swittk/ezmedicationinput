@@ -10,6 +10,7 @@ import {elapsedPointRules} from "./elapsed-point";
 import {calendarOperands,calendarExceptionHead,calendarExclusion,universalCivilDay} from "./exception";
 import {occurrenceCount as count,type OccurrenceCount as NumberValue} from "../quantity/occurrence-count";
 import {durationLayout,type UnitBasis,unitBasis,type DurationFacet,treatmentCycleFamily} from "./treatment-cycle";
+import {originalAdministrationReference} from "./administration-reference";
 import {dependentRepeatRules} from "./dependent-repeat";
 import {eventBoundGovernors,eventBoundRules} from "./event-course-boundary";
 import {absoluteDateGrammar} from "./absolute-date";
@@ -207,7 +208,8 @@ const temporalBase:GrammarFamily={
  * The complete unit may include punctuation in the provider vocabulary. */
 const hourOperand=originalTimeWord<TF,TimeValue,string>("time.unit-licensed-hour",{kind:kinds},tokenReading("wholeHourOperand"),{kind:lexConst("clock")},(v,s)=>originalClockValue(s,v));
 function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:ParseOptions):GrammarFamily {
- const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...gloss.lexicalPorts],phraseRules:[...temporalBase.phraseRules,...gloss.phraseRules]};
+ const references=originalAdministrationReference(options);
+ const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts],phraseRules:[...temporalBase.phraseRules,...gloss.phraseRules,...references.phraseRules]};
  if(!rows.length)return base;
  const suffix=originalTimeWord<Single,SourceOf,readonly string[]>("time.selected-clock-unit",{original:yes},
   lexicalVocabulary<readonly string[],Token>(rows,r=>r,tokenText<Token>("lower")),single,identity);
@@ -215,5 +217,5 @@ function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:Pars
   ...[hourOperand.port,clockSource.port].map(p=>deriveBinary({id:"time.licensed-unit-clock/"+p.id,left:p,right:suffix.port,out:position,
    assign:{kind:literal("clock"),governor:literal("clock")},selectedInputs:"both",realize:(_f,h,u)=>originalClockValue(combined(h.value.lexicalSource!,u.value),h.value.schedule.timeOfDay![0])}))]};
 }
-export const certifiedTemporalGrammar:GrammarFamily=localizedFamily(temporalVocabulary,{byLocale:true,catalogKeys:[],
+export const certifiedTemporalGrammar:GrammarFamily=localizedFamily(temporalVocabulary,{byLocale:true,catalogKeys:["instructionConceptMap"],
  using:opts=>temporalVocabulary(getMedicationLexerLocalePack(opts.locale!)?.clockSuffixSequences,opts)});

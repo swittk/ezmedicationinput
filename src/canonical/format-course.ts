@@ -2501,9 +2501,9 @@ export function formatCanonicalCourse(
           // even when another administration shares the same stage.
           const sequence = clause.instructionGraph;
           const primary = sequence?.primaryOwnership?.administrationActionIndex;
-          const linked = postInstructions && primary !== undefined && sequence?.relations?.some(link =>
+          const linked = postInstructions && (component.unresolvedFollowUpDose || primary !== undefined && sequence?.relations?.some(link =>
             link.fromActionIndex === primary && link.kind === AdviceRelation.Then &&
-            sequence.actions[link.toActionIndex]?.force === AdviceForce.Sequence);
+            sequence.actions[link.toActionIndex]?.force === AdviceForce.Sequence));
           // Opaque wording attached to this component has no independent
           // Action that could license moving it past a second administration.
           const localWording = postInstructions && sequence?.primaryAdministrationSpan &&
