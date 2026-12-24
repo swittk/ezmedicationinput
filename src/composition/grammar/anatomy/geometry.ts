@@ -1,3 +1,5 @@
+import {anatomicalLookup} from "./nominal";
+import {normalizeBodySiteKey} from "../../../maps";
 import {boundedPort,deriveBinary,deriveUnary,fromLeft,fromRight,literal,oneOf,slot} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
 import {spatialNominalLabels} from "../../../selected-argument-wording";
@@ -30,7 +32,9 @@ function placed(l:Location,base?:LocalNominal):LocalNominal{
   [argumentPresentation]:{kind:"spatial-site",base:base?.argument,relation:r,targetLabels:n.site?.i18n,targetWording:n.site?.nominalWording}};
  // A localized head names the head, not the whole located expression.
  const h=base?.site;
- const site=h?{...h,i18n:undefined,coding:h.coding?{...h.coding,i18n:h.coding.i18n??h.i18n}:undefined,spatialRelation:r,range:src.range}:{source:"text" as const,locationOnly:true as const,spatialRelation:r,range:src.range};
+ const request=h?.lookupRequest??anatomicalLookup(src,normalizeBodySiteKey(src.text));
+ const lookupRequest={...request,spatialRelation:r};
+ const site=h?{...h,lookupRequest,i18n:undefined,coding:h.coding?{...h.coding,i18n:h.coding.i18n??h.i18n}:undefined,spatialRelation:r,range:src.range}:{source:"text" as const,lookupRequest,locationOnly:true as const,spatialRelation:r,range:src.range};
  return {source:src,argument,site};
 }
 export function spatialFamily(core:Port<Noun,LocalNominal>,bare:Port<Noun,LocalNominal>,nominal:Port<Noun,LocalNominal>,clinical:Port<SiteFacet,LocalNominal>,governedAnatomicalSite:Port<SiteFacet,LocalNominal>){

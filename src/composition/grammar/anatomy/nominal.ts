@@ -1,6 +1,6 @@
 import {DEFAULT_BODY_SITE_SNOMED,normalizeBodySiteKey} from "../../../maps";
 import {registeredBodySitePrefixes,resolveBodySiteLexemeMeaning,routeHintFromAnatomy,type ResolvedBodySitePhrase} from "../../../body-site-grammar";
-import {AdviceArgumentRole,type BodySiteDefinition} from "../../../types";
+import {AdviceArgumentRole,type BodySiteDefinition,type SiteCodeLookupRequest} from "../../../types";
 import {lexeme,type Lexeme} from "../../kernel";
 import type {CompositionSourceContext} from "../../source-context";
 import {nominalPort,type LocalNominal,type Source} from "../action/terms";
@@ -28,9 +28,17 @@ export function anatomicalNominalsAt(ctx:CompositionSourceContext,i:number,src:(
   }
 }
 
+/** This is evidence for post-selection terminology, not a callback during
+ * lexical recognition. Named anatomical heads and their landmarks retain
+ * separate ranges; two projections of one selected noun share the receipt. */
+export function anatomicalLookup(source:Source,canonical:string):SiteCodeLookupRequest{
+  const text=source.text;return {originalText:text,text,normalized:text.toLowerCase(),canonical,isProbe:false,
+    inputText:source.input,sourceText:text,range:source.range};
+}
 /** Construct just the one registered lexical noun on its original source. */
 export function anatomicalReading(v:ResolvedBodySitePhrase,d:BodySiteDefinition,source:Source):LocalNominal{
-  const site={source:"text" as const,text:v.displayText,coding:v.coding,i18n:v.siteI18n??d.i18n,range:source.range,
+  const lookupRequest={...anatomicalLookup(source,v.resolutionCanonical),nominalModifiers:v.nominalModifiers,spatialRelation:v.spatialRelation};
+  const site={lookupRequest,source:"text" as const,text:v.displayText,coding:v.coding,i18n:v.siteI18n??d.i18n,range:source.range,
     routeHint:routeHintFromAnatomy(d,v.resolutionCanonical),distributive:distributes(d,source.text),spatialRelation:v.spatialRelation,
     treatmentLocus:d.treatmentLocus,administrationTargetCount:d.administrationTargetCount,nominalWording:v.nominalWording};
   return {source,site,argument:{role:AdviceArgumentRole.Site,text:source.text,

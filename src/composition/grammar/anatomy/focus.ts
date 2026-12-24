@@ -43,5 +43,6 @@ export function focusedSite(n:LocalNominal,f:Focus):LocalNominal{
   base=head.en??s.text??n.argument.normalized??n.argument.text,canonical=applyBodySiteNominalModifiersEnglish(prior?old!.canonical:base,[f.lemma]),
   wording:NominalSiteWording={canonical,source:canonical,includeHeadLabels:true,focus:{head,canonical:base,modifiers,preserveOrder:true}};
  const arg:PresentationArgument={...n.argument,text,span:range,normalized:canonical,[argumentPresentation]:{kind:"nominal-site",wording}};
- return {...n,source,argument:arg,site:{...s,text:canonical,range,nominalWording:wording}};
+ const lookupRequest=s.lookupRequest&&{...s.lookupRequest,originalText:text,text,normalized:text.toLowerCase(),sourceText:text,range,nominalModifiers:modifiers};
+ return {...n,source,argument:arg,site:{...s,text:canonical,range,nominalWording:wording,lookupRequest}};
 }
