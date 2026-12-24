@@ -1,28 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src";
+import { formatSig, importCanonicalCourse, parseSig, nextDueDoses } from "../src";
 
 const source = "swallow whole; do not split crush chew or dissolve";
-const opaque = "do not split crush chew or dissolve";
+const prohibitions=["split","crush","chew","dissolve"];
+const times={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone:"UTC",limit:2};
 
 describe("current primary and retained opaque advice coverage", () => {
-  it("renders the known primary and complete unknown warning once in fresh views", () => {
+  it("renders the primary and every original prohibition, retaining an actually unknown warning", () => {
     const parsed = parseSig(source);
-    expect(parsed.longText).toBe("Swallow whole. Do not split crush chew or dissolve.");
-    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const course = importCanonicalCourse(input);
-      const row = projectCanonicalCourse(course).fhir[0];
-      expect(row.doseAndRate).toBeUndefined();
-      expect(row.timing).toBeUndefined();
-      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
-      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(["swallow"]);
-      expect(graph?.opaqueSpans).toContainEqual(expect.objectContaining({ text: opaque }));
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Swallow whole. Do not split crush chew or dissolve.");
-      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(thai.match(/กลืนทั้งเม็ด/gu)).toHaveLength(1);
-      expect(thai.toLowerCase().split(opaque)).toHaveLength(2);
-      expect(thai).not.toContain("ข้อความเดิม");
+    for(const input of [parsed.meta.canonical.course!,structuredClone(parsed.fhir),structuredClone(parsed.fhirNext)]){
+      const original=importCanonicalCourse(input);
+      for(const course of [original,...(["en","th"] as const).map(locale=>parseSig(formatSig(original,"long",{locale,realizationMode:"normalized"}),{locale}).meta.canonical.course!)]){
+        const rows=course.stages.flatMap(stage=>stage.administrations),frames=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]);
+        expect(frames.filter(a=>a.polarity==="negate").map(a=>a.predicate.lemma)).toEqual(prohibitions);
+        expect(frames.filter(a=>a.polarity!=="negate").map(a=>a.predicate.lemma)).toEqual(["swallow"]);
+        expect(rows.some(r=>r.amounts?.length||r.schedule)).toBe(false);
+        expect(nextDueDoses(course,times)).toEqual([]);
+      }
+    }
+    // Replace the original OR argument with a truly unrecognized one.
+    // It must not license the incomplete run as if it were an understood prohibition.
+    const unknown="swallow whole; do not split crush chew or Zorbix",bad=parseSig(unknown);
+    expect(bad.meta.leftoverText).toBeTruthy();
+    for(const input of [bad.meta.canonical.course!,bad.fhir,bad.fhirNext]){
+      expect(formatSig(input,"long",{locale:"th",realizationMode:"normalized"})).toContain("Zorbix");
+      expect(nextDueDoses(input,times)).toEqual([]);
     }
   });
 
@@ -46,15 +48,17 @@ describe("current primary and retained opaque advice coverage", () => {
     }
   });
 
-  it("retains custom parser wording beside the partial graph and unknown advice", () => {
-    const text = "Swallow according to the clinic card";
-    const parsed = parseSig(source, { i18n: { formatLong: () => text } });
-    expect(parsed.longText).toBe(text);
-    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const rendered = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(rendered).toContain(text);
-      expect(rendered.toLowerCase().split(opaque)).toHaveLength(2);
+  it("retains each clause’s custom parser wording beside its genuinely known actions", () => {
+    // formatLong is a per-clause hook. These two independent clauses each
+    // keep their own custom words; representing them in one row is not required.
+    const care="Swallow according to the clinic card",warning="Keep the tablet intact per the clinic card";
+    const parsed=parseSig(source,{i18n:{formatLong:({defaultText})=>defaultText.toLowerCase().indexOf("swallow")>=0?care:warning}});
+    for(const input of [parsed.meta.canonical.course!,structuredClone(parsed.fhir),structuredClone(parsed.fhirNext)]){
+      const course=importCanonicalCourse(input),rows=course.stages.flatMap(s=>s.administrations);
+      const f=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]);
+      expect(f.filter(a=>a.polarity==="negate").map(a=>a.predicate.lemma)).toEqual(prohibitions);
+      const rendered=formatSig(input,"long",{locale:"en",realizationMode:"normalized"});
+      expect(rendered.split(care)).toHaveLength(2);expect(rendered.split(warning)).toHaveLength(2);
     }
   });
 });
