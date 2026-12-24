@@ -14,7 +14,7 @@ for(const [text,unknown,values] of [
  ["Take 1 tablet at noon. Blorz entirely.","Blorz entirely",[1]],
  ["Blorz unknown. Take 1 tablet at noon.","Blorz unknown",[1]],
  ["Take 1 tablet at noon. Unknown X. Take 2 tablets at 08:00.","Unknown X",[1,2]],
- ["Take Zorbix 5 tablets. Take 1 tablet at noon.","Take Zorbix 5 tablets",[1]],
+ ["Quux unparsed 5 tablets. Take 1 tablet at noon.","Quux unparsed 5 tablets",[1]],
  ["กินครั้งละ 1 เม็ด ตอนเที่ยง. ข้อมูลเพิ่มเติม ABC.","ข้อมูลเพิ่มเติม ABC",[1]]
 ] as const){it("keeps exactly independent source and original opaque bytes: "+text,()=>{
  const p=parseSig(text);
@@ -56,4 +56,14 @@ it("partitions linear original intervals and retains only the actual winning cov
   expect(out.unanalysed).toBe(n);expect(out.value.members.filter(m=>!m.uncoded)).toHaveLength(n/2);expect(run.metrics.binaryAttempts).toBeLessThan(40*n);
  }
  const s=uncodedSentenceGrammar;expect(()=>compileBoundedGrammar({lexicalPorts:s.lexicalPorts,phraseRules:s.phraseRules},{requireLexicalWork:true})).not.toThrow();
+});
+
+it("an actual named medication with an explicit dose is not an opaque independent row",()=>{
+ const text="Take Zorbix 5 tablets. Take 1 tablet at noon.";
+ for(const w of [parseSig(text).fhir,parseSig(text).fhirNext]){
+   const c=importCanonicalCourse(w),m=c.stages.flatMap(s=>s.administrations);
+   expect(m.map(a=>a.amounts?.[0]?.quantity.value)).toEqual([5,1]);
+   const theme=m[0].syntax?.instructionGraph?.actions.flatMap(f=>f.args).find(a=>a.text==="Zorbix");expect(theme?.role).toBe("theme");expect(theme?.coding).toBeUndefined();
+   expect(m[0].syntax?.rawText).toContain("Zorbix");expect(m[1].syntax?.rawText).not.toContain("Zorbix");
+ }
 });
