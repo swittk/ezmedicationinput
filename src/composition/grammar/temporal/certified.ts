@@ -38,6 +38,8 @@ import {openActionTimeRules} from "./open-action";
 import {temporalIntersection,type TimingAtom} from "./intersection";
 import {registeredTimeLists} from "./homogeneous";
 import {eventGrammar,bareEvent,governedEvent} from "./events";
+import {lexWindow} from "../../lexical-equations";
+import {wordWindow} from "../../../utils/lexical-window";
 import {originalTimeWord,tokenReading,wordTable} from "./word-ports";
 import {publishMeasuredMember} from "../program/completion";
 import {boundedPort,deriveBinary,deriveUnary,slot,oneOf,literal,fromLeft,fromRight,lexRead,lexConst,lexCase} from "../../bounded";
@@ -251,8 +253,16 @@ function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:Pars
  const ordinary=deriveUnary({id:"time.definite-position-role",input:definitePositionReference,out:standingTime,assign:roleEquations(k=>literal(k==="position")),selectedInputs:"left",realize:(_f,t)=>t.value});
  const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...outcomes.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts,source.port,continues.port],phraseRules:[...temporalBase.phraseRules,...outcomes.phraseRules,...gloss.phraseRules,...unresolvedPhaseReview(gloss.reviewLead),...references.phraseRules,asPosition,continuation,ordinary]};
  if(!rows.length)return base;
- const suffix=originalTimeWord<Single,SourceOf,readonly string[]>("time.selected-clock-unit",{original:yes},
-  lexicalVocabulary<readonly string[],Token>(rows,r=>r,tokenText<Token>("lower")),single,identity);
+ // A period can finish an abbreviation AND end a clause. Keep the
+ // complete registered unit, and its nucleus only with that very same
+ // following physical period. No new undotted spelling or split rule.
+ type Suffix={parts:readonly string[];periodAt:number};
+ const readings:Suffix[]=[],widths=new Set<number>();
+ for(const parts of rows){readings.push({parts,periodAt:0});if(parts.length>1&&parts[parts.length-1]==="."){
+  const n=parts.length-1;readings.push({parts:parts.slice(0,n),periodAt:n});widths.add(n);}}
+ const table=lexicalVocabulary<Suffix,Token>(readings,r=>r.parts,tokenText<Token>("lower"));
+ const originalPeriod=lexCase(lexRead("row","periodAt"),Array.from(widths,n=>[n,lexWindow(wordWindow(["original"],"",[[{offset:n,words:["."]}]]))]as const),lexConst(true));
+ const suffix={port:boundedPort<Single,SourceOf>("time.selected-clock-unit",{original:yes},declaredLexical(table,single,lexRead("source"),{source:"occurrence",where:originalPeriod}))};
  return {lexicalPorts:[...base.lexicalPorts,suffix.port],phraseRules:[...base.phraseRules,
   ...[hourOperand.port,clockSource.port].map(p=>deriveBinary({id:"time.licensed-unit-clock/"+p.id,left:p,right:suffix.port,out:civilClock,
    assign:{hour:fromLeft("hour")},selectedInputs:"both",realize:(_f,h,u)=>originalClockValue(combined(h.value.lexicalSource!,u.value),h.value.schedule.timeOfDay![0])}))]};
