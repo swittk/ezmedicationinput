@@ -38,6 +38,6 @@ export const procedureObjectRules=[
  // before its governed complements. This reading is not a drug recipient.
  deriveBinary({id:"action.select-procedural-object",left:valenceHead,right:procedureNoun,out:actionSlots,leftRequires:[isOneOf(slot(valenceHead,"procedureObject"),"care","container")],excludes:{left:{procedureObject:"container"},right:{containerEligible:false}},
   assign:{...openValenceSlots(),...procedureValence},selectedInputs:"both",realize:(_f,h,n)=>selectedObject(h.value,n.value)}),
- deriveBinary({id:"action.select-nondose-repeat-object",left:lexicalMeasuredHead,right:procedureNoun,out:actionSlots,leftRequires:[is(slot(lexicalMeasuredHead,"courseOperator"),"repeat")],rightRequires:[is(slot(procedureNoun,"nonmedication"),true)],
+ deriveBinary({id:"action.select-nondose-repeat-object",left:lexicalMeasuredHead,right:procedureNoun,out:actionSlots,leftRequires:[isOneOf(slot(lexicalMeasuredHead,"courseOperator"),"repeat","repeat-object")],excludes:{left:{courseOperator:"repeat"},right:{nonmedication:false}},
   assign:{...freshActionSlots(),...procedureValence},selectedInputs:"both",realize:(_f,h,n)=>selectedObject(h.value,n.value)})
 ];

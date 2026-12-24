@@ -1404,3 +1404,10 @@ describe("FULL6203456970 registered suffix in a slash clock list", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
+
+it("exposes the original numeral before a registered Thai procedure noun, not before unknown wording or an invalid fraction",()=>{
+ const original="2ยาเม็ดเมื่อจำเป็น",t=lexInput(original);
+ expect(t.map(x=>x.original)).toEqual(["2","ยาเม็ด","เมื่อ","จำเป็น"]);
+ expect(t.every(x=>original.slice(x.sourceStart,x.sourceEnd)===x.original)).toBe(true);
+ for(const s of ["2บลอร์ซซ์","1/0ยาเม็ด"])expect(lexInput(s).map(x=>x.original)).toEqual([s]);
+});

@@ -21,12 +21,12 @@ import type {HpsgRouteFeature} from "../../../hpsg/signature";
 /** Original lexical identity is a token incidence, with its actual alias row, not a predicate code or a
  * license to peek at the selected output. Distinct reading capabilities stay
  * live as explicit finite dimensions when another registered rule needs them. */
-export type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite"|"dependent-medication"|"route-dependent"|"flow-dependent";
+export type HeadUse=Exclude<ReturnType<typeof quantityLicense>,"repeat-object">|"nonfinite"|"dependent-medication"|"route-dependent"|"flow-dependent";
 export type Guardability="care"|"requires-local-complement"|"none";
 export type NegativeLicense="intrinsic"|"switchable"|"finite"|"none";
 export type QuantityBasis="ordinary"|"periodTotal"|"unallocatedTotal"|"carrier"|"rate";
 const product=oneOf("supply","receive","neither"),basis=oneOf("ordinary","periodTotal","unallocatedTotal","carrier","rate"),emptyOrBasis=oneOf("none","ordinary","allocated","periodTotal","unallocatedTotal","carrier","rate");
-const uses=oneOf("medication","withholding","repeat","preparation","none","nonfinite","dependent-medication","route-dependent","flow-dependent");
+const uses=oneOf("medication","withholding","repeat","repeat-defined","repeat-argument","preparation","none","nonfinite","dependent-medication","route-dependent","flow-dependent");
 export const ownerOccurrence=original(),yes=oneOf(true),flag=oneOf(false,true),
   negativeLicense=oneOf("intrinsic","switchable","finite","none"),guardability=oneOf("care","requires-local-complement","none");
 export const registeredRoute=oneOf(null,...Object.keys(ROUTE_TEXT)),measured=oneOf("measured");
@@ -35,8 +35,8 @@ export const siteSlots=oneOf("compartment","med-site","direct","locative","desti
 export type MaterialState='none'|'governed'|'direct-or-governed'|'incorporated'|'dietary'|'other'|'accompaniment';
 export const materialState=oneOf('none','governed','direct-or-governed','incorporated','dietary','other','accompaniment');
 export const mannerClass=observedScalar("string"),methodIdentity=observedScalar("string",true);
-export interface HeadFacet {readonly acceptsModal:boolean;readonly elapsedFor:boolean;readonly methodRouteSense:string;readonly methodIdentity:string|null;readonly implicitDoseReference:boolean;readonly verbalActivity:boolean;readonly methodManners:string;readonly procedureObject:"none"|"care"|"container"|"direct"|"avoidance"|"effect";readonly material:MaterialState;readonly courseOperator:"pause"|"repeat"|"none";readonly adjustment:boolean;readonly carrierRuntime:boolean;readonly standingTimeEligible:boolean;readonly siteSlot:SiteSlot;readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
-export const headLayout={acceptsModal:flag,elapsedFor:flag,methodRouteSense:mannerClass,methodIdentity,implicitDoseReference:flag,verbalActivity:flag,methodManners:mannerClass,procedureObject:oneOf("none","care","container","direct","avoidance","effect"),material:materialState,courseOperator:oneOf("pause","repeat","none"),adjustment:flag,carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
+export interface HeadFacet {readonly acceptsModal:boolean;readonly elapsedFor:boolean;readonly methodRouteSense:string;readonly methodIdentity:string|null;readonly implicitDoseReference:boolean;readonly verbalActivity:boolean;readonly methodManners:string;readonly procedureObject:"none"|"care"|"container"|"direct"|"avoidance"|"effect";readonly material:MaterialState;readonly courseOperator:"pause"|"repeat"|"repeat-object"|"none";readonly adjustment:boolean;readonly carrierRuntime:boolean;readonly standingTimeEligible:boolean;readonly siteSlot:SiteSlot;readonly owner:object;readonly use:HeadUse;readonly guard:Guardability;readonly negative:NegativeLicense;readonly route:RouteCode|null;readonly method:boolean;readonly productSlot:ProductLicense}
+export const headLayout={acceptsModal:flag,elapsedFor:flag,methodRouteSense:mannerClass,methodIdentity,implicitDoseReference:flag,verbalActivity:flag,methodManners:mannerClass,procedureObject:oneOf("none","care","container","direct","avoidance","effect"),material:materialState,courseOperator:oneOf("pause","repeat","repeat-object","none"),adjustment:flag,carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
 export type DirectiveMode="plain"|"permission"|"direction";
 const directiveModes=oneOf("plain","permission","direction");

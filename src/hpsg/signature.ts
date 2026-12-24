@@ -744,7 +744,8 @@ export interface HpsgDoseFeature {
     nominal?: AdviceArgument;
     /** Intrinsic consumable complement of a preparation/technique head. */
     preparation?: "amount" | "theme";
-    /** Explicitly selected consuming head for a measured preparation. */
+    /** The actual administering head when explicitly selected: it may be the
+     * direct amount owner or the distinct receiver of a preparation. */
     administration?: AdviceFrame;
   };
   attachmentClass?: "administration" | "procedure";

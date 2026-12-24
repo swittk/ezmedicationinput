@@ -42,7 +42,7 @@ const relativeFields=boundedPort<RelativeFields,TimeValue>("repeat.elapsed-argum
 const relative=boundedPort<{},TimeValue>("repeat.local-elapsed",{});
 interface Qualifier {readonly range:TextRange;readonly indication?:Indication;readonly guard?:HpsgInstructionConditionDaughter}
 const qualification=boundedPort<{},Qualifier>("repeat.local-qualification",{});
-type RepeatHead=LexicalHead&{repeatQuantity?:HpsgDoseFeature;qualification?:Qualifier};
+type RepeatHead=LexicalHead&{repeatQuantity?:HpsgDoseFeature;qualification?:Qualifier;quantityReferenceOnly?:true};
 const measured=boundedPort<{},RepeatHead>("repeat.selected-quantity-head",{});
 const governedHead=boundedPort<{},RepeatHead>("repeat.locally-qualified-elapsed-head",{});
 function selectedHead(a:ClinicalAction):RepeatHead {
@@ -50,7 +50,8 @@ function selectedHead(a:ClinicalAction):RepeatHead {
  return {...a.head!,frame:a.frame,directive:a.directive,repeatQuantity:a.repeatAmount?.amount,
   qualification:g?{guard:g,range:{start:g.sourceStart,end:g.sourceEnd}}:i?{indication:i,range:i.range}:undefined};
 }
-const originalRepeat=is(slot(actionSlots,"use"),"repeat");
+const selectedRepeat=isOneOf(slot(actionSlots,"use"),"repeat","repeat-argument");
+const originalRepeat=isOneOf(slot(actionSlots,"use"),"repeat","repeat-defined");
 
 function withNeed(h:RepeatHead,q:Qualifier):RepeatHead {return {...h,qualification:q};}
 type Tail={tail:"single"|"nonpositive"};
@@ -83,7 +84,7 @@ function retained(m:CompositionMember|undefined,h:RepeatHead,t:TimeValue|undefin
  }
  if(h.qualification?.indication)args.push(localIndicationArgument(h.qualification.indication,h.source.input));
  const frame=preserveSelectedActionOrigin(h.frame,{...h.frame,span,sourceText:text,args}),directive={...h.directive,frame};
- const elapsed=!!t?.schedule.relativeAdministrationInterval,unresolved=!t||elapsed||h.frame.modality||h.qualification?{unresolvedFollowUpAmount:frame}:{};
+ const elapsed=!!t?.schedule.relativeAdministrationInterval,unresolved=!t||elapsed||h.quantityReferenceOnly||h.frame.modality||h.qualification?{unresolvedFollowUpAmount:frame}:{};
  const instruction={frames:[frame],text,...(!elapsed?{wordingIntent:"selected-action-or-source" as const}:{}),attachment:"independent" as const};
  const guard=h.qualification?.guard;
  const scopes=guard?[{head:{},instructions:[instruction],condition:selectedInstructionCondition([frame],guard)}]:[];
@@ -97,15 +98,18 @@ function retained(m:CompositionMember|undefined,h:RepeatHead,t:TimeValue|undefin
   instructions:[...(v.instructions??[]),instruction]}}};
 }
 export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
- deriveUnary({id:"repeat.present-dependent-head",input:lexicalMeasuredHead,out:head,requires:[is(slot(lexicalMeasuredHead,"use"),"repeat")],
+ deriveUnary({id:"repeat.present-dependent-head",input:lexicalMeasuredHead,out:head,requires:[isOneOf(slot(lexicalMeasuredHead,"use"),"repeat","repeat-defined")],
   assign:{},selectedInputs:"left",realize:(_f,h)=>h.value}),
  // An elapsed point saturates a temporal argument, not a frequency. A
  // positive medicinal quantity is the original Repeat's own argument,
  // never a new independently executable Dose.
  deriveBinary({id:"repeat.selected-local-amount",left:actionSlots,right:quantifiedNominal,out:actionSlots,
-  leftRequires:[originalRepeat,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"namedMedication"),false)],
+  leftRequires:[selectedRepeat,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"namedMedication"),false)],
   rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],assign:{...forwardSlots(),basis:literal("ordinary"),selectedAmount:literal(true)},
   selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"repeat")}),
+ deriveUnary({id:"repeat.recorded-amount",input:actionSlots,out:localDemand,
+  requires:[is(slot(actionSlots,"use"),"repeat-argument"),is(slot(actionSlots,"selectedAmount"),true)],
+  assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,a)=>({head:{...selectedHead(a.value),quantityReferenceOnly:true as const},time:a.value.standingTime})}),
  deriveUnary({id:"repeat.measured-elapsed-head",input:actionSlots,out:measured,requires:[originalRepeat,is(slot(actionSlots,"selectedAmount"),true),
   is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"selectedTime"),false),isOneOf(slot(actionSlots,"directiveMode"),"plain","direction")],
   assign:{},selectedInputs:"left",realize:(_f,a)=>selectedHead(a.value)}),
@@ -121,7 +125,7 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
   assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,h,t)=>({head:h.value,time:t.value})})),
  deriveUnary({id:"repeat.accept-original-elapsed",input:elapsedDemand,out:localDemand,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,t)=>t.value}),
  deriveBinary({id:"repeat.selected-dose-reference",left:lexicalMeasuredHead,right:medicationNominal,out:actionSlots,
-  leftRequires:[is(slot(lexicalMeasuredHead,"use"),"repeat")],rightRequires:[is(slot(medicationNominal,"concept"),"medication-dose")],
+  leftRequires:[isOneOf(slot(lexicalMeasuredHead,"use"),"repeat","repeat-defined")],rightRequires:[is(slot(medicationNominal,"concept"),"medication-dose")],
   assign:{...freshActionSlots(),namedMedication:literal(true)},selectedInputs:"both",realize:(_f,h,n)=>discharge({action:initialAction(h.value)},n.value,n.value.argument.role).action}),
  deriveUnary({id:"repeat.original-need",input:completedIndication,out:qualification,assign:{},selectedInputs:"left",realize:(_f,q)=>({range:q.value.range,indication:q.value})}),
  deriveUnary({id:"repeat.original-guard",input:guardPort,out:qualification,assign:{},selectedInputs:"left",realize:(_f,q)=>({range:{start:q.value.sourceStart,end:q.value.sourceEnd},guard:q.value})}),
@@ -129,7 +133,7 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  // through the same open-valence mechanism as its positive counterpart. The
  // marker never supplies a drug or places a schedule on the prior positive.
  deriveBinary({id:"repeat.select-local-qualification",left:actionSlots,right:qualification,out:actionSlots,
-  leftRequires:[originalRepeat,is(slot(actionSlots,"selectedIndication"),false)],
+  leftRequires:[selectedRepeat,is(slot(actionSlots,"selectedIndication"),false)],
   assign:{...forwardSlots(),selectedIndication:literal(true)},selectedInputs:"both",
   realize:(_f,h,q)=>({...h.value,indication:q.value.indication,followUpCondition:q.value.guard})}),
  ...(["standing","local","qualified"] as const).map(kind=>deriveUnary({id:"repeat.selected-standing-authority/"+kind,input:actionSlots,out:localDemand,

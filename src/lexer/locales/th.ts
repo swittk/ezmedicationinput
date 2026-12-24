@@ -33,7 +33,7 @@ import {
 } from "../../relation-terminology";
 import { normalizeUnit } from "../../unit-lexicon";
 import { getMedicationInstructionAction, isMedicationWithholdingHeadCandidate } from "../../instruction-action-terminology";
-import { getMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { getMedicationInstructionConcept,resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import meaningTerminologySource from "../meaning-terminology.json";
 import lexicalSource, {
   clockSuffixSequences as fixedLexicalClockSuffixSequences
@@ -564,7 +564,8 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
 
 /** A leading numeral can leave a whole run outside script segmentation.
  * Use the registered word boundaries only when the initial words name
- * a clinical unit. Keep unknown runs and invalid fractions intact. */
+ * a clinical unit or a registered countable Object/Container. This is a
+ * token boundary, not a declaration that the number is a medication dose. */
 function segmentedQuantityAt(token: LexToken, input: string, options?: ParseOptions): LexToken[] | undefined {
   if (token.kind !== LexKind.Word || !/^[0-9.]/u.test(token.original)) return undefined;
   const number = /^(?:[0-9]+\/[0-9]+|[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?=[\u0E00-\u0E7F])/u.exec(token.original);
@@ -574,14 +575,16 @@ function segmentedQuantityAt(token: LexToken, input: string, options?: ParseOpti
   const suffix = token.original.slice(number[0].length);
   if (isClinicalNumericUnit(canonicalLocaleLexeme(suffix) ?? normalizeUnit(suffix))) return undefined;
   const words = scanSurfaceTokens(suffix);
-  if (words.length < 2 && !options?.unitMap) return undefined;
+  if (!words.length) return undefined;
   const start = token.sourceStart + number[0].length;
   const pieces: LexToken[] = [];
   for (const word of words) pieces.push(fragmentToken(token, input, start + word.start, start + word.end));
   if (!options?.unitMap || !declaredDoseUnitAt({ tokens: pieces, options }, 0, true)) {
-    if (pieces.length < 2) return undefined;
-    const unit = knownDomainCompoundAt(pieces, 0, input)?.token ?? pieces[0];
-    if (!isClinicalNumericUnit(canonicalLocaleLexeme(unit.lower) ?? normalizeUnit(unit.lower))) return undefined;
+    const head = knownDomainCompoundAt(pieces, 0, input)?.token ?? pieces[0];
+    if (!isClinicalNumericUnit(canonicalLocaleLexeme(head.lower) ?? normalizeUnit(head.lower))) {
+      const noun=resolveMedicationInstructionConcept(head.original,options);
+      if(noun?.role!=="object"&&noun?.role!=="container")return undefined;
+    }
   }
   const output = [fragmentToken(token, input, token.sourceStart, start, value)];
   for (let i = 0; i < pieces.length; i++) {

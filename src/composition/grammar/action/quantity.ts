@@ -15,21 +15,32 @@ export const selectQuantity=binary({id:"action.selected-quantity",left:openPort,
   rightRequires:[is(quantity,true)],apply:({value:o},{value:n})=>receiveQuantity(o,n)});
 export function receiveQuantity(o:Open,n:LocalNominal) {
     const a=o.action,license=quantityLicense(a.definition);
-    if(license==="none" || a.amount || a.repeatAmount || a.frame.args.some(x=>x.quantity && x.role===R.Amount))return;
+    if(license==="none" || license==="repeat-object"|| a.amount || a.repeatAmount || a.frame.args.some(x=>x.quantity && x.role===R.Amount))return;
     if(license==="medication" && o.carrier?.synsem.head.schedule?.attachmentClass==="procedure")return;
     if(license==="preparation" && a.definition.argumentParser==="mix-substance" && a.frame.args.some(x=>x.role===R.Theme))return;
-    return bindSelectedQuantity(o,n,license);
+    return license==="repeat-defined"?bindDeclaredDose(o,n):bindSelectedQuantity(o,n,license==="repeat-argument"?"repeat":license);
 }
-/** Intrinsic lexical selection, independent of the sentence or target. */
-export function quantityLicense(def:ClinicalAction["definition"]):"preparation"|"withholding"|"repeat"|"medication"|"none" {
+/** A medication dose declared by its own lexical predicate must retain
+ * that very same selected action as its administering beneficiary. */
+export function bindDeclaredDose(o:Open,n:LocalNominal):ClinicalAction {
+  const a=bindSelectedQuantity({...o,action:{...o.action,attachmentClass:"administration"}},n,"medication");
+  return {...a,amount:{...a.amount!,actionBinding:{...a.amount!.actionBinding!,administration:a.frame}}};
+}
+/** Intrinsic lexical selection: a configured repeat can define a true
+ * dose, take only an Amount argument, or select a nondosing Object. */
+export function quantityLicense(def:ClinicalAction["definition"]):"preparation"|"withholding"|"repeat"|"repeat-defined"|"repeat-argument"|"repeat-object"|"medication"|"none" {
   if(def.argumentParserConfig?.medicationConditionEffect)return "withholding";
-  if(def.semanticClass==="repeat" && acceptsElidedRepeatDose(def))return "repeat";
+  if(def.semanticClass==="repeat"){
+    if(!acceptsElidedRepeatDose(def))return def.acceptsAmount===true&&def.definesDose===false&&
+      !def.argumentParserConfig?.directObjectRole&&!def.argumentParserConfig?.directObjectCategory?"repeat-argument":"repeat-object";
+    return def.definesDose===true?"repeat-defined":"repeat";
+  }
   if(def.acceptsAmount && (def.semanticClass==="prepare" || def.procedural && def.definesDose && !definitionCanRepresentPrimaryAdministration(def)))return "preparation";
   return def.definesDose && def.acceptsAmount!==false?"medication":"none";
 }
 /** Realization of the selected relation; its intrinsic license and original two
  * daughters are already selected. No chart admission or winner choice here. */
-export function bindSelectedQuantity(o:Open,n:LocalNominal,license:Exclude<ReturnType<typeof quantityLicense>,"none">):ClinicalAction {
+export function bindSelectedQuantity(o:Open,n:LocalNominal,license:"medication"|"repeat"|"withholding"|"preparation"):ClinicalAction {
     const def=o.action.definition,prep=license==="preparation",repeat=license==="repeat",signed=license==="withholding";
     const role=prep && def.argumentParser==="mix-substance"?R.Theme:n.argument.role;
     const part=discharge(o,n,role),selected=part.selected;
