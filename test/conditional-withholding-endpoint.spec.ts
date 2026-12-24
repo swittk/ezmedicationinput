@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const from = "2027-01-04T00:00:00Z";
 const query = { from, orderedAt: from, timeZone: "UTC" };
@@ -7,7 +7,7 @@ const query = { from, orderedAt: from, timeZone: "UTC" };
 function checkEndpoint(source: string, endpoint = "20:00") {
   const parsed = parseSig(source);
   for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))]) {
     const saved = JSON.stringify(input);
     const stages = importCanonicalCourse(input).stages;
     expect(stages).toHaveLength(1);
@@ -29,10 +29,23 @@ function checkEndpoint(source: string, endpoint = "20:00") {
     else expect(th).toContain("ห้าม");
     expect(th).toMatch(new RegExp("จนถึง\\s*(?:เวลา)?\\s*" + endpoint));
     expect(th).not.toMatch(/\b(Hold|if|dizzy|until)\b/i);
-    expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+    // An end without a date/onset does not establish that every 20:00
+    // visit, or every earlier visit for the full recurring course, is held.
+    // A false antecedent leaves authored clocks intact. An active or
+    // unresolved one cannot authorize an unconditional inventory schedule.
+    const evaluate = (dizzy:boolean) => (c:Parameters<typeof evaluateMedicationCondition>[0]) => {
+      const q=c.kind==="not"?c.condition:c;expect(q).toMatchObject({kind:"state",finding:{code:"404640003"}});
+      return evaluateMedicationCondition(c,q.kind==="state"?{[q.name]:dizzy}:{});
+    };
+    expect(members[0].conditionTarget).toMatchObject({durationBounded:true,allocationUnresolved:true});
+    for(const evaluateCondition of [undefined,evaluate(true)]){
+      expect(()=>nextDueDoses(input,{...query,limit:2,evaluateCondition})).toThrowError(expect.objectContaining({code:"condition-allocation-unresolved"}));
+      expect(()=>calculateTotalUnits({dosage:input,...query,durationValue:7,durationUnit:FhirPeriodUnit.Day,evaluateCondition})).toThrowError(expect.objectContaining({code:"condition-allocation-unresolved"}));
+    }
+    expect(nextDueDoses(input, { ...query, limit: 2, evaluateCondition:evaluate(false) })).toEqual([
       "2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"
     ]);
-    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day, evaluateCondition:evaluate(false) }))
       .toMatchObject({ totalUnits: 14, unit: "tab" });
     expect(JSON.stringify(input)).toBe(saved);
   }
