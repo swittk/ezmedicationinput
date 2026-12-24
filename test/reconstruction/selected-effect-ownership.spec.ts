@@ -155,3 +155,26 @@ it("a fronted event stays on the selected signed or affirmative warning, not on 
    expect(nextDueDosesDetailed(c,q).map(v=>v.time.slice(11,16))).toEqual(["12:00","12:00"]);
  });
 });
+
+it("keeps a timed warning on the original finite activity without scheduling or withholding a different medicine",()=>{
+ const med="Take 1 tablet at noon.",clock="08:00:00";
+ const clauses=[
+  ["Do not drive at 08:00.",clock,false],["At 08:00 do not drive.",clock,false],
+  ["Do not drive on Monday.","mon",false],["On Monday do not drive.","mon",false],
+  ["Do not drive at 8 am after taking.",clock,true],["After taking do not drive at 08:00.",clock,true],
+  ["ห้ามขับรถ เวลา 08:00.",clock,false]
+ ] as const;
+ for(const [clause,time,after] of clauses)for(const text of [med+" "+clause,clause+" "+med])verify(text,c=>{
+  const rows=c.stages.flatMap(x=>x.administrations),rx=rows.filter(x=>x.amounts?.length);
+  expect(rx).toHaveLength(1);expect(rx[0].amounts![0].quantity.value).toBe(1);expect(rx[0].predicate).toBeUndefined();
+  const f=rows.flatMap(x=>x.syntax?.instructionGraph?.actions??[]).filter(a=>a.predicate.lemma==="drive");
+  expect(f).toHaveLength(1);expect(f[0].polarity).toBe("negate");
+  expect(f[0].args.filter(a=>a.role==="time").map(a=>a.normalized)).toEqual([time]);
+  if(after)expect(f[0].args).toContainEqual(expect.objectContaining({role:"activity",relation:"after"}));
+  expect(nextDueDosesDetailed(c,q).map(v=>v.time.slice(11,16))).toEqual(["12:00","12:00"]);
+  expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(2);
+ });
+ const alone=parseSig("At 08:00 do not drive.").meta.canonical.course!;
+ expect(nextDueDosesDetailed(alone,q)).toEqual([]);
+ expect(alone.stages.flatMap(x=>x.administrations).some(x=>x.amounts?.length)).toBe(false);
+});

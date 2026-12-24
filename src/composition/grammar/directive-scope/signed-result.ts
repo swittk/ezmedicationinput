@@ -15,8 +15,8 @@ export interface SignedAction {
 /** Only a genuine negative on the original bare medication head can
  * select a governed duration ceiling; a completed or nonmedication Action
  * retains ordinary signed semantics but cannot offer that unused valence. */
-export type SignedValence={bareWitness:boolean;bareMedication:boolean;localActivityEligible:boolean;standingTimeEligible:boolean;selectedTime:boolean};
-export const signedValence={bareWitness:oneOf(false,true),bareMedication:oneOf(false,true),localActivityEligible:oneOf(false,true),standingTimeEligible:oneOf(false,true),selectedTime:oneOf(false,true)};
+export type SignedValence={bareWitness:boolean;bareMedication:boolean;selectedActivity:boolean;standingTimeEligible:boolean;selectedTime:boolean};
+export const signedValence={bareWitness:oneOf(false,true),bareMedication:oneOf(false,true),selectedActivity:oneOf(false,true),standingTimeEligible:oneOf(false,true),selectedTime:oneOf(false,true)};
 export const originalSigned=boundedPort<SignedValence,SignedAction>("directive-scope.selected-negative",signedValence);
 /** Project the selected Action, not a cache keyed only by its lexical frame.
  * Two completions of the same verb can have different owned Time/Need.

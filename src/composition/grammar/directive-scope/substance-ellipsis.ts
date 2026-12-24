@@ -22,5 +22,5 @@ function negativeIngestion(op:Source,n:LocalNominal):SignedAction{
 }
 export const negativeNominal={lexicalPorts:[negativeNominalLead],phraseRules:[deriveBinary({
  id:"directive-scope.elliptical-substance-prohibition",left:negativeNominalLead,right:substanceOperand,out:originalSigned,
- rightRequires:[is(slot(substanceOperand,"warning"),"implicit")],assign:{bareWitness:literal(false),bareMedication:literal(false),localActivityEligible:literal(false),standingTimeEligible:literal(false),selectedTime:literal(false)},
+ rightRequires:[is(slot(substanceOperand,"warning"),"implicit")],assign:{bareWitness:literal(false),bareMedication:literal(false),selectedActivity:literal(false),standingTimeEligible:literal(false),selectedTime:literal(false)},
  selectedInputs:"both",realize:(_f,op,n)=>negativeIngestion(op.value,n.value)})]};
