@@ -1,8 +1,7 @@
 import {describe,it,expect} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,calculateTotalUnits,toFhirR5Dosages} from "../../src";
 import {ParserState} from "../../src/parser-state";import {tokenize} from "../../src/parser";
-import {recognize,families} from "../../src/composition/registry";
-import {checkBoundedGrammar} from "../../src/composition/bounded";
+import {recognize} from "../../src/composition/runtime-registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 const settings={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:7,durationUnit:"d" as const};
 function chart(text:string,alter?:(xs:ReturnType<typeof tokenize>)=>void){
@@ -30,8 +29,5 @@ describe("registered exact physical series demand",()=>{
   const ordinary=chart("Take 1 tablet at 08:00 and at 20:00 on Monday.");
   expect([ordinary.metrics.seriesQueries,ordinary.metrics.seriesArcs,ordinary.metrics.seriesVisited]).toEqual([0,0,0]);expect(ordinary.best(completedUtterance)?.value.members.length).toBe(1);
  });
- it("derives its seam width, original demand and per-start posting bounds from each actual installed input",()=>{
-  const report=checkBoundedGrammar({lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)}),ss=report.rows.filter(x=>x.id.startsWith("time.paired-series/"));expect(report.supported).toBe(true);expect(ss).toHaveLength(4);
-  for(const r of ss){expect(r.series?.demandsPerStart).toBe(1);expect(r.series?.demandsPerEnd).toBe(1);expect(Number(r.series?.stemWidth)).toBeGreaterThan(0);expect(Number(r.series?.stemPerStart)).toBeGreaterThan(0);expect(Number(r.series?.linkPerStart)).toBeGreaterThan(0);}
- });
+
 });

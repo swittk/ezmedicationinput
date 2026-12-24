@@ -1,7 +1,7 @@
 import {expect,it} from "vitest";
 import {parseSig,importCanonicalCourse,formatSig,calculateTotalUnits,toFhirR5Dosages} from "../../src";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
-import {families} from "../../src/composition/registry";import {lexicalInputVerifier} from "../../src/composition/kernel";import {checkLexicalWork,compileBoundedGrammar} from "../../src/composition/bounded";
+import {families} from "../../src/composition/registry";import {compileGrammar,lexicalInputVerifier} from "../../src/composition/kernel";import {checkLexicalWork} from "../../src/composition/bounded";
 import {originalReceipts} from "../../src/composition/registered-source";import {unclassifiedWords} from "../../src/composition/grammar/nominal/source";import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";
 const g={lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)};
 const query={orderedAt:"2027-01-04",from:"2027-01-04",durationValue:2,durationUnit:"d" as const,timeZone:"UTC",eventClock:{NOON:"12:00"}};
@@ -40,7 +40,7 @@ it("issues only maximal original word runs; negative evidence cannot be transpor
  expect(()=>lexicalInputVerifier(new Set(g.lexicalPorts),c.limit,c.tokens,c)(wrong)).toThrow(/different registered vocabulary/);
  expect(checkLexicalWork(g).ports.find(p=>p.id===unclassifiedWords.id)?.work).toMatchObject({basis:"uncovered-original-words",perOrdinaryPostingReads:2});});
 it("preserves N local Actions and N-1 actual directed edges without accumulating live clinical history",()=>{
- const e=compileBoundedGrammar(g),rows:number[][]=[];
+ const e=compileGrammar(g,"runtime"),rows:number[][]=[];
  for(const n of [2,4,8,16,32,64]){const s=Array.from({length:n},(_,i)=>i%2?"discard the water":"rinse the cobalt snifter with water").join(" then "),c=ctx(s),f=originalReceipts(g.lexicalPorts,c);
   const run=e.parse(c.limit,f,[completedUtterance],c.tokens,c);rows.push([n,run.metrics.binaryAttempts,run.metrics.states]);
   const m=parseSig(s).meta.canonical.clauses[0].instructionGraph!;expect(m.actions.length).toBe(n);expect(m.relations?.length).toBe(n-1);}

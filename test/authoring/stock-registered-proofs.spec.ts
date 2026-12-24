@@ -138,3 +138,16 @@ it("certifies the finite original selected-dose reference and adjacent anteceden
  expect(g.supported).toBe(true);
  for(const id of ["directive-reference.original-dose-object","directive-reference.adjacent-antecedent","directive-reference.bind-selected-dose"]){const row=g.rows.find(r=>r.id===id)!;expect(row.issues).toEqual([]);expect(Number.isFinite(Number(row.pairFactor))).toBe(true);}
 });
+it("prospective source incidence is bounded by actual eligible footprints, not opposing arbitrary lengths",()=>{
+ let reference:number[]|undefined;
+ for(const n of [1,32,128]){const source="From 5 Jan 2027 take 1 tablet daily until 9 Jan 2027 maximum 3 "+"of ".repeat(n)+"tablets per day.",options={locale:"en"};
+ const tokens=tokenize(source,options),ctx={tokens,state:new ParserState(source,tokens),limit:tokens.length,dateSpans:[],options},prepared=publicSource(ctx),o={sourceCertificate:prepared.certificate(),chart:prepared.chart([completedUtterance])};
+ const rows=o.sourceCertificate!.rows.filter(r=>r.id==="time.action-selects-left-roles"||r.id==="time.action-complementary-right-roles");const factors=rows.map(r=>Number(r.pairFactor));expect(factors).toHaveLength(2);for(const [index,factor] of factors.entries()){expect(factor).toBeGreaterThan(0);expect(factor).toBeLessThanOrEqual([3,1160][index]);} if(reference)expect(factors).toEqual(reference);else reference=factors;
+ expect(o.sourceCertificate!.supported).toBe(true);expect(o.chart.best(completedUtterance)?.value.members.some(a=>a.administration)).toBe(true);}
+});
+
+
+it("derives its seam width, original demand and per-start posting bounds from each actual installed input",()=>{
+  const report=defaultCertificate(),ss=report.rows.filter(x=>x.id.startsWith("time.paired-series/"));expect(report.supported).toBe(true);expect(ss).toHaveLength(4);
+  for(const r of ss){expect(r.series?.demandsPerStart).toBe(1);expect(r.series?.demandsPerEnd).toBe(1);expect(Number(r.series?.stemWidth)).toBeGreaterThan(0);expect(Number(r.series?.stemPerStart)).toBeGreaterThan(0);expect(Number(r.series?.linkPerStart)).toBeGreaterThan(0);}
+ });
