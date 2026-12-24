@@ -40,14 +40,15 @@ function selectedObject(head:LexicalHead,object:LocalNominal){
  const a=discharge({action:initialAction(head)},nominal,nominal.argument.role).action;
  return {...a,procedureObject:nominal,method:undefined,route:undefined};
 }
-const procedureValence={...occupiedOtherObject,use:literal("none"),guard:literal("care"),...independentObject,siteSlot:literal("none"),route:literal(null),method:literal(false),material:literal("governed"),standingTimeEligible:literal(true)};
+const nonmedicationHead={use:literal("none"),guard:literal("care"),...independentObject,route:literal(null),method:literal(false),standingTimeEligible:literal(true)};
+const procedureValence={...occupiedOtherObject,...nonmedicationHead,siteSlot:literal("none"),material:literal("governed")};
 // An explicitly selected diagnostic/equipment Object has a local operating
 // setting. Neither the procedure nor that setting is a medication order.
 export const operationalAction=boundedPort<OpenHeadFacet,ClinicalAction>("action.owned-operational-object",openHeadLayout);
 export const procedureObjectRules=[
  deriveBinary({id:"action.select-operational-object",left:lexicalMeasuredHead,right:procedureNoun,out:operationalAction,
   leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"operation")],rightRequires:[is(slot(procedureNoun,"operation"),true)],
-  assign:forwardOpenHead(),selectedInputs:"both",realize:(_f,h,n)=>retainObject(h.value,n.value)}),
+  assign:{...forwardOpenHead(),...nonmedicationHead},selectedInputs:"both",realize:(_f,h,n)=>selectedObject(h.value,n.value)}),
  deriveUnary({id:"action.continue-operational-object",input:operationalAction,out:actionSlots,
   assign:{...freshActionSlots(),...occupiedOtherObject},selectedInputs:"left",realize:(_f,h)=>h.value}),
  deriveUnary({id:"nominal.original-concrete-noun",input:knownProcedureObject,out:classifiedObject,assign:objectFacets(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),

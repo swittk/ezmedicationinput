@@ -102,3 +102,23 @@ it("requires an actually unoccupied referent when a located signed Method matche
     }else expect(rx.predicate).toMatchObject({kind:"not",condition:{kind:"state",finding:{code:"404640003"}}});
    });
 });
+
+// A configured genuine dual-use predicate may name a patient action OR act
+// on equipment. Only its selected direct operand resolves those rights.
+it("does not feed a prepared product into a local operating instruction on the same eligible head",()=>{
+ const label="testdose",th="ทำ",definition={...getMedicationInstructionAction("drink")!,code:label,display:label,
+  aliases:[label,th],i18n:{en:label,th},localeAliases:{th:[th]},activityAliases:[],procedural:true,primaryAdministrationHead:true,
+  argumentParserConfig:{directObjectCategory:"operation" as const,directObjectRole:AdviceArgumentRole.Object}};
+ const opts:ParseOptions={instructionActionMap:{[label]:definition,[th]:definition}};
+ for(const setting of [""," at 125 mL/h"])checks("Mix 1 sachet then testdose a test"+setting+". Take 2 tablets at noon.",opts,w=>{
+   const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations);
+   expect(rows.flatMap(r=>r.amounts??[]).map(a=>[a.quantity?.value,a.quantity?.unit,a.rate])).toEqual([[2,"tab",undefined]]);
+   const acts=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]);
+   expect(acts.some(a=>a.predicate.lemma==="mix"&&a.args.some(x=>x.quantity?.unit==="sachet"))).toBe(true);
+   const op=acts.find(a=>a.predicate.lemma===label);expect(op?.args.some(x=>x.role==="object"&&x.conceptId==="diagnostic-test")).toBe(true);
+   if(setting)expect(op?.args.some(x=>x.role==="manner"&&x.text.includes("125"))).toBe(true);
+   expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(4);
+ });
+ const raw=importCanonicalCourse(parseSig("Mix 1 sachet then testdose at noon",opts).fhirNext);
+ expect(raw.stages.flatMap(s=>s.administrations).flatMap(r=>r.amounts??[]).map(a=>[a.quantity?.value,a.quantity?.unit])).toEqual([[1,"sachet"]]);
+});
