@@ -15,3 +15,20 @@ it("keeps the patient-mass denominator and explicit runtime when an infusion is 
 it.each(["Give 2 mg/kg on the vein","Give 1 tablet into the vein"])("does not infer injection from either a surface or a discrete tablet: %s",s=>{
  for(const w of wires(s))expect(importCanonicalCourse(w).stages.flatMap(x=>x.administrations).find(a=>a.amounts?.length)?.route?.coding?.[0]?.code).not.toBe("47625008");
 });
+
+it("retains a trailing original Route on its own timed member, including detached R5 after a different prescription follows",()=>{
+ const first="Infuse 20 mg/kg over 30 minutes IV",second="Take 1 tablet at noon",source=first+". "+second+".";
+ expect(parseSig(source).meta.segments?.map(s=>s.text)).toEqual([first,second]);
+ for(const w of fresh(source)){
+  const a=importCanonicalCourse(w).stages.flatMap(z=>z.administrations),weight=a.find(x=>x.amounts?.[0]?.quantity?.unit==="mg/kg"),tablet=a.find(x=>x.amounts?.[0]?.quantity?.unit==="tab");
+  expect(weight?.route?.coding?.[0]?.code).toBe("47625008");
+  expect(weight?.schedule?.recurrence).toMatchObject({occurrenceDuration:30,occurrenceDurationUnit:"min"});
+  expect(tablet?.route?.coding?.[0]?.code).not.toBe("47625008");expect(tablet?.amounts?.[0]?.quantity?.value).toBe(1);
+ }
+ const opposite="Infuse 500 mL over 2 hours. Give 1 mg IV at noon.";
+ for(const w of fresh(opposite)){
+  const a=importCanonicalCourse(w).stages.flatMap(z=>z.administrations);
+  expect(a.find(x=>x.amounts?.[0]?.quantity?.unit==="mL")?.route?.coding?.[0]?.code).not.toBe("47625008");
+  expect(a.find(x=>x.amounts?.[0]?.quantity?.unit==="mg")?.route?.coding?.[0]?.code).toBe("47625008");
+ }
+});

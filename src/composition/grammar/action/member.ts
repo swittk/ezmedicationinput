@@ -54,7 +54,12 @@ export function publishActionMember(a:ClinicalAction,reading?:"instruction-only"
     const b=head.dose?.actionBinding;
     const administration=head.dose && b?.frame===a.frame && a.frame.args.indexOf(b.argument)>=0
       ? {owner:a.frame,quantity:head.dose} : undefined;
-    const member:CompositionMember={ selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange: a.carrier ? {start:a.carrier.sourceRange.start,end:Math.max(a.carrier.sourceRange.end,a.frame.span.end)} : a.frame.span, synsem: { head, valence, cont: carried?.cont??{} } };
+    // A selected Route is an original daughter, not necessarily inside the
+    // Action frame's predicate/arguments (e.g. a trailing IV after runtime).
+    const frame=a.frame.span,route=head.route?.sourceRange,carriedRange=a.carrier?.sourceRange;
+    const sourceRange={start:Math.min(frame.start,route?.start??frame.start,carriedRange?.start??frame.start),
+      end:Math.max(frame.end,route?.end??frame.end,carriedRange?.end??frame.end)};
+    const member:CompositionMember={ selectedAction:a,administration, temporalBoundary:{before:a.frame,after:a.frame}, key: actionPortKey(a), sourceRange, synsem: { head, valence, cont: carried?.cont??{} } };
     let timed=a.standingTime?realizeOwnedTime(member,a.standingTime,a.frame,administration||reading==="unmeasured-medication"?"administration":"procedure"):member;
     // Runtime is a dependent adjunct of this selected administration, not
     // the duration of treatment or the denominator of a freestanding rate.
