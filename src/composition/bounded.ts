@@ -894,6 +894,13 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    // discriminator) can produce at most one projected parent.
    type Part={q:P;c:Filters;field:string;accepted:Set<KeyPart>;axes:Set<string>;count:number;disjoint:boolean;sum:Capacity};
    let partitions:Map<string,Part>|undefined;
+   // A producer's orientation fixes a physical source endpoint in its near
+   // daughter. A raw numeral/unit and an introduced one can coexist on a
+   // tape without both starting at one coordinate. For incidence-only
+   // queries, sum only producers that can actually share that coordinate.
+   // Their endpoint sets are supersets; overlap never proves a legal join.
+   let incidenceArms=input&&!axes.length&&!u&&!lex.has(p)&&(producers.get(p)?.length??0)>1
+     ? [] as {q:P;c:Filters;size:Capacity}[]:undefined;
    if(n!==null)for(const {r,ds} of openFirst(p,arrivals(p,u?empty:f))){if(n===null)break;if(u&&disjointUnions.has(r)||ds.some(([q,c])=>width(q,c)===0))continue;
      const plan=assignmentInfo.get(r),sub=demanded(r,free);
      // A producer's own original scope gives at most one far endpoint
@@ -921,6 +928,8 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
            if(sz!==null)v=v===null?sz:cap.min(v,sz);}}}
      if(scoped!==null)v=v===null?scoped:cap.min(v,scoped);
      if(input&&v!==0&&ds.length===2&&!possibleSeam(ds[0],ds[1]))continue;
+     if(incidenceArms&&v!==0){if(pair||v===null||r.kind==="observe")incidenceArms=undefined;
+       else{const [q,c]=ds[start?0:ds.length-1];incidenceArms.push({q,c,size:v});}}
      if(input&&v!==null&&v!==0&&!u&&r.kind==="unary"&&!pair&&plan){
        const selected=r.requires?.find(x=>x.kind==="oneOf"&&x.field.port===r.input);
        const field=selected&&slotNames.get(selected.field);
@@ -937,6 +946,10 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    if(n!==null&&partitions)for(const part of partitions.values()){
      const shared=part.count>1&&part.disjoint?density(part.q,part.c,start,axisSet(part.axes)):null;
      n=cap.add(n,shared===null?part.sum:cap.min(part.sum,shared));
+   }
+   if(n!==null&&incidenceArms&&incidenceArms.length>1){const at=new Map<number,Capacity>();let max:Capacity=0;
+     for(const a of incidenceArms)for(const i of originalPointSet(a.q,a.c,start)){const v=cap.add(at.get(i)??0,a.size);at.set(i,v);max=cap.max(max,v);}
+     n=cap.min(n,max);
    }
    if(n!==null&&u){const base=n;n=0;let power:Capacity=1;for(let j=0;j<u;j++){power=product([power,base]);n=cap.add(n,power);}}
    if(u){const points=disjointEndpointBound(p,f,start,axes);if(points!==null)n=n===null?points:cap.min(n,points);}
