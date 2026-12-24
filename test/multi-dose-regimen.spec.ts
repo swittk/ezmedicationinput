@@ -3152,8 +3152,7 @@ describe("round54: configured safety targets and duration endpoints", () => {
       const phrases = {
         "metadata-low": ["over up to 2 hours", "โดยให้ยานาน ไม่เกิน 2 ชั่วโมง"],
         "metadata-high": ["over at least 1 hour", "โดยให้ยานาน อย่างน้อย 1 ชั่วโมง"],
-        "two-valued": ["over 1 hour to 2 hours", "โดยให้ยานาน 1 ชั่วโมง ถึง 2 ชั่วโมง"],
-        "zero-low": ["over 0 hours to 2 hours", "โดยให้ยานาน 0 ชั่วโมง ถึง 2 ชั่วโมง"],
+        "two-valued": [], "zero-low": [],
         "independent-units": ["over 1 minute to 2 hours", "โดยให้ยานาน 1 นาที ถึง 2 ชั่วโมง"],
         "metadata-both": [undefined, undefined]
       }[kind];
@@ -3161,7 +3160,21 @@ describe("round54: configured safety targets and duration endpoints", () => {
         const before = JSON.stringify(input);
         for (const [index, locale] of ["en", "th"].entries()) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-          if (phrases[index]) expect(text).toContain(phrases[index]);
+          if (kind === "two-valued" || kind === "zero-low") {
+            // The shared hour unit may be stated once or at both bounds.
+            // Verify the interpretation of the patient-facing text, not a spelling.
+            const reread = parsePublicSig(text, { locale });
+            const administrations = importCanonicalCourse(reread.fhirNext).stages.flatMap(stage => stage.administrations);
+            const measured = administrations.filter(administration => administration.amounts?.length);
+            expect(measured).toHaveLength(1);
+            const amount = measured[0].amounts![0], recurrence = measured[0].schedule?.recurrence;
+            expect(amount.quantity).toMatchObject({ value: 1, unit: "mL" });
+            expect(recurrence?.occurrenceDurationRange).toMatchObject({
+              low: { value: kind === "zero-low" ? 0 : 1, unit: "h" }, high: { value: 2, unit: "h" }
+            });
+            expect(amount.rateRatio).toBeUndefined(); expect(amount.rateQuantity).toBeUndefined();
+            expect(recurrence?.courseLength).toBeUndefined(); expect(recurrence?.frequency).toBeUndefined();
+          } else if (phrases[index]) expect(text).toContain(phrases[index]);
           else expect(text).not.toContain(locale === "en" ? "over" : "โดยให้ยานาน");
           expect(text).not.toContain(locale === "en" ? "over to" : "โดยให้ยานาน ถึง");
         }
