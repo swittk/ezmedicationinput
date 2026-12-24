@@ -3,8 +3,8 @@ import type {CompositionProgram,CompositionMember} from "../../domain";
 import type {GrammarFamily} from "../../family";
 import {is,isOneOf,type Port,type Unary,type Selected} from "../../kernel";
 import type {Token} from "../../../parser-state";
-import {appendAtPhase} from "./sequence";
-import {hardBoundaryPort,punctuationRules,punctuationSources} from "./terminal";
+import {independentBlocks} from "./independent";
+import {punctuationRules,punctuationSources} from "./terminal";
 export {hardBoundaryPort} from "./terminal";
 
 type Sealed = Record<never,never>;
@@ -57,13 +57,7 @@ export const completionGrammar:GrammarFamily={
     deriveUnary({id:"program.positive-local-completion",input:positiveLocalTerm,out:completeCourse,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,p)=>p.value}),
     // The root spine begins at input start. Its local daughters are available
     // at every true position. A succeeding Then sees only whether the last complete term is a positive regimen.
-    deriveUnary({id:"program.start",input:completeCourse,out:courseBody,atStart:true,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,p)=>p.value}),
-    deriveBinary({id:"program.boundary",left:courseBody,right:hardBoundaryPort,out:pendingProgramBoundary,assign:{},
-      selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
-    deriveBinary({id:"program.independent",left:pendingProgramBoundary,right:completeCourse,out:courseBody,assign:{tail:fromRight("tail")},
-      selectedInputs:"both",realize:(_f,p,g)=>{const {previous,marker}=p.value;return appendAtPhase(previous,g.value,{kind:"independent",implicit:true,
-        sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker],true);}}),
-    deriveUnary({id:"program.complete",input:courseBody,out:completedUtterance,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
-    deriveBinary({id:"program.final-punctuation",left:courseBody,right:hardBoundaryPort,out:completedUtterance,rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value})
+    ...independentBlocks("program",completeCourse,courseBody,pendingProgramBoundary,completedUtterance,
+      {tail:fromLeft("tail")},{},{tail:fromRight("tail")})
   ]
 };

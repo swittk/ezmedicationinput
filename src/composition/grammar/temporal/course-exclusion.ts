@@ -1,6 +1,7 @@
 import {boundedPort,deriveUnary,deriveBinary,slot,literal} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
 import {keyParts,type CompositionProgram,type CompositionMember} from "../../domain";
+import {nonadministeringTerm} from "../directive-scope/nonadministering";
 import {positiveMeasuredTerm,completedUtterance} from "../program/completion";
 import {punctuationPort} from "../program/terminal";
 import {selectedWithholdingTarget} from "../directive-scope/dose-reference";
@@ -86,7 +87,10 @@ export function heldCourseWindowRules<V>(window:Port<{},V>,v:(p:V)=>IndexedWindo
  // negative generic Give with a local date, disconnected from the regimen.
  deriveBinary({id:"course.signed-treatment-window",weight:1,left:head,right:window,out:excluded,assign:{},selectedInputs:"both",realize:(_f,h,t)=>select(h.value,v(t.value))}),
  deriveBinary({id:"course.close-signed-window",left:excluded,right:punctuationPort,out:closed,rightRequires:[isOneOf(slot(punctuationPort,"kind"),"sentence","semicolon","comma")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- ...[excluded,closed].map(x=>deriveUnary({id:"course.standalone-signed-period/"+x.id,input:x,out:completedUtterance,atStart:true,atEnd:true,assign:{},selectedInputs:"left",realize:(_f,e)=>standalone(e.value)})),
+ deriveUnary({id:"course.unassigned-dose-free-window",input:excluded,out:nonadministeringTerm,assign:{hasReference:literal(true)},selectedInputs:"left",realize:(_f,e)=>standalone(e.value)}),
+ // An isolated final comma can still close the original authored fragment;
+ // an embedded punctuation mark must retain its own grammatical edge.
+ deriveUnary({id:"course.standalone-signed-period/"+closed.id,input:closed,out:completedUtterance,atStart:true,atEnd:true,assign:{},selectedInputs:"left",realize:(_f,e)=>standalone(e.value)}),
  deriveBinary({id:"course.local-eligibility-boundary",left:positiveMeasuredTerm,right:punctuationPort,out:pending,leftRequires:[is(slot(positiveMeasuredTerm,"qualified"),false),is(slot(positiveMeasuredTerm,"plural"),false)],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
  deriveBinary({id:"course.postposed-free-period",left:pending,right:excluded,out:positiveMeasuredTerm,assign:{qualified:literal(true),plural:literal(false),singularImmediate:literal(false)},selectedInputs:"both",realize:(_f,m,e)=>restrict(m.value,e.value)}),
  deriveBinary({id:"course.preposed-free-period",left:closed,right:positiveMeasuredTerm,out:positiveMeasuredTerm,rightRequires:[is(slot(positiveMeasuredTerm,"qualified"),false),is(slot(positiveMeasuredTerm,"plural"),false)],assign:{qualified:literal(true),plural:literal(false),singularImmediate:literal(false)},selectedInputs:"both",realize:(_f,e,m)=>restrict(m.value,e.value)})

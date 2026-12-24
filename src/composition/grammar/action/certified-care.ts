@@ -1,3 +1,4 @@
+import {offerNonadministeringMember} from "../directive-scope/nonadministering";
 import {offerInstruction} from "../procedure/certified-sequence";
 import {boundedPort,deriveUnary,fromLeft,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
@@ -26,5 +27,5 @@ export const certifiedCareRules=[
     ...(kind==="care"?[]:[is(slot(actionSlots,"selectedSite"),true),isOneOf(slot(actionSlots,"siteSlot"),"direct","med-site","locative")])],
   assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)})),
  deriveUnary({id:"action.publish-local-care",input:originalCareMember,out:positiveCareMember,assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_f,m)=>m.value}),
- offerInstruction(positiveCareMember,undefined,true),publishMember(positiveCareMember)
+ offerInstruction(positiveCareMember,undefined,true),publishMember(positiveCareMember),offerNonadministeringMember(positiveCareMember,false)
 ];

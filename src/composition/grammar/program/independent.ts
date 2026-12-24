@@ -1,0 +1,25 @@
+import {deriveUnary,deriveBinary,literal,slot} from "../../bounded";
+import {is,type Port,type Unary} from "../../kernel";
+import type {CompositionProgram} from "../../domain";
+import type {Token} from "../../../parser-state";
+import {hardBoundaryPort} from "./terminal";
+import {appendAtPhase} from "./sequence";
+
+type Equations<O>={readonly [K in keyof Required<O>]:ReturnType<typeof literal>};
+type Paused={previous:CompositionProgram;marker:Token};
+/** Independent authored blocks share a single punctuation edge and its
+ * semantic operation. A producer declares only which local facts may be
+ * carried across the block and which outstanding obligations license exit. */
+export function independentBlocks<L extends object,B extends object,P extends object>(
+ id:string,term:Port<L,CompositionProgram>,body:Port<B,CompositionProgram>,paused:Port<P,Paused>,
+ out:Port<{},CompositionProgram>,enter:Equations<B>,pause:Equations<P>,resume:Equations<B>,
+ mayFinish?:Unary<B,{},CompositionProgram,CompositionProgram>["requires"]){
+ return [
+  deriveUnary({id:id+".start",input:term,out:body,atStart:true,assign:enter,selectedInputs:"left",realize:(_f,p)=>p.value}),
+  deriveBinary({id:id+".boundary",left:body,right:hardBoundaryPort,out:paused,assign:pause,selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
+  deriveBinary({id:id+".independent",left:paused,right:term,out:body,assign:resume,selectedInputs:"both",realize:(_f,p,g)=>{
+    const {previous,marker}=p.value;return appendAtPhase(previous,g.value,{kind:"independent",implicit:true,sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker],true);}}),
+  deriveUnary({id:id+".complete",input:body,out,requires:mayFinish,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
+  deriveBinary({id:id+".final-punctuation",left:body,right:hardBoundaryPort,out,leftRequires:mayFinish,rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value})
+ ];
+}

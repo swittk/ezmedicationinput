@@ -1,3 +1,4 @@
+import {offerNonadministeringMember,nonadministeringBlocks} from "./nonadministering";
 import {positionedDose,doseSlotNominalRules,originalDosePosition} from "./dose-slot-nominal";
 import {boundedPort,deriveUnary,deriveBinary,slot,literal,oneOf,fromLeft,fromRight,lexRead,lexicalVocabulary,tokenText,declaredLexical} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
@@ -24,6 +25,8 @@ import type {Source,LocalNominal,ClinicalAction} from "../action/terms";
 import {AdviceRelation, type TextRange} from "../../../types";
 import {bindSelectedQuantity} from "../action/quantity";
 import {positionalTime} from "../temporal/intersection";
+import {fencedCalendarOperands} from "../temporal/exception";
+import type {TimeValue} from "../temporal/values";
 import {punctuationPort} from "../program/terminal";
 import {withClinicalPredicate,withBoundWithholding} from "./eligibility";
 
@@ -38,6 +41,7 @@ export const doseTargetCount=boundedPort<{}, {source:Source;value:Count}>("nomin
 const doseObject=boundedPort<Facet,{nominal:LocalNominal;quantifier?:Count;when?:import("../../../types").EventTiming}>("directive-reference.dose-nominal",address);
 const nounTarget=boundedPort<Facet&{complete:boolean},SignedAction>("directive-reference.signed-object",{...address,complete:flag});
 export const selectedWithholdingTarget=boundedPort<{extent:"whole"|"selected"},SignedAction>("directive-reference.complete-selector",{extent:roles});
+const referencePosition=boundedPort<{position:boolean},TimeValue>("directive-reference.position",{position:flag});
 const subset=boundedPort<{},CompositionMember>("directive-reference.authored-selector",{});
 const target=boundedPort<{},CompositionMember>("directive-reference.actual-dose-object",{});
 const completedReference=boundedPort<{},{readonly member:CompositionMember&{readonly governingGuard:HpsgInstructionConditionDaughter};readonly selective:boolean}>("directive-reference.in-scope-selector",{});
@@ -91,10 +95,19 @@ export function doseReferenceRules(){return [overtInstructionBoundary,...doseSlo
    return signedTarget(a,target);
   }}),
  deriveUnary({id:"directive-reference.unmodified",input:nounTarget,out:selectedWithholdingTarget,requires:[is(slot(nounTarget,"complete"),true)],assign:{extent:fromLeft("extent")},selectedInputs:"left",realize:(_f,s)=>s.value}),
- deriveBinary({id:"directive-reference.selected-position",left:nounTarget,right:positionalTime,out:selectedWithholdingTarget,excludes:{left:{positionOpen:false},right:{position:true}},rightRequires:[isOneOf(slot(positionalTime,"kind"),"weekday","clock","event")],
-  assign:{extent:literal("selected")},selectedInputs:"both",realize:(_f,a,t)=>withSignedArguments(a.value,t.value)}),
+ // A clock or Event occupies the visit-position valence; a genuine
+ // intersective group of weekdays, like one weekday, does not. The Time
+ // family proves group vs alternative and original local enclosure.
+ deriveUnary({id:"directive-reference.original-position",input:positionalTime,out:referencePosition,
+  requires:[isOneOf(slot(positionalTime,"kind"),"clock","event","weekday")],assign:{position:fromLeft("position")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+ deriveUnary({id:"directive-reference.original-day-set",input:fencedCalendarOperands,out:referencePosition,
+  requires:[is(slot(fencedCalendarOperands,"kind"),"weekday")],assign:{position:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
+ deriveBinary({id:"directive-reference.selected-position",left:nounTarget,right:referencePosition,out:selectedWithholdingTarget,
+  excludes:{left:{positionOpen:false},right:{position:true}},assign:{extent:literal("selected")},selectedInputs:"both",realize:(_f,a,t)=>withSignedArguments(a.value,t.value)}),
  ...([["whole",target],["selected",subset]] as const).map(([extent,out])=>deriveUnary({id:"directive-reference.warning/"+extent,input:selectedWithholdingTarget,out,
    requires:[is(slot(selectedWithholdingTarget,"extent"),extent)],assign:{},selectedInputs:"left",realize:(_f,s)=>instructionMember([s.value],s.value.frame.span,[s.value.frame])})),
+ offerNonadministeringMember(target,true),offerNonadministeringMember(subset,true),
+ offerNonadministeringMember(qualified,true,[isOneOf(slot(qualified,"role"),"dose-reference","subset-reference")]),...nonadministeringBlocks,
  scopeHolder(target,"dose-reference"),scopeHolder(subset,"subset-reference"),
  // An open measured/positioned reference (including an arbitrary-length
  // original Amount) closes at its genuine sentence or enclosure end.
