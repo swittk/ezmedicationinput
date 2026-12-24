@@ -15,6 +15,9 @@ export function compactUnitQuotient(t:LexToken,options?:ParseOptions):CompactUni
  const suffix=s.slice(sep+1),parts=/^(\d+(?:\.\d+)?)([^0-9]+)$/u.exec(suffix);
  const periodUnit=mapIntervalUnit(parts?parts[2]:suffix),period=parts?Number(parts[1]):1;
  if(!periodUnit||!Number.isFinite(period)||period<=0)return;
- const numerator=s.slice(0,sep),visits=OCCURRENCE_COUNT_WORDS.has(numerator),unit=visits?"1":normalizeClinicalDoseUnit(numerator,options);if(!unit)return;
+ const numerator=s.slice(0,sep);
+ // A separately stated per-administration denominator cannot also stand for a continuous physical flow.
+ if(numerator.endsWith("/dose"))return;
+ const visits=OCCURRENCE_COUNT_WORDS.has(numerator),unit=visits?"1":normalizeClinicalDoseUnit(numerator,options);if(!unit)return;
  return {dimension:clinicalQuantityDimension(unit.endsWith("/kg")?unit.slice(0,-3):unit),unit,sort:visits?"visits":"amount",periodUnit,period,multiplierKind:period===1?"one":period===24?"twenty-four":"other"};
 }

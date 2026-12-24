@@ -279,7 +279,7 @@ export function clinicalMassTerm(value: number, raw: string): HpsgDimensionalQua
 export function normalizeClinicalDoseUnit(raw: string, options?: ParseOptions): string | undefined {
   if (raw.indexOf("/") >= 0) {
     const parts = raw.toLowerCase().replace(/[μµ]/gu, "u").split("/");
-    if (parts.length === 2 && parts[1] === "kg") {
+    if (parts[1] === "kg" && (parts.length === 2 || parts.length === 3 && parts[2] === "dose")) {
       const numerator = clinicalMassTerm(1, parts[0]);
       if (numerator) return numerator.unit + "/kg";
     }

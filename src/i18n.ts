@@ -1224,14 +1224,15 @@ function buildRoutePhraseThai(
   grammar: ThaiRouteGrammar,
   hasSite: boolean,
   retained: RetainedRouteDisplay | undefined,
-  configuredRoutePhrase?: string
+  configuredRoutePhrase: string | undefined,
+  selectedVerb: string | undefined
 ): string | undefined {
   if (retained?.kind === "authored" || retained?.kind === "technique" && configuredRoutePhrase === undefined) {
     return retained.text;
   }
   let phrase = configuredRoutePhrase;
   if (phrase === undefined) {
-    if (grammar.verb === "รับประทาน" && isOralRouteThai(clause)) {
+    if (selectedVerb === grammar.verb && isOralRouteThai(clause)) {
       phrase = undefined;
     } else if (grammar.routePhrase !== undefined) {
       const conveyed = hasSite && (grammar.omitPhraseWithSite ||
@@ -2144,7 +2145,7 @@ function formatLongThai(
     retainedRoute
   )
     ? undefined
-    : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute, configuredRoutePhrase);
+    : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute, configuredRoutePhrase, baseVerb);
   const hasRichInstructions = Boolean(
     clause.instructionGraph || clause.additionalInstructions?.length ||
     clause.patientInstruction || clause.warnings?.length
@@ -2423,7 +2424,7 @@ function finalizeLongThaiComplex(
   );
   const richRoutePart = routePart ?? (
     richPrimaryGraphText && clause.route?.code && !richPrimaryEncodesRoute
-      ? buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute)
+      ? buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute, undefined, undefined)
       : undefined
   );
   const graphRegimenTail = richPrimaryGraphText && richPrimaryGraphAction
