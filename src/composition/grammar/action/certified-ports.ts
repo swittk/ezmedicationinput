@@ -25,7 +25,7 @@ export type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite"|"dependent-me
 export type Guardability="care"|"requires-local-complement"|"none";
 export type NegativeLicense="intrinsic"|"switchable"|"finite"|"none";
 export type QuantityBasis="ordinary"|"periodTotal"|"carrier"|"rate";
-const product=oneOf("supply","receive","neither"),basis=oneOf("ordinary","periodTotal","carrier","rate"),emptyOrBasis=oneOf("none","ordinary","periodTotal","carrier","rate");
+const product=oneOf("supply","receive","neither"),basis=oneOf("ordinary","periodTotal","carrier","rate"),emptyOrBasis=oneOf("none","ordinary","allocated","periodTotal","carrier","rate");
 const uses=oneOf("medication","withholding","repeat","preparation","none","nonfinite","dependent-medication","route-dependent");
 export const ownerOccurrence=original(),yes=oneOf(true),flag=oneOf(false,true),
   negativeLicense=oneOf("intrinsic","switchable","finite","none"),guardability=oneOf("care","requires-local-complement","none");
@@ -63,7 +63,7 @@ export function routePhrasePort(map?:import("../../../types").ParseOptions["rout
 export const routePhrase=routePhrasePort();
 export const routeTerm=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-term",{route:registeredRoute});
 export type OpenHeadFacet=Pick<HeadFacet,keyof typeof openHeadLayout>;
-export interface ActionSlots extends OpenHeadFacet,Occupancy,PrescriptionAddress {readonly temporalFringe:boolean;readonly selectedRuntime:boolean;readonly singularImmediate:boolean;readonly ocularPermit:boolean;readonly selectedManner:boolean;readonly selectedActivity:boolean;readonly namedMedication:boolean;readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
+export interface ActionSlots extends OpenHeadFacet,Occupancy,PrescriptionAddress {readonly temporalFringe:boolean;readonly selectedRuntime:boolean;readonly singularImmediate:boolean;readonly ocularPermit:boolean;readonly selectedManner:boolean;readonly selectedActivity:boolean;readonly namedMedication:boolean;readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|"allocated"|QuantityBasis}
 const {implicitDoseReference:_targetHeadOnly,verbalActivity:_nounHeadOnly,procedureObject:_objectHeadOnly,adjustment:_headOnly,courseOperator:_courseOnly,...openHeadLayout}=headLayout;
 export {openHeadLayout};
 export const siteIdentity=observedScalar("string",true);
@@ -75,8 +75,8 @@ export const actionLayout={...openHeadLayout,...addressLayout,...roleLayout,temp
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);
 export const timeAuthority=oneOf("open-action","external-member","postposed-action");
 export interface MeasuredFrontier extends PrescriptionAddress {readonly singularImmediate:boolean;readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member"|"postposed-action";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}
-export const measuredMemberPort=boundedPort<MeasuredFrontier,CompositionMember>("action.measured-member",
-  {...addressLayout,singularImmediate:flag,kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
+export const measuredMemberPort=boundedPort<MeasuredFrontier&{readonly basis:"ordinary"|"allocated"|"rate"},CompositionMember>("action.measured-member",
+  {...addressLayout,basis:oneOf("ordinary","allocated","rate"),singularImmediate:flag,kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
 
 /** Ordinary measured completion and structure-preserving choice lifts must
  * observe the same original dose valence, not their own interpretation. */

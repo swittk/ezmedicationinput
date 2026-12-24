@@ -50,12 +50,13 @@ export const certifiedDivisionGrammar:GrammarFamily={
      rightRequires:[is(slot(periodPort,"precision"),"point")],assign:{},selectedInputs:"both",realize:(_f,d,t)=>({period:t.value,divisor:d.value})}),
    // One arithmetic and ownership relation, irrespective of the two surface orders.
    deriveBinary({id:"quantity.period-divides-amount",left:measuredMemberPort,right:modifier,out:done,
+     leftRequires:[is(slot(measuredMemberPort,"basis"),"ordinary")],
      assign:{},selectedInputs:"both",realize:(_f,m,x)=>finish(m.value,x.value.divisor,x.value.period)}),
    // The counter is on the compact period noun's own clinical head; source-only
    // totals are deliberately not an executable member of the public course.
    deriveBinary({id:"quantity.compact-total-divisor",left:actionSlots,right:divisor,out:actionSlots,
      leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"periodTotal"),is(slot(actionSlots,"cadence"),false)],
-     rightRequires:[is(slot(divisor,"precision"),"point")],assign:{...forwardSlots(),basis:literal("ordinary"),cadence:literal(true),selectedTime:literal(true),temporalFringe:literal(true)},
+     rightRequires:[is(slot(divisor,"precision"),"point")],assign:{...forwardSlots(),basis:literal("allocated"),cadence:literal(true),selectedTime:literal(true),temporalFringe:literal(true)},
      selectedInputs:"both",realize:(_f,a,d)=>allocateOriginal(a.value,d.value)}),
    deriveBinary({id:"quantity.unresolved-total-divisor",left:actionSlots,right:divisor,out:done,rightRequires:[is(slot(divisor,"precision"),"range")],
      leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"periodTotal")],

@@ -25,7 +25,7 @@ function regimen(n:LocalNominal,r?:Place):CompositionMember{
  * Route or an original, route-governed anatomical target. An unrelated Site
  * with no licensed route is not a medication holder. No verb is synthesized. */
 const place=boundedPort<{siteIdentity:string|null;ocularPermit:boolean},Place>("action.nominal-place",{siteIdentity,ocularPermit:flag});
-const assign={singularImmediate:literal(false),kind:literal("measured"),qualified:literal(false),timeAuthority:literal("external-member"),before:literal(true),after:literal(true),negative:literal("none")};
+const assign={basis:literal("ordinary"),singularImmediate:literal(false),kind:literal("measured"),qualified:literal(false),timeAuthority:literal("external-member"),before:literal(true),after:literal(true),negative:literal("none")};
 const physical=[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"visitClassifier"),false)];
 // A genuine medication presentation plus affirmative visit timing is a complete
 // nominal prescription. A mere maximum, duration, visit count or material is not.
