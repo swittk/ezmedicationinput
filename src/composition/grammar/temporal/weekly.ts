@@ -8,7 +8,7 @@ import {originalTimeWord} from "./word-ports";
 import {bareEvent,governedEvent} from "./events";
 import {periodMultiplier} from "./period-multiplier";
 import {timeSlots,type TimeValue} from "./values";
-import {selectedUnion,type TimingAtom} from "./intersection";
+import {selectedUnion,positionalTime,roleEquations,type TimingAtom} from "./intersection";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import {AdviceArgumentRole,FhirPeriodUnit} from "../../../types";
 import type {Token} from "../../../parser-state";
@@ -17,6 +17,7 @@ import {expandDayMeaningRange} from "../../../lexer/meaning";
 import {buildPeriodScheduleFeature} from "../../../hpsg/timing-lexicon";
 import type {UnitBasis} from "./treatment-cycle";
 type Orig={readonly original:true};
+const cyclicEvent=boundedPort<{unitStep:boolean},TimeValue>("time.civil-event-recurrence",{unitStep:oneOf(true,false)});
 const part=boundedPort<{},TimeValue>("calendar.week-range-open",{}),days=boundedPort<{named:boolean},TimeValue>("calendar.week-members",{named:oneOf(true,false)});
 function through(a:Source,b:Source):Source{
  const input=a.input,range={start:a.range.start,end:b.range.end};
@@ -33,11 +34,17 @@ export function weeklyPositions(n:{n:number;source:Source},d:TimeValue):TimeValu
  const cadence=buildPeriodScheduleFeature(n.n,FhirPeriodUnit.Week);
  return {...selectedUnion(selected(n.source,cadence),d),calendarBasis:{cadence,obligatoryDays:d.schedule.dayOfWeek!.length}};
 }
+/** A named daily habit has one occurrence for each selected position in a
+ * jointly authored arm. A bare daypart does not by itself assert a period. */
+export function dailyPositions(n:{n:number;source:Source},d:TimeValue):TimeValue{
+ const cadence={period:n.n,periodUnit:FhirPeriodUnit.Day};
+ return {...selectedUnion(selected(n.source,cadence),d),lexicalSource:d.lexicalSource&&through(n.source,d.lexicalSource)};
+}
 /** Weekdays are cyclic positions, not quantities. A selected range of
  * weekdays spills across the week boundary, never into the dose or a civil
  * date. An original multiplier can select any temporal unit, including
  * the recurrence week of a selected weekday set. */
-export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,position:Port<{readonly kind:TimingAtom},TimeValue>,
+export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,position:Port<{readonly kind:TimingAtom;readonly governor:TimingAtom},TimeValue>,
  weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,unit:Port<Orig&{basis:UnitBasis},{readonly unit:FhirPeriodUnit;readonly source:Source}>,
  every:Port<Orig,Source>,period:Port<{readonly kind:"period";readonly precision:"point"|"range"},TimeValue>):GrammarFamily{
  const configure=(entries:readonly PeriodMultiplierTerm[]=[]):GrammarFamily=>{
@@ -55,20 +62,24 @@ export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,posi
    deriveBinary({id:"time.governed-period-distance",left:every,right:terms,out:periodMultiplier,rightRequires:[is(slot(terms,"scope"),"governed")],
     assign:{unitStep:fromRight("unitStep")},selectedInputs:"both",realize:(_f,h,n)=>({n:n.value.n,source:through(h.value,n.value.source)})}),
    deriveBinary({id:"time.multiplied-period-unit",left:periodMultiplier,right:unit,out:period,assign:{kind:literal("period"),precision:literal("point")},
-    selectedInputs:"both",realize:(_f,n,u)=>selected(through(n.value.source,u.value.source),buildPeriodScheduleFeature(n.value.n,u.value.unit))}),
+    selectedInputs:"both",realize:(_f,n,u)=>({...selected(through(n.value.source,u.value.source),buildPeriodScheduleFeature(n.value.n,u.value.unit)),implicitCivilVisits:u.value.unit===FhirPeriodUnit.Day?true:undefined})}),
    // A named daily position licenses the civil unit, not an arbitrary
    // elapsed duration. Generic meal, IMD and external Activity do not.
-   ...[bareEvent,governedEvent].map(p=>deriveBinary({id:"time.civil-event-period/"+p.id,left:periodMultiplier,right:p,out,
-    rightRequires:[is(slot(p,"meal"),"none"),...(p===bareEvent?[is(slot(bareEvent,"immediate"),false)]:[])],assign:{kind:literal("anchored-cadence")},selectedInputs:"both",
-    realize:(_f,n,e)=>{const source=through(n.value.source,e.value.lexicalSource!),cadence=buildPeriodScheduleFeature(n.value.n,FhirPeriodUnit.Day);
-     return {...selectedUnion(selected(n.value.source,cadence),e.value),lexicalSource:source};}})),
+   ...[bareEvent,governedEvent].map(p=>deriveBinary({id:"time.civil-event-period/"+p.id,left:periodMultiplier,right:p,out:cyclicEvent,
+    rightRequires:[is(slot(p,"meal"),"none"),...(p===bareEvent?[is(slot(bareEvent,"immediate"),false)]:[])],assign:{unitStep:fromLeft("unitStep")},selectedInputs:"both",
+    realize:(_f,n,e)=>dailyPositions(n.value,e.value)})),
+   deriveUnary({id:"time.complete-civil-event",input:cyclicEvent,out,assign:{kind:literal("anchored-cadence")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+   // Coindexed unit-day determiners may be repeated on separate operands.
+   // A non-unit step cannot silently unify with a different marked cadence.
+   deriveUnary({id:"time.distributed-civil-event",input:cyclicEvent,out:positionalTime,requires:[is(slot(cyclicEvent,"unitStep"),true)],
+    assign:{...roleEquations(k=>literal(k==="cadence"||k==="position")),kind:literal("event"),daySelection:literal("eligible")},selectedInputs:"left",realize:(_f,t)=>t.value}),
    deriveUnary({id:"calendar.original-week-members",input:weekday,out:days,assign:{named:fromLeft("single")},selectedInputs:"left",realize:(_f,d)=>d.value}),
    deriveBinary({id:"calendar.week-range-start",left:weekday,right:rangeConnector,out:part,
     leftRequires:[is(slot(weekday,"single"),true)],rightRequires:[is(slot(rangeConnector,"role"),"plain")],assign:{},selectedInputs:"left",realize:(_f,d)=>d.value}),
    deriveBinary({id:"calendar.week-range-end",left:part,right:weekday,out:days,rightRequires:[is(slot(weekday,"single"),true)],
     assign:{named:literal(true)},selectedInputs:"both",realize:(_f,a,b)=>selected(through(a.value.lexicalSource!,b.value.lexicalSource!),
       {dayOfWeek:expandDayMeaningRange(a.value.schedule.dayOfWeek![0],b.value.schedule.dayOfWeek![0])})}),
-   deriveUnary({id:"calendar.week-positions",input:days,out:position,assign:{kind:literal("weekday")},selectedInputs:"left",realize:(_f,d)=>d.value}),
+   deriveUnary({id:"calendar.week-positions",input:days,out:position,assign:{kind:literal("weekday"),governor:literal("weekday")},selectedInputs:"left",realize:(_f,d)=>d.value}),
    ...[true,false].map(named=>deriveBinary({id:"time.civil-week-recurrence/"+(named?"named":"group"),left:periodMultiplier,right:days,out,
     rightRequires:[is(slot(days,"named"),named)],leftRequires:named?undefined:[is(slot(periodMultiplier,"unitStep"),true)],assign:{kind:literal("periodic-calendar")},
     selectedInputs:"both",realize:(_f,n,d)=>weeklyPositions(n.value,d.value)}))

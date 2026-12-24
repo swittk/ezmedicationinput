@@ -43,6 +43,9 @@ export interface TimeValue {
   /** Source-qualified selector supplies this cadence only in the absence of
    * a separately authored frequency. It is not an occupied cadence slot. */
   readonly defaultCadence?:HpsgScheduleFeature;
+  /** The civil period alone supplied its default visit count/code. Explicit
+   * visit positions fill that slot; an authored count or code never yields. */
+  readonly implicitCivilVisits?:boolean;
   /** An ordinal civil position (e.g. last Friday) is relative to its
    * named calendar unit, unlike ordinary weekday or month-day membership. */
   readonly calendarBasis?:{readonly cadence:HpsgScheduleFeature;readonly firstDate?:string;readonly obligatoryDays?:number};

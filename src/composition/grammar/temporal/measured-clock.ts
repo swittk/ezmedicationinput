@@ -12,7 +12,7 @@ import type {Source} from "../action/terms";
 type Anchor={clock:string;source:Source;relation:AdviceRelation};
 const relative=boundedPort<{},Anchor>("clock.original-directed-position",{});
 function span(a:Source,b:Source){const range={start:a.range.start,end:b.range.end};return {...a,last:b.last,range,text:a.input.slice(range.start,range.end)};}
-export function measuredClockRules(point:Port<{readonly kind:TimingAtom},TimeValue>){
+export function measuredClockRules(point:Port<{readonly kind:TimingAtom;readonly governor:TimingAtom},TimeValue>){
  return [
  deriveBinary({id:"clock.select-original-relation",left:eventGovernor,right:point,out:relative,
    leftRequires:[isOneOf(slot(eventGovernor,"physicalRelation"),"before","after")],rightRequires:[is(slot(point,"kind"),"clock")],
