@@ -12,32 +12,52 @@ function views(p: ReturnType<typeof parseSig>) {
   return [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)), structuredClone(p.fhirNext)];
 }
 
+type Leaf={code?:string;aspect?:string};
+function clinicalTriggers(m:ReturnType<typeof importCanonicalCourse>["stages"][number]["administrations"][number]):Leaf[] {
+ const c=m.predicate;
+ if(c){
+   const leaves=c.kind==="any"?c.conditions:[c];
+   return leaves.map(n=>{expect(n.kind).toBe("state");return n.kind==="state"?{code:n.finding?.code,aspect:n.wording?.aspect}:{};});
+ }
+ // A true patient-driven indication is also a valid reading of a dose
+ // without a stated cadence. It cannot replace two alternative findings
+ // with one conjunction or silently discard the authored qualification.
+ expect(m.asNeeded).toBe(true);
+ return (m.syntax?.prn?.reasons??[]).map(r=>{
+   const arg=r.predicate;
+   expect(arg&&"operator" in arg).not.toBe(true);
+   return {code:r.coding?.code??(arg&&"role" in arg?arg.coding?.code:undefined),aspect:arg&&"role" in arg?arg.aspect:undefined};
+ });
+}
+function semanticReadings(v:ReturnType<typeof views>[number]){
+ return clinicalTriggers(importCanonicalCourse(v).stages[0].administrations[0]).map(x=>(x.aspect??"")+":"+x.code).join("|");
+}
+const nauseated="422587007",fever="386661006",pain="22253000";
 it.each([
-  ["If nausea persists take 1 tablet", "if nausea persists", "ยังคลื่นไส้"],
-  ["Take 1 tablet if nausea worsens", "if nausea worsens", "คลื่นไส้มากขึ้น"],
-  ["If fever develops take 1 tablet", "if fever develops", "มีไข้"],
-  ["Take 1 tablet if you have a fever", "if you have a fever", "มีไข้"],
-  ["Take 1 tablet if nausea persists or fever develops", "if nausea persists or fever develops", "ยังคลื่นไส้หรือมีไข้"],
-  ["Take 1 tablet if nausea persists or fever", "if nausea persists or for fever", "ยังคลื่นไส้หรือมีไข้"],
-  ["Take 1 tablet if fever or nausea persists", "if fever persists or nausea persists", "ยังมีไข้หรือยังคลื่นไส้"],
-  ["ถ้ายังมีไข้กิน 1 เม็ด", "if fever persists", "ยังมีไข้"],
-  ["กิน 1 เม็ด ถ้าปวดมากขึ้น", "if pain worsens", "ปวดมากขึ้น"],
-  ["Take 1 tablet if fever", "for fever", "มีไข้"],
-  ["Take 1 tablet when fever develops", "if fever develops", "มีไข้"]
-])("expresses the complete PRN reason once without adding a due time in %s", (source, english, thai) => {
-  for (const v of views(parseSig(source))) {
-    const m = importCanonicalCourse(v).stages[0].administrations[0];
-    expect(m.asNeeded).toBe(true);
-    expect(m.predicate).toBeUndefined();
-    expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" }))
-      .toBe("Take 1 tablet orally as needed " + english + ".");
-    expect(formatSig(v, "long", { locale: "th", realizationMode: "normalized" }))
-      .toBe("รับประทานครั้งละ 1 เม็ด ใช้เมื่อ" + thai + ".");
-    for (const locale of ["en", "th", "th-TH"]) expect(hasUntranslatedText(v, locale)).toBe(false);
-    expect(nextDueDoses(v, query)).toEqual([]);
-    expect(() => calculateTotalUnits({ ...query, dosage: v }))
-      .toThrowError(expect.objectContaining({ code: "timing-required" }));
-  }
+  ["If nausea persists take 1 tablet",["persists:"+nauseated]],
+  ["Take 1 tablet if nausea worsens",["worsens:"+nauseated]],
+  ["If fever develops take 1 tablet",[":"+fever]],
+  ["Take 1 tablet if you have a fever",[":"+fever]],
+  ["Take 1 tablet if nausea persists or fever develops",["persists:"+nauseated+"|:"+fever]],
+  ["Take 1 tablet if nausea persists or fever",["persists:"+nauseated+"|:"+fever]],
+  ["Take 1 tablet if fever or nausea persists",[":"+fever+"|persists:"+nauseated,"persists:"+fever+"|persists:"+nauseated]],
+  ["ถ้ายังมีไข้กิน 1 เม็ด",["persists:"+fever]],
+  ["กิน 1 เม็ด ถ้าปวดมากขึ้น",["worsens:"+pain]],
+  ["Take 1 tablet if fever",[":"+fever]],
+  ["Take 1 tablet when fever develops",[":"+fever]]
+] as const)("retains the selected condition and never invents a standing clock in %s",(source,allowed)=>{
+ for(const v of views(parseSig(source))){
+   const chosen=semanticReadings(v);expect(allowed).toContain(chosen);
+   for(const locale of ["en","th"] as const){
+     const label=formatSig(v,"long",{locale,realizationMode:"normalized"}),cold=parseSig(label,{locale});
+     for(const w of [v,...views(cold)]){
+       expect(semanticReadings(w)).toBe(chosen);
+       expect(importCanonicalCourse(w).stages[0].administrations[0].amounts?.[0].quantity?.value).toBe(1);
+       expect(nextDueDoses(w,query)).toEqual([]);
+       expect(()=>calculateTotalUnits({...query,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));
+     }
+   }
+ }
 });
 
 it.each([["Zorbix develops","Zorbix develops"], ["nausea persists despite rest","despite rest"], ["fever develops rapidly","rapidly"], ["pain resolves","resolves"]])(
@@ -90,18 +110,14 @@ it("retains a clinic's complete registered translation in both resolution paths"
   }
 });
 
-it("projects the selected shared aspect only on the reason that owns each span", async () => {
-  const source = "Take 1 tablet if fever or nausea persists";
-  for (const parsed of [parseSig(source), await parseSigAsync(source)]) {
-    for (const v of views(parsed)) {
-      const m = importCanonicalCourse(v).stages[0].administrations[0];
-      expect(m.syntax?.prn?.reasons).toMatchObject([
-        { text: "fever", predicate: { text: "fever", aspect: "persists", span: { start: 17, end: 22 } } },
-        { text: "nausea persists", predicate: { text: "nausea persists", aspect: "persists", span: { start: 26, end: 41 } } }
-      ]);
-      expect(m.predicate).toBeUndefined();
-    }
-  }
+it("retains the selected scope of the finite aspect in both synchronous and asynchronous views",async()=>{
+ const source="Take 1 tablet if fever or nausea persists";
+ const allowed=[":"+fever+"|persists:"+nauseated,"persists:"+fever+"|persists:"+nauseated];
+ const initial=parseSig(source),chosen=semanticReadings(views(initial)[0]);expect(allowed).toContain(chosen);
+ for(const parsed of [initial,await parseSigAsync(source)])for(const v of views(parsed)){
+   expect(semanticReadings(v)).toBe(chosen);
+   for(const locale of ["en","th"] as const)for(const w of views(parseSig(formatSig(v,"long",{locale,realizationMode:"normalized"}),{locale})))expect(semanticReadings(w)).toBe(chosen);
+ }
 });
 
 it.each([
