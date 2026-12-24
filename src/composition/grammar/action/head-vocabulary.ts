@@ -83,6 +83,6 @@ export function actionHeadVocabulary(options?:ParseOptions) {
   return {port,table};
  };
  const sources=[make(authored,tokenText<Token>("lower"),"authored"),make(normalized,tokenText<Token>("canonical","lower"),"normalized")];
- return {ports:[...sources.map(x=>x.port),...routes.ports],rules:[...routes.rules,...sources.map(({port:input})=>deriveUnary({id:"action.original-head/"+input.id,input,out:lexicalMeasuredHead,
+ return {originalHeads:sources.map(x=>x.port),ports:[...sources.map(x=>x.port),...routes.ports],rules:[...routes.rules,...sources.map(({port:input})=>deriveUnary({id:"action.original-head/"+input.id,input,out:lexicalMeasuredHead,
    assign:forwardHead(),selectedInputs:"left",realize:(_f,h)=>h.value}))]};
 }

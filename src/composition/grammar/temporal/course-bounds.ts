@@ -15,7 +15,7 @@ import type {Source} from "../action/terms";
 import {bareMeasure,lexicalMeasuredHead} from "../action/certified-ports";
 import {indicationOperator} from "../indication";
 import {punctuationPort} from "../program/terminal";
-import {COURSE_CONTINUATION_MODIFIERS,COURSE_INITIAL_MODIFIERS,EVENT_ARTICLE_TOKENS,COURSE_SPAN_LEAD_TOKENS,OCCURRENCE_COUNT_WORDS,SINGLE_OCCURRENCE_PHRASES,OCCURRENCE_CAP_PERIOD_PHRASES,FREQUENCY_ADVERB_UNITS_DATA,MAXIMUM_COUNT_LEAD_SEQUENCES,MAXIMUM_PERIOD_PREPOSITIONS,MAXIMUM_PERIOD_MODIFIERS,INSTRUCTION_NOMINAL_ARTICLES} from "../../../hpsg/lexical-classes";
+import {COURSE_CONTINUATION_MODIFIERS,COURSE_INITIAL_MODIFIERS,EVENT_ARTICLE_TOKENS,COURSE_SPAN_LEAD_TOKENS,OCCURRENCE_COUNT_WORDS,OCCURRENCE_CAP_PERIOD_PHRASES,FREQUENCY_ADVERB_UNITS_DATA,MAXIMUM_COUNT_LEAD_SEQUENCES,MAXIMUM_PERIOD_PREPOSITIONS,MAXIMUM_PERIOD_MODIFIERS,INSTRUCTION_NOMINAL_ARTICLES} from "../../../hpsg/lexical-classes";
 import {COUNT_MARKER_TOKENS,mapFrequencyAdverb} from "../../../hpsg/timing-lexicon";
 import vocab from "../../../hpsg/lexical-classes.json";
 import type {Token} from "../../../parser-state";
@@ -24,7 +24,7 @@ import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import type {TimingAtom} from "./intersection";
 import {timeSlots,type TimeValue} from "./values";
 import {originalTimeWord} from "./word-ports";
-import {THAI_PHRASES} from "#stock/thai";
+import {singlePhrases} from "./single-visit-phrases";
 
 const statedDuration=boundedPort<DurationFacet&{interval:boolean},TimeValue>("time.governed-for-duration",{...durationLayout,interval:oneOf(false,true)});
 type Mode="for"|"total"|"upper";
@@ -41,11 +41,6 @@ for(const s of vocab.occurrenceTotalHeads)words.push({mode:"total",words:[s]});
 for(const s of MAXIMUM_COUNT_LEAD_SEQUENCES){words.push({mode:"upper",words:s});
  // The source lexer keeps a heading's terminal colon on the same word.
  words.push({mode:"upper",words:[...s.slice(0,-1),s[s.length-1]+":"]});}
-// These are explicit single-treatment forms, not the open numerator in
-// "once daily". Read the registered original phrase, including a reconstructed
-// physical Thai lexeme whose spelling otherwise collapses to the numerator.
-export const singlePhrases:readonly (readonly string[])[]=[...SINGLE_OCCURRENCE_PHRASES,
- ...THAI_PHRASES.filter(p=>p.canonical==="once").map(p=>[p.parts.join("")])];
 export const singleVisit=originalTimeWord<Record<never,never>,Source,readonly string[]>("bound.single-treatment",{},
  lexicalVocabulary(singlePhrases,r=>r,tokenText<Token>("lower")),{},(_r,s)=>s).port;
 // Original ordinal span qualifier: "first/initial" selects the leading

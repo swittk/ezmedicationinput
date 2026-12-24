@@ -1,4 +1,5 @@
 import {qualifiedAction} from "./slot-projection";
+import {governedPresentationSeries} from "../quantity/strength";
 import {identicalSlots} from "./slot-projection";
 import {distinctPresentations,otherMeasures,themeMeasures} from "../quantity/product-compatibility";
 import {factorOperator,countedScalar,scalarArguments,countedScalarRules} from "../quantity/daily-factors";
@@ -44,7 +45,7 @@ const stockHeads=actionHeadVocabulary();
 function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase,material=materialGrammar(),theme=medicationTheme(),manner=mannerGrammar(),activities=originalActivity()):GrammarFamily{return {
   configured:{byLocale:true,catalogKeys:["instructionActionMap","routeMap","instructionConceptMap","unitMap"],using:(options:ParseOptions)=>family(options.instructionActionMap?actionHeadVocabulary(options):stockHeads,options.routeMap?routePhrasePort(options.routeMap):routePhrase,options.instructionConceptMap||options.unitMap?materialGrammar(options):material,medicationTheme(options),options.instructionActionMap||options.instructionConceptMap?mannerGrammar(options):manner,options.instructionConceptMap?originalActivity(options):activities)},
   lexicalPorts:[factorOperator,...manner.lexicalPorts,...activities.lexicalPorts,...theme.lexicalPorts,...material.lexicalPorts,...heads.ports,lexicalPerDose,routeAtom,routes],
-  phraseRules:[...manner.phraseRules,...activities.phraseRules,...theme.phraseRules,...undosedTreatmentRules,...material.phraseRules,...heads.rules,...certifiedCareRules,
+  phraseRules:[...governedPresentationSeries(heads.originalHeads),...manner.phraseRules,...activities.phraseRules,...theme.phraseRules,...undosedTreatmentRules,...material.phraseRules,...heads.rules,...certifiedCareRules,
     // A preposed measured pharmaceutical nominal fills the same actual finite
     // medication's Amount. Independent punctuation, a bare count, a procedure,
     // or a negated head cannot act as its receiving Action.

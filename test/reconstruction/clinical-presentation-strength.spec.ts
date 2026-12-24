@@ -7,6 +7,9 @@ it.each([
  ["Take 1 tablet of 500 mg twice daily","500 mg",1,"tab","product-strength"],
  ["Take 1/2 tablet of 250 mg twice daily","250 mg",0.5,"tab","product-strength"],
  ["Take 5 mL of 125 mg / 5 mL twice daily","125 mg / 5 mL",5,"mL","product-concentration"],
+ ["Take 1 tablet of 500mg / 125mg twice daily","500mg / 125mg",1,"tab","product-strength"],
+ ["Take 2 tablets of 50mg+125mg+10mg twice daily","50mg+125mg+10mg",2,"tab","product-strength"],
+ ["Take 5 mL of 125 mg+55 mg/5 mL twice daily","125 mg+55 mg/5 mL",5,"mL","product-concentration"],
  ["Take 2 250 mg tablets twice daily","250 mg",2,"tab","product-strength"],
  ["Take 2 × 250 mg tablets twice daily","250 mg",2,"tab","product-strength"],
  ["Take 2 x 500 mg capsules twice daily","500 mg",2,"cap","product-strength"],
@@ -49,6 +52,7 @@ it("honors an independently edited wire dose and note without converting prior s
 
 it.each([
  ["Do not take 1 tablet of 500 mg twice daily. Take 1 tablet at noon.","500 mg","product-strength",1],
+ ["Do not take 1 tablet of 500 mg/125 mg at noon. Take 1 tablet at noon.","500 mg/125 mg","product-strength",1],
  ["Do not take 2 x 500 mg tablets at noon. Take 2 250 mg tablets at noon.","500 mg","product-strength",2],
  ["Take 1 tablet of 250 mg at noon. Do not take 1 tablet of 500 mg at noon.","500 mg","product-strength",1],
  ["Do not take 5 mL of 125 mg/5 mL at noon. Take 1 tablet at noon.","125 mg/5 mL","product-concentration",1],

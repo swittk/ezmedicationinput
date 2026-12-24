@@ -1,3 +1,5 @@
+import {kinds,yes,period,precision,type TF,type Single,type Period,single,identity,type Annotation,clockSource,cadenceSource,weekdaySource,governors,periodSource,everySource,exactSource,time,interval,originalClockValue} from "./standing-onset";
+export {originalClockValue} from "./standing-onset";
 import {eventOccurrenceRules} from "../nominal/event-occurrence";
 import {unresolvedPhaseReview} from "./phase-reference";
 import {successiveCivilDayRules} from "./successive-civil";
@@ -11,7 +13,7 @@ import {standingTime,roleEquations} from "./intersection";
 import {civilClock,civilWindowGrammar} from "./civil-window";
 import {originalMeridiemClock} from "./clock-meridiem";
 import {isCivilFrequencyUnit} from "./values";
-import {abbreviationCode,abbreviationFacet,corroboratedCadence} from "./cadence-gloss";
+import {corroboratedCadence} from "./cadence-gloss";
 import originalTimeLexicon from "../../../hpsg/lexical-classes.json";
 import {getMedicationLexerLocalePack} from "../../../lexer/locale";
 import {lexicalVocabulary,tokenText,declaredLexical} from "../../bounded";
@@ -34,7 +36,7 @@ import {adjustmentHead,adjustmentRules} from "./regimen-adjustment";
 import {positivePhaseRules} from "./positive-phase";
 import {magnitude} from "../quantity/magnitude";
 import {objectEntries} from "../../../utils/object";
-import {packedCourseGovernors,courseBoundFamily,courseBoundOperator,singleVisit,singlePhrases} from "./course-bounds";
+import {packedCourseGovernors,courseBoundFamily,courseBoundOperator,singleVisit} from "./course-bounds";
 import {openActionTimeRules} from "./open-action";
 import {temporalIntersection,type TimingAtom} from "./intersection";
 import {registeredTimeLists} from "./homogeneous";
@@ -52,58 +54,28 @@ import {unmarkedOccurrenceWord} from "./occurrence-adverb";
 import {externalPrescriptionTime} from "./held-prescription";
 import {selectedAddressLayout,timeAuthority,negativeLicense,flag,type MeasuredFrontier} from "../action/certified";
 import type {Source as SourceOf} from "../action/terms";
-import {INSTRUCTION_DURATION_UNITS,parseClockToken,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
-import {buildPeriodScheduleFeature,EVERY_INTERVAL_TOKENS,FREQUENCY_CONNECTOR_WORDS,FREQUENCY_SIMPLE_WORDS,FREQUENCY_TIMES_WORDS} from "../../../hpsg/timing-lexicon";
-import type {TokenAnnotations} from "../../../lexer/meaning";
+import {INSTRUCTION_DURATION_UNITS,parseClockToken} from "../../../hpsg/lexical-classes";
+import {EVERY_INTERVAL_TOKENS,FREQUENCY_CONNECTOR_WORDS,FREQUENCY_TIMES_WORDS} from "../../../hpsg/timing-lexicon";
 
-import {INTERVAL_UNIT_TOKENS_DATA,mapIntervalUnit,normalizePeriodRange} from "../../../timing-period";
+import {INTERVAL_UNIT_TOKENS_DATA,mapIntervalUnit} from "../../../timing-period";
 
-import {resolveActionRelationSurface,getAdviceRelationSurfaceForms} from "../../../relation-terminology";
-import {AdviceArgumentRole as Role,AdviceRelation,FhirPeriodUnit,type ParseOptions} from "../../../types";
+import {AdviceArgumentRole as Role,FhirPeriodUnit,type ParseOptions} from "../../../types";
 import {measuredClockRules} from "./measured-clock";
-import {measuredIntervalTime,timeSlots,type TimeValue} from "./values";
+import {measuredIntervalTime,type TimeValue} from "./values";
 import {cadenceTimeArgument} from "../../../hpsg/cadence-argument";
 import {cadenceArgumentLabels} from "../../../locale-realization";
-import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
 
-type TK=TimingAtom;
-const kinds=oneOf("order-point","immediate","calendar-exception","clock","event","displaced-event","unindexed-event","weekday","periodic-calendar","calendar-member","cadence","anchored-cadence","course","count","limit","date-event","date-start","date-end"),yes=oneOf(true),period=oneOf("period");
-interface TF{readonly kind:TK}
-type Single={readonly original:true};
-interface Period{readonly kind:"period"; readonly precision:"point"|"range"}
-const precision=oneOf("point","range");
 interface PeriodValue{readonly unit:FhirPeriodUnit;readonly source:SourceOf}
 const position=boundedPort<TF&{governor:TimingAtom;geometry:Geometry},TimeValue>("time.intrinsic-position",{kind:kinds,governor:kinds,geometry:geometryDomain});
 const located=boundedPort<TF&{geometry:Geometry},TimeValue>("time.selected-positional-geometry",{kind:kinds,geometry:geometryDomain});
 const governor=boundedPort<TF,SourceOf>("time.position-governor",{kind:kinds});
-const single={original:lexConst(true)},identity=(_row:unknown,s:SourceOf)=>s;
-type Annotation<K extends keyof TokenAnnotations>=NonNullable<TokenAnnotations[K]>;
-const clockSource=originalTimeWord<TF&{hour:number},TimeValue,Annotation<"clockValue">>("time.original-clock",{kind:kinds,hour:oneOf(...civilHours)},tokenReading("clockValue"),{kind:lexConst("clock"),hour:lexRead("row","hour")},
- (v,s)=>originalClockValue(s,v.value));
-const weekdaySource=originalTimeWord<TF&{single:boolean},TimeValue,Annotation<"dayOfWeek">>("time.original-weekday",{kind:kinds,single:oneOf(false,true)},
- tokenReading("dayOfWeek"),{kind:lexConst("weekday"),single:lexCase(lexRead("row","length"),[[1,lexConst(true)]],lexConst(false))},(v,s)=>time(s,{dayOfWeek:v},v.length===1?{normalized:v[0],relation:AdviceRelation.On}:undefined));
-const cadenceSource=originalTimeWord<TF&{glossCode:string|null},TimeValue,Annotation<"standingAbbreviation">>("time.original-abbreviation",{kind:kinds,...abbreviationFacet},
- tokenReading("standingAbbreviation"),{kind:lexRead("row","kind"),glossCode:abbreviationCode},({descriptor:d},s)=>time(s,{
- frequency:d.frequency,frequencyMax:d.frequencyMax,period:d.period,periodUnit:d.periodUnit,when:d.when,timingCode:d.code}));
-const weekdayPrepositions=new Set([...getAdviceRelationSurfaceForms(AdviceRelation.In),...getAdviceRelationSurfaceForms(AdviceRelation.On)].filter(s=>{
- const r=resolveActionRelationSurface(s);return r===AdviceRelation.In||r===AdviceRelation.On;
-}));
-const positionPrepositions=new Set(CLOCK_LEAD_TOKENS);
-for(const s of EVENT_PREPOSITIONS){const r=resolveActionRelationSurface(s);
- if(!EVERY_INTERVAL_TOKENS.has(s)&&r!==AdviceRelation.Before&&r!==AdviceRelation.After&&r!==AdviceRelation.With)positionPrepositions.add(s);}
-const governorWords={clock:CLOCK_LEAD_TOKENS,event:positionPrepositions,weekday:weekdayPrepositions};
-const governors=(["clock","event","weekday"] as const).map(kind=>originalTimeWord<TF,SourceOf,string>("time.governor."+kind,{kind:kinds},
- wordTable([...governorWords[kind]],s=>s),{kind:lexConst(kind)},identity));
-const periodSource=originalTimeWord<Period&{civilDomain:boolean},TimeValue,Annotation<"periodWord">>("time.lexical-period",{kind:period,precision,civilDomain:flag},
- tokenReading("periodWord"),{kind:lexConst("period"),civilDomain:lexRead("row","civilDomain"),precision:lexRead("row","precision")},(v,s)=>({...time(s,interval(v.n,v.unit,v.high)),implicitCivilVisits:isCivilFrequencyUnit(v.unit)&&v.high===undefined&&!s.first.countedFrequency?true:undefined}));
 const singularUnits=new Set(originalTimeLexicon.singularCourseUnitSpellings);
 const units:{word:string;unit:FhirPeriodUnit;basis:UnitBasis;interval:boolean;implicitSingle:boolean}[]=[];
 for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(word);if(unit)units.push({word,unit,interval:true,implicitSingle:singularUnits.has(word),basis:unit===FhirPeriodUnit.Day||unit===FhirPeriodUnit.Week?"fixed-civil":unit===FhirPeriodUnit.Month||unit===FhirPeriodUnit.Year?"calendar":"elapsed"});}
 for(const [word,unit] of INSTRUCTION_DURATION_UNITS)if(unit===FhirPeriodUnit.Second)units.push({word,unit,interval:false,implicitSingle:false,basis:"elapsed"});
 const unitSource=originalTimeWord<Single&{basis:UnitBasis;interval:boolean;implicitSingle:boolean;civilDay:boolean},PeriodValue,typeof units[number]>("time.unit-nominal",{original:yes,basis:unitBasis,interval:flag,implicitSingle:flag,civilDay:flag},wordTable(units,r=>r.word),
  {...single,civilDay:lexCase(lexRead("row","unit"),[[FhirPeriodUnit.Day,lexConst(true)]],lexConst(false)),basis:lexRead("row","basis"),interval:lexRead("row","interval"),implicitSingle:lexRead("row","implicitSingle")},(r,source)=>({unit:r.unit,source}));
-const everySource=originalTimeWord<Single,SourceOf,string>("time.period-governor",{original:yes},wordTable([...EVERY_INTERVAL_TOKENS],s=>s),single,identity);
 // A denominator determiner ("a day", "per hour") needs its own
 // frequency numerator. It is not an independent recurring time.
 const denominatorSource=originalTimeWord<Single,SourceOf,string>("time.original-frequency-denominator",{original:yes},
@@ -115,14 +87,6 @@ const frequencyNumerator=boundedPort<{},NumberValue>("time.frequency-numerator",
 const classifiers=[...FREQUENCY_TIMES_WORDS].map(word=>({word,countNoun:word==="time"||word==="times"}));
 const timesSource=originalTimeWord<{countNoun:boolean},SourceOf,typeof classifiers[number]>("time.frequency-classifier",{countNoun:flag},
  wordTable(classifiers,s=>s.word),{countNoun:lexRead("row","countNoun")},identity);
-const countWords=objectEntries(FREQUENCY_SIMPLE_WORDS).filter(x=>x[1]>0).map(([word,n])=>({word,n,single:n===1}));
-// An actually exclusive lexical phrase is the original single-treatment
-// operator even if a locale gives its physical token the gloss "once".
-const exclusiveWords=[...new Set(singlePhrases.filter(r=>r.length===1).map(r=>r[0]))];
-const exactSource={port:boundedPort<{single:boolean},NumberValue>("time.simple-frequency",{single:flag},
- declaredLexical(wordTable(countWords,r=>r.word),{single:lexRead("row","single")},
- {realize:({match,source})=>({n:match.row.n,source:source as SourceOf})},{source:"occurrence",
- where:lexCase(lexRead("first","lower"),exclusiveWords.map(w=>[w,lexConst(false)] as const),lexConst(true))}))};
 const sources=[clockSource,cadenceSource,weekdaySource,...governors,periodSource,unitSource,everySource,denominatorSource,timesSource,exactSource];
 const barePeriod=periodSource.port,unit=boundedPort<Single&{basis:UnitBasis},PeriodValue>("time.interval-unit",{original:yes,basis:unitBasis}),
  every=everySource.port,times=timesSource.port,exactCount=exactSource.port;
@@ -133,12 +97,6 @@ export const certifiedTimePort=boundedPort<TF,TimeValue>("time.standing-expressi
 export type TimedFrontier=MeasuredFrontier;
 export const timedMeasuredMemberPort=boundedPort<TimedFrontier,CompositionMember>("time.measured-holder",{...selectedAddressLayout,
  singularImmediate:flag,kind:oneOf("measured"),qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
-function time(source:SourceOf,s:HpsgScheduleFeature,argument?:Pick<import("../../../types").AdviceArgument,"normalized"|"relation">):TimeValue{
- const range=source.range,schedule={...s,sourceRanges:[range]};return {lexicalSource:source,range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
-  daughters:[{value:schedule,sourceRange:range,argument:{role:Role.Time,...argument,span:range,text:source.text}}]};
-}
-/** Publish an already selected original Clock as an ordinary Time constituent. */
-export function originalClockValue(source:SourceOf,clock:string):TimeValue{return time(source,{timeOfDay:[clock]},{normalized:clock});}
 const combined=(a:SourceOf,b:SourceOf):SourceOf=>({...a,last:b.last,range:{start:a.range.start,end:b.range.end},
  text:a.input.slice(a.range.start,b.range.end)});
 function endpoint(a:TimeValue,s:SourceOf,prefix:boolean):TimeValue{
@@ -146,10 +104,6 @@ function endpoint(a:TimeValue,s:SourceOf,prefix:boolean):TimeValue{
  const schedule={...a.schedule,sourceRanges:[range]};
  return {...a,range,schedule,origins:prefix?[s.first,...a.origins]:[...a.origins,s.first],
   daughters:a.daughters?.map(d=>({value:schedule,sourceRange:range,argument:{...d.argument,text:s.input.slice(range.start,range.end),span:range}}))};
-}
-function interval(n:number,unit:FhirPeriodUnit,high?:number):HpsgScheduleFeature {
- if(high===undefined)return buildPeriodScheduleFeature(n,unit);
- const r=normalizePeriodRange(n,high,unit);return {period:r.low,periodMax:r.high,periodUnit:r.unit,frequency:1};
 }
 function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
  const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,frequencyMax:c.high,timingCode:undefined,sourceRanges:[scope.range]};
