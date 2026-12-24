@@ -34,7 +34,7 @@ import {
 } from "../../relation-terminology";
 import { normalizeUnit } from "../../unit-lexicon";
 import { getMedicationInstructionAction, isMedicationWithholdingHeadCandidate } from "../../instruction-action-terminology";
-import { getMedicationInstructionConcept,resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { getMedicationInstructionConcept,medicationInstructionConceptSurfaceState,resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import meaningTerminologySource from "../meaning-terminology.json";
 import lexicalSource, {
   clockSuffixSequences as fixedLexicalClockSuffixSequences
@@ -599,7 +599,7 @@ function segmentedQuantityAt(token: LexToken, input: string, options?: ParseOpti
   const pieces: LexToken[] = [];
   for (const word of words) pieces.push(fragmentToken(token, input, start + word.start, start + word.end));
   if (!options?.unitMap || !declaredDoseUnitAt({ tokens: pieces, options }, 0, true)) {
-    const head = knownDomainCompoundAt(pieces, 0, input)?.token ?? pieces[0];
+    const head = knownDomainCompoundAt(pieces, 0, input, options)?.token ?? pieces[0];
     if (!isClinicalNumericUnit(canonicalLocaleLexeme(head.lower) ?? normalizeUnit(head.lower))) {
       const noun=resolveMedicationInstructionConcept(head.original,options);
       if(noun?.role!=="object"&&noun?.role!=="container"&&
@@ -980,7 +980,8 @@ function thaiCompoundSpelling(input: string, start: number, end: number): string
 function knownDomainCompoundAt(
   tokens: readonly LexToken[],
   start: number,
-  input: string
+  input: string,
+  options?: ParseOptions
 ): { token: LexToken; length: number } | undefined {
   const first = tokens[start];
   if (!first || first.kind !== LexKind.Word || !/[\u0E00-\u0E7F]/.test(first.original)) {
@@ -1030,6 +1031,18 @@ function knownDomainCompoundAt(
     const nominalStart = tokens[bestEnd];
     const shortHead=thaiCompoundSpelling(input,first.sourceStart,tokens[bestEnd-1].sourceEnd);
     const sameHead=canonicalLocaleLexeme(shortHead)===canonical;
+    // A pharmaceutical form can itself start with the medication noun.
+    // Consult the same registered spellings (including caller overrides)
+    // while the actual source remains a prefix. The dictionary bounds the
+    // lookahead; this does not admit an Action, product or any quantity.
+    if(sameHead)for(let at=bestEnd+1;at<tokens.length;at++){
+      if(tokens[at].kind!==LexKind.Word||!joinsThaiCompound(tokens[at-1],tokens[at],input))break;
+      const spelling=thaiCompoundSpelling(input,nominalStart.sourceStart,tokens[at].sourceEnd);
+      const status=medicationInstructionConceptSurfaceState(spelling,options);
+      if(!status)break;
+      if(status===2&&resolveMedicationInstructionConcept(spelling,options)?.measuredProductForm)
+        return {token:mergeSourceSpan(tokens,start,bestEnd-1,input,canonical),length:bestEnd-start};
+    }
     const references=sameHead?getAdviceLocaleAdapter("th").medicationConditions?.medicationTargetReferences:undefined;
     for (let at = bestEnd + 1; (signed || references) && at < Math.min(tokens.length, bestEnd + THAI_COMPOUND_TOKEN_LIMIT); at++) {
       if (tokens[at].kind !== LexKind.Word || !joinsThaiCompound(tokens[at - 1], tokens[at], input)) break;
@@ -1579,7 +1592,7 @@ export function applyThaiLocaleLexicon(
       cursor += exclusion.length;
       continue;
     }
-    const knownCompound = knownDomainCompoundAt(prepared, cursor, input);
+    const knownCompound = knownDomainCompoundAt(prepared, cursor, input, options);
     if (knownCompound) {
       // A registered compound dose unit can become complete only at this
       // handoff; let the same quantity owner close its preceding fraction.
