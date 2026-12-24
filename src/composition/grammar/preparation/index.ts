@@ -28,7 +28,7 @@ const demand=field(clinicalActionPort,"preparation.product-recipient",a=>{
 });
 const sequential=field(markerPort,"preparation.product-link",m=>m.kind==="and"||m.kind==="then");
 import {type PendingProduct as Pending,realizeProductRecipient as receive} from "./discharge";
-const marked=recordPort<Pending>("preparation.available-product",{action:true,link:true});
+const marked=recordPort<Pick<Pending,"action"|"link">>("preparation.available-product",{action:true,link:true});
 /** Two joins form one product-argument discharge; no schedule, choice,
  * preceding program, or conjunction history can enter either operand.
  * For a fixed pair of original action heads every supplier exposes one exact
