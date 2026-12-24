@@ -33,7 +33,13 @@ describe("original numeric period total and divisor",()=>{
         r.schedule?.recurrence?.frequency===2&&r.schedule.recurrence.period===24&&r.schedule.recurrence.periodUnit==="h")).toBe(true);
     }
   });
-  it.each(["Take 600 mg/day","Take 600 mg daily in two or three divided doses","Take 600 mg q6-8h in 3 divided doses","Mix 600 mg/day in 3 divided doses","Do not take 600 mg/day in 3 divided doses"])("keeps unallocated original amount for review, not a scalar or infusion: %s",text=>{
+  it("allows a single authored daily administration without a competing divisor or alternative",()=>{
+    for(const wire of derivations("Take 600 mg/day")) {
+      expect(calculateTotalUnits({...q,dosage:wire})).toMatchObject({totalUnits:1800,unit:"mg"});
+      expect(nextDueDoses(wire,{...q,limit:2})).toEqual(["2026-01-05T09:00:00+00:00","2026-01-06T09:00:00+00:00"]);
+    }
+  });
+  it.each(["Take 600 mg daily in two or three divided doses","Take 600 mg q6-8h in 3 divided doses","Mix 600 mg/day in 3 divided doses","Do not take 600 mg/day in 3 divided doses"])("keeps unallocated original amount for review, not a scalar or infusion: %s",text=>{
     for(const wire of derivations(text)){const members=importCanonicalCourse(wire).stages.flatMap(s=>s.administrations);
       expect(members.some(m=>m.amounts?.some(a=>a.quantity?.value!==undefined||a.rateRatio!==undefined||a.rateQuantity!==undefined))).toBe(false);
       expect(nextDueDoses(wire,q)).toEqual([]);
