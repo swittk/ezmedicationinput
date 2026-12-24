@@ -51,8 +51,8 @@ for(const m of COURSE_INITIAL_MODIFIERS){initialForms.push([m]);for(const a of E
 const initialModifier=originalTimeWord<{},Source,readonly string[]>("bound.initial-modifier",{},
  lexicalVocabulary(initialForms,r=>r,tokenText<Token>("canonical","lower")),{},(_r,s)=>s).port;
 const initialHead=boundedPort<{},Source>("bound.initial-course-operator",{});
-const followingCourseCue=boundedPort<{},undefined>("bound.following-local-complement",{});
-const initialRightEdge=clinicalSourceRegion.withEnds(followingCourseCue,punctuationPort,lexicalMeasuredHead).suffix;
+const followingTransition=boundedPort<{},undefined>("bound.following-real-transition",{});
+const initialRightEdge=clinicalSourceRegion.withEnds(followingTransition,indicationOperator,punctuationPort,lexicalMeasuredHead).suffix;
 
 const headSource=originalTimeWord<{mode:Mode},Source,Header>("bound.original-operator",{mode:modes},
  lexicalVocabulary<Header,Token>(words,r=>r.words,tokenText<Token>("canonical","lower")),{mode:lexRead("row","mode")},(_row,s)=>s).port;
@@ -142,9 +142,7 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
   // A first-course extent closes at its actual end or at an original then
   // transition. An open complement "of the month"/"after surgery" cannot
   // become an order-relative treatment duration merely by dropping its anchor.
-  deriveUnary({id:"bound.following-sequence-boundary",input:connectivePort,out:followingCourseCue,requires:[is(slot(connectivePort,"kind"),"then")],
-   assign:{},selectedInputs:"none",realize:()=>undefined}),
-  deriveUnary({id:"bound.following-indication-boundary",input:indicationOperator,out:followingCourseCue,
+  deriveUnary({id:"bound.following-sequence-boundary",input:connectivePort,out:followingTransition,requires:[is(slot(connectivePort,"kind"),"then")],
    assign:{},selectedInputs:"none",realize:()=>undefined}),
   deriveBinary({id:"bound.initial-course-governor",left:header,right:initialModifier,out:initialHead,leftRequires:[is(slot(header,"mode"),"for")],
    assign:{},selectedInputs:"both",realize:(_f,h,m)=>through(h.value,m.value)}),
