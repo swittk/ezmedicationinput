@@ -1,3 +1,4 @@
+import {measurementComparisonSuffix} from "../../../measurement-wording";
 import {measurementComparisons,measurementUnitForms,type Measurement} from "../../../comparison-vocabulary";
 import {registeredMeasurementNames,type MedicationConditionLexicalFeatures} from "../../../medication-condition";
 import {hasStockObservationSyntax} from "../../../advice-locale-adapter";
@@ -39,7 +40,7 @@ const spelling=literalSpelling({text:["surface"],mode:{field:["mode"]},caseFold:
 export function measuredReading(name:string,first:Source,threshold:Threshold):ClinicalPredicate{
  const {value,unit,operation}=threshold,s=quantityExtent(first,threshold.source.last,"finding.comparison");
  const condition:Measurement={kind:"measurement",name,operation,value,...(unit?{unit}:{}),text:s.text};
- return {condition,input:s.input,text:s.text,range:s.range,argument:{role:AdviceArgumentRole.Condition,text:s.text,span:s.range,measurement:condition}};
+ return {condition,input:s.input,text:s.text,range:s.range,argument:{role:AdviceArgumentRole.Condition,text:s.text,normalized:name+measurementComparisonSuffix(condition),span:s.range,measurement:condition}};
 }
 export function measuredPredicates(features:MedicationConditionLexicalFeatures,locale:string):GrammarFamily {
  if(!hasStockObservationSyntax(features))return {lexicalPorts:[],phraseRules:[]};

@@ -1,0 +1,41 @@
+import {expect,it} from "vitest";
+import {parseSig,formatSig,toFhirR5Dosages,importCanonicalCourse,nextDueDosesDetailed,calculateTotalUnits,
+ evaluateMedicationCondition,type MedicationCondition,FhirPeriodUnit} from "../../src";
+
+type CanonicalDosageCourse=ReturnType<typeof importCanonicalCourse>;
+const start="2027-01-04T00:00:00Z",query={from:start,orderedAt:start,timeZone:"UTC",limit:2,durationValue:2,durationUnit:FhirPeriodUnit.Day};
+function wires(source:string,locale?:string){const x=parseSig(source,{locale});
+ return [x.meta.canonical.course!,x.fhir,x.fhirNext,toFhirR5Dosages(x.fhir,x.course)].map(w=>importCanonicalCourse(JSON.parse(JSON.stringify(w))));}
+function all(source:string,check:(course:CanonicalDosageCourse)=>void){for(const original of wires(source)){
+ check(original);for(const locale of ["en","th"])for(const reopened of wires(formatSig(original,"long",{locale,realizationMode:"normalized"}),locale))check(reopened);
+}}
+const due=(c:CanonicalDosageCourse,sbp:number)=>nextDueDosesDetailed(c,{...query,evaluateCondition:(p:MedicationCondition)=>evaluateMedicationCondition(p,{sbp})});
+it("preserves optionality and its own scalar threshold without making the dose obligatory",()=>{
+ all("If SBP greater than or equal to 160 mmHg you may take 1 tablet at noon.",course=>{
+  const rows=course.stages.flatMap(s=>s.administrations),r=rows.find(r=>r.amounts?.length)!;
+  expect(r.predicate).toMatchObject({kind:"measurement",name:"sbp",operation:"ge",value:160,unit:"mmHg"});
+  expect(r.asNeeded).toBe(true);expect(r.amounts![0].quantity?.value).toBe(1);
+  expect(r.syntax?.instructionGraph?.actions.some(f=>f.predicate.lemma==="take"&&f.modality==="may")).toBe(true);
+  expect(due(course,159)).toHaveLength(0);expect(due(course,160).map(v=>[v.time.slice(11,16),v.asNeeded])).toEqual([["12:00",true],["12:00",true]]);
+ });
+});
+it.each([true,false])("retains an original quantity-free modal with local Time, without borrowing its independent prescription: %s",first=>{
+ const a="If SBP greater than or equal to 160 mmHg you may take before dinner twice daily",b="Take 2 capsules at 08:00";
+ all((first?a+". "+b:b+". "+a)+".",course=>{
+  const rows=course.stages.flatMap(s=>s.administrations),rx=rows.find(r=>r.amounts?.length)!;
+  expect(rx.asNeeded).not.toBe(true);expect(rx.predicate).toBeUndefined();
+  const graph=rows.map(r=>r.syntax?.instructionGraph).find(g=>g?.actions.some(f=>f.modality==="may"))!;
+  const edge=graph.relations?.find(e=>e.kind==="if"&&e.condition&&"measurement" in e.condition)!;
+  expect(edge.condition).toMatchObject({measurement:{kind:"measurement",name:"sbp",operation:"ge",value:160,unit:"mmHg"}});
+  expect(graph.actions[edge.toActionIndex!]).toMatchObject({modality:"may",predicate:{lemma:"take"},args:expect.arrayContaining([
+   expect.objectContaining({role:"time",normalized:"CV",relation:"before"}),expect.objectContaining({role:"time",normalized:"BID"})])});
+  for(const sbp of [100,200]){expect(due(course,sbp).map(v=>[v.time.slice(11,16),v.asNeeded])).toEqual([["08:00",false],["08:00",false]]);
+   expect(calculateTotalUnits({...query,dosage:course,evaluateCondition:p=>evaluateMedicationCondition(p,{sbp})}).totalUnits).toBe(4);}
+ });
+});
+it("does not fabricate a prescription from a modal without its own finite head or a missing condition",()=>{
+ for(const source of ["May 3 tablets.","If blorz may take 3 tablets."]){
+  expect(parseSig(source).meta.leftoverText).toBeTruthy();
+  for(const c of wires(source))expect(c.stages.flatMap(s=>s.administrations).some(r=>r.amounts?.length)).toBe(false);
+ }
+});

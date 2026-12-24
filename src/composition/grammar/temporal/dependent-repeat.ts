@@ -1,6 +1,6 @@
 import {completedIndication} from "../indication";
 import {localIndicationArgument,type Indication} from "../indication/meaning";
-import {possibility,type Possibility} from "../directive-scope/possibility";
+import {possibility,qualifiedHead,type Possibility} from "../directive-scope/possibility";
 import {fixedIntervalMinutes} from "../../../timing-period";
 import {guardPort} from "../directive-scope/condition";
 import {selectedInstructionCondition} from "../directive-scope/publication";
@@ -55,10 +55,7 @@ const need={tail:oneOf("single","nonpositive","point")};
 const localDemand=boundedPort<Obligation,FollowUp>("repeat.local-recurrence",need);
 const demand=boundedPort<Obligation,FollowUp>("repeat.requires-original-administration",need);
 function qualifyPossibility(op:Possibility,v:FollowUp):FollowUp{
- const h=v.head,range={start:op.source.range.start,end:h.source.range.end};
- const source={...h.source,first:op.source.first,range,text:h.source.input.slice(range.start,range.end)};
- const frame=preserveSelectedActionOrigin(h.frame,{...h.frame,span:{start:range.start,end:h.frame.span.end},force:op.force??h.frame.force,modality:op.modality});
- return {...v,head:{...h,source,frame,directive:{...h.directive,frame}}};
+ return {...v,head:qualifiedHead(op,v.head)};
 }
 const limited=boundedPort<{},TimeValue>("repeat.elapsed-review",{});
 function retained(m:CompositionMember|undefined,h:RepeatHead,t:TimeValue,marker:Transition):CompositionMember{

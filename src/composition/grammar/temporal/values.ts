@@ -1,3 +1,5 @@
+import {eventTimingNominalFacts} from "../../../event-timing-expression";
+import {EN_EVENT_POSITION_TERMS,TH_EVENT_POSITION_TERMS} from "../../../locales/event-terms";
 import {cadenceTimeArgument} from "../../../hpsg/cadence-argument";
 import {compatibleDomains,timeDomain} from "./domain";
 import type { HpsgScheduleFeature } from "../../../hpsg/signature";
@@ -17,7 +19,16 @@ export interface TimeDaughter { readonly value:HpsgScheduleFeature; readonly sou
  * recurrence, not a point Event. Construct the same typed argument used for
  * lexical and composed cadences without reading the patient's text again. */
 export function selectedLocalTimeArgument(d:TimeDaughter):AdviceArgument{
- const a=d.argument;
+ const a=d.argument,when=d.value.when;
+ // These registered event codes encode the complete governed position
+ // (e.g. ACV = before dinner), not the nominal that follows “before”.
+ // Leave quantities, offsets, ranges and caller-supplied wording alone.
+ if(when?.length===1&&a.normalized===when[0]&&a.relation&&!a.quantity&&!a.authoredPhrase&&!a.i18n&&
+    d.value.offset===undefined&&d.value.offsetMin===undefined&&d.value.offsetMax===undefined){
+  const en=EN_EVENT_POSITION_TERMS[when[0]],th=TH_EVENT_POSITION_TERMS[when[0]];
+  const nominal=eventTimingNominalFacts(when[0]);
+  if(en&&th)return {...a,normalized:nominal.relation===a.relation?nominal.nominalEvent:a.normalized,authoredPhrase:true,i18n:{en,th}};
+ }
  return timeSlots(d.value)===TimeSlot.Cadence&&!a.relation&&!a.quantity&&!a.normalized
    ?cadenceTimeArgument(d.value,d.sourceRange,a.text):a;
 }

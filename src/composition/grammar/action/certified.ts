@@ -68,9 +68,9 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
     // "qualified" is the program's reference restriction: a selected
     // physical flow is a legitimate positive prescription, but is not the
     // per-administration Amount which an unqualified successor may inherit.
-    ...(["ordinary","rate"] as const).map(basis=>deriveUnary({id:basis==="ordinary"?"action.complete-measured":"action.complete-flow",input:actionSlots,out:measuredMemberPort,
-      requires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),(basis==="rate"?is(slot(actionSlots,"basis"),"rate"):isOneOf(slot(actionSlots,"basis"),"ordinary","allocated"))],
-      assign:{...copyAddress(fromLeft),basis:fromLeft("basis"),singularImmediate:fromLeft("singularImmediate"),kind:literal("measured"),qualified:basis==="rate"?literal(true):fromLeft("selectedIndication"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
+    ...(["ordinary","possible","rate"] as const).map(basis=>deriveUnary({id:basis==="ordinary"?"action.complete-measured":basis==="rate"?"action.complete-flow":"action.complete-optional-measured",input:actionSlots,out:measuredMemberPort,
+      requires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),...(basis==="rate"?[is(slot(actionSlots,"basis"),"rate")]:[isOneOf(slot(actionSlots,"basis"),"ordinary","allocated"),is(slot(actionSlots,"possible"),basis==="possible")])],
+      assign:{...copyAddress(fromLeft),basis:fromLeft("basis"),singularImmediate:fromLeft("singularImmediate"),kind:literal("measured"),qualified:basis==="ordinary"?fromLeft("selectedIndication"):literal(true),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
       selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}))
   ]
 };}

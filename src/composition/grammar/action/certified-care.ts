@@ -13,7 +13,7 @@ export const originalCareMember=boundedPort<{owner:object},CompositionMember>("a
 const undosed=[is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"namedMedication"),false)];
 export const certifiedCareRules=[
  deriveUnary({id:"action.complete-nondosing-material-direction",input:actionSlots,out:originalCareMember,requires:[...undosed,is(slot(actionSlots,"explicitRoute"),false),isOneOf(slot(actionSlots,"material"),"dietary","accompaniment")],
-  assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_f,h)=>publishActionMember(h.value,"material-instruction")}),
+  assign:{owner:fromLeft("owner")},selectedInputs:"left",realize:(_f,h)=>publishActionMember(h.value,"instruction-only")}),
  ...(["care","requires-local-complement"] as const).map(kind=>deriveUnary({
   id:"action.complete-care/"+kind,input:actionSlots,out:originalCareMember,
   requires:[...undosed,is(slot(actionSlots,"guard"),kind),

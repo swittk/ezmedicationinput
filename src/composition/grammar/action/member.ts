@@ -16,11 +16,11 @@ export function asActionMember(a:ClinicalAction):CompositionMember|undefined{
     if (a.frame.polarity || a.frame.modality || a.withholding && !a.withholding.requiresNegation || a.directive.activityForm === "nonfinite") return;
     return publishActionMember(a);
 }
-export function publishActionMember(a:ClinicalAction,reading?:"material-instruction"|"unmeasured-medication"):CompositionMember {
+export function publishActionMember(a:ClinicalAction,reading?:"instruction-only"|"unmeasured-medication"):CompositionMember {
     const carried=a.carrier?.synsem;
     const frames=[a.frame];
     const valence: HpsgSynsem["valence"] = { ...carried?.valence,instructionOnlyActions:undefined,instructionActions:frames, instructionDirectives: [a.directive] };
-    if (reading==="material-instruction"||reading!=="unmeasured-medication"&&selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
+    if (reading==="instruction-only"||reading!=="unmeasured-medication"&&selectedQuantityFreeCare(a)) valence.instructionOnlyActions = valence.instructionActions;
 
     // On selected nondispensing care, Manner is already an argument of the
     // original instruction. An extra standalone Manner would erase its
@@ -34,10 +34,15 @@ export function publishActionMember(a:ClinicalAction,reading?:"material-instruct
       if(!valence.instructionOnlyActions)valence.instructions=[...valence.instructions??[],instruction];
       else if(instruction.coding)valence.instructions=[...valence.instructions??[],{...instruction,frames,text:a.frame.sourceText}];
     }
+    // Permission to take a known dose is not a mandatory administration.
+    // A separately selected indication below refines the same permission;
+    // an unquantified instruction gets no medication PRN or supply.
+    if(a.amount && a.head?.permission && !valence.instructionOnlyActions)
+      valence.prn={enabled:true,sourceRange:a.head.permission.range};
     if (a.repeatAmount) valence.instructionAmounts = [{dose:a.repeatAmount.amount}];
     const head: HpsgSynsem["head"] = {...carried?.head};
-    if (a.method && reading!=="material-instruction") head.method = a.method;
-    if (a.route && reading!=="material-instruction") head.route = a.route;
+    if (a.method && reading!=="instruction-only") head.method = a.method;
+    if (a.route && reading!=="instruction-only") head.route = a.route;
     if (a.amount && a.attachmentClass === "administration" && !a.amount.actionBinding?.preparation) head.dose = a.amount;
     // A nondispensing instruction with no administration head already owns
     // its original Site argument. Publishing that same Site as an independent
