@@ -377,8 +377,10 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  function solveWidths(p:P,f:Filters):number{
    const states=new Map<number,WidthState>(),users=new Map<number,Set<number>>(),todo:[P,Filters][]=[[p,f]];
    while(todo.length){const [q,c]=todo.pop()!,tag=filterId(q,c);if(states.has(tag)||widths.has(tag))continue;
-     const rank=unionRanks.get(q),state:WidthState={tag,cap:coverWidth(q),own:lex.has(q)?input!.reads(q,c).width:0,rank:rank??1,terms:[]};states.set(tag,state);
-     if(state.cap)for(const {r,ds:deps} of arrivals(q,rank===undefined?c:empty)){if(rank!==undefined&&disjointUnions.has(r))continue;
+     // A filter on the combined result is not a filter on each disjoint seed.
+     const rank=unionRanks.get(q),seedFilter=rank===undefined?c:empty;
+     const state:WidthState={tag,cap:coverWidth(q),own:lex.has(q)?input!.reads(q,seedFilter).width:0,rank:rank??1,terms:[]};states.set(tag,state);
+     if(state.cap)for(const {r,ds:deps} of arrivals(q,seedFilter)){if(rank!==undefined&&disjointUnions.has(r))continue;
        state.terms.push(deps.map(([kid,cond])=>{const id=filterId(kid,cond);let of=users.get(id);if(!of)users.set(id,of=new Set());of.add(tag);todo.push([kid,cond]);return id;}));}}
    const value=new Map<number,number>(),at=(id:number)=>value.get(id)??(widths.get(id) as number|undefined)??0;
    const work=new Set(states.keys());
@@ -688,7 +690,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      {let masks:Capacity=0;for(let i=0;i<u;i++)masks=cap.add(product([masks,2]),1);geometry=cap.min(geometry,product([w,masks]));}
    let n:Capacity|null=0;
    if(lex.has(p)){
-     if(input){const a=input.reads(p,f);n=start?a.start:a.end;}else if(isVocabulary(shape?.lexical))n=start?shape.lexical.perStart:shape.lexical.perEnd;
+     if(input){const a=input.reads(p,u?empty:f);n=start?a.start:a.end;}else if(isVocabulary(shape?.lexical))n=start?shape.lexical.perStart:shape.lexical.perEnd;
      else if(shape?.lexical==="unit"){
        const fs:number[]=[];for(const k of axes){const d=shape.layout[k];if(d.kind==="token")continue;
          if(d.kind!=="finite"){n=null;break;}fs.push(d.values.length);}
