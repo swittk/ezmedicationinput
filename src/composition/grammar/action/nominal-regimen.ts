@@ -6,7 +6,7 @@ import {medicationPresentationUnits} from "../../../unit-lexicon";
 import {overtCommandRegion} from "../coordination/overt-command";
 import {otherDays,relativeDayArm,outstandingDayRef,partition,type Arm,type Remaining} from "../coordination/weekday-contrast";
 import {bindBareCourse} from "../temporal/bare-course";
-import {formOnset} from "./form-obligation";
+import {formConnection,formOnset,type FormConnection} from "./form-obligation";
 import {AdviceArgumentRole,FhirPeriodUnit} from "../../../types";
 import {selectedFormUnit} from "../quantity/unit";
 import {anatomicalPhrase} from "../anatomy/certified-nominal";
@@ -45,8 +45,8 @@ const physical=[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"visit
 // with a visit can own an explicit non-route Site (e.g. hair); that Site,
 // like a course duration alone, cannot turn an arbitrary count into medicine.
 export type Noun={amount:LocalNominal;accompaniment?:GovernedSubstance;relativeDay?:Remaining;ellipsis?:{marker:ControlMarker;start:number};place?:Place;time?:TimeValue;need?:Indication};
-type Slots=Occupancy&{accompaniment:boolean;relative:boolean;need:boolean;fringe:boolean;formUnit:string|null;ocularPermit:boolean;form:"prescribed"|"route-only"|"unfilled";conjunctive:boolean;place:"none"|"target"|"route";siteIdentity:string|null;timeAuthority:"open-action"|"external-member";singularImmediate:boolean};
-const slots={...roleLayout,accompaniment:flag,relative:flag,need:flag,fringe:flag,formUnit:selectedFormUnit,ocularPermit:flag,form:oneOf("prescribed","route-only","unfilled"),conjunctive:flag,place:oneOf("none","target","route"),siteIdentity,timeAuthority:oneOf("open-action","external-member"),singularImmediate:flag};
+type Slots=Occupancy&{accompaniment:boolean;relative:boolean;need:boolean;fringe:boolean;formUnit:string|null;ocularPermit:boolean;form:"prescribed"|"route-only"|FormConnection;place:"none"|"target"|"route";siteIdentity:string|null;timeAuthority:"open-action"|"external-member";singularImmediate:boolean};
+const slots={...roleLayout,accompaniment:flag,relative:flag,need:flag,fringe:flag,formUnit:selectedFormUnit,ocularPermit:flag,form:oneOf("prescribed","route-only","and","or","then"),place:oneOf("none","target","route"),siteIdentity,timeAuthority:oneOf("open-action","external-member"),singularImmediate:flag};
 export const nominal=boundedPort<Slots,Noun>("action.open-prescription-nominal",slots);
 /** Both daughters of an unmarked measured series must independently own
  * their actual stated amount and visit position; neither a bare amount
@@ -54,15 +54,16 @@ export const nominal=boundedPort<Slots,Noun>("action.open-prescription-nominal",
  * publish the same grammatical role without inventing a governing verb. */
 export const positionedAmount=boundedPort<{},CompositionMember>("coordinate.independently-positioned-amount",{});
 
-const forward=(f:typeof fromLeft)=>({...roleEquations(f),accompaniment:f("accompaniment"),relative:f("relative"),need:f("need"),fringe:f("fringe"),formUnit:f("formUnit"),ocularPermit:f("ocularPermit"),form:f("form"),conjunctive:f("conjunctive"),place:f("place"),siteIdentity:f("siteIdentity"),timeAuthority:f("timeAuthority"),singularImmediate:f("singularImmediate")});
+const forward=(f:typeof fromLeft)=>({...roleEquations(f),accompaniment:f("accompaniment"),relative:f("relative"),need:f("need"),fringe:f("fringe"),formUnit:f("formUnit"),ocularPermit:f("ocularPermit"),form:f("form"),place:f("place"),siteIdentity:f("siteIdentity"),timeAuthority:f("timeAuthority"),singularImmediate:f("singularImmediate")});
 const nounStart={...roleEquations(()=>literal(false)),accompaniment:literal(false),relative:literal(false),need:literal(false),fringe:literal(false),place:literal("none"),siteIdentity:literal(null),timeAuthority:literal("external-member"),singularImmediate:literal(false)};
-const quantityRole=(id:string,requires:typeof physical,form:"prescribed"|"route-only")=>deriveUnary({id:"quantity.prescription-nominal/"+id,input:bareMeasure,out:nominal,requires:[...physical,...requires],assign:{...nounStart,formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),form:literal(form),conjunctive:literal(false)},selectedInputs:"left",realize:(_f,n)=>({amount:n.value})});
+const quantityRole=(id:string,requires:typeof physical,form:"prescribed"|"route-only")=>deriveUnary({id:"quantity.prescription-nominal/"+id,input:bareMeasure,out:nominal,requires:[...physical,...requires],assign:{...nounStart,formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),form:literal(form)},selectedInputs:"left",realize:(_f,n)=>({amount:n.value})});
 /** This is an unfilled NP, not an administration. Only the coordination
- * relation can supply its missing form from its immediately preceding
+ * or phase relation can supply its missing form from its immediately preceding
  * actual physical prescription. Its own magnitude and modifiers survive. */
-export const requiresDoseForm=boundedPort<{conjunctive:boolean},Noun>("action.scheduled-quantity-requiring-form",{conjunctive:flag});
+export const completedFormDonor=boundedPort<{},CompositionMember>("coordinate.original-unit-bearing-prescription",{});
+export const requiresDoseForm=boundedPort<{connection:FormConnection},Noun>("action.scheduled-quantity-requiring-form",{connection:formConnection});
 const openDoseForm=deriveUnary({id:"quantity.open-prescription-form",input:formOnset,out:nominal,
- assign:{...nounStart,formUnit:literal(null),ocularPermit:literal(false),form:literal("unfilled"),conjunctive:fromLeft("conjunctive")},selectedInputs:"left",
+ assign:{...nounStart,formUnit:literal(null),ocularPermit:literal(false),form:fromLeft("connection")},selectedInputs:"left",
  realize:(_f,q)=>{const {marker,n,start}=q.value,{source,value,range}=n,dose={value,range};return {ellipsis:{marker,start},amount:{source,dose,argument:{role:AdviceArgumentRole.Amount,span:source.range,text:source.text,quantity:dose}}};}});
 const ocular={left:{ocularPermit:false},right:{ocularPermit:false}} as const;
 // Both directions fill the same original slot and use the same completed
@@ -121,12 +122,12 @@ export const nominalRegimens=[
   requires:[is(slot(nominal,"form"),"prescribed"),is(slot(nominal,"relative"),false),emptyNeed,is(slot(nominal,"position"),true)],
   assign:{},selectedInputs:"left",realize:(_f,n)=>publish(n.value)}),
  deriveBinary({id:"calendar.prescription-needing-other-days",left:nominal,right:otherDays,out:nominal,
-  leftRequires:[isOneOf(slot(nominal,"form"),"prescribed","unfilled"),is(slot(nominal,"relative"),false),is(slot(nominal,"calendar"),false)],
+  leftRequires:[isOneOf(slot(nominal,"form"),"prescribed","and"),is(slot(nominal,"relative"),false),is(slot(nominal,"calendar"),false)],
   assign:{...forward(fromLeft),relative:literal(true)},selectedInputs:"both",realize:(_f,n,r)=>({...n.value,relativeDay:{kind:"remainder" as const,ref:r.value,tokens:{start:r.start,end:r.end}}})}),
  // Other independently licensed adjuncts can fill before or after the
  // reference. Conflicting positive calendars do not discharge that noun.
  ...(["prescribed","unfilled"] as const).map(form=>deriveUnary({id:"calendar.pending-reference/"+form,input:nominal,out:outstandingDayRef,
-  requires:[is(slot(nominal,"relative"),true),is(slot(nominal,"form"),form),emptyNeed,is(slot(nominal,"calendar"),false),...(form==="unfilled"?[is(slot(nominal,"conjunctive"),true)]:[])],
+  requires:[is(slot(nominal,"relative"),true),is(slot(nominal,"form"),form==="unfilled"?"and":form),emptyNeed,is(slot(nominal,"calendar"),false)],
   assign:{needsForm:literal(form==="unfilled"),introduced:literal(false)},selectedInputs:"left",realize:(_f,n)=>arm(n,form,n.value.relativeDay!)})),
  // A further named prescription is an antecedent only as a daughter of
  // this same genuinely conjunctive, open weekday partition. Its local
@@ -134,14 +135,14 @@ export const nominalRegimens=[
  ...partitionFormValences.map(([form,elided])=>deriveBinary({
   id:"calendar.named-prescription-in-partition/"+form+(elided?"/form-donor":""),
   left:nominal,right:partition,out:relativeDayArm,fromRegion:overtCommandRegion.suffix,
-  leftRequires:[is(slot(nominal,"form"),form),is(slot(nominal,"relative"),false),emptyNeed,is(slot(nominal,"calendar"),false),is(slot(nominal,"exclusion"),false),
-   ...(form==="unfilled"?[is(slot(nominal,"conjunctive"),true)]:elided?[isOneOf(slot(nominal,"formUnit"),...medicationPresentationUnits),is(slot(nominal,"place"),"none")]:[])],
+  leftRequires:[is(slot(nominal,"form"),form==="unfilled"?"and":form),is(slot(nominal,"relative"),false),emptyNeed,is(slot(nominal,"calendar"),false),is(slot(nominal,"exclusion"),false),
+   ...(elided?[isOneOf(slot(nominal,"formUnit"),...medicationPresentationUnits),is(slot(nominal,"place"),"none")]:[])],
   rightRequires:elided===undefined?[]:[is(slot(partition,"needsForm"),elided)],excludes:{left:{cadence:true},right:{cadence:true}},
   assign:{needsForm:literal(form==="unfilled")},selectedInputs:"both",realize:(_f,n,r)=>arm(n,form,{kind:"named",rest:r.value})})),
 
  ...originalFactors,
  deriveUnary({id:"quantity.counted-unitless-route",input:countedScalar,out:nominal,weight:-1,requires:[present(slot(countedScalar,"route"))],
-  assign:{...nounStart,fringe:literal(true),place:literal("route"),cadence:literal(true),timeAuthority:literal("open-action"),form:literal("prescribed"),conjunctive:literal(false),formUnit:literal(null),ocularPermit:literal(false)},selectedInputs:"left",
+  assign:{...nounStart,fringe:literal(true),place:literal("route"),cadence:literal(true),timeAuthority:literal("open-action"),form:literal("prescribed"),formUnit:literal(null),ocularPermit:literal(false)},selectedInputs:"left",
   realize:(_f,n)=>({amount:n.value.amount,place:n.value.place!,time:n.value.time})}),
  openDoseForm,quantityRole("presentation",[is(slot(bareMeasure,"presentation"),true)],"prescribed"),
  quantityRole("physical",[is(slot(bareMeasure,"presentation"),false),isOneOf(slot(bareMeasure,"dimension"),"mass","volume","biologic-activity","weight-adjusted-active")],"prescribed"),
@@ -180,8 +181,15 @@ export const nominalRegimens=[
   assign:preservedNeed(fromRight),selectedInputs:"both",realize:(_f,r,n)=>({...n.value,need:r.value})}),
  ...([false,true] as const).map(timed=>deriveUnary({id:"action.routed-measured-nominal"+(timed?"/timed":""),input:nominal,out:primaryMeasured,requires:[is(slot(nominal,"relative"),false),isOneOf(slot(nominal,"form"),"prescribed","route-only"),is(slot(nominal,"place"),"route"),is(slot(nominal,"timeAuthority"),timed?"open-action":"external-member")],
   assign:{...assign,prescribedUnit:fromLeft("formUnit"),prescribedSite:fromLeft("siteIdentity"),singularImmediate:fromLeft("singularImmediate"),timeAuthority:literal(timed?"open-action":"nominal-choice")},selectedInputs:"left",realize:(_f,n)=>publish(n.value)})),
+ // Only original prescription nouns with a registered discrete form and
+ // their own visit can supply an elided unit. A measure or limit alone,
+ // a named drug, or an anatomy-specific amount is not that antecedent.
+ ...visitBases.map(role=>deriveUnary({id:"quantity.original-visit-form/"+role,input:nominal,out:completedFormDonor,
+  fromRegion:overtCommandRegion.withEnds(formOnset).suffix,
+  requires:[is(slot(nominal,"relative"),false),is(slot(nominal,"form"),"prescribed"),emptyNeed,is(slot(nominal,"place"),"none"),isOneOf(slot(nominal,"formUnit"),...medicationPresentationUnits),...hasVisit(role)],
+  assign:{},selectedInputs:"left",realize:(_f,n)=>publish(n.value)})),
  ...visitBases.map(role=>deriveUnary({id:"action.scheduled-open-form/"+role,input:nominal,out:requiresDoseForm,
-  requires:[is(slot(nominal,"relative"),false),is(slot(nominal,"form"),"unfilled"),emptyNeed,is(slot(nominal,"place"),"none"),...hasVisit(role)],assign:{conjunctive:fromLeft("conjunctive")},selectedInputs:"left",realize:(_f,n)=>n.value})),
+  requires:[is(slot(nominal,"relative"),false),isOneOf(slot(nominal,"form"),"and","or","then"),emptyNeed,is(slot(nominal,"place"),"none"),...hasVisit(role)],assign:{connection:fromLeft("form")},selectedInputs:"left",realize:(_f,n)=>n.value})),
  // An adjacent, originally governed ceiling is an eligibility witness, not an
  // event. Prefer the complete upper bound to two unrelated attachments
  // (a whole-course count and a standing cadence); no preference changes
@@ -193,6 +201,6 @@ export const nominalRegimens=[
  * Use the original unit providers of this configured quantity vocabulary. */
 export function numericPrescriptionFactors(unlessFollowedBy:readonly Port<any,any>[]){return deriveBinary({id:"quantity.numeric-dose-times-frequency",unlessFollowedBy,left:timesFactor,right:numericDailyFactor,out:nominal,
   rightRequires:[is(slot(numericDailyFactor,"precision"),"point"),is(slot(numericDailyFactor,"positive"),true),is(slot(numericDailyFactor,"integral"),"yes")],
-  assign:{...nounStart,cadence:literal(true),fringe:literal(true),timeAuthority:literal("open-action"),form:literal("prescribed"),conjunctive:literal(false),formUnit:literal(null),ocularPermit:literal(false)},selectedInputs:"both",
+  assign:{...nounStart,cadence:literal(true),fringe:literal(true),timeAuthority:literal("open-action"),form:literal("prescribed"),formUnit:literal(null),ocularPermit:literal(false)},selectedInputs:"both",
   realize:(_f,p,c)=>{const {n,sign}=p.value,count=c.value,schedule={frequency:count.value!,period:1,periodUnit:FhirPeriodUnit.Day};
    return {amount:statedScalar(n),time:{schedule,slots:TimeSlot.Cadence,origins:[sign.first,count.source.last],range:{start:sign.range.start,end:count.source.range.end}}};}});}

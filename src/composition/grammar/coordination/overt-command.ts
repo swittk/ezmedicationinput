@@ -1,4 +1,5 @@
-import {boundedPort,deriveUnary,deriveBinary,slot} from "../../bounded";
+import {boundedPort,deriveUnary,deriveBinary,fromLeft,oneOf,slot} from "../../bounded";
+import type {ControlMarker} from "../../domain";
 import {is,isOneOf} from "../../kernel";
 import {lexicalMeasuredHead} from "../action/certified-ports";
 import {connectivePort,originalSuccessor} from "../program/markers";
@@ -13,9 +14,10 @@ export const overtNextMedication=deriveBinary({id:"coordinate.overt-medication-b
 // Both a bare original sequence opener and its punctuated spelling delimit
 // the preceding constituent. They neither select a medication nor complete
 // the following clause. Postposed "afterwards" does not open a clause.
-const punctuatedSuccessor=boundedPort<{},undefined>("coordinate.punctuated-sequence-onset",{});
+export const punctuatedSuccessor=boundedPort<{punctuation:"comma"|"semicolon"|"sentence"},ControlMarker>("coordinate.punctuated-sequence-onset",{punctuation:oneOf("comma","semicolon","sentence")});
 export const punctuatedSequenceBoundary=deriveBinary({id:"connective.punctuated-sequence-onset",left:punctuationPort,right:originalSuccessor,out:punctuatedSuccessor,
- leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma","sentence")],assign:{},selectedInputs:"none",realize:()=>undefined});
+ leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma","sentence")],assign:{punctuation:fromLeft("kind")},selectedInputs:"both",
+ realize:(_f,p,c)=>({...c.value,sourceRange:{start:p.value.sourceStart,end:c.value.sourceRange.end},key:[p.value,c.value]})});
 // A local directive can finish immediately before another overt finite
 // command. This is an exterior source witness only: a bare predicate cannot
 // complete the following instruction, nor donate its missing arguments.

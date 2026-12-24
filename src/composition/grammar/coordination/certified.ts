@@ -1,12 +1,13 @@
+import {selectedStep} from "../temporal/step-meaning";
 import {originalReferences,onwardHeading} from "../temporal/phase-reference";
 import {lateralObligation,lateralGroup} from "../anatomy/lateral-obligation";
 import {shareFinalCourse} from "./course-extent";
 import {actionSlots,completedOrdinaryAmount} from "../action/certified-ports";
 import {formOnset,originalFormOnsets,suppliesOriginalDoseForm} from "../action/form-obligation";
-import {requiresDoseForm,resolveNominalForm,positionedAmount} from "../action/nominal-regimen";
+import {completedFormDonor,requiresDoseForm,resolveNominalForm,positionedAmount} from "../action/nominal-regimen";
 import {publishActionMember} from "../action/member";
 import {localizedFamily} from "../../family";
-import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,fromLeft,fromRight,literal,finiteMeet,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,fromLeft,fromRight,literal,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,isOneOf,requiresComplement} from "../../kernel";
 import {clinicalSourceRegion} from "../program/source-region";
 import {firstPair,pair,physicalEnclosures} from "./enclosures";
@@ -66,6 +67,8 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
   deriveUnary({id:"coordinate.independent-visit-operand",input:positionedAmount,out:operand,
    assign:{allMeasured:literal(true),next:literal("position")},selectedInputs:"left",realize:(_f,m)=>base(selectedMember(m))}),
   deriveUnary({id:"coordinate.resolved-lateral-group",input:lateralGroup,out:joined,fromRegion:region.prefix,assign:{needsChoice:literal(false),allMeasured:literal(true),next:literal("none")},selectedInputs:"left",realize:(_f,l)=>l.value}),
+  deriveUnary({id:"coordinate.original-nominal-form",input:completedFormDonor,out:operand,fromRegion:beforeForm,
+   assign:{allMeasured:literal(true),next:literal("form")},selectedInputs:"left",realize:(_f,m)=>({expr:selectedMember(m),unitDonor:m.value})}),
   deriveUnary({id:"coordinate.original-dosage-form",input:actionSlots,out:operand,fromRegion:beforeForm,
    requires:suppliesOriginalDoseForm,
    assign:{allMeasured:literal(true),next:literal("form")},selectedInputs:"left",realize:(_f,a)=>{const m=publishActionMember(a.value);return {expr:selectedMember({value:m,start:a.start,end:a.end}),unitDonor:m};}}),
@@ -103,10 +106,19 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
   // Method/Route and discrete form, never its dose, schedule or indication.
   deriveUnary({id:"coordinate.continuing-original-form",input:opened,out:continuingForm,...ongoing,requires:[is(slot(opened,"next"),"form")],
    assign:{needsChoice:inherited,allMeasured:carryRole},selectedInputs:"left",realize:(_f,l)=>l.value}),
-  deriveBinary({id:"coordinate.resolve-dose-form",left:continuingForm,right:requiresDoseForm,out:joined,...scope,
-   excludes:{left:{allMeasured:false},right:{conjunctive:true}},assign:{needsChoice:finiteMeet("needsChoice","conjunctive",false,true),allMeasured:carryRole,next:literal("form")},selectedInputs:"both",realize:(_f,l,r)=>{
+  ...(["and","or"] as const).map(op=>deriveBinary({id:"coordinate.resolve-dose-form"+(op==="or"?"/or":""),left:continuingForm,right:requiresDoseForm,out:joined,...scope,
+   rightRequires:[is(slot(requiresDoseForm,"connection"),op)],leftRequires:op==="and"?[is(slot(continuingForm,"allMeasured"),true)]:[],
+   assign:{needsChoice:op==="and"?inherited:literal(false),allMeasured:carryRole,next:literal("form")},selectedInputs:"both",realize:(_f,l,r)=>{
     const left=l.value,unitDonor=left.unitDonor!,n=r.value,origin=n.ellipsis!,m=resolveNominalForm(n,unitDonor);
     return {...coordinateOperands(left,origin.marker,base(selectedMember({value:m,start:origin.start,end:r.end}))),unitDonor};
+   }})),
+  // A sequencer selects the same explicitly numbered, timed noun, but
+  // opens a new stage. A closed prior list has no unique original form.
+  deriveBinary({id:"phase.resolve-original-form",left:operand,right:requiresDoseForm,out:positiveLocalTerm,fromRegion:clinicalSourceRegion.through,
+   leftRequires:[is(slot(operand,"next"),"form")],rightRequires:[is(slot(requiresDoseForm,"connection"),"then")],
+   assign:{tail:literal("single")},selectedInputs:"both",realize:(_f,l,r)=>{
+    const n=r.value,origin=n.ellipsis!,m=resolveNominalForm(n,l.value.unitDonor!);
+    return selectedStep(materialize(l.value),selectedMember({value:m,start:origin.start,end:r.end}),origin.marker);
    }}),
   // Nondispensing care is a licensed positive alternative, not a missing
   // drug amount. An additive medication list cannot promote it or donate a dose.

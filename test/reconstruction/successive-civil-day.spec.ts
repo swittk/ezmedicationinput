@@ -61,3 +61,51 @@ it("limits the predecessor to the right-eye course, never the separately dosed l
   expect(due.filter(d=>d.time.slice(8,16)==="05T08:00"||d.time.slice(8,16)==="10T20:00")).toHaveLength(2);
  });
 });
+it.each([
+ ["Take 1 tablet at 22:00, then 2 at 06:00 the next morning","tab",true],
+ ["1 capsule at 22:00 then 2 at 06:00 the next morning","cap",false],
+ ["กิน 1 เม็ด เวลา 22:00 แล้ว 2 เวลา 06:00 ในวันถัดไป","tab",true]
+])("uses the preceding actual presentation, not its amount or time: %s",(s,unit,headed)=>{
+ views(String(s),(c,v)=>{
+  const ms=c.stages.flatMap(stage=>stage.administrations);
+  expect(ms.map(m=>[m.amounts[0]?.quantity?.value,m.amounts[0]?.quantity?.unit])).toEqual([[1,unit],[2,unit]]);
+  expect(ms.map(m=>!!m.method?.coding?.length)).toEqual([headed,headed]);
+  expect(visits(v)).toEqual([["05T22:00",1],["06T06:00",2]]);
+  expect(calculateTotalUnits({...q,dosage:v}).totalUnits).toBe(3);
+ });
+});
+it("preserves completion of an explicitly counted first course when the next quantity omits its form",()=>{
+ views("Take 1 tablet daily at 22:00 for 3 doses then 2 at 06:00 the next morning",(_c,v)=>{
+  expect(visits(v)).toEqual([["05T22:00",1],["06T22:00",1],["07T22:00",1],["08T06:00",2]]);
+  expect(calculateTotalUnits({...q,dosage:v}).totalUnits).toBe(5);
+ });
+});
+it("does not invent completion of an every-two-day regimen to activate the elided following dose",()=>{
+ views("Take 1 tablet every 2 days at 22:00 then 2 at 06:00 the next morning",(c,v)=>{
+  expect(c.stages[1].administrations[0].amounts[0]?.quantity).toMatchObject({value:2,unit:"tab"});
+  const d=visits(v);expect(d.length).toBeGreaterThan(1);expect(d.every(x=>x[1]===1)).toBe(true);
+ });
+});
+it("an independently stated formulation on the second visit is never overwritten",()=>{
+ views("Take 1 tablet at 22:00 then 2 capsules at 06:00 the next morning",(c,v)=>{
+  expect(c.stages.flatMap(s=>s.administrations).map(m=>m.amounts[0].quantity?.unit)).toEqual(["tab","cap"]);
+  expect(visits(v)).toEqual([["05T22:00",1],["06T06:00",2]]);expect(()=>calculateTotalUnits({...q,dosage:v})).toThrow();
+ });
+});
+it.each(["Take 1 tablet then 12 pm","Take 1 tablet then 5/10/2026 at 06:00","Mix 1 sachet then 2 at 06:00 the next morning",
+ "Hold 1 tablet then 2 at 06:00 the next morning","Take 1 tablet then 2 days","Take 1 tablet at 22:00. Then 2 at 06:00 the next morning",
+ "Take 1 tablet or 2 capsules at 22:00 then 3 at 06:00 the next morning"])(
+ "does not infer an administration across an unmatched or protected operand: %s",s=>{
+ const p=parseSig(s);
+ for(const v of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)]){
+  expect(importCanonicalCourse(v).stages.flatMap(s=>s.administrations).flatMap(m=>m.amounts??[]).map(a=>a?.quantity?.value).filter(x=>typeof x==="number"&&x>1)).toEqual([]);
+ }
+});
+it.each([true,false])("a separate fully measured noon prescription cannot lend its capsule to the linked tablet, either order (%s)",first=>{
+ const linked="Take 1 tablet at 22:00, then 2 at 06:00 the next morning",separate="Take 3 capsules at noon";
+ views(first?separate+". "+linked:linked+". "+separate,(_c,v)=>{
+  const d=nextDueDosesDetailed(v,{...q,limit:7}).map(x=>[x.time.slice(8,16),x.administration.amounts[0].quantity?.value,x.administration.amounts[0].quantity?.unit]);
+  expect(d.slice(0,4)).toEqual([["05T12:00",3,"cap"],["05T22:00",1,"tab"],["06T06:00",2,"tab"],["06T12:00",3,"cap"]]);
+  expect(d.slice(4).every(x=>x[1]===3&&x[2]==="cap")).toBe(true);
+ });
+});
