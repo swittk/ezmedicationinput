@@ -14,10 +14,13 @@ export function expectFrontedHoldReading(input: Parameters<typeof importCanonica
   expect(measured[0].amounts?.[0].quantity).toMatchObject({ value: 3, unit: "cap" });
   const days = measured[0].schedule?.recurrence?.dayOfWeek;
   if (days?.length) expect([...days].sort()).toEqual(["fri", "sat", "sun", "thu", "tue"]);
-  const expectedDays = days?.length ? [5, 7, 8, 9, 10] : [4, 5, 6, 7, 8, 9, 10];
+  const omitted = measured[0].excludedWeekdays;
+  if (omitted?.length) expect([...omitted].sort()).toEqual(["mon", "wed"]);
+  const restricted = !!(days?.length || omitted?.length);
+  const expectedDays = restricted ? [5, 7, 8, 9, 10] : [4, 5, 6, 7, 8, 9, 10];
   const display = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-  expect(display).toMatch(/hold.*Monday.*Wednesday/i);
-  if (days?.length) expect(display).toMatch(/except.*Monday.*Wednesday/i);
+  if (restricted) expect(display).toMatch(/except.*Monday.*Wednesday/i);
+  else expect(display).toMatch(/hold.*Monday.*Wednesday/i);
   expect(nextDueDoses(input, query).filter(at => at < "2027-01-11")).toEqual(
     expectedDays.map(day => "2027-01-" + String(day).padStart(2, "0") + "T06:00:00+00:00"));
   expect(calculateTotalUnits({ ...query, dosage: input })).toMatchObject({

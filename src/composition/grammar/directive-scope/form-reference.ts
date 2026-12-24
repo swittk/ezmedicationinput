@@ -3,7 +3,7 @@ import {presentation as form,presentationNP as formNP} from "../nominal/presenta
 import {boundedPort,deriveUnary,deriveBinary,literal,slot,fromLeft,fromRight} from "../../bounded";
 import {agree,is,type Port} from "../../kernel";
 import type {CompositionMember,SelectedTokenSpan,ControlMarker} from "../../domain";
-import {keyParts} from "../../domain";
+import {attachDatedWithholding,type Dated} from "./dated-withholding";
 import {addressLayout,copyAddress,type PrescriptionAddress,lexicalMeasuredHead} from "../action/certified-ports";
 import type {LocalNominal} from "../action/terms";
 import {initialAction} from "../action/initial";
@@ -27,30 +27,10 @@ const siteComplement=boundedPort<Pick<PrescriptionAddress,"prescribedSite">,Loca
 const addressedForm=boundedPort<PrescriptionAddress,LocatedForm>("nominal.situated-presentation",addressLayout);
 const located=boundedPort<PrescriptionAddress,SignedAction>("directive-reference.located-presentation",addressLayout);
 const dated=boundedPort<PrescriptionAddress,SignedAction>("directive-reference.dated-presentation",addressLayout);
-type Dated={action:SignedAction;next?:Dated;link?:ControlMarker};
 const series=boundedPort<PrescriptionAddress,Dated>("directive-reference.same-address-warnings",addressLayout);
 const next=boundedPort<PrescriptionAddress,{link:ControlMarker;chain:Dated}>("directive-reference.weekday-successor",addressLayout);
 const suffix=clinicalSourceRegion.suffix;
 const scoped=boundedPort<PrescriptionAddress,Effect>("directive-reference.scoped-form",addressLayout);
-function attach(m:CompositionMember,chain:Dated,span:SelectedTokenSpan,partial:boolean):CompositionMember{
- const v=m.synsem.valence,c=m.synsem.cont,adj=c.clinicalAdjunct;
- const actions=[...v.instructionActions??[]],directives=[...v.instructionDirectives??[]],targets=[...v.instructionWithholding??[]],relations=[...c.instructionRelations??[]];
- const days=new Set<NonNullable<NonNullable<typeof adj>["excludedWeekdays"]>[number]>(),ranges=[...adj?.localRanges??[]],evidence=[...adj?.evidence??[]],key=[...keyParts(m.key)];
- let start=m.sourceRange.start,end=m.sourceRange.end;
- for(let n:Dated|undefined=chain;n;n=n.next){
-  const a=n.action,f=a.frame,w=a.target!;actions.push(f);directives.push(a.directive);targets.push(w);key.push(f);ranges.push(f.span);
-  for(const day of w.target.excludedWeekdays!) days.add(day);
-  evidence.push({kind:"calendar-exclusion",rule:"directive-reference.agree-located",ranges:[f.span]});
-  start=Math.min(start,f.span.start);end=Math.max(end,f.span.end);
-  if(n.next&&n.link){const nextFrame=n.next.action.frame;relations.push({kind:AdviceRelation.Then,from:{action:f,sourceRange:f.span},to:{action:nextFrame,sourceRange:nextFrame.span},sourceRange:n.link.sourceRange});}
- }
- const restriction=partial?
-   {conditionTarget:{...chain.action.target!.target,excludedWeekdays:[...days],allocationUnresolved:true as const}}:
-   {excludedWeekdays:[...new Set([...(adj?.excludedWeekdays??[]),...days])]};
- return {...m,key,sourceRange:{start,end},tokenSpans:[...m.tokenSpans??[],span],synsem:{...m.synsem,
-  valence:{...v,instructionActions:actions,instructionDirectives:directives,instructionWithholding:targets},
-  cont:{...c,instructionRelations:relations,clinicalAdjunct:{...adj,...restriction,localRanges:ranges,evidence}}}};
-}
 export function formReferenceRules(signedMember:Port<{},CompositionMember>){return [
  // The presentation is the nominal head in both constituent orders. An
  // attributive Site and a governed postmodifier name the same referent;
@@ -76,7 +56,7 @@ export function formReferenceRules(signedMember:Port<{},CompositionMember>){retu
  deriveBinary({id:"directive-reference.combine-same-address",left:dated,right:next,out:series,fromRegion:suffix,
   unify:[agree(slot(dated,"prescribedUnit"),slot(next,"prescribedUnit")),agree(slot(dated,"prescribedSite"),slot(next,"prescribedSite"))],assign:copyAddress(fromRight),
   selectedInputs:"both",realize:(_f,a,b)=>({action:a.value,next:b.value.chain,link:b.value.link})}),
- deriveUnary({id:"directive-reference.seal-calendar",input:series,out:addressedRestriction,assign:{...copyAddress(fromLeft),methodIdentity:literal(null)},selectedInputs:"left",realize:(_f,w)=>{const chain=w.value;return (m,partial,span)=>attach(m,chain,span,partial);}}),
+ deriveUnary({id:"directive-reference.seal-calendar",input:series,out:addressedRestriction,assign:{...copyAddress(fromLeft),methodIdentity:literal(null)},selectedInputs:"left",realize:(_f,w)=>{const chain=w.value;return (m,partial,span)=>attachDatedWithholding(m,chain,span,partial);}}),
  ...guardAttachments(located,scoped,copyAddress,(_f,w,g)=>guardedRestriction(realizeScope(instructionMember([w],w.frame.span,[w.frame]),g,"dose-reference")),"directive-reference.located-scope"),
  deriveUnary({id:"directive-reference.seal-governed",input:scoped,out:addressedRestriction,fromRegion:suffix,assign:{...copyAddress(fromLeft),methodIdentity:literal(null)},selectedInputs:"left",realize:(_f,x)=>x.value}),
 

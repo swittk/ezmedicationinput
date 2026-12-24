@@ -24,3 +24,14 @@ it("an unassigned original conditional target keeps its own predicate",()=>each(
 }));
 it.each([hold+". Inhale 2 puffs at 08:00.", "Inhale 2 puffs at 08:00. "+hold+".", hold+". "+rinse+". Inhale 2 puffs at 08:00."])("cannot release a potentially matching prescription through the nondosing-only closure: %s",src=>each(src,w=>expect(nextDueDoses(w,{...q,limit:1})).toEqual([])));
 it("does not change the opposing positive inhalation",()=>each("Inhale 2 puffs at 08:00.",w=>expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(14)));
+
+it.each(["Take 1 tablet daily for 7 days. Hold on Monday and Wednesday.",
+ "Hold the dose on Monday and Wednesday. Take 1 tablet daily for 7 days."])("binds every original weekday to its adjacent whole-dose regimen in either order: %s",src=>each(src,w=>{
+ const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).find(m=>m.amounts?.length);expect(m!.amounts![0].quantity?.value).toBe(1);expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(5);
+ expect(nextDueDoses(w,{...q,limit:10}).map(d=>d.slice(0,10))).toEqual(["2027-01-05","2027-01-07","2027-01-08","2027-01-09","2027-01-10"]);
+}));
+it.each(["Withhold 3 tablets on Friday.","Hold the morning dose on Friday."])("a separately addressed target cannot clear an entire weekday: %s",suffix=>{
+ const src="Take 1 tablet daily at noon. "+suffix;for(const w of wires(src)){
+ const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(rows.some(m=>m.excludedWeekdays?.length)).toBe(false);
+ }
+});
