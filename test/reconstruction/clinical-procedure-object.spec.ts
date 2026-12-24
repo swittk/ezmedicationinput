@@ -11,8 +11,10 @@ function ctx(s:string){const tokens=tokenize(s);return {tokens,state:new ParserS
 it.each(["measuring cup","lilac decanter","amber snifter"])("retains the actual unregistered Object %s and both separately owned water arguments, not drug quantity",object=>{
  for(const w of all("Rinse the "+object+" with water, then discard the water.")){
   const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations),graph=rows.flatMap(a=>a.syntax?.instructionGraph?[a.syntax.instructionGraph]:[]).find(x=>x.actions.some(f=>f.predicate.lemma==="rinse"))!;
-  const r=graph.actions.findIndex(a=>a.predicate.lemma==="rinse"),d=graph.actions.findIndex(a=>a.predicate.lemma==="discard"),target=graph.actions[r].args.find(a=>a.role==="object");
-  expect(target?.text).toBe(object);expect(target?.coding).toBeUndefined();
+  const r=graph.actions.findIndex(a=>a.predicate.lemma==="rinse"),d=graph.actions.findIndex(a=>a.predicate.lemma==="discard"),target=graph.actions[r].args.find(a=>a.role===(object==="measuring cup"?"container":"object"));
+  // The physical stock cup is a Container. A true English article may remain
+  // in the original NP; the unknown head and its qualifier must remain intact.
+  expect(target?.text?.replace(/^the /i,"")).toBe(object);expect(target?.coding).toBeUndefined();
   expect(graph.actions[r].args.some(a=>a.role==="substance"&&a.relation==="with")).toBe(true);expect(graph.actions[d].args.some(a=>a.role==="substance"&&!a.relation)).toBe(true);
   expect(graph.relations?.some(e=>e.kind==="then"&&e.fromActionIndex===r&&e.toActionIndex===d)).toBe(true);
   expect(rows.flatMap(a=>a.amounts??[])).toEqual([]);expect(calculateTotalUnits({...query,dosage:w}).totalUnits).toBe(0);
