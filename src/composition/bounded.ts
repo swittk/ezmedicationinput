@@ -606,7 +606,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    const plan=assignmentInfo.get(r),b:Axis[]=[];let carrier:0|1|undefined,whole=!!plan;
    if(plan)for(const e of a.axes){if("literal" in e){b.push(e);continue;}const x=plan[e.field];
      if(x&&"literal" in x)b.push({literal:x.literal});
-     else if(!x||"meet" in x||carrier!==undefined&&carrier!==x.from){whole=false;break;}
+     else if(!x||!("from" in x)||carrier!==undefined&&carrier!==x.from){whole=false;break;}
      else{carrier=x.from;b.push({field:x.name});}}
    const to=whole?{a:selection(b),carrier}:null;a.through.set(r,to);return to;}
  function rooted(p:P,f:Filters,start:boolean,keys:readonly string[],wanted?:object):Capacity|null{
