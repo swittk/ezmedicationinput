@@ -1782,7 +1782,8 @@ describe("round30 interchange meaning", () => {
     for (const actual of [formatSig(row, "long", options), fromFhirDosage(row, options).longText]) {
       const [current, original] = actual.split("; ข้อความเดิม: ");
       expect(current).toMatch(/1 เม็ด/u);
-      expect(current).toContain("วันละครั้ง");
+      // Numeric 1/day may be rendered “one time per day” or “once daily”.
+      expect(current).toMatch(/วันละ(?:ครั้ง|\s*1\s*ครั้ง)/u);
       expect(current).toContain(scope === "administration" ? "สูงสุดต่อครั้ง: 2 เม็ด" :
         scope === "lifetime" ? "สูงสุดตลอดชีวิต: 2 เม็ด" : "สูงสุด 2 เม็ดต่อ 1 วัน");
       expect(current).not.toMatch(/Take one tablet/u);
