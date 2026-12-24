@@ -59,3 +59,34 @@ it.each(["Take 1 tablet at noon or at 20:12 and at 22:16","At noon or at 20:12 a
   return [calculateTotalUnits({...q,dosage:v}).totalUnits,nextDueDoses(v,q).slice(0,2).map(d=>d.slice(11,16))]});
  expect(outputs).toContainEqual([7,["12:00","12:00"]]);expect(outputs).toContainEqual([14,["20:12","22:16"]]);
 }));
+
+it.each([false,true])("a reviewed count stays on its own measured administration beside both conflicting positions (preceding phase: %s)",prior=>{
+ const source=(prior?"Take 1 tablet at noon for 2 days then ":"")+"Take 2 tablets once daily at bedtime and at 8 am";
+ const q={...opt,eventClock:{HS:"21:24"}},conflict=expect.objectContaining({code:"frequency-clock-count-conflict"});
+ const p=parseSig(source);
+ for(const l of ["en","th"] as const)expect(formatSig(p.meta.canonical.course!,"long",{locale:l,realizationMode:"normalized"})).toContain(l==="en"?"Timing requires review: QD":"ต้องตรวจสอบช่วงเวลา: QD");
+ views(source,v=>{
+   const rows=importCanonicalCourse(v).stages.flatMap(s=>s.administrations),last=rows[rows.length-1];
+   expect(rows.map(m=>m.amounts?.[0].quantity.value)).toEqual(prior?[1,2]:[2]);
+   if(prior){const r=rows[0].schedule!.recurrence!;
+    expect(r.anchors).toEqual(["NOON"]);expect(r.courseLength?.value).toBe(2);
+    expect(r.courseLength?.code??r.courseLength?.unit).toBe("d");}
+   expect(last.amounts?.[0].quantity.unit).toBe("tab");expect(last.schedule?.code?.coding?.[0]?.code).toBe("QD");
+   expect(last.schedule?.recurrence).toMatchObject({frequency:1,period:1,periodUnit:"d",clocks:["08:00:00"],anchors:["HS"]});
+   expect(()=>nextDueDoses(v,q)).toThrowError(conflict);
+   expect(()=>calculateTotalUnits({...q,dosage:v})).toThrowError(conflict);
+ });
+});
+it("a plain civil period still licenses both positions; an unaccounted review cannot license a dose",()=>{
+ const q={...opt,eventClock:{HS:"21:24"}};
+ views("Take 2 tablets daily at bedtime and at 8 am",v=>{
+  expect(nextDueDoses(v,q).map(d=>d.slice(11,16))).toEqual(["08:00","21:24","08:00","21:24"]);
+  expect(calculateTotalUnits({...q,dosage:v}).totalUnits).toBe(28);
+ });
+ for(const s of ["Take 2 tablets once daily (Timing requires review: QD) at 8 am",
+   "Take 2 tablets once daily (Timing requires review: BID)","2 tablets (Timing requires review: QD)"]){
+   const p=parseSig(s);for(const v of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)]){
+    expect(nextDueDoses(v,q)).toEqual([]);expect(()=>calculateTotalUnits({...q,dosage:v})).toThrow();
+   }
+ }
+});

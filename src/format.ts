@@ -302,6 +302,14 @@ export function singleWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean 
   return (schedule.dayOfWeek?.length ?? 0) > 1 && singleWeeklyAllowance(schedule);
 }
 
+/** An independently supplied literal timing note is not a gloss of the
+ * structured count. Keep it visible rather than assigning it to that code. */
+function reviewedCadenceGloss(s:CanonicalScheduleExpr|undefined,mode:TimingSummaryOptions["realizationMode"],locale:string|undefined){
+ return mode==="normalized" && s?.timingCode && s.timingText===s.timingCode && s.when?.length &&
+   !s.calendarEvents?.length&&!s.eventAlternatives?.length&&dailyEventCountConflict(s,s.timingCode,s.when,s.timeOfDay)
+   ?registeredCadenceArgument(s.timingCode,locale):undefined;
+}
+
 /** A standard code and a numeric frequency can select *different* clinic
  * clock configurations. In a generated label keep both readable wording
  * and an actual standard code, but do not add one to numeric instructions.
@@ -309,6 +317,8 @@ export function singleWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean 
  * supplies no missing schedule position. QD need not be printed: an ordinary
  * daily period already denotes its single standard opportunity. */
 export function normalizedDailyFrequency(s:CanonicalScheduleExpr|undefined,wording:string,mode:TimingSummaryOptions["realizationMode"],locale:string,codedDaily:string,numericOnce:string){
+ const reviewed=reviewedCadenceGloss(s,mode,locale);
+ if(reviewed && reviewed===wording)return wording+" ("+resolveCourseLanguage(locale).reviewTiming(s!.timingCode)+")";
  if(mode!=="normalized"||!s||s.frequencyWithinDay||s.frequency===undefined||s.frequencyMax!==undefined||s.period!==1||s.periodMax!==undefined||
     s.periodUnit!==FhirPeriodUnit.Day||s.when?.length||s.timeOfDay?.length||s.clockWindow||s.eventWindow||s.offset!==undefined)return wording;
  const code=timingCodeForDailyFrequency(s.frequency);
@@ -1269,7 +1279,10 @@ export function formatNativeCanonicalClause(
     // The authored qualifier remains a review note beside the incompatible
     // cadence and Events. It never supplies another administration position.
     const note = words.reviewTiming(timing.timingText);
-    administrationTimingNote = administrationTimingNote ? administrationTimingNote + "; " + note : note;
+    // A normalized long label displays the review beside the original
+    // counted cadence, not as an unrelated instruction after the last Clock.
+    if (style !== "long" || !reviewedCadenceGloss(timing,options?.realizationMode,options?.locale??localization?.locale))
+      administrationTimingNote = administrationTimingNote ? administrationTimingNote + "; " + note : note;
   }
   if (timing?.independentCadenceConflict && timing.frequency && timing.period && timing.periodUnit &&
       !timing.calendarEvents?.length) {

@@ -1,4 +1,4 @@
-import {boundedPort,declaredLexical,deriveUnary,deriveBinary,fromLeft,lexCase,lexConst,lexRead,lexicalVocabulary,literal,oneOf,slot,tokenText} from "../../bounded";
+import {boundedPort,declaredLexical,deriveUnary,deriveBinary,fromLeft,fromRight,lexCase,lexConst,lexRead,lexicalVocabulary,literal,oneOf,slot,tokenText} from "../../bounded";
 import {agree,isOneOf,type Port} from "../../kernel";
 import {clinicalSourceRegion} from "../program/source-region";
 import {registeredCadenceArgument} from "../../../locale-realization";
@@ -35,6 +35,7 @@ export function corroboratedCadence<K extends string>(abbr:Port<F&{kind:K},TimeV
  const leads=lead?[{surface:lead,words:lexVocabulary(lead,options).map(t=>t.lower)}]:[];
  const reviewTable=lexicalVocabulary<typeof leads[number],Token>(leads,r=>r.words,tokenText<Token>("lower"));
  const reviewLead=boundedPort<{},Source>("time.original-cadence-review-lead",{},declaredLexical(reviewTable,{},lexRead("source"),{source:"occurrence"}));
+ const reviewCode=boundedPort<F,TimeValue>("time.reviewed-code",abbreviationFacet);
  const conflict=boundedPort<{},TimeValue>("time.competing-cadence",{}),marked=boundedPort<{},TimeValue>("time.marked-competing-cadence",{});
  return {lexicalPorts:[gloss,reviewLead],phraseRules:[
   // Two original standard cadence codes may compete on one visit. Keep
@@ -52,6 +53,15 @@ export function corroboratedCadence<K extends string>(abbr:Port<F&{kind:K},TimeV
   // schedule. Its complement still must prove a real incompatible pair.
   deriveBinary({id:"time.qualify-competing-cadence",left:reviewLead,right:conflict,out:marked,assign:{},selectedInputs:"right",realize:(_f,_l,c)=>c.value}),
   deriveUnary({id:"time.parenthesized-competing-cadence",input:marked,out,fromRegion:clinicalSourceRegion.exact,assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,c)=>c.value}),
+  // A single reviewed abbreviation may corroborate its own original gloss.
+  // No production accepts it as an independent schedule.
+  deriveBinary({id:"time.review-named-code",left:reviewLead,right:abbr,out:reviewCode,
+   rightRequires:[isOneOf(slot(abbr,"glossCode"),...dailyCodes)],assign:{glossCode:fromRight("glossCode")},selectedInputs:"both",realize:(_f,l,c)=>{
+    const t=c.value,reviewRange={start:l.value.range.start,end:t.range.end};
+    return {...t,daughters:t.daughters?.map(d=>({...d,reviewRange}))};
+   }}),
+  deriveUnary({id:"time.enclose-reviewed-code",input:reviewCode,out:boxed,fromRegion:clinicalSourceRegion.exact,
+   assign:{glossCode:fromLeft("glossCode")},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveUnary({id:"time.selected-parenthetical-code",input:abbr,out:boxed,fromRegion:clinicalSourceRegion.exact,assign:{glossCode:fromLeft("glossCode")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.corroborate-gloss",left:gloss,right:boxed,out,unify:[agree(slot(gloss,"glossCode"),slot(boxed,"glossCode"))],
    assign:{kind:literal(kind)},selectedInputs:"both",realize:(_f,g,c)=>{

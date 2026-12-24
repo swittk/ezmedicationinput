@@ -1,4 +1,4 @@
-import {conflictingDailyCadence} from "../../../timing-summary";
+import {conflictingDailyCadence,dailyEventCountConflict,dailyClockCountConflict} from "../../../timing-summary";
 import {selectCalendarRestriction} from "../../../hpsg/calendar-restriction";
 import {type CompositionMember,keyParts} from "../../domain";
 import type {AdviceFrame,AdviceArgument} from "../../../types";
@@ -28,6 +28,13 @@ function selectedSchedule(t:TimeValue):HpsgScheduleFeature{
 /** Pure chosen-proof realization: the accepted argument is attached once to
  * its exact source owner. This cannot admit a branch or inspect another path. */
 export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFrame|AdviceArgument,selectedScope:"administration"|"procedure",schedule=selectedSchedule(t)):CompositionMember {
+ // A review note can report the existing count/position conflict. If the
+ // selected positions do not account for it, the original note is still
+ // unresolved, not permission to turn its abbreviation into a schedule.
+ const review=t.daughters?.find(d=>d.reviewRange);
+ if(review&&!dailyEventCountConflict(schedule,schedule.timingCode,schedule.when,schedule.timeOfDay)&&
+    !dailyClockCountConflict(schedule,schedule.timingCode,schedule.timeOfDay,schedule.when,schedule.dayOfMonth))
+  schedule={...schedule,unresolvedClock:review.reviewRange};
  const {head,valence}=m.synsem,{temporal}=valence,start=Math.min(m.sourceRange.start,t.range.start),end=Math.max(m.sourceRange.end,t.range.end);
  // A selected procedural duration is a real argument of its original care
  // Action. A duration on an administered drug remains a regimen constraint.
