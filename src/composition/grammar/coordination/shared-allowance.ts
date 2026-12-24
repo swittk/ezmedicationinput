@@ -1,4 +1,4 @@
-import {boundedPort,declaredLexical,deriveUnary,deriveBinary,lexicalVocabulary,literal,slot,tokenText} from "../../bounded";
+import {boundedPort,declaredLexical,deriveUnary,deriveBinary,lexicalVocabulary,literal,slot,tokenText,oneOf,fromLeft,lexRead} from "../../bounded";
 import {is,requiresComplement} from "../../kernel";
 import type {CompositionProgram,CompositionMember,SelectedTokenSpan} from "../../domain";
 import type {GrammarFamily} from "../../family";
@@ -9,7 +9,7 @@ import {lexInput as lexVocabulary} from "#stock/spellings";
 import {literalSpelling} from "../../lexical-spelling";
 import {resolveCourseLanguage} from "../../../localization-registry";
 import {adjacentEnclosure} from "../program/source-region";
-import {positiveLocalTerm,completeCourse} from "../program/completion";
+import {positiveLocalTerm,completeCourse,positiveMeasuredTerm} from "../program/completion";
 import {quantifiedCourseBound,type SelectedBound} from "../temporal/course-bounds";
 import type {Source} from "../action/terms";
 type Group={program:CompositionProgram;source:Source;same:boolean;span:SelectedTokenSpan};
@@ -48,7 +48,9 @@ function administrationMeaning(m:CompositionMember){
   clinical,content,otherValence,nonlocal:s.nonlocal};
 }
 const boxedRegimens=boundedPort<{},CompositionProgram>("allowance.enclosed-regimens",{});
-const allowance=boundedPort<{},Group>("allowance.original-common-scope",{});
+const identity={same:oneOf(true,false)};
+const allowance=boundedPort<{same:boolean},Group>("allowance.original-common-scope",identity);
+const selectedScope=boundedPort<{same:boolean},CompositionProgram>("allowance.selected-scope",identity);
 function publish(g:Group,b?:SelectedBound,endToken=g.span.end):CompositionProgram{
  // A shared occurrence is not a conversion between two different quantities.
  // The wire supports one allowance per member; never replace an existing
@@ -75,13 +77,15 @@ export function sharedAllowance(options?:ParseOptions):GrammarFamily{
  const s=resolveCourseLanguage(options?.locale??"en",options?.i18n).allowanceScope;
  const rows=s?[{label:s.one,same:true},{label:s.pooled,same:false}]:[];
  const source=lexicalVocabulary(rows,r=>lexVocabulary(r.label,options).map(t=>t.lower),tokenText<Token>("lower"));
- const head=requiresComplement(boundedPort<{},{source:Source;same:boolean}>("allowance.original-scope-heading",{},
-  declaredLexical(source,{}, {realize:({match,source:s})=>({source:s as Source,same:match.row.same})},{source:"occurrence",spelling:literalSpelling({mode:"literal",text:["label"],caseFold:true})})));
+ const head=requiresComplement(boundedPort<{same:boolean},{source:Source;same:boolean}>("allowance.original-scope-heading",identity,
+  declaredLexical(source,{same:lexRead("row","same")}, {realize:({match,source:s})=>({source:s as Source,same:match.row.same})},{source:"occurrence",spelling:literalSpelling({mode:"literal",text:["label"],caseFold:true})})));
  return {lexicalPorts:[head],phraseRules:[
   deriveUnary({id:"allowance.enclosed-measured-scope",input:positiveLocalTerm,out:boxedRegimens,fromRegion:adjacentEnclosure,requires:[is(slot(positiveLocalTerm,"tail"),"group")],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
-  deriveBinary({id:"allowance.heading-selects-physical-group",left:head,right:boxedRegimens,out:allowance,assign:{},selectedInputs:"both",realize:(_f,l,r)=>({program:r.value,...l.value,span:{start:l.start,end:r.end}})}),
-  deriveUnary({id:"allowance.uncounted-group",input:allowance,out:completeCourse,assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,p)=>publish(p.value)}),
-  deriveBinary({id:"allowance.count-for-selected-group",left:allowance,right:quantifiedCourseBound,out:completeCourse,rightRequires:[is(slot(quantifiedCourseBound,"sort"),"visits")],
-   assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,g,b)=>publish(g.value,b.value,b.end)})
+  deriveBinary({id:"allowance.heading-selects-physical-group",left:head,right:boxedRegimens,out:allowance,assign:{same:fromLeft("same")},selectedInputs:"both",realize:(_f,l,r)=>({program:r.value,...l.value,span:{start:l.start,end:r.end}})}),
+  deriveUnary({id:"allowance.uncounted-group",input:allowance,out:selectedScope,assign:{same:fromLeft("same")},selectedInputs:"left",realize:(_f,p)=>publish(p.value)}),
+  deriveBinary({id:"allowance.count-for-selected-group",left:allowance,right:quantifiedCourseBound,out:selectedScope,rightRequires:[is(slot(quantifiedCourseBound,"sort"),"visits")],
+   assign:{same:fromLeft("same")},selectedInputs:"both",realize:(_f,g,b)=>publish(g.value,b.value,b.end)}),
+  deriveUnary({id:"allowance.single-administration-scope",input:selectedScope,out:completeCourse,requires:[is(slot(selectedScope,"same"),true)],assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,g)=>g.value}),
+  deriveUnary({id:"allowance.pooled-regimen-group",input:selectedScope,out:positiveMeasuredTerm,requires:[is(slot(selectedScope,"same"),false)],assign:{plural:literal(true),singularImmediate:literal(false),qualified:literal(false)},selectedInputs:"left",realize:(_f,g)=>g.value})
  ]};
 }
