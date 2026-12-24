@@ -18,7 +18,7 @@ import { canonicalClauseHasAdministrationSemantics } from "../../ir";
 import { addLocalizedClock, separateClockAdvice, collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, type SigLongContext, type SigDoseScope } from "../../i18n";
-import { hasCurrentNominalPrnWording, prnPredicateWording, getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
+import { hasLiteralNominalReason, hasCurrentNominalPrnWording, prnPredicateWording, getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
@@ -1505,7 +1505,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
         // supplies the clause, without asserting a translation or a coding.
         const p = item.predicate ?? item.conjunction;
         const authored = p && ("operator" in p || !p.quantity && !p.measurement && !p.aspect) &&
-          !hasCurrentNominalPrnWording(item) && !item.i18n && p.text === item.text ? p.text : undefined;
+          !hasCurrentNominalPrnWording(item) && !hasLiteralNominalReason(item) && !item.i18n && p.text === item.text ? p.text : undefined;
         const body = prnPredicateWording(item, wordingLocale, "if") ?? authored;
         if (body) (predicates ??= new Map()).set(item, body);
       }

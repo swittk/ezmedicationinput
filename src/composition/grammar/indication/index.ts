@@ -2,7 +2,7 @@ import {forMarker,purposeRules} from "./purpose";
 import {localizedFamily} from "../../family";
 import {distributionForms} from "./observation-period";
 import {observationGrammar} from "./observation";
-import {completedIndication as completed,beforeIndication as beforeAction,markedIndication as markedFinding,reasonOperand as reason,nominalFinding,measuredConditional} from "./observation-ports";
+import {completedIndication as completed,beforeIndication as beforeAction,markedIndication as markedFinding,reasonOperand as reason,statedReasonNoun,nominalFinding,measuredConditional} from "./observation-ports";
 import {punctuationPort} from "../program/terminal";
 import {adjustmentBasis,adjustIndication} from "./adjustment";
 import {requiresComplement} from "../../kernel";
@@ -11,7 +11,7 @@ import {coordinatedReasons} from "./coordination";
 import type {GrammarFamily} from "../../family";
 import type {sourceOccurrence} from "../../original-source";
 import {is,type Port} from "../../kernel";
-import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromRight,lexRead,lexicalVocabulary,literal,oneOf,slot,tokenText} from "../../bounded";
+import {boundedPort,declaredLexical,deriveBinary,deriveUnary,fromLeft,fromRight,lexRead,lexicalVocabulary,literal,oneOf,slot,tokenText} from "../../bounded";
 import type {LexToken} from "../../../lexer/token-types";
 import {AS_NEEDED_LEAD_PHRASES,EMBEDDED_VERBAL_NEED,PRN_LEADS,SYMPTOM_ONSET_PREFIX_PATTERNS} from "../../../hpsg/lexical-classes";
 import {resolveActionRelationSurface,relationHasGrammarFeature} from "../../../relation-terminology";
@@ -43,8 +43,9 @@ requiresComplement(marker);requiresComplement(adjustmentBasis);
 
 export {completed as completedIndication};
 const neutral=deriveUnary({id:"indication.nominal",selectedInputs:"left",input:findingNoun,out:nominalFinding,assign:{},realize:(_f,n)=>n.value});
-const bare=deriveUnary({id:"indication.unmarked-reason",input:nominalFinding,out:reason,assign:{},selectedInputs:"left",realize:(_f,r)=>r.value});
-const phrase=deriveBinary({id:"indication.governed-reason",selectedInputs:"both",left:marker,right:reason,out:markedFinding,assign:{},
+const bare=deriveUnary({id:"indication.unmarked-reason",input:statedReasonNoun,out:reason,assign:{literal:fromLeft("literal")},selectedInputs:"left",realize:(_f,r)=>r.value});
+const governed=boundedPort<{explicit:boolean},Indication>("indication.governed-nominal",{explicit:oneOf(false,true)});
+const phrase=deriveBinary({id:"indication.governed-reason",selectedInputs:"both",left:marker,right:reason,out:governed,excludes:{left:{standalone:false},right:{literal:true}},assign:{explicit:fromLeft("standalone")},
  realize:(_f,m,r)=>({range:{start:m.value.range.start,end:r.value.range.end},finding:r.value,
    ...(m.value.kind==="onset"?{phase:"onset" as const}:{}),...(m.value.conditional?{conditional:true as const}:{})})});
 // In an original verbal suffix the same physical temporal conjunction has
@@ -89,7 +90,9 @@ const baseIndication:GrammarFamily={lexicalPorts:[...observationGrammar.lexicalP
  deriveUnary({id:"indication.condition-supplies-need",input:measuredConditional,out:markedFinding,assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
  deriveBinary({id:"indication.need-selects-condition",left:marker,right:measuredConditional,out:markedFinding,leftRequires:[is(slot(marker,"standalone"),true)],assign:{},selectedInputs:"both",
    realize:(_f,m,c)=>({...c.value,range:{start:m.value.range.start,end:c.value.range.end}})}),
- neutral,bare,...purposeRules,phrase,...verbalOperands,markedFinite,embedded,...adjustIndication(markedFinding),...pairedOnset(markedFinding),...coordinatedReasons(markedFinding,completed),...local,
+ neutral,bare,...purposeRules,phrase,
+ deriveUnary({id:"indication.original-governed-operand",input:governed,out:markedFinding,assign:{},selectedInputs:"left",realize:(_f,v)=>v.value}),
+ ...verbalOperands,markedFinite,embedded,...adjustIndication(markedFinding),...pairedOnset(markedFinding),...coordinatedReasons(markedFinding,completed,governed),...local,
  deriveUnary({id:"indication.single-reason",input:markedFinding,out:completed,assign:{before:literal(true)},selectedInputs:"left",realize:(_f,m)=>m.value}),
  deriveUnary({id:"indication.unqualified-need",selectedInputs:"left",input:marker,out:completed,requires:[is(slot(marker,"standalone"),true)],
   assign:{before:literal(true)},realize:(_f,m)=>({range:m.value.range})})

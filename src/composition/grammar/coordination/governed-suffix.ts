@@ -14,7 +14,8 @@ export type SuffixOperator={requiresOvert:boolean};
 export function governedSuffix<T>(name:string,item:Port<OvertLicense,T>,marker:Port<SuffixOperator,ControlMarker>,
  join:(l:T,op:ControlMarker,r:T)=>T,
  localLicense?:{readonly governor:Port<{},T>;readonly marker:Port<{},ControlMarker>},region=clinicalSourceRegion.suffix,
-   shareableRight?:Port<OvertLicense,{m:ControlMarker;r:T}>){
+   shareableRight?:Port<OvertLicense,{m:ControlMarker;r:T}>,
+   dependent?:{readonly operand:Port<{},T>;readonly license:Port<{},T>}){
  const layout={licensed:oneOf(false,true)};
  const end=boundedPort<OvertLicense,T>(name+".terminal",layout);
  const group=boundedPort<OvertLicense,T>(name+".group",layout);
@@ -45,6 +46,20 @@ export function governedSuffix<T>(name:string,item:Port<OvertLicense,T>,marker:P
    rightRequires:[is(slot(end,"licensed"),false)],assign:{},selectedInputs:"both",realize:(_f,m,r)=>({m:m.value,r:r.value})}),
    deriveBinary({id:name+".local-governor",left:localLicense.governor,right:dependent,out:group,fromRegion:region,
     assign:{licensed:literal(true)},selectedInputs:"both",realize:(_f,l,r)=>join(l.value,r.value.m,r.value.r)}));
+ }
+ // Some original operands have no autonomous license at all. Their
+ // complete right suffix can be carried leftward across unmarked peers,
+ // but only the actual declaring governor may close it. An intervening
+ // independently marked clause cannot pass that obligation backwards.
+ if(dependent){
+  const owed=boundedPort<{},T>(name+".awaiting-governor",{});
+  const marked=boundedPort<{}, {m:ControlMarker;r:T}>(name+".dependent-continuation",{});
+  const shared=[is(slot(marker,"requiresOvert"),false)];
+  rules.push(deriveUnary({id:name+".unlicensed-final-operand",input:dependent.operand,out:owed,fromRegion:region,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+   deriveBinary({id:name+".share-unlicensed-tail",left:marker,right:owed,out:marked,fromRegion:region,leftRequires:shared,assign:{},selectedInputs:"both",realize:(_f,m,r)=>({m:m.value,r:r.value})}),
+   ...[open,marked].map((p,i)=>deriveBinary({id:name+".unlicensed-operand/"+i,left:dependent.operand,right:p,out:owed,fromRegion:region,assign:{},selectedInputs:"both",realize:(_f,l,r)=>join(l.value,r.value.m,r.value.r)})),
+   deriveBinary({id:name+".carry-unfilled-governor",left:item,right:marked,out:owed,fromRegion:region,leftRequires:[is(slot(item,"licensed"),false)],assign:{},selectedInputs:"both",realize:(_f,l,r)=>join(l.value,r.value.m,r.value.r)}),
+   deriveBinary({id:name+".discharge-original-governor",left:dependent.license,right:marked,out:group,fromRegion:region,assign:{licensed:literal(true)},selectedInputs:"both",realize:(_f,l,r)=>join(l.value,r.value.m,r.value.r)}));
  }
  return {group,rules};
 }

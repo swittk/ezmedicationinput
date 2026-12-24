@@ -70,7 +70,7 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT, EVENT_TIMING_TOKENS
 } from "./maps";
-import { hasCurrentNominalPrnWording, retainedStateQualifier, prnPredicateWording, getPrnReasonTextFallbackI18n, selectedPrnReasonTranslation, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
+import { hasLiteralNominalReason, literalNominalGroupWording, hasCurrentNominalPrnWording, retainedStateQualifier, prnPredicateWording, getPrnReasonTextFallbackI18n, selectedPrnReasonTranslation, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
@@ -1737,7 +1737,7 @@ function findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(
 
 function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, sharedSite?: ThaiRenderedSiteMeaning): string | undefined {
   if (reason.predicate || reason.conjunction) {
-    const predicate = prnPredicateWording(reason, locale);
+    const predicate = literalNominalGroupWording(reason,locale) ?? prnPredicateWording(reason, locale);
     if (predicate) return predicate;
   }
   // A Thai source reason is already a surface proposition (e.g. "มีไข้",
@@ -1870,6 +1870,8 @@ function formatAsNeededThai(
   // Keep a selected finite IF distinct without guessing from its wording.
   if (reason && clause.prn.reasons?.length && clause.prn.reasons.every(r => !!r.predicate && !hasCurrentNominalPrnWording(r)))
     return `${lead}จำเป็น หาก${reason}`;
+  if(reason && (clause.prn.reasons?.length ? clause.prn.reasons.some(hasLiteralNominalReason) : clause.prn.reason && hasLiteralNominalReason(clause.prn.reason)))
+    return `${lead}จำเป็น สำหรับ ${reason}`;
   return reason ? `${lead}${reason}` : `${lead}จำเป็น`;
 }
 

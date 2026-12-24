@@ -196,6 +196,32 @@ export function currentNominalPrnReason(reason: CanonicalPrnReasonExpr | undefin
   return current;
 }
 
+/** A text-only indication has an explicit Need owner, not an inferred IF.
+ * For a jointly stated nominal, retain each uncoded operand exactly; a
+ * sibling's code or translation is never a code/translation of the whole. */
+export function hasLiteralNominalReason(reason:CanonicalPrnReasonExpr):boolean {
+  if(reason.predicate || reason.triggerPhase || reason.spatialRelation || reason.coding?.code) return false;
+  const group=reason.conjunction;
+  if(!group) return !!reason.text && !reason.i18n;
+  let literal=false;
+  for(const part of group.operands){
+    if(!("role" in part) || part.aspect || part.measurement || part.quantity || !part.text) return false;
+    if(!part.coding?.code && !part.i18n) literal=true;
+  }
+  return literal;
+}
+
+export function literalNominalGroupWording(reason:CanonicalPrnReasonExpr,locale:string):string|undefined {
+  if(!reason.conjunction || !hasLiteralNominalReason(reason) || reason.text!==reason.conjunction.text) return;
+  const supplied=localizedValue(reason.i18n,locale);if(supplied)return supplied;
+  const parts:string[]=[];
+  for(const leaf of reason.conjunction.operands){
+    if(!("role" in leaf))return;
+    parts.push(getLocalizedCanonicalPrnReasonText({text:leaf.text,coding:leaf.coding,i18n:leaf.i18n},undefined,locale)??leaf.text);
+  }
+  return getInstructionActionLocaleAdapter(locale).joinConditionOperands?.("all",parts);
+}
+
 /** Inflect only the typed selected predicate of this same finding.
  * An independent concept label cannot supply an aspect or a finite form. */
 export function prnPredicateWording(reason: CanonicalPrnReasonExpr, locale: string, repeatedLead?: string): string | undefined {
@@ -347,7 +373,7 @@ export function getLocalizedCanonicalPrnReasonText(
   const targetLocale = baseLanguageTag(locale) ?? locale.toLowerCase();
   const localized = (item: CanonicalPrnReasonExpr | undefined): string | undefined => {
     if (!item) return undefined;
-    const translated = prnPredicateWording(item, locale) ?? selectedPrnReasonTranslation(item, locale) ??
+    const translated = literalNominalGroupWording(item, locale) ?? prnPredicateWording(item, locale) ?? selectedPrnReasonTranslation(item, locale) ??
       localizedValue(getPrnReasonTextFallbackI18n(item, locale), locale);
     if (translated) return translated;
     const text = item.text?.trim();
