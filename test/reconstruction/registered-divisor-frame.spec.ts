@@ -4,9 +4,11 @@ import {checkBoundedGrammar,requireLexicalWork} from "../../src/composition/boun
 import {divisor,divisorGrammar} from "../../src/composition/grammar/quantity-division/cardinality";
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
+// The checked grammar is shared; each example still supplies a fresh original token tape.
+const readOriginal=install(families,[divisor]);
 function selected(text:string,locale:"th"|"en"="en") {
  const options={locale},tokens=tokenize(text,options),ctx={tokens,options,state:new ParserState(text,tokens),limit:tokens.length,dateSpans:[]};
- return install(families,[divisor])(ctx).best(divisor)?.value;
+ return readOriginal(ctx).best(divisor)?.value;
 }
 it.each([["divided into 17 equal doses",17],["in three divided doses",3],["in seventeen doses",17],["แบ่งเป็น 3 ครั้ง",3],
  ["divide in 2 to 3 doses",undefined],["in two or four equal doses",undefined],["divided into between 3 and 5 doses",undefined],

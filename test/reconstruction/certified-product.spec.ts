@@ -7,7 +7,9 @@ import {measuredMemberPort} from "../../src/composition/grammar/action/certified
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
 const env={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:4};
-function parse(text:string){const tokens=tokenize(text,{});return install(families,[measuredMemberPort,completedUtterance])({state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]});}
+// The checked grammar is shared; each example still supplies a fresh original token tape.
+const readOriginal=install(families,[measuredMemberPort,completedUtterance]);
+function parse(text:string){const tokens=tokenize(text,{});return readOriginal({state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]});}
 it.each([["Mix 1 sachet and drink at noon",[1],[12],2],["Mix 1 sachet then drink at noon. Mix 2 sachets and drink at 20:00",[1,2],[12,20],6],
  ["ผสม1 ซอง จากนั้นดื่มตอนเที่ยง",[1],[12],2]] as const)("the actual dispensing recipient takes the original preparation quantity, with no cross-site dose, in English/Thai: %s",(s,values,clocks,supply)=>{
  const p=parseSig(s);expect(p.meta.leftoverText).toBeFalsy();

@@ -5,9 +5,11 @@ import {compact,periodTotalGrammar} from "../../src/composition/grammar/quantity
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
 import type {ParseOptions} from "../../src/types";
+// The checked grammar is shared; each example still supplies a fresh original token tape.
+const readOriginal=install(families,[compact]);
 function lookup(s:string,options:ParseOptions={}){
  const tokens=tokenize(s,options),ctx={tokens,options,state:new ParserState(s,tokens),limit:tokens.length,dateSpans:[]};
- return {tokens,value:install(families,[compact])(ctx).best(compact)?.value};
+ return {tokens,value:readOriginal(ctx).best(compact)?.value};
 }
 it.each([["300-600 mg/day","mg",1,"d"],["0–2 mg/day","mg",1,"d"],["between 0 and 2 mg/day","mg",1,"d"],["one and a half mg/day","mg",1,"d"],["10 mg/kg/24h","mg/kg",24,"h"],["1 million U/day","U",1,"d"]] as const)("preserves original numerator and its true denominator, %s",(s,u,period,periodUnit)=>{
  const {tokens,value}=lookup(s);
