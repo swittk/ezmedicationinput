@@ -17,9 +17,9 @@ const orderLayout={order:oneOf("before","after")};
 export const referenceMarker=boundedPort<{order:"before"|"after"},Mod>("nominal.reference-marker",orderLayout);
 // Only this selector is needed after modification. Dosage, Route, anatomical
 // address and the identity of a previous product are never supplied by a marker.
-const role={kind:oneOf("product","recipient","receptacle")};
-export const referenceable=boundedPort<{kind:"product"|"recipient"|"receptacle"},LocalNominal>("nominal.referenceable",role);
-export const qualifiedReference=boundedPort<{kind:"product"|"recipient"|"receptacle"},LocalNominal>("nominal.qualified-reference",role);
+const role={kind:oneOf("product","presentation","recipient","receptacle")};
+export const referenceable=boundedPort<{kind:"product"|"presentation"|"recipient"|"receptacle"},LocalNominal>("nominal.referenceable",role);
+export const qualifiedReference=boundedPort<{kind:"product"|"presentation"|"recipient"|"receptacle"},LocalNominal>("nominal.qualified-reference",role);
 export function originalReferenceMarkers(locale:string){
  const a=getInstructionActionLocaleAdapter(locale),rows:Row[]=[];
  if(a?.locale===(baseLanguageTag(locale)??locale))for(const m of a.objectReferenceForms??[]){

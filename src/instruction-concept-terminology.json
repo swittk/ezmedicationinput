@@ -331,6 +331,7 @@
     },
     {
       "code": "medication-lozenge",
+      "doseFormUnit": "lozenge",
       "coding": {"system": "http://standardterms.edqm.eu", "code": "15029000", "display": "Lozenge"},
       "role": "object",
       "display": "lozenge",
@@ -339,6 +340,7 @@
     },
     {
       "code": "medication-tablet",
+      "doseFormUnit": "tab",
       "externalCodings": [{"system": "http://standardterms.edqm.eu", "code": "15054000", "display": "Tablet"}],
       "coding": {"system": "http://snomed.info/sct", "code": "732936001", "display": "Tablet"},
       "role": "object",
@@ -348,6 +350,7 @@
     },
     {
       "code": "medication-capsule",
+      "doseFormUnit": "cap",
       "externalCodings": [{"system": "http://standardterms.edqm.eu", "code": "15012000", "display": "Capsule"}],
       "coding": {"system": "http://snomed.info/sct", "code": "732937005", "display": "Capsule"},
       "role": "object",

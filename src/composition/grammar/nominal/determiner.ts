@@ -15,3 +15,11 @@ export function determined<T extends LocalNominal>(s:Source,n:T):T{
  const tail=n.source,range={start:s.range.start,end:tail.range.end};
  return {...n,source:{...tail,first:s.first,range,text:s.input.slice(range.start,range.end)}};
 }
+
+/** A determined phrase selected as a direct Object carries the full
+ * original argument interval. Its coding stays on the selected head noun;
+ * the source locale keeps its own article, other locales their noun wording. */
+export function determinedObject<T extends LocalNominal>(d:Source,n:T):T{
+ const full=determined(d,n),s=full.source,a=full.argument;
+ return {...full,argument:{...a,text:s.text,span:s.range,...(s.sourceLocale?{i18n:{...a.i18n,[s.sourceLocale]:s.text}}:{})}};
+}

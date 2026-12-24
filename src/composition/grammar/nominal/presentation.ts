@@ -4,7 +4,7 @@ import {INSTRUCTION_QUANTITY_UNIT_LABELS} from "../../../hpsg/lexical-classes";
 import {AdviceArgumentRole,type ParseOptions} from "../../../types";
 import {resolveMedicationInstructionConcept,argumentFromConceptDefinition} from "../../../instruction-concept-terminology";
 import {bareDoseUnit,selectedFormUnit} from "../quantity/unit";
-import {nominalDeterminer,determined} from "./determiner";
+import {nominalDeterminer,determinedObject} from "./determiner";
 import {originalReferenceMarkers,referenceable} from "./reference";
 import type {LocalNominal} from "../action/terms";
 const layout={unit:selectedFormUnit};
@@ -24,7 +24,7 @@ export function presentationGrammar(options?:ParseOptions){
     return {source,argument:{role:AdviceArgumentRole.Object,text:source.text,normalized:unit,i18n,components:[{role:"head" as const,text:source.text}],span:source.range}};
   }}),
   deriveUnary({id:"nominal.bare-presentation",input:presentation,out:presentationNP,assign:{unit:fromLeft("unit")},selectedInputs:"left",realize:(_f,n)=>n.value}),
-  deriveBinary({id:"nominal.determined-presentation",left:nominalDeterminer,right:presentation,out:presentationNP,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{unit:fromRight("unit")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
-  deriveUnary({id:"nominal.referenceable-presentation",input:presentation,out:referenceable,assign:{kind:literal("product")},selectedInputs:"left",realize:(_f,n)=>n.value})
+  deriveBinary({id:"nominal.determined-presentation",left:nominalDeterminer,right:presentation,out:presentationNP,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{unit:fromRight("unit")},selectedInputs:"both",realize:(_f,d,n)=>determinedObject(d.value,n.value)}),
+  deriveUnary({id:"nominal.referenceable-presentation",input:presentation,out:referenceable,assign:{kind:literal("presentation")},selectedInputs:"left",realize:(_f,n)=>n.value})
  ]};
 }

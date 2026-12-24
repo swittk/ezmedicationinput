@@ -940,6 +940,7 @@
     {
       "code": "crush",
       "semanticClass": "manipulate",
+      "argumentParserConfig": { "directObjectRole": "object" },
       "display": "Crush",
       "i18n": {
         "th": "บด"
@@ -965,6 +966,7 @@
     {
       "code": "split",
       "semanticClass": "manipulate",
+      "argumentParserConfig": { "directObjectRole": "object" },
       "display": "Split",
       "i18n": {
         "th": "แบ่ง"
@@ -975,6 +977,7 @@
     {
       "code": "halve",
       "semanticClass": "manipulate",
+      "argumentParserConfig": { "directObjectRole": "object" },
       "display": "Halve",
       "i18n": {
         "th": "แบ่งครึ่ง"
@@ -1030,6 +1033,7 @@
     {
       "code": "swallow",
       "semanticClass": "ingest",
+      "argumentParserConfig": { "directObjectRole": "object" },
       "methodBoundMannerConcepts": ["whole"],
       "acceptsAmount": true,
       "definesDose": true,

@@ -53,11 +53,11 @@ export function signedList(marked:Port<SignedValence,SignedAction>,out:Port<{},C
  deriveUnary({id:"directive-scope.additive-scope",input:connectivePort,out:additive,requires:[is(slot(connectivePort,"kind"),"and")],
   assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
  deriveUnary({id:"directive-scope.list-marked",input:marked,out:operand,assign:{licensed:literal(true)},selectedInputs:"left",realize:(_f,s)=>({head:{signed:s.value}})}),
- // A finite original Action may retain its own concrete nondrug Object
+ // A finite original Action may retain its own concrete direct Object
  // under the list's overt negator. A separate measured recipient or a
  // medication reference never acquires this right from its surface spelling.
  deriveUnary({id:"directive-scope.governed-object-conjunct",input:directObjectAction,out:serialHead,
-  requires:[is(slot(directObjectAction,"nonmedication"),true),isOneOf(slot(directObjectAction,"negative"),"finite","switchable")],assign:{bare:literal(false)},
+  requires:[is(slot(directObjectAction,"shareable"),true),isOneOf(slot(directObjectAction,"negative"),"finite","switchable")],assign:{bare:literal(false)},
   selectedInputs:"left",realize:(_f,a)=>({head:{bare:a.value}})}),
  // An actual Substance chosen as a direct Object (not an accompaniment,
  // medication amount, modal or product recipient) is equally a closed

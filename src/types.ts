@@ -1741,6 +1741,8 @@ export interface MedicationInstructionActionInput
 export interface MedicationInstructionConceptDefinition {
   /** Wording of an explicitly quantified occurrence of this same noun. */
   quantifiedLabels?: Partial<Record<"all"|"both",Readonly<Record<string,string>>>>;
+  /** Discrete registered product form named by this Object; never an authored count. */
+  doseFormUnit?: string;
   /** This material can be the pharmaceutical form of an authored measured product. */
   measuredProductForm?: true;
   /** This Object denotes a procedure or device operation with an optional physical setting. */

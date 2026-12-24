@@ -1,5 +1,6 @@
 import {boundedPort,deriveUnary,deriveBinary,fromLeft,fromRight,literal,slot} from "../../bounded";
 import {objectProductRole,independentObject,governedObjectRole,occupiedOtherObject,type ObjectProductRole} from "../preparation/object-role";
+import {presentationNP} from "./presentation";
 import {substanceOperand} from "../material/operand";
 import {unclassifiedWords} from "./source";
 import {magnitude,quantityExtent} from "../quantity/magnitude";
@@ -7,7 +8,7 @@ import {is,isOneOf} from "../../kernel";
 import {AdviceArgumentRole as R} from "../../../types";
 import type {LocalNominal,LexicalHead,ClinicalAction} from "../action/terms";
 import {referenceable,qualifiedReference} from "./reference";
-import {nominalDeterminer,determined} from "./determiner";
+import {nominalDeterminer,determinedObject} from "./determiner";
 import {valenceHead,lexicalMeasuredHead,actionSlots,flag,openHeadLayout,type OpenHeadFacet} from "../action/certified-ports";
 import {openValenceSlots,freshActionSlots,forwardOpenHead} from "../action/slot-projection";
 import {initialAction} from "../action/initial";
@@ -20,9 +21,12 @@ const bare=boundedPort<ObjectFacet,LocalNominal>("nominal.procedure-object",obje
 export const procedureNoun=boundedPort<ObjectFacet&ObjectProductRole,LocalNominal>("nominal.procedure-object-phrase",{...objectLayout,...objectProductRole});
 const objectFacets=(side:typeof fromLeft)=>({operation:side("operation"),contact:side("contact"),containerEligible:side("containerEligible"),nonmedication:side("nonmedication")});
 /** The same original finite predicate consumes its Object once. Its retained
- * Action can take ordinary adjuncts; only its concrete nondrug-object view
- * can share an overt negator with a sister. No dose is supplied here. */
-export const directObjectAction=boundedPort<OpenHeadFacet&{nonmedication:boolean},ClinicalAction>("action.owned-direct-object",{...openHeadLayout,nonmedication:flag});
+ * Action can take ordinary adjuncts. A filled concrete Object (including a
+ * physical form without a quantity) is not an administering sister. */
+type Direct={shareable:boolean};
+const direct={shareable:flag};
+const directNoun=boundedPort<Direct&ObjectProductRole,LocalNominal>("nominal.direct-object-argument",{...direct,...objectProductRole});
+export const directObjectAction=boundedPort<OpenHeadFacet&Direct,ClinicalAction>("action.owned-direct-object",{...openHeadLayout,...direct});
 // The surface predicate may also have a medication-withholding sense. An
 // overt avoidance Object selects the nondosing warning sense instead. Later
 // Time/Activity attach to the same Action using the ordinary open equations.
@@ -67,7 +71,7 @@ export const procedureObjectRules=[
     const source=quantityExtent(n.value.source,o.value.source.last,"counted-object");
     return {...o.value,source,argument:{...o.value.argument,role:R.Object,text:source.text,span:source.range,
       normalized:o.value.argument.normalized??o.value.argument.text,quantity:{value:n.value.value!},components:[{role:"head" as const,text:o.value.argument.text}]}};}}),
- deriveBinary({id:"nominal.determined-object",left:nominalDeterminer,right:bare,out:procedureNoun,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{...independentObject,...objectFacets(fromRight)},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
+ deriveBinary({id:"nominal.determined-object",left:nominalDeterminer,right:bare,out:procedureNoun,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{...independentObject,...objectFacets(fromRight)},selectedInputs:"both",realize:(_f,d,n)=>determinedObject(d.value,n.value)}),
  // Possessives select the same registered nominal role as the bare noun.
  // The shared noun reference construction owns order and morphology.
  deriveUnary({id:"nominal.referenceable-recipient",input:knownProcedureObject,out:referenceable,requires:[is(slot(knownProcedureObject,"contact"),true)],
@@ -87,8 +91,14 @@ export const procedureObjectRules=[
  // The selected Object is the predicate’s actual referent. It cannot
  // simultaneously consume a preceding preparation as another implicit object.
  // Actual anaphoric medication themes retain their own registered product right.
- deriveBinary({id:"action.govern-direct-object",left:lexicalMeasuredHead,right:procedureNoun,out:directObjectAction,
-  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"direct")],assign:{...forwardOpenHead(),...governedObjectRole,nonmedication:fromRight("nonmedication")},
+ deriveUnary({id:"nominal.direct-concrete-argument",input:procedureNoun,out:directNoun,
+  assign:{productSlot:fromLeft("productSlot"),shareable:fromLeft("nonmedication")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ // The selected drug form is a direct material Object, not an Amount,
+ // a new administration, or evidence that it refers to a prior preparation.
+ deriveUnary({id:"nominal.direct-presentation-argument",input:presentationNP,out:directNoun,assign:{...independentObject,shareable:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"nominal.direct-qualified-presentation",input:qualifiedReference,out:directNoun,requires:[is(slot(qualifiedReference,"kind"),"presentation")],assign:{...independentObject,shareable:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"action.govern-direct-object",left:lexicalMeasuredHead,right:directNoun,out:directObjectAction,
+  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"direct")],assign:{...forwardOpenHead(),...governedObjectRole,shareable:fromRight("shareable")},
   selectedInputs:"both",realize:(_f,h,n)=>retainObject(h.value,n.value)}),
  deriveUnary({id:"action.continue-original-object",input:directObjectAction,out:actionSlots,
   assign:{...freshActionSlots(),...occupiedOtherObject},selectedInputs:"left",realize:(_f,h)=>h.value}),

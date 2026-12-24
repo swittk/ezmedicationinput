@@ -14,18 +14,24 @@ describe("a coordinated cardinal with its own Time", () => {
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input);
       const course = importCanonicalCourse(input);
-      const rows = course.stages[0].administrations;
+      const members = course.stages[0].administrations;
+      const rows = members.filter(m => m.amounts?.length);
       expect(course.stages).toHaveLength(1);
       expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual(amounts);
       expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual(times.map(t => [t]));
       for (const row of rows) {
         expect(row.amounts?.[0].quantity?.unit).toBe("tab");
         expect(row.route?.coding?.[0]?.code).toBe("26643006");
-        if (source.includes("Do not")) {
-          const actions = row.syntax!.instructionGraph!.actions;
-          expect(actions.map(action => [action.predicate.lemma, action.polarity]))
-            .toEqual([["chew", "negate"], ["crush", "negate"]]);
-        }
+      }
+      if (source.includes("Do not")) {
+        // Authored warnings can live in independent nondosing instructions;
+        // they need not be duplicated into both measured administrations.
+        const actions = members.flatMap(m => m.syntax?.instructionGraph?.actions ?? [])
+          .filter(a => a.predicate.lemma === "chew" || a.predicate.lemma === "crush");
+        expect(new Set(actions.map(a => a.predicate.lemma))).toEqual(new Set(["chew", "crush"]));
+        expect(actions.every(a => a.polarity === "negate" && !a.args.some(x => x.role === "amount"))).toBe(true);
+        expect(actions.find(a => a.predicate.lemma === "crush")?.args).toContainEqual(
+          expect.objectContaining({role:"object",coding:expect.objectContaining({code:"732936001"})}));
       }
       const query = { from: "2026-01-02T00:00:00Z", orderedAt: "2026-01-02T00:00:00Z",
         timeZone: "UTC", limit: amounts.length, eventClock: { MORN: "08:00", NOON: "12:00", EVE: "19:00", HS: "22:00" } };

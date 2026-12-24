@@ -64,7 +64,7 @@ export function medicationTheme(options?:ParseOptions){
  const forms=presentationGrammar(options);
  return {lexicalPorts:[noun,sameDrug,...forms.lexicalPorts],phraseRules:[...forms.phraseRules,
   deriveUnary({id:"nominal.stated-drug-form/"+presentationNP.id,input:presentationNP,out:selectedProduct,assign:{medicationTheme:literal("stated"),declaredProduct:literal(true),...independentObject},selectedInputs:"left",realize:(_f,n)=>n.value}),
-  deriveUnary({id:"nominal.referenced-product",input:qualifiedReference,out:selectedProduct,requires:[is(slot(qualifiedReference,"kind"),"product")],assign:{medicationTheme:literal("stated"),declaredProduct:literal(false),...independentObject},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"nominal.referenced-product",input:qualifiedReference,out:selectedProduct,requires:[isOneOf(slot(qualifiedReference,"kind"),"product","presentation")],assign:{medicationTheme:literal("stated"),declaredProduct:literal(false),...independentObject},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"nominal.stated-independent-product",input:namedProduct,out:selectedProduct,assign:{medicationTheme:literal("stated"),declaredProduct:fromLeft("declaredProduct"),...independentObject},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"nominal.referenceable-product-name",input:namedProduct,out:referenceable,assign:{kind:literal("product")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"action.bare-product-nominal",input:noun,out:medicationNominal,assign:{concept:fromLeft("concept")},selectedInputs:"left",realize:(_f,n)=>n.value}),
