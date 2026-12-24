@@ -93,6 +93,13 @@ function receipt(h:Source,quant:Quantity,s:HpsgScheduleFeature,argument:Partial<
  return {slots:timeSlots(s),schedule,range,origins:[h.first,quant.source.first,quant.source.last,end.last],
   daughters:[{value:schedule,sourceRange:range,argument:{role:R.Time,span:range,text:original.text,...argument}}]};
 }
+/** Both explicit and unmarked genuine course spans preserve the selected
+ * time-unit quantity. A span, unlike a periodic interval, supplies no visits. */
+function courseLength(t:TimeValue,governor?:Source):TimeValue{
+ const m=t.magnitude!,n={n:m.value,high:m.high,unit:m.unit,source:m.source},first=governor??m.source;
+ return {...receipt(first,n,{duration:n.n,durationMax:n.high,durationUnit:m.unit},{role:R.Duration,...(governor?{relation:AdviceRelation.For}:{}),
+  quantity:n.high===undefined?{value:n.n,unit:n.unit}:{range:{low:n.n,high:n.high},unit:n.unit}}),lexicalSource:through(first,m.source)};
+}
 /** The operator selects a dimension, not an Action. A whole-course magnitude,
  * a count of visits, and an amount of medicine have different valence. Only
  * the first two can be whole-course bounds; a dose ceiling requires its
@@ -115,10 +122,9 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
   deriveBinary({id:"bound.operator-selects-quantity",left:header,right:q,out:bound,assign:{mode:fromLeft("mode"),sort:fromRight("sort"),precision:fromRight("precision")},
    selectedInputs:"both",realize:(f,h,n)=>({mode:f.mode,sort:f.sort,governor:h.value,q:n.value})}),
   deriveBinary({id:"bound.course-span",left:header,right:duration,out:courseSpan,leftRequires:[is(slot(header,"mode"),"for")],
-   assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral")},selectedInputs:"both",realize:(_f,h,t)=>{
-    const m=t.value.magnitude!,n={n:m.value,high:m.high,unit:m.unit,source:m.source};
-    return {...receipt(h.value,n,{duration:n.n,durationMax:n.high,durationUnit:m.unit},{role:R.Duration,relation:AdviceRelation.For,
-     quantity:n.high===undefined?{value:n.n,unit:n.unit}:{range:{low:n.n,high:n.high},unit:n.unit}}),lexicalSource:through(h.value,m.source)};}}),
+   assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral")},selectedInputs:"both",realize:(_f,h,t)=>courseLength(t.value,h.value)}),
+  deriveUnary({id:"bound.unmarked-civil-span",input:duration,out:courseSpan,requires:[isOneOf(slot(duration,"basis"),"fixed-civil","calendar")],
+   assign:{precision:fromLeft("precision"),basis:fromLeft("basis"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,t)=>courseLength(t.value)}),
   ordinaryCourseSpan(out),
   deriveUnary({id:"bound.whole-course-count",input:bound,out,requires:[isOneOf(slot(bound,"mode"),"total","for"),is(slot(bound,"sort"),"visits"),is(slot(bound,"precision"),"point")],
    assign:{kind:literal("count")},selectedInputs:"left",realize:(_f,v)=>{const {governor:h,q:n}=v.value;return receipt(h,n,{count:n.n},{quantity:{value:n.n,unit:"1"}});}}),

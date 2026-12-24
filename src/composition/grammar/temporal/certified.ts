@@ -76,14 +76,15 @@ for(const word of INTERVAL_UNIT_TOKENS_DATA.keys()){const unit=mapIntervalUnit(w
 for(const [word,unit] of INSTRUCTION_DURATION_UNITS)if(unit===FhirPeriodUnit.Second)units.push({word,unit,interval:false,basis:"elapsed"});
 const unitSource=originalTimeWord<Single&{basis:UnitBasis;interval:boolean},PeriodValue,typeof units[number]>("time.unit-nominal",{original:yes,basis:unitBasis,interval:flag},wordTable(units,r=>r.word),
  {...single,basis:lexRead("row","basis"),interval:lexRead("row","interval")},(r,source)=>({unit:r.unit,source}));
-const numberSource=originalTimeWord<Pick<Period,"precision">&{integer:boolean},NumberValue,Annotation<"positiveCardinal">>("time.positive-cardinal",{precision,integer:oneOf(false,true)},
- tokenReading("positiveCardinal"),{precision:lexRead("row","precision"),integer:lexRead("row","integer")},(v,source)=>({n:v.n,high:v.high,source}));
 const everySource=originalTimeWord<Single,SourceOf,string>("time.period-governor",{original:yes},wordTable([...EVERY_INTERVAL_TOKENS],s=>s),single,identity);
 // A denominator determiner ("a day", "per hour") needs its own
 // frequency numerator. It is not an independent recurring time.
 const denominatorSource=originalTimeWord<Single,SourceOf,string>("time.original-frequency-denominator",{original:yes},
  wordTable([...FREQUENCY_CONNECTOR_WORDS].filter(w=>!EVERY_INTERVAL_TOKENS.has(w)),s=>s),single,identity);
 const classifiedPeriod=boundedPort<{},TimeValue>("time.frequency-denominator",{});
+// Once a period selects a classified count, neither the presence of its noun
+// nor point-vs-range can license a different recipient. Keep only its proof.
+const frequencyNumerator=boundedPort<{},NumberValue>("time.frequency-numerator",{});
 const classifiers=[...FREQUENCY_TIMES_WORDS].map(word=>({word,countNoun:word==="time"||word==="times"}));
 const timesSource=originalTimeWord<{countNoun:boolean},SourceOf,typeof classifiers[number]>("time.frequency-classifier",{countNoun:flag},
  wordTable(classifiers,s=>s.word),{countNoun:lexRead("row","countNoun")},identity);
@@ -91,9 +92,8 @@ const countWords=objectEntries(FREQUENCY_SIMPLE_WORDS).filter(x=>x[1]>0);
 const exactSource=originalTimeWord<Single,NumberValue,typeof countWords[number]>("time.simple-frequency",{original:yes},wordTable(countWords,r=>r[0]),
  single,([,n],source)=>({n,source}));
 const positions=[clockSource,cadenceSource];
-const sources=[...positions,weekdaySource,hourSource,meridiemSource,...governors,periodSource,unitSource,numberSource,everySource,denominatorSource,timesSource,exactSource];
-export const positiveCardinal=numberSource.port;
-const hour=hourSource.port,meridiem=meridiemSource.port,barePeriod=periodSource.port,unit=boundedPort<Single&{basis:UnitBasis},PeriodValue>("time.interval-unit",{original:yes,basis:unitBasis}),number=numberSource.port,
+const sources=[...positions,weekdaySource,hourSource,meridiemSource,...governors,periodSource,unitSource,everySource,denominatorSource,timesSource,exactSource];
+const hour=hourSource.port,meridiem=meridiemSource.port,barePeriod=periodSource.port,unit=boundedPort<Single&{basis:UnitBasis},PeriodValue>("time.interval-unit",{original:yes,basis:unitBasis}),
  every=everySource.port,times=timesSource.port,exactCount=exactSource.port;
 import {measuredDuration,originalDuration} from "./period-port";
 export {measuredDuration} from "./period-port";
@@ -121,12 +121,12 @@ function interval(n:number,unit:FhirPeriodUnit,high?:number):HpsgScheduleFeature
  const r=normalizePeriodRange(n,high,unit);return {period:r.low,periodMax:r.high,periodUnit:r.unit,frequency:1};
 }
 function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
- const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule,daughters:scope.daughters?.map(d=>({...d,value:schedule}))};
+ const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,frequencyMax:c.high,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,schedule,daughters:scope.daughters?.map(d=>({...d,value:schedule}))};
 }
 const simplePositions=boundedPort<TF,TimeValue>("time.original-local-expression",{kind:kinds});
 export const certifiedAbsoluteDates=absoluteDateGrammar(simplePositions);
 const bounds=courseBoundFamily(certifiedTimePort,unit,measuredDuration);
-export const certifiedTreatmentCycles=treatmentCycleFamily(number,courseBoundOperator,measuredDuration,periodPort,certifiedTimePort);
+export const certifiedTreatmentCycles=treatmentCycleFamily(courseBoundOperator,measuredDuration,periodPort,certifiedTimePort);
 export const certifiedWeeklyGrammar=weeklyFamily(certifiedTimePort,position,weekdaySource.port,unit,every,periodPort);
 export const certifiedMonthlyGrammar=monthlyFamily(certifiedTimePort,weekdaySource.port,every,governors[2].port);
 const lists=registeredTimeLists(simplePositions);
@@ -158,15 +158,17 @@ const temporalBase:GrammarFamily={
   deriveBinary({id:"time.period-of-measure",left:every,right:measuredDuration,out:periodPort,assign:{kind:literal("period"),precision:fromRight("precision")},
    selectedInputs:"both",realize:(_f,g,u)=>endpoint(u.value,g.value,true)}),
   deriveUnary({id:"time.absolute-period",input:periodPort,out:certifiedTimePort,assign:{kind:literal("cadence")},selectedInputs:"left",realize:(_f,t)=>t.value}),
-  deriveUnary({id:"time.single-word-frequency",input:exactCount,out:count,assign:{integral:literal(true),countNoun:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
-  deriveBinary({id:"time.classified-frequency",left:number,right:times,out:count,leftRequires:[is(slot(number,"precision"),"point")],assign:{integral:fromLeft("integer"),countNoun:fromRight("countNoun")},
-   selectedInputs:"both",realize:(_f,n,t)=>({n:n.value.n,source:combined(n.value.source,t.value)})}),
+  deriveUnary({id:"time.single-word-frequency",input:exactCount,out:count,assign:{precision:literal("point"),countNoun:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveBinary({id:"time.classified-frequency",left:magnitude,right:times,out:count,leftRequires:[is(slot(magnitude,"integral"),"yes"),is(slot(magnitude,"upperPositive"),true)],
+   assign:{precision:fromLeft("precision"),countNoun:fromRight("countNoun")},selectedInputs:"both",
+   realize:(_f,n,t)=>({n:n.value.value??n.value.range!.low,high:n.value.range?.high,source:combined(n.value.source,t.value)})}),
+  deriveUnary({id:"time.count-as-frequency",input:count,out:frequencyNumerator,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"time.cadence-denominator",input:periodPort,out:classifiedPeriod,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
   deriveBinary({id:"time.determined-denominator",left:denominatorSource.port,right:unit,out:classifiedPeriod,assign:{},selectedInputs:"both",
    realize:(_f,g,u)=>time(combined(g.value,u.value.source),interval(1,u.value.unit))}),
-  deriveBinary({id:"time.frequency-per-period",left:count,right:classifiedPeriod,out:certifiedTimePort,assign:{kind:literal("cadence")},
+  deriveBinary({id:"time.frequency-per-period",left:frequencyNumerator,right:classifiedPeriod,out:certifiedTimePort,assign:{kind:literal("cadence")},
    selectedInputs:"both",realize:(_f,n,t)=>frequency(n.value,t.value,true)}),
-  deriveBinary({id:"time.period-with-frequency",left:periodPort,right:count,out:certifiedTimePort,assign:{kind:literal("cadence")},
+  deriveBinary({id:"time.period-with-frequency",left:periodPort,right:frequencyNumerator,out:certifiedTimePort,assign:{kind:literal("cadence")},
    selectedInputs:"both",realize:(_f,t,n)=>frequency(n.value,t.value,false)}),
   ...externalPrescriptionTime(timedMeasuredMemberPort)
  ]};
@@ -176,6 +178,7 @@ const temporalBase:GrammarFamily={
  * The complete unit may include punctuation in the provider vocabulary. */
 const hourOperand=originalTimeWord<TF,TimeValue,string>("time.unit-licensed-hour",{kind:kinds},tokenReading("wholeHourOperand"),{kind:lexConst("clock")},(v,s)=>originalClockValue(s,v));
 function clockUnits(rows:readonly (readonly string[])[]=[]):GrammarFamily {
+ if(!rows.length)return temporalBase;
  const suffix=originalTimeWord<Single,SourceOf,readonly string[]>("time.selected-clock-unit",{original:yes},
   lexicalVocabulary<readonly string[],Token>(rows,r=>r,tokenText<Token>("lower")),single,identity);
  return {lexicalPorts:[...temporalBase.lexicalPorts,hourOperand.port,suffix.port],phraseRules:[...temporalBase.phraseRules,

@@ -60,7 +60,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
     // selected recipient, not to the count noun or a neighboring administration.
     deriveBinary({id:"action.discharge-classified-recipient-count",left:actionSlots,right:occurrenceCount,out:actionSlots,
       leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"targetCountEligible"),true)],
-      rightRequires:[is(slot(occurrenceCount,"integral"),true),is(slot(occurrenceCount,"countNoun"),true)],
+      rightRequires:[is(slot(occurrenceCount,"precision"),"point"),is(slot(occurrenceCount,"countNoun"),true)],
       assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("ordinary"),carrierRuntime:literal(false)},selectedInputs:"both",
       realize:(_f,h,count)=>{const {source,n}=count.value,unit=DEFAULT_UNIT_BY_ROUTE[h.value.site!.routeHint!]!,dose={value:n,unit};
         return bindSelectedQuantity({action:h.value},{source,dose,argument:{role:AdviceArgumentRole.Amount,text:source.text,span:source.range,normalized:unit,quantity:dose}},"medication");}}),

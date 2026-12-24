@@ -1,3 +1,4 @@
+import {magnitude} from "../quantity/magnitude";
 import {occurrenceSource} from "../../domain";
 import {cycleDayRelations,type CourseQualification} from "./cycle-days";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
@@ -77,14 +78,13 @@ function qualify(p:import("../../kernel").Selected<import("../../domain").Compos
 export function ordinaryCourseSpan(out:Port<{readonly kind:TimingAtom},TimeValue>){return deriveUnary({id:"bound.asserted-duration",
  input:courseSpan,out,assign:{kind:literal("course")},selectedInputs:"left",realize:(_f,t)=>t.value});}
 export function treatmentCycleFamily(
- number:Port<{readonly precision:"point"|"range";readonly integer:boolean},{readonly n:number;readonly high?:number;readonly source:Source}>,
  lead:Port<{readonly mode:"for"|"total"|"upper"},Source>,duration:Port<DurationFacet,TimeValue>,
  period:Port<{readonly kind:"period";readonly precision:"point"|"range"},TimeValue>,atomic:Port<{readonly kind:TimingAtom},TimeValue>):GrammarFamily{
  const configure=(lex:TreatmentCycleLexicon={},options?:import("../../../types").ParseOptions):GrammarFamily=>{
  const noun=words("course.cycle-classifier",lex.countNouns),reference=words("course.schedule-reference",lex.selfReference),
     program=words("course.self-referential-imperative",lex.programInstruction),intervalHead=words("course.interval-noun",lex.intervalHeads),
     total=words("course.total-introducer",lex.countIntroducers),inclusive=words("course.count-includes-first",lex.inclusiveCountTails);
- const ordinals=cycleDayRelations(lex,options,number,period,atomic,countClosed,lead,duration,qualification);
+ const ordinals=cycleDayRelations(lex,options,period,atomic,countClosed,lead,duration,qualification);
  return {lexicalPorts:[noun,reference,total,inclusive,program,intervalHead,...ordinals.lexicalPorts],phraseRules:[...fixedRules,...ordinals.phraseRules,
   // A whole-course recurrence is not a local timing modifier. Attach to the
   // actual selected measured regimen, not across an unrelated sibling or OR;
@@ -125,8 +125,8 @@ export function treatmentCycleFamily(
   deriveUnary({id:"course.bare-count",input:countTerm,out:countClosed,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"course.explicit-count-scope",left:countTerm,right:inclusive,out:countClosed,assign:{},selectedInputs:"both",realize:(_f,n,m)=>({...n.value,source:through(n.value.source,m.value)})}),
   deriveBinary({id:"course.total-iterations",left:total,right:countNominal,out:countTerm,assign:{},selectedInputs:"right",realize:(_f,_h,n)=>n.value}),
-  deriveBinary({id:"course.number-of-cycles",left:number,right:noun,out:countNominal,leftRequires:[is(slot(number,"precision"),"point"),is(slot(number,"integer"),true)],
-   assign:{},selectedInputs:"both",realize:(_f,n,u)=>({n:n.value.n,source:through(n.value.source,u.value)})}),
+  deriveBinary({id:"course.number-of-cycles",left:magnitude,right:noun,out:countNominal,leftRequires:[is(slot(magnitude,"precision"),"point"),is(slot(magnitude,"positive"),true),is(slot(magnitude,"integral"),"yes")],
+   assign:{},selectedInputs:"both",realize:(_f,n,u)=>({n:n.value.value!,source:through(n.value.source,u.value)})}),
   deriveUnary({id:"course.bare-repetitions",input:countNominal,out:countTerm,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"course.stated-repetitions",left:lead,right:countNominal,out:countTerm,leftRequires:[isOneOf(slot(lead,"mode"),"for","total")],assign:{},selectedInputs:"right",realize:(_f,_m,n)=>n.value}),
   deriveBinary({id:"course.recur-after-stated-pause",left:both,right:afterSeparator,out:closedWindow,assign:{},selectedInputs:"both",realize:(_f,o,r)=>({...o.value,replay:r.value})}),

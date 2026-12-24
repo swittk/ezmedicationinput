@@ -9,7 +9,7 @@ import {ParserState} from "../../src/parser-state";
 // anatomical site, or default drug unit can be created by this fixture.
 const classified=boundedPort<{noun:true},number>("fixture.classified-count",{noun:oneOf(true)});
 const witness=deriveUnary({id:"fixture.classified-occurrences",input:occurrenceCount,out:classified,
- requires:[is(slot(occurrenceCount,"integral"),true),is(slot(occurrenceCount,"countNoun"),true)],
+ requires:[is(slot(occurrenceCount,"precision"),"point"),is(slot(occurrenceCount,"countNoun"),true)],
  assign:{noun:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value.n});
 const read=install([...families,{lexicalPorts:[],phraseRules:[witness]}],[classified,occurrenceCount]);
 function test(s:string,locale:string){const opts={locale},t=tokenize(s,opts);return read.withSourceCertificate({tokens:t,limit:t.length,state:new ParserState(s,t),options:opts});}

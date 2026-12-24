@@ -76,7 +76,6 @@ function occurrence(o:Complete):CourseQualification{
  * argument slots. Each closed range is stored as its endpoints. No rule
  * iterates over the represented treatment days or number of cycles. */
 export function cycleDayRelations(lex:TreatmentCycleLexicon,options:ParseOptions|undefined,
- number:Port<{readonly precision:"point"|"range";readonly integer:boolean},NumberTerm>,
  period:Port<{readonly kind:"period";readonly precision:"point"|"range"},TimeValue>,
  atomic:Port<{readonly kind:TimingAtom},TimeValue>,iterations:Port<{},NumberTerm>,bound:Port<{mode:"for"|"total"|"upper"},Source>,duration:Port<DurationFacet,TimeValue>,out:Port<{scope:"member"|"whole"},CourseQualification>):GrammarFamily{
  const heads=(lex.dayHeads??[]).map(h=>({...h,onset:!!h.onset}));
@@ -92,8 +91,8 @@ export function cycleDayRelations(lex:TreatmentCycleLexicon,options:ParseOptions
    assign:{self:fromLeft("self"),onset:fromLeft("onset")},selectedInputs:"both",realize:(_f,h,n)=>{const q=n.value as NumberValue;return {source:span(h.value.source,q.source),onset:h.value.onset,low:q.value??q.range!.low,high:q.value??q.range!.high};}}),
   deriveUnary({id:"cycle.named-ordinal",input:named,out:selected,requires:[is(slot(named,"self"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>({source:n.value.source,ordinal:n.value})}),
   deriveUnary({id:"cycle.named-domain-frame",input:frame,out:framed,assign:{},selectedInputs:"left",realize:(_f,v)=>v.value}),
-  deriveBinary({id:"cycle.period-in-day-units",left:number,right:unit,out:periodNominal,leftRequires:[is(slot(number,"precision"),"point"),is(slot(number,"integer"),true)],
-   assign:{},selectedInputs:"both",realize:(_f,n,u)=>({n:n.value.n,source:span(n.value.source,u.value)})}),
+  deriveBinary({id:"cycle.period-in-day-units",left:magnitude,right:unit,out:periodNominal,leftRequires:[is(slot(magnitude,"precision"),"point"),is(slot(magnitude,"positive"),true),is(slot(magnitude,"integral"),"yes")],
+   assign:{},selectedInputs:"both",realize:(_f,n,u)=>({n:n.value.value!,source:span(n.value.source,u.value)})}),
   deriveBinary({id:"cycle.measured-domain-frame",left:every,right:periodNominal,out:framed,assign:{},selectedInputs:"both",realize:(_f,h,p)=>({period:p.value.n,source:span(h.value,p.value.source)})}),
   deriveBinary({id:"cycle.ordinal-in-domain",left:named,right:framed,out:selected,assign:{},selectedInputs:"both",realize:(_f,n,f)=>({ordinal:n.value,frame:f.value,source:span(n.value.source,f.value.source)})}),
   deriveUnary({id:"cycle.civil-anchor",input:atomic,out:args,requires:[is(slot(atomic,"kind"),"date-start")],assign:{anchor:literal(true),count:literal(false),period:literal(false)},selectedInputs:"left",

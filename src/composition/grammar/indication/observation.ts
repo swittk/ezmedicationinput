@@ -30,7 +30,7 @@ const measured=boundedPort<{},Source>("finding.quantitative-modifier",{});
 const through=(l:Source,r:Source)=>quantityExtent(l,r.last,"finding.frequency");
 const windows=observationPeriods(measuredDuration);
 export const observationGrammar:GrammarFamily={lexicalPorts:[episode,comparison,...windows.lexicalPorts],phraseRules:[...windows.phraseRules,
- deriveUnary({id:"finding.actual-occurrence-count",input:occurrenceCount,out:named,requires:[is(slot(occurrenceCount,"integral"),true),is(slot(occurrenceCount,"countNoun"),true)],
+ deriveUnary({id:"finding.actual-occurrence-count",input:occurrenceCount,out:named,requires:[is(slot(occurrenceCount,"precision"),"point"),is(slot(occurrenceCount,"countNoun"),true)],
   assign:{episode:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"finding.cardinal-episodes",left:magnitude,right:episode,out:named,leftRequires:[is(slot(magnitude,"precision"),"point"),is(slot(magnitude,"integral"),"yes")],
   assign:{episode:literal(true)},selectedInputs:"both",realize:(_f,n,c)=>({n:n.value.value!,source:through(n.value.source,c.value)})}),

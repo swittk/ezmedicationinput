@@ -1,6 +1,5 @@
 import {wholeHourOperand,normalizeTokenLower,parseClockToken} from "./clock-reading";
 import {compactIntervalParts,mapIntervalUnit,mapFrequencyAdverb} from "../timing-period";
-import {originalPositiveCardinal} from "./positive-cardinal";
 import type {FhirPeriodUnit} from "../types";
 import {
   DAY_OF_WEEK_TOKENS,
@@ -244,13 +243,11 @@ export interface RouteMeaningCandidate extends RouteSynonym {
 }
 
 interface PeriodWord {readonly n:number;readonly high?:number;readonly unit:FhirPeriodUnit;readonly precision:"point"|"range"}
-interface CardinalWord {readonly integer:boolean;readonly n:number;readonly high?:number;readonly precision:"point"|"range"}
 export interface TokenAnnotations {
   clockValue?: string;
   wholeHourOperand?:string;
   twelveHour?: true;
   periodWord?: PeriodWord;
-  positiveCardinal?: CardinalWord;
   standingAbbreviation?: {readonly kind:"cadence"|"anchored-cadence";readonly descriptor:FrequencyDescriptor};
   eventTiming?: EventTiming;
   timingAbbreviation?: FrequencyDescriptor;
@@ -391,11 +388,6 @@ export function annotateLexToken(token: LexToken, options?:Pick<ParseOptions,"ro
   if(clock)(annotations??={}).clockValue=clock.value;
   if(hour!==undefined&&hour>=1&&hour<=12&&(clock?!clock.explicitMeridiem:/^[0-9]{1,2}$/.test(word)&&!token.derived))
     (annotations??={}).twelveHour=true;
-  const count=originalPositiveCardinal(token,word);
-  if(count!==undefined)
-    (annotations??={}).positiveCardinal={integer:true,n:count,precision:"point"};
-  else if(token.low!==undefined&&token.low>0&&token.high!==undefined&&token.high>=token.low)
-    (annotations??={}).positiveCardinal={integer:Number.isInteger(token.low)&&Number.isInteger(token.high),n:token.low,high:token.high,precision:"range"};
   const adverb=mapFrequencyAdverb(word),compact=adverb?undefined:compactIntervalParts(word);
   const periodUnit=adverb??(compact&&mapIntervalUnit(compact.unitSurface));
   if(periodUnit)(annotations??={}).periodWord={n:adverb?1:compact!.period,high:compact?.periodMax,unit:periodUnit,

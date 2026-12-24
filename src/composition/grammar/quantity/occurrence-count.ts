@@ -5,5 +5,5 @@ import type {Source} from "../action/terms";
  * by an independently licensed per-recipient unit. "Twice" can supply a
  * frequency, but is not the classified "2 times" amount. */
 export interface OccurrenceCount {readonly n:number;readonly high?:number;readonly source:Source}
-export const occurrenceCount=boundedPort<{integral:boolean;countNoun:boolean},OccurrenceCount>(
-  "quantity.occurrence-count",{integral:oneOf(false,true),countNoun:oneOf(false,true)});
+export const occurrenceCount=boundedPort<{precision:"point"|"range";countNoun:boolean},OccurrenceCount>(
+  "quantity.occurrence-count",{precision:oneOf("point","range"),countNoun:oneOf(false,true)});
