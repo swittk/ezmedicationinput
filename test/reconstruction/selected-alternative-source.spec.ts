@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {install,families} from "../../src/composition/registry";
+import {chartFor} from "./original-runtime-chart";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {projectProgram} from "../../src/composition/projection";
 import {ParserState} from "../../src/parser-state";
@@ -8,7 +8,7 @@ import {selectedUtteranceClauseSigns} from "../../src/hpsg/utterance-model";
 it("reports only each selected alternative's own clock and does not recopy a common prefix per source position",()=>{
  const points=Array.from({length:32},(_,i)=>"01:"+String(i).padStart(2,"0")),text="Take 1 tablet at "+points.join(" or at ")+".";
  const tokens=tokenize(text,{}),context={tokens,state:new ParserState(text,tokens),limit:tokens.length,dateSpans:[]};
- const chosen=install(families,[completedUtterance])(context).best(completedUtterance)!;
+ const chosen=chartFor([completedUtterance])(context).best(completedUtterance)!;
  let copied=0;const tape=new Proxy(tokens,{get(a,key){if(key==="slice")return(start:number,end:number)=>{copied+=end-start;return a.slice(start,end);};return Reflect.get(a,key);}});
  const q=projectProgram({...context,tokens:tape},chosen),actual=selectedUtteranceClauseSigns(q)??[];
  const all=new Set(points),seen=new Set<string>();let exposed=0;

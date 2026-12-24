@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {install,families} from "../../src/composition/registry";
+import {chartFor} from "./original-runtime-chart";
 import {positiveLocalTerm} from "../../src/composition/grammar/program/completion";
 import {boundedPort,deriveUnary,slot} from "../../src/composition/bounded";
 import {is} from "../../src/composition/kernel";
@@ -9,7 +9,7 @@ import {parseSig,formatSig} from "../../src";
 const roles=["single","group","qualified"] as const;
 const projections=roles.map(role=>{const out=boundedPort<{},CompositionProgram>("test.tail."+role,{});
  return {out,rule:deriveUnary({id:"test.observe."+role,input:positiveLocalTerm,out,requires:[is(slot(positiveLocalTerm,"tail"),role)],assign:{},selectedInputs:"left",realize:(_f,p)=>p.value})};});
-const run=install([...families,{lexicalPorts:[],phraseRules:projections.map(p=>p.rule)}],projections.map(p=>p.out));
+const run=chartFor(projections.map(p=>p.out),[{lexicalPorts:[],phraseRules:projections.map(p=>p.rule)}]);
 function selected(s:string){const tokens=tokenize(s),ctx={tokens,state:new ParserState(s,tokens),limit:tokens.length,dateSpans:[]};
  const c=run(ctx);return roles.filter((_role,i)=>c.at(projections[i].out,0,tokens.length).length);}
 it("retains exactly the original qualified positive, never an unconditional reusable antecedent, across local PRN, true IF, product and timing",()=>{

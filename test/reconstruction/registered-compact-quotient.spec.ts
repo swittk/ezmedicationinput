@@ -1,12 +1,12 @@
 import {it,expect} from "vitest";
 import {checkLexicalWork} from "../../src/composition/bounded";
-import {install,families} from "../../src/composition/registry";
+import {chartFor} from "./original-runtime-chart";
 import {compact,periodTotalGrammar} from "../../src/composition/grammar/quantity-division/period-total";
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
 import type {ParseOptions} from "../../src/types";
 // The checked grammar is shared; each example still supplies a fresh original token tape.
-const readOriginal=install(families,[compact]);
+const readOriginal=chartFor([compact]);
 function lookup(s:string,options:ParseOptions={}){
  const tokens=tokenize(s,options),ctx={tokens,options,state:new ParserState(s,tokens),limit:tokens.length,dateSpans:[]};
  return {tokens,value:readOriginal(ctx).best(compact)?.value};

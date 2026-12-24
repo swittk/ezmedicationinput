@@ -171,3 +171,11 @@ it("refuses an uncertified extra rule at the same entry used to install the live
   ]}])).toThrow(/Uncertified composition registry/);
   expect(defaultCertificate().supported).toBe(true);
 });
+
+it("certifies the full registered period and divisor joins on the actually selected amount",()=>{
+  const cert=defaultCertificate();
+  for(const id of ["quantity.period-before-divisor","quantity.period-after-divisor","quantity.period-divides-amount","quantity.compact-total-divisor"]){
+    const row=cert.rows.find(r=>r.id===id)!;
+    expect(row.issues).toEqual([]);expect(row.leftBucket==="unbounded"&&row.rightBucket==="unbounded").toBe(false);
+  }
+});

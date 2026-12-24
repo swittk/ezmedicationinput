@@ -1,10 +1,10 @@
 import {it,expect} from "vitest";
-import {install,families} from "../../src/composition/registry";
+import {chartFor} from "./original-runtime-chart";
 import {positiveLocalTerm} from "../../src/composition/grammar/program/completion";
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
 
-const grammar=install(families);
+const grammar=chartFor();
 it.each([
  ["en","After the previous phase: ","Choose one: ","Take 2 tablets at noon"," or ","take 3 tablets at bedtime"],
  ["th","หลังขั้นตอนก่อนหน้า: ","เลือกอย่างใดอย่างหนึ่ง: ","รับประทานครั้งละ 2 เม็ด ตอนเที่ยง"," หรือ ","รับประทานครั้งละ 3 เม็ด ก่อนนอน"]
