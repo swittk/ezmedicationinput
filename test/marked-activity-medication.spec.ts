@@ -42,11 +42,22 @@ it.each([
   });
 
 it("does not lend the Activity a quantity or turn a prohibited medicine into a positive dose", () => {
-  for (const source of ["Rinse mouth after whichever is used.", "Withhold 2 puffs at 08:00. Rinse mouth after whichever is used."]) {
-    for (const v of wires(parseSig(source))) {
-      expect(flatten(flatten(importCanonicalCourse(v).stages, s => s.administrations), a => a.amounts ?? [])).toEqual([]);
-      expect(() => calculateTotalUnits({ dosage: v, ...q })).toThrowError(expect.objectContaining({ code: "missing-dose" }));
-    }
+  for (const v of wires(parseSig("Rinse mouth after whichever is used."))) {
+    const rows=flatten(importCanonicalCourse(v).stages,s=>s.administrations);
+    expect(flatten(rows,r=>r.amounts??[])).toEqual([]);
+    const rinse=flatten(rows,r=>r.syntax?.instructionGraph?.actions??[]).find(f=>f.predicate.lemma==="rinse_mouth");
+    expect(rinse?.args).toContainEqual(expect.objectContaining({role:AdviceArgumentRole.Activity,relation:"after",text:"whichever is used"}));
+    expect(nextDueDoses(v,q)).toEqual([]);
+    expect(calculateTotalUnits({dosage:v,...q}).totalUnits).toBe(0);
+  }
+  // A represented positive treatment with no amount is not nondosing care.
+  for (const v of wires(parseSig("Instill the medication at noon.")))
+    expect(()=>calculateTotalUnits({dosage:v,...q})).toThrowError(expect.objectContaining({code:"missing-dose"}));
+  for (const v of wires(parseSig("Withhold 2 puffs at 08:00. Rinse mouth after whichever is used."))) {
+    expect(flatten(flatten(importCanonicalCourse(v).stages,s=>s.administrations),r=>r.amounts??[])).toEqual([]);
+    expect(nextDueDoses(v,q)).toEqual([]);
+    const label=formatSig(v,"long",{locale:"en",realizationMode:"normalized"});
+    expect(label).toMatch(/withhold/i);expect(label).toMatch(/rinse/i);expect(label).toMatch(/whichever is used/i);
   }
 });
 it("does not select either of two measured medicines or remove a signed care instruction", () => {
