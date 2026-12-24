@@ -1013,7 +1013,12 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // importer owns that distinction; compact clauses cannot retain it.
   const repeat = dosage.timing?.repeat;
   if (repeat?._frequency || repeat?._frequencyMax || repeat?._count || repeat?._countMax) return true;
-  if (dosage.extension?.some(extension => extension.url === INFUSION_CARRIER_VOLUME_EXTENSION_URL)) return true;
+  // An undated prescription can own a pending qualifier too. Use the same
+  // native rendering as timed cases instead of turning it into a new sentence.
+  if (dosage.extension?.some(extension => extension.url === INFUSION_CARRIER_VOLUME_EXTENSION_URL ||
+      extension.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL && extension.extension?.some(span =>
+        span.url === "opaque" && span.extension?.some(field => field.url === "administrationModifier" &&
+          (field.valueCode === "adjacent" || field.valueCode === "comma"))))) return true;
   if (dosage.timing?.modifierExtension?.some(extension => extension.url === DOSAGE_DETAILS_R5_URL &&
       extension.extension?.some(child => child.url === "timingOffsets"))) return true;
   // The compact calendar view requires a civil day. Native rendering keeps

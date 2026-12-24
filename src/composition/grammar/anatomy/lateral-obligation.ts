@@ -1,3 +1,4 @@
+import {THAI_SITE_SIDE_CLASSIFIER} from "../../../locales/site-terms";
 import {BODY_SITE_LATERALITIES} from "../../../maps";
 import {BODY_SITE_REFINEMENTS} from "../../../body-site-selection";
 import {getBodySiteText} from "../../../body-site-lookup";
@@ -9,9 +10,12 @@ import type {Source,LocalNominal} from "../action/terms";
 import type {ControlMarker,CompositionMember,CompositionProgram} from "../../domain";
 import {primaryMeasured} from "../action/certified-ports";
 import {nominal,resolveNominalSite} from "../action/nominal-regimen";
-import {wordTable} from "../temporal/word-ports";
+import {lexInput as lexVocabulary} from "#stock/spellings";
+import {lexicalVocabulary,tokenText} from "../../vocabulary";
+import type {Token} from "../../../parser-state";
 import {codedSelectionKey} from "./selection-semantics";
 import {anatomicalReading} from "./nominal";
+import {unresolvedLocalModifier} from "../program/residual";
 import {selectedMember} from "../program/completion";
 import {listConnector} from "../program/list-connector";
 import {clinicalSourceRegion} from "../program/source-region";
@@ -32,9 +36,12 @@ export const lateralGroup=boundedPort<{},Local>("anatomy.measured-lateral-group"
  * An explicit local site definition takes precedence over ellipsis. */
 export function lateralObligation(options?:ParseOptions){
  const map=options?.siteCodeMap,words:{word:string;code:Side}[]=[];
- for(const s of unilateral)for(const word of [s.textPrefix,...s.localeSuffixes.th])if(!lookupBodySiteDefinition(map,word))words.push({word,code:s.code});
+ for(const s of unilateral)for(const word of [s.textPrefix,...s.localeSuffixes.th,...s.localeSuffixes.th.map(suffix=>THAI_SITE_SIDE_CLASSIFIER+suffix)])if(!lookupBodySiteDefinition(map,word))words.push({word,code:s.code});
+ // Use this locale's actual segmentation of each registered spelling. A
+ // single Thai side qualifier may occupy two physical tokens under English.
+ const table=lexicalVocabulary<typeof words[number],Token>(words,r=>lexVocabulary(r.word,options).map(t=>t.lower),tokenText<Token>("grammarText","canonical","lower"));
  const original=boundedPort<{side:Side},Source>("anatomy.original-unilateral-complement",{side:axis},
-   declaredLexical(wordTable(words,x=>x.word),{side:lexRead("row","code")},lexRead("source"),{source:"occurrence"}));
+   declaredLexical(table,{side:lexRead("row","code")},lexRead("source"),{source:"occurrence"}));
  // Enrollment is the actual semantic counterpart table, not a product of
  // selected histories or a guess from a configured code's display string.
  const sourceRows=Object.keys(BODY_SITE_REFINEMENTS).filter(code=>unilateral.some(s=>BODY_SITE_REFINEMENTS[code].lateralityCode===s.code));
@@ -58,6 +65,7 @@ export function lateralObligation(options?:ParseOptions){
    return {left:selectedMember(l),target:anatomicalReading(meaning,meaning.definition!,lead.source),op:lead.op,start:lead.start,donor:m};
   }});
  return {lexicalPorts:[original],phraseRules:[
+  unresolvedLocalModifier("anatomy.unbound-side-wording",original),
   deriveBinary({id:"anatomy.introduce-lateral-complement",left:listConnector,right:original,out:introduced,assign:{side:fromRight("side")},selectedInputs:"both",
    realize:(f,o,s)=>({op:o.value,source:s.value,start:s.start,side:f.side})}),
   binding,

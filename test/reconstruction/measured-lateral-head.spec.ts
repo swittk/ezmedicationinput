@@ -48,3 +48,23 @@ it("preserves an exact configured side word instead of borrowing an organ, and a
   }
  }
 });
+
+it.each([
+ ["รับประทาน 1 เม็ด ข้างขวา","ข้างขวา",false,false],
+ ["รับประทาน 1 เม็ด เวลา 08:00 ข้างขวา. รับประทาน 2 เม็ด ตอนเที่ยง.","ข้างขวา",true,true],
+ ["Take 1 tablet at 08:00 left. Take 2 tablets at noon.","left",true,true]
+] as const)("retains the measured owner and its unbound side, never an inferred organ or standing visit: %s",(source,side,hasClock,hasSibling)=>{
+ const verify=(w:ReturnType<typeof wires>[number])=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+  expect(rows.map(m=>m.amounts?.[0]?.quantity?.value)).toEqual(hasSibling?[1,2]:[1]);
+  expect(rows[0].target).toBeUndefined();expect(rows[0].schedule).toBeUndefined();
+  expect(rows[0].syntax?.instructionGraph?.opaqueSpans?.map(x=>x.text)).toContain(side);
+  expect(rows[0].provisionalSchedule?.recurrence?.clocks).toEqual(hasClock?["08:00:00"]:undefined);
+  const due=nextDueDosesDetailed(w,{...options,limit:2}).map(d=>[d.time.slice(11,16),d.administration.amounts?.[0]?.quantity?.value]);
+  expect(due).toEqual(hasSibling?[["12:00",2],["12:00",2]]:[]);
+  expect(()=>calculateTotalUnits({...options,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));
+ };
+ for(const w of wires(parseSig(source))){verify(w);
+  for(const locale of ["en","th"] as const)for(const cold of wires(parseSig(formatSig(w,"long",{locale,realizationMode:"normalized"}),{locale})))verify(cold);
+ }
+});

@@ -242,6 +242,9 @@ export const THAI_SITE_TRANSLATIONS: Record<string, string> = {
   hair: "เส้นผม"
 };
 
+/** Thai side word used alone or after a concrete anatomical noun. */
+export const THAI_SITE_SIDE_CLASSIFIER = "ข้าง";
+
 /** Compile exact stock spellings once. An explicit name always wins and
  * a translation shared by different concepts cannot choose between them. */
 export function addStockSiteNames(sites: Record<string, BodySiteDefinition>): void {
@@ -259,7 +262,7 @@ export function addStockSiteNames(sites: Record<string, BodySiteDefinition>): vo
   for (const key of Object.keys(sites)) {
     const sided = /^([\u0E00-\u0E7F ]+?)(ซ้าย|ขวา)$/.exec(key);
     if (!sided || /ข้าง *$/.test(sided[1])) continue;
-    const spelled = sided[1] + "ข้าง" + sided[2];
+    const spelled = sided[1] + THAI_SITE_SIDE_CLASSIFIER + sided[2];
     if (!sites[spelled]) sites[spelled] = sites[key];
   }
 }
