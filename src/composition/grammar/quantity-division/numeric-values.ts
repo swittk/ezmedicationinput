@@ -4,4 +4,8 @@ import type {Source} from "../action/terms";
 /** Original dimensional expression travels with the exactly selected dose.
  * It is not a per-dose quantity/rate until a real grammar rule discharges it. */
 export interface PeriodDose extends Dose {readonly periodTotal?:Clinical}
-export interface Division {readonly source:Source;readonly count?:number}
+export interface Division {
+  readonly source:Source;
+  readonly count?:number;
+  readonly uncertain?:import("../../../types").CanonicalUnresolvedPartition["counts"];
+}

@@ -2277,7 +2277,16 @@ export interface CanonicalPrnExpr {
   evidence?: CanonicalEvidence[];
 }
 
+/** A stated gross amount whose count of parts cannot be reduced to a single
+ * number. It belongs to the instruction, never to doseAndRate or a schedule. */
+export interface CanonicalUnresolvedPartition {
+  counts: { kind: "range" | "choice"; first: number; second: number };
+  gross: Pick<CanonicalDoseExpr, "value" | "range" | "unit" | "comparator">;
+  interval?: { period: number; periodUnit: FhirPeriodUnit };
+}
+
 export interface CanonicalAdditionalInstructionExpr {
+  unresolvedPartition?: CanonicalUnresolvedPartition;
   /** The selected construction either modifies the administration or owns an
    * independently authored action head. Compilation never infers this from text. */
   attachment?: "administration" | "independent";

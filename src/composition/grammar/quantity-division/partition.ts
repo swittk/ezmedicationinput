@@ -1,6 +1,6 @@
 import {keyParts,type MeasuredOccurrence,type CompositionMember} from "../../domain";
 import type {HpsgClinicalQuantityFeature as Clinical,HpsgDoseFeature as Dose,HpsgScheduleFeature as Schedule} from "../../../hpsg/signature";
-import {FhirPeriodUnit as Period} from "../../../types";
+import {type CanonicalUnresolvedPartition,FhirPeriodUnit as Period} from "../../../types";
 import {dimension,type Division,type PeriodDose} from "./numeric-values";
 export interface Partition {readonly m:CompositionMember;readonly d:Division}
 export function partition({m,d}:Partition):CompositionMember|undefined{
@@ -29,6 +29,10 @@ export function apportion(m:CompositionMember,d:Division,old:Dose,occurrence:Mea
   const head=m.synsem.head,period=schedule?.period,periodUnit=schedule?.periodUnit,unit=old.unit!,weighted=unit.endsWith("/kg");
   const count=d.count, instruction={text:d.source.text,attachment:"administration" as const,
     ...(count!==undefined&&(!period||!periodUnit)?{undatedPartitionCount:count}:{}),
+    ...(d.uncertain?{unresolvedPartition:{
+      counts:d.uncertain,gross:{...("value" in numerator?{value:numerator.value}:{range:numerator.range}),unit,comparator:old.comparator},
+      ...(period&&periodUnit?{interval:{period,periodUnit}}:{})
+    } satisfies CanonicalUnresolvedPartition}:{}),
     evidence:[{rule:"quantity.division",lexicalCategory:"instruction" as const,spans:[{...d.source.range,text:d.source.text}]}]};
   const newRange={start:m.sourceRange.start,end:Math.max(m.sourceRange.end,d.source.range.end)};
   const k=[...keyParts(m.key),d.source.first,d.source.last];

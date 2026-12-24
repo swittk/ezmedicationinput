@@ -2070,6 +2070,7 @@ export function serializeCanonicalContext(
     coding?: { system?: string; code?: string; display?: string };
     hasTypedEvidence?: boolean;
     undatedPartitionCount?: number;
+    unresolvedPartition?: CanonicalAdditionalInstructionExpr["unresolvedPartition"];
     frames?: AdviceFrame[];
     attachment?: CanonicalAdditionalInstructionExpr["attachment"];
     coverage?: CanonicalInstructionCoverage;
@@ -2111,6 +2112,7 @@ export function serializeCanonicalContext(
       i18n,
       coding: instruction.coding,
       undatedPartitionCount: instruction.undatedPartitionCount,
+      unresolvedPartition: instruction.unresolvedPartition,
       hasTypedEvidence: Boolean(instruction.evidence?.length || instruction.frames?.length),
       frames,
       attachment: instruction.attachment
@@ -2139,11 +2141,12 @@ export function serializeCanonicalContext(
       // Retain selected independent action facts that a qualifier code cannot recover.
       // The dosage graph owns the clause source; this row carries only its
       // own selected frames, including their exact modality and arguments.
-      if (instruction.frames?.length || instruction.undatedPartitionCount !== undefined) {
+      if (instruction.frames?.length || instruction.undatedPartitionCount !== undefined || instruction.unresolvedPartition) {
         const fields = instruction.frames?.map(buildActionExtension) ?? [];
         if (instruction.undatedPartitionCount !== undefined) fields.push({ url: "undatedPartition", extension: [
           { url: "count", valuePositiveInt: instruction.undatedPartitionCount }, { url: "wording", valueString: instruction.text }
         ] });
+        if (instruction.unresolvedPartition) fields.push(writeUnresolvedPartition(instruction.unresolvedPartition,instruction.text));
         if (instruction.attachment) fields.push({ url: "attachment", valueCode: instruction.attachment });
         if (instruction.coverage) fields.push(buildInstructionCoverageExtension(instruction.coverage));
         projected.extension = [{ url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, extension: fields }];
@@ -2815,7 +2818,7 @@ export function deserializeCanonicalContext(
       const selected: CanonicalAdditionalInstructionExpr = {
         text,
         attachment: rowInstructionAttachment(instruction.extension),
-        undatedPartitionCount: readUndatedPartition(instruction),
+        ...readPartition(instruction),
         i18n: getPrimitiveTranslations(instruction._text),
         coding: coding?.code
           ? {
@@ -2851,11 +2854,33 @@ export function deserializeCanonicalContext(
   return clause;
 }
 
-function readUndatedPartition(instruction: FhirCodeableConcept | FhirR6CodeableConcept): number | undefined {
-  const fields = instruction.extension?.find(e => e.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)
-    ?.extension?.find(e => e.url === "undatedPartition")?.extension;
-  if (!fields || fields.find(e => e.url === "wording")?.valueString !== instruction.text) return;
-  return fields.find(e => e.url === "count")?.valuePositiveInt;
+/** Non-point counts are qualifiers, not per-event quantities or a timing schedule. */
+function writeUnresolvedPartition(p:NonNullable<CanonicalAdditionalInstructionExpr["unresolvedPartition"]>,text:string):FhirExtension {
+  const {counts,gross,interval}=p;
+  const fields:FhirExtension[]=[{url:"wording",valueString:text},{url:"kind",valueCode:counts.kind},
+    {url:"first",valuePositiveInt:counts.first},{url:"second",valuePositiveInt:counts.second},
+    {url:"unit",valueString:gross.unit}];
+  if(gross.value!==undefined)fields.push({url:"gross",valueDecimal:gross.value});
+  if(gross.range?.low!==undefined)fields.push({url:"low",valueDecimal:gross.range.low});
+  if(gross.range?.high!==undefined)fields.push({url:"high",valueDecimal:gross.range.high});
+  if(gross.comparator)fields.push({url:"comparator",valueCode:gross.comparator});
+  if(interval)fields.push({url:"interval",valueDuration:{value:interval.period,code:interval.periodUnit}});
+  return {url:"unresolvedPartition",extension:fields};
+}
+function readPartition(instruction:FhirCodeableConcept | FhirR6CodeableConcept):
+    Pick<CanonicalAdditionalInstructionExpr,"undatedPartitionCount"|"unresolvedPartition"> {
+  const partition=instruction.extension?.find(e=>e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)
+    ?.extension?.find(e=>e.url==="undatedPartition"||e.url==="unresolvedPartition");
+  const fields=partition?.extension;
+  const value=(url:string)=>fields?.find(e=>e.url===url);
+  if(!fields||value("wording")?.valueString!==instruction.text)return {};
+  if(partition?.url==="undatedPartition")return {undatedPartitionCount:value("count")?.valuePositiveInt};
+  const kind=value("kind")?.valueCode,first=value("first")?.valuePositiveInt,second=value("second")?.valuePositiveInt;
+  const unit=value("unit")?.valueString,gross=value("gross")?.valueDecimal,low=value("low")?.valueDecimal,high=value("high")?.valueDecimal,
+    comparator=value("comparator")?.valueCode as CanonicalDoseExpr["comparator"],duration=value("interval")?.valueDuration;
+  if(!first||!second||(kind!=="range"&&kind!=="choice")||!unit||(gross===undefined&&low===undefined&&high===undefined))return {};
+  return {unresolvedPartition:{counts:{kind,first,second},gross:{unit,comparator,...(gross===undefined?{range:{low,high}}:{value:gross})},
+    ...(duration?.value&&duration.code?{interval:{period:duration.value,periodUnit:duration.code as FhirPeriodUnit}}:{})}};
 }
 
 /** Attachment is selected by the source construction and survives independent row import. */
@@ -3273,7 +3298,7 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
       const selected: CanonicalAdditionalInstructionExpr = {
         text,
         attachment: rowInstructionAttachment(concept.extension),
-        undatedPartitionCount: readUndatedPartition(concept),
+        ...readPartition(concept),
         coding: coding?.code
           ? {
             code: coding.code,

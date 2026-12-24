@@ -1165,12 +1165,23 @@ export function formatNativeCanonicalClause(
   // A partition count modifies the gross amount; a separate warning or
   // prescription remains a separate sentence. No cadence is inferred.
   if (clause.additionalInstructions) {
-    const division = clause.additionalInstructions.find(i => i.attachment === "administration" && i.undatedPartitionCount !== undefined);
+    const review=clause.additionalInstructions.find(i=>i.attachment==="administration"&&i.unresolvedPartition);
+    // This is a display-only view of a qualified gross amount. Do not
+    // reinterpret a newly authored per-visit quantity or schedule as that total.
+    if(review?.unresolvedPartition && !clause.schedule && clause.dose?.value===undefined && !clause.dose?.range) {
+      const p=review.unresolvedPartition;
+      const modifier=resolveCourseLanguage(localization?.locale,undefined,localization).unresolvedDividedParts?.(p.counts);
+      if(modifier){
+        clause={...clause,dose:p.gross,schedule:p.interval,additionalInstructions:clause.additionalInstructions.filter(i=>i!==review)};
+        deferredDirections={...deferredDirections,amountModifier:modifier};
+      }
+    }
+    const division = clause.additionalInstructions?.find(i => i.attachment === "administration" && i.undatedPartitionCount !== undefined);
     if (division && clause.schedule) {
       // A caller supplied a schedule for this previously undated dose. Its
       // current per-visit amount and timing win. The original split remains
       // in canonical provenance, not a second instruction to divide again.
-      clause = { ...clause, additionalInstructions: clause.additionalInstructions.filter(i => i !== division) };
+      clause = { ...clause, additionalInstructions: clause.additionalInstructions?.filter(i => i !== division) };
     } else if (division?.undatedPartitionCount !== undefined) {
       const count = division.undatedPartitionCount, part = clause.dose;
       const words = resolveCourseLanguage(localization?.locale, undefined, localization);
@@ -1181,7 +1192,7 @@ export function formatNativeCanonicalClause(
         const gross={...part,...(part.value!==undefined?{value:part.value*count}:{}),...(part.range?{range:{
           ...part.range,low:part.range.low===undefined?undefined:part.range.low*count,
           high:part.range.high===undefined?undefined:part.range.high*count}}:{})};
-        clause={...clause,dose:gross,additionalInstructions:clause.additionalInstructions.filter(i=>i!==division)};
+        clause={...clause,dose:gross,additionalInstructions:clause.additionalInstructions?.filter(i=>i!==division)};
         deferredDirections={...deferredDirections,amountModifier};
       }
     }

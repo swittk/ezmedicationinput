@@ -40,15 +40,15 @@ function span(a:Source,b:Source):Source{
 }
 const precision=oneOf("point","range"), cardinality={precision};type Card={readonly precision:"point"|"range"};
 const number=boundedPort<Card,Division>("division.positive-cardinality",cardinality);
-const marked=boundedPort<Empty,Source>("division.marked-alternative",{});
+const marked=boundedPort<Empty,{source:Source;count:number}>("division.marked-alternative",{});
 const headed=boundedPort<{frame:string}&Card,Division>("division.governed-cardinality",{...layout,...cardinality});
 export const divisor=boundedPort<Card,Division>("quantity.original-cardinality",cardinality);
 const cardinal=[is(slot(magnitude,"positive"),true),is(slot(magnitude,"integral"),"yes")],one=[...cardinal,is(slot(magnitude,"precision"),"point")];
 export const divisorGrammar:GrammarFamily={lexicalPorts:[written,alias,end,choices],phraseRules:[
  ...[written,alias].map(input=>deriveUnary({id:"division.admit/"+input.id,input,out:start,assign:{frame:fromLeft("frame")},selectedInputs:"left",realize:(_f,w)=>w.value})),
- deriveUnary({id:"division.original-integer",input:magnitude,out:number,requires:cardinal,assign:{precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,x)=>({source:x.value.source,count:x.value.value})}),
- deriveBinary({id:"division.mark-second-cardinal",left:choices,right:magnitude,out:marked,rightRequires:one,assign:{},selectedInputs:"both",realize:(_f,a,n)=>span(a.value,n.value.source)}),
- deriveBinary({id:"division.unresolved-choice",left:magnitude,right:marked,out:number,leftRequires:one,assign:{precision:literal("range")},selectedInputs:"both",realize:(_f,n,m)=>({source:span(n.value.source,m.value)})}),
- deriveBinary({id:"division.select-cardinal",left:start,right:number,out:headed,assign:{frame:fromLeft("frame"),precision:fromRight("precision")},selectedInputs:"both",realize:(_f,h,n)=>({source:span(h.value,n.value.source),count:n.value.count})}),
- deriveBinary({id:"division.discharge-classifier",left:headed,right:end,out:divisor,unify:[agree(slot(headed,"frame"),slot(end,"frame"))],assign:{precision:fromLeft("precision")},selectedInputs:"both",realize:(_f,h,e)=>({source:span(h.value.source,e.value),count:h.value.count})})
+ deriveUnary({id:"division.original-integer",input:magnitude,out:number,requires:cardinal,assign:{precision:fromLeft("precision")},selectedInputs:"left",realize:(_f,x)=>({source:x.value.source,count:x.value.value,...(x.value.range?{uncertain:{kind:"range" as const,first:x.value.range.low,second:x.value.range.high}}:{})})}),
+ deriveBinary({id:"division.mark-second-cardinal",left:choices,right:magnitude,out:marked,rightRequires:one,assign:{},selectedInputs:"both",realize:(_f,a,n)=>({source:span(a.value,n.value.source),count:n.value.value!})}),
+ deriveBinary({id:"division.unresolved-choice",left:magnitude,right:marked,out:number,leftRequires:one,assign:{precision:literal("range")},selectedInputs:"both",realize:(_f,n,m)=>({source:span(n.value.source,m.value.source),uncertain:{kind:"choice" as const,first:n.value.value!,second:m.value.count}})}),
+ deriveBinary({id:"division.select-cardinal",left:start,right:number,out:headed,assign:{frame:fromLeft("frame"),precision:fromRight("precision")},selectedInputs:"both",realize:(_f,h,n)=>({...n.value,source:span(h.value,n.value.source)})}),
+ deriveBinary({id:"division.discharge-classifier",left:headed,right:end,out:divisor,unify:[agree(slot(headed,"frame"),slot(end,"frame"))],assign:{precision:fromLeft("precision")},selectedInputs:"both",realize:(_f,h,e)=>({...h.value,source:span(h.value.source,e.value)})})
 ]};

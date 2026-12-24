@@ -242,6 +242,7 @@ export interface CourseLanguage {
   dosingPeriod(period: string): string;
   periodContext(period: string): string;
   dividedParts?(count:number): string;
+  unresolvedDividedParts?(counts:import("./types").CanonicalUnresolvedPartition["counts"]): string;
   startsWithinPeriod(offset: string, context: string): string;
   endsWithinPeriod(offset: string, context: string): string;
   afterTreatmentStart(offset: string): string;
