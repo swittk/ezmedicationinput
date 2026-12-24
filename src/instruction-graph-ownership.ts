@@ -600,8 +600,8 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   const hasClocks = Boolean(schedule?.timeOfDay?.length);
   const hasCourseDuration = schedule?.duration !== undefined || schedule?.durationMax !== undefined;
   const hasActivities = Boolean(schedule?.activityTiming?.length);
-  const activityDuration = hasActivities ? frame.args.find(arg =>
-    arg.role === AdviceArgumentRole.Duration && !(hasCourseDuration && courseOwnsDuration(arg, schedule!))) : undefined;
+  const activityDurations = hasActivities ? frame.args.filter(arg =>
+    arg.role === AdviceArgumentRole.Duration && !(hasCourseDuration && courseOwnsDuration(arg, schedule!))) : [];
   const ownsClocks = clause.sourceHasStructuredClocks === true;
   // A saved false means the graph event was independent. Native clauses
   // without source evidence keep their existing schedule-owned interpretation.
@@ -622,7 +622,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
     // Require complete text, relation, coding and selected locale wording;
     // an independent or opaque activity keeps its original graph realization.
     if (arg.role === AdviceArgumentRole.Activity && arg.coding?.code && !arg.quantity &&
-        !durationIsActivityOffset(activityDuration, arg.relation ?? frame.relation) &&
+        !activityDurations.some(duration => durationIsActivityOffset(duration, arg.relation ?? frame.relation)) &&
         schedule?.activityTiming?.some(timing =>
           timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
           timing.relation === (arg.relation ?? frame.relation) &&

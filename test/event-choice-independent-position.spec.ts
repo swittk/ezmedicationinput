@@ -5906,4 +5906,23 @@ describe("C41 selected dose and procedural argument owners", () => {
       expect.soft(nextDueDoses(input, query)).toEqual([]);
     }
   });
+
+  it("partitions weekly day-of-week cadence across split condition-target meal daughters", () => {
+    const alt = parseSig("Take 1 tablet four times weekly on Mondays and Thursdays, 30 minutes before or 1 hour after breakfast and dinner. Hold the before-breakfast dose if dizzy.");
+    expect(alt.fhir.map(item => ({ freq: item.timing?.repeat?.frequency, when: item.timing?.repeat?.when, days: item.timing?.repeat?.dayOfWeek }))).toEqual([
+      { freq: 2, when: ["ACV"], days: ["mon", "thu"] },
+      { freq: 2, when: ["ACM"], days: ["mon", "thu"] },
+      { freq: 4, when: ["PCM", "PCV"], days: ["mon", "thu"] }
+    ]);
+    const direct = parseSig("Take 1 tablet four times weekly on Mondays and Thursdays, 30 minutes before breakfast and dinner. Hold the before-breakfast dose if dizzy.");
+    expect(direct.fhir.map(item => ({ freq: item.timing?.repeat?.frequency, when: item.timing?.repeat?.when, days: item.timing?.repeat?.dayOfWeek }))).toEqual([
+      { freq: 2, when: ["ACV"], days: ["mon", "thu"] },
+      { freq: 2, when: ["ACM"], days: ["mon", "thu"] }
+    ]);
+    const unsplit = parseSig("Take 1 tablet four times weekly on Mondays and Thursdays, 30 minutes before or 1 hour after breakfast and dinner.");
+    expect(unsplit.fhir.map(item => ({ freq: item.timing?.repeat?.frequency, when: item.timing?.repeat?.when, days: item.timing?.repeat?.dayOfWeek }))).toEqual([
+      { freq: 4, when: ["ACM", "ACV"], days: ["mon", "thu"] },
+      { freq: 4, when: ["PCM", "PCV"], days: ["mon", "thu"] }
+    ]);
+  });
 });

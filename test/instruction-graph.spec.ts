@@ -17879,4 +17879,38 @@ describe("FULL6300431421", () => {
       registerMedicationLexerLocalePack(previous);
     }
   });
+
+  it("retains measured Activity in frameWithCanonicalPrimaryContext when an earlier non-course Duration is present", async () => {
+    const { frameWithCanonicalPrimaryContext } = await import("../src/instruction-graph-ownership");
+    const clause = {
+      kind: "administration" as const,
+      rawText: "test",
+      schedule: {
+        duration: 10,
+        durationUnit: "d" as const,
+        activityTiming: [{
+          relation: AdviceRelation.Before,
+          activity: {
+            text: "exercise",
+            coding: { system: "http://snomed.info/sct", code: "256235009", display: "Exercise" }
+          }
+        }]
+      }
+    };
+    const frame = {
+      force: "imperative" as const,
+      predicate: { lemma: "take", semanticClass: "administration" as const, display: "Take" },
+      args: [
+        { role: AdviceArgumentRole.Duration, text: "5 days", quantity: { value: 5, unit: "d" } },
+        { role: AdviceArgumentRole.Duration, text: "30 minutes", relation: AdviceRelation.Before, quantity: { value: 30, unit: "min" } },
+        { role: AdviceArgumentRole.Activity, text: "exercise", relation: AdviceRelation.Before, coding: { system: "http://snomed.info/sct", code: "256235009", display: "Exercise" } }
+      ]
+    };
+    const result = frameWithCanonicalPrimaryContext(frame as any, clause as any);
+    expect(result.args.map(arg => `${arg.role}:${arg.text}`)).toEqual([
+      "duration:5 days",
+      "duration:30 minutes",
+      "activity:exercise"
+    ]);
+  });
 });
