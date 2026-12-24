@@ -194,20 +194,24 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    const k=slotNames.get(c.field);if(c.kind==="is"&&k&&valid(p,k,c.value))m.set(k,c.value as Literal);
  }return m;}
  // Constraint sets are never edited once made. A proof visits few distinct
- // ones from many states, so equal sets are one object: a node in a tree of
- // numbered conditions, reached by adding them in ascending order.
+ // ones from many states. Equal sets are one object, identified by the
+ // complete ascending sequence of numbered conditions.
  type Condition={readonly name:string;readonly value:Literal};
- type Interned={readonly id:number;readonly codes:readonly number[];readonly filters:Filters;readonly next:Map<number,Interned>};
+ type Interned={readonly id:number;readonly codes:readonly number[];readonly filters:Filters};
  const conditions:Condition[]=[],conditionCodes=new Map<string,Map<Literal,number>>(),interned=new WeakMap<Filters,Interned>();
  const code=(name:string,value:Literal)=>{let of=conditionCodes.get(name);if(!of)conditionCodes.set(name,of=new Map());
    let n=of.get(value);if(n===undefined){of.set(value,n=conditions.length);conditions.push({name,value});}return n;};
- const filterSets:Filters[]=[empty];const noConditions:Interned={id:0,codes:[],filters:empty,next:new Map()};interned.set(empty,noConditions);
- /** The one set holding these conditions; the codes ascend. */
- function internCodes(codes:readonly number[]):Interned{let at=noConditions;
-   for(const c of codes){let to=at.next.get(c);
-     if(!to){const filters=new Map(at.filters);filters.set(conditions[c].name,conditions[c].value);
-       at.next.set(c,to={id:filterSets.length,codes:[...at.codes,c],filters,next:new Map()});interned.set(filters,to);filterSets.push(filters);}
-     at=to;}return at;}
+ const filterSets:Filters[]=[empty],noConditions:Interned={id:0,codes:[],filters:empty};interned.set(empty,noConditions);
+ // Intern only sets the proof actually asks about. The original prefix trie
+ // retained a complete Map, numeric vector and child Map for every prefix,
+ // including prefixes that never denoted any reachable equation.
+ const internedSets=new Map<string,Interned>();
+ function internCodes(codes:readonly number[]):Interned{
+   if(!codes.length)return noConditions;
+   const key=codes.join(","),known=internedSets.get(key);if(known)return known;
+   const filters=new Map<string,Literal>();for(const c of codes){const v=conditions[c];filters.set(v.name,v.value);}
+   const row:Interned={id:filterSets.length,codes,filters};filterSets.push(filters);interned.set(filters,row);internedSets.set(key,row);return row;
+ }
  const intern=(f:Filters):Interned=>{let known=interned.get(f);
    if(!known)interned.set(f,known=internCodes([...f].map(([k,v])=>code(k,v)).sort((a,b)=>a-b)));return known;};
  const shared=(f:Filters)=>intern(f).filters;
