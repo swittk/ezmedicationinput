@@ -150,6 +150,26 @@ for (const [surface, canonical] of getRelationLocaleLexemeAliases("th")) {
   else THAI_LEXEME_ALIASES[surface.replace(/\s+/gu, "")] ??= canonical;
 }
 
+// Thai evening hours are a six-hour lexical clock, not a six-hour cadence.
+// Select its complete numeral+classifier spelling, including fused source
+// and the optional half hour; do not normalize the numeral in isolation.
+const eveningHours:LocalePhrase[]=[];
+for(const word of Object.keys(NON_RELATION_THAI_LEXEME_ALIASES)){
+  const canonical=NON_RELATION_THAI_LEXEME_ALIASES[word];
+  const n=(lexicalSource.frequencyNumberWords as Readonly<Record<string,number>>)[canonical];
+  if(!(n>=1&&n<=6))continue;
+  const h=((18+n)%24<10?"0":"")+((18+n)%24);
+  for(const number of [word,String(n),String.fromCharCode(0x0e50+n)]){
+    const whole=number+"ทุ่ม";
+    for(const [minute,suffix] of [["30","ครึ่ง"],["00",""]] as const){
+      const value=h+":"+minute;
+      if(suffix){eveningHours.push({parts:[number,"ทุ่ม",suffix],canonical:value},{parts:[whole,suffix],canonical:value});}
+      else eveningHours.push({parts:[number,"ทุ่ม"],canonical:value});
+      THAI_LEXEME_ALIASES[whole+suffix]=value;
+    }
+  }
+}
+
 export interface DeclarativeTerminologySource {
   actions?: Array<{
     code?: string;
@@ -339,6 +359,7 @@ const THAI_WEEKDAY_RECURRENCE_PHRASES: LocalePhrase[] = [];
 // this layer recomposes medication-specific multiword lexemes where the grammar
 // benefits from a single canonical item.
 const THAI_PHRASES: readonly LocalePhrase[] = [
+  ...eveningHours,
   ...THAI_WEEKDAY_RECURRENCE_PHRASES,
   ...getRelationLocalePhrases("th"),
   { parts: ["มื้อ", "อาหาร"], canonical: "meal" },

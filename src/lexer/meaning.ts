@@ -1,4 +1,4 @@
-import {normalizeTokenLower,parseClockToken} from "./clock-reading";
+import {wholeHourOperand,normalizeTokenLower,parseClockToken} from "./clock-reading";
 import {compactIntervalParts,mapIntervalUnit,mapFrequencyAdverb} from "../timing-period";
 import {originalPositiveCardinal} from "./positive-cardinal";
 import type {FhirPeriodUnit} from "../types";
@@ -247,6 +247,7 @@ interface PeriodWord {readonly n:number;readonly high?:number;readonly unit:Fhir
 interface CardinalWord {readonly integer:boolean;readonly n:number;readonly high?:number;readonly precision:"point"|"range"}
 export interface TokenAnnotations {
   clockValue?: string;
+  wholeHourOperand?:string;
   twelveHour?: true;
   periodWord?: PeriodWord;
   positiveCardinal?: CardinalWord;
@@ -384,6 +385,7 @@ export function annotateLexToken(token: LexToken, options?:Pick<ParseOptions,"ro
     const value=parseInt(token.original,10);
     if(Number.isSafeInteger(value)&&value>0)(annotations??={}).ordinalPosition={value,withinMonth:value<=5,interval:value>1};
   }
+  const wholeHour=wholeHourOperand(token);if(wholeHour)(annotations??={}).wholeHourOperand=wholeHour;
   const clock=parseClockToken(token);
   const hour=clock?Number(clock.value.slice(0,2)):token.value;
   if(clock)(annotations??={}).clockValue=clock.value;

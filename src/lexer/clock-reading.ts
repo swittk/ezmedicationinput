@@ -1,4 +1,5 @@
-import type {LexToken} from "./token-types";
+import {SHORT_DECIMAL} from "../unicode-patterns";
+import {LexKind,type LexToken} from "./token-types";
 import terms from "../hpsg/lexical-classes.json";
 export const ANTE_MERIDIEM_TOKENS=new Set<string>(terms.anteMeridiemTokens);
 export const POST_MERIDIEM_TOKENS=new Set<string>(terms.postMeridiemTokens);
@@ -16,6 +17,13 @@ export function normalizeTokenLower(token: LexToken): string {
   return normalized;
 }
 
+/** A bare quantity can read as this hour ONLY when an authentic clock
+ * unit is selected. Its scalar is not an independent point schedule. */
+export function wholeHourOperand(token:LexToken):string|undefined{
+ const h=token.value;
+ return token.kind===LexKind.Number&&h!==undefined&&Number.isInteger(h)&&h>=0&&h<=23&&
+   SHORT_DECIMAL.test(normalizeTokenLower(token))?pad2(h)+":00:00":undefined;
+}
 export function pad2(value: number): string {
   return value < 10 ? `0${value}` : String(value);
 }

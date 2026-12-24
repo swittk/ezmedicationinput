@@ -1,3 +1,6 @@
+import {getMedicationLexerLocalePack} from "../../../lexer/locale";
+import {lexicalVocabulary,tokenText} from "../../bounded";
+import type {Token} from "../../../parser-state";
 import {originalWindow,eventWindowRules} from "./event-window";
 import {elapsedPointRules} from "./elapsed-point";
 import {calendarOperands,calendarExceptionHead,calendarExclusion} from "./exception";
@@ -132,7 +135,7 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
   ...calendarExclusion(certifiedTimePort),
   ...(["weekday","date-event"] as const).map(kind=>deriveUnary({id:"calendar.restrictable/"+kind,input:certifiedTimePort,out:calendarOperands,requires:[is(slot(certifiedTimePort,"kind"),kind)],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,d)=>d.value})),
 ]};
-export const certifiedTemporalGrammar:GrammarFamily={
+const temporalBase:GrammarFamily={
  lexicalPorts:[originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
  phraseRules:[...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
   deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
@@ -167,3 +170,17 @@ export const certifiedTemporalGrammar:GrammarFamily={
    selectedInputs:"both",realize:(_f,t,n)=>frequency(n.value,t.value,false)}),
   ...externalPrescriptionTime(timedMeasuredMemberPort)
  ]};
+
+/** A registered suffixed civil clock uses the same selected original hour
+ * and full provider unit; a quantity by itself cannot supply a Clock.
+ * The complete unit may include punctuation in the provider vocabulary. */
+const hourOperand=originalTimeWord<TF,TimeValue,string>("time.unit-licensed-hour",{kind:kinds},tokenReading("wholeHourOperand"),{kind:lexConst("clock")},(v,s)=>originalClockValue(s,v));
+function clockUnits(rows:readonly (readonly string[])[]=[]):GrammarFamily {
+ const suffix=originalTimeWord<Single,SourceOf,readonly string[]>("time.selected-clock-unit",{original:yes},
+  lexicalVocabulary<readonly string[],Token>(rows,r=>r,tokenText<Token>("lower")),single,identity);
+ return {lexicalPorts:[...temporalBase.lexicalPorts,hourOperand.port,suffix.port],phraseRules:[...temporalBase.phraseRules,
+  ...[hourOperand.port,clockSource.port].map(p=>deriveBinary({id:"time.licensed-unit-clock/"+p.id,left:p,right:suffix.port,out:position,
+   assign:{kind:literal("clock")},selectedInputs:"both",realize:(_f,h,u)=>originalClockValue(combined(h.value.lexicalSource!,u.value),h.value.schedule.timeOfDay![0])}))]};
+}
+export const certifiedTemporalGrammar:GrammarFamily={...clockUnits(),configured:{byLocale:true,catalogKeys:[],
+ using:opts=>clockUnits(getMedicationLexerLocalePack(opts.locale!)?.clockSuffixSequences)}};

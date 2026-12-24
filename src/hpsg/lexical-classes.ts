@@ -1,10 +1,9 @@
 import {wordWindow,windowMatches} from "../utils/lexical-window";
-import {normalizeTokenLower,parseClockToken,pad2,ANTE_MERIDIEM_TOKENS,POST_MERIDIEM_TOKENS,MERIDIEM_TOKENS,type ClockReading} from "../lexer/clock-reading";
+import {wholeHourOperand,normalizeTokenLower,parseClockToken,pad2,ANTE_MERIDIEM_TOKENS,POST_MERIDIEM_TOKENS,MERIDIEM_TOKENS,type ClockReading} from "../lexer/clock-reading";
 export {normalizeTokenLower,parseClockToken,ANTE_MERIDIEM_TOKENS,POST_MERIDIEM_TOKENS,MERIDIEM_TOKENS} from "../lexer/clock-reading";
 import { INTERVAL_UNIT_TOKENS_DATA, FIXED_TIMING_PERIOD_SECONDS, mapIntervalUnit } from "../timing-period";
 import { CompactSurfaceTrie,DeclaredWordSuffix } from "../declared-surface-postings";
 import { normalizeUnit } from "../unit-lexicon";
-import { SHORT_DECIMAL } from "../unicode-patterns";
 import { LexKind, type LexToken } from "../lexer/token-types";
 import { JoinedVector, type PhaseList } from "./source-history";
 import type { Token } from "../parser-state";
@@ -1341,10 +1340,8 @@ export function parseClockAt<T extends LexToken>(
   for (let index = cursor; index < cursor + suffixLength; index++)
     if (consumed?.has(tokens[index].index)) return clock;
   if (!clock) {
-    const wholeHour = token.value;
-    if (wholeHour === undefined || !Number.isInteger(wholeHour) || wholeHour < 0 || wholeHour > 23 ||
-        !SHORT_DECIMAL.test(normalizeTokenLower(token))) return undefined;
-    clock = { value: `${pad2(wholeHour)}:00:00`, tokens: [token], secondsSpecified: false };
+    const value=wholeHourOperand(token);if(!value)return;
+    clock = { value, tokens: [token], secondsSpecified: false };
   }
   for (let index = cursor; index < cursor + suffixLength; index++) clock.tokens.push(tokens[index]);
   return clock;

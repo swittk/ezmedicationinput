@@ -92,7 +92,7 @@ function isKnownThaiDomainTerm(value: string): boolean {
 const CONDITIONAL_HOLD: LocalePhrase = { parts: ["งด", "การ", "ให้", "ยา"], canonical: "withhold-administration" };
 
 // Both vocabularies are complete module-owned snapshots. A phrase can only
-// match its first Word token; retain the original declaration-first order
+// match its first word or original numeral; retain the original declaration-first order
 // within each bucket and leave complete matching to the same predicate.
 const LOCALE_PHRASES_BY_FIRST_WORD = new Map<string, LocalePhrase[]>();
 for (const phrases of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) {
@@ -1067,7 +1067,7 @@ function phraseMatches(tokens: readonly LexToken[], start: number, phrase: Local
   }
   for (let offset = 0; offset < phrase.parts.length; offset += 1) {
     const token = tokens[start + offset];
-    if (!token || token.kind !== LexKind.Word || token.lower !== phrase.parts[offset]) {
+    if (!token || token.kind !== LexKind.Word && token.kind !== LexKind.Number || token.lower !== phrase.parts[offset]) {
       return false;
     }
   }
@@ -1542,7 +1542,7 @@ export function applyThaiLocaleLexicon(
     }
 
     const token = prepared[cursor];
-    const phraseCandidates = token.kind === LexKind.Word
+    const phraseCandidates = token.kind === LexKind.Word || token.kind === LexKind.Number
       ? LOCALE_PHRASES_BY_FIRST_WORD.get(token.lower) : undefined;
     let matchedPhrase: LocalePhrase | undefined;
     if (phraseCandidates) for (const phrase of phraseCandidates) {
