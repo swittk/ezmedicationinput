@@ -388,6 +388,7 @@ export const BODY_SITE_LATERALITIES = [
     textPrefix: "left",
     englishPrefix: "left",
     localeSuffixes: { th: ["ซ้าย"] },
+    localeWords: { en: ["left"], th: ["ซ้าย"] } as Readonly<Record<string, readonly string[]>>,
     code: SNOMED_CT_LEFT_QUALIFIER_CODE,
     display: SNOMED_CT_LEFT_QUALIFIER_DISPLAY
   },
@@ -395,6 +396,7 @@ export const BODY_SITE_LATERALITIES = [
     textPrefix: "right",
     englishPrefix: "right",
     localeSuffixes: { th: ["ขวา"] },
+    localeWords: { en: ["right"], th: ["ขวา"] } as Readonly<Record<string, readonly string[]>>,
     code: SNOMED_CT_RIGHT_QUALIFIER_CODE,
     display: SNOMED_CT_RIGHT_QUALIFIER_DISPLAY
   },
@@ -402,6 +404,7 @@ export const BODY_SITE_LATERALITIES = [
     textPrefix: "both",
     englishPrefix: "both",
     localeSuffixes: { th: ["ทั้งสองข้าง", "สองข้าง"] },
+    localeWords: { en: ["both"], th: ["ทั้งสองข้าง", "สองข้าง"] } as Readonly<Record<string, readonly string[]>>,
     code: SNOMED_CT_BILATERAL_QUALIFIER_CODE,
     display: SNOMED_CT_BILATERAL_QUALIFIER_DISPLAY
   }

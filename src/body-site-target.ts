@@ -474,7 +474,7 @@ function compatibleBodySiteText(text: string, coding: Pick<FhirCoding | FhirR6Co
  * name, by the registered identity of its anatomy. */
 function sourceSiteSide(head: string): {
   prefix: "left" | "right" | "both"; baseCode: string | undefined; lateralityCode: string;
-  localeSuffixes: Readonly<Record<string, readonly string[]>>;
+  localeWords: Readonly<Record<string, readonly string[]>>;
 } | undefined {
   const key = normalizeBodySiteKey(head);
   const spelled = splitBodySiteLaterality(key);
@@ -484,7 +484,7 @@ function sourceSiteSide(head: string): {
   const identity = coding && bodySiteSelectionIdentity({ coding });
   const lateralityCode = spelled?.lateralityCode ?? identity?.lateralityCode;
   const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
-  return side && { prefix: side.textPrefix, lateralityCode: side.code, localeSuffixes: side.localeSuffixes,
+  return side && { prefix: side.textPrefix, lateralityCode: side.code, localeWords: side.localeWords,
     baseCode: spelledBase ?? identity?.siteCode };
 }
 
@@ -505,15 +505,15 @@ export function siteLabelKeepingSource(
   if (!side) return label;
   const language = locale.toLowerCase().split("-")[0];
   const prefix = side.prefix;
-  const words = language === "en" ? [prefix] : side.localeSuffixes[language];
+  const words = side.localeWords[language];
   if (words?.length) {
     const headShort = short.replace(/\([^)]*\)/g, " ");
     const hasWord = (word: string) => {
-      if (language !== "en") return headShort.indexOf(word) >= 0;
+      if (!/^[\p{Script=Latin}\p{N}]+$/u.test(word)) return headShort.indexOf(word) >= 0;
       let pos = headShort.indexOf(word);
       while (pos >= 0) {
-        const before = pos === 0 || !/[a-z0-9]/.test(headShort[pos - 1]);
-        const after = pos + word.length === headShort.length || !/[a-z0-9]/.test(headShort[pos + word.length]);
+        const before = pos === 0 || !/[\p{L}\p{N}]/u.test(headShort[pos - 1]);
+        const after = pos + word.length === headShort.length || !/[\p{L}\p{N}]/u.test(headShort[pos + word.length]);
         if (before && after) return true;
         pos = headShort.indexOf(word, pos + 1);
       }

@@ -1642,13 +1642,27 @@ function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: read
       const anchor = normalizeClock(limit.time);
       if (!limit.quantity) return limit.relation === "before" ? time < anchor : time > anchor;
       const range = limit.quantity.range;
-      if (range && !limit.quantity.comparator && range.low !== undefined && range.high !== undefined &&
+      const comparator = limit.quantity.comparator;
+      const unit = getQuantityDurationUnit(limit.quantity);
+      const seconds = unit && INFUSION_TIME_SECONDS[unit];
+      const delay = difference(time, anchor) * (limit.relation === "before" ? -1 : 1);
+      if (range && !comparator && range.low !== undefined && range.high !== undefined &&
           range.low >= 0 && range.high >= range.low && Number.isFinite(range.high)) {
-        const unit = getQuantityDurationUnit(limit.quantity);
-        const seconds = unit && INFUSION_TIME_SECONDS[unit];
         if (!seconds) return false;
-        const delay = difference(time, anchor) * (limit.relation === "before" ? -1 : 1);
         return delay >= range.low * seconds * 1000 && delay <= range.high * seconds * 1000;
+      }
+      if (comparator && !range && limit.quantity.value !== undefined &&
+          Number.isFinite(limit.quantity.value) && limit.quantity.value >= 0) {
+        if (!seconds) return false;
+        const bound = limit.quantity.value * seconds * 1000;
+        switch (comparator) {
+          case ">=": return delay >= bound;
+          case ">": return delay > bound;
+          case "<=": return delay > 0 && delay <= bound;
+          case "<": return delay > 0 && delay < bound;
+          case "~": return delay === bound;
+          default: return false;
+        }
       }
       return difference(time, anchor) === displacement(limit);
   };

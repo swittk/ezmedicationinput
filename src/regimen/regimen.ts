@@ -1403,8 +1403,11 @@ function expandSelectedAdjustments(
           target.period === undefined && target.periodUnit === undefined && target.frequency === undefined) {
         target.period = source.period;
         target.periodUnit = source.periodUnit;
-        const singlePosition = target.timeOfDay?.length === 1 || !target.timeOfDay?.length && target.when?.length === 1;
-        const donorPositions = source.timeOfDay?.length || source.when?.length || 1;
+        const countPositions = (schedule: CanonicalScheduleExpr): number =>
+          (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) +
+          (choiceAnchorCount(schedule.eventAlternatives) ?? (schedule.eventAlternatives?.length ? 1 : 0));
+        const singlePosition = countPositions(target) === 1;
+        const donorPositions = countPositions(source) || 1;
         target.frequency = singlePosition && donorPositions > 1 && source.frequency === days.length * donorPositions
           ? days.length : source.frequency ?? days.length;
       }

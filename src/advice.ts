@@ -974,6 +974,17 @@ function framesShareMaterialReferent(
     // necessarily the same physical medication; require explicit identity.
     return Boolean(leftKey && leftKey === rightKey);
   }
+  if ((aReference || !a) && (bReference || !b)) {
+    const earliest = Math.min(left.span.start, right.span.start);
+    return allFrames.some((antecedent) => {
+      if (antecedent === left || antecedent === right || antecedent.span.end > earliest) return false;
+      const referent = materialReferent(antecedent);
+      return Boolean(referent && !registeredMedicationMaterialReference(referent, locale) &&
+        completeMedicationMaterial(referent) &&
+        framesShareMaterialReferent(antecedent, left, allFrames, locale) &&
+        framesShareMaterialReferent(antecedent, right, allFrames, locale));
+    });
+  }
   const explicitFrame = a && !aReference ? left : b && !bReference ? right : undefined;
   const impliedFrame = explicitFrame === left ? right : left;
   const explicitReferent = explicitFrame === left ? a : b;

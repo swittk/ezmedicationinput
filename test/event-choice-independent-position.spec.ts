@@ -5925,4 +5925,20 @@ describe("C41 selected dose and procedural argument owners", () => {
       { freq: 4, when: ["PCM", "PCV"], days: ["mon", "thu"] }
     ]);
   });
+
+  it("counts eventAlternatives when deriving weekly replacement frequency on retained treatment days", () => {
+    const res = parseSig(
+      "Take 1 tablet 4 times a week 30 minutes before or 1 hour after breakfast and at 20:00 every Monday and Thursday for 2 weeks, then increase only the 20:00 dose to 2 tablets for 2 weeks"
+    );
+    const seq2Evening = res.fhir.find(
+      item => item.sequence === 2 && item.timing?.repeat?.timeOfDay?.includes("20:00:00")
+    );
+    expect(seq2Evening?.timing?.repeat).toMatchObject({
+      frequency: 2,
+      period: 1,
+      periodUnit: "wk",
+      dayOfWeek: ["mon", "thu"],
+      timeOfDay: ["20:00:00"],
+    });
+  });
 });

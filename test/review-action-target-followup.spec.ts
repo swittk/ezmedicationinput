@@ -6933,4 +6933,44 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
     expect(updated.relation).toBe(AdviceRelation.After);
     expect(updated.args.some(a => a.normalized === "08:00")).toBe(true);
   });
+
+  it("evaluates comparator-qualified round limits as bounds and handles approximate limits", () => {
+    const run = (sig: string, clock: string) =>
+      nextDueDoses(parseSig(sig).fhir, {
+        from: "2026-01-05T06:00:00Z",
+        timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: [clock] }, byFrequency: { "1": [clock] } },
+      });
+
+    expect(() => run("Take 1 tablet once daily more than 30 minutes before 08:00", "07:29")).not.toThrow();
+    expect(() => run("Take 1 tablet once daily more than 30 minutes before 08:00", "07:30")).toThrow(/do not satisfy the administration time limits/i);
+    expect(() => run("Take 1 tablet once daily less than 30 minutes before 08:00", "07:45")).not.toThrow();
+    expect(() => run("Take 1 tablet once daily less than 30 minutes before 08:00", "07:30")).toThrow(/do not satisfy the administration time limits/i);
+    expect(() => run("Take 1 tablet once daily less than 30 minutes before 08:00", "08:15")).toThrow(/do not satisfy the administration time limits/i);
+    expect(() => run("Take 1 tablet once daily approximately 30 minutes before 08:00", "07:30")).not.toThrow();
+    expect(() => run("Take 1 tablet once daily approximately 30 minutes before 08:00", "07:00")).toThrow(/do not satisfy the administration time limits/i);
+  });
+
+  it("checks body-site laterality coverage via locale data without false substring matches", () => {
+    expect(siteLabelKeepingSource("left eye", "cleft palate", "en")).toBe("cleft palate (left eye)");
+    expect(siteLabelKeepingSource("left eye", "left orbit", "en")).toBe("left orbit");
+    expect(siteLabelKeepingSource("left eye", "ตาซ้าย", "th")).toBe("ตาซ้าย");
+  });
+
+  it("composes swallow-whole coding when two bound pronoun references share an earlier medication antecedent", () => {
+    const bound = parseSig("Take the tablet. Swallow it whole. Do not chew it.");
+    expect(bound.fhir[0]?.additionalInstruction?.some(
+      ins => ins.coding?.some(c => c.code === "418693002")
+    )).toBe(true);
+
+    const unbound = parseSig("Swallow it whole. Do not chew it.");
+    expect(unbound.fhir[0]?.additionalInstruction?.some(
+      ins => ins.coding?.some(c => c.code === "418693002")
+    )).toBeFalsy();
+
+    const intervening = parseSig("Take the tablet. Swallow it whole. Take the capsule. Do not chew it.");
+    expect(intervening.fhir.some(
+      d => d.additionalInstruction?.some(ins => ins.coding?.some(c => c.code === "418693002"))
+    )).toBe(false);
+  });
 });
