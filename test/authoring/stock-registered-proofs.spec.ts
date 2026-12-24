@@ -1,3 +1,5 @@
+import {anatomicalLengths,anatomicalSource,intervalLengths,intervalSource,partitiveLengths,partitiveSource} from "../reconstruction/geometry-cohort-sources";
+import {checkLexicalWork as checkAnatomicalSourceWork} from "../../src/composition/lexical-equations";
 import {hardBoundaryPort} from "../../src/composition/grammar/program/terminal";
 import {unary} from "../../src/composition/kernel";
 import {cycleSource} from "../reconstruction/stock-authoring-cases";
@@ -186,4 +188,25 @@ it("certifies the true classified divisor and the complete code-switched origina
   const tokens=tokenize(text,options),ctx={state:new ParserState(text,tokens),tokens,options,limit:tokens.length};
   expect(publicSource(ctx).certificate().supported).toBe(true);
  }
+});
+
+it("certifies actual anatomical vocabulary and constant source incidence across remote independent recipients",()=>{
+ for(const p of checkAnatomicalSourceWork(baseGrammar).ports.filter(p=>p.id.startsWith("anatomy."))){
+  expect(p.issues).toEqual([]);expect(p.activeProjectionSteps).toBeGreaterThan(0);
+ }
+ let prev:string|undefined;
+ for(const n of anatomicalLengths){
+  const cert=prepare(source(anatomicalSource(n)).ctx).certificate();expect(cert.supported).toBe(true);
+  const factor=cert.rows.find(r=>r.id==="anatomy.locate-known-anatomy")?.pairFactor;expect(Number(factor)).toBeGreaterThan(0);
+  if(n>=4)expect(factor).toBe(prev);prev=factor;
+ }
+});
+it("preserves measured-quantity source fanout across contiguous intervals and arbitrarily long authored partitives",()=>{
+ function factor(text:string){const cert=prepare(source(text).ctx).certificate();expect(cert.supported).toBe(true);
+  const q=cert.rows.find(r=>r.id==="action.discharge-measured-quantity")!,t=cert.rows.find(r=>r.id==="time.independent-slot-union")!;
+  expect(q.pairFactor).toBeDefined();expect(t.pairFactor).toBeDefined();return q.pairFactor;}
+ let prev:string|undefined;
+ for(const n of intervalLengths){const next=factor(intervalSource(n));if(n>=4)expect(next).toBe(prev);prev=next;}
+ prev=undefined;
+ for(const n of partitiveLengths){const next=factor(partitiveSource(n));if(prev!==undefined)expect(next).toBe(prev);prev=next;}
 });
