@@ -97,7 +97,7 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
    leftRequires:[is(slot(actionSlots,"carrierRuntime"),true),...(input===calendarFlow?[is(slot(actionSlots,"elapsedFor"),"flow")]:[]),isOneOf(slot(actionSlots,"use"),"medication","route-dependent","flow-dependent"),is(slot(actionSlots,"selectedAmount"),false)],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("rate")},
    selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")})),
  deriveBinary({id:"dimensional.flow-elapsed-course",left:actionSlots,right:courseSpan,out:actionSlots,weight:1,
-   leftRequires:[is(slot(actionSlots,"elapsedFor"),"flow"),is(slot(actionSlots,"carrierRuntime"),true),isOneOf(slot(actionSlots,"basis"),"rate","ordinary","carrier"),is(slot(actionSlots,"selectedRuntime"),false)],
+   leftRequires:[is(slot(actionSlots,"elapsedFor"),"flow"),is(slot(actionSlots,"cadence"),false),is(slot(actionSlots,"carrierRuntime"),true),isOneOf(slot(actionSlots,"basis"),"rate","ordinary","carrier"),is(slot(actionSlots,"selectedRuntime"),false)],
    rightRequires:[is(slot(courseSpan,"basis"),"elapsed")],
    assign:{...forwardSlots(),selectedRuntime:literal(true)},selectedInputs:"both",realize:(_f,a,r)=>runtimeOf(a.value,r.value)}),
  deriveBinary({id:"dimensional.govern-carrier",left:inWord,right:bareMeasure,out:vehicle,
