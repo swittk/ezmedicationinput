@@ -41,6 +41,7 @@ import {
   AdviceRelation,
   CanonicalDoseExpr,
   CanonicalActivityTimingExpr,
+  CanonicalScheduleExpr,
   FhirPeriodUnit,
   CanonicalInstructionGraph,
   CanonicalSigClause,
@@ -705,25 +706,73 @@ function offsetCoversDuration(
   duration: AdviceArgument | undefined
 ): boolean {
   if (!duration) return timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined;
-  const quantity = duration.quantity;
-  if (!quantity?.unit || duration.authoredPhrase || duration.relationAlternatives?.length) return false;
+  if (duration.authoredPhrase || duration.relationAlternatives?.length) return false;
+  const converted = measuredArgumentOffset(duration.quantity);
+  return converted !== undefined && timing.offset === converted.offset &&
+    timing.offsetMin === converted.offsetMin && timing.offsetMax === converted.offsetMax;
+}
+
+function measuredArgumentOffset(quantity: AdviceArgument["quantity"]):
+  Pick<CanonicalScheduleExpr,"offset"|"offsetMin"|"offsetMax"> | undefined {
+  if (!quantity?.unit) return undefined;
   const minutes = (value: number | undefined): number | undefined => value === undefined ||
     !Number.isFinite(value) || value < 0 ? undefined
     : elapsedDurationInUnit(value, quantity.unit as FhirPeriodUnit, FhirPeriodUnit.Minute);
   let exact: number | undefined, minimum: number | undefined, maximum: number | undefined;
   if (quantity.range) {
-    if (quantity.comparator || quantity.value !== undefined && quantity.value !== quantity.range.low) return false;
+    if (quantity.comparator || quantity.value !== undefined && quantity.value !== quantity.range.low) return undefined;
     minimum = minutes(quantity.range.low); maximum = minutes(quantity.range.high);
-    if (minimum === undefined || maximum === undefined || maximum < minimum) return false;
+    if (minimum === undefined || maximum === undefined || maximum < minimum) return undefined;
   } else {
     const value = minutes(quantity.value);
-    if (value === undefined) return false;
+    if (value === undefined) return undefined;
     if (quantity.comparator === undefined) exact = value;
     else if (quantity.comparator === ">=") minimum = value;
     else if (quantity.comparator === "<=") maximum = value;
-    else return false;
+    else return undefined;
   }
-  return timing.offset === exact && timing.offsetMin === minimum && timing.offsetMax === maximum;
+  return {offset:exact,offsetMin:minimum,offsetMax:maximum};
+}
+
+/** Wire Timing.repeat carries one offset for all anchors. A selected Action
+ * can instead retain a measured offset per Event. Render those exact pairs
+ * through the ordinary locale timing provider, once, only while the live
+ * schedule still has those same anchors and no replacement uniform offset. */
+export function selectedEventDisplacements(action:AdviceFrame,schedule:CanonicalScheduleExpr){
+  const events=schedule.when;
+  if(!events||events.length<2||schedule.offset!==undefined||schedule.offsetMin!==undefined||schedule.offsetMax!==undefined)return;
+  const selected=new Set<AdviceArgument>(),positions:CanonicalScheduleExpr[]=[];
+  for(const arg of action.args){
+    if(arg.role!==AdviceArgumentRole.Time)continue;
+    const event=argumentEventTiming(arg),offset=measuredArgumentOffset(arg.quantity);
+    if(!event||!offset||arg.relationAlternatives?.length||arg.i18n||arg.sourceExtensions?.length)return;
+    const when=relatedArgumentEventTiming(action,arg,event);
+    if(!when||events[positions.length]!==when)return;
+    positions.push({when:[when],...offset});selected.add(arg);
+  }
+  if(positions.length!==events.length)return;
+  return {selected,positions};
+}
+/** Display-only selected projections of one canonically identified administration.
+ * These are its current individual recurrences, not a reparsed source or new
+ * medication graph. Unknown groups keep their ordinary separate display. */
+const positionedDisplay = Symbol("selected-event-position-display");
+type PositionedDisplay = CanonicalSigClause & {[positionedDisplay]?: CanonicalScheduleExpr[]};
+export function positionedAdministrationDisplay(clause:CanonicalSigClause,positions:CanonicalScheduleExpr[]):CanonicalSigClause{
+  return Object.assign({},clause,{[positionedDisplay]:positions});
+}
+export function individualEventPositionView(clause:CanonicalSigClause,schedule:CanonicalScheduleExpr):
+  {clause:CanonicalSigClause;positions:CanonicalScheduleExpr[]}|undefined {
+  const positioned=(clause as PositionedDisplay)[positionedDisplay];
+  if(positioned)return {clause,positions:positioned};
+  const graph=clause.instructionGraph,index=graph?.primaryOwnership?.administrationActionIndex;
+  if(!graph||index===undefined||!graph.actions[index])return;
+  const action=graph.actions[index],displacements=selectedEventDisplacements(action,schedule);
+  if(!displacements)return;
+  const {selected,positions}=displacements;
+  const actions=graph.actions.slice();
+  actions[index]={...action,args:action.args.filter(a=>!selected.has(a))};
+  return {positions,clause:{...clause,instructionGraph:{...graph,actions}}};
 }
 
 /** Match only the arguments fully represented by a current Activity timing. */

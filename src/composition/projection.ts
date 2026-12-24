@@ -57,7 +57,7 @@ export function projectProgram(context: CompositionSourceContext, selected: Cons
     const sourceRange=local?{start:Math.min(item.sourceRange.start,local.range.start),end:Math.max(item.sourceRange.end,local.range.end)}:item.sourceRange;
     const start = pos?pos[0].start:lowerBound(sourceRange.start,true),end=pos?pos[pos.length-1].end:lowerBound(sourceRange.end,false);
     const synsem=local?.review?{...item.synsem,valence:{...item.synsem.valence,unresolvedAdministrationScope:local.review}}:item.synsem;
-    const member:HpsgUtteranceMember={synsem,sourceRange,phase:item.phase??0,choice:item.choice};
+    const member:HpsgUtteranceMember={synsem,sourceRange,phase:item.phase??0,choice:item.choice,allowance:item.allowance};
     const sign=carrier(synsem,start,end,"clause-sign",!!item.uncoded,pos);
     if(local){sign.uncodedSourceRanges=[local.range];sign.consumedTokenIndices=sign.tokens.filter(t=>t.sourceEnd<=local.range.start||t.sourceStart>=local.range.end).map(t=>t.index);}
     output.push(member);memberSigns.set(member,sign);

@@ -29,7 +29,9 @@ export const offsetMeasureRules=[
  }})
 ];
 export function elapsedDisplacement(m:Elapsed){
- const low=fixedIntervalMinutes(m.value,m.unit)!;
+ // A source-local immediacy modifier states zero displacement, not a
+ // zero-duration recurring interval. The positive-only period utility keeps its contract.
+ const low=m.value===0?0:fixedIntervalMinutes(m.value,m.unit)!;
  if(m.high!==undefined)return {offsetMin:low,offsetMax:fixedIntervalMinutes(m.high,m.unit)!};
  return m.comparator==="<="?{offsetMax:low}:m.comparator===">="?{offsetMin:low}:{offset:low};
 }

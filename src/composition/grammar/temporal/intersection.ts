@@ -7,7 +7,7 @@ import {is,type Port} from "../../kernel";
 import type {TimeValue} from "./values";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
-export type TimingAtom="order-point"|"immediate"|"clock"|"event"|"unindexed-event"|"weekday"|"periodic-calendar"|"calendar-member"|"cadence"|"anchored-cadence"|"course"|"count"|"limit"|"calendar-exception"|"date-event"|"date-start"|"date-end";
+export type TimingAtom="order-point"|"immediate"|"clock"|"event"|"displaced-event"|"unindexed-event"|"weekday"|"periodic-calendar"|"calendar-member"|"cadence"|"anchored-cadence"|"course"|"count"|"limit"|"calendar-exception"|"date-event"|"date-start"|"date-end";
 /** Absolute clock and relative daypart both occupy the basic visit-position
  * role. A second position requires a registered coordination or a compatible
  * refinement, never blind overwrite. A compound coded frequency can occupy
@@ -22,7 +22,7 @@ const flag=oneOf(false,true);
 export const daySelection=oneOf("unavailable","eligible","governed");
 export type DaySelection="unavailable"|"eligible"|"governed";
 export const standingTime=boundedPort<Occupancy,TimeValue>("time.standing-valences",roleLayout);
-export const positionalTime=boundedPort<Occupancy&{kind:TimingAtom;cohort:PositionCohort;daySelection:DaySelection},TimeValue>("time.original-positional-roles",{...roleLayout,kind:positionalDomain,cohort:ordinaryCohort,daySelection});
+export const positionalTime=boundedPort<Occupancy&{kind:TimingAtom;cohort:PositionCohort;daySelection:DaySelection;distribute:boolean},TimeValue>("time.original-positional-roles",{...roleLayout,kind:positionalDomain,cohort:ordinaryCohort,daySelection,distribute:flag});
 /** A completely sealed presentation needs no role mask. An open Action
  * retains one original role witness for a potential later complement. */
 export const postposedTime=boundedPort<{singularImmediate:boolean},TimeValue>("time.postposed-valences",{singularImmediate:flag});
@@ -48,7 +48,7 @@ const ordinaryPreposedTime=deriveUnary({id:"time.ordinary-preposed",input:fronte
 export const ordinaryPostposedTime=deriveUnary({id:"time.ordinary-postposed",input:standingTime,out:openPostposedTime,
  assign:{...roleEquations(fromLeft),sourceClosed:literal(false),singularImmediate},selectedInputs:"left",realize:(_f,t)=>t.value});
 const atomRoles:Record<TimingAtom,readonly (keyof Occupancy)[]>={
- "order-point":["position","start"],immediate:["position","immediate"],clock:["position"],event:["position"],"unindexed-event":["position"],weekday:["calendar"],"periodic-calendar":["calendar","cadence"],"calendar-member":["calendar"],cadence:["cadence"],"anchored-cadence":["position","cadence"],
+ "order-point":["position","start"],immediate:["position","immediate"],clock:["position"],event:["position"],"unindexed-event":["position"],"displaced-event":["position"],weekday:["calendar"],"periodic-calendar":["calendar","cadence"],"calendar-member":["calendar"],cadence:["cadence"],"anchored-cadence":["position","cadence"],
  "calendar-exception":["exclusion"],"date-event":["calendar"],"date-start":["start"],"date-end":["end"],course:["course"],count:["count"],limit:["limit"]
 };
 /** A definite position may be filled at the original Time join or later by
@@ -97,7 +97,7 @@ function rolesOf(kind:TimingAtom){const has=(role:keyof Occupancy)=>literal(atom
 export function occupiedTimeAtoms(raw:Port<{readonly kind:TimingAtom},TimeValue>,kinds:readonly TimingAtom[],prefix="time.occupancy/"){return kinds.map(kind=>deriveUnary({
   id:prefix+kind,input:raw,out:standingTime,requires:[is(slot(raw,"kind"),kind)],assign:rolesOf(kind),selectedInputs:"left",realize:(_f,t)=>t.value}));}
 export function temporalIntersection(raw:Port<{readonly kind:TimingAtom},TimeValue>){
- return [originalFrontedRoles,delimitedFrontedRoles,closedFrontedTime,closedPostposedTime,ordinaryPreposedTime,ordinaryPostposedTime,finishPostposed,...occupiedTimeAtoms(raw,Object.keys(atomRoles) as TimingAtom[]),...([...positionalSorts,"immediate","unindexed-event"] as const).map(kind=>deriveUnary({
+ return [originalFrontedRoles,delimitedFrontedRoles,closedFrontedTime,closedPostposedTime,ordinaryPreposedTime,ordinaryPostposedTime,finishPostposed,...occupiedTimeAtoms(raw,Object.keys(atomRoles) as TimingAtom[]),...([...positionalSorts,"immediate","unindexed-event","displaced-event"] as const).map(kind=>deriveUnary({
   id:"time.positional-valence/"+kind,input:raw,out:positionalTime,requires:[is(slot(raw,"kind"),kind)],
-  assign:{...rolesOf(kind==="immediate"?"event":kind),cohort:literal(kind==="weekday"||kind==="date-event"?kind:"visit-position"),daySelection:literal(kind==="event"?"eligible":"unavailable"),kind:literal(kind==="immediate"||kind==="unindexed-event"?"event":kind)},selectedInputs:"left",realize:(_f,t)=>t.value})),independentTimeSlots];
+  assign:{...rolesOf(kind==="immediate"?"event":kind),distribute:literal(kind==="displaced-event"),cohort:literal(kind==="weekday"||kind==="date-event"?kind:"visit-position"),daySelection:literal(kind==="event"?"eligible":"unavailable"),kind:literal(kind==="immediate"||kind==="unindexed-event"||kind==="displaced-event"?"event":kind)},selectedInputs:"left",realize:(_f,t)=>t.value})),independentTimeSlots];
 }

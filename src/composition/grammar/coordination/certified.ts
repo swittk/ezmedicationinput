@@ -1,5 +1,6 @@
 import {selectedStep} from "../temporal/step-meaning";
 import {originalReferences,onwardHeading} from "../temporal/phase-reference";
+import {sharedAllowance} from "./shared-allowance";
 import {lateralObligation,lateralGroup} from "../anatomy/lateral-obligation";
 import {shareFinalCourse} from "./course-extent";
 import {actionSlots,completedOrdinaryAmount} from "../action/certified-ports";
@@ -56,11 +57,11 @@ const carryRole=fromLeft("allMeasured"),inherited=fromLeft("needsChoice");
 const groupMeaning=(_f:Ordinary,l:{value:{local:Local;operator:ControlMarker}},r:{value:Local}):Local=>coordinateOperands(l.value.local,l.value.operator,r.value);
 const punctuation=(t:Token,list=false):ControlMarker=>({kind:"boundary",...(list?{listDelimiter:true as const}:{}),sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
 function installedCoordination(options?:ParseOptions):GrammarFamily{
- const heading=requiresComplement(originalHeading(options)),laterality=lateralObligation(options);
+ const heading=requiresComplement(originalHeading(options)),laterality=lateralObligation(options),budget=sharedAllowance(options);
  const region=clinicalSourceRegion.withStarts(heading).withStartsAfter(originalSuccessor,originalReferences(options).heading,onwardHeading),beforeForm=clinicalSourceRegion.withEnds(formOnset).suffix,scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
  return {
- lexicalPorts:[heading,pair,firstPair,...laterality.lexicalPorts],
- phraseRules:[...laterality.phraseRules,...originalFormOnsets(options?.locale??"en"),
+ lexicalPorts:[heading,pair,firstPair,...laterality.lexicalPorts,...budget.lexicalPorts],
+ phraseRules:[...laterality.phraseRules,...budget.phraseRules,...originalFormOnsets(options?.locale??"en"),
   deriveUnary({id:"action.independently-positioned-command",input:actionSlots,out:positionedAmount,
    requires:[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"position"),true)],
    assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}),

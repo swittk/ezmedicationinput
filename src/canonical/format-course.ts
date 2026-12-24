@@ -23,6 +23,7 @@ import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compil
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingPreviewDescriptor, TIMING_CODE_HOURLY_PERIODS } from "../timing-summary";
 import { matchesCadenceArgument } from "../locale-realization";
 import { canonicalClauseHasAdministrationSemantics } from "../ir";
+import { positionedAdministrationDisplay } from "../instruction-graph-ownership";
 import { equalStructuredValues } from "../stable-structure";
 import { authoredWarningOccurrence } from "../instruction-occurrence";
 import { canonicalWithholdingOccurrence, canRoundtripAuthoredActionSequence } from "../instruction-graph";
@@ -665,6 +666,49 @@ export function prefersSourceInstruction(course: CanonicalCourse): boolean {
   );
 }
 
+/** Rejoin split Event offsets only under the original shared administration
+ * identity. A pooled allowance, edited dose/target, per-arm adjunct or other
+ * structured timing keeps its explicit scope instead of being flattened. */
+function sharedPositionWording(members:readonly CanonicalAdministration[],options:FormatOptions|undefined,env:CourseFormatEnvironment){
+  const first=members[0],budget=first.schedule?.recurrence?.sharedCount;
+  const amount=first.amounts?.[0];
+  // The native single-clause renderer represents one ordinary dose. Richer
+  // quantities/rates still use the complete per-administration renderer.
+  if(!budget?.sameAdministration||first.amounts?.length!==1||!amount?.quantity||
+     Object.keys(amount).some(k=>k!=="quantity"&&k!=="provenance"&&amount[k as keyof CanonicalAmount]!=null))return;
+  const position=resolveNativeClauseRendering(env.localization).position;
+  if(!position)return;
+  const positions:CanonicalScheduleExpr[]=[],wording=new Set<string>(),anchors:NonNullable<CanonicalScheduleExpr["when"]>=[],clocks:string[]=[];
+  let base:CanonicalSigClause|undefined;
+  for(const m of members){
+    if(m.kind!=="administration"||!equalStructuredValues(m.amounts,first.amounts)||
+       !equalStructuredValues(m.route,first.route)||!equalStructuredValues(m.target,first.target)||!equalStructuredValues(m.method,first.method))return;
+    for(const k of Object.keys(m)){
+      const v=m[k as keyof CanonicalAdministration];
+      if(v!=null&&v!==false&&["kind","amounts","method","route","target","schedule","syntax","provenance","text","stageOrdinal","sourceMember","choice"].indexOf(k)<0)return;
+    }
+    const c=clauseForAdministration(m,options),time=c.schedule;
+    if(!time||(time.when?.length??0)+(time.timeOfDay?.length??0)!==1||c.instructionGraph||c.leftovers.length||c.patientInstruction||c.additionalInstructions?.length||
+       !equalStructuredValues(time.sharedCount,budget)||c.clinicalAdjuncts&&Object.keys(c.clinicalAdjuncts).some(k=>c.clinicalAdjuncts![k as keyof NonNullable<CanonicalSigClause["clinicalAdjuncts"]>]!=null))return;
+    for(const k of Object.keys(time))if(time[k as keyof CanonicalScheduleExpr]!=null&&["when","timeOfDay","dayOfWeek","calendarEvents","offset","offsetMin","offsetMax","sharedCount"].indexOf(k)<0)return;
+    const {sharedCount:_shared,...individual}=time,term=position(individual,options);
+    // Duplicate projected slots (even different concepts that a custom
+    // provider phrases identically) cannot safely be re-expanded from text.
+    if(!term||wording.has(term))return;wording.add(term);
+    positions.push(individual);
+    if(time.when)anchors.push(...time.when);
+    if(time.timeOfDay)clocks.push(...time.timeOfDay);
+    base??=c;
+  }
+  if(!base)return;
+  const clause=positionedAdministrationDisplay({...base,schedule:{when:anchors.length?anchors:undefined,timeOfDay:clocks.length?clocks:undefined,count:budget.count,countMax:budget.countMax}},positions);
+  return formatNativeCanonicalClause(clause,"long",env.localization,options);
+}
+
+/** An uncounted administration identity has no patient-facing budget. Retain
+ * its exact positions in one natural rendering when possible, otherwise keep
+ * the existing ordinary member wording rather than inventing a limit. */
+type PresentedAllowance=NonNullable<CanonicalScheduleExpr["sharedCount"]>&{readonly naturalOnly?:true};
 /** Unconditional membership owns a shared allowance across every selectable path. */
 export function formatCourseChoices<T>(
   members: readonly T[],
@@ -673,14 +717,15 @@ export function formatCourseChoices<T>(
   words: CourseLanguage,
   separator = "; ",
   courseLabels?: ReadonlyMap<string, ReadonlyMap<string, string>>,
-  sharedCountOf?: (member: T) => CanonicalScheduleExpr["sharedCount"],
+  sharedCountOf?: (member: T) => PresentedAllowance|undefined,
   memberFormatOverride = false,
   localization?: SigLocalization,
   preserveMemberPunctuation?: (member: T, text: string) => boolean,
-  compoundMember?: (member: T) => boolean
+  compoundMember?: (member: T) => boolean,
+  singleAdministration?: (group: readonly T[]) => string|undefined
 ): string {
   return renderCourseChoices(members, render, choiceOf, words, separator, courseLabels, sharedCountOf,
-    memberFormatOverride, localization, preserveMemberPunctuation, compoundMember).text;
+    memberFormatOverride, localization, preserveMemberPunctuation, compoundMember,false,singleAdministration).text;
 }
 
 type RenderedCourseText = { text: string; preservePunctuation?: boolean };
@@ -691,12 +736,13 @@ function renderCourseChoices<T>(
   words: CourseLanguage,
   separator = "; ",
   courseLabels?: ReadonlyMap<string, ReadonlyMap<string, string>>,
-  sharedCountOf?: (member: T) => CanonicalScheduleExpr["sharedCount"],
+  sharedCountOf?: (member: T) => PresentedAllowance|undefined,
   memberFormatOverride = false,
   localization?: SigLocalization,
   preserveMemberPunctuation?: (member: T, text: string) => boolean,
   compoundMember?: (member: T) => boolean,
-  embedded = false
+  embedded = false,
+  singleAdministration?: (group: readonly T[]) => string|undefined
 ): RenderedCourseText {
   // Whole-clause overrides and an actually supplied terminal sentence own
   // their punctuation. Other generated members retain the normal join.
@@ -717,9 +763,9 @@ function renderCourseChoices<T>(
     const text = memberText(render(members[0]));
     return { text, preservePunctuation: preserveMemberPunctuation?.(members[0], text) };
   }
-  type RenderedMember = RenderedText & { sharedGroup?: string; choice?: CanonicalAdministration["choice"]; compound?: boolean };
-  let sharedCounts: Map<string, NonNullable<CanonicalScheduleExpr["sharedCount"]>> | undefined;
-  const groupMembers = (items: readonly RenderedMember[], suppressedGroups?: ReadonlySet<string>): RenderedText[] => {
+  type RenderedMember = RenderedText & { source?: T; sharedGroup?: string; choice?: CanonicalAdministration["choice"]; compound?: boolean };
+  let sharedCounts: Map<string, PresentedAllowance> | undefined;
+  const groupMembers = (items: readonly RenderedMember[], suppressedGroups?: ReadonlySet<string>, embeddedBranch=false): RenderedText[] => {
     const slots: Array<RenderedMember | { group: string }> = [];
     const groups = new Map<string, RenderedMember[]>();
     for (const item of items) {
@@ -741,7 +787,13 @@ function renderCourseChoices<T>(
         const group = groups.get(slot.group)!;
         const body = joinMembers(group);
         const shared = !memberFormatOverride && !suppressedGroups?.has(slot.group) ? sharedCounts?.get(slot.group) : undefined;
-        const labelled = shared ? formatSharedAdministration(body.text, shared, localization) : body.text;
+        if(shared?.sameAdministration&&group.length>1&&singleAdministration&&group.every(m=>m.source!==undefined&&!m.preservePunctuation)){
+          const factored=singleAdministration(group.map(m=>m.source!));
+          if(factored){output.push({text:embeddedBranch?factored.replace(/[.!?]+$/u,""):factored});continue;}
+        }
+        if(shared?.naturalOnly){output.push(...group);continue;}
+        const inner=shared&&!memberFormatOverride&&!body.preservePunctuation?body.text.replace(/\.\s*$/u,""):body.text;
+        const labelled = shared ? formatSharedAdministration(inner, shared, localization,group.length>1) : body.text;
         output.push({ text: group.length > 1 ? "(" + labelled + ")" : labelled,
           preservePunctuation: group.length === 1 && labelled === body.text && body.preservePunctuation });
       }
@@ -778,10 +830,10 @@ function renderCourseChoices<T>(
     const text = memberText(render(member, sharedCountAlreadyDisplayed));
     const preservePunctuation = preserveMemberPunctuation?.(member, text);
     if (branch) {
-      if (text) branch.push({ text: memberFormatOverride || preservePunctuation ? text : text.replace(/[.!?]+$/u, ""),
+      if (text) branch.push({ source:member,text: memberFormatOverride || preservePunctuation ? text : text.replace(/[.!?]+$/u, ""),
         preservePunctuation, sharedGroup, choice: choice?.nested, compound: compoundMember?.(member) });
     } else if (text) {
-      slots.push({ text, preservePunctuation, sharedGroup });
+      slots.push({ source:member,text, preservePunctuation, sharedGroup });
       if (sharedGroup !== undefined) (displayedSharedGroups ??= new Set()).add(sharedGroup);
     }
   }
@@ -815,7 +867,7 @@ function renderCourseChoices<T>(
             courseLabels, item => item.sharedGroup !== undefined &&
               !unconditionalSharedGroups?.has(item.sharedGroup) ? sharedCounts?.get(item.sharedGroup) : undefined,
             memberFormatOverride, localization, item => Boolean(item.preservePunctuation), item => item.compound === true, true)
-        : joinMembers(hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups)
+        : joinMembers(hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups,true)
             : branch);
       const text = rendered.text;
       if (!text) continue;
@@ -2821,7 +2873,7 @@ export function formatCanonicalCourse(
           recurrence?.period === 1 && recurrence.periodUnit === FhirPeriodUnit.Day;
         if (shared?.sameAdministration && shared.count === undefined && shared.countMax === undefined &&
             !recurrence?.occurrenceCap && !member.limits?.length &&
-            (customFormatter || !sharedDailyPrn)) return undefined;
+            (customFormatter || !sharedDailyPrn)) return !customFormatter&&style==="long"&&options?.realizationMode==="normalized" ? {...shared,naturalOnly:true as const}:undefined;
         return shared && stageSharedLabels?.has(shared.groupId) ? undefined : shared;
       },
       customFormatter,
@@ -2850,7 +2902,8 @@ export function formatCanonicalCourse(
           !(action.args[0]?.quantity && canonicalWithholdingOccurrence(graph, i,
             clause ??= compiled?.get(member) ?? clauseForAdministration(member, options))));
 
-      } : undefined
+      } : undefined,
+      !customFormatter&&style==="long"&&options?.realizationMode==="normalized" ? group=>sharedPositionWording(group,options,environment) : undefined
     );
     if (!cycleInstructions && postInstructions?.length) rendered = [rendered, ...postInstructions].filter(Boolean).join(" ");
     if (localAllowance?.sharedPreambles.length)

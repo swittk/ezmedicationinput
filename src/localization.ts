@@ -196,6 +196,10 @@ export interface CourseLanguage {
   /** Other original correlatives that open this same disjunctive phrase;
    * a real OR is still required. Never emitted instead of choicePrefix. */
   readonly choiceIntroducers?:readonly string[];
+  /** Original labels for a physically scoped administration budget. One
+   * source dose partitioned by position is distinct from independent doses
+   * which only share a finite allowance. */
+  readonly allowanceScope?:{readonly one:string;readonly pooled:string;readonly total:string;readonly maximum:string;readonly unit:string;readonly units:string};
   readonly alternativeIntroducers?: readonly string[];
   /** An unconditional choice can also apply within a branch. */
   readonly sharedSelectionFor?: string;

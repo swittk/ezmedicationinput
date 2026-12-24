@@ -70,6 +70,7 @@ export const THAI_COURSE: CourseLanguage = {
   unless: "เว้นแต่",
   exceptDates: "ยกเว้นวันที่",
   exceptWeekdays: "ยกเว้น",
+  allowanceScope:{one:"กำหนดการให้ยารายการเดียวกัน:",pooled:"จำนวนรวมสำหรับกำหนดการให้ยาเหล่านี้:",total:"รวม",maximum:"ไม่เกิน",unit:"ครั้ง",units:"ครั้ง"},
   choicePrefix: "เลือกอย่างใดอย่างหนึ่ง: ",
   stageSeparator: " จากนั้น ",
   sequentialPhase(text, style) {

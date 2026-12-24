@@ -37,7 +37,7 @@ import {courseBoundFamily,courseBoundOperator,singleVisit,singlePhrases} from ".
 import {openActionTimeRules} from "./open-action";
 import {temporalIntersection,type TimingAtom} from "./intersection";
 import {registeredTimeLists} from "./homogeneous";
-import {eventGrammar,bareEvent,governedEvent} from "./events";
+import {eventImmediacy,eventGrammar,bareEvent,governedEvent} from "./events";
 import {lexWindow} from "../../lexical-equations";
 import {wordWindow} from "../../../utils/lexical-window";
 import {originalTimeWord,tokenReading,wordTable} from "./word-ports";
@@ -67,7 +67,7 @@ import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
 
 type TK=TimingAtom;
-const kinds=oneOf("order-point","immediate","calendar-exception","clock","event","unindexed-event","weekday","periodic-calendar","calendar-member","cadence","anchored-cadence","course","count","limit","date-event","date-start","date-end"),yes=oneOf(true),period=oneOf("period");
+const kinds=oneOf("order-point","immediate","calendar-exception","clock","event","displaced-event","unindexed-event","weekday","periodic-calendar","calendar-member","cadence","anchored-cadence","course","count","limit","date-event","date-start","date-end"),yes=oneOf(true),period=oneOf("period");
 interface TF{readonly kind:TK}
 type Single={readonly original:true};
 interface Period{readonly kind:"period"; readonly precision:"point"|"range"}
@@ -184,8 +184,9 @@ const temporalBase:GrammarFamily={
    requires:[is(slot(bareEvent,"immediate"),false),named?is(slot(bareEvent,"meal"),"none"):isOneOf(slot(bareEvent,"meal"),"before","after","with")],
    assign:{kind:literal(named?"event":"unindexed-event"),governor:literal("event"),geometry:fromLeft("domain")},selectedInputs:"left",realize:(_f,t)=>t.value})),
   deriveUnary({id:"time.intrinsic-immediate",input:bareEvent,out:position,requires:[is(slot(bareEvent,"immediate"),true)],assign:{kind:literal("immediate"),governor:literal("immediate"),geometry:literal(null)},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveUnary({id:"time.event-local-offset",input:governedEvent,out:simplePositions,requires:[is(slot(governedEvent,"displaced"),true)],assign:{kind:literal("displaced-event")},selectedInputs:"left",realize:(_f,e)=>e.value}),
   ...([true,false] as const).map(named=>deriveUnary({id:named?"time.related-event":"time.related-unspecified-meal",input:governedEvent,out:simplePositions,
-   requires:[named?is(slot(governedEvent,"meal"),"none"):isOneOf(slot(governedEvent,"meal"),"before","after","with")],
+   requires:[is(slot(governedEvent,"displaced"),false),named?is(slot(governedEvent,"meal"),"none"):isOneOf(slot(governedEvent,"meal"),"before","after","with")],
    assign:{kind:literal(named?"event":"unindexed-event")},selectedInputs:"left",realize:(_f,t)=>t.value})),
   deriveUnary({id:"time.position/"+clockSource.port.id,input:clockSource.port,out:civilClock,assign:{hour:fromLeft("hour")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.position/"+cadenceSource.port.id,input:cadenceSource.port,out:position,assign:{kind:fromLeft("kind"),governor:fromLeft("kind"),geometry:literal(null)},selectedInputs:"left",realize:(_f,t)=>t.value}),
@@ -236,7 +237,7 @@ const temporalBase:GrammarFamily={
  * The complete unit may include punctuation in the provider vocabulary. */
 
 function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:ParseOptions):GrammarFamily {
- const references=originalAdministrationReference(options),outcomes=courseOutcomeFamily(certifiedTimePort,options);
+ const immediate=eventImmediacy(options),references=originalAdministrationReference(options),outcomes=courseOutcomeFamily(certifiedTimePort,options);
  // A definite anaphoric position has a real original bearer but no clock
  // yet. It is NOT a member of a clock list or an inferred daily frequency.
  const forms=TIMING_ANAPHORA_PHRASES.map(words=>[...words]);
@@ -251,7 +252,7 @@ function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:Pars
  const continuation=deriveBinary({id:"time.continuing-referenced-position",left:source.port,right:continues.port,out:definitePositionReference,assign:{},
   selectedInputs:"both",realize:(_f,t,m)=>{const s=combined(t.value.lexicalSource!,m.value);return time(s,{timingReference:"previous",unresolvedClock:s.range});}});
  const ordinary=deriveUnary({id:"time.definite-position-role",input:definitePositionReference,out:standingTime,assign:roleEquations(k=>literal(k==="position")),selectedInputs:"left",realize:(_f,t)=>t.value});
- const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...outcomes.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts,source.port,continues.port],phraseRules:[...temporalBase.phraseRules,...outcomes.phraseRules,...gloss.phraseRules,...unresolvedPhaseReview(gloss.reviewLead),...references.phraseRules,asPosition,continuation,ordinary]};
+ const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...immediate.lexicalPorts,...outcomes.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts,source.port,continues.port],phraseRules:[...temporalBase.phraseRules,...immediate.phraseRules,...outcomes.phraseRules,...gloss.phraseRules,...unresolvedPhaseReview(gloss.reviewLead),...references.phraseRules,asPosition,continuation,ordinary]};
  if(!rows.length)return base;
  // A period can finish an abbreviation AND end a clause. Keep the
  // complete registered unit, and its nucleus only with that very same

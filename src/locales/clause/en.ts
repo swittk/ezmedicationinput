@@ -35,7 +35,7 @@ import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, Canon
 import { matchesCadenceArgument } from "../../locale-realization";
 import { dailyEventCountConflict, signedTimingEventOffset, timingEventHasDirectionalRelation, TIMING_CODE_HOURLY_PERIODS, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, rendersPrescriptionNominal, nominalDailyFactor, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, normalizedCadenceGloss, normalizedDailyFrequency, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, bareMedicationClockWindow, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
-import { actionMatchesCanonicalMethod, argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner, siteArgumentCoveredByClause } from "../../instruction-graph-ownership";
+import { actionMatchesCanonicalMethod, individualEventPositionView, argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner, siteArgumentCoveredByClause } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
   [RouteCode["Oral route"]]: "PO",
@@ -542,6 +542,26 @@ const EN_TIMING_GRAMMAR: LocalizedTimingGrammar = {
     return "separate";
   }
 };
+
+function clockTextEnglish(time:string):string|undefined{
+  const parts = time.split(":");
+  const hours = Number(parts[0]);
+  const minutes = Number(parts[1]);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
+    return;
+  }
+  const isAm = hours < 12;
+  const displayHours = hours % 12 || 12;
+  const displayMinutes = minutes < 10 ? `0${minutes}` : `${minutes}`;
+  const seconds = parts[2] && Number(parts[2]) !== 0 ? `:${parts[2]}` : "";
+  return `${displayHours}:${displayMinutes}${seconds}${isAm ? " am" : " pm"}`;
+}
+export function positionEnglish(s:CanonicalScheduleExpr,options?:TimingSummaryOptions):string|undefined{
+  const parts=collectWhenPhrases(s,options),t=s.timeOfDay?.[0],clock=t&&clockTextEnglish(t);
+  if(clock)parts.push("at "+clock);
+  const day=describeDayOfWeek(s),date=describeCalendarEventsEnglish(s);
+  if(day)parts.push(day);if(date)parts.push(date);return parts.length?parts.join(" "):undefined;
+}
 
 function collectWhenPhrases(
   schedule: CanonicalScheduleExpr | undefined,
@@ -1251,6 +1271,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
   const schedule = scheduleOf(clause);
+  const localPositions=individualEventPositionView(clause,schedule);
+  if(localPositions)clause=localPositions.clause;
   const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, true, clause.route?.codingDisplay);
   const grammar = resolveRouteGrammar(clause, routeDisplay?.code);
   const nominal = rendersPrescriptionNominal(clause,options?.realizationMode);
@@ -1425,7 +1447,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       describeFrequency(remaining, words,options?.realizationMode) ??
       standaloneOccurrenceCount ??
       describeFrequencyCount(inferDailyOccurrenceCount(schedule, options));
-    const eventParts = alternateEventCadence ? [] : collectWhenPhrases(schedule, options);
+    const eventParts = alternateEventCadence || localPositions ? [] : collectWhenPhrases(schedule, options);
+  if(localPositions&&!alternateEventCadence) for(const p of localPositions.positions){const text=positionEnglish(p,options);if(text)eventParts.push(text);}
     if (temporalQualifiers) for (const phrase of temporalQualifiers.values()) if (phrase) eventParts.push(phrase);
     const timingLabel = timingTextForCadence(schedule, administrationTimingNote);
     timingText = schedule.timingTextIsLiteral ? timingLabel
@@ -1449,21 +1472,11 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
         /^(?:only )?while awake(?: only)?$/iu.test(instruction.text?.trim() ?? ""));
     const eventWindowPart = windowStatedByInstruction ? undefined : describeEventWindowEnglish(schedule, words);
     let clockPart: string | undefined;
-    if (schedule.timeOfDay?.length) {
+    if (!localPositions && schedule.timeOfDay?.length) {
       const timeStrings: string[] = [];
       for (const time of schedule.timeOfDay) {
         if ((instructionPreview.renderedDoseClocks?.indexOf(time) ?? -1) >= 0) continue;
-        const parts = time.split(":");
-        const hours = Number(parts[0]);
-        const minutes = Number(parts[1]);
-        if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
-          continue;
-        }
-        const isAm = hours < 12;
-        const displayHours = hours % 12 || 12;
-        const displayMinutes = minutes < 10 ? `0${minutes}` : `${minutes}`;
-        const seconds = parts[2] && Number(parts[2]) !== 0 ? `:${parts[2]}` : "";
-        timeStrings.push(`${displayHours}:${displayMinutes}${seconds}${isAm ? " am" : " pm"}`);
+        const clock=clockTextEnglish(time);if(clock)timeStrings.push(clock);
       }
       if (timeStrings.length) {
         clockPart = `at ${singleWeeklyAllowance(schedule) ? joinLocalizedList(timeStrings, "or") : timeStrings.join(", ")}`;

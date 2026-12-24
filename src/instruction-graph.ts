@@ -110,7 +110,7 @@ import {
   isMedicationAdministrationAdvice, isSupplementalHydrationInstruction, frameActionDefinition,
   argumentEventTiming,
   codingEquivalent,
-  selectedAdviceFrameMatchesGraph,
+  selectedAdviceFrameMatchesGraph, selectedEventDisplacements,
   normalizedInstructionSurface,
   translatedProductMethod, actionMatchesCanonicalMethod,
   quantityCoveredByDose,
@@ -242,6 +242,9 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
   const definition = frameActionDefinition(frame, options);
   if (!definitionCanRepresentPrimaryAdministration(definition)) return false;
   const schedule = clause.schedule;
+  // A review-only Timing retains its anchors, but cannot encode different
+  // measured offsets for those anchors. Its actual selected action still can.
+  if(clause.provisionalSchedule && selectedEventDisplacements(frame,clause.provisionalSchedule))return true;
   if (schedule && dailyEventCountConflict(schedule, schedule.timingCode, schedule.when, schedule.timeOfDay))
     for (const arg of frame.args)
       if (arg.role === AdviceArgumentRole.Time && arg.quantity && arg.relation) return true;

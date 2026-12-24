@@ -12,6 +12,9 @@ export interface NativeClauseRendering {
   long: typeof formatLongEnglish;
   short: typeof formatShortEnglish;
   timing: typeof ENGLISH_CLAUSE_TIMING;
+  /** One selected named Event or clock, including its own civil eligibility.
+   * Missing provider = retain the explicit per-recipient group display. */
+  position?: (schedule:import("./types").CanonicalScheduleExpr,options?:import("./timing-summary").TimingSummaryOptions)=>string|undefined;
   dose: NonNullable<SigLocalization["formatDose"]>;
   doseUnitLabels?: SigLocalization["doseUnitLabels"];
   /** An amount without administration or per-target wording, for scoped limits. */

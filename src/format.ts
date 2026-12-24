@@ -1065,10 +1065,21 @@ function resolvedSitePlacement(options: TimingSummaryOptions | undefined): "natu
 /** One locale-owned allowance label for a selected shared administration group. */
 export function formatSharedAdministration(
   body: string,
-  shared: Pick<NonNullable<CanonicalScheduleExpr["sharedCount"]>, "count" | "countMax">,
-  localization?: SigLocalization
+  shared: Pick<NonNullable<CanonicalScheduleExpr["sharedCount"]>, "count" | "countMax" | "sameAdministration">,
+  localization?: SigLocalization,
+  concreteGroup = false
 ): string {
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
+  const s=words.allowanceScope;
+  // A renewable PRN frequency with no whole-course visit count already has
+  // its own shared-limit wording. Do not relabel it as a course count.
+  if(s&&concreteGroup&&(shared.count!==undefined||shared.countMax!==undefined)){
+    const n=shared.count??shared.countMax;
+    const v=shared.count!==undefined&&shared.countMax!==undefined&&shared.countMax!==shared.count ? shared.count+"–"+shared.countMax : n;
+    const scope=shared.sameAdministration?s.one:s.pooled;
+    const bound=v===undefined?"":" "+(shared.count===undefined?s.maximum:s.total)+" "+v+" "+(v===1?s.unit:s.units);
+    return scope+" ("+body+")"+bound;
+  }
   const count = shared.count === undefined
     ? shared.countMax === undefined ? undefined : words.upTo(String(shared.countMax))
     : shared.countMax !== undefined && shared.countMax !== shared.count

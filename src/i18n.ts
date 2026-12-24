@@ -8,7 +8,7 @@ import type { NativePrimaryDirections } from "./format";
 import { ROUTE_TERMS, routeWordingForNominal, type RouteWording as ThaiRouteGrammar } from "./locales/route-terms";
 import { THAI_SITE_TRANSLATIONS } from "./locales/site-terms";
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
-import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
+import { positionEnglish, formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
 import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
@@ -91,7 +91,7 @@ import { realizeCodedCondition,
   attachInstructionGraphPrimaryConditions,
   type InstructionGraphPrimaryCondition
 } from "./instruction-graph";
-import { argumentEventTiming, primaryDoseAmountOwner } from "./instruction-graph-ownership";
+import { individualEventPositionView, argumentEventTiming, primaryDoseAmountOwner } from "./instruction-graph-ownership";
 import {
   AdviceArgumentRole,
   type AdviceFrame,
@@ -235,7 +235,7 @@ const THAI_ADMINISTRATION_WINDOW_TRANSLATIONS = new Map(
 
 const ENGLISH_NATIVE_RENDERING: NativeClauseRendering = {
   course: ENGLISH_COURSE,
-  long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING, dose: formatDoseEnglish,
+  position:positionEnglish, long: formatLongEnglish, short: formatShortEnglish, timing: ENGLISH_CLAUSE_TIMING, dose: formatDoseEnglish,
   quantity: formatDoseEnglish,
   hasRouteWording: (route, display) => {
     const selected = route ?? matchRouteDisplay(display, route, true)?.code;
@@ -444,7 +444,7 @@ registerNativeInstructionActionLocaleAdapter({
 });
 const THAI_NATIVE_RENDERING: NativeClauseRendering = {
   course: THAI_COURSE,
-  long: formatLongThai, short: formatShortThai, timing: THAI_CLAUSE_TIMING,
+  position:positionThai, long: formatLongThai, short: formatShortThai, timing: THAI_CLAUSE_TIMING,
   dose: REGISTERED_LOCALIZATIONS.get("th")!.localization.formatDose!,
   doseUnitLabels: THAI_DOSE_UNIT_LABELS,
   quantity: (dose, style) => typeof dose === "string" ? dose
@@ -1183,6 +1183,13 @@ const TH_TIMING_GRAMMAR: LocalizedTimingGrammar = {
     return "separate";
   }
 };
+
+function positionThai(s:CanonicalScheduleExpr,options?:TimingSummaryOptions):string|undefined{
+  const parts=collectWhenPhrasesThai(s,options),t=s.timeOfDay?.[0],clock=t&&formatAdministrationClockThai(t);
+  if(clock)parts.push("เวลา "+clock);
+  const day=describeDayOfWeekThai(s),date=describeCalendarEventsThai(s);
+  if(day)parts.push(day);if(date)parts.push(date);return parts.length?parts.join(" "):undefined;
+}
 
 function collectWhenPhrasesThai(
   schedule: CanonicalScheduleExpr | undefined,
@@ -2063,6 +2070,8 @@ function formatLongThai(
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : "th";
   const conditionLocale = options?.i18n?.locale ?? options?.locale ?? requestedLocale;
   const schedule = scheduleOf(clause);
+  const localPositions=individualEventPositionView(clause,schedule);
+  if(localPositions)clause=localPositions.clause;
   if (
     !authoredPrimary && !administrationTimingNote && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&
     clause.instructionGraph?.sourceLocale?.toLowerCase().startsWith("th") &&
@@ -2198,7 +2207,8 @@ function formatLongThai(
     describeFrequencyThai(remaining, words,options?.realizationMode) ??
     standaloneOccurrenceCount ??
     describeFrequencyCountThai(inferDailyOccurrenceCount(schedule, options));
-  const eventParts = alternateEventCadence ? [] : collectWhenPhrasesThai(schedule, options);
+  const eventParts = alternateEventCadence || localPositions ? [] : collectWhenPhrasesThai(schedule, options);
+  if(localPositions&&!alternateEventCadence) for(const p of localPositions.positions){const text=positionThai(p,options);if(text)eventParts.push(text);}
   if (temporalQualifiers) for (const phrase of temporalQualifiers.values()) if (phrase) eventParts.push(phrase);
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
@@ -2206,7 +2216,7 @@ function formatLongThai(
   if (timingText) eventParts.push(timingText);
   const eventWindowPart = describeEventWindowThai(schedule, words);
   let clockPart: string | undefined;
-  if (schedule.timeOfDay?.length) {
+  if (!localPositions && schedule.timeOfDay?.length) {
     const timeStrings: string[] = [];
     for (const time of schedule.timeOfDay) {
       if ((instructionPreview?.renderedDoseClocks?.indexOf(time) ?? -1) >= 0) continue;

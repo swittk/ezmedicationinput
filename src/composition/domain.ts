@@ -1,7 +1,7 @@
 import type { ClinicalAction } from "./grammar/action/terms";
 import { factoredPort, port, type KeyPart, type SemanticKey } from "./kernel";
 import type { HpsgSynsem, HpsgDoseFeature, HpsgInstructionConditionDaughter } from "../hpsg/signature";
-import type { HpsgUtteranceLink } from "../hpsg/utterance-model";
+import type { HpsgUtteranceLink, HpsgUtteranceMember } from "../hpsg/utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
 import type { AdviceArgument, AdviceFrame, TextRange } from "../types";
 /** Half-open positions in the original parse token vector, never character offsets. */
@@ -39,6 +39,8 @@ export interface CompositionMember {
    * side. Retaining a clinical dose in the interior does not expose that
    * owner through an intervening independent directive. */
   readonly temporalBoundary?: {readonly before?:AdviceFrame; readonly after?:AdviceFrame};
+  /** Only selected partitions of the same source administration share this allowance. */
+  readonly allowance?:HpsgUtteranceMember["allowance"];
   readonly phase?: number;
   readonly choice?: CanonicalChoice;
 }

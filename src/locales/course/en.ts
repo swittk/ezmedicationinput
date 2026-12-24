@@ -68,6 +68,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
   exceptDates: "except",
   exceptWeekdays: "except ",
   choicePrefix: "Choose one: ",
+  allowanceScope:{one:"One administration schedule:",pooled:"Shared administration allowance:",total:"for",maximum:"up to",unit:"dose",units:"doses"},
   choiceIntroducers:["either"],
   stageSeparator: " then ",
   sequentialPhase(text, style, generatedPrimary) {
