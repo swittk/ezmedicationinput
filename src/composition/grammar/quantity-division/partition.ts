@@ -57,11 +57,17 @@ export function apportion(m:CompositionMember,d:Division,old:Dose,occurrence:Mea
     return end({...old,value:undefined,range:undefined,unit:undefined,clinicalQuantity:undefined,
       divisionInstruction:instruction},undefined,false);
   }
+  return end(dividedAmount(old,clinical,count),{...schedule,frequency:count,timingCode:undefined},true);
+}
+
+/** Arithmetic is shared independently of the original word order. */
+export function dividedAmount(old:Dose,source:Clinical,count:number):PeriodDose {
+  const numerator=source.numerator,unit=old.unit!,clinical={...source,representation:"dose" as const,status:"resolved" as const};
   const range="range" in numerator?{low:numerator.range.low===undefined?undefined:numerator.range.low/count,
     high:numerator.range.high===undefined?undefined:numerator.range.high/count}:undefined;
   const value="value" in numerator?numerator.value/count:undefined;
   clinical.dividedDoseCount=count;
   if(value!==undefined)clinical.projectedDose={value,unit,...(old.comparator?{comparator:old.comparator}:{})};
   const dose:PeriodDose={...old,value,range,periodTotal:undefined,divisionCount:count,divisionInstruction:undefined,clinicalQuantity:clinical};
-  return end(dose,{...schedule,frequency:count,timingCode:undefined},true);
+  return dose;
 }
