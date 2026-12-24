@@ -43,7 +43,9 @@ import {INTERVAL_UNIT_TOKENS_DATA,mapIntervalUnit,normalizePeriodRange} from "..
 import {resolveActionRelationSurface,getAdviceRelationSurfaceForms} from "../../../relation-terminology";
 import {AdviceArgumentRole as Role,AdviceRelation,FhirPeriodUnit,type ParseOptions} from "../../../types";
 import {measuredClockRules} from "./measured-clock";
-import {timeSlots,type TimeValue} from "./values";
+import {measuredIntervalTime,timeSlots,type TimeValue} from "./values";
+import {cadenceTimeArgument} from "../../../hpsg/cadence-argument";
+import {cadenceArgumentLabels} from "../../../locale-realization";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 
 
@@ -134,7 +136,13 @@ function interval(n:number,unit:FhirPeriodUnit,high?:number):HpsgScheduleFeature
  const r=normalizePeriodRange(n,high,unit);return {period:r.low,periodMax:r.high,periodUnit:r.unit,frequency:1};
 }
 function frequency(c:NumberValue,t:TimeValue,prefix:boolean):TimeValue{
- const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,frequencyMax:c.high,timingCode:undefined,sourceRanges:[scope.range]};return {...scope,implicitCivilVisits:undefined,schedule,daughters:scope.daughters?.map(d=>({...d,value:schedule}))};
+ const scope=endpoint(t,c.source,prefix),schedule={...scope.schedule,frequency:c.n,frequencyMax:c.high,timingCode:undefined,sourceRanges:[scope.range]};
+ // The selected numerator and denominator, not a spelling lookup on their
+ // concatenation, establish any complete standard count (e.g. twice a day).
+ return {...scope,implicitCivilVisits:undefined,schedule,daughters:scope.daughters?.map(d=>{
+  const argument=cadenceTimeArgument(schedule,d.sourceRange,d.argument.text),labels=argument.coding?.code&&cadenceArgumentLabels(argument.coding.code);
+  return {...d,value:schedule,argument:labels?{...argument,i18n:labels}:argument};
+ })};
 }
 const simplePositions=boundedPort<TF,TimeValue>("time.original-local-expression",{kind:kinds});
 export const certifiedAbsoluteDates=localizedFamily(()=>absoluteDateGrammar(simplePositions),{byLocale:true,catalogKeys:[],using:o=>absoluteDateGrammar(simplePositions,o)});
@@ -174,7 +182,7 @@ const temporalBase:GrammarFamily={
      return {...time(source,interval(value,unit,high)),implicitCivilVisits:unit===FhirPeriodUnit.Day&&high===undefined?true:undefined,magnitude:{value,high,unit,source}};}}),
   deriveBinary({id:"time.period-of-measure",left:every,right:measuredDuration,out:periodPort,assign:{kind:literal("period"),precision:fromRight("precision")},
    selectedInputs:"both",realize:(_f,g,u)=>endpoint(u.value,g.value,true)}),
-  deriveUnary({id:"time.absolute-period",input:periodPort,out:certifiedTimePort,assign:{kind:literal("cadence")},selectedInputs:"left",realize:(_f,t)=>t.value}),
+  deriveUnary({id:"time.absolute-period",input:periodPort,out:certifiedTimePort,assign:{kind:literal("cadence")},selectedInputs:"left",realize:(_f,t)=>measuredIntervalTime(t.value)}),
   ...unmarkedOccurrenceWord(exactCount,singleVisit),
   deriveUnary({id:"time.single-word-frequency",input:exactCount,out:count,assign:{precision:literal("point"),countNoun:literal(false)},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.classified-frequency",left:magnitude,right:times,out:count,leftRequires:[is(slot(magnitude,"integral"),"yes"),is(slot(magnitude,"upperPositive"),true)],

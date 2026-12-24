@@ -201,3 +201,40 @@ it("preserves a signed product's original measured form qualifier, amount and ca
   expect(f.find(a=>a.polarity==="negate")?.args.some(a=>a.role==="route"&&a.coding?.code==="45890007")).toBe(false);
  }
 });
+
+it("keeps an instruction's true calendar interval and positions without applying them to a separate medication",()=>{
+ const med="Take 2 tablets at noon.";
+ for(const [local,kind,weeks,days] of [
+   ["Do not apply 1 transdermal patch every Monday.","apply",1,["mon"]],
+   ["Do not operate machinery every other Monday.","operate",2,["mon"]],
+   ["Wash hands every Monday and Thursday.","wash",1,["mon","thu"]],
+   ["Do not operate machinery on Monday.","operate",undefined,["mon"]]
+ ] as const)for(const s of [local,med+" "+local,local+" "+med])verify(s,c=>{
+  const rows=c.stages.flatMap(x=>x.administrations),all=rows.flatMap(x=>x.syntax?.instructionGraph?.actions??[]);
+  const owners=all.filter(a=>kind==="apply"?a.predicate.codings?.some(x=>x.code==="738991002"):a.predicate.lemma===kind);
+  expect(owners).toHaveLength(1);const [owner]=owners;
+  expect(owner.polarity==="negate").toBe(kind!=="wash");
+  const time=owner.args.filter(a=>a.role==="time");
+  expect(time.filter(a=>a.normalized==="recurrence-interval").map(a=>a.quantity)).toEqual(weeks?[{value:weeks,unit:"wk"}]:[]);
+  expect(time.filter(a=>a.relation==="on").map(a=>a.normalized)).toEqual(days);
+  expect(nextDueDosesDetailed(c,q).map(x=>x.time.slice(11,16))).toEqual(s===local?[]:["12:00","12:00"]);
+  expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(s===local?0:4);
+ });
+});
+
+it("distinguishes a count per day, a measured interval and a named morning on the same signed action",()=>{
+ for(const [frequency,expected] of [
+   ["twice a day",[{normalized:"BID",coding:expect.objectContaining({code:"BID"})}]],
+   ["two to three times a day",[{normalized:"frequency/d",quantity:{range:{low:2,high:3}}}]],
+   ["every twelve hours",[{normalized:"recurrence-interval",quantity:{value:12,unit:"h"}}]],
+   ["every other morning",[{normalized:"recurrence-interval",quantity:{value:2,unit:"d"}},{normalized:"MORN"}]]
+ ] as const)for(const separated of [true,false]){
+   const clause="Do not apply 1 patch "+frequency+".",s=separated?"Take 2 tablets at noon. "+clause:clause;
+   verify(s,c=>{
+    const r=c.stages.flatMap(x=>x.administrations),negative=r.flatMap(a=>a.syntax?.instructionGraph?.actions??[]).filter(f=>f.polarity==="negate");
+    expect(negative).toHaveLength(1);expect(negative[0].args.filter(a=>a.role==="time")).toMatchObject(expected);
+    expect(nextDueDosesDetailed(c,q).map(x=>x.time.slice(11,16))).toEqual(separated?["12:00","12:00"]:[]);
+    expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(separated?4:0);
+   });
+ }
+});

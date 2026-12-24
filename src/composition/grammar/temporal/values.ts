@@ -15,6 +15,16 @@ export const enum TimeSlot {
   Relative=1024, Reference=2048, Cycle=4096, Start=8192, End=16384, Exclusion=32768
 }
 export interface TimeDaughter { readonly value:HpsgScheduleFeature; readonly sourceRange:TextRange; readonly argument:AdviceArgument }
+/** An authored interval measures the distance between positions, not how
+ * many actions may occur in it. A weekday may supply the unit of "every"
+ * even when the operator's own surface contains neither a number nor unit. */
+export function measuredIntervalTime(t:TimeValue):TimeValue{
+ const interval=t.magnitude;
+ if(!interval||!t.daughters)return t;
+ const quantity=interval.high===undefined?{value:interval.value,unit:interval.unit}:
+   {range:{low:interval.value,high:interval.high},unit:interval.unit};
+ return {...t,daughters:t.daughters.map(d=>({...d,argument:{...d.argument,normalized:"recurrence-interval",quantity}}))};
+}
 /** A cadence attached to a local instruction is still its complete original
  * recurrence, not a point Event. Construct the same typed argument used for
  * lexical and composed cadences without reading the patient's text again. */

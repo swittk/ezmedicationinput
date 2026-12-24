@@ -7,7 +7,7 @@ import {rangeConnector} from "../quantity/interval";
 import {originalTimeWord} from "./word-ports";
 import {bareEvent,governedEvent} from "./events";
 import {periodMultiplier,civilPeriodMultiplier} from "./period-multiplier";
-import {timeSlots,type TimeValue} from "./values";
+import {timeSlots,measuredIntervalTime,type TimeValue} from "./values";
 import {selectedUnion,positionalTime,roleEquations,type TimingAtom} from "./intersection";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import {AdviceArgumentRole,FhirPeriodUnit} from "../../../types";
@@ -28,17 +28,22 @@ function selected(source:Source,s:HpsgScheduleFeature):TimeValue{
  return {lexicalSource:source,range,slots:timeSlots(s),schedule,origins:[source.first,source.last],
    daughters:[{sourceRange:range,value:schedule,argument:{role:AdviceArgumentRole.Time,span:range,text:source.text}}]};
 }
+/** A governed cadence carries the original distance and the original rule's
+ * schedule independently. An implicit single visit is not a claimed count. */
+function cyclicDistance(n:{n:number;source:Source},unit:FhirPeriodUnit,schedule:HpsgScheduleFeature,source=n.source):TimeValue{
+ return {...selected(source,schedule),magnitude:{value:n.n,unit,source}};
+}
 /** Only the original week multiplier governs these named positions. Each
  * independently selected disjunction arm keeps its own cardinality. */
 export function weeklyPositions(n:{n:number;source:Source},d:TimeValue):TimeValue{
  const cadence=buildPeriodScheduleFeature(n.n,FhirPeriodUnit.Week);
- return {...selectedUnion(selected(n.source,cadence),d),calendarBasis:{cadence,obligatoryDays:d.schedule.dayOfWeek!.length}};
+ return {...selectedUnion(measuredIntervalTime(cyclicDistance(n,FhirPeriodUnit.Week,cadence)),d),calendarBasis:{cadence,obligatoryDays:d.schedule.dayOfWeek!.length}};
 }
 /** A named daily habit has one occurrence for each selected position in a
  * jointly authored arm. A bare daypart does not by itself assert a period. */
 export function dailyPositions(n:{n:number;source:Source},d:TimeValue):TimeValue{
  const cadence={period:n.n,periodUnit:FhirPeriodUnit.Day};
- return {...selectedUnion(selected(n.source,cadence),d),lexicalSource:d.lexicalSource&&through(n.source,d.lexicalSource)};
+ return {...selectedUnion(measuredIntervalTime(cyclicDistance(n,FhirPeriodUnit.Day,cadence)),d),lexicalSource:d.lexicalSource&&through(n.source,d.lexicalSource)};
 }
 /** Weekdays are cyclic positions, not quantities. A selected range of
  * weekdays spills across the week boundary, never into the dose or a civil
@@ -69,7 +74,7 @@ export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,posi
    // admits the original calendar governor; elapsed units retain their ordinary recurrence.
    ...[false,true].map(civil=>deriveBinary({id:civil?"time.multiplied-civil-unit":"time.multiplied-period-unit",left:civil?civilPeriodMultiplier:periodMultiplier,right:unit,out:period,
     rightRequires:[civil?isOneOf(slot(unit,"basis"),"fixed-civil","calendar"):is(slot(unit,"basis"),"elapsed")],
-    assign:{kind:literal("period"),precision:literal("point")},selectedInputs:"both",realize:(_f,n,u)=>({...selected(through(n.value.source,u.value.source),buildPeriodScheduleFeature(n.value.n,u.value.unit)),implicitCivilVisits:u.value.unit===FhirPeriodUnit.Day?true:undefined})})),
+    assign:{kind:literal("period"),precision:literal("point")},selectedInputs:"both",realize:(_f,n,u)=>({...cyclicDistance(n.value,u.value.unit,buildPeriodScheduleFeature(n.value.n,u.value.unit),through(n.value.source,u.value.source)),implicitCivilVisits:u.value.unit===FhirPeriodUnit.Day?true:undefined})})),
    // A named daily position licenses the civil unit, not an arbitrary
    // elapsed duration. Generic meal, IMD and external Activity do not.
    ...[bareEvent,governedEvent].map(p=>deriveBinary({id:"time.civil-event-period/"+p.id,left:civilPeriodMultiplier,right:p,out:cyclicEvent,
