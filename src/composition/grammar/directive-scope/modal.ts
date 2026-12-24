@@ -1,6 +1,6 @@
 import type {CompositionMember} from "../../domain";
-import {is} from "../../kernel";
-import {boundedPort,deriveBinary,deriveUnary,slot,fromRight,literal} from "../../bounded";
+import {is,isOneOf} from "../../kernel";
+import {boundedPort,deriveBinary,deriveUnary,slot,fromRight,fromLeft,literal} from "../../bounded";
 import {actionSlots,lexicalMeasuredHead} from "../action/certified-ports";
 import {freshActionSlots,forwardOpenHead} from "../action/slot-projection";
 import {initialAction} from "../action/initial";
@@ -8,19 +8,20 @@ import {publishActionMember} from "../action/member";
 import {offerInstruction} from "../procedure/certified-sequence";
 import {publishMember} from "../program/completion";
 import {scopeHolder} from "./scope-attachment";
-import {possibility,possibleHead,qualifiedHead} from "./possibility";
-const note=boundedPort<{},CompositionMember>("directive-scope.optional-instruction",{});
-/** An actual possibility operator selects one original finite Action. Its
- * ordinary valences remain available. A possibility without a quantity is
- * an instruction with local timing, not an executable administration. */
+import {permissionOperator,modalOperator,finiteModalHead,qualifiedHead} from "./possibility";
+const note=boundedPort<{},CompositionMember>("directive-scope.modal-instruction",{});
+/** Permission, recommendation and obligation select the same finite Action.
+ * Its ordinary valences remain available; without a quantity its timing
+ * remains a local instruction, not an executable administration. */
 export const modalActionRules=[
- deriveBinary({id:"directive-scope.possible-action",left:possibility,right:lexicalMeasuredHead,out:possibleHead,
+ permissionOperator,
+ deriveBinary({id:"directive-scope.modal-action",left:modalOperator,right:lexicalMeasuredHead,out:finiteModalHead,
   rightRequires:[is(slot(lexicalMeasuredHead,"use"),"medication")],
-  assign:{...forwardOpenHead(fromRight),negative:literal("none"),productSlot:literal("neither")},
+  assign:{...forwardOpenHead(fromRight),mode:fromLeft("mode"),negative:literal("none"),productSlot:literal("neither")},
   selectedInputs:"both",realize:(_f,o,h)=>qualifiedHead(o.value,h.value)}),
- deriveUnary({id:"directive-scope.open-possible-action",input:possibleHead,out:actionSlots,assign:{...freshActionSlots(),possible:literal(true)},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
- deriveUnary({id:"directive-scope.optional-instruction",input:actionSlots,out:note,
-  requires:[is(slot(actionSlots,"possible"),true),is(slot(actionSlots,"selectedAmount"),false)],
+ deriveUnary({id:"directive-scope.open-modal-action",input:finiteModalHead,out:actionSlots,assign:{...freshActionSlots(),directiveMode:fromLeft("mode")},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
+ deriveUnary({id:"directive-scope.modal-instruction",input:actionSlots,out:note,
+  requires:[isOneOf(slot(actionSlots,"directiveMode"),"permission","direction"),is(slot(actionSlots,"selectedAmount"),false)],
   assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"instruction-only")}),
  scopeHolder(note,"instruction"),offerInstruction(note),publishMember(note)
 ];

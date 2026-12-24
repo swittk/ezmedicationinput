@@ -1,6 +1,6 @@
 import {modalActionRules} from "./modal";
 import {formReferenceRules} from "./form-reference";
-import {possibility} from "./possibility";
+import {modalOperator} from "./possibility";
 import {conditionalNeed} from "../indication/need-predicate";
 import {substanceOperand} from "../material/operand";
 import {negativeNominal} from "./substance-ellipsis";
@@ -83,7 +83,7 @@ const signedElapsed=[
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
   const {conditionLeadPort,consequentPort,findingPort,conditionRules,statePorts}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
   const alt=alternativeLead(catalog),need=conditionalNeed(conditionLeadPort,catalog);
-  return {lexicalPorts:[...statePorts,doseTargetCount,possibility,...need.lexicalPorts,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...modalActionRules,...need.phraseRules,...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
+  return {lexicalPorts:[...statePorts,doseTargetCount,modalOperator,...need.lexicalPorts,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...modalActionRules,...need.phraseRules,...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
     scopeHolder(unmeasuredTreatment,"unmeasured-treatment"),scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(consequentPort,alt),...doseReferenceRules(),...formReferenceRules(),offerInstruction(signedMember),publishMember(signedMember)]};
 }

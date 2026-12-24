@@ -1,6 +1,6 @@
 import {completedIndication} from "../indication";
 import {localIndicationArgument,type Indication} from "../indication/meaning";
-import {possibility,qualifiedHead,type Possibility} from "../directive-scope/possibility";
+import {possibility,qualifiedHead,type ModalOperator} from "../directive-scope/possibility";
 import {fixedIntervalMinutes} from "../../../timing-period";
 import {guardPort} from "../directive-scope/condition";
 import {selectedInstructionCondition} from "../directive-scope/publication";
@@ -54,7 +54,7 @@ interface FollowUp {head:RepeatHead;time:TimeValue}
 const need={tail:oneOf("single","nonpositive","point")};
 const localDemand=boundedPort<Obligation,FollowUp>("repeat.local-recurrence",need);
 const demand=boundedPort<Obligation,FollowUp>("repeat.requires-original-administration",need);
-function qualifyPossibility(op:Possibility,v:FollowUp):FollowUp{
+function qualifyPossibility(op:ModalOperator,v:FollowUp):FollowUp{
  return {...v,head:qualifiedHead(op,v.head)};
 }
 const limited=boundedPort<{},TimeValue>("repeat.elapsed-review",{});

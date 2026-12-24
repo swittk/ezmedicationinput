@@ -39,3 +39,17 @@ it("does not fabricate a prescription from a modal without its own finite head o
   for(const c of wires(source))expect(c.stages.flatMap(s=>s.administrations).some(r=>r.amounts?.length)).toBe(false);
  }
 });
+
+it.each(["should","must"])("does not convert a prescribed %s into a permission, or an undosed instruction into a dose",mode=>{
+ all("If SBP > 160 you "+mode+" take one tablet at noon.",course=>{
+  const row=course.stages.flatMap(s=>s.administrations).find(r=>r.amounts?.length)!;
+  expect(row.asNeeded).not.toBe(true);expect(row.syntax?.instructionGraph?.actions.some(f=>f.modality===mode)).toBe(true);
+  expect(due(course,160)).toHaveLength(0);expect(due(course,170).map(v=>[v.time.slice(11,16),v.asNeeded])).toEqual([["12:00",false],["12:00",false]]);
+ });
+ all("If nausea, you "+mode+" take before dinner twice daily.",course=>{
+  const rows=course.stages.flatMap(s=>s.administrations),g=rows[0].syntax?.instructionGraph;
+  expect(rows.some(r=>r.amounts?.length||r.schedule||r.asNeeded)).toBe(false);
+  expect(g?.actions.some(a=>a.modality===mode&&a.args.some(t=>t.relation==="before"&&t.normalized==="CV"))).toBe(true);
+  expect(g?.relations?.some(e=>e.kind==="if"&&e.condition&&!("operator" in e.condition)&&e.condition.coding?.code==="422587007")).toBe(true);
+ });
+});

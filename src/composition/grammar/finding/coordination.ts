@@ -6,7 +6,7 @@ import {sourceRegion} from "../../kernel";
 import {clinicalSourceRegion} from "../program/source-region";
 import {connectivePort} from "../program/markers";
 import {clinicalPredicate,predicateLayout,type ClinicalPredicate,type PredicateFacet} from "./index";
-import {possibleHead} from "../directive-scope/possibility";
+import {finiteModalHead} from "../directive-scope/possibility";
 import {comparisonThreshold,measuredReading} from "./measurement";
 import {type CanonicalInstructionCondition,type MedicationCondition} from "../../../types";
 import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
@@ -48,7 +48,7 @@ export function coordinatedPredicates(lead:Port<LeadFacet,Lead>,out:Port<GuardFa
  // A list closes at its actual local domain end or at an independently
  // offered grammatical successor. A comma does not authorize a medication.
  const introducedRecipient=boundedPort<{},undefined>("finding.introduced-consequent",{});
- const closed=clinicalSourceRegion.withEnds(punctuationPort,lexicalMeasuredHead,possibleHead,introducedRecipient).suffix;
+ const closed=clinicalSourceRegion.withEnds(punctuationPort,lexicalMeasuredHead,finiteModalHead,introducedRecipient).suffix;
  function guard(l:Lead,p:ClinicalPredicate):HpsgInstructionConditionDaughter{return {relation:l.relation,sourceStart:l.range.start,sourceEnd:p.range.end,...(l.restrictive?{restrictive:true as const}:{}),text:p.text,predicate:p.argument,clinicalCondition:p.condition};}
  const append=(prior:{spine:Spine;op:Operation},original:ClinicalPredicate):Spine=>({last:{original,previous:prior.spine.last,join:prior.op}});
  return [

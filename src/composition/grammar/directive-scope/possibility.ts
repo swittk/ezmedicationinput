@@ -3,29 +3,34 @@ import {openHeadLayout,type OpenHeadFacet} from "../action/certified-ports";
 import type {LexicalHead} from "../action/terms";
 import {ACTION_DIRECTIVE_PREFIXES,ACTION_DIRECTIVE_SUBJECTS} from "../../../hpsg/lexical-classes";
 import {AdviceModality} from "../../../types";
-import {boundedPort,declaredLexical,lexicalVocabulary,tokenText} from "../../bounded";
+import {boundedPort,declaredLexical,lexicalVocabulary,tokenText,deriveUnary,slot,oneOf,lexRead} from "../../bounded";
 import type {Token} from "../../../parser-state";
-import {requiresComplement} from "../../kernel";
+import {requiresComplement,is} from "../../kernel";
 import type {Source} from "../action/terms";
 const optional=new Set([AdviceModality.May,AdviceModality.Might,AdviceModality.Can,AdviceModality.Could]);
-const licensed=ACTION_DIRECTIVE_PREFIXES.filter(p=>p.modality&&optional.has(p.modality)&&!p.polarity&&!p.complement);
+const licensed=ACTION_DIRECTIVE_PREFIXES.filter(p=>p.modality&&!p.polarity&&!p.complement);
 // A patient subject is licensed by the original directive-prefix grammar,
 // not by a particular finding, locale, or downstream action.
-const forms=licensed.flatMap(p=>[p,...Array.from(ACTION_DIRECTIVE_SUBJECTS,subject=>({...p,parts:[subject,...p.parts]}))]);
-const vocabulary=lexicalVocabulary<typeof licensed[number],Token>(forms,p=>p.parts,tokenText<Token>("canonical","lower"));
-export type Possibility={readonly source:Source;readonly modality:AdviceModality;readonly force:typeof licensed[number]["force"]};
-/** A possibility operator requires its own original complement. It is not
- * an independently executable action, negation or mandatory future time. */
-export const possibility=requiresComplement(boundedPort<{},Possibility>("directive.original-possibility",{},declaredLexical(vocabulary,{},
- {realize:({source,match}:{source:Source;match:import("../../vocabulary").VocabularyMatch<Token,typeof licensed[number]>})=>({source,modality:match.row.modality!,force:match.row.force})},{source:"occurrence"})));
+const forms=licensed.flatMap(p=>{const mode=optional.has(p.modality!)?"permission" as const:"direction" as const;return [{...p,mode},...Array.from(ACTION_DIRECTIVE_SUBJECTS,subject=>({...p,mode,parts:[subject,...p.parts]}))];});
+const vocabulary=lexicalVocabulary<typeof forms[number],Token>(forms,p=>p.parts,tokenText<Token>("canonical","lower"));
+type Mode="permission"|"direction";
+const modes=oneOf("permission","direction");
+export type ModalOperator={readonly mode:Mode;readonly source:Source;readonly modality:AdviceModality;readonly force:typeof licensed[number]["force"]};
+/** The operator requires its own original finite complement. Its registered
+ * force, not the mere presence of a modal, decides whether use is optional. */
+export const modalOperator=requiresComplement(boundedPort<{mode:Mode},ModalOperator>("directive.modal-operator",{mode:modes},declaredLexical(vocabulary,{mode:lexRead("row","mode")},
+ {realize:({source,match}:{source:Source;match:import("../../vocabulary").VocabularyMatch<Token,typeof forms[number]>})=>({source,mode:match.row.mode,modality:match.row.modality!,force:match.row.force})},{source:"occurrence"})));
+
+export const possibility=boundedPort<{},ModalOperator>("directive.original-possibility",{});
+export const permissionOperator=deriveUnary({id:"directive.possibility-operator",input:modalOperator,out:possibility,requires:[is(slot(modalOperator,"mode"),"permission")],assign:{},selectedInputs:"left",realize:(_f,o)=>o.value});
 
 /** Change only the force of the original selected head. Every argument and
  * scope continues to refer to that source occurrence. */
-export function qualifiedHead<T extends LexicalHead>(op:Possibility,h:T):T{
+export function qualifiedHead<T extends LexicalHead>(op:ModalOperator,h:T):T{
  const range={start:op.source.range.start,end:h.source.range.end},span={start:range.start,end:h.frame.span.end};
  const source={...h.source,first:op.source.first,range,text:h.source.input.slice(range.start,range.end)};
  const frame=preserveSelectedActionOrigin(h.frame,{...h.frame,span,sourceText:h.source.input.slice(span.start,span.end),force:op.force??h.frame.force,modality:op.modality});
- return {...h,source,permission:op.source,frame,directive:{...h.directive,frame}};
+ return {...h,source,permission:op.mode==="permission"?op.source:undefined,frame,directive:{...h.directive,frame}};
 }
 
-export const possibleHead=boundedPort<OpenHeadFacet,LexicalHead>("directive-scope.modal-predicate",openHeadLayout);
+export const finiteModalHead=boundedPort<OpenHeadFacet&{mode:Mode},LexicalHead>("directive-scope.modal-predicate",{...openHeadLayout,mode:modes});
