@@ -56,8 +56,10 @@ export function formReferenceRules(signedMember:Port<{},CompositionMember>){retu
  deriveBinary({id:"directive-reference.combine-same-address",left:dated,right:next,out:series,fromRegion:suffix,
   unify:[agree(slot(dated,"prescribedUnit"),slot(next,"prescribedUnit")),agree(slot(dated,"prescribedSite"),slot(next,"prescribedSite"))],assign:copyAddress(fromRight),
   selectedInputs:"both",realize:(_f,a,b)=>({action:a.value,next:b.value.chain,link:b.value.link})}),
- deriveUnary({id:"directive-reference.seal-calendar",input:series,out:addressedRestriction,assign:{...copyAddress(fromLeft),methodIdentity:literal(null)},selectedInputs:"left",realize:(_f,w)=>{const chain=w.value;return (m,partial,span)=>attachDatedWithholding(m,chain,span,partial);}}),
+ deriveUnary({id:"directive-reference.seal-calendar",input:series,out:addressedRestriction,assign:{...copyAddress(fromLeft),methodIdentity:literal(null),siteRequired:literal(true)},selectedInputs:"left",realize:(_f,w)=>{const chain=w.value;return {apply:(m,partial,span)=>{const a=attachDatedWithholding(m,chain,span,partial);return {members:[a],links:[],key:a.key};},unbound:()=>{
+   const signed:SignedAction[]=[],markers:ControlMarker[]=[];for(let n:Dated|undefined=chain;n;n=n.next){signed.push(n.action);if(n.link)markers.push(n.link);}
+   return instructionMember(signed,{start:signed[0].start,end:signed[signed.length-1].end},signed.map(a=>a.frame),undefined,markers);}};}}),
  ...guardAttachments(located,scoped,copyAddress,(_f,w,g)=>guardedRestriction(realizeScope(instructionMember([w],w.frame.span,[w.frame]),g,"dose-reference")),"directive-reference.located-scope"),
- deriveUnary({id:"directive-reference.seal-governed",input:scoped,out:addressedRestriction,fromRegion:suffix,assign:{...copyAddress(fromLeft),methodIdentity:literal(null)},selectedInputs:"left",realize:(_f,x)=>x.value}),
+ deriveUnary({id:"directive-reference.seal-governed",input:scoped,out:addressedRestriction,fromRegion:suffix,assign:{...copyAddress(fromLeft),methodIdentity:literal(null),siteRequired:literal(true)},selectedInputs:"left",realize:(_f,x)=>x.value}),
 
 ];}

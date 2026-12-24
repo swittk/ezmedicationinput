@@ -1,6 +1,6 @@
 import {clockWindowFrames,rangeConnectors,clockWindowHeadPhrases} from "../../../hpsg/lexical-classes.json";
 import {RANGE_HEAD_CONNECTORS,intervalOpening,parseClockToken} from "../../../hpsg/lexical-classes";
-import {AdviceArgumentRole} from "../../../types";
+import {AdviceArgumentRole,AdviceRelation} from "../../../types";
 import {lexInput} from "#stock/spellings";
 import type {Token} from "../../../parser-state";
 import type {Source} from "../action/terms";
@@ -79,7 +79,7 @@ export function civilWindowGrammar(at:Port<{kind:import("./intersection").Timing
  return {lexicalPorts:[head,specific,clippedMeridiem],phraseRules:[
   ...[rangeConnector,specific].map(p=>deriveUnary({id:"clock.range-separator/"+p.id,input:p,out:link,assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,m)=>m.value})),
   deriveUnary({id:"clock.range-endpoint",input:civilClock,out:opening,assign:{complete:literal(true)},selectedInputs:"left",realize:(_f,c)=>c.value}),
-  deriveBinary({id:"clock.governed-range-endpoint",left:at,right:civilClock,out:opening,assign:{complete:literal(true)},selectedInputs:"both",realize:(_f,h,c)=>prefix(h.value,c.value)}),
+  deriveBinary({id:"clock.governed-range-endpoint",left:at,right:civilClock,out:opening,assign:{complete:literal(true)},selectedInputs:"both",realize:(_f,h,c)=>{const t=prefix(h.value,c.value);return {...t,daughters:t.daughters?.map(d=>({...d,argument:{...d.argument,relation:AdviceRelation.On}}))};}}),
   deriveUnary({id:"clock.unresolved-hour-opening",input:whole,out:opening,assign:{complete:literal(false)},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"clock.unframed-range-opening",input:opening,out:first,assign:{role:literal(ordinary),complete:fromLeft("complete")},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveBinary({id:"clock.framed-range-opening",left:head,right:opening,out:first,assign:{role:fromLeft("role"),complete:fromRight("complete")},selectedInputs:"both",realize:(_f,h,c)=>prefix(h.value,c.value)}),

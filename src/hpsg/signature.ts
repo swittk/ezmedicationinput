@@ -187,6 +187,8 @@ export interface HpsgClockDaughter {
 /** A measured Activity keeps its exact lexical timing contribution through composition. */
 /** A selected bound/calendar daughter retains its existing schedule value. */
 export interface HpsgScheduleConstraintDaughter {
+  /** Original token interval and effective point of one selected clock operand. Its lexical daughters can include a corroborating daypart. */
+  coordinatedClock?:{readonly start:number;readonly end:number;readonly clock:string};
   /** A medication occurrence noun binds a dose ceiling, even next to a procedure. */
   occurrenceScope?: "medication" | "generic";
   /** Actual Amount daughter of an unheaded prescription; not an inferred instruction Action. */

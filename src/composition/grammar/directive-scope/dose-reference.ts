@@ -40,10 +40,10 @@ const countRows=[...DOSE_TARGET_QUANTIFIERS].map(([surface,value])=>({value,word
 const counts=lexicalVocabulary<typeof countRows[number],Token>(countRows,r=>r.words,tokenText<Token>("lower"));
 export const doseTargetCount=boundedPort<{}, {source:Source;value:Count}>("nominal.dose-target-quantifier",{},
  declaredLexical<typeof counts,{},Source,{source:Source;value:Count}>(counts,{},{realize:({match,source})=>({source,value:match.row.value})},{source:"occurrence"}));
-const doseObject=boundedPort<Facet,{nominal:LocalNominal;quantifier?:Count;when?:import("../../../types").EventTiming}>("directive-reference.dose-nominal",address);
+export const doseObject=boundedPort<Facet,{nominal:LocalNominal;quantifier?:Count;when?:import("../../../types").EventTiming}>("directive-reference.dose-nominal",address);
 const nounTarget=boundedPort<Facet&{complete:boolean},SignedAction>("directive-reference.signed-object",{...address,complete:flag});
 export const selectedWithholdingTarget=boundedPort<{extent:"whole"|"selected";selection:"none"|"day"|"visit"},SignedAction>("directive-reference.complete-selector",{extent:roles,selection:oneOf("none","day","visit")});
-const referencePosition=boundedPort<{position:boolean;weekday:boolean},TimeValue>("directive-reference.position",{position:flag,weekday:flag});
+export const referencePosition=boundedPort<{position:boolean;weekday:boolean},TimeValue>("directive-reference.position",{position:flag,weekday:flag});
 const selectedCivil=boundedPort<{},TimeValue>("directive-reference.original-civil-selector",{});
 const selectedDays=boundedPort<{},TimeValue>("directive-reference.original-weekday-selector",{});
 const priorVisit=boundedPort<{},SignedAction>("directive-reference.prior-visit-selector",{});

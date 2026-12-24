@@ -21,7 +21,7 @@ import {actionSlots,completedOrdinaryAmount,measuredMemberPort} from "../action/
 import {publishActionMember} from "../action/member";
 import {distributedPrescription,publishDistributed,type PrescriptionModifier} from "../program/shared-prescription";
 import {realizeOwnedTime} from "./owned-time";
-import {TimeSlot,type TimeValue} from "./values";
+import {TimeSlot,timeSlots,type TimeValue} from "./values";
 import {preposedTime,openPostposedTime,postposedTime,occupiedTimeAtoms,independentTimeSlots,positionalTime,standingTime,selectedUnion,positionalDomain,positionalSorts,occupiedRoleNames,roleLayout,roleEquations,type Occupancy,type TimingAtom,type PositionCohort,type DaySelection,daySelection} from "./intersection";
 type Extent={readonly start:number;readonly end:number};
 interface Fringe {readonly time:TimeValue;readonly position:SelectedTokenSpan;readonly before:boolean}
@@ -258,7 +258,9 @@ export function jointPositions(kind:PositionKind,list:TimeList,end?:TimeList,pos
    const t=kind==="event"||kind==="mixed-position"?position(n.head):n.head;
    const v=t.schedule;if(!reference)reference=v;else uniform&&=reference.offset===v.offset&&reference.offsetMin===v.offsetMin&&reference.offsetMax===v.offsetMax;
    last.end=t.range.end;for(const origin of t.origins)origins.push(origin);
-   for(const d of t.daughters??[])daughters.push(d);for(const r of t.schedule.sourceRanges??[t.range])ranges.push(r);
+   const coordinatedClock=kind==="clock"&&n.position&&timeSlots(t.schedule)===TimeSlot.Clock&&!t.schedule.unresolvedClock&&t.schedule.timeOfDay?.length===1?
+      {...n.position,clock:t.schedule.timeOfDay[0]}:undefined;
+   for(const d of t.daughters??[])daughters.push(coordinatedClock?{...d,coordinatedClock}:d);for(const r of t.schedule.sourceRanges??[t.range])ranges.push(r);
    if(n.next&&n.next!==end){hasLink=true;if(!n.marker?.listDelimiter||n.marker.implicit)hasConjunct=true;}
    if(n.marker&&n.next!==end)origins.push(n.marker);
    if(kind==="mixed-position")for(const x of t.schedule.timeOfDay??[])times.add(x);
