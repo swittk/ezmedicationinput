@@ -79,3 +79,29 @@ it("a separately headed prescription's own clock remains on its side of the week
  const check=(w:ReturnType<typeof wires>[number])=>expect(nextDueDosesDetailed(w,opts).map(d=>[d.administration.amounts?.[0]?.quantity?.value,d.time.slice(11,16)])).toEqual([[1,"08:00"],...Array.from({length:6},()=>[2,"20:00"])]);
  for(const w of wires(raw,"en")){check(w);for(const l of ["en","th"])for(const d of wires(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l))check(d);}
 });
+
+it.each([
+ ["Take 1 tablet every other day. On other days take 2 tablets at 20:00.","en"],
+ ["Take 2 tablets at 20:00 on the other days. Take 1 tablet every other day.","en"],
+ ["Take 1 tablet every other day. Take 2 tablets at 20:00 on the other days.","en"],
+ ["กิน 1 เม็ด ทุก 2 วัน. วันอื่นกิน 2 เม็ด เวลา 20:00.","th"]
+])("a locally complete but ungrounded calendar does not erase or borrow from an independent interval: %s",(raw,locale)=>{
+ const check=(w:ReturnType<typeof wires>[number])=>{
+   const ms=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+   const real=ms.find(m=>m.amounts?.[0]?.quantity?.value===1)!,pending=ms.find(m=>m.amounts?.[0]?.quantity?.value===2)!;
+   expect(real.schedule?.recurrence).toMatchObject({period:2,periodUnit:"d"});expect(real.provisionalSchedule).toBeUndefined();
+   expect(pending.schedule).toBeUndefined();expect(pending.provisionalSchedule?.recurrence?.clocks).toContain("20:00:00");
+   expect(pending.syntax?.instructionGraph?.opaqueSpans?.filter(x=>x.administrationModifier==="adjacent").map(x=>x.text).join(" ")).toMatch(/(?:other days|วันอื่น)/i);
+   expect(real.syntax?.instructionGraph?.opaqueSpans??[]).toHaveLength(0);
+   const due=nextDueDosesDetailed(w,{...opts,limit:4});
+   expect(due.map(x=>[x.administration.amounts?.[0]?.quantity?.value,x.time.slice(8,10)])).toEqual([[1,"04"],[1,"06"],[1,"08"],[1,"10"]]);
+ };
+ for(const w of wires(raw,locale)){check(w);for(const l of ["en","th"])for(const d of wires(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l))check(d);}
+});
+it("an ungrounded but explicit positive preserves its own declared quantity without producing a visit",()=>{
+ for(const w of wires("On other days take 2 capsules at 20:00.","en")){
+   const p=importCanonicalCourse(w).stages.flatMap(s=>s.administrations)[0];
+   expect(p.amounts?.[0]?.quantity).toMatchObject({value:2,unit:"cap"});expect(p.schedule).toBeUndefined();
+   expect(p.syntax?.instructionGraph?.opaqueSpans?.map(x=>x.text)).toEqual(["On other days"]);expect(nextDueDosesDetailed(w,opts)).toHaveLength(0);
+ }
+});

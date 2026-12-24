@@ -1,6 +1,6 @@
 import {medicationPresentationUnits} from "../../../unit-lexicon";
 import {overtCommandRegion} from "../coordination/overt-command";
-import {otherDays,relativeDayArm,partition,type Arm} from "../coordination/weekday-contrast";
+import {otherDays,relativeDayArm,outstandingDayRef,partition,type Arm,type Remaining} from "../coordination/weekday-contrast";
 import {bindBareCourse} from "../temporal/bare-course";
 import {formOnset} from "./form-obligation";
 import {AdviceArgumentRole} from "../../../types";
@@ -40,7 +40,7 @@ const physical=[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"visit
 // selected Place and Time slots close. A prescribed form or physical amount
 // with a visit can own an explicit non-route Site (e.g. hair); that Site,
 // like a course duration alone, cannot turn an arbitrary count into medicine.
-type Noun={amount:LocalNominal;relativeDay?:Source;ellipsis?:{marker:ControlMarker;start:number};place?:Place;time?:TimeValue;need?:Indication};
+type Noun={amount:LocalNominal;relativeDay?:Remaining;ellipsis?:{marker:ControlMarker;start:number};place?:Place;time?:TimeValue;need?:Indication};
 type Slots=Occupancy&{relative:boolean;need:boolean;fringe:boolean;formUnit:string|null;ocularPermit:boolean;form:"prescribed"|"route-only"|"unfilled";conjunctive:boolean;place:"none"|"target"|"route";siteIdentity:string|null;timeAuthority:"open-action"|"external-member";singularImmediate:boolean};
 const slots={...roleLayout,relative:flag,need:flag,fringe:flag,formUnit:selectedFormUnit,ocularPermit:flag,form:oneOf("prescribed","route-only","unfilled"),conjunctive:flag,place:oneOf("none","target","route"),siteIdentity,timeAuthority:oneOf("open-action","external-member"),singularImmediate:flag};
 const nominal=boundedPort<Slots,Noun>("action.open-prescription-nominal",slots);
@@ -87,21 +87,21 @@ type Form="prescribed"|"unfilled";
 // An already open form cannot be locally supplied, so the antecedent that
 // resolves it supplies both its own form and any subsequent blank form.
 const partitionFormValences:ReadonlyArray<readonly [Form,boolean|undefined]>=[["prescribed",false],["prescribed",true],["unfilled",undefined]];
-function arm(n:{value:Noun;start:number;end:number},form:Form,completion:Arm["completion"]):Arm{
+function arm<C extends Arm["completion"]>(n:{value:Noun;start:number;end:number},form:Form,completion:C):Arm&{completion:C}{
  return {completion,marker:n.value.ellipsis?.marker,start:n.value.ellipsis?.start??n.start,end:n.end,recipient:(donor,days)=>{
   const owned=days?{...n.value,time:n.value.time?selectedUnion(n.value.time,days):days}:n.value;
-  return form==="unfilled"?resolveNominalForm(owned,donor):publish(owned);
+  return form==="unfilled"?resolveNominalForm(owned,donor!):publish(owned);
  }};
 }
 export const nominalRegimens=[
  deriveBinary({id:"calendar.prescription-needing-other-days",left:nominal,right:otherDays,out:nominal,
   leftRequires:[isOneOf(slot(nominal,"form"),"prescribed","unfilled"),is(slot(nominal,"relative"),false),is(slot(nominal,"calendar"),false)],
-  assign:{...forward(fromLeft),relative:literal(true)},selectedInputs:"both",realize:(_f,n,r)=>({...n.value,relativeDay:r.value})}),
+  assign:{...forward(fromLeft),relative:literal(true)},selectedInputs:"both",realize:(_f,n,r)=>({...n.value,relativeDay:{kind:"remainder" as const,ref:r.value,tokens:{start:r.start,end:r.end}}})}),
  // Other independently licensed adjuncts can fill before or after the
  // reference. Conflicting positive calendars do not discharge that noun.
- ...(["prescribed","unfilled"] as const).map(form=>deriveUnary({id:"calendar.pending-reference/"+form,input:nominal,out:relativeDayArm,
+ ...(["prescribed","unfilled"] as const).map(form=>deriveUnary({id:"calendar.pending-reference/"+form,input:nominal,out:outstandingDayRef,
   requires:[is(slot(nominal,"relative"),true),is(slot(nominal,"form"),form),emptyNeed,is(slot(nominal,"calendar"),false),...(form==="unfilled"?[is(slot(nominal,"conjunctive"),true)]:[])],
-  assign:{needsForm:literal(form==="unfilled")},selectedInputs:"left",realize:(_f,n)=>arm(n,form,{kind:"remainder",ref:n.value.relativeDay!})})),
+  assign:{needsForm:literal(form==="unfilled"),introduced:literal(false)},selectedInputs:"left",realize:(_f,n)=>arm(n,form,n.value.relativeDay!)})),
  // A further named prescription is an antecedent only as a daughter of
  // this same genuinely conjunctive, open weekday partition. Its local
  // Amount, any explicit new form and its clock replace no sibling's.

@@ -5,6 +5,17 @@ import type { CompositionSourceContext } from "./source-context";
 import type { Constituent } from "./kernel";
 import type { CompositionProgram,SelectedTokenSpan } from "./domain";
 
+/** Union one selected residual interval with the selected member's own
+ * source intervals. An interposed or fronted qualifier does not truncate
+ * the real argument after it; the same source token is never emitted twice. */
+function withInterval(base:readonly SelectedTokenSpan[],extra:SelectedTokenSpan):readonly SelectedTokenSpan[]{
+ let i=0;while(i<base.length&&base[i].end<extra.start)i++;
+ if(i===base.length)return [...base,extra];
+ if(base[i].start<=extra.start&&base[i].end>=extra.end)return base;
+ let start=extra.start,end=extra.end,j=i;
+ while(j<base.length&&base[j].start<=end){start=Math.min(start,base[j].start);end=Math.max(end,base[j].end);j++;}
+ return [...base.slice(0,i),{start,end},...base.slice(j)];
+}
 /** Mechanical adapter for the existing canonical/FHIR boundary. Only an
  * actually selected complete program reaches here. No grammar, reparsing or
  * choice of semantic owners occurs while converting the carrier. */
@@ -42,11 +53,11 @@ export function projectProgram(context: CompositionSourceContext, selected: Cons
   for (const item of members) {
     const local=item.residual;
     const base=item.tokenSpans;
-    const pos=local&&base?[...base,{start:local.delimiterStart??local.tokens.start,end:local.tokens.end}]:base;
-    const start = pos?pos[0].start:lowerBound(item.sourceRange.start,true),
-      end = pos?pos[pos.length-1].end:local?.tokens.end??lowerBound(item.sourceRange.end,false);
+    const pos=local&&base?withInterval(base,{start:local.delimiterStart??local.tokens.start,end:local.tokens.end}):base;
+    const sourceRange=local?{start:Math.min(item.sourceRange.start,local.range.start),end:Math.max(item.sourceRange.end,local.range.end)}:item.sourceRange;
+    const start = pos?pos[0].start:lowerBound(sourceRange.start,true),end=pos?pos[pos.length-1].end:lowerBound(sourceRange.end,false);
     const synsem=local?.review?{...item.synsem,valence:{...item.synsem.valence,unresolvedAdministrationScope:local.review}}:item.synsem;
-    const member:HpsgUtteranceMember={synsem,sourceRange:local?{start:item.sourceRange.start,end:local.range.end}:item.sourceRange,phase:item.phase??0,choice:item.choice};
+    const member:HpsgUtteranceMember={synsem,sourceRange,phase:item.phase??0,choice:item.choice};
     const sign=carrier(synsem,start,end,"clause-sign",!!item.uncoded,pos);
     if(local){sign.uncodedSourceRanges=[local.range];sign.consumedTokenIndices=sign.tokens.filter(t=>t.sourceEnd<=local.range.start||t.sourceStart>=local.range.end).map(t=>t.index);}
     output.push(member);memberSigns.set(member,sign);
