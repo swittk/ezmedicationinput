@@ -1,0 +1,36 @@
+import {expect,it} from "vitest";
+import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,nextDueDoses} from "../../src";
+const start="2027-01-04T00:00:00Z",args={orderedAt:start,from:start,timeZone:"UTC",durationValue:7,durationUnit:"d" as const,limit:7};
+function wires(s:string,locale?:string){const p=parseSig(s,{locale});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(w=>structuredClone(w));}
+const warning="Do not drive, drink alcohol or operate machinery";
+it.each([
+ {s:warning+" if dizzy, and wash hands. Take 1 tablet at noon.",n:3,guard:["drive","drink","operate"],care:"wash",dose:1},
+ {s:"Take 1 tablet at noon. "+warning+", and call clinic if rash develops.",n:3,guard:["call"],care:"call",dose:1},
+ {s:"If dizzy, do not drive, then wash hands.",n:1,guard:["drive"],care:"wash",dose:0,then:["drive","wash"]},
+ {s:"Wash hands then do not drive if dizzy.",n:1,guard:["drive"],care:"wash",dose:0,then:["wash","drive"]},
+ {s:warning+" if dizzy, then wash hands.",n:3,guard:["drive","drink","operate"],care:"wash",dose:0,then:["operate","wash"]},
+ {s:warning+", and take 1 tablet at noon.",n:3,guard:[],care:"",dose:1},
+])("keeps signed scope, independently authored care and an overt subsequent relation: $s",fixture=>{
+ for(const raw of wires(fixture.s))for(const src of [raw,...(["en","th"] as const).flatMap(l=>wires(formatSig(raw,"long",{locale:l,realizationMode:"normalized"}),l))]){
+  const c=importCanonicalCourse(src),rs=c.stages.flatMap(s=>s.administrations),gs=rs.flatMap(r=>r.syntax?.instructionGraph?[r.syntax.instructionGraph]:[]);
+  const negatives=gs.flatMap(g=>g.actions.filter(a=>a.polarity==="negate").map(a=>a.predicate.lemma));
+  expect(negatives).toEqual(fixture.n===1?["drive"]:["drive","drink","operate"]);
+  const guards=gs.flatMap(g=>g.relations?.filter(r=>r.kind==="if").map(r=>g.actions[r.toActionIndex!].predicate.lemma)??[]);
+  expect(guards).toEqual(fixture.guard);
+  if(fixture.care==="call")expect(gs.flatMap(g=>g.actions).some(a=>a.predicate.lemma==="call"&&!a.polarity&&a.args.some(n=>n.coding?.code==="clinic"))).toBe(true);
+  // A standalone Wash may use its coded Method and target or a joined
+  // positive instruction frame. Neither representation is an administration.
+  if(fixture.care==="wash")expect(gs.flatMap(g=>g.actions).some(a=>a.predicate.lemma==="wash"&&!a.polarity&&a.args.some(n=>n.coding?.code==="85562004"))||
+    rs.some(r=>r.method?.coding?.some(d=>d.code==="785900008")&&r.target?.coding?.some(d=>d.code==="85562004")&&!r.amounts?.length)).toBe(true);
+  if(fixture.then)expect(gs.flatMap(g=>g.relations?.filter(r=>r.kind==="then").map(r=>[g.actions[r.fromActionIndex!].predicate.lemma,g.actions[r.toActionIndex!].predicate.lemma])??[])).toEqual([fixture.then]);
+  expect(rs.flatMap(r=>r.amounts?.map(a=>a.quantity.value)??[])).toEqual(fixture.dose?[1]:[]);
+  expect(calculateTotalUnits({...args,dosage:src}).totalUnits).toBe(fixture.dose?7:0);
+  expect(nextDueDoses(src,args).map(x=>x.substring(11,16))).toEqual(Array(fixture.dose?7:0).fill("12:00"));
+ }
+});
+it("does not default an unmarked second verb to an independent positive instruction",()=>{
+ const ambiguous=parseSig("Do not rinse and wash hands.");const rows=ambiguous.meta.canonical.course!.stages.flatMap(s=>s.administrations);
+ expect(rows.some(r=>r.method?.coding?.some(x=>x.code==="785900008")&&!r.syntax?.instructionGraph)).toBe(false);
+ expect(nextDueDoses(ambiguous.fhir,args)).toEqual([]);
+ const signed=parseSig("Do not drive and drink alcohol.");expect(signed.meta.canonical.course!.stages.flatMap(s=>s.administrations).flatMap(r=>r.syntax?.instructionGraph?.actions??[]).map(a=>[a.predicate.lemma,a.polarity])).toEqual([["drive","negate"],["drink","negate"]]);
+});

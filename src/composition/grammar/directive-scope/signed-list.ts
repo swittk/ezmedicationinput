@@ -7,7 +7,7 @@ import {lexicalMeasuredHead,actionSlots} from "../action/certified-ports";
 import {directObjectAction} from "../nominal/procedure-object";
 import {initialAction} from "../action/initial";
 import type {ClinicalAction} from "../action/terms";
-import {clinicalSourceRegion} from "../program/source-region";
+import {instructionExterior} from "../coordination/overt-command";
 import type {Lead,LeadFacet} from "./condition";
 import {governedSuffix,type OvertLicense,type SuffixOperator} from "../coordination/governed-suffix";
 import {inheritOperator,type SignedAction,type SignedValence} from "./signed-result";
@@ -45,7 +45,7 @@ export function signedList(marked:Port<SignedValence,SignedAction>,out:Port<{},C
  // An independently introduced IF/Unless can take the whole coordinated
  // warning as its subject. The genuine following operator supplies only an
  // end for the original list; the guard must still select its own predicate.
- const region=clinicalSourceRegion.withEnds(guard).suffix;
+ const region=instructionExterior.withEnds(guard).suffix;
  const list=governedSuffix("directive-scope.negative-list",operand,connector,linked,{governor:bareGovernor,marker:additive},region,overtContinuation);
  return [
  deriveUnary({id:"directive-scope.argument-free-governor",input:marked,out:bareGovernor,requires:[is(slot(marked,"bareWitness"),true)],
