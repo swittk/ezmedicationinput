@@ -225,7 +225,10 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  }
  function dependencies(r:RegisteredRule,want:Filters):readonly [P,Filters][]|null{
    if(!live.has(r))return null;
-   const back=backward(r);return back?project(back,intern(want).codes):deriveDependencies(r,want);
+   const back=backward(r);
+   if(back){for(const [name,bottom] of back.meets??[])if(want.has(name)&&want.get(name)!==bottom)return deriveDependencies(r,want);
+     return project(back,intern(want).codes);}
+   return deriveDependencies(r,want);
  }
  // Back-propagate only genuine finite equality conditions through the same
  // immutable slot substitutions consumed by runtime. A missing constraint
@@ -238,12 +241,13 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  // A rule without equalities between slots sends every single condition on its
  // result to a fixed place: nowhere, one operand condition, or a conflict.
  // Work that out once per condition; a set of them is then a sorted merge.
- type Backward={operands:readonly P[];own:readonly (readonly number[])[];plan?:Record<string,Ref>;steps:(readonly [operand:number,code:number]|"free"|"never"|undefined)[]};
+ type Backward={meets?:readonly (readonly [string,Literal])[];operands:readonly P[];own:readonly (readonly number[])[];plan?:Record<string,Ref>;steps:(readonly [operand:number,code:number]|"free"|"never"|undefined)[]};
  const backwards=new Map<RegisteredRule,Backward|null>();
  function backward(r:RegisteredRule):Backward|null{const old=backwards.get(r);if(old!==undefined)return old;
    const {operands,own}=declaredOperands(r),reqs=r.kind==="binary"?[...r.leftRequires??[],...r.rightRequires??[]]:r.requires??[];
    const plain=!(r.kind==="binary"&&r.unify?.length)&&!reqs.some(x=>x.kind==="same"),settled=plain?operands.map((q,i)=>settle(q,own[i])):[];
-   const made=plain&&settled.every(f=>f)?{operands,own:settled.map(f=>intern(f!).codes),plan:assignmentInfo.get(r),steps:[]}:null;
+   const plan=assignmentInfo.get(r),meets:[string,Literal][]=[];for(const k in plan){const a=plan[k];if("bottom" in a)meets.push([k,a.bottom!]);}
+   const made=plain&&settled.every(f=>f)?{operands,own:settled.map(f=>intern(f!).codes),plan,meets:meets.length?meets:undefined,steps:[]}:null;
    backwards.set(r,made);return made;}
  function step(b:Backward,c:number){const known=b.steps[c];if(known)return known;
    const {name,value}=conditions[c],a=b.plan?.[name];let to:Backward["steps"][number]="free";
@@ -264,7 +268,11 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    if(plan)for(const [name,v] of want){const a=plan[name];if(a&&"literal" in a&&a.literal!==v)return null;}
    const filters=own.map(f=>new Map(f));
    if(plan)for(const [name,v] of want){const a=plan[name];
-     if(a&&"from" in a){const f=filters[a.from];if(!valid(operands[a.from],a.name,v)||f.has(a.name)&&f.get(a.name)!==v)return null;f.set(a.name,v);}
+     const bind=(side:0|1,k:string)=>{const f=filters[side];if(!valid(operands[side],k,v)||f.has(k)&&f.get(k)!==v)return false;f.set(k,v);return true;};
+     if(a&&"from" in a&&!bind(a.from,a.name))return null;
+     // A flat meet returns a nonbottom v only for (v,v). Bottom may also
+     // result from different operands; an ordered minimum has no such inverse.
+     if(a&&"bottom" in a&&a.bottom!==v&&(!bind(0,a.left)||!bind(1,a.right)))return null;
    }
    // True equality can refine a remote daughter even when the result only
    // forwards one side. A variable-span sibling must not poison a conditioned
