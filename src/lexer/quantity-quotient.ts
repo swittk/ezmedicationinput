@@ -1,11 +1,11 @@
-import {clinicalQuantityDimension} from "../utils/units";
+import {measuredUnitDimension} from "../utils/units";
 import type {ParseOptions} from "../types";
 import {mapIntervalUnit} from "../timing-period";
 import {normalizeClinicalDoseUnit} from "../hpsg/quantity-lexicon";
 import {normalizeTokenLower,OCCURRENCE_COUNT_WORDS} from "../hpsg/lexical-classes";
 import type {LexToken} from "./token-types";
 export interface CompactUnitQuotient{
- readonly dimension:ReturnType<typeof clinicalQuantityDimension>;readonly unit:string;readonly sort:"visits"|"amount";readonly periodUnit:NonNullable<ReturnType<typeof mapIntervalUnit>>;
+ readonly dimension:ReturnType<typeof measuredUnitDimension>;readonly unit:string;readonly sort:"visits"|"amount";readonly periodUnit:NonNullable<ReturnType<typeof mapIntervalUnit>>;
  readonly period:number;readonly multiplierKind:"one"|"twenty-four"|"other";
 }
 /** Only the morphology of THIS original token, e.g. mg/kg/24h; no numeric
@@ -19,5 +19,5 @@ export function compactUnitQuotient(t:LexToken,options?:ParseOptions):CompactUni
  // A separately stated per-administration denominator cannot also stand for a continuous physical flow.
  if(numerator.endsWith("/dose"))return;
  const visits=OCCURRENCE_COUNT_WORDS.has(numerator),unit=visits?"1":normalizeClinicalDoseUnit(numerator,options);if(!unit)return;
- return {dimension:clinicalQuantityDimension(unit.endsWith("/kg")?unit.slice(0,-3):unit),unit,sort:visits?"visits":"amount",periodUnit,period,multiplierKind:period===1?"one":period===24?"twenty-four":"other"};
+ return {dimension:measuredUnitDimension(unit),unit,sort:visits?"visits":"amount",periodUnit,period,multiplierKind:period===1?"one":period===24?"twenty-four":"other"};
 }

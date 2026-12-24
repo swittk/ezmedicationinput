@@ -1,6 +1,5 @@
-import {measuredQuotient} from "../quantity-division/period-total";
-import {quantityExtent} from "../quantity/magnitude";
-import {dimension} from "../quantity-division/numeric-values";
+import {compact,measuredQuotient,periodQuantity,type PeriodTotal} from "../quantity-division/period-total";
+import {measuredUnitDimensions} from "../../../utils/units";
 import {courseSpan} from "../temporal/treatment-cycle";
 import {bindSelectedQuantity} from "../action/quantity";
 import type {CourseLanguage} from "../../../localization";
@@ -10,10 +9,10 @@ import {lexInput as lexVocabulary} from "#stock/spellings";
 import {hardBoundaryPort} from "../program/terminal";
 import {keyParts} from "../../domain";
 import type {ClinicalAction} from "../action/terms";
-import {boundedPort,deriveUnary,deriveBinary,lexicalVocabulary,tokenText,declaredLexical,lexRead,slot,literal,fromLeft,oneOf} from "../../bounded";
+import {boundedPort,deriveUnary,deriveBinary,lexicalVocabulary,tokenText,declaredLexical,lexRead,slot,literal,fromLeft,fromRight,oneOf} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import type {GrammarFamily} from "../../family";
-import {actionSlots,bareMeasure,unmarkedQuantifiedNominal} from "../action/certified-ports";
+import {actionSlots,bareMeasure,quantifiedNominal,unmarkedQuantifiedNominal} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import {publishActionMember} from "../action/member";
 import {publishMeasuredMember} from "../program/completion";
@@ -39,17 +38,20 @@ const durationWords=[...INFUSION_DURATION_LEADS].filter(x=>x[1].unheaded).map(x=
 for(const l of languages)if(l.occurrenceRuntimePrefix)durationWords.push(l.occurrenceRuntimePrefix);
 for(const {definition:d} of bareInstructionActionVocabulary())if(d.administrationDurationIntroducers?.length)
  for(const key in d.realizerConfig?.locales){const lang=d.realizerConfig!.locales![key];if(lang?.administrationDurationPrefix)durationWords.push(lang.administrationDurationPrefix); }
-const overWord=word("dimensional.runtime-governor",durationWords),label=word("dimensional.rate-label",languages.map(l=>l.rateLabel)),slash=word("dimensional.rate-per",["/"]);
+const overWord=word("dimensional.runtime-governor",durationWords),label=word("dimensional.rate-label",languages.map(l=>l.rateLabel).concat(languages.map(l=>l.rateRangeLabel))),slash=word("dimensional.rate-per",["/"]);
 
 const vehicle=boundedPort<Empty,LocalNominal>("dimensional.carrier-complement",{});
 
 
 const runtime=boundedPort<Empty,TimeValue>("dimensional.occurrence-duration",{});
 const done=boundedPort<{qualified:boolean},CompositionMember>("dimensional.measured-infusion",{qualified:oneOf(false,true)});
-const rateMeasure=boundedPort<Empty,LocalNominal>("dimensional.labelled-fluid",{});
+/** Only a true fluid numerator can supplement an already measured drug. */
+type RatioFacet={dimension:typeof measuredUnitDimensions[number]};
+const ratioAxes={dimension:oneOf(...measuredUnitDimensions)};
+const rateMeasure=boundedPort<RatioFacet,LocalNominal>("dimensional.labelled-measure",ratioAxes);
 const rateDivider=boundedPort<Empty,TimeValue>("dimensional.rate-period",{});
-type Rate={volume:LocalNominal;denominator:TimeValue};
-const rate=boundedPort<Empty,Rate>("dimensional.rate-ratio",{}),appendRate=boundedPort<Empty,Rate>("dimensional.marked-rate",{});
+type Rate={numerator:LocalNominal;denominator:TimeValue};
+const rate=boundedPort<RatioFacet,Rate>("dimensional.rate-ratio",ratioAxes),appendRate=boundedPort<RatioFacet,Rate>("dimensional.marked-rate",ratioAxes);
 const atRate=word("dimensional.rate-marker",["at","@"]);
 const lexicalPorts=[inWord,overWord,label,slash,atRate];
 const trailingLabel=boundedPort<Empty,Source>("dimensional.trailing-rate-marker",{});
@@ -57,28 +59,38 @@ const flow=boundedPort<Empty,LocalNominal>("dimensional.stated-physical-flow",{}
 /** A labelled rate states a ratio, NOT the actual occurrence duration. Only
  * a separately attached runtime can supply the latter, even if numbers match. */
 function attachLabel(a:ClinicalAction,r:Rate):CompositionMember{
- const old=a.amount!,timer=old.clinicalQuantity?.administrationDuration,amount=r.volume.dose!,s=r.denominator.schedule;
+ const old=a.amount!,timer=old.clinicalQuantity?.administrationDuration,amount=r.numerator.dose!,s=r.denominator.schedule;
  const carrier={value:amount.value!,unit:amount.unit!,...(amount.comparator?{comparator:amount.comparator}:{})},unit=doseUnit(old.unit!);
  const clinical:Clinical={status:"resolved",representation:"dose-with-rate-ratio",numerator:{...carrier,dimension:"volume"},
    denominators:[{value:s.period!,unit:s.periodUnit!,dimension:"time"}],
    ...(old.value!==undefined?{projectedDose:{value:old.value,unit,...(old.comparator?{comparator:old.comparator}:{})}}:{}),
    ...(unit!==carrier.unit?{rateNumerator:carrier}:{}),...(timer?{administrationDuration:timer}:{})};
- const m=publishActionMember({...a,amount:{...old,clinicalQuantity:clinical}});return {...m,key:[...keyParts(m.key),r.volume.source.first,r.denominator.origins[r.denominator.origins.length-1]],sourceRange:{start:m.sourceRange.start,end:r.denominator.range.end}};
+ const m=publishActionMember({...a,amount:{...old,clinicalQuantity:clinical}});return {...m,key:[...keyParts(m.key),r.numerator.source.first,r.denominator.origins[r.denominator.origins.length-1]],sourceRange:{start:m.sourceRange.start,end:r.denominator.range.end}};
 }
 
+const statedAmount={formUnit:literal(null),ocularPermit:literal(false),quantity:literal(true),basis:literal("unallocatedTotal" as const),runtime:literal(false)};
+function asFlow(q:ReturnType<typeof periodQuantity>):LocalNominal {
+ const t=q.dose.periodTotal!;
+ return {source:q.source,argument:q.argument,dose:{clinicalQuantity:{...t,status:"resolved",representation:"rate-quantity",dailyTotal:undefined}}};
+}
+const labelledQuotient=boundedPort<Empty,PeriodTotal>("dimensional.stated-period-quantity",{});
+const calendarFlow=boundedPort<Empty,LocalNominal>("dimensional.calendar-physical-flow",{});
 export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
- deriveUnary({id:"dimensional.quantified-flow",input:measuredQuotient,out:flow,requires:[is(slot(measuredQuotient,"sort"),"amount"),
-   isOneOf(slot(measuredQuotient,"dimension"),"mass","volume","biologic-activity"),isOneOf(slot(measuredQuotient,"periodUnit"),FhirPeriodUnit.Minute,FhirPeriodUnit.Hour)],assign:{},selectedInputs:"left",realize:(_f,m)=>{
-    const {n,u}=m.value,source=quantityExtent(n.source,u.source.last,"quantity-per-time"),unit=u.unit.unit,weight=unit.endsWith("/kg"),num=weight?unit.slice(0,-3):unit,d=doseUnit(num);
-    const numerator=n.range?{range:n.range,unit:d,dimension:dimension(d)}:{value:n.value!,unit:d,dimension:dimension(d)};
-    const clinical:Clinical={status:"resolved",representation:"rate-quantity",numerator,denominators:[...(weight?[{value:1,unit:"kg",dimension:"patient-mass" as const}]:[]),{value:u.unit.period,unit:u.unit.periodUnit,dimension:"time"}],...(weight?{requiresPatientWeight:true as const}:{})};
-    return {source,argument:{role:AdviceArgumentRole.Amount,text:source.text,span:source.range},dose:{clinicalQuantity:clinical}};
-   }}),
- deriveBinary({id:"dimensional.rate-marker-selects-flow",left:atRate,right:flow,out:explicitFlow,assign:{},selectedInputs:"right",realize:(_f,_h,r)=>r.value}),
+ // A 24-hour or civil-day total is a flow only for an intrinsically licensed
+ // infusion Method or an explicit rate marker; Give alone does not turn a
+ // weight-based daily total into a pump rate. The numeric relation is shared.
+ ...([false,true] as const).map(minutes=>deriveUnary({id:minutes?"dimensional.quantified-flow/minutes":"dimensional.quantified-flow",input:measuredQuotient,out:flow,requires:[is(slot(measuredQuotient,"sort"),"amount"),
+   isOneOf(slot(measuredQuotient,"dimension"),"mass","volume","biologic-activity","weight-adjusted-active"),is(slot(measuredQuotient,"periodUnit"),minutes?FhirPeriodUnit.Minute:FhirPeriodUnit.Hour),...(minutes?[]:[isOneOf(slot(measuredQuotient,"multiplierKind"),"one","other")])],
+   assign:{},selectedInputs:"left",realize:(_f,m)=>{const {n,u}=m.value;return asFlow(periodQuantity(n,u.unit.unit,u.unit.period,u.unit.periodUnit,u.source));}})),
+ deriveUnary({id:"dimensional.calendar-flow",input:compact,out:calendarFlow,requires:[isOneOf(slot(compact,"dimension"),"mass","volume","biologic-activity","weight-adjusted-active")],assign:{},selectedInputs:"left",realize:(_f,q)=>asFlow(q.value)}),
+ ...[flow,calendarFlow].map(input=>deriveBinary({id:input===flow?"dimensional.rate-marker-selects-flow":"dimensional.rate-marker-selects-calendar-flow",left:atRate,right:input,out:explicitFlow,assign:{},selectedInputs:"right",realize:(_f,_h,r)=>r.value})),
  deriveBinary({id:"dimensional.local-labelled-rate",left:hardBoundaryPort,right:label,out:trailingLabel,leftRequires:[is(slot(hardBoundaryPort,"kind"),"semicolon")],assign:{},selectedInputs:"right",realize:(_f,_b,l)=>l.value}),
- deriveBinary({id:"dimensional.label-selects-flow",left:trailingLabel,right:flow,out:explicitFlow,assign:{},selectedInputs:"right",realize:(_f,_l,r)=>r.value}),
- ...[flow,explicitFlow].map(input=>deriveBinary({id:"dimensional.select-flow/"+input.id,left:actionSlots,right:input,out:actionSlots,
-   leftRequires:[is(slot(actionSlots,"carrierRuntime"),true),isOneOf(slot(actionSlots,"use"),"medication","route-dependent"),is(slot(actionSlots,"selectedAmount"),false)],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("rate")},
+ deriveBinary({id:"quantity.labelled-period-quantity",left:trailingLabel,right:measuredQuotient,out:labelledQuotient,rightRequires:[is(slot(measuredQuotient,"sort"),"amount")],
+   assign:{},selectedInputs:"right",realize:(_f,_l,r)=>{
+    const {n,u}=r.value; return periodQuantity(n,u.unit.unit,u.unit.period,u.unit.periodUnit,u.source);
+   }}),
+ ...[flow,explicitFlow,calendarFlow].map(input=>deriveBinary({id:"dimensional.select-flow/"+input.id,left:actionSlots,right:input,out:actionSlots,
+   leftRequires:[is(slot(actionSlots,"carrierRuntime"),true),...(input===calendarFlow?[is(slot(actionSlots,"elapsedFor"),true)]:[]),isOneOf(slot(actionSlots,"use"),"medication","route-dependent"),is(slot(actionSlots,"selectedAmount"),false)],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("rate")},
    selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")})),
  deriveBinary({id:"dimensional.flow-elapsed-course",left:actionSlots,right:courseSpan,out:actionSlots,weight:1,
    leftRequires:[is(slot(actionSlots,"elapsedFor"),true),is(slot(actionSlots,"basis"),"rate"),is(slot(actionSlots,"selectedRuntime"),false)],
@@ -90,12 +102,20 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
    leftRequires:[isOneOf(slot(bareMeasure,"dimension"),"mass","biologic-activity")],assign:{formUnit:fromLeft("formUnit"),ocularPermit:literal(false),quantity:literal(true),basis:literal("carrier"),runtime:literal(true)},selectedInputs:"both",realize:(_f,d,v)=>{
     const n=d.value,last=v.value.source,range={start:n.source.range.start,end:last.range.end};return {...n,infusionVehicle:v.value,
      source:{...n.source,last:last.last,range,get text():string{return n.source.input.slice(range.start,range.end)}}};}}),
- deriveBinary({id:"dimensional.label-volume",left:label,right:bareMeasure,out:rateMeasure,
-   rightRequires:[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"point")],assign:{},selectedInputs:"right",realize:(_f,_l,v)=>v.value}),
+ deriveBinary({id:"dimensional.label-measure",left:label,right:bareMeasure,out:rateMeasure,
+   rightRequires:[is(slot(bareMeasure,"precision"),"point")],assign:{dimension:fromRight("dimension")},selectedInputs:"right",realize:(_f,_l,v)=>v.value}),
  deriveBinary({id:"dimensional.ratio-denominator",left:slash,right:measuredDuration,out:rateDivider,rightRequires:[is(slot(measuredDuration,"precision"),"point")],assign:{},selectedInputs:"right",realize:(_f,_s,t)=>t.value}),
- deriveBinary({id:"dimensional.labelled-ratio",left:rateMeasure,right:rateDivider,out:rate,assign:{},selectedInputs:"both",realize:(_f,v,t)=>({volume:v.value,denominator:t.value})}),
- deriveBinary({id:"dimensional.mark-rate",left:hardBoundaryPort,right:rate,out:appendRate,leftRequires:[is(slot(hardBoundaryPort,"kind"),"semicolon")],assign:{},selectedInputs:"right",realize:(_f,_b,r)=>r.value}),
- deriveBinary({id:"dimensional.select-directed-rate",left:actionSlots,right:appendRate,out:done,
+ deriveBinary({id:"dimensional.labelled-ratio",left:rateMeasure,right:rateDivider,out:rate,assign:{dimension:fromLeft("dimension")},selectedInputs:"both",realize:(_f,v,t)=>({numerator:v.value,denominator:t.value})}),
+ deriveBinary({id:"dimensional.mark-rate",left:hardBoundaryPort,right:rate,out:appendRate,leftRequires:[is(slot(hardBoundaryPort,"kind"),"semicolon")],assign:{dimension:fromRight("dimension")},selectedInputs:"right",realize:(_f,_b,r)=>r.value}),
+ // The same original ratio is a rate for an unfilled medication, or the
+ // carrier of an already occupied one; only the latter requires fluid.
+ deriveUnary({id:"quantity.labelled-measured-period",input:appendRate,out:labelledQuotient,assign:{},selectedInputs:"left",realize:(_f,x)=>{
+    const {numerator:n,denominator:t}=x.value,a=n.dose!,period=t.magnitude!;
+    return periodQuantity({value:a.value!,source:n.source},a.unit!,period.value,period.unit,period.source);
+ }}),
+ deriveUnary({id:"quantity.stated-period-amount",input:labelledQuotient,out:quantifiedNominal,assign:statedAmount,selectedInputs:"left",realize:(_f,q)=>q.value}),
+ deriveUnary({id:"dimensional.stated-period-flow",input:labelledQuotient,out:calendarFlow,assign:{},selectedInputs:"left",realize:(_f,q)=>asFlow(q.value)}),
+ deriveBinary({id:"dimensional.select-directed-rate",left:actionSlots,right:appendRate,out:done,rightRequires:[is(slot(appendRate,"dimension"),"volume")],
    leftRequires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"carrierRuntime"),true),is(slot(actionSlots,"basis"),"ordinary")],assign:{qualified:fromLeft("selectedIndication")},selectedInputs:"both",realize:(_f,a,r)=>attachLabel(a.value,r.value)}),
  deriveBinary({id:"dimensional.runtime",left:overWord,right:measuredDuration,out:runtime,
    rightRequires:[is(slot(measuredDuration,"precision"),"point")],assign:{},selectedInputs:"both",realize:(_f,g,d)=>({...d.value,range:{start:g.value.range.start,end:d.value.range.end},origins:[g.value.first,...d.value.origins]})}),

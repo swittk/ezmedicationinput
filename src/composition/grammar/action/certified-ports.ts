@@ -24,8 +24,8 @@ import type {HpsgRouteFeature} from "../../../hpsg/signature";
 export type HeadUse=ReturnType<typeof quantityLicense>|"nonfinite"|"dependent-medication"|"route-dependent";
 export type Guardability="care"|"requires-local-complement"|"none";
 export type NegativeLicense="intrinsic"|"switchable"|"finite"|"none";
-export type QuantityBasis="ordinary"|"periodTotal"|"carrier"|"rate";
-const product=oneOf("supply","receive","neither"),basis=oneOf("ordinary","periodTotal","carrier","rate"),emptyOrBasis=oneOf("none","ordinary","allocated","periodTotal","carrier","rate");
+export type QuantityBasis="ordinary"|"periodTotal"|"unallocatedTotal"|"carrier"|"rate";
+const product=oneOf("supply","receive","neither"),basis=oneOf("ordinary","periodTotal","unallocatedTotal","carrier","rate"),emptyOrBasis=oneOf("none","ordinary","allocated","periodTotal","unallocatedTotal","carrier","rate");
 const uses=oneOf("medication","withholding","repeat","preparation","none","nonfinite","dependent-medication","route-dependent");
 export const ownerOccurrence=original(),yes=oneOf(true),flag=oneOf(false,true),
   negativeLicense=oneOf("intrinsic","switchable","finite","none"),guardability=oneOf("care","requires-local-complement","none");

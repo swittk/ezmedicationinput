@@ -84,10 +84,13 @@ export function rateFromClinicalQuantity(
       high: numerator.range.high === undefined ? undefined : measured(numerator.range.high, unit)
     } };
   }
-  const period = clinicalQuantityTimeDenominator(quantity);
+  // Patient normalization (e.g. mg/kg) belongs to the numerator of an
+  // explicit time ratio, not an invitation to divide away the authored 24.
+  const den=quantity.denominators,weight=den.length===2&&den[0].dimension==="patient-mass"&&den[0].value===1&&den[1].dimension==="time"?den[0]:undefined;
+  const period = weight ? den[1] : clinicalQuantityTimeDenominator(quantity);
   if (period && period.value !== 1) return {
     rateRatio: {
-      numerator: measured(numerator.value, numerator.unit, numerator.comparator),
+      numerator: measured(numerator.value, weight ? numerator.unit+"/"+weight.unit : numerator.unit, numerator.comparator),
       denominator: measured(period.value, period.unit)
     }
   };

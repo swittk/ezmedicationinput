@@ -3327,6 +3327,25 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
   return state;
 }
 
+/** Encode the original numerator, denominator or range identically for an
+ * explicitly stated flow and an editable total whose per-dose split is unknown. */
+function projectClinicalRate(quantity:HpsgClinicalQuantityFeature):NonNullable<FhirDosage["doseAndRate"]>[number] {
+  const rate=rateFromClinicalQuantity(quantity);
+  if (rate.rateRatio) {
+    return {rateRatio:{
+      numerator: buildFhirDoseQuantity(rate.rateRatio.numerator.value, rate.rateRatio.numerator.unit,
+        rate.rateRatio.numerator.comparator),
+      denominator: buildFhirDoseQuantity(rate.rateRatio.denominator.value, rate.rateRatio.denominator.unit)
+    }};
+  } else if (rate.rateRange) {
+    return {rateRange:buildFhirDoseRange({
+      low: rate.rateRange.low?.value, high: rate.rateRange.high?.value
+    }, rate.rateRange.low?.unit ?? rate.rateRange.high?.unit)};
+  } else {
+    return {rateQuantity:buildFhirDoseQuantity(rate.rate.value, rate.rate.unit, rate.rate.comparator)};
+  }
+}
+
 /**
  * Lower a resolved, typed HPSG quantity without consulting source text. This
  * remains part of the ordinary canonical-to-FHIR lowering, not a second parser.
@@ -3341,19 +3360,8 @@ function projectHpsgClinicalQuantityToFhir(
   if (quantity.status !== "resolved") {
     // Preserve a recognized daily total even when no per-administration split
     // was stated. It is a rate, not an invented dose, and remains editable.
-    if (quantity.dailyTotal && quantity.denominators.some(term => term.dimension === "time")) {
-      if ("range" in quantity.numerator) {
-        const range = rateFromClinicalQuantity(quantity).rateRange!;
-        dosage.doseAndRate = [{ rateRange: buildFhirDoseRange({
-          low: range.low?.value, high: range.high?.value
-        }, range.low?.unit ?? range.high?.unit) }];
-        return;
-      }
-      const rate = rateFromClinicalQuantity(quantity).rate!;
-      dosage.doseAndRate = [{
-        rateQuantity: buildFhirDoseQuantity(rate.value, rate.unit, rate.comparator)
-      }];
-    }
+    if (quantity.dailyTotal && quantity.denominators.some(term => term.dimension === "time"))
+      dosage.doseAndRate = [projectClinicalRate(quantity)];
     return;
   }
   if (quantity.carrierVolume) {
@@ -3386,25 +3394,12 @@ function projectHpsgClinicalQuantityToFhir(
       ? originalDose
       : buildFhirDoseQuantity(dose.value, dose.unit, dose.comparator);
   if (quantity.representation === "rate-quantity") {
-    const rate = rateFromClinicalQuantity(quantity);
     const amount: NonNullable<FhirDosage["doseAndRate"]>[number] = {
+      ...projectClinicalRate(quantity),
       ...(quantity.projectedDose ? {
         doseQuantity: resolvedDose(quantity.projectedDose)
       } : originalAmount?.doseRange ? { doseRange: originalAmount.doseRange } : {})
     };
-    if (rate.rateRatio) {
-      amount.rateRatio = {
-        numerator: buildFhirDoseQuantity(rate.rateRatio.numerator.value, rate.rateRatio.numerator.unit,
-          rate.rateRatio.numerator.comparator),
-        denominator: buildFhirDoseQuantity(rate.rateRatio.denominator.value, rate.rateRatio.denominator.unit)
-      };
-    } else if (rate.rateRange) {
-      amount.rateRange = buildFhirDoseRange({
-        low: rate.rateRange.low?.value, high: rate.rateRange.high?.value
-      }, rate.rateRange.low?.unit ?? rate.rateRange.high?.unit);
-    } else {
-      amount.rateQuantity = buildFhirDoseQuantity(rate.rate.value, rate.rate.unit, rate.rate.comparator);
-    }
     dosage.doseAndRate = [amount];
     return;
   }

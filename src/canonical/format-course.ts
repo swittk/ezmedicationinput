@@ -1220,7 +1220,7 @@ export function administrationOwnsSourceDirections(
   const flow=administration.amounts?.length===1?administration.amounts[0]:undefined;
   if (sourceText!==undefined && sourceText===administration.text &&
       administration.provenance?.sourceTextAgreed===true && administration.method &&
-      flow?.rate?.value!==undefined && !flow.quantity && !flow.range &&
+      (flow?.rate?.value!==undefined || (flow?.rateRatio?.numerator?.value!==undefined && flow.rateRatio.denominator?.value!==undefined) || (flow?.rateRange?.low?.value!==undefined && flow.rateRange.high?.value!==undefined)) && !flow.quantity && !flow.range &&
       !administration.patientInstruction && !administration.additionalInstructions?.length &&
       !administration.syntax?.leftovers?.length && !graph?.opaqueSpans?.length) return true;
 
@@ -1611,7 +1611,7 @@ function formatCanonicalBaseNative(
   // a medicine name, admixture substance, other dose or independent note survives.
   const owner=displayClause.instructionGraph?.primaryOwnership?.dose;
   if (owner && a.amounts?.length===1 && !primary?.quantity && !primary?.range &&
-      (primary?.rate?.value!==undefined || primary?.rateRange) && options?.realizationMode==="normalized") {
+      (primary?.rate?.value!==undefined || primary?.rateRange || primary?.rateRatio?.numerator?.value!==undefined) && options?.realizationMode==="normalized") {
     const argument=displayClause.instructionGraph!.actions[owner.actionIndex]?.args[owner.argumentIndex];
     if(argument?.role==="amount")displayClause={...displayClause,renderedRateArgument:argument};
   }

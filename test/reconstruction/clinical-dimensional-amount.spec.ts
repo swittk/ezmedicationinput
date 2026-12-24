@@ -92,7 +92,7 @@ it.each([
   }
  }
 });
-it.each(["Take 2 mg/h","Infuse 5 tablets/h","Infuse 2 doses/h","Infuse 2 mg/day","Infuse over 2 hours 1 tablet"])("does not treat a time/dose total or unsupported Method as infusion flow: %s",s=>{
+it.each(["Take 2 mg/h","Infuse 5 tablets/h","Infuse 2 doses/h","Infuse over 2 hours 1 tablet"])("does not treat a time/dose total or unsupported Method as infusion flow: %s",s=>{
  for(const rows of members(s))expect(rows.flatMap(m=>m.amounts??[]).some(a=>a.rate||a.rateRatio)).toBe(false);
 });
 
