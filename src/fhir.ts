@@ -2069,6 +2069,7 @@ export function serializeCanonicalContext(
     i18n?: Record<string, string>;
     coding?: { system?: string; code?: string; display?: string };
     hasTypedEvidence?: boolean;
+    undatedPartitionCount?: number;
     frames?: AdviceFrame[];
     attachment?: CanonicalAdditionalInstructionExpr["attachment"];
     coverage?: CanonicalInstructionCoverage;
@@ -2109,6 +2110,7 @@ export function serializeCanonicalContext(
       text,
       i18n,
       coding: instruction.coding,
+      undatedPartitionCount: instruction.undatedPartitionCount,
       hasTypedEvidence: Boolean(instruction.evidence?.length || instruction.frames?.length),
       frames,
       attachment: instruction.attachment
@@ -2137,8 +2139,11 @@ export function serializeCanonicalContext(
       // Retain selected independent action facts that a qualifier code cannot recover.
       // The dosage graph owns the clause source; this row carries only its
       // own selected frames, including their exact modality and arguments.
-      if (instruction.frames?.length) {
-        const fields = instruction.frames.map(buildActionExtension);
+      if (instruction.frames?.length || instruction.undatedPartitionCount !== undefined) {
+        const fields = instruction.frames?.map(buildActionExtension) ?? [];
+        if (instruction.undatedPartitionCount !== undefined) fields.push({ url: "undatedPartition", extension: [
+          { url: "count", valuePositiveInt: instruction.undatedPartitionCount }, { url: "wording", valueString: instruction.text }
+        ] });
         if (instruction.attachment) fields.push({ url: "attachment", valueCode: instruction.attachment });
         if (instruction.coverage) fields.push(buildInstructionCoverageExtension(instruction.coverage));
         projected.extension = [{ url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, extension: fields }];
@@ -2810,6 +2815,7 @@ export function deserializeCanonicalContext(
       const selected: CanonicalAdditionalInstructionExpr = {
         text,
         attachment: rowInstructionAttachment(instruction.extension),
+        undatedPartitionCount: readUndatedPartition(instruction),
         i18n: getPrimitiveTranslations(instruction._text),
         coding: coding?.code
           ? {
@@ -2843,6 +2849,13 @@ export function deserializeCanonicalContext(
   }
 
   return clause;
+}
+
+function readUndatedPartition(instruction: FhirCodeableConcept | FhirR6CodeableConcept): number | undefined {
+  const fields = instruction.extension?.find(e => e.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)
+    ?.extension?.find(e => e.url === "undatedPartition")?.extension;
+  if (!fields || fields.find(e => e.url === "wording")?.valueString !== instruction.text) return;
+  return fields.find(e => e.url === "count")?.valuePositiveInt;
 }
 
 /** Attachment is selected by the source construction and survives independent row import. */
@@ -3260,6 +3273,7 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
       const selected: CanonicalAdditionalInstructionExpr = {
         text,
         attachment: rowInstructionAttachment(concept.extension),
+        undatedPartitionCount: readUndatedPartition(concept),
         coding: coding?.code
           ? {
             code: coding.code,

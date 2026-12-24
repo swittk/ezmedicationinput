@@ -972,6 +972,7 @@ export interface NativePrimaryDirections {
   current?: string;
   postInstructions?: string[];
   courseEvent?: string;
+  amountModifier?: string;
   frontedNeed?: string;
 }
 
@@ -983,6 +984,8 @@ export function composeNativePrimaryDirections(
   deferredDirections?: NativePrimaryDirections,
   clause?: CanonicalSigClause, locale?: string
 ): string {
+  if (deferredDirections?.amountModifier)
+    rendered = rendered.trim().replace(/[.!?]+$/u, "") + " " + deferredDirections.amountModifier + ".";
   if (deferredDirections?.courseEvent)
     rendered = (deferredDirections.frontedNeed ? deferredDirections.frontedNeed + ", " : "") +
       rendered.trim().replace(/[.!?]+$/u, "") + " " + deferredDirections.courseEvent + ".";
@@ -1154,6 +1157,30 @@ export function formatNativeCanonicalClause(
     if (resolvedMethod && resolvedMethod.display !== clause.method.text)
       clause = { ...clause, method: { ...clause.method, text: resolvedMethod.display } };
   }
+  // A partition count modifies the gross amount; a separate warning or
+  // prescription remains a separate sentence. No cadence is inferred.
+  if (clause.additionalInstructions) {
+    const division = clause.additionalInstructions.find(i => i.attachment === "administration" && i.undatedPartitionCount !== undefined);
+    if (division && clause.schedule) {
+      // A caller supplied a schedule for this previously undated dose. Its
+      // current per-visit amount and timing win. The original split remains
+      // in canonical provenance, not a second instruction to divide again.
+      clause = { ...clause, additionalInstructions: clause.additionalInstructions.filter(i => i !== division) };
+    } else if (division?.undatedPartitionCount !== undefined) {
+      const count = division.undatedPartitionCount, part = clause.dose;
+      const words = resolveCourseLanguage(localization?.locale, undefined, localization);
+      const amountModifier = words.dividedParts?.(count) ?? division.text;
+      if (amountModifier && part && (part.value !== undefined || part.range)) {
+        // Reconstruct the display total from current per-part amounts; never
+        // replay the gross text after an independent amount edit.
+        const gross={...part,...(part.value!==undefined?{value:part.value*count}:{}),...(part.range?{range:{
+          ...part.range,low:part.range.low===undefined?undefined:part.range.low*count,
+          high:part.range.high===undefined?undefined:part.range.high*count}}:{})};
+        clause={...clause,dose:gross,additionalInstructions:clause.additionalInstructions.filter(i=>i!==division)};
+        deferredDirections={...deferredDirections,amountModifier};
+      }
+    }
+  }
   const shared = clause.schedule?.sharedCount;
   if (shared) {
     // A partition can carry only administration identity so its coincident
@@ -1168,7 +1195,7 @@ export function formatNativeCanonicalClause(
     return identityOnly || sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
   }
   if (style === "long" && options?.realizationMode !== "roundtrip" && !options?.sitePlacement &&
-      !authoredPrimary && !administrationTimingNote && !deferredDirections?.current &&
+      !authoredPrimary && !administrationTimingNote && !deferredDirections?.amountModifier && !deferredDirections?.current &&
       !deferredDirections?.text && !deferredDirections?.postInstructions?.length) {
     const whole = realizeCompleteTemporalAdministration(clause, localization?.locale ?? "en",
       { instructionActionMap: options?.instructionActionMap });
@@ -1314,7 +1341,7 @@ export function formatNativeCanonicalClause(
   const monitoring = style === "short" && clause.instructionGraph?.actions.some(action =>
     action.predicate.semanticClass === "observe" && action.args.some(arg =>
       arg.role === "time" || arg.role === "activity" || arg.role === "object"));
-  let rendered = style === "short" && !monitoring
+  let rendered = style === "short" && !monitoring && !deferredDirections?.amountModifier
     ? native.short(clause, words, resolvedMethod,
       options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale, administrationTimingNote)
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote, displayedWarnings);

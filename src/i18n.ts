@@ -2123,7 +2123,7 @@ function formatLongThai(
   const perTargetSite = perTargetSiteThai(clause);
   const distributedPerTarget = options?.realizationMode !== "roundtrip" && Boolean(perTargetSite);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
-  const explicitDosePart = preparationSuppliesDose ? undefined : nominal ? formatDoseThaiQuantity(clause.dose) : distributedPerTarget || methodLocaleConfig?.directDose
+  const explicitDosePart = preparationSuppliesDose ? undefined : nominal ? formatDoseThaiQuantity(clause.dose) : distributedPerTarget || deferredDirections?.amountModifier || methodLocaleConfig?.directDose
     ? formatDoseThaiQuantity(clause.dose, true)
     : formatDoseThaiLong(clause.dose);
   const explicitPair = Boolean(explicitDosePart) && distributedPerTarget && usesExplicitPairedSiteWording(options);
@@ -2319,7 +2319,7 @@ function formatLongThai(
   if (instructionPreview?.administrationComplements) segments.push(...instructionPreview.administrationComplements);
   const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   if (hasCanonicalAdministration && !instructionPreview && !richPrimaryGraphText &&
-      !authoredPrimary && !deferredDirections?.courseEvent && !deferredDirections?.current && !deferredDirections?.postInstructions &&
+      !authoredPrimary && !deferredDirections?.amountModifier && !deferredDirections?.courseEvent && !deferredDirections?.current && !deferredDirections?.postInstructions &&
       !clause.clinicalAdjuncts && !roundTrip && !clause.instructionGraph) {
     const plain = joinThaiVerbAndBody(verb, body, Boolean(qualifierSuffix)).replace(/[.!?]+$/u, "");
     return /[.!?]$/u.test(plain) ? plain : `${plain}.`;

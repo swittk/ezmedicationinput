@@ -135,6 +135,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
   calendarWindow: (start, end) =>
     start && end ? `From ${start} until ${end}` : start ? `From ${start} onward` : end ? `Until ${end}` : "",
   calendarEvents: (events) => "Scheduled events: " + events.join(", "),
+  dividedParts:count=>"in "+count+(count===1?" divided dose":" divided doses"),
   reviewTiming: (source, boundary) => boundary === "end"
     ? "End timing requires review" + (source ? ": " + source : "")
     : (source ? sourceWords.cadenceReviewLead.en + " " + source : "Stage timing requires review"),

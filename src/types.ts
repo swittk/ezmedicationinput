@@ -2281,6 +2281,8 @@ export interface CanonicalAdditionalInstructionExpr {
   /** The selected construction either modifies the administration or owns an
    * independently authored action head. Compilation never infers this from text. */
   attachment?: "administration" | "independent";
+  /** An explicit count of parts of this gross amount, with no interval or visit. */
+  undatedPartitionCount?: number;
   /** Recognized occurrence maximum whose authored window has no numeric execution policy. */
   unresolvedMaximum?: { count: number; scope: "period" | "administration" };
   /** An authored maximum without a single licensed numeric ceiling or period remains text. */

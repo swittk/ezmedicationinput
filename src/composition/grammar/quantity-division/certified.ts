@@ -4,7 +4,7 @@ import {is,isOneOf} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import {divisor,divisorGrammar} from "./cardinality";
 import {occurrenceSource,type CompositionMember} from "../../domain";
-import {copySelectedAddress,actionSlots,measuredMemberPort,quantifiedNominal} from "../action/certified-ports";
+import {copySelectedAddress,completedOrdinaryAmount,actionSlots,measuredMemberPort,quantifiedNominal} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
 import {periodPort} from "../temporal/certified";
 import type {TimeValue} from "../temporal/values";
@@ -30,8 +30,8 @@ function finish(m:CompositionMember,d:Division,t?:TimeValue){
     const timed=realizeOwnedTime(m,t,occurrenceSource(a),"administration");
     return apportion(timed,d,old,a,prior,timed.synsem.head.schedule,n);
   }
-  const den=prior!.denominators.find(x=>x.dimension==="time")!;
-  return apportion(m,d,old,a,prior,{period:den.value,periodUnit:den.unit as FhirPeriodUnit},n);
+  const den=prior?.denominators.find(x=>x.dimension==="time");
+  return apportion(m,d,old,a,prior,den?{period:den.value,periodUnit:den.unit as FhirPeriodUnit}:undefined,n);
 }
 function allocateOriginal(a:ClinicalAction,d:Division):ClinicalAction{
   const old=a.amount as PeriodDose,prior=old.periodTotal!,den=prior.denominators.find(x=>x.dimension==="time")!;
@@ -61,6 +61,11 @@ export const certifiedDivisionGrammar:GrammarFamily={
      leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),basis),is(slot(actionSlots,"cadence"),false)],
      rightRequires:[is(slot(divisor,"precision"),"point")],assign:{...forwardSlots(),basis:literal("allocated"),cadence:literal(true),selectedTime:literal(true),temporalFringe:literal(true)},
      selectedInputs:"both",realize:(_f,a,d)=>allocateOriginal(a.value,d.value)})),
+   // The selected count without a period stays on its own measured Action.
+   // Neither the unpartitioned amount nor this count defines a visit.
+   deriveBinary({id:"quantity.undated-divisor",left:actionSlots,right:divisor,out:done,
+     leftRequires:[...completedOrdinaryAmount,is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"selectedIndication"),false)],
+     assign:{},selectedInputs:"both",realize:(_f,a,d)=>finish(publishActionMember(a.value),d.value)}),
    deriveBinary({id:"quantity.unresolved-total-divisor",left:actionSlots,right:divisor,out:done,rightRequires:[is(slot(divisor,"precision"),"range")],
      leftRequires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),isOneOf(slot(actionSlots,"basis"),"periodTotal","unallocatedTotal")],
      assign:{},selectedInputs:"both",realize:(_f,a,d)=>finish(publishActionMember(a.value),d.value)}),

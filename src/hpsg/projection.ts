@@ -893,6 +893,7 @@ function projectInstructionsToState(
       attachment: instruction.attachment,
       evidence: instruction.evidence,
       ...(instruction.unresolvedMaximum ? { unresolvedMaximum: instruction.unresolvedMaximum } : {}),
+      ...(instruction.undatedPartitionCount===undefined?{}:{undatedPartitionCount:instruction.undatedPartitionCount}),
       ...(instruction.textualMaximum ? { textualMaximum: instruction.textualMaximum } : {})
     };
     const start = instructionSourceStart(projected) ?? boundary;

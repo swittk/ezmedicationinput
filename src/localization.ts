@@ -241,6 +241,7 @@ export interface CourseLanguage {
   administrations(frequency: string, period?: string): string;
   dosingPeriod(period: string): string;
   periodContext(period: string): string;
+  dividedParts?(count:number): string;
   startsWithinPeriod(offset: string, context: string): string;
   endsWithinPeriod(offset: string, context: string): string;
   afterTreatmentStart(offset: string): string;

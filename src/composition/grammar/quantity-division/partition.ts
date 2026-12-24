@@ -28,6 +28,7 @@ export function apportion(m:CompositionMember,d:Division,old:Dose,occurrence:Mea
     prior:Clinical|undefined,schedule:Schedule|undefined,numerator:Clinical["numerator"]):CompositionMember {
   const head=m.synsem.head,period=schedule?.period,periodUnit=schedule?.periodUnit,unit=old.unit!,weighted=unit.endsWith("/kg");
   const count=d.count, instruction={text:d.source.text,attachment:"administration" as const,
+    ...(count!==undefined&&(!period||!periodUnit)?{undatedPartitionCount:count}:{}),
     evidence:[{rule:"quantity.division",lexicalCategory:"instruction" as const,spans:[{...d.source.range,text:d.source.text}]}]};
   const newRange={start:m.sourceRange.start,end:Math.max(m.sourceRange.end,d.source.range.end)};
   const k=[...keyParts(m.key),d.source.first,d.source.last];
@@ -40,13 +41,10 @@ export function apportion(m:CompositionMember,d:Division,old:Dose,occurrence:Mea
       synsem:{...m.synsem,head:{...head,dose,schedule:time},valence:{...m.synsem.valence,
         instructions}}};
   };
-  if(!period||!periodUnit) {
-    // The original unqualified amount remains editable but is not a new timed order.
-    return end({...old,divisionCount:count,divisionInstruction:instruction},undefined,false);
-  }
   const denominators=prior?.denominators.filter(t=>t.dimension!=="time")??(weighted?[{value:1,unit:"kg",dimension:"patient-mass" as const}]:[]);
-  const clinical:Clinical={representation:"dose",status:count===undefined?"incomplete":"resolved",numerator,denominators:[
-    ...denominators,{value:period,unit:periodUnit,dimension:"time"}],dailyTotal:true,...(weighted?{requiresPatientWeight:true}:{})};
+  const clinical:Clinical={representation:"dose",status:count===undefined?"incomplete":"resolved",numerator,denominators,
+    ...(period&&periodUnit?{dailyTotal:true,denominators:[...denominators,{value:period,unit:periodUnit,dimension:"time" as const}]}:{}),
+    ...(weighted?{requiresPatientWeight:true}:{})};
   if(count===undefined) {
     // The source total still belongs to its original Action argument. It is
     // neither a single administration nor a continuous infusion rate.
@@ -57,7 +55,12 @@ export function apportion(m:CompositionMember,d:Division,old:Dose,occurrence:Mea
     return end({...old,value:undefined,range:undefined,unit:undefined,clinicalQuantity:undefined,
       divisionInstruction:instruction},undefined,false);
   }
-  return end(dividedAmount(old,clinical,count),{...schedule,frequency:count,timingCode:undefined},true);
+  const part=dividedAmount(old,clinical,count);
+  if(!period||!periodUnit) {
+    // The arithmetic doesn't need a calendar denominator; a visit does.
+    return end({...part,divisionInstruction:instruction},undefined,false);
+  }
+  return end(part,{...schedule,frequency:count,timingCode:undefined},true);
 }
 
 /** Arithmetic is shared independently of the original word order. */

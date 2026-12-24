@@ -140,6 +140,7 @@ export const THAI_COURSE: CourseLanguage = {
       ? `จนถึง${end}`
       : "",
   calendarEvents: (events) => "วันที่กำหนด: " + events.join(" และ "),
+  dividedParts:count=>"แบ่งเป็น "+count+" ครั้ง",
   reviewTiming: (source, boundary) => boundary === "end"
     ? "ต้องตรวจสอบเวลาสิ้นสุด" + (source ? ": " + source : "")
     : (source ? sourceWords.cadenceReviewLead.th + " " + source : "ต้องตรวจสอบช่วงเวลาการใช้ยา"),
