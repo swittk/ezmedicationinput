@@ -24,7 +24,7 @@ export const courseBody = boundedPort<Tail,CompositionProgram>("program.body",ta
 // earlier stage. Preserve actual selected members unchanged; only remove
 // the authority to position a later event from the order's clock.
 export const noninitialPositive=boundedPort<{tail:Exclude<PositiveTail,"immediate">},CompositionProgram>("program.noninitial-positive-term",{tail:oneOf("single","group","qualified")});
-const pending = boundedPort<Sealed,{previous:CompositionProgram;marker:Token}>("program.boundary",{});
+export const pendingProgramBoundary = boundedPort<Sealed,{previous:CompositionProgram;marker:Token}>("program.boundary",{});
 
 /** A typed output bridge for any registered family that has already selected
  * a complete clinical member. It may not examine its deferred semantics. */
@@ -58,9 +58,9 @@ export const completionGrammar:GrammarFamily={
     // The root spine begins at input start. Its local daughters are available
     // at every true position. A succeeding Then sees only whether the last complete term is a positive regimen.
     deriveUnary({id:"program.start",input:completeCourse,out:courseBody,atStart:true,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,p)=>p.value}),
-    deriveBinary({id:"program.boundary",left:courseBody,right:hardBoundaryPort,out:pending,assign:{},
+    deriveBinary({id:"program.boundary",left:courseBody,right:hardBoundaryPort,out:pendingProgramBoundary,assign:{},
       selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
-    deriveBinary({id:"program.independent",left:pending,right:completeCourse,out:courseBody,assign:{tail:fromRight("tail")},
+    deriveBinary({id:"program.independent",left:pendingProgramBoundary,right:completeCourse,out:courseBody,assign:{tail:fromRight("tail")},
       selectedInputs:"both",realize:(_f,p,g)=>{const {previous,marker}=p.value;return appendAtPhase(previous,g.value,{kind:"independent",implicit:true,
         sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker],true);}}),
     deriveUnary({id:"program.complete",input:courseBody,out:completedUtterance,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),

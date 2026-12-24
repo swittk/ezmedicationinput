@@ -16,10 +16,10 @@ export function projectProgram(context: CompositionSourceContext, selected: Cons
       ...(uncoded&&tokens.length?{uncodedSourceRanges:[{start:tokens[0].sourceStart,end:tokens[tokens.length-1].sourceEnd}]}:{}),
       consumedTokenIndices: uncoded?[]:tokens.map(token=>token.index), evidence: [], score: selected.score };
   }
-  const {members,links,residual} = selected.value;
+  const {members,links} = selected.value;
   if (members.length === 1 && !links.length && !members[0].choice && !members[0].phase)
     {
-      const s=members[0].synsem;
+      const {synsem:s,residual}=members[0];
       const sign=carrier(residual?.review?{...s,valence:{...s.valence,unresolvedAdministrationScope:residual.review}}:s,selected.start,selected.end,"clause-sign",!!members[0].uncoded);
       if(residual){
         sign.uncodedSourceRanges=[residual.range];
@@ -40,7 +40,7 @@ export function projectProgram(context: CompositionSourceContext, selected: Cons
     return lo;
   }
   for (const item of members) {
-    const local=residual?.owner===item?residual:undefined;
+    const local=item.residual;
     const base=item.tokenSpans;
     const pos=local&&base?[...base,{start:local.delimiterStart??local.tokens.start,end:local.tokens.end}]:base;
     const start = pos?pos[0].start:lowerBound(item.sourceRange.start,true),
@@ -54,7 +54,7 @@ export function projectProgram(context: CompositionSourceContext, selected: Cons
   const whole=carrier({head:{},valence:{},cont:{ utterance:{members:output,links} }},selected.start,selected.end,"utterance-phrase");
   // Original partitions are disjoint. Exclude their raw positions from
   // clinical evidence on the root as well as on each individual member.
-  const ranges=members.filter(m=>m.uncoded).map(m=>m.sourceRange);if(residual)ranges.push(residual.range);
+  const ranges=[];for(const m of members){if(m.uncoded)ranges.push(m.sourceRange);if(m.residual)ranges.push(m.residual.range);}
   if(ranges.length){whole.uncodedSourceRanges=ranges;let k=0;whole.consumedTokenIndices=[];
     for(const t of whole.tokens){while(k<ranges.length&&t.sourceStart>=ranges[k].end)k++;
       if(k===ranges.length||t.sourceEnd<=ranges[k].start)whole.consumedTokenIndices.push(t.index);}

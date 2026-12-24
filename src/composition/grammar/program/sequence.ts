@@ -70,3 +70,14 @@ export function replaceTerminalUnit(program:CompositionProgram,m:CompositionMemb
   const tail=tails.get(program);
   return tail?appendGroup(tail.previous,group,tail.edge,tail.markerKey):group;
 }
+
+/** Change only the selected rightmost member. Earlier history stays packed;
+ * no new admission or unseen clinical argument is inferred. */
+export function refineTerminalMember(program:CompositionProgram,refine:(m:CompositionMember)=>CompositionMember):CompositionProgram {
+  const right:Tail[]=[];let last=program,t:Tail|undefined;
+  while((t=tails.get(last))){right.push(t);last=t.group;}
+  const members=last.members.slice();members[members.length-1]=refine(members[members.length-1]);
+  let result:CompositionProgram={key:[last,members[members.length-1]],members,links:last.links};
+  for(let i=right.length-1;i>=0;i--){const p=right[i];result=appendGroup(p.previous,result,p.edge,p.markerKey);}
+  return result;
+}

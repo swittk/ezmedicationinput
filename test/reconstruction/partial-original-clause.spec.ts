@@ -39,5 +39,22 @@ describe("local residual remains attached without a second parse",()=>{
  expect(m[1].syntax?.instructionGraph?.opaqueSpans?.[0]?.text).toBe("hold if blorz");
  });
  });
+
+ it.each([".",";"])("keeps unknown local wording on the first administration and the independently authored next dose after %s",stop=>{
+  views("Take 1 tablet twice daily glorp"+stop+" Take 2 tablets at noon.",w=>{
+   const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(m.map(a=>a.amounts?.[0]?.quantity.value)).toEqual([1,2]);
+   expect(m[0].schedule).toBeUndefined();expect(m[0].provisionalSchedule?.recurrence?.frequency).toBe(2);
+   expect(m[0].syntax?.instructionGraph?.opaqueSpans?.some(x=>x.text==="glorp")).toBe(true);
+   expect(m[1].schedule?.recurrence?.anchors).toEqual(["NOON"]);expect(m[1].provisionalSchedule).toBeUndefined();
+  })
+ });
+ it("keeps two separately licensed neutral closings with their own prescriptions",()=>{
+  views("Take 1 tablet twice daily thanks. Take 2 tablets at noon thanks.",w=>{
+   const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(m.map(a=>a.amounts?.[0]?.quantity.value)).toEqual([1,2]);
+   expect(calculateTotalUnits({...opt,dosage:w}).totalUnits).toBe(8);
+   for(const a of m)expect(a.syntax?.instructionGraph?.opaqueSpans?.some(x=>x.text.toLowerCase()==="thanks")).toBe(true);
+  })
+ });
+ it.each(["Take 1 tablet twice daily if blorz. Take 4 tablets at noon.","Take 1 tablet twice daily, Hold if blorz; Take 4 tablets at noon."])("does not close unresolved controlling wording just because a later prescription is recognizable: %s",s=>expect(nextDueDoses(parseSig(s).fhir,opt)).toEqual([]));
  it.each(["If blorz take 2 tablets","Do not (blorz. Take 5 tablets at noon.","Either. Take 2 tablets at noon.","Take 3 tablets. Or blorz."])("does not elevate an interior medication under an unresolved original owner: %s",s=>expect(nextDueDoses(parseSig(s).fhir,opt)).toEqual([]));
 });

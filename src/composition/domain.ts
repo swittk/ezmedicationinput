@@ -10,7 +10,9 @@ export type MeasuredOccurrence = {readonly quantity:HpsgDoseFeature}&
  ({readonly owner:AdviceFrame;readonly nominal?:never}|{readonly owner?:never;readonly nominal:AdviceArgument});
 export function occurrenceSource(a:MeasuredOccurrence):AdviceFrame|AdviceArgument{return a.owner??a.nominal!;}
 export function occurrenceRange(a:MeasuredOccurrence):TextRange{return occurrenceSource(a).span!;}
+export interface OriginalResidual {readonly delimiterStart?:number;readonly review?:"adjacent"|"comma";readonly tokens:SelectedTokenSpan;readonly range:TextRange}
 export interface CompositionMember {
+  readonly residual?:OriginalResidual;
   /** Exact source daughters in physical order. Their envelope is for display, not ownership. */
   readonly tokenSpans?:readonly SelectedTokenSpan[];
   readonly key: SemanticKey;
@@ -32,8 +34,6 @@ export interface CompositionMember {
   readonly choice?: CanonicalChoice;
 }
 export interface CompositionProgram {
-  /** Uninterpreted source outside a fully selected clinical member. */
-  readonly residual?: {readonly owner?:CompositionMember;readonly delimiterStart?:number;readonly review?:"adjacent"|"comma";readonly tokens:SelectedTokenSpan; readonly range:TextRange};
   readonly key: SemanticKey;
   readonly members: readonly CompositionMember[];
   readonly links: readonly HpsgUtteranceLink[];
