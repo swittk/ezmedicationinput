@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {parseSig,formatSig,toFhirR5Dosages,importCanonicalCourse,calculateTotalUnits,AdviceArgumentRole as R} from "../../src";
+import {parseSig,formatSig,toFhirR5Dosages,importCanonicalCourse,calculateTotalUnits,nextDueDoses,AdviceArgumentRole as R} from "../../src";
 import type {ParseOptions} from "../../src";
 const days={orderedAt:"2027-01-04",from:"2027-01-04",durationValue:2,durationUnit:"d" as const,timeZone:"UTC"};
 function views(s:string,options?:ParseOptions){
@@ -54,4 +54,33 @@ it("does not turn an unattached distance, wound size, water or arbitrary drug wo
   for(const w of views(s))expect(importCanonicalCourse(w).stages.flatMap(v=>v.administrations).some(v=>v.amounts?.length),s).toBe(false);
  const custom={unitMap:{cm:"mL"}};
  for(const w of views("Apply 1 cm of ointment at noon",custom))expect(importCanonicalCourse(w).stages.flatMap(v=>v.administrations).find(v=>v.amounts?.length)?.amounts[0].quantity?.unit).toBe("mL");
+});
+
+it.each(["Apply 1 transdermal patch every Monday.","1 transdermal system every Monday.",
+ "Apply 1 transdermal patch to the left arm every Monday."])("keeps the actual route of the physically qualified countable form: %s",raw=>{
+ for(const w of cold(raw)){const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+   expect(rows).toHaveLength(1);const a=rows[0];
+   expect(a.route?.coding?.[0]?.code).toBe("45890007");
+   expect(a.schedule?.recurrence).toMatchObject({period:1,periodUnit:"wk",dayOfWeek:["mon"]});
+   expect(a.amounts![0].quantity).toMatchObject({value:1,unit:"patch"});
+   if(raw.includes("left arm"))expect(a.target?.coding?.length).toBeGreaterThan(0);
+   expect(calculateTotalUnits({...days,durationValue:14,dosage:w})).toMatchObject({totalUnits:2,unit:"patch"});
+ }
+});
+it("does not infer a form's route from its unit alone, a replacement, an explicit contrary route or another action",()=>{
+ for(const [raw,o,unit,code] of [
+   ["Apply 1 patch every Monday.",{},"patch",undefined],
+   ["Apply 1 transdermal patch every Monday.",{unitMap:{"transdermal patch":"g"}},"g",undefined],
+   ["Apply 1 transdermal patch every Monday.",{routeMap:{transdermal:"78421000"}},"patch",undefined],
+   ["Apply 1 transdermal patch orally every Monday.",{},"patch","26643006"],
+   ["Mix 1 transdermal patch. Take 2 tablets at noon.",{},"tab","26643006"]
+ ] as const)for(const w of views(raw,o as ParseOptions)){
+   const a=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+   expect(a).toHaveLength(1);expect(a[0].amounts![0].quantity?.unit).toBe(unit);
+   expect(a[0].route?.coding?.[0]?.code).toBe(code);
+ }
+ for(const w of cold("Do not apply 1 transdermal patch daily.")){
+   const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+   expect(rows.some(a=>a.amounts?.length)).toBe(false);expect(nextDueDoses(w,{...days,limit:2})).toEqual([]);
+ }
 });

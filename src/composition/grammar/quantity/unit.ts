@@ -9,7 +9,7 @@ import type {OriginalDoseUnit} from "../../../lexer/token-types";
 import type {Source} from "../action/terms";
 import {DOSE_UNIT_CONNECTORS,NON_OCULAR_DOSE_UNITS} from "../../../hpsg/lexical-classes";
 type UnitFacet=Pick<OriginalDoseUnit,"dimension"|"visitClassifier"|"presentation"|"unit">&{formUnit:string|null;ocularPermit:boolean};
-export interface Unit {readonly unit:string;readonly range:TextRange;readonly last:Token; readonly source:Source}
+export interface Unit {readonly formRoute?:import("../../../hpsg/signature").HpsgRouteFeature;readonly unit:string;readonly range:TextRange;readonly last:Token; readonly source:Source}
 const coords={first:"sourceStart",last:"sourceEnd"};
 export const unitIdentity=observedScalar("string");
 export const selectedFormUnit=oneOf(null,...medicationPresentationUnits);
@@ -17,7 +17,7 @@ export const unitLayout={formUnit:selectedFormUnit,unit:unitIdentity,ocularPermi
 function lexicalUnit(id:string,path:string){
  const table=locatedTokenRecord<Token,OriginalDoseUnit>("start",[path],["start"],["end"],coords);
  return boundedPort<UnitFacet,Unit>(id,unitLayout,declaredLexical<typeof table,UnitFacet,Source,Unit>(table,{formUnit:lexCase(lexRead("row","unit"),medicationPresentationUnits.map(u=>[u,lexConst(u)] as const),lexConst(null)),ocularPermit:lexCase(lexRead("row","unit"),Array.from(NON_OCULAR_DOSE_UNITS,u=>[u,lexConst(false)] as const),lexConst(true)),dimension:lexRead("row","dimension"),unit:lexRead("row","unit"),visitClassifier:lexRead("row","visitClassifier"),presentation:lexRead("row","presentation")},
-  {realize:({match,source})=>({source,unit:match.row.unit,range:{start:match.row.start,end:match.row.end},last:match.last})},{source:"occurrence"}));
+  {realize:({match,source})=>({source,unit:match.row.unit,formRoute:match.row.formRoute?{code:match.row.formRoute,sourceRange:source.range}:undefined,range:{start:match.row.start,end:match.row.end},last:match.last})},{source:"occurrence"}));
 }
 export const bareDoseUnit=lexicalUnit("quantity.original-dose-unit","originalDoseUnit");
 const dottedUnit=lexicalUnit("quantity.dotted-dose-unit","dottedDoseUnit");

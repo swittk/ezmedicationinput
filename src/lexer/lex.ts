@@ -1630,7 +1630,7 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
     const u=directDoseUnitAt(unitContext,i);
     if(u){
       const unit=u.unit,presentation=isDoseFormPresentationUnit(unit),dimension=measuredUnitDimension(unit),start=t.sourceStart,visitClassifier=isOriginalVisitClassifier(tokens[u.end-1]);
-      t.originalDoseUnit={unit,dimension,visitClassifier,presentation,start,end:tokens[u.end-1].sourceEnd};
+      t.originalDoseUnit={unit,formRoute:u.formRoute,dimension,visitClassifier,presentation,start,end:tokens[u.end-1].sourceEnd};
       if(dottedDoseUnitAt(tokens,u.end-1)===unit)
         t.dottedDoseUnit={unit,dimension,visitClassifier,presentation,start,end:tokens[u.end].sourceEnd};
     }

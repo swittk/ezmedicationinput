@@ -29,10 +29,14 @@ export function anatomicalRoute(s:Pick<HpsgSiteFeature,"routeHint"|"spatialRelat
  * overlap, peer amount, ordinal, or independent search can establish it. */
 export function selectedRecipient(a:ClinicalAction,dose:HpsgDoseFeature|undefined) {
   const site=a.site;
-  if(!site || !dose || site.actionOwner!==a.frame || dose.actionBinding?.frame!==a.frame ||
-      dose.actionBinding.preparation || dose.attachmentClass!=="administration")return {site,dose,route:a.route};
+  if(!dose || dose.actionBinding?.frame!==a.frame || dose.actionBinding.preparation ||
+      dose.attachmentClass!=="administration")return {site,dose,route:a.route};
+  // A qualified physical form is a default on its actual measured recipient,
+  // not an explicit Route slot, and not evidence about any other Action.
+  const ownRoute=a.route??a.selectedQuantity?.formRoute;
+  if(!site || site.actionOwner!==a.frame)return {site,dose,route:ownRoute};
   const source=anatomicalRoute(site),code=source??a.method?.defaultRoute;
-  const route:HpsgRouteFeature|undefined=a.route??(code?{code,text:ROUTE_TEXT[code],sourceRange:source?site.range:a.method?.sourceRange}:undefined);
+  const route:HpsgRouteFeature|undefined=ownRoute??(code?{code,text:ROUTE_TEXT[code],sourceRange:source?site.range:a.method?.sourceRange}:undefined);
   const target=site.attachmentClass==="administration"?site:{...site,attachmentClass:"administration" as const};
   const allocation=dose.allocation??(target.distributive && (target.administrationTargetCount??0)>1 ? "per-target" :
     target.coordination?.targets.length ? a.definition.defaultGroupedDoseAllocation : undefined);

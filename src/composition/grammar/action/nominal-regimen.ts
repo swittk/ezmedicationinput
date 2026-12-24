@@ -22,7 +22,7 @@ interface Place {source:Source;route?:HpsgRouteFeature;site?:HpsgSiteFeature}
 function regimen(n:LocalNominal,r?:Place):CompositionMember{
  const site=r?.site,quantity:HpsgDoseFeature={...n.dose!,attachmentClass:"administration",...(site?.distributive&&(site.administrationTargetCount??0)>1?{allocation:"per-target" as const}:{})},sourceRange=r?{start:Math.min(n.source.range.start,r.source.range.start),end:Math.max(n.source.range.end,r.source.range.end)}:n.source.range;
  return {key:r?[n.argument,r.source.first,r.source.last]:[n.argument],sourceRange,administration:{nominal:n.argument,quantity},
-    synsem:{head:{dose:quantity,route:r?.route},valence:{nominalArgument:n.argument,...(site?{site:{...site,attachmentClass:"administration" as const}}:{})},cont:{clauseKind:"administration"}}};
+    synsem:{head:{dose:quantity,route:r?.route??n.formRoute},valence:{nominalArgument:n.argument,...(site?{site:{...site,attachmentClass:"administration" as const}}:{})},cont:{clauseKind:"administration"}}};
 }
 /** A nominal prescription may identify its place by a separately stated
  * Route or an original, route-governed anatomical target. An unrelated Site

@@ -32,9 +32,8 @@ const thai: Partial<Record<RouteCode, RouteWording>> = {
     sitePreposition: "บริเวณ"
   },
   [RouteCode["Transdermal route"]]: {
-    verb: "ติด",
+    verb: "แปะ",
     routePhrase: "แบบแผ่นแปะผิวหนัง",
-    omitPhraseWithSite: true,
     sitePreposition: "บริเวณ"
   },
   [RouteCode["Subcutaneous route"]]: {

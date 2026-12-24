@@ -14,7 +14,7 @@ export interface Source { readonly first:CompositionSourceContext["tokens"][numb
 export interface LexicalHead { readonly permission?:Source; readonly surfaceAuthority?:"authored"|"normalized"; readonly source:Source; readonly definition:MedicationInstructionActionDefinition;
   readonly frame:AdviceFrame; readonly directive:HpsgInstructionDirective; readonly method?:HpsgMethodFeature;
   readonly route?:HpsgRouteFeature; readonly requiredConcepts?:readonly string[] }
-export interface LocalNominal { readonly productForm?:LocalNominal; readonly infusionVehicle?:LocalNominal; readonly volumeMeasure?:true; readonly source:Source; readonly argument:AdviceArgument; readonly dose?:HpsgDoseFeature;
+export interface LocalNominal { readonly formRoute?:HpsgRouteFeature; readonly productForm?:LocalNominal; readonly infusionVehicle?:LocalNominal; readonly volumeMeasure?:true; readonly source:Source; readonly argument:AdviceArgument; readonly dose?:HpsgDoseFeature;
   readonly temporalActivity?:import("../../../types").CanonicalActivityTimingExpr["activity"]; readonly site?:HpsgSiteFeature; readonly governor?:Source }
 export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
 export interface ClinicalAction {

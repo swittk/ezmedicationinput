@@ -1,9 +1,11 @@
 import { LexKind, type LexToken } from "../lexer/token-types";
 import lexicalVocabulary from "./lexical-classes.json";
+import { getRouteMeaning } from "../lexer/meaning";
+import { productRouteHint } from "./rules/product-route";
 import { SHORT_DECIMAL } from "../unicode-patterns";
 import type { Token } from "../parser-state";
 import { resolveActionRelationSurface } from "../relation-terminology";
-import { AdviceRelation, type CanonicalDoseRange, type ParseOptions, type TextRange } from "../types";
+import { AdviceRelation, type CanonicalDoseRange, type ParseOptions, type RouteCode, type TextRange } from "../types";
 import { normalizeUnit } from "../unit-lexicon";
 import { isMedicationAdministrationMethod, resolveMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
@@ -190,6 +192,7 @@ export function introducedAmountRange(sign: HpsgSign, amount: TextRange): TextRa
   return amount;
 }
 
+type OriginalUnitReading = {unit:string;end:number;formRoute?:RouteCode};
 const compoundDoseUnitsByHead = new Map<string, typeof COMPOUND_DOSE_UNITS>();
 for (const definition of COMPOUND_DOSE_UNITS) {
   const definitions = compoundDoseUnitsByHead.get(definition.head) ?? [];
@@ -209,7 +212,7 @@ export function compoundDoseUnitsForHead(head: string) {
 export function compoundDoseUnitAt(
   context: QuantityLexicalContext, start: number,
   terminalUnit?: (index: number, surface: string) => string | undefined
-): { unit: string; end: number } | undefined {
+): OriginalUnitReading | undefined {
   if (!quantityTokenAvailable(context, start)) return undefined;
   if (context.options?.unitMap) {
     const declared = declaredDoseUnitAt(context, start, false);
@@ -253,8 +256,15 @@ export function compoundDoseUnitAt(
     const next = start + 1;
     if (quantityTokenAvailable(context, next)) {
       const surface = normalizeTokenLower(context.tokens[next]);
-      if (definition.tails.indexOf(terminalUnit?.(next, surface) ?? surface) !== -1)
-        return { unit: definition.unit, end: next + 1 };
+      if (definition.tails.indexOf(terminalUnit?.(next, surface) ?? surface) !== -1) {
+        const key=definition.head+" "+surface;
+        if(context.options?.unitMap?.[key])return {unit:normalizeUnit(key,context.options)??definition.unit,end:next+1};
+        // A selected compound retains its registered dosage-form route. The
+        // same bare counting unit is not evidence of this qualified form.
+        const qualifier=context.options?.routeMap?.[definition.head]??getRouteMeaning(context.tokens[start])?.code;
+        const formRoute=qualifier&&productRouteHint(definition.head+" "+definition.unit)===qualifier?qualifier:undefined;
+        return {unit:definition.unit,end:next+1,formRoute};
+      }
     }
   }
   return undefined;
@@ -297,7 +307,7 @@ export function directDoseUnitAfter(
 
 /** A genuine Unit noun begins here, not at a preceding article/partitive. */
 export function directDoseUnitAt(context:QuantityLexicalContext,cursor:number,
- terminalUnit?:(index:number,surface:string)=>string|undefined):{unit:string;end:number}|undefined{
+ terminalUnit?:(index:number,surface:string)=>string|undefined):OriginalUnitReading|undefined{
   if(!quantityTokenAvailable(context,cursor))return;
   const compound = compoundDoseUnitAt(context, cursor, terminalUnit);
   if (compound) return compound;
