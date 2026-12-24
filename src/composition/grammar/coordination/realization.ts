@@ -1,4 +1,5 @@
 import type { CompositionMember, CompositionProgram, ControlMarker } from "../../domain";
+import {resolvePreviousPosition} from "../temporal/position-reference";
 import {withClinicalPredicate} from "../directive-scope/eligibility";
 import {AdviceRelation} from "../../../types";
 import {disjunctiveLink} from "../program/serial-list";
@@ -17,6 +18,13 @@ export function localOperand(p:CompositionProgram):Local {
 }
 export function coordinateOperands(left:Local,marker:ControlMarker,right:Local):Local {
  let expr=right.expr,guard=right.frontedGuard;
+ // The actual selected left option can supply positions to its explicitly
+ // anaphoric right peer, but never the dose, duration or eligibility. A
+ // list of rival left courses is not a singular antecedent.
+ if(marker.kind==="or"&&"members" in left.expr&&left.expr.members.length===1&&"members" in expr&&expr.members.length===1&&expr.members[0].referencedPosition){
+  const supplied=resolvePreviousPosition(left.expr.members[0],expr.members[0],"alternative");
+  if(supplied)expr={...expr,members:[supplied]};
+ }
  if(left.frontedGuard && (marker.kind==="and"||marker.kind==="or"||marker.listDelimiter) &&
     "members" in expr && expr.members.length===1 && expr.members[0].administration?.nominal){
   const g=left.frontedGuard,p=g.clinicalCondition!,range={start:g.sourceStart,end:g.sourceEnd};
