@@ -36,7 +36,7 @@ const scopePort=factoredPort<Scope,ScopeTrace>("directive-scope.closed",slots);
 const markedScope=factoredPort<ScopeEdge,SelectedScopeEdge>("directive-scope.exterior-edge",{...slots,marker:true});
 const measuredEdge=port<{medication:CompositionMember; marker:ControlMarker}>("directive-scope.measured-adjunct-valence",
   v=>[v.medication,v.marker]);
-const openedGuard=factoredPort<GuardFacet,HpsgInstructionConditionDaughter>("directive-scope.preposed-condition",{relation:true,source:true,known:true});
+const openedGuard=factoredPort<GuardFacet,HpsgInstructionConditionDaughter>("directive-scope.preposed-condition",{relation:true,known:true});
 const procedure=(action:SignedAction)=>!action.amount && (!action.target || !!action.target.adviceOnly);
 function firstScope(guard:GuardFacet|undefined,action:SignedAction,fronted=false):Scope {
   const operator=action.frame.polarity===AdvicePolarity.Negate && !action.frame.modality && !action.directive.dependent &&
@@ -93,7 +93,8 @@ const guardedRight=field(scopePort,"second-guard",s=>!!s.guard && !openMedicatio
 export const directiveScopeRules=[
   binary({id:"directive-scope.independently-guarded-conjunct",left:markedScope,right:scopePort,out:localTerm,
     leftRequires:[is(guardedLeft,true)],rightRequires:[is(guardedRight,true)],
-    apply:(l,r)=>l.value.guard?.source!==r.value.guard?.source?nonMedicationTerm:undefined,
+    // Both daughters already proved their own original marked guard on disjoint spans.
+    apply:()=>nonMedicationTerm,
     realize:(_f,l,r)=>{
       const {scope,marker}=l.value,a=scopeMember(scope),b=scopeMember(r.value);
       return {key:[scope,marker,r.value],members:[a,b],links:[{from:0,to:1,kind:"independent" as const,implicit:true as const,sourceRange:marker.sourceRange}]};

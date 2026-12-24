@@ -31,7 +31,7 @@ export function conditionalNeed(lead:Port<LeadFacet,Lead>,o?:ParseOptions):Gramm
    assign:{kind:literal("plain"),standalone:literal(true),conditional:literal(false)},selectedInputs:"both",
    realize:(_f,l,r)=>({kind:"plain" as const,standalone:true,conditional:false,range:{start:l.value.range.start,end:r.value.source.range.end}})}) ,
   ...([["unless",is(slot(lead,"relation"),AdviceRelation.Unless)],["only-if",is(slot(lead,"restrictive"),true)]] as const).map(([id,test])=>deriveBinary({
-   id:"directive-scope.restricted-need/"+id,left:lead,right:need,out:guardPort,leftRequires:[test],assign:{relation:fromLeft("relation"),known:literal(true),source:fromRight("source")},
+   id:"directive-scope.restricted-need/"+id,left:lead,right:need,out:guardPort,leftRequires:[test],assign:{relation:fromLeft("relation"),known:literal(true)},
    selectedInputs:"both",realize:(_f,l,r)=>({relation:l.value.relation,text:r.value.source.text,sourceStart:l.value.range.start,
     sourceEnd:r.value.source.range.end,predicate:r.value.argument,clinicalCondition:{kind:"state" as const,name:"needed",expected:true,text:r.value.source.text},
     ...(l.value.restrictive?{restrictive:true as const}:{})})}))]

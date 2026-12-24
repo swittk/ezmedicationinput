@@ -147,6 +147,16 @@ export function locatedTokenRecord<T,R>(orientation:"start"|"end",tokenPath:read
  work.set(table,Object.freeze({basis:"indexed-original-endpoints",setupUnitReads:2,maxPointReads:7+path.length+a.length+b.length,maxValidationReads:2}));return table;
 }
 
+/** A physical pair describes the extent BETWEEN original delimiters. Neither
+ * endpoint claims that every lexical word enclosed there was recognized.
+ * An ordinary located-token record (e.g. a registered dose unit) still does. */
+const geometrySources=new WeakSet<object>();
+export const enclosureGeometrySource=(v:Vocabulary)=>geometrySources.has(v);
+export function locatedEnclosurePair<T,R>(opening:readonly string[],closing:readonly string[],a:readonly string[],b:readonly string[],physical:Coordinates){
+ const start=locatedTokenRecord<T,R>("start",opening,a,b,physical),end=locatedTokenRecord<T,R>("end",closing,a,b,physical);
+ geometrySources.add(start);geometrySources.add(end);return {start,end};
+}
+
 /** Every suffix of a genuine contiguous stored-token run, including interior
  * starts required by alternative licensed daughters. One reverse successor
  * index per original immutable token vector; no longest-width limit and no

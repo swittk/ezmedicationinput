@@ -1,16 +1,16 @@
 import type {Port} from "./kernel";
 type P=Port<any,any>;
 type Mode="suffix"|"prefix"|"enclosedPrefix"|"through"|"exact";
-export interface Region {readonly boundary:P;readonly enclosures:readonly P[];readonly starts:readonly P[];readonly ends:readonly P[];readonly endFences:readonly object[]}
+export interface Region {readonly boundary:P;readonly enclosures:readonly P[];readonly starts:readonly P[];readonly startsAfter:readonly P[];readonly ends:readonly P[];readonly endFences:readonly object[]}
 export interface RegionTest {readonly region:Region;readonly mode:Mode}
 const tests=new WeakSet<object>();
 export function sourceRegion(boundary:P,...enclosures:P[]){
- return registeredRegion(boundary,enclosures,[],[]);
+ return registeredRegion(boundary,enclosures,[],[],[]);
 }
-function registeredRegion(boundary:P,enclosures:readonly P[],starts:readonly P[],ends:readonly P[]){
- const region=Object.freeze({boundary,enclosures:Object.freeze(enclosures.slice()),starts:Object.freeze(starts.slice()),ends:Object.freeze(ends.slice()),endFences:Object.freeze(ends.map(()=>Object.freeze({})))});
+function registeredRegion(boundary:P,enclosures:readonly P[],starts:readonly P[],ends:readonly P[],after:readonly P[]){
+ const region=Object.freeze({boundary,enclosures:Object.freeze(enclosures.slice()),starts:Object.freeze(starts.slice()),startsAfter:Object.freeze(after.slice()),ends:Object.freeze(ends.slice()),endFences:Object.freeze(ends.map(()=>Object.freeze({})))});
  function make(mode:Mode){const t=Object.freeze({region,mode});tests.add(t);return t;}
- return Object.freeze({withStarts:(...more:P[])=>registeredRegion(boundary,enclosures,[...starts,...more],ends),withEnds:(...more:P[])=>registeredRegion(boundary,enclosures,starts,[...ends,...more]),suffix:make("suffix"),prefix:make("prefix"),enclosedPrefix:make("enclosedPrefix"),through:make("through"),exact:make("exact")});
+ return Object.freeze({withStarts:(...more:P[])=>registeredRegion(boundary,enclosures,[...starts,...more],ends,after),withStartsAfter:(...more:P[])=>registeredRegion(boundary,enclosures,starts,ends,[...after,...more]),withEnds:(...more:P[])=>registeredRegion(boundary,enclosures,starts,[...ends,...more],after),suffix:make("suffix"),prefix:make("prefix"),enclosedPrefix:make("enclosedPrefix"),through:make("through"),exact:make("exact")});
 }
 export function genuineRegion(t:RegionTest){return tests.has(t);}
 type Extent={i:number;j:number};
@@ -20,7 +20,7 @@ type Extent={i:number;j:number};
 type Domain={lo:Int32Array;hi:Int32Array;inside:Uint8Array;boundary:Int32Array;exact:Map<number,Set<number>>};
 /** Identical original geometry in either orientation. Suffixes end at
  * the next hard delimiter's *start*, not after consuming that delimiter. */
-function domains(ivals:readonly Extent[],hardEnds:readonly number[]|Int32Array,limit:number,markedStarts?:Uint8Array):Domain{
+function domains(ivals:readonly Extent[],hardEnds:readonly number[]|Int32Array,limit:number,markedStarts?:Uint8Array,completedOpeners?:Uint8Array):Domain{
  const exact=new Map<number,Set<number>>(),iv:Extent[]=[];
  for(const e of ivals){let ends=exact.get(e.i);if(!ends)exact.set(e.i,ends=new Set());
    if(!ends.has(e.j)){ends.add(e.j);iv.push(e);}}
@@ -32,6 +32,9 @@ function domains(ivals:readonly Extent[],hardEnds:readonly number[]|Int32Array,l
    if(x&&hardEnds[x]===x&&!stack.length)lastHard=x;boundary[x]=lastHard;
    while(stack.length&&stack[stack.length-1].j<=x){stack.pop();origins.pop();}
    const inside=stack[stack.length-1];nested[x]=inside?1:0;lo[x]=Math.max(inside?.i??0,origins[origins.length-1]);hi[x]=inside?.j??limit;
+   // A marker that just ended belongs to the enclosing context, before any
+   // fresh enclosure opening on its next operand. It must survive that box.
+   if(completedOpeners?.[x])origins[origins.length-1]=x;
    while(k<iv.length&&iv[k].i===x){if(stack.length&&iv[k].j>stack[stack.length-1].j)throw TypeError("Crossed original lexical enclosure declarations");stack.push(iv[k++]);origins.push(x);}
    if(markedStarts?.[x])origins[origins.length-1]=x;
  }return {lo,hi,inside:nested,boundary,exact};
@@ -41,8 +44,9 @@ export function compileRegions(regions:Set<Region>,bounds:Map<P,Int32Array>,cove
  const data=new Map<Region,Domain>(),reverse=new Map<Region,Domain>(),offered=new Map<Region,Domain[]>();
  for(const r of regions){const intervals:Extent[]=[];
    for(const p of r.enclosures)for(const e of covered.get(p)??[])intervals.push(e);
-   let marked:Uint8Array|undefined;if(r.starts.length){marked=new Uint8Array(limit+1);for(const p of r.starts)for(const e of covered.get(p)??[])marked[e.i]=1;}
-   data.set(r,domains(intervals,bounds.get(r.boundary)!,limit,marked));
+   let marked:Uint8Array|undefined,after:Uint8Array|undefined;if(r.starts.length){marked=new Uint8Array(limit+1);for(const p of r.starts)for(const e of covered.get(p)??[])marked[e.i]=1;}
+   if(r.startsAfter.length){after=new Uint8Array(limit+1);for(const p of r.startsAfter)for(const e of covered.get(p)??[])after[e.j]=1;}
+   data.set(r,domains(intervals,bounds.get(r.boundary)!,limit,marked,after));
    if(suffixes.has(r)){
     const revHard=new Int32Array(limit+1);
     for(const e of hardEvidence.get(r.boundary)??[]){const end=limit-e.i;revHard[end]=end;}

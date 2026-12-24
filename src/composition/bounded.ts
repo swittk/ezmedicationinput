@@ -621,7 +621,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
     else if(isVocabulary(spec)&&isVocabulary(second)&&spec.perStart!==null&&second.perEnd!==null)row.series={stemWidth:String(sw),stemPerStart:String(sp),linkWidth:String(lw),linkPerStart:String(lp),demandsPerStart:spec.perStart,demandsPerEnd:second.perEnd};
    } const sc=comparisonCosts.get(r);if(sc!==undefined)row.scalarSteps=sc;const fc=finiteExclusionCosts.get(r);if(fc!==undefined)row.finiteExclusionSteps=fc;
    if(badEnd&&r.fromRegion?.region.ends.length)issues.push(badEnd);
-   if(r.fromRegion&&(!genuineRegion(r.fromRegion)||[r.fromRegion.region.boundary,...r.fromRegion.region.enclosures,...r.fromRegion.region.starts].some(p=>!lex.has(p)||!shapes.has(p))))issues.push("scope must derive only from registered original lexical enclosures");
+   if(r.fromRegion&&(!genuineRegion(r.fromRegion)||[r.fromRegion.region.boundary,...r.fromRegion.region.enclosures,...r.fromRegion.region.starts,...r.fromRegion.region.startsAfter].some(p=>!lex.has(p)||!shapes.has(p))))issues.push("scope must derive only from registered original lexical enclosures");
    if(r.fromBoundary&&(!lex.has(r.fromBoundary)||!shapes.has(r.fromBoundary)))issues.push("local start delimiter is not a registered original lexical source");
    for(const fence of r.scopes??[])if(!lex.has(fence)||!shapes.has(fence))issues.push("scope evidence is not a certified registered lexical fact");
    if(!Number.isFinite(r.weight??0))issues.push("invalid grammar weight");

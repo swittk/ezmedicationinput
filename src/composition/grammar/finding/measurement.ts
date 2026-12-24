@@ -11,15 +11,15 @@ import type {GrammarFamily} from "../../family";
 import type {Source} from "../action/terms";
 import {unclassifiedWords} from "../nominal/source";
 import {magnitude,quantityExtent} from "../quantity/number-ports";
-import {clinicalPredicate,findingLayout} from "./index";
+import {clinicalPredicate,findingLayout,type ClinicalPredicate} from "./index";
 
 interface Var {source:Source;name:string}
-interface Threshold {source:Source;value:number;operation:Measurement["operation"];unit?:string}
+export interface Threshold {source:Source;value:number;operation:Measurement["operation"];unit?:string}
 type SourceFacet={source:object};
 const anchor={source:findingLayout.source};
 const variable=boundedPort<{},Var>("finding.observation-name",{});
 const compared=boundedPort<SourceFacet,Threshold>("finding.observation-comparator-value",anchor);
-const limit=boundedPort<SourceFacet,Threshold>("finding.observation-threshold",anchor);
+export const comparisonThreshold=boundedPort<SourceFacet,Threshold>("finding.observation-threshold",anchor);
 type Row={surface:string;style:"words"|"joined"|"symbols"};
 function sourceTable<R extends Row>(rows:readonly R[],locale:string){
  const r:{row:R;surface:string;tokens:string[];mode:"fold-whitespace"|"optional-whitespace"}[]=[];
@@ -36,6 +36,11 @@ const spelling=literalSpelling({text:["surface"],mode:{field:["mode"]},caseFold:
 /** A clinical comparison selects its own original variable, operator, and
  * scalar; a separate prescription is never an admissible variable or unit.
  * The generic guard consumes the resulting proposition unchanged. */
+export function measuredReading(name:string,first:Source,threshold:Threshold):ClinicalPredicate{
+ const {value,unit,operation}=threshold,s=quantityExtent(first,threshold.source.last,"finding.comparison");
+ const condition:Measurement={kind:"measurement",name,operation,value,...(unit?{unit}:{}),text:s.text};
+ return {condition,input:s.input,text:s.text,range:s.range,argument:{role:AdviceArgumentRole.Condition,text:s.text,span:s.range,measurement:condition}};
+}
 export function measuredPredicates(features:MedicationConditionLexicalFeatures,locale:string):GrammarFamily {
  if(!hasStockObservationSyntax(features))return {lexicalPorts:[],phraseRules:[]};
  const names=sourceTable([...registeredMeasurementNames(features)].map(([surface,name])=>({surface,name,style:"words" as const})),locale);
@@ -58,13 +63,10 @@ export function measuredPredicates(features:MedicationConditionLexicalFeatures,l
    deriveBinary({id:"finding.observation-subject-copula",left:variable,right:copula,out:subject,assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
    deriveBinary({id:"finding.observation-threshold-value",left:cmp,right:magnitude,out:compared,rightRequires:[is(slot(magnitude,"precision"),"point")],
     assign:{source:fromLeft("source")},selectedInputs:"both",realize:(_f,c,a)=>({source:quantityExtent(c.value.source,a.value.source.last,"finding.threshold"),operation:c.value.operation,value:a.value.value!})}),
-   deriveUnary({id:"finding.unitless-observation-threshold",input:compared,out:limit,assign:{source:fromLeft("source")},selectedInputs:"left",realize:(_f,a)=>a.value}),
-   deriveBinary({id:"finding.observation-unit",left:compared,right:unit,out:limit,assign:{source:fromLeft("source")},selectedInputs:"both",
+   deriveUnary({id:"finding.unitless-observation-threshold",input:compared,out:comparisonThreshold,assign:{source:fromLeft("source")},selectedInputs:"left",realize:(_f,a)=>a.value}),
+   deriveBinary({id:"finding.observation-unit",left:compared,right:unit,out:comparisonThreshold,assign:{source:fromLeft("source")},selectedInputs:"both",
     realize:(_f,a,u)=>({...a.value,source:quantityExtent(a.value.source,u.value.last,"finding.observation-unit"),unit:u.value.text})}),
-   deriveBinary({id:"finding.measured-proposition",left:subject,right:limit,out:clinicalPredicate,assign:{source:fromRight("source"),known:literal(true)},selectedInputs:"both",
-    realize:(_f,n,b)=>{const {name,source}=n.value,{value,unit,operation}=b.value,s=quantityExtent(source,b.value.source.last,"finding.comparison");
-      const condition:Measurement={kind:"measurement",name,operation,value,...(unit?{unit}:{}),text:s.text};
-      return {condition,text:s.text,range:s.range,argument:{role:AdviceArgumentRole.Condition,text:s.text,span:s.range,measurement:condition}};
-    }})
+   deriveBinary({id:"finding.measured-proposition",left:subject,right:comparisonThreshold,out:clinicalPredicate,assign:{known:literal(true),variable:literal(true)},selectedInputs:"both",
+    realize:(_f,n,b)=>measuredReading(n.value.name,n.value.source,b.value)})
  ]};
 }

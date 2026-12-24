@@ -14,5 +14,7 @@ export const predicatedFinding=boundedPort<FindingFacet,Finding>("finding.origin
 
 /** The guard selects a whole proposition, not a particular species of finding
  * nominal. Its finite state and measured observation are distinct producers. */
-export interface ClinicalPredicate {readonly argument:CanonicalInstructionCondition;readonly condition?:MedicationCondition;readonly range:TextRange;readonly text:string}
-export const clinicalPredicate=boundedPort<FindingFacet,ClinicalPredicate>("finding.clinical-predicate",findingLayout);
+export interface ClinicalPredicate {readonly input:string;readonly argument:CanonicalInstructionCondition;readonly condition?:MedicationCondition;readonly range:TextRange;readonly text:string}
+export interface PredicateFacet extends Pick<FindingFacet,"known"> {readonly variable:boolean}
+export const predicateLayout={known:findingLayout.known,variable:oneOf(false,true)};
+export const clinicalPredicate=boundedPort<PredicateFacet,ClinicalPredicate>("finding.clinical-predicate",predicateLayout);

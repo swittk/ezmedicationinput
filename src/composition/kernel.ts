@@ -224,9 +224,9 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
     if(verify&&(!Number.isFinite(rule.weight??0)))throw TypeError("Invalid composition rule weight: "+rule.id);
     if(verify&&(deferred.has(rule.out)!==!!rule.realize))throw TypeError("Deferred output requires its own realization: "+rule.id);
     if(verify)rules.add(rule.id);register(rule.out);append(first,rule.out,rule.kind==="binary"?rule.left:rule.input);
-    if(rule.fromRegion){const q=rule.fromRegion,r=q.region;if(verify&&(!genuineRegion(q)||!lexical.has(r.boundary)||[...r.enclosures,...r.starts].some(p=>!lexical.has(p))))throw TypeError("Unlicensed source region");
+    if(rule.fromRegion){const q=rule.fromRegion,r=q.region;if(verify&&(!genuineRegion(q)||!lexical.has(r.boundary)||[...r.enclosures,...r.starts,...r.startsAfter].some(p=>!lexical.has(p))))throw TypeError("Unlicensed source region");
       if(q.mode==="suffix"){suffixes.add(r);suffixBoundary.add(r.boundary);}
-      partitions.add(r.boundary);for(const p of [...r.enclosures,...r.starts])enclosures.add(p);regions.add(r);}
+      partitions.add(r.boundary);for(const p of [...r.enclosures,...r.starts,...r.startsAfter])enclosures.add(p);regions.add(r);}
     if(rule.fromBoundary){if(verify&&(!lexical.has(rule.fromBoundary)))throw TypeError("Local start is not registered lexical evidence");partitions.add(rule.fromBoundary);}
     for(const p of rule.scopes??[]){if(verify&&(!lexical.has(p)))throw TypeError("Scope is not registered lexical evidence: "+p.id);enclosures.add(p);}
     if(rule.kind!=="binary"){

@@ -16,3 +16,17 @@ it.each([
  expect(scan(heading,locale==="en"?" and ":" และ ")).toEqual([]);
  expect(scan("",or)).toEqual([]);
 });
+
+import {compileRegions,sourceRegion} from "../../src/composition/region";
+import {port} from "../../src/composition/kernel";
+it("a completed original introducer opens its operand, even at the beginning of a nested box",()=>{
+ const hard=port<{}>("region-test.stop",()=>""),box=port<{}>("region-test.pair",()=>""),marker=port<{}>("region-test.lead",()=>"");
+ const q=sourceRegion(hard,box).withStartsAfter(marker).prefix,N=15;
+ const actual=compileRegions(new Set([q.region]),new Map([[hard,new Int32Array(N+1)]]),new Map([
+  [box,[{i:4,j:8}]],[marker,[{i:2,j:4},{i:3,j:4},{i:11,j:12}]]]),N);
+ // Two legal surface heads end at the same place. The enclosing original
+ // lead still owns its left edge after its first parenthesized operand.
+ expect(actual(q,4,10)).toBe(true);expect(actual(q,3,10)).toBe(false);expect(actual(q,2,10)).toBe(false);
+ expect(actual(q,12,15)).toBe(true);expect(actual(q,4,15)).toBe(false);
+ for(let end=1;end<=N;end++)expect(Array.from({length:end},(_,s)=>s).filter(s=>actual(q,s,end)).length).toBeLessThanOrEqual(1);
+});

@@ -1,5 +1,5 @@
 import type {Lexeme,Grammar} from "./kernel";
-import {indexUncoveredWords,uncoveredWordSource,opaqueCoverageSource,type VocabularyMatch} from "./vocabulary";
+import {enclosureGeometrySource,indexUncoveredWords,uncoveredWordSource,opaqueCoverageSource,type VocabularyMatch} from "./vocabulary";
 import {lexicalDeclaration,storedOriginal} from "./lexical-reading";
 import {issueAdmittedMatch,sourceOccurrence} from "./original-source";
 import type {CompositionSourceContext as Context} from "./source-context";
@@ -16,7 +16,7 @@ export function originalReceipts(ports:Grammar["lexicalPorts"],context:Context) 
    const registered=lexicalDeclaration(port);
    if(!registered)throw TypeError("Missing original row declaration: "+port.id);
    if(!residual&&uncoveredWordSource(registered.v)){gaps.push(port);return;}
-   const countReal=!residual&&!opaqueCoverageSource(registered.v);
+   const countReal=!residual&&!opaqueCoverageSource(registered.v)&&!enclosureGeometrySource(registered.v);
    const table=registered.v as typeof registered.v & {at:At},physical=registered.physical;
    const byEnd=table.perStart===null;
    const emit=(m:Match)=>{
