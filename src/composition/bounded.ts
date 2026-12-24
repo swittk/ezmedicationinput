@@ -127,7 +127,7 @@ export function deriveBinary<L extends object,R extends object,O extends object,
  if(license&&(!ks||ks.some(k=>[d.left,d.right].some(p=>{
    const x=shapes.get(p)?.layout[k];return x?.kind!=="finite"||x.values.some(v=>v!==true&&v!==false);
  }))))throw TypeError("Operand license requires the original disjoint role facets");
- const rule=trusted(binary({...d,leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
+ const rule=trusted(binary({...d,indivisibleAtSplit:d.indivisibleAtSplit&&Object.freeze([...d.indivisibleAtSplit]),leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
    apply:(a,b)=>cover&&!cover.accept(a.value as RecordValue,b.value as RecordValue)||apart&&!differs(a.value,b.value)||blocked&&blocked.l(a.value)&&blocked.r(b.value)||ks&&!supportsDisjoint(ks,a.value as RecordValue,b.value as RecordValue)||checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
  if(blocked)finiteExclusionCosts.set(rule,Object.keys(d.excludes!.left).length+Object.keys(d.excludes!.right).length);if(checks||apart||cover)comparisonCosts.set(rule,(checks?.steps??0)+(apart?.length??0)+(cover?.steps??0));if(ks){supportLicenses.set(rule,license!);indexedSupports.set(rule,ks);}return rule;
 }
@@ -834,6 +834,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    if(badEnd&&r.fromRegion?.region.ends.length)issues.push(badEnd);
    if(r.fromRegion&&(!genuineRegion(r.fromRegion)||[r.fromRegion.region.boundary,...r.fromRegion.region.enclosures,...r.fromRegion.region.starts,...r.fromRegion.region.startsAfter].some(p=>!lex.has(p)||!shapes.has(p))))issues.push("scope must derive only from registered original lexical enclosures");
    if(r.fromBoundary&&(!lex.has(r.fromBoundary)||!shapes.has(r.fromBoundary)))issues.push("local start delimiter is not a registered original lexical source");
+   if(r.kind==="binary")for(const p of r.indivisibleAtSplit??[])if(!lex.has(p)||!shapes.has(p))issues.push("split evidence is not a certified registered lexical fact");
    for(const fence of r.scopes??[])if(!lex.has(fence)||!shapes.has(fence))issues.push("scope evidence is not a certified registered lexical fact");
    if(!Number.isFinite(r.weight??0))issues.push("invalid grammar weight");
    if(dups.has(r.id))issues.push("duplicate production identifier");

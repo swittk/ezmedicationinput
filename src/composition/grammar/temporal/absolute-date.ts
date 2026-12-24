@@ -1,8 +1,8 @@
+import {originalDateOperands,date,type DateValue} from "./date-operand";
 import {indexedEndRule} from "./treatment-position";
 import {referencedCivilGrammar} from "./unresolved-civil";
 import {onward} from "./phase-reference";
 import {boundedPort,declaredLexical,deriveUnary,deriveBinary,fromLeft,lexRead,lexConst,literal,oneOf,slot,lexicalVocabulary,tokenText} from "../../bounded";
-import {originalTokenTuple} from "../../vocabulary";
 import {is,type Port} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {Token} from "../../../parser-state";
@@ -14,20 +14,11 @@ import {lexInput as lexVocabulary} from "#stock/spellings";
 import {temporalDateRelations,calendarDateLexicon} from "../../../hpsg/lexical-classes.json";
 import {getMedicationLexerLocalePack} from "../../../lexer/locale";
 import {dateLexicalFeatures} from "../../../date-interpretation";
-import type {MedicationDateRelation as Rel,resolveOriginalDateLiteral} from "../../../date-interpretation";
+import type {MedicationDateRelation as Rel} from "../../../date-interpretation";
 import {AdviceArgumentRole as Role,AdviceRelation,type AdviceArgument,type ParseOptions} from "../../../types";
 import {literalSpelling} from "../../lexical-spelling";
 
-type DateReading=NonNullable<ReturnType<typeof resolveOriginalDateLiteral>>;
-type DateValue={readonly row:DateReading;readonly source:Source};
-const tuple=[["compact date"],["month or day","day or month"],["day or month","month or day","year"],["month","day",",","year"],["numeric part","separator","numeric part","separator","numeric part"]];
-// Only a resolved original civil point or start relation can be made open ended.
 const dated=boundedPort<{kind:TimingAtom},TimeValue>("calendar.resolved-dated-nominal",{kind:oneOf("date-event","date-start","date-end")});
-const date=boundedPort<{free:boolean},DateValue>("calendar.original-date",{free:oneOf(false,true)});
-const originalDatePort=(parts:readonly string[],key:string)=>boundedPort<{free:boolean},DateValue>("calendar.literal/"+key,{free:oneOf(false,true)},
- declaredLexical(originalTokenTuple<Token,DateReading>(parts,"originalCalendar",key),{free:lexRead("row","free")},
- {realize:({match,source})=>({row:match.row,source:source as Source})},{source:"occurrence"}));
-const stockOperands=tuple.map(parts=>originalDatePort(parts,String(parts.length)));
 
 // The stock calendar provider declares a finite vocabulary modulo whitespace.
 // Expand only its literal alternatives, optional groups, boundaries and space
@@ -83,8 +74,7 @@ function continues(date:TimeValue,h:Source):TimeValue{
  return {...date,range,schedule,lexicalSource:{...source,range,last:h.last,text:argument.text},origins:[...date.origins,h.first],slots:timeSlots(schedule),daughters:[{sourceRange:range,value:schedule,argument}]};
 }
 export function absoluteDateGrammar(out:Port<{readonly kind:TimingAtom},TimeValue>,options?:ParseOptions):GrammarFamily{
- const locale=options?.locale??"en",heads=originalHeads(locale),layouts=dateLexicalFeatures(locale).namedLayouts;
- const operands=layouts.length?[...stockOperands,...layouts.map((parts,i)=>originalDatePort(parts.map(p=>typeof p==="string"?p:p.literal),"layout"+i))]:stockOperands;
+ const locale=options?.locale??"en",heads=originalHeads(locale),operands=originalDateOperands(locale);
  const pending=referencedCivilGrammar(heads,out,locale,getMedicationLexerLocalePack(locale)?.relativeCivilDates);
  return {lexicalPorts:[...operands,heads,...pending.lexicalPorts],phraseRules:[indexedEndRule(heads,out),...pending.phraseRules,
  ...operands.map(input=>deriveUnary({id:"calendar.date/"+input.id,input,out:date,assign:{free:fromLeft("free")},selectedInputs:"left",realize:(_f,d)=>d.value})),
