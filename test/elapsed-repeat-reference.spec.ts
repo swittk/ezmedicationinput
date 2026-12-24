@@ -143,9 +143,15 @@ describe("explicit need predicate before a timed repeat", () => {
 
   it("does not allocate medication for a repeat test", () => {
     for (const input of views("Take 1 tablet now then PRN repeat blood test after 6 hours")) {
-      const member = importCanonicalCourse(input).stages[0].administrations[0];
-      expect(member.unresolvedFollowUpDose).toBeUndefined();
-      expect(member.syntax?.instructionGraph?.actions[0].args[0].text).toBe("blood test");
+      const members=importCanonicalCourse(input).stages.flatMap(s=>s.administrations);
+      expect(members.flatMap(m=>m.amounts??[]).map(x=>[x.quantity.value,x.quantity.unit])).toEqual([[1,"tab"]]);
+      expect(members.some(m=>m.unresolvedFollowUpDose)).toBe(false);
+      const repeat=members.flatMap(m=>m.syntax?.instructionGraph?.actions??[]).find(f=>f.predicate.semanticClass==="repeat");
+      expect(repeat?.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({role:"object",text:"blood test"}),
+        expect.objectContaining({role:"manner",asNeeded:true}),
+        expect.objectContaining({role:"duration",relation:"after",quantity:{value:6,unit:"h"}})
+      ]));
       expect(nextDueDoses(input, query)).toEqual([initial]);
       expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(1);
     }

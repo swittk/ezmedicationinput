@@ -650,9 +650,11 @@ describe("Procedural nominal under Repeat", () => {
       "the rinse": { code: "rx1", display: "Prescribed rinse", role: AdviceArgumentRole.Object,
         i18n: { th: "น้ำยาตามแพทย์สั่ง" } }
     } });
-    expect(parsed.meta.canonical.clauses[0].instructionGraph!.actions[0].args).toMatchObject([
-      { role: "object", conceptId: "rx1" }, { role: "time", normalized: "Q6H" }
-    ]);
+    const repeat=parsed.meta.canonical.clauses.flatMap(c=>c.instructionGraph?.actions??[]).find(f=>f.predicate.semanticClass==="repeat");
+    expect(repeat?.args).toEqual(expect.arrayContaining([
+      expect.objectContaining({role:"object",conceptId:"rx1"}),
+      expect.objectContaining({role:"time",quantity:{value:6,unit:"h"}})
+    ]));
     for (const dosage of views(parsed)) {
       expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
         .toContain("น้ำยาตามแพทย์สั่งทุก 6 ชั่วโมง");
