@@ -42,7 +42,7 @@ const counts=lexicalVocabulary<typeof countRows[number],Token>(countRows,r=>r.wo
 export const doseTargetCount=boundedPort<{}, {source:Source;value:Count}>("nominal.dose-target-quantifier",{},
  declaredLexical<typeof counts,{},Source,{source:Source;value:Count}>(counts,{},{realize:({match,source})=>({source,value:match.row.value})},{source:"occurrence"}));
 export const doseObject=boundedPort<Facet,{nominal:LocalNominal;quantifier?:Count;when?:import("../../../types").EventTiming}>("directive-reference.dose-nominal",address);
-const nounTarget=boundedPort<Facet&{complete:boolean},SignedAction>("directive-reference.signed-object",{...address,complete:flag});
+export const nounTarget=boundedPort<Facet&{complete:boolean},SignedAction>("directive-reference.signed-object",{...address,complete:flag});
 export const selectedWithholdingTarget=boundedPort<{extent:"whole"|"selected";selection:"none"|"day"|"visit"},SignedAction>("directive-reference.complete-selector",{extent:roles,selection:oneOf("none","day","visit")});
 export const referencePosition=boundedPort<{position:boolean;weekday:boolean;closedWindow:boolean},TimeValue>("directive-reference.position",{position:flag,weekday:flag,closedWindow:flag});
 // A suspension endpoint belongs to the signed verb, NOT to the regimen's

@@ -4,7 +4,7 @@ import {keyParts,type CompositionProgram,type CompositionMember} from "../../dom
 import {nonadministeringTerm} from "../directive-scope/nonadministering";
 import {positiveMeasuredTerm,completedUtterance} from "../program/completion";
 import {punctuationPort} from "../program/terminal";
-import {selectedWithholdingTarget} from "../directive-scope/dose-reference";
+import {nounTarget} from "../directive-scope/dose-reference";
 import {negativeNominalLead} from "../directive-scope/substance-ellipsis";
 import {medicationNominal} from "../action/nominal-theme";
 import {instructionMember} from "../directive-scope/publication";
@@ -18,7 +18,7 @@ import {AdviceArgumentRole,AdviceForce,EventTiming,FhirPeriodUnit,type AdviceFra
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
 import type {IndexedWindow} from "./treatment-position";
 import {timeSlots,TimeSlot} from "./values";
-const head=boundedPort<{},SignedAction>("course.whole-dose-prohibition",{});
+export const wholeDoseProhibition=boundedPort<{},SignedAction>("course.whole-dose-prohibition",{});
 type Exclusion={window:IndexedWindow;action:SignedAction};
 const excluded=boundedPort<{},Exclusion>("course.original-dose-free-window",{});
 const closed=boundedPort<{},Exclusion>("course.punctuated-dose-free-window",{});
@@ -81,11 +81,11 @@ function restrict(p:CompositionProgram,e:Exclusion):CompositionProgram{
  return {key:next.key,members:[next],links:[]};
 }
 export function heldCourseWindowRules<V>(window:Port<{},V>,v:(p:V)=>IndexedWindow){return [
- deriveBinary({id:"course.prohibitive-dose-noun",left:negativeNominalLead,right:medicationNominal,out:head,rightRequires:[is(slot(medicationNominal,"concept"),"medication-dose")],assign:{},selectedInputs:"both",realize:(_f,n,d)=>noDose(n.value,d.value)}),
- deriveUnary({id:"course.prohibitive-dose-reference",input:selectedWithholdingTarget,out:head,requires:[is(slot(selectedWithholdingTarget,"extent"),"whole")],assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
+ deriveBinary({id:"course.prohibitive-dose-noun",left:negativeNominalLead,right:medicationNominal,out:wholeDoseProhibition,rightRequires:[is(slot(medicationNominal,"concept"),"medication-dose")],assign:{},selectedInputs:"both",realize:(_f,n,d)=>noDose(n.value,d.value)}),
+ deriveUnary({id:"course.prohibitive-dose-reference",input:nounTarget,out:wholeDoseProhibition,requires:[is(slot(nounTarget,"complete"),true),is(slot(nounTarget,"wholeDose"),true)],assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
  // An explicitly addressed dose-free interval is more informative than a
  // negative generic Give with a local date, disconnected from the regimen.
- deriveBinary({id:"course.signed-treatment-window",weight:1,left:head,right:window,out:excluded,assign:{},selectedInputs:"both",realize:(_f,h,t)=>select(h.value,v(t.value))}),
+ deriveBinary({id:"course.signed-treatment-window",weight:1,left:wholeDoseProhibition,right:window,out:excluded,assign:{},selectedInputs:"both",realize:(_f,h,t)=>select(h.value,v(t.value))}),
  deriveBinary({id:"course.close-signed-window",left:excluded,right:punctuationPort,out:closed,rightRequires:[isOneOf(slot(punctuationPort,"kind"),"sentence","semicolon","comma")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"course.unassigned-dose-free-window",input:excluded,out:nonadministeringTerm,assign:{hasReference:literal(true)},selectedInputs:"left",realize:(_f,e)=>standalone(e.value)}),
  // An isolated final comma can still close the original authored fragment;

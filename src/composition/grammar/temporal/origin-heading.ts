@@ -1,3 +1,4 @@
+import {explicitGapRules} from "./origin-gap";
 /** A named treatment origin can be displaced by an authored Time measure.
  * A From/Until pair scopes the measured members in its own headed section;
  * neither endpoint creates a visit. */
@@ -20,10 +21,10 @@ export type TreatmentPoint={boundary:CanonicalBoundary;source:Source};
 const heads={heading:oneOf(false,true)},point=boundedPort<{heading:boolean},TreatmentPoint>("phase.original-treatment-point",heads),
  after=boundedPort<{heading:boolean},TreatmentPoint>("phase.after-original-point",heads),
  offset=boundedPort<{heading:boolean},TreatmentPoint>("phase.displaced-treatment-point",heads),
- end=boundedPort<{},TreatmentPoint>("phase.window-heading-end",{});
+ end=boundedPort<{heading:boolean},TreatmentPoint>("phase.window-heading-end",heads);
 export const originalTreatmentStart=boundedPort<{displaced:boolean},TreatmentPoint>("phase.window-start",{displaced:oneOf(false,true)});
-type Window={start:TreatmentPoint;end:TreatmentPoint};
-const window=boundedPort<{},Window>("phase.original-bounded-heading",{});
+export type Window={start:TreatmentPoint;end:TreatmentPoint};
+const window=boundedPort<{heading:boolean},Window>("phase.original-bounded-heading",heads);
 
 const sectionMember=boundedPort<{},CompositionProgram>("phase.original-local-section-member",{});
 
@@ -53,15 +54,15 @@ export function treatmentSectionRules(names:Port<{anchor:PhaseOrigin;heading:boo
  const bodyRegion=sourceRegion(sentenceStopPort).withStartsAfter(heading);
  const group=boundedPort<{},CompositionProgram>("phase.bounded-treatment-section",{}),
   continued=boundedPort<{},{program:CompositionProgram;delimiter:Token}>("phase.continued-treatment-section",{});
- return [
+ return [...explicitGapRules(window),
  ...[names,heading].map(input=>deriveUnary({id:"phase.original-point/"+input.id,input,out:point,requires:[isOneOf(slot(input,"anchor"),"treatment-start","treatment-day-start")],assign:{heading:fromLeft("heading")},selectedInputs:"left",realize:(_f,n)=>({boundary:{anchor:n.value.anchor,displacement:{value:0,unit:'d',code:'d',system:'http://unitsofmeasure.org'}},source:n.value.source})})),
  deriveBinary({id:"phase.after-original-point",left:eventGovernor,right:point,out:after,leftRequires:[is(slot(eventGovernor,"physicalRelation"),"after")],assign:{heading:fromRight("heading")},selectedInputs:"both",realize:(_f,h,n)=>({...n.value,source:extent(h.value.source,n.value.source)})}),
  deriveBinary({id:"phase.measure-original-displacement",left:measuredDuration,right:after,out:offset,leftRequires:[is(slot(measuredDuration,"precision"),"point")],assign:{heading:fromRight("heading")},selectedInputs:"both",realize:(_f,m,a)=>{
  const v=m.value.magnitude!;return {source:extent(v.source,a.value.source),boundary:{...a.value.boundary,displacement:{value:v.value,code:v.unit,unit:v.unit,system:"http://unitsofmeasure.org"}}};}}),
  ...[point,offset].map(n=>
  deriveBinary({id:"phase.window-start/"+n.id,left:from,right:n,out:originalTreatmentStart,rightRequires:[is(slot(n,"heading"),false)],assign:{displaced:literal(n===offset)},selectedInputs:"both",realize:(_f,h,p)=>({...p.value,source:extent(h.value,p.value.source)})})),
- ...[point,offset].map(n=>deriveBinary({id:"phase.window-end/"+n.id,left:until,right:n,out:end,rightRequires:[is(slot(n,"heading"),true)],assign:{},selectedInputs:"both",realize:(_f,h,p)=>({...p.value,source:extent(h.value,p.value.source)})})),
- deriveBinary({id:"phase.bounded-heading",left:originalTreatmentStart,right:end,out:window,assign:{},selectedInputs:"both",realize:(_f,l,r)=>({start:l.value,end:r.value})}),
+ ...[point,offset].map(n=>deriveBinary({id:"phase.window-end/"+n.id,left:until,right:n,out:end,assign:{heading:fromRight("heading")},selectedInputs:"both",realize:(_f,h,p)=>({...p.value,source:extent(h.value,p.value.source)})})),
+ deriveBinary({id:"phase.bounded-heading",left:originalTreatmentStart,right:end,out:window,assign:{heading:fromRight("heading")},selectedInputs:"both",realize:(_f,l,r)=>({start:l.value,end:r.value})}),
  deriveUnary({id:"phase.first-section-member",input:positiveLocalTerm,out:group,fromRegion:bodyRegion.prefix,assign:{},selectedInputs:"left",realize:(_f,g)=>g.value}),
  deriveBinary({id:"phase.semicolon-in-section",left:group,right:hardBoundaryPort,out:continued,rightRequires:[is(slot(hardBoundaryPort,"kind"),"semicolon")],assign:{},selectedInputs:"both",realize:(_f,g,d)=>({program:g.value,delimiter:d.value})}),
  // After a semicolon the local prescription ends at its actual physical
@@ -69,5 +70,5 @@ export function treatmentSectionRules(names:Port<{anchor:PhaseOrigin;heading:boo
  deriveUnary({id:"phase.completed-local-section-member",input:positiveLocalTerm,out:sectionMember,fromRegion:clinicalSourceRegion.suffix,assign:{},selectedInputs:"left",realize:(_f,m)=>m.value}),
  deriveBinary({id:"phase.extend-authored-section",left:continued,right:sectionMember,out:group,fromRegion:bodyRegion.prefix,assign:{},selectedInputs:"both",realize:(_f,l,r)=>{
  const g=l.value,d=g.delimiter;return appendGroup(g.program,r.value,{kind:"coordination",sourceRange:{start:d.sourceStart,end:d.sourceEnd}},[d]);}}),
- deriveBinary({id:"phase.closed-authored-section",left:window,right:group,out:completeCourse,assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,w,g)=>scoped(w.value,g.value)})
+ deriveBinary({id:"phase.closed-authored-section",left:window,right:group,out:completeCourse,leftRequires:[is(slot(window,"heading"),true)],assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,w,g)=>scoped(w.value,g.value)})
 ];}

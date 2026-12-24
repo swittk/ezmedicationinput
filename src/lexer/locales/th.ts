@@ -315,24 +315,33 @@ const THAI_UNTIL_RELATION_SUFFIXES = Object.keys(THAI_LEXEME_ALIASES)
 /** A word breaker can place one boundary inside a declared Action
  * and the next inside its clock governor. Replace the intervening
  * unknown token only when both whole lexemes and a Clock are present. */
-function clockGovernorBoundary(tokens: readonly LexToken[], index: number, input: string): LexToken[] | undefined {
+function temporalGovernorBoundary(tokens: readonly LexToken[], index: number, input: string): LexToken[] | undefined {
   const token = tokens[index], next = tokens[index + 1];
   if (!index || !next || next.kind !== LexKind.Word || next.sourceStart !== token.sourceEnd ||
       tokens[index - 1].sourceEnd !== token.sourceStart) return;
   for (const [lead] of lexicalSource.clockWindowFrames) {
-    if (!lead.endsWith(next.lower) || lead.length <= next.lower.length) continue;
-    const split = next.sourceEnd - lead.length;
-    if (split <= token.sourceStart || input.slice(split, next.sourceEnd) !== lead) continue;
+    // ICU may keep the following numeral on the final governor fragment.
+    // Keep only an original complete number; it is not an inferred Clock or dose.
+    const suffix = /[0-9๐-๙]+$/u.exec(next.lower)?.[0] ?? "";
+    const tail = suffix ? next.lower.slice(0, -suffix.length) : next.lower;
+    if (!tail || !lead.endsWith(tail) || lead.length <= tail.length) continue;
+    const end = next.sourceEnd - suffix.length, split = end - lead.length;
+    if (split <= token.sourceStart || input.slice(split, end) !== lead) continue;
     const cue = tokens[index + 2];
     const start = index + 2 + (cue && CLOCK_LEAD_TOKENS.has(cue.canonical ?? canonicalLocaleLexeme(cue.lower) ?? cue.lower) ? 1 : 0);
-    if (!parseClockAt(tokens, start)) return;
+    // A registered From can also open an event-relative course. A Clock
+    // is required only by a governor whose sole reading is a clock frame.
+    if (!EVENT_COURSE_START_LEADS.has(lead) && !parseClockAt(tokens, start)) continue;
     for (let i = index - 1; i >= 0 && tokens[i].kind === LexKind.Word &&
         tokens[i].sourceEnd === tokens[i + 1].sourceStart; i--) {
       const head = canonicalLocaleLexeme(input.slice(tokens[i].sourceStart, split));
       if (!head || !getMedicationInstructionAction(head)) continue;
       const left = fragmentToken(token, input, token.sourceStart, split);
       const right = fragmentToken(token, input, split, token.sourceEnd);
-      return [left, mergeSourceSpan([right, next], 0, 1, input, canonicalLocaleLexeme(lead))];
+      const last = suffix ? fragmentToken(next,input,next.sourceStart,end) : next;
+      const parts = [left, mergeSourceSpan([right, last], 0, 1, input, canonicalLocaleLexeme(lead))];
+      if (suffix) parts.push(fragmentToken(next,input,end,next.sourceEnd,medicationNumberValue(suffix)));
+      return parts;
     }
   }
 }
@@ -380,7 +389,7 @@ function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[], input: string
       i = comparison.last;
       continue;
     }
-    const boundary = clockGovernorBoundary(tokens, i, input);
+    const boundary = temporalGovernorBoundary(tokens, i, input);
     if (boundary) {
       result.push(...boundary);
       i++;
