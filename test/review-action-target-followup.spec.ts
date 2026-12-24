@@ -1,7 +1,7 @@
 import { medicationAmountAt } from "../src/hpsg/quantity-lexicon";
 import { lexInput } from "../src/lexer/lex";
 import { describe, expect, it } from "vitest";
-import { attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition } from "../src/instruction-graph";
+import { attachInstructionGraphPrimaryConditions, translatedArgumentConcept, type InstructionGraphPrimaryCondition } from "../src/instruction-graph";
 import {
   AdviceArgumentRole, AdviceForce, RouteCode, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
   calculateTotalUnits, evaluateMedicationCondition, formatSigBatch, formatSig, hasUntranslatedText, importCanonicalCourse,
@@ -6972,5 +6972,50 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
     expect(intervening.fhir.some(
       d => d.additionalInstruction?.some(ins => ins.coding?.some(c => c.code === "418693002"))
     )).toBe(false);
+  });
+
+  it("retains a typed worsening trigger when a locale omits renderConditionWorsening", () => {
+    const locale = "zz-worsen-test";
+    const en = getInstructionActionLocaleAdapter("en");
+    registerInstructionActionLocaleAdapter({
+      ...en,
+      locale,
+      renderConditionWorsening: undefined,
+    });
+    try {
+      const graph: CanonicalInstructionGraph = {
+        sourceLocale: "en",
+        sourceText: "",
+        actions: [{
+          sequenceIndex: 0,
+          force: AdviceForce.Instruction,
+          predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+          sourceText: "Call the clinic",
+          span: { start: 0, end: 15 },
+          args: [{ role: AdviceArgumentRole.Object, text: "the clinic" }],
+        }],
+        relations: [{
+          kind: AdviceRelation.If,
+          toActionIndex: 0,
+          condition: {
+            text: "dizziness",
+            aspect: "worsens",
+          },
+        }],
+      };
+      const realized = realizeInstructionGraph(graph, locale);
+      expect(realized.toLowerCase()).toContain("dizziness");
+      expect(realized.toLowerCase()).toMatch(/worsen/);
+    } finally {
+      registerInstructionActionLocaleAdapter({ ...en, locale });
+    }
+  });
+
+  it("translates registered Substance nominals via translatedArgumentConcept", () => {
+    expect(translatedArgumentConcept({
+      role: AdviceArgumentRole.Substance,
+      text: "water",
+      normalized: "water",
+    }, "th")).toBe("น้ำ");
   });
 });

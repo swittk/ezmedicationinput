@@ -2392,7 +2392,7 @@ export function translatedArgument(
 export function translatedArgumentConcept(arg: AdviceArgument, locale: string): string {
   const supplied = localizedValue(arg.i18n, locale);
   if (supplied !== undefined) return supplied;
-  if (arg.normalized && arg.role === AdviceArgumentRole.Material) {
+  if (arg.normalized && (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance)) {
     const concept = instructionConceptDefinitionForWording(arg.normalized, arg.coding);
     return localizedValue(concept?.i18n, locale) ?? argumentTextFallback(arg);
   }
@@ -4031,6 +4031,18 @@ function localizeConditionRelationText(
   if (relation.condition && sourceLanguage !== targetLanguage) {
     const sourceText = localizeConditionRelationText(relation, sourceLocale, sourceLocale);
     if (sourceText) return sourceText;
+  }
+  if (relation.condition && !("operator" in relation.condition) &&
+      relation.condition.aspect === "worsens" && !relation.text?.trim()) {
+    const fallback = realizeCodedCondition({ ...relation.condition, text: "" }, targetLocale);
+    if (fallback) {
+      const body = timing
+        ? selectedConditionTimeWording(fallback, timing, targetLocale, true) ??
+          joinLocalizedTokens(targetLocale, [fallback, realizeConditionTiming(timing, targetLocale)])
+        : fallback;
+      return targetAdapter.joinConditionLead(
+        localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
+    }
   }
   const rawBody = conditionRelationBody(text, relation.kind);
   let body: string | undefined;
