@@ -15,7 +15,7 @@ function materialize(last:Step):CompositionMember{
  for(let i=items.length-1;i>=0;i--){const x=items[i],m=x.p.members[0],v=m.synsem.valence,fs=v.instructionActions!,first=fs[0],b=x.before;
   if(prior&&b){spans.push(b.span);
    if(b.op.kind==="then")rels.push({kind:AdviceRelation.Then,from:{action:prior,sourceRange:prior.span},to:{action:first,sourceRange:first.span},sourceRange:b.op.sourceRange});
-   else coords.push({left:prior,right:first,coordination:"conjunction",sourceRange:b.op.sourceRange});}
+   else coords.push({left:prior,right:first,coordination:"conjunction",sourceRange:b.op.sourceRange,...(b.op.listDelimiter?{implicit:true as const}:{})});}
   for(const a of fs)frames.push(a);
   for(const a of v.instructionDirectives??[])directives.push(a);for(const a of v.instructions??[])instructions.push(a);
   for(const r of m.synsem.cont.instructionRelations??[])rels.push(r);for(const c of v.instructionCoordinations??[])coords.push(c);

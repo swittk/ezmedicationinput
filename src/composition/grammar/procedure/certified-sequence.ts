@@ -4,6 +4,7 @@ import {agree,is,isOneOf,type Port} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {CompositionMember,CompositionProgram,ControlMarker,SelectedTokenSpan} from "../../domain";
 import {clinicalSourceRegion} from "../program/source-region";
+import {punctuationPort} from "../program/terminal";
 import {connectivePort} from "../program/markers";
 import {completeCourse,positiveLocalTerm,selectedMember,type MemberRequirements} from "../program/completion";
 import {AdviceRelation} from "../../../types";
@@ -13,16 +14,17 @@ import {appendAtPhase} from "../program/sequence";
 /** The two original completed daughters have different, explicit roles. A
  * bare verb may share an operator elsewhere; it is never a positive dose
  * witness here. A signed or guarded instruction remains its own member. */
-const bit=oneOf(false,true);
+type Eligibility="care"|"treatment"|"other";
+const eligibility=oneOf("care","treatment","other");
 const roles=oneOf("instruction","treatment");
-type Role="instruction"|"treatment";type Entry={role:Role;opposite:Role;positiveCare:boolean};
-const operand=boundedPort<Entry,CompositionProgram>("procedure.selected-event",{role:roles,opposite:roles,positiveCare:bit});
-const first=boundedPort<{opposite:Role;positiveCare:boolean},CompositionProgram>("procedure.original-local-step",{opposite:roles,positiveCare:bit});
-const marked=boundedPort<{opposite:Role;positiveCare:boolean},{l:CompositionProgram;op:ControlMarker;span:SelectedTokenSpan;careFirst:boolean}>("procedure.requires-event",{opposite:roles,positiveCare:bit});
+type Role="instruction"|"treatment";type Entry={role:Role;opposite:Role;eligibility:Eligibility};
+const operand=boundedPort<Entry,CompositionProgram>("procedure.selected-event",{role:roles,opposite:roles,eligibility});
+const first=boundedPort<{opposite:Role;eligibility:Eligibility},CompositionProgram>("procedure.original-local-step",{opposite:roles,eligibility});
+const marked=boundedPort<{opposite:Role;eligibility:Eligibility},{l:CompositionProgram;op:ControlMarker;span:SelectedTokenSpan;careFirst:boolean}>("procedure.requires-event",{opposite:roles,eligibility});
 /** Only a family which has completed an original local instruction may
  * offer it. The word 'not' or absence of a dose are not capabilities. */
 export function offerInstruction<I extends object>(p:Port<I,CompositionMember>,requires?:MemberRequirements<I>,positiveCare=false){return deriveUnary({
- id:"procedure.event/"+p.id,input:p,out:operand,requires,assign:{role:literal("instruction"),opposite:literal("treatment"),positiveCare:literal(positiveCare)},selectedInputs:"left",realize:(_f,m)=>selectedMember(m)});}
+ id:"procedure.event/"+p.id,input:p,out:operand,requires,assign:{role:literal("instruction"),opposite:literal("treatment"),eligibility:literal(positiveCare?"care":"other")},selectedInputs:"left",realize:(_f,m)=>selectedMember(m)});}
 function result(l:CompositionProgram,r:CompositionProgram,op:ControlMarker,span:SelectedTokenSpan,careFirst:boolean):CompositionProgram{
  const i=careFirst?l:r,m=careFirst?r:l;
  if(op.kind!=="then" || i.members.length!==1 || m.members.length!==1)return appendAtPhase(l,r,
@@ -46,14 +48,31 @@ function result(l:CompositionProgram,r:CompositionProgram,op:ControlMarker,span:
  return {key:member.key,members:[member],links:[]};
 }
 const careGroup=boundedPort<{},CompositionProgram>("procedure.positive-care-sequence",{});
+/** A comma can detach a *completed positive local care instruction*. It
+ * is never an independent program boundary or a substitute for Then. The
+ * anchored left exterior distinguishes already grounded treatment from care;
+ * signed, conditional, unknown and undosed medication are not local care. */
+const detached=boundedPort<{}, {p:CompositionProgram;op:ControlMarker;span:SelectedTokenSpan}>("procedure.detached-local-adjunct",{});
+const parataxis=boundedPort<{opposite:Role;eligibility:Eligibility},CompositionProgram>("procedure.with-local-adjunct",{opposite:roles,eligibility});
 export const finiteCareSequence:GrammarFamily={lexicalPorts:[],phraseRules:[
- deriveUnary({id:"procedure.prescribed-term",input:positiveLocalTerm,out:operand,assign:{role:literal("treatment"),opposite:literal("instruction"),positiveCare:literal(false)},selectedInputs:"left",realize:(_f,m)=>m.value}),
- deriveUnary({id:"procedure.start-selection",input:operand,out:first,fromRegion:clinicalSourceRegion.prefix,assign:{opposite:fromLeft("opposite"),positiveCare:fromLeft("positiveCare")},selectedInputs:"left",realize:(_f,v)=>v.value}),
+ deriveBinary({id:"procedure.punctuated-local-care",left:punctuationPort,right:operand,out:detached,
+  leftRequires:[is(slot(punctuationPort,"kind"),"comma")],rightRequires:[is(slot(operand,"eligibility"),"care")],assign:{},selectedInputs:"both",
+  realize:(_f,p,m)=>({p:m.value,op:{kind:"boundary" as const,key:[p.value],sourceRange:{start:p.value.sourceStart,end:p.value.sourceEnd},listDelimiter:true as const},span:{start:p.start,end:p.end}})}),
+ deriveBinary({id:"procedure.attach-local-adjunct",left:first,right:detached,out:parataxis,
+  leftRequires:[isOneOf(slot(first,"eligibility"),"treatment","care")],assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility")},selectedInputs:"both",
+  realize:(f,l,r)=>{const {p,op,span}=r.value;return f.eligibility==="care"?joinCare(l.value,p,op,span):
+   appendAtPhase(l.value,p,{kind:"independent",implicit:true,sourceRange:op.sourceRange},op.key,false);}}),
+ deriveUnary({id:"procedure.continue-local-adjuncts",input:parataxis,out:first,fromRegion:clinicalSourceRegion.prefix,
+  assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility")},selectedInputs:"left",realize:(_f,m)=>m.value}),
+ ...[true,false].map(care=>deriveUnary({id:"procedure.complete-local-adjuncts/"+(care?"care":"treatment"),input:parataxis,out:completeCourse,
+  requires:[is(slot(parataxis,"eligibility"),care?"care":"treatment")],assign:{tail:literal(care?"nonpositive":"group")},selectedInputs:"left",realize:(_f,m)=>m.value})),
+ deriveUnary({id:"procedure.prescribed-term",input:positiveLocalTerm,out:operand,assign:{role:literal("treatment"),opposite:literal("instruction"),eligibility:literal("treatment")},selectedInputs:"left",realize:(_f,m)=>m.value}),
+ deriveUnary({id:"procedure.start-selection",input:operand,out:first,fromRegion:clinicalSourceRegion.prefix,assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility")},selectedInputs:"left",realize:(_f,v)=>v.value}),
  deriveBinary({id:"procedure.explicit-mixed-link",left:first,right:connectivePort,out:marked,rightRequires:[isOneOf(slot(connectivePort,"kind"),"then","and")],
-  assign:{opposite:fromLeft("opposite"),positiveCare:fromLeft("positiveCare")},selectedInputs:"both",realize:(f,s,c)=>({l:s.value,op:c.value,span:{start:c.start,end:c.end},careFirst:f.opposite==="treatment"})}),
- deriveBinary({id:"procedure.local-instructions",left:marked,right:operand,out:careGroup,leftRequires:[is(slot(marked,"positiveCare"),true)],rightRequires:[is(slot(operand,"positiveCare"),true)],assign:{},selectedInputs:"both",
+  assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility")},selectedInputs:"both",realize:(f,s,c)=>({l:s.value,op:c.value,span:{start:c.start,end:c.end},careFirst:f.opposite==="treatment"})}),
+ deriveBinary({id:"procedure.local-instructions",left:marked,right:operand,out:careGroup,leftRequires:[is(slot(marked,"eligibility"),"care")],rightRequires:[is(slot(operand,"eligibility"),"care")],assign:{},selectedInputs:"both",
   realize:(_f,s,r)=>joinCare(s.value.l,r.value,s.value.op,s.value.span)}),
- deriveUnary({id:"procedure.continue-local-instructions",input:careGroup,out:first,fromRegion:clinicalSourceRegion.prefix,assign:{opposite:literal("treatment"),positiveCare:literal(true)},selectedInputs:"left",realize:(_f,s)=>s.value}),
+ deriveUnary({id:"procedure.continue-local-instructions",input:careGroup,out:first,fromRegion:clinicalSourceRegion.prefix,assign:{opposite:literal("treatment"),eligibility:literal("care")},selectedInputs:"left",realize:(_f,s)=>s.value}),
  deriveUnary({id:"procedure.publish-local-instructions",input:careGroup,out:completeCourse,assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,s)=>s.value}),
  deriveBinary({id:"procedure.mixed-events",left:marked,right:operand,out:completeCourse,unify:[agree(slot(marked,"opposite"),slot(operand,"role"))],assign:{tail:literal("group")},
   selectedInputs:"both",realize:(_f,s,r)=>{const {l,op,span,careFirst}=s.value;return result(l,r.value,op,span,careFirst);}})
