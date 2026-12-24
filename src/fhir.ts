@@ -6,7 +6,7 @@ import { inferMedicationLocale } from "./locale-detection";
 import { anchoredScheduleDurationEnd } from "./schedule-duration";
 import { administrationTechniqueFromCodings, serializeAdministrationTechnique } from "./administration-technique";
 import { resolveCourseLanguage } from "./i18n";
-import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { getMedicationInstructionConcept, localizedInstructionConceptText } from "./instruction-concept-terminology";
 import {countWordingMetadata} from "./fhir-quantity-operator";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
@@ -1314,10 +1314,14 @@ function buildActivityTimingExtension(
   item: CanonicalActivityTimingExpr,
   options?: FhirProjectionOptions
 ) {
-  // Without a concept code no terminology lookup can recover an original
-  // selected event's other-language wording on a detached wire.
-  const suppliedTranslation = options?.includeTranslationExtensions || !item.activity.coding?.code
-    ? buildTranslationPrimitiveElement(item.activity.i18n) : undefined;
+  // A caller's original Activity can have a code without a globally
+  // available label. Omit only translations that reopen from the same
+  // wire concept, not every translation on an ostensibly coded operand.
+  const { text, coding, i18n } = item.activity;
+  const independentWording = i18n && Object.keys(i18n).some(locale =>
+    localizedInstructionConceptText({ text, coding }, locale) !== i18n[locale]);
+  const suppliedTranslation = options?.includeTranslationExtensions || !coding?.code || independentWording
+    ? buildTranslationPrimitiveElement(i18n) : undefined;
   const translation = item.activity.sourceLocale
     ? withPrimitiveLanguage(suppliedTranslation, item.activity.sourceLocale) : suppliedTranslation;
   const children = [

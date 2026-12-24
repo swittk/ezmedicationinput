@@ -68,3 +68,29 @@ it("keeps an authored copular Activity local without absorbing a numeric or inst
   expect(rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).flatMap(f=>f.args).filter(a=>a.role==="activity").some(a=>/below 90|2 tablets|08:00/.test(a.text))).toBe(false);
  }
 });
+
+it.each(["unique","same-display","explicit-key"] as const)("reopens one original Activity after terminology export; %s display",kind=>{
+ const extra = kind==="same-display" ? {"different procedure":{role:AdviceArgumentRole.Site,display:"Clinic movement"}}
+   :kind==="explicit-key"?{"Clinic movement":{role:AdviceArgumentRole.Site,code:"site-movement"}}:{};
+ const instructionConceptMap={...extra,"clinic event":{code:"original-stretch",role:AdviceArgumentRole.Activity,
+   display:"Clinic movement",i18n:{th:"กิจกรรมคลินิก"},aliases:["clinic stretch"]}};
+ const sources=(s:string,locale:string)=>{
+   const p=parseSig(s,{locale,instructionConceptMap});expect(p.meta.leftoverText??"").toBe("");
+   return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(w=>structuredClone(w));
+ };
+ const raw=sources("Take 1 tablet at noon before clinic stretch.","en");
+ const labels=new Map<string,string>();
+ for(const w of raw)for(const locale of ["en","th"])labels.set(formatSig(w,"long",{locale,realizationMode:"normalized"}),locale);
+ for(const [label,locale] of labels){
+   if(locale==="en"&&kind!=="unique")expect(label).not.toContain("Clinic movement");
+   if(locale==="th")expect(label).toContain("กิจกรรมคลินิก");
+ }
+ for(const w of [...raw,...Array.from(labels,([l,locale])=>sources(l,locale)).flat()]){
+   const ads=importCanonicalCourse(w).stages.flatMap(s=>s.administrations),a=ads.find(a=>a.amounts?.[0].quantity?.value===1)!;
+   const args=a.syntax?.instructionGraph?.actions.flatMap(f=>f.args).filter(a=>a.role==="activity");
+   expect(args).toMatchObject([{relation:"before",conceptId:"original-stretch",coding:{code:"original-stretch"}}]);
+   expect(a.schedule?.recurrence?.activityTiming).toMatchObject([{relation:"before",activity:{coding:{code:"original-stretch"}}}]);
+   expect(a.schedule?.recurrence?.anchors).toEqual(["NOON"]);
+   expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(2);
+ }
+});

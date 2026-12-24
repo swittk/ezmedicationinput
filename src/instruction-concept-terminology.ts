@@ -425,7 +425,7 @@ const customConceptSurfaces = new WeakMap<CustomConceptMap, string[]>();
 const customConceptSurfacesByRole = new WeakMap<CustomConceptMap, ReadonlyMap<AdviceArgumentRole, readonly string[]>>();
 
 /** Reachability and exact selection observe the same winning rows. A
- * caller's display is not a lexical alias, and an overridden stock role
+ * caller's unshadowed unique display is reachable, but an overridden stock role
  * cannot nominate the caller's occurrence. */
 export function hasRegisteredConceptRolePrefix(surface: string, role: AdviceArgumentRole,
   options?: ParseOptions): boolean {
@@ -566,7 +566,18 @@ export function isMedicationOccurrenceCondition(predicate: CanonicalInstructionC
  * A caller override of any role shadows that stock spelling first. */
 export function* originalInstructionConceptForms(options?:ParseOptions){
  const custom=options?.instructionConceptMap,postings=custom&&conceptPostings(custom).exact;
- if(postings)for(const [surface,r] of postings)yield {surface,definition:normalizeCustomDefinition(r.surface,r.input),configured:true};
+ if(postings)for(const [surface,r] of postings){
+   const definition=normalizeCustomDefinition(r.surface,r.input);
+   // The resource display remains verbatim. For directions use a named
+   // spelling of THIS reading: a homonymous display/translation cannot
+   // send a normalized prescription back through another registered noun.
+   const labels={en:definition.display,...definition.i18n} as Record<string,string>;
+   for(const locale of Object.keys(labels)){
+     if(postings.get(normalizeConceptSurface(labels[locale]))?.input===r.input)continue;
+     (definition.i18n??={})[locale]=surface;
+   }
+   yield {surface,definition,configured:true};
+ }
  for(const [surface,definition] of DEFAULT_BY_ALIAS)if(!postings?.has(surface))yield {surface,definition,configured:false};
 }
 export function listMedicationInstructionConcepts(): MedicationInstructionConceptDefinition[] {
