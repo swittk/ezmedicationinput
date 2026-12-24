@@ -57,11 +57,11 @@ export const negativeSiteEllipsis:GrammarFamily={lexicalPorts:[negativeLocativeM
        left:action.frame,right:frame,coordination:"conjunction",sourceRange:link.sourceRange,...(link.listDelimiter?{implicit:true as const}:{})}]}}};
     return member;}}),
  ...([false,true] as const).map(timed=>deriveUnary({id:"directive-scope.selected-site-contrast/"+(timed?"timed":"open-time"),input:result,out:measuredMemberPort,
-  requires:[is(slot(result,"measured"),true),is(slot(result,"timed"),timed)],assign:{singularImmediate:literal(false),kind:literal("measured"),qualified:fromLeft("qualified"),negative:literal("none"),timeAuthority:literal("external-member"),before:literal(!timed),after:literal(!timed)},
+  requires:[is(slot(result,"measured"),true),is(slot(result,"timed"),timed)],assign:{prescribedUnit:literal(null),prescribedSite:literal(null),singularImmediate:literal(false),kind:literal("measured"),qualified:fromLeft("qualified"),negative:literal("none"),timeAuthority:literal("external-member"),before:literal(!timed),after:literal(!timed)},
   selectedInputs:"left",realize:(_f,r)=>r.value})),
  deriveUnary({id:"directive-scope.unmeasured-site-contrast",input:result,out:unmeasuredTreatment,requires:[is(slot(result,"measured"),false)],assign:{},selectedInputs:"left",realize:(_f,r)=>r.value}),
  deriveUnary({id:"directive-scope.expose-unmeasured-site-owner",input:result,out:heldPrescription,
   requires:[is(slot(result,"measured"),false),is(slot(result,"timed"),false)],
-  assign:{temporal:literal(false),activity:literal("external-member"),changed:literal(false),state:literal("unmeasured"),before:literal(true),after:literal(true),negative:literal("none"),qualified:fromLeft("qualified")},
+  assign:{prescribedUnit:literal(null),prescribedSite:literal(null),temporal:literal(false),activity:literal("external-member"),changed:literal(false),state:literal("unmeasured"),before:literal(true),after:literal(true),negative:literal("none"),qualified:fromLeft("qualified")},
   selectedInputs:"left",realize:(_f,r)=>({member:r.value,owner:r.value.selectedAction!.frame})})
 ]};

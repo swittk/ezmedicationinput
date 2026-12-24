@@ -1,6 +1,7 @@
 import {roleLayout,type Occupancy} from "../temporal/role-layout";
+import {selectedFormUnit} from "../quantity/unit";
 import {is} from "../../kernel";
-import {slot} from "../../bounded";
+import {literal,fromLeft,slot} from "../../bounded";
 import {dimension} from "../quantity-division/numeric-values";
 import {boundedPort,oneOf,original,observedScalar,mappedLexical,declaredLexical,lexConst,lexRead} from "../../bounded";
 import type {CompositionMember} from "../../domain";
@@ -38,13 +39,13 @@ export interface HeadFacet {readonly elapsedFor:boolean;readonly methodRouteSens
 export const headLayout={elapsedFor:flag,methodRouteSense:mannerClass,methodIdentity,implicitDoseReference:flag,verbalActivity:flag,methodManners:mannerClass,procedureObject:oneOf("none","care","container","direct","avoidance"),material:materialState,courseOperator:oneOf("pause","repeat","none"),adjustment:flag,carrierRuntime:flag,standingTimeEligible:flag,siteSlot:siteSlots,owner:ownerOccurrence,use:uses,guard:guardability,negative:negativeLicense,route:registeredRoute,method:flag,productSlot:product};
 export const lexicalMeasuredHead=boundedPort<HeadFacet,LexicalHead>("action.finite-head",headLayout);
 const dimensionDomain=oneOf("mass","volume","biologic-activity","administration-unit"),precision=oneOf("point","range");
-export type MeasureFacet={ocularPermit:boolean;positive:boolean;visitClassifier:boolean;presentation:boolean;quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
-const quantityLayout={ocularPermit:flag,positive:flag,visitClassifier:flag,presentation:flag,quantity:yes,dimension:dimensionDomain,precision};
+export type MeasureFacet={formUnit:string|null;ocularPermit:boolean;positive:boolean;visitClassifier:boolean;presentation:boolean;quantity:true;dimension:ReturnType<typeof dimension>;precision:"point"|"range"};
+const quantityLayout={formUnit:selectedFormUnit,ocularPermit:flag,positive:flag,visitClassifier:flag,presentation:flag,quantity:yes,dimension:dimensionDomain,precision};
 export const bareMeasure=boundedPort<MeasureFacet,LocalNominal>("action.bare-measure",quantityLayout);
 export const lexicalPerDose=boundedPort<{marker:true},Source>("action.per-dose-atom",{marker:yes},declaredLexical(lexicalVocabulary<string,Token>([PER_DOSE_MARKER],row=>[row],tokenText<Token>("canonical","lower")),{marker:lexConst(true)},lexRead("source"),{source:"occurrence"}));
-export const unmarkedQuantifiedNominal=boundedPort<{ocularPermit:boolean;quantity:true;basis:QuantityBasis;runtime:boolean},LocalNominal>("action.unmarked-measured-complement",{ocularPermit:flag,quantity:yes,basis,runtime:flag});
-export const measureComplementLayout={ocularPermit:flag,quantity:yes,basis,runtime:flag};
-export type MeasureComplement={ocularPermit:boolean;quantity:true;basis:QuantityBasis;runtime:boolean};
+export const unmarkedQuantifiedNominal=boundedPort<{formUnit:string|null;ocularPermit:boolean;quantity:true;basis:QuantityBasis;runtime:boolean},LocalNominal>("action.unmarked-measured-complement",{formUnit:selectedFormUnit,ocularPermit:flag,quantity:yes,basis,runtime:flag});
+export const measureComplementLayout={formUnit:selectedFormUnit,ocularPermit:flag,quantity:yes,basis,runtime:flag};
+export type MeasureComplement={formUnit:string|null;ocularPermit:boolean;quantity:true;basis:QuantityBasis;runtime:boolean};
 export const markedMeasure=boundedPort<MeasureComplement,LocalNominal>("quantity.originally-measured-nominal",measureComplementLayout);
 export const quantifiedNominal=boundedPort<MeasureComplement,LocalNominal>("action.measured-complement",measureComplementLayout);
 type RouteFacet={route:RouteCode};type RouteReading={source:Source;route:HpsgRouteFeature};
@@ -62,15 +63,20 @@ export function routePhrasePort(map?:import("../../../types").ParseOptions["rout
 export const routePhrase=routePhrasePort();
 export const routeTerm=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-term",{route:registeredRoute});
 export type OpenHeadFacet=Pick<HeadFacet,keyof typeof openHeadLayout>;
-export interface ActionSlots extends OpenHeadFacet,Occupancy {readonly temporalFringe:boolean;readonly selectedRuntime:boolean;readonly singularImmediate:boolean;readonly ocularPermit:boolean;readonly selectedManner:boolean;readonly selectedActivity:boolean;readonly namedMedication:boolean;readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
+export interface ActionSlots extends OpenHeadFacet,Occupancy,PrescriptionAddress {readonly temporalFringe:boolean;readonly selectedRuntime:boolean;readonly singularImmediate:boolean;readonly ocularPermit:boolean;readonly selectedManner:boolean;readonly selectedActivity:boolean;readonly namedMedication:boolean;readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|QuantityBasis}
 const {implicitDoseReference:_targetHeadOnly,verbalActivity:_nounHeadOnly,procedureObject:_objectHeadOnly,adjustment:_headOnly,courseOperator:_courseOnly,...openHeadLayout}=headLayout;
 export {openHeadLayout};
-export const actionLayout={...openHeadLayout,...roleLayout,temporalFringe:flag,selectedRuntime:flag,singularImmediate:flag,ocularPermit:flag,selectedManner:flag,selectedActivity:flag,namedMedication:flag,selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
+export const siteIdentity=observedScalar("string",true);
+export type PrescriptionAddress={prescribedUnit:string|null;prescribedSite:string|null};
+export const addressLayout={prescribedUnit:selectedFormUnit,prescribedSite:siteIdentity};
+export const absentAddress={prescribedUnit:literal(null),prescribedSite:literal(null)};
+export const copyAddress=(side:typeof fromLeft)=>({prescribedUnit:side("prescribedUnit"),prescribedSite:side("prescribedSite")});
+export const actionLayout={...openHeadLayout,...addressLayout,...roleLayout,temporalFringe:flag,selectedRuntime:flag,singularImmediate:flag,ocularPermit:flag,selectedManner:flag,selectedActivity:flag,namedMedication:flag,selectedMaterial:flag,targetCountEligible:flag,selectedIndication:flag,selectedTime:flag,selectedSite:flag,selectedAmount:flag,explicitRoute:flag,basis:emptyOrBasis};
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);
 export const timeAuthority=oneOf("open-action","external-member","postposed-action");
-export interface MeasuredFrontier {readonly singularImmediate:boolean;readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member"|"postposed-action";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}
+export interface MeasuredFrontier extends PrescriptionAddress {readonly singularImmediate:boolean;readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member"|"postposed-action";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}
 export const measuredMemberPort=boundedPort<MeasuredFrontier,CompositionMember>("action.measured-member",
-  {singularImmediate:flag,kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
+  {...addressLayout,singularImmediate:flag,kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
 
 /** Ordinary measured completion and structure-preserving choice lifts must
  * observe the same original dose valence, not their own interpretation. */

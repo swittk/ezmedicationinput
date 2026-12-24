@@ -22,7 +22,7 @@ import {routeEquations,nominateRoutes} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {originalRoute} from "./route-source";
 import {nominalRegimens} from "./nominal-regimen";
-import {completedOrdinaryAmount,lexicalMeasuredHead,bareMeasure,lexicalPerDose,markedMeasure,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
+import {copyAddress,completedOrdinaryAmount,lexicalMeasuredHead,bareMeasure,lexicalPerDose,markedMeasure,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
 export * from "./certified-ports";
 
 /** One source pass: a finite registered head and an independently measured NP
@@ -31,7 +31,7 @@ export * from "./certified-ports";
  * or unique head/amount IDs flow through Cartesian chart buckets. */
 function measuredQuantity(pending:boolean){return selectOcularCompatible({id:"action.discharge-measured-quantity"+(pending?"/pending-runtime":""),left:actionSlots,right:quantifiedNominal,out:actionSlots,
       leftRequires:[isOneOf(slot(actionSlots,"use"),"medication","dependent-medication","route-dependent"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedRuntime"),pending)],rightRequires:pending?[is(slot(quantifiedNominal,"runtime"),true)]:[],
-      assign:{...forwardSlots(),ocularPermit:finiteMeet("ocularPermit","ocularPermit",false,true),selectedAmount:literal(true),basis:fromRight("basis"),carrierRuntime:finiteMeet("carrierRuntime","runtime",false,true)},
+      assign:{...forwardSlots(),prescribedUnit:fromRight("formUnit"),ocularPermit:finiteMeet("ocularPermit","ocularPermit",false,true),selectedAmount:literal(true),basis:fromRight("basis"),carrierRuntime:finiteMeet("carrierRuntime","runtime",false,true)},
       selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")});}
 const stockHeads=actionHeadVocabulary();
 function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase,material=materialGrammar(),theme=medicationTheme(),manner=mannerGrammar(),activities=originalActivity()):GrammarFamily{return {
@@ -46,13 +46,13 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
       ["quantity.bare-volume-interval",false,[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"range")]],
       ["quantity.bare-volume-point",true,[is(slot(bareMeasure,"dimension"),"volume"),is(slot(bareMeasure,"precision"),"point")]],
       ["quantity.bare-active",true,[isOneOf(slot(bareMeasure,"dimension"),"mass","biologic-activity")]]
-    ] as const).map(([id,eligible,requires])=>deriveUnary({id,input:bareMeasure,out:unmarkedQuantifiedNominal,requires:[...requires],assign:{ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:literal("ordinary"),runtime:literal(eligible)},selectedInputs:"left",realize:(_f,n)=>id==="quantity.bare-volume-point"?{...n.value,volumeMeasure:true as const}:n.value})),
-    deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:markedMeasure,assign:{ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:fromLeft("basis"),runtime:fromLeft("runtime")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+    ] as const).map(([id,eligible,requires])=>deriveUnary({id,input:bareMeasure,out:unmarkedQuantifiedNominal,requires:[...requires],assign:{formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:literal("ordinary"),runtime:literal(eligible)},selectedInputs:"left",realize:(_f,n)=>id==="quantity.bare-volume-point"?{...n.value,volumeMeasure:true as const}:n.value})),
+    deriveUnary({id:"quantity.unmarked",input:unmarkedQuantifiedNominal,out:markedMeasure,assign:{formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),quantity:fromLeft("quantity"),basis:fromLeft("basis"),runtime:fromLeft("runtime")},selectedInputs:"left",realize:(_f,n)=>n.value}),
     // The numeral's own span is not expanded to the marker. Grammar incidence
     // already requires true adjacency and prohibits a second per-dose marker.
     deriveBinary({id:"quantity.per-dose",left:lexicalPerDose,right:unmarkedQuantifiedNominal,out:markedMeasure,
       rightRequires:[isOneOf(slot(unmarkedQuantifiedNominal,"basis"),"ordinary","carrier")],
-      assign:{ocularPermit:fromRight("ocularPermit"),quantity:fromRight("quantity"),basis:fromRight("basis"),runtime:fromRight("runtime")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
+      assign:{formUnit:fromRight("formUnit"),ocularPermit:fromRight("ocularPermit"),quantity:fromRight("quantity"),basis:fromRight("basis"),runtime:fromRight("runtime")},selectedInputs:"right",realize:(_f,_marker,n)=>n.value}),
     deriveUnary({id:"action.open-valence",input:lexicalMeasuredHead,out:actionSlots,
       assign:freshActionSlots(),selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
     ...measuredQuantity(false),...measuredQuantity(true),
@@ -70,7 +70,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
     // per-administration Amount which an unqualified successor may inherit.
     ...(["ordinary","rate"] as const).map(basis=>deriveUnary({id:basis==="ordinary"?"action.complete-measured":"action.complete-flow",input:actionSlots,out:measuredMemberPort,
       requires:[is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),basis)],
-      assign:{singularImmediate:fromLeft("singularImmediate"),kind:literal("measured"),qualified:basis==="rate"?literal(true):fromLeft("selectedIndication"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
+      assign:{...copyAddress(fromLeft),singularImmediate:fromLeft("singularImmediate"),kind:literal("measured"),qualified:basis==="rate"?literal(true):fromLeft("selectedIndication"),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
       selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}))
   ]
 };}

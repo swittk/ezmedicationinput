@@ -2234,8 +2234,11 @@ export function formatCanonicalCourse(
   const authoredSource = oneOrCourse.provenance?.sourceTextAgreed === true ? oneOrCourse.instruction : undefined;
   if (deferAdvice && authoredSource) for (const stage of oneOrCourse.stages) for (const member of stage.administrations) {
     const graph = member.syntax?.instructionGraph;
-    if (!graph || graph.sourceText !== authoredSource) continue;
+    if (!graph || graph.sourceText !== authoredSource && !graph.sourceParts?.length) continue;
+    const selected = graph.sourceText !== authoredSource ? graphSource(graph) : undefined;
     for (const action of graph.actions) {
+      if (selected && (!action.span || !action.sourceText || selected.slice(action.span.start, action.span.end) !== action.sourceText ||
+          authoredSource.slice(action.span.start, action.span.end) !== action.sourceText)) continue;
       const id = action.authoredOccurrenceId;
       if (id === undefined) continue;
       const prior = localOccurrences.get(id);

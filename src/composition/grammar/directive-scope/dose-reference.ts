@@ -40,7 +40,7 @@ const pending=boundedPort<{},CompositionProgram>("directive-reference.single-ant
 /** Only an actual selected medication target licenses the stock physical
  * Hold's dosing sense. Preserve its original lemma/occurrence, and don't
  * mutate a shared source frame or replace a caller's own entry. */
-function signedTarget(a:ClinicalAction,target:NonNullable<SignedAction["target"]>):SignedAction{
+export function signedTarget(a:ClinicalAction,target:NonNullable<SignedAction["target"]>):SignedAction{
  const f=preserveSelectedActionOrigin(a.frame,{...a.frame,predicate:{...a.frame.predicate}});
  refineMedicationInstructionWithholdingSense(f,a.definition);
  return {...directiveReading(a,f,f.span.start),frame:f,directive:{...a.directive,frame:f},target:{...target,frame:f}};

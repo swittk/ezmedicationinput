@@ -6516,7 +6516,14 @@ function realizeInstructionGraphInternal(
           const retainGap = gap !== undefined && !gap.trim();
           const sentence = !sequence && !retainGap &&
             (previous.rowIndex !== undefined || node.rowIndex !== undefined || opaqueBoundary);
-          output += sequence ? localeAdapter.sequenceSeparator(node.sharedGuardContinuation, preview ? explicitRelation?.implicit : undefined)
+          // Keep the authored soft boundary inside a locally owned chain of
+          // warnings. Inserting a hard clause boundary would change its scope.
+          const soft = sequence && previous.actionIndex !== undefined && node.actionIndex !== undefined &&
+            authoredWarningOccurrence(graph.actions[previous.actionIndex]) !== undefined &&
+            authoredWarningOccurrence(graph.actions[node.actionIndex]) !== undefined && explicitRelation?.span && explicitRelation.text &&
+            graphSource(graph).slice(explicitRelation.span.start, explicitRelation.span.end) === explicitRelation.text &&
+            !/^[;.!?]/u.test(explicitRelation.text.trim());
+          output += sequence ? localeAdapter.sequenceSeparator(node.sharedGuardContinuation, preview ? explicitRelation?.implicit : undefined, !!soft)
             : retainGap ? gap : sentence ? ". " : "; ";
           const text = sentence && presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "")

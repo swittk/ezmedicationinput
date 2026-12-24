@@ -199,6 +199,9 @@ export function isDoseFormPresentationUnit(unit:string):boolean {
   return kind==="counted_presentation" || kind==="device_actuation" || kind==="product_specific_amount";
 }
 
+/** Closed inventory of original units that can denote the medication form itself. */
+export const medicationPresentationUnits=Object.freeze(Array.from(presentationUnits).filter(isDoseFormPresentationUnit));
+
 export function getDoseUnitApproximation(
   unit: string | undefined,
   context?: MedicationContext | null

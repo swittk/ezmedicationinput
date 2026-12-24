@@ -10,3 +10,12 @@ it("takes suffixes at genuine local ends, without crossing an adjoining hard wor
  expect(within(r.suffix,6,9)).toBe(true);expect(within(r.suffix,6,10)).toBe(false);
  expect(within(r.suffix,11,14)).toBe(true);expect(within(r.suffix,1,14)).toBe(false);
 });
+
+it("takes just the following local region's end, anchored by one actual lexical seam",()=>{
+ const stop=port("following.stop",String),r=sourceRegion(stop).followingSuffix,n=12,ends=new Int32Array(n+1);
+ const seams=[{i:3,j:4},{i:8,j:9}];for(const e of seams)for(let k=e.j;k<=n;++k)ends[k]=e.j;
+ const within=compileRegions(new Set([r.region]),new Map([[stop,ends]]),new Map(),n,new Map([[stop,seams]]),new Set([r.region]));
+ expect(within(r,0,8)).toBe(true);expect(within(r,2,8)).toBe(true);expect(within(r,5,12)).toBe(true);
+ expect(within(r,0,7)).toBe(false);expect(within(r,0,12)).toBe(false);expect(within(r,3,8)).toBe(false);
+ expect(()=>compileRegions(new Set([r.region]),new Map([[stop,ends]]),new Map(),n,new Map([[stop,[{i:2,j:4}]]]),new Set([r.region]))).toThrow();
+});

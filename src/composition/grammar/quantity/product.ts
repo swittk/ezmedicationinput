@@ -9,7 +9,7 @@ import {partitive} from "./measurement";
 export const measuredProductForm=boundedPort<{},LocalNominal>("material.pharmaceutical-form",{});
 const complement=boundedPort<{},LocalNominal>("material.measured-form-complement",{});
 function extent(first:Source,last:Source){const range={start:first.range.start,end:last.range.end};return {...first,last:last.last,range,text:first.input.slice(range.start,range.end)};}
-const forward=(f:typeof fromLeft)=>({ocularPermit:f("ocularPermit"),basis:f("basis"),quantity:f("quantity"),runtime:f("runtime")});
+const forward=(f:typeof fromLeft)=>({formUnit:f("formUnit"),ocularPermit:f("ocularPermit"),basis:f("basis"),quantity:f("quantity"),runtime:f("runtime")});
 const ordinary=is(slot(markedMeasure,"basis"),"ordinary");
 export const quantifiedProductRules=[
  deriveUnary({id:"quantity.complete-unqualified",input:markedMeasure,out:quantifiedNominal,assign:forward(fromLeft),selectedInputs:"left",realize:(_f,q)=>q.value}),

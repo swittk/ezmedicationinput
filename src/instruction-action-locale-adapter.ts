@@ -136,7 +136,7 @@ export interface InstructionActionLocaleAdapter {
   joinConditionLead(lead: string, body: string): string;
   conditionalContinuation(text: string, imperative: boolean, precedingText?: string): string;
   postposedCondition(text: string, precedingText?: string): string;
-  sequenceSeparator(sharedGuard?: boolean, implicit?: boolean): string;
+  sequenceSeparator(sharedGuard?: boolean, implicit?: boolean, sameAuthoredClause?: boolean): string;
   coordinatedAdviceSeparator?(moreSiblings?: boolean): string;
   /** Keeps an explicit affirmative alternative outside a preceding prohibition. */
   affirmativeAlternativePrefix?: string;
@@ -2671,7 +2671,7 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return `, ${scoped}`;
   },
   postposedCondition(text) { return ` ${text}`; },
-  sequenceSeparator(sharedGuard, implicit) { return implicit && !sharedGuard ? "; " : sharedGuard ? ", then " : "; then "; },
+  sequenceSeparator(sharedGuard, implicit, sameAuthoredClause) { return implicit && !sharedGuard ? "; " : sharedGuard || sameAuthoredClause ? ", then " : "; then "; },
   coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? ", " : " and "; },
   affirmativeAlternativePrefix: "do ",
   continuationText(text, understood) { return understood ? lowerInitial(text) : text; }

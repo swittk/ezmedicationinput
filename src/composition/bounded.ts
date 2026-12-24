@@ -49,7 +49,7 @@ function assignments(out:P,inputs:readonly P[],plan:RecordValue,guards:readonly 
  const ops:{name:string;ref:Ref}[]=[];const names=Object.keys(os.layout);
  if(Reflect.ownKeys(plan).length!==names.length)throw TypeError("Output slots not assigned exactly once at "+out.id);
  for(const name of names){const dest=os.layout[name],r:Ref=plan[name];if(!r)throw TypeError("Missing result equation "+name);
-   if("literal" in r){if(dest.kind!=="finite"||dest.values.indexOf(r.literal)<0)throw TypeError("Invalid literal for "+name);}
+   if("literal" in r){if(!(dest.kind==="scalar"&&dest.nullable&&r.literal===null) && (dest.kind!=="finite"||dest.values.indexOf(r.literal)<0))throw TypeError("Invalid literal for "+name);}
    else if("meet" in r){
      const l=shapes.get(inputs[0])?.layout[r.left],q=shapes.get(inputs[1])?.layout[r.right];
      if(dest.kind!=="finite"||l?.kind!=="finite"||q?.kind!=="finite"||!Object.isFrozen(r.meet)||new Set(r.meet).size!==r.meet.length||
@@ -113,7 +113,10 @@ function matchesFinite(p:P,pattern:object){
 export function deriveBinary<L extends object,R extends object,O extends object,LR,RR,OR>(d:Omit<Binary<L,R,O,LR,RR,OR>,"apply"|"index"|"selectedInputs">&{selectedInputs:import("./kernel/selected-result").SelectedInputs;assign:Assign<O>;
  /** A fixed scalar comparison narrows admission. It is NOT an equality
   * posting key and supplies no density, span or work evidence to the compiler. */
- excludes?:{readonly left:FinitePattern<L>;readonly right:FinitePattern<R>};atMost?:OrderPlan;compatibleOperandsOf?:RegisteredRule}){
+ /** Only witnessed inequality can distinguish candidates. An unfilled slot is never evidence of difference. */
+ different?:readonly (readonly [keyof L&string,keyof R&string])[];excludes?:{readonly left:FinitePattern<L>;readonly right:FinitePattern<R>};atMost?:OrderPlan;compatibleOperandsOf?:RegisteredRule}){
+ const apart=d.different&&Object.freeze(d.different.map(([a,b])=>{const x=shapes.get(d.left)?.layout[a],y=shapes.get(d.right)?.layout[b];if(!x||x!==y||x.kind!=="scalar"&&x.kind!=="finite")throw TypeError("Inequality needs the same original value domain");return Object.freeze([a,b] as const);}));
+ const differs=(a:RecordValue,b:RecordValue)=>apart!.some(([l,r])=>a[l]!=null&&b[r]!=null&&a[l]!==b[r]);
  const blocked=d.excludes&&{l:matchesFinite(d.left,d.excludes.left),r:matchesFinite(d.right,d.excludes.right)};
  const project=assignments(d.out,[d.left,d.right],d.assign,[d.leftRequires,d.rightRequires]),checks=orderPlan(d.left,d.right,d.atMost);
  const license=d.compatibleOperandsOf,ks=license&&disjointUnions.get(license);
@@ -121,8 +124,8 @@ export function deriveBinary<L extends object,R extends object,O extends object,
    const x=shapes.get(p)?.layout[k];return x?.kind!=="finite"||x.values.some(v=>v!==true&&v!==false);
  }))))throw TypeError("Operand license requires the original disjoint role facets");
  const rule=trusted(binary({...d,leftRequires:requirements(d.leftRequires),rightRequires:requirements(d.rightRequires),unify:requirements(d.unify),scopes:d.scopes&&Object.freeze([...d.scopes]),
-   apply:(a,b)=>blocked&&blocked.l(a.value)&&blocked.r(b.value)||ks&&!supportsDisjoint(ks,a.value as RecordValue,b.value as RecordValue)||checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
- if(blocked)finiteExclusionCosts.set(rule,Object.keys(d.excludes!.left).length+Object.keys(d.excludes!.right).length);if(checks)comparisonCosts.set(rule,checks.steps);if(ks){supportLicenses.set(rule,license!);indexedSupports.set(rule,ks);}return rule;
+   apply:(a,b)=>apart&&!differs(a.value,b.value)||blocked&&blocked.l(a.value)&&blocked.r(b.value)||ks&&!supportsDisjoint(ks,a.value as RecordValue,b.value as RecordValue)||checks&&!checks.accept(a.value,b.value)?undefined:project(a.value,b.value) as O}),d.assign);
+ if(blocked)finiteExclusionCosts.set(rule,Object.keys(d.excludes!.left).length+Object.keys(d.excludes!.right).length);if(checks||apart)comparisonCosts.set(rule,(checks?.steps??0)+(apart?.length??0));if(ks){supportLicenses.set(rule,license!);indexedSupports.set(rule,ks);}return rule;
 }
 
 /** Merge independent, nonempty valences only. Every active field of the
@@ -558,7 +561,8 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      const single=start?(r.atEnd||r.fromRegion?.mode==="suffix"):
        (r.atStart||r.fromBoundary||r.fromRegion?.mode==="prefix"||r.fromRegion?.mode==="enclosedPrefix");
      let scoped:Capacity|null=null;if(single){let finite:Capacity=start&&r.fromRegion?1+r.fromRegion.region.ends.length:1,possible=true;
-       for(const k of axes){const d=shape?.layout[k];if(d?.kind!=="finite"){possible=false;break;}finite=product([finite,d.values.length]);}
+       for(const k of axes){const d=shape?.layout[k];const bound=d?.kind==="finite"?d.values.length:(rooted(p,f,start,[k])??rooted(p,f,!start,[k]));
+        if(bound===null){possible=false;break;}finite=product([finite,bound]);}
        if(possible)scoped=finite;
      }
      let v:Capacity|null=1;if(scoped!==1)for(let i=0;i<ds.length;i++){const [q,c]=ds[i],m=density(q,c,start,[...sub[i]]);if(m===null){v=null;break;}v=product([v,m]);}
@@ -620,6 +624,8 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
     else if(!solelyOriginal(pair.stem,selected)||!solelyOriginal(pair.link,empty))issues.push("demanded series must not promote an unanalysed original partition");
     else if(isVocabulary(spec)&&isVocabulary(second)&&spec.perStart!==null&&second.perEnd!==null)row.series={stemWidth:String(sw),stemPerStart:String(sp),linkWidth:String(lw),linkPerStart:String(lp),demandsPerStart:spec.perStart,demandsPerEnd:second.perEnd};
    } const sc=comparisonCosts.get(r);if(sc!==undefined)row.scalarSteps=sc;const fc=finiteExclusionCosts.get(r);if(fc!==undefined)row.finiteExclusionSteps=fc;
+   if(r.fromRegion?.region.following){const d=shapes.get(r.fromRegion.region.boundary)?.lexical;
+    if(producers.has(r.fromRegion.region.boundary)||!(d==="unit"||isVocabulary(d)&&d.maxWidth===1))issues.push("Following region requires an original unit seam");}
    if(badEnd&&r.fromRegion?.region.ends.length)issues.push(badEnd);
    if(r.fromRegion&&(!genuineRegion(r.fromRegion)||[r.fromRegion.region.boundary,...r.fromRegion.region.enclosures,...r.fromRegion.region.starts,...r.fromRegion.region.startsAfter].some(p=>!lex.has(p)||!shapes.has(p))))issues.push("scope must derive only from registered original lexical enclosures");
    if(r.fromBoundary&&(!lex.has(r.fromBoundary)||!shapes.has(r.fromBoundary)))issues.push("local start delimiter is not a registered original lexical source");
@@ -721,7 +727,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    const w=width(p);if(w!==null){const n=cap.show(w);claimedWidth.set(p,n);pop.set(p,"finite source neighborhood W="+n);continue;}
    if(unionRanks.has(p)&&(density(p,empty,true)!==null||density(p,empty,false)!==null)){
      pop.set(p,"disjoint original slot union: <= "+unionRanks.get(p)+" nonempty seed daughters, finite oriented incidence");continue;}
-   if((atStart.get(p)||atEnd.get(p)||localRegionPopulation.has(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k))){
+   if((atStart.get(p)||atEnd.get(p)||localRegionPopulation.has(p))&&sources(p).every(k=>atLeft.get(p)!.has(k)||atRight.get(p)!.has(k)||rooted(p,empty,true,[k])!==null||rooted(p,empty,false,[k])!==null)){
      pop.set(p,localRegionPopulation.has(p)?"original registered boundary partition or exact enclosure: n + original lexical intervals, bounded live endpoint axes":"declared root/end relation + live source axes with oriented, provider-derived endpoint density");}
  }
  // A nonrecursive chain of functional joins transports a constant amount of

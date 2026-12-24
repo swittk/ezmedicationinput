@@ -5,7 +5,7 @@ import {registerOriginalNumber} from "./kernel/scalar-order";
 import { isVocabulary,type Vocabulary } from "./vocabulary";
 export type LexicalExtent="unit"|"span"|Vocabulary;
 export type Literal = string|number|boolean|null;
-export type Domain={readonly kind:"finite";readonly values:readonly Literal[]}|{readonly kind:"origin"|"token"}|{readonly kind:"scalar";readonly type:"number"|"string"};
+export type Domain={readonly kind:"finite";readonly values:readonly Literal[]}|{readonly kind:"origin"|"token"}|{readonly kind:"scalar";readonly type:"number"|"string";readonly nullable?:true};
 export type Layout=Readonly<Record<string,Domain>>;
 export interface Shape { readonly layout:Layout;readonly lexical?:LexicalExtent }
 export const shapes=new WeakMap<object,Shape>();
@@ -19,7 +19,7 @@ export function original():Domain {const d=Object.freeze({kind:"origin" as const
  * the one input coordinate. Distinct interpretations need their own typed
  * feature; all original provider proofs remain packed, never silently lost. */
 export function tokenOccurrence():Domain {const d=Object.freeze({kind:"token" as const});domains.add(d);return d;}
-export function observedScalar(type:"number"|"string"):Domain {const d=Object.freeze({kind:"scalar" as const,type});domains.add(d);return d;}
+export function observedScalar(type:"number"|"string",nullable?:true):Domain {const d=Object.freeze({kind:"scalar" as const,type,...(nullable?{nullable}: {})});domains.add(d);return d;}
 export function setShape(port:object,layout:Layout,lexical?:LexicalExtent){
   if(lexical!==undefined&&lexical!=="unit"&&lexical!=="span"&&!isVocabulary(lexical))throw TypeError("Unlicensed lexical table");
   if(Object.keys(layout).some(k=>!domains.has(layout[k])))throw TypeError("Unregistered active axis domain");
@@ -38,6 +38,7 @@ export function sourceAtoms(){
       if(!desc||!("value" in desc))throw TypeError("Undeclared active getter/slot "+name);
       let v=desc.value;
       if(d.kind==="finite"){if(d.values.indexOf(v)<0)throw TypeError("Value outside declared finite domain: "+name);}
+      else if(d.kind==="scalar"&&d.nullable&&v===null){/* An unsatisfied feature has no equality posting. */}
       else if(lexical){const {source,start,end,producer}=lexical;
         if(d.kind==="scalar"){if(typeof v!==d.type||d.type==="number"&&!Number.isFinite(v))throw TypeError("Invalid witnessed scalar: "+name);
           let table=scalars.get(d);if(!table)scalars.set(d,table=new Map());let a=table.get(v);if(!a){a=fresh(d);table.set(v,a);if(typeof v==="number")registerOriginalNumber(a,v);}v=a;}

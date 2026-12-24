@@ -28,5 +28,5 @@ export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],phraseRules:
    requires:[is(slot(actionSlots,"productSlot"),"receive"),is(slot(actionSlots,"selectedActivity"),false),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
    assign:{owner:fromLeft("owner"),negative:fromLeft("negative"),qualified:fromLeft("selectedIndication")},selectedInputs:"left",realize:(_f,x)=>x.value}),
  deriveBinary({id:"product.fill-open-recipient",left:linked,right:recipient,out:measuredMemberPort,
-  assign:{singularImmediate:literal(false),kind:literal("measured"),qualified:fromRight("qualified"),timeAuthority:literal("postposed-action"),before:literal(false),after:literal(true),negative:fromRight("negative")},
+  assign:{prescribedUnit:literal(null),prescribedSite:literal(null),singularImmediate:literal(false),kind:literal("measured"),qualified:fromRight("qualified"),timeAuthority:literal("postposed-action"),before:literal(false),after:literal(true),negative:fromRight("negative")},
   selectedInputs:"both",realize:(_f,p,b)=>({...realizeProductRecipient(p.value,b.value),exteriorAction:{action:b.value,publish:(refined:ClinicalAction)=>realizeProductRecipient(p.value,refined)}})})]};

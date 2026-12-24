@@ -1,7 +1,7 @@
 import type {Port} from "./kernel";
 type P=Port<any,any>;
 type Mode="suffix"|"prefix"|"enclosedPrefix"|"through"|"exact";
-export interface Region {readonly boundary:P;readonly enclosures:readonly P[];readonly starts:readonly P[];readonly startsAfter:readonly P[];readonly ends:readonly P[];readonly endFences:readonly object[]}
+export interface Region {readonly following?:true;readonly boundary:P;readonly enclosures:readonly P[];readonly starts:readonly P[];readonly startsAfter:readonly P[];readonly ends:readonly P[];readonly endFences:readonly object[]}
 export interface RegionTest {readonly region:Region;readonly mode:Mode}
 const tests=new WeakSet<object>();
 export function sourceRegion(boundary:P,...enclosures:P[]){
@@ -9,8 +9,8 @@ export function sourceRegion(boundary:P,...enclosures:P[]){
 }
 function registeredRegion(boundary:P,enclosures:readonly P[],starts:readonly P[],ends:readonly P[],after:readonly P[]){
  const region=Object.freeze({boundary,enclosures:Object.freeze(enclosures.slice()),starts:Object.freeze(starts.slice()),startsAfter:Object.freeze(after.slice()),ends:Object.freeze(ends.slice()),endFences:Object.freeze(ends.map(()=>Object.freeze({})))});
- function make(mode:Mode){const t=Object.freeze({region,mode});tests.add(t);return t;}
- return Object.freeze({withStarts:(...more:P[])=>registeredRegion(boundary,enclosures,[...starts,...more],ends,after),withStartsAfter:(...more:P[])=>registeredRegion(boundary,enclosures,starts,ends,[...after,...more]),withEnds:(...more:P[])=>registeredRegion(boundary,enclosures,starts,[...ends,...more],after),suffix:make("suffix"),prefix:make("prefix"),enclosedPrefix:make("enclosedPrefix"),through:make("through"),exact:make("exact")});
+ function make(mode:Mode,following=false){const actual=following?Object.freeze({...region,following:true as const,ends:Object.freeze([]),endFences:Object.freeze([])}):region;const t=Object.freeze({region:actual,mode});tests.add(t);return t;}
+ return Object.freeze({withStarts:(...more:P[])=>registeredRegion(boundary,enclosures,[...starts,...more],ends,after),withStartsAfter:(...more:P[])=>registeredRegion(boundary,enclosures,starts,ends,[...after,...more]),withEnds:(...more:P[])=>registeredRegion(boundary,enclosures,starts,[...ends,...more],after),suffix:make("suffix"),followingSuffix:make("suffix",true),prefix:make("prefix"),enclosedPrefix:make("enclosedPrefix"),through:make("through"),exact:make("exact")});
 }
 export function genuineRegion(t:RegionTest){return tests.has(t);}
 type Extent={i:number;j:number};
@@ -41,6 +41,7 @@ function domains(ivals:readonly Extent[],hardEnds:readonly number[]|Int32Array,l
 }
 export function compileRegions(regions:Set<Region>,bounds:Map<P,Int32Array>,covered:Map<P,Extent[]>,limit:number,
  hardEvidence:Map<P,Extent[]>=new Map(),suffixes:Set<Region>=new Set(),endSource:ReadonlyMap<P,Uint8Array>=new Map()){
+ const nextSeam=new Map<Region,Int32Array>();
  const data=new Map<Region,Domain>(),reverse=new Map<Region,Domain>(),offered=new Map<Region,Domain[]>();
  for(const r of regions){const intervals:Extent[]=[];
    for(const p of r.enclosures)for(const e of covered.get(p)??[])intervals.push(e);
@@ -48,6 +49,9 @@ export function compileRegions(regions:Set<Region>,bounds:Map<P,Int32Array>,cove
    if(r.startsAfter.length){after=new Uint8Array(limit+1);for(const p of r.startsAfter)for(const e of covered.get(p)??[])after[e.j]=1;}
    data.set(r,domains(intervals,bounds.get(r.boundary)!,limit,marked,after));
    if(suffixes.has(r)){
+    if(r.following){const at=new Int32Array(limit+1);at.fill(-1);
+     for(const e of hardEvidence.get(r.boundary)??[]){if(e.j!==e.i+1)throw TypeError("Following domain requires a unit lexical seam");at[e.i]=e.i;}
+     let nearest=-1;for(let i=limit-1;i>=0;--i){if(at[i]>=0)nearest=i;at[i]=nearest;}nextSeam.set(r,at);}
     const revHard=new Int32Array(limit+1);
     for(const e of hardEvidence.get(r.boundary)??[]){const end=limit-e.i;revHard[end]=end;}
     const inv=intervals.map(e=>({i:limit-e.j,j:limit-e.i}));reverse.set(r,domains(inv,revHard,limit));
@@ -63,10 +67,12 @@ export function compileRegions(regions:Set<Region>,bounds:Map<P,Int32Array>,cove
    }
  }
  return(q:RegionTest,start:number,end:number)=>{const suffix=q.mode==="suffix",d=(suffix?reverse:data).get(q.region)!;
-   if(suffix){const i=limit-end;end=limit-start;start=i;}
-   function admits(d:Domain){const hard=d.boundary[end];if(start<hard||start<d.lo[end]||end>d.hi[start]||q.mode==="enclosedPrefix"&&!d.inside[end])return false;
+   function admits(d:Domain,start:number,end:number){const hard=d.boundary[end];if(start<hard||start<d.lo[end]||end>d.hi[start]||q.mode==="enclosedPrefix"&&!d.inside[end])return false;
    const exact=d.exact.get(start)?.has(end)??false;
    return q.mode==="exact"?exact:start===Math.max(hard,d.lo[end])||q.mode==="through"&&exact;}
-   return admits(d)||!!(suffix&&offered.get(q.region)?.some(admits));
+   if(q.region.following){const seam=nextSeam.get(q.region)![start];return seam>start && seam+1<end &&
+    admits(d,limit-seam,limit-start) && admits(d,limit-end,limit-seam-1);}
+   if(suffix){const i=limit-end;end=limit-start;start=i;}
+   return admits(d,start,end)||!!(suffix&&offered.get(q.region)?.some(x=>admits(x,start,end)));
  };
 }
