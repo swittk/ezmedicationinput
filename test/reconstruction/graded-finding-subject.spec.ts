@@ -39,3 +39,14 @@ it("does not donate a negative WHEN to the independent noon tablet",()=>detached
 it("an unknown WHEN is not a license for a known clock",()=>detached("Take 1 tablet at noon when blorz.",w=>{
  expect(nextDueDoses(w,{from,orderedAt:from,timeZone:"UTC",limit:1,evaluateCondition:()=>true})).toEqual([]);
 }));
+it("predicative rather than attributive severity has the same owning headache, not bare headache",()=>detached("Take 1 tablet at noon if the headache is severe.",w=>{
+ const a=amount(w)!,c=states(a.predicate!)[0];expect(c.finding?.code).toBe("25064002");expect(graded(c)).toBe(true);
+ expect(visits(w,x=>!graded(x))).toEqual([]);expect(visits(w,graded)[0]?.slice(11,16)).toBe("12:00");
+}));
+it.each([["you have no fever","386661006"],["there is no pain","22253000"],["you are not dizzy","404640003"]])("a present-tense lead keeps its own negative finding, never an affirmative prerequisite: %s",(source,code)=>detached("Take 1 tablet at noon if "+source+".",w=>{
+ const c=states(amount(w)!.predicate!)[0];expect(c.finding?.code).toBe(code);expect(c.expected).toBe(false);
+ expect(visits(w,()=>true)).toEqual([]);expect(visits(w,()=>false)[0]?.slice(11,16)).toBe("12:00");
+}));
+it("a matched degree never releases medicine through an unassessed further qualification",()=>detached("Take 1 tablet at noon if headache is severe enough to prevent eating.",w=>{
+ expect(nextDueDoses(w,{from,orderedAt:from,timeZone:"UTC",limit:1,evaluateCondition:()=>true})).toEqual([]);
+}));

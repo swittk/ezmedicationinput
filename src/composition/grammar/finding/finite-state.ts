@@ -1,3 +1,4 @@
+import {originalCopula} from "../nominal/copula";
 import {finiteAspectForms,type FindingAspect} from "../../../condition-morphology";
 import {getInstructionActionLocaleAdapter} from "../../../instruction-locale-providers";
 import {registeredStateSurfaces,type StateSurface,type FindingWording} from "../../../condition-state-vocabulary";
@@ -11,12 +12,14 @@ import {is} from "../../kernel";
 import {unclassifiedWords} from "../nominal/source";
 import type {TextRange} from "../../../types";
 import {literalSpelling} from "../../lexical-spelling";
-import {clinicalFindingPort,findingNoun,predicatedFinding,clinicalPredicate,type ClinicalPredicate,type Finding} from "./index";
+import {clinicalFindingPort,findingNoun,predicatedFinding,clinicalPredicate,findingLayout,type FindingFacet,type ClinicalPredicate,type Finding} from "./index";
 export type MedicationStateForm=StateSurface;
-type Side={side:"before"|"after";presence:boolean;degree:boolean;absent:boolean;plural:boolean};
-const formLayout={side:oneOf("before","after"),presence:oneOf(false,true),degree:oneOf(false,true),absent:oneOf(false,true),plural:oneOf(false,true)};
+type Side={side:"before"|"after"|"predicate";presence:boolean;degree:boolean;absent:boolean;plural:boolean};
+const formLayout={side:oneOf("before","after","predicate"),presence:oneOf(false,true),degree:oneOf(false,true),absent:oneOf(false,true),plural:oneOf(false,true)};
 export type Form={source:Source;wording?:FindingWording;aspect?:FindingAspect;degree?:true};
 export const stateForm=boundedPort<Side,Form>("finding.source-state-form",formLayout);
+const linkedNoun=boundedPort<FindingFacet,Finding>("finding.copular-subject",findingLayout);
+const negativeComplement=boundedPort<{known:boolean},ClinicalPredicate>("finding.negative-complement",{known:findingLayout.known});
 /** A registered state form with an uncovered nominal has real local
  * clause boundaries, but no interpretable clinical condition or code. */
 export const unassessedState=boundedPort<{},TextRange>("finding.unassessed-state",{});
@@ -45,11 +48,17 @@ function absentFinding(f:Form,n:Finding,before:boolean):ClinicalPredicate{
  * Full wording/frames are realized after selection; only the daughter's
  * genuine clinical concept and owner are needed to determine applicability. */
 export function registeredFindingForms(locale:string,forms:readonly StateSurface[],id="locale."+locale+".finding-state-form"):GrammarFamily{
- const rows=forms.map(row=>({...row,plural:row.plural===true,presence:row.presence===true,degree:row.degree===true,absent:row.absent===true,tokens:lexVocabulary(row.surface,{locale}).map(t=>t.lower),
-    precedingGap:row.direction==="after"&&row.requiredGap,followingGap:row.direction==="before"&&row.requiredGap})).filter(r=>r.tokens.length);
+ const rows:Array<Omit<StateSurface,"plural"|"presence"|"degree"|"absent">&{side:Side["side"];tokens:string[];precedingGap:boolean;followingGap:boolean;plural:boolean;presence:boolean;degree:boolean;absent:boolean}>=[];
+ for(const row of forms){
+   const tokens=lexVocabulary(row.surface,{locale}).map(t=>t.lower);
+   if(!tokens.length)continue;
+   const add=(side:Side["side"])=>rows.push({...row,side,plural:row.plural===true,presence:row.presence===true,degree:row.degree===true,absent:row.absent===true,tokens,
+     precedingGap:side!=="before"&&row.requiredGap,followingGap:side==="before"&&row.requiredGap});
+   add(row.direction);if(row.complement)add("predicate");
+ }
  const t=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.tokens,tokenText<Token>("lower"));
  const affix=boundedPort<Side,Form>(id,formLayout,
-  declaredLexical<typeof t,Side,Source,Form>(t,{side:lexRead("row","direction"),plural:lexRead("row","plural"),presence:lexRead("row","presence"),degree:lexRead("row","degree"),absent:lexRead("row","absent")},{realize:({match,source})=>({source,wording:match.row.wording,aspect:match.row.aspect,degree:match.row.degree||undefined})},{source:"occurrence",
+  declaredLexical<typeof t,Side,Source,Form>(t,{side:lexRead("row","side"),plural:lexRead("row","plural"),presence:lexRead("row","presence"),degree:lexRead("row","degree"),absent:lexRead("row","absent")},{realize:({match,source})=>({source,wording:match.row.wording,aspect:match.row.aspect,degree:match.row.degree||undefined})},{source:"occurrence",
   spelling:literalSpelling({text:["surface"],mode:"fold-whitespace",caseFold:true,requirePrecedingGap:{field:["precedingGap"]},requireFollowingGap:{field:["followingGap"]}})}));
  return {lexicalPorts:[affix],phraseRules:[deriveUnary({id:id+".original",input:affix,out:stateForm,assign:{side:fromLeft("side"),plural:fromLeft("plural"),presence:fromLeft("presence"),degree:fromLeft("degree"),absent:fromLeft("absent")},selectedInputs:"left",realize:(_f,r)=>r.value})]};
 }
@@ -61,9 +70,20 @@ export function finiteFindingGrammar(features:MedicationConditionLexicalFeatures
  const aspects=finiteAspectForms(getInstructionActionLocaleAdapter(locale)?.conditionAspects);
  const terms=registeredFindingForms(locale,[...registeredStateSurfaces(features),...aspects,...(features.stateAbsence??[])],"finding.original-finite-state-form");
  const value:GrammarFamily={lexicalPorts:terms.lexicalPorts,phraseRules:[...terms.phraseRules,
- deriveBinary({id:"finding.negated-state",left:stateForm,right:predicatedFinding,out:clinicalPredicate,
+ deriveBinary({id:"finding.negated-state",left:stateForm,right:predicatedFinding,out:negativeComplement,
   leftRequires:[is(slot(stateForm,"side"),"before"),is(slot(stateForm,"absent"),true)],rightRequires:[is(slot(predicatedFinding,"presence"),false)],
-  assign:{known:fromRight("known"),variable:literal(false)},selectedInputs:"both",realize:(_f,p,n)=>absentFinding(p.value,n.value,true)}),
+  assign:{known:fromRight("known")},selectedInputs:"both",realize:(_f,p,n)=>absentFinding(p.value,n.value,true)}),
+ deriveUnary({id:"finding.complete-negative-complement",input:negativeComplement,out:clinicalPredicate,assign:{known:fromLeft("known"),variable:literal(false)},selectedInputs:"left",realize:(_f,p)=>p.value}),
+ // A positive existential or possession statement can select a negative
+ // finding ("you have no fever"). Its scope is still that finding's
+ // absence, not an affirmative observation or a negative medication.
+ deriveBinary({id:"finding.presence-selects-negative-complement",left:stateForm,right:negativeComplement,out:clinicalPredicate,
+   leftRequires:[is(slot(stateForm,"presence"),true),is(slot(stateForm,"side"),"before")],assign:{known:fromRight("known"),variable:literal(false)},selectedInputs:"both",
+   realize:(_f,form,body)=>{const p=body.value,range={start:form.value.source.range.start,end:p.range.end},text=p.input.slice(range.start,range.end);
+    return {...p,range,text,argument:{...p.argument,span:range,text}};}}),
+ deriveBinary({id:"finding.subject-copula",left:clinicalFindingPort,right:originalCopula,out:linkedNoun,assign:{known:fromLeft("known"),source:fromLeft("source")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"finding.predicate-degree",left:linkedNoun,right:stateForm,out:predicatedFinding,rightRequires:[is(slot(stateForm,"side"),"predicate")],
+    assign:{known:fromLeft("known"),source:fromLeft("source"),presence:literal(false)},selectedInputs:"both",realize:(_f,n,p)=>predication(p.value,n.value,false)}),
  deriveBinary({id:"finding.absent-state",left:predicatedFinding,right:stateForm,out:clinicalPredicate,
   leftRequires:[is(slot(predicatedFinding,"presence"),false)],rightRequires:[is(slot(stateForm,"side"),"after"),is(slot(stateForm,"absent"),true)],
   assign:{known:fromLeft("known"),variable:literal(false)},selectedInputs:"both",realize:(_f,n,p)=>absentFinding(p.value,n.value,false)}),
