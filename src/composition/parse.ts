@@ -1,6 +1,6 @@
 import type { CompositionSourceContext } from "./source-context";
 import { completedUtterance } from "./grammar/program/completion";
-import { recognize } from "./registry";
+import { recognize } from "./runtime-registry";
 import { projectProgram } from "./projection";
 
 export function parseComposition(context: CompositionSourceContext) {

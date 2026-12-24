@@ -70,6 +70,8 @@ export function auditCompositionBoundary(cwd) {
   const paths={publicFacade:witness(publicGraph,facade),facadeKernel:witness(faceGraph,generic)};
   if(!paths.publicFacade)violations.push({reason:'package public graph does not reach reconstruction facade'});
   if(!paths.facadeKernel)violations.push({reason:'reconstruction facade does not reach generic kernel'});
+  const authoringOnly=witness(publicGraph,'src/composition/registry.ts');
+  if(authoringOnly)violations.push({reason:'clinical entry imports the authoring registry',chain:authoringOnly});
   for(const old of retired){const chain=witness(publicGraph,old);if(chain)violations.push({reason:'public graph still reaches retired composition',chain});}
   for(const ref of missing)violations.push({reason:'unresolved local runtime dependency',ref});
   return {publicModules:publicGraph.size,kernelModules:coreGraph.size,paths,violations};
