@@ -1,3 +1,4 @@
+import {selectedProduct} from "../action/nominal-theme";
 import {boundedPort,deriveBinary,deriveUnary,fromLeft,fromRight,slot} from "../../bounded";
 import {is} from "../../kernel";
 import {markedMeasure,quantifiedNominal} from "../action/certified-ports";
@@ -13,8 +14,8 @@ const ordinary=is(slot(markedMeasure,"basis"),"ordinary");
 export const quantifiedProductRules=[
  deriveUnary({id:"quantity.complete-unqualified",input:markedMeasure,out:quantifiedNominal,assign:forward(fromLeft),selectedInputs:"left",realize:(_f,q)=>q.value}),
  deriveUnary({id:"material.appositive-form",input:measuredProductForm,out:complement,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"material.partitive-form",left:partitive,right:measuredProductForm,out:complement,assign:{},selectedInputs:"both",
-  realize:(_f,p,n)=>({...n.value,source:extent(p.value,n.value.source)})}),
+ ...[measuredProductForm,selectedProduct].map(form=>deriveBinary({id:form===measuredProductForm?"material.partitive-form":"material.partitive-medication-product",left:partitive,right:form,out:complement,assign:{},selectedInputs:"both",
+  realize:(_f,p,n)=>({...n.value,source:extent(p.value,n.value.source)})})),
  deriveBinary({id:"quantity.measures-form",left:markedMeasure,right:complement,out:quantifiedNominal,leftRequires:[ordinary],assign:forward(fromLeft),selectedInputs:"both",
   realize:(_f,q,n)=>({...q.value,productForm:n.value,source:extent(q.value.source,n.value.source)})}),
  deriveBinary({id:"quantity.form-with-measure",left:measuredProductForm,right:markedMeasure,out:quantifiedNominal,rightRequires:[ordinary],assign:forward(fromRight),selectedInputs:"both",
