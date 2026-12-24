@@ -2441,6 +2441,7 @@ function finalizeLongThaiComplex(
         independentTiming: temporalQualifiers
           ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
         clock: clockPart, asNeeded: deferredDirections?.frontedNeed ? undefined : asNeeded,
+        siteBeforeNeed: options?.sitePlacement !== "trailing",
         site: bothSites && sitePart ? `${sitePart} ${bothSites}` : sitePart,
         coversSingleEvent: richPrimaryCoversSingleEvent
       })

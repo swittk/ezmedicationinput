@@ -1528,9 +1528,13 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       }
     }
     const mixed = predicates && predicates.size !== reasons?.length ? predicates : undefined;
+    // The treatment Site belongs to the administration, not to the finding
+    // at the end of its indication. If the caller requests trailing Site
+    // placement the existing wording can still share the same real anatomy.
+    const siteBeforeNeed = roundTrip || options?.sitePlacement !== "trailing";
     const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, wordingLocale, undefined,
       (item, text) => {
-        const site = !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined;
+        const site = !siteBeforeNeed && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined;
         if (onset && !predicates?.has(item)) return realizeTriggeredPrnReasonEnglish(item, text, wordingLocale, site);
         const body = realizeGeneratedPrnReasonEnglish(item, predicates?.get(item) ?? text, wordingLocale, site);
         if (!body || !mixed) return body;
@@ -1571,10 +1575,6 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     appendLongAdministrationTiming(segments, timingParts);
     const technique = administrationTechniqueWording(clause.administrationTechnique);
     if (technique) segments.push(technique.continuation);
-    // A trailing spatial phrase after a finding describes that finding;
-    // print the independently selected application site before its PRN.
-    const siteBeforeNeed = roundTrip || options?.sitePlacement !== "trailing" && clause.site?.spatialRelation &&
-      getBodySiteRelationRealization(clause.site.spatialRelation.relationText, "en")?.strategy === "prefix";
     if (siteBeforeNeed && !siteWithDose && sitePart && asNeededPart) {
       segments.push(sitePart);
     }
@@ -1591,7 +1591,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
           route: routePart, frequencyWithoutEvent: frequencyPart,
           independentTiming: temporalQualifiers
             ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
-          clock: clockPart, asNeeded: deferredDirections?.frontedNeed ? undefined : asNeededPart, site: sitePart,
+          clock: clockPart, asNeeded: deferredDirections?.frontedNeed ? undefined : asNeededPart, site: sitePart, siteBeforeNeed,
           coversSingleEvent: richPrimaryCoversSingleEvent
         })
       : [];
