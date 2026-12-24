@@ -41,7 +41,7 @@ import {
 } from "./relation-terminology";
 
 import { codingSystemWithSnomedDefault } from "./snomed";
-import { adviceDefinitionSystem } from "./advice-coding";
+import { adviceDefinitionSystem, type DeclaredMethodManner } from "./advice-coding";
 
 /** Directed clinical Coding identity; presentation and Element annotations stay on their owner. */
 export function preservesAdviceCoding(selected: FhirCoding | undefined, actual: FhirCoding | undefined): boolean {
@@ -373,6 +373,7 @@ interface AdviceMatcherNormalizedTextSource {
 }
 
 type AdviceMatcherSource =
+  | { methodManner: DeclaredMethodManner }
   | AdviceMatcherAllOfSource
   | AdviceMatcherAnyOfSource
   | AdviceMatcherNotSource
@@ -797,6 +798,12 @@ function buildAdviceFrameMatcher(source: AdviceFrameMatcherSource): AdviceFrameM
 }
 
 function buildAdviceMatcher(source: AdviceMatcherSource): AdviceMatcher {
+  if ("methodManner" in source) {
+    const m = source.methodManner;
+    return { anyOf: [AdviceArgumentRole.Manner, AdviceArgumentRole.Free].map(role => ({ frame: {
+      predicateSemanticClasses: m.predicateSemanticClasses, argConcepts: [{ role, conceptIds: [m.concept] }]
+    } })) };
+  }
   if ("allOf" in source) {
     const allOf: AdviceMatcher[] = [];
     for (const item of source.allOf) {

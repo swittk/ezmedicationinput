@@ -1489,40 +1489,8 @@
         }
       ],
       "matcher": {
-        "anyOf": [
-          {
-            "frame": {
-              "predicateSemanticClasses": [
-                "administration",
-                "ingest"
-              ],
-              "argConcepts": [
-                {
-                  "conceptIds": [
-                    "slowly"
-                  ],
-                  "role": "free"
-                }
-              ]
-            }
-          },
-          {
-            "frame": {
-              "predicateSemanticClasses": [
-                "administration",
-                "ingest"
-              ],
-              "argConcepts": [
-                {
-                  "conceptIds": [
-                    "slowly"
-                  ],
-                  "role": "manner"
-                }
-              ]
-            }
-          }
-        ]
+        "methodManner": {"concept": "slowly", "predicateSemanticClasses": ["administration", "ingest"],
+          "localeAliases": {"th": ["ช้าๆ", "ช้า ๆ"]}}
       }
     },
     {

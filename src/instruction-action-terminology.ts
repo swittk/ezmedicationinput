@@ -1,3 +1,4 @@
+import { methodMannerConcepts } from "./advice-coding";
 import { CompactSurfaceTrie, DeclaredSurfacePostings, type DeclaredSurfaceRow } from "./declared-surface-postings";
 import type { LexToken } from "./lexer/token-types";
 import source from "./instruction-action-terminology.json";
@@ -581,7 +582,7 @@ function normalizeDefinition(sourceDefinition: ActionSource): MedicationInstruct
       secondaryConcepts: sourceDefinition.argumentParserConfig.secondaryConcepts ? [...sourceDefinition.argumentParserConfig.secondaryConcepts] : undefined
     } : undefined,
     realizerConfig: cloneMedicationInstructionActionRealizerConfig(sourceDefinition.realizerConfig),
-    methodBoundMannerConcepts: sourceDefinition.methodBoundMannerConcepts ? [...sourceDefinition.methodBoundMannerConcepts] : undefined,
+    methodBoundMannerConcepts: methodMannerConcepts(sourceDefinition.semanticClass, sourceDefinition.methodBoundMannerConcepts),
     continuationLicenses: cloneContinuationLicenses(sourceDefinition.continuationLicenses),
     continuationAfterRelations: sourceDefinition.continuationAfterRelations ? [...sourceDefinition.continuationAfterRelations] : undefined,
     administrationDurationIntroducers: sourceDefinition.administrationDurationIntroducers ? [...sourceDefinition.administrationDurationIntroducers] : undefined,
@@ -639,7 +640,7 @@ function normalizeCustomDefinition(
       secondaryConcepts: input.argumentParserConfig.secondaryConcepts ? [...input.argumentParserConfig.secondaryConcepts] : undefined
     } : undefined,
     realizerConfig: cloneMedicationInstructionActionRealizerConfig(input.realizerConfig),
-    methodBoundMannerConcepts: input.methodBoundMannerConcepts ? [...input.methodBoundMannerConcepts] : undefined,
+    methodBoundMannerConcepts: input.methodBoundMannerConcepts?.slice() ?? methodMannerConcepts(input.semanticClass),
     continuationLicenses: cloneContinuationLicenses(input.continuationLicenses),
     continuationAfterRelations: input.continuationAfterRelations ? [...input.continuationAfterRelations] : undefined,
     administrationDurationIntroducers: input.administrationDurationIntroducers ? [...input.administrationDurationIntroducers] : undefined,

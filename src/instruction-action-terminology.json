@@ -1458,7 +1458,7 @@
     },
     {
       "code": "apply",
-      "methodBoundMannerConcepts": ["thin-application-manner", "thick-application-manner"],
+      "methodBoundMannerConcepts": ["thin-application-manner", "thick-application-manner", "gently"],
       "semanticClass": "administration",
       "display": "Apply",
       "i18n": {
@@ -1501,6 +1501,7 @@
     },
     {
       "code": "use",
+      "methodBoundMannerConcepts": ["gently"],
       "coding": {"system": "http://snomed.info/sct", "code": "419385000", "display": "Use"},
       "semanticClass": "administration",
       "display": "Use",

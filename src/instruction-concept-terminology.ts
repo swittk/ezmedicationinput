@@ -1,3 +1,4 @@
+import { adviceMethodMannerNouns } from "./advice-coding";
 import { objectValues } from "./utils/object";
 import { DeclaredSurfacePostings, DeclaredWordSuffix, type DeclaredSurfaceRow } from "./declared-surface-postings";
 import { getPrimitiveTranslation } from "./fhir-translations";
@@ -196,7 +197,7 @@ interface ConceptSource {
 }
 
 const CLINICAL_CONTACTS = new Set<string>();
-const DEFAULT_CONCEPTS = (source.concepts as ConceptSource[]).map(normalizeDefinition);
+const DEFAULT_CONCEPTS = (source.concepts as ConceptSource[]).map(normalizeDefinition).concat(adviceMethodMannerNouns);
 
 /** Only a registered recipient with the corresponding Coding disambiguates
  * communication from physical contact with a material or device. */

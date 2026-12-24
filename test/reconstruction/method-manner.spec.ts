@@ -13,6 +13,7 @@ it.each([
  ["Apply 1 g thinly to the wound once daily.","420162004",7],
  ["Apply a thin film around the wound, not into the wound, once daily.","420162004","missing-dose"],
  ["Spread a thick layer on the skin.","246703001","missing-dose"],
+ ["Apply gently to the skin once daily.","418449005","missing-dose"],
  ["Swallow 1 capsule whole at bedtime.","whole",7],
  ["Swallow whole.","whole","missing-dose"]
 ] as const)("retains the original method and its bound manner without a second medication: %s",(source,code,n)=>{
@@ -62,4 +63,37 @@ it("keeps a truly measured sibling independent of the selected procedural site a
   expect(care.args.some(a=>a.role==="manner"&&a.coding?.code==="418449005"),label).toBe(true);
   expect(rows.flatMap(x=>x.amounts??[]).map(a=>a.quantity.value),label).toEqual([2]);expect(supply(w),label).toBe(14);
  });
+});
+
+it.each([
+ ["Swallow slowly with water at 10:00. Take 1 tablet at noon.",false,true,7],
+ ["Swallow with water slowly at 10:00.",false,true,0],
+ ["Do not swallow slowly at 08:00.",true,false,0],
+ ["กลืนช้าๆ พร้อมน้ำ เวลา 10:00.",false,true,0]
+] as const)("binds a registered style to its own real instruction, apart from a medication or its independent clock: %s",(s,negative,water,units)=>{
+ all(s,(w,label)=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(st=>st.administrations);
+  const instruction=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(f=>f.predicate.lemma==="swallow");
+  expect(instruction,label).toBeDefined();expect(instruction?.polarity==="negate",label).toBe(negative);
+  expect(instruction?.args.find(x=>x.role==="manner")?.coding?.code,label).toBe("419443000");
+  expect(instruction?.args.some(x=>x.role==="theme"||x.role==="object"||x.role==="amount"),label).toBe(false);
+  expect(instruction?.args.find(x=>x.role==="time")?.normalized,label).toBe(negative?"08:00:00":"10:00:00");
+  expect(instruction?.args.some(x=>x.role==="substance"&&x.relation==="with"&&x.coding?.code==="11713004"),label).toBe(water);
+  expect(rows.flatMap(x=>x.amounts??[]).map(a=>a.quantity.value),label).toEqual(units?[1]:[]);
+  expect(supply(w),label).toBe(units);
+ });
+});
+it("does not classify the manner as a product or transfer it from another predicate",()=>{
+ all("Swallow 1 tablet slowly with water at 10:00.",(w,l)=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(st=>st.administrations),a=rows.find(r=>r.amounts?.length)!;
+  expect(rows.flatMap(r=>r.amounts??[]).map(x=>x.quantity.value),l).toEqual([1]);expect(supply(w),l).toBe(7);
+  const i=a.syntax?.instructionGraph?.actions?.find(f=>f.predicate.lemma==="swallow");
+  expect(i?.args.find(x=>x.role==="manner")?.coding?.code,l).toBe("419443000");
+  expect(i?.args.find(x=>x.role==="substance")?.coding?.code,l).toBe("11713004");
+ });
+ for(const s of ["Drive slowly.","Inspect slowly."]){const m=chart(s).best(completedUtterance)?.value.members;
+  expect(m?.some(x=>x.selectedAction?.manner),s).toBeFalsy();}
+ const c=parseSig("Swallow slowly.",{instructionConceptMap:{slowly:{code:"different-predicate",role:AdviceArgumentRole.Condition,display:"observed state"}}});
+ expect(c.meta.canonical.course?.stages.flatMap(st=>st.administrations).flatMap(a=>a.syntax?.instructionGraph?.actions??[])
+  .some(f=>f.args.some(x=>x.role==="manner"&&x.coding?.code==="419443000"))).toBe(false);
 });
