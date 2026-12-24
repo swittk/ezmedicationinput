@@ -1,7 +1,7 @@
 import {expect,it} from "vitest";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {families} from "../../src/composition/registry";
-import {checkBoundedGrammar,boundedPort,deriveBinary,fromLeft,fromRight} from "../../src/composition/bounded";
+import {checkBoundedGrammar,boundedPort,deriveBinary,fromLeft} from "../../src/composition/bounded";
 import {recipientSourceEnvelope} from "../reconstruction/recipient-source-envelope";
 import {ownerOccurrence,negativeLicense,type NegativeLicense} from "../../src/composition/grammar/action/certified-ports";
 import type {ClinicalAction} from "../../src/composition/grammar/action/terms";
@@ -12,11 +12,11 @@ import {tokenize} from "../../src/parser";
 import type {ParseOptions} from "../../src/types";
 import type {Port} from "../../src/composition/kernel";
 import type {GrammarFamily} from "../../src/composition/family";
-type Owner={owner:object;negative:NegativeLicense;qualified:boolean};
+type Receiver={negative:NegativeLicense;qualified:boolean;singularImmediate:boolean};
 function actual(fs:readonly GrammarFamily[]){
  const g={lexicalPorts:fs.flatMap(f=>f.lexicalPorts),phraseRules:fs.flatMap(f=>f.phraseRules)};
  const r=g.phraseRules.find(r=>r.id==="product.fill-open-recipient");if(r?.kind!=="binary")throw Error("No product recipient");
- return {g,port:r.right as Port<Owner,ClinicalAction>};
+ return {g,port:r.right as Port<Receiver,ClinicalAction>};
 }
 function install(fs:readonly GrammarFamily[]){
  const {g,port}=actual(fs);return {g,port,engine:compileBoundedGrammar(g)};
@@ -52,10 +52,13 @@ it("recomputes true incidence when a registered clinical head exceeds the old st
  const configured=measure(fs,opts,"Mix 1 sachet then "+alias+" by mouth");
  expect(configured.widest).toBeGreaterThan(stock.width);expect(configured.width).toBeGreaterThanOrEqual(configured.widest);
 });
-it("will not certify an opposite-end original owner as a local medication head, even when polarity comes from the right head",()=>{
- const {g,port}=actual(families),far=boundedPort<Pick<Owner,"owner"|"negative">,ClinicalAction>("audit.far-unrestricted-owner",{owner:ownerOccurrence,negative:negativeLicense},{lexical:"span"});
+it("will not certify an opposite-end original owner as a local medication head, even when the original receiving valence remains unchanged",()=>{
+ const {g,port}=actual(families),far=boundedPort<{owner:object;negative:NegativeLicense},ClinicalAction>("audit.far-unrestricted-owner",{owner:ownerOccurrence,negative:negativeLicense},{lexical:"span"});
+ // The selected result returns the distant original head, while the live
+ // receiving valence is copied intact. There is no live owner field on this
+ // port: it belongs to the selected Action, not to a fabricated chart slot.
  const mix=deriveBinary({id:"audit.forged-receiver-endpoint",left:port,right:far,out:port,
-    ...{selectedInputs:"right" as const},assign:{owner:fromRight("owner"),negative:fromLeft("negative"),qualified:fromLeft("qualified")},realize:(_f,_orig,distant)=>distant.value});
+    ...{selectedInputs:"right" as const},assign:{negative:fromLeft("negative"),qualified:fromLeft("qualified"),singularImmediate:fromLeft("singularImmediate")},realize:(_f,_orig,distant)=>distant.value});
  const bad={lexicalPorts:[...g.lexicalPorts,far],phraseRules:[...g.phraseRules,mix]};
  const proof=checkBoundedGrammar(bad);
  expect(proof.rows.find(r=>r.id==="product.fill-open-recipient")?.rightBucket).toBe("unbounded");
