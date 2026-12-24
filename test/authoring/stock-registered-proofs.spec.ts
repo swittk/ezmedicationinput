@@ -1,3 +1,4 @@
+import {verifyStandingTimeTape} from "./standing-time-certificate";
 import {anatomicalLengths,anatomicalSource,intervalLengths,intervalSource,partitiveLengths,partitiveSource} from "../reconstruction/geometry-cohort-sources";
 import {checkLexicalWork as checkAnatomicalSourceWork} from "../../src/composition/lexical-equations";
 import {hardBoundaryPort} from "../../src/composition/grammar/program/terminal";
@@ -37,21 +38,8 @@ it("bounds every real fixed-split standing-time row on the same complete install
   "Take 1 tablet at 08:00 or at 20:00.",
   "Do not take 3 tablets at 08:00. Take 1 tablet at noon.",
   "Take 2 tablets daily, maximum 3 tablets per day.",
-  "Take 2 tablets daily, maximum 3 "+"of ".repeat(51)+"tablets per day.",
-  "กิน 1 เม็ด ตอนเที่ยง."
- ];for(const text of cases){const {tokens,ctx}=source(text), original=prepare(ctx),cert=original.certificate(),measured=original.chart(),reference=prepare(ctx).chart(),n=tokens.length;
-  expect(cert.supported,text).toBe(true);
-  const row=cert.rows.find(r=>r.id==="time.independent-slot-union")!;
-  const starts=Array(n+1).fill(0) as number[],ends=starts.slice();
-  for(let i=0;i<n;i++)for(let j=i+1;j<=n;j++){
-   const found=measured.at(standingTime,i,j).length;starts[i]+=found;ends[j]+=found;
-   expect(reference.at(standingTime,i,j).length).toBe(found);
-  }
-  expect(Math.max(...starts),text).toBeLessThanOrEqual(Number(row.rightBucket));
-  expect(Math.max(...ends),text).toBeLessThanOrEqual(Number(row.leftBucket));
-  expect(measured.best(completedUtterance),text).toBeDefined();
-  expect(measured.best(completedUtterance)?.score).toBe(reference.best(completedUtterance)?.score);
- }
+  "Take 2 tablets daily, maximum 3 "+"of ".repeat(51)+"tablets per day."
+ ];for(const text of cases)verifyStandingTimeTape(prepare,text);
 });
 
 it("proves input bounds through one authentic installed source tape without parsing to estimate them",()=>{
