@@ -122,3 +122,37 @@ it("does not feed a prepared product into a local operating instruction on the s
  const raw=importCanonicalCourse(parseSig("Mix 1 sachet then testdose at noon",opts).fhirNext);
  expect(raw.stages.flatMap(s=>s.administrations).flatMap(r=>r.amounts??[]).map(a=>[a.quantity?.value,a.quantity?.unit])).toEqual([[1,"sachet"]]);
 });
+
+// An abbreviated ocular Site and "once daily" are real rival readings.
+// The unit *selected on the source portion*, not the recipient's empty
+// quantity slot or a later diluent, retains its ordinary eligibility.
+it.each([
+ ["Mix 1 tablet then give OD at noon","tab",false,{}],
+ ["Mix 1 zunit then give OD at noon","tab",false,{unitMap:{zunit:"tab"}}],
+ ["Mix 1 drop then instill OD at noon","drop",true,{}],
+ ["Mix 1 zunit then instill OD at noon","drop",true,{unitMap:{zunit:"drop"}}],
+ ["Measure 1 tablet then mix with water and give OD at noon","tab",false,{}],
+] as const)("checks the transferred unit against its own recipient’s ocular abbreviation: %s",(text,unit,eye,options)=>{
+ checks(text,options,w=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations);
+  const rx=rows.filter(r=>r.amounts?.length);expect(rx).toHaveLength(1);
+  expect(rx[0].amounts!.map(a=>[a.quantity.value,a.quantity.unit])).toEqual([[1,unit]]);
+  if(eye){
+   expect(rx[0].target?.coding?.some(c=>c.code==="1290032005")).toBe(true);
+   expect(rx[0].route?.coding?.some(c=>c.code==="54485002")).toBe(true);
+  }else{
+   expect(rx[0].target).toBeUndefined();expect(rx[0].route).toBeUndefined();
+   expect(rx[0].schedule?.recurrence).toMatchObject({frequency:1,period:1,periodUnit:"d"});
+  }
+  expect(nextDueDoses(w,{...env,limit:2}).map(t=>t.slice(11,16))).toEqual(["12:00","12:00"]);
+  expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(2);
+ });
+});
+it("does not pass ocular eligibility across a separately measured medication",()=>{
+ checks("Mix 1 tablet then give OD at noon. Take 2 tablets at 08:00.",{},w=>{
+  const rx=importCanonicalCourse(w).stages.flatMap(x=>x.administrations).filter(r=>r.amounts?.length);
+  expect(rx.map(r=>[r.amounts![0].quantity.value,r.route?.coding?.[0]?.code,r.target?.coding?.[0]?.code])).toEqual([[1,undefined,undefined],[2,"26643006",undefined]]);
+  expect(nextDueDoses(w,{...env,limit:4}).map(t=>t.slice(11,16))).toEqual(["08:00","12:00","08:00","12:00"]);
+  expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(6);
+ });
+});

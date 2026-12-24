@@ -1,11 +1,11 @@
 import {withProcedureArguments} from "../procedure/local-time";
 import {TimeSlot,selectedLocalTimeArgument,timeSlots,type TimeValue} from "../temporal/values";
-import {boundedPort,deriveBinary,deriveUnary,literal,slot} from "../../bounded";
+import {boundedPort,deriveBinary,deriveUnary,fromLeft,literal,slot} from "../../bounded";
 import {is,isOneOf,type Port} from "../../kernel";
 import {AdviceArgumentRole,AdviceRelation,type TextRange} from "../../../types";
 import {type ControlMarker} from "../../domain";
 import type {ClinicalAction} from "../action/terms";
-import {actionSlots} from "../action/certified-ports";
+import {actionSlots,flag} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
 import {connectivePort} from "../program/markers";
 import {punctuationPort} from "../program/terminal";
@@ -15,16 +15,16 @@ export interface Processed {action:ClinicalAction;step?:Step;portionCadence?:Tim
 /** Original governed companions refine a prepared material. Only an unmeasured
  * affirmative material-changing action may carry the same portion forward;
  * a second amount, patient, object, negator or alternative is not this step. */
-export function processSteps(product:Port<{committedDestination:boolean},Processed>){
+export function processSteps(product:Port<{committedDestination:boolean;ocularPermit:boolean},Processed>){
  const step=boundedPort<{},ClinicalAction>("product.unmeasured-manipulation",{}),edge=boundedPort<{},Step>("product.marked-manipulation",{});
- const local=boundedPort<{},Processed>("product.locally-scoped-portion",{});
+ const local=boundedPort<{ocularPermit:boolean},Processed>("product.locally-scoped-portion",{ocularPermit:flag});
  return [
-  deriveUnary({id:"product.local-material-for-transformation",input:product,out:local,requires:[is(slot(product,"committedDestination"),false)],fromRegion:clinicalSourceRegion.prefix,assign:{},selectedInputs:"left",realize:(_f,p)=>p.value}),
+  deriveUnary({id:"product.local-material-for-transformation",input:product,out:local,requires:[is(slot(product,"committedDestination"),false)],fromRegion:clinicalSourceRegion.prefix,assign:{ocularPermit:fromLeft("ocularPermit")},selectedInputs:"left",realize:(_f,p)=>p.value}),
   deriveUnary({id:"product.material-transformation",input:actionSlots,out:step,requires:[is(slot(actionSlots,"productSlot"),"transform"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"selectedSite"),false),is(slot(actionSlots,"material"),"accompaniment"),is(slot(actionSlots,"medicationTheme"),"empty")],assign:{},selectedInputs:"left",realize:(_f,s)=>s.value}),
   deriveUnary({id:"product.immediate-manipulation",input:step,out:edge,assign:{},selectedInputs:"left",realize:(_f,s)=>({action:s.value})}),
   deriveBinary({id:"product.linked-manipulation",left:connectivePort,right:step,out:edge,leftRequires:[isOneOf(slot(connectivePort,"kind"),"and","then")],assign:{},selectedInputs:"both",realize:(_f,l,s)=>({link:l.value,action:s.value})}),
   deriveBinary({id:"product.punctuated-manipulation",left:punctuationPort,right:step,out:edge,leftRequires:[isOneOf(slot(punctuationPort,"kind"),"comma","semicolon")],assign:{},selectedInputs:"both",realize:(_f,l,s)=>({action:s.value,gap:{start:l.value.sourceStart,end:l.value.sourceEnd}})}),
-  deriveBinary({id:"product.modify-prepared-material",left:local,right:edge,out:product,assign:{committedDestination:literal(false)},selectedInputs:"both",realize:(_f,p,s)=>({...p.value,step:{...s.value,previous:p.value.step}})})
+  deriveBinary({id:"product.modify-prepared-material",left:local,right:edge,out:product,assign:{committedDestination:literal(false),ocularPermit:fromLeft("ocularPermit")},selectedInputs:"both",realize:(_f,p,s)=>({...p.value,step:{...s.value,previous:p.value.step}})})
  ];
 }
 /** A preparation's selected Time remains an argument of that very action,
