@@ -1,3 +1,4 @@
+import {shareFinalCourse} from "./course-extent";
 import {localizedFamily} from "../../family";
 import {requiresComplement} from "../../kernel";
 import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,fromLeft,fromRight,literal,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
@@ -63,7 +64,7 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
   // drug amount. An additive medication list cannot promote it or donate a dose.
   deriveBinary({id:"coordinate.care-alternative-recipient",left:marked,right:operand,out:joined,...scope,leftRequires:[is(slot(marked,"alternative"),true)],rightRequires:[is(slot(operand,"allMeasured"),false)],
    assign:{needsChoice:inherited,allMeasured:literal(false)},selectedInputs:"both",realize:groupMeaning}),
-  deriveUnary({id:"coordinate.discharge",input:joined,out:positiveLocalTerm,...scope,requires:[is(slot(joined,"needsChoice"),false),is(slot(joined,"allMeasured"),true)],assign:{tail:literal("group")},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)}),
+  deriveUnary({id:"coordinate.discharge",input:joined,out:positiveLocalTerm,...scope,requires:[is(slot(joined,"needsChoice"),false),is(slot(joined,"allMeasured"),true)],assign:{tail:literal("group")},selectedInputs:"left",realize:(_f,g)=>shareFinalCourse(g.value,materialize(g.value))}),
   deriveUnary({id:"coordinate.discharge-care-choice",input:joined,out:completeCourse,...scope,requires:[is(slot(joined,"needsChoice"),false),is(slot(joined,"allMeasured"),false)],assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)})
  ]};}
 export const certifiedCoordinationGrammar=localizedFamily(installedCoordination,{byLocale:true,catalogKeys:["i18n"],using:installedCoordination});

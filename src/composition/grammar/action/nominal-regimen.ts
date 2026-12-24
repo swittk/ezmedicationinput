@@ -1,3 +1,4 @@
+import {bindBareCourse} from "../temporal/bare-course";
 import {selectedFormUnit} from "../quantity/unit";
 import {anatomicalPhrase} from "../anatomy/certified-nominal";
 import {SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR} from "../../../hpsg/lexical-classes";
@@ -73,6 +74,9 @@ export const nominalRegimens=[
   assign:{...first(fromLeft,fromRight),fringe:fromRight("sourceClosed")},selectedInputs:"both",realize:(_f,n,t)=>({...n.value,time:t.value})}),
  deriveBinary({id:"action.fronted-prescription-nominal-time",left:preposedTime,right:nominal,out:nominal,rightRequires:[emptyTime],
   assign:first(fromRight,fromLeft),selectedInputs:"both",realize:(_f,t,n)=>({...n.value,time:t.value})}),
+ bindBareCourse({id:"bound.unmarked-prescription-nominal",port:nominal,
+  eligible:[is(slot(nominal,"timeAuthority"),"open-action"),is(slot(nominal,"course"),false)],
+  assign:{...forward(fromLeft),course:literal(true),singularImmediate:literal(false),fringe:literal(false)},time:n=>n.time,bind:(n,t)=>({...n,time:t})}),
  refineExposedTime({id:"time.refine-exposed-nominal",port:nominal,eligible:[is(slot(nominal,"timeAuthority"),"open-action"),is(slot(nominal,"fringe"),true)],
   filled:roles=>({...forward(fromLeft),...roles,singularImmediate:literal(false),fringe:literal(false)}),
   original:n=>n.time!,joined:(n,t)=>({...n,time:t})}),
