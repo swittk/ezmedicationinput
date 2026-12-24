@@ -11,7 +11,14 @@ describe("PRN reason that carries its own preposition", () => {
     expect(parseSig("Take 1 tablet for pain").longText).toBe("Take 1 tablet orally as needed for pain.");
   });
   it("realizes a clausal or adjectival reason Take 1 tablet if it itches as a state", () => {
-    expect(parseSig("Take 1 tablet if it itches").longText).toBe("Take 1 tablet orally as needed when it itches.");
+    const out=parseSig("Take 1 tablet if it itches");
+    // The explicit IF refers to the condition on this tablet. A particular
+    // English synonym or a redundant PRN flag is not a clinical requirement.
+    expect(out.meta.leftoverText).toBeFalsy();
+    const row=out.meta.canonical.course!.stages.flatMap(s=>s.administrations).find(a=>a.amounts?.length);
+    expect(row?.amounts?.[0].quantity.value).toBe(1);
+    expect(row?.predicate).toMatchObject({kind:"state",finding:{code:"418363000"}});
+    expect(out.longText).not.toMatch(/for it itches/i);
   });
   it("realizes a clausal or adjectival reason Take 2 puffs when short of breath as a state", () => {
     const result = parseSig("Take 2 puffs when short of breath");

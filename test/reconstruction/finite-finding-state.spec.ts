@@ -78,3 +78,29 @@ it("a genuine degree modifies its own original finding without coding the whole 
  }
  expect(parseSig("If severe blorz, take 1 tablet.").meta.canonical.course!.stages.flatMap(s=>s.administrations).some(r=>r.amounts?.length)).toBe(false);
 });
+
+
+it("a finite finding clause owns the IF, never a second independent tablet or a diagnosis inferred from an arbitrary verb",()=>{
+ const day={...base,durationValue:2},wires=(p:ReturnType<typeof parseSig>)=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)].map(w=>structuredClone(w));
+ for(const [clause,code] of [["it itches","418363000"],["it aches","22253000"],["it burns","90673000"]]){
+  const raw=parseSig("Take 1 tablet at noon if "+clause+". Take 2 tablets at 08:00.");
+  expect(raw.meta.leftoverText).toBeFalsy();
+  for(const w of wires(raw))for(const x of [w,...(["en","th"] as const).flatMap(locale=>wires(parseSig(formatSig(w,"long",{locale,realizationMode:"normalized"}),{locale})))]){
+   const rows=importCanonicalCourse(x).stages.flatMap(s=>s.administrations).filter(r=>r.amounts?.length);
+   expect(rows.map(r=>r.amounts![0].quantity.value)).toEqual([1,2]);expect(rows[0].predicate).toMatchObject({kind:"state",finding:{code}});
+   expect(rows[0].asNeeded).not.toBe(true);expect(rows[1].predicate).toBeUndefined();
+   for(const [present,total] of [[true,6],[false,4]] as const)expect(calculateTotalUnits({...day,dosage:x,evaluateCondition:p=>{
+    expect(p).toMatchObject({kind:"state",finding:{code}});return present;
+   }}).totalUnits).toBe(total);
+  }
+ }
+ for(const s of ["If it fever, take 1 tablet.","If it blorzes, take 1 tablet."])expect(parseSig(s).meta.canonical.course!.stages.flatMap(s=>s.administrations).some(r=>r.amounts?.length)).toBe(false);
+ expect(parseSig("May cause it itches.").meta.leftoverText).toBeTruthy();
+});
+
+it("custom finite propositions are governed by their original terminology registration, not a stock homograph",()=>{
+ const changed={symptomMap:{itching:{coding:{system:"urn:clinic",code:"itch-alt"},text:"clinic itch",finiteClauses:{en:["it tingles"]}}}};
+ const check=(text:string)=>parseSig(text,changed).meta.canonical.course!.stages.flatMap(s=>s.administrations).find(r=>r.predicate)?.predicate;
+ expect(check("If it tingles, take 1 tablet.")).toMatchObject({kind:"state",finding:{system:"urn:clinic",code:"itch-alt"}});
+ expect(check("If it itches, take 1 tablet.")).toBeUndefined();
+});

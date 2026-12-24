@@ -18,6 +18,7 @@
           "display": "Pain"
         },
         "text": "Pain",
+        "finiteClauses": { "en": ["it hurts", "it aches"] },
         "aliases": [
           "เจ็บ",
           "ปวด"
@@ -581,6 +582,7 @@
           }
         },
         "text": "Itching",
+        "finiteClauses": { "en": ["it itches"] },
         "aliases": [
           "คัน"
         ],
@@ -972,6 +974,7 @@
           "display": "Burning sensation"
         },
         "text": "Burning sensation",
+        "finiteClauses": { "en": ["it burns"] },
         "aliases": [
           "แสบร้อน",
           "แสบ"

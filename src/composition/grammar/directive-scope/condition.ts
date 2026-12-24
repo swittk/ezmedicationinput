@@ -12,7 +12,7 @@ import {clinicalFindingPort,predicatedFinding,clinicalPredicate,findingLayout,ty
 import {literalSpelling} from "../../lexical-spelling";
 import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionAtomLexeme } from "../../../medication-condition";
-import { selectedSymptomDefinition, symptomVocabularySurfaces } from "../../../symptom-terminology";
+import { selectedSymptomDefinition, symptomVocabularySurfaces, symptomClauseSurfaces } from "../../../symptom-terminology";
 import {coordinatedPredicates} from "../finding/coordination";
 import {registeredGuardHeads} from "./guard-source";
 
@@ -26,12 +26,13 @@ import {sourceOccurrence} from "../../original-source";
 export interface Lead { readonly relation: AdviceRelation; readonly range: TextRange; readonly restrictive?: true }
 export interface LeadFacet {readonly restrictive:boolean;readonly relation:AdviceRelation.If|AdviceRelation.Unless}
 export interface GuardFacet extends Pick<LeadFacet,"relation">,Pick<FindingFacet,"known"> {}
+type LexicalFindingFacet=FindingFacet&{finite:boolean};
 const relation=oneOf(AdviceRelation.If,AdviceRelation.Unless),{known,source}=findingLayout;
 export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>("directive-scope.guard",{relation,known});
 /** The live result contains only a finite relation/state class and the
  * authenticated original predicate occurrence. Code, wording, span and
  * observation payload can be recovered only from the selected daughters. */
-function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<FindingFacet,Finding>>,consequentPort:ReturnType<typeof registeredGuardHeads>["consequentPort"]) {return [
+function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<LexicalFindingFacet,Finding>>,consequentPort:ReturnType<typeof registeredGuardHeads>["consequentPort"]) {return [
   // A genuine conditional governor with an unclassified complement remains
   // attached to its original administration but never licenses a predicate.
   deriveBinary({id:"directive-scope.unresolved-conditional-wording",left:conditionLeadPort,right:unclassifiedWords,out:unresolvedWording,
@@ -40,10 +41,14 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
   deriveBinary({id:"indication.observed-condition",left:conditionLeadPort,right:observedFinding,out:measuredConditional,
     leftRequires:[is(slot(conditionLeadPort,"relation"),AdviceRelation.If),is(slot(conditionLeadPort,"restrictive"),false)],
     assign:{},selectedInputs:"both",realize:(_f,l,r)=>({range:{start:l.value.range.start,end:r.value.range.end},conditional:true as const,finding:r.value})}),
-  deriveUnary({id:"finding.original",selectedInputs:"left",input:findingPort,out:clinicalFindingPort,assign:{known:fromLeft("known"),source:fromLeft("source")},realize:(_f,n)=>n.value}),
+  deriveUnary({id:"finding.original",selectedInputs:"left",input:findingPort,out:clinicalFindingPort,requires:[is(slot(findingPort,"finite"),false)],assign:{known:fromLeft("known"),source:fromLeft("source")},realize:(_f,n)=>n.value}),
+  // A selected finite subject+verb is already a proposition, not a
+  // nominal argument of Cause, a determiner, or an executable medicine.
+  deriveUnary({id:"finding.lexical-proposition",input:findingPort,out:clinicalPredicate,requires:[is(slot(findingPort,"finite"),true)],
+    assign:{variable:literal(false),known:fromLeft("known")},selectedInputs:"left",realize:(_f,n)=>({input:n.value.input,argument:n.value.argument,condition:n.value.state,text:n.value.argument.text,range:n.value.range})}),
   // The article closes the original nominal only; it does not assert that
   // the patient has the finding or introduce a second indication.
-  deriveBinary({id:"finding.determined-nominal",left:nominalDeterminer,right:findingPort,out:clinicalFindingPort,
+  deriveBinary({id:"finding.determined-nominal",left:nominalDeterminer,right:findingPort,out:clinicalFindingPort,rightRequires:[is(slot(findingPort,"finite"),false)],
     leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{known:fromRight("known"),source:fromRight("source")},selectedInputs:"both",
     realize:(_f,det,n)=>{const v=n.value,range={start:det.value.range.start,end:v.range.end},text=v.input.slice(range.start,range.end);
      return {...v,range,argument:{...v.argument,span:range,text},state:v.state&&{...v.state,text}};}}),
@@ -60,7 +65,7 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
   requiresComplement(conditionLeadPort);requiresComplement(consequentPort);
   const keys=new Set(symptomVocabularySurfaces());
   for(const map of [catalog?.symptomMap,catalog?.prnReasonMap])if(map)for(const key of symptomVocabularySurfaces(map))keys.add(key);
-  type Entry={tokens:string[];surface:string;definition:SymptomDefinition;known:boolean;state?:Extract<MedicationCondition,{kind:"state"}>};
+  type Entry={tokens:string[];surface:string;definition:SymptomDefinition;finite:boolean;known:boolean;state?:Extract<MedicationCondition,{kind:"state"}>};
   const entries:Entry[]=[];
   for(const key of keys){
     const tokens=lexVocabulary(key).map(t=>t.lower);
@@ -72,16 +77,23 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
     // Only the original stock dictionary declares its canonical name English.
     // Do not treat a configured term or arbitrary Coding.display as an English label.
     const wording=match?.stock&&definition.text?{en:definition.text,...definition.i18n}:definition.i18n;
-    entries.push({tokens,surface:key,definition:{...definition,i18n:wording},known:!!state,state});
+    entries.push({tokens,surface:key,finite:false,definition:{...definition,i18n:wording},known:!!state,state});
+  }
+  for(const {surface,locale,definition,base,stock} of symptomClauseSurfaces(catalog?.symptomMap,catalog?.prnReasonMap)){
+    const tokens=lexVocabulary(surface,{locale}).map(t=>t.lower);if(!tokens.length)continue;
+    const expr=medicationConditionAtomLexeme(base,language).expression;
+    const state=expr?.kind==="predicate"&&expr.value.kind==="state"?expr.value:undefined;
+    const labels={...(stock&&definition.text?{en:definition.text}:{}),...definition.i18n,[locale]:surface};
+    entries.push({tokens,surface,finite:true,definition:{...definition,i18n:labels},known:!!state,state});
   }
   const vocabulary=lexicalVocabulary<(typeof entries)[number],LexToken>(entries,s=>s.tokens,tokenText<LexToken>("lower"));
-  const findingPort=boundedPort<FindingFacet,Finding>("directive-scope.registered-finding",{known,source},
-    declaredLexical<typeof vocabulary,FindingFacet,ReturnType<typeof sourceOccurrence>,Finding>(vocabulary,
-      {known:lexRead("row","known"),source:lexRead("source")},{realize:({match,source:evidence})=>{
+  const findingPort=boundedPort<LexicalFindingFacet,Finding>("directive-scope.registered-finding",{known,source,finite:oneOf(false,true)},
+    declaredLexical<typeof vocabulary,LexicalFindingFacet,ReturnType<typeof sourceOccurrence>,Finding>(vocabulary,
+      {known:lexRead("row","known"),finite:lexRead("row","finite"),source:lexRead("source")},{realize:({match,source:evidence})=>{
       const {text,range}=evidence,{state,definition}=match.row;
       const argument:AdviceArgument={role:AdviceArgumentRole.Condition,text,span:range,
         ...(definition.coding?{coding:definition.coding}:{}),...(definition.i18n?{i18n:definition.i18n}:{})};
-      return {argument,range,origin:evidence,lemma:definition.text?.toLowerCase()??definition.coding?.display?.toLowerCase(),input:evidence.input,normalized:match.row.surface,state:state&&{...state,text,
+      return {argument,range,origin:evidence,lemma:definition.text?.toLowerCase()??definition.coding?.display?.toLowerCase(),input:evidence.input,normalized:match.row.surface,state:state&&{...state,text,...(match.row.finite?{wording:argument}:{}),
         ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}};
     }},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
   const finite=finiteFindingGrammar(language,catalog?.locale??"en");

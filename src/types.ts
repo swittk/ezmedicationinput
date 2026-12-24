@@ -1138,6 +1138,9 @@ export interface CodeableConceptDefinition {
 }
 
 export interface SymptomDefinition extends CodeableConceptDefinition {
+  /** Complete declared verbal propositions naming this finding, not nouns
+   * licensed as a drug, object or site. No anatomical referent is inferred. */
+  finiteClauses?: Readonly<Record<string, readonly string[]>>;
   /** Locale-specific surface proposition used after a conditional such as Thai `เมื่อ`. */
   conditionI18n?: Record<string, string>;
 }

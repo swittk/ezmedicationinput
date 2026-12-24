@@ -18,11 +18,14 @@ function cloneCoding(coding: FhirCoding | undefined): FhirCoding | undefined {
 }
 
 function cloneDefinition(definition: SymptomDefinition): SymptomDefinition {
+  let clauses:Record<string,readonly string[]>|undefined;
+  if(definition.finiteClauses){clauses={};for(const locale of Object.keys(definition.finiteClauses))clauses[locale]=[...definition.finiteClauses[locale]];}
   return {
     coding: cloneCoding(definition.coding),
     text: definition.text,
     aliases: definition.aliases ? [...definition.aliases] : undefined,
     i18n: definition.i18n ? { ...definition.i18n } : undefined,
+    ...(clauses?{finiteClauses:clauses}:{}),
     conditionI18n: definition.conditionI18n ? { ...definition.conditionI18n } : undefined
   };
 }
@@ -87,6 +90,28 @@ function findingPostings(catalog: SymptomCatalog): SymptomPostings {
  * keys (including localized aliases), not an independently maintained list. */
 export function symptomVocabularySurfaces(map?: SymptomCatalog): readonly string[] {
   return map ? Array.from(findingPostings(map).exact.keys()) : Object.keys(DEFAULT_SYMPTOM_DEFINITIONS);
+}
+
+/** Finite propositions and bare nominal aliases use the same original
+ * terminology precedence, but only the former are full clauses. */
+export function* symptomClauseSurfaces(...maps:Array<SymptomCatalog|undefined>){
+ const seen=new Set<string>();
+ function* clauses(base:string,original:SymptomDefinition,stock:boolean){
+  if(!original.finiteClauses)return;
+  for(const locale of Object.keys(original.finiteClauses))for(const surface of original.finiteClauses[locale]){
+   const key=normalizeSymptomKey(surface);
+   if(!key||seen.has(key))continue;
+   // An exact caller term or override of the original nominal is
+   // authoritative; it cannot silently inherit another finding's verb.
+   const prior=maps.find(m=>!!m&&findingPostings(m).exact.has(key));
+   if(prior&&findingPostings(prior).exact.get(key)!==original)continue;
+   const owner=maps.find(m=>!!m&&findingPostings(m).exact.has(normalizeSymptomKey(base)));
+   if(owner&&findingPostings(owner).exact.get(normalizeSymptomKey(base))!==original)continue;
+   seen.add(key);yield {surface,locale,definition:original,base,stock};
+  }
+ }
+ for(const m of maps)if(m)for(const key of Object.keys(m))yield* clauses(key,m[key],false);
+ for(const entry of DEFAULT_SYMPTOM_ENTRIES)yield* clauses(entry.canonical,entry.definition,true);
 }
 
 /** The same aliases that can own an exact finding can extend through
