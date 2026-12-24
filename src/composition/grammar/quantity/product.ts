@@ -1,3 +1,5 @@
+import {numericPrescriptionFactors} from "../action/nominal-regimen";
+import {bareDoseUnit,dottedUnit} from "./unit";
 import {magnitude} from "./number-ports";
 import {contextualLengthWord} from "./product-length";
 import type {ParseOptions} from "../../../types";
@@ -17,9 +19,9 @@ const measure=boundedPort<MeasureComplement&{requiresForm:boolean},LocalNominal>
 function extent(first:Source,last:Source){const range={start:first.range.start,end:last.range.end};return {...first,last:last.last,range,text:first.input.slice(range.start,range.end)};}
 const forward=(f:typeof fromLeft)=>({formUnit:f("formUnit"),ocularPermit:f("ocularPermit"),basis:f("basis"),quantity:f("quantity"),runtime:f("runtime")});
 const ordinary=is(slot(markedMeasure,"basis"),"ordinary");
-export function measuredProducts(options?:ParseOptions){
+export function measuredProducts(options?:ParseOptions):import("../../family").GrammarFamily{
  const length=contextualLengthWord(options?.unitMap);
- return {lexicalPorts:[length],phraseRules:[
+ return {lexicalPorts:[length],phraseRules:[numericPrescriptionFactors([bareDoseUnit,dottedUnit,length]),
  // Unlike a real dosage unit, a bare length word cannot make a dose.
  // The original product nominal must complete its unit sense; a length of
  // skin, a vessel or a measured wound cannot become an administration.

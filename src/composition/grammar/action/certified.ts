@@ -1,3 +1,4 @@
+import {factorOperator,countedScalar,scalarArguments,countedScalarRules} from "../quantity/daily-factors";
 import {selectOcularCompatible} from "../anatomy/ocular-license";
 import {originalActivity} from "../nominal/activity";
 import {medicationTheme} from "./nominal-theme";
@@ -7,7 +8,7 @@ import {materialGrammar} from "../material";
 import {certifiedCareRules} from "./certified-care";
 import {publishMeasuredMember} from "../program/completion";
 import {deriveBinary,deriveUnary,finiteMeet,slot,literal,fromLeft,fromRight} from "../../bounded";
-import {is,isOneOf,type Lexeme} from "../../kernel";
+import {is,isOneOf,present,agree,type Lexeme} from "../../kernel";
 import {occurrenceCount} from "../quantity/occurrence-count";
 import {DEFAULT_UNIT_BY_ROUTE} from "../../../maps";
 import {AdviceArgumentRole, type ParseOptions} from "../../../types";
@@ -18,7 +19,7 @@ import {bindDeclaredDose,bindSelectedQuantity} from "./quantity";
 import {publishActionMember} from "./member";
 import {initialAction} from "./initial";
 import {forwardValenceHead,openValenceSlots,forwardSlots} from "./slot-projection";
-import {routeEquations,nominateRoutes} from "./route";
+import {bindRoute,routeEquations,nominateRoutes} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {originalRoute} from "./route-source";
 import {nominalRegimens} from "./nominal-regimen";
@@ -39,8 +40,13 @@ function measuredQuantity(pending:boolean,declared=false){return selectOcularCom
 const stockHeads=actionHeadVocabulary();
 function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase,material=materialGrammar(),theme=medicationTheme(),manner=mannerGrammar(),activities=originalActivity()):GrammarFamily{return {
   configured:{byLocale:true,catalogKeys:["instructionActionMap","routeMap","instructionConceptMap","unitMap"],using:(options:ParseOptions)=>family(options.instructionActionMap?actionHeadVocabulary(options):stockHeads,options.routeMap?routePhrasePort(options.routeMap):routePhrase,options.instructionConceptMap||options.unitMap?materialGrammar(options):material,medicationTheme(options),options.instructionActionMap||options.instructionConceptMap?mannerGrammar(options):manner,options.instructionConceptMap?originalActivity(options):activities)},
-  lexicalPorts:[...manner.lexicalPorts,...activities.lexicalPorts,...theme.lexicalPorts,...material.lexicalPorts,...heads.ports,lexicalPerDose,routeAtom,routes],
+  lexicalPorts:[factorOperator,...manner.lexicalPorts,...activities.lexicalPorts,...theme.lexicalPorts,...material.lexicalPorts,...heads.ports,lexicalPerDose,routeAtom,routes],
   phraseRules:[...manner.phraseRules,...activities.phraseRules,...theme.phraseRules,...undosedTreatmentRules,...material.phraseRules,...heads.rules,...certifiedCareRules,
+    ...scalarArguments,...countedScalarRules,...(["unrouted","fill","confirm"] as const).map(mode=>deriveBinary({id:"action.overt-unitless-cadence/"+mode,left:valenceHead,right:countedScalar,out:actionSlots,weight:-1,
+     leftRequires:[is(slot(valenceHead,"use"),"medication"),is(slot(valenceHead,"directiveMode"),"plain"),...(mode==="fill"?[is(slot(valenceHead,"route"),null)]:[]),...(mode!=="unrouted"?[is(slot(valenceHead,"method"),true)]:[])],rightRequires:[mode==="unrouted"?is(slot(countedScalar,"route"),null):present(slot(countedScalar,"route"))],
+     unify:mode==="confirm"?[agree(slot(valenceHead,"route"),slot(countedScalar,"route"))]:undefined,
+     assign:{...openValenceSlots(),selectedAmount:literal(true),basis:literal("ordinary"),selectedTime:literal(true),cadence:literal(true),temporalFringe:literal(true),explicitRoute:literal(mode!=="unrouted"),route:mode==="unrouted"?fromLeft("route"):fromRight("route"),carrierRuntime:literal(false),prescribedUnit:literal(null),ocularPermit:literal(false)},
+     selectedInputs:"both",realize:(_f,h,n)=>{const a=initialAction(h.value),x=n.value,c=bindSelectedQuantity({action:x.place?bindRoute(a,x.place.route):a},x.amount,"medication");return {...c,standingTime:x.time};}})),
     ...nominalRegimens,deriveUnary({id:"action.publish-primary-term",input:primaryMeasured,out:measuredMemberPort,assign:forwardMeasured,selectedInputs:"left",realize:(_f,m)=>m.value}),publishMeasuredMember(measuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
     // Carry only the observed runtime eligibility of this Amount to its
     // selecting Action. The head's own license is intersected once there.

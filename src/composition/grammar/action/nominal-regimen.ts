@@ -1,9 +1,11 @@
+import {number as numericDailyFactor} from "../quantity/number-ports";
+import {timesFactor,originalFactors,countedScalar,statedScalar} from "../quantity/daily-factors";
 import {medicationPresentationUnits} from "../../../unit-lexicon";
 import {overtCommandRegion} from "../coordination/overt-command";
 import {otherDays,relativeDayArm,outstandingDayRef,partition,type Arm,type Remaining} from "../coordination/weekday-contrast";
 import {bindBareCourse} from "../temporal/bare-course";
 import {formOnset} from "./form-obligation";
-import {AdviceArgumentRole} from "../../../types";
+import {AdviceArgumentRole,FhirPeriodUnit} from "../../../types";
 import {selectedFormUnit} from "../quantity/unit";
 import {anatomicalPhrase} from "../anatomy/certified-nominal";
 import {SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR} from "../../../hpsg/lexical-classes";
@@ -14,8 +16,8 @@ import {withSelectedIndication,type Indication} from "../indication/meaning";
 import {realizeOwnedTime} from "../temporal/owned-time";
 import {boundedPort,deriveBinary,deriveUnary,fromLeft,fromRight,oneOf,literal,slot} from "../../bounded";
 import {refineExposedTime} from "../temporal/fronted-owner";
-import type {TimeValue} from "../temporal/values";
-import {is,isOneOf} from "../../kernel";
+import {TimeSlot,type TimeValue} from "../temporal/values";
+import {is,isOneOf,present,type Port} from "../../kernel";
 import {siteIdentity,flag,bareMeasure,routeTerm,primaryMeasured} from "./certified-ports";
 import {keyParts,type CompositionMember,type ControlMarker} from "../../domain";
 import type {HpsgDoseFeature,HpsgRouteFeature,HpsgSiteFeature} from "../../../hpsg/signature";
@@ -130,6 +132,10 @@ export const nominalRegimens=[
   rightRequires:elided===undefined?[]:[is(slot(partition,"needsForm"),elided)],excludes:{left:{cadence:true},right:{cadence:true}},
   assign:{needsForm:literal(form==="unfilled")},selectedInputs:"both",realize:(_f,n,r)=>arm(n,form,{kind:"named",rest:r.value})})),
 
+ ...originalFactors,
+ deriveUnary({id:"quantity.counted-unitless-route",input:countedScalar,out:nominal,weight:-1,requires:[present(slot(countedScalar,"route"))],
+  assign:{...nounStart,fringe:literal(true),place:literal("route"),cadence:literal(true),timeAuthority:literal("open-action"),form:literal("prescribed"),conjunctive:literal(false),formUnit:literal(null),ocularPermit:literal(false)},selectedInputs:"left",
+  realize:(_f,n)=>({amount:n.value.amount,place:n.value.place!,time:n.value.time})}),
  openDoseForm,quantityRole("presentation",[is(slot(bareMeasure,"presentation"),true)],"prescribed"),
  quantityRole("physical",[is(slot(bareMeasure,"presentation"),false),isOneOf(slot(bareMeasure,"dimension"),"mass","volume","biologic-activity","weight-adjusted-active")],"prescribed"),
  quantityRole("needs-route",[is(slot(bareMeasure,"presentation"),false),is(slot(bareMeasure,"dimension"),"administration-unit")],"route-only"),
@@ -169,3 +175,11 @@ export const nominalRegimens=[
  // the scope of a separately governed patient's observed finding.
  ...([...visitBases,"limit","need"] as const).map(name=>deriveUnary({id:"action.timed-prescription-nominal"+(name==="cadence"?"":"/"+name),input:nominal,out:primaryMeasured,weight:name==="limit"?1:0,requires:[is(slot(nominal,"relative"),false),is(slot(nominal,"form"),"prescribed"),...((name==="need"||name==="limit")?[is(slot(nominal,name),true),...(name==="need"?[is(slot(nominal,"limit"),false)]:[]),isOneOf(slot(nominal,"formUnit"),...medicationPresentationUnits),...visitBases.map(k=>is(slot(nominal,k),false))]:hasVisit(name)),isOneOf(slot(nominal,"place"),"none","target")],
   assign:{...assign,prescribedUnit:fromLeft("formUnit"),prescribedSite:fromLeft("siteIdentity"),singularImmediate:fromLeft("singularImmediate"),timeAuthority:literal(name==="need"?"nominal-choice":"open-action")},selectedInputs:"left",realize:(_f,n)=>publish(n.value)}))];
+
+/** The second factor is a count, not the numerator of a physical quantity.
+ * Use the original unit providers of this configured quantity vocabulary. */
+export function numericPrescriptionFactors(unlessFollowedBy:readonly Port<any,any>[]){return deriveBinary({id:"quantity.numeric-dose-times-frequency",unlessFollowedBy,left:timesFactor,right:numericDailyFactor,out:nominal,
+  rightRequires:[is(slot(numericDailyFactor,"precision"),"point"),is(slot(numericDailyFactor,"positive"),true),is(slot(numericDailyFactor,"integral"),"yes")],
+  assign:{...nounStart,cadence:literal(true),fringe:literal(true),timeAuthority:literal("open-action"),form:literal("prescribed"),conjunctive:literal(false),formUnit:literal(null),ocularPermit:literal(false)},selectedInputs:"both",
+  realize:(_f,p,c)=>{const {n,sign}=p.value,count=c.value,schedule={frequency:count.value!,period:1,periodUnit:FhirPeriodUnit.Day};
+   return {amount:statedScalar(n),time:{schedule,slots:TimeSlot.Cadence,origins:[sign.first,count.source.last],range:{start:sign.range.start,end:count.source.range.end}}};}});}

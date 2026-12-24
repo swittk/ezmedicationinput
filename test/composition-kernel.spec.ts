@@ -209,3 +209,13 @@ it("only forbids joins strictly inside the declared lexical source",()=>{
  expect(c.at(pair,1,3)).toHaveLength(0);
  expect(c.at(pair,2,4).map(s=>s.value)).toEqual(["23"]);
 });
+
+it("closes a bare argument only in the absence of its original immediate lexical continuation",()=>{
+ const n=port<number>("n",n=>[n]), unit=port<string>("original-unit",u=>u), out=port<number>("point",n=>[n]);
+ const rule=binary({id:"two",left:n,right:n,out,unlessFollowedBy:[unit],apply:(l,r)=>l.value*r.value});
+ expect(()=>compileGrammar({lexicalPorts:[n],phraseRules:[rule]})).toThrow(/registered lexical/);
+ const g=compileGrammar({lexicalPorts:[n,unit],phraseRules:[rule]});
+ const a=lexeme(n,0,1,2,{}),b=lexeme(n,1,2,3,{});
+ expect(g.parse(3,[a,b,lexeme(unit,2,3,"cm",{})]).at(out,0,2)).toHaveLength(0);
+ expect(g.parse(4,[a,b,lexeme(unit,3,4,"cm",{})]).at(out,0,2).map(x=>x.value)).toEqual([6]);
+});

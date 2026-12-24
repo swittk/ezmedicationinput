@@ -20,7 +20,7 @@ function lexicalUnit(id:string,path:string){
   {realize:({match,source})=>({source,unit:match.row.unit,formRoute:match.row.formRoute?{code:match.row.formRoute,sourceRange:{start:source.first.sourceStart,end:source.first.sourceEnd}}:undefined,range:{start:match.row.start,end:match.row.end},last:match.last})},{source:"occurrence"}));
 }
 export const bareDoseUnit=lexicalUnit("quantity.original-dose-unit","originalDoseUnit");
-const dottedUnit=lexicalUnit("quantity.dotted-dose-unit","dottedDoseUnit");
+export const dottedUnit=lexicalUnit("quantity.dotted-dose-unit","dottedDoseUnit");
 const introducers=tokenRunSuffix<Token>(DOSE_UNIT_CONNECTORS,["grammarText"]);
 const determiner=boundedPort<Record<never,never>,Source>("quantity.unit-determiner",{},declaredLexical(introducers,{},lexRead("source"),{source:"occurrence"}));
 export const doseUnitTerm=boundedPort<UnitFacet,Unit>("quantity.selected-dose-unit",unitLayout);

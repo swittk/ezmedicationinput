@@ -124,6 +124,8 @@ export interface Binary<L,R,O,LR=L,RR=R,OR=O> extends BaseRule<O,OR> {
   /** A split may not fall strictly inside one of these authenticated
    * original lexical operands. The boundaries of the operand are free. */
   readonly indivisibleAtSplit?:readonly Port<any,any>[];
+  /** A bare right argument cannot close at the onset of one of its registered lexical continuations. */
+  readonly unlessFollowedBy?:readonly Port<any,any>[];
   readonly leftRequires?: readonly Requirement<L>[]; readonly rightRequires?: readonly Requirement<R>[];
   readonly unify?: readonly { readonly left:Field<L>; readonly right:Field<R> }[];
   readonly index?: { readonly left: (left: Operand<L>) => JoinKey | undefined;
@@ -235,6 +237,7 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
       partitions.add(r.boundary);for(const p of [...r.enclosures,...r.starts,...r.startsAfter])enclosures.add(p);regions.add(r);}
     if(rule.fromBoundary){if(verify&&(!lexical.has(rule.fromBoundary)))throw TypeError("Local start is not registered lexical evidence");partitions.add(rule.fromBoundary);}
     if(rule.kind==="binary")for(const p of rule.indivisibleAtSplit??[]){if(verify&&!lexical.has(p))throw TypeError("Split evidence is not registered lexical evidence: "+p.id);enclosures.add(p);}
+    if(rule.kind==="binary")for(const p of rule.unlessFollowedBy??[]){if(verify&&!lexical.has(p))throw TypeError("Continuation is not registered lexical evidence: "+p.id);observed.add(p);}
     for(const p of rule.scopes??[]){if(verify&&(!lexical.has(p)))throw TypeError("Scope is not registered lexical evidence: "+p.id);enclosures.add(p);}
     if(rule.kind!=="binary"){
       if(rule.kind==="observe"){if(verify&&(!lexical.has(rule.evidence)))throw TypeError("Observation is not registered lexical evidence: "+rule.evidence.id);observed.add(rule.evidence);}
@@ -402,6 +405,7 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
     }
     function interior(operands:readonly P[]|undefined,split:number){for(const p of operands??[]){const f=fences.get(p);if(f&&f.open[split]>=0)return true;}return false;}
     const any={};
+    function hasContinuation(ports:readonly P[],end:number){for(const p of ports)if(evidence.get(p)?.starts.has(end))return true;return false;}
     function read(state:State,f:Field<Any>):KeyPart {
       const cache=state.reads??=new Map();if(cache.has(f))return cache.get(f);
       const value=f.read(state.input.value);cache.set(f,value);return value;
@@ -469,7 +473,7 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
           }}
         }
         for(const [p,states] of cell) {
-          for(const r of byRight.get(p)??[]){if(r.atEnd&&end!==tokenCount||r.withoutEnclosureSeam&&geometry.get(r.withoutEnclosureSeam)?.edgeAt(start)||r.indivisibleAtSplit&&interior(r.indivisibleAtSplit,start))continue;
+          for(const r of byRight.get(p)??[]){if(r.atEnd&&end!==tokenCount||r.unlessFollowedBy&&hasContinuation(r.unlessFollowedBy,end)||r.withoutEnclosureSeam&&geometry.get(r.withoutEnclosureSeam)?.edgeAt(start)||r.indivisibleAtSplit&&interior(r.indivisibleAtSplit,start))continue;
             const buckets=posts[start]?.get(r);if(!buckets)continue;
             for(const right of states.values()) {
               const matched=match(r,right,false);if(matched===undefined)continue;metrics.indexedLookups++;

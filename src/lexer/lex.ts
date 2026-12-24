@@ -240,6 +240,10 @@ function splitCompactToken(token: string): string[] {
     return [token];
   }
 
+  // Keep the original numeric factors and multiplication sign separately
+  // addressable. Only a grammatical recipient can assign these a dose sense.
+  const factors=token.match(/^(\d+(?:\.\d+)?)([x*×])(\d+(?:\.\d+)?)$/i);
+  if(factors)return factors.slice(1);
   const compactTimesWord = token.match(/^([0-9]+(?:\.[0-9]+)?[x*])([A-Za-z-]+)$/i);
   if (compactTimesWord) {
     return [compactTimesWord[1], compactTimesWord[2]];
@@ -1326,7 +1330,10 @@ function pushTextAtom(output:LexToken[],surface:SurfaceToken,input:string):void 
     }
   }
 
-  pushSplitParts(output, surface, splitCompactToken(surface.original), input);
+  // A leading symbol belongs to an immediately preceding original numerical
+  // factor. Standalone x4 after a regimen remains the existing count source.
+  const previous=output[output.length-1],tail=previous?.kind===LexKind.Number&&surface.original.match(/^([x*×])(\d+(?:\.\d+)?)$/i);
+  pushSplitParts(output,surface,tail?tail.slice(1):splitCompactToken(surface.original),input);
 }
 
 export { dottedDoseUnitAt } from "../hpsg/quantity-lexicon";
