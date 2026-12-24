@@ -70,7 +70,13 @@ export function resolveNominalForm(n:Noun,donor:CompositionMember){
  return {...member,key:[...keyParts(member.key),donor.administration!.quantity],
   synsem:{...member.synsem,head:{...member.synsem.head,method:donor.synsem.head.method,route:donor.synsem.head.route}}};
 }
-const hasVisit=(role:"position"|"cadence")=>[is(slot(nominal,role),true),...(role==="position"?[is(slot(nominal,"cadence"),false)]:[])];
+// Each positive visit basis can license the same prescription nominal.
+// The disjoint guards partition legitimate witnesses rather than duplicating
+// a measured row when a clock, a named day and a cadence coincide. A
+// calendar *exclusion*, course start/end or maximum is not a visit basis.
+const visitBases=["cadence","position","calendar"] as const;
+const hasVisit=(role:typeof visitBases[number])=>[is(slot(nominal,role),true),
+ ...visitBases.slice(0,visitBases.indexOf(role)).map(k=>is(slot(nominal,k),false))];
 const emptyTime=is(slot(nominal,"timeAuthority"),"external-member"),emptyNeed=is(slot(nominal,"need"),false);
 const first=(owner:typeof fromLeft,t:typeof fromLeft)=>({...forward(owner),...roleEquations(t),timeAuthority:literal("open-action"),fringe:literal(false),singularImmediate:t("singularImmediate")});
 const preservedNeed=(s:typeof fromLeft)=>({...forward(s),need:literal(true),fringe:literal(true)});
@@ -106,7 +112,7 @@ export const nominalRegimens=[
   assign:preservedNeed(fromRight),selectedInputs:"both",realize:(_f,r,n)=>({...n.value,need:r.value})}),
  ...([false,true] as const).map(timed=>deriveUnary({id:"action.routed-measured-nominal"+(timed?"/timed":""),input:nominal,out:primaryMeasured,requires:[isOneOf(slot(nominal,"form"),"prescribed","route-only"),is(slot(nominal,"place"),"route"),is(slot(nominal,"timeAuthority"),timed?"open-action":"external-member")],
   assign:{...assign,prescribedUnit:fromLeft("formUnit"),prescribedSite:fromLeft("siteIdentity"),singularImmediate:fromLeft("singularImmediate"),timeAuthority:literal(timed?"open-action":"nominal-choice")},selectedInputs:"left",realize:(_f,n)=>publish(n.value)})),
- ...(["cadence","position"] as const).map(role=>deriveUnary({id:"action.scheduled-open-form/"+role,input:nominal,out:requiresDoseForm,
+ ...visitBases.map(role=>deriveUnary({id:"action.scheduled-open-form/"+role,input:nominal,out:requiresDoseForm,
   requires:[is(slot(nominal,"form"),"unfilled"),emptyNeed,is(slot(nominal,"place"),"none"),...hasVisit(role)],assign:{conjunctive:fromLeft("conjunctive")},selectedInputs:"left",realize:(_f,n)=>n.value})),
- ...(["cadence","position"] as const).map(name=>deriveUnary({id:"action.timed-prescription-nominal"+(name==="position"?"/position":""),input:nominal,out:primaryMeasured,requires:[is(slot(nominal,"form"),"prescribed"),...hasVisit(name),isOneOf(slot(nominal,"place"),"none","target")],
+ ...visitBases.map(name=>deriveUnary({id:"action.timed-prescription-nominal"+(name==="cadence"?"":"/"+name),input:nominal,out:primaryMeasured,requires:[is(slot(nominal,"form"),"prescribed"),...hasVisit(name),isOneOf(slot(nominal,"place"),"none","target")],
   assign:{...assign,prescribedUnit:fromLeft("formUnit"),prescribedSite:fromLeft("siteIdentity"),singularImmediate:fromLeft("singularImmediate"),timeAuthority:literal("open-action")},selectedInputs:"left",realize:(_f,n)=>publish(n.value)}))];
