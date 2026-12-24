@@ -16,6 +16,7 @@ import {availableStandingTime} from "./open-action";
 import {actionSlots,completedOrdinaryAmount,measuredMemberPort} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
 import {positiveLocalTerm} from "../program/completion";
+import {sharedPrescription,type PrescriptionModifier} from "../program/shared-prescription";
 import {realizeOwnedTime} from "./owned-time";
 import type {TimeValue} from "./values";
 import {preposedTime,openPostposedTime,postposedTime,occupiedTimeAtoms,independentTimeSlots,positionalTime,standingTime,selectedUnion,positionalDomain,positionalSorts,occupiedRoleNames,roleLayout,roleEquations,type Occupancy,type TimingAtom} from "./intersection";
@@ -186,10 +187,11 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  }
  const rightChoice=chosen(after,"time.postposed-choices"),leftChoice=chosen(before,"time.preposed-choices");
  rules.push(deriveUnary({id:"time.completed-exterior-choice",input:extended,out:rightChoice,requires:[is(slot(extended,"choice"),true)],assign:{},selectedInputs:"left",realize:(_f,t)=>t.value}));
- rules.push(deriveBinary({id:"time.select-alternatives",left:activeOwner,right:rightChoice,out:positiveLocalTerm,
-    leftRequires:[is(slot(activeOwner,"after"),true)],assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,a,t)=>alternatives(a.value,{start:a.start,end:a.end},t.value)}),
-   deriveBinary({id:"time.fronted-alternatives",left:leftChoice,right:activeOwner,out:positiveLocalTerm,
-    rightRequires:[is(slot(activeOwner,"before"),true)],assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,t,a)=>alternatives(a.value,{start:a.start,end:a.end},t.value)}));
+ rules.push(deriveBinary({id:"time.select-alternatives",left:activeOwner,right:rightChoice,out:sharedPrescription,
+    leftRequires:[is(slot(activeOwner,"after"),true)],assign:{plural:literal(true)},selectedInputs:"both",realize:(_f,a,t)=>({realize:r=>alternatives(a.value,{start:a.start,end:a.end},t.value,r)})}),
+   deriveBinary({id:"time.fronted-alternatives",left:leftChoice,right:activeOwner,out:sharedPrescription,
+    rightRequires:[is(slot(activeOwner,"before"),true)],assign:{plural:literal(true)},selectedInputs:"both",realize:(_f,t,a)=>({realize:r=>alternatives(a.value,{start:a.start,end:a.end},t.value,r)})}),
+  deriveUnary({id:"program.publish-shared-alternatives",input:sharedPrescription,out:positiveLocalTerm,requires:[is(slot(sharedPrescription,"plural"),true)],assign:{tail:literal("group")},selectedInputs:"left",realize:(_f,p)=>p.value.realize()}));
  return rules;
 }
 // The prefix grew from the opposite boundary. Reverse its chosen persistent
@@ -220,10 +222,10 @@ export function jointPositions(kind:TimingAtom,list:TimeList,end?:TimeList):Time
 /** The selected owner remains the same positive administration on every
  * permitted branch. AND within a branch retains jointly due Events; an OR
  * starts a new clinical alternative, never a second concurrent dose. */
-function alternatives(member:CompositionMember,recipient:SelectedTokenSpan,list:TimeList):CompositionProgram {
+function alternatives(member:CompositionMember,recipient:SelectedTokenSpan,list:TimeList,modifier?:PrescriptionModifier):CompositionProgram {
  const members:CompositionMember[]=[],links:CompositionProgram["links"][number][]=[];
  const kind=list.sort;
- let split:ControlMarker|undefined,start=list,groupId:string|undefined;
+ let split:ControlMarker|undefined,start=list,groupId:string|undefined,matched=false;
  function append(last:TimeList,end?:TimeList){
    const t=start.next===end?start.head:jointPositions(kind,start,end);
    const m=realizeOwnedTime(member,withNeighbors(t,list),occurrenceSource(member.administration!),"administration");
@@ -234,7 +236,10 @@ function alternatives(member:CompositionMember,recipient:SelectedTokenSpan,list:
    const common=member.tokenSpans??[recipient],arm={start:start.position.start,end:last.position.end};
    const spans=arm.end<=recipient.start?[arm,...common]:[...common,arm];
    for(const fringe of [list.fringe,list.exterior,list.cycle])if(fringe){let j=0;while(j<spans.length&&spans[j].start<fringe.position.start)j++;spans.splice(j,0,fringe.position);}
-   members.push({...m,choice,tokenSpans:spans});
+   const branch={...m,choice,tokenSpans:spans};
+   const restricted=modifier?.apply(branch,m.synsem.head.schedule);
+   if(restricted)matched=true;
+   members.push(restricted??branch);
  }
  function* originalMarkers(){for(let n:TimeList|undefined=list;n;n=n.next)if(n.marker)yield n.marker;}
  const cuts=disjunctiveLinks(originalMarkers());for(const m of cuts)if(m.kind==="or"){groupId="time-choice-"+m.sourceRange.start+"-"+m.sourceRange.end;break;}
@@ -243,5 +248,9 @@ function alternatives(member:CompositionMember,recipient:SelectedTokenSpan,list:
    append(n,n.next);split=n.marker;start=n.next!;
  }
  }
- append(last);return {key:[...keyParts(member.key),list],members,links};
+ append(last);
+ // No selected temporal branch can host the requested weekday. Retain the
+ // common owner’s signed wording in each possible view without activation.
+ if(modifier&&!matched)for(let i=0;i<members.length;i++)members[i]=modifier.unmatched(members[i]);
+ return {key:[...keyParts(member.key),list],members,links};
 }

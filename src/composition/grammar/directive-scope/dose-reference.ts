@@ -7,6 +7,7 @@ import {medicationNominal} from "../action/nominal-theme";
 import {initialAction} from "../action/initial";
 import {discharge} from "../action/discharge";
 import {positiveMeasuredTerm} from "../program/completion";
+import {sharedPrescription,type SharedPrescription,type PrescriptionModifier} from "../program/shared-prescription";
 import {clinicalSourceRegion} from "../program/source-region";
 import type {HpsgInstructionConditionDaughter} from "../../../hpsg/signature";
 import {scopeHolder,qualified} from "./scope-attachment";
@@ -39,7 +40,7 @@ export const selectedWithholdingTarget=boundedPort<{extent:"whole"|"selected"},S
 const subset=boundedPort<{},CompositionMember>("directive-reference.authored-selector",{});
 const target=boundedPort<{},CompositionMember>("directive-reference.actual-dose-object",{});
 const completedReference=boundedPort<{},{readonly member:CompositionMember&{readonly governingGuard:HpsgInstructionConditionDaughter};readonly selective:boolean}>("directive-reference.in-scope-selector",{});
-const pending=boundedPort<{},CompositionProgram>("directive-reference.single-antecedent",{});
+const pending=boundedPort<{plural:boolean},SharedPrescription>("directive-reference.single-antecedent",{plural:flag});
 /** Only an actual selected medication target licenses the stock physical
  * Hold's dosing sense. Preserve its original lemma/occurrence, and don't
  * mutate a shared source frame or replace a caller's own entry. */
@@ -95,14 +96,31 @@ export function doseReferenceRules(){return [...doseSlotNominalRules,
  ...(["dose-reference","subset-reference"] as const).map(role=>deriveUnary({id:"directive-reference.complete/"+role,input:qualified,out:completedReference,
   requires:[is(slot(qualified,"role"),role)],...(role==="subset-reference"?{fromRegion:clinicalSourceRegion.suffix}:{}),
   assign:{},selectedInputs:"left",realize:(_f,h)=>({member:h.value,selective:role==="subset-reference"})})),
- deriveUnary({id:"directive-reference.adjacent-unmarked-antecedent",input:positiveMeasuredTerm,out:pending,
-  requires:[is(slot(positiveMeasuredTerm,"qualified"),false),is(slot(positiveMeasuredTerm,"plural"),false)],assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
- deriveBinary({id:"directive-reference.adjacent-antecedent",left:positiveMeasuredTerm,right:punctuationPort,out:pending,
-  leftRequires:[is(slot(positiveMeasuredTerm,"qualified"),false),is(slot(positiveMeasuredTerm,"plural"),false)],
-  assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
+ deriveUnary({id:"directive-reference.single-source-antecedent",input:positiveMeasuredTerm,out:sharedPrescription,
+  requires:[is(slot(positiveMeasuredTerm,"qualified"),false),is(slot(positiveMeasuredTerm,"plural"),false)],assign:{plural:literal(false)},selectedInputs:"left",
+  realize:(_f,a)=>({realize:r=>{const p=a.value;if(!r)return p;
+   const m=p.members[0],restricted=r.apply(m,m.synsem.head.schedule);
+   return {...p,members:[restricted??r.unmatched(m)]};}})}),
+ deriveUnary({id:"directive-reference.adjacent-unmarked-antecedent",input:sharedPrescription,out:pending,
+  assign:{plural:fromLeft("plural")},selectedInputs:"left",realize:(_f,a)=>a.value}),
+ deriveBinary({id:"directive-reference.adjacent-antecedent",left:sharedPrescription,right:punctuationPort,out:pending,
+  assign:{plural:fromLeft("plural")},selectedInputs:"left",realize:(_f,a)=>a.value}),
  deriveBinary({id:"directive-reference.bind-selected-dose",left:pending,right:completedReference,out:positiveMeasuredTerm,
-  assign:{singularImmediate:literal(false),qualified:literal(true),plural:literal(false)},selectedInputs:"both",
-  realize:(_f,a,b)=>projectDoseReference(a.value.members[0],b.value.member,b.value.selective,{start:b.start,end:b.end})})
+  assign:{singularImmediate:literal(false),qualified:literal(true),plural:fromLeft("plural")},selectedInputs:"both",
+  realize:(_f,a,b)=>{const {member,selective}=b.value,extent={start:b.start,end:b.end};
+   const excluded=member.synsem.valence.instructionWithholding![0].target.excludedWeekdays;
+   // The negative remains an authored instruction even if no selectable
+   // schedule contains its day. Keep its frame/predicate visible on that
+   // prescription without making it an executable condition or new visit.
+   const note=(m:CompositionMember)=>({...withBoundWithholding(m,member),tokenSpans:[...m.tokenSpans??[],extent]});
+   // Both daughters already share the one selected medication. A plain
+   // weekday set can exclude a definitely disjoint alternative, without
+   // inventing a clock or transferring the target to an independent order.
+   const effect:PrescriptionModifier={unmatched:note,apply:(m,time)=>
+    time?.dayOfWeek?.length&&excluded?.length&&!time.dayOfWeek.some(d=>excluded.indexOf(d)>=0)?undefined:
+    projectDoseReference(m,member,selective,extent).members[0]};
+   return a.value.realize(effect);}})
+
 ];}
 
 export function projectDoseReference(prior:CompositionMember,warning:CompositionMember&{readonly governingGuard:HpsgInstructionConditionDaughter},selective:boolean,extent:{start:number;end:number}):CompositionProgram {

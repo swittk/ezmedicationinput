@@ -9,7 +9,9 @@ const week = {
   from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC",
   limit: 2, durationValue: 7, durationUnit: FhirPeriodUnit.Day, eventClock: { MORN: "07:15", EVE: "19:45" }
 };
-const grid = { frequencyDefaults: { byCode: { BID: ["07:15", "19:45"] } } };
+// These sources spell a numeric cadence. A site may separately allocate
+// the same positions to an explicitly coded BID.
+const grid = { frequencyDefaults: { byFrequency: { "freq:2/d": ["07:15", "19:45"] }, byCode: { BID: ["07:15", "19:45"] } } };
 const until = "2027-01-11";
 
 function views(source: string) {
