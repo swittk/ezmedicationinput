@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
-import { calculateTotalUnits, formatSig, getInstructionActionLocaleAdapter, hasUntranslatedText,
+import { evaluateMedicationCondition, calculateTotalUnits, formatSig, getInstructionActionLocaleAdapter, hasUntranslatedText,
   importCanonicalCourse, nextDueDoses, parseSig, parseSigAsync, registerInstructionActionLocaleAdapter,
   toFhirR5Dosages } from "../src";
 import { FhirPeriodUnit } from "../src/types";
@@ -60,7 +60,7 @@ it.each([
  }
 });
 
-it.each([["Zorbix develops","Zorbix develops"], ["nausea persists despite rest","despite rest"], ["fever develops rapidly","rapidly"], ["pain resolves","resolves"]])(
+it.each([["Zorbix develops","Zorbix develops"], ["nausea persists despite rest","despite rest"], ["fever develops rapidly","rapidly"]])(
   "does not turn an unresolved qualifier into a translated finding alone for %s", (reason, unresolved) => {
     const p=parseSig("Take 1 tablet at noon if "+reason);
     for(const v of [...views(p),p.fhir]){
@@ -78,6 +78,28 @@ it.each([["Zorbix develops","Zorbix develops"], ["nausea persists despite rest",
       }
     }
   });
+
+it.each([
+ ["Take 1 tablet at noon if pain resolves.","resolution:pain"],
+ ["กิน 1 เม็ด ตอนเที่ยง ถ้าปวดหาย","resolution:pain"],
+ ["Take 1 tablet at noon if severe pain resolves.","resolution:severe pain"],
+ ["Take 1 tablet at noon if pain improves.","improvement:pain"]
+])("requires the actual observed transition rather than just presence or absence of its subject: %s",(source,key)=>{
+ const p=parseSig(source),original=[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)];
+ const check=(w:typeof original[number])=>{
+  const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(m.map(a=>a.amounts?.[0]?.quantity?.value)).toEqual([1]);
+  expect(m[0].predicate).toMatchObject({kind:"state",name:key,expected:true,wording:{role:"condition",components:expect.arrayContaining([expect.objectContaining({role:"head",coding:{system:"http://snomed.info/sct",code:"22253000",display:"Pain"}})])}});
+  expect(m[0].asNeeded).not.toBe(true);
+  for(const facts of [{pain:true},{pain:false},{[key]:false},{[key]:true}] as Record<string,boolean>[]){
+   const visits=nextDueDoses(w,{...query,limit:1,evaluateCondition:p=>evaluateMedicationCondition(p,facts)});
+   expect(visits.map(t=>t.slice(11,16))).toEqual(facts[key]===true?["12:00"]:[]);
+  }
+ };
+ for(const wire of original){check(wire);for(const locale of ["en","th"]){
+   const reopened=parseSig(formatSig(wire,"long",{locale,realizationMode:"normalized"}),{locale});
+   for(const v of [reopened.meta.canonical.course!,reopened.fhir,reopened.fhirNext,toFhirR5Dosages(reopened.fhirNext)])check(v);
+ }}
+});
 
 it("uses the selected locale's persistence form while retaining the ordered rate", () => {
   const th = getInstructionActionLocaleAdapter("th");
