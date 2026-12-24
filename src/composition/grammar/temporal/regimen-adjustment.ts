@@ -8,7 +8,8 @@ import type {LocalNominal,Source} from "../action/terms";
 import {courseBody} from "../program/completion";
 import {appendAtPhase,lastProgramMember,refineTerminalMember} from "../program/sequence";
 import {introducedPredecessor} from "./positive-phase";
-import {standingTime} from "./intersection";
+import {postposedTime} from "./intersection";
+import type {Transition} from "./phase-reference";
 import {type TimeValue} from "./values";
 import {realizeOwnedTime} from "./owned-time";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
@@ -32,7 +33,7 @@ const layout={tail:oneOf("group","single")};
 export const adjustmentHead=boundedPort<{tail:Tail},Op>("phase.original-measured-adjustment",layout,declaredLexical(inventory,
  {tail:lexRead("row","tail")},{realize:({match,source})=>({tail:match.row.tail,source:source as Source})},{source:"occurrence"}));
 const measured=boundedPort<{tail:Tail},MeasuredChange>("phase.selected-change-quantity",layout);
-const scheduled=boundedPort<{tail:Tail},MeasuredChange>("phase.selected-change-time",layout);
+const pending=boundedPort<{tail:Tail},{previous:CompositionProgram;marker:Transition;change:MeasuredChange}>("phase.selected-change-recipient",layout);
 function nextExtent(t:TimeValue):HpsgScheduleFeature{
  const s=t.schedule;return {duration:s.duration,durationMax:s.durationMax,durationUnit:s.durationUnit,
  durationMaxUnit:s.durationMaxUnit,durationComparator:s.durationComparator,boundsStart:s.boundsStart,boundsEnd:s.boundsEnd,phaseStartReference:s.phaseStartReference};
@@ -62,12 +63,15 @@ export const adjustmentRules=[
  deriveBinary({id:"phase.adjustment-amount",left:adjustmentHead,right:bareMeasure,out:measured,
   rightRequires:[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"visitClassifier"),false)],
   assign:{tail:fromLeft("tail")},selectedInputs:"both",realize:(_f,h,a)=>({...h.value,quantity:a.value})}),
- deriveBinary({id:"phase.adjustment-owned-time",left:measured,right:standingTime,out:scheduled,
-  assign:{tail:fromLeft("tail")},selectedInputs:"both",realize:(_f,c,t)=>({...c.value,time:t.value})}),
- deriveBinary({id:"phase.change-selected-regimen",left:introducedPredecessor,right:scheduled,out:courseBody,atStart:true,
+ // A free-floating changed amount does not select a time. First discharge
+ // the actual prior regimen and overt transition; this anchored constituent
+ // has one physical left endpoint, and carries history only for realization.
+ deriveBinary({id:"phase.change-selected-regimen",left:introducedPredecessor,right:measured,out:pending,atStart:true,
   leftRequires:[is(slot(introducedPredecessor,"link"),"overt"),is(slot(introducedPredecessor,"tail"),"single")],
-  assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(_f,p,c)=>{
-   const {previous,marker}=p.value,changed=nextParticipants(lastProgramMember(previous),c.value);
+  assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(_f,p,c)=>({...p.value,change:c.value})}),
+ deriveBinary({id:"phase.adjustment-owned-time",left:pending,right:postposedTime,out:courseBody,atStart:true,
+  assign:{tail:fromLeft("tail")},selectedInputs:"both",realize:(_f,p,t)=>{
+   const {previous,marker,change}=p.value,changed=nextParticipants(lastProgramMember(previous),{...change,time:t.value});
    return appendAtPhase(previous,changed,{kind:"sequence",phaseBoundary:true,sourceRange:marker.sourceRange},marker.key,true);
   }})
 ];
