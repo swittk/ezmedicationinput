@@ -37,7 +37,7 @@ export function registeredGuardHeads(locale:string){
      ...(match.row.row.marker==="only-if"?{restrictive:true as const}:{})})},
    {source:"occurrence",spelling:literalSpelling({text:["row","text"],mode:{field:["row","spellingMode"]},caseFold:true,
      requireFollowingGap:{field:["row","requiredGap"]},followingPrefix:{field:["row","following"]}})}));
- const consequentPort=boundedPort<{},object>("directive-scope.consequent-operator",{},declaredLexical(consequent,{},lexRead("source"),{
+ const consequentPort=boundedPort<{},Physical>("directive-scope.consequent-operator",{},declaredLexical(consequent,{},lexRead("source"),{
    source:"occurrence",spelling:literalSpelling({text:["row"],mode:"fold-whitespace",caseFold:true})}));
  return {language,conditionLeadPort,consequentPort};
 }

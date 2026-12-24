@@ -47,7 +47,7 @@ export function guardAttachments<I extends object,O extends object,A,B>(subject:
  deriveBinary({id:id+".postposed",left:subject,right:localGuard,out,leftRequires:eligible,rightRequires:[is(slot(localGuard,"clinical"),clinical)],
    assign:project(fromLeft),selectedInputs:"both",realize:(f,m,g)=>apply(f,m.value,g.value)})
 ];}
-export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Port<{},TextRange>)=>[
+export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRange}>,alternative:Port<{},TextRange>)=>[
  ...oppositeRules(alternative),
  // A complete marked antecedent can be separated from its still-missing
  // consequent by a comma or sentence stop. No opaque fragment is eligible.
@@ -60,8 +60,8 @@ export const scopeAttachmentRules=(consequentPort:Port<{},object>,alternative:Po
  deriveBinary({id:"directive-scope.predicate-comma",selectedInputs:"left",left:localGuard,right:punctuationPort,out:lead,
    rightRequires:[isOneOf(slot(punctuationPort,"kind"),"comma","sentence")],
    assign:{overt:literal(false),clinical:fromLeft("clinical")},realize:(_f,g)=>g.value}),
- deriveBinary({id:"directive-scope.overt-consequent",selectedInputs:"left",left:lead,right:consequentPort,out:lead,
-   leftRequires:[is(slot(lead,"overt"),false)],assign:{overt:literal(true),clinical:fromLeft("clinical")},realize:(_f,g)=>g.value}),
+ deriveBinary({id:"directive-scope.overt-consequent",selectedInputs:"both",left:lead,right:consequentPort,out:lead,
+   leftRequires:[is(slot(lead,"overt"),false)],assign:{overt:literal(true),clinical:fromLeft("clinical")},realize:(_f,g,m)=>({...g.value,consequentMarker:{kind:AdviceRelation.Then,sourceRange:m.value.range}})}),
  ...guardAttachments(subject,qualified,side=>({role:side("role")}),(f,m,g)=>realizeScope(m,g,f.role),"directive-scope"),
  // An authored contextual predicate (e.g. "if affected") can scope a
  // genuine instruction. No diagnosis, medication eligibility or opposite

@@ -545,6 +545,8 @@ export interface HpsgInstructionConditionDaughter {
   sourceEnd: number;
   predicate?: CanonicalInstructionCondition;
   predicateTiming?: AdviceArgument;
+  /** Original consequent linker closes the grammatical scope, not the clinical predicate. */
+  consequentMarker?: HpsgInstructionRelationMarker;
   /** The selected guard marker restricts this predicate to the stated circumstances. */
   restrictive?: true;
   /** The same selected Boolean predicate can license a clinical guard or withholding. */
@@ -568,10 +570,7 @@ export interface HpsgInstructionConditionDaughter {
 }
 
 export type HpsgClosedInstructionCondition = HpsgInstructionConditionDaughter &
-  Pick<HpsgConditionFeature, "targetStart" | "targetEnd" | "frames"> & {
-    /** The selected consequent linker remains available to later mother constraints. */
-    consequentMarker?: HpsgInstructionRelationMarker;
-  };
+  Pick<HpsgConditionFeature, "targetStart" | "targetEnd" | "frames">;
 
 /** A complete selected withholding head owns this exact medication-target nominal. */
 export interface HpsgInstructionWithholdingDaughter {

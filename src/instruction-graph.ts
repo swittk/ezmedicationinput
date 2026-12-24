@@ -637,7 +637,7 @@ function conditionRelationsFromHpsgScopes(
 ): CanonicalInstructionRelation[] {
   const result: CanonicalInstructionRelation[] = [];
   for (const scope of clause.instructionScopes ?? []) {
-    const text = input.slice(scope.span.start, scope.span.end).trim();
+    const text = input.slice(scope.span.start, scope.conditionTextEnd ?? scope.span.end).trim();
     for (let target = 0; target < actions.length; target++) {
       const action = actions[target];
       if (action.span.start < scope.target.start || action.span.end > scope.target.end) continue;

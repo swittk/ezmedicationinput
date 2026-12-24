@@ -924,6 +924,7 @@ function projectScopedAdministrationsToState(sign: HpsgSign, state: ParserState)
         scopes.push({
           kind: condition.relation,
           span: { start: condition.sourceStart, end: sourceEnd },
+          ...(consequent ? { conditionTextEnd: condition.sourceEnd } : {}),
           target,
           ...(boundWithholdingTargets?.length ? { boundWithholdingTargets } : {}),
           ...(condition.predicateDaughter?.restrictive ? { restrictive: true as const } : {}),

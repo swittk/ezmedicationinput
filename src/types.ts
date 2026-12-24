@@ -2552,6 +2552,8 @@ export interface CanonicalSigClause {
   /** Closed HPSG condition ownership, projected into instruction-graph relations. */
   instructionScopes?: Array<{
     kind: AdviceRelation; span: TextRange; target: TextRange;
+    /** The separate consequent linker is covered by span but is not predicate wording. */
+    conditionTextEnd?: number;
     condition?: CanonicalInstructionCondition; conditionTiming?: AdviceArgument; restrictive?: true; alternativeCue?: true;
     /** Complete selected medication targets, copied from the governing HPSG condition. */
     boundWithholdingTargets?: TextRange[];

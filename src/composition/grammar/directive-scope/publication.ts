@@ -40,7 +40,9 @@ export function selectedInstructionCondition(frames:AdviceFrame[],g:HpsgInstruct
 export function withInstructionGuard(m:CompositionMember,g:HpsgInstructionConditionDaughter):CompositionMember{
  const syn=m.synsem,frames=syn.valence.instructionActions!;
  const condition=selectedInstructionCondition(frames,g);
- return {...m,synsem:{...syn,cont:{...syn.cont,scopedAdministrations:[
+ const valence=g.consequentMarker?{...syn.valence,instructionConditionAntecedents:[...syn.valence.instructionConditionAntecedents??[],
+  {...g,frames,targetStart:condition.targetStart,targetEnd:condition.targetEnd}]}:syn.valence;
+ return {...m,synsem:{...syn,valence,cont:{...syn.cont,scopedAdministrations:[
    ...syn.cont.scopedAdministrations??[],{head:{},instructions:syn.valence.instructions,condition}]}}};
 }
 export function scopeMember(scope:ScopeTrace):CompositionMember {
