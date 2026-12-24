@@ -1,3 +1,4 @@
+import {punctuationPort} from "../program/terminal";
 import {fromLeft} from "../../bounded";
 import {roleEquations} from "./role-layout";
 import {boundedPort,declaredLexical,deriveBinary,deriveUnary,lexRead,literal,oneOf,slot} from "../../bounded";
@@ -16,6 +17,7 @@ for(const frame of activityDayAdjuncts.frames)if(frame.exclude&&frame.parts.leng
 const table=wordTable([...forms],s=>s);
 export const calendarExceptionHead=requiresComplement(boundedPort<{},Source>("calendar.exception-governor",{},
  declaredLexical<typeof table,{},Source,Source>(table,{},lexRead("source"),{source:"occurrence"})));
+export const exceptionOperator=boundedPort<{},Source>("time.selected-exception-governor",{});
 export const calendarOperands=boundedPort<{kind:TimingAtom},TimeValue>("calendar.restrictable-positions",{kind:oneOf("date-event","weekday")});
 export const fencedCalendarOperands=boundedPort<{kind:TimingAtom},TimeValue>("calendar.right-bound-positions",{kind:oneOf("date-event","weekday")});
 /** An uncounted universal day is the domain of an Except phrase. It
@@ -45,8 +47,11 @@ export function terminalTimeRole(role:keyof Occupancy,closed:Port<{},TimeValue>,
 }
 export function calendarExclusion(out:Port<{readonly kind:TimingAtom},TimeValue>):import("../../family").GrammarFamily["phraseRules"]{
  const suffix=clinicalSourceRegion.suffix;
- return [deriveUnary({id:"calendar.implicit-exclusion-domain",input:calendarExceptionHead,out:subtraction,assign:{},selectedInputs:"left",realize:(_f,h)=>({governor:h.value})}),
-  deriveBinary({id:"calendar.overt-exclusion-domain",left:universalCivilDay,right:calendarExceptionHead,out:subtraction,assign:{},selectedInputs:"both",realize:(_f,d,h)=>({domain:d.value,governor:h.value})}),
+ return [deriveUnary({id:"time.exception-operator",input:calendarExceptionHead,out:exceptionOperator,assign:{},selectedInputs:"left",realize:(_f,h)=>h.value}),
+  deriveBinary({id:"time.delimited-exception-operator",left:punctuationPort,right:calendarExceptionHead,out:exceptionOperator,leftRequires:[is(slot(punctuationPort,"kind"),"comma")],
+   assign:{},selectedInputs:"right",realize:(_f,_p,h)=>h.value}),
+  deriveUnary({id:"calendar.implicit-exclusion-domain",input:exceptionOperator,out:subtraction,assign:{},selectedInputs:"left",realize:(_f,h)=>({governor:h.value})}),
+  deriveBinary({id:"calendar.overt-exclusion-domain",left:universalCivilDay,right:exceptionOperator,out:subtraction,assign:{},selectedInputs:"both",realize:(_f,d,h)=>({domain:d.value,governor:h.value})}),
   deriveBinary({id:"calendar.excluded-positions",left:subtraction,right:calendarOperands,out,
   assign:{kind:literal("calendar-exception")},selectedInputs:"both",realize:(_f,h,d)=>restrict(h.value,d.value)}),
   // A right-closed list cannot return as a free interior modifier. Its real

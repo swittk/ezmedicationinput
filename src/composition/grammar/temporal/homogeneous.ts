@@ -16,7 +16,8 @@ import {originalSiteOnset} from "../anatomy/certified-nominal";
 import type {Source} from "../action/terms";
 import {FhirPeriodUnit} from "../../../types";
 import {physicalEnclosures} from "../coordination/enclosures";
-import {fencedCalendarOperands} from "./exception";
+import {visitExceptionRules,excludedVisitPositions} from "./visit-exception";
+import {exceptionOperator,fencedCalendarOperands} from "./exception";
 import {boundedPort,pairedSeries,deriveUnary,deriveBinary,slot,oneOf,literal,fromLeft,fromRight,finiteMeet,commonFinite} from "../../bounded";
 import {agree,is,isOneOf,type Port,type RegisteredRule} from "../../kernel";
 import {punctuationPort} from "../program/terminal";
@@ -49,7 +50,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  // must still discharge its own independent, route-compatible Site slot.
  // A separately governed, measured administration duration can also follow
  // a finished visit list. Only the medication can license that duration.
- const region=overtCommandRegion.withEnds(originalSiteOnset,formOnset,contrastiveLead,governedOccurrenceDuration,indicationOperator,measuredOnset);
+ const region=overtCommandRegion.withEnds(originalSiteOnset,formOnset,contrastiveLead,governedOccurrenceDuration,indicationOperator,measuredOnset,exceptionOperator);
  rules.push(...listConnectorRules,...sharedEventRules);
  // A genuine following meal relation can close an original daypart noun
  // list. This endpoint is not permission to close arbitrary Time or doses.
@@ -225,12 +226,19 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
      realize:(_f,n,g)=>({...g.value,cycle:{...n.value,position:{start:n.start,end:n.end}}})}));
    return out;
  }
+ rules.push(...visitExceptionRules);
  const originalAfter=spine(false),after=completed(false,originalAfter),before=completed(true,spine(true));
  for(const kind of ["weekday","date-event"] as const){
    const noForeign=occupiedRoleNames.filter(k=>k!=="calendar").map(k=>is(slot(originalAfter,k),false));
    rules.push(deriveUnary({id:"calendar.restrictable-series/"+kind,input:originalAfter,out:fencedCalendarOperands,fromRegion:region.suffix,
     requires:[is(slot(originalAfter,"kind"),kind),is(slot(originalAfter,"distribute"),false),...noForeign],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,t)=>jointPositions(kind,t.value)}));
  }
+ // A signed dose-slot selection consumes this same conjunctive list, not
+ // independent prescriptions or a disjunction of interchangeable targets.
+ rules.push(deriveUnary({id:"time.addressable-joint-visits",input:originalAfter,out:excludedVisitPositions,fromRegion:region.suffix,
+  requires:[is(slot(originalAfter,"cohort"),"visit-position"),is(slot(originalAfter,"distribute"),false),
+   ...occupiedRoleNames.filter(k=>k!=="position").map(k=>is(slot(originalAfter,k),false))],
+  assign:{},selectedInputs:"left",realize:(_f,h)=>jointPositions(h.value.sort,h.value)}));
  const activeOwner=boundedPort<{before:boolean;after:boolean},CompositionMember>("time.alternative-recipient",{before:flag,after:flag});
  rules.push(deriveUnary({id:"time.choice-open-medication",input:actionSlots,out:activeOwner,requires:[...availableTimeOn(actionSlots),...completedOrdinaryAmount],
    assign:{before:literal(true),after:literal(true)},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}),
