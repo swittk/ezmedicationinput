@@ -1,3 +1,5 @@
+import {governedAnatomicalSite} from "../anatomy/certified-nominal";
+import {locatedFinding} from "./located";
 import {originalCopula} from "../nominal/copula";
 import {finiteAspectForms,type FindingAspect} from "../../../condition-morphology";
 import {getInstructionActionLocaleAdapter} from "../../../instruction-locale-providers";
@@ -18,6 +20,7 @@ type Side={side:"before"|"after"|"predicate";presence:boolean;degree:boolean;abs
 const formLayout={side:oneOf("before","after","predicate"),presence:oneOf(false,true),degree:oneOf(false,true),absent:oneOf(false,true),plural:oneOf(false,true)};
 export type Form={source:Source;wording?:FindingWording;aspect?:FindingAspect;degree?:true};
 export const stateForm=boundedPort<Side,Form>("finding.source-state-form",formLayout);
+const unlocatedNoun=boundedPort<FindingFacet,Finding>("finding.unlocated-nominal",findingLayout);
 const linkedNoun=boundedPort<FindingFacet,Finding>("finding.copular-subject",findingLayout);
 const negativeComplement=boundedPort<{known:boolean},ClinicalPredicate>("finding.negative-complement",{known:findingLayout.known});
 /** A registered state form with an uncovered nominal has real local
@@ -94,11 +97,17 @@ export function finiteFindingGrammar(features:MedicationConditionLexicalFeatures
  deriveBinary({id:"finding.unassessed-postposed-state",left:unclassifiedWords,right:stateForm,out:unassessedState,
    rightRequires:[is(slot(stateForm,"side"),"after")],assign:{},selectedInputs:"both",
    realize:(_f,n,p)=>({start:n.value.range.start,end:p.value.source.range.end})}),
- deriveUnary({id:"finding.original-noun",input:clinicalFindingPort,out:findingNoun,assign:{known:fromLeft("known"),source:fromLeft("source")},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"finding.preposed-degree",left:stateForm,right:clinicalFindingPort,out:findingNoun,
+ deriveUnary({id:"finding.original-noun",input:clinicalFindingPort,out:unlocatedNoun,assign:{known:fromLeft("known"),source:fromLeft("source")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"finding.preposed-degree",left:stateForm,right:clinicalFindingPort,out:unlocatedNoun,
    leftRequires:[is(slot(stateForm,"side"),"before"),is(slot(stateForm,"degree"),true)],assign:{known:fromRight("known"),source:fromRight("source")},selectedInputs:"both",realize:(_f,p,n)=>predication(p.value,n.value,true)}),
- deriveBinary({id:"finding.postposed-degree",left:clinicalFindingPort,right:stateForm,out:findingNoun,
+ deriveBinary({id:"finding.postposed-degree",left:clinicalFindingPort,right:stateForm,out:unlocatedNoun,
    rightRequires:[is(slot(stateForm,"side"),"after"),is(slot(stateForm,"degree"),true)],assign:{known:fromLeft("known"),source:fromLeft("source")},selectedInputs:"both",realize:(_f,n,p)=>predication(p.value,n.value,false)}),
+ deriveUnary({id:"finding.complete-noun",input:unlocatedNoun,out:findingNoun,assign:{known:fromLeft("known"),source:fromLeft("source")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"finding.governed-location",left:unlocatedNoun,right:governedAnatomicalSite,out:findingNoun,
+   // A local, genuinely situated anatomical complement completes the
+   // patient's finding before a less specific outer attachment. A directional
+   // destination ("to the wound") is not such a complement.
+   weight:1,rightRequires:[is(slot(governedAnatomicalSite,"stative"),true)],assign:{known:fromLeft("known"),source:fromLeft("source")},selectedInputs:"both",realize:(_f,n,s)=>locatedFinding(n.value,s.value)}),
  deriveUnary({id:"finding.nominal-proposition",input:findingNoun,out:predicatedFinding,assign:{known:fromLeft("known"),source:fromLeft("source"),presence:literal(false)},
    selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"finding.preposed-state-morphology",left:stateForm,right:findingNoun,out:predicatedFinding,

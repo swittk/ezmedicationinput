@@ -20,7 +20,7 @@ it.each([["you have severe pain","22253000",""],["you develop severe vomiting","
 it("shared persistence keeps the degree only on the first original finding, and remains conditional on both",()=>detached("If severe pain and itching persist, take 1 tablet at noon.",w=>{
  const p=amount(w)!.predicate!;expect(p.kind).toBe("all");expect(states(p).map(x=>[x.finding?.code,graded(x),x.wording?.aspect])).toEqual([["22253000",true,"persists"],["418363000",false,"persists"]]);expect(visits(w,x=>graded(x))).toEqual([]);expect(visits(w,x=>x.wording?.aspect==="persists")[0]?.slice(11,16)).toBe("12:00");
 }));
-it("leaves an unrecognized local qualifier unresolved rather than giving the known fragment authority",()=>detached("Take 1 tablet at noon if you have severe pain in the left knee.",w=>{
+it("leaves an unregistered anatomic noun unresolved rather than giving its known finding authority",()=>detached("Take 1 tablet at noon if you have severe pain in the left zorbix.",w=>{
  expect(nextDueDoses(w,{from,orderedAt:from,timeZone:"UTC",limit:1,evaluateCondition:()=>true})).toEqual([]);
 }));
 it("a temporal conjunction can govern an actual graded finding, not a second source of PRN",()=>detached("Take 1 tablet at noon when you have severe pain.",w=>{

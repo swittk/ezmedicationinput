@@ -104,7 +104,7 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
       // remains distinct: "for X" doesn't select a whole finite sentence.
       const clinicalLabels=match.row.supplied&&(definition.conditionI18n||definition.i18n);
       const wording=clinicalLabels?{...argument,i18n:{...definition.i18n,...definition.conditionI18n}}:match.row.finite?argument:undefined;
-      return {argument,range,origin:evidence,lemma:definition.text?.toLowerCase()??definition.coding?.display?.toLowerCase(),input:evidence.input,normalized:match.row.surface,state:state&&{...state,text,...(wording?{wording}:{}),
+      return {argument,range,origin:evidence,observationKey:match.row.supplied?state?.name:definition.text?.toLowerCase()??state?.name,lemma:definition.text?.toLowerCase()??definition.coding?.display?.toLowerCase(),input:evidence.input,normalized:match.row.surface,state:state&&{...state,text,...(wording?{wording}:{}),
         ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}};
     }},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
   const finite=finiteFindingGrammar(language,catalog?.locale??"en");

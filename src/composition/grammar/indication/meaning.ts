@@ -31,7 +31,7 @@ export function realizeIndication(first:Indication):HpsgPrnFeature{
    const f=p.finding;if(!f)continue;
    if(f.observation)observedFrequency??=f.observation;
    const text=f.argument.text,request:PrnReasonLookupRequest={originalText:text,text,normalized:f.normalized,canonical:f.normalized,
-     range:f.range,inputText:f.input,sourceText:text,isProbe:false,...(phase?{triggerPhase:phase}:{})};
+     range:f.range,inputText:f.input,sourceText:text,isProbe:false,...f.location,...(phase?{triggerPhase:phase}:{})};
    if(p.join==="and"){(joint??=[]).push(request);(leaves??=[]).push(f.argument);continue;}
    if(joint){
      joint.push(request);leaves!.push(f.argument);const range={start:joint[0].range!.start,end:f.range.end},text=f.input.slice(range.start,range.end);

@@ -37,7 +37,7 @@ const qualified=boundedPort<OriginFacet,LocalNominal>("anatomy.qualified-noun",o
 const nominal=boundedPort<OriginFacet,LocalNominal>("anatomy.noun-phrase",originLayout);
 export const anatomicalPhrase=boundedPort<SiteFacet,LocalNominal>("anatomy.argument",layout);
 /** An actual locative governor and selected noun, not a bare site code. */
-export const governedAnatomicalSite=boundedPort<SiteFacet,LocalNominal>("anatomy.governed-site",layout);
+export const governedAnatomicalSite=boundedPort<SiteFacet&{stative:boolean},LocalNominal>("anatomy.governed-site",{...layout,stative:flag});
 /** An original shorthand may confirm an already explicitly selected anatomical
  * address. It introduces no new dose, distribution, route or spatial qualifier. */
 export const shorthandTarget=boundedPort<{siteIdentity:string|null},LocalNominal>("anatomy.abbreviated-address",{siteIdentity});
