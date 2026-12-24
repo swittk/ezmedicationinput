@@ -18,6 +18,8 @@ export interface LocalNominal { readonly productForm?:LocalNominal; readonly inf
   readonly temporalActivity?:import("../../../types").CanonicalActivityTimingExpr["activity"]; readonly site?:HpsgSiteFeature; readonly governor?:Source }
 export interface Governor { readonly source:Source; readonly relation:AdviceRelation }
 export interface ClinicalAction {
+  /** Only the authentic explicitly bound Route; not an intrinsic Method/Site implication. */
+  readonly explicitRouteDaughter?:HpsgRouteFeature;
   readonly selectedQuantity?:LocalNominal;
   readonly occurrenceWord?:{readonly source:Source; readonly exclusive:boolean};
   readonly occurrenceTime?:TimeValue;

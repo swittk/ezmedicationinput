@@ -1199,6 +1199,7 @@ export enum AdviceRelation {
 }
 
 export enum AdviceArgumentRole {
+  Route = "route",
   Theme = "theme",
   Object = "object",
   Substance = "substance",

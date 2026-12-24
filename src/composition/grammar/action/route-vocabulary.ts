@@ -11,7 +11,7 @@ for(const surface in DEFAULT_ROUTE_SYNONYMS){
 }
 for(const locale of Object.keys(ROUTE_TERMS) as (keyof typeof ROUTE_TERMS)[]){
  const terms=ROUTE_TERMS[locale];for(const code of Object.keys(terms) as RouteCode[]){
-  const surface=terms[code]?.routePhrase;if(surface)stock.push({surface,code,text:ROUTE_TEXT[code],single:!DEFAULT_ROUTE_SYNONYMS[surface]});
+  for(const surface of [terms[code]?.routePhrase,terms[code]?.explicitRoutePhrase])if(surface)stock.push({surface,code,text:ROUTE_TEXT[code],single:!DEFAULT_ROUTE_SYNONYMS[surface]});
  }
 }
 /** An original spelling offered as a Route phrase is a terminal. Install

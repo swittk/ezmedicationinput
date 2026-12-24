@@ -2538,7 +2538,8 @@ function realizeAdviceFramesThai(frames: AdviceFrame[], attachment?: NonNullable
   // A selected Manner modifies the same verb as its other selected arguments.
   // They are typed complements, not a grammatical AND-list of peers.
   if (selected && (selected.predicate.realizer || selected.predicate.realizerConfig ||
-      selected.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation === AdviceRelation.Without) ||
+      selected.args.some(arg => arg.role === AdviceArgumentRole.Route ||
+        arg.role === AdviceArgumentRole.Activity && arg.relation === AdviceRelation.Without) ||
       selected.args.some(arg => arg.role === AdviceArgumentRole.Manner) &&
         selected.args.some(arg => arg.role !== AdviceArgumentRole.Manner) ||
       selected.polarity === AdvicePolarity.Negate && relationHasGrammarFeature(selected.relation, "conditionScope") &&

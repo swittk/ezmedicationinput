@@ -35,7 +35,7 @@ import { getBodySiteText } from "./body-site-lookup";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { scanSurfaceTokens } from "./lexer/surface";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
-import { PRODUCT_FORM_HINTS, routeCodeFromCodings } from "./maps";
+import { PRODUCT_FORM_HINTS, routeCodeFromCodings, routeAdjunctLabels, ROUTE_TEXT, ROUTE_SNOMED } from "./maps";
 import { conditionFindingSelection } from "./prn";
 import { findSymptomDefinitionByCoding, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedValue, type CourseLanguage } from "./localization";
@@ -1535,6 +1535,15 @@ function sourceCoversAction(frame: AdviceFrame, sourceLocale: string): boolean {
 }
 
 export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
+  if(arg.role===AdviceArgumentRole.Route){
+    // Original labels describe the original selection. A detached edit to the
+    // actual coding must not be rendered as that former route.
+    const current=arg.coding&&routeCodeFromCodings([arg.coding]);
+    if(current && arg.normalized!==current)
+      return localizedValue(routeAdjunctLabels(current,ROUTE_TEXT[current]),locale)??ROUTE_TEXT[current];
+    if(arg.coding?.code && !current)return arg.coding.display??arg.coding.code;
+    return localizedValue(arg.i18n,locale)??arg.text;
+  }
   if (arg.role === AdviceArgumentRole.Time && (arg.occurrenceCap || arg.clockAlternatives?.length || hasRetainedClockOptions(arg)))
     return realizeTimeArgument({ locale, selectedTime: arg, timeRelation },
       !hasRetainedClockOptions(arg) && arg.clockAlternatives?.every(completeClockWindowWording)
@@ -2412,6 +2421,8 @@ function realizeAction(
   // Independent typed event adjuncts compose AFTER their head action's
   // material/site valence. Never infer a temporal relation from display text.
   let complete = realized;
+  const routeArg=firstArguments[AdviceArgumentRole.Route];
+  if(routeArg)complete=joinLocalizedTokens(locale,[complete,argumentText(routeArg)]);
   if (negated && input.time && !input.timeWasRendered)
     complete = joinLocalizedTokens(locale, [complete, realizeTimeArgument(input)]);
   if (coverage && clause) coverage.singleScheduledEvent = Boolean(
@@ -4784,6 +4795,23 @@ function hasSelectedProhibitionTime(frame: AdviceFrame): boolean {
 
 export const SPREAD_THINLY_INSTRUCTION_CODE = "420162004";
 
+/** A translated row generated from the original selected Route is stale
+ * after a detached coding edit. Distinct authored text is never replaced. */
+function revisedSelectedRouteWording(row: CanonicalAdditionalInstructionExpr, locale: string): AdviceFrame | undefined {
+  if (row.frames?.length !== 1 || !row.text) return undefined;
+  const current = row.frames[0];
+  const route = current.args.find(arg => arg.role === AdviceArgumentRole.Route && arg.coding?.code !== arg.normalized);
+  if (!route?.normalized || route.coding?.system !== SNOMED_SYSTEM) return undefined;
+  const prior = routeCodeFromCodings([{ system: SNOMED_SYSTEM, code: route.normalized }]);
+  if (!prior) return undefined;
+  const original = { ...current, args: current.args.map(arg => arg === route
+    ? { ...arg, coding: { system: SNOMED_SYSTEM, ...ROUTE_SNOMED[prior] } } : arg) };
+  const translation = localizedValue(row.i18n, locale);
+  const generated = realizeSelectedInstructionAction(original, translation ? locale : "en");
+  return normalizedInstructionSurface(translation ?? row.text) === normalizedInstructionSurface(generated)
+    ? current : undefined;
+}
+
 /** A row's coding can abbreviate a bare manner. It cannot replace an
  * independently supplied action with another argument or a different
  * polarity. Keep the row and the selected argument codings separate. */
@@ -4791,6 +4819,8 @@ export function applicationAdviceWording(
   row: CanonicalAdditionalInstructionExpr, locale: string
 ): AdviceFrame | FhirCoding | undefined {
   const frames = row.frames;
+  const revised = revisedSelectedRouteWording(row, locale);
+  if (revised) return revised;
   if (frames?.length !== 1 || row.text || row.coding?.display || localizedValue(row.i18n, locale))
     return row.coding;
   const frame = frames[0];
@@ -5838,6 +5868,10 @@ function realizeInstructionGraphInternal(
         binding.instruction.frames?.length === 1 && selectedAdviceFrameMatchesGraph(binding.instruction.frames[0], sourceFrame);
     let explicitWording = binding && !composedManner && !binding.partlyDisplayed && !binding.derivedQualifier && !composedWithCoveredPrimary && !rowAlreadyEmitted
       ? localizedValue(binding.instruction.i18n, locale) : undefined;
+    if (explicitWording && binding?.actionIndices.length === 1) {
+      const revised = revisedSelectedRouteWording(binding.instruction, locale);
+      if (revised) explicitWording = realizeSelectedInstructionAction(revised, locale, graph);
+    }
     // Generated stock labels remain exported but do not freeze a registered
     // wording provider or repeat an external relation owned by this graph.
     // A different authored translation keeps its priority.

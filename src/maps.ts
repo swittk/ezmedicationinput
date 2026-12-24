@@ -173,8 +173,9 @@ function stockRouteLabel(route: RouteCode, text: string): boolean {
 /** Preserve a qualified provider phrase. Only a complete lexical
  * synonym of the selected route can use its stock translations. */
 export function routeAdjunctLabels(route: RouteCode, text: string) {
-  const th = ROUTE_TERMS.th[route]?.routePhrase;
-  if (th && (text === th || stockRouteLabel(route, text))) return { en: ROUTE_TEXT[route], th };
+  const terms=ROUTE_TERMS.th[route],th=terms?.explicitRoutePhrase??terms?.routePhrase;
+  if (th && (text===th || text===terms?.routePhrase || stockRouteLabel(route,text)))
+    return { en: ROUTE_TERMS.en[route]?.routePhrase??ROUTE_TEXT[route], th };
 }
 
 /** A stock route scalar cannot consume a distinct administration technique. */

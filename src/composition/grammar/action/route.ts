@@ -12,7 +12,7 @@ import {forwardSlots} from "./slot-projection";
  * explicit Route or reach backwards over an independent member. The Action
  * can already own an Amount or can acquire one later; no separate recipe. */
 export function bindRoute(a:ClinicalAction,r:HpsgRouteFeature):ClinicalAction {
-  return {...a,route:r,receipts:[...a.receipts??[],r]};
+  return {...a,route:r,explicitRouteDaughter:r,receipts:[...a.receipts??[],r]};
 }
 const available=[is(slot(actionSlots,"method"),true),is(slot(actionSlots,"explicitRoute"),false)];
 const after={...forwardSlots(),ocularPermit:literal(true),route:fromRight("route"),explicitRoute:literal(true)};

@@ -4,6 +4,8 @@ import { RouteCode } from "../types";
 export interface RouteWording {
   verb: string;
   routePhrase?: string;
+  /** Standalone Route wording distinct from a physical injection compartment. */
+  explicitRoutePhrase?: string;
   omitPhraseWithSite?: true;
   injectionCompartment?: string;
   sitePreposition?: string;
@@ -42,13 +44,13 @@ const thai: Partial<Record<RouteCode, RouteWording>> = {
   },
   [RouteCode["Intramuscular route"]]: {
     verb: "ฉีด",
-    routePhrase: "เข้ากล้ามเนื้อ",
+    routePhrase: "เข้ากล้ามเนื้อ", explicitRoutePhrase: "ทางกล้ามเนื้อ",
     injectionCompartment: "362876008",
     sitePreposition: "ที่"
   },
   [RouteCode["Intravenous route"]]: {
     verb: "ฉีด",
-    routePhrase: "เข้าหลอดเลือดดำ",
+    routePhrase: "เข้าหลอดเลือดดำ", explicitRoutePhrase: "ทางหลอดเลือดดำ",
     injectionCompartment: "181367001",
     sitePreposition: "ที่"
   },

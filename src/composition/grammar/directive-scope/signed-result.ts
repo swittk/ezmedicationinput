@@ -1,4 +1,6 @@
 import {TimeSlot,selectedLocalTimeArgument,type TimeValue} from "../temporal/values";
+import {ROUTE_SNOMED,routeAdjunctLabels} from "../../../maps";
+import {SNOMED_SYSTEM} from "../../../snomed";
 import {boundedPort,oneOf} from "../../bounded";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {AdviceArgumentRole,AdviceForce,AdvicePolarity,type AdviceModality,type AdviceArgument,type AdviceFrame,type TextRange} from "../../../types";
@@ -22,10 +24,16 @@ export const originalSigned=boundedPort<SignedValence,SignedAction>("directive-s
 function scopedReading(a:ClinicalAction,operator:object,start:number,shared:boolean,markerText?:string,modality?:AdviceModality):SignedAction {
   const input=a.head?.source.input,t=a.standingTime,need=a.indication;
   const args:AdviceArgument[]=a.frame.args.slice();
+  const route=a.explicitRouteDaughter,routeSpan=route?.sourceRange;
+  if(input!==undefined&&route&&!route.productFormKey&&routeSpan){
+    const text=input.slice(routeSpan.start,routeSpan.end);
+    args.push({role:AdviceArgumentRole.Route,text,normalized:route.code,span:routeSpan,i18n:routeAdjunctLabels(route.code,text),
+      coding:{system:SNOMED_SYSTEM,...ROUTE_SNOMED[route.code]}});
+  }
   if(t?.daughters)for(const d of t.daughters)args.push(selectedLocalTimeArgument(d));
   if(need && input!==undefined)args.push({role:AdviceArgumentRole.Manner,asNeeded:true,authoredPhrase:true,
     text:input.slice(need.range.start,need.range.end),span:need.range});
-  const end=Math.max(a.frame.span.end,t?.range.end??0,need?.range.end??0);
+  const end=Math.max(a.frame.span.end,routeSpan?.end??0,t?.range.end??0,need?.range.end??0);
   const span={start:Math.min(start,t?.range.start??start,need?.range.start??start),end};
   const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,args,...(modality?{modality}:{}),force:AdviceForce.Warning,polarity:AdvicePolarity.Negate,
     ...(shared?{polaritySource:"shared" as const}:{}),sourceText:input?.slice(span.start,end)??((markerText??"")+a.frame.sourceText)});
