@@ -3,7 +3,7 @@ import {disjunctiveLink} from "../program/serial-list";
 import type { CanonicalChoice } from "../../../canonical/course";
 import type { HpsgUtteranceLink } from "../../../hpsg/utterance-model";
 export type Expr = CompositionProgram | {readonly sealed:Expr} | {readonly left:Expr;readonly marker:ControlMarker;readonly right:Expr};
-export interface Local { readonly expr:Expr }
+export interface Local { readonly expr:Expr; readonly unitDonor?:CompositionMember }
 interface Path {readonly groupId:string;readonly branchId:string;readonly outer?:Path}
 function withChoice(old:CanonicalChoice|undefined,path:Path):CanonicalChoice {
   let next=old;

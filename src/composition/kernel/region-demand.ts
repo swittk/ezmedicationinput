@@ -8,7 +8,11 @@ export function originalEndDeductions(rules:readonly RegisteredRule[],ends:Set<P
  const by=new Map<P,RegisteredRule[]>(),part=new Set<RegisteredRule>(),done=new Set<P>(),stack=new Set<P>();
  for(const r of rules){let v=by.get(r.out);if(!v)by.set(r.out,v=[]);v.push(r);}
  function visit(p:P){if(done.has(p))return;if(stack.has(p))throw TypeError("Cyclic exterior demand at "+p.id);stack.add(p);
-  const ps=by.get(p)??[];for(const r of ps){if(r.fromRegion||r.fromBoundary||r.atStart||r.atEnd||r.scopes?.length||pairedRelations.has(r))throw TypeError("Exterior demand depends on an enclosing region at "+r.id);
+  const ps=by.get(p)??[];for(const r of ps){// A purely lexical protected span is already indexed before original
+   // deductions start. It can exclude a crossing; it cannot conjure an
+   // endpoint, require a second scan or depend on a derived scope.
+   const dependentScope=r.scopes?.some(s=>!lexical.has(s)||by.has(s));
+   if(r.fromRegion||r.fromBoundary||r.atStart||r.atEnd||dependentScope||pairedRelations.has(r))throw TypeError("Exterior demand depends on an enclosing region at "+r.id);
    part.add(r);if(r.kind==="binary"){visit(r.left);visit(r.right);}else{visit(r.input);if(r.kind==="observe")visit(r.evidence);}}
   stack.delete(p);done.add(p);
  }

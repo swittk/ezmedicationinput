@@ -1,4 +1,6 @@
 import {bindBareCourse} from "../temporal/bare-course";
+import {formOnset} from "./form-obligation";
+import {AdviceArgumentRole} from "../../../types";
 import {selectedFormUnit} from "../quantity/unit";
 import {anatomicalPhrase} from "../anatomy/certified-nominal";
 import {SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR} from "../../../hpsg/lexical-classes";
@@ -12,7 +14,7 @@ import {refineExposedTime} from "../temporal/fronted-owner";
 import type {TimeValue} from "../temporal/values";
 import {is,isOneOf} from "../../kernel";
 import {siteIdentity,flag,bareMeasure,routeTerm,primaryMeasured} from "./certified-ports";
-import type {CompositionMember} from "../../domain";
+import {keyParts,type CompositionMember,type ControlMarker} from "../../domain";
 import type {HpsgDoseFeature,HpsgRouteFeature,HpsgSiteFeature} from "../../../hpsg/signature";
 import type {LocalNominal,Source} from "./terms";
 
@@ -20,7 +22,7 @@ import type {LocalNominal,Source} from "./terms";
  * own explicit clinical Route form a nominal administration. Without a Route,
  * a measured physical quantity or registered discrete form requires a genuine visit position or cadence. */
 interface Place {source:Source;route?:HpsgRouteFeature;site?:HpsgSiteFeature}
-function regimen(n:LocalNominal,r?:Place):CompositionMember{
+function nominalAdministration(n:LocalNominal,r?:Place):CompositionMember{
  const site=r?.site,quantity:HpsgDoseFeature={...n.dose!,attachmentClass:"administration",...(site?.distributive&&(site.administrationTargetCount??0)>1?{allocation:"per-target" as const}:{})},sourceRange=r?{start:Math.min(n.source.range.start,r.source.range.start),end:Math.max(n.source.range.end,r.source.range.end)}:n.source.range;
  return {key:r?[n.argument,r.source.first,r.source.last]:[n.argument],sourceRange,administration:{nominal:n.argument,quantity},
     synsem:{head:{dose:quantity,route:r?.route??n.formRoute},valence:{nominalArgument:n.argument,...(site?{site:{...site,attachmentClass:"administration" as const}}:{})},cont:{clauseKind:"administration"}}};
@@ -35,32 +37,47 @@ const physical=[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"visit
 // selected Place and Time slots close. A prescribed form or physical amount
 // with a visit can own an explicit non-route Site (e.g. hair); that Site,
 // like a course duration alone, cannot turn an arbitrary count into medicine.
-type Noun={amount:LocalNominal;place?:Place;time?:TimeValue;need?:Indication};
-type Slots=Occupancy&{need:boolean;fringe:boolean;formUnit:string|null;ocularPermit:boolean;form:boolean;place:"none"|"target"|"route";siteIdentity:string|null;timeAuthority:"open-action"|"external-member";singularImmediate:boolean};
-const slots={...roleLayout,need:flag,fringe:flag,formUnit:selectedFormUnit,ocularPermit:flag,form:flag,place:oneOf("none","target","route"),siteIdentity,timeAuthority:oneOf("open-action","external-member"),singularImmediate:flag};
+type Noun={amount:LocalNominal;ellipsis?:{marker:ControlMarker;start:number};place?:Place;time?:TimeValue;need?:Indication};
+type Slots=Occupancy&{need:boolean;fringe:boolean;formUnit:string|null;ocularPermit:boolean;form:"prescribed"|"route-only"|"unfilled";conjunctive:boolean;place:"none"|"target"|"route";siteIdentity:string|null;timeAuthority:"open-action"|"external-member";singularImmediate:boolean};
+const slots={...roleLayout,need:flag,fringe:flag,formUnit:selectedFormUnit,ocularPermit:flag,form:oneOf("prescribed","route-only","unfilled"),conjunctive:flag,place:oneOf("none","target","route"),siteIdentity,timeAuthority:oneOf("open-action","external-member"),singularImmediate:flag};
 const nominal=boundedPort<Slots,Noun>("action.open-prescription-nominal",slots);
-const forward=(f:typeof fromLeft)=>({...roleEquations(f),need:f("need"),fringe:f("fringe"),formUnit:f("formUnit"),ocularPermit:f("ocularPermit"),form:f("form"),place:f("place"),siteIdentity:f("siteIdentity"),timeAuthority:f("timeAuthority"),singularImmediate:f("singularImmediate")});
-const quantityRole=(id:string,requires:typeof physical,form:boolean)=>deriveUnary({id:"quantity.prescription-nominal/"+id,input:bareMeasure,out:nominal,requires:[...physical,...requires],assign:{...roleEquations(()=>literal(false)),need:literal(false),fringe:literal(false),formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),form:literal(form),place:literal("none"),siteIdentity:literal(null),timeAuthority:literal("external-member"),singularImmediate:literal(false)},selectedInputs:"left",realize:(_f,n)=>({amount:n.value})});
+const forward=(f:typeof fromLeft)=>({...roleEquations(f),need:f("need"),fringe:f("fringe"),formUnit:f("formUnit"),ocularPermit:f("ocularPermit"),form:f("form"),conjunctive:f("conjunctive"),place:f("place"),siteIdentity:f("siteIdentity"),timeAuthority:f("timeAuthority"),singularImmediate:f("singularImmediate")});
+const nounStart={...roleEquations(()=>literal(false)),need:literal(false),fringe:literal(false),place:literal("none"),siteIdentity:literal(null),timeAuthority:literal("external-member"),singularImmediate:literal(false)};
+const quantityRole=(id:string,requires:typeof physical,form:"prescribed"|"route-only")=>deriveUnary({id:"quantity.prescription-nominal/"+id,input:bareMeasure,out:nominal,requires:[...physical,...requires],assign:{...nounStart,formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),form:literal(form),conjunctive:literal(false)},selectedInputs:"left",realize:(_f,n)=>({amount:n.value})});
+/** This is an unfilled NP, not an administration. Only the coordination
+ * relation can supply its missing form from its immediately preceding
+ * actual physical prescription. Its own magnitude and modifiers survive. */
+export const requiresDoseForm=boundedPort<{conjunctive:boolean},Noun>("action.scheduled-quantity-requiring-form",{conjunctive:flag});
+const openDoseForm=deriveUnary({id:"quantity.open-prescription-form",input:formOnset,out:nominal,
+ assign:{...nounStart,formUnit:literal(null),ocularPermit:literal(false),form:literal("unfilled"),conjunctive:fromLeft("conjunctive")},selectedInputs:"left",
+ realize:(_f,q)=>{const {marker,n,start}=q.value,{source,value,range}=n,dose={value,range};return {ellipsis:{marker,start},amount:{source,dose,argument:{role:AdviceArgumentRole.Amount,span:source.range,text:source.text,quantity:dose}}};}});
 const ocular={left:{ocularPermit:false},right:{ocularPermit:false}} as const;
 // Both directions fill the same original slot and use the same completed
 // amount. Positive timing never retargets a previously selected place.
 const select=(fronted:boolean)=>{
  const f=fronted?fromRight:fromLeft,r=fronted?fromLeft:fromRight,assign={...forward(f),siteIdentity:r("siteIdentity"),place:r("role")};
  assign.fringe=literal(true);
- const empty=[is(slot(nominal,"place"),"none")];
+ const statedForm=isOneOf(slot(nominal,"form"),"prescribed","route-only"),empty=[is(slot(nominal,"place"),"none"),statedForm];
  return fronted?deriveBinary({id:"action.route-governs-measured-nominal",left:place,right:nominal,out:nominal,rightRequires:empty,excludes:ocular,
  assign,selectedInputs:"both",realize:(_f,s,n)=>({...n.value,place:s.value})}):
  deriveBinary({id:"action.place-fills-nominal",left:nominal,right:place,out:nominal,leftRequires:empty,excludes:ocular,
  assign,selectedInputs:"both",realize:(_f,n,s)=>({...n.value,place:s.value})});
 };
-function publish(n:Noun){const m=regimen(n.amount,n.place);return withSelectedIndication(n.time?realizeOwnedTime(m,n.time,n.amount.argument,"administration"):m,n.need);}
+function publish(n:Noun){const m=nominalAdministration(n.amount,n.place);return withSelectedIndication(n.time?realizeOwnedTime(m,n.time,n.amount.argument,"administration"):m,n.need);}
+export function resolveNominalForm(n:Noun,donor:CompositionMember){
+ const unit=donor.administration!.quantity.unit!,dose={...n.amount.dose,unit},argument={...n.amount.argument,quantity:dose,normalized:unit};
+ const member=publish({...n,amount:{...n.amount,dose,argument}});
+ return {...member,key:[...keyParts(member.key),donor.administration!.quantity],
+  synsem:{...member.synsem,head:{...member.synsem.head,method:donor.synsem.head.method,route:donor.synsem.head.route}}};
+}
+const hasVisit=(role:"position"|"cadence")=>[is(slot(nominal,role),true),...(role==="position"?[is(slot(nominal,"cadence"),false)]:[])];
 const emptyTime=is(slot(nominal,"timeAuthority"),"external-member"),emptyNeed=is(slot(nominal,"need"),false);
 const first=(owner:typeof fromLeft,t:typeof fromLeft)=>({...forward(owner),...roleEquations(t),timeAuthority:literal("open-action"),fringe:literal(false),singularImmediate:t("singularImmediate")});
 const preservedNeed=(s:typeof fromLeft)=>({...forward(s),need:literal(true),fringe:literal(true)});
 export const nominalRegimens=[
- quantityRole("presentation",[is(slot(bareMeasure,"presentation"),true)],true),
- quantityRole("physical",[is(slot(bareMeasure,"presentation"),false),isOneOf(slot(bareMeasure,"dimension"),"mass","volume","biologic-activity","weight-adjusted-active")],true),
- quantityRole("needs-route",[is(slot(bareMeasure,"presentation"),false),is(slot(bareMeasure,"dimension"),"administration-unit")],false),
+ openDoseForm,quantityRole("presentation",[is(slot(bareMeasure,"presentation"),true)],"prescribed"),
+ quantityRole("physical",[is(slot(bareMeasure,"presentation"),false),isOneOf(slot(bareMeasure,"dimension"),"mass","volume","biologic-activity","weight-adjusted-active")],"prescribed"),
+ quantityRole("needs-route",[is(slot(bareMeasure,"presentation"),false),is(slot(bareMeasure,"dimension"),"administration-unit")],"route-only"),
  deriveUnary({id:"action.explicit-nominal-place",input:routeTerm,out:place,assign:{siteIdentity:literal(null),ocularPermit:literal(true),role:literal("route")},selectedInputs:"left",realize:(_f,r)=>r.value}),
  deriveUnary({id:"anatomy.nominal-prescription-target",input:anatomicalPhrase,out:place,requires:[is(slot(anatomicalPhrase,"anchored"),true),isOneOf(slot(anatomicalPhrase,"hint"),...SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR)],assign:{siteIdentity:fromLeft("siteIdentity"),ocularPermit:fromLeft("ocularPermit"),role:literal("route")},selectedInputs:"left",realize:(_f,n)=>{
    const {source,site}=n.value,code=site!.routeHint!;return {source,site,route:{code,text:ROUTE_TEXT[code],sourceRange:site!.range}};
@@ -87,7 +104,9 @@ export const nominalRegimens=[
   assign:preservedNeed(fromLeft),selectedInputs:"both",realize:(_f,n,r)=>({...n.value,need:r.value})}),
  deriveBinary({id:"indication.fronted-prescription-nominal",left:beforeIndication,right:nominal,out:nominal,rightRequires:[emptyNeed],
   assign:preservedNeed(fromRight),selectedInputs:"both",realize:(_f,r,n)=>({...n.value,need:r.value})}),
- ...([false,true] as const).map(timed=>deriveUnary({id:"action.routed-measured-nominal"+(timed?"/timed":""),input:nominal,out:primaryMeasured,requires:[is(slot(nominal,"place"),"route"),is(slot(nominal,"timeAuthority"),timed?"open-action":"external-member")],
+ ...([false,true] as const).map(timed=>deriveUnary({id:"action.routed-measured-nominal"+(timed?"/timed":""),input:nominal,out:primaryMeasured,requires:[isOneOf(slot(nominal,"form"),"prescribed","route-only"),is(slot(nominal,"place"),"route"),is(slot(nominal,"timeAuthority"),timed?"open-action":"external-member")],
   assign:{...assign,prescribedUnit:fromLeft("formUnit"),prescribedSite:fromLeft("siteIdentity"),singularImmediate:fromLeft("singularImmediate"),timeAuthority:literal(timed?"open-action":"nominal-choice")},selectedInputs:"left",realize:(_f,n)=>publish(n.value)})),
- ...(["cadence","position"] as const).map(name=>deriveUnary({id:"action.timed-prescription-nominal"+(name==="position"?"/position":""),input:nominal,out:primaryMeasured,requires:[is(slot(nominal,"form"),true),is(slot(nominal,name),true),...(name==="position"?[is(slot(nominal,"cadence"),false)]:[]),isOneOf(slot(nominal,"place"),"none","target")],
+ ...(["cadence","position"] as const).map(role=>deriveUnary({id:"action.scheduled-open-form/"+role,input:nominal,out:requiresDoseForm,
+  requires:[is(slot(nominal,"form"),"unfilled"),emptyNeed,is(slot(nominal,"place"),"none"),...hasVisit(role)],assign:{conjunctive:fromLeft("conjunctive")},selectedInputs:"left",realize:(_f,n)=>n.value})),
+ ...(["cadence","position"] as const).map(name=>deriveUnary({id:"action.timed-prescription-nominal"+(name==="position"?"/position":""),input:nominal,out:primaryMeasured,requires:[is(slot(nominal,"form"),"prescribed"),...hasVisit(name),isOneOf(slot(nominal,"place"),"none","target")],
   assign:{...assign,prescribedUnit:fromLeft("formUnit"),prescribedSite:fromLeft("siteIdentity"),singularImmediate:fromLeft("singularImmediate"),timeAuthority:literal("open-action")},selectedInputs:"left",realize:(_f,n)=>publish(n.value)}))];

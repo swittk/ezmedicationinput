@@ -1,3 +1,5 @@
+import {formOnset,originalFormOnsets} from "../action/form-obligation";
+import {listConnector as separator,listConnectorRules} from "../program/list-connector";
 import {overtNextMedication,overtWithholdingRules,overtCommandRegion} from "../coordination/overt-command";
 import {civilPeriodMultiplier} from "./period-multiplier";
 import {weeklyPositions,dailyPositions} from "./weekly";
@@ -36,12 +38,8 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  // A complete governed anatomical complement is also a possible exterior
  // boundary. It is not assigned to the medication by the list: the head
  // must still discharge its own independent, route-compatible Site slot.
- const region=overtCommandRegion.withEnds(originalSiteOnset);
- const separator=boundedPort<{op:string},ControlMarker>("time.original-list-connector",{op});
- rules.push(deriveUnary({id:"time.list-marker",input:connectivePort,out:separator,requires:[isOneOf(slot(connectivePort,"kind"),"and","or")],
-   assign:{op:fromLeft("kind")},selectedInputs:"left",realize:(_f,m)=>m.value}),
-  deriveUnary({id:"time.list-comma",input:punctuationPort,out:separator,requires:[is(slot(punctuationPort,"kind"),"comma")],
-   assign:{op:literal("and")},selectedInputs:"left",realize:(_f,m)=>({kind:"and" as const,listDelimiter:true as const,sourceRange:{start:m.value.sourceStart,end:m.value.sourceEnd},key:[m.value]})}));
+ const region=overtCommandRegion.withEnds(originalSiteOnset,formOnset);
+ rules.push(...listConnectorRules,...originalFormOnsets);
  const and=boundedPort<{},ControlMarker>("time.conjunctive-list-marker",{});rules.push(deriveUnary({id:"time.conjunctive-link",input:separator,out:and,requires:[is(slot(separator,"op"),"and")],assign:{},selectedInputs:"left",realize:(_f,m)=>m.value}));
  const enclosed=boundedPort<{readonly kind:TimingAtom},TimeValue>("time.paired-joint",{kind:positionalDomain});
  for(const k of positionalSorts)rules.push(pairedSeries({id:"time.paired-series/"+k,boxes:physicalEnclosures,out:enclosed,stem:atom,key:"kind",kind:k,link:and,assign:{kind:literal(k)},

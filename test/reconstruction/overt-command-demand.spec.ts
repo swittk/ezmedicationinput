@@ -68,3 +68,16 @@ it("uses original lexical and derived readings of one exterior class without inv
  }
  const circular=deriveUnary({id:"lex-end.cycle",input:mixed,out:mixed,...base});expect(checkBoundedGrammar({...grammar,phraseRules:[end,double,circular]}).supported).toBe(false);
 });
+
+it("only a wholly original installed scope may shield the interior of an original boundary deduction",()=>{
+ const protect=boundedPort<{},string>("example.original-protect",{},{lexical:"unit"});
+ const cut=deriveBinary({id:"example.protected-cut",left:source,right:source,out:cue,scopes:[protect],...base});
+ const finish=deriveUnary({id:"example.protected-finish",input:source,out,fromRegion:reg.suffix,...base});
+ const deriveScope=deriveUnary({id:"example.fake-protect",input:source,out:protect,...base});
+ const check=(lex:boolean,derived:boolean)=>checkBoundedGrammar({lexicalPorts:lex?[source,punctuation,protect]:[source,punctuation],
+   phraseRules:derived?[finish,cut,deriveScope]:[finish,cut]});
+ expect(check(true,false).supported).toBe(true);
+ expect(check(false,false).supported).toBe(false);
+ expect(check(false,true).supported).toBe(false);
+ expect(check(true,true).supported).toBe(false);
+});

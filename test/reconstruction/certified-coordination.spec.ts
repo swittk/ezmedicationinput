@@ -70,3 +70,15 @@ it("does not copy each nested ancestor into a new active candidate",()=>{
   const g=c(text);expect(g.best(completedUtterance)?.value.members.length).toBe(n);counts.push(g.metrics.binaryAttempts);
  }for(let i=1;i<counts.length;i++)expect(counts[i]).toBeLessThan(counts[i-1]*2.7);
 });
+
+it("packs a local unit obligation without replaying the prefix or losing earlier amounts",()=>{
+ const counts:number[]=[];
+ for(const n of [2,4,8,16,32,64]){
+  const source="Take 1 tablet at 08:00"+Array.from({length:n-1},(_,i)=>" and "+(i+2)+" at 20:00").join("");
+  const g=c(source),m=g.best(completedUtterance)!.value.members;
+  expect(m.map(x=>x.administration!.quantity.value)).toEqual(Array.from({length:n},(_,i)=>i+1));
+  expect(m.slice(1).every(x=>!!x.administration?.nominal&&!x.selectedAction)).toBe(true);
+  counts.push(g.metrics.binaryAttempts);
+ }
+ for(let i=1;i<counts.length;i++)expect(counts[i]).toBeLessThan(counts[i-1]*2.4);
+});

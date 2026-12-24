@@ -1,3 +1,4 @@
+import {originalMeridiemClock} from "./clock-meridiem";
 import {abbreviationCode,abbreviationFacet,corroboratedCadence} from "./cadence-gloss";
 import originalTimeLexicon from "../../../hpsg/lexical-classes.json";
 import {getMedicationLexerLocalePack} from "../../../lexer/locale";
@@ -36,7 +37,7 @@ import {unmarkedOccurrenceWord} from "./occurrence-adverb";
 import {externalPrescriptionTime} from "./held-prescription";
 import {selectedAddressLayout,timeAuthority,negativeLicense,flag,type MeasuredFrontier} from "../action/certified";
 import type {Source as SourceOf} from "../action/terms";
-import {INSTRUCTION_DURATION_UNITS,parseClockToken,MERIDIEM_TOKENS,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
+import {INSTRUCTION_DURATION_UNITS,parseClockToken,CLOCK_LEAD_TOKENS,EVENT_PREPOSITIONS} from "../../../hpsg/lexical-classes";
 import {buildPeriodScheduleFeature,EVERY_INTERVAL_TOKENS,FREQUENCY_CONNECTOR_WORDS,FREQUENCY_SIMPLE_WORDS,FREQUENCY_TIMES_WORDS} from "../../../hpsg/timing-lexicon";
 import type {TokenAnnotations} from "../../../lexer/meaning";
 
@@ -69,8 +70,6 @@ const weekdaySource=originalTimeWord<TF&{single:boolean},TimeValue,Annotation<"d
 const cadenceSource=originalTimeWord<TF&{glossCode:string|null},TimeValue,Annotation<"standingAbbreviation">>("time.original-abbreviation",{kind:kinds,...abbreviationFacet},
  tokenReading("standingAbbreviation"),{kind:lexRead("row","kind"),glossCode:abbreviationCode},({descriptor:d},s)=>time(s,{
  frequency:d.frequency,frequencyMax:d.frequencyMax,period:d.period,periodUnit:d.periodUnit,when:d.when,timingCode:d.code}));
-const hourSource=originalTimeWord<Single,SourceOf,true>("time.twelve-hour-operand",{original:yes},tokenReading("twelveHour"),single,identity);
-const meridiemSource=originalTimeWord<Single,SourceOf,string>("time.meridiem",{original:yes},wordTable([...MERIDIEM_TOKENS],s=>s),single,identity);
 const weekdayPrepositions=new Set([...getAdviceRelationSurfaceForms(AdviceRelation.In),...getAdviceRelationSurfaceForms(AdviceRelation.On)].filter(s=>{
  const r=resolveActionRelationSurface(s);return r===AdviceRelation.In||r===AdviceRelation.On;
 }));
@@ -109,8 +108,8 @@ const exactSource={port:boundedPort<{single:boolean},NumberValue>("time.simple-f
  {realize:({match,source})=>({n:match.row.n,source:source as SourceOf})},{source:"occurrence",
  where:lexCase(lexRead("first","lower"),exclusiveWords.map(w=>[w,lexConst(false)] as const),lexConst(true))}))};
 const positions=[clockSource,cadenceSource];
-const sources=[...positions,weekdaySource,hourSource,meridiemSource,...governors,periodSource,unitSource,everySource,denominatorSource,timesSource,exactSource];
-const hour=hourSource.port,meridiem=meridiemSource.port,barePeriod=periodSource.port,unit=boundedPort<Single&{basis:UnitBasis},PeriodValue>("time.interval-unit",{original:yes,basis:unitBasis}),
+const sources=[...positions,weekdaySource,...governors,periodSource,unitSource,everySource,denominatorSource,timesSource,exactSource];
+const barePeriod=periodSource.port,unit=boundedPort<Single&{basis:UnitBasis},PeriodValue>("time.interval-unit",{original:yes,basis:unitBasis}),
  every=everySource.port,times=timesSource.port,exactCount=exactSource.port;
 import {measuredDuration,originalDuration} from "./period-port";
 export {measuredDuration} from "./period-port";
@@ -161,7 +160,7 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
   ...(["weekday","date-event"] as const).map(kind=>deriveUnary({id:"calendar.restrictable/"+kind,input:certifiedTimePort,out:calendarOperands,requires:[is(slot(certifiedTimePort,"kind"),kind)],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,d)=>d.value})),
 ]};
 const temporalBase:GrammarFamily={
- lexicalPorts:[adjustmentHead,inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
+ lexicalPorts:[originalMeridiemClock,adjustmentHead,inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
  phraseRules:[...measuredClockRules(position),...orderOriginRules(certifiedTimePort),...eventBoundRules(certifiedTimePort,governors[1].port,simplePositions),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...adjustmentRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
   deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   ...([true,false] as const).map(named=>deriveUnary({id:named?"time.intrinsic-event":"time.intrinsic-unspecified-meal",input:bareEvent,out:position,
@@ -173,8 +172,8 @@ const temporalBase:GrammarFamily={
    assign:{kind:literal(named?"event":"unindexed-event")},selectedInputs:"left",realize:(_f,t)=>t.value})),
   ...positions.map(s=>deriveUnary({id:"time.position/"+s.port.id,input:s.port,out:position,assign:{kind:fromLeft("kind"),governor:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),
   ...governors.map(s=>deriveUnary({id:"time.governor/"+s.port.id,input:s.port,out:governor,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})),
-  deriveBinary({id:"time.clock-meridiem",left:hour,right:meridiem,out:position,assign:{kind:literal("clock"),governor:literal("clock")},
-   selectedInputs:"both",realize:(_f,h,m)=>{const c=parseClockToken(h.value.first,m.value.first)!;return time(combined(h.value,m.value),{timeOfDay:[c.value]},{normalized:c.value});}}),
+  deriveUnary({id:"time.clock-meridiem",input:originalMeridiemClock,out:position,assign:{kind:literal("clock"),governor:literal("clock")},
+   selectedInputs:"left",realize:(_f,m)=>originalClockValue(m.value,parseClockToken(m.value.first,m.value.last)!.value)}),
   deriveUnary({id:"time.selected-bare-position",input:position,out:simplePositions,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"time.position-selection",left:governor,right:position,out:simplePositions,
    unify:[agree(slot(governor,"kind"),slot(position,"governor"))],assign:{kind:fromRight("kind")},selectedInputs:"both",realize:(_f,l,r)=>endpoint(r.value,l.value,true)}),
