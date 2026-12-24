@@ -88,3 +88,18 @@ it("certifies the full original negative-list registry and reports its posting f
  const g=defaultCertificate();expect(g.supported).toBe(true);
  console.log("negative-list posting factors",g.rows.filter(r=>r.id.startsWith("directive-scope.negative-list")&&r.pairFactor).map(r=>[r.id,r.pairFactor]));
 });
+
+it("certifies finding and polarity joins from immutable original vocabulary rather than an asserted maximum",()=>{
+  const receipt=defaultCertificate();expect(receipt.supported).toBe(true);
+  for(const id of ["directive-scope.condition","directive-scope.explicit-negative-head"]){
+    const r=receipt.rows.find(x=>x.id===id)!;expect(r.issues).toEqual([]);
+    const density=id.endsWith("condition")?r.rightBucket:r.leftBucket;
+    expect(Number(density)).toBeGreaterThan(0);expect(Number.isFinite(Number(density))).toBe(true);
+  }
+});
+it("certifies the original monthly calendar and maximum on the whole configured grammar",()=>{
+ const opts={locale:"en",datePolicy:{referenceDate:"2027-01-01"}};
+ const input="Take 1 tablet on days 1 to 5 of every month twice daily, maximum 3 tablets per day.";
+ const tokens=tokenize(input,opts),ctx={state:new ParserState(input,tokens),options:opts,tokens,limit:tokens.length,dateSpans:[]};
+ expect(prepare(ctx).certificate().supported).toBe(true);
+});

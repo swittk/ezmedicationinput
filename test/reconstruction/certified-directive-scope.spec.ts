@@ -5,21 +5,12 @@ import {it,expect} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,evaluateMedicationCondition} from "../../src";
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
-import {checkBoundedGrammar,requireLexicalWork} from "../../src/composition/bounded";
-import {install,families} from "../../src/composition/registry";
+import {requireLexicalWork} from "../../src/composition/bounded";
+import {chartFor} from "./original-runtime-chart";
 import {createDirectiveScopeGrammar,certifiedDirectiveGrammar} from "../../src/composition/grammar/directive-scope/certified";
 import {guardPort} from "../../src/composition/grammar/directive-scope/condition";
 import type {MedicationCondition,ParseOptions} from "../../src/types";
 
-it("certifies finding and polarity joins from immutable original vocabulary rather than an asserted maximum",()=>{
-  const g={phraseRules:families.flatMap(f=>f.phraseRules),lexicalPorts:families.flatMap(f=>f.lexicalPorts)};
-  const receipt=checkBoundedGrammar(g);expect(receipt.supported).toBe(true);
-  for(const id of ["directive-scope.condition","directive-scope.explicit-negative-head"]){
-    const r=receipt.rows.find(x=>x.id===id)!;expect(r.issues).toEqual([]);
-    const density=id.endsWith("condition")?r.rightBucket:r.leftBucket;
-    expect(Number(density)).toBeGreaterThan(0);expect(Number.isFinite(Number(density))).toBe(true);
-  }
-});
 it("a negative registered operator keeps the original quantity in advice instead of creating a medication",()=>{
  for(const [text,locale] of [["Do not take 2 tablets.","en"],["ห้ามกิน 2 เม็ด.","th"]] as const){
   const raw=parseSig(text,{locale}),course=raw.meta.canonical.course!;
@@ -37,7 +28,7 @@ it("accepts registered long multi-token findings with the configured definition 
  const custom="eyes feel unusually dry after waking";
  const options:ParseOptions={symptomMap:{[custom]:{coding:{system:"urn:test",code:"configured"},aliases:["custom extended ocular irritation"]},
    "dizzy":{coding:{system:"urn:test",code:"override"}}}};
- const family=createDirectiveScopeGrammar(options),recognize=install(families,[guardPort]);
+ const family=createDirectiveScopeGrammar(options),recognize=chartFor([guardPort]);
  for(const [s,code] of [["if "+custom,"configured"],["unless custom extended ocular irritation","configured"],["if dizzy","override"],["if red imaginary finding",null]]){
   const tokens=tokenize(s!,options),context={state:new ParserState(s!,tokens),tokens,limit:tokens.length,dateSpans:[],options};
   const g=recognize(context).best(guardPort);
@@ -110,7 +101,7 @@ it("offers overlapping original guard heads rather than choosing the longest bef
  const tokens=tokenize(input,options),context={tokens,options,state:new ParserState(input,tokens),limit:tokens.length,dateSpans:[]};
  const matches=originalReceipts([port],context).filter(r=>r.start===0);
  expect(matches.map(r=>[r.end,r.value.relation])).toEqual([[1,"if"],[2,"unless"]]);
- const recognize=install(families,[guardPort]);
+ const recognize=chartFor([guardPort]);
  expect(recognize(context).best(guardPort)?.value.relation).toBe("unless");
  // A finite locale registration can change source meaning. The compiled
  // family must not silently preserve the older table or reuse the stock rows.

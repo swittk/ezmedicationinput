@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
 import {calculateTotalUnits,formatSig,importCanonicalCourse,nextDueDoses,parseSig,toFhirR5Dosages,getMedicationLexerLocalePack,registerMedicationLexerLocalePack} from "../../src";
-import {families,install} from "../../src/composition/registry";
+import {chartFor} from "./original-runtime-chart";
 import {standingTime} from "../../src/composition/grammar/temporal/intersection";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {tokenize} from "../../src/parser";
@@ -38,15 +38,13 @@ it.each(["twice daily on the first Monday of every month","every 6 hours on the 
    for(const r of representations(q)){expect(nextDueDoses(r,env)).toEqual([]);}}
  }
 });
-const parser=install(families,[standingTime,completedUtterance]);
+const parser=chartFor([standingTime,completedUtterance]);
 function query(s:string,locale="en"){const opts={...parseOptions,locale},tokens=tokenize(s,opts);
- return parser.withSourceCertificate({state:new ParserState(s,tokens),options:opts,tokens,limit:tokens.length,dateSpans:[]});}
+ return parser({state:new ParserState(s,tokens),options:opts,tokens,limit:tokens.length,dateSpans:[]});}
 it("requires the proper numeric category, actual bounded membership, original calendar frame and weekday",()=>{
  for(const s of ["days 0 of every month","days 5-2 of every month","days 28-32 of every month","days 1 to 40 of every month",
    "days 1 tablet to 5 tablets of every month","days 1 to 5 million of every month","days 2.5 of every month","days 1 to 3", "first of each month","sixth Monday of every month"])
     expect(query(s).best(standingTime),s).toBeUndefined();
- const c=query("Take 1 tablet on days 1 to 5 of every month twice daily, maximum 3 tablets per day.").sourceCertificate!;
- expect(c.supported).toBe(true);
 });
 it("a newly registered calendar pack supplies its terminology to the same operation and changes only at its provider revision",()=>{
  const old=getMedicationLexerLocalePack("en")!,orig=old.monthlyCalendar!,word="foomonth",s="on days 1 to 3 "+word;
