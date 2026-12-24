@@ -1,3 +1,4 @@
+import { objectValues } from "./utils/object";
 import { DeclaredSurfacePostings, DeclaredWordSuffix, type DeclaredSurfaceRow } from "./declared-surface-postings";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import source from "./instruction-concept-terminology.json";
@@ -261,7 +262,7 @@ function conceptPostings(map: CustomConceptMap) {
     index.add(normalizeConceptSurface(input.code ?? ""), row);
     for (const alias of input.aliases ?? []) index.add(normalizeConceptSurface(alias), row);
     for (const alias of flattenLocaleAliases(input.localeAliases)) index.add(normalizeConceptSurface(alias), row);
-    for (const label of [input.display, ...Object.values(input.i18n ?? {})]) {
+    for (const label of [input.display, ...objectValues(input.i18n ?? {})]) {
       if (!label) continue;
       const key = normalizeConceptSurface(label);
       if (key) labels.set(key, !labels.has(key) || labels.get(key)?.input === input ? row : null);
