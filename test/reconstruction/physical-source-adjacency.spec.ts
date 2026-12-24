@@ -25,8 +25,8 @@ it.each([false,true])("requires a physically possible split, never just a shared
  }
 });
 
-it.each([false,true])("disjoint unary partitions share only actual daughter tuples, not overlapping branches (%s)",overlap=>{
- const rows=[{key:"A",id:0},{key:"B",id:1},{key:"C",id:2}],table=lexicalVocabulary<typeof rows[number],Token>(rows,()=>["head"],spelling);
+it.each([[false,false],[false,true],[true,false],[true,true]])("disjoint unary partitions retain the discriminating slot even when other projections coincide (%s,%s)",(overlap,collapse)=>{
+ const rows=[{key:"A",id:0},{key:"B",id:collapse?0:1},{key:"C",id:collapse?0:2}],table=lexicalVocabulary<typeof rows[number],Token>(rows,()=>["head"],spelling);
  const key=oneOf("A","B","C"),id=oneOf(0,1,2),tag=boundedPort<{key:string;id:number},number>("test.tagged-original",{key,id},declaredLexical(table,{key:lexRead("row","key"),id:lexRead("row","id")},lexRead("row","id")));
  const p=boundedPort<{side:string;id:number},number>("test.classed",{side:oneOf("x","y"),id});
  const rs=[["x",["A","B"]],["y",overlap?["B","C"]:["C"]]] as const;
@@ -34,6 +34,6 @@ it.each([false,true])("disjoint unary partitions share only actual daughter tupl
  const use=deriveBinary({id:"test.inspect-partition",left:p,right:end,out,assign:{},selectedInputs:"left",realize:(_f,i)=>String(i.value)});
  const ports=[tag,end],g=compileBoundedGrammar({lexicalPorts:ports,phraseRules:[...siblings,use]},{requireLexicalWork:true}),t=tokenize("head done"),ctx={state:new ParserState("head done",t),tokens:t,limit:t.length},facts=originalReceipts(ports,ctx);
  const got=g.parse(t.length,facts,undefined,t,ctx).at(p,0,1);
- expect(got.map(o=>o.value).sort()).toEqual(overlap?[0,1,1,2]:[0,1,2]);
+ expect(got.map(o=>o.value).sort()).toEqual(collapse?[0,0]:overlap?[0,1,1,2]:[0,1,2]);
  expect(Number(g.sourceCertificate(t.length,facts,t,ctx).rows.find(r=>r.id===use.id)!.leftBucket)).toBeGreaterThanOrEqual(got.length);
 });
