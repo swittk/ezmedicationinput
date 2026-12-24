@@ -49,3 +49,18 @@ it("translates the original whole registered IF+finding, but not a different imp
   expect(ms.flatMap(m=>m.syntax?.instructionGraph?.relations??[]).find(e=>e.kind==="if")?.condition).toMatchObject({coding:{code:"404640003"}});
  }
 });
+
+it.each(["Take 1 tablet daily. Hold on Friday if pulse <60.","Take 1 tablet daily. Hold the medication on Friday if pulse <60."])("an original suspension with a complete calendar targets the previous medicine only at that weekday: %s",source=>{
+ for(const w of originals(source)){
+  const [m]=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+  expect(m.amounts?.[0].quantity.value).toBe(1);expect(m.conditionTarget?.excludedWeekdays).toEqual(["fri"]);
+  expect(m.conditionTarget?.condition).toMatchObject({kind:"not",condition:{kind:"measurement",operation:"lt",value:60}});
+  for(const allowed of [true,false]){const at=new Set<string>();
+   expect(calculateTotalUnits({...week,dosage:w,evaluateCondition:(_:unknown,t:string)=>{at.add(t.slice(0,10));return allowed;}}).totalUnits).toBe(allowed?7:6);
+   expect([...at]).toEqual(["2027-01-08"]);}
+ }
+});
+it.each(["Hold the bottle if dizzy.","Hold the bottle on Friday if dizzy.","Hold your breath for 5 seconds if dizzy.","Hold the inhaler at 20:00 if dizzy."])("a bare physical head, unrelated object or duration cannot inherit an independently prescribed amount: %s",tail=>{
+ const m=parseSig("Take 1 tablet daily. "+tail).meta.canonical.course!.stages.flatMap(s=>s.administrations);
+ expect(m.some(a=>a.conditionTarget||a.predicate)).toBe(false);
+});
