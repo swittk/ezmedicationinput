@@ -31,3 +31,12 @@ it.each(["tablets","capsules"])("never interprets a real measured %s follow-up a
 it("preserves the genuine measured mandatory opposite",()=>check("Take 1 tablet now, repeat 2 tablets after 6 hours",w=>{
  expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(3);expect(nextDueDoses(w,q)).toEqual(["2027-01-04T00:00:00+00:00","2027-01-04T06:00:00+00:00"]);
 }));
+it.each(["blood","coagulation","retinal imaging"])("described nonmedication head and selected measured opposite: %s",qualifier=>check(
+ "Take 1 tablet now, repeat 2 "+qualifier+" tests every 6 hours",w=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+  const object=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(a=>a.predicate.lemma==="repeat")?.args.find(x=>x.role==="object");
+  expect(object).toMatchObject({normalized:qualifier+" tests",quantity:{value:2},coding:{code:"diagnostic-test"}});
+  expect(object?.components?.map(x=>[x.role,x.text])).toEqual([["qualifier",qualifier],["head","tests"]]);
+  expect(rows.flatMap(r=>r.amounts??[]).map(a=>[a.quantity.value,a.quantity.unit])).toEqual([[1,"tab"]]);
+  expect(nextDueDoses(w,q)).toEqual(["2027-01-04T00:00:00+00:00"]);expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(1);
+}));

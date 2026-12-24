@@ -51,12 +51,12 @@ export const procedureObjectRules=[
  deriveUnary({id:"action.continue-operational-object",input:operationalAction,out:actionSlots,
   assign:{...freshActionSlots(),...occupiedOtherObject},selectedInputs:"left",realize:(_f,h)=>h.value}),
  deriveUnary({id:"nominal.original-concrete-noun",input:knownProcedureObject,out:classifiedObject,assign:objectFacets(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
- // A physical holding noun can have an authored descriptive compound. Its
+ // A concrete nonmedication noun can have an authored descriptive compound. Its
  // unclassified modifier doesn't create a new material, patient or drug.
  // The noun's original coding (if any) still belongs to the head only.
- deriveBinary({id:"nominal.modified-container",left:unclassifiedWords,right:knownProcedureObject,out:classifiedObject,
-  rightRequires:[is(slot(knownProcedureObject,"containerEligible"),true)],assign:objectFacets(fromRight),selectedInputs:"both",realize:(_f,m,n)=>{
-    const source=quantityExtent(m.value,n.value.source.last,"compound-container");
+ deriveBinary({id:"nominal.described-concrete-head",left:unclassifiedWords,right:knownProcedureObject,out:classifiedObject,
+  rightRequires:[is(slot(knownProcedureObject,"nonmedication"),true)],assign:objectFacets(fromRight),selectedInputs:"both",realize:(_f,m,n)=>{
+    const source=quantityExtent(m.value,n.value.source.last,"described-object");
     return {...n.value,source,argument:{...n.value.argument,text:source.text,span:source.range,i18n:undefined,
      normalized:source.text,components:[{role:"qualifier" as const,text:m.value.text},{role:"head" as const,text:n.value.argument.text,coding:n.value.argument.coding}]}};}}),
  deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{operation:literal(false),contact:literal(false),containerEligible:literal(true),nonmedication:literal(true)},selectedInputs:"left",
@@ -70,7 +70,7 @@ export const procedureObjectRules=[
   assign:{...independentObject,...objectFacets(fromRight)},selectedInputs:"both",realize:(_f,n,o)=>{
     const source=quantityExtent(n.value.source,o.value.source.last,"counted-object");
     return {...o.value,source,argument:{...o.value.argument,role:R.Object,text:source.text,span:source.range,
-      normalized:o.value.argument.normalized??o.value.argument.text,quantity:{value:n.value.value!},components:[{role:"head" as const,text:o.value.argument.text}]}};}}),
+      normalized:o.value.argument.normalized??o.value.argument.text,quantity:{value:n.value.value!},components:o.value.argument.components??[{role:"head" as const,text:o.value.argument.text}]}};}}),
  deriveBinary({id:"nominal.determined-object",left:nominalDeterminer,right:bare,out:procedureNoun,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{...independentObject,...objectFacets(fromRight)},selectedInputs:"both",realize:(_f,d,n)=>determinedObject(d.value,n.value)}),
  // Possessives select the same registered nominal role as the bare noun.
  // The shared noun reference construction owns order and morphology.
