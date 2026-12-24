@@ -35,8 +35,15 @@ export const singularImmediate=fromLeft("immediate");
 export const frontedTemporalRoles=boundedPort<Occupancy,TimeValue>("time.fronted-roles",roleLayout);
 const originalFrontedRoles=deriveUnary({id:"time.original-fronted-roles",input:standingTime,out:frontedTemporalRoles,
  assign:roleEquations(fromLeft),selectedInputs:"left",realize:(_f,t)=>t.value});
-const delimitedFrontedRoles=deriveBinary({id:"time.delimited-fronted-roles",left:standingTime,right:punctuationPort,out:frontedTemporalRoles,
+// A closing comma belongs only to the actual preceding local Time. It is
+// not an independent Time atom and cannot widen the atomic role union.
+const commaClosedRoles=boundedPort<Occupancy,TimeValue>("time.comma-closed-roles",roleLayout);
+const delimitedFrontedRoles=deriveBinary({id:"time.delimited-fronted-roles",left:standingTime,right:punctuationPort,out:commaClosedRoles,
  rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:roleEquations(fromLeft),selectedInputs:"left",realize:(_f,t)=>t.value});
+const closedFrontedTime=deriveUnary({id:"time.delimited-fronted-owner",input:commaClosedRoles,out:frontedTemporalRoles,
+ assign:roleEquations(fromLeft),selectedInputs:"left",realize:(_f,t)=>t.value});
+const closedPostposedTime=deriveUnary({id:"time.delimited-postposed-owner",input:commaClosedRoles,out:openPostposedTime,
+ assign:{...roleEquations(fromLeft),sourceClosed:literal(true),singularImmediate},selectedInputs:"left",realize:(_f,t)=>t.value});
 const ordinaryPreposedTime=deriveUnary({id:"time.ordinary-preposed",input:frontedTemporalRoles,out:preposedTime,assign:{...roleEquations(fromLeft),singularImmediate},selectedInputs:"left",realize:(_f,t)=>t.value});
 export const ordinaryPostposedTime=deriveUnary({id:"time.ordinary-postposed",input:standingTime,out:openPostposedTime,
  assign:{...roleEquations(fromLeft),sourceClosed:literal(false),singularImmediate},selectedInputs:"left",realize:(_f,t)=>t.value});
@@ -90,7 +97,7 @@ function rolesOf(kind:TimingAtom){const has=(role:keyof Occupancy)=>literal(atom
 export function occupiedTimeAtoms(raw:Port<{readonly kind:TimingAtom},TimeValue>,kinds:readonly TimingAtom[],prefix="time.occupancy/"){return kinds.map(kind=>deriveUnary({
   id:prefix+kind,input:raw,out:standingTime,requires:[is(slot(raw,"kind"),kind)],assign:rolesOf(kind),selectedInputs:"left",realize:(_f,t)=>t.value}));}
 export function temporalIntersection(raw:Port<{readonly kind:TimingAtom},TimeValue>){
- return [originalFrontedRoles,delimitedFrontedRoles,ordinaryPreposedTime,ordinaryPostposedTime,finishPostposed,...occupiedTimeAtoms(raw,Object.keys(atomRoles) as TimingAtom[]),...([...positionalSorts,"immediate","unindexed-event"] as const).map(kind=>deriveUnary({
+ return [originalFrontedRoles,delimitedFrontedRoles,closedFrontedTime,closedPostposedTime,ordinaryPreposedTime,ordinaryPostposedTime,finishPostposed,...occupiedTimeAtoms(raw,Object.keys(atomRoles) as TimingAtom[]),...([...positionalSorts,"immediate","unindexed-event"] as const).map(kind=>deriveUnary({
   id:"time.positional-valence/"+kind,input:raw,out:positionalTime,requires:[is(slot(raw,"kind"),kind)],
   assign:{...rolesOf(kind==="immediate"?"event":kind),cohort:literal(kind==="weekday"||kind==="date-event"?kind:"visit-position"),daySelection:literal(kind==="event"?"eligible":"unavailable"),kind:literal(kind==="immediate"||kind==="unindexed-event"?"event":kind)},selectedInputs:"left",realize:(_f,t)=>t.value})),independentTimeSlots];
 }

@@ -22,7 +22,7 @@ import {publishActionMember} from "../action/member";
 import {distributedPrescription,publishDistributed,type PrescriptionModifier} from "../program/shared-prescription";
 import {realizeOwnedTime} from "./owned-time";
 import {TimeSlot,timeSlots,type TimeValue} from "./values";
-import {preposedTime,openPostposedTime,postposedTime,occupiedTimeAtoms,independentTimeSlots,positionalTime,standingTime,selectedUnion,positionalDomain,positionalSorts,occupiedRoleNames,roleLayout,roleEquations,type Occupancy,type TimingAtom,type PositionCohort,type DaySelection,daySelection} from "./intersection";
+import {frontedTemporalRoles,preposedTime,openPostposedTime,postposedTime,occupiedTimeAtoms,independentTimeSlots,positionalTime,standingTime,selectedUnion,positionalDomain,positionalSorts,occupiedRoleNames,roleLayout,roleEquations,type Occupancy,type TimingAtom,type PositionCohort,type DaySelection,daySelection} from "./intersection";
 type Extent={readonly start:number;readonly end:number};
 interface Fringe {readonly time:TimeValue;readonly position:SelectedTokenSpan;readonly before:boolean}
 type PositionKind=TimingAtom|"dated-visit"|"mixed-position";
@@ -135,7 +135,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
    type PositionedValue=Pick<import("../../kernel").Selected<TimeValue>,"start"|"end"|"value">;
    const scopedSeed=(f:Axes,h:PositionedValue,s:PositionedValue):TimeList=>
       ({head:h.value,sort:f.kind,position:{start:h.start,end:h.end},fringe:{time:s.value,position:{start:s.start,end:s.end},before:front}});
-   rules.push(front?deriveBinary({id:name+"-shared-adjunct",left:standingTime,right:positionalTime,out:tail,...scope,compatibleOperandsOf:independentTimeSlots,
+   rules.push(front?deriveBinary({id:name+"-shared-adjunct",left:frontedTemporalRoles,right:positionalTime,out:tail,...scope,compatibleOperandsOf:independentTimeSlots,
      assign:{...unionRoles,kind:fromRight("kind"),cohort:fromRight("cohort"),daySelection:fromRight("daySelection"),distribute:literal(false)},selectedInputs:"both",realize:(f,s,h)=>scopedSeed(f,h,s)}):
     deriveBinary({id:name+"-shared-adjunct",left:positionalTime,right:standingTime,out:tail,...scope,compatibleOperandsOf:independentTimeSlots,
      assign:{...unionRoles,kind:fromLeft("kind"),cohort:fromLeft("cohort"),daySelection:fromLeft("daySelection"),distribute:literal(false)},selectedInputs:"both",realize:(f,h,s)=>scopedSeed(f,h,s)}));
@@ -190,7 +190,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
     deriveUnary({id:name+"-local",input:sealed,out,...scope,assign:{...leftRoles,distribute:fromLeft("distribute")},selectedInputs:"left",realize:(_f,g)=>g.value}),
     front?deriveBinary({id:name+"-outer-adjunct",left:sealed,right:standingTime,out,...scope,compatibleOperandsOf:independentTimeSlots,
        assign:{...unionRoles,immediate:literal(false),distribute:fromLeft("distribute")},selectedInputs:"both",realize:(_f,g,s)=>merge(g,s)}):
-    deriveBinary({id:name+"-outer-adjunct",left:standingTime,right:sealed,out,...scope,compatibleOperandsOf:independentTimeSlots,
+    deriveBinary({id:name+"-outer-adjunct",left:frontedTemporalRoles,right:sealed,out,...scope,compatibleOperandsOf:independentTimeSlots,
        assign:{...unionRoles,immediate:literal(false),distribute:fromRight("distribute")},selectedInputs:"both",realize:(_f,s,g)=>merge(g,s)}));
    // A complete list can end at one physical boundary, while an independently
    // licensed following Time absorbs that punctuation (e.g. a local maximum).
