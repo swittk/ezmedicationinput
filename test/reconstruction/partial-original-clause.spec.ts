@@ -54,6 +54,24 @@ describe("local residual remains attached without a second parse",()=>{
    expect(m[1].schedule?.recurrence?.anchors).toEqual(["NOON"]);expect(m[1].provisionalSchedule).toBeUndefined();
   })
  });
+ it("preserves the unknown predicate locally on its dose without swallowing a new measured sentence",()=>{
+  views("Take 1 tablet at noon if blorz. Take 2 tablets at 08:00.",w=>{
+   const meds=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+   expect(meds.map(a=>a.amounts?.[0]?.quantity.value)).toEqual([1,2]);expect(meds[0].schedule).toBeUndefined();
+   expect(meds[0].provisionalSchedule?.recurrence?.anchors).toEqual(["NOON"]);
+   expect(meds[0].syntax?.instructionGraph?.opaqueSpans?.some(x=>x.text==="if blorz")).toBe(true);
+   expect(nextDueDosesDetailed(w,{...opt,limit:2}).map(x=>[x.time,x.administration.amounts?.[0]?.quantity.value])).toEqual([["2027-01-04T08:00:00+00:00",2],["2027-01-05T08:00:00+00:00",2]]);
+   expect(()=>calculateTotalUnits({...opt,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));
+  })
+ });
+ it("renders edited current amounts on either side without executing the unknown predicate",()=>{
+  const p=parseSig("Take 1 tablet at noon if blorz. Take 2 tablets at 08:00."),r5=JSON.parse(JSON.stringify(p.fhir)),r6=JSON.parse(JSON.stringify(p.fhirNext));
+  for(const members of [r5,r6.step[0].component]){members[0].doseAndRate[0].doseQuantity.value=3;members[1].doseAndRate[0].doseQuantity.value=4;}
+  for(const w of [r5,r6])for(const locale of ["en","th"] as const)for(const v of wires(formatSig(w,"long",{locale,realizationMode:"normalized"}),locale)){
+   expect(importCanonicalCourse(v).stages.flatMap(s=>s.administrations).map(a=>a.amounts?.[0]?.quantity.value)).toEqual([3,4]);
+   expect(nextDueDosesDetailed(v,{...opt,limit:2}).map(x=>x.administration.amounts?.[0]?.quantity.value)).toEqual([4,4]);
+  }
+ });
  it("keeps two separately licensed neutral closings with their own prescriptions",()=>{
   views("Take 1 tablet twice daily thanks. Take 2 tablets at noon thanks.",w=>{
    const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(m.map(a=>a.amounts?.[0]?.quantity.value)).toEqual([1,2]);
@@ -61,7 +79,7 @@ describe("local residual remains attached without a second parse",()=>{
    for(const a of m)expect(a.syntax?.instructionGraph?.opaqueSpans?.some(x=>x.text.toLowerCase()==="thanks")).toBe(true);
   })
  });
- it.each(["Take 1 tablet twice daily if blorz. Take 4 tablets at noon.","Take 1 tablet twice daily, Hold if blorz; Take 4 tablets at noon."])("does not close unresolved controlling wording just because a later prescription is recognizable: %s",s=>views(s,w=>{
+ it.each(["Take 1 tablet twice daily if blorz; Take 4 tablets at noon.","Take 1 tablet twice daily unless blorz. Take 4 tablets at noon.","Take 1 tablet twice daily, Hold if blorz; Take 4 tablets at noon."])("does not close unresolved controlling wording just because a later prescription is recognizable: %s",s=>views(s,w=>{
    expect(nextDueDosesDetailed(w,opt)).toEqual([]);
    expect(()=>calculateTotalUnits({...opt,dosage:w})).toThrow();
  }));

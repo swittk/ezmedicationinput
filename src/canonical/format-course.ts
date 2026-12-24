@@ -2315,10 +2315,23 @@ export function formatCanonicalCourse(
     // Keep its authored exterior sentence stops instead of rewriting either
     // one as a semicolon that could make the opaque wording a modifier.
     let opaqueSentenceEnds:Map<CanonicalAdministration,string>|undefined;
-    if(style==="long"&&!customFormatter&&options?.separator===undefined&&source){
+    if(style==="long"&&!customFormatter&&options?.separator===undefined){
       for(let i=0;i<step.administrations.length;i++){
         const m=step.administrations[i],g=m.syntax?.instructionGraph,r=g?.opaqueSpans;
-        if(m.choice||!g||g.actions.length||r?.length!==1)continue;
+        // A still-unresolved local qualification is not allowed to absorb
+        // the next independently authored administration in the rendered SIG.
+        const following=step.administrations[i+1];
+        if(m.provisionalSchedule&&r?.length&&!m.choice&&following&&!following.choice){
+          const part=r[r.length-1];let end=part.end;
+          // Editing a detached R5 field can invalidate the old full-course
+          // text without changing the two separate clinical components.
+          if(!source)(opaqueSentenceEnds??=new Map()).set(m,".");
+          else if(source.slice(part.start,end)===part.text){
+            while(end<source.length&&/\s/u.test(source[end]))end++;
+            if(end<source.length&&/[.!?]/u.test(source[end]))(opaqueSentenceEnds??=new Map()).set(m,source[end]);
+          }
+        }
+        if(!source||m.choice||!g||g.actions.length||r?.length!==1)continue;
         // Selected members carry local text at original offsets. Discontinuous
         // excerpts do not prove a sentence stop between two independent rows.
         if(g.sourceText!==source&&(g.sourceParts?.length||g.sourceOffset===undefined||

@@ -6,15 +6,15 @@ import type {Token} from "../../../parser-state";
 import type {CompositionProgram,OriginalResidual} from "../../domain";
 import {localizedFamily,type GrammarFamily} from "../../family";
 import {punctuationPort,hardBoundaryPort} from "./terminal";
-import {completedUtterance,courseBody,pendingProgramBoundary} from "./completion";
+import {completedUtterance,courseBody,pendingProgramBoundary,positiveLocalTerm} from "./completion";
 import {lexInput as lexVocabulary} from "#stock/spellings";
 import {getMedicationLexerLocalePack} from "../../../lexer/locale";
 import type {ParseOptions} from "../../../types";
 import type {Source} from "../action/terms";
-import {refineTerminalMember} from "./sequence";
+import {refineTerminalMember,appendAtPhase} from "./sequence";
 import {is,isOneOf,uninterpretedInterval} from "../../kernel";
 import {unclassifiedWords} from "../nominal/source";
-const edge={closed:oneOf(true,false)};type Edge={readonly closed:boolean};
+const edge={closed:oneOf(true,false,"if","unless")};type Edge={readonly closed:boolean|"if"|"unless"};
 export const unresolvedWording=uninterpretedInterval(boundedPort<Edge,OriginalResidual>("program.unresolved-wording",edge));
 const residualWording=boundedPort<Edge,OriginalResidual>("program.local-residual",edge);
 // In each exterior sentence just one rightward, comma-delimited adjunct
@@ -27,6 +27,7 @@ function registration(options?:ParseOptions):GrammarFamily{
  const words=lexicalVocabulary<string,Token>(spellings,x=>lexVocabulary(x,options).map(t=>t.lower),tokenText<Token>("lower"));
  const closing=boundedPort<{},Source>("program.original-nonclinical-closing",{},declaredLexical(words,{},lexRead("source"),{source:"occurrence"}));
 
+ const followingLocalCondition=boundedPort<{}, {previous:CompositionProgram;marker:Token}>("program.after-local-unknown-condition",{});
  const retained=boundedPort<Edge,CompositionProgram>("program.with-local-residual",edge);
  return {lexicalPorts:[closing,commaTail],phraseRules:[
  deriveUnary({id:"program.closing-wording",input:closing,out:residualWording,assign:{closed:literal(true)},selectedInputs:"left",realize:(_f,x)=>({range:x.value.range,tokens:{start:x.start,end:x.end}})}),
@@ -43,6 +44,14 @@ function registration(options?:ParseOptions):GrammarFamily{
  // attested closing or a wholly unclassified local word run can stand before
  // a new independent prescription. An unclassified word run still marks its own administration provisional.
  deriveBinary({id:"program.closed-residual-boundary",left:retained,right:hardBoundaryPort,out:pendingProgramBoundary,leftRequires:[is(slot(retained,"closed"),true)],assign:{},selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
+ // The predicate of an original postposed IF remains unknown; a real
+ // sentence stop can nevertheless introduce a new, independently measured
+ // prescription. Neither a pending verb nor comma-only remainder licenses it.
+ deriveBinary({id:"program.period-after-local-condition",left:retained,right:hardBoundaryPort,out:followingLocalCondition,
+  leftRequires:[is(slot(retained,"closed"),"if")],rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],
+  assign:{},selectedInputs:"both",realize:(_f,p,s)=>({previous:p.value,marker:s.value})}),
+ deriveBinary({id:"program.new-measured-after-local-condition",left:followingLocalCondition,right:positiveLocalTerm,out:courseBody,assign:{tail:fromRight("tail")},selectedInputs:"both",
+  realize:(_f,s,p)=>{const{previous,marker}=s.value;return appendAtPhase(previous,p.value,{kind:"independent",implicit:true,sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker],true);}}),
  deriveUnary({id:"program.publish-local-residual",input:retained,out:completedUtterance,atEnd:true,assign:{},selectedInputs:"left",realize:(_f,b)=>b.value}),
  deriveBinary({id:"program.punctuate-local-residual",left:retained,right:hardBoundaryPort,out:completedUtterance,atEnd:true,rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],assign:{},selectedInputs:"left",realize:(_f,b)=>b.value})
  ]};

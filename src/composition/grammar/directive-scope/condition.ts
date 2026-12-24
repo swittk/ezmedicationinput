@@ -36,7 +36,7 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
   // A genuine conditional governor with an unclassified complement remains
   // attached to its original administration but never licenses a predicate.
   deriveBinary({id:"directive-scope.unresolved-conditional-wording",left:conditionLeadPort,right:unclassifiedWords,out:unresolvedWording,
-    assign:{closed:literal(false)},selectedInputs:"both",realize:(_f,l,r)=>({review:"adjacent" as const,range:{start:l.value.range.start,end:r.value.range.end},
+    assign:{closed:fromLeft("relation")},selectedInputs:"both",realize:(_f,l,r)=>({review:"adjacent" as const,range:{start:l.value.range.start,end:r.value.range.end},
       tokens:{start:l.start,end:r.end}})}),
   deriveBinary({id:"indication.observed-condition",left:conditionLeadPort,right:observedFinding,out:measuredConditional,
     leftRequires:[is(slot(conditionLeadPort,"relation"),AdviceRelation.If),is(slot(conditionLeadPort,"restrictive"),false)],
