@@ -98,12 +98,13 @@ export const finiteCareSequence:GrammarFamily={lexicalPorts:[],phraseRules:[
  ...[true,false].map(care=>deriveUnary({id:"procedure.complete-local-adjuncts/"+(care?"care":"treatment"),input:parataxis,out:completeCourse,
   requires:[is(slot(parataxis,"eligibility"),care?"care":"treatment")],assign:{tail:literal(care?"nonpositive":"group")},selectedInputs:"left",realize:(_f,m)=>m.value})),
  deriveUnary({id:"procedure.prescribed-term",input:positiveLocalTerm,out:operand,assign:{role:literal("treatment"),opposite:literal("instruction"),eligibility:literal("treatment"),tail:literal("group")},selectedInputs:"left",realize:(_f,m)=>m.value}),
- // A complete source regimen may itself have closed across a physical
- // stop (e.g. a following dose reference). Its genuine outer starting
- // point still permits coordination with a newly authored instruction.
- // No incomplete command or unsatisfied prior medicine can begin this spine.
- deriveUnary({id:"procedure.root-prescribed-exterior",input:positiveLocalTerm,out:first,atStart:true,
-  assign:{opposite:literal("instruction"),eligibility:literal("treatment"),tail:literal("group")},selectedInputs:"left",realize:(_f,m)=>m.value}),
+ // A complete positive event may itself cover punctuation: a referenced
+ // prescription or a care step with a truly dotted Unit and its instrument.
+ // Its genuine exterior start still licenses a local sister. The punctuation
+ // remains available as a sentence separator in the independent reading.
+ deriveUnary({id:"procedure.root-prescribed-exterior",input:operand,out:first,atStart:true,
+  requires:[isOneOf(slot(operand,"eligibility"),"treatment","care")],
+  assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility"),tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,m)=>m.value}),
  deriveUnary({id:"procedure.start-selection",input:operand,out:first,fromRegion:clinicalSourceRegion.prefix,assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility"),tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,v)=>v.value}),
  deriveBinary({id:"procedure.explicit-mixed-link",left:first,right:connectivePort,out:marked,rightRequires:[isOneOf(slot(connectivePort,"kind"),"then","and")],
   assign:{opposite:fromLeft("opposite"),eligibility:fromLeft("eligibility"),tail:fromLeft("tail"),separate:fromRight("separate")},selectedInputs:"both",realize:(f,s,c)=>({l:s.value,op:c.value,span:{start:c.start,end:c.end},careFirst:f.opposite==="treatment"})}),

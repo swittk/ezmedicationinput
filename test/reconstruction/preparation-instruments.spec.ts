@@ -13,6 +13,7 @@ it.each([
  ["Measure 5 mL with a syringe then take by mouth BID","syringe","with",5,"mL",20],
  ["Measure 5 mL without a syringe then take by mouth BID","syringe","without",5,"mL",20],
  ["Measure 2.5 mL with oral syringe then take 2 tablets by mouth twice daily","oral-syringe","with",2,"tab",8],
+ ["ตวง 5 มล. ด้วยไซริงค์ แล้วกิน 2 มล. ทางปาก วันละ 2 ครั้ง","syringe","with",2,"mL",8],
  ["ตวง 5 มิลลิลิตรด้วยไซริงค์ แล้วกิน 2 มิลลิลิตรทางปากวันละ 2 ครั้ง","syringe","with",2,"mL",8],
  ["Measure 2 mL with an applicator then take by mouth at noon","applicator","with",2,"mL",4]
 ] as const)("keeps the governed implement separate from the patient: %s",(text,id,rel,qty,unit,supply)=>{
@@ -40,4 +41,14 @@ it("doesn't promote the measuring device, drinking water or a procedure into a m
  }
  const p=parseSig("Measure 5 mL with a syringe then take 2 tablets at noon",{instructionConceptMap:{syringe:{role:R.Time,code:"temporal-override"}}});
  expect(p.meta.canonical.course!.stages.flatMap(s=>s.administrations).flatMap(a=>a.syntax?.instructionGraph?.actions??[]).some(f=>f.args.some(a=>a.conceptId==="syringe"))).toBe(false);
+});
+
+
+it("keeps a genuine independent instruction after a unit-final period",()=>{
+ check("รับประทาน 1 มล. ตวง 5 มิลลิลิตรด้วยไซริงค์ แล้วกิน 2 เม็ด วันละ 2 ครั้ง",{locale:"th"},w=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+  expect(rows.flatMap(a=>a.amounts?.map(q=>[q.quantity.value,q.quantity.unit])??[])).toEqual([[1,"mL"],[2,"tab"]]);
+  expect(rows.find(a=>a.amounts?.[0].quantity.value===1)?.schedule?.recurrence?.frequency).toBeUndefined();
+  expect(rows.find(a=>a.amounts?.[0].quantity.value===2)?.schedule?.recurrence?.frequency).toBe(2);
+ });
 });
