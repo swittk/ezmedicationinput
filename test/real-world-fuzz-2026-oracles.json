@@ -453,7 +453,11 @@
     "review": "daily-dose-exceeds-explicit-maximum"
   },
   "prn-safety-109": {
-    "review": "timing-text-needs-review"
+    "dose": 1,
+    "unit": "tab",
+    "frequency": 4,
+    "conflictingCode": "BID",
+    "review": "incompatible-coded-cadences"
   },
   "prn-safety-110": {
     "review": "timing-text-needs-review"
