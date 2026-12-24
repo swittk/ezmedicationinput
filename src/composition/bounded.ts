@@ -39,13 +39,17 @@ export function slot<T,R,K extends keyof T & string>(p:Port<T,R>,name:K):Field<T
  const f=Object.freeze(field(p,name,(v:T)=>v[name] as Extract<T[K],KeyPart>));slotNames.set(f,name);set.set(name,f);return f;
 }
 type Projection={from:0|1;name:string};
-type Ref=Projection|{literal:Literal}|{meet:readonly Literal[];left:string;right:string;bottom?:Literal};
+type BooleanUnion={side:0|1;any:readonly [string,string]};
+type Ref=Projection|BooleanUnion|{literal:Literal}|{meet:readonly Literal[];left:string;right:string;bottom?:Literal};
 /** Greatest common proved rank in a finite, explicitly ordered domain. */
 export const finiteMeet=(left:string,right:string,...ranks:Literal[]):Ref=>Object.freeze({left,right,meet:Object.freeze([...ranks])});
 /** Flat finite meet: only a property shared by both original operands survives. */
 export const commonFinite=(left:string,right:string,bottom:Literal,...values:Literal[]):Ref=>Object.freeze({left,right,bottom,meet:Object.freeze([bottom,...values])});
 export const fromLeft=(name:string):Ref=>({from:0,name});
 export const fromRight=(name:string):Ref=>({from:1,name});
+/** Disjunction of two independent boolean permissions on the same original
+ * daughter. No intermediate accumulated "either" bit or ranking decision. */
+export const eitherFlag=(side:0|1,a:string,b:string):Ref=>Object.freeze({side,any:Object.freeze([a,b] as const)});
 export const literal=(value:Literal):Ref=>({literal:value});
 type Assign<O>={readonly [K in keyof Required<O>]:Ref};
 function assignments(out:P,inputs:readonly P[],plan:RecordValue,guards:readonly (readonly any[]|undefined)[]=[]){
@@ -54,6 +58,11 @@ function assignments(out:P,inputs:readonly P[],plan:RecordValue,guards:readonly 
  if(Reflect.ownKeys(plan).length!==names.length)throw TypeError("Output slots not assigned exactly once at "+out.id);
  for(const name of names){const dest=os.layout[name],r:Ref=plan[name];if(!r)throw TypeError("Missing result equation "+name);
    if("literal" in r){if(!(dest.kind==="scalar"&&dest.nullable&&r.literal===null) && (dest.kind!=="finite"||dest.values.indexOf(r.literal)<0))throw TypeError("Invalid literal for "+name);}
+   else if("any" in r){
+     const source=shapes.get(inputs[r.side])?.layout,boolean=(x:typeof dest|undefined)=>x?.kind==="finite"&&x.values.every(v=>typeof v==="boolean");
+     if(!source||!Object.isFrozen(r.any)||r.any.length!==2||!boolean(source[r.any[0]])||!boolean(source[r.any[1]])||
+        dest.kind!=="finite"||dest.values.indexOf(true)<0||dest.values.indexOf(false)<0)throw TypeError("Invalid finite boolean disjunction for "+name);
+   }
    else if("meet" in r){
      const l=shapes.get(inputs[0])?.layout[r.left],q=shapes.get(inputs[1])?.layout[r.right];
      if(dest.kind!=="finite"||l?.kind!=="finite"||q?.kind!=="finite"||!Object.isFrozen(r.meet)||new Set(r.meet).size!==r.meet.length||
@@ -72,7 +81,7 @@ function assignments(out:P,inputs:readonly P[],plan:RecordValue,guards:readonly 
    ops.push({name,ref:Object.freeze({...r})});
  }
  return (a:RecordValue,b?:RecordValue)=>{const v:RecordValue={};for(const {name,ref:r} of ops)
-   v[name]="literal" in r?r.literal:"bottom" in r?(a[r.left]===b![r.right]?a[r.left]:r.bottom):"meet" in r?r.meet[Math.min(r.meet.indexOf(a[r.left]),r.meet.indexOf(b![r.right]))]:(r.from===0?a:b!)[r.name];return v;};
+   v[name]="literal" in r?r.literal:"any" in r?((r.side===0?a:b!)[r.any[0]]||(r.side===0?a:b!)[r.any[1]]):"bottom" in r?(a[r.left]===b![r.right]?a[r.left]:r.bottom):"meet" in r?r.meet[Math.min(r.meet.indexOf(a[r.left]),r.meet.indexOf(b![r.right]))]:(r.from===0?a:b!)[r.name];return v;};
 }
 function trusted<T extends object>(r:T,assign:Record<string,Ref>){const plan:Record<string,Ref>={};for(const k of Object.keys(assign))plan[k]=Object.freeze({...assign[k]});assignmentInfo.set(r,Object.freeze(plan));eq.add(r);return Object.freeze(r);}
 function requirements<T>(items:T|undefined):T|undefined{
@@ -324,7 +333,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  function backward(r:RegisteredRule):Backward|null{const old=backwards.get(r);if(old!==undefined)return old;
    const {operands,own}=declaredOperands(r),reqs=r.kind==="binary"?[...r.leftRequires??[],...r.rightRequires??[]]:r.requires??[];
    const plain=!(r.kind==="binary"&&r.unify?.length)&&!reqs.some(x=>x.kind==="same"),settled=plain?operands.map((q,i)=>settle(q,own[i])):[];
-   const plan=assignmentInfo.get(r),meets:[string,Literal][]=[];for(const k in plan){const a=plan[k];if("bottom" in a)meets.push([k,a.bottom!]);}
+   const plan=assignmentInfo.get(r),meets:[string,Literal][]=[];for(const k in plan){const a=plan[k];if("bottom" in a)meets.push([k,a.bottom!]);else if("any" in a)meets.push([k,true]);}
    const made=plain&&settled.every(f=>f)?{operands,own:settled.map(f=>intern(f!).codes),plan,meets:meets.length?meets:undefined,steps:[]}:null;
    backwards.set(r,made);return made;}
  function step(b:Backward,c:number){const known=b.steps[c];if(known)return known;
@@ -348,6 +357,9 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    if(plan)for(const [name,v] of want){const a=plan[name];
      const bind=(side:0|1,k:string)=>{const f=filters[side];if(!valid(operands[side],k,v)||f.has(k)&&f.get(k)!==v)return false;f.set(k,v);return true;};
      if(a&&"from" in a&&!bind(a.from,a.name))return null;
+     // False is possible only if BOTH witnessed flags are false. A true
+     // union does not license choosing either input as a definite witness.
+     if(a&&"any" in a&&v===false&&(!bind(a.side,a.any[0])||!bind(a.side,a.any[1])))return null;
      // A flat meet returns a nonbottom v only for (v,v). Bottom may also
      // result from different operands; an ordered minimum has no such inverse.
      if(a&&"bottom" in a&&a.bottom!==v&&(!bind(0,a.left)||!bind(1,a.right)))return null;
@@ -556,7 +568,7 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
    const {operands}=declaredOperands(r),plan=assignmentInfo.get(r);
    if(!plan||unionRanks.has(r.out))to=operands.map(allAxes);
    else{const sub=operands.map(()=>new Set<string>());
-     for(const k of axes.names){const a=plan[k];if(a&&"from" in a)sub[a.from].add(a.name);else if(a&&"meet" in a){sub[0].add(a.left);sub[1].add(a.right);}}
+     for(const k of axes.names){const a=plan[k];if(a&&"from" in a)sub[a.from].add(a.name);else if(a&&"any" in a){sub[a.side].add(a.any[0]);sub[a.side].add(a.any[1]);}else if(a&&"meet" in a){sub[0].add(a.left);sub[1].add(a.right);}}
      to=sub.map(axisSet);}
    axes.demands.set(r,to);return to;};
  // Each original endpoint can license only the immutable headings actually
