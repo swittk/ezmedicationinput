@@ -252,9 +252,12 @@ function withFringe(t:TimeValue,adjunct:Fringe|undefined){return !adjunct?t:adju
 export function jointPositions(kind:PositionKind,list:TimeList,end?:TimeList,position=sharedMealGovernor()):TimeValue{
  const first=list.head,last={start:first.range.start,end:first.range.end},origins:TimeValue["origins"][number][]=[],daughters:NonNullable<TimeValue["daughters"]>[number][]=[],ranges:Extent[]=[];
  const times=new Set<string>(),days=new Set<NonNullable<TimeValue["schedule"]["dayOfWeek"]>[number]>(),events=new Set<NonNullable<TimeValue["schedule"]["when"]>[number]>();
+ let reference:TimeValue["schedule"]|undefined,uniform=true;
  let hasLink=false,hasConjunct=false,daily=false,defaultCadence:TimeValue["defaultCadence"];const dates:NonNullable<TimeValue["schedule"]["calendarEvents"]>[number][]=[];
  for(let n:TimeList|undefined=list;n&&n!==end;n=n.next){
-   const t=kind==="event"||kind==="mixed-position"?position(n.head):n.head;last.end=t.range.end;for(const origin of t.origins)origins.push(origin);
+   const t=kind==="event"||kind==="mixed-position"?position(n.head):n.head;
+   const v=t.schedule;if(!reference)reference=v;else uniform&&=reference.offset===v.offset&&reference.offsetMin===v.offsetMin&&reference.offsetMax===v.offsetMax;
+   last.end=t.range.end;for(const origin of t.origins)origins.push(origin);
    for(const d of t.daughters??[])daughters.push(d);for(const r of t.schedule.sourceRanges??[t.range])ranges.push(r);
    if(n.next&&n.next!==end){hasLink=true;if(!n.marker?.listDelimiter||n.marker.implicit)hasConjunct=true;}
    if(n.marker&&n.next!==end)origins.push(n.marker);
@@ -269,7 +272,9 @@ export function jointPositions(kind:PositionKind,list:TimeList,end?:TimeList,pos
      defaultCadence??=t.defaultCadence;
    }
  }
- const schedule={...(daily?{period:1,periodUnit:FhirPeriodUnit.Day}:{}),...(kind==="mixed-position"?{...(times.size?{timeOfDay:[...times]}:{}),...(events.size?{when:[...events]}:{})}:kind==="clock"?{timeOfDay:[...times]}:kind==="weekday"?{dayOfWeek:[...days]}:kind==="date-event"?{calendarEvents:dates}:{when:[...events]}),sourceRanges:ranges};
+ // A scalar offset describes every selected event. It is valid only if each
+ // actual constituent carries exactly that offset, including both range ends.
+ const schedule={...(uniform&&reference?{offset:reference.offset,offsetMin:reference.offsetMin,offsetMax:reference.offsetMax}:{}),...(daily?{period:1,periodUnit:FhirPeriodUnit.Day}:{}),...(kind==="mixed-position"?{...(times.size?{timeOfDay:[...times]}:{}),...(events.size?{when:[...events]}:{})}:kind==="clock"?{timeOfDay:[...times]}:kind==="weekday"?{dayOfWeek:[...days]}:kind==="date-event"?{calendarEvents:dates}:{when:[...events]}),sourceRanges:ranges};
  return {jointVisitCount:kind==="mixed-position"&&hasConjunct?times.size+events.size:undefined,serialOpportunities:hasLink&&!hasConjunct||undefined,defaultCadence,slots:first.slots|(daily?TimeSlot.Cadence:0),range:last,origins,daughters,schedule};
 }
 

@@ -119,7 +119,7 @@ export function sharedMealGovernor(){
  let governor:NonNullable<TimeValue["mealArgument"]>["governor"];
  return (t:TimeValue):TimeValue=>{
   const m=t.mealArgument;
-  if(!m||t.schedule.offset!==undefined||t.schedule.offsetMin!==undefined||t.schedule.offsetMax!==undefined){governor=undefined;return t;}
+  if(!m){governor=undefined;return t;}
   if(m.governor){governor=m.governor;return t;}
   // An independently governed outside position is not an elliptical noun.
   if(t.range.start!==m.noun.range.start||t.range.end!==m.noun.range.end){governor=undefined;return t;}
@@ -130,7 +130,11 @@ export function sharedMealGovernor(){
   // Keep the consequent noun's own span. Sharing its selected governor is
   // not a claim to an intervening alternative's words or source interval.
   const v=complete(m.noun,when,governor.relation);
-  return {...v,mealArgument:{...m,governor},origins:[governor.source.first,...(m.requiresMealHead?[governor.compoundMealHead!]:[]),...v.origins]};
+  const measure=governor.displacement,origins=[governor.source.first,...(m.requiresMealHead?[governor.compoundMealHead!]:[]),...v.origins];
+  if(!measure)return {...v,mealArgument:{...m,governor},origins};
+  const schedule={...v.schedule,...elapsedDisplacement(measure),sourceRanges:[measure.source.range,m.noun.range]},d=v.daughters![0];
+  return {...v,mealArgument:{...m,governor},schedule,origins:[measure.source.first,...origins],
+   daughters:[{...d,value:schedule,argument:{...d.argument,quantity:displacementQuantity(measure)}}]};
  };
 }
 function refined(first:TimeValue,second:TimeValue,when:EventTiming,relation?:AdviceRelation):TimeValue{
@@ -154,7 +158,8 @@ function displace(event:TimeValue,elapsed:TimeValue,front:boolean):TimeValue{
  const m=elapsed.magnitude!,e=event.lexicalSource!,source=front?extend(m.source,e):extend(e,m.source);
  const schedule={...event.schedule,...elapsedDisplacement(m),sourceRanges:[source.range]};
  const child=event.daughters![0],quantity=displacementQuantity(m);
- return {...event,lexicalSource:source,range:source.range,schedule,origins:front?[...elapsed.origins,...event.origins]:[...event.origins,...elapsed.origins],
+ const meal=event.mealArgument,governor=meal?.governor;
+ return {...event,mealArgument:meal&&governor?{...meal,governor:{...governor,displacement:m}}:meal,lexicalSource:source,range:source.range,schedule,origins:front?[...elapsed.origins,...event.origins]:[...event.origins,...elapsed.origins],
   daughters:[{value:schedule,sourceRange:source.range,argument:{...child.argument,text:source.text,span:source.range,quantity}}]};
 }
 const directional=[isOneOf(slot(genuineGoverned,"role"),"before","after")];
