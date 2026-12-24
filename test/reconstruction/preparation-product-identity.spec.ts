@@ -1,0 +1,35 @@
+import {expect,it} from "vitest";
+import {AdviceArgumentRole,parseSig,importCanonicalCourse,formatSig,toFhirR5Dosages,calculateTotalUnits,type ParseOptions} from "../../src";
+const env={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const};
+const clinic={instructionConceptMap:{dopamine:{code:"clinic-dopamine",role:AdviceArgumentRole.Theme,display:"dopamine",i18n:{th:"โดพามีน"},localeAliases:{th:["โดพามีน"]}}}} satisfies ParseOptions;
+function carriers(text:string,options:ParseOptions={}){const p=parseSig(text,options);return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(x=>structuredClone(x));}
+function checks(text:string,options:ParseOptions,inspect:(w:ReturnType<typeof carriers>[number])=>void){
+ const seen=new Set<string>();for(const w of carriers(text,options)){
+  inspect(w);for(const locale of ["en","th"]){const s=formatSig(w,"long",{locale,realizationMode:"normalized"}),key=locale+"|"+s;
+   if(!seen.has(key)){seen.add(key);for(const cold of carriers(s,{...options,locale}))inspect(cold);}
+  }
+ }
+}
+it.each([["Mix 1 sachet then give dopamine at noon",clinic],["Mix 1 sachet then give Zorbix at noon",{}],["Give Zorbix at noon then mix 1 sachet",{}],["ผสม 1 ซอง แล้วให้ยา dopamine ตอนเที่ยง",{}]] as const)("never borrows the preparation as a dose of the independently named medication: %s",(s,o)=>{
+ checks(s,o,w=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations);
+  expect(rows.flatMap(r=>r.amounts??[])).toHaveLength(0);
+  expect(()=>calculateTotalUnits({...env,dosage:w})).toThrow();
+  expect(formatSig(w,"long",{locale:"en",realizationMode:"normalized"})).toMatch(/dopamine|โดพามีน|zorbix/i);
+ });
+});
+it.each(["Mix 1 sachet then drink at noon","Mix 1 sachet then drink it at noon","Mix 1 sachet then drink the medication at noon","ผสม 1 ซอง แล้วดื่มยานี้ ตอนเที่ยง"])("keeps a genuine open, pronominal, or generic product reference: %s",s=>{
+ checks(s,{},w=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations);
+  expect(rows.flatMap(r=>r.amounts?.map(a=>[a.quantity.value,a.quantity.unit])??[])).toEqual([[1,"sachet"]]);
+  expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(2);
+ });
+});
+it("preserves a true caller-defined medicine's own Amount and identity",()=>{
+ checks("Give dopamine 2 mg at noon",clinic,w=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(x=>x.administrations);
+  expect(rows.flatMap(r=>r.amounts?.map(a=>[a.quantity.value,a.quantity.unit])??[])).toEqual([[2,"mg"]]);
+  expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(4);
+  expect(rows.some(r=>r.syntax?.instructionGraph?.actions.some(f=>f.args.some(a=>a.conceptId==="clinic-dopamine")))).toBe(true);
+ });
+});
