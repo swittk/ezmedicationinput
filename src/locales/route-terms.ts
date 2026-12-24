@@ -4,7 +4,7 @@ import { RouteCode } from "../types";
 export interface RouteWording {
   verb: string;
   routePhrase?: string;
-  /** Standalone Route wording distinct from a physical injection compartment. */
+  /** Standalone, explicitly coded Route wording distinct from a site or compartment. */
   explicitRoutePhrase?: string;
   omitPhraseWithSite?: true;
   injectionCompartment?: string;
@@ -90,12 +90,12 @@ const english: Partial<Record<RouteCode, RouteWording>> = {
   [RouteCode["Buccal route"]]: { verb: "Use", routePhrase: "buccally" },
   [RouteCode["Ophthalmic route"]]: {
     verb: "Instill",
-    routePhrase: "in the eye", omitPhraseWithSite: true,
+    routePhrase: "in the eye", explicitRoutePhrase: "via ophthalmic route", omitPhraseWithSite: true,
     sitePreposition: "in"
   },
   [RouteCode["Intravitreal route (qualifier value)"]]: {
     verb: "Inject",
-    routePhrase: "intravitreally",
+    routePhrase: "intravitreally", explicitRoutePhrase: "via intravitreal route",
     sitePreposition: "into"
   },
   [RouteCode["Per rectum"]]: {
@@ -135,7 +135,7 @@ const english: Partial<Record<RouteCode, RouteWording>> = {
   },
   [RouteCode["Otic route"]]: {
     verb: "Instill",
-    routePhrase: "in the ear", omitPhraseWithSite: true,
+    routePhrase: "in the ear", explicitRoutePhrase: "via otic route", omitPhraseWithSite: true,
     sitePreposition: "in"
   },
   [RouteCode["Nasal route"]]: {

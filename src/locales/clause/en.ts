@@ -101,26 +101,6 @@ type RouteGrammar=RouteWording;
 const DEFAULT_ROUTE_GRAMMAR: RouteGrammar = { verb:"Use" };
 const ROUTE_GRAMMAR=ROUTE_TERMS.en;
 
-function explicitRoundTripRoutePhrase(route: RouteCode | undefined): string | undefined {
-  if (!route) return undefined;
-  switch (route) {
-    case RouteCode["Oral route"]: return "orally";
-    case RouteCode["Ophthalmic route"]: return "via ophthalmic route";
-    case RouteCode["Intravitreal route (qualifier value)"]: return "via intravitreal route";
-    case RouteCode["Otic route"]: return "via otic route";
-    case RouteCode["Nasal route"]: return "via nasal route";
-    case RouteCode["Respiratory tract route (qualifier value)"]: return "via inhalation";
-    case RouteCode["Topical route"]: return "topically";
-    case RouteCode["Transdermal route"]: return "transdermally";
-    case RouteCode["Subcutaneous route"]: return "subcutaneously";
-    case RouteCode["Intramuscular route"]: return "intramuscularly";
-    case RouteCode["Intravenous route"]: return "intravenously";
-    case RouteCode["Per rectum"]: return "rectally";
-    case RouteCode["Per vagina"]: return "vaginally";
-    default: return undefined;
-  }
-}
-
 function resolveRouteGrammar(clause: CanonicalSigClause, textRoute?: RouteCode): RouteGrammar {
   const routeCode = clause.route?.code;
   if (routeCode && ROUTE_GRAMMAR[routeCode]) {
@@ -1378,7 +1358,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
         link.actionEndpoints?.rightActionIndex === endpoint)) routePart = undefined;
   if (bareWindow) routePart = undefined;
   else if (roundTrip && clause.route?.code && !retainedRoute) {
-    routePart = explicitRoundTripRoutePhrase(clause.route.code) ?? routePart;
+    const declared=ROUTE_GRAMMAR[clause.route.code];
+    routePart = declared?.explicitRoutePhrase ?? declared?.routePhrase ?? routePart;
   }
   const graphSourceMatchesLocale = !clause.instructionGraph?.sourceLocale ||
     baseLanguageTag(clause.instructionGraph.sourceLocale) === baseLanguageTag(locale);
