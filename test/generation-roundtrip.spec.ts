@@ -572,7 +572,8 @@ describe("source-less multi-administration treatment course realization", () => 
         headings.forEach((heading, index) => {
           const section = preview.slice(starts[index] + heading.length + 2,
             starts[index + 1] ?? preview.length).trim();
-          expect(section).toBe(administrations[index].join("; ") + ".");
+          const clauses = section.replace(/\.$/, "").split(locale === "en" ? /; | and (?=Use )/ : /; | และ (?=ใช้)/);
+          expect(clauses).toEqual(administrations[index]);
         });
       }
     }

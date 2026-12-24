@@ -18,6 +18,23 @@ const start = "2027-01-04T00:00:00Z";
 const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 16, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
 
 describe("Direct clock intervals and independent amounts", () => {
+  it("retains the clinic call and its clock window without scheduling medication", () => {
+    const original = orders("Call the clinic 8 pm to 10 pm.");
+    const labels = new Set(original.flatMap(order => (["en", "th"] as const).map(locale =>
+      formatSig(order, "long", {locale, realizationMode: "normalized"}))));
+    for (const order of [...original, ...[...labels].flatMap(label => orders(label))]) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+      expect(rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])).toMatchObject([{
+        predicate: {lemma: "call"}, args: [
+          {role: "object", conceptId: "clinic"}, {role: "time", normalized: "20:00:00–22:00:00"}
+        ]
+      }]);
+      expect(nextDueDoses(order, query)).toEqual([]);
+      expect(calculateTotalUnits({...query, dosage: order}).totalUnits).toBe(0);
+    }
+  });
+
   it.each([
     "รับประทาน 1 เม็ด เวลา 21:00 งดยา 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์",
     "รับประทาน 1 เม็ด เวลา 21:00 งดให้ยา 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์",
@@ -133,7 +150,6 @@ describe("Direct clock intervals and independent amounts", () => {
     "Take 8 pm to 10 pm.",
     "8 pm to 10 pm.",
     "Rinse 8 pm to 10 pm.",
-    "Call the clinic 8 pm to 10 pm.",
     "รับประทานยา 20:00 ถึง 22:00",
     "รับประทานยา ๒๐นาฬิกา ถึง ๒๒นาฬิกา"
   ])("does not turn a clock endpoint into a dose in %s", source => {

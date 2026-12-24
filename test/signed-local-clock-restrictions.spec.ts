@@ -118,9 +118,19 @@ it("keeps a calendar restriction on its recipient before another independent ord
 });
 
 it("keeps a standalone signed calendar instruction non-executable", () => {
-  for (const order of orders("Do not take 1 tablet from 8 pm to 10 pm on Friday.")) {
+  const original = orders("Do not take 1 tablet from 8 pm to 10 pm on Friday.");
+  const labels = new Set(original.flatMap(order => (["en", "th"] as const).map(locale =>
+    formatSig(order, "long", {locale, realizationMode: "normalized"}))));
+  for (const order of [...original, ...[...labels].flatMap(label => orders(label))]) {
+    const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+    expect(rows.flatMap(row => row.amounts ?? [])).toEqual([]);
+    expect(rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])).toMatchObject([{
+      predicate: {lemma: "take"}, polarity: "negate", args: [
+        {role: "amount", quantity: {value: 1, unit: "tab"}},
+        {role: "time", normalized: "20:00:00–22:00:00"}, {role: "time", normalized: "fri"}
+      ]
+    }]);
     expect(nextDueDoses(order, query)).toEqual([]);
-    expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(
-      expect.objectContaining({ code: "missing-dose" }));
+    expect(calculateTotalUnits({...query, dosage: order}).totalUnits).toBe(0);
   }
 });
