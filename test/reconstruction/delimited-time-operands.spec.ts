@@ -26,3 +26,24 @@ it("leaves a disjunction selectable without making both appointments mandatory",
 }));
 it("keeps signed weekday exclusion separate from a positive second Time",()=>check("Take 1 tablet daily, skip on Tuesday",v=>{expect(calculateTotalUnits({...opts,dosage:v}).totalUnits).toBe(1);expect(nextDueDosesDetailed(v,opts).every(d=>new Date(d.time).getUTCDay()!==2)).toBe(true);}));
 it("a hard boundary is not a temporal delimiter",()=>{const q=parseSig("Take 1 tablet daily; at 08:00");expect(rows(q.fhirNext).some(m=>m.amounts?.length&&m.schedule?.recurrence?.clocks?.includes("08:00:00"))).toBe(false);});
+
+const guardedPair="If SBP < 90, take 1 tablet orally every morning and 3 tablets orally every evening";
+const independentPulse="If pulse < 60, take 2 tablets orally every evening";
+it.each([", ","; "].flatMap(sep=>[true,false].map(pairFirst=>({sep,pairFirst}))))
+ ("a complete independent IF owns its own medication, not the preceding clock: $sep, pair first $pairFirst",({sep,pairFirst})=>{
+ const source=(pairFirst?[guardedPair,independentPulse]:[independentPulse,guardedPair]).join(sep),when={MORN:"08:00",EVE:"18:00"};
+ const verify=(v:any)=>{const all=rows(v).filter(r=>r.amounts?.length);
+  expect(all.map(r=>[r.amounts![0].quantity.value,r.route?.coding?.[0]?.code,r.predicate?.kind==="measurement"?r.predicate.name:undefined,r.schedule?.recurrence?.anchors])).toEqual(
+   (pairFirst?[[1,"sbp","MORN"],[3,"sbp","EVE"],[2,"pulse","EVE"]]:[[2,"pulse","EVE"],[1,"sbp","MORN"],[3,"sbp","EVE"]]).map(([dose,obs,pos])=>[dose,"26643006",obs,[pos]]));
+  for(const sbp of [89,90])for(const pulse of [59,60]){
+   const query={...opts,durationValue:1,eventClock:when,evaluateCondition:(p:import("../../src").MedicationCondition)=>p.kind==="measurement"&&p.operation==="lt"&&(p.name==="sbp"?sbp:pulse)<p.value};
+   expect(calculateTotalUnits({...query,dosage:v}).totalUnits).toBe((sbp<90?4:0)+(pulse<60?2:0));
+   const actual=nextDueDosesDetailed(v,query).filter((d:any)=>d.time.startsWith("2027-01-04")).map((d:any)=>d.time.slice(11,16)+":"+d.administration.amounts[0].quantity.value).sort();
+   expect(actual).toEqual([...(sbp<90?["08:00:1","18:00:3"]:[]),...(pulse<60?["18:00:2"]:[])].sort());
+  }
+ };
+ const labels=new Map<string,string>();for(const w of wire(parseSig(source))){verify(w);for(const locale of ["en","th"]){
+  const l=formatSig(w,"long",{locale,realizationMode:"normalized"});labels.set(locale+"|"+l,locale);
+ }}
+ for(const [key,locale] of labels)for(const w of wire(parseSig(key.slice(key.indexOf("|")+1),{locale})))verify(w);
+});
