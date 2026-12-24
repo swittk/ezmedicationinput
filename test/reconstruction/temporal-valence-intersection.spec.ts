@@ -1,11 +1,11 @@
 import {expect,it} from "vitest";
-import {install,families} from "../../src/composition/registry";
+import {chartFor} from "./original-runtime-chart";
 import {timedMeasuredMemberPort} from "../../src/composition/grammar/temporal/certified";
 import {standingTime} from "../../src/composition/grammar/temporal/intersection";
 import {parseSig,formatSig,toFhirR5Dosages,calculateTotalUnits,nextDueDoses,importCanonicalCourse} from "../../src";
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
-const run=install(families,[standingTime,timedMeasuredMemberPort]);
+const run=chartFor([standingTime,timedMeasuredMemberPort]);
 function chart(s:string){const tokens=tokenize(s,{});return run({state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]});}
 const env={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:8,durationUnit:"d" as const,limit:2};
 const orders=[

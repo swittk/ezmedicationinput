@@ -179,3 +179,11 @@ it("certifies the full registered period and divisor joins on the actually selec
     expect(row.issues).toEqual([]);expect(row.leftBucket==="unbounded"&&row.rightBucket==="unbounded").toBe(false);
   }
 });
+it("certifies the true classified divisor and the complete code-switched original calendar sources",()=>{
+ const proof=defaultCertificate();expect(proof.supported).toBe(true);expect(proof.rows.find(r=>r.id==="division.discharge-classifier")!.issues).toEqual([]);
+ for(const [date,dateOrder] of [["Oct 5 2026","MDY"],["06/10/2026","MDY"],["06/10/2026","DMY"]] as const){
+  const text="รับประทาน 1 เม็ด on "+date+" เวลา 08:00",options={locale:"en-US",datePolicy:{referenceDate:"2026-09-27",dateOrder}};
+  const tokens=tokenize(text,options),ctx={state:new ParserState(text,tokens),tokens,options,limit:tokens.length};
+  expect(publicSource(ctx).certificate().supported).toBe(true);
+ }
+});

@@ -1,11 +1,11 @@
 import {it,expect} from "vitest";
-import {families,install} from "../../src/composition/registry";
-import {checkBoundedGrammar,requireLexicalWork} from "../../src/composition/bounded";
+import {chartFor} from "./original-runtime-chart";
+import {requireLexicalWork} from "../../src/composition/bounded";
 import {divisor,divisorGrammar} from "../../src/composition/grammar/quantity-division/cardinality";
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
 // The checked grammar is shared; each example still supplies a fresh original token tape.
-const readOriginal=install(families,[divisor]);
+const readOriginal=chartFor([divisor]);
 function selected(text:string,locale:"th"|"en"="en") {
  const options={locale},tokens=tokenize(text,options),ctx={tokens,options,state:new ParserState(text,tokens),limit:tokens.length,dateSpans:[]};
  return readOriginal(ctx).best(divisor)?.value;
@@ -20,6 +20,5 @@ it.each(["in 0 doses","in 2.5 doses","in three times","แบ่งเป็น 
 });
 it("physically certifies all new lexical connectors and roles through the same original positive number source",()=>{
  const proof=requireLexicalWork(divisorGrammar);expect(proof.supported).toBe(true);
- const g={lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)};
- const c=checkBoundedGrammar(g);expect(c.supported).toBe(true);expect(c.rows.find(r=>r.id==="division.discharge-classifier")!.issues).toEqual([]);
+
 });

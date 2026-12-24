@@ -1,9 +1,9 @@
 import {expect,it} from "vitest";
-import {install,families} from "../../src/composition/registry";
+import {chartFor} from "./original-runtime-chart";
 import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";
 import {occurrenceCeiling} from "../../src/composition/grammar/temporal/course-bounds";
 it("publishes only an actual upper count of administrations, independently of what will receive it",()=>{
- const recognize=install(families,[occurrenceCeiling]);
+ const recognize=chartFor([occurrenceCeiling]);
  for(const [s,expected] of [["max 3 doses",{countMax:3}],["maximum 3 doses/day",{occurrenceCap:{max:3,period:1,periodUnit:"d"}}],
  ["max 3 doses in 24 hours",{occurrenceCap:{max:3,period:24,periodUnit:"h"}}],["for 3 doses",null],["max 3 tablets",null],["max 3 tablets per day",null],["max 3–5 doses/day",null]] as const){
    const options={locale:"en"},tokens=tokenize(s,options),state=new ParserState(s,tokens);
