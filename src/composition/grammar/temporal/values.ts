@@ -49,6 +49,14 @@ export function selectedLocalTimeArgument(d:TimeDaughter):AdviceArgument{
    ?cadenceTimeArgument(d.value,d.sourceRange,a.text):a;
 }
 export interface TimeValue {
+  /** Original meal noun and, for an overtly governed event, its selected
+   * preposition. Only a bare argument in this same coordination can reuse it. */
+  readonly mealArgument?:{
+    readonly meal:import("../../../types").EventTiming;
+    readonly noun:import("../action/terms").Source;
+    readonly requiresMealHead?:true;
+    readonly governor?:{readonly relation:import("./events").MealRelation;readonly source:import("../action/terms").Source;readonly compoundMealHead?:object};
+  };
   readonly calendarRestriction?:import("../../../hpsg/signature").HpsgClinicalAdjunctFeature;
   /** Source-qualified selector supplies this cadence only in the absence of
    * a separately authored frequency. It is not an occupied cadence slot. */

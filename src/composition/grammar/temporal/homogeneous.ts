@@ -1,7 +1,7 @@
 import {overtNextMedication,overtWithholdingRules,overtCommandRegion} from "../coordination/overt-command";
 import {civilPeriodMultiplier} from "./period-multiplier";
 import {weeklyPositions,dailyPositions} from "./weekly";
-import {originalDaypart} from "./events";
+import {originalDaypart,sharedMealGovernor} from "./events";
 import {originalSiteOnset} from "../anatomy/certified-nominal";
 import type {Source} from "../action/terms";
 import {FhirPeriodUnit} from "../../../types";
@@ -214,12 +214,12 @@ function inOrder(reversed:TimeList):TimeList{let previous:TimeList|undefined,mar
 }
 function withNeighbors(t:TimeValue,l:TimeList){return withFringe(withFringe(l.cycle?(l.sort==="weekday"?weeklyPositions:dailyPositions)(l.cycle,t):t,l.fringe),l.exterior);}
 function withFringe(t:TimeValue,adjunct:Fringe|undefined){return !adjunct?t:adjunct.before?selectedUnion(adjunct.time,t):selectedUnion(t,adjunct.time);}
-export function jointPositions(kind:PositionKind,list:TimeList,end?:TimeList):TimeValue{
+export function jointPositions(kind:PositionKind,list:TimeList,end?:TimeList,position=sharedMealGovernor()):TimeValue{
  const first=list.head,last={start:first.range.start,end:first.range.end},origins:TimeValue["origins"][number][]=[],daughters:NonNullable<TimeValue["daughters"]>[number][]=[],ranges:Extent[]=[];
  const times=new Set<string>(),days=new Set<NonNullable<TimeValue["schedule"]["dayOfWeek"]>[number]>(),events=new Set<NonNullable<TimeValue["schedule"]["when"]>[number]>();
  let daily=false;const dates:NonNullable<TimeValue["schedule"]["calendarEvents"]>[number][]=[];
  for(let n:TimeList|undefined=list;n&&n!==end;n=n.next){
-   const t=n.head;last.end=t.range.end;for(const origin of t.origins)origins.push(origin);
+   const t=kind==="event"?position(n.head):n.head;last.end=t.range.end;for(const origin of t.origins)origins.push(origin);
    for(const d of t.daughters??[])daughters.push(d);for(const r of t.schedule.sourceRanges??[t.range])ranges.push(r);
    if(n.marker&&n.next!==end)origins.push(n.marker);
    if(kind==="clock")for(const x of t.schedule.timeOfDay!)times.add(x);
@@ -240,10 +240,10 @@ export function jointPositions(kind:PositionKind,list:TimeList,end?:TimeList):Ti
  * starts a new clinical alternative, never a second concurrent dose. */
 function distributedPositions(member:CompositionMember,recipient:SelectedTokenSpan,list:TimeList,modifier?:PrescriptionModifier):CompositionProgram {
  const members:CompositionMember[]=[],links:CompositionProgram["links"][number][]=[];
- const kind=list.sort;
+ const kind=list.sort,position=sharedMealGovernor();
  let split:ControlMarker|undefined,start=list,groupId:string|undefined,matched=false,branchId=1;
  function append(last:TimeList,end?:TimeList){
-   const t=start.next===end?start.head:jointPositions(kind,start,end);
+   const t=start.next===end?(kind==="event"?position(start.head):start.head):jointPositions(kind,start,end,position);
    const m=realizeOwnedTime(member,withNeighbors(t,list),occurrenceSource(member.administration!),"administration");
    const choice=groupId?{groupId,branchId:"branch-"+branchId,...(member.choice?{nested:member.choice}:{})}:member.choice;
    if(split)links.push({from:members.length-1,to:members.length,kind:cuts.has(split)?"alternative":"coordination",sourceRange:split.sourceRange});
