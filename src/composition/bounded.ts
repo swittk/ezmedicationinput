@@ -815,6 +815,12 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
        if(n!==null)n=product(fs);
      }else n=null;
    }
+   // Two unary arms of an exhaustive or partial finite classifier may
+   // project different literals from the SAME original daughter. When their
+   // accepted values are disjoint, each (extent, retained daughter fields,
+   // discriminator) can produce at most one projected parent.
+   type Part={q:P;c:Filters;field:string;accepted:Set<KeyPart>;axes:Set<string>;count:number;disjoint:boolean;sum:Capacity};
+   let partitions:Map<string,Part>|undefined;
    if(n!==null)for(const {r,ds} of arrivals(p,u?empty:f)){if(n===null)break;if(u&&disjointUnions.has(r))continue;
      const plan=assignmentInfo.get(r);
      const sub=ds.map(([q])=>new Set<string>(u||!plan?fullAxes(q):[]));
@@ -844,7 +850,22 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
            if(sz!==null)v=v===null?sz:cap.min(v,sz);}}}
      if(scoped!==null)v=v===null?scoped:cap.min(v,scoped);
      if(input&&v!==0&&ds.length===2&&!possibleSeam(ds[0],ds[1]))continue;
+     if(input&&v!==null&&v!==0&&!u&&r.kind==="unary"&&!pair&&plan){
+       const selected=r.requires?.find(x=>x.kind==="oneOf"&&x.field.port===r.input);
+       const field=selected&&slotNames.get(selected.field);
+       if(selected?.kind==="oneOf"&&field&&shapes.get(r.input)?.layout[field]?.kind==="finite"){
+         const [q,c]=ds[0],key=filterId(q,c)+":"+field;
+         const groups=partitions??(partitions=new Map());let part=groups.get(key);
+         if(!part)groups.set(key,part={q,c,field,accepted:new Set(),axes:new Set([field]),count:0,disjoint:true,sum:0});
+         for(const label of new Set(selected.values)){if(part.accepted.has(label))part.disjoint=false;part.accepted.add(label);}
+         for(const axis of sub[0])part.axes.add(axis);part.sum=cap.add(part.sum,v);part.count++;continue;
+       }
+     }
      n=v===null?null:cap.add(n,v);
+   }
+   if(n!==null&&partitions)for(const part of partitions.values()){
+     const shared=part.count>1&&part.disjoint?density(part.q,part.c,start,[...part.axes]):null;
+     n=cap.add(n,shared===null?part.sum:cap.min(part.sum,shared));
    }
    if(n!==null&&u){const base=n;n=0;let power:Capacity=1;for(let j=0;j<u;j++){power=product([power,base]);n=cap.add(n,power);}}
    if(u){const points=disjointEndpointBound(p,f,start,axes);if(points!==null)n=n===null?points:cap.min(n,points);}

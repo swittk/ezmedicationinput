@@ -1,5 +1,6 @@
+import {isOneOf} from "../../src/composition/kernel";
 import {expect,it} from "vitest";
-import {boundedPort,compileBoundedGrammar,deriveBinary,lexicalVocabulary,tokenText,declaredLexical,lexRead} from "../../src/composition/bounded";
+import {boundedPort,compileBoundedGrammar,deriveUnary,deriveBinary,oneOf,slot,literal,fromLeft,lexicalVocabulary,tokenText,declaredLexical,lexRead} from "../../src/composition/bounded";
 import {originalReceipts} from "../../src/composition/registered-source";
 import {ParserState,type Token} from "../../src/parser-state";import {tokenize} from "../../src/parser";
 const spelling=tokenText<Token>("lower");
@@ -22,4 +23,17 @@ it.each([false,true])("requires a physically possible split, never just a shared
   expect(Number(row.leftBucket),s).toBeGreaterThanOrEqual(max);
   if(label===undefined)expect(row.leftBucket).toBe("0");else expect(max).toBeGreaterThan(0);
  }
+});
+
+it.each([false,true])("disjoint unary partitions share only actual daughter tuples, not overlapping branches (%s)",overlap=>{
+ const rows=[{key:"A",id:0},{key:"B",id:1},{key:"C",id:2}],table=lexicalVocabulary<typeof rows[number],Token>(rows,()=>["head"],spelling);
+ const key=oneOf("A","B","C"),id=oneOf(0,1,2),tag=boundedPort<{key:string;id:number},number>("test.tagged-original",{key,id},declaredLexical(table,{key:lexRead("row","key"),id:lexRead("row","id")},lexRead("row","id")));
+ const p=boundedPort<{side:string;id:number},number>("test.classed",{side:oneOf("x","y"),id});
+ const rs=[["x",["A","B"]],["y",overlap?["B","C"]:["C"]]] as const;
+ const siblings=rs.map(([name,allowed])=>deriveUnary({id:"test.branch/"+name,input:tag,out:p,requires:[isOneOf(slot(tag,"key"),...allowed)],assign:{side:literal(name),id:fromLeft("id")},selectedInputs:"left",realize:(_f,i)=>i.value}));
+ const use=deriveBinary({id:"test.inspect-partition",left:p,right:end,out,assign:{},selectedInputs:"left",realize:(_f,i)=>String(i.value)});
+ const ports=[tag,end],g=compileBoundedGrammar({lexicalPorts:ports,phraseRules:[...siblings,use]},{requireLexicalWork:true}),t=tokenize("head done"),ctx={state:new ParserState("head done",t),tokens:t,limit:t.length},facts=originalReceipts(ports,ctx);
+ const got=g.parse(t.length,facts,undefined,t,ctx).at(p,0,1);
+ expect(got.map(o=>o.value).sort()).toEqual(overlap?[0,1,1,2]:[0,1,2]);
+ expect(Number(g.sourceCertificate(t.length,facts,t,ctx).rows.find(r=>r.id===use.id)!.leftBucket)).toBeGreaterThanOrEqual(got.length);
 });
