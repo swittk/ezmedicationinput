@@ -13,11 +13,11 @@ import {openValenceSlots,freshActionSlots,forwardOpenHead} from "../action/slot-
 import {initialAction} from "../action/initial";
 import {discharge} from "../action/discharge";
 
-type ObjectFacet={contact:boolean;containerEligible:boolean;nonmedication:boolean};const objectLayout={contact:flag,containerEligible:flag,nonmedication:flag};
+type ObjectFacet={operation:boolean;contact:boolean;containerEligible:boolean;nonmedication:boolean};const objectLayout={operation:flag,contact:flag,containerEligible:flag,nonmedication:flag};
 export const knownProcedureObject=boundedPort<ObjectFacet,LocalNominal>("nominal.original-concrete-object",objectLayout);
 const bare=boundedPort<ObjectFacet,LocalNominal>("nominal.procedure-object",objectLayout);
 export const procedureNoun=boundedPort<ObjectFacet&ObjectProductRole,LocalNominal>("nominal.procedure-object-phrase",{...objectLayout,...objectProductRole});
-const objectFacets=(side:typeof fromLeft)=>({contact:side("contact"),containerEligible:side("containerEligible"),nonmedication:side("nonmedication")});
+const objectFacets=(side:typeof fromLeft)=>({operation:side("operation"),contact:side("contact"),containerEligible:side("containerEligible"),nonmedication:side("nonmedication")});
 /** The same original finite predicate consumes its Object once. Its retained
  * Action can take ordinary adjuncts; only its concrete nondrug-object view
  * can share an overt negator with a sister. No dose is supplied here. */
@@ -36,8 +36,16 @@ function selectedObject(head:LexicalHead,object:LocalNominal){
  return {...a,procedureObject:nominal,method:undefined,route:undefined};
 }
 const procedureValence={...occupiedOtherObject,use:literal("none"),guard:literal("care"),...independentObject,siteSlot:literal("none"),route:literal(null),method:literal(false),material:literal("governed"),standingTimeEligible:literal(true)};
+// An explicitly selected diagnostic/equipment Object has a local operating
+// setting. Neither the procedure nor that setting is a medication order.
+export const operationalAction=boundedPort<OpenHeadFacet,ClinicalAction>("action.owned-operational-object",openHeadLayout);
 export const procedureObjectRules=[
- deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{contact:literal(false),containerEligible:literal(true),nonmedication:literal(true)},selectedInputs:"left",
+ deriveBinary({id:"action.select-operational-object",left:lexicalMeasuredHead,right:procedureNoun,out:operationalAction,
+  leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"operation")],rightRequires:[is(slot(procedureNoun,"operation"),true)],
+  assign:forwardOpenHead(),selectedInputs:"both",realize:(_f,h,n)=>retainObject(h.value,n.value)}),
+ deriveUnary({id:"action.continue-operational-object",input:operationalAction,out:actionSlots,
+  assign:{...freshActionSlots(),...occupiedOtherObject},selectedInputs:"left",realize:(_f,h)=>h.value}),
+ deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{operation:literal(false),contact:literal(false),containerEligible:literal(true),nonmedication:literal(true)},selectedInputs:"left",
   realize:(_f,n)=>({source:n.value,argument:{role:R.Object,text:n.value.text,span:n.value.range}})}),
  deriveUnary({id:"nominal.object-reading/"+knownProcedureObject.id,input:knownProcedureObject,out:bare,assign:objectFacets(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"nominal.unmarked-object",input:bare,out:procedureNoun,assign:{...independentObject,...objectFacets(fromLeft)},selectedInputs:"left",realize:(_f,n)=>n.value}),
@@ -55,7 +63,7 @@ export const procedureObjectRules=[
  deriveUnary({id:"nominal.referenceable-recipient",input:knownProcedureObject,out:referenceable,requires:[is(slot(knownProcedureObject,"contact"),true)],
   assign:{kind:literal("recipient")},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"nominal.qualified-recipient",input:qualifiedReference,out:procedureNoun,requires:[is(slot(qualifiedReference,"kind"),"recipient")],
-  assign:{...independentObject,contact:literal(true),containerEligible:literal(false),nonmedication:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  assign:{...independentObject,operation:literal(false),contact:literal(true),containerEligible:literal(false),nonmedication:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  // Communication selects a registered clinical contact. Physical contact
  // with an object or device is not an instruction to contact a clinician.
  deriveBinary({id:"action.select-clinical-recipient",left:valenceHead,right:procedureNoun,out:actionSlots,leftRequires:[is(slot(valenceHead,"procedureObject"),"recipient")],rightRequires:[is(slot(procedureNoun,"contact"),true)],

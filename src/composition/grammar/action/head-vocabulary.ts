@@ -54,7 +54,7 @@ export function actionHeadVocabulary(options?:ParseOptions) {
  const ordinary=new Set<string>();
  const nominalOnly=new Set<string>();
  for(const row of bareInstructionActionVocabulary(options)){
-  ordinary.add(row.surface);add(row);if(isMedicationInstructionActivityOnlyAlias(row.definition,row.surface))nominalOnly.add(row.surface+"\0"+row.definition.code);
+  if(row.definition.argumentParserConfig?.directObjectCategory!=="operation")ordinary.add(row.surface);add(row);if(isMedicationInstructionActivityOnlyAlias(row.definition,row.surface))nominalOnly.add(row.surface+"\0"+row.definition.code);
  }
  const overridden=new Set(options?.instructionActionMap?configuredInstructionActionSurfaces(options.instructionActionMap):[]);
  // Specialized administration senses need an actual flow. An existing ordinary

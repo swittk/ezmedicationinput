@@ -1,6 +1,10 @@
 import {compact,measuredQuotient,periodQuantity,type PeriodTotal} from "../quantity-division/period-total";
 import {measuredUnitDimensions} from "../../../utils/units";
 import {courseSpan} from "../temporal/treatment-cycle";
+import {operationalAction} from "../nominal/procedure-object";
+import {discharge} from "../action/discharge";
+import {freshActionSlots} from "../action/slot-projection";
+import {occupiedOtherObject} from "../preparation/object-role";
 import {bindSelectedQuantity} from "../action/quantity";
 import type {CourseLanguage} from "../../../localization";
 import {getRegisteredSigLocalizations} from "../../../localization-registry";
@@ -56,7 +60,7 @@ const rateMeasure=boundedPort<RatioFacet,LocalNominal>("dimensional.labelled-mea
 const rateDivider=boundedPort<Empty,TimeValue>("dimensional.rate-period",{});
 type Rate={numerator:LocalNominal;denominator:TimeValue};
 const rate=boundedPort<RatioFacet,Rate>("dimensional.rate-ratio",ratioAxes),appendRate=boundedPort<RatioFacet,Rate>("dimensional.marked-rate",ratioAxes);
-const atRate=word("dimensional.rate-marker",["at","@"]);
+const atRate=word("dimensional.rate-marker",["at","@","ที่อัตรา"]);
 const lexicalPorts=[inWord,overWord,label,slash,atRate,carrierMarker];
 const trailingLabel=boundedPort<Empty,Source>("dimensional.trailing-rate-marker",{});
 const flow=boundedPort<Empty,LocalNominal>("dimensional.stated-physical-flow",{}),explicitFlow=boundedPort<Empty,LocalNominal>("dimensional.marked-physical-flow",{});
@@ -88,6 +92,10 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
    assign:{},selectedInputs:"left",realize:(_f,m)=>{const {n,u}=m.value;return asFlow(periodQuantity(n,u.unit.unit,u.unit.period,u.unit.periodUnit,u.source));}})),
  deriveUnary({id:"dimensional.calendar-flow",input:compact,out:calendarFlow,requires:[isOneOf(slot(compact,"dimension"),"mass","volume","biologic-activity","weight-adjusted-active")],assign:{},selectedInputs:"left",realize:(_f,q)=>asFlow(q.value)}),
  ...[flow,calendarFlow].map(input=>deriveBinary({id:input===flow?"dimensional.rate-marker-selects-flow":"dimensional.rate-marker-selects-calendar-flow",left:atRate,right:input,out:explicitFlow,assign:{},selectedInputs:"right",realize:(_f,_h,r)=>r.value})),
+ deriveBinary({id:"dimensional.operation-setting",left:operationalAction,right:explicitFlow,out:actionSlots,
+  assign:{...freshActionSlots(),...occupiedOtherObject},selectedInputs:"both",realize:(_f,o,q)=>{
+   const n=q.value,r=n.source;return discharge({action:o.value},{...n,argument:{role:AdviceArgumentRole.Manner,text:r.text,
+     i18n:{en:"at "+r.text,th:"ที่อัตรา "+r.text},span:r.range}},AdviceArgumentRole.Manner).action;}}),
  deriveBinary({id:"dimensional.local-labelled-rate",left:hardBoundaryPort,right:label,out:trailingLabel,leftRequires:[is(slot(hardBoundaryPort,"kind"),"semicolon")],assign:{},selectedInputs:"right",realize:(_f,_b,l)=>l.value}),
  deriveBinary({id:"quantity.labelled-period-quantity",left:trailingLabel,right:measuredQuotient,out:labelledQuotient,rightRequires:[is(slot(measuredQuotient,"sort"),"amount")],
    assign:{},selectedInputs:"right",realize:(_f,_l,r)=>{

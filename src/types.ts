@@ -1664,7 +1664,7 @@ export interface MedicationInstructionActionDefinition {
     /** Declared role of a bare direct nominal, before generic anatomical fallback. */
     directObjectRole?: AdviceArgumentRole.Object;
     /** The communication head selects a recipient nominal, including unknown recipient wording. */
-    directObjectCategory?: "recipient";
+    directObjectCategory?: "recipient"|"operation";
     /** Polarity that licenses this lexical frame as a directive rather than an event predicate. */
     requiredDirectivePolarity?: AdvicePolarity;
     /** Semantic effect of an affirmative conditional action on its medication-dose complement.
@@ -1743,6 +1743,10 @@ export interface MedicationInstructionConceptDefinition {
   quantifiedLabels?: Partial<Record<"all"|"both",Readonly<Record<string,string>>>>;
   /** This material can be the pharmaceutical form of an authored measured product. */
   measuredProductForm?: true;
+  /** This Object denotes a procedure or device operation with an optional physical setting. */
+  operationalObject?: true;
+  /** A clinical fluid may be the selected infusate of a flow administration. */
+  infusionMaterial?: true;
   /** A dietary material can be an independent ingestive direction without a measured medication. */
   dietaryMaterial?: true;
   /** An instruction-owned Object retains its own temporal complements. */

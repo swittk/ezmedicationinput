@@ -15,6 +15,13 @@
   ],
   "actions": [
     {
+      "code": "perform", "semanticClass": "activity", "display": "Perform",
+      "i18n": { "th": "ทำ" }, "aliases": ["perform", "run", "ทำ"],
+      "procedural": true, "definesDose": false, "adviceClauseHead": true,
+      "argumentParser": "default", "argumentParserConfig": { "directObjectCategory":"operation", "directObjectRole":"object" },
+      "realizer": "default"
+    },
+    {
       "code": "drive",
       "semanticClass": "activity",
       "display": "Drive",

@@ -18,14 +18,18 @@ import type {Source,LocalNominal} from "./terms";
 import {actionSlots} from "./certified-ports";
 import {discharge} from "./discharge";
 import {forwardSlots} from "./slot-projection";
-const bareStatedProduct=boundedPort<{},LocalNominal>("nominal.bare-stated-product",{});
-const namedProduct=boundedPort<Record<never,never>,LocalNominal>("nominal.named-product",{});
-type ProductOperand=ObjectProductRole&{medicationTheme:"stated"|"anaphoric"};
+// An unclassified name can be the object of a medication verb, but cannot
+// decide that an otherwise ambiguous verb itself means "administer".
+type ProductEvidence={declaredProduct:boolean};
+const evidence={declaredProduct:oneOf(false,true)};
+const bareStatedProduct=boundedPort<ProductEvidence,LocalNominal>("nominal.bare-stated-product",evidence);
+const namedProduct=boundedPort<ProductEvidence,LocalNominal>("nominal.named-product",evidence);
+type ProductOperand=ObjectProductRole&ProductEvidence&{medicationTheme:"stated"|"anaphoric"};
 export const selectedProduct=boundedPort<ProductOperand,LocalNominal>("action.selected-drug-nominal",{
- medicationTheme:oneOf("stated","anaphoric"),...objectProductRole});
-const roles=oneOf("product","anaphor","medication-dose","named-product");
+ medicationTheme:oneOf("stated","anaphoric"),...evidence,...objectProductRole});
+const roles=oneOf("product","anaphor","medication-dose","named-product","infusate");
 type MedicationNoun=LocalNominal&{readonly definition:MedicationInstructionConceptDefinition};
-type Facet={concept:"product"|"anaphor"|"medication-dose"|"named-product"};
+type Facet={concept:"product"|"anaphor"|"medication-dose"|"named-product"|"infusate"};
 export const medicationNominal=boundedPort<Facet,MedicationNoun>("action.product-noun-phrase",{concept:roles});
 const modifiers=[...MEDICATION_OBJECT_MODIFIERS].map(s=>({words:lexVocabulary(s).map(t=>t.lower)}));
 const mt=lexicalVocabulary<typeof modifiers[number],Token>(modifiers,r=>r.words,tokenText<Token>("lower"));
@@ -43,7 +47,8 @@ export function medicationTheme(options?:ParseOptions){
   const words=lexVocabulary(surface).map(t=>t.lower);if(words.length)rows.push({surface,definition,kind,words,reference});}
  for(const {surface,definition} of originalInstructionConceptForms(options)){
   declared.add(surface);
-  if(definition.role===R.Theme)add(surface,definition,definition.code==="product"?"product":"named-product");
+  if(definition.infusionMaterial&&definition.role===R.Substance)add(surface,definition,"infusate");
+  else if(definition.role===R.Theme)add(surface,definition,definition.code==="product"?"product":"named-product");
   else if(definition.role===R.Object&&definition.code==="medication-dose")add(surface,definition,"medication-dose");
  }
  // These are the original locale's declared medication referents, not every
@@ -58,9 +63,9 @@ export function medicationTheme(options?:ParseOptions){
   {source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
  const forms=presentationGrammar(options);
  return {lexicalPorts:[noun,sameDrug,...forms.lexicalPorts],phraseRules:[...forms.phraseRules,
-  deriveUnary({id:"nominal.stated-drug-form/"+presentationNP.id,input:presentationNP,out:selectedProduct,assign:{medicationTheme:literal("stated"),...independentObject},selectedInputs:"left",realize:(_f,n)=>n.value}),
-  deriveUnary({id:"nominal.referenced-product",input:qualifiedReference,out:selectedProduct,requires:[is(slot(qualifiedReference,"kind"),"product")],assign:{medicationTheme:literal("stated"),...independentObject},selectedInputs:"left",realize:(_f,n)=>n.value}),
-  deriveUnary({id:"nominal.stated-independent-product",input:namedProduct,out:selectedProduct,assign:{medicationTheme:literal("stated"),...independentObject},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"nominal.stated-drug-form/"+presentationNP.id,input:presentationNP,out:selectedProduct,assign:{medicationTheme:literal("stated"),declaredProduct:literal(true),...independentObject},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"nominal.referenced-product",input:qualifiedReference,out:selectedProduct,requires:[is(slot(qualifiedReference,"kind"),"product")],assign:{medicationTheme:literal("stated"),declaredProduct:literal(false),...independentObject},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"nominal.stated-independent-product",input:namedProduct,out:selectedProduct,assign:{medicationTheme:literal("stated"),declaredProduct:fromLeft("declaredProduct"),...independentObject},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"nominal.referenceable-product-name",input:namedProduct,out:referenceable,assign:{kind:literal("product")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"action.bare-product-nominal",input:noun,out:medicationNominal,assign:{concept:fromLeft("concept")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"action.determined-product-nominal",left:nominalDeterminer,right:noun,out:medicationNominal,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{concept:fromRight("concept")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
@@ -70,20 +75,28 @@ export function medicationTheme(options?:ParseOptions){
   ...([["product","stated","receive","nominal.explicit-medication-product"],
        ["anaphor","anaphoric","receive","nominal.anaphoric-medication-product"]] as const).map(([kind,theme,product,id])=>
    deriveUnary({id,input:medicationNominal,out:selectedProduct,requires:[is(slot(medicationNominal,"concept"),kind)],
-    assign:{medicationTheme:literal(theme),productSlot:literal(product)},selectedInputs:"left",realize:(_f,n)=>n.value})),
-  deriveUnary({id:"nominal.registered-medication-theme",input:medicationNominal,out:namedProduct,requires:[is(slot(medicationNominal,"concept"),"named-product")],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
-  deriveUnary({id:"nominal.pharmaceutical-product",input:pharmaceuticalForm,out:bareStatedProduct,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+    assign:{medicationTheme:literal(theme),declaredProduct:literal(kind==="product"),productSlot:literal(product)},selectedInputs:"left",realize:(_f,n)=>n.value})),
+  deriveUnary({id:"nominal.registered-medication-theme",input:medicationNominal,out:namedProduct,requires:[is(slot(medicationNominal,"concept"),"named-product")],assign:{declaredProduct:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"nominal.pharmaceutical-product",input:pharmaceuticalForm,out:bareStatedProduct,assign:{declaredProduct:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveUnary({id:"nominal.unclassified-product-wording",input:unclassifiedWords,out:bareStatedProduct,
-   assign:{},selectedInputs:"left",
+   assign:{declaredProduct:literal(false)},selectedInputs:"left",
    realize:(_f,n)=>unclassifiedTheme(n.value)}),
-  deriveUnary({id:"nominal.stated-product-name",input:bareStatedProduct,out:namedProduct,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+  deriveUnary({id:"nominal.stated-product-name",input:bareStatedProduct,out:namedProduct,assign:{declaredProduct:fromLeft("declaredProduct")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"nominal.determined-stated-product",left:nominalDeterminer,right:bareStatedProduct,out:selectedProduct,
-   leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{medicationTheme:literal("stated"),...independentObject},selectedInputs:"both",
+   leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{medicationTheme:literal("stated"),declaredProduct:fromRight("declaredProduct"),...independentObject},selectedInputs:"both",
    realize:(_f,d,n)=>determined(d.value,n.value)}),
+  // An oral dietary fluid is not intrinsically a drug. Only a flow head may
+  // select this substance as an infusate and the separately stated rate is
+  // still necessary before a dependent flow verb can be published.
+  deriveBinary({id:"action.govern-infusion-material",left:actionSlots,right:medicationNominal,out:actionSlots,
+   leftRequires:[is(slot(actionSlots,"elapsedFor"),"flow"),is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
+   rightRequires:[is(slot(medicationNominal,"concept"),"infusate")],assign:{...forwardSlots(),...independentObject,medicationTheme:literal("stated")},
+   selectedInputs:"both",realize:(_f,h,n)=>discharge({action:h.value},n.value,R.Theme).action}),
   // The same selected Theme fills this actual head. Only a true receiving
   // head plus an eligible generic/anaphoric object leaves a transfer open.
   deriveBinary({id:"action.govern-medication-theme",left:actionSlots,right:selectedProduct,out:actionSlots,
    leftRequires:[isOneOf(slot(actionSlots,"use"),"medication","flow-dependent"),is(slot(actionSlots,"method"),true),is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
+   excludes:{left:{use:"flow-dependent"},right:{declaredProduct:false}},
    assign:{...forwardSlots(),...governedObjectRole,medicationTheme:fromRight("medicationTheme")},
    selectedInputs:"both",realize:(_f,h,n)=>discharge({action:h.value},n.value,n.value.argument.role).action})]};
 }
