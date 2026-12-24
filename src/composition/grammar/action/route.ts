@@ -16,7 +16,13 @@ export function bindRoute(a:ClinicalAction,r:HpsgRouteFeature):ClinicalAction {
 }
 const available=[is(slot(actionSlots,"method"),true),is(slot(actionSlots,"explicitRoute"),false)];
 const after={...forwardSlots(),ocularPermit:literal(true),route:fromRight("route"),explicitRoute:literal(true)};
-export const nominateRoutes=(routePhrases:typeof routePhrase)=>[routeAtom,routePhrases].map(input=>deriveUnary({id:"route.nominal/"+input.id,input,out:routeTerm,assign:{route:fromLeft("route")},selectedInputs:"left",realize:(_f,r)=>r.value}));
+// The less specific stock gloss remains available when it is the only
+// complete reading (e.g. IN daily). A genuine competing governed phrase
+// can instead consume its own preposition. Neither scans a following noun.
+export const nominateRoutes=(routePhrases:typeof routePhrase)=>[
+ ...[false,true].map(homograph=>deriveUnary({id:"route.nominal/"+routeAtom.id+(homograph?"/governor-homograph":""),input:routeAtom,out:routeTerm,
+  requires:[is(slot(routeAtom,"homograph"),homograph)],weight:homograph?-1:0,assign:{route:fromLeft("route")},selectedInputs:"left",realize:(_f,r)=>r.value})),
+ deriveUnary({id:"route.nominal/"+routePhrases.id,input:routePhrases,out:routeTerm,assign:{route:fromLeft("route")},selectedInputs:"left",realize:(_f,r)=>r.value})];
 const corroborate=(left:typeof actionSlots,id:string)=>deriveBinary({id,left,right:routeTerm,out:actionSlots,
     leftRequires:[is(slot(left,"method"),true),is(slot(left,"explicitRoute"),false)],unify:[agree(slot(left,"route"),slot(routeTerm,"route"))],assign:after,selectedInputs:"both",realize:(_f,l,r)=>bindRoute(l.value,r.value.route)});
 export const routeEquations=[

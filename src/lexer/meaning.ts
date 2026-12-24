@@ -410,9 +410,11 @@ export function annotateLexToken(token: LexToken, options?:Pick<ParseOptions,"ro
   // A caller's explicit token mapping overrides the registered route word.
   // A verb's route hint remains intrinsic to that verb, never a route adjunct.
   const bareRoute=routeSynonym??DEFAULT_ROUTE_SYNONYMS[normalizeMeaningKey(token.lower)];
-  const explicit=options?.routeMap?.[token.original]??(options?.routeMap&&options.routeMap[normalizeTokenLower(token)])??bareRoute?.code;
+  const configured=options?.routeMap?.[token.original]??(options?.routeMap&&options.routeMap[normalizeTokenLower(token)]);
+  const explicit=configured??bareRoute?.code;
   if(explicit){
-    annotations??={};annotations.explicitRoute=bareRoute?.code===explicit?bareRoute:{code:explicit,text:ROUTE_TEXT[explicit]};
+    annotations??={};annotations.explicitRoute=bareRoute?.code===explicit&&(!configured||!bareRoute.governorHomograph)
+      ?bareRoute:{code:explicit,text:ROUTE_TEXT[explicit]};
   }
 
   const administrationAction = resolveMedicationInstructionAction(normalized);

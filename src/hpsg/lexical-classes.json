@@ -4118,6 +4118,7 @@
       },
       {
         "code": "46713006",
+        "governorHomographs": ["in"],
         "forms": [
           "in",
           "intranasal",

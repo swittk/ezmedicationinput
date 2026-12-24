@@ -11,6 +11,12 @@ export interface RouteWording {
   sitePreposition?: string;
 }
 
+/** A route governing no named verb or anatomical target must stand as a
+ * Route in its own right; a compartment noun can otherwise become a Site. */
+export function routeWordingForNominal(terms: RouteWording, standalone: boolean): RouteWording {
+  return standalone && terms.explicitRoutePhrase ? { ...terms, routePhrase: terms.explicitRoutePhrase } : terms;
+}
+
 const thai: Partial<Record<RouteCode, RouteWording>> = {
   [RouteCode["Oral route"]]: { verb: "รับประทาน", routePhrase: "ทางปาก" },
   [RouteCode["Sublingual route"]]: { verb: "อมใต้ลิ้น", routePhrase: "ใต้ลิ้น" },

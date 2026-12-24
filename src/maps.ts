@@ -261,6 +261,8 @@ export function routeDisplayForFormat(
 }
 
 export interface RouteSynonym {
+  /** The bare spelling also names a stock grammatical governor. */
+  governorHomograph?: true;
   code: RouteCode;
   text: string;
 }
@@ -269,7 +271,8 @@ export const DEFAULT_ROUTE_SYNONYMS: Record<string, RouteSynonym> = (() => {
   const map: Record<string, RouteSynonym> = {};
   for (const entry of fixedLexicalRouteLexicon.synonyms) {
     const code = entry.code as RouteCode;
-    for (const surface of entry.forms) map[surface] = { code, text: entry.retainText ? surface : ROUTE_TEXT[code] };
+    for (const surface of entry.forms) map[surface] = { code, text: entry.retainText ? surface : ROUTE_TEXT[code],
+      ...(entry.governorHomographs && entry.governorHomographs.indexOf(surface) >= 0 ? {governorHomograph: true as const} : {}) };
   }
   return map;
 })();

@@ -3,7 +3,7 @@ import {roleLayout,type Occupancy} from "../temporal/role-layout";
 import {selectedFormUnit} from "../quantity/unit";
 import {is} from "../../kernel";
 import {literal,fromLeft,slot} from "../../bounded";
-import {boundedPort,oneOf,original,observedScalar,mappedLexical,declaredLexical,lexConst,lexRead} from "../../bounded";
+import {boundedPort,oneOf,original,observedScalar,mappedLexical,declaredLexical,lexCase,lexConst,lexRead} from "../../bounded";
 import type {CompositionMember} from "../../domain";
 import {PER_DOSE_MARKER} from "../../../hpsg/lexical-classes";
 import {lexicalVocabulary,tokenText} from "../../vocabulary";
@@ -55,8 +55,9 @@ const routeFields={route:lexRead("row","code")};
 function selectedRoute(row:{code:RouteCode;text:string},source:Source):RouteReading{
  return {source,route:{code:row.code,text:row.text,sourceRange:source.range}};
 }
-export const routeAtom=boundedPort<RouteFacet,RouteReading>("action.explicit-route",{route:registeredRoute},
- declaredLexical<typeof originalRoute,RouteFacet,Source,RouteReading>(originalRoute,routeFields,{realize:({match,source})=>selectedRoute(match.row,source)},{source:"occurrence"}));
+type OriginalRouteFacet=RouteFacet&{homograph:boolean};
+export const routeAtom=boundedPort<OriginalRouteFacet,RouteReading>("action.explicit-route",{route:registeredRoute,homograph:flag},
+ declaredLexical<typeof originalRoute,OriginalRouteFacet,Source,RouteReading>(originalRoute,{...routeFields,homograph:lexCase(lexRead("row","governorHomograph"),[[true,lexConst(true)]],lexConst(false))},{realize:({match,source})=>selectedRoute(match.row,source)},{source:"occurrence"}));
 export function routePhrasePort(map?:import("../../../types").ParseOptions["routeMap"]){
  const table=routeVocabulary(map);
  return boundedPort<RouteFacet,RouteReading>("action.route-phrase",{route:registeredRoute},

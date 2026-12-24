@@ -5,7 +5,7 @@ import { REGISTERED_LOCALIZATIONS, NATIVE_CLAUSE_RENDERING, type NativeClauseRen
 export { registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
 import {rendersPrescriptionNominal} from "./format";
 import type { NativePrimaryDirections } from "./format";
-import { ROUTE_TERMS, type RouteWording as ThaiRouteGrammar } from "./locales/route-terms";
+import { ROUTE_TERMS, routeWordingForNominal, type RouteWording as ThaiRouteGrammar } from "./locales/route-terms";
 import { THAI_SITE_TRANSLATIONS } from "./locales/site-terms";
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
@@ -2154,7 +2154,7 @@ function formatLongThai(
     retainedRoute
   )
     ? undefined
-    : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute, configuredRoutePhrase, baseVerb);
+    : buildRoutePhraseThai(clause, routeWordingForNominal(grammar, nominal && !sitePart), Boolean(sitePart), retainedRoute, configuredRoutePhrase, baseVerb);
   const hasRichInstructions = Boolean(
     clause.instructionGraph || clause.additionalInstructions?.length ||
     clause.patientInstruction || clause.warnings?.length

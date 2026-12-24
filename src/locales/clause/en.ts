@@ -1,5 +1,5 @@
 import {namedWindowText} from "../../locales/administration-windows";
-import {ROUTE_TERMS,type RouteWording} from "../route-terms";
+import {ROUTE_TERMS,routeWordingForNominal,type RouteWording} from "../route-terms";
 import {EN_EVENT_POSITION_TERMS as WHEN_TEXT} from "../event-terms";
 import type { NativePrimaryDirections } from "../../format";
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
@@ -1343,7 +1343,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
   let routePart = !retainedRoute && shouldSuppressRoutePhrase(clause, grammar, baseVerb)
     ? undefined
-    : buildRoutePhrase(clause, grammar, Boolean(sitePart), retainedRoute);
+    : buildRoutePhrase(clause, routeWordingForNominal(grammar, nominal && !sitePart), Boolean(sitePart), retainedRoute);
   // A bare care verb already supplies its own default route. Adding the
   // display adverb inside an authored coordination can create a new Object
   // on a cold parse. A separately stated Route or measured Method is not
