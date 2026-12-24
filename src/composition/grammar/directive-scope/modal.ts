@@ -8,7 +8,9 @@ import {publishActionMember} from "../action/member";
 import {offerInstruction} from "../procedure/certified-sequence";
 import {publishMember} from "../program/completion";
 import {scopeHolder} from "./scope-attachment";
-import {permissionOperator,modalOperator,finiteModalHead,qualifiedHead} from "./possibility";
+import {permissionOperator,modalOperator,possibility,finiteModalHead,qualifiedHead,modalFrame} from "./possibility";
+import {selectedWithholdingTarget} from "./dose-reference";
+import {instructionMember} from "./publication";
 const note=boundedPort<{},CompositionMember>("directive-scope.modal-instruction",{});
 /** Permission, recommendation and obligation select the same finite Action.
  * Its ordinary valences remain available; without a quantity its timing
@@ -23,5 +25,15 @@ export const modalActionRules=[
  deriveUnary({id:"directive-scope.modal-instruction",input:actionSlots,out:note,
   requires:[isOneOf(slot(actionSlots,"directiveMode"),"permission","direction"),is(slot(actionSlots,"selectedAmount"),false)],
   assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value,"instruction-only")}),
+ // A permission to withhold has a real medication target, but is not
+ // an instruction to cancel doses. It offers an independently governed
+ // advice member, never the mandatory-withhold reference port.
+ deriveBinary({id:"directive-scope.permitted-withholding",left:possibility,right:selectedWithholdingTarget,out:note,assign:{},
+  selectedInputs:"both",realize:(_f,o,t)=>{
+   const original=t.value,frame=modalFrame(o.value,original.frame);
+   const a={...original,frame,start:frame.span.start,directive:{...original.directive,frame},
+    target:original.target&&{...original.target,frame}};
+   return instructionMember([a],frame.span,[o.value.source,original.frame]);
+  }}),
  scopeHolder(note,"instruction"),offerInstruction(note),publishMember(note)
 ];

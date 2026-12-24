@@ -53,3 +53,27 @@ it.each(["should","must"])("does not convert a prescribed %s into a permission, 
   expect(g?.relations?.some(e=>e.kind==="if"&&e.condition&&!("operator" in e.condition)&&e.condition.coding?.code==="422587007")).toBe(true);
  });
 });
+
+it.each([true,false])("does not turn permission to withhold its own 3 tablets into a mandatory hold on the 1-tablet regimen (%s)",front=>{
+ const hold="If rash you may withhold 3 tablets at 20:00",rx="Take 1 tablet at 09:00 daily";
+ all((front?hold+". "+rx:rx+". "+hold)+".",c=>{
+  const rows=c.stages.flatMap(s=>s.administrations),active=rows.filter(r=>r.amounts?.length);
+  expect(active).toHaveLength(1);expect(active[0].amounts![0].quantity?.value).toBe(1);expect(active[0].predicate).toBeUndefined();
+  const g=rows.map(r=>r.syntax?.instructionGraph).find(g=>g?.actions.some(a=>a.modality==="may"))!;
+  const condition=g.relations?.find(r=>r.kind==="if"&&r.condition&&!("operator" in r.condition)&&r.condition.coding?.code==="271807003");
+  const f=g.actions[condition!.toActionIndex!];
+  expect(f).toMatchObject({predicate:{lemma:"withhold-administration"},modality:"may",args:expect.arrayContaining([
+   expect.objectContaining({role:"amount",quantity:expect.objectContaining({value:3})}),expect.objectContaining({role:"time",normalized:"20:00:00"})])});
+  for(const rash of [false,true]){expect(nextDueDosesDetailed(c,{...query,evaluateCondition:()=>rash}).map(v=>[v.time.slice(11,16),v.asNeeded])).toEqual([["09:00",false],["09:00",false]]);
+    expect(calculateTotalUnits({...query,dosage:c,evaluateCondition:()=>rash}).totalUnits).toBe(2);}
+ });
+});
+it("keeps actual mandatory Withhold of the selected dose distinct",()=>{
+ all("Take 1 tablet at 09:00 daily. If rash withhold the dose.",c=>{
+  const predicate=c.stages[0].administrations[0].predicate!;
+  expect(predicate).toMatchObject({kind:"not",condition:{kind:"state",finding:{code:"271807003"}}});
+  const leaf=predicate.kind==="not"&&predicate.condition.kind==="state"?predicate.condition:undefined;
+  for(const rash of [false,true]){const visits=nextDueDosesDetailed(c,{...query,evaluateCondition:p=>evaluateMedicationCondition(p,{[leaf!.name]:rash})});
+   expect(visits.map(v=>v.time.slice(11,16))).toEqual(rash?[]:["09:00","09:00"]);}
+ });
+});

@@ -2,7 +2,7 @@ import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {openHeadLayout,type OpenHeadFacet} from "../action/certified-ports";
 import type {LexicalHead} from "../action/terms";
 import {ACTION_DIRECTIVE_PREFIXES,ACTION_DIRECTIVE_SUBJECTS} from "../../../hpsg/lexical-classes";
-import {AdviceModality} from "../../../types";
+import {AdviceModality,type AdviceFrame} from "../../../types";
 import {boundedPort,declaredLexical,lexicalVocabulary,tokenText,deriveUnary,slot,oneOf,lexRead} from "../../bounded";
 import type {Token} from "../../../parser-state";
 import {requiresComplement,is} from "../../kernel";
@@ -30,10 +30,14 @@ export const permissionOperator=deriveUnary({id:"directive.possibility-operator"
 
 /** Change only the force of the original selected head. Every argument and
  * scope continues to refer to that source occurrence. */
+export function modalFrame(op:ModalOperator,original:AdviceFrame){
+ const input=op.source.input,span={start:op.source.range.start,end:original.span.end};
+ return preserveSelectedActionOrigin(original,{...original,span,sourceText:input.slice(span.start,span.end),force:op.force??original.force,modality:op.modality});
+}
 export function qualifiedHead<T extends LexicalHead>(op:ModalOperator,h:T):T{
- const range={start:op.source.range.start,end:h.source.range.end},span={start:range.start,end:h.frame.span.end};
+ const range={start:op.source.range.start,end:h.source.range.end};
  const source={...h.source,first:op.source.first,range,text:h.source.input.slice(range.start,range.end)};
- const frame=preserveSelectedActionOrigin(h.frame,{...h.frame,span,sourceText:h.source.input.slice(span.start,span.end),force:op.force??h.frame.force,modality:op.modality});
+ const frame=modalFrame(op,h.frame);
  return {...h,source,permission:op.mode==="permission"?op.source:undefined,frame,directive:{...h.directive,frame}};
 }
 

@@ -32,7 +32,7 @@ export const doseTargetCount=boundedPort<{}, {source:Source;value:Count}>("nomin
  declaredLexical<typeof counts,{},Source,{source:Source;value:Count}>(counts,{},{realize:({match,source})=>({source,value:match.row.value})},{source:"occurrence"}));
 const doseObject=boundedPort<{extent:"whole"|"selected"},{nominal:LocalNominal;quantifier?:Count}>("directive-reference.dose-nominal",{extent:roles});
 const nounTarget=boundedPort<{extent:"whole"|"selected"},SignedAction>("directive-reference.signed-object",{extent:roles});
-const selector=boundedPort<{extent:"whole"|"selected"},SignedAction>("directive-reference.complete-selector",{extent:roles});
+export const selectedWithholdingTarget=boundedPort<{extent:"whole"|"selected"},SignedAction>("directive-reference.complete-selector",{extent:roles});
 const subset=boundedPort<{},CompositionMember>("directive-reference.authored-selector",{});
 const target=boundedPort<{},CompositionMember>("directive-reference.actual-dose-object",{});
 const completedReference=boundedPort<{},{readonly member:CompositionMember&{readonly governingGuard:HpsgInstructionConditionDaughter};readonly selective:boolean}>("directive-reference.in-scope-selector",{});
@@ -80,11 +80,11 @@ export function doseReferenceRules(){return [
      target:{dose:{value:d.value,unit:d.unit},sourceActionRanges:[frame.span]}};
    return signedTarget(a,target);
   }}),
- deriveUnary({id:"directive-reference.unmodified",input:nounTarget,out:selector,assign:{extent:fromLeft("extent")},selectedInputs:"left",realize:(_f,s)=>s.value}),
- deriveBinary({id:"directive-reference.selected-position",left:nounTarget,right:positionalTime,out:selector,rightRequires:[isOneOf(slot(positionalTime,"kind"),"weekday","clock","event")],
+ deriveUnary({id:"directive-reference.unmodified",input:nounTarget,out:selectedWithholdingTarget,assign:{extent:fromLeft("extent")},selectedInputs:"left",realize:(_f,s)=>s.value}),
+ deriveBinary({id:"directive-reference.selected-position",left:nounTarget,right:positionalTime,out:selectedWithholdingTarget,rightRequires:[isOneOf(slot(positionalTime,"kind"),"weekday","clock","event")],
   assign:{extent:literal("selected")},selectedInputs:"both",realize:(_f,a,t)=>withSignedArguments(a.value,t.value)}),
- ...([["whole",target],["selected",subset]] as const).map(([extent,out])=>deriveUnary({id:"directive-reference.warning/"+extent,input:selector,out,
-   requires:[is(slot(selector,"extent"),extent)],assign:{},selectedInputs:"left",realize:(_f,s)=>instructionMember([s.value],s.value.frame.span,[s.value.frame])})),
+ ...([["whole",target],["selected",subset]] as const).map(([extent,out])=>deriveUnary({id:"directive-reference.warning/"+extent,input:selectedWithholdingTarget,out,
+   requires:[is(slot(selectedWithholdingTarget,"extent"),extent)],assign:{},selectedInputs:"left",realize:(_f,s)=>instructionMember([s.value],s.value.frame.span,[s.value.frame])})),
  scopeHolder(target,"dose-reference"),scopeHolder(subset,"subset-reference"),
  // An open measured/positioned reference (including an arbitrary-length
  // original Amount) closes at its genuine sentence or enclosure end.
