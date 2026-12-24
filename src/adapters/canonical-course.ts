@@ -1,3 +1,4 @@
+import {eventNounsFromRepeat,eventNounElements} from "../fhir-event-noun";
 import { doseAllocationForTargets } from "../body-site-selection";
 import { canQualifyDailyClock } from "../timing-summary";
 import { getQuantityDurationUnit } from "../unit-lexicon";
@@ -434,6 +435,7 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
       courseLengthRange: rangeFromFhir(r.boundsRange),
       calendarWindow: r.boundsPeriod,
       clocks: r.timeOfDay !== undefined ? getTimingClocks(r) : annotations?.clocks,
+      eventNouns:eventNounsFromRepeat(r),
       anchors: timingPrimitiveValues(r.when) as EventTiming[] | undefined,
       dayOfWeek: timingPrimitiveValues(r.dayOfWeek) as FhirDayOfWeek[] | undefined,
       offset: annotations?.offset ?? r.offset,
@@ -1435,6 +1437,7 @@ function timingToWire(t: CanonicalTiming | undefined, target: "r5" | "r6"): Fhir
       assign(value, "boundsRange", lengthRange);
       assign(value, "boundsPeriod", r.calendarWindow);
       assign(value, "when", when);
+      if(!prior?._when && r.eventNouns)assign(value,"_when",eventNounElements(when,r.eventNouns));
       assign(value, "timeOfDay", r.clocks);
       assign(value, "startOffset", start);
       assign(value, "endOffset", end);

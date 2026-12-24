@@ -223,6 +223,7 @@ function applySchedule(
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     target.weekdayOrdinal = schedule.weekdayOrdinal;
   }
+  if (schedule.eventNouns?.length) (state.primaryClause.schedule??={}).eventNouns=schedule.eventNouns;
   if (schedule.eventWindow) {
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     target.eventWindow = { ...schedule.eventWindow };

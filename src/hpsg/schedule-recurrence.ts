@@ -19,7 +19,7 @@ const additionalScheduleFacts = [
 ] as const satisfies readonly (keyof HpsgScheduleFeature)[];
 type AssertComplete<T extends never> = T;
 type CompleteScheduleFacts = AssertComplete<Exclude<keyof HpsgScheduleFeature,
-  "attachmentClass" | "timeOfDay" | "sourceRanges" | (typeof additionalScheduleFacts)[number]>>;
+  "attachmentClass" | "timeOfDay" | "sourceRanges" | "eventNouns" | (typeof additionalScheduleFacts)[number]>>;
 const additionalFacts = new Set<string>(additionalScheduleFacts);
 
 export function exactPointSchedule(schedule: HpsgScheduleFeature | undefined):

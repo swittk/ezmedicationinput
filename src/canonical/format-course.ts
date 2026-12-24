@@ -693,7 +693,7 @@ function sharedPositionWording(members:readonly CanonicalAdministration[],option
     if(base&&(c.prn?.enabled!==base.prn?.enabled||!equalStructuredValues(c.prn?.reason,base.prn?.reason)||!equalStructuredValues(c.prn?.reasons,base.prn?.reasons)))return;
     if(!time||(time.when?.length??0)+(time.timeOfDay?.length??0)!==1||c.instructionGraph||c.leftovers.length||c.patientInstruction||c.additionalInstructions?.length||
        !equalStructuredValues(time.sharedCount,budget)||c.clinicalAdjuncts&&Object.keys(c.clinicalAdjuncts).some(k=>c.clinicalAdjuncts![k as keyof NonNullable<CanonicalSigClause["clinicalAdjuncts"]>]!=null))return;
-    for(const k of Object.keys(time))if(time[k as keyof CanonicalScheduleExpr]!=null&&["when","timeOfDay","dayOfWeek","calendarEvents","offset","offsetMin","offsetMax","sharedCount"].indexOf(k)<0)return;
+    for(const k of Object.keys(time))if(time[k as keyof CanonicalScheduleExpr]!=null&&["when","eventNouns","timeOfDay","dayOfWeek","calendarEvents","offset","offsetMin","offsetMax","sharedCount"].indexOf(k)<0)return;
     const {sharedCount:_shared,...individual}=time,term=position(individual,options);
     // Duplicate projected slots (even different concepts that a custom
     // provider phrases identically) cannot safely be re-expanded from text.

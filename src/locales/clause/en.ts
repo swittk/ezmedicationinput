@@ -499,13 +499,13 @@ function formatEventOffsetEnglish(
   eventText: string,
   schedule: CanonicalScheduleExpr,
   event?: EventTiming,
-  mealGroup?: MealTimingGroup
+  mealGroup?: MealTimingGroup, noun?:string
 ): string {
   // Neutral zero stays at the event; directional zero retains authored immediacy.
   if (schedule.offset === 0 && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
       !timingEventHasDirectionalRelation(event ?? "")) return eventText;
   let value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
-  const anchor = event ? EVENT_OFFSET_TARGET_TEXT[event] : undefined;
+  const anchor = noun ?? (event ? EVENT_OFFSET_TARGET_TEXT[event] : undefined);
   if (event && anchor) {
     const exact = schedule.offsetMin === undefined && schedule.offsetMax === undefined && schedule.offset !== undefined;
     const signed = signedTimingEventOffset(event, exact ? schedule.offset! : 1);
@@ -528,6 +528,7 @@ function formatEventOffsetEnglish(
 }
 
 const EN_TIMING_GRAMMAR: LocalizedTimingGrammar = {
+  namedEvent:(noun,relation)=>relation?relation+" "+noun:noun,
   whenText: WHEN_TEXT,
   joinList: joinWithAnd,
   summarizeMealTimingGroup,

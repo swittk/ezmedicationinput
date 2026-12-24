@@ -13,7 +13,11 @@ export interface SpellingDeclaration {
  readonly text:Path;readonly mode:SpellingMode|Field;readonly caseFold?:true;
  readonly extraWordSeparators?:readonly string[];
  /** Complete local dictionary entries which replace this weaker spelling basis. */
- readonly shadowedWords?:Iterable<string>;readonly comparison?:"equal"|"different";
+ readonly shadowedWords?:Iterable<string>;
+ /** In a merged vocabulary, a row with the exact caller wording may own its
+  * physical match. A row without that wording is the original fallback and
+  * is admissible only outside the same immutable physical dictionary. */
+ readonly originalOverlay?:true;readonly comparison?:"equal"|"different";
  readonly requirePrecedingGap?:Field;readonly requireFollowingGap?:Field;readonly followingPrefix?:Field;
  /** At the end of a real clause, a required word gap may instead be a
   * registered delimiter or the physical end of the token tape. */
@@ -37,11 +41,12 @@ export function literalSpelling(d:SpellingDeclaration):LiteralSpelling{
  const extra=new Set(d.extraWordSeparators??[]);
  for(const ch of extra)if(typeof ch!=="string"||ch.length!==1)throw TypeError("A one-unit explicit word separator is required");
  if(d.shadowedWords&&mode!=="separated-words")throw TypeError("A shadow vocabulary requires a fixed separated-word spelling");
+ if(d.originalOverlay&&(!d.shadowedWords||d.comparison==="different"))throw TypeError("An original overlay requires an exact shadow vocabulary");
  const shadowed=d.shadowedWords?new Set(Array.from(d.shadowedWords,s=>wordKey(d.caseFold?s.toLowerCase():s,extra))):undefined;
- const declaration=Object.freeze({text:path(d.text),mode,caseFold:d.caseFold,comparison:d.comparison,
+ const declaration=Object.freeze({text:path(d.text),mode,caseFold:d.caseFold,comparison:d.comparison,originalOverlay:d.originalOverlay,
    requirePrecedingGap:d.requirePrecedingGap&&field(d.requirePrecedingGap),requireFollowingGap:d.requireFollowingGap&&field(d.requireFollowingGap),followingPrefix:d.followingPrefix&&field(d.followingPrefix)});
  const p=Object.freeze(Object.create(null)) as LiteralSpelling;
- const steps=7+(d.followingStops?2:0)+declaration.text.length+(typeof mode==="string"?0:mode.field.length)+
+ const steps=7+(d.originalOverlay?2:0)+(d.followingStops?2:0)+declaration.text.length+(typeof mode==="string"?0:mode.field.length)+
    (declaration.requirePrecedingGap?.field.length??0)+(declaration.requireFollowingGap?.field.length??0)+(declaration.followingPrefix?.field.length??0);
  const stops=d.followingStops&&new Set(d.followingStops);
  plans.set(p,{declaration,extra,stops,shadowed,work:Object.freeze({steps,needsPreceding:!!d.requirePrecedingGap,needsFollowing:!!(d.requireFollowingGap||d.followingPrefix),
@@ -93,10 +98,13 @@ function equal(left:string,right:string,mode:SpellingMode,extra:ReadonlySet<stri
 export function checkSpelling(p:LiteralSpelling,row:unknown,physicalText:string,following?:FollowingSpelling,precedingUnit?:string):boolean{
  const plan=registered(p),d=plan.declaration,target=ownData(row,d.text);
  const mode=typeof d.mode==="string"?d.mode:ownData(row,d.mode.field);
- if(typeof target!=="string"||!recognized(mode))return false;
+ if(!recognized(mode))return false;
  const actual=d.caseFold?physicalText.toLowerCase():physicalText;
- if(plan.shadowed?.has(wordKey(actual,plan.extra)))return false;
- if(equal(actual,d.caseFold?target.toLowerCase():target,mode,plan.extra)===(d.comparison==="different"))return false;
+ const shadow=plan.shadowed?.has(wordKey(actual,plan.extra))??false;
+ if(d.originalOverlay?shadow!==(target!==undefined):shadow)return false;
+ if(!d.originalOverlay||target!==undefined){
+   if(typeof target!=="string"||equal(actual,d.caseFold?target.toLowerCase():target,mode,plan.extra)===(d.comparison==="different"))return false;
+ }
  const needsPrior=d.requirePrecedingGap&&ownData(row,d.requirePrecedingGap.field);
  if(needsPrior!==undefined&&typeof needsPrior!=="boolean")return false;
  if(needsPrior&&(!precedingUnit||!space(precedingUnit,0)))return false;

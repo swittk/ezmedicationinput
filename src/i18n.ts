@@ -1140,13 +1140,13 @@ function formatEventOffsetThai(
   eventText: string,
   schedule: CanonicalScheduleExpr,
   event?: EventTiming,
-  mealGroup?: MealTimingGroup
+  mealGroup?: MealTimingGroup, noun?:string
 ): string {
   // Neutral zero stays at the event; directional zero retains authored immediacy.
   if (schedule.offset === 0 && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
       !timingEventHasDirectionalRelation(event ?? "")) return eventText;
   let value = schedule.offsetMin ?? schedule.offsetMax ?? schedule.offset;
-  const anchor = event ? EVENT_OFFSET_TARGET_TEXT_THAI[event] : undefined;
+  const anchor = noun ?? (event ? EVENT_OFFSET_TARGET_TEXT_THAI[event] : undefined);
   if (event && anchor) {
     const exact = schedule.offsetMin === undefined && schedule.offsetMax === undefined && schedule.offset !== undefined;
     const signed = signedTimingEventOffset(event, exact ? schedule.offset! : 1);
@@ -1169,6 +1169,7 @@ function formatEventOffsetThai(
 }
 
 const TH_TIMING_GRAMMAR: LocalizedTimingGrammar = {
+  namedEvent:(noun,relation)=>relation?({before:"ก่อน",after:"หลัง",with:"พร้อม"}[relation]+noun):noun,
   whenText: WHEN_TEXT_THAI,
   joinList: joinWithAndThai,
   summarizeMealTimingGroup: summarizeMealTimingGroupThai,

@@ -207,6 +207,7 @@ export function administrationFromClause(
           : undefined,
       clocks: s.timeOfDay,
       anchors: s.when,
+      eventNouns: s.eventNouns,
       dayOfWeek: s.dayOfWeek,
       offset: s.offset,
       offsetMin: s.offsetMin,
@@ -918,7 +919,7 @@ function scheduleForAdministration(
   schedule.boundsStart=r?.calendarWindow?.start;schedule.boundsEnd=r?.calendarWindow?.end;
   if (timing.explicitEvents?.length || source?.calendarEvents)
     schedule.calendarEvents=calendarEventsForAdministration(timing, source?.calendarEvents);
-  schedule.timeOfDay=r?.clocks;schedule.when=r?.anchors;schedule.dayOfWeek=r?.dayOfWeek;
+  schedule.timeOfDay=r?.clocks;schedule.when=r?.anchors;if(r?.eventNouns)schedule.eventNouns=r.eventNouns;schedule.dayOfWeek=r?.dayOfWeek;
   if (r?.clockQualifier && r.anchors?.length === 1 && r.anchors[0] === r.clockQualifier &&
       canQualifyDailyClock(r, r.clockQualifier)) schedule.clockQualifier = r.clockQualifier;
   else if (schedule.clockQualifier) delete schedule.clockQualifier;

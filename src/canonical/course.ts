@@ -240,6 +240,7 @@ export interface CanonicalRecurrence {
   dayOfWeek?: Weekday[];
   clocks?: string[];
   anchors?: TimingEvent[];
+  eventNouns?: CanonicalScheduleExpr["eventNouns"];
   /** A named anchor qualifying this single daily clock, rather than another occurrence. */
   clockQualifier?: TimingEvent;
   offset?: number;

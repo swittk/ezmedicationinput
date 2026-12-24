@@ -1,3 +1,4 @@
+import {eventNounElements,eventNounsFromRepeat} from "./fhir-event-noun";
 import {buildOccurrenceCapExtension,getTimingOccurrenceCap} from "./fhir-occurrence-cap";
 import { FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
 import { bodySiteCodingTargetCount, doseAllocationForTargets } from "./body-site-selection";
@@ -2389,6 +2390,7 @@ export function serializeCanonicalSchedule(
 
   if (schedule?.when?.length) {
     repeat.when = [...schedule.when];
+    if(schedule.eventNouns)repeat._when=eventNounElements(repeat.when,schedule.eventNouns);
     hasRepeat = true;
   }
   if (schedule?.timeOfDay?.length) {
@@ -3019,6 +3021,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       maxDosePerPeriod,
       dayOfWeek: repeat?.dayOfWeek?.filter((day): day is FhirDayOfWeek => day !== null),
       dayOfMonth,
+      eventNouns:eventNounsFromRepeat(repeat),
       when: repeat?.when?.filter((event): event is EventTiming => event !== null),
       timeOfDay: clocks ? [...clocks] : undefined,
       calendarEvents: dosage.timing?.event

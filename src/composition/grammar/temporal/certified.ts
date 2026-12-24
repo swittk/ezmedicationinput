@@ -178,8 +178,8 @@ const hourOperand=originalTimeWord<TF&{hour:number},TimeValue,Annotation<"wholeH
 const successive=successiveCivilDayRules(unitSource.port);
 const clockRanges=civilWindowGrammar(governors[0].port,hourOperand.port);
 const temporalBase:GrammarFamily={
- lexicalPorts:[...successive.lexicalPorts,hourOperand.port,...clockRanges.lexicalPorts,...complementSources,originalMeridiemClock,adjustmentHead,inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...successive.phraseRules,...clockRanges.phraseRules,...otherDayNounRules(unitSource.port,governors[2].port),...contrastRules,...daypartClockRules(located),...measuredClockRules(position),...orderOriginRules(certifiedTimePort),...eventOccurrenceRules(simplePositions),...eventBoundRules(certifiedTimePort,governors[1].port),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...adjustmentRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
+ lexicalPorts:[...successive.lexicalPorts,hourOperand.port,...clockRanges.lexicalPorts,...complementSources,originalMeridiemClock,adjustmentHead,inElapsedGovernor,...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...sources.map(s=>s.port)],
+ phraseRules:[...successive.phraseRules,...clockRanges.phraseRules,...otherDayNounRules(unitSource.port,governors[2].port),...contrastRules,...daypartClockRules(located),...measuredClockRules(position),...orderOriginRules(certifiedTimePort),...eventOccurrenceRules(simplePositions),...eventBoundRules(certifiedTimePort,governors[1].port),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...adjustmentRules,...bounds.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
   deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   ...([true,false] as const).map(named=>deriveUnary({id:named?"time.intrinsic-event":"time.intrinsic-unspecified-meal",input:bareEvent,out:position,
    requires:[is(slot(bareEvent,"immediate"),false),named?is(slot(bareEvent,"meal"),"none"):isOneOf(slot(bareEvent,"meal"),"before","after","with")],
@@ -238,7 +238,7 @@ const temporalBase:GrammarFamily={
  * The complete unit may include punctuation in the provider vocabulary. */
 
 function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:ParseOptions):GrammarFamily {
- const immediate=eventImmediacy(options),references=originalAdministrationReference(options),outcomes=courseOutcomeFamily(certifiedTimePort,options);
+ const events=eventGrammar(options),immediate=eventImmediacy(options),references=originalAdministrationReference(options),outcomes=courseOutcomeFamily(certifiedTimePort,options);
  // A definite anaphoric position has a real original bearer but no clock
  // yet. It is NOT a member of a clock list or an inferred daily frequency.
  const forms=TIMING_ANAPHORA_PHRASES.map(words=>[...words]);
@@ -253,7 +253,7 @@ function temporalVocabulary(rows:readonly (readonly string[])[]=[],options?:Pars
  const continuation=deriveBinary({id:"time.continuing-referenced-position",left:source.port,right:continues.port,out:definitePositionReference,assign:{},
   selectedInputs:"both",realize:(_f,t,m)=>{const s=combined(t.value.lexicalSource!,m.value);return time(s,{timingReference:"previous",unresolvedClock:s.range});}});
  const ordinary=deriveUnary({id:"time.definite-position-role",input:definitePositionReference,out:standingTime,assign:roleEquations(k=>literal(k==="position")),selectedInputs:"left",realize:(_f,t)=>t.value});
- const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...immediate.lexicalPorts,...outcomes.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts,source.port,continues.port],phraseRules:[...temporalBase.phraseRules,...immediate.phraseRules,...outcomes.phraseRules,...gloss.phraseRules,...unresolvedPhaseReview(gloss.reviewLead),...references.phraseRules,asPosition,continuation,ordinary]};
+ const gloss=corroboratedCadence(cadenceSource.port,certifiedTimePort,"cadence",options),base={lexicalPorts:[...temporalBase.lexicalPorts,...events.lexicalPorts,...immediate.lexicalPorts,...outcomes.lexicalPorts,...gloss.lexicalPorts,...references.lexicalPorts,source.port,continues.port],phraseRules:[...temporalBase.phraseRules,...events.phraseRules,...immediate.phraseRules,...outcomes.phraseRules,...gloss.phraseRules,...unresolvedPhaseReview(gloss.reviewLead),...references.phraseRules,asPosition,continuation,ordinary]};
  if(!rows.length)return base;
  // A period can finish an abbreviation AND end a clause. Keep the
  // complete registered unit, and its nucleus only with that very same

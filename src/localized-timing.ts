@@ -1,3 +1,4 @@
+import {localizedConfig} from "./localization";
 import { CanonicalScheduleExpr, EventTiming, FhirPeriodUnit } from "./types";
 import {
   getMealTimingGroup,
@@ -10,10 +11,13 @@ import {
 export type BedtimeJoinStyle = "adjacent" | "conjunction" | "separate";
 
 export interface LocalizedTimingGrammar {
+  /** A selected original noun (potentially bilingual) can name an anchor that
+   * the stock wording no longer identifies in the active vocabulary. */
+  namedEvent?(noun:string,relation:"before"|"after"|"with"|undefined):string;
   readonly whenText: Partial<Record<EventTiming, string>>;
   joinList(parts: string[]): string;
   summarizeMealTimingGroup(group: MealTimingGroup): string;
-  formatEventOffset?(eventText: string, schedule: CanonicalScheduleExpr, event?: EventTiming, mealGroup?: MealTimingGroup): string;
+  formatEventOffset?(eventText: string, schedule: CanonicalScheduleExpr, event?: EventTiming, mealGroup?: MealTimingGroup,noun?:string): string;
   bedtimeJoinStyle?(dailyCount: number | undefined): BedtimeJoinStyle;
 }
 
@@ -95,12 +99,12 @@ function applyLocalizedEventOffset(
   event: EventTiming,
   schedule: CanonicalScheduleExpr | undefined,
   grammar: LocalizedTimingGrammar,
-  mealGroup?: MealTimingGroup
+  mealGroup?: MealTimingGroup,noun?:string
 ): string {
   if (!schedule ||
       (schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined) ||
       !grammar.formatEventOffset) return phrase;
-  return grammar.formatEventOffset(phrase, schedule, event, mealGroup);
+  return grammar.formatEventOffset(phrase, schedule, event, mealGroup,noun);
 }
 
 export function collectLocalizedWhenPhrases(
@@ -113,13 +117,18 @@ export function collectLocalizedWhenPhrases(
     return [];
   }
 
-  const mealGroup = getMealTimingGroup(filtered, options);
+  const selected=schedule?.eventNouns;
+  const locale=options?.i18n?.locale??options?.locale;
+  // A named external event cannot be combined into generic "before meals".
+  const mealGroup = selected?.length ? undefined : getMealTimingGroup(filtered, options);
   if (!mealGroup) {
     const phrases: string[] = [];
     for (const code of filtered) {
-      const text = grammar.whenText[code];
+      const n=selected?.find(n=>n.when===code);
+      const noun=n&&(localizedConfig(n.noun.i18n,locale)??n.noun.text);
+      const text = n&&noun&&grammar.namedEvent ? grammar.namedEvent(noun,n.relation) : grammar.whenText[code];
       if (text) {
-        phrases.push(applyLocalizedEventOffset(text, code, schedule, grammar));
+        phrases.push(applyLocalizedEventOffset(text, code, schedule, grammar,undefined,noun));
       }
     }
     return phrases;

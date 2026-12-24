@@ -838,6 +838,7 @@ declare module "../types" {
 }
 
 export interface HpsgScheduleFeature {
+  eventNouns?: CanonicalScheduleExpr["eventNouns"];
   eventAlternatives?: Array<NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number] & { sourceRanges?: TextRange[] }>;
   cycleDayConstraint?: CanonicalCycleDayConstraint;
   /** Typed whole-course interval for a recurring active/rest construction. */

@@ -82,7 +82,7 @@ function valueBoolean(url: string, value: boolean | undefined): FhirExtension | 
  * standard _display translation primitive, and omit optional undefined
  * members: strict nested Extension unions validate the in-memory FHIR shape.
  */
-function wireCoding(value: FhirCoding): FhirCoding {
+export function wireCoding(value: FhirCoding): FhirCoding {
   let displayPrimitive = value._display;
   if (value.i18n) displayPrimitive = mergeTranslationPrimitiveElement(displayPrimitive, value.i18n);
   // Keep supplied Coding fields, including unknown wire annotations, while

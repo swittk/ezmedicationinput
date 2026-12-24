@@ -2149,7 +2149,16 @@ export interface CanonicalCycleDayConstraint {
   sourceBaseline?: string;
 }
 
+/** Preferred wording and coding of one original event noun when its stock
+ * display does not identify the selected concept in the active vocabulary.
+ * This is not an additional appointment, offset, or executable condition. */
+export interface CanonicalEventNoun {
+  when: EventTiming;
+  relation?: "before" | "after" | "with";
+  noun: { text:string; coding?:FhirCoding[]; i18n?:Record<string,string> };
+}
 export interface CanonicalScheduleExpr {
+  eventNouns?: CanonicalEventNoun[];
   /** Present on imported schedules when an event names the single explicit clock. */
   clockQualifier?: EventTiming;
   /** Exclusive event-offset daughters, lowered to ordinary native choice members. */

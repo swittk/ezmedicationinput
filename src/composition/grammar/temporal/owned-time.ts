@@ -77,7 +77,15 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
    }
    (outcomes??=[]).push(note);
  }
- const constraints=t.daughters?.map(d=>({...d,...selected,selectedScope}))??[{value:t.schedule,sourceRange:t.range,...selected,selectedScope}];
+ let eventNouns:typeof schedule.eventNouns;
+ const constraints=t.daughters?.map(d=>{
+  // Publish the original noun of each actual selected event, not any chart
+  // neighbour or a stale noun left by a later structured anchor replacement.
+  if(d.value.eventNouns&&schedule.when)for(const n of d.value.eventNouns)
+   if(schedule.when.indexOf(n.when)>=0)(eventNouns??=[]).push(n);
+  return {...d,...selected,selectedScope};
+ })??[{value:t.schedule,sourceRange:t.range,...selected,selectedScope}];
+ if(eventNouns)schedule={...schedule,eventNouns};
  if(activity && activity!==t && !temporal?.constraints?.some(c=>c.owner===owner&&c.value===activity.schedule))
    for(const d of activity.daughters??[])constraints.push({...d,...selected,selectedScope});
  // Retain the exact two selected recurrence occurrences when the
