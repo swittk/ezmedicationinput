@@ -205,21 +205,38 @@ describe("manually specified clinical semantic oracles for the independent 200-c
           const lr=left.schedule?.recurrence,rr=right.schedule?.recurrence;
           const visits=(r:typeof rr)=>r?.frequency??(pair.when&&r?.anchors?.length===1&&r.anchors[0]===pair.when&&!r.clocks?.length?1:undefined);
           expect(rr).toMatchObject({period:1,periodUnit:"d"});expect(visits(rr)).toBe(pair.frequency);if(pair.when)expect(rr?.anchors).toEqual([pair.when]);
-          if(visits(lr)===pair.frequency){
+          const shared=visits(lr)===pair.frequency;
+          if(shared){
+            expect(lr).toMatchObject({period:1,periodUnit:"d"});
             if(pair.when)expect(lr?.anchors).toEqual([pair.when]);
             expect(calculateTotalUnits({...options,dosage:w}).totalUnits).toBe(3*pair.frequency*(pair.firstAmount+pair.lastAmount));
           }else{
-            // An unpositioned first administration does not acquire a due
-            // visit, and its unknown contribution cannot be reported as zero.
             expect(left.schedule).toBeUndefined();
-            const due=nextDueDosesDetailed(w,{...options,limit:3});
-            expect(due.length).toBeGreaterThan(0);expect(due.every(x=>x.administration.amounts?.[0]?.quantity?.value===pair.lastAmount)).toBe(true);
             expect(()=>calculateTotalUnits({...options,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));
           }
+          const due=nextDueDosesDetailed(w,{...options,limit:12}).map(d=>{
+            const site=d.administration.target?.coding?.find(c=>c.code===pair.left||c.code===pair.right)?.code;
+            expect(site).toBeDefined();
+            return {time:d.time,site,amount:d.administration.amounts?.[0]?.quantity?.value};
+          }).sort((a,b)=>a.time.localeCompare(b.time)||(a.site??"").localeCompare(b.site??""));
+          expect(due.some(x=>x.site===pair.right)).toBe(true);
+          expect(due.some(x=>x.site===pair.left)).toBe(shared);
+          for(const d of due)expect(d.amount).toBe(d.site===pair.left?pair.firstAmount:pair.lastAmount);
+          const recurrence=(r:typeof rr)=>r&&({visits:visits(r),period:r.period,periodUnit:r.periodUnit,
+            anchors:[...(r.anchors??[])].sort(),clocks:[...(r.clocks??[])].sort()});
+          return {left:recurrence(lr),right:recurrence(rr),due};
         };
-        for(const w of wires(parsed)){check(w);for(const locale of ["en","th"]){
-          const label=formatSig(w,"long",{locale,realizationMode:"normalized"});for(const c of wires(parseSig(label,{locale})))check(c);
-        }}
+        // Accept either grammatical reading of the original only once. Every
+        // serialization and fresh normalized label must keep that reading.
+        const originals=wires(parsed),meaning=check(originals[0]);
+        for(const [i,w] of originals.entries()){
+          if(i>0)expect(check(w),`original carrier ${i}`).toEqual(meaning);
+          for(const locale of ["en","th"]){
+            const label=formatSig(w,"long",{locale,realizationMode:"normalized"});
+            for(const [j,c] of wires(parseSig(label,{locale})).entries())
+              expect(check(c),`carrier ${i} → ${locale} → carrier ${j}: ${label}`).toEqual(meaning);
+          }
+        }
       }
       if (oracle.maxSupply !== undefined) {
         const supply = calculateTotalUnits({ ...options, dosage: parsed });
