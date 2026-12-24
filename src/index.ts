@@ -666,7 +666,17 @@ function* iterateCoordinatedSegmentStates(
         recipients.get(selectedDose)?.get(recipientKey(selectedSite)) === null)
       for (const clause of state.clauses) clause.sourceProjectionVerified = false;
     if (member.allowance) for (const clause of state.clauses) {
-      (clause.schedule ??= {}).sharedCount = member.allowance;
+      const schedule=clause.schedule ??= {};
+      schedule.sharedCount=member.allowance;
+      // In a shared allowance, a date-only appointment at an authored clock
+      // selects that entire local civil day as its eligibility window. Keep
+      // the original day, not a UTC instant or a recurring calendar pattern.
+      const events=schedule.calendarEvents;
+      if(events?.length===1 && !events[0].fhirDateTime && !schedule.boundsStart && !schedule.boundsEnd &&
+         (schedule.when?.length || schedule.timeOfDay?.length)){
+        schedule.boundsStart=schedule.boundsEnd=events[0].isoDate;
+        delete schedule.calendarEvents;
+      }
       // One selected view of a shared Clock daughter cannot replay the
       // complete authored clock list as its individual row's source.
       if (member.allowance.sameAdministration && selected[index].synsem.valence.temporal?.clocks?.some(clock =>

@@ -19,7 +19,7 @@ import type {
 } from "./course";
 import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, acceptsIndependentOnset, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 export { courseNeedsAuthoredHeader } from "./course";
-import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
+import { clauseForAdministration, doseRangeNeedsEndpointPreview, calendarEventsForAdministration } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingPreviewDescriptor, TIMING_CODE_HOURLY_PERIODS } from "../timing-summary";
 import { matchesCadenceArgument } from "../locale-realization";
 import { canonicalClauseHasAdministrationSemantics } from "../ir";
@@ -687,7 +687,15 @@ function sharedPositionWording(members:readonly CanonicalAdministration[],option
       const v=m[k as keyof CanonicalAdministration];
       if(v!=null&&v!==false&&["kind","amounts","method","route","target","schedule","syntax","provenance","text","stageOrdinal","sourceMember","choice","asNeeded"].indexOf(k)<0)return;
     }
-    const c=clauseForAdministration(m,options),time=c.schedule;
+    const c=clauseForAdministration(m,options);let time=c.schedule;
+    // A single inclusive civil day plus its selected visit is the same
+    // appointment in display. Never collapse a reduced date, a timestamp,
+    // a real date range, or an independently supplied list of events.
+    if(time?.boundsStart && time.boundsStart===time.boundsEnd && !time.calendarEvents?.length &&
+       /^\d{4}-\d{2}-\d{2}$/u.test(time.boundsStart)){
+      const {boundsStart,boundsEnd,...rest}=time;
+      time={...rest,calendarEvents:calendarEventsForAdministration({explicitEvents:[boundsStart]})};
+    }
     // Eligibility is common only if each selected member has the same
     // current Need and all its reasons, not merely the same daily total.
     if(base&&(c.prn?.enabled!==base.prn?.enabled||!equalStructuredValues(c.prn?.reason,base.prn?.reason)||!equalStructuredValues(c.prn?.reasons,base.prn?.reasons)))return;

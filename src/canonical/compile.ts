@@ -585,7 +585,7 @@ export function courseFromPartialParallel(
 /** An unchanged source date keeps its calendar/provenance. Edited native
  * ISO dates supply their own date parts; a source calendar must not reinterpret
  * a replacement date. This is a structural display view, not a date parser. */
-function calendarEventsForAdministration(
+export function calendarEventsForAdministration(
   timing: NonNullable<CanonicalAdministration["schedule"]>, source?: CanonicalCalendarEventExpr[]
 ): CanonicalCalendarEventExpr[] | undefined {
   const current = timing.explicitEvents;
