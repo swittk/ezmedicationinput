@@ -15,6 +15,9 @@ export interface CompositionMember {
   readonly residual?:OriginalResidual;
   /** Only when a genuine original position is anaphoric. An implicit
    * civil frequency remains revisable until the actual positions arrive. */
+  /** Distinct positions only when the original conjunctive Time established
+   * their count, e.g. a fixed clock plus a named event. */
+  readonly originalJointVisits?:number;
   readonly referencedPosition?:{readonly implicitCivilVisits?:boolean;readonly serialOpportunities?:boolean};
   /** Exact source daughters in physical order. Their envelope is for display, not ownership. */
   readonly tokenSpans?:readonly SelectedTokenSpan[];

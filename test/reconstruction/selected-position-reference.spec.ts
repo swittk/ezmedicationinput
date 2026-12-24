@@ -50,3 +50,8 @@ it("a reference is resolved to ordinary editable successor positions, not a stal
    for(const c of wires(parseSig(label,{locale})))expect(nextDueDoses(c,{...q,limit:2}).map(x=>x.slice(0,16))).toEqual(["2027-01-04T08:00","2027-01-05T09:30"]);}
  }
 });
+it("reuses the real number of positions in a mixed conjunctive visit series",()=>each("Take half a tablet at 07:00, noon and 19:00 for 7 days; increase to one tablet at the same times thereafter.",w=>{
+ const [a,b]=importCanonicalCourse(w).stages;expect(a.administrations[0].amounts?.[0].quantity?.value).toBe(.5);
+ expect(b.administrations[0].schedule?.recurrence?.anchors).toEqual(["NOON"]);
+ expect(calculateTotalUnits({...q,durationValue:10,dosage:w}).totalUnits).toBe(19.5);
+}));

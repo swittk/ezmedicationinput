@@ -22,7 +22,7 @@ export function resolvePreviousPosition(from:CompositionMember,to:CompositionMem
  const {unresolvedClock,timingReference,...schedule}=t;
  schedule.timeOfDay=s.timeOfDay;schedule.when=s.when;
  schedule.offset=s.offset;schedule.offsetMin=s.offsetMin;schedule.offsetMax=s.offsetMax;
- refineCountForPositions(schedule,to.referencedPosition?.implicitCivilVisits,to.referencedPosition?.serialOpportunities);
- const next={...to,referencedPosition:undefined,key:[from,to],synsem:{...b,head:{...b.head,schedule}}};
+ refineCountForPositions(schedule,to.referencedPosition?.implicitCivilVisits,to.referencedPosition?.serialOpportunities,from.originalJointVisits);
+ const next={...to,referencedPosition:undefined,originalJointVisits:from.originalJointVisits,key:[from,to],synsem:{...b,head:{...b.head,schedule}}};
  return next;
 }
