@@ -10703,9 +10703,33 @@ describe("agreed member directions across typed source owners", () => {
       const imported = fromFhir(input, options);
       expect(style === "long" ? imported.longText : imported.shortText).toBe(preview);
     }
-    expect(member.target).toBeDefined();
+    // The final site in “PRN itching on scalp” may locate the finding
+    // rather than the application. Both readings preserve original anatomy.
+    if(source === "apply cream q12h prn itching on scalp"){
+      const scalp=member.target?.coding?.some(c=>c.code==="41695006");
+      const scalpItch=member.syntax?.prn?.reasons?.some(r=>r.coding?.code==="275921007");
+      expect(scalp || scalpItch).toBe(true);
+      expect(member.asNeeded).toBe(true);
+      expect(member.schedule?.recurrence).toMatchObject({period:12,periodUnit:"h"});
+    }else expect(member.target).toBeDefined();
     expect(member.schedule).toBeDefined();
     expect(JSON.stringify(input)).toBe(before);
+  });
+  it("keeps an explicit treatment site distinct from the symptom location across both fresh languages",()=>{
+    const p=parseSig("Apply cream to face every 12 hours as needed for itching on scalp.");
+    for(const w of [p.meta.canonical!.course!,fresh(p.fhir),fresh(p.fhirNext),fresh(toFhirR5Dosages(p.fhirNext))]){
+      for(const locale of ["en","th"] as const){
+        const label=formatSig(w,"long",{locale,realizationMode:"normalized"});
+        const parsed=parseSig(label,{locale});
+        for(const next of [w,parsed.meta.canonical!.course!,fresh(parsed.fhir),fresh(parsed.fhirNext),fresh(toFhirR5Dosages(parsed.fhirNext))]){
+          const a=importCanonicalCourse(next).stages[0].administrations[0];
+          expect(a.target?.coding).toEqual(expect.arrayContaining([expect.objectContaining({code:"89545001"})]));
+          expect(a.syntax?.prn?.reasons).toEqual(expect.arrayContaining([expect.objectContaining({coding:expect.objectContaining({code:"275921007"})})]));
+          expect(a.schedule?.recurrence).toMatchObject({period:12,periodUnit:"h"});expect(a.asNeeded).toBe(true);
+          expect(a.amounts?.length??0).toBe(0);
+        }
+      }
+    }
   });
   it("retains independently authored advice beside an agreed doseless member", () => {
     const input = fresh(parseSig("apply cream to face bid").fhirNext);
