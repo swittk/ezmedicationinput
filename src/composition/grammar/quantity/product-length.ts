@@ -22,6 +22,6 @@ export function contextualLengthWord(config:ParseOptions["unitMap"]){
  }
  const t=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.words,tokenText<Token>("lower"));
  return boundedPort<{},Unit>("quantity.original-product-length",{},declaredLexical<typeof t,{},Source,Unit>(t,{},
-  {realize:({match,source})=>({unit:match.row.unit,range:source.range,last:source.last})},
+  {realize:({match,source})=>({source,unit:match.row.unit,range:source.range,last:source.last})},
   {source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
 }
