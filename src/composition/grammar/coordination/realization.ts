@@ -16,7 +16,7 @@ export function materialize({expr}:Local):CompositionProgram {
   const stack:Job[]=[{expr}];
   while(stack.length){
     const job=stack.pop()!;
-    if("edge" in job){const e=job.edge;links.push({from:members.length-1,to:members.length,kind:e.kind==="or"?"alternative":e.kind==="and"?"coordination":"independent",sourceRange:e.sourceRange,...(e.kind==="boundary"?{implicit:true}:{})});continue;}
+    if("edge" in job){const e=job.edge;links.push({from:members.length-1,to:members.length,kind:e.kind==="or"?"alternative":e.kind==="and"?"coordination":"independent",sourceRange:e.sourceRange,...(e.kind==="boundary"||e.implicit?{implicit:true}:{})});continue;}
     const {expr:node,path}=job;
     if("sealed" in node){stack.push({expr:node.sealed,path});continue;}
     if(!("left" in node)) {

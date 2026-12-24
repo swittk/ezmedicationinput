@@ -816,10 +816,10 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  catch(e){badEnd=String(e);}
  let invalidSeries:string|undefined;try{pairedStrata(g.phraseRules);}catch(e){invalidSeries=String(e);}
  const rows=g.phraseRules.map(r=>{const issues:string[]=[],row:Row={id:r.id,issues};
-   const box=boxedUnions.get(r);if(box){const l=shapes.get(box.opening)?.lexical,h=shapes.get(box.closing)?.lexical;
-    if(!originalBoxes(box)||lex.has(r.out)||!lex.has(box.opening)||!lex.has(box.closing)||producers.has(box.opening)||producers.has(box.closing)||!isVocabulary(l)||!isVocabulary(h)||sourceWork(l)?.basis!=="indexed-original-endpoints"||sourceWork(h)?.basis!=="indexed-original-endpoints"||l.perStart!==1||h.perEnd!==1)
+   const box=boxedUnions.get(r),seam=r.kind==="binary"?r.withoutEnclosureSeam:undefined,sourceBox=box??seam;if(sourceBox){const l=shapes.get(sourceBox.opening)?.lexical,h=shapes.get(sourceBox.closing)?.lexical;
+    if(!originalBoxes(sourceBox)||lex.has(r.out)||!lex.has(sourceBox.opening)||!lex.has(sourceBox.closing)||producers.has(sourceBox.opening)||producers.has(sourceBox.closing)||!isVocabulary(l)||!isVocabulary(h)||sourceWork(l)?.basis!=="indexed-original-endpoints"||sourceWork(h)?.basis!=="indexed-original-endpoints"||l.perStart!==1||h.perEnd!==1)
       issues.push("contracted original enclosures require a derived-only result and a functional authentic opening and closing source");
-    if((producers.get(r.out)??[]).some(z=>boxedUnions.has(z)&&boxedUnions.get(z)!==box))issues.push("conflicting scope geometry on disjoint port");}
+    if(box&&(producers.get(r.out)??[]).some(z=>boxedUnions.has(z)&&boxedUnions.get(z)!==box))issues.push("conflicting scope geometry on disjoint port");}
    const pair=pairedRelations.get(r);if(pair){const spec=r.kind!=="binary"?shapes.get(r.input)?.lexical:undefined,second=shapes.get(pair.reverse)?.lexical,target=shapes.get(pair.stem)?.layout[pair.stemKey];
     if(invalidSeries||r.kind!=="unary"||(producers.get(r.input)?.length??0)>0||(producers.get(pair.reverse)?.length??0)>0||!lex.has(r.input)||!isVocabulary(spec)||sourceWork(spec)?.basis!=="indexed-original-endpoints"||spec.perStart===null||!lex.has(pair.reverse)||!isVocabulary(second)||sourceWork(second)?.basis!=="indexed-original-endpoints"||second.perEnd===null)
       issues.push(invalidSeries??"series requires one authentic original pair per oriented demand; unrestricted all-pairs is uncertified");

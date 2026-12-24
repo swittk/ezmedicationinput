@@ -44,6 +44,12 @@ type Noun={amount:LocalNominal;relativeDay?:Remaining;ellipsis?:{marker:ControlM
 type Slots=Occupancy&{relative:boolean;need:boolean;fringe:boolean;formUnit:string|null;ocularPermit:boolean;form:"prescribed"|"route-only"|"unfilled";conjunctive:boolean;place:"none"|"target"|"route";siteIdentity:string|null;timeAuthority:"open-action"|"external-member";singularImmediate:boolean};
 const slots={...roleLayout,relative:flag,need:flag,fringe:flag,formUnit:selectedFormUnit,ocularPermit:flag,form:oneOf("prescribed","route-only","unfilled"),conjunctive:flag,place:oneOf("none","target","route"),siteIdentity,timeAuthority:oneOf("open-action","external-member"),singularImmediate:flag};
 const nominal=boundedPort<Slots,Noun>("action.open-prescription-nominal",slots);
+/** Both daughters of an unmarked measured series must independently own
+ * their actual stated amount and visit position; neither a bare amount
+ * nor a duration supplies that evidence. Both headed and nominal forms
+ * publish the same grammatical role without inventing a governing verb. */
+export const positionedAmount=boundedPort<{},CompositionMember>("coordinate.independently-positioned-amount",{});
+
 const forward=(f:typeof fromLeft)=>({...roleEquations(f),relative:f("relative"),need:f("need"),fringe:f("fringe"),formUnit:f("formUnit"),ocularPermit:f("ocularPermit"),form:f("form"),conjunctive:f("conjunctive"),place:f("place"),siteIdentity:f("siteIdentity"),timeAuthority:f("timeAuthority"),singularImmediate:f("singularImmediate")});
 const nounStart={...roleEquations(()=>literal(false)),relative:literal(false),need:literal(false),fringe:literal(false),place:literal("none"),siteIdentity:literal(null),timeAuthority:literal("external-member"),singularImmediate:literal(false)};
 const quantityRole=(id:string,requires:typeof physical,form:"prescribed"|"route-only")=>deriveUnary({id:"quantity.prescription-nominal/"+id,input:bareMeasure,out:nominal,requires:[...physical,...requires],assign:{...nounStart,formUnit:fromLeft("formUnit"),ocularPermit:fromLeft("ocularPermit"),form:literal(form),conjunctive:literal(false)},selectedInputs:"left",realize:(_f,n)=>({amount:n.value})});
@@ -94,6 +100,9 @@ function arm<C extends Arm["completion"]>(n:{value:Noun;start:number;end:number}
  }};
 }
 export const nominalRegimens=[
+ deriveUnary({id:"action.independently-positioned-nominal",input:nominal,out:positionedAmount,
+  requires:[is(slot(nominal,"form"),"prescribed"),is(slot(nominal,"relative"),false),emptyNeed,is(slot(nominal,"position"),true)],
+  assign:{},selectedInputs:"left",realize:(_f,n)=>publish(n.value)}),
  deriveBinary({id:"calendar.prescription-needing-other-days",left:nominal,right:otherDays,out:nominal,
   leftRequires:[isOneOf(slot(nominal,"form"),"prescribed","unfilled"),is(slot(nominal,"relative"),false),is(slot(nominal,"calendar"),false)],
   assign:{...forward(fromLeft),relative:literal(true)},selectedInputs:"both",realize:(_f,n,r)=>({...n.value,relativeDay:{kind:"remainder" as const,ref:r.value,tokens:{start:r.start,end:r.end}}})}),

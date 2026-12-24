@@ -1,13 +1,13 @@
 import {shareFinalCourse} from "./course-extent";
-import {actionSlots} from "../action/certified-ports";
+import {actionSlots,completedOrdinaryAmount} from "../action/certified-ports";
 import {formOnset,suppliesOriginalDoseForm} from "../action/form-obligation";
-import {requiresDoseForm,resolveNominalForm} from "../action/nominal-regimen";
+import {requiresDoseForm,resolveNominalForm,positionedAmount} from "../action/nominal-regimen";
 import {publishActionMember} from "../action/member";
 import {localizedFamily} from "../../family";
 import {boundedPort,deriveBinary,deriveUnary,oneOf,slot,fromLeft,fromRight,literal,finiteMeet,declaredLexical,lexRead,lexicalVocabulary,tokenText} from "../../bounded";
 import {is,isOneOf,requiresComplement} from "../../kernel";
 import {clinicalSourceRegion} from "../program/source-region";
-import {firstPair,pair} from "./enclosures";
+import {firstPair,pair,physicalEnclosures} from "./enclosures";
 import type {GrammarFamily} from "../../family";
 import type {CompositionSourceContext as Context} from "../../source-context";
 import type {ControlMarker,CompositionProgram} from "../../domain";
@@ -30,12 +30,17 @@ function originalHeading(options?:ParseOptions){
    spelling:literalSpelling({mode:"literal",text:["label"],caseFold:true})}));
 }
 const bit=oneOf(true,false);
-type Role={readonly allMeasured:boolean;readonly unitAvailable:boolean};type Requirements=Role&{readonly needsChoice:boolean};
-const role={allMeasured:bit,unitAvailable:bit},requirements={...role,needsChoice:bit};
+type NextOffer="none"|"form"|"position";
+type Role={readonly allMeasured:boolean;readonly next:NextOffer};type Requirements=Role&{readonly needsChoice:boolean};
+const role={allMeasured:bit,next:oneOf("none","form","position")},requirements={...role,needsChoice:bit};
 const operand=boundedPort<Role,Local>("coordinate.positive-operand",role);
 const opened=boundedPort<Requirements,Local>("coordinate.measured-left",requirements);
 type Ordinary={allMeasured:boolean;needsChoice:boolean};
 const ordinary={allMeasured:bit,needsChoice:bit};
+// At an unmarked split the prior term must be the current prefix, not
+// a previously closed box. Only the pending choice survives that test:
+// at most two left states per physical split, independently of list length.
+const positionedPrefix=boundedPort<{needsChoice:boolean},Local>("coordinate.open-positioned-prefix",{needsChoice:bit});
 const continuingForm=boundedPort<Ordinary,Local>("coordinate.available-original-form",ordinary);
 const regular=boundedPort<Ordinary,Local>("coordinate.ordinary-left",ordinary);
 const marked=boundedPort<Ordinary&{readonly alternative:boolean},{local:Local;operator:ControlMarker}>("coordinate.open-positive-operator",{...ordinary,alternative:bit});
@@ -44,7 +49,7 @@ const marked=boundedPort<Ordinary&{readonly alternative:boolean},{local:Local;op
 const joined=boundedPort<Requirements,Local>("coordinate.positive-group",requirements);
 const transport=(f:Requirements,x:{value:Local})=>x.value;
 const base=(p:CompositionProgram):Local=>({expr:p});
-const available=fromLeft("unitAvailable");
+const available=fromLeft("next");
 const carryRole=fromLeft("allMeasured"),inherited=fromLeft("needsChoice");
 const groupMeaning=(_f:Ordinary,l:{value:{local:Local;operator:ControlMarker}},r:{value:Local}):Local=>({expr:{left:l.value.local.expr,marker:l.value.operator,right:r.value.expr},unitDonor:r.value.unitDonor});
 const punctuation=(t:Token,list=false):ControlMarker=>({kind:"boundary",...(list?{listDelimiter:true as const}:{}),sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
@@ -54,15 +59,20 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
  return {
  lexicalPorts:[heading,pair,firstPair],
  phraseRules:[
+  deriveUnary({id:"action.independently-positioned-command",input:actionSlots,out:positionedAmount,
+   requires:[...completedOrdinaryAmount,isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"position"),true)],
+   assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}),
+  deriveUnary({id:"coordinate.independent-visit-operand",input:positionedAmount,out:operand,
+   assign:{allMeasured:literal(true),next:literal("position")},selectedInputs:"left",realize:(_f,m)=>base(selectedMember(m))}),
   deriveUnary({id:"coordinate.original-dosage-form",input:actionSlots,out:operand,fromRegion:beforeForm,
    requires:suppliesOriginalDoseForm,
-   assign:{allMeasured:literal(true),unitAvailable:literal(true)},selectedInputs:"left",realize:(_f,a)=>{const m=publishActionMember(a.value);return {expr:selectedMember({value:m,start:a.start,end:a.end}),unitDonor:m};}}),
-  deriveUnary({id:"coordinate.measured-operand",input:positiveMeasuredTerm,out:operand,assign:{allMeasured:literal(true),unitAvailable:literal(false)},selectedInputs:"left",realize:(_f,m)=>base(m.value)}),
-  deriveUnary({id:"coordinate.care-operand",input:positiveCareMember,out:operand,assign:{allMeasured:literal(false),unitAvailable:literal(false)},selectedInputs:"left",realize:(_f,m)=>base(selectedMember(m))}),
-  deriveUnary({id:"coordinate.closed-operand",input:joined,out:operand,fromRegion:region.exact,requires:[is(slot(joined,"needsChoice"),false)],assign:{allMeasured:carryRole,unitAvailable:literal(false)},selectedInputs:"left",realize:(_f,g)=>({expr:{sealed:g.value.expr}})}),
-  deriveUnary({id:"coordinate.start",input:operand,out:opened,...scope,assign:{needsChoice:literal(false),allMeasured:carryRole,unitAvailable:available},selectedInputs:"left",realize:(_f,p)=>p.value}),
-  deriveBinary({id:"coordinate.stated-choice",left:heading,right:operand,out:opened,...scope,assign:{needsChoice:literal(true),allMeasured:fromRight("allMeasured"),unitAvailable:fromRight("unitAvailable")},selectedInputs:"right",realize:(_f,_h,p)=>p.value}),
-  deriveUnary({id:"coordinate.extend",input:joined,out:opened,...scope,assign:{needsChoice:inherited,allMeasured:carryRole,unitAvailable:available},selectedInputs:"left",realize:transport}),
+   assign:{allMeasured:literal(true),next:literal("form")},selectedInputs:"left",realize:(_f,a)=>{const m=publishActionMember(a.value);return {expr:selectedMember({value:m,start:a.start,end:a.end}),unitDonor:m};}}),
+  deriveUnary({id:"coordinate.measured-operand",input:positiveMeasuredTerm,out:operand,assign:{allMeasured:literal(true),next:literal("none")},selectedInputs:"left",realize:(_f,m)=>base(m.value)}),
+  deriveUnary({id:"coordinate.care-operand",input:positiveCareMember,out:operand,assign:{allMeasured:literal(false),next:literal("none")},selectedInputs:"left",realize:(_f,m)=>base(selectedMember(m))}),
+  deriveUnary({id:"coordinate.closed-operand",input:joined,out:operand,fromRegion:region.exact,requires:[is(slot(joined,"needsChoice"),false)],assign:{allMeasured:carryRole,next:literal("none")},selectedInputs:"left",realize:(_f,g)=>({expr:{sealed:g.value.expr}})}),
+  deriveUnary({id:"coordinate.start",input:operand,out:opened,...scope,assign:{needsChoice:literal(false),allMeasured:carryRole,next:available},selectedInputs:"left",realize:(_f,p)=>p.value}),
+  deriveBinary({id:"coordinate.stated-choice",left:heading,right:operand,out:opened,...scope,assign:{needsChoice:literal(true),allMeasured:fromRight("allMeasured"),next:fromRight("next")},selectedInputs:"right",realize:(_f,_h,p)=>p.value}),
+  deriveUnary({id:"coordinate.extend",input:joined,out:opened,...scope,assign:{needsChoice:inherited,allMeasured:carryRole,next:available},selectedInputs:"left",realize:transport}),
   // Ordinary overt right constituents do not inspect the left dose form.
   // Project it away before marking so alternatives with equal ordinary
   // rights are packed before any unrelated original connector is visited.
@@ -76,21 +86,30 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
   deriveBinary({id:"coordinate.enclosed-separator",left:regular,right:hardBoundaryPort,out:marked,fromRegion:region.enclosedPrefix,
    leftRequires:[is(slot(regular,"allMeasured"),true)],assign:{needsChoice:inherited,allMeasured:carryRole,alternative:literal(false)},selectedInputs:"both",realize:(_f,l,r)=>({local:l.value,operator:punctuation(r.value)})}),
   deriveBinary({id:"coordinate.measured-recipient",left:marked,right:operand,out:joined,...scope,rightRequires:[is(slot(operand,"allMeasured"),true)],
-   assign:{needsChoice:inherited,allMeasured:carryRole,unitAvailable:fromRight("unitAvailable")},selectedInputs:"both",realize:groupMeaning}),
+   assign:{needsChoice:inherited,allMeasured:carryRole,next:fromRight("next")},selectedInputs:"both",realize:groupMeaning}),
+  // Juxtaposition is licensed by two positive, independently positioned
+  // quantities, not by punctuation or an invented zero-width lexical item.
+  deriveUnary({id:"coordinate.positioned-prefix",input:opened,out:positionedPrefix,...ongoing,
+   requires:[is(slot(opened,"allMeasured"),true),is(slot(opened,"next"),"position")],assign:{needsChoice:inherited},selectedInputs:"left",realize:(_f,c)=>c.value}),
+  deriveBinary({id:"coordinate.adjacent-positioned-amount",left:positionedPrefix,right:positionedAmount,out:joined,...scope,withoutEnclosureSeam:physicalEnclosures,
+   assign:{needsChoice:inherited,allMeasured:literal(true),next:literal("position")},selectedInputs:"both",realize:(_f,l,r)=>{
+    const m=r.value,k=m.sourceRange.start;
+    return {expr:{left:l.value.expr,marker:{kind:"and" as const,implicit:true as const,sourceRange:{start:k,end:k},key:m.key},right:selectedMember(r)}};
+   }}),
   // The ordinary coordination operator supplies its authentic source edge.
   // The numerically stated right visit inherits only the left governing
   // Method/Route and discrete form, never its dose, schedule or indication.
-  deriveUnary({id:"coordinate.continuing-original-form",input:opened,out:continuingForm,...ongoing,requires:[is(slot(opened,"unitAvailable"),true)],
+  deriveUnary({id:"coordinate.continuing-original-form",input:opened,out:continuingForm,...ongoing,requires:[is(slot(opened,"next"),"form")],
    assign:{needsChoice:inherited,allMeasured:carryRole},selectedInputs:"left",realize:(_f,l)=>l.value}),
   deriveBinary({id:"coordinate.resolve-dose-form",left:continuingForm,right:requiresDoseForm,out:joined,...scope,
-   excludes:{left:{allMeasured:false},right:{conjunctive:true}},assign:{needsChoice:finiteMeet("needsChoice","conjunctive",false,true),allMeasured:carryRole,unitAvailable:literal(true)},selectedInputs:"both",realize:(_f,l,r)=>{
+   excludes:{left:{allMeasured:false},right:{conjunctive:true}},assign:{needsChoice:finiteMeet("needsChoice","conjunctive",false,true),allMeasured:carryRole,next:literal("form")},selectedInputs:"both",realize:(_f,l,r)=>{
     const left=l.value,unitDonor=left.unitDonor!,n=r.value,origin=n.ellipsis!,m=resolveNominalForm(n,unitDonor);
     return {unitDonor,expr:{left:left.expr,marker:origin.marker,right:selectedMember({value:m,start:origin.start,end:r.end})}};
    }}),
   // Nondispensing care is a licensed positive alternative, not a missing
   // drug amount. An additive medication list cannot promote it or donate a dose.
   deriveBinary({id:"coordinate.care-alternative-recipient",left:marked,right:operand,out:joined,...scope,leftRequires:[is(slot(marked,"alternative"),true)],rightRequires:[is(slot(operand,"allMeasured"),false)],
-   assign:{needsChoice:inherited,allMeasured:literal(false),unitAvailable:literal(false)},selectedInputs:"both",realize:groupMeaning}),
+   assign:{needsChoice:inherited,allMeasured:literal(false),next:literal("none")},selectedInputs:"both",realize:groupMeaning}),
   deriveUnary({id:"coordinate.discharge",input:joined,out:positiveLocalTerm,...scope,requires:[is(slot(joined,"needsChoice"),false),is(slot(joined,"allMeasured"),true)],assign:{tail:literal("group")},selectedInputs:"left",realize:(_f,g)=>shareFinalCourse(g.value,materialize(g.value))}),
   deriveUnary({id:"coordinate.discharge-care-choice",input:joined,out:completeCourse,...scope,requires:[is(slot(joined,"needsChoice"),false),is(slot(joined,"allMeasured"),false)],assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,g)=>materialize(g.value)})
  ]};}

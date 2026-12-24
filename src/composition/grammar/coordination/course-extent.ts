@@ -27,15 +27,22 @@ export function shareFinalCourse(local:Local,p:CompositionProgram):CompositionPr
   }
   const first=term(e);if(first)yield first;
  }
- let governed=false;
+ // A list of written dose nouns needs no invented medication verb. Its
+ // final duration may govern the contiguous nominal list when it has one
+ // original form and no separately stated recipient site. An independent addressed prescription is not evidence
+ // for extending that duration to a different recipient.
+ let governed=false,nominalList=true;
  for(const m of terms(local.expr)){
   if(!m.administration||m.choice||m.synsem.valence.prn||m.synsem.cont.guard||m.synsem.cont.condition)break;
   const schedule=m.synsem.head.schedule;
   if(m!==last&&(schedule?.duration!==undefined||schedule?.boundsEnd!==undefined))break;
+  if(!m.administration.nominal||m.administration.quantity.unit!==last.administration!.quantity.unit||
+    (m!==last&&(m.synsem.valence.site||last.synsem.valence.site))||
+    m.synsem.head.route?.code!==last.synsem.head.route?.code)nominalList=false;
   if(m!==last)participation.add(m);
   if(m.administration.owner){governed=true;break;}
  }
- if(!governed||!participation.size)return p;
+ if((!governed&&!nominalList)||!participation.size)return p;
  return {...p,members:p.members.map(m=>participation.has(m)?
   realizeOwnedTime(m,t,occurrenceSource(m.administration!),"administration",{...m.synsem.head.schedule,...t.schedule}):m)};
 }

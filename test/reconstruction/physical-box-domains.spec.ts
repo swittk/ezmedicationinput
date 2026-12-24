@@ -15,6 +15,11 @@ it("retains every genuine nested box with unbounded nesting depth, and rejects a
  const crossing=[pair(1,5),pair(3,7)];expect(()=>boxedDomain(8,crossing,crossing)).toThrow(/Crossed original/);
 });
 
+it("licenses an unmarked split only off actual matched edges; a displaced or borrowed closing is not an edge",()=>{
+ const a=pair(1,12),b=pair(3,8),c=pair(8,11),foreign=pair(13,15);
+ const d=boxedDomain(16,[a,b,c,foreign],[a,b,c,{...foreign,row:{}},{...a,end:14}]);
+ for(let i=0;i<=16;i++)expect(d.edgeAt(i)).toBe([1,3,8,11,12].includes(i));
+});
 import {localMaskEnvelope} from "../../src/composition/kernel/local-mask-envelope";
 import {demandedSeams,type InputArc} from "../../src/composition/kernel/series-seam";
 it("upper-bounds genuinely packed safe rows at both endpoints without forming all-span histories",()=>{

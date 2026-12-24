@@ -28,7 +28,10 @@ export function boxedDomain(n:number,opens:readonly BoxReceipt[],closes:readonly
    active[active.length-1].points.push(i+1);while(active.length>1&&active[active.length-1].end===i+1){active.pop();active[active.length-1].points.push(i+1);}
   }return out;
  }
- return {size,intervals,nested,ribbons,admits:(s:number,e:number)=>e<=hi[s]&&s>=lo[e]};
+ // Both directions cite the same source row above. A lone / foreign
+ // apparent closing at an identical coordinate is not a real seam.
+ const edgeAt=(point:number)=>{const c=ends.get(point);return !!next[point]||!!c&&next[c.start]===point;};
+ return {size,intervals,nested,ribbons,edgeAt,admits:(s:number,e:number)=>e<=hi[s]&&s>=lo[e]};
 }
 export interface PairedRelation{boxes:PhysicalBoxes;stem:P;link:P;reverse:P;stemKey:string;value:Literal;realize:(path:readonly {marker:boolean;selected:Selected<any>}[])=>unknown}
 export const pairedRelations=new WeakMap<RegisteredRule,PairedRelation>();

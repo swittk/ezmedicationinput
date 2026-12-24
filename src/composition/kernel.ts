@@ -118,6 +118,9 @@ export interface Unary<I,O,IR=I,OR=O> extends BaseRule<O,OR> {
 }
 export interface Binary<L,R,O,LR=L,RR=R,OR=O> extends BaseRule<O,OR> {
   readonly left: Port<L,LR>; readonly right: Port<R,RR>;
+  /** Unmarked attachment cannot jump into or out of an explicitly
+   * enclosed operand. Other operators can still join at the same split. */
+  readonly withoutEnclosureSeam?:PhysicalBoxes;
   readonly leftRequires?: readonly Requirement<L>[]; readonly rightRequires?: readonly Requirement<R>[];
   readonly unify?: readonly { readonly left:Field<L>; readonly right:Field<R> }[];
   readonly index?: { readonly left: (left: Operand<L>) => JoinKey | undefined;
@@ -244,7 +247,7 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
     for(const r of unaryBy.get(p)??[]){const n=incoming.get(r.out)!-1;incoming.set(r.out,n);if(!n)ready.push(r.out);}}
   if(verify&&(order.length!==ports.size))throw TypeError("Cyclic equal-width composition rules");
   const boxedPorts=new Map<P,PhysicalBoxes>(),boxProviders=new Set<P>();for(const r of installed){const b=boxedUnions.get(r);if(!b)continue;boxedPorts.set(r.out,b);boxProviders.add(b.opening);boxProviders.add(b.closing);}
-  const pairBoxes=new Set<PhysicalBoxes>(boxedPorts.values());for(const r of installed){const c=pairedRelations.get(r);if(!c)continue;pairBoxes.add(c.boxes);boxProviders.add(c.boxes.opening);boxProviders.add(c.boxes.closing);}
+  const pairBoxes=new Set<PhysicalBoxes>(boxedPorts.values());for(const r of installed){const b=pairedRelations.get(r)?.boxes??(r.kind==="binary"?r.withoutEnclosureSeam:undefined);if(!b)continue;pairBoxes.add(b);boxProviders.add(b.opening);boxProviders.add(b.closing);}
   const endHints=new Set<P>();for(const r of suffixes)for(const p of r.ends)endHints.add(p);
   const influence=originalEndDeductions(installed,endHints,lexical);
   const all=new Set(installed);
@@ -461,7 +464,7 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
           }}
         }
         for(const [p,states] of cell) {
-          for(const r of byRight.get(p)??[]){if(r.atEnd&&end!==tokenCount)continue;
+          for(const r of byRight.get(p)??[]){if(r.atEnd&&end!==tokenCount||r.withoutEnclosureSeam&&geometry.get(r.withoutEnclosureSeam)?.edgeAt(start))continue;
             const buckets=posts[start]?.get(r);if(!buckets)continue;
             for(const right of states.values()) {
               const matched=match(r,right,false);if(matched===undefined)continue;metrics.indexedLookups++;
