@@ -1073,9 +1073,9 @@ export function formatSharedAdministration(
 ): string {
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
   const s=words.allowanceScope;
-  // A renewable PRN frequency with no whole-course visit count already has
-  // its own shared-limit wording. Do not relabel it as a course count.
-  if(s&&concreteGroup&&(shared.count!==undefined||shared.countMax!==undefined||explicitIdentity&&shared.sameAdministration)){
+  // A concrete pooled scope can share a renewable per-period limit without
+  // any finite course count. Print its scope but no invented total.
+  if(s&&concreteGroup&&(!shared.sameAdministration||shared.count!==undefined||shared.countMax!==undefined||explicitIdentity)){
     const n=shared.count??shared.countMax;
     const v=shared.count!==undefined&&shared.countMax!==undefined&&shared.countMax!==shared.count ? shared.count+"–"+shared.countMax : n;
     const scope=shared.sameAdministration?s.one:s.pooled;
