@@ -65,7 +65,7 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
    assign:{},selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}),
   deriveUnary({id:"coordinate.independent-visit-operand",input:positionedAmount,out:operand,
    assign:{allMeasured:literal(true),next:literal("position")},selectedInputs:"left",realize:(_f,m)=>base(selectedMember(m))}),
-  deriveUnary({id:"coordinate.resolved-lateral-group",input:lateralGroup,out:joined,fromRegion:region.prefix,assign:{needsChoice:literal(false),allMeasured:literal(true),unitAvailable:literal(false)},selectedInputs:"left",realize:(_f,l)=>l.value}),
+  deriveUnary({id:"coordinate.resolved-lateral-group",input:lateralGroup,out:joined,fromRegion:region.prefix,assign:{needsChoice:literal(false),allMeasured:literal(true),next:literal("none")},selectedInputs:"left",realize:(_f,l)=>l.value}),
   deriveUnary({id:"coordinate.original-dosage-form",input:actionSlots,out:operand,fromRegion:beforeForm,
    requires:suppliesOriginalDoseForm,
    assign:{allMeasured:literal(true),next:literal("form")},selectedInputs:"left",realize:(_f,a)=>{const m=publishActionMember(a.value);return {expr:selectedMember({value:m,start:a.start,end:a.end}),unitDonor:m};}}),
