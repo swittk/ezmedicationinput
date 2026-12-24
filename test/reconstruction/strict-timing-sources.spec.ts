@@ -9,7 +9,7 @@ function inputs(s:string){const tokens=tokenize(s,{});return {state:new ParserSt
 it("every actual temporal source, including its distinct homograph licenses, has the installed original row mapping and a physical fixture",()=>{
  const sources=new Set(certifiedTemporalGrammar.lexicalPorts);
  const seen=new Set<string>();
- for(const text of ["Monday at 8:00 pm","on Monday","in the early morning","before breakfast","twice every 24 hours","2 times q6–8h","BID","only once","for 3 doses","maximum 2 tablets per day","ไม่เกิน 2 ครั้งต่อวัน","in any rolling 24 hours","while awake","on the other days","until dialysis","increase to 3 tablets","for the first week","twice daily (BID)","Timing requires review: BID QID","7 days after the first dose","at the same times thereafter"]){
+ for(const text of ["the next morning","ในวันถัดไป","until symptoms resolve","from 8–10 pm", "from 8 am to 10 pm","until 20:00","Monday at 8:00 pm","on Monday","in the early morning","before breakfast","twice every 24 hours","2 times q6–8h","BID","only once","for 3 doses","maximum 2 tablets per day","ไม่เกิน 2 ครั้งต่อวัน","in any rolling 24 hours","while awake","on the other days","until dialysis","increase to 3 tablets","for the first week","twice daily (BID)","Timing requires review: BID QID","7 days after the first dose","at the same times thereafter"]){
   const ctx=inputs(text);for(const f of originalReceipts(certifiedTemporalGrammar.lexicalPorts,ctx)){expect(sources.has(f.port)).toBe(true);
    expect(f.mappedReading).toBeTruthy();expect(f.vocabularyMatch).toBeTruthy();expect(hasLexicalMapping(f.port)).toBe(true);seen.add(f.port.id);}
  }
@@ -34,7 +34,7 @@ it("every original Time source has bounded real recognition and finite preselect
  expect(report.ports).toHaveLength(certifiedTemporalGrammar.lexicalPorts.length);
  expect(report.ports.every(p=>p.issues.length===0&&p.activeProjectionSteps!>0)).toBe(true);
  expect(report.ports.filter(p=>p.work?.basis==="token-record").map(p=>p.id).sort()).toEqual([
- "time.lexical-period","time.original-abbreviation","time.original-clock","time.original-meridiem-clock","time.original-weekday"]);
+ "clock.range-final-meridiem","time.lexical-period","time.original-abbreviation","time.original-clock","time.original-meridiem-clock","time.original-weekday","time.unit-licensed-hour"]);
  const m=inputs("Take 1 tablet Q6–8h before the evening meal");
  const receipts=originalReceipts(certifiedTemporalGrammar.lexicalPorts,m);
  const clock=receipts.find(f=>f.port.id==="time.lexical-period")!;
