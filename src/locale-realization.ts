@@ -10,6 +10,8 @@ export interface LocaleRealizationProfile {
   resultFormationPrefix: string;
   materialPrefix: string;
   amountMaterialDestinationTemplate: string;
+  negatedModalityDefault?: string;
+  negatedModalityPrefixes?: Partial<Record<AdviceModality, string>>;
 }
 
 const DEFAULT_PROFILE: LocaleRealizationProfile = {
@@ -78,14 +80,11 @@ export function renderLocaleTemplate(
   return rendered.replace(/\s+/gu, " ").replace(/\s+([,.;:])/gu, "$1").trim();
 }
 
-const TH_NEGATED_MODALITY_PREFIX: Partial<Record<AdviceModality, string>> = {
-  [AdviceModality.May]: "อาจไม่", [AdviceModality.Can]: "ไม่สามารถ",
-  [AdviceModality.Might]: "อาจไม่", [AdviceModality.Could]: "อาจไม่",
-  [AdviceModality.Should]: "ไม่ควร", [AdviceModality.Must]: "ห้าม", [AdviceModality.Need]: "ไม่ต้อง"
-};
 /** Shared stock wording; registered advice/action callbacks keep their own output. */
 export function thaiNegatedModalityPrefix(frame: AdviceFrame): string {
+  const th = PROFILES.th;
+  const fallback = th?.negatedModalityDefault ?? "";
   // Descriptive effects express possibility; a directed negation denies permission.
   return frame.modality === AdviceModality.May && frame.predicate.semanticClass !== "effect"
-    ? "ห้าม" : (frame.modality && TH_NEGATED_MODALITY_PREFIX[frame.modality]) ?? "ห้าม";
+    ? fallback : (frame.modality && th?.negatedModalityPrefixes?.[frame.modality]) ?? fallback;
 }

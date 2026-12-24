@@ -29,7 +29,7 @@ import { communicationCadence, hasNativeRouteWording, resolveCourseLanguage, res
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
-import { relationHasGrammarFeature } from "./relation-terminology";
+import { getBodySiteRelationRealization, relationHasGrammarFeature } from "./relation-terminology";
 import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import { conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
@@ -681,6 +681,13 @@ function untranslatedPrnReason(
 function untranslatedSpatialTarget(
   spatial: BodySiteSpatialRelation, locale: string, sourceLocale?: string, graph?: CanonicalInstructionGraph
 ): boolean {
+  const relationText = spatial.relationText?.trim();
+  const relationFallback = (!relationText || !getBodySiteRelationRealization(relationText, locale))
+    ? (spatial.sourceText?.trim() || relationText) : undefined;
+  if (relationFallback) {
+    const relationLocale = graph && instructionSourceRange(graph, relationFallback) ? graph.sourceLocale : sourceLocale;
+    if (untranslatedWording({ text: relationFallback }, locale, "site", undefined, relationLocale)) return true;
+  }
   const target = resolveBodySiteSpatialTargetText(spatial);
   if (graph && target && instructionSourceRange(graph, target)) sourceLocale = graph.sourceLocale;
   if (target === undefined) return resolveBodySiteSpatialTargetText(spatial, locale) === undefined &&

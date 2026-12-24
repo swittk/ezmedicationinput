@@ -5589,4 +5589,34 @@ describe("C39 declared temporal audit labels", () => {
       C39Api.registerSigLocalization(previous);
     }
   });
+
+  it("audits unregistered spatial relation wording independently of a translated target", () => {
+    const parsed = C39Api.parseSig("Apply 1 drop around the eye");
+    const extUrl = (parsed.fhirNext as any).step[0].component[0].site?.extension?.[0]?.url
+      ?? (parsed.fhirNext as any).step[0].component[0].site?.concept?.extension?.[0]?.url;
+    const makeR6 = (relationText: string, relationCode?: string) => {
+      const order = structuredClone(parsed.fhirNext) as any;
+      order.step[0].component[0].site = {
+        extension: [{
+          url: extUrl,
+          extension: [
+            ...(relationCode ? [{ url: "relation", valueCode: relationCode }] : []),
+            { url: "relationText", valueString: relationText },
+            {
+              url: "targetText",
+              valueString: "the blue dressing",
+              _valueString: C39Api.withPrimitiveTranslation(undefined, "th", "ผ้าพันแผลสีฟ้า")
+            }
+          ]
+        }]
+      };
+      delete order.step[0].component[0].text;
+      delete order.text;
+      return order;
+    };
+    const unregistered = makeR6("along the edge of");
+    expect(C39Api.hasUntranslatedText(unregistered, "th")).toBe(true);
+    const registered = makeR6("around", "around");
+    expect(C39Api.hasUntranslatedText(registered, "th")).toBe(false);
+  });
 });
