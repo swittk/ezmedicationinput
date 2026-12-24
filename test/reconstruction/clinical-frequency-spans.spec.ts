@@ -31,3 +31,13 @@ it.each([
 it("does not bind a frequency's two endpoints as a single dose into an empty per-target amount",()=>{
  const s="Spray into each nostril 1-2 times once daily.",w=parseSig(s).fhirNext;
  expect(importCanonicalCourse(w).stages.flatMap(x=>x.administrations).flatMap(x=>x.amounts??[])).toEqual([]);});
+
+it("keeps the original Stop off-days out of the positive civil treatment length",()=>{
+ // Seven consecutive 08:00 administrations, seven true off-days, then repeat.
+ const ordered=Date.UTC(2027,0,4),dates=Array.from({length:28},(_,i)=>new Date(ordered+
+    (Math.floor(i/7)*14+i%7)*86400000+8*3600000).toISOString().slice(0,16));
+ all("Take 1 tablet at 08:00 for 7 days then stop for 1 week repeat",w=>{
+   const local={...q,durationValue:49,limit:28};expect(nextDueDoses(w,local).map(d=>d.slice(0,16))).toEqual(dates);
+   expect(calculateTotalUnits({...local,dosage:w})).toMatchObject({totalUnits:28,unit:"tab"});
+ });
+});

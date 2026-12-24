@@ -95,7 +95,7 @@ function receipt(h:Source,quant:Quantity,s:HpsgScheduleFeature,argument:Partial<
 }
 /** Both explicit and unmarked genuine course spans preserve the selected
  * time-unit quantity. A span, unlike a periodic interval, supplies no visits. */
-function courseLength(t:TimeValue,governor?:Source):TimeValue{
+export function courseLength(t:TimeValue,governor?:Source):TimeValue{
  const m=t.magnitude!,n={n:m.value,high:m.high,unit:m.unit,source:m.source},first=governor??m.source;
  return {...receipt(first,n,{duration:n.n,durationMax:n.high,durationUnit:m.unit},{role:R.Duration,...(governor?{relation:AdviceRelation.For}:{}),
   quantity:n.high===undefined?{value:n.n,unit:n.unit}:{range:{low:n.n,high:n.high},unit:n.unit}}),lexicalSource:through(first,m.source)};
@@ -123,8 +123,6 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
    selectedInputs:"both",realize:(f,h,n)=>({mode:f.mode,sort:f.sort,governor:h.value,q:n.value})}),
   deriveBinary({id:"bound.course-span",left:header,right:duration,out:courseSpan,leftRequires:[is(slot(header,"mode"),"for")],
    assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral")},selectedInputs:"both",realize:(_f,h,t)=>courseLength(t.value,h.value)}),
-  deriveUnary({id:"bound.unmarked-civil-span",input:duration,out:courseSpan,requires:[isOneOf(slot(duration,"basis"),"fixed-civil","calendar")],
-   assign:{precision:fromLeft("precision"),basis:fromLeft("basis"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,t)=>courseLength(t.value)}),
   ordinaryCourseSpan(out),
   deriveUnary({id:"bound.whole-course-count",input:bound,out,requires:[isOneOf(slot(bound,"mode"),"total","for"),is(slot(bound,"sort"),"visits"),is(slot(bound,"precision"),"point")],
    assign:{kind:literal("count")},selectedInputs:"left",realize:(_f,v)=>{const {governor:h,q:n}=v.value;return receipt(h,n,{count:n.n},{quantity:{value:n.n,unit:"1"}});}}),
