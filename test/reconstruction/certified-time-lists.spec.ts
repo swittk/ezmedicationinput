@@ -4,7 +4,9 @@ import {families,install} from "../../src/composition/registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
-import {checkBoundedGrammar} from "../../src/composition/bounded";
+import {is} from "../../src/composition/kernel";
+import {positionalSorts} from "../../src/composition/grammar/temporal/intersection";
+import {boundedPort,deriveBinary,slot,checkBoundedGrammar} from "../../src/composition/bounded";
 const epoch="2027-01-04T00:00:00Z";
 const e={orderedAt:epoch,from:epoch,timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:4,eventClock:{PCM:"08:00",PCV:"19:00"}};
 const carriers=(p:ReturnType<typeof parseSig>)=>[p.meta.canonical.course,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)];
@@ -47,11 +49,25 @@ it("all N distinct original clock members survive without multiplying prefixes o
   expect(p.metrics.maxCellWidth).toBeLessThanOrEqual(4);
   if(last)expect(p.metrics.binaryAttempts).toBeLessThan(last*2.7);last=p.metrics.binaryAttempts;
  }
- const c=checkBoundedGrammar({lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)});
- expect(c.supported).toBe(true);const bounded=c.rows.filter(r=>r.id==="time.list/and"||r.id==="time.list/or");// An exterior Time may introduce legitimate additional live slots. The compiler still bounds each
- // indexed sort by the genuine original physical positional constituency, even without a source tape.
- const positionalWidth=Number(c.global.find(p=>p.port==="time.original-positional-roles")?.finiteSourceWidth);
- expect(Number.isFinite(positionalWidth)).toBe(true);
- expect(bounded).toHaveLength(2);
- for(const r of bounded)expect(Number(r.pairFactor)).toBeLessThanOrEqual(positionalWidth);
+ const installed=families.flatMap(f=>f.phraseRules),lexicalPorts=families.flatMap(f=>f.lexicalPorts);
+ const relations=installed.filter(r=>r.id==="time.list/and"||r.id==="time.list/or");expect(relations).toHaveLength(2);
+ // Independent benchmark for the single indexed join: physically separate
+ // the same original source kinds before combining; do not copy its index.
+ // A dated visit is not a single clock token and may span a real calendar.
+ const sink=boundedPort<{},void>("test.list-cohort-proof",{}),kinds=[...positionalSorts,"dated-visit"] as const;
+ const probes=relations.flatMap(r=>{
+   if(r.kind!=="binary")throw Error("Missing registered binary list relation");
+   expect(r.left.id).toBe("time.coordinable-position");
+   return kinds.map(kind=>deriveBinary({id:r.id+"/witness/"+kind,left:r.left,right:r.right,out:sink,
+     leftRequires:[is(slot(r.left,"kind"),kind)],rightRequires:[...r.rightRequires??[],is(slot(r.right,"kind"),kind)],
+     assign:{},selectedInputs:"none",realize:()=>undefined}));
+ });
+ const c=checkBoundedGrammar({lexicalPorts,phraseRules:[...installed,...probes]});expect(c.supported).toBe(true);
+ const atomWidth=Number(c.global.find(p=>p.port==="time.original-positional-roles")?.finiteSourceWidth);
+ const rows=new Map(c.rows.map(r=>[r.id,r]));expect(Number.isFinite(atomWidth)).toBe(true);
+ for(const r of relations){
+   const cohorts=kinds.map(k=>Number(rows.get(r.id+"/witness/"+k)?.pairFactor));expect(cohorts.every(Number.isFinite)).toBe(true);
+   expect(Number(rows.get(r.id+"/witness/clock")?.pairFactor)).toBeLessThanOrEqual(atomWidth);
+   expect(Number(rows.get(r.id)?.pairFactor)).toBeLessThanOrEqual(Math.max(...cohorts));
+ }
 });

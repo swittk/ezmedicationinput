@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,nextDueDoses} from "../../src";
+import {parseSig,formatSig,registerMedicationLanguagePack,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,nextDueDoses} from "../../src";
 const env={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:7,durationUnit:"d" as const,limit:4,
  eventClock:{MORN:"08:17",EVE:"18:44"},frequencyDefaults:{byCode:{QD:["10:31"],BID:["09:23","22:19"]},byFrequency:{"freq:2/d":["09:47","21:11"]}}};
 const carriers=(p:ReturnType<typeof parseSig>)=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(w=>JSON.parse(JSON.stringify(w)));
@@ -28,4 +28,15 @@ it.each(["Every other morning and now, take 1 tablet","Every other morning and b
  for(const w of carriers(parseSig(source))){
  const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
  expect(rows.some(m=>{const r=m.schedule?.recurrence;return r?.period===2&&(r.anchors?.length??0)>1;})).toBe(false);}
+});
+
+it("a longer registered calendar selector stays on the second dosing instruction",()=>{
+ const locale="qev",words="lect nor tem rio sep vi kel lum".split(" ");
+ registerMedicationLanguagePack({locale,rendering:{words:[{field:"method",forms:[]},{field:"quantity",digits:true},{field:"unit",forms:{}}]},lexicon:{periodMultipliers:[{words,scope:"standalone",multiplier:3}]}});
+ const p=parseSig("Take 1 tablet at noon; take 2 tablets "+words.join(" ")+" morning and evening",{locale});expect(p.meta.leftoverText).toBeFalsy();
+ for(const w of carriers(p)){const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+  expect(rows.map(m=>[m.amounts[0].quantity.value,m.schedule?.recurrence?.anchors])).toEqual([[1,["NOON"]],[2,["MORN","EVE"]]]);
+  expect(rows[1].schedule?.recurrence?.period).toBe(3);expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(19);
+  expect(nextDueDoses(w,{...env,limit:7}).map(t=>t.slice(8,16))).toEqual(["04T08:17","04T12:00","04T18:44","05T12:00","06T12:00","07T08:17","07T12:00"]);
+ }
 });
