@@ -1572,6 +1572,9 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
       const nominalUnit = nominal && normalizeUnit(nominal);
       const repeatsUnit = nominal === arg.quantity.unit ||
         Boolean(nominalUnit && nominalUnit === normalizeUnit(arg.quantity.unit ?? ""));
+      if (nominal && !repeatsUnit && (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material))
+        return renderLocaleTemplate(localeRealizationProfile(locale).measuredSubstanceTemplate,
+          { amount, substance: translatedArgumentConcept(arg, locale) });
       return entity && nominal && !repeatsUnit
         ? joinLocalizedTokens(locale, [amount, translatedArgumentConcept(arg, locale)])
         : amount;

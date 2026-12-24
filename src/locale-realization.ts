@@ -7,6 +7,7 @@ export interface LocaleRealizationProfile {
   durationPrefix: string;
   resultFormationPrefix: string;
   materialPrefix: string;
+  measuredSubstanceTemplate: string;
   amountMaterialDestinationTemplate: string;
 }
 
@@ -16,6 +17,7 @@ const DEFAULT_PROFILE: LocaleRealizationProfile = {
   durationPrefix: source.default.durationPrefix,
   resultFormationPrefix: source.default.resultFormationPrefix,
   materialPrefix: source.default.materialPrefix,
+  measuredSubstanceTemplate: source.default.measuredSubstanceTemplate,
   amountMaterialDestinationTemplate: source.default?.amountMaterialDestinationTemplate ??
     "{label} {amount} {material}{destination}"
 };

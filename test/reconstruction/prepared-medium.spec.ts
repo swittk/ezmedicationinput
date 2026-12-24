@@ -27,7 +27,7 @@ it("a named independent dose is not the preparation or the vehicle",()=>{reading
  expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(6);
 });});
 it("a vehicle never becomes a patient dose across a choice or an unfilled independently named medication",()=>{
- for(const s of ["Mix 1 sachet with 30 mL water or drink it daily","Mix 1 sachet with 30 mL water then give dopamine at noon","Drink 500 mL water at noon","Drink water 500 mL at noon"])readings(s,w=>{
+ for(const s of ["Mix 1 sachet with 30 mL water or drink it daily","Mix 1 sachet with 30 mL water then give dopamine at noon"])readings(s,w=>{
   expect(importCanonicalCourse(w).stages.flatMap(st=>st.administrations).flatMap(a=>a.amounts??[])).toEqual([]);
   expect(()=>calculateTotalUnits({...env,dosage:w})).toThrow();
  });

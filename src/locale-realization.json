@@ -5,6 +5,7 @@
     "durationPrefix": "for",
     "resultFormationPrefix": "to form",
     "materialPrefix": "of",
+    "measuredSubstanceTemplate": "{amount} {substance}",
     "amountMaterialDestinationTemplate": "{label} {amount} {material}{destination}"
   },
   "locales": {
@@ -22,6 +23,7 @@
       "durationPrefix": "",
       "resultFormationPrefix": "ให้เกิด",
       "materialPrefix": "",
+      "measuredSubstanceTemplate": "{substance} {amount}",
       "amountMaterialDestinationTemplate": "{label}{material} {amount}{destination}"
     }
   },
