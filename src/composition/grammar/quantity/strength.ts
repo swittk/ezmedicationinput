@@ -1,4 +1,4 @@
-import {productStrength} from "../../../hpsg/lexical-classes.json";
+import {productStrength,presentationMultiplierTokens} from "../../../hpsg/lexical-classes.json";
 import {boundedPort,deriveUnary,deriveBinary,fromLeft,fromRight} from "../../bounded";
 import {oneOf,slot,literal,lexicalVocabulary,tokenText,declaredLexical,lexRead} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
@@ -7,7 +7,7 @@ import type {Token} from "../../../parser-state";
 import type {Source,LocalNominal} from "../action/terms";
 import {bareMeasure,unmarkedQuantifiedNominal} from "../action/certified-ports";
 import {distinctPresentations} from "./product-compatibility";
-import {magnitude,quantityExtent} from "./number-ports";
+import {magnitude,quantityExtent,type NumberValue} from "./number-ports";
 import {doseUnitTerm,selectedFormUnit,type Unit} from "./unit";
 import {physical} from "./measurement";
 import {clinicalSourceRegion} from "../program/source-region";
@@ -25,6 +25,8 @@ function marker(id:string,words:readonly string[]){
 }
 const connector=marker("product.strength-governor",productStrength.connectors);
 const slash=marker("product.concentration-divider",["/"]);
+const multiplier=marker("product.presentation-count-marker",presentationMultiplierTokens);
+const count=boundedPort<{},NumberValue>("product.presentation-count",{});
 const divisor=boundedPort<{},Source>("product.concentration-volume",{});
 const formulatedUnit=boundedPort<{formUnit:string|null;ocularPermit:boolean},{unit:Unit;strength:Source}>("product.formulated-unit",{formUnit:selectedFormUnit,ocularPermit:oneOf(false,true)});
 const active=[is(slot(bareMeasure,"precision"),"point"),is(slot(bareMeasure,"positive"),true),isOneOf(slot(bareMeasure,"dimension"),"mass","biologic-activity")];
@@ -35,7 +37,7 @@ function selected(q:LocalNominal,content:Source,liquid:boolean):LocalNominal{
   attachment:"administration",coding:liquid?productStrength.concentrationCoding:productStrength.coding,text:labels.en+" "+text,
   i18n:{en:labels.en+" "+text,th:labels.th+" "+text},evidence:[{rule:"product.strength",lexicalCategory:"instruction",spans:[{...content.range,text}]}]}};
 }
-export const presentationStrength:GrammarFamily={lexicalPorts:[connector,slash],phraseRules:[
+export const presentationStrength:GrammarFamily={lexicalPorts:[connector,slash,multiplier],phraseRules:[
  deriveUnary({id:"product.ingredient-measure",input:bareMeasure,out:component,requires:active,assign:{kind:literal("active")},selectedInputs:"left",realize:(_f,q)=>q.value.source}),
  deriveBinary({id:"product.concentration-denominator",left:slash,right:bareMeasure,out:divisor,rightRequires:volume,assign:{},selectedInputs:"right",realize:(_f,_s,v)=>v.value.source}),
  deriveBinary({id:"product.mass-per-volume",left:bareMeasure,right:divisor,out:component,leftRequires:active,assign:{kind:literal("concentration")},selectedInputs:"both",realize:(_f,a,d)=>quantityExtent(a.value.source,d.value.last,"concentration")}),
@@ -46,8 +48,12 @@ export const presentationStrength:GrammarFamily={lexicalPorts:[connector,slash],
  deriveBinary({id:"product.strength-before-presentation",left:component,right:doseUnitTerm,out:formulatedUnit,
   leftRequires:[is(slot(component,"kind"),"active")],rightRequires:[isOneOf(slot(doseUnitTerm,"formUnit"),...distinctPresentations)],
   assign:{formUnit:fromRight("formUnit"),ocularPermit:fromRight("ocularPermit")},selectedInputs:"both",realize:(_f,s,u)=>({strength:s.value,unit:u.value})}),
- deriveBinary({id:"product.number-of-formulated-units",left:magnitude,right:formulatedUnit,out:unmarkedQuantifiedNominal,
-  leftRequires:[is(slot(magnitude,"positive"),true)],assign:{physical:literal("distinct-form"),formUnit:fromRight("formUnit"),ocularPermit:fromRight("ocularPermit"),quantity:literal(true),basis:literal("ordinary"),runtime:literal(false)},
+ // A multiplier marks how many formulated presentations to give. It is
+ // neither an ingredient conversion nor an administration frequency.
+ deriveUnary({id:"product.stated-count",input:magnitude,out:count,requires:[is(slot(magnitude,"positive"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"product.marked-count",left:magnitude,right:multiplier,out:count,leftRequires:[is(slot(magnitude,"positive"),true)],assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"product.number-of-formulated-units",left:count,right:formulatedUnit,out:unmarkedQuantifiedNominal,
+  assign:{physical:literal("distinct-form"),formUnit:fromRight("formUnit"),ocularPermit:fromRight("ocularPermit"),quantity:literal(true),basis:literal("ordinary"),runtime:literal(false)},
   selectedInputs:"both",realize:(_f,n,u)=>{const q=physical(n.value,u.value.unit),bound=selected(q,u.value.strength,false);return {...bound,source:q.source};}}),
  ...([false,true] as const).map(liquid=>deriveBinary({id:liquid?"product.liquid-concentration":"product.counted-strength",left:bareMeasure,right:qualified,out:unmarkedQuantifiedNominal,
   leftRequires:liquid?volume:[isOneOf(slot(bareMeasure,"formUnit"),...distinctPresentations),is(slot(bareMeasure,"positive"),true)],

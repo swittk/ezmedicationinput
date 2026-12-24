@@ -8,6 +8,9 @@ it.each([
  ["Take 1/2 tablet of 250 mg twice daily","250 mg",0.5,"tab","product-strength"],
  ["Take 5 mL of 125 mg / 5 mL twice daily","125 mg / 5 mL",5,"mL","product-concentration"],
  ["Take 2 250 mg tablets twice daily","250 mg",2,"tab","product-strength"],
+ ["Take 2 × 250 mg tablets twice daily","250 mg",2,"tab","product-strength"],
+ ["Take 2 x 500 mg capsules twice daily","500 mg",2,"cap","product-strength"],
+ ["Take 1/2 * 250 mg tablet twice daily","250 mg",0.5,"tab","product-strength"],
  ["Take 1 tablet (500 mg) twice daily","500 mg",1,"tab","product-strength"],
  ["Take 5 mL of 125 mg/5 mL twice daily","125 mg/5 mL",5,"mL","product-concentration"],
  ["รับประทาน 1 เม็ด ขนาด 500 มก. วันละ 2 ครั้ง","500 มก.",1,"tab","product-strength"]
