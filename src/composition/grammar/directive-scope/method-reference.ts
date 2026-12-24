@@ -38,8 +38,8 @@ export const methodReferenceRules=[
  // original Action whose sole selected complement is Site exposes this
  // stratum: an additional amount, time or qualified context is not erased.
  deriveUnary({id:"directive-scope.located-negative-method-operand",input:actionSlots,out:bearer,
-  requires:[...originalMedicationSite,signable,is(slot(actionSlots,"guard"),"none"),
-   ...(["selectedAmount","selectedTime","selectedRuntime","selectedActivity","selectedManner","selectedMaterial","namedMedication","selectedIndication","explicitRoute"] as const).map(k=>is(slot(actionSlots,k),false))],
+  requires:[...originalMedicationSite,signable,is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"guard"),"none"),
+   ...(["selectedAmount","selectedTime","selectedRuntime","selectedActivity","selectedManner","selectedMaterial","selectedIndication","explicitRoute"] as const).map(k=>is(slot(actionSlots,k),false))],
   assign:{...mirror(fromLeft),bare:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),method:fromLeft("method")},selectedInputs:"left",realize:(_f,x)=>x.value}),
  deriveBinary({id:"directive-scope.negative-medication-head",left:negativeOperator,right:bearer,out:lexical,
   assign:{...transport(fromRight),standingTimeEligible:fromRight("standingTimeEligible"),method:fromRight("method")},selectedInputs:"both",

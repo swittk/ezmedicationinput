@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {AdviceArgumentRole,parseSig,importCanonicalCourse,formatSig,toFhirR5Dosages,calculateTotalUnits,type ParseOptions} from "../../src";
+import {AdviceArgumentRole,parseSig,importCanonicalCourse,formatSig,toFhirR5Dosages,calculateTotalUnits,nextDueDoses,type ParseOptions} from "../../src";
 const env={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const};
 const clinic={instructionConceptMap:{dopamine:{code:"clinic-dopamine",role:AdviceArgumentRole.Theme,display:"dopamine",i18n:{th:"โดพามีน"},localeAliases:{th:["โดพามีน"]}}}} satisfies ParseOptions;
 function carriers(text:string,options:ParseOptions={}){const p=parseSig(text,options);return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(x=>structuredClone(x));}
@@ -43,5 +43,13 @@ it.each(["Mix 1 sachet then give dopamine 2 mg at noon","Give dopamine 2 mg at n
   expect(rows.flatMap(r=>r.amounts?.map(a=>[a.quantity.value,a.quantity.unit])??[])).toEqual([[2,"mg"]]);
   expect(rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).some(a=>a.predicate.lemma==="mix"&&a.args.some(q=>q.quantity?.value===1&&q.quantity.unit==="sachet"))).toBe(true);
   expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(4);
+ });
+});
+
+it.each(["Drink it each morning and evening.","ดื่มยานี้ ตอนเช้า และ ตอนเย็น."])("a bare product pronoun is not an independently stated medication: %s",s=>{
+ checks(s,{},w=>{
+  expect(importCanonicalCourse(w).stages.flatMap(s=>s.administrations).flatMap(a=>a.amounts??[])).toEqual([]);
+  expect(nextDueDoses(w,{...env,limit:2})).toEqual([]);
+  expect(()=>calculateTotalUnits({...env,dosage:w})).toThrow();
  });
 });

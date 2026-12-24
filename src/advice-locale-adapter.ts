@@ -439,6 +439,12 @@ export function hasStockObservationSyntax(f:MedicationConditionLexicalFeatures):
    f.observationWindow===s.observationWindow&&f.operators.length===s.operators.length&&
    f.operators.every((v,i)=>v.operation===s.operators[i].operation&&v.pattern===s.operators[i].pattern);
 }
+// Stock clinical terminology is bilingual even when the output language is
+// explicit. An untranslatable source pronoun must not become an unknown drug
+// name merely because its original wording appears on the other locale's label.
+const stockMedicationTargetReferences=new Map([
+ ["it",{en:"it",th:"ยานี้"}],["ยานี้",{en:"this medication",th:"ยานี้"}]
+]);
 const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May",
   [AdviceModality.Can]: "Can",
@@ -462,7 +468,7 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
         (start === 0 || !/[\p{L}\p{N}_]/u.test(phrase[start - 1])) &&
         (end === phrase.length || !/[\p{L}\p{N}_]/u.test(phrase[end]));
     },
-    medicationTargetReferences: new Map([["it", { en: "it", th: "ยานี้" }]]),
+    medicationTargetReferences: stockMedicationTargetReferences,
     activityConcernLead: /^(?:(?:you\s+)?have\s+|having\s+)?(?:trouble|difficulty)\s+(?:with\s+)?/iu
   },
   referentIdentity: text => text.replace(/^(?:the|an?|some)\s+/u, ""),
@@ -514,7 +520,7 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
   locale: "th",
   medicationConditions: {
     ...STOCK_MEDICATION_CONDITIONS,
-    medicationTargetReferences: new Map([["ยานี้", { en: "this medication", th: "ยานี้" }]]),
+    medicationTargetReferences: stockMedicationTargetReferences,
     qualifiesFindingWording(text, finding) {
       const phrase = text.trim(), nominal = finding.trim();
       return Boolean(nominal && phrase !== nominal && phrase.includes(nominal));

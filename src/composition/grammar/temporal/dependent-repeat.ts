@@ -104,7 +104,7 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  // positive medicinal quantity is the original Repeat's own argument,
  // never a new independently executable Dose.
  deriveBinary({id:"repeat.selected-local-amount",left:actionSlots,right:quantifiedNominal,out:actionSlots,
-  leftRequires:[selectedRepeat,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"namedMedication"),false)],
+  leftRequires:[selectedRepeat,is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"medicationTheme"),"empty")],
   rightRequires:[is(slot(quantifiedNominal,"basis"),"ordinary")],assign:{...forwardSlots(),basis:literal("ordinary"),selectedAmount:literal(true)},
   selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"repeat")}),
  deriveUnary({id:"repeat.recorded-amount",input:actionSlots,out:localDemand,
@@ -126,7 +126,7 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  deriveUnary({id:"repeat.accept-original-elapsed",input:elapsedDemand,out:localDemand,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,t)=>t.value}),
  deriveBinary({id:"repeat.selected-dose-reference",left:lexicalMeasuredHead,right:medicationNominal,out:actionSlots,
   leftRequires:[isOneOf(slot(lexicalMeasuredHead,"use"),"repeat","repeat-defined")],rightRequires:[is(slot(medicationNominal,"concept"),"medication-dose")],
-  assign:{...freshActionSlots(),namedMedication:literal(true)},selectedInputs:"both",realize:(_f,h,n)=>discharge({action:initialAction(h.value)},n.value,n.value.argument.role).action}),
+  assign:{...freshActionSlots(),medicationTheme:literal("stated")},selectedInputs:"both",realize:(_f,h,n)=>discharge({action:initialAction(h.value)},n.value,n.value.argument.role).action}),
  deriveUnary({id:"repeat.original-need",input:completedIndication,out:qualification,assign:{},selectedInputs:"left",realize:(_f,q)=>({range:q.value.range,indication:q.value})}),
  deriveUnary({id:"repeat.original-guard",input:guardPort,out:qualification,assign:{},selectedInputs:"left",realize:(_f,q)=>({range:{start:q.value.sourceStart,end:q.value.sourceEnd},guard:q.value})}),
  // One local owner receives its genuine amount, indication and disjoint Time
