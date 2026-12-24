@@ -575,7 +575,15 @@ export function describeAdministrationDuration(
       return (short ? quantity.comparator ?? "" : quantityComparatorText(quantity.comparator, text.locale)) +
         (quantity.value === undefined ? "" : stripTrailingZero(quantity.value)) + (short && !word ? "" : " ") + label;
     };
-    const low = range.low?.value !== undefined ? endpoint(range.low) : undefined;
+    // A simple range in one physical unit has a single shared unit, just as
+    // an ordinary course duration does. Keep independent coding, translation,
+    // comparators or displayed units on their respective endpoints.
+    const commonUnit = !short && range.low && range.high && !range.low.comparator && !range.high.comparator &&
+      range.low.system === range.high.system && range.low.code === range.high.code && range.low.unit === range.high.unit &&
+      getQuantityDurationUnit(range.low) && getQuantityDurationUnit(range.low) === getQuantityDurationUnit(range.high) &&
+      !measureUnitTranslation(range.low, locale) && !measureUnitTranslation(range.high, locale);
+    const low = range.low?.value !== undefined ? commonUnit && range.high?.value !== undefined
+      ? stripTrailingZero(range.low.value) : endpoint(range.low) : undefined;
     const high = range.high?.value !== undefined ? endpoint(range.high) : undefined;
     const shortPrefix = expanded ? text.administrationShortPrefix.replace(/\s*$/u, " ") : text.administrationShortPrefix;
     if (low && high) return short ? shortPrefix + low + "-" + high : prefix + " " + low + text.range + high;

@@ -52,7 +52,7 @@ import {magnitudeGrammar} from "../../src/composition/grammar/quantity/magnitude
 import {unitGrammar} from "../../src/composition/grammar/quantity/unit";
 it("certifies real registered dimensional words and projects original measured unit/precision without eager callbacks",()=>{
  const words=requireLexicalWork(dimensionalGrammar);
- expect(words.ports.map(p=>p.id).sort()).toEqual(["dimensional.in","dimensional.runtime-governor","dimensional.rate-label","dimensional.rate-per","dimensional.rate-marker"].sort());
+ expect(words.ports.map(p=>p.id).sort()).toEqual(["dimensional.in","dimensional.runtime-governor","dimensional.rate-label","dimensional.rate-per","dimensional.rate-marker","dimensional.carrier-volume-label"].sort());
  for(const p of requireLexicalWork({lexicalPorts:[...magnitudeGrammar.lexicalPorts,...unitGrammar.lexicalPorts]}).ports)expect(p.activeProjectionSteps).toBeGreaterThan(0);
 });
 
@@ -118,4 +118,52 @@ it("uses edited detached R5 and R6 rates, keeping genuinely independent or unver
  for(const w of [r5,r6])expect(formatSig(w,"long",{locale:"en",realizationMode:"normalized"})).toContain(note);
  const external=structuredClone(r5);delete external[0].extension;
  expect(formatSig(external,"long",{locale:"en",realizationMode:"normalized"})).toContain(note);
+});
+
+it.each([
+ ["Infuse 500 mL IV over 1 to 2 hours",500,"mL",false],
+ ["Infuse 20 mg IV for 1 to 2 hours",20,"mg",false],
+ ["Infuse at 10 mL/h IV over 1 to 2 hours",10,"mL/h",true]
+] as const)("keeps both runtime bounds on the actual amount or explicit rate without manufacturing the other: %s",(source,v,unit,isRate)=>{
+ const p=parseSig(source),inputs=[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)];
+ const check=(ms:ReturnType<typeof members>[number])=>{
+  const [m]=ms.filter(x=>x.amounts?.length);
+  expect(m.route?.coding?.[0]?.code).toBe("47625008");
+  const [a]=m.amounts!;expect(isRate?a.rate:a.quantity).toMatchObject({value:v,unit});
+  expect(isRate?a.quantity:a.rate).toBeUndefined();expect(a.rateRatio).toBeUndefined();
+  const r=m.schedule?.recurrence;expect(r?.occurrenceDurationRange).toMatchObject({low:{value:1,unit:"h"},high:{value:2,unit:"h"}});
+  if(r?.occurrenceDuration!==undefined)expect([r.occurrenceDuration,r.occurrenceDurationMax]).toEqual([1,2]);
+ };
+ for(const wire of inputs){check(importCanonicalCourse(wire).stages.flatMap(s=>s.administrations));
+  for(const locale of ["en","th"])for(const ms of members(formatSig(wire,"long",{locale,realizationMode:"normalized"})))check(ms);}
+});
+it("retains the independently stated carrier, not a computed rate, for a ranged runtime",()=>{
+ const source="Infuse 20 mg in 500 mL IV over 1 to 2 hours",p=parseSig(source),labels=new Set([source]);
+ for(const wire of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)])for(const locale of ["en","th"])
+  labels.add(formatSig(wire,"long",{locale,realizationMode:"normalized"}));
+ for(const label of labels)for(const ms of members(label)){
+  const [m]=ms.filter(x=>x.amounts?.length);expect(m.amounts?.[0].quantity).toMatchObject({value:20,unit:"mg"});
+  expect(m.carrierVolume).toMatchObject({value:500,unit:"mL"});expect(m.amounts?.[0].rateRatio).toBeUndefined();
+  expect(m.schedule?.recurrence?.occurrenceDurationRange?.high?.value).toBe(2);
+ }
+ for(const s of ["Carrier volume: 500 mL","Infuse 20 mg in 500 mL over 1 to 2 hours; Carrier volume: 800 mL",
+  "Take 20 mg in 500 mL","Mix 20 mg in 500 mL; Carrier volume: 800 mL"]){
+  for(const ms of members(s))expect(ms.flatMap(m=>m.carrierVolume?.value??[])).toEqual([]);
+ }
+});
+
+it("uses edited fluid and runtime endpoints on detached wires rather than stale original wording",()=>{
+ const p=parseSig("Infuse 20 mg in 500 mL IV over 1 to 2 hours"),r5=structuredClone(p.fhir),r6=structuredClone(p.fhirNext);
+ const first=Array.isArray(r5)?r5[0]:r5;
+ for(const row of [first,r6.step![0].component![0]]){
+  row.extension!.find(e=>e.valueQuantity?.unit==="mL")!.valueQuantity!.value=700;
+  row.timing!.repeat!.extension!.find(e=>e.valueRange?.high?.unit==="h")!.valueRange!.high!.value=3;
+ }
+ for(const wire of [r5,r6])for(const locale of ["en","th"]){
+  for(const ms of members(formatSig(wire,"long",{locale,realizationMode:"normalized"}))){
+   const [m]=ms.filter(x=>x.amounts?.length);expect(m.amounts?.[0].quantity?.value).toBe(20);
+   expect(m.carrierVolume?.value).toBe(700);expect(m.schedule?.recurrence?.occurrenceDurationRange?.high?.value).toBe(3);
+   expect(m.amounts?.[0].rateRatio).toBeUndefined();
+  }
+ }
 });
