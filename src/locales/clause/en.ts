@@ -34,7 +34,7 @@ import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { matchesCadenceArgument } from "../../locale-realization";
 import { dailyEventCountConflict, signedTimingEventOffset, timingEventHasDirectionalRelation, TIMING_CODE_HOURLY_PERIODS, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, rendersPrescriptionNominal, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, normalizedCadenceGloss, normalizedDailyFrequency, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, bareMedicationClockWindow, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, rendersPrescriptionNominal, nominalDailyFactor, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, normalizedCadenceGloss, normalizedDailyFrequency, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, bareMedicationClockWindow, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { actionMatchesCanonicalMethod, argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner, siteArgumentCoveredByClause } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -1254,6 +1254,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, true, clause.route?.codingDisplay);
   const grammar = resolveRouteGrammar(clause, routeDisplay?.code);
   const nominal = rendersPrescriptionNominal(clause,options?.realizationMode);
+  const factor=nominalDailyFactor(clause,nominal);
   const baseVerb = nominal ? "" : resolveMethodVerb(clause, grammar, resolvedMethod);
   const companionVerb = companionMethodWording(clause.method, requestedLocale, resolvedMethod, options);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
@@ -1528,7 +1529,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       : undefined;
 
     const timingParts: LongAdministrationTimingParts = {
-      frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
+      frequency: factor ? undefined : timing.frequency, event: timing.event, eventWindow: eventWindowPart,
       clockWindow: describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING, bareWindow),
       activities: formatActivityTimingEnglish(schedule, options?.i18n?.locale ?? options?.locale ?? locale,
         richPrimaryGraphText ? richPrimaryCoverage?.activityTimings : undefined), calendarEvents: calendarEventPart,
@@ -1540,7 +1541,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
 
     const segments: string[] = [];
     if (dosePart) {
-      segments.push(dosePart);
+      segments.push(factor ? dosePart+" × "+factor : dosePart);
     }
     // An activity can take a locative of its own. Keep the selected
     // spatial complement with the administration it qualifies.

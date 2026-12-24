@@ -3,7 +3,7 @@ import {TH_EVENT_POSITION_TERMS as WHEN_TEXT_THAI} from "./locales/event-terms";
 import { REGISTERED_LOCALIZATIONS, NATIVE_CLAUSE_RENDERING, type NativeClauseRendering, type NativeLocalization,
   registeredLocalization, registeredNativeClauseRendering, registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
 export { registerSigLocalization, getRegisteredSigLocalizations, resolveCourseLanguage } from "./localization-registry";
-import {rendersPrescriptionNominal} from "./format";
+import {rendersPrescriptionNominal,nominalDailyFactor} from "./format";
 import type { NativePrimaryDirections } from "./format";
 import { ROUTE_TERMS, routeWordingForNominal, type RouteWording as ThaiRouteGrammar } from "./locales/route-terms";
 import { THAI_SITE_TRANSLATIONS } from "./locales/site-terms";
@@ -2081,6 +2081,7 @@ function formatLongThai(
   );
   const methodLocale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale;
   const nominal=rendersPrescriptionNominal(clause,options?.realizationMode);
+  const factor=nominalDailyFactor(clause,nominal);
   const selectedVerb = nominal ? "" : resolveThaiMethodVerb(clause, grammar, resolvedMethod, methodLocale);
   // A stock localized display can be shared between actual Methods. Only
   // replace that exact default, never a different edited/authored translation.
@@ -2242,7 +2243,7 @@ function formatLongThai(
   const occurrenceCapPart = schedule?.occurrenceCap && (words.occurrenceCap ?? THAI_COURSE.occurrenceCap!)(schedule.occurrenceCap);
 
   const timingParts = {
-    frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
+    frequency: factor ? undefined : timing.frequency, event: timing.event, eventWindow: eventWindowPart,
     clockWindow: describeClockWindow(schedule, THAI_CLAUSE_TIMING, bareWindow),
     activities: formatActivityTimingThai(schedule, conditionLocale,
       richPrimaryGraphText ? richPrimaryCoverage?.activityTimings : undefined), calendarEvents: calendarEventPart,
@@ -2281,7 +2282,7 @@ function formatLongThai(
     segments.push(pairedSiteAndDose ?? placedSitePart);
   }
   if (dosePart && !pairedSiteAndDose) {
-    segments.push(dosePart);
+    segments.push(factor ? dosePart+" × "+factor : dosePart);
   }
   if (routePart) {
     segments.push(routePart);

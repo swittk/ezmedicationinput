@@ -8,6 +8,7 @@ it.each([["1.5 x3",1.5,3,9],["1/2 × 3",0.5,3,3],["1x2 po ac",1,2,4],["0.5 x2 po
  function check(w:ReturnType<typeof wires>[number]){
   const [rx]=importCanonicalCourse(w).stages.flatMap(st=>st.administrations);
   expect(rx.amounts?.map(t=>[t.quantity.value,t.quantity.unit])).toEqual([[a,undefined]]);
+  expect(rx.method).toBeUndefined();
   expect(rx.schedule?.recurrence).toMatchObject({frequency:n,period:1,periodUnit:"d"});expect(rx.schedule?.code?.coding?.[0]?.code).toBeUndefined();
   expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(total);
   if(n===3)expect(nextDueDoses(w,q)[0]).toBe("2027-01-04T09:13:00+00:00");

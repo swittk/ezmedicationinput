@@ -906,6 +906,16 @@ export function rendersPrescriptionNominal(clause:CanonicalSigClause,mode:Timing
    !clause.administrationTechnique && o?.administrationActionIndex===undefined && !o?.dose?.preparation;
 }
 
+/** A scalar with neither a Method nor a dosage unit needs its stated
+ * multiplication relation: a bare number followed by ordinary frequency
+ * prose could denote a clock, strength, or dimensional measurement. */
+export function nominalDailyFactor(clause:CanonicalSigClause,nominal:boolean){
+ const d=clause.dose,s=scheduleOf(clause);
+ return nominal&&!clause.route&&!clause.site&&d?.value!==undefined&&d.value>0&&!d.unit&&!d.unitIdentity&&!d.range&&!d.comparator&&!d.allocation&&
+   s?.period===1&&s.periodUnit===FhirPeriodUnit.Day&&s.frequency!==undefined&&s.frequency>0&&Number.isInteger(s.frequency)&&!s.frequencyMax&&!s.periodMax&&!s.timingCode&&!s.sourceTimingCoding&&!s.timingText
+   ? s.frequency : undefined;
+}
+
 export function instructionGraphCanStandAlone(
   clause: CanonicalSigClause,
   timingText: string | undefined,
