@@ -9,8 +9,7 @@ import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { timedRepeatFollowUp, type CanonicalMeasure } from "./canonical/course";
 import type { FhirR6PrimitiveElement } from "./types";
 import { WORD_FREQUENCIES } from "./maps";
-import {getUnitCategory} from "./utils/units";
-import {getDoseUnitKind} from "./unit-lexicon";
+import {presentationStrengthCoding,presentationStrengthConnector} from "./presentation-strength";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 
 import type { CourseLanguage } from "./localization";
@@ -1198,12 +1197,11 @@ export function formatNativeCanonicalClause(
     // Imported/edited incompatible wording stays an authored note.
     if(style==="long" && options?.realizationMode!=="roundtrip" && !authoredPrimary &&
        clause.dose && (clause.dose.value!==undefined||clause.dose.range) && !instructionGraphPreparationOwnsDose(clause,options)){
-      const coding=getUnitCategory(clause.dose.unit)==="volume"?productStrength.concentrationCoding:
-        getDoseUnitKind(clause.dose.unit)==="counted_presentation"?productStrength.coding:undefined;
+      const coding=presentationStrengthCoding(clause.dose.unit);
       const qualifiers=coding?clause.additionalInstructions.filter(q=>q.coding?.system===coding.system&&q.coding.code===coding.code):[];
       const instruction=qualifiers.length===1?qualifiers[0]:undefined,source=instruction?.text;
       const prefix=source&&[productStrength.labels.en,productStrength.labels.th].find(x=>source.startsWith(x+" "));
-      const locale=(options?.locale??localization?.locale??"en").split("-")[0],connector=(productStrength.qualifiers as Record<string,string>)[locale];
+      const connector=presentationStrengthConnector(options?.locale??localization?.locale??"en");
       if(instruction&&source&&prefix&&connector&&source.length>prefix.length+1){
         deferredDirections={...deferredDirections,doseQualifier:connector+" "+source.slice(prefix.length+1)};
         clause={...clause,additionalInstructions:clause.additionalInstructions.filter(q=>q!==instruction)};

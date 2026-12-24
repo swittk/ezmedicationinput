@@ -32,9 +32,10 @@ const formulatedUnit=boundedPort<{formUnit:string|null;ocularPermit:boolean},{un
 const active=[is(slot(bareMeasure,"precision"),"point"),is(slot(bareMeasure,"positive"),true),isOneOf(slot(bareMeasure,"dimension"),"mass","biologic-activity")];
 const volume=[is(slot(bareMeasure,"precision"),"point"),is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"dimension"),"volume")];
 function selected(q:LocalNominal,content:Source,liquid:boolean):LocalNominal{
- const text=content.text,labels=productStrength.labels;
- return {...q,...(liquid?{volumeMeasure:true as const}:{}),source:quantityExtent(q.source,content.last,"qualified-product"),productStrength:{
-  attachment:"administration",coding:liquid?productStrength.concentrationCoding:productStrength.coding,text:labels.en+" "+text,
+ const text=content.text,labels=productStrength.labels,coding=liquid?productStrength.concentrationCoding:productStrength.coding;
+ return {...q,...(liquid?{volumeMeasure:true as const}:{}),source:quantityExtent(q.source,content.last,"qualified-product"),
+  argument:{...q.argument,components:[...(q.argument.components??[]),{role:"qualifier",text,coding}]},productStrength:{
+  attachment:"administration",coding,text:labels.en+" "+text,
   i18n:{en:labels.en+" "+text,th:labels.th+" "+text},evidence:[{rule:"product.strength",lexicalCategory:"instruction",spans:[{...content.range,text}]}]}};
 }
 export const presentationStrength:GrammarFamily={lexicalPorts:[connector,slash,multiplier],phraseRules:[

@@ -1,3 +1,4 @@
+import {presentationStrengthCoding,presentationStrengthConnector} from "./presentation-strength";
 import {temporalConditionMarkers} from "./condition-guard-vocabulary";
 import {graphSource,graphBlank,containsGraphSource,type SourceView} from "./graph-source";
 import { trimSemanticText } from "./utils/text";
@@ -1529,6 +1530,9 @@ function unresolvedConditionSource(frame: AdviceFrame, sourceLocale: string): st
  * alone when the coding is unknown or there is no single display. */
 function sourceCoversAction(frame: AdviceFrame, sourceLocale: string): boolean {
   return sourceTextCoversFrameMeaning(frame) &&
+    // A nested formulation is independently editable on the wire. Its old
+    // frame text is not an authenticated copy of the current component.
+    !frame.args.some(arg=>arg.role===AdviceArgumentRole.Amount && arg.components?.some(c=>c.role==="qualifier")) &&
     !frame.args.some(arg => hasRetainedClockOptions(arg) || arg.clockAlternatives?.length &&
       (!normalizedInstructionSurface(frame.sourceText).includes(normalizedInstructionSurface(arg.text)) ||
         !typedClockWordingCovered(arg.clockAlternatives, arg.text, sourceLocale))) &&
@@ -2134,6 +2138,11 @@ function realizeAction(
   const customSite = registeredWording && hasRegisteredAdviceWording(locale, "siteArgument");
   const argumentText = (arg: AdviceArgument, relation = arg.relation): string => {
     const text = translatedArgument(arg, locale, relation);
+    if(frame.polarity===AdvicePolarity.Negate && arg.role===AdviceArgumentRole.Amount && arg.components){
+      const coding=presentationStrengthCoding(arg.quantity?.unit),connector=presentationStrengthConnector(locale);
+      const qualifier=coding&&arg.components.find(c=>c.role==="qualifier"&&c.coding?.system===coding.system&&c.coding.code===coding.code);
+      if(qualifier?.text&&connector)return [text,connector,qualifier.text].join(" ");
+    }
     return customSite && arg.role === AdviceArgumentRole.Site ? advice.siteArgument(text) : text;
   };
   // An administration row can project just an Activity of a fuller selected

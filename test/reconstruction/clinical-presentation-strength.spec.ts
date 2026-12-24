@@ -46,3 +46,38 @@ it("honors an independently edited wire dose and note without converting prior s
    expect(calculateTotalUnits({...query,dosage:w})).toMatchObject({totalUnits:28,unit:"mL"});
  }
 });
+
+it.each([
+ ["Do not take 1 tablet of 500 mg twice daily. Take 1 tablet at noon.","500 mg","product-strength",1],
+ ["Do not take 2 x 500 mg tablets at noon. Take 2 250 mg tablets at noon.","500 mg","product-strength",2],
+ ["Take 1 tablet of 250 mg at noon. Do not take 1 tablet of 500 mg at noon.","500 mg","product-strength",1],
+ ["Do not take 5 mL of 125 mg/5 mL at noon. Take 1 tablet at noon.","125 mg/5 mL","product-concentration",1],
+] as const)("keeps the warning on its own qualified amount across detached labels: %s",(source,strength,code,positive)=>{
+ function check(w:ReturnType<typeof wires>[number]) {
+   const rs=rows(w),acts=rs.flatMap(x=>x.syntax?.instructionGraph?.actions??[]).filter(x=>x.polarity==="negate");
+   const amounts=acts.flatMap(a=>a.args).filter(a=>a.role==="amount");
+   expect(amounts.flatMap(a=>a.components??[])).toContainEqual(expect.objectContaining({role:"qualifier",text:strength,coding:expect.objectContaining({code})}));
+   expect(rs.flatMap(r=>r.amounts??[]).map(a=>a.quantity)).toMatchObject([{value:positive,unit:"tab"}]);
+   expect(nextDueDosesDetailed(w,query).map(v=>v.time.slice(11,16))).toEqual(["12:00","12:00","12:00","12:00"]);
+   expect(calculateTotalUnits({...query,dosage:w})).toMatchObject({totalUnits:2*positive,unit:"tab"});
+ }
+ for(const w of wires(source)){check(w);for(const locale of ["en","th"]){
+   const label=formatSig(w,"long",{locale,realizationMode:"normalized"});expect(label.split(strength)).toHaveLength(2);
+   for(const r of wires(label,locale))check(r);
+ }}
+});
+it("renders the current structured warning qualifier after a detached FHIR edit",()=>{
+ const p=parseSig("Do not take 1 tablet of 500 mg at noon. Take 1 tablet at midnight.");
+ function edit(x:any):number{
+   if(!x||typeof x!=="object")return 0;
+   if(x.extension?.some?.((v:any)=>v.valueCoding?.code==="product-strength")){
+     const text=x.extension.find((v:any)=>v.url==="text");if(text?.valueString==="500 mg"){text.valueString="250 mg";return 1;}
+   }
+   return Object.values(x).reduce<number>((n,v)=>n+edit(v),0);
+ }
+ for(const w of [JSON.parse(JSON.stringify(p.fhir)),JSON.parse(JSON.stringify(p.fhirNext))]){
+   expect(edit(w)).toBeGreaterThan(0);
+   for(const locale of ["en","th"]){const l=formatSig(w,"long",{locale,realizationMode:"normalized"});
+     expect(l).toContain("250 mg");expect(l).not.toContain("500 mg");}
+ }
+});
