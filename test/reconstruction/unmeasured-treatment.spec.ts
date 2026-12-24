@@ -1,17 +1,17 @@
+import {unmeasuredTreatmentCases} from "./stock-authoring-cases";
 import {it,expect} from "vitest";
 import {AdviceArgumentRole,parseSig,formatSig,calculateTotalUnits,importCanonicalCourse,toFhirR5Dosages} from "../../src";
 import {recognize} from "../../src/composition/registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {ParserState} from "../../src/parser-state";import {tokenize} from "../../src/parser";
 const d="2027-01-04T00:00:00Z",env={from:d,orderedAt:d,timeZone:"UTC",durationValue:2,durationUnit:"d" as const};
-function chart(s:string){const tokens=tokenize(s);return recognize.withSourceCertificate({state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]});}
+function chart(s:string){const tokens=tokenize(s);return recognize({state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]});}
 const wires=(s:string,locale?:"en"|"th")=>{const p=parseSig(s,{locale});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhir,p.course)].map(x=>structuredClone(x));};
 function supply(w:ReturnType<typeof wires>[number]){try{return calculateTotalUnits({...env,dosage:w}).totalUnits;}catch(e){return (e as {code:string}).code;}}
-it.each([["Instill into left eye.","1290031003",undefined],["Apply to skin twice daily.","181469002",2],
- ["Apply around wound once daily.","around",1],["If dizzy, apply to skin twice daily.","181469002",2]])(
+it.each(unmeasuredTreatmentCases)(
  "preserves a positively prescribed but unquantified method, anatomical target and its own modifiers: %s",(s,site,freq)=>{
  const ch=chart(s as string),m=ch.best(completedUtterance)!.value.members[0],a=m.selectedAction!;
- expect(ch.sourceCertificate?.supported).toBe(true);expect(m.administration).toBeUndefined();expect(a.method!.actionOwner).toBe(a.frame);
+ expect(m.administration).toBeUndefined();expect(a.method!.actionOwner).toBe(a.frame);
  expect(m.synsem.valence.site!.actionOwner).toBe(a.frame);expect(m.synsem.valence.site!.attachmentClass).toBe("administration");
  expect(m.synsem.valence.instructionOnlyActions?.length??0).toBe(0);
  function check(w:ReturnType<typeof wires>[number],l:string){const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);

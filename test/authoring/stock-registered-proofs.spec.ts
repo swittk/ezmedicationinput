@@ -1,3 +1,4 @@
+import {calendarExceptionLengths,calendarExceptionCase,requiredRelativeLengths,requiredRelativeChain,unmeasuredTreatmentCases} from "../reconstruction/stock-authoring-cases";
 import {expect,it} from "vitest";
 import {checkBoundedGrammar} from "../../src/composition/bounded";
 import {families,inspectConfigured} from "../../src/composition/registry";
@@ -117,4 +118,23 @@ it("certifies the original monthly calendar and maximum on the whole configured 
  const input="Take 1 tablet on days 1 to 5 of every month twice daily, maximum 3 tablets per day.";
  const tokens=tokenize(input,opts),ctx={state:new ParserState(input,tokens),options:opts,tokens,limit:tokens.length,dateSpans:[]};
  expect(prepare(ctx).certificate().supported).toBe(true);
+});
+
+it("certifies each complete closed calendar-exception tape with the original ceiling",()=>{
+ for(const n of calendarExceptionLengths){
+  const {source:text,options}=calendarExceptionCase(n),tokens=tokenize(text,options);
+  const cert=publicSource({state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[],options}).certificate();
+  expect(cert.supported,text).toBe(true);const row=cert.rows.find(r=>r.id==="calendar.time-with-closed-exception");expect(row).toBeTruthy();expect(Number(row?.pairFactor)).toBe(1);
+ }
+});
+it("certifies each complete tape of independent required relative prescriptions",()=>{
+ for(const n of requiredRelativeLengths)expect(publicSource(source(requiredRelativeChain(n)).ctx).certificate().supported).toBe(true);
+});
+it("certifies each actual unmeasured treatment tape without supplying an amount",()=>{
+ for(const [text] of unmeasuredTreatmentCases)expect(publicSource(source(text).ctx).certificate().supported,text).toBe(true);
+});
+it("certifies the finite original selected-dose reference and adjacent antecedent",()=>{
+ const g=defaultCertificate();
+ expect(g.supported).toBe(true);
+ for(const id of ["directive-reference.original-dose-object","directive-reference.adjacent-antecedent","directive-reference.bind-selected-dose"]){const row=g.rows.find(r=>r.id===id)!;expect(row.issues).toEqual([]);expect(Number.isFinite(Number(row.pairFactor))).toBe(true);}
 });

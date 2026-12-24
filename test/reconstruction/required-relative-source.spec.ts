@@ -1,3 +1,4 @@
+import {requiredRelativeLengths,requiredRelativeChain} from "./stock-authoring-cases";
 import {expect,it} from "vitest";
 import {calculateTotalUnits,formatSig,importCanonicalCourse,nextDueDoses,parseSig,toFhirR5Dosages} from "../../src";
 import {recognize} from "../../src/composition/registry";
@@ -48,8 +49,8 @@ it("compares positive, composite, OR and qualified point ancestry, charging actu
  for(const earlier of ["Take 1 tablet now or take 3 tablets at bedtime","Take 1 tablet now daily","Do not take 1 tablet now","Take 1 tablet now when painful"]){
   const s=earlier+" then repeat 2 tablets after 6 hours",tokens=tokenize(s,{}),z=recognize({state:new ParserState(s,tokens),tokens,dateSpans:[],limit:tokens.length});
   expect(z.best(completedUtterance)?.value.links.some(l=>l.repeatedAdministration)).toBeFalsy();}
- let previous=0;for(const n of [1,2,4,8,16]){
-  const t=Array(n).fill("1 tablet now then repeat 2 tablets after 6 hours").join("; "),tokens=tokenize(t,{}),r=recognize.withSourceCertificate({state:new ParserState(t,tokens),tokens,dateSpans:[],limit:tokens.length});
-  expect(r.best(completedUtterance)?.value.members.length).toBe(n*2);expect(r.sourceCertificate!.supported).toBe(true);if(previous)expect(r.metrics.binaryAttempts).toBeLessThanOrEqual(2.5*previous);previous=r.metrics.binaryAttempts;
+ let previous=0;for(const n of requiredRelativeLengths){
+  const t=requiredRelativeChain(n),tokens=tokenize(t,{}),r=recognize({state:new ParserState(t,tokens),tokens,dateSpans:[],limit:tokens.length});
+  expect(r.best(completedUtterance)?.value.members.length).toBe(n*2);if(previous)expect(r.metrics.binaryAttempts).toBeLessThanOrEqual(2.5*previous);previous=r.metrics.binaryAttempts;
  }
 });

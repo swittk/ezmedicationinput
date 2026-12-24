@@ -1,5 +1,6 @@
+import {calendarExceptionLengths,calendarExceptionCase} from "./stock-authoring-cases";
 import {it,expect} from "vitest";
-import {recognize} from "../../src/composition/registry";import {tokenize} from "../../src/parser";import {ParserState} from "../../src/parser-state";import {parseSig,formatSig,calculateTotalUnits,nextDueDoses,importCanonicalCourse,toFhirR5Dosages} from "../../src";
+import {parseSig,formatSig,calculateTotalUnits,nextDueDoses,importCanonicalCourse,toFhirR5Dosages} from "../../src";
 const q={durationValue:7,durationUnit:"d" as const,timeZone:"UTC",from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",limit:7};
 const wires=(p:ReturnType<typeof parseSig>)=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(v=>JSON.parse(JSON.stringify(v)));
 const all=["2027-01-04","2027-01-05","2027-01-06","2027-01-07","2027-01-08","2027-01-09","2027-01-10"];
@@ -17,14 +18,10 @@ it("does not turn an unscheduled exception into daily cadence or a signed dose i
  for(const w of wires(parseSig("Do not take 2 tablets daily except Friday. Take 1 tablet at noon."))){const acts=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);expect(acts.filter(x=>x.amounts?.length).map(x=>x.amounts![0].quantity.value)).toEqual([1]);expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(7);}
 });
 it("bounds an actual course with a separate dose ceiling and a right-closed series of excluded civil dates without a list-length cutoff",()=>{
- const start=Date.UTC(2027,0,5),mk=(i:number)=>new Date(start+86400000*i).toISOString().slice(0,10);
- for(const n of [2,4,8,16,32,64]){const days=Array.from({length:n},(_,i)=>mk(i)),source="Take 1 tablet daily maximum 3 tablets per day except "+days.join(" and ")+".",options={locale:"en"};
- const tk=tokenize(source,options),ctx={state:new ParserState(source,tk),tokens:tk,limit:tk.length,dateSpans:[],options},p=recognize.withSourceCertificate(ctx);
- expect(p.sourceCertificate?.supported).toBe(true);
+ for(const n of calendarExceptionLengths){const {days,source,options}=calendarExceptionCase(n);
  const item=importCanonicalCourse(parseSig(source,options).fhir).stages.flatMap(s=>s.administrations).find(x=>x.amounts?.length);
  expect(item?.excludedDates).toEqual(days);expect(item?.amounts?.[0].quantity.value).toBe(1);
- const row=p.sourceCertificate?.rows.find(r=>r.id==="calendar.time-with-closed-exception");expect(row).toBeTruthy();
- expect(Number(row?.pairFactor)).toBe(1);}
+ }
 });
 it("applies an authored exception only to its own medication and keeps a fully excluded regimen nonexecuting",()=>{
  const a="Take 2 tablets daily except weekends.",b="Take 1 tablet at noon.";for(const s of [a+" "+b,b+" "+a]){

@@ -1,8 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {parseSig,importCanonicalCourse,formatSig,calculateTotalUnits,nextDueDoses,evaluateMedicationCondition,toFhirR5Dosages} from "../../src";
 import type {MedicationCondition} from "../../src/types";
-import {checkBoundedGrammar} from "../../src/composition/bounded";
-import {families} from "../../src/composition/registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {recognize} from "../../src/composition/registry";
 import {ParserState} from "../../src/parser-state";
@@ -48,9 +46,6 @@ it("does not assign a quantified, foreign or physical Object, a negated skip, or
  }
 });
 it("only joins the finite original target and a true adjacent singular antecedent",()=>{
- const g=checkBoundedGrammar({lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)});
- expect(g.supported).toBe(true);
- for(const id of ["directive-reference.original-dose-object","directive-reference.adjacent-antecedent","directive-reference.bind-selected-dose"]){const row=g.rows.find(r=>r.id===id)!;expect(row.issues).toEqual([]);expect(Number.isFinite(Number(row.pairFactor))).toBe(true);}
  let prev=0;
  for(const n of [2,4,8,16,32,64]){const text=Array.from({length:n},(_,i)=>"(take "+(i+1)+" tablets at 08:00; skip this dose if dizzy)").join(" or ")+".",tokens=tokenize(text,{});
  const chart=recognize({state:new ParserState(text,tokens),tokens,limit:tokens.length,dateSpans:[]}),m=chart.best(completedUtterance)!.value.members;

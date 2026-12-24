@@ -19,3 +19,15 @@ export const mixedCare=[
  ] as const;
 export const careLengths=[1,2,4,8,16,32] as const;
 export const careSeries=(n:number)=>Array.from({length:n},()=> "Do not crush and take 1 tablet at noon").join(". ")+".";
+
+export const calendarExceptionLengths=[2,4,8,16,32,64];
+export function calendarExceptionCase(n:number){
+ const start=Date.UTC(2027,0,5),days=Array.from({length:n},(_,i)=>new Date(start+86400000*i).toISOString().slice(0,10));
+ return {days,source:"Take 1 tablet daily maximum 3 tablets per day except "+days.join(" and ")+".",options:{locale:"en"}};
+}
+export const requiredRelativeLengths=[1,2,4,8,16];
+export const requiredRelativeChain=(n:number)=>Array(n).fill("1 tablet now then repeat 2 tablets after 6 hours").join("; ");
+export const unmeasuredTreatmentCases=[
+ ["Instill into left eye.","1290031003",undefined],["Apply to skin twice daily.","181469002",2],
+ ["Apply around wound once daily.","around",1],["If dizzy, apply to skin twice daily.","181469002",2]
+] as const;
