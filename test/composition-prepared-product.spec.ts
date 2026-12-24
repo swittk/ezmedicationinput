@@ -1,11 +1,9 @@
 import {parseSig,importCanonicalCourse,formatSig,toFhirR5Dosages,nextDueDoses,calculateTotalUnits} from "../src";
 import {describe,it,expect} from "vitest";
 import {recognize} from "../src/composition/registry";
-import {lexInput} from "../src/lexer/lex";
-import {annotateLexTokens} from "../src/lexer/meaning";
+import {tokenize} from "../src/parser";
 import {ParserState} from "../src/parser-state";
-import {clauseProjectionDependencies} from "../src/parser";
-import {programPort} from "../src/composition/domain";
+import {completedUtterance} from "../src/composition/grammar/program/completion";
 const e={orderedAt:"2027-01-04T00:00:00Z",from:"2027-01-04T00:00:00Z",timeZone:"UTC",durationValue:2,durationUnit:"d" as const,limit:6};
 function actual(text:string, check:(d:Parameters<typeof nextDueDoses>[0])=>void){
  const p=parseSig(text);expect(p.meta.leftoverText).toBeFalsy();
@@ -74,9 +72,9 @@ describe("typed prepared product",()=>{
    let prior=0;
    for(const n of [2,4,8,16]){
      const input=Array.from({length:n},(_,i)=>"Measure "+(i+1)+" mL then take at noon").join(". ");
-     const rawTokens=lexInput(input),tokens=annotateLexTokens(rawTokens),state=new ParserState(input,tokens);
-     const r=recognize({state,rawTokens,tokens,limit:tokens.length,dateSpans:[],clinicalCache:{},deps:clauseProjectionDependencies(state),project:false});
-     expect(r.best(programPort)?.value.members.map(m=>m.administration?.quantity.value)).toEqual(Array.from({length:n},(_,i)=>i+1));
+     const tokens=tokenize(input),state=new ParserState(input,tokens);
+     const r=recognize({state,tokens,limit:tokens.length});
+     expect(r.best(completedUtterance)?.value.members.map(m=>m.administration?.quantity.value)).toEqual(Array.from({length:n},(_,i)=>i+1));
      if(prior)expect(r.metrics.binaryAttempts).toBeLessThan(3*prior);prior=r.metrics.binaryAttempts;
    }
  });
