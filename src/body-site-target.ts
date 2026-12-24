@@ -3,7 +3,8 @@ import {
   bodySiteSelectionIdentity, doseUnitUsesTargetScope, normalizeAdministrationTargetCount
 } from "./body-site-selection";
 import { BODY_SITE_ATTRIBUTIVE_LATERALITY } from "./hpsg/lexical-classes";
-import { getPrimitiveTranslation } from "./fhir-translations";
+import { getPrimitiveTranslation, getPrimitiveTranslations } from "./fhir-translations";
+import {isLocalizedLabel,localizedValue} from "./localization";
 import { providerRevision } from "./native-callbacks";
 import type { InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { composeBodySiteNominalModifiers, lookupBodySiteDefinition, resolveBodySitePhraseMeaning, type ResolvedBodySitePhrase } from "./body-site-grammar";
@@ -553,6 +554,11 @@ export function resolveBodySiteSpatialTargetText(
       (selectedConcept
         ? getPrimitiveTranslation(relation.targetConcept?._text, locale) : undefined);
     if (translated !== undefined) return translated;
+    const labels=relation.targetCoding?.i18n ?? getPrimitiveTranslations((relation.targetCoding as FhirCoding | undefined)?._display);
+    if (isLocalizedLabel(labels,resolved)) {
+      const nominal=localizedValue(labels,locale);
+      if(nominal!==undefined)return nominal;
+    }
   }
   if (locale && resolved !== undefined && targetText === undefined && conceptText === undefined) {
     const selectedCoding = resolved === relation.targetCoding?.display ? relation.targetCoding

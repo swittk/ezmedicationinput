@@ -345,7 +345,11 @@ function applySiteDefinition(
         }
         return [locale, wholeText];
       })) : suppliedI18n;
-    internal.siteI18n = wholeI18n ?? (internal.siteCoding
+    // This lookup was issued by the actual head, not by its longer
+    // composed locative. A definition for that head can label its Coding
+    // but cannot translate away the separately selected landmark.
+    const headOnly = internal.siteLookupRequest?.headOfSpatialSite && !definition.spatialRelation;
+    internal.siteI18n = headOnly ? undefined : wholeI18n ?? (internal.siteCoding
       ? retainsSelectedSite ? internal.siteI18n : undefined
       : selectedI18n);
   }

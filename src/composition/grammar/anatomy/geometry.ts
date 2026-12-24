@@ -33,7 +33,7 @@ function placed(l:Location,base?:LocalNominal):LocalNominal{
  // A localized head names the head, not the whole located expression.
  const h=base?.site;
  const request=h?.lookupRequest??anatomicalLookup(src,normalizeBodySiteKey(src.text));
- const lookupRequest={...request,spatialRelation:r};
+ const lookupRequest={...request,spatialRelation:r,...(h?{headOfSpatialSite:true as const}:{})};
  const site=h?{...h,lookupRequest,i18n:undefined,coding:h.coding?{...h.coding,i18n:h.coding.i18n??h.i18n}:undefined,spatialRelation:r,range:src.range}:{source:"text" as const,lookupRequest,locationOnly:true as const,spatialRelation:r,range:src.range};
  return {source:src,argument,site};
 }

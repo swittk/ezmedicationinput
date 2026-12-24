@@ -18,6 +18,19 @@ it.each([
  for(const w of wires(s,o)){check(w);for(const locale of ["en","th"]){const text=formatSig(w,"long",{locale,realizationMode:"normalized"});
   if(locale==="en")expect(text).not.toMatch(/[ก-๛]/);for(const v of wires(text,o))check(v);}}
 });
+it("uses both independently licensed clinic labels and does not replay a stale translation after editing the landmark",()=>{
+ const source="Apply 1 g to donor surface on clinic zone at noon.";
+ const p=parseSig(source,custom);
+ for(const original of wires(source,custom)){
+  const label=formatSig(original,"long",{locale:"th",realizationMode:"normalized"});
+  expect(label).toContain("แผ่นผิว");expect(label).toContain("บนเขตผิว");
+ }
+ const rows=structuredClone(p.fhir),place=rows[0].site!.extension!.find(x=>x.extension?.some(e=>e.url==="target"))!;
+ const target=place.extension!.find(e=>e.url==="target")!.valueCodeableConcept!;
+ target.text="new clinic landmark";
+ const result=formatSig(rows,"long",{locale:"th",realizationMode:"normalized"});
+ expect(result).toContain("แผ่นผิว");expect(result).toContain("new clinic landmark");expect(result).not.toContain("เขตผิว");
+});
 it.each(["Apply 1 g to skin on a drug at noon.","Instill 1 drop OD in the left eye at noon."])("neither an unknown Object nor competing cadence falsely locates an independent anatomical site: %s",s=>{
  for(const w of wires(s))for(const t of importCanonicalCourse(w).stages)for(const a of t.administrations)expect(a.siteSpatialRelation).toBeUndefined();
 });

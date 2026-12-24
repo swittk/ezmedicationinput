@@ -1360,6 +1360,9 @@ export interface TextRange {
 }
 
 export interface SiteCodeLookupRequest {
+  /** The lookup names the original anatomical head, not its separately
+   * authored spatial relation and landmark. */
+  headOfSpatialSite?: true;
   /** Grammar-owned modifiers outside the anatomical lookup head. */
   nominalModifiers?: readonly string[];
   /** Original site text preserved for debugging or auditing. */

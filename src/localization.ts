@@ -84,6 +84,14 @@ function localizedRecordEntry<T>(
   return target ? normalizedRecordCompatible(record, target) : undefined;
 }
 
+/** A Coding label may translate the current nominal only if that nominal
+ * is actually one of its own labels, not new independently authored text. */
+export function isLocalizedLabel(i18n:Record<string,string|undefined>|undefined,text:string|undefined):boolean {
+  if(!i18n||!text)return false;
+  for(const locale in i18n)if(i18n[locale]===text)return true;
+  return false;
+}
+
 export function localizedValue(
   i18n: Record<string, string | undefined> | undefined,
   locale: string | undefined

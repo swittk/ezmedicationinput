@@ -19,7 +19,7 @@ import type { CourseLanguage } from "./localization";
 import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "./locales/course/en";
 import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES, hasConflictingThaiTimeUnit } from "./locales/course/th";
 export type { CourseLanguage } from "./localization";
-import { localizedValue, quantityComparatorText } from "./localization";
+import { isLocalizedLabel, localizedValue, quantityComparatorText } from "./localization";
 import {
   timingCodeMatchesRecurrence, timingPreviewCadenceCode,
   timingEventPreviewSchedule, displayedTimingQualifier, frequencyBesideTimingLabel, independentTimingText, doseUnitUsesTargetScope,
@@ -1345,6 +1345,7 @@ function formatSiteThai(
   // of the whole concept can replace independently qualified site text.
   const wholeSite = localizedValue(clause.site?.i18n, wordingLocale);
   const authoredTranslation = wholeSite ?? (!text || text === clause.site?.coding?.display?.trim() ||
+    isLocalizedLabel(clause.site?.coding?.i18n,text) ||
     resolvedSite?.coding?.code && resolvedSite.coding.code === codingCode &&
     codingSystemWithSnomedDefault(resolvedSite.coding) === codingSystemWithSnomedDefault(clause.site?.coding) &&
     !resolvedSite.features.qualifier && !resolvedSite.spatialRelation && !resolvedSite.nominalModifiers?.length
