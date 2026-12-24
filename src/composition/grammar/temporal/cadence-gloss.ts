@@ -37,7 +37,7 @@ export function corroboratedCadence<K extends string>(abbr:Port<F&{kind:K},TimeV
  const reviewLead=boundedPort<{},Source>("time.original-cadence-review-lead",{},declaredLexical(reviewTable,{},lexRead("source"),{source:"occurrence"}));
  const reviewCode=boundedPort<F,TimeValue>("time.reviewed-code",abbreviationFacet);
  const conflict=boundedPort<{},TimeValue>("time.competing-cadence",{}),marked=boundedPort<{},TimeValue>("time.marked-competing-cadence",{});
- return {lexicalPorts:[gloss,reviewLead],phraseRules:[
+ return {reviewLead,lexicalPorts:[gloss,reviewLead],phraseRules:[
   // Two original standard cadence codes may compete on one visit. Keep
   // the first code and the independently stated repeat, never the latter
   // as a conveniently executable replacement for the former.

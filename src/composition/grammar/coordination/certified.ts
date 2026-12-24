@@ -1,3 +1,4 @@
+import {originalReferences,onwardHeading} from "../temporal/phase-reference";
 import {lateralObligation,lateralGroup} from "../anatomy/lateral-obligation";
 import {shareFinalCourse} from "./course-extent";
 import {actionSlots,completedOrdinaryAmount} from "../action/certified-ports";
@@ -55,7 +56,7 @@ const groupMeaning=(_f:Ordinary,l:{value:{local:Local;operator:ControlMarker}},r
 const punctuation=(t:Token,list=false):ControlMarker=>({kind:"boundary",...(list?{listDelimiter:true as const}:{}),sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
 function installedCoordination(options?:ParseOptions):GrammarFamily{
  const heading=requiresComplement(originalHeading(options)),laterality=lateralObligation(options);
- const region=clinicalSourceRegion.withStarts(heading).withStartsAfter(originalSuccessor),beforeForm=clinicalSourceRegion.withEnds(formOnset).suffix,scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
+ const region=clinicalSourceRegion.withStarts(heading).withStartsAfter(originalSuccessor,originalReferences(options).heading,onwardHeading),beforeForm=clinicalSourceRegion.withEnds(formOnset).suffix,scope={fromRegion:region.through},ongoing={fromRegion:region.prefix};
  return {
  lexicalPorts:[heading,pair,firstPair,...laterality.lexicalPorts],
  phraseRules:[...laterality.phraseRules,...originalFormOnsets(options?.locale??"en"),

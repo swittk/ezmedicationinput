@@ -1,4 +1,5 @@
 import type { CompositionMember, CompositionProgram, ControlMarker } from "../../domain";
+import {directlyReferencedCivilStep} from "../temporal/step-meaning";
 import {resolvePreviousPosition} from "../temporal/position-reference";
 import {withClinicalPredicate} from "../directive-scope/eligibility";
 import {AdviceRelation} from "../../../types";
@@ -31,7 +32,8 @@ export function coordinateOperands(left:Local,marker:ControlMarker,right:Local):
   const m=withClinicalPredicate(expr.members[0],g.relation===AdviceRelation.Unless?{kind:"not",condition:p}:p,range);
   expr={...expr,members:[m]};guard=g;
  }
- return {expr:{left:left.expr,marker,right:expr},unitDonor:right.unitDonor,frontedGuard:guard};
+ const sequential=marker.kind==="and"&&"members" in left.expr&&"members" in expr?directlyReferencedCivilStep(left.expr,expr,marker):undefined;
+ return {expr:sequential??{left:left.expr,marker,right:expr},unitDonor:right.unitDonor,frontedGuard:guard};
 }
 interface Path {readonly groupId:string;readonly branchId:string;readonly outer?:Path}
 function withChoice(old:CanonicalChoice|undefined,path:Path):CanonicalChoice {

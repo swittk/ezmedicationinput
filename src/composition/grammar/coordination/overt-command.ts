@@ -1,7 +1,7 @@
 import {boundedPort,deriveUnary,deriveBinary,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import {lexicalMeasuredHead} from "../action/certified-ports";
-import {connectivePort} from "../program/markers";
+import {connectivePort,originalSuccessor} from "../program/markers";
 import {punctuationPort} from "../program/terminal";
 import {clinicalSourceRegion} from "../program/source-region";
 // A selected operator immediately followed by a genuine, medication-licensed
@@ -10,6 +10,12 @@ import {clinicalSourceRegion} from "../program/source-region";
 export const overtNextMedicationPort=boundedPort<{},undefined>("coordinate.overt-next-medication",{});
 export const overtNextMedication=deriveBinary({id:"coordinate.overt-medication-boundary",left:connectivePort,right:lexicalMeasuredHead,out:overtNextMedicationPort,
  rightRequires:[is(slot(lexicalMeasuredHead,"use"),"medication")],assign:{},selectedInputs:"none",realize:()=>undefined});
+// Both a bare original sequence opener and its punctuated spelling delimit
+// the preceding constituent. They neither select a medication nor complete
+// the following clause. Postposed "afterwards" does not open a clause.
+const punctuatedSuccessor=boundedPort<{},undefined>("coordinate.punctuated-sequence-onset",{});
+export const punctuatedSequenceBoundary=deriveBinary({id:"connective.punctuated-sequence-onset",left:punctuationPort,right:originalSuccessor,out:punctuatedSuccessor,
+ leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma","sentence")],assign:{},selectedInputs:"none",realize:()=>undefined});
 // A local directive can finish immediately before another overt finite
 // command. This is an exterior source witness only: a bare predicate cannot
 // complete the following instruction, nor donate its missing arguments.
@@ -25,4 +31,4 @@ const withholding=boundedPort<{},undefined>("directive-reference.exterior-head",
 export const overtWithholdingRules=[deriveUnary({id:"directive-reference.exterior-head",input:lexicalMeasuredHead,out:withholding,requires:[is(slot(lexicalMeasuredHead,"use"),"withholding")],assign:{},selectedInputs:"none",realize:()=>undefined}),
  deriveUnary({id:"directive-reference.unmarked-source",input:withholding,out:withholdingBoundary,assign:{},selectedInputs:"none",realize:()=>undefined}),
  deriveBinary({id:"directive-reference.punctuated-source",left:punctuationPort,right:withholding,out:withholdingBoundary,assign:{},selectedInputs:"none",realize:()=>undefined})];
-export const overtCommandRegion=clinicalSourceRegion.withEnds(overtNextMedicationPort,withholdingBoundary,originalConditionalBoundary);
+export const overtCommandRegion=clinicalSourceRegion.withEnds(overtNextMedicationPort,withholdingBoundary,originalConditionalBoundary,originalSuccessor,punctuatedSuccessor);
