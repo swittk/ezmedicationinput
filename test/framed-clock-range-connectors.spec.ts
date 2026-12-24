@@ -36,22 +36,24 @@ describe("framed clock ranges with explicit range connectors", () => {
     expect(member.schedule?.recurrence?.clockWindow).toBeUndefined();
     expect(member.schedule?.recurrence?.clocks).toBeUndefined();
     expect(member.syntax?.evidence).toContainEqual(expect.objectContaining({
-      rule: "hpsg.lex.schedule.unresolvedClock",
-      spans: [expect.objectContaining({ text: framed })]
+      spans: [expect.objectContaining({ start: source.indexOf(framed), end: source.indexOf(framed) + framed.length, text: framed })]
     }));
+    expect(member.provisionalSchedule?.code?.text).toBe(framed);
+    expect(member.provisionalSchedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(nextDueDoses(parsed.meta.canonical.course!, query)).toEqual([]);
     expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" })
       .toLowerCase()).toContain(framed.toLowerCase());
   });
 
   it("does not copy an absent opening meridiem outside a frame", () => {
-    const parsed = parseSig("Take 1 tablet 8-10 pm.");
+    const framed = "8-10 pm", source = "Take 1 tablet " + framed + ".";
+    const parsed = parseSig(source);
     const member = importCanonicalCourse(parsed.meta.canonical.course!).stages[0].administrations[0];
     expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
     expect(member.schedule?.recurrence?.clockWindow).toBeUndefined();
     expect(member.schedule?.recurrence?.clocks).toBeUndefined();
     expect(member.syntax?.evidence).toContainEqual(expect.objectContaining({
-      rule: "hpsg.lex.schedule.unresolvedClock",
-      spans: [expect.objectContaining({ text: "8-10 pm" })]
+      spans: [expect.objectContaining({ start: source.indexOf(framed), end: source.indexOf(framed) + framed.length, text: framed })]
     }));
   });
 
