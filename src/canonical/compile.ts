@@ -1,4 +1,3 @@
-import {isStandardTimingCoding} from "../timing-coding";
 import { statedProcedurePhaseDuration } from "../instruction-phase-duration";
 import { doseAllocationForTargets } from "../body-site-selection";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "../instruction-action-terminology";
@@ -946,7 +945,7 @@ function scheduleForAdministration(
   const coding = preferredTimingCoding(timing);
   const displayOnly = !coding && timing.code?.text === undefined ? codeLessTimingDisplay(timing) : undefined;
   const literalTimingText = coding ? !isPreviewTimingCoding(coding) : displayOnly !== undefined;
-  schedule.standardTimingCoding = isStandardTimingCoding(coding) ? coding?.code : undefined;
+  schedule.sourceTimingCoding = coding;
   schedule.timingCode = literalTimingText ? undefined : timingCodeMeaning(coding) ?? timing.code?.text;
   schedule.timingText = coding
     ? timing.code?.text ?? (literalTimingText ? coding.display ?? coding.code : undefined)

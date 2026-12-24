@@ -1,3 +1,4 @@
+import {isStandardTimingCoding,SIG_TIMING_SHORTHAND_SYSTEM} from "./timing-coding";
 import {cycleSourceAgreement} from "./canonical/modifier-source";
 import { registeredCadenceArgument } from "./locale-realization";
 import { timingCodeForDailyFrequency, fixedIntervalMinutes, FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
@@ -177,9 +178,10 @@ export function companionMethodWording(
 }
 
 export function alternateDayEvent(
-  schedule: CanonicalScheduleExpr | undefined
+  schedule: CanonicalScheduleExpr | undefined,mode?:TimingSummaryOptions["realizationMode"]
 ): EventTiming | undefined {
   if (
+    mode==="normalized"&&authoredAlternateDayCode(schedule) ||
     schedule?.period !== 2 || schedule.periodUnit !== FhirPeriodUnit.Day ||
     (schedule.periodMax !== undefined && schedule.periodMax !== 2) ||
     schedule.when?.length !== 1 || schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||
@@ -310,14 +312,25 @@ export function normalizedDailyFrequency(s:CanonicalScheduleExpr|undefined,wordi
  if(mode!=="normalized"||!s||s.frequencyWithinDay||s.frequency===undefined||s.frequencyMax!==undefined||s.period!==1||s.periodMax!==undefined||
     s.periodUnit!==FhirPeriodUnit.Day||s.when?.length||s.timeOfDay?.length||s.clockWindow||s.eventWindow||s.offset!==undefined)return wording;
  const code=timingCodeForDailyFrequency(s.frequency);
- if(!code||s.standardTimingCoding!==code)return s.frequency===1&&!s.timingCode?numericOnce:wording;
+ if(!code||!isStandardTimingCoding(s.sourceTimingCoding)||s.sourceTimingCoding?.code!==code)return s.frequency===1&&!s.timingCode?numericOnce:wording;
  if(code==="QD")return codedDaily;
- return registeredCadenceArgument(code,locale)===wording?wording+" ("+code+")":wording;
+ return normalizedCadenceGloss(wording,code,mode,locale);
+}
+
+/** Retain the clock selection key only when its registered gloss agrees. */
+export function normalizedCadenceGloss(wording:string,code:string|undefined,mode:TimingSummaryOptions["realizationMode"],locale:string){
+ return mode==="normalized"&&code&&registeredCadenceArgument(code,locale)===wording?wording+" ("+code+")":wording;
+}
+
+/** Both an unpositioned standard QOD and a locally coded QOD qualified by
+ * a clock retain the original abbreviation; unrelated namespaces do not. */
+function authoredAlternateDayCode(s:CanonicalScheduleExpr|undefined){
+ const c=s?.sourceTimingCoding;return c?.code==="QOD"&&(isStandardTimingCoding(c)||c.system===SIG_TIMING_SHORTHAND_SYSTEM);
 }
 
 /** Select clinical display meaning once; each locale retains its wording. */
 export function frequencyDisplay(
-  schedule: CanonicalScheduleExpr | undefined, uppercaseTimingCode = false
+  schedule: CanonicalScheduleExpr | undefined, uppercaseTimingCode = false, realizationMode?:TimingSummaryOptions["realizationMode"]
 ): FrequencyDisplay | undefined {
   if (hasDailyRecurrenceAcrossClocks(schedule)) return { mode: "daily", countPrefix: "none" };
   const frequency = schedule?.frequency;
@@ -352,9 +365,9 @@ export function frequencyDisplay(
     mode = "treatment-day-count";
   } else if (period === undefined && periodMax !== undefined && periodUnit) {
     mode = "period-maximum";
-  } else if (timingCode?.toUpperCase() === "QOD" && !rangedPeriod &&
+  } else if (timingCode?.toUpperCase() === "QOD" && (realizationMode!=="normalized"||authoredAlternateDayCode(schedule)) && !rangedPeriod &&
       (frequencyMax === undefined || frequencyMax === frequency) && timingCodeMatchesRecurrence(schedule!)) {
-    return { mode: "alternate-days", countPrefix: "none" };
+    return { mode: "alternate-days", countPrefix: "none",timingCode:authoredAlternateDayCode(schedule)?"QOD":undefined };
   } else if (frequency !== undefined && frequencyMax !== undefined &&
       periodUnit === FhirPeriodUnit.Day && (period === undefined || period === 1) && !rangedPeriod) {
     mode = frequency === frequencyMax ? "daily-count" : "daily-range";
@@ -370,7 +383,7 @@ export function frequencyDisplay(
     mode = "period";
     if (periodMax !== undefined && periodMax !== period) rangeEnd = periodMax;
   } else if (periodUnit === FhirPeriodUnit.Day && period !== undefined && (period !== 1 || rangedPeriod)) {
-    mode = countPrefix === "none" && period === 2 && (!periodMax || periodMax === 2)
+    mode = realizationMode!=="normalized" && countPrefix === "none" && period === 2 && (!periodMax || periodMax === 2)
       ? "alternate-days" : "period";
     if (periodMax !== undefined && periodMax !== period) rangeEnd = periodMax;
   } else if ((periodUnit === FhirPeriodUnit.Week || periodUnit === FhirPeriodUnit.Month ||

@@ -11,17 +11,17 @@ import type {Source} from "../action/terms";
 import type {TimeValue} from "./values";
 import {literalSpelling} from "../../lexical-spelling";
 
-const dailyCodes=Object.keys(TIMING_CODE_DAILY_FREQUENCIES).filter(c=>timingCodeForDailyFrequency(TIMING_CODE_DAILY_FREQUENCIES[c])===c);
-const field=oneOf(...dailyCodes,null);
+const glossCodes=Object.keys(TIMING_CODE_DAILY_FREQUENCIES).filter(c=>c==="QOD"||timingCodeForDailyFrequency(TIMING_CODE_DAILY_FREQUENCIES[c])===c);
+const field=oneOf(...glossCodes,null);
 export const abbreviationFacet={glossCode:field};
 type F={readonly glossCode:string|null};
-export const abbreviationCode:ReturnType<typeof lexCase>=lexCase(lexRead("row","descriptor","code"),dailyCodes.map(c=>[c,lexConst(c)] as const),lexConst(null));
+export const abbreviationCode:ReturnType<typeof lexCase>=lexCase(lexRead("row","descriptor","code"),glossCodes.map(c=>[c,lexConst(c)] as const),lexConst(null));
 /** A parenthetical code may annotate its matching registered plain-language
  * gloss. Neither a doubled frequency nor an independent instruction is
  * licensed. Numeric wording without the code remains a numeric recurrence. */
 export function corroboratedCadence<K extends string>(abbr:Port<F&{kind:K},TimeValue>,out:Port<{kind:K},TimeValue>,kind:K,options?:ParseOptions){
  const rows:{code:string;text:string;parts:string[]}[]=[];
- for(const code of dailyCodes){const text=registeredCadenceArgument(code,options?.locale??"en");
+ for(const code of glossCodes){const text=registeredCadenceArgument(code,options?.locale??"en");
    if(text)rows.push({code,text,parts:lexVocabulary(text,options).map(t=>t.lower)});}
  const table=lexicalVocabulary<typeof rows[number],Token>(rows,r=>r.parts,tokenText<Token>("lower"));
  const gloss=boundedPort<F,Source>("time.original-code-gloss",abbreviationFacet,declaredLexical(table,{glossCode:lexRead("row","code")},lexRead("source"),{source:"occurrence",spelling:literalSpelling({text:["text"],mode:"fold-whitespace",caseFold:true})}));

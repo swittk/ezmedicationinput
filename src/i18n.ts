@@ -34,7 +34,7 @@ import {
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  remainingEventCadence, frequencyDisplay, normalizedDailyFrequency, companionMethodWording, currentMethodTranslation, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
+  remainingEventCadence, frequencyDisplay, normalizedCadenceGloss, normalizedDailyFrequency, companionMethodWording, currentMethodTranslation, registeredMethodManner, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "./advice";
 import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, selectedInstructionTranslation, retainedInstructionWording, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -947,8 +947,8 @@ function formatUnitThai(unit: string, _value: number, style: "short" | "long"): 
   return entry ? entry[style] : unit;
 }
 
-function describeAlternateEventCadenceThai(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const event = alternateDayEvent(schedule);
+function describeAlternateEventCadenceThai(schedule: CanonicalScheduleExpr | undefined,mode?:TimingSummaryOptions["realizationMode"]): string | undefined {
+  const event = alternateDayEvent(schedule,mode);
   if (event === EventTiming.Night) return "วันเว้นคืน";
   if (event === EventTiming.Morning) return "เช้าเว้นเช้า";
   return undefined;
@@ -980,7 +980,7 @@ export function stockActionFrequencyText(code: string, locale: "en" | "th"): str
 }
 
 function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage,mode?:TimingSummaryOptions["realizationMode"]): string | undefined {
-  const display = frequencyDisplay(schedule);
+  const display = frequencyDisplay(schedule,false,mode);
   if (!display) return undefined;
   const { frequency, frequencyMax, period, periodMax, periodUnit, rangeEnd } = display;
   const countPrefix = display.countPrefix === "range"
@@ -995,7 +995,7 @@ function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, word
     case "period-maximum":
       return `${countPrefix}ทุกไม่เกิน ${stripTrailingZero(periodMax!)} ${words.timeUnit(periodUnit!, periodMax) ?? periodUnit}`;
     case "treatment-day-count": return `วันละ ${stripTrailingZero(frequency!)} ครั้งในวันที่ใช้ยา ทุก ${stripTrailingZero(period!)} ${words.timeUnit(periodUnit!, period) ?? periodUnit}`;
-    case "alternate-days": return "วันเว้นวัน";
+    case "alternate-days": return normalizedCadenceGloss("วันเว้นวัน",display.timingCode,mode,"th");
     case "period": {
       const interval = rangeEnd !== undefined
         ? `${stripTrailingZero(period!)} ถึง ${stripTrailingZero(rangeEnd)}` : stripTrailingZero(period!);
@@ -2186,7 +2186,7 @@ function formatLongThai(
   const remaining = remainingEventCadence(schedule, instructionPreview?.renderedDoseClocks);
   const standaloneOccurrenceCount = describeStandaloneOccurrenceCountThai(schedule);
   const alternateEventCadence = options?.realizationMode !== "roundtrip"
-    ? describeAlternateEventCadenceThai(schedule)
+    ? describeAlternateEventCadenceThai(schedule,options?.realizationMode)
     : undefined;
   const cadence =
     alternateEventCadence ??

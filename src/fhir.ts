@@ -1,4 +1,3 @@
-import {isStandardTimingCoding} from "./timing-coding";
 import {buildOccurrenceCapExtension,getTimingOccurrenceCap} from "./fhir-occurrence-cap";
 import { FIXED_TIMING_PERIOD_SECONDS } from "./timing-period";
 import { bodySiteCodingTargetCount, doseAllocationForTargets } from "./body-site-selection";
@@ -2941,7 +2940,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       cycleDayConstraint,
       administrationOffsetMinutes,
       timingCode,
-      standardTimingCoding:isStandardTimingCoding(timingCoding)?timingCoding?.code:undefined,
+      sourceTimingCoding:timingCoding,
       timingText,
       timingTextIsLiteral,
       count: repeat?.count,

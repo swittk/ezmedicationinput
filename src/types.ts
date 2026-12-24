@@ -2159,9 +2159,9 @@ export interface CanonicalScheduleExpr {
   /** Elapsed delay from each opportunity in this explicitly retained base schedule. */
   administrationOffsetMinutes?: number;
   timingCode?: string;
-  /** Actual standard Coding used by the display projection. The preview
-   * timingCode alone can also come from text or a translated local code. */
-  standardTimingCoding?: string;
+  /** Selected source identity. The separate preview string may also come
+   * from uncoded text and cannot itself establish the original clock key. */
+  sourceTimingCoding?: Pick<FhirCoding,"system"|"code"|"_system">;
   /** Independent authored Timing.code.text, separate from the cadence code. */
   timingText?: string;
   /** Label selected from an explicit nonstandard Coding, never a cadence abbreviation. */

@@ -34,7 +34,7 @@ import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { matchesCadenceArgument } from "../../locale-realization";
 import { dailyEventCountConflict, signedTimingEventOffset, timingEventHasDirectionalRelation, TIMING_CODE_HOURLY_PERIODS, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, rendersLocatedNominal, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, normalizedDailyFrequency, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, bareMedicationClockWindow, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, rendersLocatedNominal, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, normalizedCadenceGloss, normalizedDailyFrequency, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, singleWeeklyAllowance, singleWeeklyDayChoice, sharesWeeklyPositions, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, bareMedicationClockWindow, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { actionMatchesCanonicalMethod, argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner, siteArgumentCoveredByClause } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -283,8 +283,8 @@ function formatPatientInstructionSentence(text: string | undefined, allowImplici
   return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }
 
-function describeAlternateEventCadenceEnglish(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const event = alternateDayEvent(schedule);
+function describeAlternateEventCadenceEnglish(schedule: CanonicalScheduleExpr | undefined,mode?:TimingSummaryOptions["realizationMode"]): string | undefined {
+  const event = alternateDayEvent(schedule,mode);
   if (event === EventTiming.Night) return "every other night";
   if (event === EventTiming.Morning) return "every other morning";
   return undefined;
@@ -296,7 +296,7 @@ export const EN_FREQUENCY_CODE_TEXT: Readonly<Record<string, string>> = {
 };
 
 function describeFrequency(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage,mode?:TimingSummaryOptions["realizationMode"]): string | undefined {
-  const display = frequencyDisplay(schedule, true);
+  const display = frequencyDisplay(schedule,true,mode);
   if (!display) return undefined;
   const { frequency, frequencyMax, period, periodMax, periodUnit, rangeEnd } = display;
   const countPrefix = display.countPrefix === "range"
@@ -313,7 +313,7 @@ function describeFrequency(schedule: CanonicalScheduleExpr | undefined, words: C
     case "period-maximum":
       return `${countPrefix}every up to ${stripTrailingZero(periodMax!)} ${words.timeUnit(periodUnit!, periodMax) ?? periodUnit}`;
     case "treatment-day-count": return `${countPrefix.trim()} on each treatment day, every ${stripTrailingZero(period!)} ${words.timeUnit(periodUnit!, period) ?? periodUnit}`;
-    case "alternate-days": return "every other day";
+    case "alternate-days": return normalizedCadenceGloss("every other day",display.timingCode,mode,"en");
     case "period": {
       const interval = rangeEnd !== undefined
         ? `${stripTrailingZero(period!)} to ${stripTrailingZero(rangeEnd)}` : stripTrailingZero(period!);
@@ -1435,7 +1435,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const remaining = remainingEventCadence(schedule, instructionPreview.renderedDoseClocks);
     const standaloneOccurrenceCount = describeStandaloneOccurrenceCount(schedule);
     const alternateEventCadence = options?.realizationMode !== "roundtrip"
-      ? describeAlternateEventCadenceEnglish(schedule)
+      ? describeAlternateEventCadenceEnglish(schedule,options?.realizationMode)
       : undefined;
     const cadence =
       alternateEventCadence ??
