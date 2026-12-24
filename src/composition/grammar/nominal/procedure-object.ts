@@ -15,6 +15,7 @@ import {discharge} from "../action/discharge";
 
 type ObjectFacet={operation:boolean;contact:boolean;containerEligible:boolean;nonmedication:boolean};const objectLayout={operation:flag,contact:flag,containerEligible:flag,nonmedication:flag};
 export const knownProcedureObject=boundedPort<ObjectFacet,LocalNominal>("nominal.original-concrete-object",objectLayout);
+export const classifiedObject=boundedPort<ObjectFacet,LocalNominal>("nominal.classified-concrete-object",objectLayout);
 const bare=boundedPort<ObjectFacet,LocalNominal>("nominal.procedure-object",objectLayout);
 export const procedureNoun=boundedPort<ObjectFacet&ObjectProductRole,LocalNominal>("nominal.procedure-object-phrase",{...objectLayout,...objectProductRole});
 const objectFacets=(side:typeof fromLeft)=>({operation:side("operation"),contact:side("contact"),containerEligible:side("containerEligible"),nonmedication:side("nonmedication")});
@@ -45,9 +46,18 @@ export const procedureObjectRules=[
   assign:forwardOpenHead(),selectedInputs:"both",realize:(_f,h,n)=>retainObject(h.value,n.value)}),
  deriveUnary({id:"action.continue-operational-object",input:operationalAction,out:actionSlots,
   assign:{...freshActionSlots(),...occupiedOtherObject},selectedInputs:"left",realize:(_f,h)=>h.value}),
+ deriveUnary({id:"nominal.original-concrete-noun",input:knownProcedureObject,out:classifiedObject,assign:objectFacets(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
+ // A physical holding noun can have an authored descriptive compound. Its
+ // unclassified modifier doesn't create a new material, patient or drug.
+ // The noun's original coding (if any) still belongs to the head only.
+ deriveBinary({id:"nominal.modified-container",left:unclassifiedWords,right:knownProcedureObject,out:classifiedObject,
+  rightRequires:[is(slot(knownProcedureObject,"containerEligible"),true)],assign:objectFacets(fromRight),selectedInputs:"both",realize:(_f,m,n)=>{
+    const source=quantityExtent(m.value,n.value.source.last,"compound-container");
+    return {...n.value,source,argument:{...n.value.argument,text:source.text,span:source.range,i18n:undefined,
+     normalized:source.text,components:[{role:"qualifier" as const,text:m.value.text},{role:"head" as const,text:n.value.argument.text,coding:n.value.argument.coding}]}};}}),
  deriveUnary({id:"nominal.object-reading/"+unclassifiedWords.id,input:unclassifiedWords,out:bare,assign:{operation:literal(false),contact:literal(false),containerEligible:literal(true),nonmedication:literal(true)},selectedInputs:"left",
   realize:(_f,n)=>({source:n.value,argument:{role:R.Object,text:n.value.text,span:n.value.range}})}),
- deriveUnary({id:"nominal.object-reading/"+knownProcedureObject.id,input:knownProcedureObject,out:bare,assign:objectFacets(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"nominal.object-reading/"+knownProcedureObject.id,input:classifiedObject,out:bare,assign:objectFacets(fromLeft),selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"nominal.unmarked-object",input:bare,out:procedureNoun,assign:{...independentObject,...objectFacets(fromLeft)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  // A count selected by an original concrete noun is not a medication amount
  // or a repeat frequency. A physical medication unit is not an unclassified noun.

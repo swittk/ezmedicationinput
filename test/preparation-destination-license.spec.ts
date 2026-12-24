@@ -28,3 +28,15 @@ it("does not turn arbitrary same-code anatomy, an unknown noun or an overridden 
  }
  for(const d of wires("Pour 2 mL into blorza then drink at noon"))check(d,0);
 });
+it("uses the same original qualified container as equipment or a holding place, never as a dose",()=>{
+ for(const d of wires("Rinse the measuring cup with water, then discard the water.")){
+  const observe=(value:any)=>{
+    const rows=importCanonicalCourse(value).stages.flatMap(s=>s.administrations);expect(rows.flatMap(r=>r.amounts??[])).toEqual([]);
+    const g=rows.flatMap(r=>r.syntax?.instructionGraph?[r.syntax.instructionGraph]:[]).find(g=>g.actions.length===2)!;
+    expect(g.actions.map(a=>a.predicate.lemma)).toEqual(["rinse","discard"]);expect(g.actions[0].args.some(a=>a.role==="container"&&a.text.indexOf("measuring cup")>=0)).toBe(true);
+    expect(g.actions[0].args.some(a=>a.role==="substance"&&a.conceptId==="water"&&a.relation==="with")).toBe(true);
+    expect(g.actions[1].args.some(a=>a.role==="substance"&&a.conceptId==="water"&&!a.relation)).toBe(true);
+  };observe(d);for(const locale of ["en","th"] as const)observe(parseSig(formatSig(d,"long",{locale,realizationMode:"normalized"}),{locale}).fhirNext);
+ }
+ for(const d of wires("Pour 2 mL into a measuring cup then drink at noon"))check(d,2);
+});

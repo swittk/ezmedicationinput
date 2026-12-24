@@ -9,7 +9,7 @@ import {listAdviceRelationDefinitions} from "../../../relation-terminology";
 import type {Operator} from "../anatomy/locations";
 import {resolveMedicationInstructionConcept} from "../../../instruction-concept-terminology";
 import {literalSpelling} from "../../lexical-spelling";
-import {knownProcedureObject} from "../nominal/procedure-object";
+import {knownProcedureObject,classifiedObject} from "../nominal/procedure-object";
 import {qualifiedReference,referenceable} from "../nominal/reference";
 import {nominalDeterminer,determined} from "../nominal/determiner";
 import {op} from "../anatomy/locations";
@@ -44,8 +44,8 @@ export function vesselGrammar(o?:ParseOptions):GrammarFamily{
  return {lexicalPorts:[original,transferMarker],phraseRules:[
   deriveUnary({id:"product.locative-destination-marker",input:op,out:destinationMarker,requires:[isOneOf(slot(op,"use"),"interior","exterior")],assign:{},selectedInputs:"left",realize:(_f,g)=>g.value}),
   deriveUnary({id:"product.transfer-destination-marker",input:transferMarker,out:destinationMarker,assign:{},selectedInputs:"left",realize:(_f,g)=>g.value}),
-  deriveUnary({id:"product.vessel-word",input:original,out:holdingNoun,assign:{},selectedInputs:"left",realize:(_f,x)=>x.value}),
-  deriveUnary({id:"product.registered-container",input:knownProcedureObject,out:holdingNoun,requires:[is(slot(knownProcedureObject,"containerEligible"),true)],assign:{},selectedInputs:"left",realize:(_f,x)=>x.value}),
+  deriveUnary({id:"product.vessel-word",input:original,out:knownProcedureObject,assign:{operation:literal(false),contact:literal(false),containerEligible:literal(true),nonmedication:literal(true)},selectedInputs:"left",realize:(_f,x)=>x.value}),
+  deriveUnary({id:"product.registered-container",input:classifiedObject,out:holdingNoun,requires:[is(slot(classifiedObject,"containerEligible"),true)],assign:{},selectedInputs:"left",realize:(_f,x)=>x.value}),
   deriveUnary({id:"product.bare-receptacle",input:holdingNoun,out:noun,assign:{committed:literal(false)},selectedInputs:"left",realize:(_f,x)=>x.value}),
   deriveBinary({id:"product.determined-receptacle",left:nominalDeterminer,right:holdingNoun,out:noun,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{committed:literal(false)},selectedInputs:"both",realize:(_f,d,x)=>{const n=determined(d.value,x.value);return {...n,argument:{...n.argument,text:n.source.text,span:n.source.range}};}}),
   deriveUnary({id:"product.referenceable-receptacle",input:holdingNoun,out:referenceable,assign:{kind:literal("receptacle")},selectedInputs:"left",realize:(_f,x)=>x.value}),
