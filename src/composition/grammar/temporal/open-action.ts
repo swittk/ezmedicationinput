@@ -18,7 +18,7 @@ export const openActionTimeRules:readonly RegisteredRule[]=[
  // A right complement closed the first Time constituent but not the owner's
  // orthogonal temporal roles. Each later operand must be admitted by the
  // same physical disjoint-slot relation, never inferred from chosen payloads.
- deriveBinary({id:"time.refine-exposed-owner",left:actionSlots,right:standingTime,out:actionSlots,
+ deriveBinary({id:"time.refine-exposed-owner",left:actionSlots,right:openPostposedTime,out:actionSlots,
   leftRequires:[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedTime"),true),is(slot(actionSlots,"temporalFringe"),true)],
   compatibleOperandsOf:independentTimeSlots,assign:{...forwardSlots(fromLeft),...roleEquations(k=>k==="immediate"?literal(false):finiteMeet(k,k,true,false)),singularImmediate:literal(false),temporalFringe:literal(false),selectedTime:literal(true)},
   selectedInputs:"both",realize:(_f,a,t)=>bind(a.value,selectedUnion(a.value.standingTime!,t.value))}),
