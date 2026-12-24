@@ -53,6 +53,11 @@ export function declaredLexical<V extends Vocabulary,I extends object,S extends 
  reads.set(reader,{assignments,steps:3+assignments.reduce((n,a)=>n+a[1].cost,0)+(pref?.cost??0)+(where?.cost??0),selected:callback?"deferred":"projected"});
  return mappedLexical(v,reader,{source:physical?.source??"match",spelling:physical?.spelling});
 }
+/** Registration-authenticated local work: opaque callbacks never become chart
+ * boundaries merely because the source happens to have a short spelling. */
+export function declaredSourceWork(p:object):boolean{
+ const d=lexicalDeclaration(p);return !!(d&&sourceWork(d.v)&&reads.has(d.read)&&!d.physical.accept);
+}
 const seenColumns=new WeakMap<object,Map<string,ReadonlySet<Literal>|null>>();
 /** Only a direct scalar projection of the immutable table row has this closed
  * codomain. Token/occurrence projections and supplied mappers remain open. */

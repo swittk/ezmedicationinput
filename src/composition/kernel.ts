@@ -376,7 +376,7 @@ export function compileGrammar(grammar: Grammar, mode:"authoring"|"runtime"="aut
       const partition=localStarts.get(e.port);if(partition)partition[e.end]=e.end;
     }
     for(const ends of localStarts.values())for(let i=1;i<ends.length;i++)if(!ends[i])ends[i]=ends[i-1];
-    let inRegion=compileRegions(regions,localStarts,covered,tokenCount,hardEvidence,suffixes);
+    let inRegion=compileRegions(regions,localStarts,covered,tokenCount,hardEvidence,suffixes,hints);
     // Sweep once per actually present delimiter type. At a typed boundary,
     // only the innermost active opening/closing limit can be crossed first.
     for(const [p,intervals] of covered){

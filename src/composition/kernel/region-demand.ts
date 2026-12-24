@@ -12,7 +12,10 @@ export function originalEndDeductions(rules:readonly RegisteredRule[],ends:Set<P
    part.add(r);if(r.kind==="binary"){visit(r.left);visit(r.right);}else{visit(r.input);if(r.kind==="observe")visit(r.evidence);}}
   stack.delete(p);done.add(p);
  }
- for(const p of ends){if(!by.has(p))throw TypeError("Exterior demand has no original derivation: "+p.id);visit(p);}
+ for(const p of ends){
+   if(!lexical.has(p)&&!by.has(p))throw TypeError("Exterior demand has no original derivation: "+p.id);
+   visit(p); // Including every derived arm of a mixed original port.
+ }
  // A necessary, not sufficient, reachability test. No lexical spelling,
  // active feature or geometry is duplicated here. A port can legitimately
  // have lexical AND derived sources, and every binary needs both operands.
@@ -20,7 +23,11 @@ export function originalEndDeductions(rules:readonly RegisteredRule[],ends:Set<P
   const memo=new Map<P,boolean>();function sourced(p:P):boolean{if(lexical.has(p)&&seeded.has(p))return true;
    if(memo.has(p))return memo.get(p)!;const hit=(by.get(p)??[]).some(r=>r.kind==="binary"?sourced(r.left)&&sourced(r.right):
     sourced(r.input)&&(r.kind!=="observe"||sourced(r.evidence)));memo.set(p,hit);return hit;}
-  for(const p of ends)if(sourced(p))return true;return false;
+  // Physical entries were already offered before the chart. Only an
+  // actual reachable *derived* reading needs a preliminary deduction phase.
+  for(const p of ends)if((by.get(p)??[]).some(r=>r.kind==="binary"?sourced(r.left)&&sourced(r.right):
+   sourced(r.input)&&(r.kind!=="observe"||sourced(r.evidence))))return true;
+  return false;
  }
  return {part,ports:new Set([...part].map(r=>r.out)),possible};
 }

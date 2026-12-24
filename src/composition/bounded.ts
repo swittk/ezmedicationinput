@@ -15,7 +15,7 @@ import { binary, unary, field, factoredPort, compileGrammar, type Port, type Gra
 import { oneOf,original,tokenOccurrence,observedScalar,shapes,setShape,type LexicalExtent,type Layout,type Literal,type Domain } from "./shape";
 import {genuineRegion} from "./region";
 import {capacities,type BoundExpression,type Capacity} from "./cardinality";
-import {catalogColumn,checkLexicalWork,requireLexicalWork} from "./lexical-equations";
+import {catalogColumn,checkLexicalWork,requireLexicalWork,declaredSourceWork} from "./lexical-equations";
 export {checkLexicalWork,requireLexicalWork,declaredLexical,lexRead,lexCase,lexConst} from "./lexical-equations";
 import { bindLexicalMapping } from "./lexical-reading";
 export { mappedLexical,readMatched,hasLexicalMapping } from "./lexical-reading";
@@ -788,7 +788,15 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  let badEnd:string|undefined;const endInputs=new Set<P>();
  for(const r of g.phraseRules)if(r.fromRegion?.mode==="suffix")for(const p of r.fromRegion.region.ends)endInputs.add(p);
  try{originalEndDeductions(g.phraseRules,endInputs,lex);for(const p of endInputs){const w=width(p,empty);
-  if(lex.has(p)||w===null||!shapes.has(p))throw TypeError("Exterior site needs a derived finite source neighborhood");}}
+  if(w===null||!shapes.has(p))throw TypeError("Exterior site needs a finite original source neighborhood: "+p.id);
+  if(lex.has(p)){
+   const v=shapes.get(p)?.lexical;
+   // Only a physical positive terminal with bounded recognition, projection
+   // and incidence can nominate an end. Every derived alternative of a
+   // mixed port must independently have a genuine original-source ancestry.
+   if(!isVocabulary(v)||!declaredSourceWork(p)||v.maxWidth===null||v.perStart===null||v.perEnd===null||!solelyOriginal(p,empty))
+    throw TypeError("Exterior lexical site needs an authenticated bounded original source: "+p.id);
+  }}}
  catch(e){badEnd=String(e);}
  let invalidSeries:string|undefined;try{pairedStrata(g.phraseRules);}catch(e){invalidSeries=String(e);}
  const rows=g.phraseRules.map(r=>{const issues:string[]=[],row:Row={id:r.id,issues};
