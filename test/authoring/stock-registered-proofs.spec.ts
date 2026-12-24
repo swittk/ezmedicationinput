@@ -1,3 +1,4 @@
+import {cycleSource} from "../reconstruction/stock-authoring-cases";
 import {calendarExceptionLengths,calendarExceptionCase,requiredRelativeLengths,requiredRelativeChain,unmeasuredTreatmentCases} from "../reconstruction/stock-authoring-cases";
 import {expect,it} from "vitest";
 import {checkBoundedGrammar} from "../../src/composition/bounded";
@@ -151,3 +152,12 @@ it("derives its seam width, original demand and per-start posting bounds from ea
   const report=defaultCertificate(),ss=report.rows.filter(x=>x.id.startsWith("time.paired-series/"));expect(report.supported).toBe(true);expect(ss).toHaveLength(4);
   for(const r of ss){expect(r.series?.demandsPerStart).toBe(1);expect(r.series?.demandsPerEnd).toBe(1);expect(Number(r.series?.stemWidth)).toBeGreaterThan(0);expect(Number(r.series?.stemPerStart)).toBeGreaterThan(0);expect(Number(r.series?.linkPerStart)).toBeGreaterThan(0);}
  });
+
+it("certifies source incidence for the actual course receiver and both original slots in the replay argument",()=>{
+ const original=prepare(source(cycleSource).ctx);
+ expect(original.certificate().supported).toBe(true);expect(original.chart([completedUtterance]).best(completedUtterance)).toBeDefined();
+});
+it("certifies the original scalar same-method receiving relation",()=>{
+ const cert=defaultCertificate(),binding=cert.rows.find(r=>r.id==="directive-reference.same-licensed-method")!;
+ expect(cert.supported).toBe(true);expect(binding.issues).toEqual([]);expect(Number.isFinite(Number(binding.pairFactor))).toBe(true);
+});

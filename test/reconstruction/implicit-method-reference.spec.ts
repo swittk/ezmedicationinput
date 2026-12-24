@@ -1,7 +1,6 @@
 import {it,expect} from "vitest";
 import {parseSig,formatSig,importCanonicalCourse,calculateTotalUnits,toFhirR5Dosages} from "../../src";
-import {families,recognize} from "../../src/composition/registry";
-import {checkBoundedGrammar} from "../../src/composition/bounded";
+import {recognize} from "../../src/composition/runtime-registry";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {ParserState} from "../../src/parser-state";
 import {tokenize} from "../../src/parser";
@@ -26,9 +25,6 @@ it("refuses a different administration method, a physical procedure, explicit ot
  }
 });
 it("admits the measured and signed Method through original scalar equality, with bounded growth under repeated distinct pairs",()=>{
- const cert=checkBoundedGrammar({lexicalPorts:families.flatMap(f=>f.lexicalPorts),phraseRules:families.flatMap(f=>f.phraseRules)});
- const binding=cert.rows.find(r=>r.id==="directive-reference.same-licensed-method")!;
- expect(cert.supported).toBe(true);expect(binding.issues).toEqual([]);expect(Number.isFinite(Number(binding.pairFactor))).toBe(true);
  let moves=0,delta=0;
  for(const n of [2,4,8,16,32]){
   const s=Array.from({length:n},(_,i)=>"Take "+(i+1)+" tablets at 08:00. Do not take if dizzy").join(". ")+".";

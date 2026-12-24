@@ -1,6 +1,7 @@
 import {expect,it} from "vitest";
 import {calculateTotalUnits,formatSig,importCanonicalCourse,nextDueDoses,parseSig,toFhirR5Dosages} from "../../src";
-import {recognize,install,families} from "../../src/composition/registry";
+import {recognize} from "../../src/composition/runtime-registry";
+import {chartFor} from "./original-runtime-chart";
 import {positiveLocalTerm,completedUtterance} from "../../src/composition/grammar/program/completion";
 import {tokenize} from "../../src/parser";
 import {ParserState} from "../../src/parser-state";
@@ -47,7 +48,7 @@ it("keeps an independent regimen on its own track whether it precedes or follows
  ] as const){const p=parseSig(s);expect(p.meta.leftoverText).toBeFalsy();for(const w of wires(p))expect(calculateTotalUnits({...env,dosage:w}).totalUnits).toBe(total);}
 });
 it("requires a genuinely closed positive medical participant rather than a clock, signed head or care step",()=>{
- const chart=install(families,[positiveLocalTerm]);
+ const chart=chartFor([positiveLocalTerm]);
  for(const s of ["Wash hands","Do not take 3 tablets","at 08:00","3 tablets","unknown instruction"])
   expect(chart(ctx(s)).best(positiveLocalTerm)).toBeUndefined();
  expect(chart(ctx("Take 1 tablet daily for 2 days")).best(positiveLocalTerm)).toBeDefined();

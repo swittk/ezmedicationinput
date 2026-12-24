@@ -31,3 +31,5 @@ export const unmeasuredTreatmentCases=[
  ["Instill into left eye.","1290031003",undefined],["Apply to skin twice daily.","181469002",2],
  ["Apply around wound once daily.","around",1],["If dizzy, apply to skin twice daily.","181469002",2]
 ] as const;
+
+export const cycleSource='Take 1 tablet at noon for 2 days then stop for 3 days repeat for 2 cycles';

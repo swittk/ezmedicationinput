@@ -1,6 +1,6 @@
 import {expect,it} from "vitest";
 import {calculateTotalUnits,formatSig,importCanonicalCourse,nextDueDoses,parseSig,toFhirR5Dosages} from "../../src";
-import {install,families} from "../../src/composition/registry";
+import {chartFor} from "./original-runtime-chart";
 import {completedUtterance,courseBody} from "../../src/composition/grammar/program/completion";
 import {phaseReferenceGrammar} from "../../src/composition/grammar/temporal/phase-reference";
 import {requireLexicalWork} from "../../src/composition/bounded";
@@ -10,7 +10,7 @@ const env={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone
 const day=(d:number,h:number)=>Date.UTC(2027,0,d,h);
 const range=(start:number,to:number,h:number)=>Array.from({length:to-start},(_,i)=>day(start+i,h));
 const week=(times:string[])=>times.map(Date.parse).filter(t=>t<day(11,0));
-const chart=install(families,[courseBody,completedUtterance]);function read(s:string){const tokens=tokenize(s,{});return chart({state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]});}
+const chart=chartFor([courseBody,completedUtterance]);function read(s:string){const tokens=tokenize(s,{});return chart({state:new ParserState(s,tokens),tokens,limit:tokens.length,dateSpans:[]});}
 function wires(p:ReturnType<typeof parseSig>){return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(w=>JSON.parse(JSON.stringify(w)));}
 it.each([["the end of the previous phase",16,4,"previous-phase-end"],["the day after the previous phase",14,5,"previous-phase-next-day"]] as const)("the original %s scope retains actual completion vs next-day on all wires and fresh EN/TH", (label,total,first,anchor)=>{
  const text="treatment start: Take 1 tablet every 8 hours for 2 doses. "+label+": Take 2 tablets at noon.";
