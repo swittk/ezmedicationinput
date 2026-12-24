@@ -16,6 +16,7 @@ import type { HpsgInstructionConditionDaughter } from "../../../hpsg/signature";
 import { medicationConditionAtomLexeme } from "../../../medication-condition";
 import { selectedSymptomDefinition, normalizeSymptomKey, symptomVocabularySurfaces, symptomClauseSurfaces } from "../../../symptom-terminology";
 import {coordinatedPredicates} from "../finding/coordination";
+import {alternativeLead} from "./alternative-source";
 import {registeredGuardHeads,selectedConsequent} from "./guard-source";
 
 import {lexInput as lexVocabulary} from "#stock/spellings";
@@ -34,7 +35,7 @@ export const guardPort=boundedPort<GuardFacet,HpsgInstructionConditionDaughter>(
 /** The live result contains only a finite relation/state class and the
  * authenticated original predicate occurrence. Code, wording, span and
  * observation payload can be recovered only from the selected daughters. */
-function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<LexicalFindingFacet,Finding>>) {
+function registeredConditionRules(conditionLeadPort:ReturnType<typeof registeredGuardHeads>["conditionLeadPort"],findingPort:ReturnType<typeof boundedPort<LexicalFindingFacet,Finding>>,alt:ReturnType<typeof alternativeLead>) {
  const unsupported=boundedPort<{relation:LeadFacet["relation"];finite:boolean},OriginalResidual>("directive-scope.unassessed-condition",{relation,finite:oneOf(false,true)});
  return [
   // The same overt governor can mark the exterior of a preceding local
@@ -66,7 +67,7 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
      return {...v,range,argument:{...v.argument,span:range,text},state:v.state&&{...v.state,text}};}}),
   deriveUnary({id:"finding.state-proposition",input:predicatedFinding,out:clinicalPredicate,assign:{variable:literal(false),known:fromLeft("known")},selectedInputs:"left",
     realize:(_f,n)=>findingPredicate(n.value)}),
-  ...coordinatedPredicates(conditionLeadPort,guardPort,selectedConsequent)
+  ...coordinatedPredicates(conditionLeadPort,guardPort,selectedConsequent,alt)
 
 ];}
 type CatalogOptions=Pick<ParseOptions,"symptomMap"|"prnReasonMap"|"locale">;
@@ -116,9 +117,9 @@ export function registeredConditionVocabulary(catalog?:CatalogOptions) {
       return {argument,range,origin:evidence,observationKey:match.row.supplied?state?.name:definition.text?.toLowerCase()??state?.name,lemma:definition.text?.toLowerCase()??definition.coding?.display?.toLowerCase(),input:evidence.input,normalized:match.row.surface,state:state&&{...state,text,...(wording?{wording}:{}),
         ...(definition.coding?.system && definition.coding.code?{finding:{...definition.coding,system:definition.coding.system,code:definition.coding.code}}:{})}};
     }},{source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
-  const finite=finiteFindingGrammar(language,catalog?.locale??"en");
+  const alt=alternativeLead(catalog),finite=finiteFindingGrammar(language,catalog?.locale??"en");
   const m=measuredPredicates(language,catalog?.locale??"en",findingPort);
-  return {statePorts:[...finite.lexicalPorts,...m.lexicalPorts],conditionRules:[...m.phraseRules,...finite.phraseRules,...consequentRules,...registeredConditionRules(conditionLeadPort,findingPort)],findingPort,vocabulary,conditionLeadPort,consequentPort};
+  return {alt,statePorts:[...finite.lexicalPorts,...m.lexicalPorts],conditionRules:[...m.phraseRules,...finite.phraseRules,...consequentRules,...registeredConditionRules(conditionLeadPort,findingPort,alt)],findingPort,vocabulary,conditionLeadPort,consequentPort};
 }
 export const stockConditionVocabulary=registeredConditionVocabulary();
 export const {conditionRules,findingPort,conditionLeadPort,consequentPort}=stockConditionVocabulary;

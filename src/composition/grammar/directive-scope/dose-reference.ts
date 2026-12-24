@@ -58,6 +58,7 @@ const selectedDays=boundedPort<{},TimeValue>("directive-reference.original-weekd
 const priorVisit=boundedPort<{},SignedAction>("directive-reference.prior-visit-selector",{});
 const subset=boundedPort<{},CompositionMember>("directive-reference.authored-selector",{});
 const target=boundedPort<{},CompositionMember>("directive-reference.actual-dose-object",{});
+const implicit=boundedPort<{},CompositionMember>("directive-reference.implicit-dosing-object",{});
 const completedReference=boundedPort<{},{readonly member:CompositionMember&{readonly governingGuard:HpsgInstructionConditionDaughter};readonly selective:boolean}>("directive-reference.in-scope-selector",{});
 const pending=boundedPort<{plural:boolean},SharedPrescription>("directive-reference.single-antecedent",{plural:flag});
 const priorCalendar=boundedPort<{},SignedAction>("directive-reference.complete-initial-calendar",{});
@@ -158,7 +159,12 @@ export function doseReferenceRules(){return [overtInstructionBoundary,...doseSlo
    requires:[is(slot(selectedWithholdingTarget,"extent"),extent)],assign:{},selectedInputs:"left",realize:(_f,s)=>instructionMember([s.value],s.value.frame.span,[s.value.frame])})),
  offerNonadministeringMember(target,true),offerNonadministeringMember(subset,true),
  offerNonadministeringMember(qualified,true,[isOneOf(slot(qualified,"role"),"dose-reference","subset-reference")]),...nonadministeringBlocks,
- scopeHolder(target,"dose-reference"),scopeHolder(subset,"subset-reference"),
+ // The original physical Hold carries only a licensed possible dose target.
+ // Its unfilled NP remains open until the opposite branch receives the exact
+ // earlier governed medication, never a general standalone instruction.
+ deriveUnary({id:"directive-reference.unfilled-dose-object",input:nounTarget,out:implicit,requires:[is(slot(nounTarget,"complete"),false)],
+  assign:{},selectedInputs:"left",realize:(_f,s)=>instructionMember([s.value],s.value.frame.span,[s.value.frame])}),
+ scopeHolder(implicit,"implicit-dose-reference"),scopeHolder(target,"dose-reference"),scopeHolder(subset,"subset-reference"),
  // An open measured/positioned reference (including an arbitrary-length
  // original Amount) closes at its genuine sentence or enclosure end.
  ...(["dose-reference","subset-reference"] as const).map(role=>deriveUnary({id:"directive-reference.complete/"+role,input:qualified,out:completedReference,

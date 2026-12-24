@@ -1,3 +1,4 @@
+import type {Source} from "../action/terms";
 import {markedPostposedCondition} from "../finding/coordination";
 import {coordinatedConsequents} from "./coordinated-consequent";
 import {offerInstruction} from "../procedure/certified-sequence";
@@ -16,9 +17,11 @@ import {clinicalSourceRegion as region} from "../program/source-region";
 import {punctuationPort} from "../program/terminal";
 
 type Member=CompositionMember;
-type Role="medication"|"instruction"|"unmeasured-treatment"|"dose-reference"|"subset-reference";
+export type ScopeRole="medication"|"instruction"|"unmeasured-treatment"|"dose-reference"|"subset-reference"|"implicit-dose-reference";
+type Role=ScopeRole;
 type Facet={role:Role};
-const roleDomain=oneOf("medication","instruction","unmeasured-treatment","dose-reference","subset-reference");
+const completeRoles=["medication","instruction","unmeasured-treatment","dose-reference","subset-reference"] as const;
+const roleDomain=oneOf(...completeRoles,"implicit-dose-reference");
 const subject=boundedPort<Facet,Member>("directive-scope.eligible-owner",{role:roleDomain}),
  scopedSubject=boundedPort<Facet,Member>("directive-scope.consequent",{role:roleDomain}),
  frontableSubject=boundedPort<Facet,Member>("directive-scope.preposable-consequent",{role:roleDomain});
@@ -46,13 +49,13 @@ const qualifiedAdvice=boundedPort<{},CompositionMember>("directive-scope.context
 export function guardAttachments<I extends object,O extends object,A,B>(subject:Port<I,A>,out:Port<O,B>,
  project:(side:typeof fromLeft,preposed:boolean)=>{readonly [K in keyof Required<O>]:ReturnType<typeof fromLeft>},
  apply:(f:O,v:A,g:HpsgInstructionConditionDaughter)=>B,id:string,clinical=true,eligible?:MemberRequirements<I>,frontable:Port<I,A>=subject) {return [
- deriveBinary({id:id+".fronted",left:lead,right:frontable,out,leftRequires:[is(slot(lead,"clinical"),clinical)],rightRequires:eligible,
+ deriveBinary({id:id+".fronted",left:lead,right:frontable,out,leftRequires:[is(slot(lead,"clinical"),clinical)],rightRequires:frontable===subject?eligible:undefined,
    assign:project(fromRight,true),selectedInputs:"both",realize:(f,g,m)=>apply(f,m.value,g.value)}),
  deriveBinary({id:id+".postposed",left:subject,right:receivableGuard,out,leftRequires:eligible,rightRequires:[is(slot(receivableGuard,"clinical"),clinical)],
    assign:project(fromLeft,false),selectedInputs:"both",realize:(f,m,g)=>apply(f,m.value,g.value)})
 ];}
-export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRange}>,alternative:Port<{},TextRange>)=>[
- ...oppositeRules(alternative),
+export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRange}>,alternative:Port<{},Source>)=>[
+ ...oppositeRules(alternative,consequentPort),
  // A complete marked antecedent can be separated from its still-missing
  // consequent by a comma or sentence stop. No opaque fragment is eligible.
  // That antecedent may optionally be followed by
@@ -79,11 +82,11 @@ export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRa
  // A postposed clinical adjunct did not fill the preposed valence. The
  // selected positive administration and its first condition remain intact.
  // Once the fronted scope closes, it cannot reopen this same receiving port.
- deriveUnary({id:"directive-scope.open-fronted-valence",input:scopedSubject,out:frontableSubject,assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveUnary({id:"directive-scope.open-fronted-valence",input:scopedSubject,out:frontableSubject,requires:[isOneOf(slot(scopedSubject,"role"),...completeRoles)],assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveUnary({id:"directive-scope.postposed-opens-front",input:qualified,out:frontableSubject,
    requires:[is(slot(qualified,"preposed"),false),is(slot(qualified,"role"),"medication")],
    assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,n)=>n.value}),
- ...guardAttachments(scopedSubject,qualified,(side,preposed)=>({role:side("role"),preposed:literal(preposed)}),(f,m,g)=>realizeScope(m,g,f.role,f.preposed),"directive-scope",true,undefined,frontableSubject),
+ ...guardAttachments(scopedSubject,qualified,(side,preposed)=>({role:side("role"),preposed:literal(preposed)}),(f,m,g)=>realizeScope(m,g,f.role,f.preposed),"directive-scope",true,[isOneOf(slot(scopedSubject,"role"),...completeRoles)],frontableSubject),
  // An authored contextual predicate (e.g. "if affected") can scope a
  // genuine instruction. No diagnosis, medication eligibility or opposite
  // ELSE branch may be produced by that non-evaluable observation.
@@ -99,19 +102,34 @@ export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRa
 /** An explicit alternative is a reference to the original *adjacent* governed
  * condition, not an independent medicine or an invitation to reuse an earlier
  * condition across another action. No marker means no complement. */
-function oppositeRules(lexical:Port<{},TextRange>){
- const previous=boundedPort<{},Governed>("directive-scope.else-antecedent",{});
- const branch=boundedPort<{}, {recipient:Member;marker:TextRange}>("directive-scope.alternative-consequent",{});
+function oppositeRules(lexical:Port<{},Source>,consequent:Port<{}, {readonly range:TextRange}>){
+ const ready=boundedPort<{overt:boolean},Source>("directive-scope.else-introduction",{overt:truth});
+ const previous=boundedPort<Facet,Governed>("directive-scope.else-antecedent",{role:roleDomain});
+ const branch=boundedPort<Facet, {recipient:Member;role:Role;cue:Source}>("directive-scope.alternative-consequent",{role:roleDomain});
+ // The anaphoric medication in bare “otherwise hold” is the prior governed
+ // prescription itself. Unrelated advice cannot donate a drug. A complete
+ // independent care or medication consequent needs no dose reference.
+ const pairs: Array<readonly [Role,Role]>=[];
+ for(const prior of ["instruction","medication","unmeasured-treatment"] as const){
+  for(const next of ["instruction","medication","unmeasured-treatment"] as const)pairs.push([prior,next]);
+  if(prior==="medication")pairs.push([prior,"dose-reference"],[prior,"implicit-dose-reference"]);
+ }
  return [
-  deriveUnary({id:"directive-scope.else-bare",input:qualified,out:previous,requires:[isOneOf(slot(qualified,"role"),"medication","instruction","unmeasured-treatment")],assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
-  deriveBinary({id:"directive-scope.else-delimited",left:qualified,right:punctuationPort,out:previous,leftRequires:[isOneOf(slot(qualified,"role"),"medication","instruction","unmeasured-treatment")],assign:{},selectedInputs:"left",realize:(_f,a,_p)=>a.value}),
-  deriveBinary({id:"directive-scope.else-reference",left:lexical,right:subject,out:branch,
-    fromRegion:region.suffix,rightRequires:[is(slot(subject,"role"),"medication")],assign:{},selectedInputs:"both",
-    realize:(_f,m,r)=>({recipient:r.value,marker:m.value})}),
-  deriveBinary({id:"directive-scope.opposite-consequent",left:previous,right:branch,out:completeCourse,
+  deriveUnary({id:"directive-scope.original-alternative",input:lexical,out:ready,assign:{overt:literal(false)},selectedInputs:"left",realize:(_f,c)=>c.value}),
+  deriveBinary({id:"directive-scope.delimited-alternative",left:lexical,right:punctuationPort,out:ready,rightRequires:[is(slot(punctuationPort,"kind"),"comma")],assign:{overt:literal(false)},selectedInputs:"both",realize:(_f,c,p)=>{
+   const source=c.value,range={start:source.range.start,end:p.value.sourceEnd};return {...source,last:p.value,range,text:source.input.slice(range.start,range.end)};}}),
+  deriveBinary({id:"directive-scope.introduced-alternative",left:ready,right:consequent,out:ready,leftRequires:[is(slot(ready,"overt"),false)],assign:{overt:literal(true)},selectedInputs:"left",realize:(_f,c)=>c.value}),
+  deriveUnary({id:"directive-scope.else-bare",input:qualified,out:previous,requires:[isOneOf(slot(qualified,"role"),"medication","instruction","unmeasured-treatment")],assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,a)=>a.value}),
+  deriveBinary({id:"directive-scope.else-delimited",left:qualified,right:punctuationPort,out:previous,leftRequires:[isOneOf(slot(qualified,"role"),"medication","instruction","unmeasured-treatment")],assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,a,_p)=>a.value}),
+  deriveBinary({id:"directive-scope.else-reference",left:ready,right:scopedSubject,out:branch,
+    fromRegion:region.suffix,assign:{role:fromRight("role")},selectedInputs:"both",
+    realize:(f,m,r)=>({role:f.role,recipient:r.value,cue:m.value})}),
+  deriveBinary({id:"directive-scope.opposite-consequent",left:previous,right:branch,out:completeCourse,categorical:{left:"role",right:"role",rows:pairs},
     assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,l,r):CompositionProgram=>{
-     const {recipient,marker}=r.value,a=l.value,g=a.governingGuard,p=g.clinicalCondition!;
-     const b=withClinicalPredicate(recipient,g.relation===AdviceRelation.Unless?p:{kind:"not",condition:p},marker);
+     const {recipient,role,cue}=r.value,marker=cue.range,a=l.value,g=a.governingGuard,p=g.clinicalCondition!;
+     const opposite=g.relation===AdviceRelation.Unless?AdviceRelation.If:AdviceRelation.Unless;
+     const b=role==="medication"||role==="unmeasured-treatment"?withClinicalPredicate(recipient,opposite===AdviceRelation.If?p:{kind:"not",condition:p},marker):
+       withInstructionGuard(recipient,{...g,relation:opposite,sourceStart:marker.start,sourceEnd:marker.end,text:cue.text,alternative:true,restrictive:undefined,consequentMarker:undefined});
      return {key:[a,b,marker],members:[a,{...b,sourceRange:{start:marker.start,end:b.sourceRange.end}}],links:[
        {from:0,to:1,kind:"independent",sourceRange:marker}]};
     }})

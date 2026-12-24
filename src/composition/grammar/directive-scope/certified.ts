@@ -18,7 +18,6 @@ import {initialAction} from "../action/initial";
 import type {ClinicalAction} from "../action/terms";
 import {signedList} from "./signed-list";
 import type {SignedAction} from "./signed-result";
-import {alternativeLead} from "./alternative-source";
 import {boundedPort,deriveBinary,deriveUnary,slot,literal,fromRight,fromLeft} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import {positiveCareMember} from "../action/certified-care";
@@ -80,8 +79,8 @@ const signedElapsed=[
  deriveBinary({id:"directive-scope.local-elapsed-fronted",left:elapsedPoint,right:originalSigned,out:signedMember,
   assign:{},selectedInputs:"both",realize:(_f,t,a)=>warning(withSignedArguments(a.value,t.value))})];
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
-  const {conditionLeadPort,consequentPort,findingPort,conditionRules,statePorts}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
-  const alt=alternativeLead(catalog),situations=lexicalSituations(conditionLeadPort,catalog);
+  const {alt,conditionLeadPort,consequentPort,findingPort,conditionRules,statePorts}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
+  const situations=lexicalSituations(conditionLeadPort,catalog);
   return {lexicalPorts:[...statePorts,doseTargetCount,slotClassifier,modalOperator,directiveAddressee,...situations.lexicalPorts,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...modalActionRules,...situations.phraseRules,...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember,conditionLeadPort),
     scopeHolder(unmeasuredTreatment,"unmeasured-treatment"),scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(selectedConsequent,alt),...doseReferenceRules(),...formReferenceRules(signedMember),...addressedRestrictionRules,offerInstruction(signedMember),publishMember(signedMember)]};

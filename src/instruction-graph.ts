@@ -3563,7 +3563,7 @@ function conditionHasRequestedWording(condition: CanonicalInstructionCondition, 
 /** An alternative cue can refer back to a distinct, earlier predicate. */
 function boundAlternativeCue(relation: SelectedInstructionCondition): boolean {
   const condition = relation.condition;
-  return Boolean(relation.text && relation.alternativeCue && relation.kind === AdviceRelation.Unless &&
+  return Boolean(relation.text && relation.alternativeCue && (relation.kind === AdviceRelation.Unless || relation.kind === AdviceRelation.If) &&
     !relation.conditionTiming && relation.span && condition?.span &&
     condition.span.end <= relation.span.start &&
     relation.span.end - relation.span.start === relation.text.length);
@@ -3759,6 +3759,10 @@ function localizeConditionRelationText(
   preposed = false
 ): string | { authored: string } | undefined {
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
+  // The antecedent owns the complete prior predicate. Its opposite branch
+  // owns the actual Else cue, not a second copy of that predicate's wording.
+  if(selectedInlineBody===undefined && boundAlternativeCue(relation))
+    return resolveCourseLanguage(targetLocale).otherwise ?? relation.text;
   const translated = selectedInlineBody === undefined && translatedCompoundBody(relation, sourceLocale, targetLocale);
   if (translated) {
     const lead = relation.restrictive && relation.kind === AdviceRelation.If
