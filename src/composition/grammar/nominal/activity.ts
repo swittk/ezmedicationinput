@@ -1,3 +1,4 @@
+import {originalCopula} from "./copula";
 import {timeSlots,type TimeValue} from "../temporal/values";
 import {boundedPort,declaredLexical,deriveUnary,fromRight,lexRead,deriveBinary,lexicalVocabulary,literal,slot,tokenText} from "../../bounded";
 import {is} from "../../kernel";
@@ -41,6 +42,13 @@ export function bindActivity(a:ClinicalAction,operand:LocalNominal):ClinicalActi
    daughters:[{sourceRange:range,value:schedule,argument:selected}]};
  return {...action,activityTime};
 }
+function literalEvent(source:Source):LocalNominal{
+ return eventNoun({source,argument:{role:R.Activity,text:source.text,span:source.range}});
+}
+// A local finite clause can name an activity just as a bare noun can. Its
+// written subject/predicate have no independent chart reading. In particular,
+// neither a known drug nor a numeric threshold is an unrestricted complement.
+const linkedSubject=boundedPort<{},Source>("activity.linked-literal-subject",{});
 export const activityArgument=boundedPort<{},LocalNominal>("activity.governed-literal",{});
 export const frontedActivity=boundedPort<{},LocalNominal>("activity.fronted-argument",{});
 function eventNoun(n:LocalNominal):LocalNominal{
@@ -66,7 +74,12 @@ export function originalActivity(options?:ParseOptions){
  deriveBinary({id:"action.select-fronted-activity",left:frontedActivity,right:actionSlots,out:actionSlots,rightRequires:[is(slot(actionSlots,"standingTimeEligible"),true),is(slot(actionSlots,"selectedActivity"),false)],
   assign:{...forwardSlots(fromRight),selectedActivity:literal(true)},selectedInputs:"both",realize:(_f,n,h)=>bindActivity(h.value,n.value)}),
  deriveUnary({id:"activity.registered-noun",input:named,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>eventNoun(n.value)}),
- deriveUnary({id:"activity.unclassified-noun",input:unclassifiedWords,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>eventNoun({source:n.value,argument:{role:R.Activity,text:n.value.text,span:n.value.range}})}),
+ deriveUnary({id:"activity.unclassified-noun",input:unclassifiedWords,out:noun,assign:{},selectedInputs:"left",realize:(_f,n)=>literalEvent(n.value)}),
+ deriveBinary({id:"activity.literal-subject-copula",left:unclassifiedWords,right:originalCopula,out:linkedSubject,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
+ deriveBinary({id:"activity.literal-predicate",left:linkedSubject,right:unclassifiedWords,out:noun,assign:{},selectedInputs:"both",realize:(_f,n,p)=>{
+   const a=n.value,b=p.value,range={start:a.range.start,end:b.range.end};
+   return literalEvent({...a,last:b.last,range,text:a.input.slice(range.start,range.end)});
+ }}),
  deriveBinary({id:"activity.govern-local-nominal",left:gov,right:noun,out:activityArgument,assign:{},selectedInputs:"both",
   realize:(_f,g,n)=>{const h=g.value.source,s=n.value.source,range={start:h.range.start,end:s.range.end};
    return {...n.value,source:{...s,first:h.first,range,text:s.input.slice(range.start,range.end)},governor:h,argument:{...n.value.argument,relation:g.value.relation}};}}),

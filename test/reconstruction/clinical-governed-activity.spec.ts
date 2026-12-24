@@ -56,3 +56,15 @@ it("a registered verbal Activity can modify a care or measured predicate without
   const p=parseSig(s);expect(importCanonicalCourse(p.fhir).stages.flatMap(g=>g.administrations).flatMap(r=>r.amounts??[])).toEqual([]);
  }
 });
+it("keeps an authored copular Activity local without absorbing a numeric or instruction complement",()=>{
+ for(const [source,phrase] of [["Rinse mouth after visit is finished. Take 1 tablet at noon.","visit is finished"],["Take 1 tablet at noon. Rinse mouth after samples are processed.","samples are processed"]] as const)
+  for(const d of views(source)){const rows=importCanonicalCourse(d).stages.flatMap(x=>x.administrations);
+   const f=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(f=>f.predicate.lemma==="rinse_mouth");
+   expect(f?.args).toContainEqual(expect.objectContaining({role:"activity",text:phrase,relation:"after"}));
+   expect(rows.flatMap(a=>a.amounts?.map(n=>n.quantity?.value)??[])).toEqual([1]);expect(calculateTotalUnits({...q,dosage:d}).totalUnits).toBe(2);
+  }
+ for(const s of ["Rinse mouth after SBP is below 90.","Rinse mouth after whichever is take 2 tablets.","Take 1 tablet after visit is 08:00."]){
+  const rows=importCanonicalCourse(wires(s)[0]).stages.flatMap(r=>r.administrations);
+  expect(rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).flatMap(f=>f.args).filter(a=>a.role==="activity").some(a=>/below 90|2 tablets|08:00/.test(a.text))).toBe(false);
+ }
+});

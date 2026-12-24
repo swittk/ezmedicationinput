@@ -1,3 +1,4 @@
+import {originalCopula} from "../nominal/copula";
 import {measurementComparisonSuffix} from "../../../measurement-wording";
 import {measurementComparisons,measurementUnitForms,type Measurement} from "../../../comparison-vocabulary";
 import {registeredMeasurementNames,type MedicationConditionLexicalFeatures} from "../../../medication-condition";
@@ -57,11 +58,12 @@ export function measuredPredicates(features:MedicationConditionLexicalFeatures,l
  const copula=boundedPort<{},Source>("finding.observation-copula",{},declaredLexical(cop,{},lexRead("source"),{source:"occurrence",spelling}));
  const subject=boundedPort<{},Var>("finding.observation-subject",{});
  return {lexicalPorts:[n,cmp,unit,copula],phraseRules:[
+   deriveUnary({id:"nominal.original-copula",input:copula,out:originalCopula,assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
    deriveUnary({id:"finding.registered-observation-name",input:n,out:variable,assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
    deriveUnary({id:"finding.authored-observation-name",input:unclassifiedWords,out:variable,assign:{},selectedInputs:"left",
     realize:(_f,a)=>({source:a.value,name:a.value.text.toLowerCase().trim().replace(/\s+/gu," ")})}),
    deriveUnary({id:"finding.observation-subject",input:variable,out:subject,assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
-   deriveBinary({id:"finding.observation-subject-copula",left:variable,right:copula,out:subject,assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
+   deriveBinary({id:"finding.observation-subject-copula",left:variable,right:originalCopula,out:subject,assign:{},selectedInputs:"left",realize:(_f,a)=>a.value}),
    deriveBinary({id:"finding.observation-threshold-value",left:cmp,right:magnitude,out:compared,rightRequires:[is(slot(magnitude,"precision"),"point")],
     assign:{source:fromLeft("source")},selectedInputs:"both",realize:(_f,c,a)=>({source:quantityExtent(c.value.source,a.value.source.last,"finding.threshold"),operation:c.value.operation,value:a.value.value!})}),
    deriveUnary({id:"finding.unitless-observation-threshold",input:compared,out:comparisonThreshold,assign:{source:fromLeft("source")},selectedInputs:"left",realize:(_f,a)=>a.value}),
