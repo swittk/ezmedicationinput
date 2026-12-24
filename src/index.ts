@@ -1257,7 +1257,10 @@ export function formatSigBatch(
   // These are complete independent R5 administrations, not a comma-list of
   // modifiers on the preceding administration. Preserve each row verbatim.
   // The caller can still choose a separator, including for custom displays.
-  const defaultLong=style==="long"&&options?.separator===undefined;
+  // Caller-rendered fragments are a display list, not independently authored
+  // clinical clauses. Keep the public list separator for that renderer.
+  const defaultLong=style==="long"&&options?.separator===undefined&&
+    !hasClauseFormatOverride(resolveSigLocalization(options?.locale,options?.i18n),style);
   let text="",previousEnded=false;
   for(const dosage of dosages){
     const value=formatSig(dosage,style,options),trimmed=value.trim();
