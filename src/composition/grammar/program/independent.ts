@@ -3,7 +3,7 @@ import {deriveUnary,deriveBinary,literal,slot} from "../../bounded";
 import {is,type Port,type Unary} from "../../kernel";
 import type {CompositionProgram} from "../../domain";
 import type {Token} from "../../../parser-state";
-import {hardBoundaryPort} from "./terminal";
+import {hardBoundaryPort,independentDelimiter} from "./terminal";
 import {appendAtPhase,lastProgramMember} from "./sequence";
 
 type Equations<O>={readonly [K in keyof Required<O>]:ReturnType<typeof literal>};
@@ -17,7 +17,7 @@ export function independentBlocks<L extends object,B extends object,P extends ob
  mayFinish?:Unary<B,{},CompositionProgram,CompositionProgram>["requires"]){
  return [
   deriveUnary({id:id+".start",input:term,out:body,atStart:true,assign:enter,selectedInputs:"left",realize:(_f,p)=>p.value}),
-  deriveBinary({id:id+".boundary",left:body,right:hardBoundaryPort,out:paused,assign:pause,selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
+  deriveBinary({id:id+".boundary",left:body,right:independentDelimiter,out:paused,assign:pause,selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
   deriveBinary({id:id+".independent",left:paused,right:term,out:body,assign:resume,selectedInputs:"both",realize:(_f,p,g)=>{
     const {previous,marker}=p.value,term=g.value,prior=lastProgramMember(previous),entry=term.members[0];
     // An explicitly fronted prospective course on the original measured

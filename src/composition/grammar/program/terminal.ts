@@ -27,7 +27,9 @@ const commaPort=boundedPort<{kind:"comma"},Token>("program.comma",{kind:oneOf("c
 /** A consumer that accepts punctuation may select its licensed subdomain.
  * The independent program consumes only the original hard-boundary port. */
 export const punctuationPort=boundedPort<{kind:PunctKind},Token>("program.punctuation",{kind:oneOf("sentence","semicolon","comma")});
+export const independentDelimiter=boundedPort<{},Token>("program.independent-delimiter",{});
 export const punctuationRules=[
+  deriveUnary({id:"punctuation.independent-boundary",input:hardBoundaryPort,out:independentDelimiter,assign:{},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"punctuation.hard",input:hardBoundaryPort,out:punctuationPort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"punctuation.comma",input:commaPort,out:punctuationPort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value})
 ];

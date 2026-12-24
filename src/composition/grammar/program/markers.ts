@@ -2,7 +2,7 @@ import {requiresComplement} from "../../kernel";
 import {boundedPort,lexicalVocabulary,tokenText,oneOf,declaredLexical,lexRead,lexCase,lexConst,deriveUnary,deriveBinary,literal,fromLeft,fromRight,slot} from "../../bounded";
 import {sourceOccurrence} from "../../original-source";
 import {is,isOneOf} from "../../kernel";
-import {punctuationPort} from "./terminal";
+import {punctuationPort,hardBoundaryPort,independentDelimiter} from "./terminal";
 import type {ControlMarker} from "../../domain";
 import {lexWindow} from "../../lexical-equations";
 import type {GrammarFamily} from "../../family";
@@ -52,6 +52,10 @@ export const connectiveGrammar:GrammarFamily={
   ...[other,originalSuccessor].map(p=>deriveUnary({id:"connective.membership/"+p.id,input:p,out:original,assign:{kind:fromLeft("kind"),postposed:fromLeft("postposed"),separate:fromLeft("separate")},
     selectedInputs:"left",realize:(_f,m)=>m.value})),
   deriveUnary({id:"connective.postposed-sequence",input:original,out:postposedSequence,requires:[is(slot(original,"postposed"),true)],assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
+  // A real sentence/semicolon can explicitly conjoin the two independent terms.
+  // The hard delimiter and original AND remain distinct from choice and Then.
+  deriveBinary({id:"connective.hard-conjunctive-boundary",left:hardBoundaryPort,right:original,out:independentDelimiter,
+   rightRequires:[is(slot(original,"kind"),"and")],assign:{},selectedInputs:"both",realize:(_f,p,c)=>({...p.value,sourceEnd:c.value.sourceRange.end})}),
   deriveUnary({id:"connective.bare",input:original,out:connectivePort,assign:{kind:fromLeft("kind"),separate:fromLeft("separate")},selectedInputs:"left",realize:(_f,c)=>c.value}),
   deriveBinary({id:"connective.punctuated",left:punctuationPort,right:original,out:connectivePort,
    leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma")],assign:{kind:fromRight("kind"),separate:literal(true)},

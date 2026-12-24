@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,nextDueDoses} from "../../src";
+import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,calculateTotalUnits,nextDueDoses,evaluateMedicationCondition} from "../../src";
 const start="2027-01-04T00:00:00Z",args={orderedAt:start,from:start,timeZone:"UTC",durationValue:7,durationUnit:"d" as const,limit:7};
 function wires(s:string,locale?:string){const p=parseSig(s,{locale});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(w=>structuredClone(w));}
 const warning="Do not drive, drink alcohol or operate machinery";
@@ -33,4 +33,20 @@ it("does not default an unmarked second verb to an independent positive instruct
  expect(rows.some(r=>r.method?.coding?.some(x=>x.code==="785900008")&&!r.syntax?.instructionGraph)).toBe(false);
  expect(nextDueDoses(ambiguous.fhir,args)).toEqual([]);
  const signed=parseSig("Do not drive and drink alcohol.");expect(signed.meta.canonical.course!.stages.flatMap(s=>s.administrations).flatMap(r=>r.syntax?.instructionGraph?.actions??[]).map(a=>[a.predicate.lemma,a.polarity])).toEqual([["drive","negate"],["drink","negate"]]);
+});
+
+it.each([";","."])("distinguishes the explicit second guarded administration after %s AND",p=>{
+ const input="Take 1 tablet now"+p+" and only if glucose > 180 take 2 tablets at noon.";
+ for(const w of wires(input))for(const src of [w,...["en","th"].flatMap(l=>wires(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l))]){
+  const meds=importCanonicalCourse(src).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+  expect(meds.map(m=>m.amounts![0].quantity.value)).toEqual([1,2]);
+  expect(meds[0].predicate).toBeUndefined();expect(meds[1].predicate).toBeDefined();
+  expect(evaluateMedicationCondition(meds[1].predicate!,{glucose:180})).toBe(false);
+  expect(evaluateMedicationCondition(meds[1].predicate!,{glucose:181})).toBe(true);
+  for(const glucose of [180,181]){
+   const policy={...args,durationValue:2,evaluateCondition:(q:NonNullable<typeof meds[1]["predicate"]>)=>evaluateMedicationCondition(q,{glucose})};
+   expect(calculateTotalUnits({...policy,dosage:src}).totalUnits).toBe(glucose===180?1:5);
+   expect(nextDueDoses(src,policy).filter(t=>t.slice(0,10)<"2027-01-06"&&t.includes("T12:00:00"))).toHaveLength(glucose===180?0:2);
+  }
+ }
 });
