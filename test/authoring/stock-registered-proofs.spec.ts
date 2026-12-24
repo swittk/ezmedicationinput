@@ -7,8 +7,8 @@ import {ParserState} from "../../src/parser-state";import {tokenize} from "../..
 import {medicationGrammarFamilies} from "../../src/composition/language-families";
 import {resolvedMedicationSourceLocale} from "../../src/locale-detection";
 import type {CompositionSourceContext} from "../../src/composition/source-context";
-import {recipientSourceEnvelope} from "./recipient-source-envelope";
-import {fringeLengths,fringe,measuredExclusion,unrelatedExclusion,unmeasuredExclusion,exclusionLengths,exclusions,mixedCare,careLengths,careSeries} from "./stock-authoring-cases";
+import {recipientSourceEnvelope} from "../reconstruction/recipient-source-envelope";
+import {fringeLengths,fringe,measuredExclusion,unrelatedExclusion,unmeasuredExclusion,exclusionLengths,exclusions,mixedCare,careLengths,careSeries} from "../reconstruction/stock-authoring-cases";
 
 // Stock authoring runs once per actual configuration, isolated from custom and
 // deliberately invalid registries. Every test still materializes its own original

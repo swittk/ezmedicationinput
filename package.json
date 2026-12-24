@@ -20,6 +20,8 @@
     "test:native-combinations": "node --test build/check-native-combination-registry.test.mjs",
     "build": "npm run check:composition && node build/generate-stock.mjs && tsup && tsc -p tsconfig.types.json && node build/declaration-imports.mjs",
     "test": "vitest run --dir test",
+    "test:clinical": "vitest run --dir test --exclude '**/authoring/**'",
+    "test:authoring": "vitest run --dir test/authoring",
     "bench:torture": "npm run build && node bench/real-world-torture.mjs",
     "bench:r6-regression": "npm run build && node bench/compare-r6.mjs",
     "bench:adversarial": "npm run build && node bench/adversarial.mjs",
@@ -35,8 +37,8 @@
     "check:composition": "node build/check-composition-boundary.mjs",
     "audit:composition-work": "node build/report-composition-work.mjs",
     "check:language-extension": "node build/verify-language-extension.mjs",
-    "check:stock-composition-proof": "vitest run --dir test test/reconstruction/stock-registered-proofs.spec.ts",
-    "check:composition-contract": "vitest run --minWorkers=1 --maxWorkers=2 test/composition-kernel.spec.ts test/composition-lexical-work.spec.ts test/composition-cardinality.spec.ts test/reconstruction/proof-order-work.spec.ts test/reconstruction/selected-input-projection.spec.ts test/reconstruction/selected-alternative-source.spec.ts test/reconstruction/independent-pivot-source.spec.ts test/reconstruction/stock-registered-proofs.spec.ts test/reconstruction/certified-disjoint-incidence.spec.ts test/reconstruction/disjoint-index-work.spec.ts test/reconstruction/cold-role-comparisons.spec.ts test/reconstruction/strict-source-work-contract.spec.ts test/reconstruction/certified-token-run.spec.ts test/reconstruction/bounded-projected-density.spec.ts test/reconstruction/registered-operation.spec.ts test/reconstruction/registered-provider.spec.ts test/reconstruction/factored-validation.spec.ts test/composition-bounded.spec.ts test/reconstruction/bounded-certificate.spec.ts test/reconstruction/certified-action.spec.ts test/reconstruction/active-registry.spec.ts test/reconstruction/numeric-source-work.spec.ts test/reconstruction/lexical-source-certificate.spec.ts test/reconstruction/functional-quantity-source.spec.ts test/reconstruction/action-provider-source.spec.ts test/reconstruction/certified-temporal.spec.ts"
+    "check:stock-composition-proof": "vitest run --dir test test/authoring/stock-registered-proofs.spec.ts",
+    "check:composition-contract": "vitest run --minWorkers=1 --maxWorkers=2 test/composition-kernel.spec.ts test/composition-lexical-work.spec.ts test/composition-cardinality.spec.ts test/reconstruction/proof-order-work.spec.ts test/reconstruction/selected-input-projection.spec.ts test/reconstruction/selected-alternative-source.spec.ts test/reconstruction/independent-pivot-source.spec.ts test/authoring/stock-registered-proofs.spec.ts test/reconstruction/certified-disjoint-incidence.spec.ts test/reconstruction/disjoint-index-work.spec.ts test/reconstruction/cold-role-comparisons.spec.ts test/reconstruction/strict-source-work-contract.spec.ts test/reconstruction/certified-token-run.spec.ts test/reconstruction/bounded-projected-density.spec.ts test/reconstruction/registered-operation.spec.ts test/reconstruction/registered-provider.spec.ts test/reconstruction/factored-validation.spec.ts test/composition-bounded.spec.ts test/reconstruction/bounded-certificate.spec.ts test/reconstruction/certified-action.spec.ts test/reconstruction/active-registry.spec.ts test/reconstruction/numeric-source-work.spec.ts test/reconstruction/lexical-source-certificate.spec.ts test/reconstruction/functional-quantity-source.spec.ts test/reconstruction/action-provider-source.spec.ts test/reconstruction/certified-temporal.spec.ts"
   },
   "files": [
     "dist"
