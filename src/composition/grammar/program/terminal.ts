@@ -12,7 +12,8 @@ import type {Token} from "../../../parser-state";
 
 type HardKind="sentence"|"semicolon";
 type PunctKind=HardKind|"comma";
-export const hardBoundaryVocabulary=lexicalVocabulary<string,Token>([...terminalDelimiters,";"],s=>[s],tokenText<Token>("original"));
+export const hardDelimiters=[...terminalDelimiters,";"] as const;
+export const hardBoundaryVocabulary=lexicalVocabulary<string,Token>(hardDelimiters,s=>[s],tokenText<Token>("original"));
 export const commaVocabulary=lexicalVocabulary<string,Token>([",","，"],s=>[s],tokenText<Token>("original"));
 export const hardBoundaryPort=boundedPort<{kind:HardKind},Token>("program.stop",{kind:oneOf("sentence","semicolon")},
   declaredLexical(hardBoundaryVocabulary,{kind:lexCase(lexRead("row"),[[";",lexConst("semicolon")]],lexConst("sentence"))},lexRead("first"),{source:"first"}));

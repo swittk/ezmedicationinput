@@ -36,6 +36,10 @@ function registeredConditionRules(conditionLeadPort:ReturnType<typeof registered
   // The same overt governor can mark the exterior of a preceding local
   // term; its own condition and consequent still require full derivations.
   deriveUnary({id:"directive-scope.original-conditional-boundary",input:conditionLeadPort,out:originalConditionalBoundary,assign:{},selectedInputs:"none",realize:()=>undefined}),
+  // The overt governor is editable evidence, not a true or false patient
+  // condition. Only the existing local residual receiver can use it.
+  deriveUnary({id:"directive-scope.unsaturated-governor",input:conditionLeadPort,out:unresolvedWording,
+    assign:{closed:literal("dangling")},selectedInputs:"left",realize:(_f,m)=>({review:"adjacent" as const,range:m.value.range,tokens:{start:m.start,end:m.end}})}),
   // A genuine conditional governor with an unclassified complement remains
   // attached to its original administration but never licenses a predicate.
   deriveBinary({id:"directive-scope.unresolved-conditional-wording",left:conditionLeadPort,right:unassessedState,out:unresolvedWording,

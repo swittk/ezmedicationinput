@@ -15,13 +15,16 @@ export interface SpellingDeclaration {
  /** Complete local dictionary entries which replace this weaker spelling basis. */
  readonly shadowedWords?:Iterable<string>;readonly comparison?:"equal"|"different";
  readonly requirePrecedingGap?:Field;readonly requireFollowingGap?:Field;readonly followingPrefix?:Field;
+ /** At the end of a real clause, a required word gap may instead be a
+  * registered delimiter or the physical end of the token tape. */
+ readonly followingStops?:readonly string[];
 }
 export interface FollowingSpelling {readonly gap:string;readonly token?:object}
 declare const type:unique symbol;
 export interface LiteralSpelling {readonly [type]:true}
 interface Work {readonly steps:number;readonly needsFollowing:boolean;readonly needsPreceding:boolean;
  readonly bytes:"linear in the nominated spelling, row literal and declared physical gap/lookahead"}
-const plans=new WeakMap<LiteralSpelling,{declaration:SpellingDeclaration;extra:ReadonlySet<string>;shadowed?:ReadonlySet<string>;work:Work}>();
+const plans=new WeakMap<LiteralSpelling,{declaration:SpellingDeclaration;extra:ReadonlySet<string>;stops?:ReadonlySet<string>;shadowed?:ReadonlySet<string>;work:Work}>();
 function path(keys:Path){
  if(!Array.isArray(keys)||keys.some(k=>typeof k!=="string"))throw TypeError("A stored lexical row field path is required");
  return Object.freeze(keys.slice());
@@ -38,9 +41,10 @@ export function literalSpelling(d:SpellingDeclaration):LiteralSpelling{
  const declaration=Object.freeze({text:path(d.text),mode,caseFold:d.caseFold,comparison:d.comparison,
    requirePrecedingGap:d.requirePrecedingGap&&field(d.requirePrecedingGap),requireFollowingGap:d.requireFollowingGap&&field(d.requireFollowingGap),followingPrefix:d.followingPrefix&&field(d.followingPrefix)});
  const p=Object.freeze(Object.create(null)) as LiteralSpelling;
- const steps=7+declaration.text.length+(typeof mode==="string"?0:mode.field.length)+
+ const steps=7+(d.followingStops?2:0)+declaration.text.length+(typeof mode==="string"?0:mode.field.length)+
    (declaration.requirePrecedingGap?.field.length??0)+(declaration.requireFollowingGap?.field.length??0)+(declaration.followingPrefix?.field.length??0);
- plans.set(p,{declaration,extra,shadowed,work:Object.freeze({steps,needsPreceding:!!d.requirePrecedingGap,needsFollowing:!!(d.requireFollowingGap||d.followingPrefix),
+ const stops=d.followingStops&&new Set(d.followingStops);
+ plans.set(p,{declaration,extra,stops,shadowed,work:Object.freeze({steps,needsPreceding:!!d.requirePrecedingGap,needsFollowing:!!(d.requireFollowingGap||d.followingPrefix),
    bytes:"linear in the nominated spelling, row literal and declared physical gap/lookahead"})});
  return p;
 }
@@ -98,7 +102,10 @@ export function checkSpelling(p:LiteralSpelling,row:unknown,physicalText:string,
  if(needsPrior&&(!precedingUnit||!space(precedingUnit,0)))return false;
  const needsGap=d.requireFollowingGap&&ownData(row,d.requireFollowingGap.field);
  if(needsGap!==undefined&&typeof needsGap!=="boolean")return false;
- if(needsGap&&(!following?.gap.length||!space(following.gap,0)))return false;
+ if(needsGap&&(!following?.gap.length||!space(following.gap,0))){
+   const next=following?.token;
+   if(!plan.stops||!following||next&&!plan.stops.has(ownData(next,["original"]) as string))return false;
+ }
  const prefix=d.followingPrefix&&ownData(row,d.followingPrefix.field);
  if(prefix!==undefined){
    if(typeof prefix!=="string"||!prefix||!following)return false;

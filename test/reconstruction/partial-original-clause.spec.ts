@@ -22,6 +22,24 @@ describe("local residual remains attached without a second parse",()=>{
  ["Take 1 tablet twice daily, maximum when blorz",1,2,"maximum when blorz"],
  ["5 ml tid, do not take until blorz, discard after 14 days",5,3,"do not take until blorz, discard after 14 days"]
  ] as const)("preserves original facts but no visit while local scope is unresolved: %s",(text,v,k,s)=>views(text,w=>retained(w,v,k,s,true)));
+ it.each([
+  ["Take 1 tablet at noon unless.","unless"],["Take 1 tablet q6h when","when"],
+  ["1 tab PO when","when"],["รับประทาน 1 เม็ด เมื่อ","เมื่อ"]
+ ])("keeps the preceding true amount but cannot fill an unfinished governor: %s",(text,operator)=>views(text,w=>{
+  const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+  expect(m.map(a=>a.amounts![0].quantity.value)).toEqual([1]);expect(m[0].predicate).toBeUndefined();
+  expect(m[0].schedule).toBeUndefined();expect(m[0].syntax?.instructionGraph?.opaqueSpans?.some(s=>s.text===operator)).toBe(true);
+  expect(nextDueDoses(w,opt)).toEqual([]);expect(()=>calculateTotalUnits({...opt,dosage:w})).toThrow();
+ }));
+ it.each(["If.","When.", "Unless."])("a fronted bare governor cannot release a later timed medicine: %s",op=>views(op+" Take 2 tablets at bedtime.",w=>{
+  expect(nextDueDosesDetailed(w,opt)).toEqual([]);expect(()=>calculateTotalUnits({...opt,dosage:w})).toThrow();
+ }));
+ it("an unfinished postposed governor does not consume the dose of a separate complete sentence",()=>views("Take 1 tablet at noon unless. Take 2 tablets at bedtime.",w=>{
+  const m=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+  expect(m.map(a=>a.amounts![0].quantity.value)).toEqual([1,2]);expect(m[0].schedule).toBeUndefined();
+  expect(m[0].provisionalSchedule?.recurrence?.anchors).toEqual(["NOON"]);expect(m[1].provisionalSchedule).toBeUndefined();
+  expect(nextDueDosesDetailed(w,{...opt,limit:2}).map(d=>[d.time,d.administration.amounts?.[0]?.quantity?.value])).toEqual([["2027-01-04T22:00:00+00:00",2],["2027-01-05T22:00:00+00:00",2]]);
+ }));
  it("normalizes current amount, not stale wording, without losing the local qualifier",()=>{
  const p=parseSig("Take 1 tablet twice daily, hold if blorz"),d=JSON.parse(JSON.stringify(p.fhir));d[0].doseAndRate[0].doseQuantity.value=3;
  for(const l of ["en","th"] as const)for(const w of wires(formatSig(d,"long",{locale:l,realizationMode:"normalized"}),l))retained(w,3,2,"hold if blorz",true);

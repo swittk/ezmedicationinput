@@ -5,6 +5,7 @@ import {lexInput as lexVocabulary} from "#stock/spellings";
 import type {LexToken} from "../../../lexer/token-types";
 import {AdviceRelation} from "../../../types";
 import {boundedPort,declaredLexical,lexRead,oneOf,lexicalVocabulary,tokenText} from "../../bounded";
+import {hardDelimiters} from "../program/terminal";
 import {literalSpelling} from "../../lexical-spelling";
 import type {Lead,LeadFacet} from "./condition";
 import type {sourceOccurrence} from "../../original-source";
@@ -36,7 +37,7 @@ export function registeredGuardHeads(locale:string){
    {realize:({match,source})=>({relation:match.row.row.relation,range:source.range,
      ...(match.row.row.marker==="only-if"?{restrictive:true as const}:{})})},
    {source:"occurrence",spelling:literalSpelling({text:["row","text"],mode:{field:["row","spellingMode"]},caseFold:true,
-     requireFollowingGap:{field:["row","requiredGap"]},followingPrefix:{field:["row","following"]}})}));
+     requireFollowingGap:{field:["row","requiredGap"]},followingStops:hardDelimiters,followingPrefix:{field:["row","following"]}})}));
  const consequentPort=boundedPort<{},Physical>("directive-scope.consequent-operator",{},declaredLexical(consequent,{},lexRead("source"),{
    source:"occurrence",spelling:literalSpelling({text:["row"],mode:"fold-whitespace",caseFold:true})}));
  return {language,conditionLeadPort,consequentPort};

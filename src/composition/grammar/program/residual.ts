@@ -15,7 +15,7 @@ import type {Source} from "../action/terms";
 import {refineTerminalMember,appendAtPhase} from "./sequence";
 import {is,isOneOf,uninterpretedInterval} from "../../kernel";
 import {unclassifiedWords} from "../nominal/source";
-const edge={closed:oneOf(true,false,"if","unless")};type Edge={readonly closed:boolean|"if"|"unless"};
+const edge={closed:oneOf(true,false,"if","unless","dangling")};type Edge={readonly closed:boolean|"if"|"unless"|"dangling"};
 export const unresolvedWording=uninterpretedInterval(boundedPort<Edge,OriginalResidual>("program.unresolved-wording",edge));
 /** The source exists but lacks a licensed interpretation at this position.
  * Retain its exact text on the measured owner, never a positive clinical fact. */
@@ -55,7 +55,7 @@ function registration(options?:ParseOptions):GrammarFamily{
  // sentence stop can nevertheless introduce a new, independently measured
  // prescription. Neither a pending verb nor comma-only remainder licenses it.
  deriveBinary({id:"program.period-after-local-condition",left:retained,right:hardBoundaryPort,out:followingLocalCondition,
-  leftRequires:[is(slot(retained,"closed"),"if")],rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],
+  leftRequires:[isOneOf(slot(retained,"closed"),"if","dangling")],rightRequires:[is(slot(hardBoundaryPort,"kind"),"sentence")],
   assign:{},selectedInputs:"both",realize:(_f,p,s)=>({previous:p.value,marker:s.value})}),
  deriveBinary({id:"program.new-measured-after-local-condition",left:followingLocalCondition,right:positiveLocalTerm,out:courseBody,assign:{tail:fromRight("tail")},selectedInputs:"both",
   realize:(_f,s,p)=>{const{previous,marker}=s.value;return appendAtPhase(previous,p.value,{kind:"independent",implicit:true,sourceRange:{start:marker.sourceStart,end:marker.sourceEnd}},[marker],true);}}),
