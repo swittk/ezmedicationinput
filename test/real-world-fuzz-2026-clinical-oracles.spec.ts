@@ -3,7 +3,7 @@ import casesJson from "./real-world-fuzz-2026-cases.json";
 import expectedJson from "./real-world-fuzz-2026-oracles.json";
 import {
   calculateTotalUnits, fromFhirDosage, getDosageCondition,
-  getDosageAlternativeChoice, nextDueDoses, parseSig, toFhirR5Dosages,
+  getDosageAlternativeChoice, nextDueDoses,nextDueDosesDetailed, parseSig, toFhirR5Dosages,
   formatSig, formatSigBatch, fromFhir, importCanonicalCourse, toDosageDetails
 } from "../src";
 import type { FhirR6DosageInstruction } from "../src";
@@ -11,7 +11,8 @@ import { cloneStructuredValue } from "../src/stable-structure";
 
 interface FuzzCase { id: string; category: string; input: string }
 interface Oracle {
-  dose?: number; unit?: string;
+  dose?: number; unit?: string; conflictingCode?:string;
+  pairedTargets?:{left:string;right:string;firstAmount:number;lastAmount:number;frequency:number;when?:string};
   rate?: number; rateUnit?: string;
   frequency?: number; frequencyMax?: number;
   period?: number; periodMax?: number; periodUnit?: string;
@@ -54,7 +55,7 @@ describe("manually specified clinical semantic oracles for the independent 200-c
 
       if (oracle.rows !== undefined) expect(parsed.fhir).toHaveLength(oracle.rows);
       if (oracle.dose !== undefined) expect(entries?.doseQuantity?.value).toBeCloseTo(oracle.dose, 8);
-      if (oracle.unit !== undefined) expect(entries?.doseQuantity?.unit).toBe(oracle.unit);
+      if (oracle.unit !== undefined && !oracle.pairedTargets) expect(entries?.doseQuantity?.unit).toBe(oracle.unit);
       if (oracle.rate !== undefined) expect(entries?.rateQuantity?.value).toBeCloseTo(oracle.rate, 8);
       if (oracle.rateUnit !== undefined) expect(entries?.rateQuantity?.unit).toBe(oracle.rateUnit);
       if (oracle.frequency !== undefined) expect(repeat?.frequency).toBe(oracle.frequency);
@@ -125,6 +126,13 @@ describe("manually specified clinical semantic oracles for the independent 200-c
               expect(nextDueDoses(wire,{...options,limit:3}).map(t=>t.slice(0,10))).toEqual(["2026-10-23","2026-10-25","2026-10-27"]);
             }
           }
+        } else if(oracle.review==="incompatible-coded-cadences"){
+          expect(dosage.timing?.code?.coding?.[0]?.code).toBe(oracle.conflictingCode);
+          const err=expect.objectContaining({code:"timing-code-repeat-conflict"});
+          for(const w of [parsed.meta.canonical.course!,parsed.fhir,parsed.fhirNext,toFhirR5Dosages(parsed.fhirNext)]){
+            const input=cloneStructuredValue(w);expect(()=>nextDueDoses(input,{...options,limit:3})).toThrowError(err);
+            expect(()=>calculateTotalUnits({...options,dosage:input})).toThrowError(err);
+          }
         } else if (oracle.review === "calendar-start-after-end") {
           expect(repeat?.boundsPeriod).toEqual({
             start: "2026-11-08", end: "2026-11-01"
@@ -181,6 +189,37 @@ describe("manually specified clinical semantic oracles for the independent 200-c
           expect(repeat?.periodMax).toBeGreaterThan(repeat?.period ?? 0);
           expect(result.explanation).toMatch(/shortest executable period bound/i);
         }
+      }
+      if(oracle.pairedTargets){
+        // “One on the left and two on the right twice daily” permits a
+        // local or shared final schedule, never missing or swapped amounts.
+        const pair=oracle.pairedTargets;
+        const wires=(p:ReturnType<typeof parseSig>)=>[p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(cloneStructuredValue);
+        const check=(w:ReturnType<typeof wires>[number])=>{
+          const meds=importCanonicalCourse(w).stages.flatMap(s=>s.administrations).filter(a=>a.amounts?.length);
+          expect(meds).toHaveLength(2);
+          const target=(code:string)=>meds.find(a=>a.target?.coding?.some(c=>c.code===code))!;
+          const left=target(pair.left),right=target(pair.right);
+          expect(left?.amounts?.[0].quantity).toMatchObject({value:pair.firstAmount,unit:oracle.unit});
+          expect(right?.amounts?.[0].quantity).toMatchObject({value:pair.lastAmount,unit:oracle.unit});
+          const lr=left.schedule?.recurrence,rr=right.schedule?.recurrence;
+          const visits=(r:typeof rr)=>r?.frequency??(pair.when&&r?.anchors?.length===1&&r.anchors[0]===pair.when&&!r.clocks?.length?1:undefined);
+          expect(rr).toMatchObject({period:1,periodUnit:"d"});expect(visits(rr)).toBe(pair.frequency);if(pair.when)expect(rr?.anchors).toEqual([pair.when]);
+          if(visits(lr)===pair.frequency){
+            if(pair.when)expect(lr?.anchors).toEqual([pair.when]);
+            expect(calculateTotalUnits({...options,dosage:w}).totalUnits).toBe(3*pair.frequency*(pair.firstAmount+pair.lastAmount));
+          }else{
+            // An unpositioned first administration does not acquire a due
+            // visit, and its unknown contribution cannot be reported as zero.
+            expect(left.schedule).toBeUndefined();
+            const due=nextDueDosesDetailed(w,{...options,limit:3});
+            expect(due.length).toBeGreaterThan(0);expect(due.every(x=>x.administration.amounts?.[0]?.quantity?.value===pair.lastAmount)).toBe(true);
+            expect(()=>calculateTotalUnits({...options,dosage:w})).toThrowError(expect.objectContaining({code:"timing-required"}));
+          }
+        };
+        for(const w of wires(parsed)){check(w);for(const locale of ["en","th"]){
+          const label=formatSig(w,"long",{locale,realizationMode:"normalized"});for(const c of wires(parseSig(label,{locale})))check(c);
+        }}
       }
       if (oracle.maxSupply !== undefined) {
         const supply = calculateTotalUnits({ ...options, dosage: parsed });

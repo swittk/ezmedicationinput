@@ -115,11 +115,14 @@
     "rows": 2
   },
   "ophthalmic-030": {
-    "dose": 1,
     "unit": "drop",
-    "site": "left eye",
-    "frequency": 2,
-    "rows": 2
+    "pairedTargets": {
+      "left": "1290031003",
+      "right": "1290032005",
+      "firstAmount": 1,
+      "lastAmount": 2,
+      "frequency": 2
+    }
   },
   "ophthalmic-031": {
     "dose": 1,
@@ -129,7 +132,10 @@
   "ophthalmic-032": {
     "dose": 1,
     "unit": "drop",
-    "review": "timing-text-needs-review"
+    "review": "incompatible-coded-cadences",
+    "site": "right eye",
+    "conflictingCode": "BID",
+    "frequency": 4
   },
   "ophthalmic-035": {
     "dose": 1,
@@ -575,11 +581,14 @@
     "site": "both eyes"
   },
   "thai-148": {
-    "dose": 1,
     "unit": "drop",
-    "frequency": 2,
-    "site": "left eye",
-    "rows": 2
+    "pairedTargets": {
+      "left": "1290031003",
+      "right": "1290032005",
+      "firstAmount": 1,
+      "lastAmount": 2,
+      "frequency": 2
+    }
   },
   "thai-149": {
     "review": "disjunctive-dose-choice"
@@ -615,10 +624,14 @@
     "prn": true
   },
   "thai-159": {
-    "dose": 1,
     "unit": "g",
-    "frequency": 2,
-    "rows": 2
+    "pairedTargets": {
+      "left": "53120007:272741003=7771000",
+      "right": "53120007:272741003=24028007",
+      "firstAmount": 1,
+      "lastAmount": 2,
+      "frequency": 2
+    }
   },
   "thai-160": {
     "dose": 2,
@@ -653,10 +666,15 @@
     "frequency": 2
   },
   "procedures-178": {
-    "dose": 1,
     "unit": "drop",
-    "frequency": 1,
-    "rows": 2
+    "pairedTargets": {
+      "left": "1290031003",
+      "right": "1290032005",
+      "firstAmount": 1,
+      "lastAmount": 2,
+      "frequency": 1,
+      "when": "HS"
+    }
   },
   "tricky-conflicts-181": {
     "dose": 1,
