@@ -1,3 +1,4 @@
+import {unitBasis,type UnitBasis} from "../temporal/period-port";
 import {compact,measuredQuotient,periodQuantity,type PeriodTotal} from "../quantity-division/period-total";
 import {measuredUnitDimensions} from "../../../utils/units";
 import {courseSpan} from "../temporal/treatment-cycle";
@@ -29,7 +30,7 @@ import {AdviceArgumentRole,AdviceRelation,FhirPeriodUnit} from "../../../types";
 import {INFUSION_DURATION_LEADS} from "../../../hpsg/lexical-classes";
 import type {Token} from "../../../parser-state";
 import type {HpsgClinicalQuantityFeature as Clinical} from "../../../hpsg/signature";
-import {doseUnit,runtimeOf,infusate} from "./meaning";
+import {doseUnit,occurrenceDuration,runtimeOf,infusate} from "./meaning";
 
 type Empty=Record<never,never>;
 function word(id:string,surfaces:readonly string[]){
@@ -51,7 +52,7 @@ const labelledCarrier=boundedPort<Empty,LocalNominal>("dimensional.labelled-vehi
 const vehicle=boundedPort<Empty,LocalNominal>("dimensional.carrier-complement",{});
 
 
-const runtime=boundedPort<Empty,TimeValue>("dimensional.occurrence-duration",{});
+const runtime=boundedPort<{basis:UnitBasis},TimeValue>("dimensional.occurrence-duration",{basis:unitBasis});
 const done=boundedPort<{qualified:boolean},CompositionMember>("dimensional.measured-infusion",{qualified:oneOf(false,true)});
 /** Only a true fluid numerator can supplement an already measured drug. */
 type RatioFacet={dimension:typeof measuredUnitDimensions[number]};
@@ -102,10 +103,10 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
     const {n,u}=r.value; return periodQuantity(n,u.unit.unit,u.unit.period,u.unit.periodUnit,u.source);
    }}),
  ...[flow,explicitFlow,calendarFlow].map(input=>deriveBinary({id:"dimensional.select-flow/"+input.id,left:actionSlots,right:input,out:actionSlots,
-   leftRequires:[is(slot(actionSlots,"carrierRuntime"),true),...(input===calendarFlow?[is(slot(actionSlots,"elapsedFor"),"flow")]:[]),isOneOf(slot(actionSlots,"use"),"medication","route-dependent","flow-dependent"),is(slot(actionSlots,"selectedAmount"),false)],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("rate")},
+   leftRequires:[is(slot(actionSlots,"carrierRuntime"),true),...(input===calendarFlow?[is(slot(actionSlots,"durationValence"),"flow")]:[]),isOneOf(slot(actionSlots,"use"),"medication","route-dependent","flow-dependent"),is(slot(actionSlots,"selectedAmount"),false)],assign:{...forwardSlots(),selectedAmount:literal(true),basis:literal("rate")},
    selectedInputs:"both",realize:(_f,h,n)=>bindSelectedQuantity({action:h.value},n.value,"medication")})),
  deriveBinary({id:"dimensional.flow-elapsed-course",left:actionSlots,right:courseSpan,out:actionSlots,weight:1,
-   leftRequires:[is(slot(actionSlots,"elapsedFor"),"flow"),is(slot(actionSlots,"cadence"),false),is(slot(actionSlots,"carrierRuntime"),true),isOneOf(slot(actionSlots,"basis"),"rate","ordinary","carrier"),is(slot(actionSlots,"selectedRuntime"),false)],
+   leftRequires:[is(slot(actionSlots,"durationValence"),"flow"),is(slot(actionSlots,"cadence"),false),is(slot(actionSlots,"carrierRuntime"),true),isOneOf(slot(actionSlots,"basis"),"rate","ordinary","carrier"),is(slot(actionSlots,"selectedRuntime"),false)],
    rightRequires:[is(slot(courseSpan,"basis"),"elapsed")],
    assign:{...forwardSlots(),selectedRuntime:literal(true)},selectedInputs:"both",realize:(_f,a,r)=>runtimeOf(a.value,r.value)}),
  deriveBinary({id:"dimensional.govern-carrier",left:inWord,right:bareMeasure,out:vehicle,
@@ -139,7 +140,13 @@ export const dimensionalGrammar:GrammarFamily={lexicalPorts,phraseRules:[
  deriveBinary({id:"dimensional.select-directed-rate",left:actionSlots,right:appendRate,out:done,rightRequires:[is(slot(appendRate,"dimension"),"volume")],
    leftRequires:[is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"carrierRuntime"),true),is(slot(actionSlots,"basis"),"ordinary")],assign:{qualified:fromLeft("selectedIndication")},selectedInputs:"both",realize:(_f,a,r)=>attachLabel(a.value,r.value)}),
  deriveBinary({id:"dimensional.runtime",left:overWord,right:measuredDuration,out:runtime,
-   assign:{},selectedInputs:"both",realize:(_f,g,d)=>({...d.value,range:{start:g.value.range.start,end:d.value.range.end},origins:[g.value.first,...d.value.origins]})}),
+   assign:{basis:fromRight("basis")},selectedInputs:"both",realize:(_f,g,d)=>({...d.value,range:{start:g.value.range.start,end:d.value.range.end},origins:[g.value.first,...d.value.origins]})}),
+ // A neutral medicinal support verb can carry an explicitly elapsed
+ // administration duration without implying a specific delivery method,
+ // carrier, calculated rate, treatment length, or date of administration.
+ deriveBinary({id:"dimensional.neutral-occurrence-duration",left:actionSlots,right:runtime,out:actionSlots,
+   leftRequires:[is(slot(actionSlots,"durationValence"),"neutral"),is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary"),is(slot(actionSlots,"selectedRuntime"),false)],
+   rightRequires:[is(slot(runtime,"basis"),"elapsed")],assign:{...forwardSlots(),selectedRuntime:literal(true)},selectedInputs:"both",realize:(_f,h,t)=>({...h.value,occurrenceTime:occurrenceDuration(t.value)})}),
  // The original administration owns its own runtime. Route, other arguments
  // and Amount remain individually selected; no route-specific word order or
  // duplicate owner can intervene between the eligible Amount and its timer.

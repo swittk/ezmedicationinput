@@ -77,7 +77,7 @@ export const finiteCareSequence:GrammarFamily={lexicalPorts:[],phraseRules:[
   leftRequires:[is(slot(connectivePort,"kind"),"then")],rightRequires:[is(slot(lexicalMeasuredHead,"expels"),true)],assign:{},selectedInputs:"both",
   realize:(_f,op,h)=>({care:selectedMember({start:h.start,end:h.end,value:publishActionMember(initialAction(h.value),"instruction-only")}),op:op.value,span:{start:op.start,end:op.end}})}),
  deriveBinary({id:"procedure.close-measured-disposition",left:actionSlots,right:finalDisposition,out:disposed,
-  leftRequires:[is(slot(actionSlots,"elapsedFor"),"contact"),is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"basis"),"ordinary"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"directiveMode"),"plain")],
+  leftRequires:[is(slot(actionSlots,"durationValence"),"contact"),is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"basis"),"ordinary"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"selectedTime"),false),is(slot(actionSlots,"directiveMode"),"plain")],
   assign:{...copySelectedAddress(fromLeft),qualified:fromLeft("selectedIndication"),negative:fromLeft("negative")},
   selectedInputs:"both",realize:(_f,a,t)=>{const {care,op,span}=t.value;return result(selectedMember({start:a.start,end:a.end,value:publishActionMember(a.value)}),care,op,span,false).members[0];}}),
 

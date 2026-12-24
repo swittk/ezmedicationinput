@@ -89,7 +89,7 @@ export function medicationTheme(options?:ParseOptions){
   // select this substance as an infusate and the separately stated rate is
   // still necessary before a dependent flow verb can be published.
   deriveBinary({id:"action.govern-infusion-material",left:actionSlots,right:medicationNominal,out:actionSlots,
-   leftRequires:[is(slot(actionSlots,"elapsedFor"),"flow"),is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
+   leftRequires:[is(slot(actionSlots,"durationValence"),"flow"),is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
    rightRequires:[is(slot(medicationNominal,"concept"),"infusate")],assign:{...forwardSlots(),...independentObject,medicationTheme:literal("stated")},
    selectedInputs:"both",realize:(_f,h,n)=>discharge({action:h.value},n.value,R.Theme).action}),
   // The same selected Theme fills this actual head. Only a true receiving

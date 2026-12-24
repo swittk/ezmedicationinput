@@ -165,7 +165,7 @@ export function courseBoundFamily(out:Port<{readonly kind:TimingAtom},TimeValue>
   deriveBinary({id:"time.for-duration",left:header,right:originalDuration,out:statedDuration,leftRequires:[is(slot(header,"mode"),"for")],assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral"),interval:fromRight("interval")},selectedInputs:"both",realize:(_f,h,t)=>courseLength(t.value,h.value)}),
   deriveUnary({id:"bound.course-span",input:statedDuration,out:courseSpan,requires:[is(slot(statedDuration,"interval"),true)],assign:{precision:fromLeft("precision"),basis:fromLeft("basis"),integral:fromLeft("integral")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveBinary({id:"action.select-contact-duration",left:actionSlots,right:statedDuration,out:actionSlots,weight:1,
-   leftRequires:[is(slot(actionSlots,"elapsedFor"),"contact"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"selectedRuntime"),false)],
+   leftRequires:[is(slot(actionSlots,"durationValence"),"contact"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"selectedRuntime"),false)],
    rightRequires:[is(slot(statedDuration,"basis"),"elapsed")],assign:{...forwardSlots(),selectedRuntime:literal(true)},selectedInputs:"both",
    realize:(_f,a,t)=>discharge({action:a.value},{source:t.value.lexicalSource!,argument:t.value.daughters![0].argument},R.Duration).action}),
   deriveBinary({id:"bound.initial-course-span",left:initialHead,fromRegion:initialRightEdge,right:duration,out:courseSpan,assign:{precision:fromRight("precision"),basis:fromRight("basis"),integral:fromRight("integral")},selectedInputs:"both",realize:(_f,h,t)=>qualifiedExtent(h.value.kind,courseLength(t.value,h.value))}),

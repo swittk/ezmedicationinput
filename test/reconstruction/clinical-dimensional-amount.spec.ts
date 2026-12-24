@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages} from "../../src/index";
+import {parseSig,formatSig,importCanonicalCourse,toFhirR5Dosages,toDosageDetails,nextDueDosesDetailed,calculateTotalUnits} from "../../src/index";
 function members(text:string){
  const p=parseSig(text);
  return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(c=>importCanonicalCourse(c).stages.flatMap(s=>s.administrations));
@@ -165,5 +165,35 @@ it("uses edited fluid and runtime endpoints on detached wires rather than stale 
    expect(m.carrierVolume?.value).toBe(700);expect(m.schedule?.recurrence?.occurrenceDurationRange?.high?.value).toBe(3);
    expect(m.amounts?.[0].rateRatio).toBeUndefined();
   }
+ }
+});
+
+it.each([false,true])("reopens a neutral measured administration duration without inventing a fluid rate, route or schedule (range %s)",range=>{
+ const ur="urn:ezmedicationinput:StructureDefinition:timing-administration-duration",low={value:1,unit:"h"},high={value:2,unit:"h"};
+ const original={doseAndRate:[{doseQuantity:{value:1,unit:"mL"}}],timing:{repeat:{extension:[range?{url:ur,valueRange:{low,high}}:{url:ur,valueQuantity:high}]}}};
+ const next=toDosageDetails([original]),options={orderedAt:"2027-01-01",from:"2027-01-01",timeZone:"UTC",durationValue:2,durationUnit:"d" as const};
+ for(const w of [[original],next,toFhirR5Dosages(next)])for(const l of ["en","th"] as const){
+  const label=formatSig(w,"long",{locale:l,realizationMode:"normalized"}),p=parseSig(label,{locale:l});
+  expect(p.meta.leftoverText).toBeFalsy();
+  for(const c of [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)]){
+   const data=JSON.parse(JSON.stringify(c)),all=importCanonicalCourse(data).stages.flatMap(s=>s.administrations);
+   const doses=all.filter(x=>x.amounts?.length);expect(doses).toHaveLength(1);
+   const d=doses[0],a=d.amounts![0],r=d.schedule?.recurrence;
+   expect(a.quantity).toMatchObject({value:1,unit:"mL"});expect(a.rateRatio).toBeUndefined();expect(a.rateQuantity).toBeUndefined();
+   expect(d.route).toBeUndefined();if(range)expect(r?.occurrenceDurationRange).toMatchObject({low,high});
+   else{expect(r?.occurrenceDuration).toBe(2);expect(r?.occurrenceDurationUnit).toBe("h");expect(r?.occurrenceDurationMax).toBeUndefined();}
+   expect(r?.courseLength).toBeUndefined();
+   expect(nextDueDosesDetailed(data,options)).toEqual([]);expect(()=>calculateTotalUnits({...options,dosage:data})).toThrowError(expect.objectContaining({code:"timing-required"}));
+  }
+ }
+});
+it("does not make a neutral elapsed duration into a course or copy it to a second medicine",()=>{
+ for(const rows of members("Use 1 mL over 2 hours. Take 2 tablets at noon.")){
+  const fluid=rows.find(m=>m.amounts?.[0]?.quantity?.unit==="mL")!,tablet=rows.find(m=>m.amounts?.[0]?.quantity?.unit==="tab")!;
+  expect(fluid.schedule?.recurrence?.occurrenceDuration).toBe(2);expect(fluid.amounts![0].rateRatio).toBeUndefined();
+  expect(tablet.schedule?.recurrence?.occurrenceDuration).toBeUndefined();expect(tablet.amounts![0].quantity?.value).toBe(2);
+ }
+ for(const rows of members("Use 1 mL daily for 2 days")){
+  const r=rows.find(m=>m.amounts?.length)!.schedule?.recurrence;expect(r?.courseLength?.value).toBe(2);expect(r?.courseLength?.code??r?.courseLength?.unit).toBe("d");expect(r?.occurrenceDuration).toBeUndefined();
  }
 });

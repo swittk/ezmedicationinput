@@ -5,19 +5,25 @@ import type {HpsgClinicalQuantityFeature as Clinical} from "../../../hpsg/signat
 import type {ClinicalAction,LocalNominal} from "../action/terms";
 import {timeSlots,type TimeValue} from "../temporal/values";
 type Fluid={readonly drug:LocalNominal;readonly volume?:LocalNominal};
-/** A flow contains a typed physical numerator + elapsed denominator, never a
- * per-visit quantity. Patient weight remains an independent denominator. */
-export function runtimeOf(a:ClinicalAction,time:TimeValue):ClinicalAction{
- if(!a.selectedQuantity)return {...a,pendingRuntime:time};
+/** Duration of one selected administration; no cadence or rate is implied. */
+export function occurrenceDuration(time:TimeValue):TimeValue{
  const m=time.magnitude,unit=m?.unit??time.schedule.durationUnit!,low=m?.value??time.schedule.duration!,
    high=m?.high??time.schedule.durationMax,point=high===undefined?{value:low,unit}:undefined,
    ranged=high===undefined?undefined:{low:{value:low,unit},high:{value:high,unit}},
    schedule={administrationDuration:low,administrationDurationUnit:unit,...(ranged?{administrationDurationMax:high,administrationDurationRange:ranged}:{})},
-   range=time.range,original=m?.source??time.lexicalSource!,q=a.selectedQuantity!,volume=q.infusionVehicle??(q.volumeMeasure?q:undefined);
- const ex=q.dose?.clinicalQuantity;
- const clinical=ex?.representation==="rate-quantity"?{...ex,administrationDuration:point}:infusate({drug:q,volume},point);
- const occurrenceTime:TimeValue={range,slots:timeSlots(schedule),schedule,origins:time.origins,daughters:[{sourceRange:range,value:schedule,
+   range=time.range,original=m?.source??time.lexicalSource!;
+ return {range,slots:timeSlots(schedule),schedule,origins:time.origins,daughters:[{sourceRange:range,value:schedule,
   argument:{role:AdviceArgumentRole.Duration,span:range,text:original.input.slice(range.start,range.end),quantity:point??{range:{low,high},unit}}}]};
+}
+/** Only a licensed fluid-delivery relationship can derive a rate from a
+ * physical amount and its occurrence duration. A neutral administration
+ * duration carries no such dimensional inference. */
+export function runtimeOf(a:ClinicalAction,time:TimeValue):ClinicalAction{
+ if(!a.selectedQuantity)return {...a,pendingRuntime:time};
+ const occurrenceTime=occurrenceDuration(time),s=occurrenceTime.schedule,
+   point=s.administrationDurationMax===undefined?{value:s.administrationDuration!,unit:s.administrationDurationUnit!}:undefined,
+   q=a.selectedQuantity,volume=q.infusionVehicle??(q.volumeMeasure?q:undefined),ex=q.dose?.clinicalQuantity;
+ const clinical=ex?.representation==="rate-quantity"?{...ex,administrationDuration:point}:infusate({drug:q,volume},point);
  return {...a,pendingRuntime:undefined,amount:{...a.amount!,clinicalQuantity:clinical},occurrenceTime};
 }
 /** A carrier and a point occurrence runtime imply a ratio. A ranged runtime
