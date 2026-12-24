@@ -44,7 +44,7 @@ function originalReferences(options?:ParseOptions){
  {source:"occurrence",spelling:literalSpelling({mode:"fold-whitespace",text:["spelling"],caseFold:true})})),rows.filter(r=>r.heading));
 }
 const fromWords=lexicalVocabulary([...EVENT_COURSE_START_LEADS],v=>[v],tokenText<Token>("lower"));
-const from=boundedPort<{},Source>("phase.from-governor",{},declaredLexical(fromWords,{},{realize:({source}:{source:Source})=>source},{source:"occurrence"}));
+export const courseStartGovernor=boundedPort<{},Source>("phase.from-governor",{},declaredLexical(fromWords,{},{realize:({source}:{source:Source})=>source},{source:"occurrence"}));
 type Closing={readonly spelling:string;readonly parts:readonly string[];readonly heading:boolean;readonly needsStart:boolean};
 const endings:Closing[]=[];
 for(const m of OPEN_ENDED_MARKERS)for(const words of new Set([m.parts.join(" "),m.parts.join("")]))for(const heading of [false,true]){
@@ -59,11 +59,11 @@ const anchored=boundedPort<{anchor:PhaseOrigin},Reference>("phase.open-start",{a
 const scopeHeading=boundedPort<{anchor:PhaseOrigin},Reference>("phase.anchored-heading",{anchor:anchors});
 function extent(a:Source,b:Source):Source{const range={start:a.range.start,end:b.range.end};return {...a,last:b.last,range,text:a.input.slice(range.start,range.end)};}
 function registration(options?:ParseOptions):GrammarFamily{
- const names=originalReferences(options),origin=scopeHeading;return {lexicalPorts:[names,from,onward],
+ const names=originalReferences(options),origin=scopeHeading;return {lexicalPorts:[names,courseStartGovernor,onward],
  phraseRules:[
   deriveUnary({id:"phase.named-anchored-heading",input:names,out:origin,requires:[is(slot(names,"heading"),true)],
    assign:{anchor:fromLeft("anchor")},selectedInputs:"left",realize:(_f,a)=>a.value}),
-  deriveBinary({id:"phase.from-point",left:from,right:names,out:anchored,rightRequires:[is(slot(names,"heading"),false)],
+  deriveBinary({id:"phase.from-point",left:courseStartGovernor,right:names,out:anchored,rightRequires:[is(slot(names,"heading"),false)],
    assign:{anchor:fromRight("anchor")},selectedInputs:"both",realize:(_f,h,p)=>({...p.value,source:extent(h.value,p.value.source)})}),
   deriveBinary({id:"phase.open-ended-extent",left:anchored,right:onward,out:origin,rightRequires:[is(slot(onward,"heading"),true)],
    assign:{anchor:fromLeft("anchor")},selectedInputs:"both",realize:(_f,a,e)=>({...a.value,source:extent(a.value.source,e.value)})}),

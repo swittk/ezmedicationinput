@@ -43,7 +43,9 @@ export function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
  for(const key of Object.keys(b.schedule) as (keyof HpsgScheduleFeature)[])
   if(key!=="sourceRanges"&&b.schedule[key]!==undefined)Object.assign(schedule,{[key]:b.schedule[key]});
  schedule.sourceRanges=[...(a.schedule.sourceRanges??[a.range]),...(b.schedule.sourceRanges??[b.range])];
- return {calendarRestriction:a.calendarRestriction??b.calendarRestriction,calendarBasis:a.calendarBasis??b.calendarBasis,defaultCadence:a.defaultCadence??b.defaultCadence,range:{start:a.range.start,end:b.range.end},slots:a.slots|b.slots,schedule,origins:[...a.origins,...b.origins],
+ const l=a.calendarRestriction,r=b.calendarRestriction;
+ const restriction=l&&r?{...l,...r,localRanges:[...l.localRanges,...r.localRanges],evidence:[...l.evidence,...r.evidence]}:l??r;
+ return {calendarRestriction:restriction,calendarBasis:a.calendarBasis??b.calendarBasis,defaultCadence:a.defaultCadence??b.defaultCadence,range:{start:a.range.start,end:b.range.end},slots:a.slots|b.slots,schedule,origins:[...a.origins,...b.origins],
   daughters:[...a.daughters??[],...b.daughters??[]]};
 }
 

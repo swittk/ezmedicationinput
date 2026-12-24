@@ -9,6 +9,7 @@ import {calendarOperands,calendarExceptionHead,calendarExclusion} from "./except
 import {occurrenceCount as count,type OccurrenceCount as NumberValue} from "../quantity/occurrence-count";
 import {durationLayout,type UnitBasis,unitBasis,type DurationFacet,treatmentCycleFamily} from "./treatment-cycle";
 import {dependentRepeatRules} from "./dependent-repeat";
+import {eventBoundGovernors,eventBoundRules} from "./event-course-boundary";
 import {absoluteDateGrammar} from "./absolute-date";
 import {weeklyFamily} from "./weekly";
 import {monthlyFamily} from "./monthly";
@@ -145,8 +146,8 @@ export const certifiedCalendarExceptions:GrammarFamily={lexicalPorts:[calendarEx
   ...(["weekday","date-event"] as const).map(kind=>deriveUnary({id:"calendar.restrictable/"+kind,input:certifiedTimePort,out:calendarOperands,requires:[is(slot(certifiedTimePort,"kind"),kind)],assign:{kind:literal(kind)},selectedInputs:"left",realize:(_f,d)=>d.value})),
 ]};
 const temporalBase:GrammarFamily={
- lexicalPorts:[originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
- phraseRules:[...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
+ lexicalPorts:[...eventBoundGovernors,originalWindow,...bounds.lexicalPorts,...eventGrammar.lexicalPorts,...sources.map(s=>s.port)],
+ phraseRules:[...eventBoundRules(certifiedTimePort,governors[1].port),...eventWindowRules(certifiedTimePort),...elapsedPointRules(measuredDuration),...dependentRepeatRules,...positivePhaseRules,...bounds.phraseRules,...eventGrammar.phraseRules,...openActionTimeRules,...temporalIntersection(certifiedTimePort),publishMeasuredMember(timedMeasuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
   deriveUnary({id:"time.ordinary-position",input:simplePositions,out:certifiedTimePort,assign:{kind:fromLeft("kind")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.intrinsic-event",input:bareEvent,out:position,requires:[is(slot(bareEvent,"immediate"),false)],assign:{kind:literal("event")},selectedInputs:"left",realize:(_f,t)=>t.value}),
   deriveUnary({id:"time.intrinsic-immediate",input:bareEvent,out:position,requires:[is(slot(bareEvent,"immediate"),true)],assign:{kind:literal("immediate")},selectedInputs:"left",realize:(_f,t)=>t.value}),

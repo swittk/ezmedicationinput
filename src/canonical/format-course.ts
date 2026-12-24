@@ -540,6 +540,10 @@ function localEventCourseWording(boundary: CanonicalBoundary | undefined, start:
       for (const key in labels) if (restatesEnd(labels[key]) && instructionConceptDefinitionForWording(labels[key], coding))
         return words.eventCourseBoundary?.(event.context, false);
     }
+    // A specifically selected occurrence can carry an article or other
+    // qualification not equivalent to its concept alone. Never replace it
+    // with a bare label or preserve it after the source/coding was edited.
+    if (ownsTextualEvent(member,boundary,start,source)) return boundary.description;
   }
   if (!start && boundary.anchor === "unresolved" && !boundary.contextCode) {
     // A translation of free text is not a new temporal operand.
@@ -2482,18 +2486,21 @@ export function formatCanonicalCourse(
           // The complete medication receives the event before local Then
           // advice or the next independent dose. Never bind a shared stage
           // boundary to just one of several alternative/concurrent members.
-          const useLocal = options?.realizationMode === "roundtrip" && style === "long" && !customFormatter &&
+          const useLocal = style === "long" && !customFormatter &&
             !!component.amounts?.length && !component.phasePredecessors?.length && !origin &&
             component.onsetDays === undefined && !component.onsetReference && !component.delayMinutes;
-          const stageStart = !component.phaseStart && step.administrations.length === 1 && !step.end && !component.phaseEnd &&
+          const stageStart = !component.phaseStart && step.administrations.length === 1 && !step.end &&
             step.count === undefined && !step.countUnresolved ? step.start : undefined;
           const boundaryLocale = environment.locale ?? environment.localization?.locale ?? "en";
-          const localStart = useLocal && !component.phaseEnd
-            ? localEventCourseWording(component.phaseStart ?? stageStart, true, words, boundaryLocale, component, authoredSource) : undefined;
-          const localEnd = useLocal && !component.phaseStart && !step.start
-            ? localEventCourseWording(component.phaseEnd, false, words, boundaryLocale, component, authoredSource) : undefined;
+          // A native course has no FHIR header agreement marker. Its
+          // selected per-member syntax already proves this specific span.
+          const eventSource=authoredSource??(component.syntax?.clinicalAdjuncts&&component.provenance?.sourceTextAgreed===true?oneOrCourse.instruction:undefined);
+          const localStart = useLocal
+            ? localEventCourseWording(component.phaseStart ?? stageStart, true, words, boundaryLocale, component, eventSource) : undefined;
+          const localEnd = useLocal
+            ? localEventCourseWording(component.phaseEnd, false, words, boundaryLocale, component, eventSource) : undefined;
           if (localStart || localEnd) {
-            (deferredDirections ??= {}).courseEvent = localStart || localEnd;
+            (deferredDirections ??= {}).courseEvent = [localStart,localEnd].filter(Boolean).join(" ");
             if (stageStart && localStart) carriedStageStart = true;
           }
           const expressions: string[] = [];
