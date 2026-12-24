@@ -1,7 +1,7 @@
 import {expect,it} from "vitest";
 import {completedUtterance} from "../../src/composition/grammar/program/completion";
 import {families} from "../../src/composition/registry";
-import {checkBoundedGrammar,boundedPort,deriveBinary,fromLeft} from "../../src/composition/bounded";
+import {UncertifiedGrammar,boundedPort,deriveBinary,fromLeft} from "../../src/composition/bounded";
 import {recipientSourceEnvelope} from "../reconstruction/recipient-source-envelope";
 import {ownerOccurrence,negativeLicense,type NegativeLicense} from "../../src/composition/grammar/action/certified-ports";
 import type {ClinicalAction} from "../../src/composition/grammar/action/terms";
@@ -60,9 +60,11 @@ it("will not certify an opposite-end original owner as a local medication head, 
  const mix=deriveBinary({id:"audit.forged-receiver-endpoint",left:port,right:far,out:port,
     ...{selectedInputs:"right" as const},assign:{negative:fromLeft("negative"),qualified:fromLeft("qualified"),singularImmediate:fromLeft("singularImmediate")},realize:(_f,_orig,distant)=>distant.value});
  const bad={lexicalPorts:[...g.lexicalPorts,far],phraseRules:[...g.phraseRules,mix]};
- const proof=checkBoundedGrammar(bad);
+ let refusal:unknown;try{compileBoundedGrammar(bad);}catch(e){refusal=e;}
+ expect(refusal).toBeInstanceOf(UncertifiedGrammar);
+ const proof=(refusal as UncertifiedGrammar).certificate;
+ expect(proof.supported).toBe(false);
  expect(proof.rows.find(r=>r.id==="product.fill-open-recipient")?.rightBucket).toBe("unbounded");
- expect(proof.supported).toBe(false);expect(()=>compileBoundedGrammar(bad)).toThrow();
 });
 
 it("prospectively bounds the actual role-filtered prepared recipient on long genuine grouped and hostile sources without any list length cap",()=>{

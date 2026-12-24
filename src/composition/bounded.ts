@@ -1026,12 +1026,17 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
  for(const entry of ports)if(unboundedExtents.indexOf(entry.id)!==-1)entry.issues.push("unbounded recursive extent/live origin neighborhood: no certified source incidence");
  return {fencedExtentEvidence,disjointExtentEvidence:[...unionEvidence.values()],boundExpressions:cap.expressions,supported:!ports.some(p=>p.issues.length)&&!rows.some(r=>r.issues.length)&&!cycle.size,ports,rows,nullableCycles:[...cycle],global,unboundedExtents};
 }
+/** A failed authoring check already computed the full certificate; diagnostics
+ * can inspect the actual rejected proof without verifying the registry twice. */
+export class UncertifiedGrammar extends TypeError {
+ constructor(readonly certificate:Certificate,message:string){super(message);}
+}
 export function compileBoundedGrammar(g:Grammar,option?:{requireLexicalWork?:true}){
  const lexicalWork=option?.requireLexicalWork?requireLexicalWork(g):checkLexicalWork(g);
  const certificate=checkBoundedGrammar(g);if(!certificate.supported){const issues=[
    ...certificate.ports.filter(p=>p.issues.length).map(p=>p.id+": "+p.issues.join("; ")),
    ...certificate.rows.filter(r=>r.issues.length).map(r=>r.id+": "+r.issues.join("; ")),...certificate.nullableCycles.map(n=>"equal-width cycle: "+n)];
-   throw TypeError("Uncertified composition registry\n"+issues.join("\n"));}
+   throw new UncertifiedGrammar(certificate,"Uncertified composition registry\n"+issues.join("\n"));}
  const staticPivots=new Set<string>();for(const row of certificate.disjointExtentEvidence)for(const a of row.variableAtoms)staticPivots.add(a.source);
  return {...compileGrammar(g),certificate,lexicalWork,
    /** Optional prospective proof over the same installed registry, with no
