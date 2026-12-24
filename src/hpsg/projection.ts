@@ -1136,7 +1136,7 @@ export function projectHpsgSignToState(
   // Keep an unresolved quantity, Clock, or actual preceding administration
   // available for review without publishing that schedule to execution or supply.
   const openSchedule = sign.synsem.valence.unresolvedAdministrationScope || dose?.unresolvedAmount && dose.attachmentClass !== "procedure" ||
-    schedule?.unresolvedClock || schedule?.unresolvedCalendar || schedule?.unresolvedPhaseStart ||
+    schedule?.unplacedWindowVisit || schedule?.unresolvedClock || schedule?.unresolvedCalendar || schedule?.unresolvedPhaseStart ||
     singleDurationComplement(sign.synsem.valence.temporal, "relative-interval")?.timingReference === "actual-previous";
   const openEvent = !openSchedule && schedule && rowSchedule && sign.synsem.valence.unresolvedAdministrationTime;
   const provisional = (openSchedule || openEvent) && schedule && rowSchedule ? new ParserState(state.input, tokens) : undefined;
@@ -1324,9 +1324,10 @@ export function projectHpsgSignToState(
     const retained = retainedCourse ?? cadence;
     // These original Time daughters are already represented by this
     // provisional Timing's wording or cadence. Compare only real receipts.
-    const projectedDaughters=schedule.unresolvedClock?.intervalProof?new Set<TextRange>():undefined;
-    if(projectedDaughters)for(const c of sign.synsem.valence.temporal?.constraints??[])
-      if(c.value.unresolvedClock?.intervalProof||c.value.frequency!==undefined||c.value.period!==undefined)projectedDaughters.add(c.sourceRange);
+    const projectedDaughters=schedule.unresolvedClock?.intervalProof||schedule.unplacedWindowVisit
+      ?new Set<TextRange>(schedule.unplacedWindowVisit?.represented):undefined;
+    if(schedule.unresolvedClock?.intervalProof)for(const c of sign.synsem.valence.temporal?.constraints??[])
+      if(c.value.unresolvedClock?.intervalProof||c.value.frequency!==undefined||c.value.period!==undefined)projectedDaughters!.add(c.sourceRange);
     for (const range of schedule.sourceRanges) {
       if(schedule.timingReference==="previous"&&schedule.unresolvedClock?.start===range.start&&schedule.unresolvedClock.end===range.end)continue;
       if(projectedDaughters?.has(range))continue;

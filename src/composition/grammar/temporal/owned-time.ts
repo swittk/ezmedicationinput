@@ -36,6 +36,19 @@ export function realizeOwnedTime(m:CompositionMember,t:TimeValue,owner:AdviceFra
  if(review&&!dailyEventCountConflict(schedule,schedule.timingCode,schedule.when,schedule.timeOfDay)&&
     !dailyClockCountConflict(schedule,schedule.timingCode,schedule.timeOfDay,schedule.when,schedule.dayOfMonth))
   schedule={...schedule,unresolvedClock:review.reviewRange};
+ // A permitted window says where a visit can land, not where it does.
+ // A bare calendar filter has no intraday appointment. Keep both original
+ // constraints visible for review rather than publishing a date-only visit
+ // at midnight outside its own window. An actual cadence or position
+ // selected on this very administration supplies independent evidence.
+ if(selectedScope==="administration" && schedule.clockWindow &&
+    (timeSlots(schedule)&TimeSlot.Calendar) && !(timeSlots(schedule)&(TimeSlot.Cadence|TimeSlot.Clock|TimeSlot.Anchor))){
+   const represented=(t.daughters??[]).filter(d=>{
+     const roles=timeSlots(d.value);
+     return roles!==0 && !(roles&~(TimeSlot.Window|TimeSlot.Calendar));
+   }).map(d=>d.sourceRange);
+   schedule={...schedule,unplacedWindowVisit:{represented}};
+ }
  const {head,valence}=m.synsem,{temporal}=valence,start=Math.min(m.sourceRange.start,t.range.start),end=Math.max(m.sourceRange.end,t.range.end);
  // A selected procedural duration is a real argument of its original care
  // Action. A duration on an administered drug remains a regimen constraint.

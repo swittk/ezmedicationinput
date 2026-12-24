@@ -852,6 +852,8 @@ export interface HpsgScheduleFeature {
   unresolvedCalendar?: TextRange;
   /** The selected sequence depends on an unresolved predecessor; its own clock is still exact. */
   unresolvedPhaseStart?: TextRange;
+  /** A calendar occurrence constrained to an intraday window, but with no stated position or cadence inside it. */
+  unplacedWindowVisit?: { readonly represented: readonly TextRange[] };
   /** Explicit local-clock interval window; not a list of endpoint doses. */
   clockWindow?: { start: string; end: string; endInclusive: boolean };
   /** Weekday occurrence in each month; -1 denotes the last occurrence. */
