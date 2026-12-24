@@ -105,10 +105,31 @@ export interface BodySiteRestrictionRealizationInput {
 export type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive" |
   "another" | "other" | "different" | "proximal";
 
+type OriginalObjectQualifier={readonly locale?:string;readonly surface:string;readonly value:InstructionObjectDeterminer;readonly order:"before"|"after"};
+const englishObjectReferenceForms:readonly OriginalObjectQualifier[]=[{surface:"another",value:"another",order:"before"},{surface:"the other",value:"other",order:"before"},
+    {surface:"this",value:"proximal",order:"before"},{surface:"a different",value:"different",order:"before"},{surface:"different",value:"different",order:"before"},
+    {surface:"your",value:"addressee",order:"before"},{surface:"that",value:"distal",order:"before"}];
+const thaiObjectReferenceForms:readonly OriginalObjectQualifier[]=[{surface:"อีกตัว",value:"another",order:"after"},{surface:"ชนิดอื่น",value:"different",order:"after"},
+    {surface:"นี้",value:"proximal",order:"after"},{surface:"นั้น",value:"distal",order:"after"},{surface:"ของคุณ",value:"addressee",order:"after"},{surface:"ของ คุณ",value:"addressee",order:"after"}];
+const stockObjectReferenceForms=[...englishObjectReferenceForms.map(f=>({...f,locale:"en"})),...thaiObjectReferenceForms.map(f=>({...f,locale:"th"}))];
+function selectedReferenceEdge(source:string,forms:readonly OriginalObjectQualifier[],separate:boolean){
+ const normalized=source.replace(/\s+/gu," "),folded=normalized.toLowerCase();
+ for(const {surface,value,order} of forms){
+  if(order==="before"?!folded.startsWith(surface):!folded.endsWith(surface))continue;
+  const rest=order==="before"?normalized.slice(surface.length):normalized.slice(0,-surface.length);
+  if(separate&&!/^\s/u.test(rest))continue;
+  const head=rest.trim();if(!head)continue;
+  const productReference=value==="another"||value==="other"||value==="different"||value==="proximal";
+  return {head,determiner:value,...(productReference?{productReference:true as const}:{})};
+ }
+}
 export interface InstructionActionLocaleAdapter {
   locale: string;
   // A language can select its verb form from an already typed complement.
   selectLexicalRealization?(input: InstructionActionRealizationInput): InstructionActionRealizationInput;
+  /** Finite lexical reference markers. The selected nominal, never the word
+   * alone, gives them an object to qualify. */
+  objectReferenceForms?: readonly OriginalObjectQualifier[];
   /** Select a registered noun under a local determiner. A lexical action
    * compound can already contain the noun at the end of its matched head. */
   qualifiedObjectNominal?(source: string, actionHead: string): {
@@ -2457,6 +2478,7 @@ export function selectedConditionalContinuation(
 }
 
 const EN_ADAPTER: InstructionActionLocaleAdapter = {
+  objectReferenceForms:stockObjectReferenceForms,
   locale: "en",eventPositionTerms:EN_EVENT_POSITION_TERMS,
   removeAmountLinker: text => text.replace(/^\s*of\s+/i, ""),
   hasContrastiveNominal: text => /\b(?:new|replacement|another|fresh)\b/i.test(text),
@@ -2492,17 +2514,9 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     if (/^as\s+directed$/iu.test(source)) return "bare";
   },
   qualifiedObjectNominal(source) {
-    const selected = /^(another|the other|this|a different|different)\s+(.+)$/iu.exec(source);
-    if (selected) {
-      const word = selected[1].toLowerCase();
-      return { head: selected[2], productReference: true, determiner: word === "another" ? "another" :
-        word === "this" ? "proximal" : word === "the other" ? "other" : "different" };
-    }
-    const match = /^(your|the|an?|that)\s+(.+)$/iu.exec(source);
-    if (!match) return undefined;
-    const word = match[1].toLowerCase();
-    return { head: match[2], determiner: word === "your" ? "addressee" :
-      word === "that" ? "distal" : word === "the" ? "definite" : "indefinite" };
+    const ref=selectedReferenceEdge(source,englishObjectReferenceForms,true);if(ref)return ref;
+    const match = /^(the|an?)\s+(.+)$/iu.exec(source);
+    if(match)return {head:match[2],determiner:match[1].toLowerCase()==="the"?"definite":"indefinite"};
   },
   realizeObjectDeterminer(head, determiner) {
     if (determiner === "another") return "another " + head;
@@ -2751,6 +2765,7 @@ export function selectedSiteWording(adapter: InstructionActionLocaleAdapter): Si
 }
 
 const TH_ADAPTER: InstructionActionLocaleAdapter = {
+  objectReferenceForms:stockObjectReferenceForms,
   locale: "th",eventPositionTerms:TH_EVENT_POSITION_TERMS,
   untilPoint: { clock: "จนถึงเวลา ", event: "จนถึง" },
   bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
@@ -2787,14 +2802,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   qualifiedObjectNominal(source, actionHead) {
     if (source === "นี้" && actionHead.endsWith("ยา"))
       return { head: "ยา", determiner: "proximal", productReference: true, incorporatedHeadLength: "ยา".length };
-    const selected = /^(.+?)\s*(อีกตัว|ชนิดอื่น|นี้)$/u.exec(source);
-    if (selected) return { head: selected[1].trim(), productReference: true, determiner:
-      selected[2] === "นี้" ? "proximal" : selected[2] === "ชนิดอื่น" ? "different" : "another" };
-    const distal = /^(.+?)\s*นั้น$/u.exec(source);
-    if (distal) return { head: distal[1].trim(), determiner: "distal" };
-    const match = /^(.*?)\s*ของ\s*คุณ$/u.exec(source);
-    if (!match) return undefined;
-    if (match[1]) return { head: match[1], determiner: "addressee" };
+    const ref=selectedReferenceEdge(source,thaiObjectReferenceForms,false);if(ref)return ref;
+    if(!/^ของ\s*คุณ$/u.test(source))return;
     const head = "แพทย์";
     return actionHead.endsWith(head) ? { head, determiner: "addressee", incorporatedHeadLength: head.length } : undefined;
   },

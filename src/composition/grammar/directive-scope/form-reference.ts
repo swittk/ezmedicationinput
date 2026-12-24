@@ -1,5 +1,5 @@
 import {addressedRestriction,guardedRestriction,type Effect} from "./addressed-restriction";
-import {INSTRUCTION_QUANTITY_UNIT_LABELS} from "../../../hpsg/lexical-classes";
+import {presentation as form,presentationNP as formNP} from "../nominal/presentation";
 import {boundedPort,deriveUnary,deriveBinary,literal,slot,fromLeft,fromRight} from "../../bounded";
 import {agree,is,type Port} from "../../kernel";
 import type {CompositionMember,SelectedTokenSpan,ControlMarker} from "../../domain";
@@ -8,8 +8,6 @@ import {addressLayout,copyAddress,type PrescriptionAddress,lexicalMeasuredHead} 
 import type {LocalNominal} from "../action/terms";
 import {initialAction} from "../action/initial";
 import {discharge} from "../action/discharge";
-import {bareDoseUnit,selectedFormUnit} from "../quantity/unit";
-import {nominalDeterminer,determined} from "../nominal/determiner";
 import {anatomicalPhrase,governedAnatomicalSite} from "../anatomy/certified-nominal";
 import {positionalTime} from "../temporal/intersection";
 import {type SignedAction,withSignedArguments} from "./signed-result";
@@ -24,9 +22,6 @@ import {connectivePort} from "../program/markers";
  * A negative frame selects its own presentation and full coded location.
  * Publish its original address, not a preselected medication. Where and
  * whether that address binds are the shared restriction relation’s concern. */
-const formLayout={unit:selectedFormUnit};
-const form=boundedPort<{unit:string},LocalNominal>("nominal.medication-presentation",formLayout);
-const formNP=boundedPort<{unit:string},LocalNominal>("nominal.determined-presentation",formLayout);
 type LocatedForm={form:LocalNominal;site:LocalNominal};
 const siteComplement=boundedPort<Pick<PrescriptionAddress,"prescribedSite">,LocalNominal>("nominal.presentation-location",{prescribedSite:addressLayout.prescribedSite});
 const addressedForm=boundedPort<PrescriptionAddress,LocatedForm>("nominal.situated-presentation",addressLayout);
@@ -57,15 +52,6 @@ function attach(m:CompositionMember,chain:Dated,span:SelectedTokenSpan,partial:b
   cont:{...c,instructionRelations:relations,clinicalAdjunct:{...adj,...restriction,localRanges:ranges,evidence}}}};
 }
 export function formReferenceRules(signedMember:Port<{},CompositionMember>){return [
- deriveUnary({id:"nominal.medication-as-presentation",input:bareDoseUnit,out:form,
-  requires:[is(slot(bareDoseUnit,"presentation"),true),is(slot(bareDoseUnit,"visitClassifier"),false)],assign:{unit:fromLeft("formUnit")},selectedInputs:"left",realize:(_v,n)=>{
-   const {source,unit}=n.value;
-   const labels=INSTRUCTION_QUANTITY_UNIT_LABELS.get(unit)?.locales,i18n:Record<string,string>={};
-   if(labels)for(const language in labels)i18n[language]=labels[language].other??labels[language].one;
-   return {source,argument:{role:AdviceArgumentRole.Object,text:source.text,normalized:unit,i18n,span:source.range}};}}),
- deriveUnary({id:"nominal.bare-presentation",input:form,out:formNP,assign:{unit:fromLeft("unit")},selectedInputs:"left",realize:(_f,n)=>n.value}),
- deriveBinary({id:"nominal.determined-presentation",left:nominalDeterminer,right:form,out:formNP,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{unit:fromRight("unit")},
-  selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
  // The presentation is the nominal head in both constituent orders. An
  // attributive Site and a governed postmodifier name the same referent;
  // neither can remove a dose or turn a standalone body part into a drug.

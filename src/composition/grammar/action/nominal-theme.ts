@@ -1,3 +1,4 @@
+import {presentationGrammar,presentationNP,referencedPresentation} from "../nominal/presentation";
 import {getAdviceLocaleAdapter} from "../../../advice-locale-adapter";
 import {unclassifiedWords} from "../nominal/source";
 import {determined,nominalDeterminer} from "../nominal/determiner";
@@ -45,7 +46,9 @@ export function medicationTheme(options?:ParseOptions){
  const noun=boundedPort<Facet,MedicationNoun>("action.original-product-noun",{concept:roles},declaredLexical<typeof table,Facet,Source,MedicationNoun>(table,{concept:lexRead("row","kind")},
   {realize:({match,source})=>({source,definition:match.row.definition,argument:{...argumentFromConceptDefinition(match.row.definition,source.text),...(match.row.reference?{i18n:match.row.reference}:{}),span:source.range}})},
   {source:"occurrence",spelling:literalSpelling({text:["surface"],mode:"loose-phrase",caseFold:true})}));
- return {lexicalPorts:[noun,sameDrug],phraseRules:[
+ const forms=presentationGrammar(options);
+ return {lexicalPorts:[noun,sameDrug,...forms.lexicalPorts],phraseRules:[...forms.phraseRules,
+  ...[presentationNP,referencedPresentation].map(p=>deriveUnary({id:"nominal.stated-drug-form/"+p.id,input:p,out:selectedProduct,assign:{medicationTheme:literal("stated"),productSlot:literal("neither")},selectedInputs:"left",realize:(_f,n)=>n.value})),
   deriveUnary({id:"action.bare-product-nominal",input:noun,out:medicationNominal,assign:{concept:fromLeft("concept")},selectedInputs:"left",realize:(_f,n)=>n.value}),
   deriveBinary({id:"action.determined-product-nominal",left:nominalDeterminer,right:noun,out:medicationNominal,leftRequires:[is(slot(nominalDeterminer,"general"),true)],assign:{concept:fromRight("concept")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
   deriveBinary({id:"action.medication-referent-modifier",left:sameDrug,right:noun,out:medicationNominal,assign:{concept:fromRight("concept")},selectedInputs:"both",realize:(_f,d,n)=>determined(d.value,n.value)}),
@@ -64,5 +67,5 @@ export function medicationTheme(options?:ParseOptions){
   deriveBinary({id:"action.govern-medication-theme",left:actionSlots,right:selectedProduct,out:actionSlots,
    leftRequires:[isOneOf(slot(actionSlots,"use"),"medication","flow-dependent"),is(slot(actionSlots,"method"),true),is(slot(actionSlots,"medicationTheme"),"empty"),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
    assign:{...forwardSlots(),productSlot:commonFinite("productSlot","productSlot","neither","receive","supply"),medicationTheme:fromRight("medicationTheme")},
-   selectedInputs:"both",realize:(_f,h,n)=>discharge({action:h.value},n.value,R.Theme).action})]};
+   selectedInputs:"both",realize:(_f,h,n)=>discharge({action:h.value},n.value,n.value.argument.role).action})]};
 }
