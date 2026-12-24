@@ -2374,6 +2374,11 @@ export function formatCanonicalCourse(
         // A still-unresolved local qualification is not allowed to absorb
         // the next independently authored administration in the rendered SIG.
         const following=step.administrations[i+1];
+        // A local From/Until heading may govern semicolon-separated members.
+        // Close it before a different or unbounded independent appointment.
+        if(following&&!m.choice&&!following.choice&&(m.phaseStart||m.phaseEnd)&&
+          (!equalStructuredValues(m.phaseStart,following.phaseStart)||!equalStructuredValues(m.phaseEnd,following.phaseEnd)))
+          (opaqueSentenceEnds??=new Map()).set(m,".");
         if(r?.length&&(m.provisionalSchedule||r[r.length-1].administrationModifier)&&!m.choice&&following&&!following.choice){
           const part=r[r.length-1];let end=part.end;
           // Editing a detached R5 field can invalidate the old full-course

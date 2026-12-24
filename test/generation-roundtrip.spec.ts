@@ -565,6 +565,13 @@ describe("source-less multi-administration treatment course realization", () => 
         formatSigBatch(rows, "long", { locale })
       ];
       for (const preview of previews) {
+        const cold=parsePublicSig(preview,{locale});
+        for(const wire of [cold.fhir,cold.fhirNext,toFhirR5Dosages(cold.fhirNext)]){
+          expect(dates.map(day=>dayClocks(wire,day))).toEqual(expectedClocks);
+          expect(supply(wire)).toBe(56);
+        }
+        expect(cold.meta.canonical!.course!.stages.map(stage=>stage.administrations.map(m=>m.amounts?.[0]?.quantity?.value)))
+          .toEqual([[0.5,1,0.5],[1,0.5],[1,0.5]]);
         const starts = headings.map(heading => preview.indexOf(heading + ": "));
         expect(starts[0]).toBe(0);
         expect(starts[1]).toBeGreaterThan(starts[0]);

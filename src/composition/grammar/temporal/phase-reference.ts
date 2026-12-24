@@ -1,3 +1,4 @@
+import {treatmentSectionRules} from "./origin-heading";
 import {providerRevision} from "../../../native-callbacks";
 import {civilDayStart} from "./civil-day-origin";
 import {localizedFamily} from "../../family";
@@ -71,8 +72,6 @@ function endingSource(heading:boolean){
 export const onwardHeading=endingSource(true);
 const onwardAdverb=endingSource(false);
 export const onward=boundedPort<{heading:boolean;needsStart:boolean},Source>("phase.open-end-marker",endingLayout);
-/** Original configured name of the clinical order's reference instant. */
-export const treatmentOriginName=boundedPort<{},Source>("phase.named-treatment-origin",{});
 const anchored=boundedPort<{anchor:PhaseOrigin},Reference>("phase.open-start",{anchor:anchors});
 const scopeHeading=boundedPort<{anchor:PhaseOrigin},Reference>("phase.anchored-heading",{anchor:anchors});
 function extent(a:Source,b:Source):Source{const range={start:a.range.start,end:b.range.end};return {...a,last:b.last,range,text:a.input.slice(range.start,range.end)};}
@@ -98,10 +97,8 @@ export function unresolvedPhaseReview(review:Port<{},Source>){
 }
 function registration(options?:ParseOptions):GrammarFamily{
  const {noun:names,heading}=originalReferences(options),origin=scopeHeading;return {lexicalPorts:[names,heading,courseStartGovernor,onwardHeading,onwardAdverb],
- phraseRules:[
+ phraseRules:[...treatmentSectionRules(names,heading,courseStartGovernor),
   ...[onwardHeading,onwardAdverb].map(input=>deriveUnary({id:"phase.terminal-scope/"+input.id,input,out:onward,assign:{heading:fromLeft("heading"),needsStart:fromLeft("needsStart")},selectedInputs:"left",realize:(_f,e)=>e.value})),
-  deriveUnary({id:"phase.treatment-origin-name",input:names,out:treatmentOriginName,
-   requires:[is(slot(names,"anchor"),"treatment-start"),is(slot(names,"heading"),false)],assign:{},selectedInputs:"left",realize:(_f,a)=>a.value.source}),
   deriveUnary({id:"phase.named-anchored-heading",input:heading,out:origin,
    assign:{anchor:fromLeft("anchor")},selectedInputs:"left",realize:(_f,a)=>a.value}),
   deriveBinary({id:"phase.from-point",left:courseStartGovernor,right:names,out:anchored,rightRequires:[is(slot(names,"heading"),false)],

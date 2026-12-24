@@ -1050,8 +1050,8 @@ export function courseFromAdministrations(
     // The closing side of one shared indexed treatment window has the same
     // owner as its opening. Keep it local if any member has a different end
     // or lacks one; a peer's cutoff must never restrict such a member.
-    const localEnd = first.phaseEnd, sharedEnd = start?.anchor === "treatment-day-start" &&
-      localEnd?.anchor === "treatment-day-start" &&
+    const localEnd = first.phaseEnd, sharedEnd = (start?.anchor === "treatment-day-start" || start?.anchor === "treatment-start") &&
+      localEnd?.anchor === start.anchor &&
       administrations.every(a => equalStructuredValues(a.phaseEnd, localEnd)) ? localEnd : undefined;
     if (sharedEnd) administrations = administrations.map(a => ({ ...a, phaseEnd: undefined }));
     const length = first.schedule?.recurrence?.courseLength;
