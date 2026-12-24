@@ -17,7 +17,7 @@ import {suppliesOriginalDoseForm} from "../action/form-obligation";
 import {actionSlots,completedOrdinaryAmount} from "../action/certified-ports";
 import {publishActionMember} from "../action/member";
 import type {Source} from "../action/terms";
-import {materialize} from "./realization";
+import {materialize,type Expr} from "./realization";
 import {overtCommandRegion} from "./overt-command";
 const original=(id:string,terms:ReadonlySet<string>)=>boundedPort<{},Source>(id,{},declaredLexical(wordTable([...terms],s=>s),{},lexRead("source"),{source:"occurrence"}));
 const other=original("calendar.original-reference-modifier",CALENDAR_COMPLEMENT_DAY_MODIFIERS);
@@ -34,20 +34,21 @@ export function otherDayNounRules(unit:Port<{original:true;basis:UnitBasis;inter
  deriveUnary({id:"calendar.bare-day-reference",input:determined,out:otherDays,assign:{},selectedInputs:"left",realize:(_f,n)=>n.value}),
  deriveBinary({id:"calendar.located-day-reference",left:governor,right:determined,out:otherDays,assign:{},selectedInputs:"both",realize:(_f,p,n)=>join(p.value,n.value)})
 ];}
-export interface Arm {recipient:(donor:CompositionMember)=>CompositionMember;ref:Source;marker?:ControlMarker;start:number;end:number}
+export interface Arm {recipient:(donor:CompositionMember,days?:TimeValue)=>CompositionMember;completion:{kind:"remainder";ref:Source}|{kind:"named";rest:NamedPartition};marker?:ControlMarker;start:number;end:number}
+export interface NamedPartition {days:TimeValue;arm:Arm;marker:ControlMarker;dayEnd:number}
 const needsForm={needsForm:oneOf(false,true)};
 export const relativeDayArm=boundedPort<{needsForm:boolean},Arm>("calendar.unbound-measured-reference",needsForm);
 type Qualified={marker:ControlMarker;arm:Arm};
 const linked=boundedPort<{needsForm:boolean},Qualified>("calendar.conjoined-reference",needsForm);
-const partition=boundedPort<{cadence:boolean;needsForm:boolean},{days:TimeValue;arm:Arm;marker:ControlMarker;dayEnd:number}>("calendar.named-contrast",{...needsForm,cadence:oneOf(false,true)});
+export const partition=boundedPort<{cadence:boolean;needsForm:boolean},NamedPartition>("calendar.named-contrast",{...needsForm,cadence:oneOf(false,true)});
 const wk=[FhirDayOfWeek.Monday,FhirDayOfWeek.Tuesday,FhirDayOfWeek.Wednesday,FhirDayOfWeek.Thursday,FhirDayOfWeek.Friday,FhirDayOfWeek.Saturday,FhirDayOfWeek.Sunday];
-function remainder(ref:Source,named:TimeValue):TimeValue{
- const given=named.schedule.dayOfWeek!,rest=wk.filter(d=>given.indexOf(d)<0),range=ref.range;
+function remainder(ref:Source,given:ReadonlySet<FhirDayOfWeek>,antecedents:TimeValue["origins"]):TimeValue{
+ const rest=wk.filter(d=>!given.has(d)),range=ref.range;
  // The complement of the complete week must never turn into a free daily
  // schedule. An empty positive set is represented by excluding all actual
  // named weekdays from the underlying civil-day domain.
  const schedule=rest.length?{dayOfWeek:rest,sourceRanges:[range]}:{sourceRanges:[range]};
- return {range,lexicalSource:ref,schedule,...(!rest.length?{calendarRestriction:{excludedWeekdays:wk,localRanges:[range],evidence:[{rule:"calendar.empty-remaining-week",kind:"calendar-exclusion" as const,ranges:[range]}]}}:{}),slots:TimeSlot.Calendar,origins:[ref.first,...named.origins],daughters:[{value:schedule,sourceRange:range,
+ return {range,lexicalSource:ref,schedule,...(!rest.length?{calendarRestriction:{excludedWeekdays:wk,localRanges:[range],evidence:[{rule:"calendar.empty-remaining-week",kind:"calendar-exclusion" as const,ranges:[range]}]}}:{}),slots:TimeSlot.Calendar,origins:[ref.first,...antecedents],daughters:[{value:schedule,sourceRange:range,
    argument:{role:AdviceArgumentRole.Time,span:range,text:ref.text}}]};
 }
 const suffix=overtCommandRegion.suffix;
@@ -64,10 +65,22 @@ export const contrastRules=[
   rightRequires:[is(slot(partition,"needsForm"),elided)],leftRequires:[...(elided?suppliesOriginalDoseForm:completedOrdinaryAmount),isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"),is(slot(actionSlots,"guard"),"none"),is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"calendar"),false),is(slot(actionSlots,"exclusion"),false)],
   excludes:{left:{cadence:true},right:{cadence:true}},
   assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,l,r)=>{
-   const {days,arm,marker,dayEnd}=r.value,rest=remainder(arm.ref,days);
-   const a=publishActionMember({...l.value,standingTime:l.value.standingTime?selectedUnion(l.value.standingTime,days):days});
-   const right=arm.recipient(a);
-   const b=realizeOwnedTime(right,rest,occurrenceSource(right.administration!),"administration",{...(rest.calendarRestriction&&!right.synsem.head.schedule?{frequency:1,period:1,periodUnit:FhirPeriodUnit.Day}:{}),...right.synsem.head.schedule,...rest.schedule});
-   return materialize({expr:{left:selectedMember({start:l.start,end:dayEnd,value:a}),right:selectedMember({start:arm.start,end:arm.end,value:b}),marker}});
+   let part=r.value;
+   let donor=publishActionMember({...l.value,standingTime:l.value.standingTime?selectedUnion(l.value.standingTime,part.days):part.days});
+   let expr:Expr=selectedMember({start:l.start,end:part.dayEnd,value:donor});
+   const used=new Set<FhirDayOfWeek>(),roots:Array<TimeValue["origins"][number]>=[];
+   // This is the selected grammatical chain of named calendar allocations,
+   // not a scan of earlier program members. Charge each source once.
+   for(;;){
+    for(const day of part.days.schedule.dayOfWeek!)used.add(day);for(const origin of part.days.origins)roots.push(origin);
+    const arm=part.arm,p=arm.completion;
+    if(p.kind==="named"){
+      donor=arm.recipient(donor,p.rest.days);expr={left:expr,marker:part.marker,right:selectedMember({start:arm.start,end:p.rest.dayEnd,value:donor})};
+      part=p.rest;continue;
+    }
+    const rest=remainder(p.ref,used,roots),right=arm.recipient(donor);
+    const recipient=realizeOwnedTime(right,rest,occurrenceSource(right.administration!),"administration",{...(rest.calendarRestriction&&!right.synsem.head.schedule?{frequency:1,period:1,periodUnit:FhirPeriodUnit.Day}:{}),...right.synsem.head.schedule,...rest.schedule});
+    return materialize({expr:{left:expr,marker:part.marker,right:selectedMember({start:arm.start,end:arm.end,value:recipient})}});
+   }
   }}))
 ];

@@ -1,4 +1,6 @@
-import {otherDays,relativeDayArm} from "../coordination/weekday-contrast";
+import {medicationPresentationUnits} from "../../../unit-lexicon";
+import {overtCommandRegion} from "../coordination/overt-command";
+import {otherDays,relativeDayArm,partition,type Arm} from "../coordination/weekday-contrast";
 import {bindBareCourse} from "../temporal/bare-course";
 import {formOnset} from "./form-obligation";
 import {AdviceArgumentRole} from "../../../types";
@@ -6,7 +8,7 @@ import {selectedFormUnit} from "../quantity/unit";
 import {anatomicalPhrase} from "../anatomy/certified-nominal";
 import {SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR} from "../../../hpsg/lexical-classes";
 import {ROUTE_TEXT} from "../../../maps";
-import {openPostposedTime,preposedTime,roleEquations,roleLayout,type Occupancy} from "../temporal/intersection";
+import {selectedUnion,openPostposedTime,preposedTime,roleEquations,roleLayout,type Occupancy} from "../temporal/intersection";
 import {completedIndication,beforeIndication} from "../indication/observation-ports";
 import {withSelectedIndication,type Indication} from "../indication/meaning";
 import {realizeOwnedTime} from "../temporal/owned-time";
@@ -81,6 +83,16 @@ const hasVisit=(role:typeof visitBases[number])=>[is(slot(nominal,role),true),
 const emptyTime=is(slot(nominal,"timeAuthority"),"external-member"),emptyNeed=is(slot(nominal,"need"),false);
 const first=(owner:typeof fromLeft,t:typeof fromLeft)=>({...forward(owner),...roleEquations(t),timeAuthority:literal("open-action"),fringe:literal(false),singularImmediate:t("singularImmediate")});
 const preservedNeed=(s:typeof fromLeft)=>({...forward(s),need:literal(true),fringe:literal(true)});
+type Form="prescribed"|"unfilled";
+// An already open form cannot be locally supplied, so the antecedent that
+// resolves it supplies both its own form and any subsequent blank form.
+const partitionFormValences:ReadonlyArray<readonly [Form,boolean|undefined]>=[["prescribed",false],["prescribed",true],["unfilled",undefined]];
+function arm(n:{value:Noun;start:number;end:number},form:Form,completion:Arm["completion"]):Arm{
+ return {completion,marker:n.value.ellipsis?.marker,start:n.value.ellipsis?.start??n.start,end:n.end,recipient:(donor,days)=>{
+  const owned=days?{...n.value,time:n.value.time?selectedUnion(n.value.time,days):days}:n.value;
+  return form==="unfilled"?resolveNominalForm(owned,donor):publish(owned);
+ }};
+}
 export const nominalRegimens=[
  deriveBinary({id:"calendar.prescription-needing-other-days",left:nominal,right:otherDays,out:nominal,
   leftRequires:[isOneOf(slot(nominal,"form"),"prescribed","unfilled"),is(slot(nominal,"relative"),false),is(slot(nominal,"calendar"),false)],
@@ -89,8 +101,18 @@ export const nominalRegimens=[
  // reference. Conflicting positive calendars do not discharge that noun.
  ...(["prescribed","unfilled"] as const).map(form=>deriveUnary({id:"calendar.pending-reference/"+form,input:nominal,out:relativeDayArm,
   requires:[is(slot(nominal,"relative"),true),is(slot(nominal,"form"),form),emptyNeed,is(slot(nominal,"calendar"),false),...(form==="unfilled"?[is(slot(nominal,"conjunctive"),true)]:[])],
-  assign:{needsForm:literal(form==="unfilled")},selectedInputs:"left",realize:(_f,n)=>({ref:n.value.relativeDay!,marker:n.value.ellipsis?.marker,start:n.value.ellipsis?.start??n.start,end:n.end,
-   recipient:(donor:CompositionMember)=>form==="unfilled"?resolveNominalForm(n.value,donor):publish(n.value)})})),
+  assign:{needsForm:literal(form==="unfilled")},selectedInputs:"left",realize:(_f,n)=>arm(n,form,{kind:"remainder",ref:n.value.relativeDay!})})),
+ // A further named prescription is an antecedent only as a daughter of
+ // this same genuinely conjunctive, open weekday partition. Its local
+ // Amount, any explicit new form and its clock replace no sibling's.
+ ...partitionFormValences.map(([form,elided])=>deriveBinary({
+  id:"calendar.named-prescription-in-partition/"+form+(elided?"/form-donor":""),
+  left:nominal,right:partition,out:relativeDayArm,fromRegion:overtCommandRegion.suffix,
+  leftRequires:[is(slot(nominal,"form"),form),is(slot(nominal,"relative"),false),emptyNeed,is(slot(nominal,"calendar"),false),is(slot(nominal,"exclusion"),false),
+   ...(form==="unfilled"?[is(slot(nominal,"conjunctive"),true)]:elided?[isOneOf(slot(nominal,"formUnit"),...medicationPresentationUnits),is(slot(nominal,"place"),"none")]:[])],
+  rightRequires:elided===undefined?[]:[is(slot(partition,"needsForm"),elided)],excludes:{left:{cadence:true},right:{cadence:true}},
+  assign:{needsForm:literal(form==="unfilled")},selectedInputs:"both",realize:(_f,n,r)=>arm(n,form,{kind:"named",rest:r.value})})),
+
  openDoseForm,quantityRole("presentation",[is(slot(bareMeasure,"presentation"),true)],"prescribed"),
  quantityRole("physical",[is(slot(bareMeasure,"presentation"),false),isOneOf(slot(bareMeasure,"dimension"),"mass","volume","biologic-activity","weight-adjusted-active")],"prescribed"),
  quantityRole("needs-route",[is(slot(bareMeasure,"presentation"),false),is(slot(bareMeasure,"dimension"),"administration-unit")],"route-only"),

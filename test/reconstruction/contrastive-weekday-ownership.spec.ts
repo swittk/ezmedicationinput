@@ -47,3 +47,19 @@ it.each([
 it.each(["2 tablets on the other days at 20:00","Take 1 tablet on Monday. Then 2 on other days at 20:00","Take 1 tablet on Monday or 2 on the other days at 20:00"])("does not publish an independently executable unresolved other-days nominal: %s",s=>{
  for(const w of wires(s,"en"))expect(nextDueDosesDetailed(w,opts).some(d=>d.administration.amounts?.[0]?.quantity?.value===2)).toBe(false);
 });
+
+it.each([
+ ["Take 1 tablet Monday, 2 on Tuesday and 3 on other days","en","tab","00:00","00:00"],
+ ["Take 1 tablet on Monday and 2 capsules at 08:00 Tuesday and 3 on other days at 20:00","en","cap","08:00","20:00"],
+ ["กิน 1 เม็ดวันจันทร์ และ 2 เม็ดวันอังคาร และ 3 วันอื่น","th","tab","00:00","00:00"]
+])("resolves the selected partition of several original prescriptions, never losing a separately stated formulation: %s",(s,locale,other,t2,t3)=>{
+ const check=(d:ReturnType<typeof wires>[number])=>{
+  const due=nextDueDosesDetailed(d,opts);
+  expect(due.map(v=>[v.time.slice(8,10),v.time.slice(11,16),v.administration.amounts?.[0]?.quantity?.value,v.administration.amounts?.[0]?.quantity?.unit])).toEqual([
+    ["04","00:00",1,"tab"],["05",t2,2,other],...["06","07","08","09","10"].map(x=>[x,t3,3,other])]);
+ };
+ for(const w of wires(s,locale)){check(w);for(const l of ["en","th"])for(const d of wires(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l))check(d);}
+});
+it("does not re-use an earlier tablet across a differently dimensioned original nearer recipient",()=>{
+ for(const w of wires("Take 1 tablet on Monday, 2 mL on Tuesday and 3 on other days","en"))expect(nextDueDosesDetailed(w,opts).some(v=>v.administration.amounts?.[0]?.quantity?.value===3)).toBe(false);
+});
