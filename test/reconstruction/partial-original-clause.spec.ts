@@ -20,7 +20,7 @@ describe("local residual remains attached without a second parse",()=>{
  ["Take 1 tablet twice daily if blorz",1,2,"if blorz"],
  ["Take 1 tablet twice daily, hold if blorz",1,2,"hold if blorz"],
  ["Take 1 tablet twice daily, maximum when blorz",1,2,"maximum when blorz"],
- ["5 ml tid, shake well before use, discard after 14 days",5,3,"shake well before use, discard after 14 days"]
+ ["5 ml tid, do not take until blorz, discard after 14 days",5,3,"do not take until blorz, discard after 14 days"]
  ] as const)("preserves original facts but no visit while local scope is unresolved: %s",(text,v,k,s)=>views(text,w=>retained(w,v,k,s,true)));
  it("normalizes current amount, not stale wording, without losing the local qualifier",()=>{
  const p=parseSig("Take 1 tablet twice daily, hold if blorz"),d=JSON.parse(JSON.stringify(p.fhir));d[0].doseAndRate[0].doseQuantity.value=3;
