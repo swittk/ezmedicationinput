@@ -9,10 +9,11 @@ it.each([
   for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
     JSON.parse(JSON.stringify(parsed.fhirNext))]) {
     const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
-    expect(members).toHaveLength(1);
-    expect(members[0].predicate).toBeUndefined();
-    expect(members[0].choice).toBeUndefined();
-    const graph = members[0].syntax!.instructionGraph!;
+    const meds=members.filter(m=>m.amounts?.length);expect(meds).toHaveLength(1);
+    expect(meds[0].amounts![0].quantity.value).toBe(1);expect(meds[0].predicate).toBeUndefined();
+    expect(meds[0].choice).toBeUndefined();
+    const graphs=members.flatMap(m=>m.syntax?.instructionGraph?[m.syntax.instructionGraph]:[]);expect(graphs).toHaveLength(1);
+    const graph=graphs[0];
     expect(graph.actions.map(action => action.predicate.lemma)).toEqual([lemma]);
     expect(graph.relations).toHaveLength(1);
     const start = source.indexOf(cue);

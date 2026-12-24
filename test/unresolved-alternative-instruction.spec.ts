@@ -13,12 +13,13 @@ it.each([
   expect(parsed.meta.leftoverText).toBeFalsy();
   for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
     const input = JSON.parse(JSON.stringify(wire)), rows = importCanonicalCourse(input).stages[0].administrations;
-    expect(rows).toHaveLength(1);
-    expect(rows[0].predicate).toBeUndefined();
-    expect(rows[0].choice).toBeUndefined();
-    expect(rows[0].asNeeded).not.toBe(true);
-    expect(rows[0].amounts?.[0].quantity?.value).toBe(1);
-    const graph = rows[0].syntax?.instructionGraph, edge = graph?.relations?.[0];
+    const meds=rows.filter(r=>r.amounts?.length);expect(meds).toHaveLength(1);
+    expect(meds[0].predicate).toBeUndefined();
+    expect(meds[0].choice).toBeUndefined();
+    expect(meds[0].asNeeded).not.toBe(true);
+    expect(meds[0].amounts?.[0].quantity?.value).toBe(1);
+    const graphs=rows.flatMap(r=>r.syntax?.instructionGraph?[r.syntax.instructionGraph]:[]);expect(graphs).toHaveLength(1);
+    const graph=graphs[0],edge=graph.relations?.[0];
     const start = source.indexOf(cue);
     expect(edge).toMatchObject({ alternativeCue: true, text: cue, toActionIndex: 0, span: { start, end: start + cue.length } });
     expect(edge?.condition).toBeUndefined();

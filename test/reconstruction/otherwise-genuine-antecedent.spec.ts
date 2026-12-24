@@ -64,3 +64,23 @@ it("never treats an unrelated held object or a preceding care instruction as a m
   }
  }
 });
+
+it.each([
+ ["Take 1 tablet at 08:00 daily for 2 days otherwise, call clinic.","call"],
+ ["รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน มิฉะนั้น, พบแพทย์","consult"],
+] as const)("keeps an unbound alternative on the original advice, never on the prescribed dose: %s",(s,lemma)=>{
+ const check=(p:ReturnType<typeof parseSig>)=>{
+  expect(p.meta.leftoverText).toBeUndefined();
+  for(const dosage of wires(p).map(w=>structuredClone(w))){
+   const rows=importCanonicalCourse(dosage).stages.flatMap(st=>st.administrations),drugs=rows.filter(r=>r.amounts?.length);
+   expect(drugs).toHaveLength(1);expect(drugs[0].amounts![0].quantity).toMatchObject({value:1,unit:"tab"});
+   expect(drugs[0].predicate).toBeUndefined();expect(drugs[0].asNeeded).not.toBe(true);
+   for(const value of [false,true])expect(calculateTotalUnits({dosage,from:epoch,orderedAt:epoch,timeZone:"UTC",durationValue:3,durationUnit:"d",evaluateCondition:()=>value}).totalUnits).toBe(2);
+   const scopes=rows.flatMap(r=>{
+    const g=r.syntax?.instructionGraph;return g?.relations?.filter(e=>e.alternativeCue).map(e=>[g.actions[e.toActionIndex!]?.predicate.lemma,e.condition])??[];});
+   expect(scopes).toEqual([[lemma,undefined]]);
+  }
+ };
+ const p=parseSig(s);check(p);
+ for(const w of wires(p))for(const locale of ["en","th"] as const)check(parseSig(formatSig(w,"long",{locale,realizationMode:"normalized"}),{locale}));
+});
