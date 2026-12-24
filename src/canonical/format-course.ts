@@ -1606,6 +1606,15 @@ function formatCanonicalBaseNative(
   // any other labelled measure, before independent instructions are joined.
   if (pairedRate || displayClause.dose?.range && primaryAmount?.range && doseRangeNeedsEndpointPreview(primaryAmount.range, env.locale))
     displayClause = Object.assign({}, displayClause, { dose: undefined });
+  // The structured rate is rendered by the course, not by the dose slot.
+  // Suppress only that original graph operand in the presentation view:
+  // a medicine name, admixture substance, other dose or independent note survives.
+  const owner=displayClause.instructionGraph?.primaryOwnership?.dose;
+  if (owner && a.amounts?.length===1 && !primary?.quantity && !primary?.range &&
+      (primary?.rate?.value!==undefined || primary?.rateRange) && options?.realizationMode==="normalized") {
+    const argument=displayClause.instructionGraph!.actions[owner.actionIndex]?.args[owner.argumentIndex];
+    if(argument?.role==="amount")displayClause={...displayClause,renderedRateArgument:argument};
+  }
   const labelled = Boolean(a.amounts?.length && (!primaryAmount || pairedRate));
   // The ordered Coding selects the primary quantity; independently authored
   // role wording still qualifies that same administration.

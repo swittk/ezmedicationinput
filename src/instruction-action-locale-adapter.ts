@@ -2102,7 +2102,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     }
     case "amount-duration": {
       const direct = c.selectedObject?.role === AdviceArgumentRole.Material ? c.material
-        : c.selectedObject?.role === AdviceArgumentRole.Substance ? c.substance : undefined;
+        : c.selectedObject?.role === AdviceArgumentRole.Substance ? c.substance : c.theme;
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
@@ -2324,7 +2324,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     }
     case "amount-duration": {
       const direct = c.selectedObject?.role === AdviceArgumentRole.Material ? c.material
-        : c.selectedObject?.role === AdviceArgumentRole.Substance ? c.substance : undefined;
+        : c.selectedObject?.role === AdviceArgumentRole.Substance ? c.substance : c.theme;
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;

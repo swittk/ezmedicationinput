@@ -2506,6 +2506,9 @@ export interface CanonicalClinicalAdjuncts {
 export type CanonicalAdministrationTechnique = "occlusive-dressing" | "swish-spit" | "swish-swallow";
 
 export interface CanonicalSigClause {
+  /** Display projection only: the exact selected operand already rendered as
+   * a separate structured rate, never the underlying per-visit quantity. */
+  renderedRateArgument?: AdviceArgument;
   /** Current dose/timing proof for replaying retained source, including dose-less clauses. */
   sourceProjectionVerified?: boolean;
   /** Retained wire-source evidence that this primary's structured schedule owned clocks. */

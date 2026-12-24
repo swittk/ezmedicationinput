@@ -2677,6 +2677,8 @@ export function realizeRichPrimaryWithCanonicalDose(
   trailingPreparations?: string[], stopPhrases?: string[]
 ): string {
   const sourceFrame = frame;
+  if(clause.renderedRateArgument && frame.args.indexOf(clause.renderedRateArgument)>=0)
+    frame={...frame,sourceText:"",args:frame.args.filter(a=>a!==clause.renderedRateArgument)};
   const roundtripSafe = options?.realizationMode === "roundtrip" && clause.instructionGraph !== undefined &&
     hasAuthoredActionSequence(clause.instructionGraph, clause.instructionGraph.actions.indexOf(frame));
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
