@@ -66,7 +66,7 @@ export const routePhrase=routePhrasePort();
 export const routeTerm=boundedPort<{route:RouteCode},{source:Source;route:HpsgRouteFeature}>("action.route-term",{route:registeredRoute});
 export type OpenHeadFacet=Pick<HeadFacet,keyof typeof openHeadLayout>;
 export interface ActionSlots extends OpenHeadFacet,Occupancy,PrescriptionAddress {readonly directiveMode:DirectiveMode;readonly selectedOccurrenceWord:boolean;readonly temporalFringe:boolean;readonly selectedRuntime:boolean;readonly singularImmediate:boolean;readonly ocularPermit:boolean;readonly selectedManner:boolean;readonly selectedActivity:boolean;readonly medicationTheme:"empty"|"stated"|"anaphoric"|"occupied-other";readonly selectedMaterial:boolean;readonly targetCountEligible:boolean;readonly selectedIndication:boolean;readonly selectedTime:boolean;readonly selectedSite:boolean;readonly selectedAmount:boolean;readonly explicitRoute:boolean;readonly basis:"none"|"allocated"|QuantityBasis}
-const {expels:_dispositionHeadOnly,acceptsModal:_modalHeadOnly,implicitDoseReference:_targetHeadOnly,verbalActivity:_nounHeadOnly,procedureObject:_objectHeadOnly,adjustment:_headOnly,courseOperator:_courseOnly,...openHeadLayout}=headLayout;
+const {expels:_dispositionHeadOnly,acceptsModal:_modalHeadOnly,implicitDoseReference:_targetHeadOnly,verbalActivity:_nounHeadOnly,procedureObject:_objectHeadOnly,adjustment:_headOnly,...openHeadLayout}=headLayout;
 export {openHeadLayout};
 /** A finite predicate before its governed nominal. Modal force refines the
  * same valences as the original unmarked predicate. */

@@ -1,3 +1,5 @@
+import {publishActionMember} from "../action/member";
+import {connectivePort} from "../program/markers";
 import {completedIndication} from "../indication";
 import {localIndicationArgument,type Indication} from "../indication/meaning";
 import {possibility,qualifiedHead,type ModalOperator} from "../directive-scope/possibility";
@@ -43,16 +45,19 @@ const relativeFields=boundedPort<RelativeFields,TimeValue>("repeat.elapsed-argum
 const relative=boundedPort<{},TimeValue>("repeat.local-elapsed",{});
 interface Qualifier {readonly range:TextRange;readonly indication?:Indication;readonly guard?:HpsgInstructionConditionDaughter}
 const qualification=boundedPort<{},Qualifier>("repeat.local-qualification",{});
-type RepeatHead=LexicalHead&{repeatQuantity?:HpsgDoseFeature;qualification?:Qualifier;quantityReferenceOnly?:true};
+type RepeatHead=LexicalHead&{repeatQuantity?:HpsgDoseFeature;qualification?:Qualifier;quantityReferenceOnly?:true;ownAdministration?:ClinicalAction};
 const measured=boundedPort<{},RepeatHead>("repeat.selected-quantity-head",{});
 const governedHead=boundedPort<{},RepeatHead>("repeat.locally-qualified-elapsed-head",{});
 function selectedHead(a:ClinicalAction):RepeatHead {
  const i=a.indication,g=a.followUpCondition;
- return {...a.head!,frame:a.frame,directive:a.directive,repeatQuantity:a.repeatAmount?.amount,
+ return {...a.head!,frame:a.frame,directive:a.directive,repeatQuantity:a.repeatAmount?.amount??a.amount,ownAdministration:a.amount?a:undefined,
   qualification:g?{guard:g,range:{start:g.sourceStart,end:g.sourceEnd}}:i?{indication:i,range:i.range}:undefined};
 }
 const selectedRepeat=isOneOf(slot(actionSlots,"use"),"repeat","repeat-argument");
-const originalRepeat=isOneOf(slot(actionSlots,"use"),"repeat","repeat-defined");
+// Binding a provider-declared medicinal Amount can select a positive
+// administration. It cannot erase the same source predicate's repeat valence.
+const originalRepeat=[is(slot(actionSlots,"courseOperator"),"repeat"),
+ isOneOf(slot(actionSlots,"use"),"repeat","repeat-defined","medication")];
 
 function withNeed(h:RepeatHead,q:Qualifier):RepeatHead {return {...h,qualification:q};}
 type Tail={tail:"single"|"nonpositive"};
@@ -102,7 +107,13 @@ function retained(m:CompositionMember|undefined,h:RepeatHead,t:TimeValue|undefin
   instructionActions:[...(v.instructionActions??[]),frame],instructionDirectives:[...(v.instructionDirectives??[]),directive],
   instructions:[...(v.instructions??[]),instruction]}}};
 }
+const antecedent=boundedPort<{tail:"single"|"immediate"|"qualified"|"group"|"nonpositive"},{previous:import("../../domain").CompositionProgram;marker:Transition}>("repeat.original-antecedent",{tail:oneOf("single","immediate","qualified","group","nonpositive")});
 export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
+ deriveUnary({id:"repeat.from-completed-antecedent",input:introducedPredecessor,out:antecedent,assign:{tail:fromLeft("tail")},selectedInputs:"left",realize:(_f,p)=>p.value}),
+ // An overt AND can link a reference to its original antecedent. Unlike
+ // Then it isn't a general phase mark; OR cannot discharge this relation.
+ deriveBinary({id:"repeat.conjoined-antecedent",left:courseBody,right:connectivePort,out:antecedent,atStart:true,
+  rightRequires:[is(slot(connectivePort,"kind"),"and")],assign:{tail:fromLeft("tail")},selectedInputs:"both",realize:(_f,p,m)=>({previous:p.value,marker:m.value})}),
  deriveUnary({id:"repeat.present-dependent-head",input:lexicalMeasuredHead,out:head,requires:[isOneOf(slot(lexicalMeasuredHead,"use"),"repeat","repeat-defined")],
   assign:{},selectedInputs:"left",realize:(_f,h)=>h.value}),
  // An elapsed point saturates a temporal argument, not a frequency. A
@@ -115,7 +126,7 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  deriveUnary({id:"repeat.recorded-amount",input:actionSlots,out:localDemand,
   requires:[is(slot(actionSlots,"use"),"repeat-argument"),is(slot(actionSlots,"selectedAmount"),true)],
   assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,a)=>({head:{...selectedHead(a.value),quantityReferenceOnly:true as const},time:a.value.standingTime})}),
- deriveUnary({id:"repeat.measured-elapsed-head",input:actionSlots,out:measured,requires:[originalRepeat,is(slot(actionSlots,"selectedAmount"),true),
+ deriveUnary({id:"repeat.measured-elapsed-head",input:actionSlots,out:measured,requires:[...originalRepeat,is(slot(actionSlots,"selectedAmount"),true),
   is(slot(actionSlots,"selectedIndication"),false),is(slot(actionSlots,"selectedTime"),false),isOneOf(slot(actionSlots,"directiveMode"),"plain","direction")],
   assign:{},selectedInputs:"left",realize:(_f,a)=>selectedHead(a.value)}),
  deriveUnary({id:"repeat.elapsed-field",input:elapsedPoint,out:relativeFields,assign:{point:literal(true),ceiling:literal(false)},selectedInputs:"left",realize:(_f,v)=>v.value}),
@@ -142,16 +153,16 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
   assign:{...forwardSlots(),selectedIndication:literal(true)},selectedInputs:"both",
   realize:(_f,h,q)=>({...h.value,indication:q.value.indication,followUpCondition:q.value.guard})}),
  ...(["standing","local","qualified"] as const).map(kind=>deriveUnary({id:"repeat.selected-standing-authority/"+kind,input:actionSlots,out:localDemand,
-  requires:[originalRepeat,is(slot(actionSlots,"selectedTime"),true),is(slot(actionSlots,"selectedIndication"),kind==="qualified"),
+  requires:[...originalRepeat,is(slot(actionSlots,"selectedTime"),true),is(slot(actionSlots,"selectedIndication"),kind==="qualified"),
    ...(kind==="qualified"?[]:[is(slot(actionSlots,"cadence"),kind==="standing")])],
   assign:{tail:literal(kind==="standing"?"single":"nonpositive")},selectedInputs:"left",realize:(_f,a)=>({head:selectedHead(a.value),time:a.value.standingTime!})})),
  // An explicitly authored dependent, even with elided medicine or timing,
  // is still its antecedent's instruction. Missing timing is not a visit.
- deriveUnary({id:"repeat.no-time",input:actionSlots,out:localDemand,requires:[originalRepeat,is(slot(actionSlots,"selectedTime"),false)],
+ deriveUnary({id:"repeat.no-time",input:actionSlots,out:localDemand,requires:[...originalRepeat,is(slot(actionSlots,"selectedTime"),false)],
   assign:{tail:literal("nonpositive")},selectedInputs:"left",realize:(_f,a)=>({head:selectedHead(a.value)})}),
  // A stipulated elapsed interval is not a repeat cadence. A qualification
  // leaves its original point relative and the subsequent use nonmandatory.
- deriveUnary({id:"repeat.qualified-elapsed-head",input:actionSlots,out:governedHead,requires:[originalRepeat,is(slot(actionSlots,"selectedIndication"),true),is(slot(actionSlots,"selectedTime"),false)],
+ deriveUnary({id:"repeat.qualified-elapsed-head",input:actionSlots,out:governedHead,requires:[...originalRepeat,is(slot(actionSlots,"selectedIndication"),true),is(slot(actionSlots,"selectedTime"),false)],
   assign:{},selectedInputs:"left",realize:(_f,a)=>selectedHead(a.value)}),
  deriveBinary({id:"repeat.qualified-elapsed-point",left:governedHead,right:relative,out:demand,assign:{tail:literal("nonpositive")},selectedInputs:"both",
   realize:(_f,h,t)=>({head:h.value,time:t.value})}),
@@ -168,19 +179,19 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
  // The contingent prescription remains visible with its original condition.
  // This is an instruction about that exact participant, never a scheduled
  // transmission of an unconditional amount or cadence.
- deriveBinary({id:"repeat.retain-qualified-reference",left:introducedPredecessor,right:demand,out:courseBody,atStart:true,
-  leftRequires:[is(slot(introducedPredecessor,"tail"),"qualified")],assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,b,r)=>{
+ deriveBinary({id:"repeat.retain-qualified-reference",left:antecedent,right:demand,out:courseBody,atStart:true,
+  leftRequires:[is(slot(antecedent,"tail"),"qualified")],assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,b,r)=>{
    const {previous,marker}=b.value;return replaceTerminalUnit(previous,retained(lastProgramMember(previous),r.value.head,r.value.time,marker));}}),
- deriveBinary({id:"repeat.preserve-unresolved-reference",left:introducedPredecessor,right:demand,out:courseBody,atStart:true,
-  leftRequires:[isOneOf(slot(introducedPredecessor,"tail"),"group","nonpositive")],assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,b,r)=>{
+ deriveBinary({id:"repeat.preserve-unresolved-reference",left:antecedent,right:demand,out:courseBody,atStart:true,
+  leftRequires:[isOneOf(slot(antecedent,"tail"),"group","nonpositive")],assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,b,r)=>{
    const {previous,marker}=b.value,member=retained(undefined,r.value.head,r.value.time,marker);
    // The outside instruction is not silently attributed to one OR branch.
    return appendAtPhase(previous,{key:member.key,members:[member],links:[]},{kind:"independent",implicit:true,sourceRange:marker.sourceRange},marker.key,false);}}),
- deriveBinary({id:"repeat.unlocated-positive-reference",left:introducedPredecessor,right:demand,out:courseBody,atStart:true,
-  leftRequires:[is(slot(introducedPredecessor,"tail"),"single")],rightRequires:[is(slot(demand,"tail"),"point")],assign:{tail:literal("nonpositive")},selectedInputs:"both",
+ deriveBinary({id:"repeat.unlocated-positive-reference",left:antecedent,right:demand,out:courseBody,atStart:true,
+  leftRequires:[is(slot(antecedent,"tail"),"single")],rightRequires:[is(slot(demand,"tail"),"point")],assign:{tail:literal("nonpositive")},selectedInputs:"both",
   realize:(_f,b,r)=>{const {previous,marker}=b.value;return replaceTerminalUnit(previous,retained(lastProgramMember(previous),r.value.head,r.value.time,marker));}}),
- deriveBinary({id:"repeat.original-measured-point",left:introducedPredecessor,right:demand,out:courseBody,atStart:true,
-  leftRequires:[is(slot(introducedPredecessor,"tail"),"immediate")],rightRequires:[is(slot(demand,"tail"),"point")],assign:{tail:literal("single")},selectedInputs:"both",
+ deriveBinary({id:"repeat.original-measured-point",left:antecedent,right:demand,out:courseBody,atStart:true,
+  leftRequires:[is(slot(antecedent,"tail"),"immediate")],rightRequires:[is(slot(demand,"tail"),"point")],assign:{tail:literal("single")},weight:1,selectedInputs:"both",
   realize:(_f,b,r)=>{
    const {previous,marker}=b.value,h=r.value.head,t=r.value.time!,prior=lastProgramMember(previous);
    const range={start:h.source.range.start,end:t.range.end},interval=t.schedule.relativeAdministrationInterval!;
@@ -191,10 +202,17 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
    const next=realizeOwnedTime(m,t,frame,"administration",{...t.schedule,count:1,administrationOffsetMinutes:fixedIntervalMinutes(interval.value,interval.unit)!});
    return selectedStep(previous,{key:next.key,members:[next],links:[]},marker,frame);
   }}),
- deriveBinary({id:"repeat.bind-unique-antecedent",left:introducedPredecessor,right:demand,out:courseBody,atStart:true,
-  leftRequires:[isOneOf(slot(introducedPredecessor,"tail"),"single","immediate")],rightRequires:[isOneOf(slot(demand,"tail"),"single","nonpositive")],assign:{tail:fromRight("tail")},selectedInputs:"both",realize:(f,b,r)=>{
+ // An optional, permission-only, or otherwise nonexecuting request is
+ // retained as an instruction. It must not outrank a provider's independently
+ // licensed measured regimen merely because its predicate is anaphoric.
+ deriveBinary({id:"repeat.retain-local-instruction",left:antecedent,right:demand,out:courseBody,atStart:true,
+  leftRequires:[isOneOf(slot(antecedent,"tail"),"single","immediate")],rightRequires:[is(slot(demand,"tail"),"nonpositive")],assign:{tail:literal("nonpositive")},selectedInputs:"both",realize:(_f,b,r)=>{
+   const {previous,marker}=b.value;return replaceTerminalUnit(previous,retained(lastProgramMember(previous),r.value.head,r.value.time,marker));}}),
+ // Satisfying a required anaphor against its positively identified antecedent
+ // is more specific than the unmarked juxtaposition of two prescriptions.
+ deriveBinary({id:"repeat.bind-unique-antecedent",left:antecedent,right:demand,out:courseBody,atStart:true,weight:1,
+  leftRequires:[isOneOf(slot(antecedent,"tail"),"single","immediate")],rightRequires:[is(slot(demand,"tail"),"single")],assign:{tail:literal("single")},selectedInputs:"both",realize:(_f,b,r)=>{
     const {previous,marker}=b.value,{head:h,time:t}=r.value,prior=lastProgramMember(previous),d=prior.administration!;
-    if(f.tail==="nonpositive")return replaceTerminalUnit(previous,retained(prior,h,t,marker));
     // An unplaced administration followed by an anaphoric standing cadence
     // has one scheduled occurrence type, not an unscheduled loading phase plus
     // a second prescription. The same positive tail has been accepted either
@@ -210,6 +228,13 @@ export const dependentRepeatRules:GrammarFamily["phraseRules"]=[
       const m=realizeOwnedTime(prior,original,occurrenceSource(d),"administration"),head=m.synsem.head;
       const selected=old?{...m,synsem:{...m.synsem,head:{...head,schedule:{...old,...head.schedule}}}}:m;
       return replaceTerminalUnit(previous,selected);
+    }
+    if(h.ownAdministration){
+      // Its independently dose-defining predicate retains the very same
+      // Amount, Method and qualifiers. Only its relation to the actual
+      // earlier administration changes from independent to successive.
+      const local=publishActionMember(h.ownAdministration);
+      return selectedStep(previous,{key:local.key,members:[local],links:[]},marker,h.frame);
     }
     const dose=h.repeatQuantity?{...h.repeatQuantity,attachmentClass:"administration" as const}:d.quantity;
     const local:CompositionMember={key:[h,d.owner,dose],sourceRange:h.source.range,

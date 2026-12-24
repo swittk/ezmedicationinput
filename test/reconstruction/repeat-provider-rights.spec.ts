@@ -24,3 +24,23 @@ it("an unrelated numeric lab procedure cannot activate even an explicitly dose-c
  const rows=importCanonicalCourse(w).stages.flatMap(t=>t.administrations),a=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(a=>a.predicate.lemma==="retry");
  expect(a?.args.some(a=>a.role==="object"&&a.quantity?.value===2&&a.normalized==="blood tests")).toBe(true);expect(nextDueDoses(w,q)).toEqual([zero]);expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(1);
 }));
+it.each([", "," and ",". "])("a measured registered Repeat starts at its first subsequent interval, not alongside its antecedent (%s)",separator=>check("Take 1 tablet now"+separator+"retake 2 tablets every 6 hours up to 3 doses",law(true,true),w=>{
+ const rows=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);
+ expect(rows.flatMap(r=>r.amounts??[]).map(a=>a.quantity.value)).toEqual([1,2]);
+ const retry=rows.flatMap(r=>r.syntax?.instructionGraph?.actions??[]).find(a=>a.predicate.lemma==="retry");
+ expect(retry?.args.some(a=>a.role==="amount"&&a.quantity?.value===2)).toBe(true);
+ expect(nextDueDoses(w,q)).toEqual([zero,...["06","12","18"].map(h=>"2027-01-04T"+h+":00:00+00:00")]);
+ expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(7);
+}));
+
+it("a required measured Retake can use the original Now once, not as an ongoing cadence",()=>check("Take 1 tablet now, retake 2 tablets after 6 hours",law(true,true),w=>{
+ expect(nextDueDoses(w,q)).toEqual([zero,"2027-01-04T06:00:00+00:00"]);
+ expect(calculateTotalUnits({...q,dosage:w}).totalUnits).toBe(3);
+}));
+it("an overt alternative never donates its preceding visit to the other branch",()=>check("Take 1 tablet now or retake 2 tablets every 6 hours up to 3 doses",law(true,true),w=>{
+ const rows=importCanonicalCourse(w).stages.flatMap(t=>t.administrations);expect(rows).toHaveLength(2);
+ expect(()=>calculateTotalUnits({...q,dosage:w})).toThrow();
+ for(const r of rows){const ch=r.choice!;expect(ch).toBeTruthy();const selected={...q,alternativeChoices:{[ch.groupId]:ch.branchId}};
+   expect(calculateTotalUnits({...selected,dosage:w}).totalUnits).toBe(r.amounts![0].quantity.value===1?1:6);
+   expect(nextDueDoses(w,selected)[0]).toBe(zero);}
+}));
