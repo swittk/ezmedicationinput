@@ -746,12 +746,12 @@
   "temporal-125": {
     "dose": 1,
     "unit": "tab",
-    "review": "unresolved-relative-course-start"
+    "review": "order-relative-next-day"
   },
   "temporal-140": {
     "dose": 1,
     "unit": "tab",
-    "review": "unresolved-relative-course-start"
+    "review": "unresolved-external-course-start"
   },
   "tricky-conflicts-193": {
     "dose": 1,

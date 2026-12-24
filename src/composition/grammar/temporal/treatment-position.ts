@@ -1,3 +1,4 @@
+import {civilDayStart,civilDayEdge} from "./civil-day-origin";
 /** A treatment position addresses an indexed civil day or week of the original
  * order, not an elapsed interval, dated appointment, or additional dose. */
 import {boundedPort,deriveBinary,deriveUnary,fromRight,fromLeft,oneOf,literal,slot} from "../../bounded";
@@ -31,9 +32,9 @@ function join(d:Unit,n:Index,postposed:boolean){return {unit:d.unit,n:n.n,high:n
 function position(source:Source,p:Unit&Index,closed:boolean):TimeValue{
  const range=source.range,days=p.unit===FhirPeriodUnit.Week?7:1,offset=(p.n-1)*days;
  const end=(p.high??p.n)*days;
- const schedule:HpsgScheduleFeature={treatmentStartOffsetDays:offset,phaseStartReference:"treatment-day-start",sourceRanges:[range]};
+ const schedule=civilDayStart(offset,range);
  return {slots:TimeSlot.Start|(closed?TimeSlot.End:0),range,schedule,lexicalSource:source,origins:[source.first,p.source.first,p.source.last],
-  ...(closed?{calendarRestriction:{courseEnd:{anchor:"treatment-day-start" as const,displacement:{value:end,code:"d",unit:"d"}},localRanges:[range],evidence:[{rule:"course.closed-indexed-period",kind:"course-boundary" as const,ranges:[range]}]}}:{}),
+  ...(closed?{calendarRestriction:{courseEnd:civilDayEdge(end),localRanges:[range],evidence:[{rule:"course.closed-indexed-period",kind:"course-boundary" as const,ranges:[range]}]}}:{}),
   daughters:[{sourceRange:range,value:schedule,argument:{role:AdviceArgumentRole.Time,authoredPhrase:true,text:source.text,span:range,...(!closed?{normalized:"treatment-period-start/"+p.unit,i18n:treatmentPeriodLabels("treatment-period-start/"+p.unit,p.n)}:{})}}]};
 }
 // A governed indexed period is a civil domain. Its sign is supplied by the
@@ -63,3 +64,13 @@ export function treatmentPositionRules(out:Port<{readonly kind:TimingAtom},TimeV
  ];
 }
 const determined=boundedPort<Precision,Index&Unit>("course.determined-indexed-period",precision);
+
+/** Inclusive final indexed day/week; a lone closing never supplies an opening. */
+export function indexedEndRule<T extends {source:Source}>(head:Port<{kind:TimingAtom;inclusiveBound:boolean},T>,out:Port<{readonly kind:TimingAtom},TimeValue>){
+ return deriveBinary({id:"course.end-at-index",left:head,right:namedPeriod,out,leftRequires:[is(slot(head,"kind"),"date-end"),is(slot(head,"inclusiveBound"),true)],rightRequires:[is(slot(namedPeriod,"precision"),"point")],assign:{kind:literal("date-end")},selectedInputs:"both",realize:(_f,g,p):TimeValue=>{
+   const source=through(g.value.source,p.value.source),range=source.range,schedule={sourceRanges:[range]};
+   return {lexicalSource:source,range,schedule,slots:TimeSlot.End,origins:[g.value.source.first,p.value.source.first,p.value.source.last],
+    calendarRestriction:{courseEnd:civilDayEdge(asWindow(p.value).end),localRanges:[range],evidence:[{rule:"course.end-at-index",kind:"course-boundary",ranges:[range]}]},
+    daughters:[{value:schedule,sourceRange:range,argument:{role:AdviceArgumentRole.Time,text:source.text,span:range,authoredPhrase:true}}]};
+  }});
+}

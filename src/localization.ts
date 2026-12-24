@@ -254,7 +254,7 @@ export interface CourseLanguage {
   reviewTiming(source?: string, boundary?: "end"): string;
   dayRange(first: number, last: number): string;
   fromDay(first: number): string;
-  throughDay(last: number): string;
+  throughDay(last: number, inline?: boolean): string;
   onTreatmentDays?(first: number, last: number): string;
   noDoseDays(first: number, last: number): string;
   noDoseWindow(start: string, end: string): string;

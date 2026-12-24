@@ -1,7 +1,7 @@
 import {declaredLocaleLexer,type DeclaredMedicationLexicon} from "./declared-locale";
 import {EventTiming,FhirPeriodUnit,type ParseOptions} from "../types";
 import { changeProvider } from "../native-callbacks";
-import { compileMedicationDateLexicon, type MedicationDateLexicon, type MedicationDateLexicalFeatures } from "../date-interpretation";
+import { compileMedicationDateLexicon, type RelativeCivilDateLexicon, type MedicationDateLexicon, type MedicationDateLexicalFeatures } from "../date-interpretation";
 import { baseLanguageTag, localizedConfig } from "../localization";
 import { inferMedicationLocale } from "../locale-detection";
 import { listMedicationInstructionActions } from "../instruction-action-terminology";
@@ -58,6 +58,7 @@ export interface PeriodMultiplierTerm {readonly words:readonly string[];readonly
  /** An idiomatic closed recurrent position, as opposed to an open unit selector. */
  readonly position?:{readonly when:EventTiming;readonly unit:FhirPeriodUnit}}
 export interface MedicationLexerLocalePack {
+  relativeCivilDates?:RelativeCivilDateLexicon;
   readonly nonclinicalClosings?:readonly string[];
   treatmentCycle?:TreatmentCycleLexicon;
   readonly periodMultipliers?:readonly PeriodMultiplierTerm[];
@@ -125,6 +126,7 @@ function installLexer(pack:MedicationLexerLocalePack,replacing:boolean):void {
   const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
   const scriptBoundary = "scriptBoundary" in pack ? pack.scriptBoundary : previous?.scriptBoundary;
   LOCALE_PACKS.set(locale, { ...pack, locale, scriptBoundary,
+    relativeCivilDates:"relativeCivilDates" in pack?pack.relativeCivilDates:previous?.relativeCivilDates,
     nonclinicalClosings:"nonclinicalClosings" in pack?pack.nonclinicalClosings:previous?.nonclinicalClosings,
     treatmentCycle:"treatmentCycle" in pack?pack.treatmentCycle:previous?.treatmentCycle,
     distributivePeriodForms:"distributivePeriodForms" in pack?pack.distributivePeriodForms:previous?.distributivePeriodForms,
@@ -236,8 +238,12 @@ const stockCycle:TreatmentCycleLexicon={perDomain:[["per"],["in","each"],["ต�
  intervalHeads:[["cycle","interval:"],["cycle","interval"],["ระยะ","รอบ","การ","ใช้","ยา",":"]],
  countIntroducers:[["รวม"],["จำนวน"]],selfReference:[["this","schedule"],["this","regimen"],["this","course"],["แผนการ","ใช้","ยา","นี้"]],
  inclusiveCountTails:[["total"],["total",",","including","the","first","cycle"],["นับ","รวม","รอบ","แรก"]]};
+const stockRelativeDates:RelativeCivilDateLexicon = {referenceNouns:["date","day","วันที่"],deicticDays:[
+  {surface:"today",daysAfterOrder:0},{surface:"วันนี้",daysAfterOrder:0},
+  {surface:"tomorrow",daysAfterOrder:1},{surface:"พรุ่งนี้",daysAfterOrder:1}
+]};
 registerMedicationLexerLocalePack({
-  locale: "en",nonclinicalClosings:stockClosings,treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:[
+  locale: "en",relativeCivilDates:stockRelativeDates,nonclinicalClosings:stockClosings,treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:[
     ...lexicalSource.alternateIntervalQuantities.map(w=>({words:[w],scope:"governed" as const,multiplier:2})),
     ...lexicalSource.alternateIntervalLeads.map(w=>({words:[w],scope:"standalone" as const,multiplier:2}))
   ], monthlyCalendar:{unitOrdinalMarker:originalUnitOrdinalMarkers,
@@ -247,7 +253,7 @@ registerMedicationLexerLocalePack({
 });
 
 registerMedicationLexerLocalePack({
-  locale: "th",nonclinicalClosings:stockClosings,treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:lexicalSource.alternateEventCadences
+  locale: "th",relativeCivilDates:stockRelativeDates,nonclinicalClosings:stockClosings,treatmentCycle:stockCycle,distributivePeriodForms:originalDistributiveForms,periodMultipliers:lexicalSource.alternateEventCadences
     .filter(r=>lexicalSource.everyIntervalTokens.indexOf(r.parts[0])<0).map(r=>({words:r.parts,scope:"standalone",
       multiplier:r.period,position:{when:EventTiming[r.when as keyof typeof EventTiming],unit:r.periodUnit as FhirPeriodUnit}})),monthlyCalendar:{unitOrdinalMarker:originalUnitOrdinalMarkers,
     dayHeads:[["วัน","ที่"],["วันที่"]],monthFrames:[["ของ","ทุกเดือน"],["ทุกเดือน"],["ของ","แต่ละ","เดือน"]],

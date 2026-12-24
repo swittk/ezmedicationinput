@@ -40,6 +40,12 @@ const YEARFUL_SLASH_DATE_SOURCE = String.raw`\d{1,2}\/\d{1,2}\/\d{2,4}`;
 const ISO_DATE_SOURCE = String.raw`\d{4}-\d{2}-\d{2}`;
 const NUMERIC_DATE_SOURCE = String.raw`(?:\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|\d{1,2}-\d{1,2}(?:-\d{2,4})?)`;
 export type MedicationNamedDatePart="day"|"month"|"year"|{readonly literal:string};
+export interface RelativeCivilDateLexicon {
+  /** Nouns selecting an event whose civil date is not yet established. */
+  referenceNouns?:readonly string[];
+  /** Civil-day displacement from the order date denoted by a deictic word. */
+  deicticDays?:ReadonlyArray<{readonly surface:string;readonly daysAfterOrder:number}>;
+}
 export interface MedicationDateLexicon {
   /** Complete finite governor vocabulary for this pack. Regex-only compatibility
    * matchers cannot invent additional licensed composition rows. */

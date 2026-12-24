@@ -113,6 +113,18 @@ describe("manually specified clinical semantic oracles for the independent 200-c
               expect(label).toContain(locale === "en" ? "Timing requires review" : "ต้องตรวจสอบช่วงเวลา");
             }
           }
+        } else if (oracle.review === "unresolved-external-course-start" || oracle.review === "order-relative-next-day") {
+          for (const wire of [parsed.meta.canonical.course!,parsed.fhir,parsed.fhirNext,toFhirR5Dosages(parsed.fhirNext)]) {
+            const step=importCanonicalCourse(wire).stages[0],start=step.administrations[0].phaseStart??step.start;
+            if(oracle.review==="unresolved-external-course-start"){
+              expect(start).toMatchObject({anchor:"unresolved",description:"beginning on the date of discharge"});
+              expect(()=>nextDueDoses(wire,{...options,limit:3})).toThrow(/requires a treatment-start offset/);
+              expect(()=>calculateTotalUnits({...options,dosage:wire})).toThrow(/requires a treatment-start offset/);
+            }else{
+              expect(start).toMatchObject({anchor:"treatment-day-start",displacement:{value:1,unit:"d"}});
+              expect(nextDueDoses(wire,{...options,limit:3}).map(t=>t.slice(0,10))).toEqual(["2026-10-23","2026-10-25","2026-10-27"]);
+            }
+          }
         } else if (oracle.review === "calendar-start-after-end") {
           expect(repeat?.boundsPeriod).toEqual({
             start: "2026-11-08", end: "2026-11-01"

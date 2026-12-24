@@ -139,7 +139,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
     : (source ? "Timing requires review: " + source : "Stage timing requires review"),
   dayRange: (first, last) => first === last ? `Day ${first}` : `Days ${first}–${last}`,
   fromDay: (first) => `From day ${first} onward`,
-  throughDay: (last) => `Through day ${last}`,
+  throughDay: (last, inline) => `${inline ? "through" : "Through"} day ${last}`,
   onTreatmentDays,
   noDoseDays: (first, last) => `No doses ${onTreatmentDays(first, last)}.`,
   noDoseWindow: (start, end) => `No doses from ${start} until ${end}.`,

@@ -545,10 +545,10 @@ function localEventCourseWording(boundary: CanonicalBoundary | undefined, start:
     // with a bare label or preserve it after the source/coding was edited.
     if (ownsTextualEvent(member,boundary,start,source)) return boundary.description;
   }
-  if (!start && boundary.anchor === "unresolved" && !boundary.contextCode) {
+  if (boundary.anchor === "unresolved" && !boundary.contextCode) {
     // A translation of free text is not a new temporal operand.
     if (boundaryDescriptionText(boundary, locale) === boundary.description &&
-        ownsTextualEvent(member, boundary, false, source)) return boundary.description;
+        ownsTextualEvent(member, boundary, start, source)) return boundary.description;
   }
 }
 
@@ -2705,6 +2705,8 @@ export function formatCanonicalCourse(
               (!component.phaseEnd || component.phaseEnd.anchor === "treatment-day-start")) {
             const opening = component.phaseStart ? treatmentStepOffsetDays(component.phaseStart) : sharedNumberedStart;
             const closing = treatmentStepOffsetDays(component.phaseEnd);
+            if (opening === undefined && !step.start && !step.end && !component.phaseStart && closing !== undefined && closing > 0)
+              return body.replace(/([.。]?)$/u, (_ending, punctuation: string) => " " + words.throughDay(closing, true) + punctuation);
             if (opening !== undefined && (closing !== undefined && closing > opening || !component.phaseEnd && sharedNumberedStart !== undefined)) {
               if (sharedNumberedStart !== undefined && opening === sharedNumberedStart) renderedNumberedStarts++;
               return (closing === undefined ? words.fromDay(opening + 1) : words.dayRange(opening + 1, closing)) + ": " + body;
