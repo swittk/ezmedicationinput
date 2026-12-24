@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const from = "2027-01-01T00:00:00Z";
 const query = { from, orderedAt: from, timeZone: "UTC", limit: 4,
@@ -53,9 +53,25 @@ it("keeps the vehicle without inventing a cadence", () => {
 
 it("does not replace a separately measured recipient portion", () => {
   const p = parseSig("Measure 5 mL, mix with water and drink 2 mL twice daily");
-  expect(p.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "mL" });
-  expect(calculateTotalUnits({ dosage: p.fhirNext, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
-    .toMatchObject({ totalUnits: 8, unit: "mL" });
+  const wires=(parsed:ReturnType<typeof parseSig>)=>[parsed.meta.canonical.course!,parsed.fhir,parsed.fhirNext,toFhirR5Dosages(parsed.fhirNext)];
+  const check=(data:ReturnType<typeof wires>[number])=>{
+    const input=JSON.parse(JSON.stringify(data)),members=importCanonicalCourse(input).stages.flatMap(s=>s.administrations);
+    const recipients=members.filter(a=>a.amounts?.length);
+    expect(recipients).toHaveLength(1);
+    expect(recipients[0]).toMatchObject({method:{text:"Drink"},amounts:[{quantity:{value:2,unit:"mL"}}],schedule:{recurrence:{frequency:2,period:1,periodUnit:"d"}}});
+    const actions=members.flatMap(m=>m.syntax?.instructionGraph?.actions??[]);
+    expect(actions.find(a=>a.predicate.lemma==="measure")?.args).toEqual(expect.arrayContaining([expect.objectContaining({role:"amount",quantity:expect.objectContaining({value:5,unit:"mL"})})]));
+    expect(actions.find(a=>a.predicate.lemma==="mix")?.args).toEqual(expect.arrayContaining([expect.objectContaining({role:"substance",conceptId:"water"})]));
+    expect(nextDueDoses(input,query)).toEqual(["01","02"].flatMap(d=>["08","20"].map(t=>`2027-01-${d}T${t}:00:00+00:00`)));
+    expect(calculateTotalUnits({dosage:input,...query,durationValue:2,durationUnit:FhirPeriodUnit.Day})).toMatchObject({totalUnits:8,unit:"mL"});
+  };
+  for(const data of wires(p)){
+    check(data);
+    for(const locale of ["en","th"] as const){
+      const text=formatSig(JSON.parse(JSON.stringify(data)),"long",{locale,realizationMode:"normalized"});
+      for(const reopened of wires(parseSig(text,{locale})))check(reopened);
+    }
+  }
 });
 
 it.each([
