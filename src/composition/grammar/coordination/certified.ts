@@ -45,6 +45,7 @@ const ordinary={allMeasured:bit,needsChoice:bit};
 // a previously closed box. Only the pending choice survives that test:
 // at most two left states per physical split, independently of list length.
 const positionedPrefix=boundedPort<{needsChoice:boolean},Local>("coordinate.open-positioned-prefix",{needsChoice:bit});
+const precedingPhaseForm=boundedPort<{},Local>("phase.single-form-predecessor",{});
 const continuingForm=boundedPort<Ordinary,Local>("coordinate.available-original-form",ordinary);
 const regular=boundedPort<Ordinary,Local>("coordinate.ordinary-left",ordinary);
 const marked=boundedPort<Ordinary&{readonly alternative:boolean},{local:Local;operator:ControlMarker}>("coordinate.open-positive-operator",{...ordinary,alternative:bit});
@@ -115,8 +116,13 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
    }})),
   // A sequencer selects the same explicitly numbered, timed noun, but
   // opens a new stage. A closed prior list has no unique original form.
-  deriveBinary({id:"phase.resolve-original-form",left:operand,right:requiresDoseForm,out:positiveLocalTerm,fromRegion:clinicalSourceRegion.through,
-   leftRequires:[is(slot(operand,"next"),"form")],rightRequires:[is(slot(requiresDoseForm,"connection"),"then")],
+  // This inter-stage ellipsis needs a single original donor. A closed group
+  // cannot offer next=form. Charge the prior open phase once per original
+  // source split, not once for every possible inner left constituent.
+  deriveUnary({id:"phase.single-form-predecessor",input:operand,out:precedingPhaseForm,fromRegion:clinicalSourceRegion.prefix,
+   requires:[is(slot(operand,"next"),"form")],assign:{},selectedInputs:"left",realize:(_f,l)=>l.value}),
+  deriveBinary({id:"phase.resolve-original-form",left:precedingPhaseForm,right:requiresDoseForm,out:positiveLocalTerm,fromRegion:clinicalSourceRegion.through,
+   rightRequires:[is(slot(requiresDoseForm,"connection"),"then")],
    assign:{tail:literal("single")},selectedInputs:"both",realize:(_f,l,r)=>{
     const n=r.value,origin=n.ellipsis!,m=resolveNominalForm(n,l.value.unitDonor!);
     return selectedStep(materialize(l.value),selectedMember({value:m,start:origin.start,end:r.end}),origin.marker);
