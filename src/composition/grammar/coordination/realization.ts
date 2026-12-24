@@ -1,9 +1,30 @@
 import type { CompositionMember, CompositionProgram, ControlMarker } from "../../domain";
+import {withClinicalPredicate} from "../directive-scope/eligibility";
+import {AdviceRelation} from "../../../types";
 import {disjunctiveLink} from "../program/serial-list";
 import type { CanonicalChoice } from "../../../canonical/course";
 import type { HpsgUtteranceLink } from "../../../hpsg/utterance-model";
 export type Expr = CompositionProgram | {readonly sealed:Expr} | {readonly left:Expr;readonly marker:ControlMarker;readonly right:Expr};
-export interface Local { readonly expr:Expr; readonly unitDonor?:CompositionMember }
+export interface Local { readonly expr:Expr; readonly unitDonor?:CompositionMember; readonly frontedGuard?:CompositionMember["frontedMedicationGuard"] }
+/** A new finite head starts a new local scope. An actual dose noun, however,
+ * can be another argument of the already governed medication verb. Retain
+ * precisely its original preposed IF/UNLESS; a postposed condition, hard
+ * boundary, separately headed prescription or closed group cannot donate.
+ * The operation inspects only the selected right operand; no chart requery or
+ * traversal of previous doses, even for a long connected list. */
+export function localOperand(p:CompositionProgram):Local {
+ return {expr:p,frontedGuard:p.members.length===1?p.members[0].frontedMedicationGuard:undefined};
+}
+export function coordinateOperands(left:Local,marker:ControlMarker,right:Local):Local {
+ let expr=right.expr,guard=right.frontedGuard;
+ if(left.frontedGuard && (marker.kind==="and"||marker.kind==="or"||marker.listDelimiter) &&
+    "members" in expr && expr.members.length===1 && expr.members[0].administration?.nominal){
+  const g=left.frontedGuard,p=g.clinicalCondition!,range={start:g.sourceStart,end:g.sourceEnd};
+  const m=withClinicalPredicate(expr.members[0],g.relation===AdviceRelation.Unless?{kind:"not",condition:p}:p,range);
+  expr={...expr,members:[m]};guard=g;
+ }
+ return {expr:{left:left.expr,marker,right:expr},unitDonor:right.unitDonor,frontedGuard:guard};
+}
 interface Path {readonly groupId:string;readonly branchId:string;readonly outer?:Path}
 function withChoice(old:CanonicalChoice|undefined,path:Path):CanonicalChoice {
   let next=old;

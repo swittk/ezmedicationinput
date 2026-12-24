@@ -27,12 +27,12 @@ export const qualified=boundedPort<Facet&{preposed:boolean},Governed>("directive
 export function scopeHolder<I extends object>(p:Port<I,Member>,role:Role,reading?:(m:Member)=>Member){
   return deriveUnary({id:"directive-scope.offer/"+p.id,input:p,out:subject,assign:{role:literal(role)},selectedInputs:"left",realize:(_f,x)=>reading?reading(x.value):x.value});
 }
-export function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role):Governed {
+export function realizeScope(m:Member,g:HpsgInstructionConditionDaughter,role:Role,fronted=false):Governed {
   const range={start:g.sourceStart,end:g.sourceEnd};
   const p=g.clinicalCondition!;
   const result=role!=="instruction" && role!=="dose-reference" && role!=="subset-reference"?withClinicalPredicate(m,
     g.relation===AdviceRelation.Unless?{kind:"not",condition:p}:p,range):withInstructionGuard(m,g);
-  return {...result,governingGuard:g,key:[...keyParts(result.key),g],sourceRange:{
+  return {...result,...(fronted&&role==="medication"&&m.administration?.owner?{frontedMedicationGuard:g}:{}),governingGuard:g,key:[...keyParts(result.key),g],sourceRange:{
     start:Math.min(m.sourceRange.start,g.sourceStart),end:Math.max(m.sourceRange.end,g.sourceEnd)}};
 }
 const known=is(slot(guardPort,"known"),true);
@@ -78,7 +78,7 @@ export const scopeAttachmentRules=(consequentPort:Port<{},{readonly range:TextRa
  deriveUnary({id:"directive-scope.postposed-opens-front",input:qualified,out:frontableSubject,
    requires:[is(slot(qualified,"preposed"),false),is(slot(qualified,"role"),"medication")],
    assign:{role:fromLeft("role")},selectedInputs:"left",realize:(_f,n)=>n.value}),
- ...guardAttachments(scopedSubject,qualified,(side,preposed)=>({role:side("role"),preposed:literal(preposed)}),(f,m,g)=>realizeScope(m,g,f.role),"directive-scope",true,undefined,frontableSubject),
+ ...guardAttachments(scopedSubject,qualified,(side,preposed)=>({role:side("role"),preposed:literal(preposed)}),(f,m,g)=>realizeScope(m,g,f.role,f.preposed),"directive-scope",true,undefined,frontableSubject),
  // An authored contextual predicate (e.g. "if affected") can scope a
  // genuine instruction. No diagnosis, medication eligibility or opposite
  // ELSE branch may be produced by that non-evaluable observation.

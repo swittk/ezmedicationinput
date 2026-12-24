@@ -18,7 +18,7 @@ import {positiveCareMember} from "../action/certified-care";
 import {punctuationPort} from "../program/terminal";
 import {connectivePort,originalSuccessor} from "../program/markers";
 import {literalSpelling} from "../../lexical-spelling";
-import {materialize,type Local} from "./realization";
+import {materialize,localOperand as base,coordinateOperands,type Local} from "./realization";
 import {lexInput as lexVocabulary} from "#stock/spellings";
 import {resolveCourseLanguage} from "../../../localization-registry";
 import type {ParseOptions} from "../../../types";
@@ -49,10 +49,9 @@ const marked=boundedPort<Ordinary&{readonly alternative:boolean},{local:Local;op
 
 const joined=boundedPort<Requirements,Local>("coordinate.positive-group",requirements);
 const transport=(f:Requirements,x:{value:Local})=>x.value;
-const base=(p:CompositionProgram):Local=>({expr:p});
 const available=fromLeft("next");
 const carryRole=fromLeft("allMeasured"),inherited=fromLeft("needsChoice");
-const groupMeaning=(_f:Ordinary,l:{value:{local:Local;operator:ControlMarker}},r:{value:Local}):Local=>({expr:{left:l.value.local.expr,marker:l.value.operator,right:r.value.expr},unitDonor:r.value.unitDonor});
+const groupMeaning=(_f:Ordinary,l:{value:{local:Local;operator:ControlMarker}},r:{value:Local}):Local=>coordinateOperands(l.value.local,l.value.operator,r.value);
 const punctuation=(t:Token,list=false):ControlMarker=>({kind:"boundary",...(list?{listDelimiter:true as const}:{}),sourceRange:{start:t.sourceStart,end:t.sourceEnd},key:[t]});
 function installedCoordination(options?:ParseOptions):GrammarFamily{
  const heading=requiresComplement(originalHeading(options)),laterality=lateralObligation(options);
@@ -96,7 +95,7 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
   deriveBinary({id:"coordinate.adjacent-positioned-amount",left:positionedPrefix,right:positionedAmount,out:joined,...scope,withoutEnclosureSeam:physicalEnclosures,
    assign:{needsChoice:inherited,allMeasured:literal(true),next:literal("position")},selectedInputs:"both",realize:(_f,l,r)=>{
     const m=r.value,k=m.sourceRange.start;
-    return {expr:{left:l.value.expr,marker:{kind:"and" as const,implicit:true as const,sourceRange:{start:k,end:k},key:m.key},right:selectedMember(r)}};
+    return coordinateOperands(l.value,{kind:"and",implicit:true,sourceRange:{start:k,end:k},key:m.key},base(selectedMember(r)));
    }}),
   // The ordinary coordination operator supplies its authentic source edge.
   // The numerically stated right visit inherits only the left governing
@@ -106,7 +105,7 @@ function installedCoordination(options?:ParseOptions):GrammarFamily{
   deriveBinary({id:"coordinate.resolve-dose-form",left:continuingForm,right:requiresDoseForm,out:joined,...scope,
    excludes:{left:{allMeasured:false},right:{conjunctive:true}},assign:{needsChoice:finiteMeet("needsChoice","conjunctive",false,true),allMeasured:carryRole,next:literal("form")},selectedInputs:"both",realize:(_f,l,r)=>{
     const left=l.value,unitDonor=left.unitDonor!,n=r.value,origin=n.ellipsis!,m=resolveNominalForm(n,unitDonor);
-    return {unitDonor,expr:{left:left.expr,marker:origin.marker,right:selectedMember({value:m,start:origin.start,end:r.end})}};
+    return {...coordinateOperands(left,origin.marker,base(selectedMember({value:m,start:origin.start,end:r.end}))),unitDonor};
    }}),
   // Nondispensing care is a licensed positive alternative, not a missing
   // drug amount. An additive medication list cannot promote it or donate a dose.

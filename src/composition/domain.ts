@@ -1,6 +1,6 @@
 import type { ClinicalAction } from "./grammar/action/terms";
 import { factoredPort, port, type KeyPart, type SemanticKey } from "./kernel";
-import type { HpsgSynsem, HpsgDoseFeature } from "../hpsg/signature";
+import type { HpsgSynsem, HpsgDoseFeature, HpsgInstructionConditionDaughter } from "../hpsg/signature";
 import type { HpsgUtteranceLink } from "../hpsg/utterance-model";
 import type { CanonicalChoice } from "../canonical/course";
 import type { AdviceArgument, AdviceFrame, TextRange } from "../types";
@@ -18,6 +18,9 @@ export interface CompositionMember {
   /** Distinct positions only when the original conjunctive Time established
    * their count, e.g. a fixed clock plus a named event. */
   readonly originalJointVisits?:number;
+  /** The selected clinical predicate before this actual medication head. Only its
+   * own coordinated dose arguments may share this governor. */
+  readonly frontedMedicationGuard?:HpsgInstructionConditionDaughter;
   readonly referencedPosition?:{readonly implicitCivilVisits?:boolean;readonly serialOpportunities?:boolean};
   /** Exact source daughters in physical order. Their envelope is for display, not ownership. */
   readonly tokenSpans?:readonly SelectedTokenSpan[];
