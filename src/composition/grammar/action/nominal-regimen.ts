@@ -11,7 +11,7 @@ import {boundedPort,deriveBinary,deriveUnary,fromLeft,fromRight,oneOf,literal,sl
 import {refineExposedTime} from "../temporal/fronted-owner";
 import type {TimeValue} from "../temporal/values";
 import {is,isOneOf} from "../../kernel";
-import {siteIdentity,flag,bareMeasure,routeTerm,measuredMemberPort} from "./certified-ports";
+import {siteIdentity,flag,bareMeasure,routeTerm,primaryMeasured} from "./certified-ports";
 import type {CompositionMember} from "../../domain";
 import type {HpsgDoseFeature,HpsgRouteFeature,HpsgSiteFeature} from "../../../hpsg/signature";
 import type {LocalNominal,Source} from "./terms";
@@ -87,7 +87,7 @@ export const nominalRegimens=[
   assign:preservedNeed(fromLeft),selectedInputs:"both",realize:(_f,n,r)=>({...n.value,need:r.value})}),
  deriveBinary({id:"indication.fronted-prescription-nominal",left:beforeIndication,right:nominal,out:nominal,rightRequires:[emptyNeed],
   assign:preservedNeed(fromRight),selectedInputs:"both",realize:(_f,r,n)=>({...n.value,need:r.value})}),
- ...([false,true] as const).map(timed=>deriveUnary({id:"action.routed-measured-nominal"+(timed?"/timed":""),input:nominal,out:measuredMemberPort,requires:[is(slot(nominal,"place"),"route"),is(slot(nominal,"timeAuthority"),timed?"open-action":"external-member")],
+ ...([false,true] as const).map(timed=>deriveUnary({id:"action.routed-measured-nominal"+(timed?"/timed":""),input:nominal,out:primaryMeasured,requires:[is(slot(nominal,"place"),"route"),is(slot(nominal,"timeAuthority"),timed?"open-action":"external-member")],
   assign:{...assign,prescribedUnit:fromLeft("formUnit"),prescribedSite:fromLeft("siteIdentity"),singularImmediate:fromLeft("singularImmediate"),timeAuthority:literal(timed?"open-action":"nominal-choice")},selectedInputs:"left",realize:(_f,n)=>publish(n.value)})),
- ...(["cadence","position"] as const).map(name=>deriveUnary({id:"action.timed-prescription-nominal"+(name==="position"?"/position":""),input:nominal,out:measuredMemberPort,requires:[is(slot(nominal,"form"),true),is(slot(nominal,name),true),...(name==="position"?[is(slot(nominal,"cadence"),false)]:[]),isOneOf(slot(nominal,"place"),"none","target")],
+ ...(["cadence","position"] as const).map(name=>deriveUnary({id:"action.timed-prescription-nominal"+(name==="position"?"/position":""),input:nominal,out:primaryMeasured,requires:[is(slot(nominal,"form"),true),is(slot(nominal,name),true),...(name==="position"?[is(slot(nominal,"cadence"),false)]:[]),isOneOf(slot(nominal,"place"),"none","target")],
   assign:{...assign,prescribedUnit:fromLeft("formUnit"),prescribedSite:fromLeft("siteIdentity"),singularImmediate:fromLeft("singularImmediate"),timeAuthority:literal("open-action")},selectedInputs:"left",realize:(_f,n)=>publish(n.value)}))];

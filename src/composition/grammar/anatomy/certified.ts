@@ -1,16 +1,17 @@
+import {keyParts} from "../../domain";
 import {selectOcularCompatible,opaqueOcularConflict} from "./ocular-license";
 import {anatomicalRouteRefinements} from "./recipient";
 import type {GrammarFamily} from "../../family";
-import {agree,is,isOneOf} from "../../kernel";
+import {agree,is,isOneOf,present} from "../../kernel";
 import {boundedPort,deriveBinary,finiteMeet,deriveUnary,fromLeft,fromRight,literal,slot} from "../../bounded";
 import {AdviceArgumentRole as R,type ParseOptions,type RouteCode} from "../../../types";
 import {SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR} from "../../../hpsg/lexical-classes";
-import {actionSlots,flag,siteIdentity,registeredRoute,siteSlots,type SiteSlot} from "../action/certified-ports";
+import {actionSlots,forwardMeasured,primaryMeasured,measuredMemberPort,flag,siteIdentity,registeredRoute,siteSlots,type SiteSlot} from "../action/certified-ports";
 import {forwardSlots} from "../action/slot-projection";
 import {bindSelectedSite} from "../action/site";
 import {compartmentRoutes} from "./compartment";
 import {ROUTE_TEXT} from "../../../maps";
-import {siteSourceFamily,anatomicalPhrase} from "./certified-nominal";
+import {siteSourceFamily,anatomicalPhrase,shorthandTarget} from "./certified-nominal";
 import type {LocalNominal} from "../action/terms";
 
 type Receiver={siteIdentity:string|null;ocularPermit:boolean;wants:SiteSlot;targetCountEligible:boolean;hint:RouteCode|null};
@@ -40,6 +41,17 @@ function bind(f:{readonly siteSlot:SiteSlot;readonly route:RouteCode|null},a:{va
  * A mere body surface/vehicle, or the object of local care, does not donate a
  * new route. Amount, cadence and target cardinality are not extra daughters. */
 const receive=[
+ // A postposed original abbreviation may restate the one already selected site.
+ // It adds no medication, scope, distribution or independent action.
+ deriveBinary({id:"anatomy.corroborate-measured-address",left:primaryMeasured,right:shorthandTarget,out:measuredMemberPort,
+   leftRequires:[present(slot(primaryMeasured,"prescribedSite"))],
+   unify:[agree(slot(primaryMeasured,"prescribedSite"),slot(shorthandTarget,"siteIdentity"))],assign:forwardMeasured,selectedInputs:"both",
+   realize:(_f,o,n)=>{const m=o.value,s=n.value.source,site={...m.synsem.valence.site!,restatedAt:s.range};
+    return {...m,key:[...keyParts(m.key),s.first,s.last],sourceRange:{start:m.sourceRange.start,end:s.range.end},
+      ...(m.tokenSpans?{tokenSpans:[...m.tokenSpans,{start:n.start,end:n.end}]}:{}),
+      ...(m.selectedAction?{selectedAction:{...m.selectedAction,site,receipts:[...m.selectedAction.receipts??[],n.value]}}:{}),
+      synsem:{...m.synsem,valence:{...m.synsem.valence,site}}};
+   }}),
  // A fluid-licensed positive administration with its actual physical Amount
  // and a genuinely governed registered internal compartment establishes both
  // the original Site and its registered Route. A free landmark/skin surface,

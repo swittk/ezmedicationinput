@@ -85,8 +85,15 @@ export const actionLayout={...openHeadLayout,...addressLayout,...roleLayout,dire
 export const actionSlots=boundedPort<ActionSlots,ClinicalAction>("action.constituent",actionLayout);
 export const timeAuthority=oneOf("open-action","external-member","postposed-action","nominal-choice");
 export interface MeasuredFrontier extends SelectedAddress {readonly singularImmediate:boolean;readonly qualified:boolean;readonly timeAuthority:"open-action"|"external-member"|"postposed-action"|"nominal-choice";readonly kind:"measured";readonly before:boolean;readonly after:boolean;readonly negative:NegativeLicense}
-export const measuredMemberPort=boundedPort<MeasuredFrontier&{readonly basis:"ordinary"|"allocated"|"rate"},CompositionMember>("action.measured-member",
-  {...selectedAddressLayout,basis:oneOf("ordinary","allocated","rate"),singularImmediate:flag,kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense});
+/** Identity transport for the exact original measured member; authentication
+ * of its optional address never changes medication, cadence or other rights. */
+export const forwardMeasured={...copySelectedAddress(fromLeft),basis:fromLeft("basis"),singularImmediate:fromLeft("singularImmediate"),kind:fromLeft("kind"),qualified:fromLeft("qualified"),
+ timeAuthority:fromLeft("timeAuthority"),before:fromLeft("before"),after:fromLeft("after"),negative:fromLeft("negative")};
+type MeasuredAddress=MeasuredFrontier&{readonly basis:"ordinary"|"allocated"|"rate"};
+const measuredLayout={...selectedAddressLayout,basis:oneOf("ordinary","allocated","rate"),singularImmediate:flag,kind:measured,qualified:flag,timeAuthority,before:flag,after:flag,negative:negativeLicense};
+export const primaryMeasured=boundedPort<MeasuredAddress,CompositionMember>("action.primary-measured-term",measuredLayout);
+export const measuredMemberPort=boundedPort<MeasuredAddress,CompositionMember>("action.measured-member",measuredLayout);
+
 
 /** Ordinary measured completion and structure-preserving choice lifts must
  * observe the same original dose valence, not their own interpretation. */

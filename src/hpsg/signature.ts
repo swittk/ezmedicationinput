@@ -325,6 +325,8 @@ export interface HpsgSiteCoordinationFeature {
 }
 
 export interface HpsgSiteFeature extends HpsgAdministrationTargetFeature {
+  /** Original shorthand reaffirming this positively selected anatomical address. */
+  restatedAt?:TextRange;
   /** Complete anatomical nominal selected by an actual article daughter. */
   nominalRange?: TextRange;
   /** Registered side available to the anatomical head of its selected conjunction. */

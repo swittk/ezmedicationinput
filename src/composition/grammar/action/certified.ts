@@ -22,7 +22,7 @@ import {routeEquations,nominateRoutes} from "./route";
 import {routeVocabulary} from "./route-vocabulary";
 import {originalRoute} from "./route-source";
 import {nominalRegimens} from "./nominal-regimen";
-import {copySelectedAddress,completedOrdinaryAmount,lexicalMeasuredHead,valenceHead,bareMeasure,lexicalPerDose,markedMeasure,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
+import {forwardMeasured,copySelectedAddress,completedOrdinaryAmount,lexicalMeasuredHead,valenceHead,bareMeasure,lexicalPerDose,markedMeasure,quantifiedNominal,unmarkedQuantifiedNominal,measuredMemberPort,primaryMeasured,actionSlots,routeAtom,routePhrase,routePhrasePort} from "./certified-ports";
 export * from "./certified-ports";
 
 /** One source pass: a finite registered head and an independently measured NP
@@ -41,7 +41,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
   configured:{byLocale:true,catalogKeys:["instructionActionMap","routeMap","instructionConceptMap","unitMap"],using:(options:ParseOptions)=>family(options.instructionActionMap?actionHeadVocabulary(options):stockHeads,options.routeMap?routePhrasePort(options.routeMap):routePhrase,options.instructionConceptMap||options.unitMap?materialGrammar(options):material,medicationTheme(options),options.instructionActionMap||options.instructionConceptMap?mannerGrammar(options):manner,options.instructionConceptMap?originalActivity(options):activities)},
   lexicalPorts:[...manner.lexicalPorts,...activities.lexicalPorts,...theme.lexicalPorts,...material.lexicalPorts,...heads.ports,lexicalPerDose,routeAtom,routes],
   phraseRules:[...manner.phraseRules,...activities.phraseRules,...theme.phraseRules,...undosedTreatmentRules,...material.phraseRules,...heads.rules,...certifiedCareRules,
-    ...nominalRegimens,publishMeasuredMember(measuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
+    ...nominalRegimens,deriveUnary({id:"action.publish-primary-term",input:primaryMeasured,out:measuredMemberPort,assign:forwardMeasured,selectedInputs:"left",realize:(_f,m)=>m.value}),publishMeasuredMember(measuredMemberPort,fromLeft("qualified"),undefined,fromLeft("singularImmediate")),
     // Carry only the observed runtime eligibility of this Amount to its
     // selecting Action. The head's own license is intersected once there.
     ...([
@@ -83,7 +83,7 @@ function family(heads:ReturnType<typeof actionHeadVocabulary>,routes=routePhrase
     // quantity remains the active amount, not the carrier or a pump-rate.
     ...([["ordinary",false],["ordinary",true],["possible",false],["possible",true],["rate",false]] as const)
       .map(([basis,carried])=>deriveUnary({id:
-      (basis==="ordinary"?"action.complete-measured":basis==="rate"?"action.complete-flow":"action.complete-optional-measured")+(carried?"/admixture":""),input:actionSlots,out:measuredMemberPort,
+      (basis==="ordinary"?"action.complete-measured":basis==="rate"?"action.complete-flow":"action.complete-optional-measured")+(carried?"/admixture":""),input:actionSlots,out:primaryMeasured,
       requires:[basis==="rate"?isOneOf(slot(actionSlots,"use"),"medication","flow-dependent"):is(slot(actionSlots,"use"),"medication"),is(slot(actionSlots,"selectedAmount"),true),...(carried?[is(slot(actionSlots,"carrierRuntime"),true)]:[]),...(basis==="rate"?[is(slot(actionSlots,"basis"),"rate")]:[carried?is(slot(actionSlots,"basis"),"carrier"):isOneOf(slot(actionSlots,"basis"),"ordinary","allocated"),(basis==="possible"?is(slot(actionSlots,"directiveMode"),"permission"):isOneOf(slot(actionSlots,"directiveMode"),"plain","direction"))])],
       assign:{...copySelectedAddress(fromLeft),basis:carried?literal("ordinary"):fromLeft("basis"),singularImmediate:fromLeft("singularImmediate"),kind:literal("measured"),qualified:basis==="ordinary"?fromLeft("selectedIndication"):literal(true),timeAuthority:literal("open-action"),before:literal(true),after:literal(true),negative:fromLeft("negative")},
       selectedInputs:"left",realize:(_f,a)=>publishActionMember(a.value)}))

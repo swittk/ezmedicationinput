@@ -37,6 +37,9 @@ const nominal=boundedPort<OriginFacet,LocalNominal>("anatomy.noun-phrase",origin
 export const anatomicalPhrase=boundedPort<SiteFacet,LocalNominal>("anatomy.argument",layout);
 /** An actual locative governor and selected noun, not a bare site code. */
 export const governedAnatomicalSite=boundedPort<SiteFacet,LocalNominal>("anatomy.governed-site",layout);
+/** An original shorthand may confirm an already explicitly selected anatomical
+ * address. It introduces no new dose, distribution, route or spatial qualifier. */
+export const shorthandTarget=boundedPort<{siteIdentity:string|null},LocalNominal>("anatomy.abbreviated-address",{siteIdentity});
 const geometry=spatialFamily(coreNoun,derivedNoun,nominal,anatomicalPhrase,governedAnatomicalSite);
 const copy=(f:typeof fromLeft)=>({siteIdentity:f("siteIdentity"),ocularPermit:f("ocularPermit"),targetCountEligible:f("targetCountEligible"),hint:f("hint"),compartment:f("compartment"),anchored:f("anchored")});
 function nominalForm(input:typeof bare,out:typeof originalNP,scope:string){return [
@@ -94,6 +97,7 @@ export function siteSourceFamily(options?:ParseOptions){
  const noun=(input:typeof words,id:string)=>deriveUnary({id,input,out:bare,
    assign:{...copy(fromLeft),interiorSiteIdentity:fromLeft("interiorSiteIdentity"),interiorHint:fromLeft("interiorHint"),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value});
  return {lexicalPorts:[words,short,siteFocus,siteFocusLead,siteAttributeLead,siteAttributeTail,det,...relativeGrammar.lexicalPorts,...geometry.lexicalPorts],phraseRules:[...relativeGrammar.phraseRules,...geometry.phraseRules,
+   deriveUnary({id:"anatomy.abbreviation-as-address",input:short,out:shorthandTarget,assign:{siteIdentity:fromLeft("siteIdentity")},selectedInputs:"left",realize:(_f,n)=>n.value}),
    noun(words,"anatomy.original-noun"),noun(short,"anatomy.abbreviated-noun"),
    ...nominalForm(bare,originalNP,""),...nominalForm(derivedNoun,coreNoun,"spatial-"),
    deriveUnary({id:"anatomy.select-lexical-noun-phrase",input:originalNP,out:coreNoun,assign:{...copy(fromLeft),interiorSiteIdentity:fromLeft("interiorSiteIdentity"),interiorHint:fromLeft("interiorHint"),spatialOpen:fromLeft("spatialOpen"),origin:fromLeft("origin")},selectedInputs:"left",realize:(_f,n)=>n.value}),
