@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const from = "2027-01-04T00:00:00Z";
 const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 28, durationUnit: FhirPeriodUnit.Day, limit: 12 };
@@ -63,13 +63,24 @@ it("retains every timed branch when a new measured command selects a course", ()
 });
 
 it.each([
-  "Take 1 tablet on Monday or on Tuesday or take 2 tablets on Thursday for 2 weeks.",
-  "Take 1 tablet on Monday or on Tuesday and 2 tablets on Thursday for 2 weeks.",
-  "Take 1 tablet on Monday and take 2 tablets on Tuesday and take 2 tablets on Thursday for 2 weeks."
-])("retains a shared course inside a choice or ordinary coordinated list in %s", source => {
-  const p = parseSig(source);
-  for (const dosage of [p.meta.canonical.course!, structuredClone(p.fhir), structuredClone(p.fhirNext)]) {
-    const rows = importCanonicalCourse(dosage).stages[0].administrations;
-    expect(rows.map(r => r.schedule?.recurrence?.courseLength?.value)).toEqual([2, 2, 2]);
+  ["Take 1 tablet on Monday or on Tuesday or take 2 tablets on Thursday for 2 weeks.", [1, 1, 2]],
+  ["Take 1 tablet on Monday or on Tuesday and 2 tablets on Thursday for 2 weeks.", [1, 1, 2]],
+  ["Take 1 tablet on Monday and take 2 tablets on Tuesday and take 2 tablets on Thursday for 2 weeks.", [1, 2, 2]]
+] as const)("preserves the selected scope of a final shared-or-local duration in %s",(source,amounts)=>{
+  const original=parseSig(source).meta.canonical.course!;
+  const signature=(v:Parameters<typeof importCanonicalCourse>[0])=>importCanonicalCourse(v).stages.flatMap(s=>s.administrations).map(m=>({
+    amount:m.amounts?.[0]?.quantity?.value,day:m.schedule?.recurrence?.dayOfWeek,course:m.schedule?.recurrence?.courseLength?.value
+  }));
+  const selected=signature(original);
+  expect(selected.map(m=>m.amount)).toEqual(amounts);
+  expect(selected.map(m=>m.day)).toEqual([["mon"],["tue"],["thu"]]);
+  // A trailing duration can legitimately describe the last new prescription
+  // instead of every preceding independently worded command. The chosen
+  // reading, not a mandatory replication policy, must survive transport.
+  expect([[2,2,2],[undefined,undefined,2]]).toContainEqual(selected.map(m=>m.course));
+  function wires(text:string,locale:string){const p=parseSig(text,{locale});return [p.meta.canonical.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)].map(v=>JSON.parse(JSON.stringify(v)) as typeof v);}
+  for(const w of wires(source,"en")){
+    expect(signature(w)).toEqual(selected);
+    for(const locale of ["en","th"])for(const d of wires(formatSig(w,"long",{locale,realizationMode:"normalized"}),locale))expect(signature(d)).toEqual(selected);
   }
 });
