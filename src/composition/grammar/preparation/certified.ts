@@ -6,8 +6,9 @@ import {offerInstruction} from "../procedure/certified-sequence";
 import {publishMember} from "../program/completion";
 import {publishActionMember} from "../action/member";
 import type {CompositionMember} from "../../domain";
+import {clinicalSourceRegion} from "../program/source-region";
 import {connectivePort} from "../program/markers";
-import {actionSlots,measuredMemberPort,quantifiedNominal,flag,ownerOccurrence,negativeLicense,type NegativeLicense} from "../action/certified";
+import {actionSlots,measuredMemberPort,quantifiedNominal,flag,negativeLicense,type NegativeLicense} from "../action/certified";
 import {bindSelectedQuantity} from "../action/quantity";
 import type {ClinicalAction} from "../action/terms";
 import {realizeProductRecipient,type PendingProduct} from "./discharge";
@@ -17,7 +18,15 @@ const linked=boundedPort<Record<never,never>,PendingProduct>("product.original-l
 // Preparation only needs the actual still-open medication owner. Site,
 // Route and other prior selections remain on that original packed Action;
 // none are independent evidence for a new product recipient.
-const recipient=boundedPort<{owner:object;negative:NegativeLicense;qualified:boolean},ClinicalAction>("product.open-recipient",{owner:ownerOccurrence,negative:negativeLicense,qualified:flag});
+interface Patient {negative:NegativeLicense;qualified:boolean;singularImmediate:boolean}
+const patientLayout={negative:negativeLicense,qualified:flag,singularImmediate:flag};
+const recipient=boundedPort<Patient,ClinicalAction>("product.open-recipient",patientLayout);
+const scopedPatient=boundedPort<Patient,ClinicalAction>("product.selected-final-patient",patientLayout);
+const patientRequirements=[is(slot(actionSlots,"productSlot"),"receive"),is(slot(actionSlots,"selectedAmount"),false)];
+const patientFields={negative:fromLeft("negative"),qualified:fromLeft("selectedIndication"),singularImmediate:fromLeft("singularImmediate")};
+function discharge(id:string,right:typeof recipient,open:boolean){return deriveBinary({id,left:linked,right,out:measuredMemberPort,
+  assign:{methodIdentity:literal(null),prescribedUnit:literal(null),prescribedSite:literal(null),basis:literal("ordinary"),singularImmediate:fromRight("singularImmediate"),kind:literal("measured"),qualified:fromRight("qualified"),timeAuthority:literal(open?"postposed-action":"open-action"),before:literal(false),after:literal(true),negative:fromRight("negative")},
+  selectedInputs:"both",realize:(_f,p,b)=>({...realizeProductRecipient(p.value,b.value),exteriorAction:{action:b.value,publish:(refined:ClinicalAction)=>realizeProductRecipient(p.value,refined)}})});}
 /** One local dependency: the selected pharmaceutical quantity of an original
  * preparation can fill exactly one open, positive medication Method. A separate
  * quantity, disjunctive alternative, inhibitory target, or care-only Amount
@@ -36,8 +45,12 @@ export const certifiedProductGrammar:GrammarFamily={lexicalPorts:[],phraseRules:
    leftRequires:[is(slot(product,"committedDestination"),false)],rightRequires:[isOneOf(slot(connectivePort,"kind"),"and","then")],assign:{},
    selectedInputs:"both",realize:(_f,a,m)=>({action:a.value,link:m.value})}),
  deriveUnary({id:"product.selected-recipient",input:actionSlots,out:recipient,
-   requires:[is(slot(actionSlots,"productSlot"),"receive"),is(slot(actionSlots,"selectedActivity"),false),is(slot(actionSlots,"selectedAmount"),false),is(slot(actionSlots,"selectedTime"),false)],
-   assign:{owner:fromLeft("owner"),negative:fromLeft("negative"),qualified:fromLeft("selectedIndication")},selectedInputs:"left",realize:(_f,x)=>x.value}),
- deriveBinary({id:"product.fill-open-recipient",left:linked,right:recipient,out:measuredMemberPort,
-  assign:{methodIdentity:literal(null),prescribedUnit:literal(null),prescribedSite:literal(null),basis:literal("ordinary"),singularImmediate:literal(false),kind:literal("measured"),qualified:fromRight("qualified"),timeAuthority:literal("postposed-action"),before:literal(false),after:literal(true),negative:fromRight("negative")},
-  selectedInputs:"both",realize:(_f,p,b)=>({...realizeProductRecipient(p.value,b.value),exteriorAction:{action:b.value,publish:(refined:ClinicalAction)=>realizeProductRecipient(p.value,refined)}})})]};
+   requires:[...patientRequirements,is(slot(actionSlots,"selectedActivity"),false),is(slot(actionSlots,"selectedTime"),false)],
+   assign:patientFields,selectedInputs:"left",realize:(_f,x)=>x.value}),
+ // A complete patient can retain a locally attached Time (irrespective of
+ // the order of its Site, indications or other valence) at the real clause
+ // end. It does not get a second exterior Time slot. The untouched opening
+ // above remains available anywhere to consume a future postposed adjunct.
+ deriveUnary({id:"product.selected-final-patient",input:actionSlots,out:scopedPatient,fromRegion:clinicalSourceRegion.suffix,
+   requires:[...patientRequirements,is(slot(actionSlots,"selectedTime"),true)],assign:patientFields,selectedInputs:"left",realize:(_f,x)=>x.value}),
+ discharge("product.fill-open-recipient",recipient,true),discharge("product.fill-final-patient",scopedPatient,false)]};

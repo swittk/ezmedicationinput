@@ -40,3 +40,17 @@ it("uses the same original qualified container as equipment or a holding place, 
  }
  for(const d of wires("Pour 2 mL into a measuring cup then drink at noon"))check(d,2);
 });
+it("keeps the same portion, palm, patient and both dayparts when the own label moves the affected site after Time",()=>{
+ const expected=(w:any)=>{
+  const rows=importCanonicalCourse(w).stages.flatMap(s=>s.administrations);
+  const amounts=rows.flatMap(r=>r.amounts??[]);expect(amounts).toHaveLength(1);
+  expect(amounts[0].range).toMatchObject({low:{value:1,unit:"mL"},high:{value:2,unit:"mL"}});
+  const m=rows.find(r=>r.amounts?.length)!;expect(m.target?.text).toBe("affected area");expect(m.schedule?.recurrence?.anchors).toEqual(["MORN","EVE"]);
+  const g=m.syntax!.instructionGraph!,owned=g.primaryOwnership!;expect(g.actions[owned.dose!.actionIndex].predicate.lemma).toBe("pour");expect(g.actions[owned.administrationActionIndex!].predicate.lemma).toBe("apply");
+  expect(g.actions[owned.dose!.actionIndex].args.some(a=>a.role==="destination")).toBe(true);
+  expect(calculateTotalUnits({...query,durationValue:7,dosage:w})).toMatchObject({totalUnits:28,unit:"mL"});
+ };
+ for(const d of wires("เท 1-2 มล. ลงฝ่ามือ แล้วทาบริเวณที่มีอาการ เช้าเย็น")){
+  expected(d);for(const locale of ["en","th"] as const){const text=formatSig(d,"long",{locale,realizationMode:"normalized"});expected(parseSig(text,{locale}).fhirNext);}
+ }
+});
