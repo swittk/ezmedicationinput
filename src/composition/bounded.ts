@@ -223,12 +223,28 @@ function boundedCertificate(g:Grammar,input?:SourceGeometry,staticPivots?:Readon
      all.push({r,ds:rows[i+2]<0?[left]:[left,[operands[1],filterSets[rows[i+2]]]]});}
    return all;
  }
+ // A consumer may project a singleton back through a copied field (or
+ // through actual operand equalities). A producer whose finite admission
+ // excludes that value cannot contribute to that consumer's population.
+ // Leave absent/unknown values and unrelated daughters unconstrained.
+ const memberships=new Map<RegisteredRule,{side:number;key:string;allowed:readonly Literal[]}[]>();
+ for(const r of ruleList){
+   const reqs=r.kind==="binary"?[r.leftRequires,r.rightRequires]:[r.requires];
+   const operands=r.kind==="binary"?[r.left,r.right]:[r.input];
+   for(let i=0;i<reqs.length;i++)for(const x of reqs[i]??[])if(x.kind==="oneOf"&&x.field.port===operands[i]){
+     const key=slotNames.get(x.field);if(key===undefined)continue;
+     let list=memberships.get(r);if(!list)memberships.set(r,list=[]);
+     list.push({side:i,key,allowed:x.values as readonly Literal[]});
+   }
+ }
  function dependencies(r:RegisteredRule,want:Filters):readonly [P,Filters][]|null{
    if(!live.has(r))return null;
-   const back=backward(r);
-   if(back){for(const [name,bottom] of back.meets??[])if(want.has(name)&&want.get(name)!==bottom)return deriveDependencies(r,want);
-     return project(back,intern(want).codes);}
-   return deriveDependencies(r,want);
+   const back=backward(r),goSlow=!back||back.meets?.some(([k,b])=>want.has(k)&&want.get(k)!==b);
+   const ds=goSlow?deriveDependencies(r,want):project(back!,intern(want).codes);
+   if(ds){const list=memberships.get(r);if(list)for(const {side,key,allowed} of list){
+     const values=ds[side][1];if(values.has(key)&&!allowed.includes(values.get(key)!))return null;
+   }}
+   return ds;
  }
  // Back-propagate only genuine finite equality conditions through the same
  // immutable slot substitutions consumed by runtime. A missing constraint
