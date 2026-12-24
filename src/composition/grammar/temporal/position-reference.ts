@@ -8,7 +8,7 @@ import {refineCountForPositions} from "./intersection";
 import {TimeSlot,timeSlots} from "./values";
 /** The two operands are the selected, adjacent original administrations,
  * never an earlier reading searched out of the chart. A finite ordinary
- * phase may supply its actual positions but not its Amount, clinical guard,
+ * phase may supply its actual positions but not its Amount, runtime, clinical guard,
  * count or extent. With no unique answer, retain the open position. */
 export function resolvePreviousPosition(from:CompositionMember,to:CompositionMember,relation:"successor"|"alternative"="successor"):CompositionMember|undefined{
  const a=from.synsem,b=to.synsem,s=a.head.schedule,t=b.head.schedule;
@@ -17,7 +17,7 @@ export function resolvePreviousPosition(from:CompositionMember,to:CompositionMem
     a.valence.prn||a.cont.clinicalAdjunct||a.cont.scopedAdministrations?.length||a.valence.instructionWithholding?.length||
     relation==="successor"&&s.duration===undefined&&!s.boundsEnd&&s.count===undefined||s.durationMax!==undefined||s.durationComparator||
     s.unresolvedClock||s.unresolvedCalendar||s.unresolvedPhaseStart||s.eventAlternatives?.length||s.activityTiming?.length||
-    timeSlots(s)&~(TimeSlot.Clock|TimeSlot.Anchor|TimeSlot.Cadence|TimeSlot.Course|TimeSlot.End|TimeSlot.Count)||
+    timeSlots(s)&~(TimeSlot.Clock|TimeSlot.Anchor|TimeSlot.Cadence|TimeSlot.Course|TimeSlot.End|TimeSlot.Count|TimeSlot.OccurrenceDuration)||
     s.frequencyMax!==undefined||s.periodMax!==undefined||s.period!==undefined&&(s.period!==1||s.periodUnit!=="d")||
     (!s.timeOfDay?.length&&!s.when?.length)||(s.when?.indexOf(EventTiming.Immediate)??-1)>=0)return;
  // A choice may refer to its other authored option without executing that

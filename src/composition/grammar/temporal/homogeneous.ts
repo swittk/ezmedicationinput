@@ -1,3 +1,4 @@
+import {governedOccurrenceDuration} from "./period-port";
 import {contrastiveLead} from "../coordination/weekday-contrast";
 import {formOnset} from "../action/form-obligation";
 import {preserveSelectedActionOrigin} from "../../../action-origin";
@@ -42,7 +43,9 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
  // A complete governed anatomical complement is also a possible exterior
  // boundary. It is not assigned to the medication by the list: the head
  // must still discharge its own independent, route-compatible Site slot.
- const region=overtCommandRegion.withEnds(originalSiteOnset,formOnset,contrastiveLead);
+ // A separately governed, measured administration duration can also follow
+ // a finished visit list. Only the medication can license that duration.
+ const region=overtCommandRegion.withEnds(originalSiteOnset,formOnset,contrastiveLead,governedOccurrenceDuration);
  rules.push(...listConnectorRules);
  // A genuine following meal relation can close an original daypart noun
  // list. This endpoint is not permission to close arbitrary Time or doses.

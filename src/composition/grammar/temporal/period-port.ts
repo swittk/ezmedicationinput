@@ -24,3 +24,6 @@ export const originalDuration=boundedPort<DurationFacet&{interval:boolean},TimeV
 export const originalTimeMeasure=boundedPort<DurationFacet&{interval:boolean;positive:boolean;zeroLower:boolean},TimeValue>("time.original-measure",
  {...durationLayout,interval:oneOf(false,true),positive:oneOf(false,true),zeroLower:oneOf(false,true)});
 export const occurrenceMeasure=boundedPort<{basis:UnitBasis},TimeValue>("time.occurrence-measure",{basis:unitBasis});
+
+/** The independently measured duration of a single administration, including its governor. */
+export const governedOccurrenceDuration=boundedPort<{basis:UnitBasis},TimeValue>("dimensional.occurrence-duration",{basis:unitBasis});

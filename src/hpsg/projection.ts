@@ -1324,10 +1324,12 @@ export function projectHpsgSignToState(
     const retained = retainedCourse ?? cadence;
     // These original Time daughters are already represented by this
     // provisional Timing's wording or cadence. Compare only real receipts.
-    const projectedDaughters=schedule.unresolvedClock?.intervalProof||schedule.unplacedWindowVisit
+    const projectedDaughters=schedule.unresolvedClock?.intervalProof||schedule.unplacedWindowVisit||projected?.phaseStartReference
       ?new Set<TextRange>(schedule.unplacedWindowVisit?.represented):undefined;
-    if(schedule.unresolvedClock?.intervalProof)for(const c of sign.synsem.valence.temporal?.constraints??[])
-      if(c.value.unresolvedClock?.intervalProof||c.value.frequency!==undefined||c.value.period!==undefined)projectedDaughters!.add(c.sourceRange);
+    if(projectedDaughters)for(const c of sign.synsem.valence.temporal?.constraints??[])
+      if(schedule.unresolvedClock?.intervalProof&&(c.value.unresolvedClock?.intervalProof||c.value.frequency!==undefined||c.value.period!==undefined)||
+         c.value.phaseStartReference&&projected?.phaseStartReference===c.value.phaseStartReference&&
+         Object.keys(c.value).every(k=>k==="sourceRanges"||equalStructuredValues((c.value as Record<string,unknown>)[k],(projected as unknown as Record<string,unknown>)[k])))projectedDaughters.add(c.sourceRange);
     for (const range of schedule.sourceRanges) {
       if(schedule.timingReference==="previous"&&schedule.unresolvedClock?.start===range.start&&schedule.unresolvedClock.end===range.end)continue;
       if(projectedDaughters?.has(range))continue;

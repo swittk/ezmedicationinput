@@ -1,4 +1,4 @@
-import {occurrenceMeasure,unitBasis,type UnitBasis} from "../temporal/period-port";
+import {occurrenceMeasure,governedOccurrenceDuration as runtime} from "../temporal/period-port";
 import {compact,measuredQuotient,periodQuantity,type PeriodTotal} from "../quantity-division/period-total";
 import {measuredUnitDimensions} from "../../../utils/units";
 import {courseSpan} from "../temporal/treatment-cycle";
@@ -52,7 +52,6 @@ const labelledCarrier=boundedPort<Empty,LocalNominal>("dimensional.labelled-vehi
 const vehicle=boundedPort<Empty,LocalNominal>("dimensional.carrier-complement",{});
 
 
-const runtime=boundedPort<{basis:UnitBasis},TimeValue>("dimensional.occurrence-duration",{basis:unitBasis});
 const done=boundedPort<{qualified:boolean},CompositionMember>("dimensional.measured-infusion",{qualified:oneOf(false,true)});
 /** Only a true fluid numerator can supplement an already measured drug. */
 type RatioFacet={dimension:typeof measuredUnitDimensions[number]};
