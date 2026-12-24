@@ -140,7 +140,7 @@ const simplePositions=boundedPort<TF,TimeValue>("time.original-local-expression"
 export const certifiedAbsoluteDates=localizedFamily(()=>absoluteDateGrammar(simplePositions),{byLocale:true,catalogKeys:[],using:o=>absoluteDateGrammar(simplePositions,o)});
 const bounds=courseBoundFamily(certifiedTimePort,unit,measuredDuration,unitSource.port);
 export const certifiedTreatmentCycles=treatmentCycleFamily(courseBoundOperator,measuredDuration,periodPort,certifiedTimePort);
-export const certifiedWeeklyGrammar=weeklyFamily(certifiedTimePort,position,weekdaySource.port,unit,every,periodPort);
+export const certifiedWeeklyGrammar=weeklyFamily(certifiedTimePort,position,weekdaySource.port,unit,every,periodPort,governors[2].port);
 export const certifiedMonthlyGrammar=monthlyFamily(certifiedTimePort,weekdaySource.port,every,governors[2].port,unit);
 const lists=registeredTimeLists(simplePositions);
 export const certifiedTimeLists:GrammarFamily={lexicalPorts:[],phraseRules:lists};

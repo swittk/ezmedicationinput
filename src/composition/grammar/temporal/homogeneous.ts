@@ -1,5 +1,5 @@
 import {overtNextMedication,overtWithholdingRules,overtCommandRegion} from "../coordination/overt-command";
-import {periodMultiplier} from "./period-multiplier";
+import {civilPeriodMultiplier} from "./period-multiplier";
 import {weeklyPositions,dailyPositions} from "./weekly";
 import {originalDaypart} from "./events";
 import {originalSiteOnset} from "../anatomy/certified-nominal";
@@ -89,7 +89,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
      assign:{...roleEquations(k=>literal(k==="position")),kind:literal("event"),daySelection:literal("eligible"),distribute:literal(false)},selectedInputs:"left",realize:(_f,s)=>s.value}));
    // A fronted civil selector may govern the entire subsequent list only
    // while all original positions still admit that same civil unit.
-   if(front)for(const kind of ["weekday","event"] as const)rules.push(deriveBinary({id:kind==="weekday"?"calendar.fronted-week-list-head":"time.fronted-day-list-head",left:periodMultiplier,right:positionalTime,out:tail,...scope,
+   if(front)for(const kind of ["weekday","event"] as const)rules.push(deriveBinary({id:kind==="weekday"?"calendar.fronted-week-list-head":"time.fronted-day-list-head",left:civilPeriodMultiplier,right:positionalTime,out:tail,...scope,
      rightRequires:[is(slot(positionalTime,"kind"),kind),is(slot(positionalTime,"cadence"),false),...(kind==="event"?[is(slot(positionalTime,"daySelection"),"eligible")]:[])],
      assign:{...rightRoles,cadence:literal(true),kind:fromRight("kind"),daySelection:literal(kind==="event"?"governed":"unavailable"),distribute:literal(false)},selectedInputs:"both",
      realize:(_f,n,t)=>({head:t.value,position:{start:t.start,end:t.end},sort:kind,cycle:{...n.value,position:{start:n.start,end:n.end}}})}));
@@ -166,7 +166,7 @@ export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeVal
     assign:{distribute:fromLeft("distribute")},selectedInputs:"both",realize:(_f,g,s)=>({...g.value,exterior:{time:s.value,position:{start:s.start,end:s.end},before:false}})}));
    // A selected week domain distributes over the original closed day
    // group, never over an independent prescription or a group of clocks.
-   if(!front)for(const kind of ["weekday","event"] as const)rules.push(deriveBinary({id:kind==="weekday"?"calendar.period-of-named-week-group":"time.period-of-named-day-group",left:periodMultiplier,right:source,out,...scope,
+   if(!front)for(const kind of ["weekday","event"] as const)rules.push(deriveBinary({id:kind==="weekday"?"calendar.period-of-named-week-group":"time.period-of-named-day-group",left:civilPeriodMultiplier,right:source,out,...scope,
      rightRequires:[is(slot(source,"kind"),kind),is(slot(source,"cadence"),false),...(kind==="event"?[is(slot(source,"daySelection"),"eligible")]:[])],assign:{...rightRoles,immediate:literal(false),cadence:literal(true),distribute:fromRight("distribute")},selectedInputs:"both",
      realize:(_f,n,g)=>({...g.value,cycle:{...n.value,position:{start:n.start,end:n.end}}})}));
    return out;

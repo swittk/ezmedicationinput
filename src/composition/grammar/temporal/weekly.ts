@@ -1,12 +1,12 @@
 import {localizedFamily} from "../../family";
 import {boundedPort,deriveUnary,deriveBinary,literal,oneOf,slot,lexRead,fromLeft,fromRight,lexCase,lexConst,lexicalVocabulary,tokenText} from "../../bounded";
-import {is,type Port} from "../../kernel";
+import {is,isOneOf,type Port} from "../../kernel";
 import type {GrammarFamily} from "../../family";
 import type {Source} from "../action/terms";
 import {rangeConnector} from "../quantity/interval";
 import {originalTimeWord} from "./word-ports";
 import {bareEvent,governedEvent} from "./events";
-import {periodMultiplier} from "./period-multiplier";
+import {periodMultiplier,civilPeriodMultiplier} from "./period-multiplier";
 import {timeSlots,type TimeValue} from "./values";
 import {selectedUnion,positionalTime,roleEquations,type TimingAtom} from "./intersection";
 import type {HpsgScheduleFeature} from "../../../hpsg/signature";
@@ -46,7 +46,7 @@ export function dailyPositions(n:{n:number;source:Source},d:TimeValue):TimeValue
  * the recurrence week of a selected weekday set. */
 export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,position:Port<{readonly kind:TimingAtom;readonly governor:TimingAtom},TimeValue>,
  weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,unit:Port<Orig&{basis:UnitBasis},{readonly unit:FhirPeriodUnit;readonly source:Source}>,
- every:Port<Orig,Source>,period:Port<{readonly kind:"period";readonly precision:"point"|"range"},TimeValue>):GrammarFamily{
+ every:Port<Orig,Source>,period:Port<{readonly kind:"period";readonly precision:"point"|"range"},TimeValue>,calendarGovernor:Port<{readonly kind:TimingAtom},Source>):GrammarFamily{
  const configure=(entries:readonly PeriodMultiplierTerm[]=[]):GrammarFamily=>{
   const table=lexicalVocabulary<PeriodMultiplierTerm,Token>(entries.filter(r=>!r.position&&Number.isSafeInteger(r.multiplier)&&r.multiplier>0),r=>r.words,tokenText<Token>("lower"));
   const terms=originalTimeWord<{scope:PeriodMultiplierTerm["scope"];unitStep:boolean},{n:number;source:Source},PeriodMultiplierTerm>("time.registered-period-operator",
@@ -61,11 +61,18 @@ export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,posi
    deriveUnary({id:"time.lexical-period-distance",input:terms,out:periodMultiplier,requires:[is(slot(terms,"scope"),"standalone")],assign:{unitStep:fromLeft("unitStep")},selectedInputs:"left",realize:(_f,n)=>n.value}),
    deriveBinary({id:"time.governed-period-distance",left:every,right:terms,out:periodMultiplier,rightRequires:[is(slot(terms,"scope"),"governed")],
     assign:{unitStep:fromRight("unitStep")},selectedInputs:"both",realize:(_f,h,n)=>({n:n.value.n,source:through(h.value,n.value.source)})}),
-   deriveBinary({id:"time.multiplied-period-unit",left:periodMultiplier,right:unit,out:period,assign:{kind:literal("period"),precision:literal("point")},
-    selectedInputs:"both",realize:(_f,n,u)=>({...selected(through(n.value.source,u.value.source),buildPeriodScheduleFeature(n.value.n,u.value.unit)),implicitCivilVisits:u.value.unit===FhirPeriodUnit.Day?true:undefined})}),
+   deriveUnary({id:"time.bare-calendar-locator",input:periodMultiplier,out:civilPeriodMultiplier,assign:{unitStep:fromLeft("unitStep")},
+    selectedInputs:"left",realize:(_f,n)=>n.value}),
+   deriveBinary({id:"time.located-calendar-quantifier",left:calendarGovernor,right:periodMultiplier,out:civilPeriodMultiplier,
+    assign:{unitStep:fromRight("unitStep")},selectedInputs:"both",realize:(_f,p,n)=>({n:n.value.n,source:through(p.value,n.value.source)})}),
+   // Both units consume the same interval relation. Only a civil quantity
+   // admits the original calendar governor; elapsed units retain their ordinary recurrence.
+   ...[false,true].map(civil=>deriveBinary({id:civil?"time.multiplied-civil-unit":"time.multiplied-period-unit",left:civil?civilPeriodMultiplier:periodMultiplier,right:unit,out:period,
+    rightRequires:[civil?isOneOf(slot(unit,"basis"),"fixed-civil","calendar"):is(slot(unit,"basis"),"elapsed")],
+    assign:{kind:literal("period"),precision:literal("point")},selectedInputs:"both",realize:(_f,n,u)=>({...selected(through(n.value.source,u.value.source),buildPeriodScheduleFeature(n.value.n,u.value.unit)),implicitCivilVisits:u.value.unit===FhirPeriodUnit.Day?true:undefined})})),
    // A named daily position licenses the civil unit, not an arbitrary
    // elapsed duration. Generic meal, IMD and external Activity do not.
-   ...[bareEvent,governedEvent].map(p=>deriveBinary({id:"time.civil-event-period/"+p.id,left:periodMultiplier,right:p,out:cyclicEvent,
+   ...[bareEvent,governedEvent].map(p=>deriveBinary({id:"time.civil-event-period/"+p.id,left:civilPeriodMultiplier,right:p,out:cyclicEvent,
     rightRequires:[is(slot(p,"meal"),"none"),...(p===bareEvent?[is(slot(bareEvent,"immediate"),false)]:[])],assign:{unitStep:fromLeft("unitStep")},selectedInputs:"both",
     realize:(_f,n,e)=>dailyPositions(n.value,e.value)})),
    deriveUnary({id:"time.complete-civil-event",input:cyclicEvent,out,assign:{kind:literal("anchored-cadence")},selectedInputs:"left",realize:(_f,t)=>t.value}),
@@ -80,8 +87,8 @@ export function weeklyFamily(out:Port<{readonly kind:TimingAtom},TimeValue>,posi
     assign:{named:literal(true)},selectedInputs:"both",realize:(_f,a,b)=>selected(through(a.value.lexicalSource!,b.value.lexicalSource!),
       {dayOfWeek:expandDayMeaningRange(a.value.schedule.dayOfWeek![0],b.value.schedule.dayOfWeek![0])})}),
    deriveUnary({id:"calendar.week-positions",input:days,out:position,assign:{kind:literal("weekday"),governor:literal("weekday")},selectedInputs:"left",realize:(_f,d)=>d.value}),
-   ...[true,false].map(named=>deriveBinary({id:"time.civil-week-recurrence/"+(named?"named":"group"),left:periodMultiplier,right:days,out,
-    rightRequires:[is(slot(days,"named"),named)],leftRequires:named?undefined:[is(slot(periodMultiplier,"unitStep"),true)],assign:{kind:literal("periodic-calendar")},
+   ...[true,false].map(named=>deriveBinary({id:"time.civil-week-recurrence/"+(named?"named":"group"),left:civilPeriodMultiplier,right:days,out,
+    rightRequires:[is(slot(days,"named"),named)],leftRequires:named?undefined:[is(slot(civilPeriodMultiplier,"unitStep"),true)],assign:{kind:literal("periodic-calendar")},
     selectedInputs:"both",realize:(_f,n,d)=>weeklyPositions(n.value,d.value)}))
   ]};
  };
