@@ -1,7 +1,8 @@
 import {boundedPort,oneOf} from "../../bounded";
 import type {Indication} from "./meaning";
 import type {Finding} from "../finding";
-export const observedFinding=boundedPort<{},Finding>("finding.with-observed-frequency",{});
+export const upperVisitLayout={upperVisit:oneOf(false,true)};
+export const observedFinding=boundedPort<{upperVisit:boolean},Finding>("finding.with-observed-frequency",upperVisitLayout);
 export const nominalFinding=boundedPort<{},Finding>("finding.nominal-reason",{});
 export const reasonOperand=boundedPort<{},Finding>("indication.symptom",{});
 export const markedIndication=boundedPort<{},Indication>("indication.qualified-reason",{});
