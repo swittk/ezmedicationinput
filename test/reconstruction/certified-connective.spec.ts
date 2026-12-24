@@ -16,5 +16,9 @@ it("a duration-selected next week cannot mark a second phase",()=>{
  expect(run("for the next week").f).toHaveLength(0);
 });
 
-it.each([["; then","then",2],[", and","and",2],["; or","or",2]] as const)("an authentic overt operator, not punctuation, provides its meaning and source: %s",(s,kind,start)=>{expect(run(s).selected).toMatchObject({kind,sourceRange:{start,end:s.length}});});
+it.each([["; then","then"],[", and","and"],["; or","or"]] as const)("an authentic overt operator, not punctuation, provides its meaning and source: %s",(s,kind)=>{
+ const {selected,tokens}=run(s);
+ expect(selected).toMatchObject({kind,sourceRange:{start:0,end:s.length}});
+ expect(selected?.key).toMatchObject([tokens[0],{kind,sourceRange:{start:2,end:s.length}}]);
+});
 it.each([", , and",", then or",". and"])("does not widen punctuation or chain repeated markers: %s",s=>expect(run(s).selected).toBeUndefined());

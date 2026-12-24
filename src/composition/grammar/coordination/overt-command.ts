@@ -1,8 +1,7 @@
-import {boundedPort,deriveUnary,deriveBinary,fromLeft,oneOf,slot} from "../../bounded";
-import type {ControlMarker} from "../../domain";
+import {boundedPort,deriveUnary,deriveBinary,slot} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import {lexicalMeasuredHead} from "../action/certified-ports";
-import {connectivePort,originalSuccessor} from "../program/markers";
+import {connectivePort,originalSuccessor,punctuatedSuccessor} from "../program/markers";
 import {punctuationPort} from "../program/terminal";
 import {clinicalSourceRegion} from "../program/source-region";
 // A selected operator immediately followed by a genuine, medication-licensed
@@ -11,13 +10,6 @@ import {clinicalSourceRegion} from "../program/source-region";
 export const overtNextMedicationPort=boundedPort<{},undefined>("coordinate.overt-next-medication",{});
 export const overtNextMedication=deriveBinary({id:"coordinate.overt-medication-boundary",left:connectivePort,right:lexicalMeasuredHead,out:overtNextMedicationPort,
  rightRequires:[is(slot(lexicalMeasuredHead,"use"),"medication")],assign:{},selectedInputs:"none",realize:()=>undefined});
-// Both a bare original sequence opener and its punctuated spelling delimit
-// the preceding constituent. They neither select a medication nor complete
-// the following clause. Postposed "afterwards" does not open a clause.
-export const punctuatedSuccessor=boundedPort<{punctuation:"comma"|"semicolon"|"sentence"},ControlMarker>("coordinate.punctuated-sequence-onset",{punctuation:oneOf("comma","semicolon","sentence")});
-export const punctuatedSequenceBoundary=deriveBinary({id:"connective.punctuated-sequence-onset",left:punctuationPort,right:originalSuccessor,out:punctuatedSuccessor,
- leftRequires:[isOneOf(slot(punctuationPort,"kind"),"semicolon","comma","sentence")],assign:{punctuation:fromLeft("kind")},selectedInputs:"both",
- realize:(_f,p,c)=>({...c.value,sourceRange:{start:p.value.sourceStart,end:c.value.sourceRange.end},key:[p.value,c.value]})});
 // A local directive can finish immediately before another overt finite
 // command. This is an exterior source witness only: a bare predicate cannot
 // complete the following instruction, nor donate its missing arguments.

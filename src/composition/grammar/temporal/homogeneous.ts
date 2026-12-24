@@ -8,7 +8,7 @@ import {preserveSelectedActionOrigin} from "../../../action-origin";
 import {publishSelectedActionOccurrences} from "../../../hpsg/action-binding";
 import {eventTimingNominalFacts} from "../../../event-timing-expression";
 import {listConnector as separator,listConnectorRules} from "../program/list-connector";
-import {overtNextMedication,punctuatedSequenceBoundary,overtWithholdingRules,overtCommandRegion} from "../coordination/overt-command";
+import {overtNextMedication,overtWithholdingRules,overtCommandRegion} from "../coordination/overt-command";
 import {civilPeriodMultiplier} from "./period-multiplier";
 import {weeklyPositions,dailyPositions} from "./weekly";
 import {originalDaypart,sharedMealGovernor,genericMealModifier,qualifiedDaypart} from "./events";
@@ -44,7 +44,7 @@ const flag=oneOf(false,true);
 export function registeredTimeLists(atom:Port<{readonly kind:TimingAtom},TimeValue>,weekday:Port<{readonly kind:TimingAtom;single:boolean},TimeValue>,
  calendarGovernor:Port<{readonly kind:TimingAtom},Source>,located:(t:TimeValue,s:Source,before:boolean)=>TimeValue){
  const kindDomain=oneOf(...positionalSorts,"dated-visit","mixed-position"),layout={...roleLayout,kind:kindDomain,cohort:oneOf("visit-position","weekday","date-event","dated-visit"),daySelection,distribute:flag},op=oneOf("and","or","then"),rules:RegisteredRule[]=[];
- rules.push(overtNextMedication,punctuatedSequenceBoundary,...overtWithholdingRules);
+ rules.push(overtNextMedication,...overtWithholdingRules);
  // A complete governed anatomical complement is also a possible exterior
  // boundary. It is not assigned to the medication by the list: the head
  // must still discharge its own independent, route-compatible Site slot.
