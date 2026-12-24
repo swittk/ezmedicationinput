@@ -5,6 +5,8 @@ const wires=(s:string,locale="en")=>{const p=parseSig(s,{locale});return [p.meta
 it.each([
  ["On alternate days take 2 tablets at noon",8,["01-04T12:00","01-06T12:00","01-08T12:00"]],
  ["Take 1 tablet in the morning on alternate days",4,["01-04T08:00","01-06T08:00","01-08T08:00"]],
+ ["Take 1 tablet in the morning and in the evening on alternate days",8,["01-04T08:00","01-04T19:00","01-06T08:00"]],
+ ["Take 1 tablet every 3 days at 08:00 and 20:00",6,["01-04T08:00","01-04T20:00","01-07T08:00"]],
  ["Take 2 tablets on every other Tuesday at noon",2,["01-05T12:00","01-19T12:00","02-02T12:00"]],
  ["On alternate Mondays and Fridays take 1 tablet",2,["01-04T00:00","01-08T00:00","01-18T00:00"]],
  ["Take 1 tablet on every other Tuesday and Thursday",2,["01-05T00:00","01-07T00:00","01-19T00:00"]],

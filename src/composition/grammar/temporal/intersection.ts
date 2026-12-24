@@ -54,7 +54,10 @@ export function selectedUnion(a:TimeValue,b:TimeValue):TimeValue{
    // and an Event may identify the same visit; a generic meal is not a
    // fixed count. Never synthesize a coded BID from a pair of clock points.
    const clocks=schedule.timeOfDay,events=schedule.when;
-   const n=clocks?.length ? (events?.length?undefined:dailyClockPositions(clocks)?.size)
+   // A repeated multi-day stride selects which civil days occur. Its
+   // positions repeat *on each selected day*. They do not state a count
+   // to distribute across all days of the period.
+   const n=schedule.period!==1?undefined:clocks?.length ? (events?.length?undefined:dailyClockPositions(clocks)?.size)
      : events?.length ? namedDailyEventCount(events) : undefined;
    if(n!==1)delete schedule.timingCode;
    if(n===undefined)delete schedule.frequency;else schedule.frequency=n;
