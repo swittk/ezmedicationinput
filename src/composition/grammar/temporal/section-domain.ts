@@ -1,3 +1,6 @@
+import {is,type Port} from "../../kernel";
+import {deriveBinary,slot} from "../../bounded";
+import {hardBoundaryPort} from "../program/terminal";
 /** A section owns the explicitly stated boundaries of all of its local prescriptions.
  * Its indexed week/day vocabulary, or named treatment origin, lives in the producer. */
 import {declaredLexical,lexRead,lexCase,lexConst,boundedPort} from "../../bounded";
@@ -34,3 +37,12 @@ export function indexedHeadingEdge(pack?:MonthlyCalendarLexicon){
  let edge=edges.get(pack);if(!edge){edge=delimiter(pack);edges.set(pack,edge);}return edge;
 }
 export const localizedIndexEdge=(locale?:string)=>indexedHeadingEdge(locale?getMedicationLexerLocalePack(locale)?.monthlyCalendar:undefined);
+
+/** A following original heading can end an earlier one even within the same
+ * physical sentence. An ordinary semicolon before another measured member
+ * stays inside the first heading; the next full heading still proves itself. */
+export const nextSection=boundedPort<{},void>("phase.original-adjacent-section-onset",{});
+export function nextHeading<I extends object,T>(head:Port<I,T>){
+ return deriveBinary({id:"phase.next-section-after/"+head.id,left:hardBoundaryPort,right:head,out:nextSection,
+  leftRequires:[is(slot(hardBoundaryPort,"kind"),"semicolon")],assign:{},selectedInputs:"none",realize:()=>undefined});
+}

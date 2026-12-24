@@ -3,33 +3,26 @@ import {is,type Port} from '../../kernel';
 import type {CompositionProgram} from '../../domain';
 import type {CanonicalBoundary} from '../../../canonical/course';
 import {getRegisteredSigLocalizations,resolveCourseLanguage} from '../../../localization-registry';
-import {AdviceArgumentRole} from '../../../types';
-import {preserveSelectedActionOrigin} from '../../../action-origin';
+import {selectDoseFreeWindow,singleProhibition,remainingInterval,sourceSignedWindow as negative,type SignedWindow as Exclusion} from './dose-free-window';
 import {TimeSlot,timeSlots} from './values';
 import {wholeDoseProhibition} from './course-exclusion';
 import type {Window} from './origin-heading';
 import type {SignedAction} from '../directive-scope/signed-result';
-import {instructionMember} from '../directive-scope/publication';
 import {completeCourse,completedUtterance,hardBoundaryPort,pendingProgramBoundary} from '../program/completion';
-import {appendAtPhase} from '../program/sequence';
+import {appendAtPhase,refineTerminalCourse} from '../program/sequence';
 import {clinicalSourceRegion} from '../program/source-region';
-type Exclusion={action:SignedAction;w:Window};
-const negative=boundedPort<{},Exclusion>('phase.original-dose-free-window',{}),
- closed=boundedPort<{},Exclusion>('phase.closed-original-dose-free-window',{}),
+const closed=boundedPort<{},Exclusion>('phase.closed-original-dose-free-window',{}),
  leading=boundedPort<{},Exclusion>('phase.initial-dose-free-window',{}), initialResult=boundedPort<{},CompositionProgram>('phase.initial-exclusion-course',{});
 function selected(a:SignedAction,w:Window):Exclusion{
- const input=w.start.source.input,range={start:w.start.source.range.start,end:w.end.source.range.end},span={start:a.start,end:range.end};
+ const range={start:w.start.source.range.start,end:w.end.source.range.end};
  const i18n:Record<string,string>={};for(const loc of getRegisteredSigLocalizations()){
   const words=resolveCourseLanguage(loc.locale),describe=(p:CanonicalBoundary)=>{const q=p.displacement!,n=q.value!,unit=q.code??q.unit!;
    const anchor=p.anchor==='treatment-day-start'?words.treatmentDayStart:words.treatmentStart;
    return n===0?anchor:p.anchor==='treatment-start'?words.afterTreatmentStart(n+' '+(words.timeUnit(unit,n)??unit)):words.relativeEvent(n+' '+(words.timeUnit(unit,n)??unit),anchor,false);};
   i18n[loc.locale]=words.calendarWindow(describe(w.start.boundary),describe(w.end.boundary));
  }
- const arg={i18n,normalized:"treatment-window",role:AdviceArgumentRole.Time,authoredPhrase:true as const,text:input.slice(range.start,range.end),span:range};
- const frame=preserveSelectedActionOrigin(a.frame,{...a.frame,span,sourceText:input.slice(span.start,span.end),args:[...a.frame.args,arg]});
- return {action:{...a,...span,frame,directive:{...a.directive,frame},target:a.target&&{...a.target,frame}},w};
+ return {action:selectDoseFreeWindow(a,w.start.source.input,range,i18n,"treatment-window"),w};
 }
-function advice(e:Exclusion):CompositionProgram{const a=e.action,m=instructionMember([a],a.frame.span,[a.frame]);return {key:m.key,members:[m],links:[]};}
 function cmp(a?:CanonicalBoundary,b?:CanonicalBoundary){
  if(!a||!b||a.anchor!==b.anchor||a.displacementRange||b.displacementRange)return;
  const x=a.displacement,y=b.displacement;
@@ -38,9 +31,9 @@ function cmp(a?:CanonicalBoundary,b?:CanonicalBoundary){
 }
 function restrict(p:CompositionProgram,e:Exclusion,first:boolean){
  const {start,end}=e.w,key=e.action.frame.span;
- const next={...p,members:p.members.map(m=>{if(!m.administration)return m;
-  const s=m.synsem,a=s.cont.clinicalAdjunct,l=cmp(a?.courseEnd,start.boundary),r=cmp(a?.courseStart,end.boundary);
-  if(l!==undefined&&l<=0||r!==undefined&&r>=0)return m;
+ const change=(group:CompositionProgram):CompositionProgram=>({...group,members:group.members.map(m=>{if(!m.administration)return m;
+  const s=m.synsem,a=s.cont.clinicalAdjunct,cut=remainingInterval(a?.courseStart,a?.courseEnd,start.boundary,end.boundary,cmp);
+  if(cut==="unchanged")return m;
   const sch=s.head.schedule,activeStart=a?.courseStart,activeEnd=a?.courseEnd;
   // A stable civil appointment can be intersected with a known original
   // edge. An elapsed cadence, finite allowance or opposite origin cannot
@@ -48,21 +41,20 @@ function restrict(p:CompositionProgram,e:Exclusion,first:boolean){
   // intervals, so keep it provisional on this representation.
   if(sch&&activeStart&&activeEnd&&(sch.timeOfDay?.length||sch.when?.length)&&!sch.unresolvedClock&&
     !(timeSlots(sch)&~(TimeSlot.Cadence|TimeSlot.Clock|TimeSlot.Anchor))&&(!sch.period||sch.period===1&&sch.periodUnit==='d')){
-   const lo=cmp(start.boundary,activeStart),hi=cmp(end.boundary,activeEnd),delta=cmp(start.boundary,end.boundary);
-   const edge=lo!==undefined&&hi!==undefined&&delta!==undefined&&delta<0?
-    lo<=0&&hi<0?{courseStart:end.boundary}:hi>=0&&lo>0?{courseEnd:start.boundary}:undefined:undefined;
+   const edge=cut==="startAfter"?{courseStart:end.boundary}:cut==="endBefore"?{courseEnd:start.boundary}:undefined;
    if(edge)return {...m,synsem:{...s,cont:{...s.cont,clinicalAdjunct:{...a!,...edge,localRanges:[...a!.localRanges,key],
     evidence:[...a!.evidence,{kind:'calendar-exclusion' as const,rule:'phase.select-original-dose-free-window',ranges:[key]}]}}}};
   }
   // A positive interval that is only partly known cannot authorize a visit
   // inside a real medication-free interval. Preserve its original operands.
   return {...m,synsem:{...s,valence:{...s.valence,unresolvedAdministrationScope:'adjacent' as const}}};
- })};
- return first?appendAtPhase(advice(e),next,{kind:'independent',sourceRange:key},[e.w],true):appendAtPhase(next,advice(e),{kind:'independent',sourceRange:key},[e.w],true);
+ })});
+ const next=first?change(p):refineTerminalCourse(p,change);
+ return first?appendAtPhase(singleProhibition(e.action),next,{kind:'independent',sourceRange:key},[e.w],true):appendAtPhase(next,singleProhibition(e.action),{kind:'independent',sourceRange:key},[e.w],true);
 }
 export function explicitGapRules(w:Port<{heading:boolean},Window>){
  const endings=(n:typeof negative)=>[
- deriveUnary({id:'phase.only-dose-free-window/'+n.id,input:n,out:completedUtterance,atStart:true,atEnd:true,assign:{},selectedInputs:'left',realize:(_f,e)=>advice(e.value)}),
+ deriveUnary({id:'phase.only-dose-free-window/'+n.id,input:n,out:completedUtterance,atStart:true,atEnd:true,assign:{},selectedInputs:'left',realize:(_f,e)=>singleProhibition(e.value.action)}),
  deriveBinary({id:'phase.honor-final-dose-free-window/'+n.id,left:pendingProgramBoundary,right:n,out:completedUtterance,atEnd:true,assign:{},selectedInputs:'both',realize:(_f,p,e)=>restrict(p.value.previous,e.value,false)})];
  return [
  deriveBinary({id:'phase.select-original-dose-free-window',left:wholeDoseProhibition,right:w,out:negative,rightRequires:[is(slot(w,'heading'),false)],fromRegion:clinicalSourceRegion.through,assign:{},selectedInputs:'both',realize:(_f,a,g)=>selected(a.value,g.value)}),

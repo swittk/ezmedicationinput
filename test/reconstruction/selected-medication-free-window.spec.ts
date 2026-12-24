@@ -23,3 +23,18 @@ it('does not convert a real interior exclusion into a restarted elapsed schedule
  expect(dates(w)).toEqual([]);expect(importCanonicalCourse(w).stages.flatMap(x=>x.administrations.flatMap(a=>a.amounts??[])).map(a=>a.quantity.value)).toEqual([1]);
  });
 });
+
+it.each([
+ ["Take 2 capsules at 08:00. Days 3–5: Take 1 tablet at noon. Withhold administration on days 1–2.",[7,3,0]],
+ ["Days 1–5: Take 1 tablet at noon; Take 2 tablets at 20:00. Withhold administration on days 1–2.",[0,3,3]],
+ ["Week 1: Take 1 tablet at noon; Week 2: Take 2 tablets at noon.",[0,7,0]],
+] as const)("keeps the original course and its preceding independent medication apart: %s",(s,expected)=>{
+ const q={from:"2027-01-04T00:00:00Z",orderedAt:"2027-01-04T00:00:00Z",timeZone:"UTC",limit:50};
+ function read(source:string,locale:string){const p=parseSig(source,{locale});expect(p.meta.leftoverText,source).toBeFalsy();return [p.meta.canonical!.course!,p.fhir,p.fhirNext,toFhirR5Dosages(p.fhirNext)];}
+ function check(w:ReturnType<typeof read>[number]){
+  const due=nextDueDosesDetailed(w,q).filter(v=>Date.parse(v.time)<Date.parse("2027-01-11T00:00:00Z"));
+  expect(["08:00","12:00","20:00"].map(h=>due.filter(v=>v.time.slice(11,16)===h).length)).toEqual(expected);
+  for(const v of due)expect(v.administration.amounts?.[0]?.quantity?.value).toBe(v.time.slice(11,16)==="12:00"?1:2);
+ }
+ for(const w of read(s,"en")){check(w);for(const l of ["en","th"])for(const r of read(formatSig(w,"long",{locale:l,realizationMode:"normalized"}),l))check(r);}
+});

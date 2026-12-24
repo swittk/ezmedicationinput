@@ -1,4 +1,4 @@
-import {sectionDomain,type TreatmentPoint} from "./section-domain";
+import {sectionDomain,nextSection,nextHeading,type TreatmentPoint} from "./section-domain";
 export type {TreatmentPoint} from "./section-domain";
 import {explicitGapRules} from "./origin-gap";
 /** A named treatment origin can be displaced by an authored Time measure.
@@ -52,10 +52,10 @@ export function treatmentSectionRules(names:Port<{anchor:PhaseOrigin;heading:boo
  // The selected final treatment-origin heading includes its own original
  // colon. Its end starts the body; a semicolon between administrations is
  // not a new header. A later real heading or sentence ends that permission.
- const bodyRegion=sourceRegion(sentenceStopPort).withStartsAfter(heading,indexHeadingDelimiter,onwardHeading);
+ const sentenceRegion=sourceRegion(sentenceStopPort).withEnds(nextSection),bodyRegion=sentenceRegion.withStartsAfter(heading,indexHeadingDelimiter,onwardHeading);
  const group=boundedPort<{},CompositionProgram>("phase.bounded-treatment-section",{}),
   continued=boundedPort<{},{program:CompositionProgram;delimiter:Token}>("phase.continued-treatment-section",{});
- return [...explicitGapRules(window),
+ return [nextHeading(from),...explicitGapRules(window),
  ...[names,heading].map(input=>deriveUnary({id:"phase.original-point/"+input.id,input,out:point,requires:[isOneOf(slot(input,"anchor"),"treatment-start","treatment-day-start")],assign:{heading:fromLeft("heading")},selectedInputs:"left",realize:(_f,n)=>({boundary:{anchor:n.value.anchor,displacement:{value:0,unit:'d',code:'d',system:'http://unitsofmeasure.org'}},source:n.value.source})})),
  deriveBinary({id:"phase.after-original-point",left:eventGovernor,right:point,out:after,leftRequires:[is(slot(eventGovernor,"physicalRelation"),"after")],assign:{heading:fromRight("heading")},selectedInputs:"both",realize:(_f,h,n)=>({...n.value,source:extent(h.value.source,n.value.source)})}),
  deriveBinary({id:"phase.measure-original-displacement",left:measuredDuration,right:after,out:offset,leftRequires:[is(slot(measuredDuration,"precision"),"point")],assign:{heading:fromRight("heading")},selectedInputs:"both",realize:(_f,m,a)=>{
@@ -72,5 +72,5 @@ export function treatmentSectionRules(names:Port<{anchor:PhaseOrigin;heading:boo
  deriveUnary({id:"phase.completed-local-section-member",input:positiveLocalTerm,out:sectionMember,fromRegion:clinicalSourceRegion.suffix,assign:{},selectedInputs:"left",realize:(_f,m)=>m.value}),
  deriveBinary({id:"phase.extend-authored-section",left:continued,right:sectionMember,out:group,fromRegion:bodyRegion.prefix,assign:{},selectedInputs:"both",realize:(_f,l,r)=>{
  const g=l.value,d=g.delimiter;return appendGroup(g.program,r.value,{kind:"coordination",sourceRange:{start:d.sourceStart,end:d.sourceEnd}},[d]);}}),
- deriveBinary({id:"phase.closed-authored-section",left:sectionDomain,right:group,out:completeCourse,assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,w,g)=>scoped(w.value,g.value)})
+ deriveBinary({id:"phase.closed-authored-section",left:sectionDomain,right:group,out:completeCourse,fromRegion:sentenceRegion.suffix,assign:{tail:literal("group")},selectedInputs:"both",realize:(_f,w,g)=>scoped(w.value,g.value)})
 ];}

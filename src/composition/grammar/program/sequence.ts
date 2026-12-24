@@ -63,6 +63,14 @@ export function appendAtPhase(previous:CompositionProgram,group:CompositionProgr
 }
 
 
+/** Only the adjoining complete course can receive its local restriction.
+ * The original hard/phase edge preserves any earlier independent program.
+ * A coordinated or explicitly headed group remains one selected operand. */
+export function refineTerminalCourse(program:CompositionProgram,change:(course:CompositionProgram)=>CompositionProgram):CompositionProgram{
+ const t=tails.get(program);
+ return t&&(t.edge.implicit||t.edge.phaseBoundary)?appendGroup(t.previous,change(t.group),t.edge,t.markerKey):change(program);
+}
+
 /** A selected terminal relation may refine its one earlier operand without
  * materializing or changing any other predecessor or branch. */
 export function replaceTerminalUnit(program:CompositionProgram,m:CompositionMember):CompositionProgram{

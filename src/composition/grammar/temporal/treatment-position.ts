@@ -9,7 +9,7 @@ import {courseStartGovernor,onward,onwardHeading} from "./phase-reference";
 import type {UnitBasis} from "./period-port";
 import type {TimingAtom} from "./intersection";
 import {standingTime,roleEquations} from "./intersection";
-import {sectionDomain} from "./section-domain";
+import {sectionDomain,nextHeading} from "./section-domain";
 import {TimeSlot,type TimeValue} from "./values";
 import {AdviceArgumentRole,FhirPeriodUnit} from "../../../types";
 import {treatmentPeriodLabels} from "../../../locale-realization";
@@ -52,7 +52,7 @@ export function treatmentPositionRules(out:Port<{readonly kind:TimingAtom},TimeV
   deriveBinary({id:"course.determined-index",left:article,right:namedPeriod,out:determined,assign:{precision:fromRight("precision")},selectedInputs:"both",realize:(_f,a,p)=>({...p.value,source:through(a.value,p.value.source)})}),
   deriveBinary({id:"course.governed-indexed-period",left:positionGovernor,right:namedPeriod,out:governed,assign:{},selectedInputs:"both",realize:(_f,p,n)=>({...n.value,source:through(p.value,n.value.source)})}),
   deriveUnary({id:"course.positive-civil-domain",input:governed,out:standingTime,assign:roleEquations(k=>literal(k==="start"||k==="end")),selectedInputs:"left",realize:(_f,n)=>position(n.value.source,n.value,true)}),
-  ...heldCourseWindowRules(governed,asWindow),
+  ...heldCourseWindowRules(governed,asWindow),nextHeading(namedPeriod),
   ...[indexHeadingDelimiter,onwardHeading].map(marker=>deriveBinary({id:marker===onwardHeading?"course.open-indexed-heading":"course.closed-indexed-period",left:namedPeriod,right:marker,out:sectionDomain,
     leftRequires:marker===onwardHeading?[is(slot(namedPeriod,"precision"),"point")]:[],assign:{},selectedInputs:"both",realize:(_f,n,m)=>{
     const source=through(n.value.source,m.value),w=asWindow(n.value);
