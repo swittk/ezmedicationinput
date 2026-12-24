@@ -5,16 +5,16 @@ import {clinicalSourceRegion} from "../program/source-region";
 import type {GrammarFamily} from "../../family";
 import type {ControlMarker} from "../../domain";
 
-/** The original right boundary establishes at most one legal local end per
- * start. Only the first operand's overt license is live; the selected chain
+/** The original right boundary establishes the closed domain end and,
+ * where declared, the nearest original site of each exterior class. Only the first operand's overt license is live; the selected chain
  * and all individual owner identities are deferred. A connector that cannot
  * share its governor needs a separately licensed right operand. */
 export type OvertLicense={licensed:boolean};
 export type SuffixOperator={requiresOvert:boolean};
 export function governedSuffix<T>(name:string,item:Port<OvertLicense,T>,marker:Port<SuffixOperator,ControlMarker>,
  join:(l:T,op:ControlMarker,r:T)=>T,
- localLicense?:{readonly governor:Port<{},T>;readonly marker:Port<{},ControlMarker>}){
- const layout={licensed:oneOf(false,true)},region=clinicalSourceRegion.suffix;
+ localLicense?:{readonly governor:Port<{},T>;readonly marker:Port<{},ControlMarker>},region=clinicalSourceRegion.suffix){
+ const layout={licensed:oneOf(false,true)};
  const end=boundedPort<OvertLicense,T>(name+".terminal",layout);
  const group=boundedPort<OvertLicense,T>(name+".group",layout);
  const open=boundedPort<{}, {m:ControlMarker;r:T}>(name+".operator",{});

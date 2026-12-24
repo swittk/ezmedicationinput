@@ -46,7 +46,7 @@ const signedMember=boundedPort<{},CompositionMember>("directive-scope.warning-me
 // Keep the genuine bare daughter as a stronger valence witness; an arbitrary
 // completed Action can be negated but cannot donate polarity across bare AND.
 // Both views feed exactly the same original polarity binder.
-const signable=boundedPort<SignedValence,ClinicalAction>("directive-scope.polarity-bearer",signedValence);
+const signable=boundedPort<SignedValence&{localObject:boolean},ClinicalAction>("directive-scope.polarity-bearer",{...signedValence,localObject:oneOf(false,true)});
 // The head licenses the noun; the noun alone has no polarity, amount,
 // clinical code, or relationship to another original administration.
 function originalObject(h:LexicalHead,n:LocalNominal){
@@ -56,10 +56,10 @@ const signedAction=[
  outcomeRule,
  deriveUnary({id:"directive.reported-effect",input:completedEffect,out:signedMember,assign:{},selectedInputs:"left",
   realize:(_f,a)=>warning(directiveReading(a.value,a.value.frame,a.value.frame.span.start))}),
- deriveUnary({id:"directive.signable-effect",input:completedEffect,out:signable,requires:[is(slot(completedEffect,"directiveMode"),"plain")],assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:literal(false),selectedTime:literal(false)},selectedInputs:"left",realize:(_f,a)=>a.value}),
+ deriveUnary({id:"directive.signable-effect",input:completedEffect,out:signable,requires:[is(slot(completedEffect,"directiveMode"),"plain")],assign:{localObject:literal(false),bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:literal(false),selectedTime:literal(false)},selectedInputs:"left",realize:(_f,a)=>a.value}),
  deriveBinary({id:"directive-scope.signable-object",left:lexicalMeasuredHead,right:procedureNoun,out:signable,
   leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"direct"),isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable")],
-  assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:literal(false)},
+  assign:{localObject:fromRight("nonmedication"),bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:literal(false)},
   selectedInputs:"both",realize:(_f,h,n)=>originalObject(h.value,n.value)}),
  deriveBinary({id:"directive-scope.original-avoidance-object",left:lexicalMeasuredHead,right:procedureNoun,out:signedMember,
   leftRequires:[is(slot(lexicalMeasuredHead,"procedureObject"),"avoidance")],assign:{},selectedInputs:"both",realize:(_f,h,n)=>{
@@ -69,10 +69,10 @@ const signedAction=[
    const a=originalObject(h.value,n.value);return warning(directiveReading(a,a.directive,a.frame.span.start));}}),
  deriveUnary({id:"directive-scope.signable-action",input:actionSlots,out:signable,
   requires:[isOneOf(slot(actionSlots,"negative"),"finite","switchable"),isOneOf(slot(actionSlots,"basis"),"none","ordinary")],
-  assign:{bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:fromLeft("selectedTime")},selectedInputs:"left",realize:(_f,a)=>a.value}),
+  assign:{localObject:literal(false),bareWitness:literal(false),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:fromLeft("selectedTime")},selectedInputs:"left",realize:(_f,a)=>a.value}),
  deriveUnary({id:"directive-scope.nonmedication-lexical-head",input:lexicalMeasuredHead,out:signable,
   requires:[isOneOf(slot(lexicalMeasuredHead,"negative"),"finite","switchable"),isOneOf(slot(lexicalMeasuredHead,"use"),"withholding","repeat","preparation","none","nonfinite")],
-  assign:{bareWitness:literal(true),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:literal(false)},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
+  assign:{localObject:literal(false),bareWitness:literal(true),bareMedication:literal(false),standingTimeEligible:fromLeft("standingTimeEligible"),selectedTime:literal(false)},selectedInputs:"left",realize:(_f,h)=>initialAction(h.value)}),
  ...methodReferenceRules,
  deriveBinary({id:"directive-scope.explicit-negative-head",left:negativeOperator,right:signable,out:originalSigned,
   assign:{bareWitness:fromRight("bareWitness"),bareMedication:fromRight("bareMedication"),standingTimeEligible:fromRight("standingTimeEligible"),selectedTime:fromRight("selectedTime")},selectedInputs:"both",realize:(_f,op,a)=>markNegative(op.value,a.value)}),
@@ -91,7 +91,7 @@ const signedElapsed=[
 export function createDirectiveScopeGrammar(catalog?:ParseOptions):GrammarFamily{
   const {conditionLeadPort,consequentPort,findingPort,conditionRules,statePorts}=catalog?registeredConditionVocabulary(catalog):stockConditionVocabulary;
   const alt=alternativeLead(catalog),situations=lexicalSituations(conditionLeadPort,catalog);
-  return {lexicalPorts:[...statePorts,doseTargetCount,slotClassifier,modalOperator,...situations.lexicalPorts,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...modalActionRules,...situations.phraseRules,...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember),
+  return {lexicalPorts:[...statePorts,doseTargetCount,slotClassifier,modalOperator,...situations.lexicalPorts,...negativeNominal.lexicalPorts,conditionLeadPort,consequentPort,findingPort,negativeOperator,alt,...negativeSiteEllipsis.lexicalPorts],phraseRules:[...modalActionRules,...situations.phraseRules,...negativeNominal.phraseRules,...negativeSiteEllipsis.phraseRules,...conditionRules,...signedAction,scalar,...signedElapsed,...signedList(originalSigned,signedMember,signable,conditionLeadPort),
     scopeHolder(unmeasuredTreatment,"unmeasured-treatment"),scopeHolder(signedMember,"instruction"),scopeHolder(positiveCareMember,"instruction",careAsInstruction),scopeHolder(measuredMemberPort,"medication"),scopeHolder(timedMeasuredMemberPort,"medication"),
     ...scopeAttachmentRules(consequentPort,alt),...doseReferenceRules(),...formReferenceRules(signedMember),...addressedRestrictionRules,offerInstruction(signedMember),publishMember(signedMember)]};
 }

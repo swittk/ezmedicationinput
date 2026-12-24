@@ -56,3 +56,27 @@ it("a contextual condition can govern an original warning, but cannot diagnose i
   expect(c.stages.flatMap(s=>s.administrations).some(d=>d.predicate?.kind==="state"&&d.predicate.finding?.code==="79519003")).toBe(false);
  }
 });
+
+it("retains each genuinely negated finite action, its own object and its shared warning condition without touching a separately administered drug",()=>{
+ const en="May cause drowsiness; If affected, do not drive or operate machinery; avoid alcohol.";
+ const th="อาจทำให้ง่วงซึม; ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ; หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์.";
+ for(const [warning,med] of [[en,"Take 2 tablets at noon."],[th,"รับประทาน 2 เม็ด ตอนเที่ยง."]]){
+  for(const s of [warning+" "+med,med+" "+warning])verify(s,c=>{
+   const rows=c.stages.flatMap(s=>s.administrations),rx=rows.filter(r=>r.amounts?.length);
+   expect(rx).toHaveLength(1);expect(rx[0].amounts![0].quantity.value).toBe(2);expect(rx[0].predicate).toBeUndefined();
+   const graphs=rows.flatMap(m=>m.syntax?.instructionGraph?[m.syntax.instructionGraph]:[]),f=graphs.flatMap(g=>g.actions);
+   expect(f.filter(a=>a.predicate.lemma==="cause")).toHaveLength(1);
+   expect(f.find(a=>a.predicate.lemma==="cause")).toMatchObject({modality:"may",args:expect.arrayContaining([expect.objectContaining({conceptId:"drowsiness"})])});
+   expect(f.filter(a=>a.polarity==="negate").map(a=>a.predicate.lemma)).toEqual(["drive","operate"]);
+   expect(f.find(a=>a.predicate.lemma==="operate")?.args).toContainEqual(expect.objectContaining({role:"object",conceptId:"machinery"}));
+   expect(f.find(a=>a.predicate.lemma==="avoid")?.args.some(a=>a.role==="substance")).toBe(true);
+   const scoped=graphs.flatMap(g=>g.relations?.filter(e=>e.kind==="if").map(e=>[g.actions[e.toActionIndex!]?.predicate.lemma,e.condition?.conceptId])??[]);
+   expect(scoped).toEqual([["drive","contextually-affected"],["operate","contextually-affected"]]);
+   expect(nextDueDosesDetailed(c,q).map(v=>v.time.slice(11,16))).toEqual(["12:00","12:00"]);
+   expect(calculateTotalUnits({...q,dosage:c}).totalUnits).toBe(4);
+  });
+ }
+ for(const s of ["Do not drive or take 3 tablets.","If blorz, take 3 tablets at noon."]){
+  const p=parseSig(s);expect(nextDueDosesDetailed(p.meta.canonical.course!,q)).toEqual([]);
+ }
+});

@@ -6,6 +6,8 @@ import {punctuationPort} from "../program/terminal";
 import {lexicalMeasuredHead,actionSlots} from "../action/certified-ports";
 import {initialAction} from "../action/initial";
 import type {ClinicalAction} from "../action/terms";
+import {clinicalSourceRegion} from "../program/source-region";
+import type {Lead,LeadFacet} from "./condition";
 import {governedSuffix,type OvertLicense,type SuffixOperator} from "../coordination/governed-suffix";
 import {inheritOperator,type SignedAction,type SignedValence} from "./signed-result";
 import {instructionMember} from "./publication";
@@ -16,7 +18,6 @@ const operand=boundedPort<OvertLicense,List>("directive-scope.original-list-oper
 const connector=boundedPort<SuffixOperator,ControlMarker>("directive-scope.negative-list-operator",{requiresOvert:oneOf(false,true)});
 const bareGovernor=boundedPort<{},List>("directive-scope.bare-prohibitive-governor",{});
 const additive=boundedPort<{},ControlMarker>("directive-scope.additive-link",{});
-const list=governedSuffix("directive-scope.negative-list",operand,connector,(l,m,r)=>({head:l.head,operator:m,next:r}),{governor:bareGovernor,marker:additive});
 function actions(chain:List):CompositionMember{
  const frames:SignedAction[]=[],links:ControlMarker[]=[];let owner=chain.head.signed!.operator;
  for(let n:List|undefined=chain;n;n=n.next){const original=n.head.signed;
@@ -26,12 +27,23 @@ function actions(chain:List):CompositionMember{
 }
 /** An independently measured, guarded or timed action cannot masquerade as
  * a bare continuation. Each repeated overt marker retains its own source. */
-export function signedList(marked:Port<SignedValence,SignedAction>,out:Port<{},CompositionMember>){return [
+export function signedList(marked:Port<SignedValence,SignedAction>,out:Port<{},CompositionMember>,signable:Port<SignedValence&{localObject:boolean},ClinicalAction>,guard:Port<LeadFacet,Lead>){
+ // An independently introduced IF/Unless can take the whole coordinated
+ // warning as its subject. The genuine following operator supplies only an
+ // end for the original list; the guard must still select its own predicate.
+ const list=governedSuffix("directive-scope.negative-list",operand,connector,(l,m,r)=>({head:l.head,operator:m,next:r}),{governor:bareGovernor,marker:additive},clinicalSourceRegion.withEnds(guard).suffix);
+ return [
  deriveUnary({id:"directive-scope.argument-free-governor",input:marked,out:bareGovernor,requires:[is(slot(marked,"bareWitness"),true)],
   assign:{},selectedInputs:"left",realize:(_f,s)=>({head:{signed:s.value}})}),
  deriveUnary({id:"directive-scope.additive-scope",input:connectivePort,out:additive,requires:[is(slot(connectivePort,"kind"),"and")],
   assign:{},selectedInputs:"left",realize:(_f,c)=>c.value}),
  deriveUnary({id:"directive-scope.list-marked",input:marked,out:operand,assign:{licensed:literal(true)},selectedInputs:"left",realize:(_f,s)=>({head:{signed:s.value}})}),
+ // A finite original Action may retain its own concrete nondrug Object
+ // under the list's overt negator. A separate measured recipient or a
+ // medication reference never acquires this right from its surface spelling.
+ deriveUnary({id:"directive-scope.governed-object-conjunct",input:signable,out:operand,
+  requires:[is(slot(signable,"localObject"),true)],assign:{licensed:literal(false)},
+  selectedInputs:"left",realize:(_f,a)=>({head:{bare:a.value}})}),
  deriveUnary({id:"directive-scope.governed-activity-conjunct",input:actionSlots,out:operand,
   requires:[is(slot(actionSlots,"use"),"dependent-medication"),is(slot(actionSlots,"selectedAmount"),true),is(slot(actionSlots,"basis"),"ordinary")],
   assign:{licensed:literal(false)},selectedInputs:"left",realize:(_f,a)=>({head:{bare:a.value}})}),

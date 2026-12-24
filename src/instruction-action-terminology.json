@@ -22,12 +22,28 @@
       "aliases": [
         "drive",
         "driving",
+        "ขับขี่ยานพาหนะ",
         "ขับรถ"
       ],
       "activityI18n": { "en": "driving", "th": "ขับรถ" },
       "activityAliases": ["driving"],
       "adviceClauseHead": true,
       "argumentParser": "default",
+      "realizer": "default"
+    },
+    {
+      "code": "operate",
+      "semanticClass": "activity",
+      "display": "Operate",
+      "i18n": { "th": "ทำงานกับ" },
+      "aliases": ["operate", "operating", "ทำงานกับ"],
+      "activityAliases": ["operating"],
+      "activityI18n": { "en":"operating", "th":"การทำงานกับ" },
+      "procedural": true,
+      "definesDose": false,
+      "adviceClauseHead": true,
+      "argumentParser": "default",
+      "argumentParserConfig": { "directObjectRole":"object" },
       "realizer": "default"
     },
     {

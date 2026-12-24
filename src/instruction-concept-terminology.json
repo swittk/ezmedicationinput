@@ -1190,6 +1190,13 @@
       ]
     },
     {
+      "code": "machinery",
+      "role": "object",
+      "display": "machinery",
+      "i18n": { "th":"เครื่องจักร" },
+      "aliases": ["machinery","machines","เครื่องจักร"]
+    },
+    {
       "code": "contextually-affected",
       "role": "condition",
       "conditionDomain": "advice-context",
