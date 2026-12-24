@@ -1,7 +1,8 @@
+import {positionedDose,doseSlotNominalRules,originalDosePosition} from "./dose-slot-nominal";
 import {boundedPort,deriveUnary,deriveBinary,slot,literal,oneOf,fromLeft,fromRight,lexRead,lexicalVocabulary,tokenText,declaredLexical} from "../../bounded";
 import {is,isOneOf} from "../../kernel";
 import type {CompositionMember,CompositionProgram} from "../../domain";
-import {bareMeasure,lexicalMeasuredHead} from "../action/certified-ports";
+import {bareMeasure,lexicalMeasuredHead,flag} from "../action/certified-ports";
 import {medicationNominal} from "../action/nominal-theme";
 import {initialAction} from "../action/initial";
 import {discharge} from "../action/discharge";
@@ -26,12 +27,14 @@ import {withClinicalPredicate,withBoundWithholding} from "./eligibility";
 
 const roles=oneOf("whole","selected");
 type Count="all"|"both";
+type Facet={extent:"whole"|"selected";hasPosition:boolean};
+const address={extent:roles,hasPosition:flag};
 const countRows=[...DOSE_TARGET_QUANTIFIERS].map(([surface,value])=>({value,words:lexVocabulary(surface).map(t=>t.lower)}));
 const counts=lexicalVocabulary<typeof countRows[number],Token>(countRows,r=>r.words,tokenText<Token>("lower"));
 export const doseTargetCount=boundedPort<{}, {source:Source;value:Count}>("nominal.dose-target-quantifier",{},
  declaredLexical<typeof counts,{},Source,{source:Source;value:Count}>(counts,{},{realize:({match,source})=>({source,value:match.row.value})},{source:"occurrence"}));
-const doseObject=boundedPort<{extent:"whole"|"selected"},{nominal:LocalNominal;quantifier?:Count}>("directive-reference.dose-nominal",{extent:roles});
-const nounTarget=boundedPort<{extent:"whole"|"selected"},SignedAction>("directive-reference.signed-object",{extent:roles});
+const doseObject=boundedPort<Facet,{nominal:LocalNominal;quantifier?:Count;when?:import("../../../types").EventTiming}>("directive-reference.dose-nominal",address);
+const nounTarget=boundedPort<Facet,SignedAction>("directive-reference.signed-object",address);
 export const selectedWithholdingTarget=boundedPort<{extent:"whole"|"selected"},SignedAction>("directive-reference.complete-selector",{extent:roles});
 const subset=boundedPort<{},CompositionMember>("directive-reference.authored-selector",{});
 const target=boundedPort<{},CompositionMember>("directive-reference.actual-dose-object",{});
@@ -48,40 +51,41 @@ export function signedTarget(a:ClinicalAction,target:NonNullable<SignedAction["t
 /** A selected medication-dose noun realizes the intrinsic Withhold argument.
  * The unresolved instruction is not a medicine, nor a reason to look backward
  * over a whole chart for an arbitrary matching nominal or administration. */
-export function doseReferenceRules(){return [
+export function doseReferenceRules(){return [...doseSlotNominalRules,
+ deriveUnary({id:"directive-reference.positioned-dose",input:positionedDose,out:doseObject,assign:{extent:literal("selected"),hasPosition:literal(true)},selectedInputs:"left",realize:(_f,n)=>n.value}),
  // The registered Withhold-Administration predicate itself can carry
  // the argument. Ordinary physical Hold and Avoid cannot do so by omission.
  deriveUnary({id:"directive-reference.incorporated-administration",input:lexicalMeasuredHead,out:nounTarget,
-  requires:[is(slot(lexicalMeasuredHead,"implicitDoseReference"),true)],assign:{extent:literal("whole")},selectedInputs:"left",realize:(_f,h)=>{
+  requires:[is(slot(lexicalMeasuredHead,"implicitDoseReference"),true)],assign:{extent:literal("whole"),hasPosition:literal(false)},selectedInputs:"left",realize:(_f,h)=>{
    const a=initialAction(h.value),frame=a.frame,target={frame,targetComplete:true as const,targetSource:[frame.span],target:{sourceActionRanges:[frame.span]}};
    return signedTarget(a,target);}}),
  deriveUnary({id:"directive-reference.unquantified-dose",input:medicationNominal,out:doseObject,
-  requires:[is(slot(medicationNominal,"concept"),"medication-dose")],assign:{extent:literal("whole")},selectedInputs:"left",realize:(_f,n)=>({nominal:n.value})}),
+  requires:[is(slot(medicationNominal,"concept"),"medication-dose")],assign:{extent:literal("whole"),hasPosition:literal(false)},selectedInputs:"left",realize:(_f,n)=>({nominal:n.value})}),
  deriveBinary({id:"directive-reference.quantified-dose",left:doseTargetCount,right:medicationNominal,out:doseObject,
-  rightRequires:[is(slot(medicationNominal,"concept"),"medication-dose")],assign:{extent:literal("selected")},selectedInputs:"both",realize:(_f,q,n)=>{
+  rightRequires:[is(slot(medicationNominal,"concept"),"medication-dose")],assign:{extent:literal("selected"),hasPosition:literal(false)},selectedInputs:"both",realize:(_f,q,n)=>{
    const quantifier=q.value.value,original=determined(q.value.source,n.value),source=original.source;
    const argument={...original.argument,text:source.text,span:source.range,normalized:source.text,i18n:original.definition.quantifiedLabels?.[quantifier]};
    return {nominal:{...original,argument},quantifier};
   }}),
  deriveBinary({id:"directive-reference.original-dose-object",left:lexicalMeasuredHead,right:doseObject,out:nounTarget,
-  leftRequires:[is(slot(lexicalMeasuredHead,"use"),"withholding")],assign:{extent:fromRight("extent")},selectedInputs:"both",
+  leftRequires:[is(slot(lexicalMeasuredHead,"use"),"withholding")],assign:{extent:fromRight("extent"),hasPosition:fromRight("hasPosition")},selectedInputs:"both",
   realize:(_f,h,n)=>{
    const {action,selected}=discharge({action:initialAction(h.value)},n.value.nominal,n.value.nominal.argument.role);
-   const frame=action.frame,t={frame,targetComplete:true as const,targetSource:[selected.span!],target:{...(n.value.quantifier?{quantifier:n.value.quantifier}:{}),sourceActionRanges:[frame.span]}};
+   const frame=action.frame,t={frame,targetComplete:true as const,targetSource:[selected.span!],target:{...(n.value.when?originalDosePosition(n.value.when):{}),...(n.value.quantifier?{quantifier:n.value.quantifier}:{}),sourceActionRanges:[frame.span]}};
    return signedTarget(action,t);
   }}),
  // The original quantity is a constraint on the recipient, never a second
  // drug order. Its full precision and units stay with the signed occurrence.
  deriveBinary({id:"directive-reference.original-quantity",left:lexicalMeasuredHead,right:bareMeasure,out:nounTarget,
   leftRequires:[is(slot(lexicalMeasuredHead,"use"),"withholding")],rightRequires:[is(slot(bareMeasure,"positive"),true),is(slot(bareMeasure,"precision"),"point")],
-  assign:{extent:literal("selected")},selectedInputs:"both",realize:(_f,h,n)=>{
+  assign:{extent:literal("selected"),hasPosition:literal(false)},selectedInputs:"both",realize:(_f,h,n)=>{
    const a=bindSelectedQuantity({action:initialAction(h.value)},n.value,"withholding"),frame=a.frame,d=n.value.dose!;
    const target={frame,targetComplete:true as const,targetSource:[n.value.argument.span!],
      target:{dose:{value:d.value,unit:d.unit},sourceActionRanges:[frame.span]}};
    return signedTarget(a,target);
   }}),
  deriveUnary({id:"directive-reference.unmodified",input:nounTarget,out:selectedWithholdingTarget,assign:{extent:fromLeft("extent")},selectedInputs:"left",realize:(_f,s)=>s.value}),
- deriveBinary({id:"directive-reference.selected-position",left:nounTarget,right:positionalTime,out:selectedWithholdingTarget,rightRequires:[isOneOf(slot(positionalTime,"kind"),"weekday","clock","event")],
+ deriveBinary({id:"directive-reference.selected-position",left:nounTarget,right:positionalTime,out:selectedWithholdingTarget,excludes:{left:{hasPosition:true},right:{position:true}},rightRequires:[isOneOf(slot(positionalTime,"kind"),"weekday","clock","event")],
   assign:{extent:literal("selected")},selectedInputs:"both",realize:(_f,a,t)=>withSignedArguments(a.value,t.value)}),
  ...([["whole",target],["selected",subset]] as const).map(([extent,out])=>deriveUnary({id:"directive-reference.warning/"+extent,input:selectedWithholdingTarget,out,
    requires:[is(slot(selectedWithholdingTarget,"extent"),extent)],assign:{},selectedInputs:"left",realize:(_f,s)=>instructionMember([s.value],s.value.frame.span,[s.value.frame])})),
@@ -111,6 +115,13 @@ export function projectDoseReference(prior:CompositionMember,warning:Composition
      {...prior,synsem:{...prior.synsem,cont:{...prior.synsem.cont,clinicalAdjunct:{...adj,conditionTarget:{...t,condition:pred,allocationUnresolved:true as const},
        withholding:{antecedent:p,frames:[held.frame]},localRanges:[...adj?.localRanges??[],range],evidence:[...adj?.evidence??[],{kind:"condition" as const,rule:"directive-reference.selected-position",ranges:[range]}]}}}}:
      withClinicalPredicate(prior,pred,range);
-   const combined={...withBoundWithholding(m,warning),tokenSpans:[...prior.tokenSpans??[],extent]};
+   const bound=withBoundWithholding(m,warning);
+   // A weekday scopes the comparison to a real calendar occurrence. With
+   // no day or authored whole amount, a named position alone cannot allocate
+   // an arbitrary standing cadence. Keep its original timing provisional
+   // rather than publish all of the visits as unconditional.
+   const needsScope=selective && t.when?.length && !t.excludedWeekdays?.length && !t.dose && !t.site && !t.timeOfDay?.length;
+   const reviewed=needsScope?{...bound,synsem:{...bound.synsem,valence:{...bound.synsem.valence,unresolvedAdministrationScope:"adjacent" as const}}}:bound;
+   const combined={...reviewed,tokenSpans:[...prior.tokenSpans??[],extent]};
    return {key:combined.key,members:[combined],links:[]};
 }
