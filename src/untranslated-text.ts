@@ -5,7 +5,7 @@ import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical
 import { boundaryContextCoding, boundaryEventWording, codedEventDescription, sourceOnlyAdministrationText, courseTimeUnitWording, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, methodTextWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
-import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, selectedInstructionTranslation, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
+import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, selectedInstructionTranslation, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, measurementComparisonSuffix, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { bodySitePlacement, qualifiedBodySiteDisplay, resolveBodySiteSpatialTargetText, resolveBodySiteTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -401,7 +401,8 @@ function untranslatedArgument(
 }
 
 function untranslatedCondition(
-  condition: MedicationCondition | undefined, locale: string, sourceLocale?: string, selectedMeasurementName = false
+  condition: MedicationCondition | undefined, locale: string, sourceLocale?: string, selectedMeasurementName = false,
+  checkRetainedWording = true
 ): boolean {
   if (!condition || compatibleLocale(sourceLocale, locale)) return false;
   switch (condition.kind) {
@@ -413,15 +414,24 @@ function untranslatedCondition(
       if (!selectedMeasurementName && !localizedMedicationMeasurementName(condition.name, resolveCourseLanguage(locale))?.trim())
         return true;
       const unit = condition.unit?.trim();
-      if (!unit || isRegisteredMeasurementUnitSymbol(unit)) return false;
-      // A provider's own script proves the unit is already written in that
-      // language. Latin wording stays under the registered-symbol check.
-      const written = inferMedicationLocale(unit);
-      if (written && !compatibleLocale(written, "en") && compatibleLocale(written, locale)) return false;
-      // The measurement realizer retains this exact unit; dose-label translations
-      // and aliases do not replace it. Only an unchanged registered symbol is neutral.
-      const coding = getStandardDoseUnitCoding(unit);
-      return coding?.system !== "http://unitsofmeasure.org" || coding.code !== unit;
+      if (unit && !isRegisteredMeasurementUnitSymbol(unit)) {
+        // A provider's own script proves the unit is already written in that
+        // language. Latin wording stays under the registered-symbol check.
+        const written = inferMedicationLocale(unit);
+        if (!(written && !compatibleLocale(written, "en") && compatibleLocale(written, locale))) {
+          // The measurement realizer retains this exact unit; dose-label translations
+          // and aliases do not replace it. Only an unchanged registered symbol is neutral.
+          const coding = getStandardDoseUnitCoding(unit);
+          if (coding?.system !== "http://unitsofmeasure.org" || coding.code !== unit) return true;
+        }
+      }
+      if (!checkRetainedWording) return false;
+      const comparison = realizeMedicationMeasurement(condition, resolveCourseLanguage(locale));
+      const retained = retainedMedicationMeasurementWording(condition, comparison,
+        condition.name + measurementComparisonSuffix(condition));
+      if (!retained) return false;
+      const retainedLocale = inferMedicationLocale(retained);
+      return !(retainedLocale && !compatibleLocale(retainedLocale, "en") && compatibleLocale(retainedLocale, locale));
     }
     case "state": {
       if (condition.wording) return untranslatedGraphCondition(condition.wording, locale, sourceLocale);
@@ -454,7 +464,7 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
     const translated = measurementTextTranslation(condition, locale);
     if (translated && translatedMeasurementCoversComparison(condition, locale, translated)) return false;
     const selectedName = Boolean(translated && usesStockMeasurementComparison(getInstructionActionLocaleAdapter(locale)));
-    if (untranslatedCondition(condition.measurement, locale, sourceLocale, selectedName)) return true;
+    if (untranslatedCondition(condition.measurement, locale, sourceLocale, selectedName, false)) return true;
     if (translated || compatibleLocale(sourceLocale, locale)) return false;
     if (supplied && selectedConditionCoversMeasurementSource(condition) &&
         getInstructionActionLocaleAdapter(locale).renderConditionMeasurement) return false;
