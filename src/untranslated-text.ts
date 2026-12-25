@@ -501,7 +501,9 @@ function untranslatedDisplacementUnit(value: CanonicalMeasure | undefined, local
     untranslatedPeriodQualifier(value, locale);
 }
 
-function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
+function untranslatedBoundary(
+  boundary: CanonicalBoundary | undefined, locale: string, graph?: CanonicalInstructionGraph
+): boolean {
   if (!boundary) return false;
   if (untranslatedDisplacementUnit(boundary.displacement, locale) ||
       untranslatedDisplacementUnit(boundary.displacementRange?.low, locale) ||
@@ -542,8 +544,11 @@ function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: s
   // qualifier still needs coverage when the description restates them.
   if (description && !whole && boundary.anchor === "coded-event" &&
       !codedEventDescription(boundary, coding, locale)) return false;
+  const descriptionLocale = description && graph && instructionSourceRange(graph, description)
+    ? graph.sourceLocale : undefined;
   return description
-    ? boundary.description !== boundary.contextCode?.text && !suppliedTranslation(locale, companion)
+    ? boundary.description !== boundary.contextCode?.text &&
+        !suppliedTranslation(locale, companion, undefined, descriptionLocale)
     : Boolean(missingCompanionWording(companion, locale));
 }
 
@@ -746,7 +751,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       untranslatedVerbatimMeasure(a.carrierVolume, locale) ||
       untranslatedPredicate(a.predicate) ||
       untranslatedPredicate(a.calendarPredicate) ||
-      untranslatedBoundary(a.phaseStart, locale) || untranslatedBoundary(a.phaseEnd, locale) ||
+      untranslatedBoundary(a.phaseStart, locale, graph) || untranslatedBoundary(a.phaseEnd, locale, graph) ||
       untranslatedDisplacementUnit(a.phaseOrigin, locale) ||
       untranslatedSafety(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, locale) || untranslatedLimits(a.limits, locale)) return true;
 

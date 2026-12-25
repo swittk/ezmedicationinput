@@ -1923,7 +1923,7 @@ function renderEnglish(
       const time = realizeTimeArgument(c);
       const amount = c.amount ? (c.theme ? " (" + c.amount + ")" : " " + c.amount) : "";
       const site = c.theme && c.site ? " to " + c.site : "";
-      const head = c.label + (object ? " " + object : "") + amount + site;
+      const head = c.label + (object ? " " + object : "") + (c.manner ? " " + c.manner : "") + amount + site;
       const duration = c.duration ? " " + realizeDurationArgument(c, "for ") : "";
       // Keep two adjacent measures apart when the time itself carries a lead.
       if (time && c.selectedTime?.quantity) return head + " " + time + duration;
@@ -2105,7 +2105,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const time = realizeTimeArgument(c);
       const amount = c.amount ? " " + c.amount : "";
       const site = c.theme && c.site ? "บริเวณ" + c.site : "";
-      return c.label + (object ?? "") + amount + site +
+      return c.label + (object ?? "") + (c.manner ?? "") + amount + site +
         (c.duration ? " " + realizeDurationArgument(c, "") + thaiAsciiSeparated(time) : time ?? "");
     }
     case "separable-object-relation": {

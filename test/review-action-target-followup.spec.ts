@@ -7070,4 +7070,20 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
       code: "mg",
     });
   });
+
+  it("renders preposed Manner in object-time generation for EN and TH", () => {
+    const parsed = parseSig("Gently reinsert the ring", { locale: "en" });
+    expect(parsed.fhir[0]?.text).toBe("Reinsert the ring gently.");
+    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Reinsert the ring gently.");
+
+    const localized = parseSig("Gently reinsert the ring", {
+      locale: "en",
+      instructionConceptMap: {
+        ring: { code: "ring", display: "ring", i18n: { en: "the ring", th: "ห่วงยา" } },
+      },
+    });
+    expect(formatSig(localized.meta.canonical.course!, "long", { locale: "th", realizationMode: "normalized" }))
+      .toBe("ใส่กลับเบาๆ.");
+  });
 });
