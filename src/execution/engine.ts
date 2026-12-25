@@ -4686,7 +4686,7 @@ function* treatmentStepWindows(
               deferFiniteCompletion, capContext, cycleEnd, detail, replacementEnd)) {
             const visitAccepted = yield yielded;
             const member = yielded.window.administrations[0];
-            const visitEnd = visitAccepted?.end ?? member?.completionEnd;
+            const visitEnd = visitAccepted?.end ?? (course.stages[visit].end ? yielded.window.end : undefined) ?? member?.completionEnd;
             const visitPoint = visitAccepted?.point ?? member?.completionPoint;
             if (visitEnd && course.stages[visit].administrations.length === 1 &&
                 yielded.window.administrations.length === 1 &&

@@ -251,6 +251,8 @@ function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, loca
 }
 
 function untranslatedDoseEndpoint(measure: CanonicalMeasure | undefined, locale: string): boolean {
+  const companion = (measure as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
+  if (!suppliedTranslation(locale, companion) && missingUnitQualification(companion, locale)) return true;
   return untranslatedVerbatimMeasure(measure, locale) &&
     !nativeDoseEndpointLabel(measure, resolveSigLocalization(locale));
 }

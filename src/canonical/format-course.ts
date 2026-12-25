@@ -32,7 +32,7 @@ import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-transl
 import { localizedValue } from "../localization";
 import { getMedicationLexerLocalePack } from "../lexer/locale";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "../locale-detection";
-import { getQuantityDurationUnit, isDiscreteUnit } from "../unit-lexicon";
+import { getQuantityDurationUnit, isDiscreteUnit, normalizeUnit } from "../unit-lexicon";
 import { measureUnitTranslation, doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import {
@@ -619,9 +619,19 @@ export function rateRangePreview(
 ): string | undefined {
   const low = range.low,
     high = range.high;
-  const unit = (q: CanonicalMeasure | undefined) => doseStyle
-    ? measureUnitTranslation(q, locale) ?? nativeDoseEndpointLabel(q, localization)?.[doseStyle] ?? q?.unit ?? (getDoseQuantityUnit(q) || undefined) ?? rateUnit(q, locale)
-    : rateUnit(q, locale, getDoseQuantityUnit(q));
+  const unit = (q: CanonicalMeasure | undefined) => {
+    if (!doseStyle) return rateUnit(q, locale, getDoseQuantityUnit(q));
+    const translated = measureUnitTranslation(q, locale);
+    if (translated) return translated;
+    const native = nativeDoseEndpointLabel(q, localization)?.[doseStyle];
+    if (native) {
+      const companion = (q as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
+      const fallback = companion?.extension?.length ? firstTranslationContent(companion)?.trim() : undefined;
+      return fallback && !getQuantityDurationUnit({ unit: fallback }) && !normalizeUnit(fallback)
+        ? `${native} (${fallback})` : native;
+    }
+    return q?.unit ?? (getDoseQuantityUnit(q) || undefined) ?? rateUnit(q, locale);
+  };
   const lowComparator = getQuantityComparator(low);
   const highComparator = getQuantityComparator(high);
   const lower = low?.value === undefined ? undefined : (lowComparator ?? "") + low.value;

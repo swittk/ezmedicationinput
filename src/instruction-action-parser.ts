@@ -5588,9 +5588,8 @@ function measuredTemporalReferenceAt(
     if (event) end = timeStart + event.length;
   }
   const referenceEnd = end ?? doseEnd;
-  const extent = clocks && trailingCadenceEnd === undefined ? clocks.extent : referenceEnd;
-  const reference: MeasuredTemporalReference = rangeFor(parts, start, extent, offset);
-  if (end !== undefined) reference.timing = rangeFor(parts, doseEnd, extent, offset);
+  const reference: MeasuredTemporalReference = rangeFor(parts, start, referenceEnd, offset);
+  if (end !== undefined) reference.timing = rangeFor(parts, doseEnd, referenceEnd, offset);
   if (parts[referenceEnd] && !/^[;.!?]$/u.test(parts[referenceEnd].original)) {
     let sequence = referenceEnd;
     if (parts[sequence]?.original === ",") sequence++;
