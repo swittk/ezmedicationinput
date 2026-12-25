@@ -7152,5 +7152,43 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
     expect(nextDueDoses(relativeEnd, early)).toEqual(["2027-01-01T08:00:00+00:00"]);
     expect(() => calculateTotalUnits({ dosage: relativeEnd, ...early, from: "2027-01-04T00:00:00Z", durationValue: 24, durationUnit: "h" }))
       .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+
+    const recurringStart = "2027-01-02T00:00:00Z";
+    const recurringOpts = { orderedAt: recurringStart, timeZone: "UTC", from: recurringStart, limit: 10 };
+    const recurring: CanonicalCourse = {
+      kind: "course",
+      stages: [
+        {
+          administrations: [{
+            kind: "administration",
+            amounts: [{ quantity: { value: 1, unit: "tab" } }],
+            schedule: { recurrence: { period: 1, periodUnit: "d", clocks: ["08:00:00", "20:00:00"], courseLength: { value: 1, unit: "d", comparator: "~" } } },
+          }],
+        },
+        {
+          end: { anchor: "treatment-start", displacement: { value: 3, unit: "d" } },
+          administrations: [
+            {
+              kind: "administration",
+              amounts: [{ quantity: { value: 2, unit: "tab" } }],
+              schedule: { recurrence: { period: 1, periodUnit: "d", clocks: ["09:00:00"], calendarWindow: { start: "2027-01-04" } } },
+            },
+            {
+              kind: "administration",
+              amounts: [{ quantity: { value: 3, unit: "tab" } }],
+              schedule: { recurrence: { period: 1, periodUnit: "d", clocks: ["20:00:00"], count: 1 } },
+            },
+          ],
+        },
+      ],
+    };
+    expect(nextDueDoses(recurring, recurringOpts)).toEqual([
+      "2027-01-02T08:00:00+00:00",
+      "2027-01-02T20:00:00+00:00",
+      "2027-01-04T09:00:00+00:00",
+    ]);
+    expect(nextDueDosesDetailed(recurring, recurringOpts).some(item => item.administration.amounts?.[0].quantity?.value === 3)).toBe(false);
+    expect(calculateTotalUnits({ dosage: recurring, ...recurringOpts, from: "2027-01-04T00:00:00Z", durationValue: 48, durationUnit: "h" }))
+      .toMatchObject({ totalUnits: 2, unit: "tab", incomplete: true });
   });
 });

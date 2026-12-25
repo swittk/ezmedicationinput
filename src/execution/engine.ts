@@ -4564,6 +4564,7 @@ function* independentAppointments(
   if (!closed) return;
   const stageEnd = next.end ? treatmentRelativeInstant(next.end, anchor, timeZone, sourceClock) : undefined;
   if (next.end && !stageEnd) return;
+  const visitEnd = stageEnd && replacementEnd ? minDate(stageEnd, replacementEnd) : stageEnd ?? replacementEnd;
   for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
     const member = next.administrations[sourceIndex];
     const eligible = independentAppointmentOpening(member, timeZone, closed, options, anchor, sourceClock);
@@ -4573,17 +4574,17 @@ function* independentAppointments(
     const { instant: opening, clinicalOpeningKnown } = eligible;
     // An authored non-relative end fences which visits can be admitted without
     // opening or proving completion of the stage.
-    if (stageEnd && opening >= stageEnd) continue;
+    if (visitEnd && opening >= visitEnd) continue;
     // The completion probe and the final reader must agree on date precision.
     const visitOptions: PhaseCountOptions | undefined = eligible.unlocatedVisitDate
       ? { ...options, from: options?.from ?? opening, unlocatedVisitDate: true } : options;
-    const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, stageEnd,
+    const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, undefined,
       timeZone, sourceClock, window.capClock, visitOptions, undefined, closed, deferFiniteCompletion,
-      capContext, undefined, cycleEnd, replacementEnd, detail, undefined, false, clinicalOpeningKnown);
+      capContext, undefined, cycleEnd, visitEnd, detail, undefined, false, clinicalOpeningKnown);
     dated.sourceIndex = sourceIndex;
     dated.unlocatedVisitDate = eligible.unlocatedVisitDate;
     yield { index: nextStageIndex, stage: next, repetition: 0, nextStageIndex: nextStageIndex + 1,
-      window: { start: opening, administrations: [dated], independentVisit: true } };
+      window: { start: opening, ...(visitEnd ? { end: visitEnd } : {}), administrations: [dated], independentVisit: true } };
   }
 }
 
