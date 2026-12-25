@@ -10469,7 +10469,7 @@ function measureRangedSchedule(
     ...options, from: begin, orderedAt: origin, priorCount: undefined,
     deferredCalendarAllowances: calendarAllowances, countedActualTimes: countedActual,
     explicitEventStatus: eventStatus,
-    priorDoseTimes: undefined, limit: 10000, quantityEstimation: true,
+    priorDoseTimes: undefined, limit: 10000, quantityEstimation: true, supplyWindowEnd: end,
     evaluateCondition: options.evaluateCondition ?? (() => true),
   } as PhaseCountOptions, review ? { owners: new Map() } : undefined);
   if (candidates.length === 10000 && Date.parse(occurrenceTime(candidates[9999])) < end.getTime())
