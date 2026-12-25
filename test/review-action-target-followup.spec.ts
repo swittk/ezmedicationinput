@@ -7086,4 +7086,23 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
     expect(formatSig(localized.meta.canonical.course!, "long", { locale: "th", realizationMode: "normalized" }))
       .toBe("ใส่กลับเบาๆ.");
   });
+
+  it("transfers a For-governed duration before an At time complement in object-time parsing", () => {
+    const parsed = parseSig("Reinsert the ring for 3 weeks at bedtime", { locale: "en" });
+    expect(parsed.fhir[0]?.text).toBe("Reinsert the ring for 3 weeks at bedtime.");
+    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Reinsert the ring for 3 weeks at bedtime.");
+    const graphExt = parsed.fhir[0]?.extension?.find(e => e.url?.includes("medication-instruction-graph"));
+    const action = graphExt?.extension?.find(e => e.url === "action");
+    const args = action?.extension?.filter(e => e.url === "argument").map(a => ({
+      role: a.extension?.find(x => x.url === "role")?.valueCode,
+      text: a.extension?.find(x => x.url === "text")?.valueString,
+      normalized: a.extension?.find(x => x.url === "normalized")?.valueString,
+    }));
+    expect(args).toEqual([
+      { role: "object", text: "the ring", normalized: "the ring" },
+      { role: "duration", text: "for 3 weeks", normalized: "3 wk" },
+      { role: "time", text: "bedtime", normalized: "bedtime" },
+    ]);
+  });
 });

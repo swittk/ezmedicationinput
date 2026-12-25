@@ -3108,7 +3108,9 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       }
       time.start = start;
     } else if (measuredRelationIndex !== undefined && measuredRelationIndex < time.start &&
-        (measuredRelation === AdviceRelation.Before || measuredRelation === AdviceRelation.After) &&
+        (measuredRelation === AdviceRelation.Before || measuredRelation === AdviceRelation.After ||
+          (c.duration.relation === AdviceRelation.For && measuredRelation !== undefined &&
+            relationHasGrammarFeature(measuredRelation, "timeComplement"))) &&
         c.parts.slice(measuredRelationIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part))) &&
         (time.argument.conceptId || event) && start !== undefined && start >= c.argumentStart) {
       // A Duration that already owns a governor keeps its whole span. A bare
