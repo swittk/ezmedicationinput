@@ -7206,7 +7206,8 @@ function independentPreludePointProjection(
     if (!member.completionPoint || member.recurrenceOrigin.getTime() !== start.getTime() ||
         requiresPreludeCalendarAdmission(dosage) ||
         dosage.schedule?.explicitEvents?.length || cadence?.calendarWindow?.start ||
-        !cadence || isWakingHoursInterval(cadence) || arrayIncludes(cadence.anchors ?? [], TimingEvent.Immediate)) { basis = undefined; break; }
+        !cadence || isWakingHoursInterval(cadence) || arrayIncludes(cadence.anchors ?? [], TimingEvent.Immediate) ||
+        (cadence.clocks?.length ?? 0) + (cadence.anchors?.length ?? 0) > 1) { basis = undefined; break; }
     const calendar = normalizedCalendarInterval(cadence.period, cadence.periodUnit);
     const owned = calendar?.days !== undefined || !cadence.period && Boolean(cadence.clocks?.length || cadence.anchors?.length)
       ? "civil" : usesIntervalCadence(cadence) && !calendar && !cadence.clocks?.length && !cadence.anchors?.length &&
