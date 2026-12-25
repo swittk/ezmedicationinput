@@ -7105,4 +7105,52 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
       { role: "time", text: "bedtime", normalized: "bedtime" },
     ]);
   });
+
+  it("admits independently dated visits fenced by a non-relative successor stage end", () => {
+    const start = "2027-01-01T00:00:00Z";
+    const early = { orderedAt: start, timeZone: "UTC", from: start, limit: 10 };
+    const makeCourse = (end: NonNullable<CanonicalCourse["stages"][number]["end"]>): CanonicalCourse => ({
+      kind: "course",
+      stages: [
+        {
+          administrations: [{
+            kind: "administration",
+            amounts: [{ quantity: { value: 1, unit: "tab" } }],
+            schedule: { recurrence: { period: 1, periodUnit: "d", clocks: ["08:00:00"], courseLength: { value: 1, unit: "d", comparator: "~" } } },
+          }],
+        },
+        {
+          end,
+          administrations: [
+            {
+              kind: "administration",
+              amounts: [{ quantity: { value: 2, unit: "tab" } }],
+              schedule: { explicitEvents: ["2027-01-04T09:00:00Z"] },
+            },
+            {
+              kind: "administration",
+              amounts: [{ quantity: { value: 3, unit: "tab" } }],
+              schedule: { recurrence: { period: 1, periodUnit: "d", clocks: ["20:00:00"], count: 1 } },
+            },
+          ],
+        },
+      ],
+    });
+
+    const beforeEnd = makeCourse({ anchor: "treatment-start", displacement: { value: 4, unit: "d" } });
+    expect(nextDueDoses(beforeEnd, early)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-04T09:00:00+00:00"]);
+    expect(nextDueDosesDetailed(beforeEnd, early).some(item => item.administration.amounts?.[0].quantity?.value === 3)).toBe(false);
+    expect(calculateTotalUnits({ dosage: beforeEnd, ...early, from: "2027-01-04T00:00:00Z", durationValue: 24, durationUnit: "h" }))
+      .toMatchObject({ totalUnits: 2, unit: "tab", incomplete: true });
+
+    const pastEnd = makeCourse({ anchor: "treatment-start", displacement: { value: 3, unit: "d" } });
+    expect(nextDueDoses(pastEnd, early)).toEqual(["2027-01-01T08:00:00+00:00"]);
+    expect(() => calculateTotalUnits({ dosage: pastEnd, ...early, from: "2027-01-04T00:00:00Z", durationValue: 24, durationUnit: "h" }))
+      .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+
+    const relativeEnd = makeCourse({ anchor: "previous-phase-end", displacement: { value: 2, unit: "d" } });
+    expect(nextDueDoses(relativeEnd, early)).toEqual(["2027-01-01T08:00:00+00:00"]);
+    expect(() => calculateTotalUnits({ dosage: relativeEnd, ...early, from: "2027-01-04T00:00:00Z", durationValue: 24, durationUnit: "h" }))
+      .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+  });
 });

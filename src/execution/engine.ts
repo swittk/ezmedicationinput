@@ -4528,7 +4528,7 @@ function nextTreatmentStepRepetition(
 function independentVisitFloor(
   window: Pick<TreatmentStepWindow, "administrations" | "dependencies">, next: CanonicalStage
 ): Date | undefined {
-  if (next.start || next.end || next.countUnresolved || (next.count ?? 1) !== 1) return;
+  if (next.start || next.end && isPreviousPhaseAnchor(next.end.anchor) || next.countUnresolved || (next.count ?? 1) !== 1) return;
   return clippedAdmissionEnd(window);
 }
 
@@ -4562,6 +4562,8 @@ function* independentAppointments(
   if (!next) return;
   const closed = independentVisitFloor(window, next);
   if (!closed) return;
+  const stageEnd = next.end ? treatmentRelativeInstant(next.end, anchor, timeZone, sourceClock) : undefined;
+  if (next.end && !stageEnd) return;
   for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
     const member = next.administrations[sourceIndex];
     const eligible = independentAppointmentOpening(member, timeZone, closed, options, anchor, sourceClock);
@@ -4569,10 +4571,13 @@ function* independentAppointments(
     // An eligibility floor can admit an isolated visit. Neither a visit nor
     // its floor proves when the previous phase completed.
     const { instant: opening, clinicalOpeningKnown } = eligible;
+    // An authored non-relative end fences which visits can be admitted without
+    // opening or proving completion of the stage.
+    if (stageEnd && opening >= stageEnd) continue;
     // The completion probe and the final reader must agree on date precision.
     const visitOptions: PhaseCountOptions | undefined = eligible.unlocatedVisitDate
       ? { ...options, from: options?.from ?? opening, unlocatedVisitDate: true } : options;
-    const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, undefined,
+    const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, stageEnd,
       timeZone, sourceClock, window.capClock, visitOptions, undefined, closed, deferFiniteCompletion,
       capContext, undefined, cycleEnd, replacementEnd, detail, undefined, false, clinicalOpeningKnown);
     dated.sourceIndex = sourceIndex;
