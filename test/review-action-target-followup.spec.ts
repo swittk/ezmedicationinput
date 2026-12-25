@@ -7018,4 +7018,56 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
       normalized: "water",
     }, "th")).toBe("น้ำ");
   });
+
+  it("preserves UCUM coding on canonicalFromFhir -> canonicalToFhir round trips with translated unit wording", () => {
+    const unitTranslation = {
+      extension: [{
+        url: "http://hl7.org/fhir/StructureDefinition/translation",
+        extension: [
+          { url: "lang", valueCode: "en" },
+          { url: "content", valueString: "mg of elemental iron" },
+        ],
+      }],
+    };
+    const single: FhirDosage = {
+      doseAndRate: [{
+        doseQuantity: {
+          value: 65,
+          unit: "mg",
+          _unit: unitTranslation,
+          system: "http://unitsofmeasure.org",
+          code: "mg",
+        } as any,
+      }],
+    };
+    const singleBack = canonicalToFhir(canonicalFromFhir(single, { locale: "en" }));
+    expect(singleBack.doseAndRate?.[0]?.doseQuantity).toMatchObject({
+      value: 65,
+      unit: "mg of elemental iron",
+      system: "http://unitsofmeasure.org",
+      code: "mg",
+    });
+
+    const ranged: FhirDosage = {
+      doseAndRate: [{
+        doseRange: {
+          low: { value: 30, unit: "mg", _unit: unitTranslation, system: "http://unitsofmeasure.org", code: "mg" } as any,
+          high: { value: 65, unit: "mg", _unit: unitTranslation, system: "http://unitsofmeasure.org", code: "mg" } as any,
+        },
+      }],
+    };
+    const rangedBack = canonicalToFhir(canonicalFromFhir(ranged, { locale: "en" }));
+    expect(rangedBack.doseAndRate?.[0]?.doseRange?.low).toMatchObject({
+      value: 30,
+      unit: "mg of elemental iron",
+      system: "http://unitsofmeasure.org",
+      code: "mg",
+    });
+    expect(rangedBack.doseAndRate?.[0]?.doseRange?.high).toMatchObject({
+      value: 65,
+      unit: "mg of elemental iron",
+      system: "http://unitsofmeasure.org",
+      code: "mg",
+    });
+  });
 });

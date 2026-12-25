@@ -383,6 +383,12 @@ interface LateralizableBodySiteDefinition {
 }
 
 /** Canonical laterality metadata shared by anatomical lookup and realization. */
+/** Declarative per-locale word-boundary policy for anatomical laterality terms. */
+export const BODY_SITE_LATERALITY_WORD_BOUNDARIES: Readonly<Record<string, boolean>> = {
+  en: true,
+  th: false
+};
+
 export const BODY_SITE_LATERALITIES = [
   {
     textPrefix: "left",

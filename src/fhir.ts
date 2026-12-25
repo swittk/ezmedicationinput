@@ -1457,20 +1457,21 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
  */
 function buildFhirDoseQuantity(
   value: number, unit: string | undefined,
-  comparator?: NonNullable<CanonicalSigClause["dose"]>["comparator"]
+  comparator?: NonNullable<CanonicalSigClause["dose"]>["comparator"],
+  unitIdentity?: string
 ): FhirSimpleQuantity {
-  const quantity = { value, unit, ...getStandardDoseUnitCoding(unit) };
+  const quantity = { value, unit, ...getStandardDoseUnitCoding(unitIdentity ?? unit) };
   return comparator ? simpleQuantityForR5({ ...quantity, comparator })! : quantity;
 }
 
-function buildFhirDoseRange(range: CanonicalDoseRange, unit: string | undefined): FhirRange | undefined {
+function buildFhirDoseRange(range: CanonicalDoseRange, unit: string | undefined, unitIdentity?: string): FhirRange | undefined {
   const fhirRange: FhirRange = {};
 
   if (range.low !== undefined) {
-    fhirRange.low = buildFhirDoseQuantity(range.low, unit);
+    fhirRange.low = buildFhirDoseQuantity(range.low, unit, undefined, unitIdentity);
   }
   if (range.high !== undefined) {
-    fhirRange.high = buildFhirDoseQuantity(range.high, unit);
+    fhirRange.high = buildFhirDoseQuantity(range.high, unit, undefined, unitIdentity);
   }
 
   if (!fhirRange.low && !fhirRange.high) {
@@ -2290,7 +2291,7 @@ export function canonicalToFhir(
   }
 
   if (clause.dose?.range) {
-    const doseRange = buildFhirDoseRange(clause.dose.range, clause.dose.unit);
+    const doseRange = buildFhirDoseRange(clause.dose.range, clause.dose.unit, clause.dose.unitIdentity);
     if (doseRange) {
       dosage.doseAndRate = [
         {
@@ -2301,7 +2302,7 @@ export function canonicalToFhir(
   } else if (clause.dose?.value !== undefined) {
     dosage.doseAndRate = [
       {
-        doseQuantity: buildFhirDoseQuantity(clause.dose.value, clause.dose.unit, clause.dose.comparator)
+        doseQuantity: buildFhirDoseQuantity(clause.dose.value, clause.dose.unit, clause.dose.comparator, clause.dose.unitIdentity)
       }
     ];
   }

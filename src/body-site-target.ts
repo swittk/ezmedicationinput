@@ -7,7 +7,7 @@ import { hasCustomSiteCoordination } from "./advice-locale-adapter";
 import { hasCustomSiteWording, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { composeBodySiteNominalModifiers, lookupBodySiteDefinition, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
-import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, DEFAULT_BODY_SITE_SNOMED_SOURCE, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
+import { BODY_SITE_LATERALITIES, BODY_SITE_LATERALITY_WORD_BOUNDARIES, DEFAULT_BODY_SITE_SNOMED, DEFAULT_BODY_SITE_SNOMED_SOURCE, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE, SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE } from "./snomed";
 import { buildSnomedBodySiteLateralityPostcoordinationCode, parseSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -508,8 +508,9 @@ export function siteLabelKeepingSource(
   const words = side.localeWords[language];
   if (words?.length) {
     const headShort = short.replace(/\([^)]*\)/g, " ");
+    const requiresBoundary = BODY_SITE_LATERALITY_WORD_BOUNDARIES[language] === true;
     const hasWord = (word: string) => {
-      if (!/^[\p{Script=Latin}\p{N}]+$/u.test(word)) return headShort.indexOf(word) >= 0;
+      if (!requiresBoundary) return headShort.indexOf(word) >= 0;
       let pos = headShort.indexOf(word);
       while (pos >= 0) {
         const before = pos === 0 || !/[\p{L}\p{N}]/u.test(headShort[pos - 1]);
