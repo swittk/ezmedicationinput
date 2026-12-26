@@ -966,6 +966,22 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
       expect(hasUntranslatedText([data], source)).toBe(false);
     }
   });
+  it("reports unparsed text the label still prints beside translated patient text", () => {
+    const cup = "Use the blue cup", whole = `Keep upright. ${cup}`;
+    const advice = [{ text: "Keep upright", _text: withPrimitiveTranslation(undefined, "th", "ตั้งตรง") }];
+    const cases: Array<[Parameters<typeof fragments>[1], typeof advice, string, boolean]> = [
+      [[[cup]], [], cup, true],
+      // The advice replaces one part of the unparsed text and the rest is still printed.
+      [[[whole]], advice, `Note: ${whole}`, true],
+      [[[cup, { th: "ใช้แก้วสีฟ้า" }]], [], cup, false]
+    ];
+    for (const [parts, rows, patientInstruction, missing] of cases) {
+      const data = { ...fragments("en", parts, rows)[0], patientInstruction,
+        _patientInstruction: withPrimitiveTranslation(undefined, "th", "คำแนะนำผู้ป่วย") };
+      expect(formatSig(data, "long", { locale: "th" }).includes(cup)).toBe(missing);
+      expect(hasUntranslatedText([data], "th")).toBe(missing);
+    }
+  });
   it("compares stock advice alike in either order when its text states a language", () => {
     const coding = [{ system: SNOMED, code: "419822006" }];
     const en = [{ ...tablet(), additionalInstruction: [{ coding, text: "Avoid alcoholic drinks", _text: withPrimitiveTranslation(undefined, "th", "ห้ามดื่มสุรา") }] }];

@@ -834,7 +834,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       // The label itself reports which unparsed text it printed untranslated.
       const sourceOpaque: CanonicalSourceSpan[] = [];
       formatNativeCanonicalClause(clauseForAdministration(a, { locale }), "long", resolveSigLocalization(locale), { locale, sourceOpaque });
-      if (sourceOpaque.some(span => !patientCovers(span.text))) return true;
+      if (sourceOpaque.length) return true;
     }
     for (let index = 0; index < graph.actions.length; index++) {
       const frame = graph.actions[index];

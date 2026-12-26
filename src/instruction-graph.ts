@@ -5946,7 +5946,7 @@ function realizeInstructionGraphInternal(
         const translation = opaqueWordingTranslation(fragment, locale, graph);
         const text = translation ?? fragment.text.trim();
         if (!text) continue;
-        if (translation === undefined) options?.sourceOpaque?.push(opaque);
+        if (translation === undefined) options?.sourceOpaque?.push(fragment);
         coveredRanges?.push(fragment);
         nodes.push({ start: fragment.start, end: fragment.end, text, understood: false });
       }
