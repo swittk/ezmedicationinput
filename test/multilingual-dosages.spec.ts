@@ -921,6 +921,20 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
       expect(hasUntranslatedText([row], "th")).toBe(missing);
     }
   });
+  it("compares supplied translations of stock advice as composition does", () => {
+    const coding = [{ system: SNOMED, code: "419822006" }];
+    const advice = (text: string, locale: string, translation: string) => [{ ...tablet(),
+      additionalInstruction: [{ coding, text, _text: withPrimitiveTranslation(undefined, locale, translation) }] }];
+    const options = { ...wordingOnly, primaryLocale: "en", otherLocale: "th" };
+    const th = advice("หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์", "fr", "Évitez l'alcool");
+    const conflicting = advice("Avoid alcoholic drinks", "fr", "Autre texte");
+    expect(compareDosages(conflicting, th, options)).toMatchObject({ status: "indeterminate", differences: [{ reason: "different-translation" }] });
+    expect(combineMultilingualDosages({ en: conflicting, th })).toMatchObject({ ok: false, conflicts: [{ reason: "different-translation" }] });
+    // The code already settles the label languages, so other Thai wording for it is no conflict.
+    const variant = advice("Avoid alcoholic drinks", "th", "ห้ามดื่มสุรา");
+    expect(compareDosages(variant, th, options)).toEqual({ status: "equivalent", differences: [] });
+    success(combineMultilingualDosages({ en: variant, th }));
+  });
   it("settles an unparsed fragment inside agreed stock advice", () => {
     const coding = [{ system: SNOMED, code: "419822006" }];
     const en = fragments("en", [["Avoid alcoholic drinks"]], [{ coding, text: "Avoid alcoholic drinks" }]);

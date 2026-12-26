@@ -834,7 +834,7 @@ function wordingAgrees(
 /** Report different translations supplied for one locale even when another language agrees.
  * Composition reports these itself while merging the same primitives. */
 function translationDifference(
-  left: string | undefined, right: string | undefined, path: string, wording: WordingAgreement,
+  left: string | undefined, right: string | undefined, path: string, wording: Partial<WordingAgreement>,
   leftElement?: FhirCodeableConcept["_text"], rightElement?: FhirCodeableConcept["_text"]
 ): DosageDifference | undefined {
   const state = wording.comparison;
@@ -1381,10 +1381,12 @@ export function administrationDifference(
       adviceFrames(right.syntax?.additionalInstructions?.[otherIndex], b)))
       return differenceAt(state, rowPath, a, b);
     agreedRows.push([a.text, b.text]);
-    if (adviceUsesStockWording(a) && adviceUsesStockWording(b)) continue;
-    const conflict = translationDifference(a.text, b.text, rowPath, wording, a._text, b._text);
+    // A code settles stock wording in any language; only its supplied translations can conflict.
+    const stock = adviceUsesStockWording(a) && adviceUsesStockWording(b);
+    const conflict = translationDifference(a.text, b.text, rowPath,
+      stock ? { comparison: wording.comparison } : wording, a._text, b._text);
     if (conflict) return conflict;
-    if (!wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
+    if (!stock && !wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
       return differenceAt(state, rowPath, a.text, b.text, "unpaired-text");
   }
   return opaqueWordingDifference(leftGraph, rightGraph, agreedRows,
