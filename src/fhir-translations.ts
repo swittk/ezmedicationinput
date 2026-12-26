@@ -143,6 +143,35 @@ export function withPrimitiveLanguage(element: FhirR6PrimitiveElement | undefine
   return { ...element, extension };
 }
 
+export interface PrimitiveWording {
+  value?: string;
+  element?: FhirR6PrimitiveElement;
+  /** Language of the value when its primitive does not state one. */
+  locale?: string;
+}
+
+/** Visit each incoming language variant beside the wording already held for that exact
+ * locale. Composition and comparison share this decision about conflicting translations. */
+export function visitIncomingTranslations(
+  original: PrimitiveWording, incoming: PrimitiveWording, includeIdentical: boolean,
+  visit: (locale: string, value: string, previous: string | undefined, conflict: boolean, annotation?: FhirR6Extension) => void
+): void {
+  const originalTag = normalizeLocaleTag(getPrimitiveLanguage(original.element)) ?? original.locale;
+  const translations = { ...getPrimitiveTranslations(original.element) };
+  const add = (locale: string, value: string, annotation?: FhirR6Extension) => {
+    const previous = (locale === originalTag ? original.value : undefined) ?? translations[locale];
+    if (previous === undefined) translations[locale] = value;
+    visit(locale, value, previous, previous !== undefined && previous.trim() !== value.trim(), annotation);
+  };
+  for (const annotation of incoming.element?.extension ?? []) {
+    if (annotation.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
+    const { locale, content } = getTranslationParts(annotation);
+    if (locale && content) add(locale, content, annotation);
+  }
+  if (incoming.value && incoming.locale && (includeIdentical || incoming.value !== original.value))
+    add(normalizeLocaleTag(getPrimitiveLanguage(incoming.element)) ?? incoming.locale, incoming.value);
+}
+
 export function buildTranslationPrimitiveElement(
   translations: Record<string, string> | undefined,
   base?: FhirPrimitiveElement

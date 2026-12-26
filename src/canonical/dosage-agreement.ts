@@ -32,7 +32,7 @@ import {
   correspondingAdviceArguments, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording,
   preservesAdviceCoding
 } from "../advice";
-import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation, getPrimitiveTranslations } from "../fhir-translations";
+import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation, getPrimitiveTranslations, visitIncomingTranslations } from "../fhir-translations";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, measurementTextTranslation } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
 import type { BodySiteQualifierFeatures } from "../body-site-grammar";
@@ -43,7 +43,7 @@ import { resolveCourseLanguage } from "../i18n";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, TREATMENT_START_SYSTEM, genericTreatmentStartLabel, getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
-import { localizedValue } from "../localization";
+import { localizedValue, normalizeLocaleTag } from "../localization";
 import { resolveCompletePrnWording, resolveLocatedPrnWording, resolveWholePrnSymptom } from "../prn";
 import { defaultSymptomDefinitionByCoding, matchesDefaultSymptomText } from "../symptom-terminology";
 import {
@@ -53,7 +53,7 @@ import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from ".
 import { inferMedicationLocale } from "../locale-detection";
 import { compoundWordingTranslation, measurementConditionWordingCovered, opaqueWordingElement, retainedCompoundWording } from "../instruction-graph";
 import type {
-  AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, CanonicalSourceSpan, FhirCodeableConcept, FhirCoding, MedicationCondition
+  AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, CanonicalInstructionGraph, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { convertQuantityValue, getQuantityComparisonUnit, sameConvertedQuantityValue } from "../utils/units";
@@ -68,7 +68,7 @@ export interface DosageDifference {
   primary: unknown;
   other: unknown;
   reason: "different-meaning" | "unpaired-text" | "ambiguous-alignment" | "uncompared-modifier" |
-    "unknown-unit" | "missing-unit" | "unknown-value" | "unknown-content" | "unresolved-context" | "input";
+    "unknown-unit" | "missing-unit" | "unknown-value" | "unknown-content" | "unresolved-context" | "different-translation" | "input";
 }
 
 /** Clinical compares dosage meaning; structural compares the supplied data shape. */
@@ -1359,25 +1359,38 @@ export function administrationDifference(
     if (!wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
       return differenceAt(state, rowPath, a.text, b.text, "unpaired-text");
   }
-  return opaqueWordingDifference(leftGraph?.opaqueSpans, rightGraph?.opaqueSpans,
+  return opaqueWordingDifference(leftGraph, rightGraph,
     comparisonPath(state, path, "instructionGraph.opaqueSpans"), wording);
 }
 
 /** Unparsed wording has no typed meaning to compare. Without the same text, a
- * translation or a confirmed pair, its correspondence stays unresolved. */
+ * translation or a confirmed pair, its correspondence stays unresolved. Different
+ * translations for one locale leave it unresolved as well. */
 function opaqueWordingDifference(
-  left: readonly CanonicalSourceSpan[] | undefined, right: readonly CanonicalSourceSpan[] | undefined,
-  path: string, wording: WordingAgreement
+  left: CanonicalInstructionGraph | undefined, right: CanonicalInstructionGraph | undefined,
+  path: string, supplied: WordingAgreement
 ): DosageDifference | undefined {
-  const state = wording.comparison;
-  if (!left?.length && !right?.length || state?.policy.narrative === "ignore") return undefined;
-  const before = empty(left), after = empty(right);
+  const state = supplied.comparison;
+  const before = empty(left?.opaqueSpans), after = empty(right?.opaqueSpans);
+  if (!before.length && !after.length || state?.policy.narrative === "ignore") return undefined;
   if (before.length !== after.length)
     return differenceAt(state, path, before.map(span => span.text), after.map(span => span.text), "unpaired-text");
+  // Explicit locales take precedence over the languages retained with the graphs.
+  const wording = { ...supplied, primaryLocale: supplied.primaryLocale || left?.sourceLocale || "",
+    otherLocale: supplied.otherLocale || right?.sourceLocale || "" };
   for (let i = 0; i < before.length; i++) {
     const a = before[i], b = after[i], slot = comparisonPath(state, path, undefined, i);
-    if (!wordingAgrees(a.text, b.text, slot, wording, opaqueWordingElement(a), opaqueWordingElement(b)))
+    const first = opaqueWordingElement(a), second = opaqueWordingElement(b);
+    if (!wordingAgrees(a.text, b.text, slot, wording, first, second))
       return differenceAt(state, slot, a.text, b.text, "unpaired-text");
+    if (!first && !second) continue;
+    let difference: DosageDifference | undefined;
+    visitIncomingTranslations({ value: a.text, element: first, locale: normalizeLocaleTag(wording.primaryLocale) },
+      { value: b.text, element: second, locale: normalizeLocaleTag(wording.otherLocale) }, wording.pairedText.has(slot),
+      (locale, value, previous, conflict) => {
+        if (conflict) difference ??= differenceAt(state, `${slot}[${locale}]`, previous, value, "different-translation");
+      });
+    if (difference) return difference;
   }
   return undefined;
 }

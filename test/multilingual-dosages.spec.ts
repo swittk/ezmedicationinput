@@ -588,6 +588,38 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
     const { fhir } = success(combineMultilingualDosages(inputs(), { primaryLocale: "en-US", pairedText: [path] }));
     expect(compareDosages(fhir, thai, locales).status).toBe("equivalent");
   });
+  it.each([["en-US", "R5"], ["en-US", "R6"], ["th-TH", "R5"], ["th-TH", "R6"]] as const)(
+    "compares retained %s-primary %s translations in both directions", (primaryLocale, format) => {
+      const pair = inputs();
+      const { fhir, fhirNext } = success(combineMultilingualDosages(pair, { primaryLocale, pairedText: [path] }));
+      const saved = format === "R5" ? fhir : fhirNext;
+      const other = pair[primaryLocale === "en-US" ? "th-TH" : "en-US"];
+      for (const [a, b] of [[saved, other], [other, saved]] as const) {
+        expect(compareDosages(a, b)).toEqual({ status: "equivalent", differences: [] });
+        // Explicit locales override the languages retained in the graphs.
+        expect(compareDosages(a, b, { primaryLocale: "fr", otherLocale: "fr" })).toMatchObject({
+          status: "indeterminate", differences: [{ path, reason: "unpaired-text" }]
+        });
+      }
+      const [text, changed, locale] = primaryLocale === "en-US"
+        ? ["แก้วสีฟ้า", "แก้วสีแดง", "th-th"] : ["blue cup", "red cup", "en-us"];
+      const conflicting = JSON.parse(JSON.stringify(saved).replaceAll(`"valueString":"${text}"`, `"valueString":"${changed}"`));
+      for (const [a, b, primary] of [[saved, conflicting, text], [conflicting, saved, changed]] as const) {
+        const result = compareDosages(a, b);
+        expect(result.status).toBe("indeterminate");
+        expect(result.differences).toContainEqual({ path: `${path}[${locale}]`, primary,
+          other: primary === text ? changed : text, reason: "different-translation" });
+        expect(areDosagesEquivalent(a, b)).toBe(false);
+        expect(compareDosages(a, b, { mode: "custom", policy: { narrative: "ignore", unknownContent: "ignore" } }).status)
+          .toBe("equivalent");
+        expect(combineMultilingualDosages({ "en-US": a, "th-TH": b }, { pairedText: [path] })).toMatchObject({
+          ok: false, conflicts: [{ path: `${path}[${locale}]`, reason: "different-translation" }]
+        });
+      }
+      const fewer = JSON.parse(JSON.stringify(pair[primaryLocale].fhirNext));
+      expect(compareDosages(fhirNext, fewer).status).toBe("equivalent");
+    }
+  );
   it("does not certify unconfirmed identical wording as a translation", () => {
     const pair = { "en-US": inputs()["en-US"], "th-TH": parseSig("1 tab po q4h use the blue cup", { locale: "th-TH" }) };
     expect(hasUntranslatedText(success(combineMultilingualDosages(pair)).fhir, "th-TH")).toBe(true);

@@ -16,13 +16,14 @@ import {
   INFUSION_CARRIER_MATERIAL_EXTENSION_URL, INFUSION_CARRIER_VOLUME_EXTENSION_URL
 } from "./fhir";
 import {
-  FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveLanguage, getPrimitiveTranslations,
-  getTranslationParts, withPrimitiveLanguage, withPrimitiveTranslation
+  FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveLanguage,
+  getTranslationParts, visitIncomingTranslations, withPrimitiveLanguage, withPrimitiveTranslation
 } from "./fhir-translations";
 import { parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { opaqueWordingElement } from "./instruction-graph";
 import { normalizeLocaleTag } from "./localization";
 import { equalStructuredValues } from "./stable-structure";
+import type { PrimitiveWording as Wording } from "./fhir-translations";
 import type {
   FhirDosage, FhirR6CodeableConcept, FhirR6Dosage, FhirR6DosageInstruction, FhirR6DosageInstructionInput,
   FhirR6Extension, FhirR6PrimitiveElement, ParseBatchResult
@@ -43,7 +44,7 @@ export interface MultilingualDosageConflict {
   path: string;
   primary: unknown;
   other: unknown;
-  reason: DosageDifference["reason"] | "input" | "different-translation" | "uncompared-modifier";
+  reason: DosageDifference["reason"];
 }
 
 export type CombineMultilingualDosagesResult =
@@ -86,11 +87,6 @@ function mergeAnnotations<T extends object>(primary: T | undefined, other: T | u
 }
 
 const textExtensions = new Set([FHIR_TRANSLATION_EXTENSION_URL, FHIR_LANGUAGE_EXTENSION_URL]);
-interface Wording {
-  value?: string;
-  element?: FhirR6PrimitiveElement;
-  locale?: string;
-}
 
 /** A row's string wording can supply a course's markdown header. Keep its
  * annotations with the translated primitive when changing that context. */
@@ -125,14 +121,11 @@ function composeWording(
   const extension = addExtensions(element?.extension, incoming.element?.extension, textExtensions);
   if (extension !== element?.extension || id !== element?.id)
     element = { ...element, ...(id !== undefined ? { id } : {}), ...(extension ? { extension } : {}) };
-  const translations = getPrimitiveTranslations(element) ?? {};
-  const addVariant = (locale: string, value: string, annotation?: FhirR6Extension) => {
-    const previous = (locale === originalTag ? original.value : undefined) ?? translations[locale];
-    if (previous !== undefined && previous.trim() !== value.trim()) {
+  visitIncomingTranslations(original, incoming, retainIdentical, (locale, value, previous, conflict, annotation) => {
+    if (conflict) {
       conflicts.push({ primaryLocale, locale: otherLocale, path: `${path}[${locale}]`,
         primary: previous, other: value, reason: "different-translation" });
     } else if (previous === undefined) {
-      translations[locale] = value;
       element = annotation ? { ...element, extension: [...(element?.extension ?? []),
         type === "markdown" ? markdownTranslation(annotation) : annotation] } :
         withPrimitiveTranslation(element, locale, value, type);
@@ -147,14 +140,7 @@ function composeWording(
         element = { ...element, extension };
       }
     }
-  };
-  for (const annotation of incoming.element?.extension ?? []) {
-    if (annotation.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
-    const { locale, content } = getTranslationParts(annotation);
-    if (locale && content) addVariant(locale, content, annotation);
-  }
-  if (incoming.value && incoming.locale && (retainIdentical || incoming.value !== original.value))
-    addVariant(normalizeLocaleTag(getPrimitiveLanguage(incoming.element)) ?? incoming.locale, incoming.value);
+  });
   if (originalTag && original.value && (original !== primary ||
       element?.extension?.some(item => item.url === FHIR_TRANSLATION_EXTENSION_URL)))
     element = withPrimitiveLanguage(element, originalTag);
