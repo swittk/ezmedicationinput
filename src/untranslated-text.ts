@@ -31,7 +31,7 @@ import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { getBodySiteRelationRealization, relationHasGrammarFeature } from "./relation-terminology";
 import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
-import { opaqueWordingTranslation, conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { hasUntranslatedOpaqueWording, conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition, CanonicalEvidence,
@@ -830,9 +830,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   }
 
   if (graph) {
-    for (const span of graph.opaqueSpans ?? [])
-      if (span.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(span.text) &&
-          !opaqueWordingTranslation(span, locale)) return true;
+    if (!compatibleLocale(sourceLocale, locale) &&
+        hasUntranslatedOpaqueWording(graph, syntax?.additionalInstructions ?? [], locale, patientCovers)) return true;
     for (let index = 0; index < graph.actions.length; index++) {
       const frame = graph.actions[index];
       if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale, graph, index)) return true;

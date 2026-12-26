@@ -554,6 +554,16 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
     }
     expect(combineMultilingualDosages(pair, { primaryLocale }).ok).toBe(false);
   });
+  it.each([["blue", true], ["cup", true], ["blue cup", false]] as const)(
+    "checks the remaining opaque wording after translating %s separately", (text, missing) => {
+      const { fhir } = success(combineMultilingualDosages(inputs(), { primaryLocale: "en-US", pairedText: [path] }));
+      const row = { ...fhir[0], additionalInstruction: [{ text, _text: withPrimitiveTranslation(
+        withPrimitiveLanguage(undefined, "en-US"), "th-TH", text === "blue" ? "สีฟ้า" : text === "cup" ? "แก้ว" : "แก้วสีฟ้า"
+      ) }] };
+      expect(/blue|cup/i.test(formatSig(row, "long", { locale: "th-TH" }))).toBe(missing);
+      expect(hasUntranslatedText([row], "th-TH")).toBe(missing);
+    }
+  );
   it("cannot pair away a missing fragment or a dose mismatch", () => {
     for (const text of ["1 tab po q4h", "2 tab po q4h use the blue cup"]) {
       const result = combineMultilingualDosages({ ...inputs(), "en-US": parseSig(text, { locale: "en-US" }) },

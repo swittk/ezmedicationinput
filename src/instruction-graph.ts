@@ -3816,9 +3816,31 @@ export function conditionGuardCoverage(
 }
 
 /** Translation of one confirmed, intact source fragment. Never translate a substring by it. */
-export function opaqueWordingTranslation(span: CanonicalSourceSpan, locale: string): string | undefined {
+function opaqueWordingTranslation(span: CanonicalSourceSpan, locale: string): string | undefined {
   const field = span.sourceExtensions?.find(item => item.url === "text" && item.valueString === span.text);
   return getPrimitiveTranslation(field?._valueString, locale)?.trim() || undefined;
+}
+
+/** Advice can consume part of a span. Only the intact span owns its translation. */
+function opaqueFragments(graph: CanonicalInstructionGraph, span: CanonicalSourceSpan, ranges: readonly TextRange[]) {
+  if (!ranges.length) return [span];
+  const fragments: CanonicalSourceSpan[] = [];
+  for (const range of uncoveredSourceRanges(span, ranges)) {
+    const part = trimOpaqueSpan(graph.sourceText, range.start, range.end);
+    if (part) fragments.push(part.start === span.start && part.end === span.end ? span : part);
+  }
+  return fragments;
+}
+
+export function hasUntranslatedOpaqueWording(graph: CanonicalInstructionGraph,
+  instructions: readonly CanonicalAdditionalInstructionExpr[], locale: string, patientCovers: (text: string) => boolean
+): boolean {
+  if (!graph.opaqueSpans?.length) return false;
+  const bindings = collectGraphInstructionOwnership(graph, instructions, [], graph.sourceText.toLowerCase(), locale);
+  const ranges: TextRange[] = [];
+  for (const binding of bindings) if (binding.range) ranges.push(binding.range);
+  return graph.opaqueSpans.some(span => !patientCovers(span.text) &&
+    opaqueFragments(graph, span, ranges).some(part => !!part.text.trim() && !opaqueWordingTranslation(part, locale)));
 }
 
 /** A translation belongs to the complete current parent text. A stale
@@ -5916,21 +5938,11 @@ function realizeInstructionGraphInternal(
   if (!options?.onlyWarnings) {
     for (const opaque of graph.opaqueSpans ?? []) {
       if (!inRequestedPosition(opaque.start, opaque.end)) continue;
-      if (!directRanges?.length) {
-        const text = opaqueWordingTranslation(opaque, locale) ?? opaque.text.trim();
-        if (text) {
-          coveredRanges?.push(opaque);
-          nodes.push({ start: opaque.start, end: opaque.end, text, understood: false });
-        }
-        continue;
-      }
-      for (const range of uncoveredSourceRanges(opaque, directRanges)) {
-        const fragment = trimOpaqueSpan(graph.sourceText, range.start, range.end);
-        if (fragment) {
-          coveredRanges?.push(fragment);
-          nodes.push({ start: fragment.start, end: fragment.end, text: fragment.start === opaque.start && fragment.end === opaque.end
-            ? opaqueWordingTranslation(opaque, locale) ?? fragment.text : fragment.text, understood: false });
-        }
+      for (const fragment of opaqueFragments(graph, opaque, directRanges ?? [])) {
+        const text = opaqueWordingTranslation(fragment, locale) ?? fragment.text.trim();
+        if (!text) continue;
+        coveredRanges?.push(fragment);
+        nodes.push({ start: fragment.start, end: fragment.end, text, understood: false });
       }
     }
   }

@@ -225,8 +225,10 @@ function mergeMember(original: CanonicalAdministration, left: CanonicalAdministr
   const other = right.provenance?.data as FhirR6Dosage | undefined;
   const base = addExtensions(raw?.extension, other?.extension, sourceOwnedExtensions);
   const extension = mergeOpaqueWording(left, right, path, before, after, paired, conflicts, base);
-  const syntax = extension !== base && left.syntax ? { ...left.syntax,
-    instructionGraph: parseInstructionGraphExtension(extension) } : left.syntax;
+  // Only wording changed. Preserve inferred round ownership absent from the wire graph.
+  const graph = left.syntax?.instructionGraph;
+  const syntax = extension !== base && graph && left.syntax ? { ...left.syntax,
+    instructionGraph: { ...graph, opaqueSpans: parseInstructionGraphExtension(extension)?.opaqueSpans } } : left.syntax;
   const text = composeWording({ value: left.text, element: raw?._text, locale: before.parsed ? undefined : before.locale },
     { value: right.text, element: other?._text, locale: after.parsed ? undefined : after.locale },
     path + ".text", conflicts, before.locale, after.locale);
