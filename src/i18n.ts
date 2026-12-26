@@ -29,7 +29,7 @@ import {
   defaultWeeklyDayChoice, sharesWeeklyPositions, alternativeClockTimes, frequencyDisplay, registeredMethodManner, showMethodInDosePreview, methodDisplayWording, methodTextWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
-import { siteTranslationWording, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
+import { siteTranslationWording, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { normalizeUnit } from "./unit-lexicon";
@@ -52,7 +52,7 @@ import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, l
 import {
   collectLocalizedWhenPhrases,
   combineLocalizedFrequencyAndEvents,
-  appendLocalizedClockAndQualifiers, separateClockAdvice,
+  appendLocalizedClockAndQualifiers, temporalAdvice,
   type LocalizedTimingGrammar
 } from "./localized-timing";
 import {
@@ -2672,19 +2672,11 @@ function formatLongThai(
   );
   const baseVerb = resolveThaiMethodVerb(clause, grammar, resolvedMethod, conditionLocale);
   let integratedQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
-  let temporalQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
-  let independentTemporalInstructions: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
+  const { inline: temporalQualifiers, independent: independentTemporalInstructions } = options?.realizationMode === "roundtrip"
+    ? {} as Partial<ReturnType<typeof temporalAdvice>> : temporalAdvice(clause, hasCanonicalAdministration, adviceLocale);
   if (options?.realizationMode !== "roundtrip") {
     for (const instruction of clause.additionalInstructions ?? []) {
-      const temporal = localizedTemporalInstruction(instruction, adviceLocale);
-      if (temporal && (temporal.placement === "independent" || separateClockAdvice(schedule, instruction))) {
-        (independentTemporalInstructions ??= new Map()).set(instruction, temporal.text);
-        continue;
-      }
-      if (temporal && hasCanonicalAdministration) {
-        (temporalQualifiers ??= new Map()).set(instruction, temporal.text);
-        continue;
-      }
+      if (temporalQualifiers?.has(instruction) || independentTemporalInstructions?.has(instruction)) continue;
       const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale);
       if (qualifier) (integratedQualifiers ??= new Map()).set(instruction, qualifier);
     }

@@ -921,6 +921,38 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
       expect(hasUntranslatedText([row], "th")).toBe(missing);
     }
   });
+  it("keeps wording in the language its source states when supplied under a broader tag", () => {
+    const en = fragments("en-US", [["blue cup"]]);
+    const th = (us: string) => fragments("th", [["แก้วสีฟ้า", { en: "blue cup", "en-US": us }]]);
+    for (const primaryLocale of ["en", "th"]) {
+      expect(combineMultilingualDosages({ en, th: th("red cup") }, { primaryLocale })).toMatchObject({ ok: false, conflicts: [{ path }] });
+      const { fhir, fhirNext } = success(combineMultilingualDosages({ en, th: th("blue cup") }, { primaryLocale }));
+      for (const data of [fhir, fhirNext]) {
+        expect(formatSig(data, "long", { locale: "en-US" })).toContain("Blue cup");
+        expect(formatSig(data, "long", { locale: "th" })).toContain("แก้วสีฟ้า");
+      }
+    }
+    expect(compareDosages(en, th("red cup"), { ...wordingOnly, primaryLocale: "en", otherLocale: "th" }).status).toBe("indeterminate");
+  });
+  it("never matches a fragment by the absence of a translation", () => {
+    const row = "undefined; keep upright", thai = "ใช้แก้ว; ตั้งตรง";
+    const advice = [{ text: row, _text: withPrimitiveTranslation(undefined, "th", thai) }];
+    const en = fragments("en", [["undefined"], ["keep upright"]], advice);
+    const th = [{ ...tablet(), additionalInstruction: [{ text: thai }], extension: [buildInstructionGraphExtension({ sourceText: thai, sourceLocale: "th", actions: [],
+      opaqueSpans: [{ start: 0, end: 7, text: thai.slice(0, 7) }] })!] }];
+    const output = success(combineMultilingualDosages({ en, th }));
+    expect(savedFragments(output.fhir)).toEqual([["undefined", undefined, undefined], ["keep upright", undefined, undefined]]);
+  });
+  it("reports unparsed text beside timing advice folded into the dose", () => {
+    const text = "at bedtime", coding = [{ system: SNOMED, code: "21029003" }];
+    const row = (code?: typeof coding) => ({ ...fragments("en", [[text]], [{ ...(code ? { coding: code } : {}), text,
+      _text: withPrimitiveTranslation(undefined, "th", "นอน") }])[0], timing: timing(1) });
+    // The coded row becomes part of the dose, so the source text is still printed.
+    for (const [data, missing] of [[row(coding), true], [row(), false]] as const) {
+      expect(formatSig(data, "long", { locale: "th" }).includes(text)).toBe(missing);
+      expect(hasUntranslatedText([data], "th")).toBe(missing);
+    }
+  });
   it("compares supplied translations of stock advice as composition does", () => {
     const coding = [{ system: SNOMED, code: "419822006" }];
     const advice = (text: string, locale: string, translation: string) => [{ ...tablet(),

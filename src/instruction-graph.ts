@@ -28,9 +28,9 @@ import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, PRODUCT_FORM_HINTS, wordingIncludesLabel } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
-import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
+import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, normalizeLocaleTag, quantityComparatorText, type CourseLanguage } from "./localization";
 import { hasCustomLocaleDetector, inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { getPrimitiveTranslation, primitiveWordingFor } from "./fhir-translations";
+import { getPrimitiveLanguage, getPrimitiveTranslation, primitiveWordingFor, type PrimitiveWording } from "./fhir-translations";
 import { conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered, isCompleteMeasurementComparison } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
@@ -51,6 +51,8 @@ import {
   InstructionActionRealizationInput,
   type InstructionActionLocaleAdapter
 } from "./instruction-action-locale-adapter";
+import { canonicalClauseHasAdministrationSemantics } from "./ir";
+import { temporalAdvice } from "./localized-timing";
 import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
 import {
   getUniqueAdviceRelationByGrammarFeature,
@@ -3815,14 +3817,22 @@ export function conditionGuardCoverage(
   return { wording, aspects };
 }
 
-/** Language and translations supplied for this exact opaque text. */
-export function opaqueWordingElement(span: CanonicalSourceSpan) {
-  return span.sourceExtensions?.find(item => item.url === "text" && item.valueString === span.text)?._valueString;
+/** Language of a graph's unparsed text. The locale an input is supplied under decides it,
+ * unless the source states the same language more precisely. */
+export function opaqueSourceLocale(graph: CanonicalInstructionGraph | undefined, supplied?: string): string | undefined {
+  const source = normalizeLocaleTag(graph?.sourceLocale), given = normalizeLocaleTag(supplied);
+  return !given || source?.startsWith(`${given}-`) ? source : given;
+}
+
+/** A fragment's text and translations in its authored language. */
+export function opaqueWording(graph: CanonicalInstructionGraph, span: CanonicalSourceSpan, supplied?: string): PrimitiveWording {
+  const element = span.sourceExtensions?.find(item => item.url === "text" && item.valueString === span.text)?._valueString;
+  return { value: span.text, element, locale: normalizeLocaleTag(getPrimitiveLanguage(element)) ?? opaqueSourceLocale(graph, supplied) };
 }
 
 /** Translation of one confirmed, intact source fragment. Never translate a substring by it. */
-function opaqueWordingTranslation(span: CanonicalSourceSpan, locale: string, source: string | undefined): string | undefined {
-  return primitiveWordingFor({ value: span.text, element: opaqueWordingElement(span), locale: source }, locale)?.trim() || undefined;
+function opaqueWordingTranslation(span: CanonicalSourceSpan, locale: string, graph: CanonicalInstructionGraph): string | undefined {
+  return primitiveWordingFor(opaqueWording(graph, span), locale)?.trim() || undefined;
 }
 
 /** Advice can consume part of a span. Only the intact span owns its translation. */
@@ -3844,7 +3854,8 @@ export function hasUntranslatedOpaqueWording(clause: CanonicalSigClause, locale:
 ): boolean {
   const { sourceOpaque } = realizeClauseInstructions(clause, locale, {
     includeWarnings: true, omitCanonicalAdministration: clause, omitRenderedAction: instructionGraphRichPrimaryAction(clause)
-  }, row => localizedValue(row.i18n, locale) ?? row.text ?? row.coding?.display ?? row.coding?.code);
+  }, row => localizedValue(row.i18n, locale) ?? row.text ?? row.coding?.display ?? row.coding?.code,
+    [...(temporalAdvice(clause, canonicalClauseHasAdministrationSemantics(clause), locale).inline?.keys() ?? [])]);
   return !!sourceOpaque?.some(span => !patientCovers(span.text));
 }
 
@@ -5946,7 +5957,7 @@ function realizeInstructionGraphInternal(
     for (const opaque of graph.opaqueSpans ?? []) {
       if (!inRequestedPosition(opaque.start, opaque.end)) continue;
       for (const fragment of opaqueFragments(graph, opaque, directRanges ?? [])) {
-        const translation = opaqueWordingTranslation(fragment, locale, graph.sourceLocale);
+        const translation = opaqueWordingTranslation(fragment, locale, graph);
         const text = translation ?? fragment.text.trim();
         if (!text) continue;
         if (translation === undefined && preview) (preview.result.sourceOpaque ??= []).push(opaque);

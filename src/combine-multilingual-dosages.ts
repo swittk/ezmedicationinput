@@ -20,7 +20,7 @@ import {
   getTranslationParts, primitiveWordingFor, visitIncomingTranslations, withPrimitiveLanguage, withPrimitiveTranslation
 } from "./fhir-translations";
 import { parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
-import { opaqueWordingElement } from "./instruction-graph";
+import { opaqueWording } from "./instruction-graph";
 import { normalizeLocaleTag } from "./localization";
 import { equalStructuredValues } from "./stable-structure";
 import type { IdenticalWording, PrimitiveWording as Wording } from "./fhir-translations";
@@ -162,16 +162,15 @@ function composeConceptWording(a: FhirR6CodeableConcept, b: FhirR6CodeableConcep
  * text as its own translation; a translated course header never does. */
 function mergeOpaqueWording(left: CanonicalAdministration, pair: DosageMemberPair, before: Source, after: Source,
   paired: ReadonlySet<string>, conflicts: MultilingualDosageConflict[], extensions: FhirR6Extension[] | undefined) {
-  const spans = left.syntax?.instructionGraph?.opaqueSpans;
+  const graph = left.syntax?.instructionGraph, spans = graph?.opaqueSpans;
   if (!spans?.length) return extensions;
-  const others = pair.right.syntax?.instructionGraph?.opaqueSpans;
+  const other = pair.right.syntax?.instructionGraph;
   const slot = pair.path + ".instructionGraph.opaqueSpans";
-  const translations: Array<FhirR6PrimitiveElement | undefined> = spans.map(opaqueWordingElement);
+  const wordings = spans.map(span => opaqueWording(graph!, span, before.locale));
   for (const [i, j] of pair.opaque) {
     const key = slot + "[" + i + "]";
-    translations[i] = composeWording({ value: spans[i].text, element: translations[i], locale: before.locale },
-      { value: others![j].text, element: opaqueWordingElement(others![j]), locale: after.locale },
-      key, conflicts, before.locale, after.locale, "string", paired.has(key) ? "add" : "skip").element;
+    wordings[i] = composeWording(wordings[i], opaqueWording(other!, other!.opaqueSpans![j], after.locale),
+      key, conflicts, before.locale, after.locale, "string", paired.has(key) ? "add" : "skip");
   }
   if (conflicts.length) return extensions;
   let matched = 0;
@@ -187,7 +186,7 @@ function mergeOpaqueWording(left: CanonicalAdministration, pair: DosageMemberPai
       if (index < 0) return field;
       matched++;
       return { ...field, extension: parts?.map(x => x.url === "text" && x.valueString === spans[index].text
-        ? { ...x, ...(translations[index] ? { _valueString: translations[index] } : {}) } : x) };
+        ? { ...x, ...(wordings[index].element ? { _valueString: wordings[index].element } : {}) } : x) };
     }) };
   });
   if (matched !== spans.length) conflicts.push({ primaryLocale: before.locale, locale: after.locale,
@@ -202,13 +201,12 @@ function checkMergedOpaqueWording(course: CanonicalCourse, primary: Source, sour
   for (const stage of course.stages) for (const member of stage.administrations) {
     const { right, path, opaque } = pairs[index++];
     for (const [i, j] of opaque) {
-      const merged = member.syntax!.instructionGraph!.opaqueSpans![i];
-      const incoming = right.syntax!.instructionGraph!.opaqueSpans![j];
-      const locale = normalizeLocaleTag(getPrimitiveLanguage(opaqueWordingElement(incoming))) ?? source.locale;
-      const shown = primitiveWordingFor({ value: merged.text, element: opaqueWordingElement(merged), locale: primary.locale }, locale);
-      if (shown !== undefined && shown.trim() !== incoming.text.trim())
+      const graph = member.syntax!.instructionGraph!, incoming = right.syntax!.instructionGraph!;
+      const { value, locale } = opaqueWording(incoming, incoming.opaqueSpans![j], source.locale);
+      const shown = locale && primitiveWordingFor(opaqueWording(graph, graph.opaqueSpans![i], primary.locale), locale);
+      if (shown && shown.trim() !== value!.trim())
         conflicts.push({ primaryLocale: primary.locale, locale: source.locale, reason: "different-translation",
-          path: `${path}.instructionGraph.opaqueSpans[${i}][${locale}]`, primary: shown, other: incoming.text });
+          path: `${path}.instructionGraph.opaqueSpans[${i}][${locale}]`, primary: shown, other: value });
     }
   }
 }

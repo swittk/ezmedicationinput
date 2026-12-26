@@ -12,14 +12,14 @@ import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
 import { canonicalClauseHasAdministrationSemantics } from "../../ir";
-import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, appendLocalizedClockAndQualifiers, separateClockAdvice, type LocalizedTimingGrammar } from "../../localized-timing";
+import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, appendLocalizedClockAndQualifiers, temporalAdvice, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, resolveSigWordingLocale, type SigLongContext, type SigDoseScope } from "../../i18n";
 import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "../../advice";
 import { getPrimitiveTranslations, getPrimitiveTranslation } from "../../fhir-translations";
-import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, localizedTemporalInstruction } from "../../instruction-action-locale-adapter";
+import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording } from "../../instruction-action-locale-adapter";
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { localizedInstructionConceptText } from "../../instruction-concept-terminology";
@@ -1397,18 +1397,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const preparationSuppliesDose = !!clause.instructionGraph && instructionGraphPreparationOwnsDose(clause, options);
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
-  let temporalQualifiers: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
-  let independentTemporalInstructions: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
+  const { inline: temporalQualifiers, independent: independentTemporalInstructions } = options?.realizationMode === "roundtrip"
+    ? {} as Partial<ReturnType<typeof temporalAdvice>> : temporalAdvice(clause, hasCanonicalAdministration, adviceLocale);
   if (options?.realizationMode !== "roundtrip") for (const instruction of clause.additionalInstructions ?? []) {
-    const temporal = localizedTemporalInstruction(instruction, adviceLocale);
-    if (temporal && (temporal.placement === "independent" || separateClockAdvice(schedule, instruction))) {
-      (independentTemporalInstructions ??= new Map()).set(instruction, temporal.text);
-      continue;
-    }
-    if (temporal && hasCanonicalAdministration) {
-      (temporalQualifiers ??= new Map()).set(instruction, temporal.text);
-      continue;
-    }
+    if (temporalQualifiers?.has(instruction) || independentTemporalInstructions?.has(instruction)) continue;
     if (!hasCanonicalAdministration || explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
     const system = codingSystemWithSnomedDefault(instruction.coding);
     const definition = system !== undefined

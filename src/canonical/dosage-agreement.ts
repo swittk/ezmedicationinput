@@ -32,7 +32,7 @@ import {
   correspondingAdviceArguments, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording,
   preservesAdviceCoding
 } from "../advice";
-import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations, primitiveWordingFor, visitIncomingTranslations } from "../fhir-translations";
+import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation, getPrimitiveTranslations, primitiveWordingFor, visitIncomingTranslations } from "../fhir-translations";
 import type { PrimitiveWording } from "../fhir-translations";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, measurementTextTranslation } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
@@ -52,7 +52,7 @@ import {
 } from "../timing-summary";
 import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
 import { inferMedicationLocale } from "../locale-detection";
-import { compoundWordingTranslation, measurementConditionWordingCovered, opaqueWordingElement, retainedCompoundWording } from "../instruction-graph";
+import { compoundWordingTranslation, measurementConditionWordingCovered, opaqueSourceLocale, opaqueWording, retainedCompoundWording } from "../instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, CanonicalInstructionGraph, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
@@ -1410,18 +1410,19 @@ interface OpaqueFragment {
 /** Unparsed fragments of one side. Those inside agreed advice are indexed, per row and for all
  * rows, by their text (":") and by the wording shown to the other side ("<"); one that fills
  * its row is indexed by the row itself. */
-function opaqueFragments(graph: CanonicalInstructionGraph | undefined, rows: readonly AgreedRow[], side: 0 | 1, locale: string, peer: string) {
+function opaqueFragments(graph: CanonicalInstructionGraph | undefined, rows: readonly AgreedRow[], side: 0 | 1, locale: string, peer: string | undefined) {
   const spans = empty(graph?.opaqueSpans), advice = new Map<string, OpaqueFragment[]>();
   const ranges = spans.length ? rows.map(row => instructionSourceRange(graph!, row[side])) : [];
   const items = spans.map((span, index): OpaqueFragment => {
-    const { text } = span, wording = { value: text, element: opaqueWordingElement(span), locale: normalizeLocaleTag(locale) };
-    const shown = primitiveWordingFor(wording, peer);
+    const { text } = span, wording = opaqueWording(graph!, span, locale);
+    const shown = peer && primitiveWordingFor(wording, peer) || undefined;
     // A fragment's own translation must also occur in the agreed row.
     const row = ranges.findIndex((range, i) => !!range && range.start <= span.start && span.end <= range.end &&
       (shown === undefined || shown === text || !!rows[i][1 - side]?.includes(shown)));
     const item = { index, text, wording, shown, row, occurrence: row < 0 ? 0 : advice.get(`${row}:${text}`)?.length ?? 0 };
     if (row >= 0) {
-      const keys = [`${row}:${text}`, `:${text}`, `${row}<${shown}`, `<${shown}`];
+      const keys = [`${row}:${text}`, `:${text}`];
+      if (shown !== undefined) keys.push(`${row}<${shown}`, `<${shown}`);
       if (rows[row][side]?.trim() === text.trim()) keys.push(`${row}`);
       for (const key of keys) {
         const bucket = advice.get(key);
@@ -1440,7 +1441,8 @@ type OpaqueFragments = ReturnType<typeof opaqueFragments>;
  * occurrence, and is ambiguous when the sides repeat it a different number of times. */
 function adviceMatch(item: OpaqueFragment, own: OpaqueFragments, other: OpaqueFragments): OpaqueFragment | undefined {
   const row = item.row < 0 ? "" : `${item.row}`, repeats = item.row < 0 ? 1 : own.advice.get(`${row}:${item.text}`)!.length;
-  const matches = other.advice.get(`${row}:${item.text}`) ?? other.advice.get(`${row}:${item.shown}`) ??
+  const matches = other.advice.get(`${row}:${item.text}`) ??
+    (item.shown === undefined ? undefined : other.advice.get(`${row}:${item.shown}`)) ??
     other.advice.get(`${row}<${item.text}`) ?? (own.advice.get(row)?.[0] === item ? other.advice.get(row) : undefined);
   return matches?.length === repeats ? matches[item.occurrence] : undefined;
 }
@@ -1486,8 +1488,8 @@ function opaqueWordingDifference(
 ): DosageDifference | undefined {
   const state = wording.comparison;
   if (!leftGraph?.opaqueSpans?.length && !rightGraph?.opaqueSpans?.length || state?.policy.narrative === "ignore") return undefined;
-  const left = opaqueFragments(leftGraph, rows, 0, wording.primaryLocale, wording.otherLocale), before = left.items;
-  const right = opaqueFragments(rightGraph, rows, 1, wording.otherLocale, wording.primaryLocale), after = right.items;
+  const left = opaqueFragments(leftGraph, rows, 0, wording.primaryLocale, opaqueSourceLocale(rightGraph, wording.otherLocale)), before = left.items;
+  const right = opaqueFragments(rightGraph, rows, 1, wording.otherLocale, opaqueSourceLocale(leftGraph, wording.primaryLocale)), after = right.items;
   const slot = (item: OpaqueFragment) => comparisonPath(state, path, undefined, item.index);
   let difference: DosageDifference | undefined;
   const reportAt = (item: OpaqueFragment): Parameters<typeof visitIncomingTranslations>[3] => (locale, value, previous, conflict) => {
@@ -1496,8 +1498,7 @@ function opaqueWordingDifference(
   // A label shows one wording per language, so each side must agree with itself first.
   for (const item of [...before, ...after]) {
     const { value, element, locale } = item.wording;
-    if (element) visitIncomingTranslations({ value, locale: normalizeLocaleTag(getPrimitiveLanguage(element)) ?? locale },
-      { element }, "skip", reportAt(item));
+    if (element) visitIncomingTranslations({ value, locale }, { element }, "skip", reportAt(item));
     if (difference) return difference;
   }
   const { pairs, unresolved } = matchOpaqueFragments(left, right, item => wording.pairedText.has(slot(item)));

@@ -1,6 +1,7 @@
-import { CanonicalAdditionalInstructionExpr, CanonicalScheduleExpr, EventTiming, FhirPeriodUnit } from "./types";
+import { CanonicalAdditionalInstructionExpr, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit } from "./types";
 import { EVENT_TIMING_TOKENS } from "./maps";
 import { positionQualifiesClock } from "./hpsg/lexical-classes";
+import { localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import {
   getMealTimingGroup,
@@ -223,13 +224,29 @@ function soleClock(schedule: CanonicalScheduleExpr): boolean {
 
 /** A standalone bedtime instruction is advice when the explicit clocks
  * cannot accept it. An actual scheduled Event keeps its own position. */
-export function separateClockAdvice(schedule: CanonicalScheduleExpr, instruction: CanonicalAdditionalInstructionExpr): boolean {
+function separateClockAdvice(schedule: CanonicalScheduleExpr, instruction: CanonicalAdditionalInstructionExpr): boolean {
   const clocks = schedule.timeOfDay;
   if (!clocks?.length || schedule.when?.length || schedule.timingCode ||
       temporalInstructionPosition(instruction) !== EventTiming["Before Sleep"]) return false;
   return clocks.length !== 1 || !soleClock(schedule) ||
     !positionQualifiesClock(EventTiming["Before Sleep"], clocks[0]) &&
     !isSingleDailyClockAnchor(EventTiming["Before Sleep"], clocks[0]);
+}
+
+/** Coded timing advice a label folds into its administration timing, or words on its own.
+ * Every other row stays with the ordinary instructions. */
+export function temporalAdvice(clause: CanonicalSigClause, hasAdministration: boolean, locale: string) {
+  const schedule = clause.schedule ?? clause.provisionalSchedule ?? {};
+  let inline: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
+  let independent: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
+  for (const instruction of clause.additionalInstructions ?? []) {
+    const temporal = localizedTemporalInstruction(instruction, locale);
+    if (!temporal) continue;
+    if (temporal.placement === "independent" || separateClockAdvice(schedule, instruction))
+      (independent ??= new Map()).set(instruction, temporal.text);
+    else if (hasAdministration) (inline ??= new Map()).set(instruction, temporal.text);
+  }
+  return { inline, independent };
 }
 
 /** Only an inline qualifier and one explicit clock describe the same selected
