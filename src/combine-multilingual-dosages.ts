@@ -4,9 +4,9 @@ import {
 } from "./adapters/canonical-course";
 import { normalizeEmittedSemanticMarkers, projectNativeR5Course } from "./adapters/r5-course";
 import {
-  agreeCanonicalCourses, adviceUsesStockWording, alignOpaqueWording, comparableAdviceIndices, prnUsesStockWording
+  agreeCanonicalCourses, adviceUsesStockWording, comparableAdviceIndices, prnUsesStockWording
 } from "./canonical/dosage-agreement";
-import type { DosageDifference } from "./canonical/dosage-agreement";
+import type { DosageDifference, DosageMemberPair } from "./canonical/dosage-agreement";
 import type { CanonicalAdministration, CanonicalCourse } from "./canonical/course";
 import {
   DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, DOSAGE_RECONCILIATION_SOURCE_URL, DOSAGE_RENDERED_INSTRUCTION_R5_URL,
@@ -17,7 +17,7 @@ import {
 } from "./fhir";
 import {
   FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveLanguage,
-  getTranslationParts, visitIncomingTranslations, withPrimitiveLanguage, withPrimitiveTranslation
+  getTranslationParts, primitiveWordingFor, visitIncomingTranslations, withPrimitiveLanguage, withPrimitiveTranslation
 } from "./fhir-translations";
 import { parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { opaqueWordingElement } from "./instruction-graph";
@@ -140,7 +140,7 @@ function composeWording(
         element = { ...element, extension };
       }
     }
-  }, true);
+  });
   if (originalTag && original.value && (original !== primary ||
       element?.extension?.some(item => item.url === FHIR_TRANSLATION_EXTENSION_URL)))
     element = withPrimitiveLanguage(element, originalTag);
@@ -157,36 +157,21 @@ function composeConceptWording(a: FhirR6CodeableConcept, b: FhirR6CodeableConcep
     ...(wording.element ? { _text: wording.element } : {}) };
 }
 
-/** Wording accepted for each fragment of the primary, by its path. */
-type AcceptedWording = Map<string, Wording[]>;
-
-/** Attach the wording of spans already agreed by the clinical traversal, keeping
+/** Attach the wording of fragments the clinical agreement matched, keeping
  * the original text and offsets. Only a confirmed pair can certify identical
  * text as its own translation; a translated course header never does. */
-function mergeOpaqueWording(original: CanonicalAdministration, left: CanonicalAdministration, right: CanonicalAdministration,
-  path: string, before: Source, after: Source, paired: ReadonlySet<string>, accepted: AcceptedWording,
-  conflicts: MultilingualDosageConflict[], extensions: FhirR6Extension[] | undefined) {
+function mergeOpaqueWording(left: CanonicalAdministration, pair: DosageMemberPair, before: Source, after: Source,
+  paired: ReadonlySet<string>, conflicts: MultilingualDosageConflict[], extensions: FhirR6Extension[] | undefined) {
   const spans = left.syntax?.instructionGraph?.opaqueSpans;
   if (!spans?.length) return extensions;
-  const others = right.syntax?.instructionGraph?.opaqueSpans;
-  const slot = path + ".instructionGraph.opaqueSpans";
+  const others = pair.right.syntax?.instructionGraph?.opaqueSpans;
+  const slot = pair.path + ".instructionGraph.opaqueSpans";
   const translations: Array<FhirR6PrimitiveElement | undefined> = spans.map(opaqueWordingElement);
-  const { pairs } = alignOpaqueWording(original, right, slot,
-    { primaryLocale: before.locale, otherLocale: after.locale, pairedText: paired });
-  for (const [i, j] of pairs) {
+  for (const [i, j] of pair.opaque) {
     const key = slot + "[" + i + "]";
-    const incoming = { value: others![j].text, element: opaqueWordingElement(others![j]), locale: after.locale };
-    const composed = composeWording({ value: spans[i].text, element: translations[i], locale: before.locale },
-      incoming, key, conflicts, before.locale, after.locale, "string", paired.has(key) ? "add" : "check");
-    translations[i] = composed.element;
-    // An added translation must not replace what an earlier input supplied for its language.
-    const earlier = accepted.get(key) ?? [];
-    for (const { value, locale } of earlier)
-      visitIncomingTranslations({ ...composed, locale: before.locale }, { value, locale }, "check", (tag, other, previous, conflict) => {
-        if (conflict) conflicts.push({ primaryLocale: before.locale, locale: locale!, path: `${key}[${tag}]`,
-          primary: previous, other, reason: "different-translation" });
-      });
-    accepted.set(key, [...earlier, incoming]);
+    translations[i] = composeWording({ value: spans[i].text, element: translations[i], locale: before.locale },
+      { value: others![j].text, element: opaqueWordingElement(others![j]), locale: after.locale },
+      key, conflicts, before.locale, after.locale, "string", paired.has(key) ? "add" : "skip").element;
   }
   if (conflicts.length) return extensions;
   let matched = 0;
@@ -210,12 +195,31 @@ function mergeOpaqueWording(original: CanonicalAdministration, left: CanonicalAd
   return result;
 }
 
-function mergeMember(original: CanonicalAdministration, left: CanonicalAdministration, right: CanonicalAdministration, path: string,
-  before: Source, after: Source, conflicts: MultilingualDosageConflict[], paired: ReadonlySet<string>, accepted: AcceptedWording): CanonicalAdministration {
+/** Once every translation is in place, each input must still read as authored in its own language. */
+function checkMergedOpaqueWording(course: CanonicalCourse, primary: Source, source: Source,
+  pairs: readonly DosageMemberPair[], conflicts: MultilingualDosageConflict[]) {
+  let index = 0;
+  for (const stage of course.stages) for (const member of stage.administrations) {
+    const { right, path, opaque } = pairs[index++];
+    for (const [i, j] of opaque) {
+      const merged = member.syntax!.instructionGraph!.opaqueSpans![i];
+      const incoming = right.syntax!.instructionGraph!.opaqueSpans![j];
+      const locale = normalizeLocaleTag(getPrimitiveLanguage(opaqueWordingElement(incoming))) ?? source.locale;
+      const shown = primitiveWordingFor({ value: merged.text, element: opaqueWordingElement(merged), locale: primary.locale }, locale);
+      if (shown !== undefined && shown.trim() !== incoming.text.trim())
+        conflicts.push({ primaryLocale: primary.locale, locale: source.locale, reason: "different-translation",
+          path: `${path}.instructionGraph.opaqueSpans[${i}][${locale}]`, primary: shown, other: incoming.text });
+    }
+  }
+}
+
+function mergeMember(left: CanonicalAdministration, pair: DosageMemberPair,
+  before: Source, after: Source, conflicts: MultilingualDosageConflict[], paired: ReadonlySet<string>): CanonicalAdministration {
+  const { left: original, right, path } = pair;
   const raw = left.provenance?.data as FhirR6Dosage | undefined;
   const other = right.provenance?.data as FhirR6Dosage | undefined;
   const base = addExtensions(raw?.extension, other?.extension, sourceOwnedExtensions);
-  const extension = mergeOpaqueWording(original, left, right, path, before, after, paired, accepted, conflicts, base);
+  const extension = mergeOpaqueWording(left, pair, before, after, paired, conflicts, base);
   // Only wording changed. Preserve inferred round ownership absent from the wire graph.
   const graph = left.syntax?.instructionGraph;
   const syntax = extension !== base && graph && left.syntax ? { ...left.syntax,
@@ -256,24 +260,16 @@ function mergeMember(original: CanonicalAdministration, left: CanonicalAdministr
     provenance: { ...left.provenance, format: left.provenance?.format ?? "r6", data } };
 }
 
-function combinePair(before: Source, after: Source, current: CanonicalCourse, pairedText: ReadonlySet<string>,
-  accepted: AcceptedWording, conflicts: MultilingualDosageConflict[]): CanonicalCourse {
+function combinePair(before: Source, after: Source, current: CanonicalCourse, pairs: readonly DosageMemberPair[],
+  pairedText: ReadonlySet<string>, conflicts: MultilingualDosageConflict[]): CanonicalCourse {
   const left = before.course, right = after.course;
-  const report = (conflict: Omit<MultilingualDosageConflict, "primaryLocale" | "locale">) => {
-    conflicts.push({ ...conflict, primaryLocale: before.locale, locale: after.locale });
-    return current;
-  };
-  const agreement = agreeCanonicalCourses(left, right, {
-    primaryLocale: before.locale, otherLocale: after.locale, pairedText
-  });
-  if (agreement.difference) return report(agreement.difference);
   const stages = [];
   let pairIndex = 0;
   for (let i = 0; i < left.stages.length; i++) {
     const step = current.stages[i], administrations = [];
     for (let j = 0; j < left.stages[i].administrations.length; j++) {
-      const pair = agreement.pairs[pairIndex++];
-      administrations.push(mergeMember(pair.left, step.administrations[j], pair.right, pair.path, before, after, conflicts, pairedText, accepted));
+      const pair = pairs[pairIndex++];
+      administrations.push(mergeMember(step.administrations[j], pair, before, after, conflicts, pairedText));
     }
     stages.push({ ...step, administrations, provenance: mergeAnnotations(step.provenance ?? {}, right.stages[i].provenance) });
   }
@@ -330,11 +326,21 @@ export function combineMultilingualDosages(
   const primary = sources.find(source => source.locale === primaryLocale)!;
   const pairedText = new Set(options?.pairedText);
   const conflicts: MultilingualDosageConflict[] = [];
-  const accepted: AcceptedWording = new Map();
+  const agreed: Array<[source: Source, pairs: readonly DosageMemberPair[]]> = [];
   let course = primary.course;
   for (const source of sources) {
-    if (source !== primary) course = combinePair(primary, source, course, pairedText, accepted, conflicts);
+    if (source === primary) continue;
+    const { pairs, difference } = agreeCanonicalCourses(primary.course, source.course,
+      { primaryLocale: primary.locale, otherLocale: source.locale, pairedText });
+    if (difference) {
+      conflicts.push({ ...difference, primaryLocale: primary.locale, locale: source.locale });
+      continue;
+    }
+    course = combinePair(primary, source, course, pairs, pairedText, conflicts);
+    agreed.push([source, pairs]);
   }
+  if (!conflicts.length)
+    for (const [source, pairs] of agreed) checkMergedOpaqueWording(course, primary, source, pairs, conflicts);
   if (conflicts.length) return { ok: false, conflicts };
   const rows = projectNativeR5Course(course, undefined, false, false, true, true).strictDosages!;
   return { ok: true, primaryLocale, fhir: normalizeEmittedSemanticMarkers(rows), fhirNext: courseToR6(course) };

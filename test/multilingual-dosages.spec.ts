@@ -812,6 +812,85 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
     const b = input(["keep upright", "blue cup"], "tasse rouge");
     expect(compareDosages(a, b, wordingOnly)).toMatchObject({ differences: [{ reason: "different-translation" }] });
   });
+  // Each part of the source is one unparsed fragment: its text and any translations.
+  const fragments = (locale: string, parts: Array<[text: string, translations?: Record<string, string>]>, advice: FhirDosage["additionalInstruction"] = []) => {
+    const sourceText = parts.map(([text]) => text).join("; ");
+    let end = -2;
+    const opaqueSpans = parts.map(([text]) => ({ text, start: end + 2, end: end += 2 + text.length }));
+    const graph = buildInstructionGraphExtension({ sourceText, sourceLocale: locale, actions: [], opaqueSpans })!;
+    graph.extension!.filter(item => item.url === "opaque").forEach((item, index) => {
+      const text = item.extension!.find(field => field.url === "text")!;
+      for (const [language, value] of Object.entries(parts[index][1] ?? {}))
+        text._valueString = withPrimitiveTranslation(text._valueString, language, value);
+    });
+    return [{ ...tablet(), extension: [graph], ...(advice.length ? { additionalInstruction: advice } : {}) }];
+  };
+  const slotAt = (index: number) => path.replace("opaqueSpans[0]", `opaqueSpans[${index}]`);
+  const savedFragments = (data: any) => data[0].extension[0].extension.filter((item: { url: string }) => item.url === "opaque")
+    .map((item: any) => item.extension.find((field: { url: string }) => field.url === "text"))
+    .map((item: any) => [item.valueString, getPrimitiveTranslation(item._valueString, "th"), getPrimitiveTranslation(item._valueString, "fr")]);
+  it("offers a pair for confirmation only when the same path then accepts it", () => {
+    const englishAdvice = [{ text: "keep upright", _text: withPrimitiveTranslation(undefined, "th", "ตั้งตรง; ห้ามเอียง") }];
+    const thaiAdvice = [{ text: "ตั้งตรง; ห้ามเอียง" }], cup: [string, Record<string, string>] = ["แก้วสีฟ้า", { fr: "tasse bleue" }];
+    // The Thai advice row holds two fragments and the English row holds one.
+    const after = { en: fragments("en", [["blue cup"], ["keep upright"]], englishAdvice),
+      th: fragments("th", [cup, ["ตั้งตรง"], ["ห้ามเอียง"]], thaiAdvice) };
+    const refused = combineMultilingualDosages(after);
+    if (refused.ok) throw new Error("Expected an unconfirmed pair");
+    expect(refused.conflicts).toEqual([{ primaryLocale: "en", locale: "th", path, primary: "blue cup", other: "แก้วสีฟ้า", reason: "unpaired-text" }]);
+    const pairedText = [refused.conflicts[0].path];
+    expect(compareDosages(after.en, after.th, { ...wordingOnly, pairedText })).toEqual({ status: "equivalent", differences: [] });
+    expect(savedFragments(success(combineMultilingualDosages(after, { pairedText })).fhir))
+      .toEqual([["blue cup", "แก้วสีฟ้า", "tasse bleue"], ["keep upright", undefined, undefined]]);
+    // With the split row first, the cups stand at positions 1 and 2. One path cannot name both, so no
+    // pair is offered. Confirming position 1 must not bind the English cup to the Thai "do not tilt".
+    const before = { en: fragments("en", [["keep upright"], ["blue cup"]], englishAdvice),
+      th: fragments("th", [["ตั้งตรง"], ["ห้ามเอียง"], cup], thaiAdvice) };
+    const lists = { path: path.slice(0, -3), primary: ["keep upright", "blue cup"], other: ["ตั้งตรง", "ห้ามเอียง", "แก้วสีฟ้า"], reason: "unpaired-text" };
+    for (const paired of [[], [slotAt(1)], [slotAt(2)]]) {
+      expect(compareDosages(before.en, before.th, { ...wordingOnly, pairedText: paired })).toEqual({ status: "indeterminate", differences: [lists] });
+      expect(combineMultilingualDosages(before, { pairedText: paired })).toMatchObject({ ok: false, conflicts: [lists] });
+    }
+    // Equal counts do not make a fragment of the agreed advice available either.
+    const missing = fragments("th", [["ตั้งตรง"], ["ห้ามเอียง", { fr: "ne pas incliner" }]], thaiAdvice);
+    for (const paired of [[], [slotAt(1)]]) expect(compareDosages(before.en, missing, { ...wordingOnly, pairedText: paired }))
+      .toEqual({ status: "indeterminate", differences: [{ path: slotAt(1), primary: "blue cup", other: undefined, reason: "unpaired-text" }] });
+  });
+  it("matches identical wording when only one source locates the agreed advice", () => {
+    const advice = [{ text: "use the blue cup" }], located = fragments("en", [["use the blue cup"]], advice);
+    const element = located[0].extension[0].extension!.find(item => item.url === "opaque")!.extension!;
+    element.find(item => item.url === "text")!.valueString = "blue cup";
+    element.find(item => item.url === "start")!.valueInteger = 8;
+    const short = fragments("en", [["blue cup"]], advice);
+    for (const [a, b] of [[located, short], [short, located]])
+      expect(compareDosages(a, b, wordingOnly)).toEqual({ status: "equivalent", differences: [] });
+  });
+  it("matches repeated fragments one to one and checks each occurrence", () => {
+    const repeated = (second: string) => fragments("en", [["blue cup", { fr: "tasse bleue" }], ["blue cup", { fr: second }]]);
+    expect(compareDosages(repeated("tasse bleue"), repeated("tasse bleue"), wordingOnly).status).toBe("equivalent");
+    expect(compareDosages(repeated("tasse bleue"), repeated("tasse rouge"), wordingOnly)).toMatchObject({
+      status: "indeterminate", differences: [{ path: `${slotAt(1)}[fr]`, reason: "different-translation" }] });
+    for (const [a, b] of [[repeated("tasse bleue"), fragments("en", [["blue cup"]])], [fragments("en", [["blue cup"]]), repeated("tasse bleue")]])
+      expect(compareDosages(a, b, wordingOnly)).toMatchObject({ status: "indeterminate", differences: [{ reason: "unpaired-text" }] });
+    // Repetition inside one advice row is matched by occurrence as well.
+    const row = (second: string) => fragments("en", [["blue cup"], ["blue cup", { fr: second }]], [{ text: "blue cup; blue cup" }]);
+    expect(compareDosages(row("tasse bleue"), row("tasse rouge"), wordingOnly)).toMatchObject({ differences: [{ reason: "different-translation" }] });
+    // A different number of occurrences is ambiguous there: the advice agrees, but no translation moves.
+    const once = fragments("fr", [["tasse"], ["blue cup", { de: "blaue Tasse" }]], [{ text: "tasse; blue cup", _text: withPrimitiveTranslation(undefined, "en", "blue cup; blue cup") }]);
+    const merged = success(combineMultilingualDosages({ en: fragments("en", [["blue cup"], ["blue cup"]], [{ text: "blue cup; blue cup" }]), fr: once }));
+    expect(JSON.stringify(merged.fhir[0].extension)).not.toContain("blaue Tasse");
+  });
+  it("matches reordered fragments only where agreed advice fixes their place", () => {
+    const en: Array<[string, Record<string, string>?]> = [["blue cup", { th: "แก้วสีฟ้า" }], ["keep upright", { th: "ตั้งตรง" }]];
+    const th: Array<[string, Record<string, string>?]> = [["ตั้งตรง", { fr: "garder droit" }], ["แก้วสีฟ้า", { fr: "tasse bleue" }]];
+    expect(compareDosages(fragments("en", en), fragments("th", th), wordingOnly)).toMatchObject({
+      status: "indeterminate", differences: [{ path, primary: "blue cup", other: "ตั้งตรง", reason: "unpaired-text" }] });
+    const pair = { en: fragments("en", en, [{ text: "blue cup; keep upright", _text: withPrimitiveTranslation(undefined, "th", "ตั้งตรง; แก้วสีฟ้า") }]),
+      th: fragments("th", th, [{ text: "ตั้งตรง; แก้วสีฟ้า" }]) };
+    expect(compareDosages(pair.en, pair.th, wordingOnly)).toEqual({ status: "equivalent", differences: [] });
+    expect(savedFragments(success(combineMultilingualDosages(pair)).fhir))
+      .toEqual([["blue cup", "แก้วสีฟ้า", "tasse bleue"], ["keep upright", "ตั้งตรง", "garder droit"]]);
+  });
   it("does not credit a complete advice translation suppressed by the primary action", () => {
     const text = "Take 1 tablet; use the blue cup";
     const graph = buildInstructionGraphExtension({ sourceText: text, sourceLocale: "en-US",
