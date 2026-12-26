@@ -2648,7 +2648,8 @@ function formatLongThai(
   requestedLocale = "th",
   administrationTimingNote?: string
 ): string {
-  const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
+  const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n ||
+      clause.instructionGraph?.opaqueSpans?.length
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : "th";
   const conditionLocale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale;
   const schedule = scheduleOf(clause);

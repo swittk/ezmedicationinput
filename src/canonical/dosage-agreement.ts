@@ -1274,9 +1274,13 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
 }
 
 export function administrationDifference(
-  left: CanonicalAdministration, right: CanonicalAdministration, path: string, wording: WordingAgreement
+  left: CanonicalAdministration, right: CanonicalAdministration, path: string, supplied: WordingAgreement
 ): DosageDifference | undefined {
-  const state = wording.comparison;
+  const state = supplied.comparison;
+  const leftGraph = left.syntax?.instructionGraph, rightGraph = right.syntax?.instructionGraph;
+  // Explicit locales take precedence over the languages retained with the graphs.
+  const wording = { ...supplied, primaryLocale: supplied.primaryLocale || leftGraph?.sourceLocale || "",
+    otherLocale: supplied.otherLocale || rightGraph?.sourceLocale || "" };
   const difference = firstDifference(left, right, path, {
     kind: false, syntax: false, provenance: false,
     text: state?.policy.narrative === "preserve" ? undefined : false, stageOrdinal: false,
@@ -1319,7 +1323,6 @@ export function administrationDifference(
   if (prn) return prn;
 
   const before = adviceEvidence(left), after = adviceEvidence(right);
-  const leftGraph = left.syntax?.instructionGraph, rightGraph = right.syntax?.instructionGraph;
   if (!ordered<AdviceFrame>((a, b) => sameFrame(a, b, state, comparisonPath(state, path, "instructionGraph.actions")))(before.actions, after.actions) ||
       !equivalent(leftGraph?.relations, rightGraph?.relations, (left, right) =>
         left.length === right.length && left.every((relation, index) => {
@@ -1327,8 +1330,7 @@ export function administrationDifference(
           return relation.kind === other.kind && relation.fromActionIndex === other.fromActionIndex &&
             relation.toActionIndex === other.toActionIndex &&
             equivalent(relation.condition, other.condition, (a, b) => sameInstructionCondition(a, b, state,
-              comparisonPath(state, path, "instructionGraph.condition"), wording.primaryLocale || leftGraph?.sourceLocale,
-              wording.otherLocale || rightGraph?.sourceLocale)) &&
+              comparisonPath(state, path, "instructionGraph.condition"), wording.primaryLocale, wording.otherLocale)) &&
             equivalent(relation.conditionTiming, other.conditionTiming, (a, b) => sameArgumentMeaning(a, b, state, comparisonPath(state, path, "instructionGraph.conditionTiming")));
         })))
     return differenceAt(state, comparisonPath(state, path, "instructionGraph"), leftGraph, rightGraph);
@@ -1414,15 +1416,11 @@ export function alignOpaqueWording(
  * translation, a confirmed pair or an agreed advice row, it stays unresolved. Different
  * translations for one locale leave it unresolved as well. */
 function opaqueWordingDifference(
-  left: CanonicalAdministration, right: CanonicalAdministration, path: string, supplied: WordingAgreement
+  left: CanonicalAdministration, right: CanonicalAdministration, path: string, wording: WordingAgreement
 ): DosageDifference | undefined {
-  const state = supplied.comparison;
-  const leftGraph = left.syntax?.instructionGraph, rightGraph = right.syntax?.instructionGraph;
-  const before = empty(leftGraph?.opaqueSpans), after = empty(rightGraph?.opaqueSpans);
+  const state = wording.comparison;
+  const before = empty(left.syntax?.instructionGraph?.opaqueSpans), after = empty(right.syntax?.instructionGraph?.opaqueSpans);
   if (!before.length && !after.length || state?.policy.narrative === "ignore") return undefined;
-  // Explicit locales take precedence over the languages retained with the graphs.
-  const wording = { ...supplied, primaryLocale: supplied.primaryLocale || leftGraph?.sourceLocale || "",
-    otherLocale: supplied.otherLocale || rightGraph?.sourceLocale || "" };
   let difference: DosageDifference | undefined;
   const reportAt = (slot: string): Parameters<typeof visitIncomingTranslations>[3] => (locale, value, previous, conflict) => {
     if (conflict) difference ??= differenceAt(state, `${slot}[${locale}]`, previous, value, "different-translation");

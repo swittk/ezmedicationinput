@@ -154,18 +154,34 @@ export interface PrimitiveWording {
  * not at all, only against wording already held for that language, or as a confirmed variant. */
 export type IdenticalWording = "skip" | "check" | "add";
 
+/** The wording a label shows for a locale. The original governs its own language, except
+ * for an exact translation into a more specific region; otherwise a translation is needed. */
+export function primitiveWordingFor({ value, element, locale }: PrimitiveWording, target: string): string | undefined {
+  const own = normalizeLocaleTag(getPrimitiveLanguage(element)) ?? locale, tag = normalizeLocaleTag(target);
+  if (value && own && tag && relatedLocales(own, tag))
+    return tag.length > own.length ? getPrimitiveTranslations(element)?.[tag] ?? value : value;
+  return getPrimitiveTranslation(element, target);
+}
+
 /** Visit each incoming language variant beside the wording already held for that exact
- * locale. Composition and comparison share this decision about conflicting translations. */
+ * locale, then report either side showing different wording for the other's language.
+ * Composition and comparison share this decision about conflicting translations. */
 export function visitIncomingTranslations(
   original: PrimitiveWording, incoming: PrimitiveWording, identical: IdenticalWording,
   visit: (locale: string, value: string, previous: string | undefined, conflict: boolean, annotation?: FhirR6Extension) => void
 ): void {
   const originalTag = normalizeLocaleTag(getPrimitiveLanguage(original.element)) ?? original.locale;
   const translations = { ...getPrimitiveTranslations(original.element) };
+  const conflicts = new Set<string>();
+  const report = (locale: string, value: string, previous: string | undefined, annotation?: FhirR6Extension) => {
+    const conflict = previous !== undefined && previous.trim() !== value.trim();
+    if (conflict) conflicts.add(locale);
+    visit(locale, value, previous, conflict, annotation);
+  };
   const add = (locale: string, value: string, annotation?: FhirR6Extension) => {
     const previous = (locale === originalTag ? original.value : undefined) ?? translations[locale];
     if (previous === undefined) translations[locale] = value;
-    visit(locale, value, previous, previous !== undefined && previous.trim() !== value.trim(), annotation);
+    report(locale, value, previous, annotation);
   };
   for (const annotation of incoming.element?.extension ?? []) {
     if (annotation.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
@@ -175,13 +191,14 @@ export function visitIncomingTranslations(
   if (!incoming.value || !incoming.locale) return;
   const incomingTag = normalizeLocaleTag(getPrimitiveLanguage(incoming.element)) ?? incoming.locale;
   if (incoming.value !== original.value || identical === "add" ||
-      identical === "check" && translations[incomingTag] !== undefined) return add(incomingTag, incoming.value);
-  if (identical !== "check" || !originalTag || relatedLocales(originalTag, incomingTag)) return;
-  // A label without an exact translation shows a related one, such as th for th-TH.
-  for (const [element, locale] of [[original.element, incomingTag], [incoming.element, originalTag]] as const) {
-    const shown = getPrimitiveTranslation(element, locale);
-    if (shown !== undefined) visit(locale, incoming.value, shown, shown.trim() !== incoming.value.trim());
-  }
+      identical === "check" && translations[incomingTag] !== undefined) add(incomingTag, incoming.value);
+  // Regional variants of one language may differ. For another language, a label without
+  // an exact translation shows a related one, such as th for th-TH.
+  if (identical === "skip" || !original.value || !originalTag || relatedLocales(originalTag, incomingTag)) return;
+  const theirs = conflicts.has(originalTag) ? undefined : primitiveWordingFor(incoming, originalTag);
+  if (theirs !== undefined) report(originalTag, theirs, original.value);
+  const ours = conflicts.has(incomingTag) ? undefined : primitiveWordingFor(original, incomingTag);
+  if (ours !== undefined) report(incomingTag, incoming.value, ours);
 }
 
 /** Whether one locale can supply wording for the other when no exact match exists. */

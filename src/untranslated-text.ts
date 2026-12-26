@@ -820,7 +820,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     const adviceLocale = graph && row.text && compatibleLocale(sourceLocale, locale) &&
       instructionSourceRange(graph, row.text) ? sourceLocale : undefined;
     if (!untranslatedWording(row, locale, "advice", selected?.i18n, adviceLocale)) continue;
-    if (graph?.actions.length && selected &&
+    if (graph && (graph.actions.length || graph.opaqueSpans?.length) && selected &&
       (graphOwnsAdviceWording ??= createInstructionGraphAdviceWordingChecker(graph, locale))(selected)) continue;
     // Only selected grammar/row-graph evidence licenses frames as whole wording.
     // A code's materialized stock template cannot erase an authored qualifier.

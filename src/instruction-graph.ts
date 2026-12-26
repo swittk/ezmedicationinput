@@ -30,7 +30,7 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { hasCustomLocaleDetector, inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { getPrimitiveTranslation } from "./fhir-translations";
+import { getPrimitiveTranslation, primitiveWordingFor } from "./fhir-translations";
 import { conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered, isCompleteMeasurementComparison } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
@@ -3822,7 +3822,7 @@ export function opaqueWordingElement(span: CanonicalSourceSpan) {
 
 /** Translation of one confirmed, intact source fragment. Never translate a substring by it. */
 function opaqueWordingTranslation(span: CanonicalSourceSpan, locale: string): string | undefined {
-  return getPrimitiveTranslation(opaqueWordingElement(span), locale)?.trim() || undefined;
+  return primitiveWordingFor({ value: span.text, element: opaqueWordingElement(span) }, locale)?.trim() || undefined;
 }
 
 /** Advice can consume part of a span. Only the intact span owns its translation. */

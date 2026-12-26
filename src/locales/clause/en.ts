@@ -1380,7 +1380,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   administrationTimingNote?: string): string {
   const adapterLocale = getInstructionActionLocaleAdapter(requestedLocale).locale;
   const locale = baseLanguageTag(requestedLocale) === baseLanguageTag(adapterLocale) ? requestedLocale : adapterLocale;
-  const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n
+  const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n ||
+      clause.instructionGraph?.opaqueSpans?.length
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : locale;
   const condition = clause.clinicalAdjuncts?.condition;
   const conditionLocale = condition
