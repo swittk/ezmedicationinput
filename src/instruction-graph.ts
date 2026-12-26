@@ -3830,10 +3830,20 @@ function opaqueFragments(graph: CanonicalInstructionGraph, span: CanonicalSource
   if (!ranges.length) return [span];
   const fragments: CanonicalSourceSpan[] = [];
   for (const range of uncoveredSourceRanges(span, ranges)) {
-    const part = trimOpaqueSpan(graph.sourceText, range.start, range.end);
-    if (part) fragments.push(part.start === span.start && part.end === span.end ? span : part);
+    const part = range.start === span.start && range.end === span.end ? span
+      : trimOpaqueSpan(graph.sourceText, range.start, range.end);
+    if (part) fragments.push(part);
   }
   return fragments;
+}
+
+/** The action rendered as the administration, or -1. A graph without retained ownership
+ * identifies it by the primary administration span. */
+function primaryInstructionActionIndex(graph: CanonicalInstructionGraph): number {
+  const primary = graph.primaryAdministrationSpan;
+  return graph.primaryOwnership ? graph.primaryOwnership.administrationActionIndex ?? -1
+    : primary ? graph.actions.findIndex(frame =>
+      frame.span.start <= primary.start && primary.end <= frame.span.end) : -1;
 }
 
 export function hasUntranslatedOpaqueWording(graph: CanonicalInstructionGraph,
@@ -3841,11 +3851,11 @@ export function hasUntranslatedOpaqueWording(graph: CanonicalInstructionGraph,
 ): boolean {
   if (!graph.opaqueSpans?.length) return false;
   const bindings = collectGraphInstructionOwnership(graph, instructions, [], graph.sourceText.toLowerCase(), locale);
-  const ranges: TextRange[] = [];
+  const ranges: TextRange[] = [], primaryAction = primaryInstructionActionIndex(graph);
   // A graph-owned row is not rendered itself, so its opaque text still is.
   for (const binding of bindings) if (binding.range &&
-      (!binding.graphOwnsWording || binding.actionIndices.some(index =>
-        index !== graph.primaryOwnership?.administrationActionIndex) && explicitAdviceWording(binding, locale)))
+      (!binding.graphOwnsWording || binding.actionIndices.some(index => index !== primaryAction) &&
+        explicitAdviceWording(binding, locale)))
     ranges.push(binding.range);
   return graph.opaqueSpans.some(span => !patientCovers(span.text) &&
     opaqueFragments(graph, span, ranges).some(part => !!part.text.trim() && !opaqueWordingTranslation(part, locale, graph.sourceLocale)));
@@ -5441,10 +5451,7 @@ function realizeInstructionGraphInternal(
     : options?.omitCanonicalAdministration
       ? primaryDoseAmountOwner(graph, options.omitCanonicalAdministration, options) : undefined;
   const amountOwner = doseOwner?.action;
-  const primaryAction = graph.primaryOwnership
-    ? graph.primaryOwnership.administrationActionIndex ?? -1
-    : primary ? graph.actions.findIndex(frame =>
-      frame.span.start <= primary.start && primary.end <= frame.span.end) : -1;
+  const primaryAction = primaryInstructionActionIndex(graph);
   const localeAdapter = getInstructionActionLocaleAdapter(locale);
   const targetLanguage = localeAdapter.locale;
   const sourceLocale = graph.sourceLocale ?? "en";

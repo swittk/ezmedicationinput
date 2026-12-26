@@ -154,13 +154,21 @@ export interface PrimitiveWording {
  * not at all, only against wording already held for that language, or as a confirmed variant. */
 export type IdenticalWording = "skip" | "check" | "add";
 
-/** The wording a label shows for a locale. The original owns its exact locale. A related locale
- * uses its own exact translation first, then the original. */
+/** The wording a label shows for a locale. The original owns its exact locale. Otherwise an
+ * exact translation comes first, then the original in a related locale, then a related
+ * translation. Different candidates of equal standing leave the wording unresolved. */
 export function primitiveWordingFor({ value, element, locale }: PrimitiveWording, target: string): string | undefined {
-  const own = normalizeLocaleTag(getPrimitiveLanguage(element)) ?? locale, tag = normalizeLocaleTag(target);
-  if (value && own && tag && relatedLocales(own, tag))
-    return tag === own ? value : getPrimitiveTranslations(element)?.[tag] ?? value;
-  return getPrimitiveTranslation(element, target);
+  const own = normalizeLocaleTag(getPrimitiveLanguage(element) ?? locale), tag = normalizeLocaleTag(target);
+  if (!tag) return undefined;
+  if (value && own === tag) return value;
+  const exact = new Set<string>(), related = new Set<string>();
+  for (const annotation of element?.extension ?? []) {
+    if (annotation.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
+    const { locale: variant, content } = getTranslationParts(annotation);
+    if (variant && content && relatedLocales(variant, tag)) (variant === tag ? exact : related).add(content);
+  }
+  const candidates = exact.size ? exact : value && own && relatedLocales(own, tag) ? new Set([value]) : related;
+  return candidates.size === 1 ? candidates.values().next().value : undefined;
 }
 
 /** Visit each incoming language variant beside the wording already held for that exact
