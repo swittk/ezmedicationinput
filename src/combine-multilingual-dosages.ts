@@ -16,10 +16,11 @@ import {
   INFUSION_CARRIER_MATERIAL_EXTENSION_URL, INFUSION_CARRIER_VOLUME_EXTENSION_URL
 } from "./fhir";
 import {
-  FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations,
+  FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveLanguage, getPrimitiveTranslations,
   getTranslationParts, withPrimitiveLanguage, withPrimitiveTranslation
 } from "./fhir-translations";
 import { parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import { opaqueWordingElement } from "./instruction-graph";
 import { normalizeLocaleTag } from "./localization";
 import { equalStructuredValues } from "./stable-structure";
 import type {
@@ -170,33 +171,21 @@ function composeConceptWording(a: FhirR6CodeableConcept, b: FhirR6CodeableConcep
     ...(wording.element ? { _text: wording.element } : {}) };
 }
 
-/** A translated course header cannot certify the free text on a particular dose.
- * Match only the spans of an already aligned pair of administrations. Keep
- * the original text and offsets, attaching confirmed wording to its primitive. */
+/** Attach the wording of spans already agreed by the clinical traversal, keeping
+ * the original text and offsets. Only a confirmed pair can certify identical
+ * text as its own translation; a translated course header never does. */
 function mergeOpaqueWording(left: CanonicalAdministration, right: CanonicalAdministration,
   path: string, before: Source, after: Source, paired: ReadonlySet<string>,
   conflicts: MultilingualDosageConflict[], extensions: FhirR6Extension[] | undefined) {
-  const spans = left.syntax?.instructionGraph?.opaqueSpans ?? [];
-  const others = right.syntax?.instructionGraph?.opaqueSpans ?? [];
+  const spans = left.syntax?.instructionGraph?.opaqueSpans;
+  if (!spans?.length) return extensions;
+  const others = right.syntax!.instructionGraph!.opaqueSpans!;
   const slot = path + ".instructionGraph.opaqueSpans";
-  const locales = { primaryLocale: before.locale, locale: after.locale };
-  if (spans.length !== others.length) {
-    conflicts.push({ ...locales, path: slot, primary: spans.map(s => s.text),
-      other: others.map(s => s.text), reason: "different-meaning" });
-    return extensions;
-  }
-  if (!spans.length) return extensions;
   const translations = spans.map((span, i) => {
     const other = others[i], key = slot + "[" + i + "]";
-    const a = span.sourceExtensions?.find(x => x.url === "text" && x.valueString === span.text)?._valueString;
-    const b = other.sourceExtensions?.find(x => x.url === "text" && x.valueString === other.text)?._valueString;
-    if (!paired.has(key) && getPrimitiveTranslation(a, after.locale) !== other.text &&
-        getPrimitiveTranslation(b, before.locale) !== span.text) {
-      conflicts.push({ ...locales, path: key, primary: span.text, other: other.text, reason: "unpaired-text" });
-      return;
-    }
-    return composeWording({ value: span.text, element: a, locale: before.locale },
-      { value: other.text, element: b, locale: after.locale }, key, conflicts, before.locale, after.locale, "string", true).element;
+    return composeWording({ value: span.text, element: opaqueWordingElement(span), locale: before.locale },
+      { value: other.text, element: opaqueWordingElement(other), locale: after.locale },
+      key, conflicts, before.locale, after.locale, "string", paired.has(key)).element;
   });
   if (conflicts.length) return extensions;
   let matched = 0;
@@ -215,7 +204,8 @@ function mergeOpaqueWording(left: CanonicalAdministration, right: CanonicalAdmin
         ? { ...x, _valueString: translations[index] } : x) };
     }) };
   });
-  if (matched !== spans.length) conflicts.push({ ...locales, path: slot, primary: spans.length, other: matched, reason: "input" });
+  if (matched !== spans.length) conflicts.push({ primaryLocale: before.locale, locale: after.locale,
+    path: slot, primary: spans.length, other: matched, reason: "input" });
   return result;
 }
 
@@ -312,7 +302,7 @@ function combinePair(before: Source, after: Source, current: CanonicalCourse, pa
 /**
  * Compose independently supplied versions of one dosage course. Locale keys
  * associate the authored SIGs. Use pairedText to also associate independently
- * supplied opaque advice or PRN wording at explicitly aligned native positions.
+ * supplied opaque advice, PRN or unparsed wording at explicitly aligned native positions.
  */
 export function combineMultilingualDosages(
   inputs: Readonly<Record<string, MultilingualDosageInput>>,

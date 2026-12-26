@@ -51,9 +51,9 @@ import {
 } from "../timing-summary";
 import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
 import { inferMedicationLocale } from "../locale-detection";
-import { compoundWordingTranslation, measurementConditionWordingCovered, retainedCompoundWording } from "../instruction-graph";
+import { compoundWordingTranslation, measurementConditionWordingCovered, opaqueWordingElement, retainedCompoundWording } from "../instruction-graph";
 import type {
-  AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, FhirCodeableConcept, FhirCoding, MedicationCondition
+  AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, CanonicalSourceSpan, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { convertQuantityValue, getQuantityComparisonUnit, sameConvertedQuantityValue } from "../utils/units";
@@ -1358,6 +1358,26 @@ export function administrationDifference(
     if (adviceUsesStockWording(a) && adviceUsesStockWording(b)) continue;
     if (!wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
       return differenceAt(state, rowPath, a.text, b.text, "unpaired-text");
+  }
+  return opaqueWordingDifference(leftGraph?.opaqueSpans, rightGraph?.opaqueSpans,
+    comparisonPath(state, path, "instructionGraph.opaqueSpans"), wording);
+}
+
+/** Unparsed wording has no typed meaning to compare. Without the same text, a
+ * translation or a confirmed pair, its correspondence stays unresolved. */
+function opaqueWordingDifference(
+  left: readonly CanonicalSourceSpan[] | undefined, right: readonly CanonicalSourceSpan[] | undefined,
+  path: string, wording: WordingAgreement
+): DosageDifference | undefined {
+  const state = wording.comparison;
+  if (!left?.length && !right?.length || state?.policy.narrative === "ignore") return undefined;
+  const before = empty(left), after = empty(right);
+  if (before.length !== after.length)
+    return differenceAt(state, path, before.map(span => span.text), after.map(span => span.text), "unpaired-text");
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i], b = after[i], slot = comparisonPath(state, path, undefined, i);
+    if (!wordingAgrees(a.text, b.text, slot, wording, opaqueWordingElement(a), opaqueWordingElement(b)))
+      return differenceAt(state, slot, a.text, b.text, "unpaired-text");
   }
   return undefined;
 }

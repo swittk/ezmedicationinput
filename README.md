@@ -197,7 +197,9 @@ Structured facts are compared independently of that wording. To associate opaque
 supplemental instructions or PRN wording, pass their conflict paths in `pairedText`, for example
 `["stages[0].administrations[0].additionalInstructions[0]"]`. Only use paths for
 wording you have confirmed conveys the same instruction. Both slots must have
-wording and their structured context must agree.
+wording and their structured context must agree. Wording the parser retained
+without interpreting is paired the same way, for example
+`["stages[0].administrations[0].instructionGraph.opaqueSpans[0]"]`.
 
 Original wording and embedded translations travel on the relevant primitive
 companions, such as `_renderedInstruction`, `additionalInstruction[]._text`, or

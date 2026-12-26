@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  calculateTotalUnits, combineMultilingualDosages, hasUntranslatedText, FhirPeriodUnit, formatSig, fromFhir,
+  areDosagesEquivalent, calculateTotalUnits, combineMultilingualDosages, compareDosages, hasUntranslatedText, FhirPeriodUnit, formatSig, fromFhir,
   getPrimitiveLanguage, getPrimitiveTranslation, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages,
   withPrimitiveLanguage, withPrimitiveTranslation
 } from "../src";
@@ -570,5 +570,52 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
         { pairedText: [path] });
       expect(result.ok).toBe(false);
     }
+  });
+  it("uses the composer's wording agreement in clinical comparison", () => {
+    const { "th-TH": thai, "en-US": blue } = inputs();
+    const red = parseSig("1 tab po q4h use the red cup", { locale: "en-US" });
+    const locales = { primaryLocale: "en-US", otherLocale: "th-TH" };
+    expect(compareDosages(blue, inputs()["en-US"]).status).toBe("equivalent");
+    for (const other of [red, thai]) {
+      expect(compareDosages(blue, other)).toMatchObject({
+        status: "indeterminate", differences: [{ path, reason: "unpaired-text" }]
+      });
+      expect(areDosagesEquivalent(blue, other)).toBe(false);
+    }
+    expect(compareDosages(blue, thai, { ...locales, pairedText: [path] }).status).toBe("equivalent");
+    expect(compareDosages(blue, red, { mode: "custom", policy: { narrative: "ignore" } }).status).toBe("equivalent");
+    expect(compareDosages(blue, parseSig("2 tab po q4h use the red cup", { locale: "en-US" })).status).toBe("different");
+    const { fhir } = success(combineMultilingualDosages(inputs(), { primaryLocale: "en-US", pairedText: [path] }));
+    expect(compareDosages(fhir, thai, locales).status).toBe("equivalent");
+  });
+  it("does not certify unconfirmed identical wording as a translation", () => {
+    const pair = { "en-US": inputs()["en-US"], "th-TH": parseSig("1 tab po q4h use the blue cup", { locale: "th-TH" }) };
+    expect(hasUntranslatedText(success(combineMultilingualDosages(pair)).fhir, "th-TH")).toBe(true);
+    expect(hasUntranslatedText(success(combineMultilingualDosages(pair, { pairedText: [path] })).fhir, "th-TH")).toBe(false);
+  });
+  it.each(["R5", "R6"])("audits opaque wording repeated by an untranslated %s advice row", format => {
+    const english = parseSig("1 tab po q4h use the blue cup. Do not drive", { locale: "en-US" });
+    // The rest of this label is localized; only the repeated phrase is not.
+    const { fhir, fhirNext } = success(combineMultilingualDosages({
+      "en-US": english, "th-TH": parseSig("1 tab po q4h ใช้แก้วสีฟ้า. ห้ามขับรถ", { locale: "th-TH" })
+    }, { pairedText: [path] }));
+    const saved = JSON.parse(JSON.stringify(format === "R5" ? fhir : fhirNext));
+    const row = format === "R5" ? saved[0] : saved.step[0].component[0];
+    const graph = row.extension.find((item: { url: string }) => item.url.endsWith(":medication-instruction-graph"));
+    const text = graph.extension.find((item: { url: string }) => item.url === "opaque")
+      .extension.find((item: { url: string }) => item.url === "text");
+    const label = () => formatSig(format === "R5" ? row : saved, "long", { locale: "th-TH" });
+    const translation = text._valueString;
+    row.additionalInstruction.push({ text: "blue cup" });
+    expect(label()).not.toContain("blue cup");
+    expect(hasUntranslatedText(saved, "th-TH")).toBe(false);
+    delete text._valueString;
+    const missing = JSON.parse(JSON.stringify(saved));
+    expect(formatSig(format === "R5" ? missing[0] : missing, "long", { locale: "th-TH" })).toContain("blue cup");
+    expect(hasUntranslatedText(missing, "th-TH")).toBe(true);
+    const translated = JSON.parse(JSON.stringify(saved));
+    (format === "R5" ? translated[0] : translated.step[0].component[0]).additionalInstruction.at(-1)._text = translation;
+    expect(formatSig(format === "R5" ? translated[0] : translated, "long", { locale: "th-TH" })).not.toContain("blue cup");
+    expect(hasUntranslatedText(translated, "th-TH")).toBe(false);
   });
 });
