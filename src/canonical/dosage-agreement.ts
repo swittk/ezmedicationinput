@@ -1380,12 +1380,12 @@ export function administrationDifference(
       adviceFrames(left.syntax?.additionalInstructions?.[index], a),
       adviceFrames(right.syntax?.additionalInstructions?.[otherIndex], b)))
       return differenceAt(state, rowPath, a, b);
+    agreedRows.push([a.text, b.text]);
     if (adviceUsesStockWording(a) && adviceUsesStockWording(b)) continue;
     const conflict = translationDifference(a.text, b.text, rowPath, wording, a._text, b._text);
     if (conflict) return conflict;
     if (!wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
       return differenceAt(state, rowPath, a.text, b.text, "unpaired-text");
-    agreedRows.push([a.text, b.text]);
   }
   return opaqueWordingDifference(leftGraph, rightGraph, agreedRows,
     comparisonPath(state, path, "instructionGraph.opaqueSpans"), wording, opaque);

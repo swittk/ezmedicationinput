@@ -3,7 +3,7 @@ import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, boundaryEventWording, codedEventDescription, sourceOnlyAdministrationText, courseTimeUnitWording, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
-import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
+import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, methodTextWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, selectedInstructionTranslation, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, measurementComparisonSuffix, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -830,8 +830,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   }
 
   if (graph) {
-    if (!compatibleLocale(sourceLocale, locale) &&
-        hasUntranslatedOpaqueWording(graph, syntax?.additionalInstructions ?? [], locale, patientCovers)) return true;
+    if (graph.opaqueSpans?.length && !compatibleLocale(sourceLocale, locale) &&
+        hasUntranslatedOpaqueWording(clauseForAdministration(a), locale, patientCovers)) return true;
     for (let index = 0; index < graph.actions.length; index++) {
       const frame = graph.actions[index];
       if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale, graph, index)) return true;

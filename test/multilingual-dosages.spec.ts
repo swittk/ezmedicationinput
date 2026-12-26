@@ -908,6 +908,30 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
       expect(hasUntranslatedText([data], "th")).toBe(true);
     }
   });
+  it("credits translated advice only when the label prints it", () => {
+    const text = "Do not drive; use the blue cup";
+    const graph = buildInstructionGraphExtension({ sourceText: text, sourceLocale: "en", actions: parseInstructionActions("Do not drive"),
+      opaqueSpans: [{ start: 14, end: text.length, text: text.slice(14) }] })!;
+    const drive = { text: "Do not drive", _text: withPrimitiveTranslation(undefined, "th", "ห้ามขับรถ") };
+    const whole = { text, _text: withPrimitiveTranslation(undefined, "th", "ห้ามขับรถ ใช้แก้วสีฟ้า") };
+    // The first row owns the action. A longer row after it is not printed, so the cup stays English.
+    for (const [additionalInstruction, missing] of [[[drive, whole], true], [[drive], true], [[whole, drive], false], [[whole], false]] as const) {
+      const row = { ...tablet(), extension: [graph], additionalInstruction: [...additionalInstruction] };
+      expect(formatSig(row, "long", { locale: "th" }).includes("blue cup")).toBe(missing);
+      expect(hasUntranslatedText([row], "th")).toBe(missing);
+    }
+  });
+  it("settles an unparsed fragment inside agreed stock advice", () => {
+    const coding = [{ system: SNOMED, code: "419822006" }];
+    const en = fragments("en", [["Avoid alcoholic drinks"]], [{ coding, text: "Avoid alcoholic drinks" }]);
+    const th = [{ ...tablet(), additionalInstruction: [{ coding, text: "หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์" }] }];
+    expect(compareDosages(en, th, { ...wordingOnly, primaryLocale: "en", otherLocale: "th" })).toEqual({ status: "equivalent", differences: [] });
+    expect(compareDosages(th, en, { ...wordingOnly, primaryLocale: "th", otherLocale: "en" })).toEqual({ status: "equivalent", differences: [] });
+    success(combineMultilingualDosages({ en, th }));
+    // A fragment outside that advice is still unresolved.
+    const extra = fragments("en", [["Avoid alcoholic drinks"], ["blue cup"]], [{ coding, text: "Avoid alcoholic drinks" }]);
+    expect(combineMultilingualDosages({ en: extra, th })).toMatchObject({ ok: false, conflicts: [{ reason: "unpaired-text" }] });
+  });
   it("keeps the translation of an intact fragment beside unrelated translated advice", () => {
     const parts = ["Keep upright. ", "Use the blue cup."], sourceText = parts.join("");
     const graph = buildInstructionGraphExtension({ sourceText, sourceLocale: "en", actions: [],

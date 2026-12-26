@@ -138,7 +138,7 @@ import {
   amountSharesMeasuredAccompaniment, argumentContainsAmountOccurrence,
   inheritedFrameTimeRelation,
   timeArgumentCoversSingleScheduledEvent,
-  primaryDoseAmountOwner,
+  instructionGraphRichPrimaryAction, primaryDoseAmountOwner,
   type PrimaryDoseAmountOwner,
   frameWithCanonicalPrimaryContext,
   primaryAmountConflicts,
@@ -3837,28 +3837,15 @@ function opaqueFragments(graph: CanonicalInstructionGraph, span: CanonicalSource
   return fragments;
 }
 
-/** The action rendered as the administration, or -1. A graph without retained ownership
- * identifies it by the primary administration span. */
-function primaryInstructionActionIndex(graph: CanonicalInstructionGraph): number {
-  const primary = graph.primaryAdministrationSpan;
-  return graph.primaryOwnership ? graph.primaryOwnership.administrationActionIndex ?? -1
-    : primary ? graph.actions.findIndex(frame =>
-      frame.span.start <= primary.start && primary.end <= frame.span.end) : -1;
-}
-
-export function hasUntranslatedOpaqueWording(graph: CanonicalInstructionGraph,
-  instructions: readonly CanonicalAdditionalInstructionExpr[], locale: string, patientCovers: (text: string) => boolean
+/** Whether a label still prints unparsed text in its source language. The formatter's own
+ * walk decides which advice wording replaces it. */
+export function hasUntranslatedOpaqueWording(clause: CanonicalSigClause, locale: string,
+  patientCovers: (text: string) => boolean
 ): boolean {
-  if (!graph.opaqueSpans?.length) return false;
-  const bindings = collectGraphInstructionOwnership(graph, instructions, [], graph.sourceText.toLowerCase(), locale);
-  const ranges: TextRange[] = [], primaryAction = primaryInstructionActionIndex(graph);
-  // A graph-owned row is not rendered itself, so its opaque text still is.
-  for (const binding of bindings) if (binding.range &&
-      (!binding.graphOwnsWording || binding.actionIndices.some(index => index !== primaryAction) &&
-        explicitAdviceWording(binding, locale)))
-    ranges.push(binding.range);
-  return graph.opaqueSpans.some(span => !patientCovers(span.text) &&
-    opaqueFragments(graph, span, ranges).some(part => !!part.text.trim() && !opaqueWordingTranslation(part, locale, graph.sourceLocale)));
+  const { sourceOpaque } = realizeClauseInstructions(clause, locale, {
+    includeWarnings: true, omitCanonicalAdministration: clause, omitRenderedAction: instructionGraphRichPrimaryAction(clause)
+  }, row => localizedValue(row.i18n, locale) ?? row.text ?? row.coding?.display ?? row.coding?.code);
+  return !!sourceOpaque?.some(span => !patientCovers(span.text));
 }
 
 /** A translation belongs to the complete current parent text. A stale
@@ -5165,6 +5152,8 @@ interface ClauseInstructionRealization {
   preAdministrationSeparator?: string;
   postFlowsFromAdministration?: boolean;
   postAdministrationSeparator?: string;
+  /** Unparsed spans with wording emitted in the source language. */
+  sourceOpaque?: CanonicalSourceSpan[];
 }
 interface ClauseInstructionContext {
   clause: CanonicalSigClause;
@@ -5345,11 +5334,6 @@ function completeDirectGuard(
   return true;
 }
 
-/** A supplied translation keeps its own row even when the graph owns the source wording. */
-function explicitAdviceWording(binding: InstructionAdviceBinding, locale: string): string | undefined {
-  return binding.derivedQualifier ? undefined : localizedValue(binding.instruction.i18n, locale);
-}
-
 function boundInstructionText(
   graph: CanonicalInstructionGraph, frame: AdviceFrame, locale: string, binding: InstructionAdviceBinding,
   preview: ClauseInstructionContext, options: Parameters<typeof realizeInstructionGraph>[2],
@@ -5358,8 +5342,8 @@ function boundInstructionText(
 ): string | undefined {
   if (binding === preview.unrenderedBinding) return undefined;
   let graphOwnsWording = binding.graphOwnsWording || composedWithCoveredPrimary || rowAlreadyEmitted;
-  let explicitWording = !composedWithCoveredPrimary && !rowAlreadyEmitted
-    ? explicitAdviceWording(binding, locale) : undefined;
+  let explicitWording = !binding.derivedQualifier && !composedWithCoveredPrimary && !rowAlreadyEmitted
+    ? localizedValue(binding.instruction.i18n, locale) : undefined;
   // Generated stock labels remain exported but do not freeze a registered
   // wording provider or repeat an external relation owned by this graph.
   // A different authored translation keeps its priority.
@@ -5451,7 +5435,10 @@ function realizeInstructionGraphInternal(
     : options?.omitCanonicalAdministration
       ? primaryDoseAmountOwner(graph, options.omitCanonicalAdministration, options) : undefined;
   const amountOwner = doseOwner?.action;
-  const primaryAction = primaryInstructionActionIndex(graph);
+  const primaryAction = graph.primaryOwnership
+    ? graph.primaryOwnership.administrationActionIndex ?? -1
+    : primary ? graph.actions.findIndex(frame =>
+      frame.span.start <= primary.start && primary.end <= frame.span.end) : -1;
   const localeAdapter = getInstructionActionLocaleAdapter(locale);
   const targetLanguage = localeAdapter.locale;
   const sourceLocale = graph.sourceLocale ?? "en";
@@ -5959,8 +5946,10 @@ function realizeInstructionGraphInternal(
     for (const opaque of graph.opaqueSpans ?? []) {
       if (!inRequestedPosition(opaque.start, opaque.end)) continue;
       for (const fragment of opaqueFragments(graph, opaque, directRanges ?? [])) {
-        const text = opaqueWordingTranslation(fragment, locale, graph.sourceLocale) ?? fragment.text.trim();
+        const translation = opaqueWordingTranslation(fragment, locale, graph.sourceLocale);
+        const text = translation ?? fragment.text.trim();
         if (!text) continue;
+        if (translation === undefined && preview) (preview.result.sourceOpaque ??= []).push(opaque);
         coveredRanges?.push(fragment);
         nodes.push({ start: fragment.start, end: fragment.end, text, understood: false });
       }
