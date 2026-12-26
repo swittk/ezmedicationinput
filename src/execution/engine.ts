@@ -11275,25 +11275,28 @@ function calculateTotalUnitsSingle(
     count = 0;
   } else if (rangePlan && !countOnlyRange) {
     const historyOrigin = admissionStart ?? countFrom;
-    const concrete = measureRangedSchedule(maximalTiming.frequencyMaximum ? concreteSupplyCadence(dosage) : dosage,
-      options, countFrom, endDay, baseTime, historyOrigin, timeZone, lifetimeMaximum);
+    const canTryUpper = Boolean(maximalTiming.maximumRecurrence && dosage.schedule?.recurrence);
+    const concreteShortfall: SupplyShortfall | undefined = canTryUpper ? {} : undefined;
+    const concrete = optionalUpperPlan(() => measureRangedSchedule(maximalTiming.frequencyMaximum ? concreteSupplyCadence(dosage) : dosage,
+      options, countFrom, endDay, baseTime, historyOrigin, timeZone, lifetimeMaximum), concreteShortfall);
     let selected = concrete;
     const rangeFiniteCap = dosage.schedule?.recurrence ? repeatOccurrenceCap(dosage.schedule.recurrence) : undefined;
     const rangeUsedCount = options.priorCount !== undefined
       ? Math.floor(options.priorCount)
       : recordedUseInWindow(options.priorDoseTimes, effectiveOrderedAt ?? boundsStart, countFrom)?.count ?? 0;
-    const rangeAllowanceExhausted =
+    const rangeAllowanceExhausted = concrete !== undefined && (
       (rangeFiniteCap !== undefined && concrete.count + rangeUsedCount >= rangeFiniteCap) ||
-      (lifetimeMaximum !== undefined && concrete.quantity >= lifetimeMaximum - 1e-9);
-    if (!rangeAllowanceExhausted && maximalTiming.maximumRecurrence && dosage.schedule?.recurrence) {
+      (lifetimeMaximum !== undefined && concrete.quantity >= lifetimeMaximum - 1e-9));
+    if (!rangeAllowanceExhausted && canTryUpper) {
       const maximum: CanonicalAdministration = { ...dosage, schedule: {
-        ...dosage.schedule, code: undefined,
+        ...dosage.schedule!, code: undefined,
         recurrence: maximumSupplyOpportunities(maximalTiming.maximumRecurrence!, maximalTiming.frequencyMaximum),
       } };
       const upper = optionalUpperPlan(() => measureRangedSchedule(maximum, options, countFrom, endDay, baseTime,
-        historyOrigin, timeZone, lifetimeMaximum), (options as PhaseCountOptions).shortfall);
-      if (upper && upper.quantity > concrete.quantity) selected = upper;
+        historyOrigin, timeZone, lifetimeMaximum), concrete ? (options as PhaseCountOptions).shortfall : undefined);
+      if (upper && (!selected || upper.quantity > selected.quantity)) selected = upper;
     }
+    if (!selected) throw concreteShortfall!.rounds!;
     count = selected.count;
     measuredRangeQuantity = selected.quantity;
     selectedTimes = selected.times;
@@ -11848,12 +11851,15 @@ function maximumChronologicalTimedCourseUnits(
   const authoredMembers = independent ? new Map<string, SupplyEntry>() : undefined;
   const authoredLimits = roundingLimits ? new Map(roundingLimits) : undefined;
   const authoredOptions = authoredLimits ? { ...options, roundingLimits: authoredLimits } : options;
-  const concreteEntry = calculateChronologicalCourseUnits(authored.course, authored.originalOf,
-    authoredOptions, zone, queryStart, queryEnd, anchor, authoredUsage, authoredMembers);
-  const selected = upperEntry ? largerSupplyPlan(upperEntry, concreteEntry, options.context) : concreteEntry;
+  const concreteShortfall: SupplyShortfall | undefined = upperEntry ? {} : undefined;
+  const concreteEntry = optionalUpperPlan(() => calculateChronologicalCourseUnits(authored.course, authored.originalOf,
+    authoredOptions, zone, queryStart, queryEnd, anchor, authoredUsage, authoredMembers), concreteShortfall);
+  const selected = upperEntry && concreteEntry
+    ? largerSupplyPlan(upperEntry, concreteEntry, options.context)
+    : (concreteEntry ?? upperEntry)!;
   if (selected === upperEntry) mergeShortfall(callerShortfall, upperShortfall);
   else if (callerShortfall && !upperEntry && upperShortfall?.rounds &&
-      !attainedChronologicalSupplyBound(authored.course, concreteEntry.total, options, queryStart, queryEnd)) {
+      !attainedChronologicalSupplyBound(authored.course, selected.total, options, queryStart, queryEnd)) {
     callerShortfall.rounds ??= upperShortfall.rounds;
   }
   const selectedLimits = selected === concreteEntry ? authoredLimits : upperLimits;
@@ -11883,7 +11889,7 @@ function maximumChronologicalTimedCourseUnits(
       }
     }
   }
-  if (upperMembers?.size && authoredMembers) {
+  if (upperMembers?.size && authoredMembers && concreteEntry) {
     const independentLimits = roundingLimits ? new Map(roundingLimits) : undefined;
     const entries: SupplyEntry[] = [];
     for (const [key, upperTotal] of upperMembers) {
