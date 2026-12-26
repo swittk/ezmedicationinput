@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  calculateTotalUnits, combineMultilingualDosages, FhirPeriodUnit, formatSig, fromFhir,
+  calculateTotalUnits, combineMultilingualDosages, hasUntranslatedText, FhirPeriodUnit, formatSig, fromFhir,
   getPrimitiveLanguage, getPrimitiveTranslation, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages,
   withPrimitiveLanguage, withPrimitiveTranslation
 } from "../src";
@@ -525,5 +525,40 @@ describe("FHIR primitive wording", () => {
     expect(getPrimitiveTranslation(cleared, "en-US")).toBe("Use the cup");
     expect(getPrimitiveTranslation(cleared, "th-TH")).toBe("ใช้แก้วสีฟ้า");
     expect(formatSig(tablet(), "long", { locale: "en-US" })).toBe("Take 1 tablet orally twice daily.");
+  });
+});
+
+describe("confirmed wording on an otherwise unparsed instruction fragment", () => {
+  const inputs = () => ({
+    "th-TH": parseSig("1 tab po q4h ใช้แก้วสีฟ้า", { locale: "th-TH" }),
+    "en-US": parseSig("1 tab po q4h use the blue cup", { locale: "en-US" })
+  });
+  const path = "stages[0].administrations[0].instructionGraph.opaqueSpans[0]";
+  it.each(["th-TH", "en-US"])("preserves the confirmed fragment with %s primary", primaryLocale => {
+    const pair = inputs();
+    expect(combineMultilingualDosages(pair, { primaryLocale })).toMatchObject({
+      ok: false, conflicts: [{ path, reason: "unpaired-text" }]
+    });
+    const result = success(combineMultilingualDosages(pair, { primaryLocale, pairedText: [path] }));
+    for (const data of [result.fhir, result.fhirNext]) {
+      const saved = JSON.parse(JSON.stringify(data));
+      expect(hasUntranslatedText(saved, "en-US")).toBe(false);
+      expect(hasUntranslatedText(saved, "th-TH")).toBe(false);
+      expect(hasUntranslatedText(saved, "fr")).toBe(true);
+      const row = Array.isArray(saved) ? saved[0] : saved;
+      const en = formatSig(row, "long", { locale: "en" }), th = formatSig(row, "long", { locale: "th" });
+      expect(en).toMatch(/blue cup/i);
+      expect(en).not.toContain("แก้วสีฟ้า");
+      expect(th).toContain("แก้วสีฟ้า");
+      expect(th).not.toMatch(/blue cup/i);
+    }
+    expect(combineMultilingualDosages(pair, { primaryLocale }).ok).toBe(false);
+  });
+  it("cannot pair away a missing fragment or a dose mismatch", () => {
+    for (const text of ["1 tab po q4h", "2 tab po q4h use the blue cup"]) {
+      const result = combineMultilingualDosages({ ...inputs(), "en-US": parseSig(text, { locale: "en-US" }) },
+        { pairedText: [path] });
+      expect(result.ok).toBe(false);
+    }
   });
 });

@@ -3815,6 +3815,12 @@ export function conditionGuardCoverage(
   return { wording, aspects };
 }
 
+/** Translation of one confirmed, intact source fragment. Never translate a substring by it. */
+export function opaqueWordingTranslation(span: CanonicalSourceSpan, locale: string): string | undefined {
+  const field = span.sourceExtensions?.find(item => item.url === "text" && item.valueString === span.text);
+  return getPrimitiveTranslation(field?._valueString, locale)?.trim() || undefined;
+}
+
 /** A translation belongs to the complete current parent text. A stale
  * retained primitive cannot authorize a changed clinical restriction. */
 export function compoundWordingTranslation(
@@ -5911,7 +5917,7 @@ function realizeInstructionGraphInternal(
     for (const opaque of graph.opaqueSpans ?? []) {
       if (!inRequestedPosition(opaque.start, opaque.end)) continue;
       if (!directRanges?.length) {
-        const text = opaque.text.trim();
+        const text = opaqueWordingTranslation(opaque, locale) ?? opaque.text.trim();
         if (text) {
           coveredRanges?.push(opaque);
           nodes.push({ start: opaque.start, end: opaque.end, text, understood: false });
@@ -5922,7 +5928,8 @@ function realizeInstructionGraphInternal(
         const fragment = trimOpaqueSpan(graph.sourceText, range.start, range.end);
         if (fragment) {
           coveredRanges?.push(fragment);
-          nodes.push({ start: fragment.start, end: fragment.end, text: fragment.text, understood: false });
+          nodes.push({ start: fragment.start, end: fragment.end, text: fragment.start === opaque.start && fragment.end === opaque.end
+            ? opaqueWordingTranslation(opaque, locale) ?? fragment.text : fragment.text, understood: false });
         }
       }
     }

@@ -16,10 +16,10 @@ import {
   INFUSION_CARRIER_MATERIAL_EXTENSION_URL, INFUSION_CARRIER_VOLUME_EXTENSION_URL
 } from "./fhir";
 import {
-  FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveLanguage, getPrimitiveTranslations,
+  FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations,
   getTranslationParts, withPrimitiveLanguage, withPrimitiveTranslation
 } from "./fhir-translations";
-import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import { parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { normalizeLocaleTag } from "./localization";
 import { equalStructuredValues } from "./stable-structure";
 import type {
@@ -108,7 +108,7 @@ function markdownTranslation(annotation: FhirR6Extension): FhirR6Extension {
 
 function composeWording(
   primary: Wording, other: Wording, path: string, conflicts: MultilingualDosageConflict[],
-  primaryLocale: string, otherLocale: string, type: "string" | "markdown" = "string"
+  primaryLocale: string, otherLocale: string, type: "string" | "markdown" = "string", retainIdentical = false
 ): Wording {
   const original = primary.value === undefined ? other : primary;
   const incoming = original === primary ? other : primary;
@@ -152,7 +152,7 @@ function composeWording(
     const { locale, content } = getTranslationParts(annotation);
     if (locale && content) addVariant(locale, content, annotation);
   }
-  if (incoming.value && incoming.locale && incoming.value !== original.value)
+  if (incoming.value && incoming.locale && (retainIdentical || incoming.value !== original.value))
     addVariant(normalizeLocaleTag(getPrimitiveLanguage(incoming.element)) ?? incoming.locale, incoming.value);
   if (originalTag && original.value && (original !== primary ||
       element?.extension?.some(item => item.url === FHIR_TRANSLATION_EXTENSION_URL)))
@@ -170,11 +170,63 @@ function composeConceptWording(a: FhirR6CodeableConcept, b: FhirR6CodeableConcep
     ...(wording.element ? { _text: wording.element } : {}) };
 }
 
+/** A translated course header cannot certify the free text on a particular dose.
+ * Match only the spans of an already aligned pair of administrations. Keep
+ * the original text and offsets, attaching confirmed wording to its primitive. */
+function mergeOpaqueWording(left: CanonicalAdministration, right: CanonicalAdministration,
+  path: string, before: Source, after: Source, paired: ReadonlySet<string>,
+  conflicts: MultilingualDosageConflict[], extensions: FhirR6Extension[] | undefined) {
+  const spans = left.syntax?.instructionGraph?.opaqueSpans ?? [];
+  const others = right.syntax?.instructionGraph?.opaqueSpans ?? [];
+  const slot = path + ".instructionGraph.opaqueSpans";
+  const locales = { primaryLocale: before.locale, locale: after.locale };
+  if (spans.length !== others.length) {
+    conflicts.push({ ...locales, path: slot, primary: spans.map(s => s.text),
+      other: others.map(s => s.text), reason: "different-meaning" });
+    return extensions;
+  }
+  if (!spans.length) return extensions;
+  const translations = spans.map((span, i) => {
+    const other = others[i], key = slot + "[" + i + "]";
+    const a = span.sourceExtensions?.find(x => x.url === "text" && x.valueString === span.text)?._valueString;
+    const b = other.sourceExtensions?.find(x => x.url === "text" && x.valueString === other.text)?._valueString;
+    if (!paired.has(key) && getPrimitiveTranslation(a, after.locale) !== other.text &&
+        getPrimitiveTranslation(b, before.locale) !== span.text) {
+      conflicts.push({ ...locales, path: key, primary: span.text, other: other.text, reason: "unpaired-text" });
+      return;
+    }
+    return composeWording({ value: span.text, element: a, locale: before.locale },
+      { value: other.text, element: b, locale: after.locale }, key, conflicts, before.locale, after.locale, "string", true).element;
+  });
+  if (conflicts.length) return extensions;
+  let matched = 0;
+  const result = extensions?.map(graph => {
+    if (graph.url !== MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) return graph;
+    return { ...graph, extension: graph.extension?.map(field => {
+      if (field.url !== "opaque") return field;
+      const parts = field.extension;
+      const index = spans.findIndex(span =>
+        span.start === parts?.find(x => x.url === "start")?.valueInteger &&
+        span.end === parts?.find(x => x.url === "end")?.valueInteger &&
+        span.text === parts?.find(x => x.url === "text")?.valueString);
+      if (index < 0) return field;
+      matched++;
+      return { ...field, extension: parts?.map(x => x.url === "text" && x.valueString === spans[index].text
+        ? { ...x, _valueString: translations[index] } : x) };
+    }) };
+  });
+  if (matched !== spans.length) conflicts.push({ ...locales, path: slot, primary: spans.length, other: matched, reason: "input" });
+  return result;
+}
+
 function mergeMember(original: CanonicalAdministration, left: CanonicalAdministration, right: CanonicalAdministration, path: string,
-  before: Source, after: Source, conflicts: MultilingualDosageConflict[]): CanonicalAdministration {
+  before: Source, after: Source, conflicts: MultilingualDosageConflict[], paired: ReadonlySet<string>): CanonicalAdministration {
   const raw = left.provenance?.data as FhirR6Dosage | undefined;
   const other = right.provenance?.data as FhirR6Dosage | undefined;
-  const extension = addExtensions(raw?.extension, other?.extension, sourceOwnedExtensions);
+  const base = addExtensions(raw?.extension, other?.extension, sourceOwnedExtensions);
+  const extension = mergeOpaqueWording(left, right, path, before, after, paired, conflicts, base);
+  const syntax = extension !== base && left.syntax ? { ...left.syntax,
+    instructionGraph: parseInstructionGraphExtension(extension) } : left.syntax;
   const text = composeWording({ value: left.text, element: raw?._text, locale: before.parsed ? undefined : before.locale },
     { value: right.text, element: other?._text, locale: after.parsed ? undefined : after.locale },
     path + ".text", conflicts, before.locale, after.locale);
@@ -205,7 +257,7 @@ function mergeMember(original: CanonicalAdministration, left: CanonicalAdministr
   });
   const timing = left.schedule;
   const schedule = timing && { ...timing, provenance: mergeAnnotations(timing.provenance ?? {}, right.schedule?.provenance) };
-  return { ...left, text: text.value, patientInstruction: patient.value, additionalInstructions,
+  return { ...left, syntax, text: text.value, patientInstruction: patient.value, additionalInstructions,
     amounts, schedule, route: mergeAnnotations(left.route, right.route), target: mergeAnnotations(left.target, right.target),
     method: mergeAnnotations(left.method, right.method) ?? right.method,
     provenance: { ...left.provenance, format: left.provenance?.format ?? "r6", data } };
@@ -228,7 +280,7 @@ function combinePair(before: Source, after: Source, current: CanonicalCourse, pa
     const step = current.stages[i], administrations = [];
     for (let j = 0; j < left.stages[i].administrations.length; j++) {
       const pair = agreement.pairs[pairIndex++];
-      administrations.push(mergeMember(pair.left, step.administrations[j], pair.right, pair.path, before, after, conflicts));
+      administrations.push(mergeMember(pair.left, step.administrations[j], pair.right, pair.path, before, after, conflicts, pairedText));
     }
     stages.push({ ...step, administrations, provenance: mergeAnnotations(step.provenance ?? {}, right.stages[i].provenance) });
   }
