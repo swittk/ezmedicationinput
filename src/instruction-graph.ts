@@ -30,7 +30,7 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { hasCustomLocaleDetector, inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { getPrimitiveTranslation } from "./fhir-translations";
+import { getPrimitiveTranslation, primitiveWordingFor } from "./fhir-translations";
 import { conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered, isCompleteMeasurementComparison } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
@@ -138,7 +138,7 @@ import {
   amountSharesMeasuredAccompaniment, argumentContainsAmountOccurrence,
   inheritedFrameTimeRelation,
   timeArgumentCoversSingleScheduledEvent,
-  primaryDoseAmountOwner,
+  instructionGraphRichPrimaryAction, primaryDoseAmountOwner,
   type PrimaryDoseAmountOwner,
   frameWithCanonicalPrimaryContext,
   primaryAmountConflicts,
@@ -3815,6 +3815,39 @@ export function conditionGuardCoverage(
   return { wording, aspects };
 }
 
+/** Language and translations supplied for this exact opaque text. */
+export function opaqueWordingElement(span: CanonicalSourceSpan) {
+  return span.sourceExtensions?.find(item => item.url === "text" && item.valueString === span.text)?._valueString;
+}
+
+/** Translation of one confirmed, intact source fragment. Never translate a substring by it. */
+function opaqueWordingTranslation(span: CanonicalSourceSpan, locale: string, source: string | undefined): string | undefined {
+  return primitiveWordingFor({ value: span.text, element: opaqueWordingElement(span), locale: source }, locale)?.trim() || undefined;
+}
+
+/** Advice can consume part of a span. Only the intact span owns its translation. */
+function opaqueFragments(graph: CanonicalInstructionGraph, span: CanonicalSourceSpan, ranges: readonly TextRange[]) {
+  if (!ranges.length) return [span];
+  const fragments: CanonicalSourceSpan[] = [];
+  for (const range of uncoveredSourceRanges(span, ranges)) {
+    const part = range.start === span.start && range.end === span.end ? span
+      : trimOpaqueSpan(graph.sourceText, range.start, range.end);
+    if (part) fragments.push(part);
+  }
+  return fragments;
+}
+
+/** Whether a label still prints unparsed text in its source language. The formatter's own
+ * walk decides which advice wording replaces it. */
+export function hasUntranslatedOpaqueWording(clause: CanonicalSigClause, locale: string,
+  patientCovers: (text: string) => boolean
+): boolean {
+  const { sourceOpaque } = realizeClauseInstructions(clause, locale, {
+    includeWarnings: true, omitCanonicalAdministration: clause, omitRenderedAction: instructionGraphRichPrimaryAction(clause)
+  }, row => localizedValue(row.i18n, locale) ?? row.text ?? row.coding?.display ?? row.coding?.code);
+  return !!sourceOpaque?.some(span => !patientCovers(span.text));
+}
+
 /** A translation belongs to the complete current parent text. A stale
  * retained primitive cannot authorize a changed clinical restriction. */
 export function compoundWordingTranslation(
@@ -5119,6 +5152,8 @@ interface ClauseInstructionRealization {
   preAdministrationSeparator?: string;
   postFlowsFromAdministration?: boolean;
   postAdministrationSeparator?: string;
+  /** Unparsed spans with wording emitted in the source language. */
+  sourceOpaque?: CanonicalSourceSpan[];
 }
 interface ClauseInstructionContext {
   clause: CanonicalSigClause;
@@ -5910,20 +5945,13 @@ function realizeInstructionGraphInternal(
   if (!options?.onlyWarnings) {
     for (const opaque of graph.opaqueSpans ?? []) {
       if (!inRequestedPosition(opaque.start, opaque.end)) continue;
-      if (!directRanges?.length) {
-        const text = opaque.text.trim();
-        if (text) {
-          coveredRanges?.push(opaque);
-          nodes.push({ start: opaque.start, end: opaque.end, text, understood: false });
-        }
-        continue;
-      }
-      for (const range of uncoveredSourceRanges(opaque, directRanges)) {
-        const fragment = trimOpaqueSpan(graph.sourceText, range.start, range.end);
-        if (fragment) {
-          coveredRanges?.push(fragment);
-          nodes.push({ start: fragment.start, end: fragment.end, text: fragment.text, understood: false });
-        }
+      for (const fragment of opaqueFragments(graph, opaque, directRanges ?? [])) {
+        const translation = opaqueWordingTranslation(fragment, locale, graph.sourceLocale);
+        const text = translation ?? fragment.text.trim();
+        if (!text) continue;
+        if (translation === undefined && preview) (preview.result.sourceOpaque ??= []).push(opaque);
+        coveredRanges?.push(fragment);
+        nodes.push({ start: fragment.start, end: fragment.end, text, understood: false });
       }
     }
   }

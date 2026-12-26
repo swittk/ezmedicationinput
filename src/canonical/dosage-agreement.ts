@@ -25,14 +25,15 @@ import {
   R6_DRAFT_STEPS_SOURCE_URL, R6_SINGLE_STEP_SAFETY_SOURCE_URL
 } from "../adapters/canonical-course";
 import { administrationHasAmountFacts, completeClockWindow } from "./course";
-import { argumentEventTiming, missingClockOptions } from "../instruction-graph-ownership";
+import { argumentEventTiming, instructionSourceRange, missingClockOptions } from "../instruction-graph-ownership";
 import type { FhirDosage, FhirR6Dosage, FhirR6DosageInstructionInput, FhirR6Extension, ParseBatchResult, ParseResult } from "../types";
 import {
   adviceTemplateRepresentedActions, buildAdditionalInstructionFramesFromCoding, composedCodedAdviceActions,
   correspondingAdviceArguments, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording,
   preservesAdviceCoding
 } from "../advice";
-import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation, getPrimitiveTranslations } from "../fhir-translations";
+import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations, primitiveWordingFor, visitIncomingTranslations } from "../fhir-translations";
+import type { PrimitiveWording } from "../fhir-translations";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, measurementTextTranslation } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
 import type { BodySiteQualifierFeatures } from "../body-site-grammar";
@@ -43,7 +44,7 @@ import { resolveCourseLanguage } from "../i18n";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, TREATMENT_START_SYSTEM, genericTreatmentStartLabel, getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
-import { localizedValue } from "../localization";
+import { localizedValue, normalizeLocaleTag } from "../localization";
 import { resolveCompletePrnWording, resolveLocatedPrnWording, resolveWholePrnSymptom } from "../prn";
 import { defaultSymptomDefinitionByCoding, matchesDefaultSymptomText } from "../symptom-terminology";
 import {
@@ -51,9 +52,9 @@ import {
 } from "../timing-summary";
 import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
 import { inferMedicationLocale } from "../locale-detection";
-import { compoundWordingTranslation, measurementConditionWordingCovered, retainedCompoundWording } from "../instruction-graph";
+import { compoundWordingTranslation, measurementConditionWordingCovered, opaqueWordingElement, retainedCompoundWording } from "../instruction-graph";
 import type {
-  AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, FhirCodeableConcept, FhirCoding, MedicationCondition
+  AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, CanonicalInstructionGraph, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { convertQuantityValue, getQuantityComparisonUnit, sameConvertedQuantityValue } from "../utils/units";
@@ -68,7 +69,7 @@ export interface DosageDifference {
   primary: unknown;
   other: unknown;
   reason: "different-meaning" | "unpaired-text" | "ambiguous-alignment" | "uncompared-modifier" |
-    "unknown-unit" | "missing-unit" | "unknown-value" | "unknown-content" | "unresolved-context" | "input";
+    "unknown-unit" | "missing-unit" | "unknown-value" | "unknown-content" | "unresolved-context" | "different-translation" | "input";
 }
 
 /** Clinical compares dosage meaning; structural compares the supplied data shape. */
@@ -830,6 +831,23 @@ function wordingAgrees(
     getPrimitiveTranslation(rightElement, wording.primaryLocale) === left));
 }
 
+/** Report different translations supplied for one locale even when another language agrees.
+ * Composition reports these itself while merging the same primitives. */
+function translationDifference(
+  left: string | undefined, right: string | undefined, path: string, wording: Partial<WordingAgreement>,
+  leftElement?: FhirCodeableConcept["_text"], rightElement?: FhirCodeableConcept["_text"]
+): DosageDifference | undefined {
+  const state = wording.comparison;
+  if (!state || state.policy.narrative === "ignore" || !leftElement && !rightElement) return undefined;
+  let difference: DosageDifference | undefined;
+  visitIncomingTranslations({ value: left, element: leftElement, locale: normalizeLocaleTag(wording.primaryLocale) },
+    { value: right, element: rightElement, locale: normalizeLocaleTag(wording.otherLocale) }, "skip",
+    (tag, value, previous, conflict) => {
+      if (conflict) difference ??= differenceAt(state, `${path}[${tag}]`, previous, value, "different-translation");
+    });
+  return difference;
+}
+
 function sameArgumentQuantity(left: AdviceArgument["quantity"], right: AdviceArgument["quantity"],
   state?: ComparisonState, path = "quantity"): boolean {
   return equivalent(left, right, (a, b) => {
@@ -1274,9 +1292,14 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
 }
 
 export function administrationDifference(
-  left: CanonicalAdministration, right: CanonicalAdministration, path: string, wording: WordingAgreement
+  left: CanonicalAdministration, right: CanonicalAdministration, path: string, supplied: WordingAgreement,
+  opaque: OpaqueWordingPair[] = []
 ): DosageDifference | undefined {
-  const state = wording.comparison;
+  const state = supplied.comparison;
+  const leftGraph = left.syntax?.instructionGraph, rightGraph = right.syntax?.instructionGraph;
+  // Explicit locales take precedence over the languages retained with the graphs.
+  const wording = { ...supplied, primaryLocale: supplied.primaryLocale || leftGraph?.sourceLocale || "",
+    otherLocale: supplied.otherLocale || rightGraph?.sourceLocale || "" };
   const difference = firstDifference(left, right, path, {
     kind: false, syntax: false, provenance: false,
     text: state?.policy.narrative === "preserve" ? undefined : false, stageOrdinal: false,
@@ -1319,7 +1342,6 @@ export function administrationDifference(
   if (prn) return prn;
 
   const before = adviceEvidence(left), after = adviceEvidence(right);
-  const leftGraph = left.syntax?.instructionGraph, rightGraph = right.syntax?.instructionGraph;
   if (!ordered<AdviceFrame>((a, b) => sameFrame(a, b, state, comparisonPath(state, path, "instructionGraph.actions")))(before.actions, after.actions) ||
       !equivalent(leftGraph?.relations, rightGraph?.relations, (left, right) =>
         left.length === right.length && left.every((relation, index) => {
@@ -1327,16 +1349,18 @@ export function administrationDifference(
           return relation.kind === other.kind && relation.fromActionIndex === other.fromActionIndex &&
             relation.toActionIndex === other.toActionIndex &&
             equivalent(relation.condition, other.condition, (a, b) => sameInstructionCondition(a, b, state,
-              comparisonPath(state, path, "instructionGraph.condition"), wording.primaryLocale || leftGraph?.sourceLocale,
-              wording.otherLocale || rightGraph?.sourceLocale)) &&
+              comparisonPath(state, path, "instructionGraph.condition"), wording.primaryLocale, wording.otherLocale)) &&
             equivalent(relation.conditionTiming, other.conditionTiming, (a, b) => sameArgumentMeaning(a, b, state, comparisonPath(state, path, "instructionGraph.conditionTiming")));
         })))
     return differenceAt(state, comparisonPath(state, path, "instructionGraph"), leftGraph, rightGraph);
 
   const patientPath = comparisonPath(state, path, "patientInstruction");
-  if (!wordingAgrees(before.patient, after.patient, patientPath, wording,
-    left.provenance?.data._patientInstruction as FhirCodeableConcept["_text"],
-    right.provenance?.data._patientInstruction as FhirCodeableConcept["_text"]))
+  const patientElement = left.provenance?.data._patientInstruction as FhirCodeableConcept["_text"];
+  const otherPatientElement = right.provenance?.data._patientInstruction as FhirCodeableConcept["_text"];
+  const patientConflict = before.patient && after.patient &&
+    translationDifference(before.patient, after.patient, patientPath, wording, patientElement, otherPatientElement);
+  if (patientConflict) return patientConflict;
+  if (!wordingAgrees(before.patient, after.patient, patientPath, wording, patientElement, otherPatientElement))
     return differenceAt(state, patientPath, before.patient, after.patient,
       before.patient && after.patient ? "unpaired-text" : "different-meaning");
 
@@ -1348,6 +1372,7 @@ export function administrationDifference(
   if (beforeRows.length !== afterRows.length)
     return differenceAt(state, rowsPath, state && !state.diagnostics ? undefined : beforeRows.map(item => item.row),
       state && !state.diagnostics ? undefined : afterRows.map(item => item.row));
+  const agreedRows: AgreedRow[] = [];
   for (let i = 0; i < beforeRows.length; i++) {
     const { row: a, index } = beforeRows[i], { row: b, index: otherIndex } = afterRows[i];
     const rowPath = `${rowsPath}[${index}]`;
@@ -1355,11 +1380,137 @@ export function administrationDifference(
       adviceFrames(left.syntax?.additionalInstructions?.[index], a),
       adviceFrames(right.syntax?.additionalInstructions?.[otherIndex], b)))
       return differenceAt(state, rowPath, a, b);
-    if (adviceUsesStockWording(a) && adviceUsesStockWording(b)) continue;
-    if (!wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
+    agreedRows.push([a.text, b.text]);
+    // A code settles stock wording in any language; only its supplied translations can conflict.
+    const stock = adviceUsesStockWording(a) && adviceUsesStockWording(b);
+    const conflict = translationDifference(a.text, b.text, rowPath,
+      stock ? { comparison: wording.comparison } : wording, a._text, b._text);
+    if (conflict) return conflict;
+    if (!stock && !wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
       return differenceAt(state, rowPath, a.text, b.text, "unpaired-text");
   }
-  return undefined;
+  return opaqueWordingDifference(leftGraph, rightGraph, agreedRows,
+    comparisonPath(state, path, "instructionGraph.opaqueSpans"), wording, opaque);
+}
+
+type AgreedRow = readonly [left: string | undefined, right: string | undefined];
+
+interface OpaqueFragment {
+  index: number;
+  text: string;
+  wording: PrimitiveWording;
+  /** Wording a label shows in the other side's language. */
+  shown?: string;
+  /** Agreed advice row holding the fragment, or -1 outside agreed advice. */
+  row: number;
+  /** Position among fragments of that row with the same text. */
+  occurrence: number;
+}
+
+/** Unparsed fragments of one side. Those inside agreed advice are indexed, per row and for all
+ * rows, by their text (":") and by the wording shown to the other side ("<"); one that fills
+ * its row is indexed by the row itself. */
+function opaqueFragments(graph: CanonicalInstructionGraph | undefined, rows: readonly AgreedRow[], side: 0 | 1, locale: string, peer: string) {
+  const spans = empty(graph?.opaqueSpans), advice = new Map<string, OpaqueFragment[]>();
+  const ranges = spans.length ? rows.map(row => instructionSourceRange(graph!, row[side])) : [];
+  const items = spans.map((span, index): OpaqueFragment => {
+    const { text } = span, wording = { value: text, element: opaqueWordingElement(span), locale: normalizeLocaleTag(locale) };
+    const shown = primitiveWordingFor(wording, peer);
+    // A fragment's own translation must also occur in the agreed row.
+    const row = ranges.findIndex((range, i) => !!range && range.start <= span.start && span.end <= range.end &&
+      (shown === undefined || shown === text || !!rows[i][1 - side]?.includes(shown)));
+    const item = { index, text, wording, shown, row, occurrence: row < 0 ? 0 : advice.get(`${row}:${text}`)?.length ?? 0 };
+    if (row >= 0) {
+      const keys = [`${row}:${text}`, `:${text}`, `${row}<${shown}`, `<${shown}`];
+      if (rows[row][side]?.trim() === text.trim()) keys.push(`${row}`);
+      for (const key of keys) {
+        const bucket = advice.get(key);
+        if (bucket) bucket.push(item);
+        else advice.set(key, [item]);
+      }
+    }
+    return item;
+  });
+  return { items, advice };
+}
+type OpaqueFragments = ReturnType<typeof opaqueFragments>;
+
+/** The fragment of the other side's agreed advice proven to match by the same text, by a
+ * translation a label would show, or by filling the same row. Repeated wording matches by
+ * occurrence, and is ambiguous when the sides repeat it a different number of times. */
+function adviceMatch(item: OpaqueFragment, own: OpaqueFragments, other: OpaqueFragments): OpaqueFragment | undefined {
+  const row = item.row < 0 ? "" : `${item.row}`, repeats = item.row < 0 ? 1 : own.advice.get(`${row}:${item.text}`)!.length;
+  const matches = other.advice.get(`${row}:${item.text}`) ?? other.advice.get(`${row}:${item.shown}`) ??
+    other.advice.get(`${row}<${item.text}`) ?? (own.advice.get(row)?.[0] === item ? other.advice.get(row) : undefined);
+  return matches?.length === repeats ? matches[item.occurrence] : undefined;
+}
+
+/** Match unparsed fragments once their advice rows agree. A confirmed path pairs the same
+ * position on both sides, unless agreed advice places the two differently. Fragments inside
+ * agreed advice match in any order and may stay unmatched, since boundaries differ between
+ * languages. Fragments outside it must all match, with proof and in authored order. */
+function matchOpaqueFragments(left: OpaqueFragments, right: OpaqueFragments, confirmed: (a: OpaqueFragment) => boolean) {
+  const pairs: Array<[a: OpaqueFragment, b: OpaqueFragment]> = [], used = new Set<OpaqueFragment>();
+  const take = (a: OpaqueFragment | undefined, b: OpaqueFragment | undefined) => {
+    if (!a || !b || used.has(a) || used.has(b)) return false;
+    used.add(a).add(b);
+    pairs.push([a, b]);
+    return true;
+  };
+  for (const a of left.items) if (confirmed(a) && a.row === right.items[a.index]?.row) take(a, right.items[a.index]);
+  for (const a of left.items) if (a.row >= 0) take(a, adviceMatch(a, left, right));
+  const outside = (item: OpaqueFragment) => item.row < 0 && !used.has(item);
+  const before = left.items.filter(outside), after = right.items.filter(outside);
+  // Offer two texts for confirmation only where confirming that path would pair them.
+  const unresolved = (item: OpaqueFragment) => {
+    const a: OpaqueFragment | undefined = left.items[item.index], b: OpaqueFragment | undefined = right.items[item.index];
+    const offered = before.length === after.length && a && b && outside(a) && outside(b);
+    return { pairs, unresolved: offered ? [a, b] : item === a ? [a] : [undefined, b] };
+  };
+  let next = 0;
+  for (const a of before) {
+    const b: OpaqueFragment | undefined = after[next];
+    if (b && (a.text === b.text || a.shown === b.text || b.shown === a.text) && take(a, b)) next++;
+    // Only one side's source may locate the advice that holds this wording.
+    else if (!take(a, adviceMatch(a, left, right))) return unresolved(a);
+  }
+  for (const b of after.slice(next)) if (!take(adviceMatch(b, right, left), b)) return unresolved(b);
+  return { pairs, unresolved: undefined };
+}
+
+/** Unparsed wording has no typed meaning to compare, so it stays unresolved without a match
+ * or when the translations for one locale differ. Matches are kept for composition. */
+function opaqueWordingDifference(
+  leftGraph: CanonicalInstructionGraph | undefined, rightGraph: CanonicalInstructionGraph | undefined,
+  rows: readonly AgreedRow[], path: string, wording: WordingAgreement, agreed: OpaqueWordingPair[]
+): DosageDifference | undefined {
+  const state = wording.comparison;
+  if (!leftGraph?.opaqueSpans?.length && !rightGraph?.opaqueSpans?.length || state?.policy.narrative === "ignore") return undefined;
+  const left = opaqueFragments(leftGraph, rows, 0, wording.primaryLocale, wording.otherLocale), before = left.items;
+  const right = opaqueFragments(rightGraph, rows, 1, wording.otherLocale, wording.primaryLocale), after = right.items;
+  const slot = (item: OpaqueFragment) => comparisonPath(state, path, undefined, item.index);
+  let difference: DosageDifference | undefined;
+  const reportAt = (item: OpaqueFragment): Parameters<typeof visitIncomingTranslations>[3] => (locale, value, previous, conflict) => {
+    if (conflict) difference ??= differenceAt(state, `${slot(item)}[${locale}]`, previous, value, "different-translation");
+  };
+  // A label shows one wording per language, so each side must agree with itself first.
+  for (const item of [...before, ...after]) {
+    const { value, element, locale } = item.wording;
+    if (element) visitIncomingTranslations({ value, locale: normalizeLocaleTag(getPrimitiveLanguage(element)) ?? locale },
+      { element }, "skip", reportAt(item));
+    if (difference) return difference;
+  }
+  const { pairs, unresolved } = matchOpaqueFragments(left, right, item => wording.pairedText.has(slot(item)));
+  for (const [a, b] of pairs) {
+    if (a.wording.element || b.wording.element) visitIncomingTranslations(a.wording, b.wording, "check", reportAt(a));
+    if (difference) return difference;
+    agreed.push([a.index, b.index]);
+  }
+  if (!unresolved) return undefined;
+  const [a, b] = unresolved;
+  return a && b || before.length === after.length
+    ? differenceAt(state, slot((a ?? b)!), a?.text, b?.text, "unpaired-text")
+    : differenceAt(state, path, before.map(item => item.text), after.map(item => item.text), "unpaired-text");
 }
 
 export function stageDifference(left: CanonicalStage, right: CanonicalStage, path: string, state?: ComparisonState): DosageDifference | undefined {
@@ -1402,10 +1553,15 @@ export function memberTimingIdentity(a: CanonicalAdministration): string | undef
 
 export { sameDuration };
 
+/** Indices of two matching unparsed fragments. */
+export type OpaqueWordingPair = readonly [left: number, right: number];
+
 export interface DosageMemberPair {
   left: CanonicalAdministration;
   right: CanonicalAdministration;
   path: string;
+  /** Unparsed fragments whose wording agreed. */
+  opaque: readonly OpaqueWordingPair[];
 }
 
 const comparedModifiers = new Set([
@@ -1735,7 +1891,8 @@ function canonicalCourseDifference(
     for (let j = 0; j < aligned.length; j++) {
       const first = a.administrations[j], translated = aligned[j];
       const memberPath = comparisonPath(state, path, "administrations", j);
-      const conflict = administrationDifference(first, translated, memberPath, wording) ?? (state
+      const opaque: OpaqueWordingPair[] = [];
+      const conflict = administrationDifference(first, translated, memberPath, wording, opaque) ?? (state
         ? retainedMetadataDifference(first.provenance?.data, translated.provenance?.data, memberPath, state, ADMINISTRATION_WIRE_FIELDS)
         : compareModifiers(first.provenance?.data, translated.provenance?.data, memberPath) ??
           compareModifiers(first.schedule?.provenance, translated.schedule?.provenance, comparisonPath(state, memberPath, "schedule")) ??
@@ -1772,7 +1929,7 @@ function canonicalCourseDifference(
       hasTypedAdministration ||= Boolean(administrationHasAmountFacts(first) || timing?.recurrence?.period !== undefined ||
         timing?.recurrence?.clocks?.length || timing?.recurrence?.anchors?.length || timing?.explicitEvents?.length ||
         first.route?.coding?.length || first.method?.coding?.length || first.target?.coding?.length);
-      pairs.push({ left: first, right: translated, path: memberPath });
+      pairs.push({ left: first, right: translated, path: memberPath, opaque });
     }
   }
   if (!hasTypedAdministration)

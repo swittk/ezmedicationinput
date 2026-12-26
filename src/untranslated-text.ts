@@ -3,7 +3,7 @@ import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, boundaryEventWording, codedEventDescription, sourceOnlyAdministrationText, courseTimeUnitWording, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
-import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
+import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, methodTextWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, selectedInstructionTranslation, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, measurementComparisonSuffix, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -31,7 +31,7 @@ import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { getBodySiteRelationRealization, relationHasGrammarFeature } from "./relation-terminology";
 import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
-import { conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { hasUntranslatedOpaqueWording, conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition, CanonicalEvidence,
@@ -820,7 +820,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     const adviceLocale = graph && row.text && compatibleLocale(sourceLocale, locale) &&
       instructionSourceRange(graph, row.text) ? sourceLocale : undefined;
     if (!untranslatedWording(row, locale, "advice", selected?.i18n, adviceLocale)) continue;
-    if (graph?.actions.length && selected &&
+    if (graph && (graph.actions.length || graph.opaqueSpans?.length) && selected &&
       (graphOwnsAdviceWording ??= createInstructionGraphAdviceWordingChecker(graph, locale))(selected)) continue;
     // Only selected grammar/row-graph evidence licenses frames as whole wording.
     // A code's materialized stock template cannot erase an authored qualifier.
@@ -830,8 +830,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   }
 
   if (graph) {
-    for (const span of graph.opaqueSpans ?? [])
-      if (span.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(span.text)) return true;
+    if (graph.opaqueSpans?.length && !compatibleLocale(sourceLocale, locale) &&
+        hasUntranslatedOpaqueWording(clauseForAdministration(a), locale, patientCovers)) return true;
     for (let index = 0; index < graph.actions.length; index++) {
       const frame = graph.actions[index];
       if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale, graph, index)) return true;

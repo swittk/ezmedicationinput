@@ -1,6 +1,8 @@
+import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { parseInstructionActions } from "../src";
 import { describe, expect, it } from "vitest";
 import {
-  calculateTotalUnits, combineMultilingualDosages, FhirPeriodUnit, formatSig, fromFhir,
+  areDosagesEquivalent, calculateTotalUnits, combineMultilingualDosages, compareDosages, hasUntranslatedText, FhirPeriodUnit, formatSig, fromFhir,
   getPrimitiveLanguage, getPrimitiveTranslation, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages,
   withPrimitiveLanguage, withPrimitiveTranslation
 } from "../src";
@@ -525,5 +527,585 @@ describe("FHIR primitive wording", () => {
     expect(getPrimitiveTranslation(cleared, "en-US")).toBe("Use the cup");
     expect(getPrimitiveTranslation(cleared, "th-TH")).toBe("ใช้แก้วสีฟ้า");
     expect(formatSig(tablet(), "long", { locale: "en-US" })).toBe("Take 1 tablet orally twice daily.");
+  });
+});
+
+describe("confirmed wording on an otherwise unparsed instruction fragment", () => {
+  const inputs = () => ({
+    "th-TH": parseSig("1 tab po q4h ใช้แก้วสีฟ้า", { locale: "th-TH" }),
+    "en-US": parseSig("1 tab po q4h use the blue cup", { locale: "en-US" })
+  });
+  const path = "stages[0].administrations[0].instructionGraph.opaqueSpans[0]";
+  it.each(["th-TH", "en-US"])("preserves the confirmed fragment with %s primary", primaryLocale => {
+    const pair = inputs();
+    expect(combineMultilingualDosages(pair, { primaryLocale })).toMatchObject({
+      ok: false, conflicts: [{ path, reason: "unpaired-text" }]
+    });
+    const result = success(combineMultilingualDosages(pair, { primaryLocale, pairedText: [path] }));
+    for (const data of [result.fhir, result.fhirNext]) {
+      const saved = JSON.parse(JSON.stringify(data));
+      expect(hasUntranslatedText(saved, "en-US")).toBe(false);
+      expect(hasUntranslatedText(saved, "th-TH")).toBe(false);
+      expect(hasUntranslatedText(saved, "fr")).toBe(true);
+      const row = Array.isArray(saved) ? saved[0] : saved;
+      const en = formatSig(row, "long", { locale: "en" }), th = formatSig(row, "long", { locale: "th" });
+      expect(en).toMatch(/blue cup/i);
+      expect(en).not.toContain("แก้วสีฟ้า");
+      expect(th).toContain("แก้วสีฟ้า");
+      expect(th).not.toMatch(/blue cup/i);
+    }
+    expect(combineMultilingualDosages(pair, { primaryLocale }).ok).toBe(false);
+  });
+  it.each([["blue", true], ["cup", true], ["blue cup", false]] as const)(
+    "checks the remaining opaque wording after translating %s separately", (text, missing) => {
+      const { fhir } = success(combineMultilingualDosages(inputs(), { primaryLocale: "en-US", pairedText: [path] }));
+      const row = { ...fhir[0], additionalInstruction: [{ text, _text: withPrimitiveTranslation(
+        withPrimitiveLanguage(undefined, "en-US"), "th-TH", text === "blue" ? "สีฟ้า" : text === "cup" ? "แก้ว" : "แก้วสีฟ้า"
+      ) }] };
+      expect(/blue|cup/i.test(formatSig(row, "long", { locale: "th-TH" }))).toBe(missing);
+      expect(hasUntranslatedText([row], "th-TH")).toBe(missing);
+    }
+  );
+  it("cannot pair away a missing fragment or a dose mismatch", () => {
+    for (const text of ["1 tab po q4h", "2 tab po q4h use the blue cup"]) {
+      const result = combineMultilingualDosages({ ...inputs(), "en-US": parseSig(text, { locale: "en-US" }) },
+        { pairedText: [path] });
+      expect(result.ok).toBe(false);
+    }
+  });
+  it("uses the composer's wording agreement in clinical comparison", () => {
+    const { "th-TH": thai, "en-US": blue } = inputs();
+    const red = parseSig("1 tab po q4h use the red cup", { locale: "en-US" });
+    const locales = { primaryLocale: "en-US", otherLocale: "th-TH" };
+    expect(compareDosages(blue, inputs()["en-US"]).status).toBe("equivalent");
+    for (const other of [red, thai]) {
+      expect(compareDosages(blue, other)).toMatchObject({
+        status: "indeterminate", differences: [{ path, reason: "unpaired-text" }]
+      });
+      expect(areDosagesEquivalent(blue, other)).toBe(false);
+    }
+    expect(compareDosages(blue, thai, { ...locales, pairedText: [path] }).status).toBe("equivalent");
+    expect(compareDosages(blue, red, { mode: "custom", policy: { narrative: "ignore" } }).status).toBe("equivalent");
+    expect(compareDosages(blue, parseSig("2 tab po q4h use the red cup", { locale: "en-US" })).status).toBe("different");
+    const { fhir } = success(combineMultilingualDosages(inputs(), { primaryLocale: "en-US", pairedText: [path] }));
+    expect(compareDosages(fhir, thai, locales).status).toBe("equivalent");
+  });
+  it.each([["en-US", "R5"], ["en-US", "R6"], ["th-TH", "R5"], ["th-TH", "R6"]] as const)(
+    "compares retained %s-primary %s translations in both directions", (primaryLocale, format) => {
+      const pair = inputs();
+      const { fhir, fhirNext } = success(combineMultilingualDosages(pair, { primaryLocale, pairedText: [path] }));
+      const saved = format === "R5" ? fhir : fhirNext;
+      const other = pair[primaryLocale === "en-US" ? "th-TH" : "en-US"];
+      for (const [a, b] of [[saved, other], [other, saved]] as const) {
+        expect(compareDosages(a, b)).toEqual({ status: "equivalent", differences: [] });
+        // Explicit locales override the languages retained in the graphs.
+        expect(compareDosages(a, b, { primaryLocale: "fr", otherLocale: "fr" })).toMatchObject({
+          status: "indeterminate", differences: [{ path, reason: "unpaired-text" }]
+        });
+      }
+      const [text, changed, locale] = primaryLocale === "en-US"
+        ? ["แก้วสีฟ้า", "แก้วสีแดง", "th-th"] : ["blue cup", "red cup", "en-us"];
+      const conflicting = JSON.parse(JSON.stringify(saved).replaceAll(`"valueString":"${text}"`, `"valueString":"${changed}"`));
+      for (const [a, b, primary] of [[saved, conflicting, text], [conflicting, saved, changed]] as const) {
+        const result = compareDosages(a, b);
+        expect(result.status).toBe("indeterminate");
+        expect(result.differences).toContainEqual({ path: `${path}[${locale}]`, primary,
+          other: primary === text ? changed : text, reason: "different-translation" });
+        expect(areDosagesEquivalent(a, b)).toBe(false);
+        expect(compareDosages(a, b, { mode: "custom", policy: { narrative: "ignore", unknownContent: "ignore" } }).status)
+          .toBe("equivalent");
+        expect(combineMultilingualDosages({ "en-US": a, "th-TH": b }, { pairedText: [path] })).toMatchObject({
+          ok: false, conflicts: [{ path: `${path}[${locale}]`, reason: "different-translation" }]
+        });
+      }
+      const fewer = JSON.parse(JSON.stringify(pair[primaryLocale].fhirNext));
+      expect(compareDosages(fhirNext, fewer).status).toBe("equivalent");
+    }
+  );
+  const copy = (data: unknown) => JSON.parse(JSON.stringify(data));
+  const administration = (data: any) => Array.isArray(data) ? data[0] : data.step[0].component[0];
+  const opaqueText = (data: any) => administration(data)
+    .extension.find((item: { url: string }) => item.url.endsWith(":medication-instruction-graph"))
+    .extension.find((item: { url: string }) => item.url === "opaque")
+    .extension.find((item: { url: string }) => item.url === "text");
+  const locales = { primaryLocale: "en-US", otherLocale: "th-TH" } as const;
+  const reversed = { primaryLocale: "th-TH", otherLocale: "en-US" } as const;
+  it.each(["fhir", "fhirNext"] as const)("rejects a saved %s fragment holding two translations for one locale", key => {
+    const saved = success(combineMultilingualDosages(inputs(), { primaryLocale: "en-US", pairedText: [path] }))[key];
+    for (const position of ["first", "last"]) {
+      const contradictory = copy(saved), element = opaqueText(contradictory)._valueString;
+      const other = withPrimitiveTranslation(undefined, "th-TH", "แก้วสีแดง")!.extension!;
+      element.extension = position === "first" ? [...other, ...element.extension] : [...element.extension, ...other];
+      for (const [a, b] of [[contradictory, saved], [saved, contradictory], [contradictory, contradictory]]) {
+        const result = compareDosages(a, b);
+        expect(result.status).toBe("indeterminate");
+        expect(result.differences.some(item => item.path === `${path}[th-th]` && item.reason === "different-translation")).toBe(true);
+      }
+      expect(combineMultilingualDosages({ "en-US": contradictory, "th-TH": inputs()["th-TH"] }, { pairedText: [path] }))
+        .toMatchObject({ ok: false, conflicts: [{ path: `${path}[th-th]`, reason: "different-translation" }] });
+    }
+  });
+  it.each(["fhir", "fhirNext"] as const)("checks identical wording against a saved %s translation", key => {
+    const saved = success(combineMultilingualDosages(inputs(), { primaryLocale: "en-US", pairedText: [path] }))[key];
+    const literal = parseSig("1 tab po q4h use the blue cup", { locale: "th-TH" });
+    const conflict = { path: `${path}[th-th]`, reason: "different-translation" };
+    expect(compareDosages(saved, literal, locales)).toMatchObject({ status: "indeterminate", differences: [conflict] });
+    expect(compareDosages(literal, saved, reversed)).toMatchObject({ status: "indeterminate", differences: [conflict] });
+    expect(combineMultilingualDosages({ "en-US": saved, "th-TH": literal })).toMatchObject({ ok: false, conflicts: [conflict] });
+    // The same language on both sides adds no competing translation.
+    expect(compareDosages(saved, inputs()["en-US"]).status).toBe("equivalent");
+  });
+  it.each([
+    ["fhir", "blue cup", "แก้วสีฟ้า"], ["fhir", "use the blue cup", "ใช้แก้วสีฟ้า"],
+    ["fhirNext", "blue cup", "แก้วสีฟ้า"], ["fhirNext", "use the blue cup", "ใช้แก้วสีฟ้า"]
+  ] as const)("uses agreed %s advice for the fragment inside \"%s\"", (key, english, thai) => {
+    const data = (advice: string, translated: boolean) => {
+      const pair = inputs(), en = copy(pair["en-US"][key]), th = copy(pair["th-TH"][key]);
+      administration(en).additionalInstruction = [{ text: advice,
+        ...(translated ? { _text: withPrimitiveTranslation(undefined, "th-TH", thai) } : {}) }];
+      administration(th).additionalInstruction = [{ text: thai }];
+      return { "en-US": en, "th-TH": th };
+    };
+    const comparison = { mode: "custom", policy: { unknownContent: "ignore" } } as const;
+    const pair = data(english, true);
+    expect(compareDosages(pair["en-US"], pair["th-TH"], { ...comparison, ...locales })).toEqual({ status: "equivalent", differences: [] });
+    expect(compareDosages(pair["th-TH"], pair["en-US"], { ...comparison, ...reversed })).toEqual({ status: "equivalent", differences: [] });
+    const result = success(combineMultilingualDosages(pair));
+    for (const saved of [result.fhir, result.fhirNext]) {
+      const label = formatSig(Array.isArray(saved) ? saved[0] : saved, "long", { locale: "th" });
+      expect(label).toContain("แก้วสีฟ้า");
+      expect(label).not.toContain("blue cup");
+      expect(hasUntranslatedText(saved, "th")).toBe(false);
+    }
+    // Agreement on advice located elsewhere, or a contradictory fragment, settles nothing.
+    const elsewhere = data("keep upright", true);
+    expect(compareDosages(elsewhere["en-US"], elsewhere["th-TH"], { ...comparison, ...locales }))
+      .toMatchObject({ status: "indeterminate", differences: [{ path, reason: "unpaired-text" }] });
+    const contradictory = copy(pair["en-US"]);
+    opaqueText(contradictory)._valueString = withPrimitiveTranslation(undefined, "th-TH", "แก้วสีแดง");
+    expect(combineMultilingualDosages({ ...pair, "en-US": contradictory })).toMatchObject({ ok: false, conflicts: [{ path, reason: "unpaired-text" }] });
+  });
+  const fragmentAdvice = (key: "fhir" | "fhirNext", english: string, thai: string) => {
+    const pair = inputs(), en = copy(pair["en-US"][key]), th = copy(pair["th-TH"][key]);
+    administration(en).additionalInstruction = [{ text: english, _text: withPrimitiveTranslation(undefined, "th-TH", thai) }];
+    administration(th).additionalInstruction = [{ text: thai }];
+    return { "en-US": en, "th-TH": th };
+  };
+  const wordingOnly = { mode: "custom", policy: { unknownContent: "ignore" } } as const;
+  it.each([
+    ["fhir", "blue cup", "แก้วสีฟ้า"], ["fhir", "use the blue cup", "ใช้แก้วสีฟ้า"],
+    ["fhirNext", "blue cup", "แก้วสีฟ้า"], ["fhirNext", "use the blue cup", "ใช้แก้วสีฟ้า"]
+  ] as const)("accepts agreed %s advice \"%s\" beside a dosage without an instruction graph", (key, english, thai) => {
+    const pair = fragmentAdvice(key, english, thai), row = administration(pair["th-TH"]);
+    row.extension = row.extension.filter((item: { url: string }) => !item.url.endsWith(":medication-instruction-graph"));
+    if (!row.extension.length) delete row.extension;
+    expect(compareDosages(pair["en-US"], pair["th-TH"], { ...wordingOnly, ...locales })).toEqual({ status: "equivalent", differences: [] });
+    expect(compareDosages(pair["th-TH"], pair["en-US"], { ...wordingOnly, ...reversed })).toEqual({ status: "equivalent", differences: [] });
+    for (const primaryLocale of ["en-US", "th-TH"]) {
+      const { fhir } = success(combineMultilingualDosages(pair, { primaryLocale }));
+      expect(formatSig(fhir[0], "long", { locale: "th" })).toContain("แก้วสีฟ้า");
+      expect(hasUntranslatedText(fhir, "th")).toBe(false);
+    }
+    // The fragment is unresolved again when the agreed advice does not contain it.
+    const uncovered = copy(pair);
+    administration(uncovered["en-US"]).additionalInstruction = [{ text: "keep upright", _text: withPrimitiveTranslation(undefined, "th-TH", thai) }];
+    expect(combineMultilingualDosages(uncovered)).toMatchObject({ ok: false, conflicts: [{ reason: "unpaired-text", primary: ["blue cup"], other: [] }] });
+  });
+  it.each(["fhir", "fhirNext"] as const)("carries or rejects other translations of a fragment that is a whole agreed %s row", key => {
+    const pair = fragmentAdvice(key, "blue cup", "แก้วสีฟ้า");
+    opaqueText(pair["th-TH"])._valueString = withPrimitiveTranslation(undefined, "fr", "tasse bleue");
+    const result = success(combineMultilingualDosages(copy(pair)));
+    expect(getPrimitiveTranslation(opaqueText(result[key])._valueString, "fr")).toBe("tasse bleue");
+    const conflicting = copy(pair);
+    opaqueText(conflicting["en-US"])._valueString = withPrimitiveTranslation(undefined, "fr", "tasse rouge");
+    const conflict = { path: `${path}[fr]`, reason: "different-translation" };
+    expect(compareDosages(conflicting["en-US"], conflicting["th-TH"], { ...wordingOnly, ...locales })).toMatchObject({ status: "indeterminate", differences: [conflict] });
+    expect(combineMultilingualDosages(conflicting)).toMatchObject({ ok: false, conflicts: [conflict] });
+  });
+  it("does not transfer a translation between fragments inside a longer advice row", () => {
+    // The Thai fragment includes the verb, so its French wording is not a translation of "blue cup".
+    const pair = fragmentAdvice("fhir", "use the blue cup", "ใช้แก้วสีฟ้า");
+    const graph = administration(pair["th-TH"]).extension.find((item: { url: string }) => item.url.endsWith(":medication-instruction-graph"));
+    const opaque = graph.extension.find((item: { url: string }) => item.url === "opaque").extension;
+    opaque.find((item: { url: string }) => item.url === "start").valueInteger -= 3;
+    Object.assign(opaqueText(pair["th-TH"]), { valueString: "ใช้แก้วสีฟ้า", _valueString: withPrimitiveTranslation(undefined, "fr", "utiliser la tasse bleue") });
+    const { fhir } = success(combineMultilingualDosages(pair));
+    expect(getPrimitiveTranslation(opaqueText(fhir)._valueString, "fr")).toBeUndefined();
+    expect(hasUntranslatedText(fhir, "fr")).toBe(true);
+  });
+  it.each(["fhir", "fhirNext"] as const)("checks identical %s wording against the regional fallback a label shows", key => {
+    const literal = (locale: string) => copy(parseSig("1 tab po q4h use the blue cup", { locale })[key]);
+    const saved = literal("en-US");
+    opaqueText(saved)._valueString = withPrimitiveTranslation(undefined, "th", "แก้วสีแดง");
+    const conflict = { path: `${path}[th-th]`, reason: "different-translation" };
+    expect(compareDosages(saved, literal("th-TH"), { ...wordingOnly, ...locales })).toMatchObject({ status: "indeterminate", differences: [conflict] });
+    expect(compareDosages(literal("th-TH"), saved, { ...wordingOnly, ...reversed })).toMatchObject({ status: "indeterminate", differences: [conflict] });
+    for (const primaryLocale of ["en-US", "th-TH"])
+      expect(combineMultilingualDosages({ "en-US": saved, "th-TH": literal("th-TH") }, { primaryLocale })).toMatchObject({ ok: false, conflicts: [conflict] });
+    // A regional spelling beside the same language is not a contradiction.
+    const regional = literal("en");
+    opaqueText(regional)._valueString = withPrimitiveTranslation(undefined, "en-GB", "sky-blue cup");
+    expect(compareDosages(regional, literal("en-US"), { ...wordingOnly, primaryLocale: "en", otherLocale: "en-US" }).status).toBe("equivalent");
+  });
+  it.each(["fhir", "fhirNext"] as const)("rejects a contradictory later %s translation in any input order", key => {
+    const literal = (locale: string) => copy(parseSig("1 tab po q4h use the blue cup", { locale })[key]);
+    for (const language of ["th-TH", "th"]) for (const translation of ["แก้วสีแดง", "blue cup"]) {
+      const french = literal("fr");
+      opaqueText(french)._valueString = withPrimitiveTranslation(undefined, language, translation);
+      for (const order of [["en-US", "th-TH", "fr"], ["en-US", "fr", "th-TH"]]) {
+        const result = combineMultilingualDosages(Object.fromEntries(order.map(locale =>
+          [locale, locale === "fr" ? french : literal(locale)])));
+        if (translation === "blue cup") expect(result.ok).toBe(true);
+        else expect(result).toMatchObject({ ok: false, conflicts: [{ path: `${path}[th-th]`, reason: "different-translation" }] });
+      }
+    }
+  });
+  it.each(["fhir", "fhirNext"] as const)("keeps the %s primary wording on labels in its own language", key => {
+    const literal = (locale: string) => copy(parseSig("1 tab po q4h use the blue cup", { locale })[key]);
+    const british = literal("en-US");
+    opaqueText(british)._valueString = withPrimitiveTranslation(undefined, "en-GB", "red cup");
+    expect(compareDosages(british, literal("en"), { ...wordingOnly, primaryLocale: "en-US", otherLocale: "en" }).status).toBe("equivalent");
+    const saved = success(combineMultilingualDosages({ "en-US": british, en: literal("en") }));
+    for (const locale of ["en", "en-US"]) for (const data of [saved.fhir[0], saved.fhirNext]) {
+      expect(formatSig(data, "long", { locale })).toMatch(/blue cup/i);
+      expect(formatSig(data, "long", { locale })).not.toMatch(/red cup/i);
+    }
+    expect(getPrimitiveTranslation(opaqueText(saved[key])._valueString, "en-GB")).toBe("red cup");
+  });
+  it.each(["fhir", "fhirNext"] as const)("selects the exact regional translation of a %s fragment before a generic one", key => {
+    const label = (language: string, translations: Record<string, string>, locale: string) => {
+      const data = copy(parseSig("1 tab po q4h use the blue cup", { locale: language })[key]);
+      for (const [target, text] of Object.entries(translations))
+        opaqueText(data)._valueString = withPrimitiveTranslation(opaqueText(data)._valueString, target, text);
+      return formatSig(Array.isArray(data) ? data[0] : data, "long", { locale });
+    };
+    const thai = { th: "แก้วสีแดง", "th-TH": "แก้วสีฟ้า" }, english = { en: "red cup", "en-GB": "sky cup" };
+    expect(label("en-US", thai, "th")).toContain("แก้วสีแดง");
+    expect(label("en-US", thai, "th-TH")).toContain("แก้วสีฟ้า");
+    expect(label("th-TH", english, "en")).toMatch(/red cup/i);
+    expect(label("th-TH", english, "en-GB")).toMatch(/sky cup/i);
+  });
+  it.each(["fhir", "fhirNext"] as const)("rejects a confirmed %s pair whose translation contradicts the other side", key => {
+    const pair = { "en-US": copy(inputs()["en-US"][key]), "th-TH": copy(inputs()["th-TH"][key]) };
+    opaqueText(pair["th-TH"])._valueString = withPrimitiveTranslation(undefined, "en", "red cup");
+    const conflict = { path: `${path}[en-us]`, reason: "different-translation" };
+    const pairedText = [path];
+    expect(compareDosages(pair["en-US"], pair["th-TH"], { ...wordingOnly, ...locales, pairedText })).toMatchObject({ status: "indeterminate", differences: [conflict] });
+    expect(compareDosages(pair["th-TH"], pair["en-US"], { ...wordingOnly, ...reversed, pairedText })).toMatchObject({ status: "indeterminate", differences: [conflict] });
+    for (const primaryLocale of ["en-US", "th-TH"])
+      expect(combineMultilingualDosages(pair, { primaryLocale, pairedText })).toMatchObject({ ok: false, conflicts: [conflict] });
+    opaqueText(pair["th-TH"])._valueString = withPrimitiveTranslation(undefined, "en", "blue cup");
+    const { fhir } = success(combineMultilingualDosages(copy(pair), { pairedText }));
+    expect(formatSig(fhir[0], "long", { locale: "en-US" })).toMatch(/blue cup/i);
+  });
+  it("keeps translation conflicts visible when an advice fragment moves past another fragment", () => {
+    const input = (parts: string[], translation: string) => {
+      const sourceText = parts.join("; ");
+      const graph = buildInstructionGraphExtension({ sourceText, sourceLocale: "en", actions: [],
+        opaqueSpans: parts.map(text => ({ text, start: sourceText.indexOf(text), end: sourceText.indexOf(text) + text.length }))
+      })!;
+      const fields = graph.extension!.filter(item => item.url === "opaque")[parts.indexOf("blue cup")].extension!;
+      fields.find(item => item.url === "text")!._valueString = withPrimitiveTranslation(undefined, "fr", translation);
+      return [{ ...tablet(), extension: [graph], additionalInstruction: [{ text: "blue cup" }] }];
+    };
+    const a = input(["blue cup", "keep upright"], "tasse bleue");
+    const b = input(["keep upright", "blue cup"], "tasse rouge");
+    expect(compareDosages(a, b, wordingOnly)).toMatchObject({ differences: [{ reason: "different-translation" }] });
+  });
+  // Each part of the source is one unparsed fragment: its text and any translations.
+  const fragments = (locale: string, parts: Array<[text: string, translations?: Record<string, string>]>, advice: FhirDosage["additionalInstruction"] = []) => {
+    const sourceText = parts.map(([text]) => text).join("; ");
+    let end = -2;
+    const opaqueSpans = parts.map(([text]) => ({ text, start: end + 2, end: end += 2 + text.length }));
+    const graph = buildInstructionGraphExtension({ sourceText, sourceLocale: locale, actions: [], opaqueSpans })!;
+    graph.extension!.filter(item => item.url === "opaque").forEach((item, index) => {
+      const text = item.extension!.find(field => field.url === "text")!;
+      for (const [language, value] of Object.entries(parts[index][1] ?? {}))
+        text._valueString = withPrimitiveTranslation(text._valueString, language, value);
+    });
+    return [{ ...tablet(), extension: [graph], ...(advice.length ? { additionalInstruction: advice } : {}) }];
+  };
+  const slotAt = (index: number) => path.replace("opaqueSpans[0]", `opaqueSpans[${index}]`);
+  const savedFragments = (data: any) => data[0].extension[0].extension.filter((item: { url: string }) => item.url === "opaque")
+    .map((item: any) => item.extension.find((field: { url: string }) => field.url === "text"))
+    .map((item: any) => [item.valueString, getPrimitiveTranslation(item._valueString, "th"), getPrimitiveTranslation(item._valueString, "fr")]);
+  it("offers a pair for confirmation only when the same path then accepts it", () => {
+    const englishAdvice = [{ text: "keep upright", _text: withPrimitiveTranslation(undefined, "th", "ตั้งตรง; ห้ามเอียง") }];
+    const thaiAdvice = [{ text: "ตั้งตรง; ห้ามเอียง" }], cup: [string, Record<string, string>] = ["แก้วสีฟ้า", { fr: "tasse bleue" }];
+    // The Thai advice row holds two fragments and the English row holds one.
+    const after = { en: fragments("en", [["blue cup"], ["keep upright"]], englishAdvice),
+      th: fragments("th", [cup, ["ตั้งตรง"], ["ห้ามเอียง"]], thaiAdvice) };
+    const refused = combineMultilingualDosages(after);
+    if (refused.ok) throw new Error("Expected an unconfirmed pair");
+    expect(refused.conflicts).toEqual([{ primaryLocale: "en", locale: "th", path, primary: "blue cup", other: "แก้วสีฟ้า", reason: "unpaired-text" }]);
+    const pairedText = [refused.conflicts[0].path];
+    expect(compareDosages(after.en, after.th, { ...wordingOnly, pairedText })).toEqual({ status: "equivalent", differences: [] });
+    expect(savedFragments(success(combineMultilingualDosages(after, { pairedText })).fhir))
+      .toEqual([["blue cup", "แก้วสีฟ้า", "tasse bleue"], ["keep upright", undefined, undefined]]);
+    // With the split row first, the cups stand at positions 1 and 2. One path cannot name both, so no
+    // pair is offered. Confirming position 1 must not bind the English cup to the Thai "do not tilt".
+    const before = { en: fragments("en", [["keep upright"], ["blue cup"]], englishAdvice),
+      th: fragments("th", [["ตั้งตรง"], ["ห้ามเอียง"], cup], thaiAdvice) };
+    const lists = { path: path.slice(0, -3), primary: ["keep upright", "blue cup"], other: ["ตั้งตรง", "ห้ามเอียง", "แก้วสีฟ้า"], reason: "unpaired-text" };
+    for (const paired of [[], [slotAt(1)], [slotAt(2)]]) {
+      expect(compareDosages(before.en, before.th, { ...wordingOnly, pairedText: paired })).toEqual({ status: "indeterminate", differences: [lists] });
+      expect(combineMultilingualDosages(before, { pairedText: paired })).toMatchObject({ ok: false, conflicts: [lists] });
+    }
+    // Equal counts do not make a fragment of the agreed advice available either.
+    const missing = fragments("th", [["ตั้งตรง"], ["ห้ามเอียง", { fr: "ne pas incliner" }]], thaiAdvice);
+    for (const paired of [[], [slotAt(1)]]) expect(compareDosages(before.en, missing, { ...wordingOnly, pairedText: paired }))
+      .toEqual({ status: "indeterminate", differences: [{ path: slotAt(1), primary: "blue cup", other: undefined, reason: "unpaired-text" }] });
+  });
+  it("matches identical wording when only one source locates the agreed advice", () => {
+    const advice = [{ text: "use the blue cup" }], located = fragments("en", [["use the blue cup"]], advice);
+    const element = located[0].extension[0].extension!.find(item => item.url === "opaque")!.extension!;
+    element.find(item => item.url === "text")!.valueString = "blue cup";
+    element.find(item => item.url === "start")!.valueInteger = 8;
+    const short = fragments("en", [["blue cup"]], advice);
+    for (const [a, b] of [[located, short], [short, located]])
+      expect(compareDosages(a, b, wordingOnly)).toEqual({ status: "equivalent", differences: [] });
+  });
+  it("matches repeated fragments one to one and checks each occurrence", () => {
+    const repeated = (second: string) => fragments("en", [["blue cup", { fr: "tasse bleue" }], ["blue cup", { fr: second }]]);
+    expect(compareDosages(repeated("tasse bleue"), repeated("tasse bleue"), wordingOnly).status).toBe("equivalent");
+    expect(compareDosages(repeated("tasse bleue"), repeated("tasse rouge"), wordingOnly)).toMatchObject({
+      status: "indeterminate", differences: [{ path: `${slotAt(1)}[fr]`, reason: "different-translation" }] });
+    for (const [a, b] of [[repeated("tasse bleue"), fragments("en", [["blue cup"]])], [fragments("en", [["blue cup"]]), repeated("tasse bleue")]])
+      expect(compareDosages(a, b, wordingOnly)).toMatchObject({ status: "indeterminate", differences: [{ reason: "unpaired-text" }] });
+    // Repetition inside one advice row is matched by occurrence as well.
+    const row = (second: string) => fragments("en", [["blue cup"], ["blue cup", { fr: second }]], [{ text: "blue cup; blue cup" }]);
+    expect(compareDosages(row("tasse bleue"), row("tasse rouge"), wordingOnly)).toMatchObject({ differences: [{ reason: "different-translation" }] });
+    // A different number of occurrences is ambiguous there: the advice agrees, but no translation moves.
+    const once = fragments("fr", [["tasse"], ["blue cup", { de: "blaue Tasse" }]], [{ text: "tasse; blue cup", _text: withPrimitiveTranslation(undefined, "en", "blue cup; blue cup") }]);
+    const merged = success(combineMultilingualDosages({ en: fragments("en", [["blue cup"], ["blue cup"]], [{ text: "blue cup; blue cup" }]), fr: once }));
+    expect(JSON.stringify(merged.fhir[0].extension)).not.toContain("blaue Tasse");
+  });
+  it("matches reordered fragments only where agreed advice fixes their place", () => {
+    const en: Array<[string, Record<string, string>?]> = [["blue cup", { th: "แก้วสีฟ้า" }], ["keep upright", { th: "ตั้งตรง" }]];
+    const th: Array<[string, Record<string, string>?]> = [["ตั้งตรง", { fr: "garder droit" }], ["แก้วสีฟ้า", { fr: "tasse bleue" }]];
+    expect(compareDosages(fragments("en", en), fragments("th", th), wordingOnly)).toMatchObject({
+      status: "indeterminate", differences: [{ path, primary: "blue cup", other: "ตั้งตรง", reason: "unpaired-text" }] });
+    const pair = { en: fragments("en", en, [{ text: "blue cup; keep upright", _text: withPrimitiveTranslation(undefined, "th", "ตั้งตรง; แก้วสีฟ้า") }]),
+      th: fragments("th", th, [{ text: "ตั้งตรง; แก้วสีฟ้า" }]) };
+    expect(compareDosages(pair.en, pair.th, wordingOnly)).toEqual({ status: "equivalent", differences: [] });
+    expect(savedFragments(success(combineMultilingualDosages(pair)).fhir))
+      .toEqual([["blue cup", "แก้วสีฟ้า", "tasse bleue"], ["keep upright", "ตั้งตรง", "garder droit"]]);
+  });
+  it("does not credit a complete advice translation suppressed by the primary action", () => {
+    const text = "Take 1 tablet; use the blue cup";
+    const graph = buildInstructionGraphExtension({ sourceText: text, sourceLocale: "en-US",
+      actions: parseInstructionActions("Take 1 tablet"), primaryAdministrationSpan: { start: 0, end: 13 },
+      primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 0 } },
+      opaqueSpans: [{ start: 15, end: text.length, text: text.slice(15) }]
+    })!;
+    const row = { ...tablet(), extension: [graph], additionalInstruction: [{ text,
+      _text: withPrimitiveTranslation(undefined, "th", "รับประทาน 1 เม็ด ใช้แก้วสีฟ้า") }] };
+    // Independently supplied graphs can identify the primary only by its span.
+    const inferred = copy(row);
+    inferred.extension[0].extension = inferred.extension[0].extension.filter((item: { url: string }) => item.url !== "primaryOwnership");
+    for (const data of [row, inferred]) {
+      expect(formatSig(data, "long", { locale: "th" })).toContain("blue cup");
+      expect(hasUntranslatedText([data], "th")).toBe(true);
+    }
+  });
+  it("credits translated advice only when the label prints it", () => {
+    const text = "Do not drive; use the blue cup";
+    const graph = buildInstructionGraphExtension({ sourceText: text, sourceLocale: "en", actions: parseInstructionActions("Do not drive"),
+      opaqueSpans: [{ start: 14, end: text.length, text: text.slice(14) }] })!;
+    const drive = { text: "Do not drive", _text: withPrimitiveTranslation(undefined, "th", "ห้ามขับรถ") };
+    const whole = { text, _text: withPrimitiveTranslation(undefined, "th", "ห้ามขับรถ ใช้แก้วสีฟ้า") };
+    // The first row owns the action. A longer row after it is not printed, so the cup stays English.
+    for (const [additionalInstruction, missing] of [[[drive, whole], true], [[drive], true], [[whole, drive], false], [[whole], false]] as const) {
+      const row = { ...tablet(), extension: [graph], additionalInstruction: [...additionalInstruction] };
+      expect(formatSig(row, "long", { locale: "th" }).includes("blue cup")).toBe(missing);
+      expect(hasUntranslatedText([row], "th")).toBe(missing);
+    }
+  });
+  it("compares supplied translations of stock advice as composition does", () => {
+    const coding = [{ system: SNOMED, code: "419822006" }];
+    const advice = (text: string, locale: string, translation: string) => [{ ...tablet(),
+      additionalInstruction: [{ coding, text, _text: withPrimitiveTranslation(undefined, locale, translation) }] }];
+    const options = { ...wordingOnly, primaryLocale: "en", otherLocale: "th" };
+    const th = advice("หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์", "fr", "Évitez l'alcool");
+    const conflicting = advice("Avoid alcoholic drinks", "fr", "Autre texte");
+    expect(compareDosages(conflicting, th, options)).toMatchObject({ status: "indeterminate", differences: [{ reason: "different-translation" }] });
+    expect(combineMultilingualDosages({ en: conflicting, th })).toMatchObject({ ok: false, conflicts: [{ reason: "different-translation" }] });
+    // The code already settles the label languages, so other Thai wording for it is no conflict.
+    const variant = advice("Avoid alcoholic drinks", "th", "ห้ามดื่มสุรา");
+    expect(compareDosages(variant, th, options)).toEqual({ status: "equivalent", differences: [] });
+    success(combineMultilingualDosages({ en: variant, th }));
+  });
+  it("settles an unparsed fragment inside agreed stock advice", () => {
+    const coding = [{ system: SNOMED, code: "419822006" }];
+    const en = fragments("en", [["Avoid alcoholic drinks"]], [{ coding, text: "Avoid alcoholic drinks" }]);
+    const th = [{ ...tablet(), additionalInstruction: [{ coding, text: "หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์" }] }];
+    expect(compareDosages(en, th, { ...wordingOnly, primaryLocale: "en", otherLocale: "th" })).toEqual({ status: "equivalent", differences: [] });
+    expect(compareDosages(th, en, { ...wordingOnly, primaryLocale: "th", otherLocale: "en" })).toEqual({ status: "equivalent", differences: [] });
+    success(combineMultilingualDosages({ en, th }));
+    // A fragment outside that advice is still unresolved.
+    const extra = fragments("en", [["Avoid alcoholic drinks"], ["blue cup"]], [{ coding, text: "Avoid alcoholic drinks" }]);
+    expect(combineMultilingualDosages({ en: extra, th })).toMatchObject({ ok: false, conflicts: [{ reason: "unpaired-text" }] });
+  });
+  it("keeps the translation of an intact fragment beside unrelated translated advice", () => {
+    const parts = ["Keep upright. ", "Use the blue cup."], sourceText = parts.join("");
+    const graph = buildInstructionGraphExtension({ sourceText, sourceLocale: "en", actions: [],
+      opaqueSpans: [{ text: parts[1], start: parts[0].length, end: sourceText.length }] })!;
+    graph.extension!.find(item => item.url === "opaque")!.extension!.find(item => item.url === "text")!._valueString =
+      withPrimitiveTranslation(undefined, "th", "ใช้แก้วสีฟ้า");
+    const row = { ...tablet(), extension: [graph], additionalInstruction: [
+      { text: "Keep upright", _text: withPrimitiveTranslation(undefined, "th", "ตั้งตรง") }] };
+    const label = formatSig(row, "long", { locale: "th" });
+    expect(label).toContain("ใช้แก้วสีฟ้า");
+    expect(label).toContain("ตั้งตรง");
+    expect(label).not.toContain("blue cup");
+    expect(hasUntranslatedText([row], "th")).toBe(false);
+  });
+  it("keeps authored wording in an unnormalized retained source locale", () => {
+    const row = copy(inputs()["en-US"].fhir[0]);
+    row.extension.find((item: { url: string }) => item.url.endsWith(":medication-instruction-graph"))
+      .extension.find((item: { url: string }) => item.url === "sourceLocale").valueCode = "en-US";
+    opaqueText([row])._valueString = withPrimitiveTranslation(undefined, "en", "sky cup");
+    expect(formatSig(row, "long", { locale: "en-US" })).toMatch(/blue cup/i);
+    expect(formatSig(row, "long", { locale: "en" })).toMatch(/sky cup/i);
+  });
+  it.each(["fhir", "fhirNext"] as const)("does not prove %s agreement with wording the label would not show", key => {
+    const literal = (locale: string, text: string) => copy(parseSig(`1 tab po q4h use the ${text}`, { locale })[key]);
+    const primary = literal("en-US", "blue cup"), other = literal("en", "red cup");
+    opaqueText(primary)._valueString = withPrimitiveTranslation(undefined, "en-GB", "red cup");
+    const tags = { ...wordingOnly, primaryLocale: "en-US", otherLocale: "en" };
+    expect(compareDosages(primary, other, tags)).toMatchObject({ status: "indeterminate", differences: [{ path, reason: "unpaired-text" }] });
+    expect(compareDosages(other, primary, { ...tags, primaryLocale: "en", otherLocale: "en-US" }).status).toBe("indeterminate");
+    expect(areDosagesEquivalent(primary, other, tags)).toBe(false);
+  });
+  it.each(["fhir", "fhirNext"] as const)("leaves competing related %s translations unresolved in either order", key => {
+    const variant = (locale: string, target: string, text: string) => {
+      const data = copy(parseSig("1 tab po q4h use the blue cup", { locale })[key]);
+      opaqueText(data)._valueString = withPrimitiveTranslation(undefined, target, text);
+      return data;
+    };
+    const en = copy(inputs()["en-US"][key]);
+    const fr = variant("fr", "th-TH", "แก้วสีฟ้า"), de = variant("de", "th-Latn", "kaeo si fa");
+    for (const rest of [{ fr, de }, { de, fr }]) {
+      const { fhir } = success(combineMultilingualDosages({ "en-US": en, ...rest }));
+      expect(formatSig(fhir[0], "long", { locale: "th" })).toContain("blue cup");
+      expect(hasUntranslatedText(fhir, "th")).toBe(true);
+      expect(formatSig(fhir[0], "long", { locale: "th-TH" })).toContain("แก้วสีฟ้า");
+      expect(hasUntranslatedText(fhir, "th-TH")).toBe(false);
+    }
+  });
+  it.each(["fhir", "fhirNext"] as const)("checks other translations of an agreed %s patient instruction", key => {
+    const input = (french: string) => {
+      const en = copy(inputs()["en-US"][key]), th = copy(inputs()["th-TH"][key]);
+      opaqueText(en)._valueString = withPrimitiveTranslation(undefined, "th", "แก้วสีฟ้า");
+      Object.assign(administration(en), { patientInstruction: "keep upright", _patientInstruction:
+        withPrimitiveTranslation(withPrimitiveTranslation(undefined, "th", "ตั้งตรง"), "fr", "garder droit") });
+      Object.assign(administration(th), { patientInstruction: "ตั้งตรง", _patientInstruction: withPrimitiveTranslation(undefined, "fr", french) });
+      return [en, th];
+    };
+    const [en, th] = input("garder droit"), [a, b] = input("coucher");
+    expect(compareDosages(en, th, wordingOnly)).toEqual({ status: "equivalent", differences: [] });
+    const conflict = { path: "stages[0].administrations[0].patientInstruction[fr]", reason: "different-translation" };
+    expect(compareDosages(a, b, wordingOnly)).toMatchObject({ status: "indeterminate", differences: [conflict] });
+    expect(compareDosages(b, a, wordingOnly)).toMatchObject({ status: "indeterminate", differences: [conflict] });
+  });
+  it.each(["fhir", "fhirNext"] as const)("keeps exact %s wording independent of region and input order", key => {
+    const en = copy(inputs()["en-US"][key]);
+    const generic = parseSig("1 tab po q4h use the sky cup", { locale: "en" })[key];
+    const pairedText = [path];
+    const result = success(combineMultilingualDosages({ "en-US": en, en: generic }, { pairedText }));
+    for (const row of [result.fhir[0], result.fhirNext]) {
+      expect(formatSig(row, "long", { locale: "en" })).toMatch(/sky cup/i);
+      expect(formatSig(row, "long", { locale: "en-US" })).toMatch(/blue cup/i);
+    }
+    const fr = copy(parseSig("1 tab po q4h use the blue cup", { locale: "fr" })[key]);
+    opaqueText(fr)._valueString = withPrimitiveTranslation(undefined, "th", "แก้ว");
+    const th = inputs()["th-TH"][key];
+    for (const variants of [{ fr, "th-TH": th }, { "th-TH": th, fr }]) {
+      const merged = success(combineMultilingualDosages({ "en-US": en, ...variants }, { pairedText }));
+      expect(formatSig(merged.fhir[0], "long", { locale: "th-TH" })).toContain("แก้วสีฟ้า");
+    }
+    opaqueText(en)._valueString = withPrimitiveTranslation(undefined, "en-GB", "sky cup");
+    expect(formatSig(Array.isArray(en) ? en[0] : en, "long", { locale: "en" })).toMatch(/blue cup/i);
+  });
+  it.each(["fhir", "fhirNext"] as const)("checks other translations on agreed %s advice", key => {
+    const pair = fragmentAdvice(key, "blue cup", "แก้วสีฟ้า");
+    for (const [lang, text] of [["en-US", "tasse bleue"], ["th-TH", "tasse rouge"]] as const) {
+      const row = administration(pair[lang]).additionalInstruction[0];
+      row._text = withPrimitiveTranslation(row._text, "fr", text);
+    }
+    expect(compareDosages(pair["en-US"], pair["th-TH"], wordingOnly).status).not.toBe("equivalent");
+  });
+  it.each(["fhir", "fhirNext"] as const)("checks both languages of identical %s wording in either order", key => {
+    const literal = (locale: string, target: string, translation: string) => {
+      const data = copy(parseSig("1 tab po q4h use the blue cup", { locale })[key]);
+      opaqueText(data)._valueString = withPrimitiveTranslation(undefined, target, translation);
+      return data;
+    };
+    const en = literal("en-US", "th-TH", "blue cup"), th = literal("th-TH", "en", "red cup");
+    const conflict = { path: `${path}[en-us]`, reason: "different-translation" };
+    expect(compareDosages(en, th, { ...wordingOnly, ...locales })).toMatchObject({ status: "indeterminate", differences: [conflict] });
+    expect(compareDosages(th, en, { ...wordingOnly, ...reversed })).toMatchObject({ status: "indeterminate", differences: [conflict] });
+    for (const primaryLocale of ["en-US", "th-TH"])
+      expect(combineMultilingualDosages({ "en-US": en, "th-TH": th }, { primaryLocale })).toMatchObject({ ok: false, conflicts: [conflict] });
+  });
+  it.each(["fhir", "fhirNext"] as const)("uses the retained languages for %s advice and patient instructions", key => {
+    const base = () => {
+      const en = copy(inputs()["en-US"][key]), th = copy(inputs()["th-TH"][key]);
+      opaqueText(en)._valueString = withPrimitiveTranslation(undefined, "th", "แก้วสีฟ้า");
+      return { en, th };
+    };
+    const translated = withPrimitiveTranslation(undefined, "th", "ตั้งตรง");
+    const advice = base(), patient = base();
+    administration(advice.en).additionalInstruction = [{ text: "keep upright", _text: translated }];
+    administration(advice.th).additionalInstruction = [{ text: "ตั้งตรง" }];
+    Object.assign(administration(patient.en), { patientInstruction: "keep upright", _patientInstruction: translated });
+    administration(patient.th).patientInstruction = "ตั้งตรง";
+    for (const { en, th } of [advice, patient]) {
+      expect(compareDosages(en, th, wordingOnly)).toEqual({ status: "equivalent", differences: [] });
+      expect(compareDosages(th, en, wordingOnly)).toEqual({ status: "equivalent", differences: [] });
+      expect(compareDosages(en, th, { ...wordingOnly, primaryLocale: "fr", otherLocale: "fr" }).status).toBe("indeterminate");
+    }
+  });
+  it.each(["fhir", "fhirNext"] as const)("audits a %s advice row repeated by an instruction graph without actions", key => {
+    const data = copy(inputs()["en-US"][key]);
+    opaqueText(data)._valueString = withPrimitiveTranslation(undefined, "th", "แก้วสีฟ้า");
+    administration(data).additionalInstruction = [{ text: "blue cup" }];
+    const missing = copy(data), unrelated = copy(data);
+    expect(formatSig(Array.isArray(data) ? data[0] : data, "long", { locale: "th" })).not.toContain("blue cup");
+    expect(hasUntranslatedText(data, "th")).toBe(false);
+    delete opaqueText(missing)._valueString;
+    expect(hasUntranslatedText(missing, "th")).toBe(true);
+    administration(unrelated).additionalInstruction = [{ text: "keep upright" }];
+    expect(hasUntranslatedText(unrelated, "th")).toBe(true);
+  });
+  it("does not certify unconfirmed identical wording as a translation", () => {
+    const pair = { "en-US": inputs()["en-US"], "th-TH": parseSig("1 tab po q4h use the blue cup", { locale: "th-TH" }) };
+    expect(hasUntranslatedText(success(combineMultilingualDosages(pair)).fhir, "th-TH")).toBe(true);
+    expect(hasUntranslatedText(success(combineMultilingualDosages(pair, { pairedText: [path] })).fhir, "th-TH")).toBe(false);
+  });
+  it.each(["R5", "R6"])("audits opaque wording repeated by an untranslated %s advice row", format => {
+    const english = parseSig("1 tab po q4h use the blue cup. Do not drive", { locale: "en-US" });
+    // The rest of this label is localized; only the repeated phrase is not.
+    const { fhir, fhirNext } = success(combineMultilingualDosages({
+      "en-US": english, "th-TH": parseSig("1 tab po q4h ใช้แก้วสีฟ้า. ห้ามขับรถ", { locale: "th-TH" })
+    }, { pairedText: [path] }));
+    const saved = JSON.parse(JSON.stringify(format === "R5" ? fhir : fhirNext));
+    const row = format === "R5" ? saved[0] : saved.step[0].component[0];
+    const graph = row.extension.find((item: { url: string }) => item.url.endsWith(":medication-instruction-graph"));
+    const text = graph.extension.find((item: { url: string }) => item.url === "opaque")
+      .extension.find((item: { url: string }) => item.url === "text");
+    const label = () => formatSig(format === "R5" ? row : saved, "long", { locale: "th-TH" });
+    const translation = text._valueString;
+    row.additionalInstruction.push({ text: "blue cup" });
+    expect(label()).not.toContain("blue cup");
+    expect(hasUntranslatedText(saved, "th-TH")).toBe(false);
+    delete text._valueString;
+    const missing = JSON.parse(JSON.stringify(saved));
+    expect(formatSig(format === "R5" ? missing[0] : missing, "long", { locale: "th-TH" })).toContain("blue cup");
+    expect(hasUntranslatedText(missing, "th-TH")).toBe(true);
+    const translated = JSON.parse(JSON.stringify(saved));
+    (format === "R5" ? translated[0] : translated.step[0].component[0]).additionalInstruction.at(-1)._text = translation;
+    expect(formatSig(format === "R5" ? translated[0] : translated, "long", { locale: "th-TH" })).not.toContain("blue cup");
+    expect(hasUntranslatedText(translated, "th-TH")).toBe(false);
   });
 });

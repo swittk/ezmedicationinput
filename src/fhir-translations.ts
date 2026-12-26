@@ -143,6 +143,77 @@ export function withPrimitiveLanguage(element: FhirR6PrimitiveElement | undefine
   return { ...element, extension };
 }
 
+export interface PrimitiveWording {
+  value?: string;
+  element?: FhirR6PrimitiveElement;
+  /** Language of the value when its primitive does not state one. */
+  locale?: string;
+}
+
+/** How incoming text identical to the original is treated as a variant in its own language:
+ * not at all, checked against the wording each label shows, or added as a confirmed variant. */
+export type IdenticalWording = "skip" | "check" | "add";
+
+/** The wording a label shows for a locale. The original owns its exact locale. Otherwise an
+ * exact translation comes first, then the original in a related locale, then a related
+ * translation. Different candidates of equal standing leave the wording unresolved. */
+export function primitiveWordingFor({ value, element, locale }: PrimitiveWording, target: string): string | undefined {
+  const own = normalizeLocaleTag(getPrimitiveLanguage(element) ?? locale), tag = normalizeLocaleTag(target);
+  if (!tag) return undefined;
+  if (value && own === tag) return value;
+  const exact = new Set<string>(), related = new Set<string>();
+  for (const annotation of element?.extension ?? []) {
+    if (annotation.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
+    const { locale: variant, content } = getTranslationParts(annotation);
+    if (variant && content && relatedLocales(variant, tag)) (variant === tag ? exact : related).add(content);
+  }
+  const candidates = exact.size ? exact : value && own && relatedLocales(own, tag) ? new Set([value]) : related;
+  return candidates.size === 1 ? candidates.values().next().value : undefined;
+}
+
+/** Visit each incoming language variant beside the wording already held for that exact
+ * locale, then report either side showing different wording for the other's language.
+ * Composition and comparison share this decision about conflicting translations. */
+export function visitIncomingTranslations(
+  original: PrimitiveWording, incoming: PrimitiveWording, identical: IdenticalWording,
+  visit: (locale: string, value: string, previous: string | undefined, conflict: boolean, annotation?: FhirR6Extension) => void
+): void {
+  const originalTag = normalizeLocaleTag(getPrimitiveLanguage(original.element)) ?? original.locale;
+  const translations = { ...getPrimitiveTranslations(original.element) };
+  const conflicts = new Set<string>();
+  const report = (locale: string, value: string, previous: string | undefined, annotation?: FhirR6Extension) => {
+    const conflict = previous !== undefined && previous.trim() !== value.trim();
+    if (conflict) conflicts.add(locale);
+    visit(locale, value, previous, conflict, annotation);
+  };
+  const add = (locale: string, value: string, annotation?: FhirR6Extension) => {
+    const previous = (locale === originalTag ? original.value : undefined) ?? translations[locale];
+    if (previous === undefined) translations[locale] = value;
+    report(locale, value, previous, annotation);
+  };
+  for (const annotation of incoming.element?.extension ?? []) {
+    if (annotation.url !== FHIR_TRANSLATION_EXTENSION_URL) continue;
+    const { locale, content } = getTranslationParts(annotation);
+    if (locale && content) add(locale, content, annotation);
+  }
+  if (!incoming.value || !incoming.locale) return;
+  const incomingTag = normalizeLocaleTag(getPrimitiveLanguage(incoming.element)) ?? incoming.locale;
+  if (incoming.value !== original.value || identical === "add" ||
+      identical === "check" && translations[incomingTag] !== undefined) add(incomingTag, incoming.value);
+  // Regional variants of one language may differ. For another language, a label without
+  // an exact translation shows a related one, such as th for th-TH.
+  if (identical !== "check" || !original.value || !originalTag || relatedLocales(originalTag, incomingTag)) return;
+  const theirs = conflicts.has(originalTag) ? undefined : primitiveWordingFor(incoming, originalTag);
+  if (theirs !== undefined) report(originalTag, theirs, original.value);
+  const ours = conflicts.has(incomingTag) ? undefined : primitiveWordingFor(original, incomingTag);
+  if (ours !== undefined) report(incomingTag, incoming.value, ours);
+}
+
+/** Whether one locale can supply wording for the other when no exact match exists. */
+function relatedLocales(a: string, b: string): boolean {
+  return a === b || a.startsWith(`${b}-`) || b.startsWith(`${a}-`);
+}
+
 export function buildTranslationPrimitiveElement(
   translations: Record<string, string> | undefined,
   base?: FhirPrimitiveElement
@@ -270,8 +341,7 @@ export function getPrimitiveTranslation(
     }
     if (
       languagePrefixMatch === undefined &&
-      (targetLocale.startsWith(`${parts.locale}-`) ||
-        parts.locale.startsWith(`${targetLocale}-`))
+      relatedLocales(targetLocale, parts.locale)
     ) {
       languagePrefixMatch = parts.content;
     }
