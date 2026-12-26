@@ -1348,7 +1348,6 @@ export function administrationDifference(
   if (beforeRows.length !== afterRows.length)
     return differenceAt(state, rowsPath, state && !state.diagnostics ? undefined : beforeRows.map(item => item.row),
       state && !state.diagnostics ? undefined : afterRows.map(item => item.row));
-  const agreedRows: AgreedAdvice[] = [];
   for (let i = 0; i < beforeRows.length; i++) {
     const { row: a, index } = beforeRows[i], { row: b, index: otherIndex } = afterRows[i];
     const rowPath = `${rowsPath}[${index}]`;
@@ -1359,73 +1358,98 @@ export function administrationDifference(
     if (adviceUsesStockWording(a) && adviceUsesStockWording(b)) continue;
     if (!wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
       return differenceAt(state, rowPath, a.text, b.text, "unpaired-text");
-    agreedRows.push([a.text, b.text]);
   }
-  return opaqueWordingDifference(leftGraph, rightGraph, agreedRows,
+  return opaqueWordingDifference(left, right,
     comparisonPath(state, path, "instructionGraph.opaqueSpans"), wording);
 }
 
-/** The text of one advice row on each side, after its wording has agreed. */
-type AgreedAdvice = readonly [left: string | undefined, right: string | undefined];
-
-/** Whether two unparsed fragments carry their own proof of the same wording. */
-export function opaqueWordingCorresponds(
-  left: CanonicalSourceSpan, right: CanonicalSourceSpan, slot: string, wording: WordingAgreement
-): boolean {
-  return wordingAgrees(left.text, right.text, slot, wording, opaqueWordingElement(left), opaqueWordingElement(right));
-}
-
-/** An agreed advice row settles the fragments located wholly inside it. A
- * fragment with its own translation for the other language keeps that evidence. */
-function agreedAdviceCovers(
-  left: CanonicalInstructionGraph, right: CanonicalInstructionGraph, a: CanonicalSourceSpan, b: CanonicalSourceSpan,
-  rows: readonly AgreedAdvice[], wording: WordingAgreement
-): boolean {
-  if (getPrimitiveTranslation(opaqueWordingElement(a), wording.otherLocale) !== undefined ||
-      getPrimitiveTranslation(opaqueWordingElement(b), wording.primaryLocale) !== undefined) return false;
-  const within = (graph: CanonicalInstructionGraph, text: string | undefined, span: CanonicalSourceSpan) => {
-    const range = instructionSourceRange(graph, text);
-    return !!range && range.start <= span.start && span.end <= range.end;
+/** Pair the unparsed fragments of two administrations whose advice rows agree. Text,
+ * a translation, a confirmed pair, or an agreed row consisting only of the fragment proves
+ * a pair. A fragment located inside a longer agreed row is settled there without one, as
+ * its boundaries need not match in the other language. Anything else stays unresolved. */
+export function alignOpaqueWording(
+  left: CanonicalAdministration, right: CanonicalAdministration, path: string, wording: WordingAgreement
+): { pairs: Array<[left: number, right: number]>; unresolved?: [left: number, right: number] } {
+  const leftGraph = left.syntax?.instructionGraph, rightGraph = right.syntax?.instructionGraph;
+  const before = empty(leftGraph?.opaqueSpans), after = empty(rightGraph?.opaqueSpans);
+  const rightRows = comparableAdviceIndices(right);
+  const rows = comparableAdviceIndices(left).map((index, i) =>
+    [left.additionalInstructions![index], right.additionalInstructions![rightRows[i]]] as const)
+    .filter(([a, b]) => !adviceUsesStockWording(a) || !adviceUsesStockWording(b))
+    .map(([a, b]) => [a.text, b.text] as const);
+  const owners = (graph: CanonicalInstructionGraph | undefined, spans: readonly CanonicalSourceSpan[], side: 0 | 1, peer: string) => {
+    const ranges = spans.length ? rows.map(row => instructionSourceRange(graph!, row[side])) : [];
+    return spans.map(span => {
+      // A fragment's own translation must also occur in the agreed row.
+      const translation = getPrimitiveTranslation(opaqueWordingElement(span), peer);
+      return ranges.findIndex((range, i) => !!range && range.start <= span.start && span.end <= range.end &&
+        (translation === undefined || !!rows[i][1 - side]?.includes(translation)));
+    });
   };
-  return rows.some(([first, second]) => within(left, first, a) && within(right, second, b));
+  const leftOwners = owners(leftGraph, before, 0, wording.otherLocale);
+  const rightOwners = owners(rightGraph, after, 1, wording.primaryLocale);
+  const pairs: Array<[number, number]> = [];
+  let i = 0, j = 0;
+  while (i < before.length || j < after.length) {
+    const a = before[i], b = after[j], x = leftOwners[i] ?? -1, y = rightOwners[j] ?? -1;
+    const surplus = before.length - i - (after.length - j);
+    // Extra advice fragments cannot take the place of a fragment outside the advice.
+    const separate = surplus > 0 && x >= 0 && y < 0 || surplus < 0 && y >= 0 && x < 0;
+    if (a && b && !separate && (
+      wordingAgrees(a.text, b.text, comparisonPath(wording.comparison, path, undefined, i), wording,
+        opaqueWordingElement(a), opaqueWordingElement(b)) ||
+      x >= 0 && x === y && a.text.trim() === rows[x][0]?.trim() && b.text.trim() === rows[y][1]?.trim())) {
+      pairs.push([i++, j++]);
+    } else if (x < 0 && y < 0) return { pairs, unresolved: [i, j] };
+    else {
+      const skipLeft = x >= 0 && (y < 0 || x <= y), skipRight = y >= 0 && (x < 0 || y <= x);
+      if (skipLeft) i++;
+      if (skipRight) j++;
+    }
+  }
+  return { pairs };
 }
 
 /** Unparsed wording has no typed meaning to compare. Without the same text, a
  * translation, a confirmed pair or an agreed advice row, it stays unresolved. Different
  * translations for one locale leave it unresolved as well. */
 function opaqueWordingDifference(
-  left: CanonicalInstructionGraph | undefined, right: CanonicalInstructionGraph | undefined,
-  rows: readonly AgreedAdvice[], path: string, supplied: WordingAgreement
+  left: CanonicalAdministration, right: CanonicalAdministration, path: string, supplied: WordingAgreement
 ): DosageDifference | undefined {
   const state = supplied.comparison;
-  const before = empty(left?.opaqueSpans), after = empty(right?.opaqueSpans);
+  const leftGraph = left.syntax?.instructionGraph, rightGraph = right.syntax?.instructionGraph;
+  const before = empty(leftGraph?.opaqueSpans), after = empty(rightGraph?.opaqueSpans);
   if (!before.length && !after.length || state?.policy.narrative === "ignore") return undefined;
-  if (before.length !== after.length)
-    return differenceAt(state, path, before.map(span => span.text), after.map(span => span.text), "unpaired-text");
   // Explicit locales take precedence over the languages retained with the graphs.
-  const wording = { ...supplied, primaryLocale: supplied.primaryLocale || left?.sourceLocale || "",
-    otherLocale: supplied.otherLocale || right?.sourceLocale || "" };
-  for (let i = 0; i < before.length; i++) {
-    const a = before[i], b = after[i], slot = comparisonPath(state, path, undefined, i);
-    const first = { value: a.text, element: opaqueWordingElement(a), locale: normalizeLocaleTag(wording.primaryLocale) };
-    const second = { value: b.text, element: opaqueWordingElement(b), locale: normalizeLocaleTag(wording.otherLocale) };
-    let difference: DosageDifference | undefined;
-    const report: Parameters<typeof visitIncomingTranslations>[3] = (locale, value, previous, conflict) => {
-      if (conflict) difference ??= differenceAt(state, `${slot}[${locale}]`, previous, value, "different-translation");
-    };
-    // A label shows one wording per language, so each side must agree with itself first.
-    for (const { value, element, locale } of [first, second]) if (element) visitIncomingTranslations(
-      { value, locale: normalizeLocaleTag(getPrimitiveLanguage(element)) ?? locale }, { element }, "skip", report);
-    if (difference) return difference;
-    if (!opaqueWordingCorresponds(a, b, slot, wording)) {
-      if (agreedAdviceCovers(left!, right!, a, b, rows, wording)) continue;
-      return differenceAt(state, slot, a.text, b.text, "unpaired-text");
+  const wording = { ...supplied, primaryLocale: supplied.primaryLocale || leftGraph?.sourceLocale || "",
+    otherLocale: supplied.otherLocale || rightGraph?.sourceLocale || "" };
+  let difference: DosageDifference | undefined;
+  const reportAt = (slot: string): Parameters<typeof visitIncomingTranslations>[3] => (locale, value, previous, conflict) => {
+    if (conflict) difference ??= differenceAt(state, `${slot}[${locale}]`, previous, value, "different-translation");
+  };
+  const side = (span: CanonicalSourceSpan, locale: string) =>
+    ({ value: span.text, element: opaqueWordingElement(span), locale: normalizeLocaleTag(locale) });
+  // A label shows one wording per language, so each side must agree with itself first.
+  for (const [spans, locale] of [[before, wording.primaryLocale], [after, wording.otherLocale]] as const)
+    for (let i = 0; i < spans.length; i++) {
+      const own = side(spans[i], locale);
+      if (own.element) visitIncomingTranslations({ value: own.value, locale: normalizeLocaleTag(getPrimitiveLanguage(own.element)) ?? own.locale },
+        { element: own.element }, "skip", reportAt(comparisonPath(state, path, undefined, i)));
+      if (difference) return difference;
     }
+  const { pairs, unresolved } = alignOpaqueWording(left, right, path, wording);
+  for (const [i, j] of pairs) {
+    const slot = comparisonPath(state, path, undefined, i);
+    const first = side(before[i], wording.primaryLocale), second = side(after[j], wording.otherLocale);
     if (first.element || second.element)
-      visitIncomingTranslations(first, second, wording.pairedText.has(slot) ? "add" : "check", report);
+      visitIncomingTranslations(first, second, wording.pairedText.has(slot) ? "add" : "check", reportAt(slot));
     if (difference) return difference;
   }
-  return undefined;
+  if (!unresolved) return undefined;
+  const [i, j] = unresolved;
+  return before.length === after.length
+    ? differenceAt(state, comparisonPath(state, path, undefined, i), before[i]?.text, after[j]?.text, "unpaired-text")
+    : differenceAt(state, path, before.map(span => span.text), after.map(span => span.text), "unpaired-text");
 }
 
 export function stageDifference(left: CanonicalStage, right: CanonicalStage, path: string, state?: ComparisonState): DosageDifference | undefined {

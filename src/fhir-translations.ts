@@ -175,7 +175,18 @@ export function visitIncomingTranslations(
   if (!incoming.value || !incoming.locale) return;
   const incomingTag = normalizeLocaleTag(getPrimitiveLanguage(incoming.element)) ?? incoming.locale;
   if (incoming.value !== original.value || identical === "add" ||
-      identical === "check" && translations[incomingTag] !== undefined) add(incomingTag, incoming.value);
+      identical === "check" && translations[incomingTag] !== undefined) return add(incomingTag, incoming.value);
+  if (identical !== "check" || !originalTag || relatedLocales(originalTag, incomingTag)) return;
+  // A label without an exact translation shows a related one, such as th for th-TH.
+  for (const [element, locale] of [[original.element, incomingTag], [incoming.element, originalTag]] as const) {
+    const shown = getPrimitiveTranslation(element, locale);
+    if (shown !== undefined) visit(locale, incoming.value, shown, shown.trim() !== incoming.value.trim());
+  }
+}
+
+/** Whether one locale can supply wording for the other when no exact match exists. */
+function relatedLocales(a: string, b: string): boolean {
+  return a === b || a.startsWith(`${b}-`) || b.startsWith(`${a}-`);
 }
 
 export function buildTranslationPrimitiveElement(
@@ -305,8 +316,7 @@ export function getPrimitiveTranslation(
     }
     if (
       languagePrefixMatch === undefined &&
-      (targetLocale.startsWith(`${parts.locale}-`) ||
-        parts.locale.startsWith(`${targetLocale}-`))
+      relatedLocales(targetLocale, parts.locale)
     ) {
       languagePrefixMatch = parts.content;
     }
