@@ -1583,6 +1583,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       omitCanonicalAdministration: clause,
       amountOwner,
       instructionActionMap: options?.instructionActionMap,
+      sourceOpaque: options?.sourceOpaque,
       preferSourceText: roundTrip,
       roundtripSafe: roundTrip,
       omitRenderedAction: primaryGraphAction ?? richPrimaryGraphAction,

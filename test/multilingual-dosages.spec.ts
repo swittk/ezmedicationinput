@@ -953,6 +953,38 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
       expect(hasUntranslatedText([data], "th")).toBe(missing);
     }
   });
+  it("reports unparsed text beside advice folded into the administration in either language", () => {
+    const cream = (source: string, text: string, target: string, translation: string, code: string) => ({
+      ...fragments(source, [[text]], [{ coding: [{ system: SNOMED, code }], text, _text: withPrimitiveTranslation(undefined, target, translation) }])[0],
+      route: { coding: [{ system: SNOMED, code: "6064005" }] }, doseAndRate: undefined });
+    const cases = [["en", "Apply thinly", "th", "ทาบางๆ", "420162004"], ["th", "ทาบางๆ", "en", "Apply thinly", "420162004"]] as const;
+    for (const [source, text, target, translation, code] of cases) {
+      const data = cream(source, text, target, translation, code);
+      const printed = formatSig(data, "long", { locale: target }).toLowerCase().includes(text.toLowerCase());
+      expect(printed).toBe(true);
+      expect(hasUntranslatedText([data], target)).toBe(true);
+      expect(hasUntranslatedText([data], source)).toBe(false);
+    }
+  });
+  it("compares stock advice alike in either order when its text states a language", () => {
+    const coding = [{ system: SNOMED, code: "419822006" }];
+    const en = [{ ...tablet(), additionalInstruction: [{ coding, text: "Avoid alcoholic drinks", _text: withPrimitiveTranslation(undefined, "th", "ห้ามดื่มสุรา") }] }];
+    const th = [{ ...tablet(), additionalInstruction: [{ coding, text: "หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์", _text: withPrimitiveLanguage(undefined, "th") }] }];
+    expect(compareDosages(en, th, { ...wordingOnly, primaryLocale: "en", otherLocale: "th" })).toEqual({ status: "equivalent", differences: [] });
+    expect(compareDosages(th, en, { ...wordingOnly, primaryLocale: "th", otherLocale: "en" })).toEqual({ status: "equivalent", differences: [] });
+  });
+  it("reports a clinical difference ahead of conflicting translations", () => {
+    const row = (translation: string, code: string, conflictIn: "patient" | "advice") => [{ ...tablet(),
+      patientInstruction: "Use the blue cup", ...(conflictIn === "patient" ? { _patientInstruction: withPrimitiveTranslation(undefined, "fr", translation) } : {}),
+      additionalInstruction: [{ text: "keep upright", ...(conflictIn === "advice" ? { _text: withPrimitiveTranslation(undefined, "fr", translation) } : {}) },
+        { coding: [{ system: SNOMED, code }], text: "advice" }] }];
+    for (const place of ["patient", "advice"] as const) {
+      expect(compareDosages(row("bleu", "419822006", place), row("rouge", "311504000", place)))
+        .toMatchObject({ status: "different", differences: [{ reason: "different-meaning" }] });
+      expect(compareDosages(row("bleu", "419822006", place), row("rouge", "419822006", place)))
+        .toMatchObject({ status: "indeterminate", differences: [{ reason: "different-translation" }] });
+    }
+  });
   it("compares supplied translations of stock advice as composition does", () => {
     const coding = [{ system: SNOMED, code: "419822006" }];
     const advice = (text: string, locale: string, translation: string) => [{ ...tablet(),

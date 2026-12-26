@@ -51,8 +51,6 @@ import {
   InstructionActionRealizationInput,
   type InstructionActionLocaleAdapter
 } from "./instruction-action-locale-adapter";
-import { canonicalClauseHasAdministrationSemantics } from "./ir";
-import { temporalAdvice } from "./localized-timing";
 import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
 import {
   getUniqueAdviceRelationByGrammarFeature,
@@ -140,7 +138,7 @@ import {
   amountSharesMeasuredAccompaniment, argumentContainsAmountOccurrence,
   inheritedFrameTimeRelation,
   timeArgumentCoversSingleScheduledEvent,
-  instructionGraphRichPrimaryAction, primaryDoseAmountOwner,
+  primaryDoseAmountOwner,
   type PrimaryDoseAmountOwner,
   frameWithCanonicalPrimaryContext,
   primaryAmountConflicts,
@@ -3847,18 +3845,6 @@ function opaqueFragments(graph: CanonicalInstructionGraph, span: CanonicalSource
   return fragments;
 }
 
-/** Whether a label still prints unparsed text in its source language. The formatter's own
- * walk decides which advice wording replaces it. */
-export function hasUntranslatedOpaqueWording(clause: CanonicalSigClause, locale: string,
-  patientCovers: (text: string) => boolean
-): boolean {
-  const { sourceOpaque } = realizeClauseInstructions(clause, locale, {
-    includeWarnings: true, omitCanonicalAdministration: clause, omitRenderedAction: instructionGraphRichPrimaryAction(clause)
-  }, row => localizedValue(row.i18n, locale) ?? row.text ?? row.coding?.display ?? row.coding?.code,
-    [...(temporalAdvice(clause, canonicalClauseHasAdministrationSemantics(clause), locale).inline?.keys() ?? [])]);
-  return !!sourceOpaque?.some(span => !patientCovers(span.text));
-}
-
 /** A translation belongs to the complete current parent text. A stale
  * retained primitive cannot authorize a changed clinical restriction. */
 export function compoundWordingTranslation(
@@ -5163,8 +5149,6 @@ interface ClauseInstructionRealization {
   preAdministrationSeparator?: string;
   postFlowsFromAdministration?: boolean;
   postAdministrationSeparator?: string;
-  /** Unparsed spans with wording emitted in the source language. */
-  sourceOpaque?: CanonicalSourceSpan[];
 }
 interface ClauseInstructionContext {
   clause: CanonicalSigClause;
@@ -5252,6 +5236,8 @@ export function realizeInstructionGraph(
     /** Prefer deliberately unambiguous lexical labels when generating parse-safe text. */
     roundtripSafe?: boolean;
     instructionActionMap?: ParseOptions["instructionActionMap"];
+    /** Collects each unparsed span with wording emitted in its source language. */
+    sourceOpaque?: CanonicalSourceSpan[];
   }
 ): string | undefined {
   return realizeInstructionGraphInternal(graph, locale, options);
@@ -5960,7 +5946,7 @@ function realizeInstructionGraphInternal(
         const translation = opaqueWordingTranslation(fragment, locale, graph);
         const text = translation ?? fragment.text.trim();
         if (!text) continue;
-        if (translation === undefined && preview) (preview.result.sourceOpaque ??= []).push(opaque);
+        if (translation === undefined) options?.sourceOpaque?.push(opaque);
         coveredRanges?.push(fragment);
         nodes.push({ start: fragment.start, end: fragment.end, text, understood: false });
       }

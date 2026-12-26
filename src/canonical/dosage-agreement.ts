@@ -834,7 +834,7 @@ function wordingAgrees(
 /** Report different translations supplied for one locale even when another language agrees.
  * Composition reports these itself while merging the same primitives. */
 function translationDifference(
-  left: string | undefined, right: string | undefined, path: string, wording: Partial<WordingAgreement>,
+  left: string | undefined, right: string | undefined, path: string, wording: WordingAgreement,
   leftElement?: FhirCodeableConcept["_text"], rightElement?: FhirCodeableConcept["_text"]
 ): DosageDifference | undefined {
   const state = wording.comparison;
@@ -1359,8 +1359,7 @@ export function administrationDifference(
   const otherPatientElement = right.provenance?.data._patientInstruction as FhirCodeableConcept["_text"];
   const patientConflict = before.patient && after.patient &&
     translationDifference(before.patient, after.patient, patientPath, wording, patientElement, otherPatientElement);
-  if (patientConflict) return patientConflict;
-  if (!wordingAgrees(before.patient, after.patient, patientPath, wording, patientElement, otherPatientElement))
+  if (!patientConflict && !wordingAgrees(before.patient, after.patient, patientPath, wording, patientElement, otherPatientElement))
     return differenceAt(state, patientPath, before.patient, after.patient,
       before.patient && after.patient ? "unpaired-text" : "different-meaning");
 
@@ -1373,6 +1372,8 @@ export function administrationDifference(
     return differenceAt(state, rowsPath, state && !state.diagnostics ? undefined : beforeRows.map(item => item.row),
       state && !state.diagnostics ? undefined : afterRows.map(item => item.row));
   const agreedRows: AgreedRow[] = [];
+  // Conflicting translations leave wording unresolved, so a clinical difference in any row comes first.
+  let conflict = patientConflict || undefined;
   for (let i = 0; i < beforeRows.length; i++) {
     const { row: a, index } = beforeRows[i], { row: b, index: otherIndex } = afterRows[i];
     const rowPath = `${rowsPath}[${index}]`;
@@ -1383,13 +1384,12 @@ export function administrationDifference(
     agreedRows.push([a.text, b.text]);
     // A code settles stock wording in any language; only its supplied translations can conflict.
     const stock = adviceUsesStockWording(a) && adviceUsesStockWording(b);
-    const conflict = translationDifference(a.text, b.text, rowPath,
-      stock ? { comparison: wording.comparison } : wording, a._text, b._text);
-    if (conflict) return conflict;
-    if (!stock && !wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
+    const rowConflict = translationDifference(stock ? undefined : a.text, stock ? undefined : b.text, rowPath, wording, a._text, b._text);
+    conflict ??= rowConflict;
+    if (!stock && !rowConflict && !wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
       return differenceAt(state, rowPath, a.text, b.text, "unpaired-text");
   }
-  return opaqueWordingDifference(leftGraph, rightGraph, agreedRows,
+  return conflict ?? opaqueWordingDifference(leftGraph, rightGraph, agreedRows,
     comparisonPath(state, path, "instructionGraph.opaqueSpans"), wording, opaque);
 }
 

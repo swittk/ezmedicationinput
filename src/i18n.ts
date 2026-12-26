@@ -2874,6 +2874,7 @@ function formatLongThai(
     omitCanonicalAdministration: clause,
     amountOwner,
     instructionActionMap: options?.instructionActionMap,
+    sourceOpaque: options?.sourceOpaque,
     preferSourceText: roundTrip,
     roundtripSafe: roundTrip,
     omitRenderedAction: richPrimaryGraphAction
