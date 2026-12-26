@@ -4,7 +4,7 @@ import {
 } from "./adapters/canonical-course";
 import { normalizeEmittedSemanticMarkers, projectNativeR5Course } from "./adapters/r5-course";
 import {
-  agreeCanonicalCourses, adviceUsesStockWording, comparableAdviceIndices, prnUsesStockWording
+  agreeCanonicalCourses, adviceUsesStockWording, comparableAdviceIndices, opaqueWordingCorresponds, prnUsesStockWording
 } from "./canonical/dosage-agreement";
 import type { DosageDifference } from "./canonical/dosage-agreement";
 import type { CanonicalAdministration, CanonicalCourse } from "./canonical/course";
@@ -23,7 +23,7 @@ import { parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_
 import { opaqueWordingElement } from "./instruction-graph";
 import { normalizeLocaleTag } from "./localization";
 import { equalStructuredValues } from "./stable-structure";
-import type { PrimitiveWording as Wording } from "./fhir-translations";
+import type { IdenticalWording, PrimitiveWording as Wording } from "./fhir-translations";
 import type {
   FhirDosage, FhirR6CodeableConcept, FhirR6Dosage, FhirR6DosageInstruction, FhirR6DosageInstructionInput,
   FhirR6Extension, FhirR6PrimitiveElement, ParseBatchResult
@@ -105,7 +105,7 @@ function markdownTranslation(annotation: FhirR6Extension): FhirR6Extension {
 
 function composeWording(
   primary: Wording, other: Wording, path: string, conflicts: MultilingualDosageConflict[],
-  primaryLocale: string, otherLocale: string, type: "string" | "markdown" = "string", retainIdentical = false
+  primaryLocale: string, otherLocale: string, type: "string" | "markdown" = "string", identical: IdenticalWording = "skip"
 ): Wording {
   const original = primary.value === undefined ? other : primary;
   const incoming = original === primary ? other : primary;
@@ -121,7 +121,7 @@ function composeWording(
   const extension = addExtensions(element?.extension, incoming.element?.extension, textExtensions);
   if (extension !== element?.extension || id !== element?.id)
     element = { ...element, ...(id !== undefined ? { id } : {}), ...(extension ? { extension } : {}) };
-  visitIncomingTranslations(original, incoming, retainIdentical, (locale, value, previous, conflict, annotation) => {
+  visitIncomingTranslations(original, incoming, identical, (locale, value, previous, conflict, annotation) => {
     if (conflict) {
       conflicts.push({ primaryLocale, locale: otherLocale, path: `${path}[${locale}]`,
         primary: previous, other: value, reason: "different-translation" });
@@ -169,9 +169,12 @@ function mergeOpaqueWording(left: CanonicalAdministration, right: CanonicalAdmin
   const slot = path + ".instructionGraph.opaqueSpans";
   const translations = spans.map((span, i) => {
     const other = others[i], key = slot + "[" + i + "]";
+    // An agreed advice row that covers this span keeps the translation itself.
+    if (!opaqueWordingCorresponds(span, other, key, { primaryLocale: before.locale, otherLocale: after.locale, pairedText: paired }))
+      return opaqueWordingElement(span);
     return composeWording({ value: span.text, element: opaqueWordingElement(span), locale: before.locale },
       { value: other.text, element: opaqueWordingElement(other), locale: after.locale },
-      key, conflicts, before.locale, after.locale, "string", paired.has(key)).element;
+      key, conflicts, before.locale, after.locale, "string", paired.has(key) ? "add" : "check").element;
   });
   if (conflicts.length) return extensions;
   let matched = 0;
@@ -187,7 +190,7 @@ function mergeOpaqueWording(left: CanonicalAdministration, right: CanonicalAdmin
       if (index < 0) return field;
       matched++;
       return { ...field, extension: parts?.map(x => x.url === "text" && x.valueString === spans[index].text
-        ? { ...x, _valueString: translations[index] } : x) };
+        ? { ...x, ...(translations[index] ? { _valueString: translations[index] } : {}) } : x) };
     }) };
   });
   if (matched !== spans.length) conflicts.push({ primaryLocale: before.locale, locale: after.locale,

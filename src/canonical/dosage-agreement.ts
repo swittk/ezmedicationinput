@@ -25,14 +25,14 @@ import {
   R6_DRAFT_STEPS_SOURCE_URL, R6_SINGLE_STEP_SAFETY_SOURCE_URL
 } from "../adapters/canonical-course";
 import { administrationHasAmountFacts, completeClockWindow } from "./course";
-import { argumentEventTiming, missingClockOptions } from "../instruction-graph-ownership";
+import { argumentEventTiming, instructionSourceRange, missingClockOptions } from "../instruction-graph-ownership";
 import type { FhirDosage, FhirR6Dosage, FhirR6DosageInstructionInput, FhirR6Extension, ParseBatchResult, ParseResult } from "../types";
 import {
   adviceTemplateRepresentedActions, buildAdditionalInstructionFramesFromCoding, composedCodedAdviceActions,
   correspondingAdviceArguments, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording,
   preservesAdviceCoding
 } from "../advice";
-import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation, getPrimitiveTranslations, visitIncomingTranslations } from "../fhir-translations";
+import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations, visitIncomingTranslations } from "../fhir-translations";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, measurementTextTranslation } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
 import type { BodySiteQualifierFeatures } from "../body-site-grammar";
@@ -53,7 +53,7 @@ import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from ".
 import { inferMedicationLocale } from "../locale-detection";
 import { compoundWordingTranslation, measurementConditionWordingCovered, opaqueWordingElement, retainedCompoundWording } from "../instruction-graph";
 import type {
-  AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, CanonicalInstructionGraph, FhirCodeableConcept, FhirCoding, MedicationCondition
+  AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, CanonicalInstructionGraph, CanonicalSourceSpan, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { convertQuantityValue, getQuantityComparisonUnit, sameConvertedQuantityValue } from "../utils/units";
@@ -1348,6 +1348,7 @@ export function administrationDifference(
   if (beforeRows.length !== afterRows.length)
     return differenceAt(state, rowsPath, state && !state.diagnostics ? undefined : beforeRows.map(item => item.row),
       state && !state.diagnostics ? undefined : afterRows.map(item => item.row));
+  const agreedRows: AgreedAdvice[] = [];
   for (let i = 0; i < beforeRows.length; i++) {
     const { row: a, index } = beforeRows[i], { row: b, index: otherIndex } = afterRows[i];
     const rowPath = `${rowsPath}[${index}]`;
@@ -1358,17 +1359,43 @@ export function administrationDifference(
     if (adviceUsesStockWording(a) && adviceUsesStockWording(b)) continue;
     if (!wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
       return differenceAt(state, rowPath, a.text, b.text, "unpaired-text");
+    agreedRows.push([a.text, b.text]);
   }
-  return opaqueWordingDifference(leftGraph, rightGraph,
+  return opaqueWordingDifference(leftGraph, rightGraph, agreedRows,
     comparisonPath(state, path, "instructionGraph.opaqueSpans"), wording);
 }
 
+/** The text of one advice row on each side, after its wording has agreed. */
+type AgreedAdvice = readonly [left: string | undefined, right: string | undefined];
+
+/** Whether two unparsed fragments carry their own proof of the same wording. */
+export function opaqueWordingCorresponds(
+  left: CanonicalSourceSpan, right: CanonicalSourceSpan, slot: string, wording: WordingAgreement
+): boolean {
+  return wordingAgrees(left.text, right.text, slot, wording, opaqueWordingElement(left), opaqueWordingElement(right));
+}
+
+/** An agreed advice row settles the fragments located wholly inside it. A
+ * fragment with its own translation for the other language keeps that evidence. */
+function agreedAdviceCovers(
+  left: CanonicalInstructionGraph, right: CanonicalInstructionGraph, a: CanonicalSourceSpan, b: CanonicalSourceSpan,
+  rows: readonly AgreedAdvice[], wording: WordingAgreement
+): boolean {
+  if (getPrimitiveTranslation(opaqueWordingElement(a), wording.otherLocale) !== undefined ||
+      getPrimitiveTranslation(opaqueWordingElement(b), wording.primaryLocale) !== undefined) return false;
+  const within = (graph: CanonicalInstructionGraph, text: string | undefined, span: CanonicalSourceSpan) => {
+    const range = instructionSourceRange(graph, text);
+    return !!range && range.start <= span.start && span.end <= range.end;
+  };
+  return rows.some(([first, second]) => within(left, first, a) && within(right, second, b));
+}
+
 /** Unparsed wording has no typed meaning to compare. Without the same text, a
- * translation or a confirmed pair, its correspondence stays unresolved. Different
+ * translation, a confirmed pair or an agreed advice row, it stays unresolved. Different
  * translations for one locale leave it unresolved as well. */
 function opaqueWordingDifference(
   left: CanonicalInstructionGraph | undefined, right: CanonicalInstructionGraph | undefined,
-  path: string, supplied: WordingAgreement
+  rows: readonly AgreedAdvice[], path: string, supplied: WordingAgreement
 ): DosageDifference | undefined {
   const state = supplied.comparison;
   const before = empty(left?.opaqueSpans), after = empty(right?.opaqueSpans);
@@ -1380,16 +1407,22 @@ function opaqueWordingDifference(
     otherLocale: supplied.otherLocale || right?.sourceLocale || "" };
   for (let i = 0; i < before.length; i++) {
     const a = before[i], b = after[i], slot = comparisonPath(state, path, undefined, i);
-    const first = opaqueWordingElement(a), second = opaqueWordingElement(b);
-    if (!wordingAgrees(a.text, b.text, slot, wording, first, second))
-      return differenceAt(state, slot, a.text, b.text, "unpaired-text");
-    if (!first && !second) continue;
+    const first = { value: a.text, element: opaqueWordingElement(a), locale: normalizeLocaleTag(wording.primaryLocale) };
+    const second = { value: b.text, element: opaqueWordingElement(b), locale: normalizeLocaleTag(wording.otherLocale) };
     let difference: DosageDifference | undefined;
-    visitIncomingTranslations({ value: a.text, element: first, locale: normalizeLocaleTag(wording.primaryLocale) },
-      { value: b.text, element: second, locale: normalizeLocaleTag(wording.otherLocale) }, wording.pairedText.has(slot),
-      (locale, value, previous, conflict) => {
-        if (conflict) difference ??= differenceAt(state, `${slot}[${locale}]`, previous, value, "different-translation");
-      });
+    const report: Parameters<typeof visitIncomingTranslations>[3] = (locale, value, previous, conflict) => {
+      if (conflict) difference ??= differenceAt(state, `${slot}[${locale}]`, previous, value, "different-translation");
+    };
+    // A label shows one wording per language, so each side must agree with itself first.
+    for (const { value, element, locale } of [first, second]) if (element) visitIncomingTranslations(
+      { value, locale: normalizeLocaleTag(getPrimitiveLanguage(element)) ?? locale }, { element }, "skip", report);
+    if (difference) return difference;
+    if (!opaqueWordingCorresponds(a, b, slot, wording)) {
+      if (agreedAdviceCovers(left!, right!, a, b, rows, wording)) continue;
+      return differenceAt(state, slot, a.text, b.text, "unpaired-text");
+    }
+    if (first.element || second.element)
+      visitIncomingTranslations(first, second, wording.pairedText.has(slot) ? "add" : "check", report);
     if (difference) return difference;
   }
   return undefined;

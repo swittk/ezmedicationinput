@@ -150,10 +150,14 @@ export interface PrimitiveWording {
   locale?: string;
 }
 
+/** How incoming text identical to the original is treated as a variant in its own language:
+ * not at all, only against wording already held for that language, or as a confirmed variant. */
+export type IdenticalWording = "skip" | "check" | "add";
+
 /** Visit each incoming language variant beside the wording already held for that exact
  * locale. Composition and comparison share this decision about conflicting translations. */
 export function visitIncomingTranslations(
-  original: PrimitiveWording, incoming: PrimitiveWording, includeIdentical: boolean,
+  original: PrimitiveWording, incoming: PrimitiveWording, identical: IdenticalWording,
   visit: (locale: string, value: string, previous: string | undefined, conflict: boolean, annotation?: FhirR6Extension) => void
 ): void {
   const originalTag = normalizeLocaleTag(getPrimitiveLanguage(original.element)) ?? original.locale;
@@ -168,8 +172,10 @@ export function visitIncomingTranslations(
     const { locale, content } = getTranslationParts(annotation);
     if (locale && content) add(locale, content, annotation);
   }
-  if (incoming.value && incoming.locale && (includeIdentical || incoming.value !== original.value))
-    add(normalizeLocaleTag(getPrimitiveLanguage(incoming.element)) ?? incoming.locale, incoming.value);
+  if (!incoming.value || !incoming.locale) return;
+  const incomingTag = normalizeLocaleTag(getPrimitiveLanguage(incoming.element)) ?? incoming.locale;
+  if (incoming.value !== original.value || identical === "add" ||
+      identical === "check" && translations[incomingTag] !== undefined) add(incomingTag, incoming.value);
 }
 
 export function buildTranslationPrimitiveElement(
