@@ -12,7 +12,7 @@ import { RouteCode, FhirPeriodUnit, type FhirDosage, type FhirR6Dosage, type Fhi
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { getDoseQuantityUnit, getStandardDoseUnitCoding, stripUcumAnnotations } from "../src/maps";
 import { medicationInstructionConceptCodings, getMedicationInstructionConcept as getInternalInstructionConcept } from "../src/instruction-concept-terminology";
-import { getMedicationInstructionAction as getInternalInstructionAction } from "../src/instruction-action-terminology";
+import { getMedicationInstructionAction as getInternalInstructionAction, hasMedicationInstructionSeparableActionLead, resolveMedicationInstructionSeparableAction } from "../src/instruction-action-terminology";
 
 const SNOMED = "http://snomed.info/sct";
 
@@ -36,6 +36,38 @@ const FHIR_R5_ADDITIONAL_INSTRUCTION_CODES = [
   "420082003", "420110001", "420162004", "420652005", "421484000",
   "421769005", "421984009", "422327006", "428579001", "717154004"
 ] as const;
+
+describe("configured separable action selection", () => {
+  it.each([false, true])("preserves first configured match, result copies and stock fallback (%s)", (reversed) => {
+    const first = {
+      code: "peel-first", display: "Peel first", i18n: { en: "peel first" },
+      separableAliases: [{ lead: "ลอก", particle: "ออก" }, { lead: " peel ", particle: " off " }]
+    };
+    const second = {
+      code: "peel-second", display: "Peel second", i18n: { en: "peel second" },
+      separableAliases: [{ lead: "ลอก", particle: "ออก" }, { lead: "PEEL", particle: "OFF" }]
+    };
+    const options: ParseOptions = {
+      instructionActionMap: reversed ? { second, first } : { first, second }
+    };
+    const expected = reversed ? second : first;
+    for (const [lead, particle] of [["ลอก", "ออก"], [" PEEL ", " OFF "]]) {
+      expect(hasMedicationInstructionSeparableActionLead(lead, options)).toBe(true);
+      const selected = resolveMedicationInstructionSeparableAction(lead, particle, options)!;
+      const again = resolveMedicationInstructionSeparableAction(lead, particle, options)!;
+      expect(selected).toMatchObject({ code: expected.code, display: expected.display, i18n: expected.i18n });
+      expect(again).toEqual(selected);
+      expect(again).not.toBe(selected);
+      expect(again.i18n).not.toBe(selected.i18n);
+    }
+    expect(hasMedicationInstructionSeparableActionLead("unregistered", options)).toBe(false);
+    expect(resolveMedicationInstructionSeparableAction("peel", "unregistered", options)).toBeUndefined();
+    expect(resolveMedicationInstructionSeparableAction("เอา", "ออก", options))
+      .toBe(getInternalInstructionAction("remove"));
+    expect(resolveMedicationInstructionSeparableAction("ลอก", "ออก"))
+      .toBe(getInternalInstructionAction("remove"));
+  });
+});
 
 describe("vendored administration-method terminology coverage", () => {
   it("covers every selectable method in the FHIR R5 exemplar expansion", () => {

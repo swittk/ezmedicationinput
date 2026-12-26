@@ -1,26 +1,30 @@
-import { getPrimitiveTranslation } from "./fhir-translations";
+import { ellipticalSideAt } from "./hpsg/rules/site-rules";
+import { formatCycleScheduleWarning } from "./i18n";
+import { deserializeCanonicalContext, PROVISIONAL_TIMING_EXTENSION_URL } from "./fhir";
+import { nativeTargetVocabulary } from "./body-site-target";
+import { normalizedPrnReasonText } from "./prn";
+import { siteReferenceWording, firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
-import { courseFromR5 } from "./adapters/r5-course";
+import { courseFromR5, hasUneditedSingleMemberHeader } from "./adapters/r5-course";
 import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5Administration } from "./adapters/r5-course";
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
-  rateRangePreview } from "./canonical/format-course";
-import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration } from "./canonical/compile";
+  suppliedAmountRoleWording, defaultAmountRoleWording, rateRangePreview, formatDoseLimits, independentTimingDisplay, hasTimingDisplayEvidence, bareBedtimeTiming } from "./canonical/format-course";
+import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration, doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
-import type { CanonicalCourse, CanonicalAdministration } from "./canonical/course";
-import { hasAmountRole } from "./canonical/course";
+import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
+import { administrationHasAmountFacts, hasAmountRole } from "./canonical/course";
 import { cloneStructuredValue } from "./stable-structure";
 import { getDoseQuantityUnit } from "./maps";
 /** Replacement wording replays alone only while its clinical projection agrees.
  * Structured edits own current directions; explicitly replaced prose can be
  * shown separately in roundtrip mode without certifying its clinical meaning. */
-function sourceDisplayEdit(dosage: FhirDosage): boolean | string | { authored: string } {
+function sourceDisplayEdit(dosage: FhirDosage, originalText?: string): boolean | string | { authored: string } {
   // Parser rows are immutable by caller contract. Fresh external submissions
   // have no identity marker and verify their supplied fields below.
   if (getFreshDoseSource(dosage)) return false;
-  const originalText = getDosageSourceTextFingerprint(dosage);
   const textChanged = originalText !== undefined && originalText !== dosageTextFingerprint(dosage);
   const matches = dosageMatchesSavedProjection(dosage);
   if (textChanged) return dosage.text?.trim()
@@ -78,6 +82,7 @@ export { compareDosages, areDosagesEquivalent } from "./canonical/dosage-agreeme
 export type { DosageComparisonInput, DosageComparisonMode, DosageComparisonOptions,
   DosageComparisonPolicy, DosageComparisonResult, DosageDifference } from "./canonical/dosage-agreement";
 export { combineMultilingualDosages } from "./combine-multilingual-dosages";
+export { hasUntranslatedText } from "./untranslated-text";
 export type {
   CombineMultilingualDosagesOptions, CombineMultilingualDosagesResult, MultilingualDosageConflict, MultilingualDosageInput
 } from "./combine-multilingual-dosages";
@@ -115,8 +120,8 @@ export function formatCanonicalCourse(
   compiled?: ReadonlyMap<CanonicalAdministration, CanonicalSigClause>,
   authored?: Parameters<typeof formatNativeCourse>[4]
 ): string {
-  const translated = selectedCourseHeaderTranslation(
-    course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined, options);
+  const primitive = course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined;
+  const translated = primitive ? selectedCourseHeaderTranslation(primitive, options) : undefined;
   if (translated) {
     authored ??= { text: course.instruction ?? "", rendered: false };
     authored.displayText = translated;
@@ -140,11 +145,11 @@ export function projectCanonicalCourse(course: CanonicalCourse, options?: ParseO
 import {
   toFhirR5Dosages as toFhirR5DosagesInternal, toEzDosages,
   assertCurrentR6DosageInstruction,
-  withDosageEditProvenance,
+  withDosageEditProvenance, isRenderedInstructionMarker,
   dosageMatchesSavedProjection, markFreshDoseSource, getFreshDoseSource,
-  getDosageSourceTextAgreement,
+  dosageNarrativeEvidence,
   getDosageSourceOwnership,
-  getDosageSourceTextFingerprint, dosageTextFingerprint,
+  dosageTextFingerprint,
   DOSAGE_DETAILS_R5_URL, DOSAGE_CONDITION_R5_URL, PARALLEL_COMPONENT_PHASE_ORIGIN_URL, R5_EXPRESSION_SLOT_SOURCE_URL,
   DOSAGE_EXCLUDED_DATES_R5_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL,
   getDosageAlternativeChoice,
@@ -155,27 +160,28 @@ import {
 } from "./regimen/parallel-course";
 import {
   applyCoordinatedCadenceScopes, composeCoordinatedTimingAnchors,
-  materializeTypedContinueCourseDuration,
+  materializeTypedContinueCourseDuration, eventAlternativeScheduleProjections,
   scopeTrailingSharedDuration,
   scopeTrailingSharedNegativeInstructions, scopeMedicationConditionTargets
 } from "./regimen/coordination-scope";
-import { getQuantityComparator } from "./fhir-quantity-operator";
+import { getQuantityComparator, quantityFromR5 } from "./fhir-quantity-operator";
 import type { BoundaryPlan } from "./hpsg/signature";
 import { createBoundaryPlan, takeBoundaryParsedState } from "./regimen/planner";
 import {
   buildRegimenGraph, regimenMemberSequences,
-  scopeDelayedTargetAdministrations, scopeSequentialPhaseSemantics, expandRegimenAdjustmentPhases, type RegimenGraph
+  scopeDelayedTargetAdministrations, scopeSequentialPhaseSemantics, expandRegimenAdjustmentPhases, type RegimenGraph, type PendingPhaseReferences
 } from "./regimen/regimen";
 import {
-  administrationTargetProjections,
+  administrationTargetProjections, selectedAdministrationTargetIndex,
   cloneSiteRestrictions,
   projectAdministrationTargetClauses
 } from "./hpsg/projection";
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { preferredTimingCoding } from "./timing-summary";
+import { dailyPositionConflict } from "./execution/engine";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
-import { resolveSigLocalization, hasClauseFormatOverride, resolveCourseLanguage, type CourseLanguage } from "./i18n";
+import { resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, formatDailyPositionConflict, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
 import {
   applyPrnReasonCoding,
@@ -211,7 +217,6 @@ import {
   ParseOptions,
   ParseResult,
   CanonicalSigClause,
-  CanonicalSiteExpr,
   TextRange
 } from "./types";
 export {
@@ -630,6 +635,32 @@ function buildWholeCourseResult(
     if (regimenGraph.repeatCount !== undefined)
       canonical.cycleCount = regimenGraph.repeatCount;
   }
+  const warnings = new Set<string>();
+  const consumedTokens: string[] = [];
+  const leftovers: string[] = [];
+  const knownLeftovers=new Set<string>();
+  let retainedSource = true;
+  for (const item of results) {
+    for (const warning of item.warnings) warnings.add(warning);
+    consumedTokens.push(...item.meta.consumedTokens);
+    if (item.meta.leftoverText) {
+      if (!knownLeftovers.has(item.meta.leftoverText)) {
+        knownLeftovers.add(item.meta.leftoverText);leftovers.push(item.meta.leftoverText);
+      }
+      if (!item.meta.canonical.clauses.every(clause => clause.leftovers.every(leftover =>
+        clause.instructionGraph?.opaqueSpans?.some(opaque =>
+          opaque.start === leftover.start && opaque.end === leftover.end &&
+          opaque.text === leftover.text)))) retainedSource = false;
+    }
+  }
+  // The parsed batch owns its selected source and exact retained opaque spans.
+  // Local origin does not assert that another representation can regenerate a
+  // rich source-authoritative header without its original directions.
+  if (consumedTokens.length && retainedSource) {
+    canonical.provenance = { format: "syntax", data: {} };
+    if (!leftovers.length && !prefersSourceInstruction(canonical))
+      canonical.provenance.sourceTextAgreed = true;
+  }
   const fhirNext = projectFreshlyCompiledCourseToR6(canonical, {
     bodySitePostcoordination: options?.bodySitePostcoordination,
     includeTranslationExtensions: Boolean(options?.locale || options?.i18n)
@@ -653,17 +684,6 @@ function buildWholeCourseResult(
   // independent member wording, as in the fresh native R6 projection above.
   const fhir = withDosageEditProvenance(normalizeEmittedSemanticMarkers(projectedFhir), input,
     sourceAgreement, undefined, !sourceAgreement);
-  const warnings = new Set<string>();
-  const consumedTokens: string[] = [];
-  const leftovers: string[] = [];
-  const knownLeftovers=new Set<string>();
-  for (const item of results) {
-    for (const warning of item.warnings) warnings.add(warning);
-    consumedTokens.push(...item.meta.consumedTokens);
-    if (item.meta.leftoverText && !knownLeftovers.has(item.meta.leftoverText)) {
-      knownLeftovers.add(item.meta.leftoverText);leftovers.push(item.meta.leftoverText);
-    }
-  }
   // Realize ordinary multi-clause courses afresh. Rich R6 courses prefer the
   // exact source wording when available, while their structured data remains primary.
   // This parser-owned display policy calls the native renderer directly; the
@@ -719,7 +739,7 @@ function* iterateCoordinatedSegmentStates(
     const state = takeBoundaryParsedState(
       boundaryPlan, segment.start, segment.end, segment.text
     ) ?? parseClauseState(segment.text, options);
-    applyCarryForward(state, carry);
+    applyCarryForward(state, carry, options);
     yield state;
     updateCarryForward(carry, state);
   }
@@ -772,17 +792,81 @@ function retainComposedMembers<T>(values: readonly T[], absorbed: ReadonlySet<nu
   return values.filter((_value, index) => !absorbed.has(index));
 }
 
+interface CanonicalMemberProjection {
+  clauses: CanonicalSigClause[];
+  choice?: CanonicalAdministration["choice"];
+}
+
+/** Expand typed sites and event alternatives once, before either course owner. */
+function projectCanonicalMembers(
+  state: ParserState,
+  choice?: CanonicalAdministration["choice"],
+  sourceMember = 0, sourceAdministration = sourceMember
+): CanonicalMemberProjection[] {
+  const targets = administrationTargetProjections(state.clauses);
+  const selected = state.eventAlternativeProjection;
+  const timingKey = state.primaryClause.schedule ? "schedule" : "provisionalSchedule";
+  const schedule = state.primaryClause[timingKey];
+  const alternatives = !selected && schedule?.eventAlternatives?.length ? eventAlternativeScheduleProjections(schedule,
+    `event-count:${sourceAdministration + 1}`, selectedAdministrationTargetIndex(state.primaryClause),
+    undefined, state.primaryClause.prn?.enabled === true) : undefined;
+  const projections: CanonicalMemberProjection[] = [];
+  for (let index = 0; index < (alternatives?.length || 1); index++) {
+    const alternative = alternatives?.[index];
+    const alternativeIndex = selected ? selected.alternativeIndex : alternative?.alternativeIndex;
+    // Independent positions remain concurrent within the parent choice; only
+    // the selected event daughter acquires its nested event-choice membership.
+    const eventChoice = alternativeIndex !== undefined ? {
+      groupId: "event-choice-" + (sourceMember + 1),
+      branchId: "branch-" + (alternativeIndex + 1)
+    } : undefined;
+    const membership = choice && eventChoice
+      ? { ...choice, nested: eventChoice } : eventChoice ?? choice;
+    const clauses = alternative ? state.clauses.map(clause => clause[timingKey]?.eventAlternatives
+      ? { ...clause, sourceProjectionVerified: false, [timingKey]: { ...clause[timingKey], ...alternative.schedule,
+        count: alternative.schedule.count, countMax: alternative.schedule.countMax } }
+      : clause) : state.clauses;
+    for (const target of targets) {
+      // Apply anatomical identity after timing projection so each independently
+      // authored site keeps its own allowance while its timing daughters share it.
+      projections.push({ clauses: projectAdministrationTargetClauses(clauses, target), choice: membership });
+    }
+  }
+  return projections;
+}
+
+/** A shared coordination copies the alternative array while retaining its
+ * immutable selected daughters. Equal independently authored choices keep
+ * distinct daughter identities and therefore remain independent. */
+function projectCanonicalBatchMembers(
+  states: readonly ParserState[],
+  choices?: readonly CanonicalAdministration["choice"][]
+): CanonicalMemberProjection[][] {
+  let sourceChoices: WeakMap<object, number> | undefined;
+  return states.map((state, index) => {
+    const sourceChoice = state.eventAlternativeProjection?.source ?? state.eventAlternativeSource ??
+      state.primaryClause.schedule?.eventAlternatives?.[0];
+    let sourceMember = index;
+    if (sourceChoice && states.length > 1) {
+      sourceChoices ??= new WeakMap();
+      const prior = sourceChoices.get(sourceChoice);
+      if (prior === undefined) sourceChoices.set(sourceChoice, index);
+      else sourceMember = prior;
+    }
+    return projectCanonicalMembers(state, choices?.[index], sourceMember, index);
+  });
+}
+
 /**
- * Parallel-course construction consumes projected canonical HPSG members,
- * never already-lowered FHIR. Site conjunctions are expanded only through
- * the typed administration-target group, with a matching typed regimen graph.
+ * Parallel-course construction consumes the same projected canonical HPSG
+ * members as standalone results, with a matching expanded regimen graph.
  */
 function prepareCanonicalParallel(
   states: readonly ParserState[],
   segments: HpsgSigSegment[],
   plan: BoundaryPlan,
   graph: ReturnType<typeof buildRegimenGraph>,
-  choices?: readonly CanonicalAdministration["choice"][]
+  projections: readonly (readonly CanonicalMemberProjection[])[]
 ) {
   if (graph.phases.length < 2 || !plan.relations.some(edge => edge.kind === 'independent') ||
       !graph.sequences.length && !graph.phases.some(phase => phase.repeatCycle)) {
@@ -790,24 +874,23 @@ function prepareCanonicalParallel(
   }
   const clauses: CanonicalSigClause[] = [];
   const projectedSegments: HpsgSigSegment[] = [];
-  const projectedChoices: Array<CanonicalAdministration["choice"]> | undefined = choices && [];
+  const projectedChoices: Array<CanonicalAdministration["choice"]> = [];
   let memberStarts: Array<ParserState["relativePhaseStart"]> | undefined;
   const counts: number[] = [];
   for (let index = 0; index < states.length; index++) {
     const state = states[index];
-    const targets = administrationTargetProjections(state.clauses);
-    counts.push(targets.length);
-    for (const target of targets) {
+    const members = projections[index];
+    counts.push(members.length);
+    for (const member of members) {
       if (state.relativePhaseStart) (memberStarts ??= [])[clauses.length] = state.relativePhaseStart;
-      clauses.push(getPrimaryClause(
-        projectAdministrationTargetClauses(state.clauses, target), state.input
-      ));
+      clauses.push(getPrimaryClause(member.clauses, state.input));
       projectedSegments.push(segments[index]);
-      projectedChoices?.push(choices![index]);
+      projectedChoices.push(member.choice);
     }
   }
   return buildCanonicalParallelRegimen(
-    clauses, projectedSegments, plan, expandRegimenGraphMembers(graph, counts), projectedChoices, memberStarts
+    clauses, projectedSegments, plan, expandRegimenGraphMembers(graph, counts),
+    projectedChoices.some(choice => choice) ? projectedChoices : undefined, memberStarts
   );
 }
 
@@ -825,17 +908,26 @@ function composeParsedStates(
   options?: ParseOptions
 ) {
   const coordinationScopes = scopeCoordinatedSegmentStates(states, boundaryPlan, segments, input);
+  // Inherited preparations retain donor-local syntax for the wire views.
+  // Only the detached diagnostic copy is rebased to its original segment.
+  let graphOrigins: Map<ParserState, number> | undefined;
+  if (coordinationScopes) for (const scope of coordinationScopes) {
+    if (scope.fields.indexOf("instructionGraph") >= 0)
+      (graphOrigins ??= new Map()).set(states[scope.to], graphOrigins?.get(states[scope.from]) ?? segments[scope.from].start);
+  }
   scopeTrailingSharedDuration(states, segments);
-  scopeTrailingSharedNegativeInstructions(states, boundaryPlan, segments, input);
+  scopeTrailingSharedNegativeInstructions(states, boundaryPlan, segments, input, graphOrigins);
   let regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
   // Delayed targets inherit the complete source donor before its anchors split.
   if (regimenGraph.administrationDependencies)
     scopeDelayedTargetAdministrations(states, segments, regimenGraph);
   const memberCount = states.length;
-  scopeMedicationConditionTargets(states, boundaryPlan, segments);
+  scopeMedicationConditionTargets(states, boundaryPlan, segments, options, graphOrigins);
   if (states.length !== memberCount)
     regimenGraph = buildRegimenGraph(boundaryPlan, segments, states);
-  scopeSequentialPhaseSemantics(states, segments, regimenGraph, input, options);
+  const pending: PendingPhaseReferences | undefined = regimenGraph.sequences.length &&
+    states.some(state => state.primaryClause.schedule?.timingReference === "previous") ? new Map() : undefined;
+  scopeSequentialPhaseSemantics(states, segments, regimenGraph, input, options, pending);
   const timingComposition = states.length > 1
     ? composeCoordinatedTimingAnchors(states, boundaryPlan, segments, input)
     : undefined;
@@ -849,17 +941,17 @@ function composeParsedStates(
   const outputRegimenGraph = hasComposedTiming
     ? buildRegimenGraph(boundaryPlan, outputSegments)
     : regimenGraph;
-  const expanded = expandRegimenAdjustmentPhases(outputStates, outputSegments, outputRegimenGraph);
+  const expanded = expandRegimenAdjustmentPhases(outputStates, outputSegments, outputRegimenGraph, graphOrigins, pending);
   const phaseSequences = regimenMemberSequences(expanded.graph);
   return { regimenGraph, outputStates: expanded.states, outputSegments: expanded.segments,
-    outputRegimenGraph: expanded.graph, phaseSequences, coordinationScopes };
+    outputRegimenGraph: expanded.graph, phaseSequences, coordinationScopes, graphOrigins };
 }
 
 /** Resolve typed alternative edges once, before administration projection.
  * Several targets of the same source branch retain one option. */
 function regimenAlternativeMembership(
   plan: BoundaryPlan, segments: HpsgSigSegment[],
-  coordinationScopes?: ReturnType<typeof applyCoordinatedCadenceScopes>
+  coordinationScopes?: ReturnType<typeof applyCoordinatedCadenceScopes>, states?: ParserState[]
 ): Array<CanonicalAdministration["choice"]> | undefined {
   const edges = plan.relations.filter(edge => edge.kind === "alternative");
   if (!edges.length) return undefined;
@@ -927,8 +1019,8 @@ function regimenAlternativeMembership(
     if (!choice) continue;
     const source = plan.segments[member];
     for (let index = 0; index < segments.length; index++) {
-      const segment = segments[index];
-      if (segment.start >= source.start && segment.start < source.end)
+      const start = states?.[index].regimenChoiceSource ?? segments[index].start;
+      if (start >= source.start && start < source.end)
         choices[index] = choice;
     }
   }
@@ -946,10 +1038,11 @@ function finishParsedBatch(
   input: string, options: ParseOptions | undefined, boundaryPlan: BoundaryPlan,
   segments: HpsgSigSegment[], states: ParserState[]
 ): ParseBatchResult {
-  const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences, coordinationScopes } =
+  const { regimenGraph, outputStates, outputSegments, outputRegimenGraph, phaseSequences, coordinationScopes, graphOrigins } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
-  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
-  const canonicalParallel = prepareCanonicalParallel(outputStates, outputSegments, boundaryPlan, outputRegimenGraph, alternativeChoices);
+  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes, outputStates);
+  const memberProjections = projectCanonicalBatchMembers(outputStates, alternativeChoices);
+  const canonicalParallel = prepareCanonicalParallel(outputStates, outputSegments, boundaryPlan, outputRegimenGraph, memberProjections);
   const hasParallel = canonicalParallel.kind === "resolved" ||
     canonicalParallel.kind === "unresolved" && Boolean(canonicalParallel.tracks);
   const rawResults: ParseResult[] = [];
@@ -957,7 +1050,7 @@ function finishParsedBatch(
 
   for (let index = 0; index < outputSegments.length; index += 1) {
     const projected = buildParseResults(outputStates[index], options, phaseSequences[index],
-      !hasParallel, alternativeChoices?.[index]);
+      !hasParallel, memberProjections[index]);
     projectedBatches.push(projected);
     rawResults.push(...projected);
   }
@@ -973,7 +1066,7 @@ function finishParsedBatch(
     : canonicalParallel.kind === "unresolved" && canonicalParallel.tracks
       ? courseFromPartialParallel(canonicalParallel, rawResults.map(result => result.longText), input, nativeDefaultText)
       : undefined;
-  if (parallel && alternativeChoices) {
+  if (parallel) {
     for (const stage of parallel.stages) for (const administration of stage.administrations) {
       const member = administration.sourceMember;
       if (member === undefined) continue;
@@ -984,7 +1077,7 @@ function finishParsedBatch(
   for (let index = 0; index < projectedBatches.length; index += 1) {
     const shiftedSpans = new WeakSet<object>();
     for (const result of projectedBatches[index]) {
-      rebaseParseResult(result, input, outputSegments[index].start, shiftedSpans);
+      rebaseParseResult(result, input, outputSegments[index].start, shiftedSpans, graphOrigins?.get(outputStates[index]));
     }
   }
 
@@ -1016,11 +1109,11 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
     applySiteCoding(state, options);
     states.push(state);
   }
-  const { outputStates, outputSegments, phaseSequences, coordinationScopes } =
+  const { outputStates, outputSegments, phaseSequences, coordinationScopes, graphOrigins } =
     composeParsedStates(input, boundaryPlan, segments, states, options);
-  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes);
+  const alternativeChoices = regimenAlternativeMembership(boundaryPlan, outputSegments, coordinationScopes, outputStates);
+  const memberProjections = projectCanonicalBatchMembers(outputStates, alternativeChoices);
   const results: LintResult[] = [];
-  const resultSegments: typeof segments = [];
 
   for (let index = 0; index < outputSegments.length; index += 1) {
     const segment = outputSegments[index];
@@ -1038,48 +1131,22 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
         range: shiftedRange
       };
     });
-    const projected = buildParseResults(state, options, phaseSequences[index], true, alternativeChoices?.[index]);
+    const projected = buildParseResults(state, options, phaseSequences[index], true,
+      memberProjections[index]);
     const shiftedSpans = new WeakSet<object>();
     for (const result of projected) {
-      rebaseParseResult(result, input, segment.start, shiftedSpans);
+      rebaseParseResult(result, input, segment.start, shiftedSpans, graphOrigins?.get(state));
       const issues = [...recognizedIssues];
       issues.push(
         ...buildSemanticLintIssues(result, input, {
           start: segment.start,
           end: segment.start + segment.text.length
-        })
+        }, options)
       );
       results.push({ result, issues });
-      resultSegments.push(segment);
     }
   }
 
-  const lintParseResults = results.map((item) => item.result);
-  for (let index = 0; index < lintParseResults.length; index++) {
-    const segment = resultSegments[index];
-    for (const warning of lintParseResults[index].warnings) {
-      if (!warning.startsWith("Unresolved schedule")) continue;
-      if (results[index].issues.some(issue => issue.message === warning)) continue;
-      results[index].issues.push({
-        message: warning,
-        text: segment.text,
-        tokens: [],
-        range: { start: segment.start, end: segment.end }
-      });
-    }
-  }
-  for (const entry of results) {
-    for (const warning of entry.result.warnings) {
-      if (!warning.startsWith("Unresolved schedule")) continue;
-      if (entry.issues.some(issue => issue.message === warning)) continue;
-      entry.issues.push({
-        message: warning,
-        text: input,
-        tokens: [],
-        range: { start: 0, end: input.length }
-      });
-    }
-  }
   const primary = resolvePrimaryLintResult(results, input, options);
   const issues: LintIssue[] = [];
   const seenIssues = new Set<string>();
@@ -1127,14 +1194,14 @@ export async function parseSigAsync(
  * presence of Dosage.text (which may be unused during structured editing).
  * Ordinary one-entry SIGs exit at the single optional-field check. */
 function appendSourceLessRateRanges(
-  displayed: string, dosage: FhirDosage, words: CourseLanguage
+  displayed: string, dosage: FhirDosage, words: CourseLanguage, locale?: string
 ): string {
   const entries = dosage.doseAndRate;
   if (!entries?.length) return displayed;
   if (entries.length === 1 && !entries[0].rateRange) return displayed;
   const expressions: string[] = [];
   for (const entry of entries) {
-    const range = entry.rateRange && rateRangePreview(rangeFromFhir(entry.rateRange)!);
+    const range = entry.rateRange && rateRangePreview(rangeFromFhir(entry.rateRange)!, locale);
     if (range) expressions.push(words.rateRangeLabel + range);
   }
   return expressions.length
@@ -1144,6 +1211,7 @@ function appendSourceLessRateRanges(
 
 /** Compact clauses cannot carry independent phase origins, references or qualified ranges. */
 function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolean {
+  if (dosage.modifierExtension?.some(marker => marker.url === PROVISIONAL_TIMING_EXTENSION_URL && marker.valueTiming)) return true;
   // Primitive companions can declare unknown counts/cadence. The native
   // importer owns that distinction; compact clauses cannot retain it.
   const repeat = dosage.timing?.repeat;
@@ -1158,16 +1226,26 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // The native schedule owns independent Timing.code text. Keep that label
   // visible without promoting arbitrary prose into the compact lexical code.
   const timingLabel = dosage.timing?.code?.text;
+  // Retain the code identity until the native qualifier can prove that the
+  // bedtime advice and this clock refer to the same daily administration.
+  if (repeat?.timeOfDay?.length === 1 && dosage.additionalInstruction?.length &&
+      bareBedtimeTiming(dosage.timing?.code)) return true;
+  if (dosage.timing?.code && hasTimingDisplayEvidence(dosage.timing.code) &&
+      independentTimingDisplay(preferredTimingCoding(dosage.timing, true),
+        resolveSigWordingLocale(options?.locale, options?.i18n), dosage.timing.code)) return true;
   if (timingLabel && independentTimingText(timingLabel, dosage.timing?.repeat) &&
       !preferredTimingCoding(dosage.timing!)?.code) return true;
   // Native quantities retain opaque duration units and independent endpoints.
   const duration = dosage.timing?.repeat?.boundsDuration;
   const durationRange = dosage.timing?.repeat?.boundsRange;
+  if (duration?._unit || durationRange?.low?._unit || durationRange?.high?._unit) return true;
   if (duration?.value !== undefined && !getQuantityDurationUnit(duration) ||
       durationRange?.low?.value !== undefined && !getQuantityDurationUnit(durationRange.low) ||
       durationRange?.high?.value !== undefined && !getQuantityDurationUnit(durationRange.high)) return true;
   const missingSite = !dosage.site?.text && !dosage.site?.coding?.some(coding => coding.code);
-  if (missingSite && dosage.siteReference?.display) return true;
+  const siteReference = dosage.siteReference;
+  if (siteReference &&
+      siteReferenceWording(siteReference, resolveSigWordingLocale(options?.locale, options?.i18n))) return true;
   if (dosage.modifierExtension?.some(extension => extension.url === PARALLEL_COMPONENT_PHASE_ORIGIN_URL ||
       extension.url === DOSAGE_DETAILS_R5_URL &&
       extension.extension?.some(child => child.url === "timingOffsets" || missingSite &&
@@ -1186,9 +1264,23 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // Native source ownership preserves directions beside independent advice.
   // Unverified roundtrip inputs already take that path in sourceDisplayEdit;
   // verified source mode retains the existing graph-source replay below.
-  if (!primary && !dosage.method && dosage.text?.trim() && options?.realizationMode !== "roundtrip") return true;
+  // A companion-only translation has no scalar source for roundtrip replay.
+  // The native owner selects it without inventing administration facts.
+  if (!primary && !dosage.method && dosage.text?.trim() &&
+      options?.realizationMode !== "roundtrip") return true;
+  // Companion directions remain independent beside an authored dose or method.
+  // Reuse the native owner that already preserves both supplied facts.
+  if (dosage._text && !dosage.text?.trim() && firstTranslationContent(dosage._text)) return true;
   if (primary?.extension?.some(extension => extension.url === R5_EXPRESSION_SLOT_SOURCE_URL)) return true;
-  if ((dosage.doseAndRate?.length ?? 0) > 1 || hasAmountRole(primary?.type)) return true;
+  // The compact clause has no amount-role wording slot. A selected primitive
+  // companion belongs beside this same quantity in the native renderer.
+  if (primary?.type?._text && (getPrimitiveTranslation(primary.type._text,
+      resolveSigWordingLocale(options?.locale, options?.i18n)) ||
+      defaultAmountRoleWording(primary.type))) return true;
+  if (primary?.type?.coding?.some(coding => coding._display) &&
+      (suppliedAmountRoleWording(primary.type, resolveSigWordingLocale(options?.locale, options?.i18n)) ||
+       defaultAmountRoleWording(primary.type))) return true;
+  if ((dosage.doseAndRate?.length ?? 0) > 1 || primary?.type && hasAmountRole(primary.type)) return true;
   if ((primary?.rateQuantity || primary?.rateRatio || primary?.rateRange || primary?.doseExpression || primary?.rateExpression) &&
       !dosage.text?.trim()) return true;
   // Normalization is the default, including when no mode is supplied.
@@ -1208,18 +1300,50 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   return Boolean(range && (getQuantityComparator(range.low) || getQuantityComparator(range.high) ||
     range.low?.value !== undefined && range.high?.value !== undefined &&
     (range.low.unit ?? getDoseQuantityUnit(range.low)) !==
-    (range.high.unit ?? getDoseQuantityUnit(range.high))));
+    (range.high.unit ?? getDoseQuantityUnit(range.high)) ||
+    doseRangeNeedsEndpointPreview(range, resolveSigWordingLocale(options?.locale, options?.i18n))));
+}
+
+// Reuse immutable rows only while the ordered row identities match. Options and live formatting remain
+// outside the decoded view, including regional and custom wording.
+type PreviewInput = FhirR6DosageInstructionInput | FhirDosage[];
+let coursePreviews = new WeakMap<PreviewInput, { course: CanonicalCourse; rows?: FhirDosage[] }>();
+let coursePreviewCount = 0;
+function previewCourse(input: PreviewInput): CanonicalCourse {
+  const reusable = nativeTargetVocabulary();
+  if (reusable) {
+    const known = coursePreviews.get(input);
+    if (known && (!Array.isArray(input) || known.rows?.length === input.length &&
+        input.every((row, index) => row === known.rows![index]))) return known.course;
+  }
+  const course = Array.isArray(input)
+    ? courseFromR5(input, undefined, undefined, undefined, true)
+    : courseFromR6(input, true);
+  if (reusable) {
+    if (coursePreviewCount === 16) {
+      coursePreviews = new WeakMap();
+      coursePreviewCount = 0;
+    }
+    coursePreviews.set(input, { course, rows: Array.isArray(input) ? input.slice() : undefined });
+    coursePreviewCount++;
+  }
+  return course;
 }
 
 /** Apply display defaults without changing the supplied plain options. */
 function defaultFormatOptions(options?: FormatBatchOptions, separator?: string): FormatBatchOptions {
   if (options?.realizationMode !== undefined && separator === undefined) return options;
-  return {
-    ...options,
-    realizationMode: options?.realizationMode ?? "normalized",
-    ...(separator !== undefined ? { separator } : {}),
-  };
+  const result: FormatBatchOptions = options ? Object.assign({}, options) : {};
+  result.realizationMode = options?.realizationMode ?? "normalized";
+  if (separator !== undefined) result.separator = separator;
+  return result;
 }
+
+// A verified standalone instruction has no method, route, site, dose
+// or timing whose decoding depends on the preview locale. Keep the clause
+// only. Wording, including registered callbacks, belongs to the current call.
+let instructionPreviews = new WeakMap<EzDosage, CanonicalSigClause>();
+let instructionPreviewCount = 0;
 
 export function formatSig(
   input: FhirDosage | FhirR6DosageInstructionInput | readonly EzDosage[] | CanonicalCourse | CanonicalAdministration,
@@ -1236,14 +1360,23 @@ export function formatSig(
     return formatNativeAdministration(input, style, options);
   const oneOrCourse = input as FhirDosage | FhirR6DosageInstructionInput;
   if (isR6DosageInstruction(oneOrCourse)) {
-    const source = unchangedR6SourceDisplay(oneOrCourse, options);
+    const source = options?.realizationMode === "normalized" ? undefined : unchangedR6SourceDisplay(oneOrCourse, options);
     if (source !== undefined) return selectedCourseHeaderTranslation(oneOrCourse._renderedInstruction, options) ?? source;
-    return formatCanonicalCourse(courseFromR6(oneOrCourse, true), style, options);
+    return formatCanonicalCourse(previewCourse(oneOrCourse), style, options);
   }
   const dosage = oneOrCourse as EzDosage;
-  const edit = sourceDisplayEdit(dosage);
+  if (options?.realizationMode === "normalized" && nativeTargetVocabulary()) {
+    const known = instructionPreviews.get(dosage);
+    if (known) {
+      const localization = resolveSigLocalization(options.locale, options.i18n);
+      if (!hasClauseFormatOverride(localization, style))
+        return formatCanonicalClause(known, style, localization, options);
+    }
+  }
+  const { text: originalText, agreement } = dosageNarrativeEvidence(dosage);
+  const edit = sourceDisplayEdit(dosage, originalText);
   if (typeof edit === "string" && options?.realizationMode === "roundtrip") return edit;
-  if (getDosageSourceTextAgreement(dosage, false) === false || edit !== false) {
+  if (agreement === false || edit !== false) {
     const course = courseFromR5([dosage], undefined, undefined, undefined, true);
     // Source agreement or the submitted fields rejected retained wording.
     // Carry that result into the generated native view.
@@ -1259,8 +1392,33 @@ export function formatSig(
     }
     return rendered;
   }
-  if (needsNativeR5Preview(dosage, options))
-    return formatCanonicalCourse(courseFromR5([dosage], undefined, undefined, undefined, true), style, options ?? {});
+  if (needsNativeR5Preview(dosage, options)) {
+    // An agreed, fully covered graph is already a canonical clause. Only
+    // independent directions and course facts require member reconciliation.
+    if (options?.realizationMode === "normalized" && !dosage.doseAndRate?.length && !dosage.method &&
+        !dosage._text && !dosage._patientInstruction && !dosage.timing && !dosage.modifierExtension?.length && !dosage.route &&
+        !dosage.site && !dosage.siteReference && !dosage.condition?.length && !dosage.excludedDates?.length &&
+        !dosage.safety && !hasMaximumDoseForDisplay(dosage) && agreement === true &&
+        hasUneditedSingleMemberHeader(dosage)) {
+      const localization = resolveSigLocalization(options?.locale, options?.i18n);
+      if (!hasClauseFormatOverride(localization, style)) {
+        const clause = deserializeCanonicalContext(dosage, options);
+        if (clause.instructionGraph?.actions.length && clause.instructionGraph.coverage?.complete) {
+          markOriginalGraphSource(dosage, clause, options);
+          if (nativeTargetVocabulary()) {
+            if (instructionPreviewCount === 16) {
+              instructionPreviews = new WeakMap();
+              instructionPreviewCount = 0;
+            }
+            instructionPreviews.set(dosage, clause);
+            instructionPreviewCount++;
+          }
+          return formatCanonicalClause(clause, style, localization, options);
+        }
+      }
+    }
+    return formatCanonicalCourse(courseFromR5([dosage], undefined, undefined, undefined, true), style, options);
+  }
   const hasModifiers = Boolean(dosage.modifierExtension?.length);
   let displayCondition = dosage.condition?.length
     ? getDosageCondition(dosage)
@@ -1282,18 +1440,7 @@ export function formatSig(
     }
     const clause = canonicalFromFhir(dosage, options);
     const localization = resolveSigLocalization(options?.locale, options?.i18n);
-    let displayed = provisionalFhirDisplay(dosage, clause, style, localization, options, false);
-    if (displayCondition && style !== "long") {
-      displayed = appendMedicationConditionText(displayed, displayCondition, options);
-    }
-    if (style !== "long" && displayExcludedDates.length) {
-      displayed = appendMedicationExcludedDatesText(displayed, displayExcludedDates, options);
-    }
-    if (style !== "long" && displayExcludedWeekdays.length) {
-      displayed = appendMedicationExcludedWeekdaysText(displayed, displayExcludedWeekdays, options);
-    }
-    return appendSourceLessRateRanges(displayed, dosage,
-      resolveCourseLanguage(options?.locale,options?.i18n,localization));
+    return provisionalFhirDisplay(dosage, clause, style, localization, options, false);
   }
   const quantity = dosage.doseAndRate?.[0];
   // Retain source wording for weight-based amounts whose projected dose
@@ -1315,18 +1462,19 @@ export function formatSig(
   // Other format modes need that proof only when the live dose was removed.
   markOriginalGraphSource(dosage,clause,options);
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
-  const rendered = formatCanonicalClause(clause, style, localization, options);
-  let displayed = displayCondition && style !== "long"
-    ? appendMedicationConditionText(rendered, displayCondition, options)
-    : rendered;
-  if (style !== "long" && displayExcludedDates.length) {
-    displayed = appendMedicationExcludedDatesText(displayed, displayExcludedDates, options);
-  }
-  if (style !== "long" && displayExcludedWeekdays.length) {
-    displayed = appendMedicationExcludedWeekdaysText(displayed, displayExcludedWeekdays, options);
-  }
-  return appendSourceLessRateRanges(displayed, dosage,
-    resolveCourseLanguage(options?.locale,options?.i18n,localization));
+  const nativeDefault = displayCondition || displayExcludedDates.length || displayExcludedWeekdays.length
+    ? (target: "short" | "long") => {
+      let body = formatNativeCanonicalClause(clause, target, localization, options);
+      if (target === "short") {
+        if (displayCondition) body = appendMedicationConditionText(body, displayCondition, options);
+        if (displayExcludedDates.length)
+          body = appendMedicationExcludedDatesText(body, displayExcludedDates, options);
+        if (displayExcludedWeekdays.length)
+          body = appendMedicationExcludedWeekdaysText(body, displayExcludedWeekdays, options);
+      }
+      return body;
+    } : undefined;
+  return formatCanonicalClause(clause, style, localization, options, nativeDefault);
 }
 
 export function formatSigBatch(
@@ -1334,24 +1482,52 @@ export function formatSigBatch(
 ):string {
   const separator=options?.separator??", ";
   const sequence=dosages[0]?.sequence??1;
-  let hasCourse=false,hasChoice=false;
+  let hasCourse=false,hasChoice=false,hasCondition=false;
   // One classification walk. Do not format through an R6 intermediary or
   // repeat a whole-array scan for each independent classification flag.
   for(const dosage of dosages){
-    if((dosage.sequence??1)!==sequence || getTimingSharedCount(dosage.timing?.repeat))hasCourse=true;
-    for(const e of dosage.modifierExtension??[])
+    const repeat = dosage.timing?.repeat;
+    if ((dosage.sequence ?? 1) !== sequence || repeat?.extension?.length && getTimingSharedCount(repeat)) hasCourse = true;
+    for(const e of dosage.modifierExtension??[]) {
       if(e.url===DOSAGE_DETAILS_R5_URL||e.url===PARALLEL_COMPONENT_PHASE_ORIGIN_URL)hasCourse=true;
+      else if(e.url===DOSAGE_CONDITION_R5_URL)hasCondition=true;
+    }
     if(!hasChoice&&getDosageAlternativeChoice(dosage))hasChoice=true;
   }
   if(hasCourse||hasChoice) {
     // The complete native group owns choice wording; individual row previews
     // may already need that formatter for their independent clinical facts.
-    return formatCanonicalCourse(courseFromR5(dosages,undefined,undefined,undefined,true),style,
+    return formatCanonicalCourse(previewCourse(dosages),style,
       defaultFormatOptions(options, hasCourse ? undefined : separator));
   }
+  // A conditional target can split one instruction into several parallel rows.
+  // Only the complete course can distinguish the same warning occurrence
+  // from independently authored warnings. Standalone defaults remain complete.
+  if(hasCondition && style==="long" && dosages.length>1 && options?.realizationMode!=="roundtrip" &&
+      dosages[0].extension?.some(isRenderedInstructionMarker) &&
+      dosages[0].extension?.some(e=>e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) &&
+      !hasClauseFormatOverride(resolveSigLocalization(options?.locale,options?.i18n),style)) {
+    const course=previewCourse(dosages);
+    if(course.provenance?.sourceTextAgreed && course.stages[0]?.administrations.some(member=>
+        member.predicate && member.syntax?.instructionGraph?.relations?.some(relation=>relation.targetBindingComplete)))
+      return formatCanonicalCourse(course,style,options);
+  }
+  // After group classification a single row needs neither a separator nor
+  // sentence detection. Preserve custom whitespace except for a blank result.
+  if (dosages.length === 1) {
+    const value = formatSig(dosages[0], style, options);
+    return value.trim() ? value : "";
+  }
   const text:string[]=[];
-  for(const dosage of dosages){const value=formatSig(dosage,style,options);if(value.trim())text.push(value);}
-  return text.join(separator);
+  let completeSentences=style==="long"&&options?.separator===undefined;
+  for(const dosage of dosages){
+    const value=formatSig(dosage,style,options),trimmed=value.trim();
+    if(!trimmed)continue;
+    text.push(value);
+    if(completeSentences&&!/[.!?。]$/.test(trimmed))completeSentences=false;
+  }
+  // Keep each row's wording intact, including custom fragments and punctuation.
+  return text.join(completeSentences ? " " : separator);
 }
 
 // Retain the native renderer's presentation decision on its immutable result.
@@ -1441,8 +1617,8 @@ export function fromFhir(
     const projection = r5Rows[row++];
     items.push({
       fhir: projection,
-      shortText: formatNativeAdministration(administration, "short", options, compiled, undefined, stage.safety),
-      longText: formatNativeAdministration(administration, "long", options, compiled, undefined, stage.safety),
+      shortText: formatNativeAdministration(administration, "short", options, compiled, undefined, stage.safety, stage.provenance),
+      longText: formatNativeAdministration(administration, "long", options, compiled, undefined, stage.safety, stage.provenance),
       warnings: clause.warnings ?? [],
       meta: { consumedTokens: [],
         normalized: buildNormalizedMetaFromClause(clause, projection, options),
@@ -1510,32 +1686,43 @@ function provisionalFhirDisplay(
   showIncompleteLabel = true
 ): string {
   const words=resolveCourseLanguage(options?.locale,options?.i18n,localization);
+  const locale=resolveSigWordingLocale(options?.locale, options?.i18n);
   const prefix=words.incompleteInterpretation;
   const maximums: string[] = [];
-  const readableQuantity = (quantity: FhirQuantity | undefined): string | undefined => {
-    if (quantity?.value === undefined || !Number.isFinite(quantity.value)) return undefined;
-    const unit = quantity.unit ?? quantity.code;
-    const comparator = getQuantityComparator(quantity);
-    return `${comparator ?? ""}${quantity.value}${unit ? " " + unit : ""}`;
-  };
-  const perAdministration = readableQuantity(dosage.maxDosePerAdministration);
-  const lifetime = readableQuantity(dosage.maxDosePerLifetime);
-  if (perAdministration) maximums.push(words.maxAdministrationLabel+perAdministration);
-  if (lifetime) maximums.push(words.maxLifetimeLabel+lifetime);
+  const limits: CanonicalDoseLimit[] = [];
+  const hasValue = (quantity: FhirQuantity | undefined): quantity is FhirQuantity =>
+    quantity?.value !== undefined && Number.isFinite(quantity.value);
+  // Keep the provisional display's existing admission policy. The shared
+  // native renderer supplies wording without changing the retained wire.
+  if (hasValue(dosage.maxDosePerAdministration))
+    limits.push({ scope: "administration", amount: quantityFromR5(dosage.maxDosePerAdministration) });
+  if (hasValue(dosage.maxDosePerLifetime))
+    limits.push({ scope: "lifetime", amount: quantityFromR5(dosage.maxDosePerLifetime) });
   for (const period of dosage.maxDosePerPeriod ?? []) {
-    const numerator = readableQuantity(period.numerator);
-    const denominator = readableQuantity(period.denominator);
-    if (numerator && denominator) maximums.push(words.maxPeriodLabel+numerator+" / "+denominator);
+    if (hasValue(period.numerator) && hasValue(period.denominator))
+      limits.push({ scope: "period", amount: quantityFromR5(period.numerator), period: quantityFromR5(period.denominator) });
   }
   for (const amount of (dosage as EzDosage).doseAndRate ?? []) {
     if (amount.doseExpression)
-      maximums.push(unevaluatedExpressionText(amount.doseExpression, "dose",words));
+      maximums.push(unevaluatedExpressionText(amount.doseExpression, "dose",words,locale));
     if (amount.rateExpression)
-      maximums.push(unevaluatedExpressionText(amount.rateExpression, "rate",words));
+      maximums.push(unevaluatedExpressionText(amount.rateExpression, "rate",words,locale));
   }
   const nativeDefault = (target: "short" | "long") => {
     const recognized = formatNativeCanonicalClause(clause, target, localization, options).trim();
-    const body = joinGeneratedClauses([recognized, ...maximums].filter(Boolean));
+    const limitText = limits.length ? formatDoseLimits(limits, target, { localization, words, locale }) : "";
+    // The condition qualifies the administration and its amount expressions.
+    // Independent maxima follow the qualified primary, in either preview style.
+    let body = joinGeneratedClauses([recognized, ...maximums].filter(Boolean));
+    if (target === "short") {
+      const adjuncts = clause.clinicalAdjuncts;
+      if (adjuncts?.condition) body = appendMedicationConditionText(body, adjuncts.condition, options);
+      if (adjuncts?.excludedDates?.length)
+        body = appendMedicationExcludedDatesText(body, adjuncts.excludedDates, options);
+      if (adjuncts?.excludedWeekdays?.length)
+        body = appendMedicationExcludedWeekdaysText(body, adjuncts.excludedWeekdays, options);
+    }
+    body = joinGeneratedClauses([body, limitText].filter(Boolean));
     if (!showIncompleteLabel) return body || words.retainedStructure;
     return body ? `${prefix}: ${body}` : `${prefix}. ${words.retainedStructure}.`;
   };
@@ -1547,10 +1734,11 @@ function fromFhirDosageInternal(
   options: FormatOptions | undefined
 ): ParseResult {
   options = defaultFormatOptions(options);
-  const edit = sourceDisplayEdit(dosage);
+  const { text: originalText, agreement } = dosageNarrativeEvidence(dosage);
+  const edit = sourceDisplayEdit(dosage, originalText);
   const replacementText = typeof edit === "string" && options?.realizationMode === "roundtrip" ? edit : undefined;
   const unverified = replacementText === undefined &&
-    (getDosageSourceTextAgreement(dosage, false) === false || edit !== false);
+    (agreement === false || edit !== false);
   const nativeCourse = unverified || needsNativeR5Preview(dosage, options)
     ? courseFromR5([dosage], undefined, undefined, undefined, true)
     : undefined;
@@ -1563,7 +1751,7 @@ function fromFhirDosageInternal(
       nativeCourse?.stages.every(stage => stage === nativeStage
         ? stage.administrations.length === 1 : stage.administrations.length === 0) ? nativeCourse : {
     kind: "course", safety: nativeCourse?.safety,
-    stages: [{ administrations: [native], safety: nativeStage?.safety,
+    stages: [{ administrations: [native], safety: nativeStage?.safety, provenance: nativeStage?.provenance,
       start: nativeStage?.start, end: nativeStage?.end,
       count: nativeStage?.count, countUnresolved: nativeStage?.countUnresolved }],
   } : undefined;
@@ -1590,34 +1778,37 @@ function fromFhirDosageInternal(
   const authored = typeof edit === "object" && options?.realizationMode === "roundtrip" ? edit.authored : undefined;
   const shortAuthored = authored ? { text: authored, rendered: false } : undefined;
   const longAuthored = authored ? { text: authored, rendered: false } : undefined;
-  let shortText = replacementText ?? (nativeDisplayCourse
-    ? formatCanonicalCourse(nativeDisplayCourse, "short", options, compiled, shortAuthored)
-    : native ? formatNativeAdministration(native, "short", options, compiled, shortAuthored, nativeStage?.safety)
-    : nativeCourse ? formatCanonicalCourse(nativeCourse, "short", options, undefined, shortAuthored) : suppressMaximumDisplay
-    ? provisionalFhirDisplay(dosage, clause, "short", localization, options, false)
-    : exactSource ?? formatCanonicalClause(clause, "short", localization, options));
-  let computedLong = replacementText ?? (nativeDisplayCourse
-    ? formatCanonicalCourse(nativeDisplayCourse, "long", options, compiled, longAuthored)
-    : native ? formatNativeAdministration(native, "long", options, compiled, longAuthored, nativeStage?.safety)
-    : nativeCourse ? formatCanonicalCourse(nativeCourse, "long", options, undefined, longAuthored) : suppressMaximumDisplay
-    ? provisionalFhirDisplay(dosage, clause, "long", localization, options, false)
-    : exactSource ?? formatCanonicalClause(clause, "long", localization, options));
-  if (!exactSource && !nativeCourse) {
+  let nativeDefault: ((target: "short" | "long") => string) | undefined;
+  if (!exactSource && !nativeCourse && !suppressMaximumDisplay) {
     const condition = getDosageCondition(dosage);
     const exclusions = getDosageExcludedDates(dosage);
     const excludedWeekdays = getDosageExcludedWeekdays(dosage);
-    if (condition) {
-      shortText = appendMedicationConditionText(shortText, condition, options);
-    }
-    if (exclusions.length) {
-      shortText = appendMedicationExcludedDatesText(shortText, exclusions, options);
-    }
-    if (excludedWeekdays.length) {
-      shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
-    }
+    if (condition || exclusions.length || excludedWeekdays.length) nativeDefault = target => {
+      let body = formatNativeCanonicalClause(clause, target, localization, options);
+      if (target === "short") {
+        if (condition) body = appendMedicationConditionText(body, condition, options);
+        if (exclusions.length) body = appendMedicationExcludedDatesText(body, exclusions, options);
+        if (excludedWeekdays.length) body = appendMedicationExcludedWeekdaysText(body, excludedWeekdays, options);
+      }
+      return body;
+    };
+  }
+  let shortText = replacementText ?? (nativeDisplayCourse
+    ? formatCanonicalCourse(nativeDisplayCourse, "short", options, compiled, shortAuthored)
+    : native ? formatNativeAdministration(native, "short", options, compiled, shortAuthored, nativeStage?.safety, nativeStage?.provenance)
+    : nativeCourse ? formatCanonicalCourse(nativeCourse, "short", options, undefined, shortAuthored) : suppressMaximumDisplay
+    ? provisionalFhirDisplay(dosage, clause, "short", localization, options, false)
+    : exactSource ?? formatCanonicalClause(clause, "short", localization, options, nativeDefault));
+  let computedLong = replacementText ?? (nativeDisplayCourse
+    ? formatCanonicalCourse(nativeDisplayCourse, "long", options, compiled, longAuthored)
+    : native ? formatNativeAdministration(native, "long", options, compiled, longAuthored, nativeStage?.safety, nativeStage?.provenance)
+    : nativeCourse ? formatCanonicalCourse(nativeCourse, "long", options, undefined, longAuthored) : suppressMaximumDisplay
+    ? provisionalFhirDisplay(dosage, clause, "long", localization, options, false)
+    : exactSource ?? formatCanonicalClause(clause, "long", localization, options, nativeDefault));
+  if (!exactSource && !nativeCourse) {
     const words=resolveCourseLanguage(options?.locale,options?.i18n,localization);
-    shortText = appendSourceLessRateRanges(shortText, dosage, words);
-    computedLong = appendSourceLessRateRanges(computedLong, dosage, words);
+    shortText = appendSourceLessRateRanges(shortText, dosage, words, localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
+    computedLong = appendSourceLessRateRanges(computedLong, dosage, words, localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
   }
   if (typeof edit === "object" && options?.realizationMode === "roundtrip") {
     // The explicit replacement is independently authored prose. Current
@@ -1722,11 +1913,12 @@ function buildNormalizedMetaFromClause(
   const parseContext = options && "context" in options
     ? (options as ParseOptions).context
     : undefined;
-  const unitSemantics = getDoseUnitSemantics(clause.dose?.unit, parseContext);
+  const unit = clause.dose?.unitIdentity ?? clause.dose?.unit;
+  const unitSemantics = getDoseUnitSemantics(unit, parseContext);
 
   return {
     route: clause.route?.code,
-    unit: clause.dose?.unit,
+    unit,
     unitKind: unitSemantics?.kind,
     unitSemantics,
     site:
@@ -1756,14 +1948,14 @@ function buildNormalizedMetaFromClause(
     prnReason:
       clause.prn?.reason?.text || clause.prn?.reason?.coding?.code
         ? {
-          text: clause.prn?.reason?.text,
+          text: normalizedPrnReasonText(clause.prn?.reason),
           coding: cloneCoding(clause.prn?.reason?.coding),
           spatialRelation: cloneBodySiteSpatialRelation(clause.prn?.reason?.spatialRelation)
         }
         : undefined,
     prnReasons: clause.prn?.reasons?.length
       ? clause.prn.reasons.map((reason) => ({
-        text: reason.text,
+        text: normalizedPrnReasonText(reason),
         coding: cloneCoding(reason.coding),
         spatialRelation: cloneBodySiteSpatialRelation(reason.spatialRelation)
       }))
@@ -1775,15 +1967,12 @@ function buildNormalizedMetaFromClause(
 function buildParseResult(
   state: ReturnType<typeof parseClauseState>,
   options?: ParseOptions,
-  projectedTarget?: CanonicalSiteExpr,
+  projection?: CanonicalMemberProjection,
   sequence?: number,
-  compileStandaloneAdministration = true,
-  choice?: CanonicalAdministration["choice"]
+  compileStandaloneAdministration = true
 ): ParseResult {
-  const canonicalClauses = projectAdministrationTargetClauses(
-    state.clauses,
-    projectedTarget
-  );
+  const canonicalClauses = projection?.clauses ?? state.clauses.slice();
+  const choice = projection?.choice;
   const clause = getPrimaryClause(canonicalClauses, state.input);
   const localization = resolveSigLocalization(options?.locale, options?.i18n);
   const graphUnderstoodSpans: TextRange[] = [];
@@ -1792,7 +1981,9 @@ function buildParseResult(
       for (const evidence of instruction.evidence ?? []) graphUnderstoodSpans.push(...evidence.spans);
     }
     const graph = candidate.instructionGraph;
-    if (!graph) continue;
+    // A copied alternative retains the donor's coordinates for interchange.
+    // Its spans cannot account for text in the recipient's local token stream.
+    if (!graph || graph.sourceProjectionVerified === false && graph.sourceText !== state.input) continue;
     for (const action of graph.actions) graphUnderstoodSpans.push(action.span);
     for (const relation of graph.relations ?? []) {
       if (relation.span) graphUnderstoodSpans.push(relation.span);
@@ -1837,6 +2028,9 @@ function buildParseResult(
   );
   const useOriginalText = clause.sourceProjectionVerified !== false && Boolean(
     clause.clinicalQuantity ||
+    // Preserve the authored anatomy and separate per-target wording on the
+    // source label. Normalized previews still render the selected allocation.
+    clause.evidence.some(item => item.rule === "hpsg.lex.site.distributive") ||
     (adjunct?.localRanges?.length && !guardRenderedByInstruction) ||
     clause.schedule?.maxDosePerPeriod?.length || clause.schedule?.maxDosePerAdministration?.length ||
     hasUnrealizedTypedConditionSource ||
@@ -1848,26 +2042,30 @@ function buildParseResult(
   let longText = useOriginalText
     ? clause.rawText
     : formatNativeCanonicalClause(clause, "long", localization, options);
-  // An adjunct inherited by a typed coordination construction has no local
-  // source span in this daughter. Realize that already-resolved meaning before
-  // the one FHIR projection instead of deleting and regenerating Dosage.text.
-  if (clause.clinicalAdjuncts && !clause.clinicalAdjuncts.localRanges?.length) {
-    const condition = clause.clinicalAdjuncts.condition;
-    if (condition && !guardRenderedByInstruction) {
-      shortText = appendMedicationConditionText(shortText, condition, options);
-      if (useOriginalText)
-        longText = appendMedicationConditionText(longText, condition, options);
-    }
+  // Source replay can already display a local guard. A regenerated short
+  // preview must realize the resolved condition even when its source span remains.
+  const condition = adjunct?.condition;
+  if (condition && !guardRenderedByInstruction && (!useOriginalText || !adjunct?.localRanges?.length)) {
+    shortText = appendMedicationConditionText(shortText, condition, options);
+    if (useOriginalText)
+      longText = appendMedicationConditionText(longText, condition, options);
+  }
+  // A local exclusion range owns authorship, but only source replay displays it.
+  // Regenerated option previews still need the complete typed date restriction.
+  if (clause.clinicalAdjuncts && (!useOriginalText || !clause.clinicalAdjuncts.localRanges?.length)) {
     const excludedDates = clause.clinicalAdjuncts.excludedDates ?? [];
     if (excludedDates.length) {
       shortText = appendMedicationExcludedDatesText(shortText, excludedDates, options);
       if (useOriginalText) longText = formatNativeCanonicalClause(clause, "long", localization, options);
     }
-    const excludedWeekdays = clause.clinicalAdjuncts.excludedWeekdays ?? [];
-    if (excludedWeekdays.length) {
-      shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
-      if (useOriginalText && !excludedDates.length) longText = formatNativeCanonicalClause(clause, "long", localization, options);
-    }
+  }
+  // A local source range preserves authorship, but only source replay displays
+  // its exclusion. Every regenerated short preview needs the typed qualifier.
+  const excludedWeekdays = adjunct?.excludedWeekdays;
+  if (excludedWeekdays?.length && (!useOriginalText || !adjunct?.localRanges?.length)) {
+    shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
+    if (useOriginalText && !adjunct?.excludedDates?.length)
+      longText = formatNativeCanonicalClause(clause, "long", localization, options);
   }
   // Complete source/default wording before handing the whole clause to an
   // override. A callback owns its exact output, including an empty string.
@@ -1879,9 +2077,10 @@ function buildParseResult(
     if (customShort) shortText = formatCanonicalClause(clause, "short", localization, options, nativeDefault);
     if (customLong) longText = formatCanonicalClause(clause, "long", localization, options, nativeDefault);
   }
-  // Branch identity and administration-scoped maxima already have a complete
-  // native R5 lowering owner, including retained multiple-limit metadata.
-  const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length || state.relativePhaseStart);
+  // Branches, scoped maxima and event boundaries use the complete native R5
+  // lowering owner, including non-calendar start/end and multiple-limit metadata.
+  const nativeProjection = Boolean(choice || clause.schedule?.maxDosePerAdministration?.length || state.relativePhaseStart ||
+    clause.clinicalAdjuncts?.courseStart || clause.clinicalAdjuncts?.courseEnd);
   const administration = compileStandaloneAdministration || nativeProjection
     ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart, !customLong) : undefined;
   if (choice) administration!.choice = choice;
@@ -1896,7 +2095,8 @@ function buildParseResult(
   // Mark immutable parser-origin source ownership. Defaulted amounts still
   // do not prove graph authorship; fresh submitted copies use persisted proof.
   markFreshDoseSource(fhir, clause.dose?.defaulted === true, administration
-    ? administration.provenance?.sourceTextAgreed === true
+    ? administration.provenance?.sourceTextAgreed === true &&
+      (administration.safety?.requiresReview === true || !administrationHasAmountFacts(administration))
     : Boolean(clause.instructionGraph?.actions.length) && !fhir.doseAndRate?.length,
     !useOriginalText && !customLong);
   const tokenUnderstoodByGraph = (value: { sourceStart: number; sourceEnd: number }): boolean =>
@@ -1951,11 +2151,19 @@ function buildParseResult(
     }
   }
 
+  // Parallel members normally skip standalone lowering. Only a possible
+  // count conflict needs its native schedule here, using the same rules
+  // as lint and execution (including PRN and explicit-event exemptions).
+  const timing = clause.schedule;
+  const clockConflict = dailyPositionConflict(administration ?? (timing?.frequency &&
+    (timing.timeOfDay?.length ?? 0) + (timing.when?.length ?? 0) > timing.frequency
+    ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart, !customLong) : undefined));
   return {
     fhir,
     shortText,
     longText,
-    warnings: state.warnings,
+    warnings: clockConflict ? [...state.warnings, formatDailyPositionConflict(clockConflict,
+      resolveCourseLanguage(options?.locale, options?.i18n, localization))] : state.warnings,
     meta: {
       consumedTokens,
       leftoverText: leftoverParts.length ? leftoverParts.join(" ") : undefined,
@@ -1975,14 +2183,13 @@ function buildParseResults(
   options?: ParseOptions,
   sequence?: number,
   compileStandaloneAdministration = true,
-  choice?: CanonicalAdministration["choice"]
+  projections: readonly CanonicalMemberProjection[] = projectCanonicalMembers(state)
 ): ParseResult[] {
-  return administrationTargetProjections(state.clauses).map((target) =>
-    buildParseResult(state, options, target, sequence, compileStandaloneAdministration, choice)
-  );
+  return projections.map(projection =>
+    buildParseResult(state, options, projection, sequence, compileStandaloneAdministration));
 }
 
-function applyCarryForward(internal: ParserState, carry: SegmentCarry): void {
+function applyCarryForward(internal: ParserState, carry: SegmentCarry, options?: ParseOptions): void {
   const routeChanged = internal.routeCode && carry.routeCode
     ? internal.routeCode !== carry.routeCode
     : Boolean(internal.routeText && carry.routeText && internal.routeText !== carry.routeText);
@@ -2009,7 +2216,11 @@ function applyCarryForward(internal: ParserState, carry: SegmentCarry): void {
     internal.unit = carry.unit;
   }
 
-  if (!internal.siteText && !internal.siteCoding && (carry.siteText || carry.siteCoding)) {
+  // An unexpanded side word contradicts the donor's anatomy. Keep its wording
+  // instead of assigning the previous side to this administration.
+  if (!internal.siteText && !internal.siteCoding && (carry.siteText || carry.siteCoding) &&
+      !internal.tokens.some((_, index) =>
+        ellipticalSideAt({ tokens: internal.tokens, options, dateSpans: [] }, index))) {
     internal.siteText = carry.siteText;
     internal.siteI18n = carry.siteI18n;
     internal.siteSource = carry.siteSource;
@@ -2086,11 +2297,13 @@ function updateCarryForward(carry: SegmentCarry, internal: ParserState): void {
 
 function rebaseParseResult(
   result: ParseResult, fullInput: string, offset: number,
-  shiftedSpans: WeakSet<object>
+  shiftedSpans: WeakSet<object>, graphOrigin?: number
 ): void {
   const rebaseRequest = <T extends { inputText: string; sourceText?: string; range?: TextRange }>(
     request: T
   ) => {
+    if (shiftedSpans.has(request)) return;
+    shiftedSpans.add(request);
     request.inputText = fullInput;
     if (request.range) {
       request.range = shiftRange(request.range, offset);
@@ -2118,7 +2331,7 @@ function rebaseParseResult(
     if (result.meta.normalized.instructionGraph)
       result.meta.normalized.instructionGraph = result.meta.canonical.clauses[0]?.instructionGraph;
   }
-  shiftCanonicalSigClauses(result.meta.canonical.clauses, offset, shiftedSpans);
+  shiftCanonicalSigClauses(result.meta.canonical.clauses, offset, shiftedSpans, graphOrigin);
 }
 
 function shiftRange(range: TextRange | undefined, offset: number): TextRange | undefined {
@@ -2149,7 +2362,8 @@ function resolvePrimaryParseResult(
 function buildSemanticLintIssues(
   result: ParseResult,
   input: string,
-  fallbackRange?: TextRange
+  fallbackRange?: TextRange,
+  options?: ParseOptions
 ): LintIssue[] {
   const issues: LintIssue[] = [];
   const clause = result.meta.canonical.clauses[0];
@@ -2159,6 +2373,19 @@ function buildSemanticLintIssues(
     : input;
   const trimmedText = text.trim() || text;
   const tokens = trimmedText ? trimmedText.split(/\s+/).filter((part) => part.length > 0) : [];
+  const conflict = dailyPositionConflict(result.meta.canonical.administration);
+  if (conflict) issues.push({
+    message: formatDailyPositionConflict(conflict, resolveCourseLanguage(options?.locale, options?.i18n,
+      resolveSigLocalization(options?.locale, options?.i18n))),
+    text: trimmedText, tokens: [], range
+  });
+
+  const cycleReason = result.meta.canonical.administration?.cycleDays?.reason ?? clause?.schedule?.cycleDayConstraint?.reason;
+  if (cycleReason) issues.push({
+    message: formatCycleScheduleWarning(cycleReason, resolveCourseLanguage(options?.locale, options?.i18n,
+      resolveSigLocalization(options?.locale, options?.i18n))),
+    text: trimmedText, tokens: [], range
+  });
 
   for (const warning of result.warnings) {
     if (!warning.startsWith("Incomplete sig:")) {
@@ -2199,6 +2426,6 @@ function resolvePrimaryLintResult(
       range: group.range
     };
   });
-  issues.push(...buildSemanticLintIssues(result, input));
+  issues.push(...buildSemanticLintIssues(result, input, undefined, options));
   return { result, issues };
 }

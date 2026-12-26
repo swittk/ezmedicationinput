@@ -1,5 +1,7 @@
-import { resolveCourseLanguage } from "./i18n";
-import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { hasNativeRouteWording, resolveCourseLanguage, resolveSigWordingLocale, selectedProhibitionCadence } from "./i18n";
+import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
+import { inferMedicationLocale } from "./locale-detection";
+import { getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
 import { codingSystemWithSnomedDefault } from "./snomed";
@@ -16,7 +18,7 @@ import {
   selectAdditionalInstructionCoding,
   findAdditionalInstructionDefinitionByCoding
 } from "./advice";
-import { realizeInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, sameTypedWarning, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
+import { realizeInstructionAction, generateInstructionAdviceTranslations, instructionGraphAdministrationTechnique, instructionGraphAdviceAssociation, instructionGraphPrimaryOverlap, instructionHasCompleteFrameEvidence, buildInstructionCoverage } from "./instruction-graph";
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import {
   buildBodySiteAdministrationTargetCountExtension,
@@ -30,10 +32,13 @@ import {
 import { buildBodySiteTopographicalModifierCoding } from "./body-site-lookup";
 import {
   buildTranslationPrimitiveElement,
+  firstTranslationContent,
   cloneExtensions,
   clonePrimitiveElement,
+  getPrimitiveTranslation,
   getPrimitiveTranslations,
-  mergeTranslationPrimitiveElement
+  mergeTranslationPrimitiveElement,
+  getPrimitiveLanguage, withPrimitiveLanguage
 } from "./fhir-translations";
 import { formatCanonicalClause } from "./format";
 import {
@@ -42,10 +47,11 @@ import {
 import { buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
-import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts } from "./prn";
-import { resolveSymptomDefinition } from "./symptom-terminology";
+import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom, normalizedPrnReasonText } from "./prn";
+import { defaultSymptomTextTranslations, normalizeSymptomKey, readDefaultSymptomDefinition } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
+  routeDisplayForFormat,
   ROUTE_SNOMED,
   ROUTE_TEXT,
   findPrnReasonDefinitionByCoding,
@@ -99,8 +105,36 @@ import { arrayIncludes } from "./utils/array";
 import { equalStructuredValues } from "./stable-structure";
 import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
+/** Known modifier: normal Timing fields retain recognized facts, but eligibility is unresolved. */
+export const PROVISIONAL_TIMING_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing";
+
 /** Known modifier: an independent cadence is restricted by unresolved cycle days. */
 export const CYCLE_DAY_ELIGIBILITY_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility";
+
+// Review-only timing travels inside the modifier. Readers that predate the
+// modifier must never see an ordinary executable Timing on these rows.
+export function isolateProvisionalTiming(row: FhirDosage | FhirR6Dosage): void {
+  const timing = row.timing;
+  if (!timing || !row.modifierExtension) return;
+  row.modifierExtension = row.modifierExtension.map(marker => {
+    if (marker.url !== PROVISIONAL_TIMING_EXTENSION_URL || marker.valueBoolean !== true) return marker;
+    const { valueBoolean, _valueBoolean, ...rest } = marker;
+    if (_valueBoolean) row.extension = [...(row.extension ?? []),
+      { url: DOSAGE_RECONCILIATION_SOURCE_URL, extension: [marker] }] as typeof row.extension;
+    delete row.timing;
+    return { ...rest, valueTiming: timing };
+  }) as typeof row.modifierExtension;
+}
+
+// Decode the earlier boolean spelling too. Keep the source object immutable.
+export function readProvisionalTiming<T extends FhirDosage | FhirR6Dosage>(row: T): T {
+  if (row.timing || !row.modifierExtension) return row;
+  const selected = row.modifierExtension.find(marker => marker.url === PROVISIONAL_TIMING_EXTENSION_URL && marker.valueTiming);
+  if (!selected) return row;
+  const { valueTiming, ...rest } = selected;
+  return { ...row, timing: valueTiming, modifierExtension: row.modifierExtension.map(marker =>
+    marker === selected ? { ...rest, valueBoolean: true } : marker) };
+}
 
 /** Read the recognized cycle constraint without interpreting narrative text.
  * @param dosage Editable R5/R6-compatible dosage with a retained known modifier.
@@ -1023,8 +1057,10 @@ function buildActivityTimingExtension(
   item: CanonicalActivityTimingExpr,
   options?: FhirProjectionOptions
 ) {
-  const translation = options?.includeTranslationExtensions
+  const suppliedTranslation = options?.includeTranslationExtensions
     ? buildTranslationPrimitiveElement(item.activity.i18n) : undefined;
+  const translation = item.activity.sourceLocale
+    ? withPrimitiveLanguage(suppliedTranslation, item.activity.sourceLocale) : suppliedTranslation;
   const children = [
     { url: "relation", valueCode: item.relation },
     {
@@ -1150,31 +1186,54 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
     const relation = child("relation")?.valueCode;
     const activityConcept = child("activity")?.valueCodeableConcept;
     let coding = activityConcept?.coding?.find((candidate) => Boolean(candidate.code));
-    let text = activityConcept?.text ?? coding?.display ??
-      activityConcept?.coding?.find((candidate) => Boolean(candidate.display))?.display;
+    const displayCoding = coding?.display !== undefined ? coding :
+      activityConcept?.coding?.find((candidate) => Boolean(candidate.display));
+    let text = activityConcept?.text ?? displayCoding?.display;
+    let wordingElement = activityConcept?.text !== undefined ? activityConcept._text : displayCoding?._display;
     if (text === undefined) {
       for (const candidate of activityConcept?.coding ?? []) {
         const definition = candidate.code && codingSystemWithSnomedDefault(candidate) !== undefined
           ? getMedicationInstructionConcept(candidate.code, candidate.system) : undefined;
         if (definition?.role === "activity") {
           coding = candidate;
-          text = definition.display;
+          // A coded activity may be broader than its lexical synonym.
+          text = definition.coding?.i18n ? definition.coding.display ?? definition.display : definition.display;
           break;
         }
       }
     }
-    const i18n = {
-      ...(activityConcept?.text === undefined ? getPrimitiveTranslations(coding?._display) : undefined),
-      ...getPrimitiveTranslations(activityConcept?._text)
-    };
+    // Identity and the selected base label may occupy different Codings.
+    // Keep the identity's translations when that label denotes the same
+    // complete activity; a qualified independent label still owns its words.
+    const codingIsStock = Boolean(coding?.code && codingSystemWithSnomedDefault(coding) !== undefined &&
+      getMedicationInstructionConcept(coding.code, coding.system));
+    const identityTranslations = !activityConcept?.text && coding &&
+      (!text || instructionConceptDefinitionForWording(text, coding) ||
+        (!coding.display && displayCoding !== coding && !codingIsStock))
+      ? getPrimitiveTranslations(coding._display) : undefined;
+    const displayTranslations = activityConcept?.text === undefined
+      ? getPrimitiveTranslations((displayCoding ?? coding)?._display) : undefined;
+    const conceptTranslations = getPrimitiveTranslations(activityConcept?._text);
+    const i18n = { ...identityTranslations, ...displayTranslations, ...conceptTranslations };
     // A supplied translated label still identifies the authored activity when
     // the optional base primitive is absent. Keep every locale on that label.
-    text ??= i18n.en ?? i18n[Object.keys(i18n)[0]];
+    let translatedLocale: string | undefined;
+    if (text === undefined) {
+      const labelLocale = i18n.en !== undefined ? "en" : Object.keys(i18n)[0];
+      text = i18n[labelLocale];
+      translatedLocale = labelLocale;
+      wordingElement = conceptTranslations?.[labelLocale] !== undefined
+        ? activityConcept?._text : (displayCoding ?? coding)?._display;
+    }
     if ((relation !== "before" && relation !== "after") || !text) continue;
+    // Coding identity and wording can come from different array members.
+    // Only the primitive supplying the selected label declares its language.
+    const sourceLocale = translatedLocale ?? getPrimitiveLanguage(wordingElement);
     result.push({
       relation,
       activity: {
         text,
+        ...(sourceLocale ? { sourceLocale } : {}),
         i18n: Object.keys(i18n).length ? i18n : undefined,
         coding: coding ? { ...coding } as FhirCoding : undefined
       },
@@ -1275,6 +1334,30 @@ function getFallbackSiteText(site: FhirR6CodeableConcept | undefined): string | 
   return resolveBodySiteTargetText(site);
 }
 
+/** A compatible supplied label must win before a lower tier's exact key.
+ * Keep the original locale tags, including independent regional variants. */
+function withTranslationFallback(
+  supplied: Record<string, string> | undefined, fallback: Record<string, string> | undefined,
+  display?: Record<string, string>
+): Record<string, string> | undefined {
+  if (!supplied || !fallback) return supplied ?? fallback;
+  const selected = { ...supplied };
+  // A regional label can serve its parent, but cannot supply siblings.
+  // A supplied parent, on the other hand, covers every descendant.
+  for (const locale of Object.keys(fallback)) {
+    const target = normalizeLocaleTag(locale);
+    const covered = target && Object.keys(supplied).some(key => {
+      const tag = normalizeLocaleTag(key);
+      return tag && (tag === target || target.startsWith(tag + "-")) && supplied[key]?.trim();
+    });
+    // A parent Coding label must not mask a compatible regional concept.
+    // It remains available on the Coding for other regional requests.
+    if (!covered && !(display?.[locale] && display[locale] === fallback[locale] && localizedValue(supplied, locale)))
+      selected[locale] = fallback[locale];
+  }
+  return selected;
+}
+
 function codeableConceptTranslationI18n(
   concept: FhirR6CodeableConcept | undefined,
   coding: FhirR6Coding | undefined,
@@ -1283,28 +1366,74 @@ function codeableConceptTranslationI18n(
   text?: Record<string, string>;
   display?: Record<string, string>;
 } {
-  return {
-    text: getPrimitiveTranslations(concept?._text, fallback),
-    display: getPrimitiveTranslations(coding?._display, coding?.i18n)
-  };
+  const display = getPrimitiveTranslations(coding?._display, coding?.i18n);
+  // A display supplies the whole reason when no independent concept wording
+  // separates them. Explicit concept translations still precede this fallback.
+  let textFallback = fallback;
+  if (fallback && display) {
+    const source = concept?.text?.trim();
+    if (!source || (coding?.display ? normalizeSymptomKey(source) === normalizeSymptomKey(coding.display) :
+        defaultSymptomTextTranslations(codingSystemWithSnomedDefault(coding), coding?.code, undefined) === fallback)) {
+      textFallback = withTranslationFallback(display, fallback);
+    } else if (coding?.display &&
+        defaultSymptomTextTranslations(codingSystemWithSnomedDefault(coding), coding.code, coding.display) === fallback) {
+      // Distinct aliases may name the same finding. The authored name
+      // still wins in its own language over a translated coding display.
+      const translated: Record<string, string> = {};
+      const sourceLanguage = baseLanguageTag(inferMedicationLocale(source));
+      for (const locale in display) {
+        const label = localizedValue(fallback, locale);
+        if ((!label || normalizeSymptomKey(source) !== normalizeSymptomKey(label)) &&
+            sourceLanguage !== baseLanguageTag(locale)) translated[locale] = display[locale];
+      }
+      textFallback = withTranslationFallback(translated, fallback);
+    }
+  }
+  const text = getPrimitiveTranslations(concept?._text);
+  return { text: withTranslationFallback(text, textFallback, coding?.code ? display : undefined), display };
 }
 
 /** Convert one coded reason without deciding whether its caller enables PRN. */
 function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): CanonicalPrnReasonExpr {
   const coding = selectFirstCodingWithCode(concept);
   const system = codingSystemWithSnomedDefault(coding);
-  const defaultDef = coding?.code && system !== undefined
-    ? findPrnReasonDefinitionByCoding(system, coding.code)
-    : undefined;
-  const authoredDefinition = concept.text ? resolveSymptomDefinition(concept.text) : undefined;
-  // A focus label is only a fallback for the same complete registered text.
-  // Supplied translations retain precedence over this optional stock fallback.
-  const fallback = !concept.text?.trim() || authoredDefinition?.coding?.code === defaultDef?.coding?.code &&
-    authoredDefinition?.coding?.system === defaultDef?.coding?.system ? defaultDef?.i18n : undefined;
-  const i18n = codeableConceptTranslationI18n(concept, coding, fallback);
+  const authoredText = concept.text?.trim() || coding?.display?.trim();
+  // A translation-only primitive can be the sole authored name. A stock
+  // finding cannot translate a qualification carried only on that primitive.
+  const stock = defaultSymptomTextTranslations(system, coding?.code, authoredText);
+  const independent = (text: string) => !stock || defaultSymptomTextTranslations(system, coding?.code, text) !== stock;
+  const generic = stock && stock === defaultSymptomTextTranslations(system, coding?.code, undefined);
+  // Locale alternatives do not establish one replacement scalar. Reuse
+  // the existing complete-label owner so import and normalized metadata
+  // require the same unambiguous qualification before promoting wording.
+  // Apply the same authored-language ownership before assessing a companion.
+  const supplied = generic ? codeableConceptTranslationI18n(concept, coding, stock) : undefined;
+  const qualified = generic && authoredText ? normalizedPrnReasonText({
+    text: authoredText,
+    i18n: withTranslationFallback(supplied?.text, supplied?.display),
+    coding: coding?.code ? { code: coding.code, display: coding.display, system: coding.system } : undefined
+  }) : undefined;
+  const companion = !authoredText ? firstTranslationContent(concept._text, independent) ??
+    firstTranslationContent(coding?._display, independent) :
+    qualified && qualified !== authoredText ? qualified : undefined;
+  const i18n = codeableConceptTranslationI18n(concept, coding, companion ? undefined : stock);
+  if (companion) {
+    // Either primitive may repeat the broad code while the other locale
+    // qualifies the finding. Keep the usual concept-before-display priority.
+    const complete = (translations?: Record<string, string>) => {
+      let labels: Record<string, string> | undefined;
+      for (const locale in translations) {
+        const label = translations[locale];
+        if (independent(label)) (labels ??= {})[locale] = label;
+      }
+      return labels;
+    };
+    i18n.text = withTranslationFallback(complete(i18n.text), withTranslationFallback(complete(i18n.display),
+      defaultSymptomTextTranslations(system, coding?.code, companion)), coding?.code ? i18n.display : undefined);
+  }
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   return {
-    text: concept.text,
+    text: companion || concept.text,
     i18n: i18n.text,
     spatialRelation,
     triggerPhase: parsePrnTriggerPhase(concept),
@@ -1328,20 +1457,21 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
  */
 function buildFhirDoseQuantity(
   value: number, unit: string | undefined,
-  comparator?: NonNullable<CanonicalSigClause["dose"]>["comparator"]
+  comparator?: NonNullable<CanonicalSigClause["dose"]>["comparator"],
+  unitIdentity?: string
 ): FhirSimpleQuantity {
-  const quantity = { value, unit, ...getStandardDoseUnitCoding(unit) };
+  const quantity = { value, unit, ...getStandardDoseUnitCoding(unitIdentity ?? unit) };
   return comparator ? simpleQuantityForR5({ ...quantity, comparator })! : quantity;
 }
 
-function buildFhirDoseRange(range: CanonicalDoseRange, unit: string | undefined): FhirRange | undefined {
+function buildFhirDoseRange(range: CanonicalDoseRange, unit: string | undefined, unitIdentity?: string): FhirRange | undefined {
   const fhirRange: FhirRange = {};
 
   if (range.low !== undefined) {
-    fhirRange.low = buildFhirDoseQuantity(range.low, unit);
+    fhirRange.low = buildFhirDoseQuantity(range.low, unit, undefined, unitIdentity);
   }
   if (range.high !== undefined) {
-    fhirRange.high = buildFhirDoseQuantity(range.high, unit);
+    fhirRange.high = buildFhirDoseQuantity(range.high, unit, undefined, unitIdentity);
   }
 
   if (!fhirRange.low && !fhirRange.high) {
@@ -1460,7 +1590,7 @@ function extractCanonicalTimingBounds(
   durationComparator?: FhirR6Quantity["comparator"];
   durationMaxComparator?: FhirR6Quantity["comparator"]; warning?: string } {
   const repeat = dosage.timing?.repeat;
-  const retained = getAnchoredCourseDuration(dosage);
+  const retained = dosage.modifierExtension?.length ? getAnchoredCourseDuration(dosage) : undefined;
   const boundsDuration = repeat?.boundsDuration ?? retained?.valueQuantity;
   const boundsRange = retained?.valueRange ?? repeat?.boundsRange;
   if (boundsDuration?.value !== undefined) {
@@ -1563,7 +1693,7 @@ export function serializeCanonicalContext(
     dosage.extension = [instructionGraphExtension];
   }
   const technique = instructionGraphAdministrationTechnique(clause);
-  if (clause.route?.code || clause.route?.text) {
+  if (clause.route?.code || clause.route?.text || clause.route?.codingDisplay) {
     const routeCode = clause.route?.code;
     const coding = routeCode ? ROUTE_SNOMED[routeCode] : undefined;
     const text = clause.route?.text ?? (routeCode ? ROUTE_TEXT[routeCode] : undefined);
@@ -1575,12 +1705,14 @@ export function serializeCanonicalContext(
           {
             system: SNOMED_SYSTEM,
             code: coding.code,
-            display: coding.display
+            display: clause.route?.codingDisplay ?? coding.display
           }
         ]
       };
     } else if (text) {
       dosage.route = { text };
+    } else if (clause.route?.codingDisplay) {
+      dosage.route = { text: clause.route.codingDisplay };
     }
   }
 
@@ -1595,12 +1727,11 @@ export function serializeCanonicalContext(
   if (clause.site?.text || clause.site?.coding?.code || clause.site?.spatialRelation ||
       clause.site?.restrictions?.length) {
     const siteCoding = selectCanonicalSiteCoding(clause.site, options);
-    // A typed site coordination carries its own bilingual constituent meaning.
-    // Keep that meaning in the standard FHIR primitive translation extension
-    // even when the caller did not request additional translation metadata:
-    // FHIR has only one Dosage.site and cannot encode disjunction via codings.
+    // Explicit provider wording and typed coordination/uncoded Sites own their
+    // complete labels. Stock coded anatomy keeps optional translation export.
     const siteTextElement = options?.includeTranslationExtensions ||
-      (clause.administrationTargetGroup && clause.site?.i18n)
+      (clause.site?.i18n && (clause.administrationTargetGroup || !siteCoding?.code ||
+        clause.site.source === "selection" || clause.site.source === "resolver"))
       ? buildTranslationPrimitiveElement(clause.site.i18n ?? siteCoding?.i18n)
       : undefined;
     const siteTargetCount =
@@ -1680,25 +1811,25 @@ export function serializeCanonicalContext(
     const text = instruction.text?.trim();
     if (!text) continue;
     let i18n = instruction.i18n;
-    if (options?.includeTranslationExtensions && !i18n && !instruction.coding?.code && instruction.frames?.length === 1) {
+    const timedWarning = instruction.coding?.code && instruction.frames?.length === 1 &&
+      selectedProhibitionCadence(instruction.frames[0]);
+    if (options?.includeTranslationExtensions && !i18n && (!instruction.coding?.code || timedWarning) &&
+        instruction.frames?.length === 1) {
       generatedLabels ??= generateInstructionAdviceTranslations(clause);
       i18n = generatedLabels.get(instruction);
     }
     // The selected row occurrence is independent of complete source coverage.
     // In particular, uncoded negative advice must retain its exact action frame.
-    let frames: AdviceFrame[] | undefined = !instruction.coding?.code && instruction.frames?.length
+    let frames: AdviceFrame[] | undefined = (!instruction.coding?.code || timedWarning) && instruction.frames?.length
       ? instruction.frames : undefined;
     if (!frames && instruction.frames?.some(frame => frame.modality !== undefined ||
         frame.force === AdviceForce.Warning && frame.polarity !== AdvicePolarity.Negate)) {
-      const system = codingSystemWithSnomedDefault(instruction.coding);
-      const recovered = instruction.coding?.code && system !== undefined
-        ? buildAdditionalInstructionFramesFromCoding(system, instruction.coding.code)
-        : undefined;
-      if (!recovered || instruction.frames.some(selected =>
-          !recovered.some(template => sameTypedWarning(selected, template)))) frames = instruction.frames;
+      // A bare code recovers a template in the importing row's context, not
+      // these selected occurrences. Retain their complete supplied frames.
+      frames = instruction.frames;
     }
     let coverage: CanonicalInstructionCoverage | undefined;
-    if (!instruction.coding?.code && instruction.frames?.length &&
+    if ((!instruction.coding?.code || timedWarning) && instruction.frames?.length &&
         instructionHasCompleteFrameEvidence(instruction)) {
       frames = instruction.frames;
       coverage = buildInstructionCoverage(frames, [], []);
@@ -1789,7 +1920,7 @@ export function serializeCanonicalContext(
     }
   }
 
-  if (clause.patientInstruction) dosage.patientInstruction = clause.patientInstruction;
+  writePatientInstruction(dosage, clause);
   return dosage;
 }
 
@@ -2125,8 +2256,11 @@ export function canonicalToFhir(
   };
   const warnings = independentGraphWarningAdvice(clause.instructionGraph, clause.additionalInstructions);
   if (warnings) dosage.additionalInstruction = [...(dosage.additionalInstruction ?? []), ...warnings];
-  const schedule = clause.schedule;
+  const schedule = clause.schedule ?? clause.provisionalSchedule;
   const scheduleFields = serializeCanonicalSchedule(schedule, options, clause.clinicalQuantity, clause.prn?.enabled);
+  if (!clause.schedule && clause.provisionalSchedule)
+    scheduleFields.modifierExtension = [...(scheduleFields.modifierExtension ?? []),
+      { url: PROVISIONAL_TIMING_EXTENSION_URL, valueBoolean: true }];
   if (dosage.modifierExtension && scheduleFields.modifierExtension)
     scheduleFields.modifierExtension = [...dosage.modifierExtension, ...scheduleFields.modifierExtension];
   Object.assign(dosage, scheduleFields);
@@ -2157,7 +2291,7 @@ export function canonicalToFhir(
   }
 
   if (clause.dose?.range) {
-    const doseRange = buildFhirDoseRange(clause.dose.range, clause.dose.unit);
+    const doseRange = buildFhirDoseRange(clause.dose.range, clause.dose.unit, clause.dose.unitIdentity);
     if (doseRange) {
       dosage.doseAndRate = [
         {
@@ -2168,7 +2302,7 @@ export function canonicalToFhir(
   } else if (clause.dose?.value !== undefined) {
     dosage.doseAndRate = [
       {
-        doseQuantity: buildFhirDoseQuantity(clause.dose.value, clause.dose.unit, clause.dose.comparator)
+        doseQuantity: buildFhirDoseQuantity(clause.dose.value, clause.dose.unit, clause.dose.comparator, clause.dose.unitIdentity)
       }
     ];
   }
@@ -2188,9 +2322,9 @@ export function canonicalToFhir(
   // The HPSG clinical scope is already resolved in CanonicalSigClause.
   // FHIR projects it exactly once; it must never decide which daughter
   // receives an administration condition or calendar exclusion.
-  if (clause.schedule?.cycleDayConstraint) {
+  if (schedule?.cycleDayConstraint) {
     dosage.modifierExtension = [...(dosage.modifierExtension ?? []),
-      cycleDayConstraintExtension(clause.schedule.cycleDayConstraint)];
+      cycleDayConstraintExtension(schedule.cycleDayConstraint)];
   }
   const adjunct = clause.clinicalAdjuncts;
   if (adjunct?.conditionTarget?.allocationUnresolved)
@@ -2208,13 +2342,12 @@ export function canonicalToFhir(
   if (longText) {
     dosage.text = longText;
   }
-  if (clause.patientInstruction) {
-    dosage.patientInstruction = clause.patientInstruction;
-  }
+  writePatientInstruction(dosage, clause);
   const repeat = dosage.timing?.repeat;
   if (repeat?.when?.length && repeat.timeOfDay?.length)
     dosage.timing!.repeat = projectTimingClocks(repeat);
 
+  if (!clause.schedule && clause.provisionalSchedule) isolateProvisionalTiming(dosage);
   return dosage;
 }
 
@@ -2267,49 +2400,66 @@ export function deserializeCanonicalContext(
 ): CanonicalSigClause {
   const rawText = dosage.text ?? "";
   const clause = createEmptyCanonicalClause(rawText);
-  clause.instructionGraph = parseInstructionGraphExtension(dosage.extension);
+  clause.instructionGraph = dosage.extension?.length ? parseInstructionGraphExtension(dosage.extension) : undefined;
   const routeCode = routeCodeFromCodings(dosage.route?.coding);
-  const routeText = dosage.route?.text ?? (!routeCode
-    ? dosage.route?.coding?.find(coding => coding.display)?.display : undefined);
-  if (routeCode || routeText) {
+  const routeDisplay = routeDisplayForFormat(dosage.route, routeCode,
+    resolveSigWordingLocale(options?.locale, options?.i18n), hasNativeRouteWording);
+  const routeText = typeof routeDisplay === "string" ? routeDisplay : undefined;
+  const codingDisplay = typeof routeDisplay === "object" ? routeDisplay.codingDisplay : undefined;
+  if (routeCode || routeText || codingDisplay) {
     clause.route = {
       code: routeCode,
       text: routeText ?? (routeCode ? ROUTE_TEXT[routeCode] : undefined)
     };
+    if (codingDisplay !== undefined) clause.route.codingDisplay=codingDisplay;
   }
 
-  const siteCoding = selectPreferredSiteCoding(dosage.site);
-  const siteSpatialRelation = parseBodySiteSpatialRelationExtension(dosage.site);
-  const siteRestrictions = parseBodySiteRestrictionExtensions(dosage.site);
-  const siteText = getFallbackSiteText(dosage.site);
-  const siteI18n = codeableConceptTranslationI18n(dosage.site, siteCoding);
-  const siteAdministrationTargetCount = getBodySiteAdministrationTargetCount(dosage.site);
-  if (
-    siteText ||
-    siteCoding?.code ||
-    siteSpatialRelation ||
-    siteRestrictions?.length ||
-    siteAdministrationTargetCount !== undefined
-  ) {
-    clause.site = {
-      text: siteText,
-      i18n: siteI18n.text,
-      spatialRelation: siteSpatialRelation,
-      restrictions: siteRestrictions,
-      administrationTargetCount: siteAdministrationTargetCount,
-      coding: siteCoding?.code
-        ? {
-          code: siteCoding.code,
-          display: siteCoding.display,
-          system: siteCoding.system,
-          i18n: siteI18n.display
-        }
-        : undefined,
-      source: "text"
-    };
+  if (dosage.site || dosage.method) readAdministrationDetails(clause, dosage, options);
+  const asNeeded = dosage.asNeeded ??
+    (dosage as FhirDosage & { asNeededBoolean?: boolean }).asNeededBoolean;
+  if (asNeeded || dosage.asNeededFor?.length || dosage.additionalInstruction?.length || dosage.patientInstruction || dosage._patientInstruction)
+    readAdministrationAdvice(clause, dosage, asNeeded);
+  return clause;
+}
+
+function readAdministrationDetails(
+  clause: CanonicalSigClause, dosage: Parameters<typeof deserializeCanonicalContext>[0], options?: ParseOptions
+): void {
+  if (dosage.site) {
+    const siteCoding = selectPreferredSiteCoding(dosage.site);
+    const siteSpatialRelation = parseBodySiteSpatialRelationExtension(dosage.site);
+    const siteRestrictions = parseBodySiteRestrictionExtensions(dosage.site);
+    const siteText = getFallbackSiteText(dosage.site);
+    const siteI18n = codeableConceptTranslationI18n(dosage.site, siteCoding);
+    const siteAdministrationTargetCount = getBodySiteAdministrationTargetCount(dosage.site);
+    if (
+      siteText ||
+      siteI18n.text ||
+      siteCoding?.code ||
+      siteSpatialRelation ||
+      siteRestrictions?.length ||
+      siteAdministrationTargetCount !== undefined
+    ) {
+      clause.site = {
+        text: siteText,
+        i18n: siteI18n.text,
+        spatialRelation: siteSpatialRelation,
+        restrictions: siteRestrictions,
+        administrationTargetCount: siteAdministrationTargetCount,
+        coding: siteCoding?.code
+          ? {
+            code: siteCoding.code,
+            display: siteCoding.display,
+            system: siteCoding.system,
+            i18n: siteI18n.display
+          }
+          : undefined,
+        source: "text"
+      };
+    }
   }
 
-  const methodCoding = selectMedicationInstructionMethodCoding(dosage.method?.coding, options);
+  const methodCoding = dosage.method?.coding?.length ? selectMedicationInstructionMethodCoding(dosage.method.coding, options) : undefined;
   if (dosage.method?.text || dosage.method?._text || methodCoding?.code || methodCoding?.display) {
     const action = resolveMedicationInstructionActionForMethod({
       text: dosage.method?.text, coding: methodCoding
@@ -2336,7 +2486,11 @@ export function deserializeCanonicalContext(
         : undefined
     };
   }
+}
 
+function readAdministrationAdvice(
+  clause: CanonicalSigClause, dosage: Parameters<typeof deserializeCanonicalContext>[0], asNeeded: boolean | undefined
+): void {
   let hasPrnReason = false;
   const prnReasons = dosage.asNeededFor?.length
     ? dosage.asNeededFor.map((concept) => {
@@ -2346,8 +2500,6 @@ export function deserializeCanonicalContext(
     })
     : undefined;
   const primaryReason = prnReasons?.[0];
-  const asNeeded = dosage.asNeeded ??
-    (dosage as FhirDosage & { asNeededBoolean?: boolean }).asNeededBoolean;
   if (asNeeded || hasPrnReason) {
     clause.prn = {
       enabled: Boolean(asNeeded || hasPrnReason),
@@ -2391,19 +2543,17 @@ export function deserializeCanonicalContext(
           )
           : undefined
       };
+      if (selected.coding && coding && (coding._display || coding.i18n))
+        selected.coding.i18n = coding._display ? getPrimitiveTranslations(coding._display, coding.i18n) : coding.i18n;
       const evidence = rowInstructionEvidence(ownedGraph);
       if (evidence) selected.evidence = evidence;
       clause.additionalInstructions.push(selected);
     }
   }
 
-  if (dosage.patientInstruction) {
-    clause.patientInstruction = dosage.patientInstruction;
-    if (dosage._patientInstruction)
-      clause.patientInstructionI18n = getPrimitiveTranslations(dosage._patientInstruction);
-  }
-
-  return clause;
+  if (dosage.patientInstruction) clause.patientInstruction = dosage.patientInstruction;
+  if (dosage._patientInstruction)
+    clause.patientInstructionI18n = getPrimitiveTranslations(dosage._patientInstruction);
 }
 
 /** The row codec carries current selected frames and their complete coverage. */
@@ -2412,51 +2562,62 @@ function rowInstructionEvidence(graph: CanonicalInstructionGraph | undefined): C
   return [{
     rule: "fhir.additional-instruction-graph",
     lexicalCategory: "instruction",
-    spans: graph.actions.map(frame => ({ ...frame.span, text: frame.sourceText }))
+    spans: graph.actions.map(frame => ({ start: frame.span.start, end: frame.span.end, text: frame.sourceText }))
   }];
 }
 
+/** Both R5 clause previews and parser-state imports read the same optional
+ * schedule fields. Leave scalar clocks and current core values with the caller. */
+function readRepeatExtensions(repeat: FhirR6TimingRepeat) {
+  const administrationDurationMarker = repeat.extension?.find(
+    field => field.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL);
+  return {
+    administrationDurationMarker,
+    administrationDuration: administrationDurationMarker
+      ? parseTimingAdministrationDuration(administrationDurationMarker, repeat) : undefined,
+    frequencyMinExtension: repeat.extension?.find(field => field.url === TIMING_FREQUENCY_MIN_EXTENSION_URL)?.valueInteger,
+    frequencyWithinDay: repeat.extension?.some(field =>
+      field.url === TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL && field.valueBoolean === true) ? true as const : undefined,
+    offsetExactExtension: timingOffsetExtensionValue(repeat, TIMING_OFFSET_EXACT_EXTENSION_URL),
+    offsetMinExtension: timingOffsetExtensionValue(repeat, TIMING_OFFSET_MIN_EXTENSION_URL),
+    offsetMaxExtension: timingOffsetExtensionValue(repeat, TIMING_OFFSET_MAX_EXTENSION_URL),
+    activityTiming: parseActivityTimingExtensions(repeat),
+    clockWindow: getTimingClockWindow(repeat),
+    weekdayOrdinal: getTimingWeekdayOrdinal(repeat),
+    dayOfMonth: getTimingMonthDays(repeat),
+    eventWindow: getTimingEventWindow(repeat),
+    occurrenceCap: getTimingOccurrenceCap(repeat),
+    sharedCount: getTimingSharedCount(repeat)
+  };
+}
+
 export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): CanonicalSigClause {
+  dosage = readProvisionalTiming(dosage);
   const clause = deserializeCanonicalContext(dosage, options);
   clause.clinicalAdjuncts = clinicalAdjunctsFromFhir(dosage);
-  const repeat = dosage.timing?.repeat;
+  const repeat = dosage.timing?.repeat ?? {};
   const timingCoding = dosage.timing && preferredTimingCoding(dosage.timing);
   const timingCode = timingCodeFromFhir(dosage, timingCoding);
   const timingText = timingTextFromFhir(dosage, timingCoding);
   const timingTextIsLiteral = (timingCoding ? !isPreviewTimingCoding(timingCoding) :
     dosage.timing?.code?.text === undefined && timingText !== undefined) ? true : undefined;
-  const administrationDurationMarker = repeat?.extension?.find(
-    extension => extension.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL);
-  const administrationDuration = parseTimingAdministrationDuration(administrationDurationMarker, repeat);
-  const frequencyMinExtension = repeat?.extension?.find(
-    (extension) => extension.url === TIMING_FREQUENCY_MIN_EXTENSION_URL
-  )?.valueInteger;
-  const frequencyWithinDay = repeat?.extension?.some(extension =>
-    extension.url === TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL && extension.valueBoolean === true) ? true : undefined;
-  const offsetExactExtension = timingOffsetExtensionValue(
-    repeat,
-    TIMING_OFFSET_EXACT_EXTENSION_URL
-  );
-  const offsetMinExtension = timingOffsetExtensionValue(repeat, TIMING_OFFSET_MIN_EXTENSION_URL);
-  const offsetMaxExtension = timingOffsetExtensionValue(repeat, TIMING_OFFSET_MAX_EXTENSION_URL);
-  const timingBounds = extractCanonicalTimingBounds(dosage);
-  const activityTiming = parseActivityTimingExtensions(repeat);
-  const clocks = getTimingClocks(repeat);
-  const clockWindow = getTimingClockWindow(repeat);
-  const weekdayOrdinal = getTimingWeekdayOrdinal(repeat);
-  const dayOfMonth = getTimingMonthDays(repeat);
-  const eventWindow = getTimingEventWindow(repeat);
-  const occurrenceCap = getTimingOccurrenceCap(repeat);
-  const sharedCount = getTimingSharedCount(repeat);
-  const cycleDayConstraint = getCycleDayConstraint(dosage);
-  const maxDosePerPeriod = canonicalDosePeriodMaximums(dosage);
-  const administrationOffsetMinutes = getAdministrationOffsetMinutes(dosage);
+  const annotations = repeat.extension?.length ? readRepeatExtensions(repeat) : undefined;
+  const { administrationDurationMarker, administrationDuration, frequencyMinExtension, frequencyWithinDay,
+    offsetExactExtension, offsetMinExtension, offsetMaxExtension, activityTiming, clockWindow,
+    weekdayOrdinal, dayOfMonth, eventWindow, occurrenceCap, sharedCount } = annotations ?? {};
+  const clocks = repeat.timeOfDay !== undefined || annotations ? getTimingClocks(repeat) : undefined;
+  const timingBounds: ReturnType<typeof extractCanonicalTimingBounds> =
+    repeat.boundsDuration || repeat.boundsRange || dosage.modifierExtension?.length
+      ? extractCanonicalTimingBounds(dosage) : {};
+  const cycleDayConstraint = dosage.modifierExtension?.length ? getCycleDayConstraint(dosage) : undefined;
+  const maxDosePerPeriod = dosage.maxDosePerPeriod?.length ? canonicalDosePeriodMaximums(dosage) : undefined;
+  const administrationOffsetMinutes = dosage.modifierExtension?.length ? getAdministrationOffsetMinutes(dosage) : undefined;
   if (
     administrationOffsetMinutes !== undefined ||
     timingBounds.duration !== undefined || timingBounds.durationMax !== undefined ||
     timingCode || timingText ||
-    repeat?.count !== undefined ||
-    repeat?.countMax !== undefined ||
+    repeat.count !== undefined ||
+    repeat.countMax !== undefined ||
     activityTiming?.length ||
     clockWindow !== undefined ||
     weekdayOrdinal !== undefined ||
@@ -2465,27 +2626,27 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     cycleDayConstraint !== undefined ||
     occurrenceCap !== undefined || sharedCount !== undefined ||
     maxDosePerPeriod?.length ||
-    repeat?.boundsDuration ||
-    repeat?.boundsPeriod?.start ||
-    repeat?.boundsPeriod?.end ||
-    repeat?.boundsRange ||
-    repeat?.duration !== undefined ||
+    repeat.boundsDuration ||
+    repeat.boundsPeriod?.start ||
+    repeat.boundsPeriod?.end ||
+    repeat.boundsRange ||
+    repeat.duration !== undefined ||
     administrationDuration !== undefined ||
-    repeat?.durationMax !== undefined ||
-    repeat?.durationUnit !== undefined ||
-    repeat?.frequency !== undefined ||
+    repeat.durationMax !== undefined ||
+    repeat.durationUnit !== undefined ||
+    repeat.frequency !== undefined ||
     frequencyMinExtension !== undefined ||
     frequencyWithinDay !== undefined ||
-    repeat?.frequencyMax !== undefined ||
-    repeat?.period !== undefined ||
-    repeat?.periodMax !== undefined ||
-    repeat?.periodUnit ||
-    repeat?.offset !== undefined ||
+    repeat.frequencyMax !== undefined ||
+    repeat.period !== undefined ||
+    repeat.periodMax !== undefined ||
+    repeat.periodUnit ||
+    repeat.offset !== undefined ||
     offsetExactExtension !== undefined ||
     offsetMinExtension !== undefined ||
     offsetMaxExtension !== undefined ||
-    repeat?.dayOfWeek?.length ||
-    repeat?.when?.length ||
+    repeat.dayOfWeek?.length ||
+    repeat.when?.length ||
     clocks?.length ||
     dosage.timing?.event?.length
   ) {
@@ -2495,8 +2656,8 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       timingCode,
       timingText,
       timingTextIsLiteral,
-      count: repeat?.count,
-      countMax: repeat?.countMax,
+      count: repeat.count,
+      countMax: repeat.countMax,
       duration: timingBounds.duration,
       durationMax: timingBounds.durationMax,
       durationIsRange: timingBounds.durationIsRange,
@@ -2506,20 +2667,19 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       durationMaxUnitLabel: timingBounds.durationMaxUnitLabel,
       durationComparator: timingBounds.durationComparator,
       durationMaxComparator: timingBounds.durationMaxComparator,
-      boundsStart: repeat?.boundsPeriod?.start,
-      boundsEnd: repeat?.boundsPeriod?.end,
-      administrationDuration: administrationDuration?.range ? undefined : repeat?.duration ?? administrationDuration?.value,
-      administrationDurationMax: administrationDuration?.range ? undefined : repeat?.durationMax,
+      boundsStart: repeat.boundsPeriod?.start,
+      boundsEnd: repeat.boundsPeriod?.end,
+      administrationDuration: administrationDuration?.range ? undefined : repeat.duration ?? administrationDuration?.value,
+      administrationDurationMax: administrationDuration?.range ? undefined : repeat.durationMax,
       administrationDurationRange: administrationDuration?.range,
-      administrationDurationUnit: administrationDuration?.unit ?? repeat?.durationUnit,
+      administrationDurationUnit: administrationDuration?.unit ?? repeat.durationUnit,
       administrationDurationComparator: administrationDuration?.comparator,
-      frequency: repeat?.frequency ?? frequencyMinExtension,
-      frequencyMax: repeat?.frequencyMax,
-      ...(frequencyWithinDay ? { frequencyWithinDay } : {}),
-      period: repeat?.period,
-      periodMax: repeat?.periodMax,
-      periodUnit: repeat?.periodUnit,
-      offset: repeat?.offset ?? offsetExactExtension,
+      frequency: repeat.frequency ?? frequencyMinExtension,
+      frequencyMax: repeat.frequencyMax,
+      period: repeat.period,
+      periodMax: repeat.periodMax,
+      periodUnit: repeat.periodUnit,
+      offset: repeat.offset ?? offsetExactExtension,
       offsetMin: offsetMinExtension,
       offsetMax: offsetMaxExtension,
       activityTiming,
@@ -2528,14 +2688,16 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       eventWindow,
       occurrenceCap,
       maxDosePerPeriod,
-      dayOfWeek: repeat?.dayOfWeek?.filter((day): day is FhirDayOfWeek => day !== null),
+      dayOfWeek: repeat.dayOfWeek?.filter((day): day is FhirDayOfWeek => day !== null),
       dayOfMonth,
-      when: repeat?.when?.filter((event): event is EventTiming => event !== null),
+      when: repeat.when?.filter((event): event is EventTiming => event !== null),
       timeOfDay: clocks ? [...clocks] : undefined,
       calendarEvents: dosage.timing?.event
         ?.map((value, index) => calendarEventFromFhir(value, dosage.timing?._event?.[index]))
         .filter((event): event is CanonicalCalendarEventExpr => Boolean(event))
     };
+    // Keep the fresh schedule literal free of ES6 spread descriptor copies.
+    if (frequencyWithinDay) clause.schedule.frequencyWithinDay = frequencyWithinDay;
     if (sharedCount) clause.schedule.sharedCount = sharedCount;
     clause.warnings = appendWarning(clause.warnings, timingBounds.warning);
   }
@@ -2544,30 +2706,45 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   if (doseAndRate?.doseRange) {
     const extracted = extractCanonicalDoseRange(doseAndRate.doseRange);
     if (extracted.range) {
+      const endpoint = doseAndRate.doseRange.low?.value !== undefined
+        ? doseAndRate.doseRange.low : doseAndRate.doseRange.high;
+      const alternateEndpoint = endpoint === doseAndRate.doseRange.low
+        ? doseAndRate.doseRange.high : doseAndRate.doseRange.low;
+      const wordingLocale = resolveSigWordingLocale(options?.locale, options?.i18n);
+      const endpointUnit = getDoseQuantityUnit(endpoint);
+      const alternateUnit = getDoseQuantityUnit(alternateEndpoint);
+      const sameEndpointUnit = !endpointUnit || !alternateUnit || endpointUnit === alternateUnit;
+      const translatedUnit = getPrimitiveTranslation(endpoint?._unit, wordingLocale) ??
+        (sameEndpointUnit ? getPrimitiveTranslation(alternateEndpoint?._unit, wordingLocale) : undefined);
       clause.dose = {
         range: extracted.range,
-        unit: extracted.unit
+        unit: translatedUnit?.trim() ? translatedUnit : extracted.unit ?? firstTranslationContent(endpoint?._unit)
       };
+      if (translatedUnit?.trim()) clause.dose.unitIdentity = getDoseQuantityUnit(endpoint) || extracted.unit;
       clause.warnings = appendWarning(clause.warnings, extracted.warning);
     }
   } else if (doseAndRate?.doseQuantity?.value !== undefined) {
-    const comparator = getQuantityComparator(doseAndRate.doseQuantity);
-    const unitIdentity = clause.site || doseAndRate.doseQuantity.unit == null
+    const comparator = doseAndRate.doseQuantity.comparator ?? (doseAndRate.doseQuantity.extension?.length
+      ? getQuantityComparator(doseAndRate.doseQuantity) : undefined);
+    const translatedUnit = doseAndRate.doseQuantity._unit && getPrimitiveTranslation(doseAndRate.doseQuantity._unit,
+      resolveSigWordingLocale(options?.locale, options?.i18n));
+    const unitIdentity = clause.site || doseAndRate.doseQuantity.unit == null || translatedUnit?.trim()
       ? getDoseQuantityUnit(doseAndRate.doseQuantity) || undefined : undefined;
     clause.dose = {
       value: doseAndRate.doseQuantity.value,
-      unit: doseAndRate.doseQuantity.unit ?? unitIdentity,
-      unitIdentity,
-      ...(comparator ? { comparator } : {})
+      unit: translatedUnit?.trim() ? translatedUnit : doseAndRate.doseQuantity.unit ?? unitIdentity ??
+        firstTranslationContent(doseAndRate.doseQuantity._unit),
+      unitIdentity
     };
+    if (comparator) clause.dose.comparator = comparator;
   }
 
   if (clause.dose) {
-    const allocation = getDosageDoseAllocation(dosage);
+    const allocation = dosage.modifierExtension?.length ? getDosageDoseAllocation(dosage) : undefined;
     if (allocation !== undefined || (clause.site?.administrationTargetCount ?? 1) > 1)
       clause.dose.allocation = allocation ?? "total";
   }
-  const carrierQuantity = clinicalCarrierQuantityFromFhir(dosage);
+  const carrierQuantity = dosage.doseAndRate?.[0]?.rateRatio ? clinicalCarrierQuantityFromFhir(dosage) : undefined;
   if (carrierQuantity) {
     clause.clinicalQuantity = carrierQuantity;
     const duration = carrierQuantity.administrationDuration;
@@ -2581,10 +2758,35 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   }
 
 
+  if (clause.schedule && dosage.modifierExtension?.some(marker =>
+      marker.url === PROVISIONAL_TIMING_EXTENSION_URL && marker.valueBoolean === true)) {
+    clause.provisionalSchedule = clause.schedule;
+    delete clause.schedule;
+  }
   return clause;
 }
 
+/** Supplied translations stand on the primitive with or without a scalar. */
+function writePatientInstruction(dosage: FhirDosage, clause: CanonicalSigClause): void {
+  if (clause.patientInstruction) dosage.patientInstruction = clause.patientInstruction;
+  const translated = buildTranslationPrimitiveElement(clause.patientInstructionI18n);
+  if (translated) dosage._patientInstruction = translated;
+}
+
 export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions): ParserState {
+  // Review-only timing is read back into its own owner, never the executable one.
+  const readable = readProvisionalTiming(dosage);
+  const state = readParserState(readable, options);
+  const clause = state.primaryClause;
+  if (clause.schedule && readable.modifierExtension?.some(marker =>
+      marker.url === PROVISIONAL_TIMING_EXTENSION_URL && marker.valueBoolean === true)) {
+    clause.provisionalSchedule = clause.schedule;
+    delete clause.schedule;
+  }
+  return state;
+}
+
+function readParserState(dosage: FhirDosage, options?: ParseOptions): ParserState {
   const state = new ParserState(dosage.text ?? "", []);
   state.primaryClause.clinicalAdjuncts = clinicalAdjunctsFromFhir(dosage);
   const timingBounds = extractCanonicalTimingBounds(dosage);
@@ -2634,9 +2836,9 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
     };
   }
   const repeat = dosage.timing?.repeat;
-  const administrationDurationMarker = repeat?.extension?.find(
-    extension => extension.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL);
-  const administrationDuration = parseTimingAdministrationDuration(administrationDurationMarker, repeat);
+  const annotations = repeat?.extension?.length ? readRepeatExtensions(repeat) : undefined;
+  const { administrationDurationMarker, administrationDuration, clockWindow, dayOfMonth,
+    weekdayOrdinal, eventWindow, sharedCount } = annotations ?? {};
   if (repeat?.duration !== undefined || repeat?.durationMax !== undefined ||
       repeat?.durationUnit !== undefined || administrationDuration) {
     state.primaryClause.schedule = {
@@ -2648,37 +2850,30 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
       administrationDurationComparator: administrationDuration?.comparator
     };
   }
-  state.frequency = repeat?.frequency ?? repeat?.extension?.find(
-    extension => extension.url === TIMING_FREQUENCY_MIN_EXTENSION_URL)?.valueInteger;
+  state.frequency = repeat?.frequency ?? annotations?.frequencyMinExtension;
   state.frequencyMax = dosage.timing?.repeat?.frequencyMax;
-  if (repeat?.extension?.some(extension =>
-      extension.url === TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL && extension.valueBoolean === true))
+  if (annotations?.frequencyWithinDay)
     (state.primaryClause.schedule ??= {}).frequencyWithinDay = true;
   state.period = dosage.timing?.repeat?.period;
   state.periodMax = dosage.timing?.repeat?.periodMax;
   state.periodUnit = dosage.timing?.repeat?.periodUnit;
-  state.offset = getExactTimingOffsetMinutes(dosage.timing?.repeat);
-  state.offsetMin = timingOffsetExtensionValue(dosage.timing?.repeat, TIMING_OFFSET_MIN_EXTENSION_URL);
-  state.offsetMax = timingOffsetExtensionValue(dosage.timing?.repeat, TIMING_OFFSET_MAX_EXTENSION_URL);
-  state.activityTiming = parseActivityTimingExtensions(dosage.timing?.repeat);
-  const clockWindow = getTimingClockWindow(dosage.timing?.repeat);
+  state.offset = repeat?.offset ?? annotations?.offsetExactExtension;
+  state.offsetMin = annotations?.offsetMinExtension;
+  state.offsetMax = annotations?.offsetMaxExtension;
+  state.activityTiming = annotations?.activityTiming;
   if (clockWindow) state.primaryClause.schedule = { ...(state.primaryClause.schedule ?? {}), clockWindow };
-  const dayOfMonth = getTimingMonthDays(dosage.timing?.repeat);
   if (dayOfMonth) {
     state.primaryClause.schedule = { ...(state.primaryClause.schedule ?? {}), dayOfMonth };
   }
-  const weekdayOrdinal = getTimingWeekdayOrdinal(dosage.timing?.repeat);
   if (weekdayOrdinal !== undefined) {
     state.primaryClause.schedule = { ...(state.primaryClause.schedule ?? {}), weekdayOrdinal };
   }
-  const eventWindow = getTimingEventWindow(dosage.timing?.repeat);
   if (eventWindow) {
     state.primaryClause.schedule = {
       ...(state.primaryClause.schedule ?? {}), eventWindow
     };
   }
-  state.occurrenceCap = getTimingOccurrenceCap(dosage.timing?.repeat);
-  const sharedCount = getTimingSharedCount(dosage.timing?.repeat);
+  state.occurrenceCap = annotations?.occurrenceCap;
   if (sharedCount) (state.primaryClause.schedule ??= {}).sharedCount = sharedCount;
   const administrationOffsetMinutes = getAdministrationOffsetMinutes(dosage);
   if (administrationOffsetMinutes !== undefined) {
@@ -2750,7 +2945,7 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
     state.siteSource = "text";
   }
 
-  const methodCoding = selectMedicationInstructionMethodCoding(dosage.method?.coding, options);
+  const methodCoding = dosage.method?.coding?.length ? selectMedicationInstructionMethodCoding(dosage.method.coding, options) : undefined;
   if (methodCoding?.code) {
     state.methodCoding = {
       code: methodCoding.code,
@@ -2795,7 +2990,9 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
             display: coding.display,
             system: coding.system,
             _system: clonePrimitiveElement(coding._system),
-            i18n: defaultDef?.i18n
+            i18n: coding._display
+              ? getPrimitiveTranslations(coding._display, coding.i18n ?? defaultDef?.i18n)
+              : coding.i18n ?? defaultDef?.i18n
           }
           : undefined,
         frames: ownedFrames?.length ? ownedFrames : coding?.code && system !== undefined
@@ -2843,7 +3040,7 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
     if (comparator) (state.primaryClause.dose ??= {}).comparator = comparator;
   }
 
-  const carrierQuantity = clinicalCarrierQuantityFromFhir(dosage);
+  const carrierQuantity = dosage.doseAndRate?.[0]?.rateRatio ? clinicalCarrierQuantityFromFhir(dosage) : undefined;
   if (carrierQuantity) {
     state.primaryClause.clinicalQuantity = carrierQuantity;
     const duration = carrierQuantity.administrationDuration;

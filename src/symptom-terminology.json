@@ -1,5 +1,6 @@
 {
   "system": "http://snomed.info/sct",
+  "conditionQualifiers": { "persists": "Persistence (finding)" },
   "symptoms": [
     {
       "names": [
@@ -34,6 +35,7 @@
     {
       "names": [
         "headache",
+        "headaches",
         "head pain"
       ],
       "definition": {
@@ -568,7 +570,30 @@
         "itch",
         "itching",
         "itchiness",
-        "itchy",
+        "itchy"
+      ],
+      "definition": {
+        "coding": {
+          "system": "http://snomed.info/sct",
+          "code": "418363000",
+          "display": "Itching of skin",
+          "i18n": {
+            "en": "itching",
+            "th": "คัน"
+          }
+        },
+        "text": "Itching",
+        "aliases": [
+          "คัน"
+        ],
+        "i18n": {
+          "en": "itching",
+          "th": "คัน"
+        }
+      }
+    },
+    {
+      "names": [
         "wound itch",
         "wound itchiness",
         "itchy wound",
@@ -581,16 +606,20 @@
         "coding": {
           "system": "http://snomed.info/sct",
           "code": "418363000",
-          "display": "Itching of skin"
+          "display": "Itching of skin",
+          "i18n": {
+            "en": "itching",
+            "th": "คัน"
+          }
         },
-        "text": "Itching",
+        "text": "Wound itching",
         "aliases": [
-          "คัน",
           "คันแผล",
           "แผลคัน"
         ],
         "i18n": {
-          "th": "คัน"
+          "en": "wound itching",
+          "th": "คันแผล"
         }
       }
     },
@@ -620,6 +649,7 @@
         "temperature",
         "pyrexia"
       ],
+      "conditionAliases": ["เป็นไข้"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",
@@ -1274,6 +1304,10 @@
         ],
         "i18n": {
           "th": "ตกขาว"
+        },
+        "conditionI18n": {
+          "en": "you have vaginal discharge",
+          "th": "ตกขาว"
         }
       }
     },
@@ -1315,6 +1349,10 @@
           "คันช่องคลอด"
         ],
         "i18n": {
+          "th": "คันช่องคลอด"
+        },
+        "conditionI18n": {
+          "en": "you have vaginal itching",
           "th": "คันช่องคลอด"
         }
       }
@@ -2156,6 +2194,7 @@
         "ringing in ears",
         "noise in ears"
       ],
+      "conditionAliases": ["มีเสียงในหู"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",
@@ -2164,8 +2203,7 @@
         },
         "text": "Tinnitus",
         "aliases": [
-          "หูอื้อ",
-          "มีเสียงในหู"
+          "หูอื้อ"
         ],
         "i18n": {
           "th": "หูอื้อ"
@@ -2232,6 +2270,9 @@
         "haematuria",
         "blood in urine"
       ],
+      "conditionAliases": [
+        "มีเลือดปนในปัสสาวะ"
+      ],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",
@@ -2242,7 +2283,6 @@
         "aliases": [
           "ปัสสาวะเป็นเลือด",
           "ฉี่เป็นเลือด",
-          "มีเลือดปนในปัสสาวะ",
           "เลือดปนในปัสสาวะ"
         ],
         "i18n": {
@@ -2340,6 +2380,9 @@
         "heavy period",
         "heavy periods"
       ],
+      "conditionAliases": [
+        "มีเลือดประจำเดือนออกมาก"
+      ],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",
@@ -2351,10 +2394,10 @@
           "ประจำเดือนออกมาก",
           "ประจำเดือนมาก",
           "ประจำเดือนมามาก",
-          "เลือดประจำเดือนออกมาก",
-          "มีเลือดประจำเดือนออกมาก"
+          "เลือดประจำเดือนออกมาก"
         ],
         "i18n": {
+          "en": "heavy menstrual bleeding",
           "th": "ประจำเดือนออกมาก"
         },
         "conditionI18n": {
@@ -2368,6 +2411,7 @@
         "vaginal bleeding",
         "bleeding from vagina"
       ],
+      "conditionAliases": ["มีเลือดออกทางช่องคลอด"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",
@@ -2376,8 +2420,7 @@
         },
         "text": "Bleeding from vagina",
         "aliases": [
-          "เลือดออกทางช่องคลอด",
-          "มีเลือดออกทางช่องคลอด"
+          "เลือดออกทางช่องคลอด"
         ],
         "i18n": {
           "th": "เลือดออกทางช่องคลอด"
@@ -2435,6 +2478,7 @@
       "names": [
         "abnormal vaginal bleeding"
       ],
+      "conditionAliases": ["มีเลือดออกผิดปกติทางช่องคลอด"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",
@@ -2443,10 +2487,13 @@
         },
         "text": "Abnormal vaginal bleeding",
         "aliases": [
-          "เลือดออกผิดปกติทางช่องคลอด",
-          "มีเลือดออกผิดปกติทางช่องคลอด"
+          "เลือดออกผิดปกติทางช่องคลอด"
         ],
         "i18n": {
+          "th": "เลือดออกผิดปกติทางช่องคลอด"
+        },
+        "conditionI18n": {
+          "en": "you have abnormal vaginal bleeding",
           "th": "เลือดออกผิดปกติทางช่องคลอด"
         }
       }

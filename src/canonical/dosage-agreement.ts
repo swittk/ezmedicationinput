@@ -1,11 +1,16 @@
+import { normalizeClock } from "../execution/calendar";
+import { suppliedClockWindows } from "../instruction-action-parser";
+import { lexInput } from "../lexer/lex";
+import { parseClockAt } from "../hpsg/lexical-classes";
 import {
+  DOSAGE_CONDITION_R6_LOGIC_URL, isModeledR6ConditionLogic, conditionLogicCoversWording,
   COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,
   DOSAGE_CONDITION_R5_URL, DOSAGE_DETAILS_R5_URL, DOSAGE_EXCLUDED_DATES_R5_URL,
   PARALLEL_COMPONENT_PHASE_ORIGIN_URL, getDosageCondition, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL,
   DOSAGE_RENDERED_INSTRUCTION_R5_URL, DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL
 } from "../dosage-course";
 import {
-  ADMINISTRATION_OFFSET_EXTENSION_URL, ANCHORED_COURSE_DURATION_EXTENSION_URL, CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,
+  ADMINISTRATION_OFFSET_EXTENSION_URL, ANCHORED_COURSE_DURATION_EXTENSION_URL, CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, PROVISIONAL_TIMING_EXTENSION_URL,
   DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL,
   INFUSION_CARRIER_MATERIAL_EXTENSION_URL, INFUSION_CARRIER_VOLUME_EXTENSION_URL,
   TIMING_FREQUENCY_MIN_EXTENSION_URL, TIMING_FREQUENCY_WITHIN_DAY_EXTENSION_URL,
@@ -19,26 +24,34 @@ import {
   importCanonicalCourse, R6_SCOPED_SAFETY_MODIFIER_URL, R5_SOURCE_ONLY_MAXIMUM_URL,
   R6_DRAFT_STEPS_SOURCE_URL, R6_SINGLE_STEP_SAFETY_SOURCE_URL
 } from "../adapters/canonical-course";
-import { administrationHasAmountFacts } from "./course";
+import { administrationHasAmountFacts, completeClockWindow } from "./course";
+import { argumentEventTiming, missingClockOptions } from "../instruction-graph-ownership";
 import type { FhirDosage, FhirR6Dosage, FhirR6DosageInstructionInput, FhirR6Extension, ParseBatchResult, ParseResult } from "../types";
 import {
   adviceTemplateRepresentedActions, buildAdditionalInstructionFramesFromCoding, composedCodedAdviceActions,
   correspondingAdviceArguments, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording,
   preservesAdviceCoding
 } from "../advice";
-import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveTranslation } from "../fhir-translations";
-import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
+import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, firstTranslationContent, getPrimitiveTranslation, getPrimitiveTranslations } from "../fhir-translations";
+import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, measurementTextTranslation } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
+import type { BodySiteQualifierFeatures } from "../body-site-grammar";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
-import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
+import { measurementComparisonSuffix, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
+import { resolveCourseLanguage } from "../i18n";
+import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, TREATMENT_START_SYSTEM, genericTreatmentStartLabel, getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
-import { resolveWholePrnSymptom } from "../prn";
+import { localizedValue } from "../localization";
+import { resolveCompletePrnWording, resolveLocatedPrnWording, resolveWholePrnSymptom } from "../prn";
+import { defaultSymptomDefinitionByCoding, matchesDefaultSymptomText } from "../symptom-terminology";
 import {
-  matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
+  FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
 } from "../timing-summary";
-import { AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
+import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
+import { inferMedicationLocale } from "../locale-detection";
+import { compoundWordingTranslation, measurementConditionWordingCovered, retainedCompoundWording } from "../instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
@@ -318,6 +331,82 @@ function sameSafety(left: CanonicalSafety | undefined, right: CanonicalSafety | 
   }, state);
 }
 
+type BoundaryLabelSet = { readonly kind: "boundary-labels"; readonly primary: Set<string>; readonly all: Set<string> };
+
+function isBoundaryLabelSet(value: unknown): value is BoundaryLabelSet {
+  return Boolean(value && typeof value === "object" && (value as BoundaryLabelSet).kind === "boundary-labels");
+}
+
+function boundaryMeaning(boundary: CanonicalBoundary, exact = false) {
+  const concept = boundary.contextCode;
+  const phase = (concept?.coding?.find(item =>
+    item.system === "urn:ezmedicationinput:CodeSystem:course-phase-event" &&
+    item.code === boundary.anchor) ?? concept?.coding?.[0]) as FhirCoding | undefined;
+  const isPhaseAnchor = boundary.anchor === "previous-phase-end" ||
+    boundary.anchor === "previous-phase-next-day" ||
+    boundary.anchor === "treatment-day-start";
+  if (concept && isPhaseAnchor && (!concept.coding?.length ||
+      phase?.system === "urn:ezmedicationinput:CodeSystem:course-phase-event" &&
+      phase.code === boundary.anchor)) {
+    const primary = new Set<string>();
+    const all = new Set<string>();
+    const add = (slot: string, text: string | undefined, isPrimary: boolean, locale?: string) => {
+      const label = text?.trim();
+      if (!label) return;
+      const words = resolveCourseLanguage(locale ?? inferMedicationLocale(label));
+      const stock = boundary.anchor === "previous-phase-end" ? words.previousPhaseEnd ?? words.afterPreviousPhase
+        : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
+        : boundary.anchor === "treatment-day-start" ? words.treatmentDayStart : undefined;
+      if (label.toLowerCase() !== stock?.toLowerCase()) {
+        const entry = exact ? slot + "\0" + label : label;
+        all.add(entry);
+        if (isPrimary) primary.add(entry);
+      }
+    };
+    add("text", concept.text, true);
+    add("display", phase?.display, true);
+    for (const locale in concept.i18n) add("text:" + locale, concept.i18n[locale], false, locale);
+    const displayI18n = phase ? getPrimitiveTranslations(phase._display, phase.i18n) : undefined;
+    for (const locale in displayI18n) add("display:" + locale, displayI18n[locale], false, locale);
+    return all.size ? { kind: "boundary-labels" as const, primary, all } : undefined;
+  }
+  if (boundary.anchor === "treatment-start" && concept) {
+    const coding: FhirCoding | undefined = concept.coding?.length
+      ? concept.coding.find(item => item.system === TREATMENT_START_SYSTEM && item.code === "treatment-start")
+      : { system: TREATMENT_START_SYSTEM, code: "treatment-start" };
+    if (!coding) return concept;
+    // A generic event code does not identify which treatment was named.
+    const qualifier = (text?: string, locale?: string) => {
+      const label = text?.trim();
+      if (!label || genericTreatmentStartLabel(label,
+          resolveCourseLanguage(locale ?? inferMedicationLocale(label)).treatmentStart))
+        return undefined;
+      return label;
+    };
+    const translated = getPrimitiveTranslations(coding._display, coding.i18n);
+    // Shared concept text does not cover a different Coding label.
+    const primary = new Set<string>();
+    const all = new Set<string>();
+    for (const [slot, source] of [["text", concept.text], ["display", coding.display]] as const) {
+      const label = qualifier(source);
+      if (label) {
+        const entry = exact ? slot + "\0" + label : label;
+        primary.add(entry);
+        all.add(entry);
+      }
+    }
+    for (const locale of new Set([...Object.keys(concept.i18n ?? {}), ...Object.keys(translated ?? {})])) {
+      // A generic concept label cannot hide the Coding's named treatment.
+      for (const [slot, source] of [["text:" + locale, localizedValue(concept.i18n, locale)], ["display:" + locale, translated?.[locale]]] as const) {
+        const text = qualifier(source, locale);
+        if (text) all.add(exact ? slot + "\0" + text : text);
+      }
+    }
+    return all.size ? { kind: "boundary-labels" as const, primary, all } : undefined;
+  }
+  return concept;
+}
+
 function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBoundary | undefined,
   state?: ComparisonState, path = "boundary"): boolean {
   return equivalent(left, right, (a, b) => {
@@ -331,7 +420,30 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
     return !firstDifference(a, b, path, {
       provenance: false, displacement: (x, y) => sameDuration(x, y, state, comparisonPath(state, path, "displacement")),
       displacementRange: (x, y) => sameDurationRange(x, y, state, comparisonPath(state, path, "displacementRange")),
-      anchor: resolved ? false : undefined, contextCode: resolved ? false : sameConcept,
+      anchor: resolved ? false : undefined, contextCode: resolved ? false : () => {
+        // Extra site-specific codings do not make the phase name redundant.
+        const namedPhase = a.anchor === "treatment-start" || a.anchor === "previous-phase-end" ||
+          a.anchor === "previous-phase-next-day" || a.anchor === "treatment-day-start";
+        if (namedPhase && ((a.contextCode?.coding?.length ?? 0) > 1 ||
+            (b.contextCode?.coding?.length ?? 0) > 1) && !sameConcept(a.contextCode, b.contextCode)) return false;
+        const exact = state?.policy.unknownContent === "exact";
+        const first = boundaryMeaning(a, exact), second = boundaryMeaning(b, exact);
+        if (isBoundaryLabelSet(first) || isBoundaryLabelSet(second)) {
+          if (isBoundaryLabelSet(first) && isBoundaryLabelSet(second)) {
+            if (exact) return first.all.size === second.all.size && [...first.all].every(label => second.all.has(label));
+            // A copy carrying fewer translations (or a monolingual translated copy
+            // matching a translation of a single primary label) still agrees outside
+            // exact mode, while an extra primary qualifier cannot be silently dropped.
+            const covers = (sup: BoundaryLabelSet, sub: BoundaryLabelSet) =>
+              [...sub.all].every(label => sup.all.has(label)) &&
+              ([...sup.primary].every(label => sub.all.has(label)) ||
+                (sup.primary.size === 1 && [...sub.all].some(label => !sup.primary.has(label))));
+            if (covers(first, second) || covers(second, first)) return true;
+          }
+          return state?.policy.unknownContent === "indeterminate" && uncertain(state, path, a, b, "unresolved-context");
+        }
+        return sameConcept(first, second);
+      },
       contextReference: resolved ? false : undefined, contextDefinition: resolved ? false : undefined,
       contextPath: resolved ? false : undefined,
       description: (x, y) => x === y || resolved || (a.anchor !== "unresolved" && a.anchor !== "coded-event")
@@ -339,20 +451,276 @@ function sameBoundary(left: CanonicalBoundary | undefined, right: CanonicalBound
   });
 }
 
+/** A broader finding cannot erase the selected relation or its known target. */
+function differentSiteQualifiers(left?: BodySiteQualifierFeatures, right?: BodySiteQualifierFeatures): boolean {
+  return left?.kind === "site" && right?.kind === "site" &&
+    (left.relation !== right.relation || Boolean(left.targetCoding?.code && right.targetCoding?.code &&
+      codedIdentity(left.targetCoding) !== codedIdentity(right.targetCoding)));
+}
+
+/** An observation key need not include the whole selected qualifier. A
+ * separate wording needs its own translation or complete meaning proof. */
+function sameSelectedStateWording(
+  a: Extract<MedicationCondition, { kind: "state" }>, b: typeof a,
+  state: ComparisonState | undefined, path: string
+): boolean {
+  // A modeled condition may store the same finding separately or in the
+  // selected wording. Compare that wording itself, not duplicate storage.
+  if (state?.policy.unknownContent === "exact")
+    return a.name === b.name && a.text === b.text && equalStructuredValues(a.wording, b.wording);
+  // Joining has no indeterminate result. An independent wording must be
+  // identical, explicitly translated, or a proved whole registered label.
+  if (state?.policy.unknownContent === "ignore") return true;
+  // A broad observation code may carry its only qualifier in a display,
+  // including a repeated argumentCoding. Pair the displays by code, not
+  // by array index. Repeated representations of one label add no meaning.
+  const codes = (value: typeof a) => [value.finding, value.wording?.coding, ...(value.wording?.codings ?? [])]
+    .filter((entry): entry is FhirCoding => !!entry?.code);
+  const firstCodes = codes(a), secondCodes = codes(b);
+  if (firstCodes.length && secondCodes.length) {
+    const matches = (x: FhirCoding, y: FhirCoding) => {
+      if (codedIdentity(x) !== codedIdentity(y)) return false;
+      const xl = getPrimitiveTranslations(x._display, x.i18n), yl = getPrimitiveTranslations(y._display, y.i18n);
+      if (xl || yl) for (const locale of new Set([...Object.keys(xl ?? {}), ...Object.keys(yl ?? {})])) {
+        const first = localizedValue(xl, locale) ?? x.display ?? a.name;
+        const second = localizedValue(yl, locale) ?? y.display ?? b.name;
+        if (first === second) continue;
+        const known = resolveWholePrnSymptom(first);
+        if (!known?.text || known.text !== resolveWholePrnSymptom(second)?.text) return false;
+      }
+      const left = x.display?.trim(), right = y.display?.trim();
+      if (left === right || (!left || left === a.name) && (!right || right === b.name)) return true;
+      const known = resolveWholePrnSymptom(left || a.name);
+      return !!known?.text && known.text === resolveWholePrnSymptom(right || b.name)?.text;
+    };
+    if (!firstCodes.every(x => secondCodes.some(y => matches(x, y))) ||
+        !secondCodes.every(y => firstCodes.some(x => matches(x, y))))
+      return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+  }
+  // A generic display need not repeat a qualifier from the observation.
+  // Require agreement on that independent text as well as the selected label.
+  if (a.text !== b.text && (a.wording && a.text && a.text !== a.name && a.text !== a.wording.text ||
+      b.wording && b.text && b.text !== b.name && b.text !== b.wording.text)) {
+    const names = (x: typeof a, value: string | undefined) => {
+      if (!value || value === x.name || value === x.wording?.text) return true;
+      const labels = x.wording?.i18n;
+      return labels && Object.keys(labels).some(key => labels[key] === value);
+    };
+    if (!names(a, b.text) || !names(b, a.text)) return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+  }
+  const left = a.wording?.text ?? a.text ?? a.name;
+  const right = b.wording?.text ?? b.text ?? b.name;
+  const firstLabels = a.wording?.i18n, secondLabels = b.wording?.i18n;
+  // Compare each selected translation against the peer's matching label
+  // or its whole source. A shared finding alone cannot prove a qualifier.
+  const hasLabel = (labels: Record<string, string> | undefined, value: string): boolean => {
+    if (!labels) return false;
+    for (const key of Object.keys(labels)) if (labels[key] === value) return true;
+    return false;
+  };
+  if (firstLabels || secondLabels) {
+    for (const locale of new Set([...Object.keys(firstLabels ?? {}), ...Object.keys(secondLabels ?? {})])) {
+      const label = localizedValue(firstLabels, locale) ?? left;
+      const translated = localizedValue(secondLabels, locale) ?? right;
+      if (translated === label || hasLabel(firstLabels, translated) || hasLabel(secondLabels, label)) continue;
+      const known = resolveWholePrnSymptom(label);
+      if (!known?.text || known.text !== resolveWholePrnSymptom(translated)?.text)
+        return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+    }
+  }
+  if (left === right || left === a.name && right === b.name) return true;
+  if (firstLabels) for (const locale of Object.keys(firstLabels)) if (firstLabels[locale] === right) return true;
+  if (secondLabels) for (const locale of Object.keys(secondLabels)) if (secondLabels[locale] === left) return true;
+  const first = resolveWholePrnSymptom(left);
+  // A shared closing aspect changes the observation key while retaining
+  // each authored nominal. Require the other surface to be that whole key
+  // and prove the bare head against both selected labels and Codings.
+  const shared = a.name === b.name && a.wording?.aspect && a.wording.aspect === b.wording?.aspect &&
+    left === a.text && right === b.text && (left === a.name || right === b.name);
+  const second = first || shared ? resolveWholePrnSymptom(right) : undefined;
+  if (first && first.text === second?.text) return true;
+  if (shared && a.wording?.coding?.code && b.wording?.coding?.code) {
+    const bare = left === a.name ? second : first;
+    if (bare?.text && bare.text === a.wording.normalized && bare.text === b.wording.normalized &&
+        bare.coding?.code && codedIdentity(bare.coding) === codedIdentity(a.wording.coding) &&
+        codedIdentity(a.wording.coding) === codedIdentity(b.wording.coding)) return true;
+  }
+  return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+}
+
 function sameCondition(left: MedicationCondition | undefined, right: MedicationCondition | undefined,
   state?: ComparisonState, path = "condition"): boolean {
   return equivalent(left, right, (a, b) => {
     switch (a.kind) {
-      case "measurement": return b.kind === a.kind && a.name === b.name && a.operation === b.operation &&
-        // The named predicate owns its scale when both use the same authored unit
-        // (including an omitted unit). No dose-unit or strength inference is needed.
-        (a.unit === b.unit ? a.value === b.value :
-          sameMeasure({ value: a.value, unit: a.unit }, { value: b.value, unit: b.unit }, state, path));
+      case "measurement": {
+        if (b.kind !== a.kind || a.name !== b.name || a.operation !== b.operation) return false;
+        // Compare known facts first. Uncertain wording cannot hide a different cutoff.
+        if (a.unit === b.unit ? a.value !== b.value :
+            !sameMeasure({ value: a.value, unit: a.unit }, { value: b.value, unit: b.unit }, state, path)) return false;
+        if (a.text === b.text || state?.policy.unknownContent === "ignore") return true;
+        if (state?.policy.unknownContent === "exact") return false;
+        // A bare cutoff can legitimately change with the unit. Preserve any
+        // independent wording, including the posture of the observation.
+        // Alternate complete operator wording states the same typed comparison.
+        const qualified = (condition: typeof a) => retainedMedicationMeasurementWording(condition,
+          realizeMedicationMeasurement(condition), condition.name + measurementComparisonSuffix(condition)) !== undefined;
+        return !qualified(a) && !qualified(b) || !!state && uncertain(state, path, a, b, "uncompared-modifier");
+      }
       case "state": {
-        if (b.kind !== a.kind || b.expected !== a.expected) return false;
-        return a.finding || b.finding
-          ? equivalent(a.finding, b.finding, (first, second) => codedIdentity(first) === codedIdentity(second))
+        if (b.kind !== a.kind || b.expected !== a.expected || a.wording?.aspect !== b.wording?.aspect) return false;
+        // A wording code does not replace the observation key of a state predicate.
+        // Independently supplied finding identities retain their existing authority.
+        if (a.name !== b.name && (!a.finding || !b.finding)) return false;
+        // Selected condition wording already carries the underlying typed finding.
+        // Keep explicit finding authority without requiring duplicate storage.
+        // Explicit clinical findings are authoritative even when each is also
+        // repeated in alternate wording. A conflict must stop a bilingual join.
+        if (a.finding?.code && b.finding?.code && codedIdentity(a.finding) !== codedIdentity(b.finding)) return false;
+        // A definite clinical difference precedes any uncertainty in the wording.
+        if (a.wording?.quantity || b.wording?.quantity) {
+          if (!a.wording?.quantity || !b.wording?.quantity || a.wording.conceptId !== b.wording.conceptId ||
+              !sameArgumentQuantity(a.wording.quantity, b.wording.quantity, state,
+                comparisonPath(state, path, "wording.quantity"))) return false;
+        }
+        // An observation can have an anatomical or other condition on
+        // its meaning even when neither wording contains a quantity.
+        let qualifierUncertain = false;
+        if (a.wording?.components?.length || b.wording?.components?.length) {
+          const qualifiers = (wording?: AdviceArgument) => {
+            const values: string[] = [];
+            for (const part of wording?.components ?? []) if (part.role === "qualifier")
+              values.push(part.coding?.code ? codedIdentity(part.coding) : part.text);
+            return values;
+          };
+          if (!sameSet(qualifiers(a.wording), qualifiers(b.wording))) return false;
+          if (state?.policy.unknownContent !== "ignore") {
+            const labels = (wording?: AdviceArgument) => {
+              const values: string[] = [];
+              for (const part of wording?.components ?? []) {
+                if (part.role !== "qualifier" || !part.coding?.code) continue;
+                const text = part.text.trim();
+                const site = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)];
+                const translations = getPrimitiveTranslations(part.coding._display, part.coding.i18n);
+                const translated = translations && Object.keys(translations).some(key => translations[key] === text);
+                const label = site?.i18n?.en ?? site?.text ?? (translated ? part.coding.display ?? text : text);
+                values.push(codedIdentity(part.coding) + "\0" + label);
+              }
+              return values;
+            };
+            if (!sameSet(labels(a.wording), labels(b.wording))) {
+              if (!state || state.policy.unknownContent === "exact") return false;
+              qualifierUncertain = true;
+            }
+          }
+        }
+        if ((a.wording?.measurement || b.wording?.measurement) &&
+            !sameCondition(a.wording?.measurement, b.wording?.measurement, state,
+              comparisonPath(state, path, "wording.measurement"))) return false;
+        let first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : a.wording?.codings?.find(entry => entry.code));
+        let second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : b.wording?.codings?.find(entry => entry.code));
+        if (a.wording?.codings?.length || b.wording?.codings?.length ||
+            (a.finding || b.finding) && (a.wording?.coding?.code || b.wording?.coding?.code)) {
+          const findings = (value: typeof a) => {
+            const codes: string[] = [];
+            if (value.finding?.code) codes.push(codedIdentity(value.finding));
+            if (value.wording?.coding?.code) codes.push(codedIdentity(value.wording.coding));
+            for (const entry of value.wording?.codings ?? []) if (entry.code) codes.push(codedIdentity(entry));
+            return codes;
+          };
+          const before = findings(a), after = findings(b);
+          // An explicit finding must also be present on the other order.
+          // The other order may carry it in any selected wording Coding.
+          if (a.finding?.code && after.indexOf(codedIdentity(a.finding)) < 0 ||
+              b.finding?.code && before.indexOf(codedIdentity(b.finding)) < 0) return false;
+          // Composition has no indeterminate result. Do not discard a different guard.
+          // The finding and its measurement have already been checked.
+          // Only the additional wording codes can be ignored here.
+          const ignoreWordingCodes = state?.policy.unknownContent === "ignore" &&
+            !!a.finding?.code && !!b.finding?.code;
+          if (!ignoreWordingCodes && !sameSet(before, after)) {
+            // A single distinct Coding can use the registered-label proof
+            // below, whether carried on coding or repeated argumentCoding.
+            if (a.finding || b.finding || before.length && after.length ||
+                new Set(before.length ? before : after).size !== 1)
+              return !state || state.policy.unknownContent === "exact"
+                ? false : uncertain(state, path, a, b, "uncompared-modifier");
+          } else if (!a.finding && !b.finding && before.length) {
+            if (!qualifierUncertain) return sameSelectedStateWording(a, b, state, path);
+          }
+          // Within equal sets an explicit representation can correspond to
+          // any of the other side's codings, independent of array order.
+          if (a.finding?.code && !b.finding && (!second || codedIdentity(second) !== codedIdentity(a.finding))) {
+            const id = codedIdentity(a.finding);
+            second = b.wording?.codings?.find(entry => entry.code && codedIdentity(entry) === id);
+          } else if (b.finding?.code && !a.finding && (!first || codedIdentity(first) !== codedIdentity(b.finding))) {
+            const id = codedIdentity(b.finding);
+            first = a.wording?.codings?.find(entry => entry.code && codedIdentity(entry) === id);
+          }
+        }
+        if (!a.finding && !b.finding && (!first || !second)) {
+          // A one-sided wording code is accounted for only when both
+          // complete labels select that same registered symptom.
+          const code = first ?? second;
+          if (code && state?.policy.unknownContent !== "ignore") {
+            if (!state || state.policy.unknownContent === "exact") return false;
+            const left = resolveWholePrnSymptom(a.wording?.text ?? a.text ?? a.name);
+            const right = left?.coding && resolveWholePrnSymptom(b.wording?.text ?? b.text ?? b.name);
+            const codingWithMeta = code as FhirCoding;
+            const translatedDisplays = getPrimitiveTranslations(codingWithMeta._display, codingWithMeta.i18n);
+            const qualifiedTranslation = Boolean(translatedDisplays && left &&
+              Object.keys(translatedDisplays).some(key => resolveWholePrnSymptom(translatedDisplays[key].trim())?.text !== left.text));
+            if (!left?.coding || !right?.coding || left.text !== right.text ||
+                codedIdentity(code) !== codedIdentity(left.coding) ||
+                codedIdentity(code) !== codedIdentity(right.coding) ||
+                // A display or display translation may carry a qualifier the peer never states.
+                code.display && resolveWholePrnSymptom(code.display.trim())?.text !== left.text ||
+                qualifiedTranslation)
+              return uncertain(state, path, a, b, "uncompared-modifier");
+          }
+          if (!qualifierUncertain) return sameSelectedStateWording(a, b, state, path);
+        }
+        const findingsAgree = first || second
+          ? equivalent(first, second, (leftCode, rightCode) => codedIdentity(leftCode) === codedIdentity(rightCode))
           : a.name === b.name;
+        if (!findingsAgree) return false;
+        if (state?.policy.unknownContent === "exact" && (a.finding || b.finding)) {
+          if (a.finding && b.finding) {
+            if (!equalStructuredValues(a.finding, b.finding)) return false;
+          } else {
+            // A redundant finding need only repeat fields from the wording.
+            // The wording itself (including any extra translations) is
+            // compared in full by sameSelectedStateWording.
+            const finding = (a.finding ?? b.finding)!;
+            const coding = a.finding ? second : first;
+            if (!coding || !Object.keys(finding).every(key => equalStructuredValues(
+              finding[key as keyof typeof finding], coding[key as keyof typeof coding]))) return false;
+          }
+        }
+        // The same finding does not prove an unmatched onset or other modifier.
+        // Preserve conservative uncertainty after all known clinical differences.
+        // Composition omits comparison diagnostics, but a known conflicting
+        // anatomical target still prevents a multilingual merge.
+        if ((!state || state.policy.unknownContent === "indeterminate") && a.name !== b.name) {
+          const firstMeaning = resolveCompletePrnWording({ text: a.name, coding: a.finding });
+          const secondMeaning = firstMeaning && resolveCompletePrnWording({ text: b.name, coding: b.finding });
+          if (!firstMeaning || !secondMeaning)
+            return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+          // Registered translations share their complete symptom definition.
+          // A broad finding code can also label a distinct qualified symptom.
+          if (firstMeaning.symptom.text !== secondMeaning.symptom.text) return false;
+          const x = firstMeaning.site, y = secondMeaning.site;
+          const before = x?.features.qualifier, after = y?.features.qualifier;
+          if (differentSiteQualifiers(before, after)) return false;
+          // Unpaired or unresolved modifiers do not prove anatomical agreement.
+          if ((before || after) && (before?.kind !== "site" || after?.kind !== "site" ||
+              !before.targetCoding?.code || !after.targetCoding?.code) ||
+              x?.nominalModifiers?.length || y?.nominalModifiers?.length ||
+              x?.restrictions?.length || y?.restrictions?.length)
+            return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+        }
+        if (qualifierUncertain && state)
+          return uncertain(state, path, a.wording, b.wording, "uncompared-modifier");
+        return sameSelectedStateWording(a, b, state, path);
       }
       case "not": return b.kind === a.kind && sameCondition(a.condition, b.condition, state, comparisonPath(state, path, "not"));
       case "all":
@@ -423,7 +791,8 @@ function recurrenceDifference(left: CanonicalRecurrence, right: CanonicalRecurre
     frequency: unknownFrequency ? false : (a, b) => a === b || (a ?? 1) === (b ?? 1) &&
       left.period !== undefined && right.period !== undefined,
     frequencyWithinDay: (a, b) => Boolean(a) === Boolean(b),
-    sharedCount: (a, b) => equivalent(a, b, (x, y) => x.count === y.count && x.countMax === y.countMax),
+    sharedCount: (a, b) => equivalent(a, b, (x, y) => x.count === y.count && x.countMax === y.countMax &&
+      x.sameAdministration === y.sameAdministration),
     courseLength: (a, b) => sameDuration(a, b, state, comparisonPath(state, path, "courseLength")),
     courseLengthRange: (a, b) => sameDurationRange(a, b, state, comparisonPath(state, path, "courseLengthRange")),
     occurrenceDurationRange: (a, b) => sameDurationRange(a, b, state, comparisonPath(state, path, "occurrenceDurationRange")),
@@ -473,13 +842,191 @@ function sameArgumentQuantity(left: AdviceArgument["quantity"], right: AdviceArg
   });
 }
 
+// The primary round can carry a separate civil bound alongside a
+// choice. Match both kinds of clock using execution's precision. Keep
+// malformed values literal, never promote them to executable limits.
+function comparisonClock(clock: string | undefined) {
+  if (clock && /^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(clock)) {
+    try { return normalizeClock(clock); } catch { return clock; }
+  }
+}
+
+function sameClockAlternatives(
+  left: AdviceArgument["clockAlternatives"], right: AdviceArgument["clockAlternatives"], state?: ComparisonState
+): boolean {
+  // Equal known bounds do not supply an absent endpoint. Only report
+  // uncertainty after the other bounds and window memberships agree.
+  const matched = (agree: boolean) => agree && (state?.policy.unknownContent !== "indeterminate" ||
+    !left?.some(option => !completeClockWindow(option)) ||
+    uncertain(state, "clockAlternatives", left, right, "unknown-value"));
+  if (left === right) return matched(true);
+  type Window = NonNullable<typeof left>[number];
+  const sameMetadata = (a: Window, b: Window) =>
+    (state?.policy.generatedIds !== "preserve" || a.windowId === b.windowId) &&
+    (state?.policy.unknownContent !== "exact" || equalStructuredValues(a.windowExtensions, b.windowExtensions));
+  const sameLead = (a: Window["quantity"], b: Window["quantity"], comparison?: ComparisonState) => {
+    if (sameArgumentQuantity(a, b, comparison)) return true;
+    if (a?.value === undefined || b?.value === undefined || a.range || b.range ||
+        comparison?.policy.units === "exact" || comparison?.policy.generatedIds === "preserve" && a.id !== b.id) return false;
+    // Compare elapsed leads in the same fixed units used for clock execution.
+    const from = getQuantityDurationUnit(a), to = getQuantityDurationUnit(b);
+    const x = from && FIXED_TIMING_PERIOD_SECONDS[from], y = to && FIXED_TIMING_PERIOD_SECONDS[to];
+    return !!x && !!y && a.value * x === b.value * y;
+  };
+  const sameBound = (a: Window, b: Window, comparison?: ComparisonState) =>
+    a.relation === b.relation && a.quantity?.comparator === b.quantity?.comparator &&
+    (comparisonClock(a.time) ?? a.time) === (comparisonClock(b.time) ?? b.time) &&
+    (state?.policy.unknownContent !== "exact" || a.time === b.time && equalStructuredValues(a.source, b.source) &&
+      equalStructuredValues(a.quantity, b.quantity)) &&
+    sameLead(a.quantity, b.quantity, comparison);
+  const sameWindow = (a: Window, b: Window) =>
+    completeClockWindow(a) === completeClockWindow(b) && sameMetadata(a, b) &&
+    (a.and?.length ?? 0) === (b.and?.length ?? 0);
+  if (state?.policy.ordering === "preserve") {
+    const paired: Comparison<Window> = (a, b) => equivalent(a, b, (x, y) => sameBound(x, y, state));
+    return matched(ordered<Window>((a, b) => equivalent(a, b, (x, y) =>
+      sameWindow(x, y) && paired(x, y) && ordered<Window>(paired)(x.and, y.and)))(left, right));
+  }
+  // An unresolved lead can be compatible with several measurements. It
+  // cannot establish a reusable identity for any of them. Match complete
+  // windows, keeping each conjunct and each multiset occurrence distinct.
+  const matchAll = (a: Window[], b: Window[], matches: (x: Window, y: Window) => boolean) => {
+    if (a.length !== b.length) return false;
+    const owner: number[] = [], partner: number[] = [];
+    for (let i = 0; i < a.length; i++) {
+      // A previous uncertain pair can move to make room for a known one.
+      const queue = [i], via: number[] = [];
+      let free = -1;
+      for (let k = 0; k < queue.length && free < 0; k++) {
+        const x = queue[k];
+        for (let y = 0; y < b.length; y++) {
+          if (via[y] !== undefined || !matches(a[x], b[y])) continue;
+          via[y] = x;
+          if (owner[y] === undefined) { free = y; break; }
+          queue.push(owner[y]);
+        }
+      }
+      if (free < 0) return false;
+      while (free >= 0) {
+        const x = via[free], previous = partner[x];
+        partner[x] = free;
+        owner[free] = x;
+        free = previous ?? -1;
+      }
+    }
+    return true;
+  };
+  const trial: ComparisonState | undefined = state && { ...state, diagnostics: state.diagnostics && [], uncertainty: false };
+  const compatible = (a: Window, b: Window) => sameBound(a, b, trial);
+  let unresolved: DosageDifference | undefined;
+  const matches = (a: Window, b: Window) => {
+    if (!sameWindow(a, b)) return false;
+    if (trial) trial.uncertainty = false;
+    if (trial?.diagnostics) trial.diagnostics.length = 0;
+    const match = a.and?.length ? matchAll([a, ...a.and], [b, ...b.and!], compatible) : compatible(a, b);
+    if (match && trial?.uncertainty) unresolved ??= trial.diagnostics?.[0] ?? INDETERMINATE_STATUS;
+    return match;
+  };
+  const a = left ?? [], b = right ?? [];
+  const agree = state?.policy.ordering === "multiset" ? matchAll(a, b, matches)
+    : a.every(x => b.some(y => matches(x, y))) && b.every(y => a.some(x => matches(x, y)));
+  if (agree && state && unresolved) {
+    state.uncertainty = true;
+    state.diagnostics?.push(unresolved);
+  }
+  return matched(agree);
+}
+
+/** Absent clock alternatives remain unknown alongside the complete windows. */
+function sameMissingClockOptions(left: AdviceArgument, right: AdviceArgument, state?: ComparisonState, path = "argument"): boolean {
+  const a = missingClockOptions(left), b = missingClockOptions(right);
+  if (!a && !b || state?.policy.unknownContent === "ignore") return true;
+  if (state?.policy.unknownContent === "exact") return equalStructuredValues(a, b);
+  return !!state && uncertain(state, comparisonPath(state, path, "clockAlternatives"), a, b, "unknown-value");
+}
+
+function sameMeasuredAnchor(left: AdviceArgument, right: AdviceArgument, state?: ComparisonState, path = "argument") {
+  const anchor = (arg: AdviceArgument) => {
+    const typed = comparisonClock(arg.normalized) ?? argumentEventTiming(arg);
+    if (typed || arg.normalized || !arg.text || arg.clockAlternatives?.length) return typed;
+    const clock = comparisonClock(arg.text.trim());
+    if (clock) return clock;
+    const windows = suppliedClockWindows(arg.text);
+    if (windows?.length === 1 && !windows[0].and?.length && windows[0].relation === arg.relation)
+      return comparisonClock(windows[0].time);
+  };
+  const a = anchor(left), b = anchor(right);
+  if (a !== undefined && b !== undefined) {
+    if (a !== b) return false;
+    if (left.text && right.text && left.text !== right.text && state?.policy.unknownContent !== "ignore") {
+      const normalizeLabel = (text: string) => text.trim().replace(/\s+/gu, " ").toLowerCase();
+      const bareClock = (text: string) => {
+        const trimmed = text.trim();
+        if (comparisonClock(trimmed) === a) return true;
+        const tokens = lexInput(trimmed);
+        const parsed = tokens.length ? parseClockAt(tokens, 0) : undefined;
+        return Boolean(parsed && parsed.tokens.length === tokens.length && comparisonClock(parsed.value) === a);
+      };
+      const translatedMatch = (from: AdviceArgument, to: AdviceArgument) => {
+        if (!from.i18n || !to.text) return false;
+        const target = normalizeLabel(to.text);
+        return Object.keys(from.i18n).some(key => normalizeLabel(from.i18n![key]) === target);
+      };
+      const restatedLead = (text: string) => {
+        if (bareClock(text)) return true;
+        if (!left.relation || left.relation !== right.relation || !left.quantity || !right.quantity) return false;
+        const windows = suppliedClockWindows(text);
+        if (!windows || windows.length !== 1 || windows[0].and?.length) return false;
+        return windows[0].relation === left.relation && comparisonClock(windows[0].time) === a;
+      };
+      if (normalizeLabel(left.text) !== normalizeLabel(right.text) &&
+          !translatedMatch(left, right) && !translatedMatch(right, left) &&
+          (!restatedLead(left.text) || !restatedLead(right.text))) {
+        return !!state && uncertain(state, path, left.text, right.text, "uncompared-modifier");
+      }
+    }
+    return true;
+  }
+  if (a !== undefined || b !== undefined) {
+    // A text-only event anchor names the same event as its normalized form.
+    const other = a === undefined ? left : right;
+    if (!other.normalized && other.text &&
+        argumentEventTiming({ ...other, normalized: other.text }) === (a ?? b)) return true;
+    const clock = comparisonClock(a ?? b);
+    if (!clock || !left.text || left.text !== right.text) return false;
+    // Matching complete wording can corroborate one supplied clock.
+    // A label with several clocks cannot identify which one was selected.
+    if ((suppliedClockWindows(left.text)?.length ?? 1) > 1) return false;
+    const tokens = lexInput(left.text);
+    const clocks: string[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const found = parseClockAt(tokens, i);
+      if (!found) continue;
+      clocks.push(found.value);
+      i += found.tokens.length - 1;
+    }
+    return clocks.length === 1 && comparisonClock(clocks[0]) === clock;
+  }
+  if (left.normalized || right.normalized || left.conceptId || left.clockAlternatives?.length ||
+      left.text === right.text || state?.policy.unknownContent === "ignore") return true;
+  return !!state && uncertain(state, path, left.text, right.text, "uncompared-modifier");
+}
+
 function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?: ComparisonState, path = "argument"): boolean {
   return left.relation === right.relation && left.administrationTargetCount === right.administrationTargetCount &&
     left.conceptId === right.conceptId &&
     preservesAdviceCoding(left.coding, right.coding) && preservesAdviceCoding(right.coding, left.coding) &&
     equalStructuredValues(left.components, right.components) &&
+    sameClockAlternatives(left.clockAlternatives, right.clockAlternatives, state) &&
+    sameMissingClockOptions(left, right, state, path) &&
+    (left.role !== AdviceArgumentRole.Time || !left.clockAlternatives?.length && !left.quantity ||
+      (state?.policy.unknownContent === "exact" ? left.normalized === right.normalized && left.text === right.text :
+        sameMeasuredAnchor(left, right, state, path))) &&
+    (!left.clockAlternatives?.length || left.text === right.text ||
+      ((!left.text || sameClockAlternatives(left.clockAlternatives, suppliedClockWindows(left.text))) &&
+       (!right.text || sameClockAlternatives(right.clockAlternatives, suppliedClockWindows(right.text))))) &&
     sameArgumentQuantity(left.quantity, right.quantity, state, comparisonPath(state, path, "quantity")) &&
-    (left.conceptId || left.coding?.code || left.quantity ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
+    (left.conceptId || left.coding?.code || left.quantity || left.clockAlternatives?.length ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
 }
 
 function sameFrame(left: AdviceFrame | undefined, right: AdviceFrame | undefined, state?: ComparisonState, path = "action"): boolean {
@@ -546,14 +1093,44 @@ function prnReasons(a: CanonicalAdministration) {
   return reason?.reasons ?? (reason?.reason ? [reason.reason] : []);
 }
 
-function symptomTextCoding(text: string | undefined) {
-  return resolveWholePrnSymptom(text)?.coding;
+/** Preserve the resolved anatomical qualifier beside its stock symptom meaning. */
+function prnWording(
+  row: CanonicalConcept, registered: ReturnType<typeof resolveWholePrnSymptom>
+): ReturnType<typeof resolveWholePrnSymptom> | ReturnType<typeof resolveCompletePrnWording> | true {
+  if (!row.coding?.length) return undefined;
+  for (const coding of row.coding) {
+    if (!coding.code) continue;
+    if (!row.text?.trim()) return true;
+    if (registered?.coding?.code === coding.code &&
+        codingSystemWithSnomedDefault(registered.coding) === codingSystemWithSnomedDefault(coding)) return registered;
+    const complete = resolveCompletePrnWording({ text: row.text, coding });
+    if (complete) return complete;
+  }
+  return undefined;
 }
 
-/** A broad finding code does not account for an independently authored qualifier. */
-export function prnUsesStockWording(row: CanonicalConcept, registered = symptomTextCoding(row.text)): boolean {
-  return Boolean(row.coding?.some(coding => coding.code && (!row.text?.trim() || registered?.code === coding.code &&
-    codingSystemWithSnomedDefault(registered) === codingSystemWithSnomedDefault(coding))));
+/** A stock focus and anatomical code do not discharge independently resolved qualifiers. */
+function stockPrnWording(
+  meaning: ReturnType<typeof prnWording>, purpose: "agreement" | "translation" = "agreement"
+): boolean {
+  if (!meaning || meaning === true) return Boolean(meaning);
+  const symptom = "symptom" in meaning ? meaning.symptom : meaning;
+  const coding = symptom.coding, system = codingSystemWithSnomedDefault(coding);
+  if (!coding?.code || system === undefined) return false;
+  // Agreement with a bare code requires its own default meaning. Once both
+  // reasons agree, a more specific registered label is also stock wording.
+  if (purpose === "translation") {
+    if (!matchesDefaultSymptomText(system, coding.code, symptom.text)) return false;
+  } else {
+    const focus = defaultSymptomDefinitionByCoding(system, coding.code);
+    if (!focus || focus.text !== symptom.text) return false;
+  }
+  return !("symptom" in meaning) || !meaning.site?.nominalModifiers?.length &&
+    !meaning.site?.restrictions?.length && !meaning.site?.features.qualifier;
+}
+
+export function prnUsesStockWording(row: CanonicalConcept): boolean {
+  return stockPrnWording(prnWording(row, resolveWholePrnSymptom(row.text)), "translation");
 }
 
 function prnDifference(left: CanonicalAdministration, right: CanonicalAdministration, path: string,
@@ -572,15 +1149,44 @@ function prnDifference(left: CanonicalAdministration, right: CanonicalAdministra
     if (!sameSet(identities(aRow), identities(bRow)) || !sameSpatial(a.spatialRelation, b.spatialRelation))
       return differenceAt(state, path, primary, other);
     if (a.text === b.text) continue;
-    const aLabel = symptomTextCoding(a.text), bLabel = symptomTextCoding(b.text);
-    const aStock = prnUsesStockWording(aRow, aLabel), bStock = prnUsesStockWording(bRow, bLabel);
+    const aWhole = resolveWholePrnSymptom(a.text), bWhole = resolveWholePrnSymptom(b.text);
+    const aMeaning = prnWording(aRow, aWhole), bMeaning = prnWording(bRow, bWhole);
+    const aSymptom = aMeaning && aMeaning !== true ? ("symptom" in aMeaning ? aMeaning.symptom : aMeaning) : undefined;
+    const bSymptom = bMeaning && bMeaning !== true ? ("symptom" in bMeaning ? bMeaning.symptom : bMeaning) : undefined;
+    // Registered symptoms can share a broad code while preserving different qualifiers.
+    if (aSymptom && bSymptom && aSymptom.text !== bSymptom.text)
+      return differenceAt(state, slot, a.text, b.text);
+    const aQualifier = aMeaning && aMeaning !== true && "symptom" in aMeaning ? aMeaning.site?.features.qualifier : undefined;
+    const bQualifier = bMeaning && bMeaning !== true && "symptom" in bMeaning ? bMeaning.site?.features.qualifier : undefined;
+    if (differentSiteQualifiers(aQualifier, bQualifier))
+      return differenceAt(state, slot, a.text, b.text);
+    const aLabel = aWhole?.coding, bLabel = bWhole?.coding;
+    const aStock = stockPrnWording(aMeaning), bStock = stockPrnWording(bMeaning);
     if (aLabel?.code && bLabel?.code && codedIdentity(aLabel) !== codedIdentity(bLabel))
       return differenceAt(state, slot, a.text, b.text);
+    // Whole registered aliases preserve their shared qualified symptom meaning.
+    if (aWhole && bWhole && aMeaning === aWhole && bMeaning === bWhole &&
+        aWhole.text === bWhole.text) continue;
     if (aStock && bStock) continue;
-    if (!a.text || !b.text || aStock !== bStock)
+    if (!a.text || !b.text)
       return differenceAt(state, slot, a.text, b.text);
-    if (!wordingAgrees(a.text, b.text, slot, wording, aRow._text, bRow._text))
-      return differenceAt(state, slot, a.text, b.text, "unpaired-text");
+    const paired = wordingAgrees(a.text, b.text, slot, wording, aRow._text, bRow._text);
+    if (aStock !== bStock) {
+      // Pairing may supply an opaque symptom name beside the same complete
+      // coded anatomy; it cannot erase a resolved symptom or site qualifier.
+      const stockMeaning = aStock ? aMeaning : bMeaning;
+      const stockSite = stockMeaning && stockMeaning !== true && "symptom" in stockMeaning ? stockMeaning.site : undefined;
+      const stockSymptom = aStock ? aSymptom : bSymptom;
+      if (!paired || !stockSite?.coding?.code || !stockSymptom)
+        return differenceAt(state, slot, a.text, b.text);
+      const supplied = aStock ? b : a;
+      const located = resolveLocatedPrnWording(supplied, supplied.text, true);
+      if (!located || located.symptom || located.spatialRelation || !located.coversSpatialRelation ||
+          !located.site.coding?.code || codedIdentity(stockSite.coding) !== codedIdentity(located.site.coding) ||
+          !stockPrnWording({ symptom: stockSymptom, site: located.site }))
+        return differenceAt(state, slot, a.text, b.text);
+    }
+    if (!paired) return differenceAt(state, slot, a.text, b.text, "unpaired-text");
   }
   return undefined;
 }
@@ -609,15 +1215,62 @@ export function adviceUsesStockWording(row: CanonicalConcept): boolean {
 }
 
 function sameInstructionCondition(left: CanonicalInstructionCondition, right: CanonicalInstructionCondition,
-  state?: ComparisonState, path = "condition"): boolean {
+  state: ComparisonState | undefined, path: string, primaryLocale?: string, otherLocale?: string): boolean {
   if ("operator" in left || "operator" in right) {
     if (!("operator" in left) || !("operator" in right) || left.operator !== right.operator ||
         left.operands.length !== right.operands.length) return false;
+    const ignoreUnknown = state?.policy.unknownContent === "ignore";
+    const compareLabels = (left.sourceExtensions?.length || right.sourceExtensions?.length) &&
+      !ignoreUnknown;
+    if (!ignoreUnknown && (left.text !== right.text || compareLabels)) {
+      const a = retainedCompoundWording(left, primaryLocale);
+      const b = retainedCompoundWording(right, otherLocale);
+      if (a !== b && (!a || !b || compoundWordingTranslation(left, otherLocale || inferMedicationLocale(b)) !== b &&
+          compoundWordingTranslation(right, primaryLocale || inferMedicationLocale(a)) !== a)) return false;
+      // The whole phrase can qualify the operands even when the two source
+      // labels coincide. Compare only translations of the current wording.
+      if (compareLabels) {
+        const labels = (node: typeof left) => getPrimitiveTranslations(node.sourceExtensions?.find(field =>
+          field.url === "text" && field.valueString === node.text)?._valueString);
+        const first = labels(left), second = labels(right);
+        for (const locale of new Set([...Object.keys(first ?? {}), ...Object.keys(second ?? {})])) {
+          const x = compoundWordingTranslation(left, locale) ?? localizedValue(first, locale) ?? a;
+          const y = compoundWordingTranslation(right, locale) ?? localizedValue(second, locale) ?? b;
+          if (x !== y) {
+            if (!state || state.policy.unknownContent === "exact") return false;
+            uncertain(state, path, x, y, "uncompared-modifier");
+            break;
+          }
+        }
+      }
+    }
     for (let index = 0; index < left.operands.length; index++)
-      if (!sameInstructionCondition(left.operands[index], right.operands[index], state, comparisonPath(state, path, "operands", index))) return false;
+      if (!sameInstructionCondition(left.operands[index], right.operands[index], state,
+          comparisonPath(state, path, "operands", index), primaryLocale, otherLocale)) return false;
     return true;
   }
-  return left.aspect === right.aspect && sameArgumentMeaning(left, right, state, path);
+  if (left.aspect !== right.aspect ||
+      !sameCondition(left.measurement, right.measurement, state, comparisonPath(state, path, "measurement")) ||
+      !sameArgumentMeaning(left, right, state, path)) return false;
+  // A retained measurement primitive can independently qualify the
+  // observation. Check only the wording the instruction can select,
+  // after comparing the definite facts (including the cutoff).
+  if (left.measurement && right.measurement && state?.policy.unknownContent !== "ignore") {
+    const labels = (node: typeof left) => getPrimitiveTranslations(node.sourceExtensions?.find(field =>
+      field.url === "measurement")?.extension?.find(field => field.url === "text")?._valueString);
+    const first = labels(left), second = labels(right);
+    if (state?.policy.unknownContent === "exact" && !equalStructuredValues(first, second)) return false;
+    for (const locale of new Set([...Object.keys(first ?? {}), ...Object.keys(second ?? {}),
+      ...Object.keys(left.i18n ?? {}), ...Object.keys(right.i18n ?? {})])) {
+      const selected = (node: typeof left) => measurementConditionWordingCovered(node, locale)
+        ? localizedValue(node.i18n, locale) : measurementTextTranslation(node, locale) ?? localizedValue(node.i18n, locale);
+      const a = selected(left), b = selected(right);
+      if (a === b || (a ?? left.measurement.text) === (b ?? right.measurement.text)) continue;
+      if (!state || state.policy.unknownContent === "exact") return false;
+      return uncertain(state, path, a, b, "uncompared-modifier");
+    }
+  }
+  return true;
 }
 
 export function administrationDifference(
@@ -629,7 +1282,7 @@ export function administrationDifference(
     text: state?.policy.narrative === "preserve" ? undefined : false, stageOrdinal: false,
     sourceMember: state?.policy.generatedIds === "preserve" ? undefined : false, phasePredecessors: false,
     choice: state?.policy.generatedIds === "preserve" ? undefined : false,
-    schedule: false, additionalInstructions: false, patientInstruction: false,
+    schedule: false, provisionalSchedule: false, additionalInstructions: false, patientInstruction: false,
     asNeeded: (a, b) => Boolean(a) === Boolean(b),
     choiceIssue: (a, b) => Boolean(a) === Boolean(b),
     phaseOriginIssue: (a, b) => Boolean(a) === Boolean(b),
@@ -649,7 +1302,13 @@ export function administrationDifference(
       equalStructuredValues(x.identifier, y.identifier) && (x.reference || x.identifier ? true : x.display === y.display)),
     anchoredLength: (a, b) => equivalent(a, b, (x, y) => sameDuration(x.quantity, y.quantity, state, comparisonPath(state, path, "anchoredLength.quantity")) &&
         sameDurationRange(x.range, y.range, state, comparisonPath(state, path, "anchoredLength.range")))
-  }, state) ?? timingDifference(left.schedule ?? {}, right.schedule ?? {}, comparisonPath(state, path, "schedule"), state);
+  }, state) ?? timingDifference(left.schedule ?? {}, right.schedule ?? {}, comparisonPath(state, path, "schedule"), state) ??
+    (Boolean(left.provisionalSchedule) !== Boolean(right.provisionalSchedule)
+      ? differenceAt(state, comparisonPath(state, path, "provisionalSchedule"),
+          state && !state.diagnostics ? undefined : left.provisionalSchedule,
+          state && !state.diagnostics ? undefined : right.provisionalSchedule)
+      : timingDifference(left.provisionalSchedule ?? {}, right.provisionalSchedule ?? {},
+          comparisonPath(state, path, "provisionalSchedule"), state));
   if (difference) return difference;
   const restrictions = (a: CanonicalAdministration) => a.syntax?.site?.restrictions?.map(({ relation, predicate }) =>
     ({ relation, form: predicate.form, lemma: predicate.lemma, focus: predicate.focusText ?? predicate.text }));
@@ -667,7 +1326,9 @@ export function administrationDifference(
           const other = right[index];
           return relation.kind === other.kind && relation.fromActionIndex === other.fromActionIndex &&
             relation.toActionIndex === other.toActionIndex &&
-            equivalent(relation.condition, other.condition, (a, b) => sameInstructionCondition(a, b, state, comparisonPath(state, path, "instructionGraph.condition"))) &&
+            equivalent(relation.condition, other.condition, (a, b) => sameInstructionCondition(a, b, state,
+              comparisonPath(state, path, "instructionGraph.condition"), wording.primaryLocale || leftGraph?.sourceLocale,
+              wording.otherLocale || rightGraph?.sourceLocale)) &&
             equivalent(relation.conditionTiming, other.conditionTiming, (a, b) => sameArgumentMeaning(a, b, state, comparisonPath(state, path, "instructionGraph.conditionTiming")));
         })))
     return differenceAt(state, comparisonPath(state, path, "instructionGraph"), leftGraph, rightGraph);
@@ -732,10 +1393,11 @@ export function memberSiteIdentity(a: CanonicalAdministration): string | undefin
 
 /** Independent members can also be fixed to different authored clocks or calendar anchors. */
 export function memberTimingIdentity(a: CanonicalAdministration): string | undefined {
-  const repeat = a.schedule?.recurrence;
-  const fields = [a.schedule?.explicitEvents, repeat?.clocks, repeat?.anchors, repeat?.dayOfWeek, repeat?.monthDays];
+  const timing = a.schedule ?? a.provisionalSchedule;
+  const repeat = timing?.recurrence;
+  const fields = [timing?.explicitEvents, repeat?.clocks, repeat?.anchors, repeat?.dayOfWeek, repeat?.monthDays];
   if (fields.every(field => !field?.length)) return undefined;
-  return fields.map(field => field?.slice().sort().join(",") ?? "").join("|");
+  return (a.schedule ? "s:" : "p:") + fields.map(field => field?.slice().sort().join(",") ?? "").join("|");
 }
 
 export { sameDuration };
@@ -750,7 +1412,7 @@ const comparedModifiers = new Set([
   COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,
   DOSAGE_CONDITION_R5_URL, DOSAGE_DETAILS_R5_URL, DOSAGE_EXCLUDED_DATES_R5_URL, PARALLEL_COMPONENT_PHASE_ORIGIN_URL,
   ADMINISTRATION_OFFSET_EXTENSION_URL, ANCHORED_COURSE_DURATION_EXTENSION_URL,
-  CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, R6_SCOPED_SAFETY_MODIFIER_URL
+  CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, PROVISIONAL_TIMING_EXTENSION_URL, R6_SCOPED_SAFETY_MODIFIER_URL
 ]);
 
 
@@ -790,12 +1452,13 @@ function opaqueDifference(left: unknown, right: unknown, path: string, state: Co
 
 /** Retained clinical extensions stay at their owning field; no wire projection or JSON copy is needed. */
 function retainedMetadataDifference(left: unknown, right: unknown, path: string, state: ComparisonState,
-  fields?: ReadonlySet<string>, children?: ReadonlySet<string>): DosageDifference | undefined {
+  fields?: ReadonlySet<string>, children?: ReadonlySet<string>, conditionSource = false): DosageDifference | undefined {
   if (left === undefined && right === undefined) return undefined;
   if (Array.isArray(left) || Array.isArray(right)) {
     const a = Array.isArray(left) ? left : [], b = Array.isArray(right) ? right : [];
     for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      const difference = retainedMetadataDifference(a[i], b[i], comparisonPath(state, path, undefined, i), state);
+      const difference = retainedMetadataDifference(a[i], b[i], comparisonPath(state, path, undefined, i), state,
+        undefined, undefined, conditionSource);
       if (difference) return difference;
     }
     return undefined;
@@ -808,14 +1471,25 @@ function retainedMetadataDifference(left: unknown, right: unknown, path: string,
     if (key === "id") return state.policy.generatedIds === "preserve" && a[key] !== b[key]
       ? differenceAt(state, slot, a[key], b[key]) : undefined;
     if (key === "extension" || key === "modifierExtension") {
-      const unknown = (value: unknown) => (Array.isArray(value) ? value as FhirR6Extension[] : [])
-        .filter(entry => !clinicalExtensions.has(entry.url));
+      const unknown = (value: unknown) => {
+        let selectedLogic = false;
+        const retained: FhirR6Extension[] = [];
+        for (const entry of Array.isArray(value) ? value as FhirR6Extension[] : []) {
+          if (conditionSource && key === "extension" && entry.url === DOSAGE_CONDITION_R6_LOGIC_URL) {
+            const selected = !selectedLogic; selectedLogic = true;
+            if (selected && isModeledR6ConditionLogic(entry)) continue;
+          }
+          if (!clinicalExtensions.has(entry.url)) retained.push(entry);
+        }
+        return retained;
+      };
       return opaqueDifference(unknown(a[key]), unknown(b[key]), slot, state);
     }
     if (fields && !fields.has(key) && key.charAt(0) !== "_")
       return opaqueDifference(a[key], b[key], slot, state);
     if (a[key] && typeof a[key] === "object" || b[key] && typeof b[key] === "object")
-      return retainedMetadataDifference(a[key], b[key], slot, state);
+      return retainedMetadataDifference(a[key], b[key], slot, state, undefined, undefined,
+        fields === ADMINISTRATION_WIRE_FIELDS && key === "condition");
     return undefined;
   };
   for (const key of Object.keys(a)) { const difference = compare(key); if (difference) return difference; }
@@ -849,17 +1523,80 @@ function compareModifiers(
 }
 
 /** The native text fallback is a display value, not the identity of an unknown R6 condition choice. */
-function unmodeledConditions(a: CanonicalAdministration) {
-  const source = a.provenance?.retained?.condition ?? (a.provenance?.data as FhirR6Dosage | undefined)?.condition;
-  return (source ?? []).filter(condition => {
+function conditionSources(a: CanonicalAdministration) {
+  return a.provenance?.retained?.condition ?? (a.provenance?.data as FhirR6Dosage | undefined)?.condition;
+}
+
+function unmodeledConditions(source: ReturnType<typeof conditionSources>, other: typeof source,
+  sourceLocale: string, otherLocale: string, exactMode = false) {
+  let qualifiers: string[] | undefined;
+  const opaque = (source ?? []).filter((condition, index) => {
     const native = getDosageCondition({ condition: [condition] });
+    // The typed predicate owns its generated wording. Independent context
+    // on the enclosing R6 condition must agree before merging or comparing.
+    const text = condition.text?.trim() || getPrimitiveTranslation(condition._text, sourceLocale) ||
+      firstTranslationContent(condition._text);
+    const peer = other?.[index];
+    const peerText = peer?.text?.trim() || getPrimitiveTranslation(peer?._text, otherLocale) ||
+      firstTranslationContent(peer?._text);
+    if (native && text && text !== peerText &&
+        condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL) &&
+        !(peerText && (getPrimitiveTranslation(condition._text, otherLocale) === peerText ||
+          getPrimitiveTranslation(peer?._text, sourceLocale) === text)) &&
+        !conditionLogicCoversWording(native, text)) (qualifiers ??= [])[index] = text;
+    // A common display label in one language is not evidence for the
+    // other supplied clinical qualifiers. Check all unmatched labels in
+    // both directions; generated predicate wording needs no text pairing.
+    if (native && condition._text && !qualifiers?.[index] &&
+        condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL)) {
+      const extra = firstTranslationContent(condition._text, label =>
+        label !== text && label !== peerText &&
+        !firstTranslationContent(peer?._text, otherLabel => otherLabel === label) &&
+        !conditionLogicCoversWording(native, label));
+      if (extra) (qualifiers ??= [])[index] = extra;
+      else if (exactMode) {
+        const own = getPrimitiveTranslations(condition._text);
+        const otherMap = getPrimitiveTranslations(peer?._text);
+        if (own) for (const lang of Object.keys(own)) {
+          const val = own[lang]?.trim();
+          if (val && val !== otherMap?.[lang]?.trim() && !conditionLogicCoversWording(native, val)) {
+            (qualifiers ??= [])[index] = val;
+            break;
+          }
+        }
+      }
+    }
     const details = condition.details;
+    // Observation context can be attached to the concept even when the
+    // enclosing condition has no label and the logic owns the predicate.
+    if (native && details && !qualifiers?.[index] &&
+        condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL)) {
+      const wording = details.text?.trim();
+      const otherDetails = peer?.details;
+      const independent = (label: string) => label !== otherDetails?.text?.trim() &&
+        !firstTranslationContent(otherDetails?._text, otherLabel => otherLabel === label) &&
+        !conditionLogicCoversWording(native, label);
+      let extra = wording && independent(wording) ? wording : firstTranslationContent(details._text, independent);
+      if (!extra && exactMode && details._text) {
+        const own = getPrimitiveTranslations(details._text);
+        const otherMap = getPrimitiveTranslations(otherDetails?._text);
+        if (own) for (const lang of Object.keys(own)) {
+          const val = own[lang]?.trim();
+          if (val && val !== otherMap?.[lang]?.trim() && !conditionLogicCoversWording(native, val)) {
+            extra = val;
+            break;
+          }
+        }
+      }
+      if (extra) (qualifiers ??= [])[index] = extra;
+    }
     if (native?.kind === "text" || condition.modifierExtension?.length) return true;
     if (!details?.coding?.length) return false;
     return native?.kind !== "state" || details.coding.length !== 1 ||
       !equalStructuredValues(details.coding[0], native.finding) ||
       Object.keys(details).some(key => key !== "text" && key !== "coding");
   });
+  return { opaque, qualifiers };
 }
 
 /** Keep concurrency order from the primary. Different sites give a stable member identity across independently supplied wire order. */
@@ -912,19 +1649,22 @@ function sameBindings(
   for (const pair of pairs) {
     const a = pair.left, b = pair.right;
     const primary = a.phasePredecessors?.map(member => members.get(member));
-    if (!equalStructuredValues(primary, b.phasePredecessors))
+    // An absent and an empty list both describe a member without predecessors.
+    if (!equalStructuredValues(primary ?? [], b.phasePredecessors ?? []))
       return differenceAt(state, comparisonPath(state, pair.path, "phasePredecessors"), a.phasePredecessors, b.phasePredecessors);
-    const allowance = a.schedule?.recurrence?.sharedCount, otherAllowance = b.schedule?.recurrence?.sharedCount;
-    if (allowance && otherAllowance && !bindIdentity(allowances, reverseAllowances, allowance.groupId, otherAllowance.groupId))
-      return differenceAt(state, comparisonPath(state, pair.path, "schedule.recurrence.sharedCount"), allowance, otherAllowance);
-    if (!a.choice && !b.choice) continue;
-    const x = a.choice, y = b.choice;
-    if (!x || !y || !bindIdentity(groups, reverseGroups, x.groupId, y.groupId))
-      return differenceAt(state, comparisonPath(state, pair.path, "choice"), x, y);
-    let group = branches.get(x.groupId);
-    if (!group) branches.set(x.groupId, group = { forward: new Map(), reverse: new Set() });
-    if (!bindIdentity(group.forward, group.reverse, x.branchId, y.branchId))
-      return differenceAt(state, comparisonPath(state, pair.path, "choice"), x, y);
+    for (const key of ["schedule", "provisionalSchedule"] as const) {
+      const allowance = a[key]?.recurrence?.sharedCount, otherAllowance = b[key]?.recurrence?.sharedCount;
+      if (allowance && otherAllowance && !bindIdentity(allowances, reverseAllowances, allowance.groupId, otherAllowance.groupId))
+        return differenceAt(state, comparisonPath(state, pair.path, key + ".recurrence.sharedCount"), allowance, otherAllowance);
+    }
+    for (let x = a.choice, y = b.choice; x || y; x = x.nested, y = y.nested) {
+      if (!x || !y || !bindIdentity(groups, reverseGroups, x.groupId, y.groupId))
+        return differenceAt(state, comparisonPath(state, pair.path, "choice"), x, y);
+      let group = branches.get(x.groupId);
+      if (!group) branches.set(x.groupId, group = { forward: new Map(), reverse: new Set() });
+      if (!bindIdentity(group.forward, group.reverse, x.branchId, y.branchId))
+        return differenceAt(state, comparisonPath(state, pair.path, "choice"), x, y);
+    }
   }
   const tracks = before.trackCycles ?? [], other = after.trackCycles ?? [];
   const byMember = new Map(other.map(track => [track.members[0], track]));
@@ -998,7 +1738,9 @@ function canonicalCourseDifference(
       const conflict = administrationDifference(first, translated, memberPath, wording) ?? (state
         ? retainedMetadataDifference(first.provenance?.data, translated.provenance?.data, memberPath, state, ADMINISTRATION_WIRE_FIELDS)
         : compareModifiers(first.provenance?.data, translated.provenance?.data, memberPath) ??
-          compareModifiers(first.schedule?.provenance, translated.schedule?.provenance, comparisonPath(state, memberPath, "schedule")));
+          compareModifiers(first.schedule?.provenance, translated.schedule?.provenance, comparisonPath(state, memberPath, "schedule")) ??
+          compareModifiers(first.provisionalSchedule?.provenance, translated.provisionalSchedule?.provenance,
+            comparisonPath(state, memberPath, "provisionalSchedule")));
       if (conflict) {
         if (!state || conflict.reason === "different-meaning") return conflict;
         // Unpaired wording leaves this member uncertain, but cannot hide a
@@ -1006,15 +1748,29 @@ function canonicalCourseDifference(
         state.uncertainty = true;
         state.diagnostics?.push(conflict);
       }
-      const primaryConditions = unmodeledConditions(first), otherConditions = unmodeledConditions(translated);
-      if (state?.policy.unknownContent === "indeterminate" && (primaryConditions.length || otherConditions.length))
-        uncertain(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions, "unknown-content");
-      else if (state?.policy.unknownContent !== "ignore" && !equalStructuredValues(primaryConditions, otherConditions))
-        return differenceAt(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions);
+      const source = conditionSources(first), other = conditionSources(translated);
+      if (source?.length || other?.length) {
+        const exactMode = state?.policy.unknownContent === "exact";
+        const { opaque: primaryConditions, qualifiers } = unmodeledConditions(source, other,
+          wording.primaryLocale, wording.otherLocale, exactMode);
+        const { opaque: otherConditions, qualifiers: otherQualifiers } = unmodeledConditions(other, source,
+          wording.otherLocale, wording.primaryLocale, exactMode);
+        if ((qualifiers || otherQualifiers) && state?.policy.unknownContent !== "ignore") {
+          const slot = comparisonPath(state, memberPath, "condition.text");
+          if (state?.policy.unknownContent === "indeterminate")
+            uncertain(state, slot, qualifiers, otherQualifiers, "uncompared-modifier");
+          else return differenceAt(state, slot, qualifiers, otherQualifiers, state ? "different-meaning" : "unpaired-text");
+        }
+        if (state?.policy.unknownContent === "indeterminate" && (primaryConditions.length || otherConditions.length))
+          uncertain(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions, "unknown-content");
+        else if (state?.policy.unknownContent !== "ignore" && !equalStructuredValues(primaryConditions, otherConditions))
+          return differenceAt(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions);
+      }
       if (state && (first.contextIssue || translated.contextIssue))
         uncertain(state, memberPath, first, translated, "unknown-value");
-      hasTypedAdministration ||= Boolean(administrationHasAmountFacts(first) || first.schedule?.recurrence?.period !== undefined ||
-        first.schedule?.recurrence?.clocks?.length || first.schedule?.recurrence?.anchors?.length || first.schedule?.explicitEvents?.length ||
+      const timing = first.schedule ?? first.provisionalSchedule;
+      hasTypedAdministration ||= Boolean(administrationHasAmountFacts(first) || timing?.recurrence?.period !== undefined ||
+        timing?.recurrence?.clocks?.length || timing?.recurrence?.anchors?.length || timing?.explicitEvents?.length ||
         first.route?.coding?.length || first.method?.coding?.length || first.target?.coding?.length);
       pairs.push({ left: first, right: translated, path: memberPath });
     }
@@ -1070,7 +1826,8 @@ function structuralChildScope(scope: StructuralScope, key: string): StructuralSc
   if (scope === StructuralScope.Step && key === "component") return StructuralScope.Components;
   if (scope === StructuralScope.Course && key === "stages") return StructuralScope.Stages;
   if (scope === StructuralScope.Stage && key === "administrations") return StructuralScope.Administrations;
-  if (scope === StructuralScope.Administration && key === "schedule") return StructuralScope.Schedule;
+  if (scope === StructuralScope.Administration && (key === "schedule" || key === "provisionalSchedule"))
+    return StructuralScope.Schedule;
   if (scope === StructuralScope.Schedule && key === "recurrence") return StructuralScope.Recurrence;
   return StructuralScope.Other;
 }

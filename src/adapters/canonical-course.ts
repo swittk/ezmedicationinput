@@ -1,6 +1,7 @@
 import { getQuantityDurationUnit } from "../unit-lexicon";
+import { clonePrimitiveElement, firstTranslationContent, getPrimitiveTranslations, mergeTranslationPrimitiveElement } from "../fhir-translations";
 import { resolveCourseLanguage } from "../i18n";
-import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
+import { readRoundGraph, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
   bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
 import { projectR6ModifierWrapper, reconcileLiftedR5Safety, R5_EXPRESSION_SLOT_SOURCE_URL, getDosageSourceTextAgreement, sourceOwnership, isSourceAgreementMarker } from "../dosage-course";
@@ -47,7 +48,7 @@ import type {
   FhirR6Extension,
   FormatOptions,
 } from "../types";
-import { administrationHasAmountFacts, isPreviousPhaseAnchor } from "../canonical/course";
+import { administrationHasAmountFacts, primaryMeasuresActivity, primaryRoundLimits, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
 import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
@@ -91,7 +92,6 @@ import {
   DOSAGE_ALTERNATIVE_CHOICE_URL,
   DOSAGE_EXCLUDED_DATES_R5_URL,
   DOSAGE_EXCLUDED_WEEKDAYS_R5_URL,
-  getCourseContextIssue,
   PARALLEL_COMPONENT_PHASE_ORIGIN_URL,
   conditionToR6,
   setDosageExcludedDates,
@@ -107,6 +107,7 @@ import {
   getTimingClocks,
   getTimingEvents, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,
   projectTimingClocks,
+  createEmptyCanonicalClause,
   deserializeCanonicalContext,
   cycleDayConstraintExtension,
   infusionCarrierMaterialExtension, infusionCarrierMaterialFromFhir,
@@ -144,7 +145,7 @@ import {
   DOSAGE_DOSE_ALLOCATION_EXTENSION_URL,
   buildConditionAllocationUnresolvedExtension, conditionAllocationTargetFromExtension,
   ANCHORED_COURSE_DURATION_EXTENSION_URL,
-  CYCLE_DAY_ELIGIBILITY_EXTENSION_URL,
+  CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, PROVISIONAL_TIMING_EXTENSION_URL, isolateProvisionalTiming, readProvisionalTiming,
 } from "../fhir";
 import {
   getQuantityComparator,
@@ -157,7 +158,7 @@ import {
 } from "../fhir-quantity-operator";
 import { equalStructuredValues } from "../stable-structure";
 import { clauseForAdministration } from "../canonical/compile";
-import { getStandardDoseUnitCoding, getDoseQuantityUnit } from "../maps";
+import { getStandardDoseUnitCoding, getDoseQuantityUnit, genericTreatmentStartDisplay, TREATMENT_START_SYSTEM } from "../maps";
 import { getMedicationInstructionAction } from "../instruction-action-terminology";
 import { AdviceArgumentRole, AdvicePolarity, type AdviceFrame } from "../types";
 import type { FhirProjectionOptions } from "../fhir";
@@ -212,7 +213,6 @@ function projectSourceMaxima(output: Record<string, unknown>, target: "r5" | "r6
   return maxima;
 }
 
-const TREATMENT_START_SYSTEM = "http://hl7.org/fhir/evidence-variable-event";
 const record = (value: object): Record<string, unknown> => value as Record<string, unknown>;
 
 /** Ordinary numeric quantities are reused; only an EMA-qualified quantity
@@ -392,7 +392,7 @@ function timingPrimitiveValues<T>(source: Array<T | null> | undefined): T[] | un
 }
 function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): CanonicalTiming | undefined {
   if (!t) return undefined;
-  const out: CanonicalTiming = { code: t.code, explicitEvents: getTimingEvents(t), provenance: record(t) };
+  const out: CanonicalTiming = { code: t.code, explicitEvents: t.event ? getTimingEvents(t) : undefined, provenance: record(t) };
   const core = t.repeat as FhirR6Timing["repeat"];
   // Carrier facts do not depend on eligibility for R6 core wire promotion.
   // A complete timing code may supply these offsets without a repeat object.
@@ -419,11 +419,11 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
           ? annotations.occurrenceDurationUnit : r.durationUnit as FhirPeriodUnit | undefined,
       occurrenceDurationComparator: r.duration === undefined ? annotations?.occurrenceDurationComparator : undefined,
       courseLength: r5 ? measureFromR5(r.boundsDuration as FhirQuantity) : measureFromWire(r.boundsDuration),
-      courseLengthRange: rangeFromFhir(r.boundsRange),
+      courseLengthRange: r.boundsRange ? rangeFromFhir(r.boundsRange) : undefined,
       calendarWindow: r.boundsPeriod,
       clocks: r.timeOfDay !== undefined ? getTimingClocks(r) : annotations?.clocks,
-      anchors: timingPrimitiveValues(r.when) as EventTiming[] | undefined,
-      dayOfWeek: timingPrimitiveValues(r.dayOfWeek) as FhirDayOfWeek[] | undefined,
+      anchors: r.when ? timingPrimitiveValues(r.when) as EventTiming[] : undefined,
+      dayOfWeek: r.dayOfWeek ? timingPrimitiveValues(r.dayOfWeek) as FhirDayOfWeek[] : undefined,
       offset: annotations?.offset ?? r.offset,
       offsetMin: annotations?.offsetMin,
       offsetMax: annotations?.offsetMax,
@@ -480,17 +480,36 @@ export function boundaryFromR6(b: FhirR6RelativeTime | undefined): CanonicalBoun
     : b.contextCode
     ? "coded-event"
     : "unresolved";
-  return {
-    anchor,
-    ...(b.contextReference ? { contextReference: b.contextReference } : {}),
-    ...(b.contextDefinition ? { contextDefinition: b.contextDefinition } : {}),
-    ...(b.contextPath ? { contextPath: b.contextPath } : {}),
-    ...(b.contextCode && !recognized ? { contextCode: b.contextCode } : {}),
-    description: b.text,
-    displacement: measureFromWire(b.offsetDuration),
-    displacementRange: rangeFromFhir(b.offsetRange),
-    provenance: record(b),
-  };
+  // An executable anchor identifies the position. A supplied concept
+  // label can still qualify which treatment or phase occurs there.
+  const i18n = getPrimitiveTranslations(b.contextCode?._text);
+  // Another code identifies a particular start even without a display.
+  const namedAnchor = recognized && b.contextCode?.coding?.some(coding =>
+    getPrimitiveTranslations(coding._display) || (coding.display?.trim()
+      ? !genericTreatmentStartDisplay(coding)
+      : coding.code?.trim() && coding.system !== TREATMENT_START_SYSTEM &&
+        coding.system !== COURSE_PHASE_EVENT_SYSTEM));
+  let contextCode: CanonicalBoundary["contextCode"] = !recognized || b.contextCode?.text?.trim() || i18n || namedAnchor
+    ? b.contextCode : undefined;
+  if (contextCode) {
+    if (i18n) {
+      // Retain supplied translation elements beside their selected labels, including
+      // primitive types and annotations on ordinary no-edit conversion.
+      const { _text, ...concept } = b.contextCode!;
+      const metadata = clonePrimitiveElement(_text);
+      contextCode = { ...concept, ...(metadata ? { _text: metadata } : {}), i18n };
+    }
+  }
+  const output: CanonicalBoundary = { anchor };
+  if (b.contextReference) output.contextReference = b.contextReference;
+  if (b.contextDefinition) output.contextDefinition = b.contextDefinition;
+  if (b.contextPath) output.contextPath = b.contextPath;
+  if (contextCode) output.contextCode = contextCode;
+  output.description = b.text;
+  output.displacement = measureFromWire(b.offsetDuration);
+  output.displacementRange = rangeFromFhir(b.offsetRange);
+  output.provenance = record(b);
+  return output;
 }
 /** Member quantity limits have their own typed owner. Any other safety
  * content retains the existing unevaluated-policy qualification. */
@@ -529,18 +548,14 @@ export function safetyFromWire(
 ): CanonicalSafety | undefined {
   if (!safety) return undefined;
   if (!includeLimits && onlyOwnedMemberQuantityLimits(safety)) return { maximaDeclared: true };
-  return {
-    ...(safety.ifExceeded !== undefined ? { ifExceeded: safety.ifExceeded } : {}),
-    ...(includeLimits && safety.doseLimit
-      ? {
-          limits: safety.doseLimit.map(doseLimitFromWire),
-        }
-      : {}),
-    ...(safety.ifExceeded ||
-    safety.doseLimit?.some((limit) => limit.valueInteger !== undefined || limit.valueExpression !== undefined)
-      ? { requiresReview: true }
-      : {}),
-  };
+  const output: CanonicalSafety = {};
+  if (safety.ifExceeded !== undefined) output.ifExceeded = safety.ifExceeded;
+  if (includeLimits && safety.doseLimit)
+    output.limits = safety.doseLimit.map(doseLimitFromWire);
+  if (safety.ifExceeded ||
+      safety.doseLimit?.some((limit) => limit.valueInteger !== undefined || limit.valueExpression !== undefined))
+    output.requiresReview = true;
+  return output;
 }
 
 /** Wire safety output owns coding/retained external metadata; clinical facts
@@ -625,11 +640,11 @@ export function amountFromWire(
 ): CanonicalAmount {
   return {
     quantity: r5 ? measureFromR5(a.doseQuantity as FhirQuantity) : measureFromWire(a.doseQuantity),
-    range: rangeFromWire(a.doseRange, r5),
+    range: a.doseRange ? rangeFromWire(a.doseRange, r5) : undefined,
     expression: a.doseExpression,
     rate: r5 ? measureFromR5(a.rateQuantity as FhirQuantity) : measureFromWire(a.rateQuantity),
-    rateRange: rangeFromWire(a.rateRange, r5),
-    rateRatio: ratio(a.rateRatio, r5),
+    rateRange: a.rateRange ? rangeFromWire(a.rateRange, r5) : undefined,
+    rateRatio: a.rateRatio ? ratio(a.rateRatio, r5) : undefined,
     rateExpression: a.rateExpression,
     role: a.type,
     provenance: record(a),
@@ -665,19 +680,24 @@ function savedR5DoseOwner(
   const matches = dosageMatchesSavedProjection(restored);
   return matches === true ? owner : undefined;
 }
-function baseAdministration(
+// Modifier extensions own phase, predicate and allocation metadata. Decode
+// them only when present and share the empty classification across rows.
+function phaseOnsetReference(value: string | undefined): CanonicalAdministration["onsetReference"] {
+  return value === "previous-phase-end" || value === "previous-phase-next-day" || value === "treatment-day-start"
+    ? value : undefined;
+}
+
+function administrationModifiers(
   raw: FhirDosage | FhirR6Dosage | EzDosage,
-  format: "r5" | "r6",
-  sourceContext = false
-): CanonicalAdministration {
-  const input = raw as EzDosage;
-  const target = format === "r6" ? (raw as FhirR6Dosage).site?.concept : input.site;
+  format: "r5" | "r6"
+) {
   let phaseOrigin: CanonicalMeasure | undefined,
     phaseStart: CanonicalBoundary | undefined,
     phaseEnd: CanonicalBoundary | undefined,
     phaseOriginIssue = false,
     seenOrigin = false;
   let sourceMember: number | undefined, phasePredecessors: number[] | undefined;
+  let onsetReference: CanonicalAdministration["onsetReference"], onsetDays: number | undefined;
   let missingContexts: string[] | undefined,
     contextIssue: CanonicalAdministration["contextIssue"];
   let anchored: FhirR6Extension | undefined,
@@ -688,9 +708,11 @@ function baseAdministration(
     delayMarker: FhirR6Extension | undefined;
   let conditionTarget: CanonicalAdministration["conditionTarget"];
   let doseAllocation: CanonicalAdministration["doseAllocation"];
+  let provisionalTiming = false;
   // Classify modifiers once. Specialized codecs see only their own retained
   // field rather than repeatedly traversing the whole imported marker list.
-  for (const e of raw.modifierExtension ?? [])
+  if (raw.modifierExtension) for (let index = 0; index < raw.modifierExtension.length; index++) {
+    const e = raw.modifierExtension[index];
     switch (e.url) {
       case DOSAGE_DETAILS_R5_URL:
         // R6 carries unresolved row context as an active modifier. Normalize
@@ -727,6 +749,12 @@ function baseAdministration(
           const fields = decodeR6SourceMetadata(e, "step");
           phaseStart = boundaryFromR6(fields?.start as FhirR6RelativeTime | undefined);
           phaseEnd = boundaryFromR6(fields?.end as FhirR6RelativeTime | undefined);
+          if (phaseStart?.anchor === "coded-event" || phaseStart?.anchor === "unresolved") {
+            for (const child of e.extension ?? []) {
+              if (child.url === "onsetReference") onsetReference = phaseOnsetReference(child.valueCode) ?? onsetReference;
+              if (child.url === "onsetDays" && child.valueDecimal !== undefined) onsetDays = child.valueDecimal;
+            }
+          }
           if (!phaseOrigin && !phaseStart && !phaseEnd && sourceMember === undefined) phaseOriginIssue = true;
         }
         break;
@@ -742,6 +770,9 @@ function baseAdministration(
       case DOSAGE_EXCLUDED_DATES_R5_URL:
         if (!datesMarker) datesMarker = e;
         break;
+      case PROVISIONAL_TIMING_EXTENSION_URL:
+        if (e.valueBoolean === true) provisionalTiming = true;
+        break;
       case CYCLE_DAY_ELIGIBILITY_EXTENSION_URL:
         if (!cycleMarker) cycleMarker = e;
         break;
@@ -755,50 +786,57 @@ function baseAdministration(
         if (!delayMarker) delayMarker = e;
         break;
     }
-  const conditionInput = predicateMarker
-    ? { modifierExtension: [predicateMarker], condition: input.condition }
-    : input.condition?.length
-    ? { condition: input.condition }
-    : undefined;
-  const choice = choiceMarker ? getDosageAlternativeChoice({ modifierExtension: [choiceMarker] }) : undefined;
-  let weekdaysMarker: FhirR6Extension | undefined;
-  let sourceFields: ReturnType<typeof sourceOwnership>;
-  let hasCarrierMaterial = false, hasInstructionGraph = false;
-  let carrierVolume: CanonicalMeasure | undefined;
-  for (const e of raw.extension ?? []) {
-    if (e.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL && !weekdaysMarker) weekdaysMarker = e;
-    else if (e.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL && sourceFields === undefined)
-      sourceFields = sourceOwnership(e);
-    else if (e.url === INFUSION_CARRIER_MATERIAL_EXTENSION_URL) hasCarrierMaterial = true;
-    else if (e.url === INFUSION_CARRIER_VOLUME_EXTENSION_URL)
-      carrierVolume = format === "r5" ? measureFromR5(e.valueQuantity) : measureFromWire(e.valueQuantity);
-    else if (e.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) hasInstructionGraph = true;
   }
-  const amounts: CanonicalAmount[] | undefined = raw.doseAndRate ? [] : undefined;
-  for (const value of raw.doseAndRate ?? [])
-    amounts!.push(amountFromWire(value as NonNullable<FhirR6Dosage["doseAndRate"]>[number], format === "r5"));
-  let sourceTextVerified = format === "r6" ? false : getDosageSourceTextAgreement(raw);
-  const carrier = raw.doseAndRate?.[0]?.rateRatio && (sourceContext || format === "r5" && hasCarrierMaterial)
-    ? clinicalCarrierQuantityFromFhir(raw as FhirDosage) : undefined;
-  if (format === "r5" && (sourceContext || hasInstructionGraph || sourceFields?.clocks || carrier?.carrierMaterial) &&
-      sourceTextVerified !== false && raw.extension?.length) {
-    const matches = dosageMatchesSavedProjection(input);
-    if (matches === false) {
-      const originalText = getDosageSourceTextFingerprint(raw);
-      // A cached clinical mismatch invalidates old graph wording, while an
-      // explicitly replaced external text still owns its current display.
-      if (raw.text === undefined || originalText === undefined || originalText === dosageTextFingerprint(input))
-        sourceTextVerified = false;
-    } else if (matches === undefined && sourceTextVerified === undefined &&
-        (hasInstructionGraph || carrier?.carrierMaterial) && !getFreshDoseSource(input)) {
-      // A saved graph or carrier without positive source agreement cannot
-      // certify its old wording. Keep it as provenance while live facts render.
-      sourceTextVerified = false;
+  return {
+    phaseOrigin, phaseStart, phaseEnd, phaseOriginIssue, sourceMember, phasePredecessors,
+    onsetReference, onsetDays, missingContexts, contextIssue, anchored, choiceMarker, predicateMarker,
+    datesMarker, cycleMarker, delayMarker, conditionTarget, doseAllocation, provisionalTiming
+  };
+}
+
+const NO_ADMINISTRATION_MODIFIERS: Partial<ReturnType<typeof administrationModifiers>> = { phaseOriginIssue: false };
+
+function applyR5DoseLimits(output: CanonicalAdministration, input: EzDosage): void {
+  let limits: CanonicalDoseLimit[] | undefined, sourceMaxima: FhirExtension[] | undefined;
+  for (let index = 0; index < (input.maxDosePerPeriod?.length ?? 0); index++) {
+    const maximum = input.maxDosePerPeriod![index];
+    if (maximum.numerator === undefined || maximum.denominator === undefined) {
+      const marker = retainField(R5_SOURCE_ONLY_MAXIMUM_URL, maximum);
+      marker.extension!.push({ url: "r5Position", valueInteger: index });
+      (sourceMaxima ??= []).push(marker);
+      continue;
     }
+    // Retained R5 safety replaces these limits; keep only source-only markers here.
+    if (input.safety) continue;
+    (limits ??= []).push({
+      scope: "period",
+      amount: measureFromR5(maximum.numerator),
+      period: measureFromR5(maximum.denominator),
+      provenance: maximum,
+    });
   }
-  const duration = anchored ? getAnchoredCourseDuration(raw) : undefined;
-  const memberLength = anchored?.extension?.some(child => child.url === "courseLength");
-  let schedule = timing(raw.timing, format === "r5");
+  if (sourceMaxima) output.provenance!.data = {
+    ...input, extension: [...(input.extension ?? []), ...sourceMaxima],
+  };
+  if (!input.safety && input.maxDosePerAdministration)
+    (limits ??= []).push({
+      scope: "administration",
+      amount: measureFromR5(input.maxDosePerAdministration),
+    });
+  if (!input.safety && input.maxDosePerLifetime)
+    (limits ??= []).push({ scope: "lifetime", amount: measureFromR5(input.maxDosePerLifetime) });
+  if (limits) output.limits = limits;
+}
+
+/** Reconcile an independently anchored course length or a carrier rate
+ * with the explicit timing. Honor explicit timing when inferring duration from a rate. */
+function applyDurationEvidence(
+  raw: FhirDosage | FhirR6Dosage | EzDosage,
+  schedule: CanonicalTiming | undefined,
+  duration: ReturnType<typeof getAnchoredCourseDuration>,
+  memberLength: boolean | undefined,
+  carrier: ReturnType<typeof clinicalCarrierQuantityFromFhir>
+): CanonicalTiming | undefined {
   if (memberLength && duration) {
     schedule ??= {};
     const recurrence = schedule.recurrence ??= {};
@@ -823,6 +861,74 @@ function baseAdministration(
   }
   if (duration?.valueRange && raw.timing?.repeat?.boundsRange && schedule?.recurrence)
     schedule.recurrence.courseLengthRange = rangeFromFhir(duration.valueRange);
+  return schedule;
+}
+
+function baseAdministration(
+  raw: FhirDosage | FhirR6Dosage | EzDosage,
+  format: "r5" | "r6",
+  sourceContext = false
+): CanonicalAdministration {
+  // Saved agreement fingerprints the submitted row, before timing expansion.
+  const submitted = raw as EzDosage;
+  raw = readProvisionalTiming(raw);
+  const input = raw as EzDosage;
+  const target = format === "r6" ? (raw as FhirR6Dosage).site?.concept : input.site;
+  const {
+    phaseOrigin, phaseStart, phaseEnd, phaseOriginIssue, sourceMember, phasePredecessors,
+    onsetReference, onsetDays, missingContexts, contextIssue, anchored, choiceMarker, predicateMarker,
+    datesMarker, cycleMarker, delayMarker, conditionTarget, doseAllocation, provisionalTiming
+  } = raw.modifierExtension?.length ? administrationModifiers(raw, format) : NO_ADMINISTRATION_MODIFIERS;
+  const conditionInput = predicateMarker
+    ? { modifierExtension: [predicateMarker], condition: input.condition }
+    : input.condition?.length
+    ? { condition: input.condition }
+    : undefined;
+  const choice = choiceMarker ? getDosageAlternativeChoice({ modifierExtension: [choiceMarker] }) : undefined;
+  let weekdaysMarker: FhirR6Extension | undefined;
+  let sourceFields: ReturnType<typeof sourceOwnership>;
+  let hasCarrierMaterial = false;
+  let graphSource: FhirR6Extension | FhirExtension | undefined;
+  let carrierVolume: CanonicalMeasure | undefined;
+  if (raw.extension) for (let index = 0; index < raw.extension.length; index++) {
+    const e = raw.extension[index];
+    if (e.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL && !weekdaysMarker) weekdaysMarker = e;
+    else if (e.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL && sourceFields === undefined)
+      sourceFields = sourceOwnership(e);
+    else if (e.url === INFUSION_CARRIER_MATERIAL_EXTENSION_URL) hasCarrierMaterial = true;
+    else if (e.url === INFUSION_CARRIER_VOLUME_EXTENSION_URL)
+      carrierVolume = format === "r5" ? measureFromR5(e.valueQuantity) : measureFromWire(e.valueQuantity);
+    else if (e.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) graphSource ??= e;
+  }
+  const amounts: CanonicalAmount[] | undefined = raw.doseAndRate ? [] : undefined;
+  if (raw.doseAndRate) for (let index = 0; index < raw.doseAndRate.length; index++) {
+    const value = raw.doseAndRate[index];
+    amounts!.push(amountFromWire(value as NonNullable<FhirR6Dosage["doseAndRate"]>[number], format === "r5"));
+  }
+  let sourceTextVerified = format === "r6" ? false : getDosageSourceTextAgreement(raw);
+  const carrier = raw.doseAndRate?.[0]?.rateRatio && (sourceContext || format === "r5" && hasCarrierMaterial)
+    ? clinicalCarrierQuantityFromFhir(raw as FhirDosage) : undefined;
+  if (format === "r5" && (sourceContext || graphSource || sourceFields?.clocks || carrier?.carrierMaterial) &&
+      sourceTextVerified !== false && raw.extension?.length) {
+    const matches = dosageMatchesSavedProjection(submitted);
+    if (matches === false) {
+      const originalText = getDosageSourceTextFingerprint(raw);
+      // A cached clinical mismatch invalidates old graph wording, while an
+      // explicitly replaced external text still owns its current display.
+      if (raw.text === undefined || originalText === undefined || originalText === dosageTextFingerprint(submitted))
+        sourceTextVerified = false;
+    } else if (matches === undefined && sourceTextVerified === undefined &&
+        (graphSource || carrier?.carrierMaterial) && !getFreshDoseSource(input)) {
+      // A saved graph or carrier without positive source agreement cannot
+      // certify its old wording. Keep it as provenance while live facts render.
+      sourceTextVerified = false;
+    }
+  }
+  const duration = anchored ? getAnchoredCourseDuration(raw) : undefined;
+  const memberLength = anchored?.extension?.some(child => child.url === "courseLength");
+  let schedule = timing(raw.timing, format === "r5");
+  if (duration || raw.doseAndRate?.[0]?.rateRatio?.denominator)
+    schedule = applyDurationEvidence(raw, schedule, duration, memberLength, carrier);
   const asNeeded = raw.asNeeded ?? (format === "r5"
     ? (raw as FhirDosage & { asNeededBoolean?: boolean }).asNeededBoolean : undefined);
   const output: CanonicalAdministration = {
@@ -832,7 +938,7 @@ function baseAdministration(
     stageOrdinal: format === "r5" ? input.sequence : undefined,
     asNeeded: asNeeded ?? (raw.asNeededFor?.length ? true : undefined),
     target,
-    targetCount: getBodySiteAdministrationTargetCount(target),
+    targetCount: target ? getBodySiteAdministrationTargetCount(target) : undefined,
     siteReference: format === "r6" ? (raw as FhirR6Dosage).site?.reference : input.siteReference,
     route: raw.route,
     method: raw.method,
@@ -845,7 +951,8 @@ function baseAdministration(
       input.excludedDates ??
       (datesMarker ? getDosageExcludedDates({ modifierExtension: [datesMarker] }) : undefined),
     excludedWeekdays: weekdaysMarker ? getDosageExcludedWeekdays({ extension: [weekdaysMarker] }) : undefined,
-    safety: safetyFromWire(input.safety),
+    // R5 safety is assigned after reconciliation in administrationFromR5.
+    safety: format === "r6" && input.safety ? safetyFromWire(input.safety) : undefined,
     choice,
     choiceIssue: !choice && Boolean(choiceMarker),
     phaseOrigin,
@@ -861,6 +968,10 @@ function baseAdministration(
     cycleDays: cycleMarker ? getCycleDayConstraint({ modifierExtension: [cycleMarker] }) : undefined,
     provenance: { format, data: record(raw) },
   };
+  if (provisionalTiming && (schedule || output.delayMinutes !== undefined || output.cycleDays)) {
+    output.provisionalSchedule = schedule ?? {};
+    delete output.schedule;
+  }
   if (doseAllocation !== undefined || (output.targetCount ?? 1) > 1)
     output.doseAllocation = doseAllocation ?? "total";
   if (conditionTarget) {
@@ -876,11 +987,13 @@ function baseAdministration(
   if (sourceFields?.clocks !== undefined) output.provenance!.sourceHasStructuredClocks = sourceFields.clocks;
   if (sourceFields?.events !== undefined) output.provenance!.sourceHasStructuredEvents = sourceFields.events;
   if (sourceFields?.site !== undefined) output.provenance!.sourceHasStructuredSite = sourceFields.site;
-  const siteSpatialRelation = (format === "r6"
-    ? parseBodySiteSpatialRelationExtension((raw as FhirR6Dosage).site) : undefined) ??
-    parseBodySiteSpatialRelationExtension(target);
+  const site = format === "r6" ? (raw as FhirR6Dosage).site : undefined;
+  const siteSpatialRelation = (site?.extension?.length ? parseBodySiteSpatialRelationExtension(site) : undefined) ??
+    (target?.extension?.length ? parseBodySiteSpatialRelationExtension(target) : undefined);
   if (siteSpatialRelation) output.siteSpatialRelation = siteSpatialRelation;
-  if (dosageHasAgreedSourceText(raw)) output.provenance!.sourceTextAgreed = true;
+  if (raw.extension?.length && dosageHasAgreedSourceText(raw)) output.provenance!.sourceTextAgreed = true;
+  if (onsetReference !== undefined) output.onsetReference = onsetReference;
+  if (onsetDays !== undefined) output.onsetDays = onsetDays;
   if (phasePredecessors !== undefined) {
     output.sourceMember = sourceMember;
     output.phasePredecessors = phasePredecessors;
@@ -890,35 +1003,8 @@ function baseAdministration(
     output.contextIssue = contextIssue;
   }
   if (sourceTextVerified !== undefined) output.provenance!.sourceTextVerified = sourceTextVerified;
-  if (format === "r5") {
-    let limits: CanonicalDoseLimit[] | undefined, sourceMaxima: FhirExtension[] | undefined;
-    for (let index = 0; index < (input.maxDosePerPeriod?.length ?? 0); index++) {
-      const maximum = input.maxDosePerPeriod![index];
-      if (maximum.numerator === undefined || maximum.denominator === undefined) {
-        const marker = retainField(R5_SOURCE_ONLY_MAXIMUM_URL, maximum);
-        marker.extension!.push({ url: "r5Position", valueInteger: index });
-        (sourceMaxima ??= []).push(marker);
-        continue;
-      }
-      (limits ??= []).push({
-        scope: "period",
-        amount: measureFromR5(maximum.numerator),
-        period: measureFromR5(maximum.denominator),
-        provenance: maximum,
-      });
-    }
-    if (sourceMaxima) output.provenance!.data = {
-      ...raw, extension: [...(raw.extension ?? []), ...sourceMaxima],
-    };
-    if (input.maxDosePerAdministration)
-      (limits ??= []).push({
-        scope: "administration",
-        amount: measureFromR5(input.maxDosePerAdministration),
-      });
-    if (input.maxDosePerLifetime)
-      (limits ??= []).push({ scope: "lifetime", amount: measureFromR5(input.maxDosePerLifetime) });
-    if (limits) output.limits = limits;
-  }
+  if (format === "r5" && (input.maxDosePerPeriod?.length ||
+      input.maxDosePerAdministration || input.maxDosePerLifetime)) applyR5DoseLimits(output, input);
   if (sourceContext) {
     output.syntax = deserializeCanonicalContext({
       text: raw.text,
@@ -930,11 +1016,19 @@ function baseAdministration(
       asNeededFor: raw.asNeededFor,
       additionalInstruction: raw.additionalInstruction,
       patientInstruction: raw.patientInstruction,
-      ...(raw._patientInstruction ? { _patientInstruction: raw._patientInstruction } : {}),
+      _patientInstruction: raw._patientInstruction,
     });
     // The existing typed carrier feature supplies only its current material
     // label to presentation; native amounts still own every dose/rate value.
     if (carrier?.carrierMaterial) output.syntax.clinicalQuantity = carrier;
+  } else if (graphSource && raw.timing) {
+    // Execution needs a timed primary action. Importing presentation
+    // context here would also regenerate independent advice on projection.
+    const rounds = readRoundGraph(graphSource);
+    if (rounds && (primaryRoundLimits(rounds) || primaryMeasuresActivity(rounds))) {
+      output.syntax = createEmptyCanonicalClause(raw.text ?? "");
+      output.syntax.instructionGraph = rounds;
+    }
   }
   const graph = output.syntax?.instructionGraph;
   if (format === "r5" && sourceTextVerified === false && !amounts?.length && graph && !graph.primaryAdministrationSpan) {
@@ -1003,8 +1097,9 @@ export function administrationFromR5(
 }
 export function courseFromR6(raw: FhirR6DosageInstructionInput, sourceContext = false): CanonicalCourse {
   const stages: CanonicalStage[] = [];
-  const retainedSafety = retainedSingleStepSafety(raw);
-  const steps = editableCourseSteps(raw);
+  const retainedSafety = raw.extension?.length ? retainedSingleStepSafety(raw) : undefined;
+  const steps = raw.extension?.length ? editableCourseSteps(raw) : raw.step ?? [];
+  let contextIssue: CanonicalCourse["contextIssue"];
   let sourceStepIndex = 0;
   for (const step of steps) {
     let safetyOwner = false;
@@ -1020,27 +1115,34 @@ export function courseFromR6(raw: FhirR6DosageInstructionInput, sourceContext = 
     }
     const stepSafety = step.safety ?? (safetyOwner ? retainedSafety!.step : undefined);
     const administrations: CanonicalAdministration[] = [];
-    for (const component of step.component)
-      administrations.push(administrationFromR6(component, sourceContext));
+    for (const component of step.component) {
+      const member = administrationFromR6(component, sourceContext);
+      administrations.push(member);
+      // Each active component already decoded its own missing-context markers.
+      // Restored drafts have no components. A conflict outranks any missing input.
+      if (member.contextIssue === "conflicting-course-phase" || !contextIssue)
+        contextIssue = member.contextIssue;
+    }
     stages.push(stageFromFields(safetyOwner && !step.safety ? { ...step, safety: stepSafety } : step,
       administrations));
   }
-  const cycleCount = getCourseCycleCount(raw);
+  const hasModifiers = raw.modifierExtension?.length;
+  const cycleCount = hasModifiers ? getCourseCycleCount(raw) : undefined;
   const course: CanonicalCourse = {
     kind: "course",
     stages,
     instruction: raw.renderedInstruction,
     cycleInterval: measureFromWire(raw.repeatCycle),
     cycleCount: cycleCount ?? undefined,
-    trackCycles: getCourseTrackCycles(raw),
-    safety: safetyFromWire(retainedSafety ? retainedSafety.course : raw.safety, true),
-    contextIssue: raw.step ? getCourseContextIssue(raw as FhirR6DosageInstruction) : undefined,
+    trackCycles: hasModifiers ? getCourseTrackCycles(raw) : undefined,
+    safety: retainedSafety || raw.safety ? safetyFromWire(retainedSafety ? retainedSafety.course : raw.safety, true) : undefined,
+    contextIssue,
     provenance: { format: "r6", data: record(retainedSafety
       ? { ...raw, safety: retainedSafety.course } : raw) },
   };
   if (cycleCount === null) course.cycleCountUnresolved = true;
   if (stages.length) course.provenance!.sourceTextVerified = false;
-  if (raw.renderedInstruction !== undefined &&
+  if (raw.renderedInstruction !== undefined && raw.extension?.length &&
       dosageHasAgreedSourceText({ text: raw.renderedInstruction, extension: raw.extension }))
     course.provenance!.sourceTextAgreed = true;
   // No defensive copy. Re-reading an externally changed FHIR input should
@@ -1076,7 +1178,7 @@ function requireExactAdministrationOffset(
   if (typeof a.delayMinutes === "number" || !a.provenance || a.provenance.format === "syntax") return a;
   // The engine owns missing/unknown group choices. Only an explicitly
   // selected member can require its qualified offset to be executable.
-  if (a.choice && alternativeChoices?.[a.choice.groupId] !== a.choice.branchId) return a;
+  if (!canonicalChoiceSelected(a.choice, alternativeChoices)) return a;
   const source = a.provenance.data as Partial<FhirR6Dosage>;
   const retained = a.provenance.retained;
   const modifiers = retained && "modifierExtension" in retained ? retained.modifierExtension : source.modifierExtension;
@@ -1144,6 +1246,23 @@ function assign(target: Record<string, unknown>, name: string, value: unknown): 
   if (value === undefined) delete target[name];
   else target[name] = value;
 }
+function boundaryConceptForWire(label: CanonicalBoundary["contextCode"]): FhirR6RelativeTime["contextCode"] {
+  if (!label || !("i18n" in label)) return label;
+  const { i18n, ...concept } = label;
+  const wire: FhirR6RelativeTime["contextCode"] = concept;
+  return { ...concept,
+    _text: quantityPrimitiveForWire(
+      mergeTranslationPrimitiveElement(clonePrimitiveElement(wire._text), i18n), "r6") };
+}
+
+function anchoredBoundaryConcept(
+  label: CanonicalBoundary["contextCode"], anchor: { system: string; code: string; display?: string }
+): FhirR6RelativeTime["contextCode"] {
+  const concept = boundaryConceptForWire(label);
+  return concept?.coding?.some(coding => coding.system === anchor.system && coding.code === anchor.code)
+    ? concept : { ...concept, coding: [...(concept?.coding ?? []), anchor] };
+}
+
 export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6RelativeTime | undefined {
   if (!b) return undefined;
   const output = { ...b.provenance };
@@ -1154,13 +1273,10 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
     delete output.contextPath;
     delete output.contextCode;
     if (b.anchor === "treatment-start")
-      output.contextCode = {
-        coding: [{ system: TREATMENT_START_SYSTEM, code: "treatment-start", display: "Start of Treatment" }],
-      };
+      output.contextCode = anchoredBoundaryConcept(b.contextCode,
+        { system: TREATMENT_START_SYSTEM, code: "treatment-start", display: "Start of Treatment" });
     else if (isPreviousPhaseAnchor(b.anchor) || b.anchor === "treatment-day-start")
-      output.contextCode = {
-        coding: [{ system: COURSE_PHASE_EVENT_SYSTEM, code: b.anchor }],
-      };
+      output.contextCode = anchoredBoundaryConcept(b.contextCode, { system: COURSE_PHASE_EVENT_SYSTEM, code: b.anchor });
   }
   // Understood external anchor types stay typed, including in native edits.
   // These are preserved but not considered executable without an event/source resolver.
@@ -1170,7 +1286,7 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
     assign(output, "contextPath",
       b.anchor === "path" || b.anchor === "resource-reference" || b.anchor === "definition"
         ? b.contextPath : undefined);
-    assign(output, "contextCode", b.contextCode);
+    assign(output, "contextCode", boundaryConceptForWire(b.contextCode));
   }
   assign(output, "text", b.description);
   assign(output, "offsetDuration", quantityForR6(b.displacement));
@@ -1309,7 +1425,8 @@ function replaceOwnedAnnotations(
 ): FhirR6Extension[] | undefined {
   if (!changed.size) return before as FhirR6Extension[] | undefined;
   const next: FhirR6Extension[] = [];
-  for (const item of before ?? []) if (!changed.has(item.url)) next.push(item);
+  for (const item of before ?? []) if (!changed.has(item.url))
+    next.push(item);
   for (const item of generated ?? []) if (changed.has(item.url)) next.push(item);
   return next.length ? next : undefined;
 }
@@ -1322,7 +1439,7 @@ function updateNativeTimingAnnotations(
   // Native compositions own their typed annotations without an imported source.
   const nativeOwnsAnnotations = !a.provenance || a.provenance.format === "r6";
   const raw = (a.provenance?.data ?? {}) as FhirR6Dosage;
-  const live = a.schedule?.recurrence;
+  const live = (a.schedule ?? a.provisionalSchedule)?.recurrence;
   const original = raw.timing?.repeat;
   // The R5 boundary normally owns its annotations. Surviving duration
   // markers and superseded exact offsets still need shared reconciliation.
@@ -1437,7 +1554,8 @@ function updateNativeTimingAnnotations(
   // Ratio denominator while retaining a distinct authored timing duration.
   const clinicalQuantity = currentClause.clinicalQuantity ?? (raw.doseAndRate?.[0]?.rateRatio
     ? clinicalCarrierQuantityFromFhir(raw as FhirDosage) : undefined);
-  const generated = serializeCanonicalSchedule(currentClause.schedule, undefined, clinicalQuantity, currentClause.prn?.enabled);
+  const generated = serializeCanonicalSchedule(currentClause.schedule ?? currentClause.provisionalSchedule,
+    undefined, clinicalQuantity, currentClause.prn?.enabled);
   if (durationMarker && changes.has(TIMING_ADMINISTRATION_DURATION_EXTENSION_URL)) {
     const marker = generated.timing?.repeat?.extension?.find(item =>
       item.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL);
@@ -1679,7 +1797,8 @@ function administrationToWire(
       ? clauseForAdministration(a)
       : undefined);
   const context = clause ? serializeCanonicalContext(clause, options) : undefined;
-  const scheduleMetadata = clause ? serializeCanonicalSchedule(clause.schedule, options, clause.clinicalQuantity, clause.prn?.enabled) : undefined;
+  const scheduleMetadata = clause ? serializeCanonicalSchedule(clause.schedule ?? clause.provisionalSchedule,
+    options, clause.clinicalQuantity, clause.prn?.enabled) : undefined;
   const output: Record<string, unknown> = clause
     ? Object.assign({}, context)
     : Object.assign({}, a.provenance?.data, a.provenance?.retained);
@@ -1712,12 +1831,23 @@ function administrationToWire(
     if (target === "r6") delete output._sequence;
   }
   delete output.sequence;
-  let wireTiming = timingToWire(a.schedule, target);
+  const retainedTiming = a.schedule ?? a.provisionalSchedule;
+  let wireTiming = timingToWire(retainedTiming, target);
+  // Active period offsets use the existing row bridge. A provisional schedule
+  // has no executable row recurrence; retain its declared offsets on Timing.
+  const provisionalOffsets = !a.schedule ? a.provisionalSchedule?.recurrence : undefined;
+  if (target === "r5" && wireTiming && provisionalOffsets &&
+      (provisionalOffsets.startOffset !== undefined || provisionalOffsets.endOffset !== undefined)) {
+    wireTiming = { ...wireTiming, modifierExtension: withRetainedTimingOffsets(wireTiming.modifierExtension, {
+      startOffset: simpleQuantityForR6(provisionalOffsets.startOffset),
+      endOffset: simpleQuantityForR6(provisionalOffsets.endOffset),
+    }) };
+  }
   if (clause && wireTiming) {
     const annotations = scheduleMetadata?.timing;
     const r = wireTiming.repeat;
     if (r) {
-      const source = a.schedule?.recurrence;
+      const source = retainedTiming?.recurrence;
       const annotationsRepeat = annotations?.repeat;
       wireTiming.repeat = {
         ...r,
@@ -1751,7 +1881,7 @@ function administrationToWire(
     assign(wireTiming.repeat as Record<string, unknown>, "offset", scheduleMetadata.timing.repeat.offset);
   }
   if (!clause || a.provenance) wireTiming = updateNativeTimingAnnotations(a, output, wireTiming);
-  if (wireTiming?.repeat && (a.schedule?.recurrence?.clocks !== undefined ||
+  if (wireTiming?.repeat && (retainedTiming?.recurrence?.clocks !== undefined ||
       wireTiming.repeat._timeOfDay?.some(Boolean))) {
     const sourceRepeat = (a.provenance?.data as FhirDosage | FhirR6Dosage | undefined)?.timing?.repeat;
     const repeat = projectTimingClocks(wireTiming.repeat, sourceRepeat, target);
@@ -1768,7 +1898,7 @@ function administrationToWire(
   const oldDuration = modifiers?.find(item => item.url === ANCHORED_COURSE_DURATION_EXTENSION_URL);
   const oldMemberLength = oldDuration?.extension?.find(child => child.url === "courseLength");
   const memberLength = calendarBounds && !a.anchoredLength &&
-    (a.schedule?.recurrence?.courseLength || a.schedule?.recurrence?.courseLengthRange);
+    (retainedTiming?.recurrence?.courseLength || retainedTiming?.recurrence?.courseLengthRange);
   const projection = currentRange ? projectCourseDurationRange(currentRange) : undefined;
   if (projection?.source || oldDuration && (wireTiming?.repeat?.boundsRange || wireTiming?.repeat?.boundsDuration) ||
       oldDuration?.extension?.some(child => child.url === "projectedRange") ||
@@ -1852,8 +1982,16 @@ function administrationToWire(
       return projected;
     });
   }
-  const warnings = independentGraphWarningAdvice((clause ?? a.syntax)?.instructionGraph,
-    (clause ?? a.syntax)?.additionalInstructions);
+  // The lightweight timed import retains the procedure graph without
+  // decoding the advice rows. Use the same typed association as a full
+  // clause so each independent warning is covered by its own evidence.
+  const view = clause ?? a.syntax;
+  const represented = !clause && a.provenance && additionalInstructions?.length &&
+    !view?.additionalInstructions?.length &&
+    (primaryRoundLimits(view?.instructionGraph) || primaryMeasuresActivity(view?.instructionGraph))
+    ? deserializeCanonicalContext({ text: a.text, additionalInstruction: additionalInstructions }).additionalInstructions
+    : view?.additionalInstructions;
+  const warnings = independentGraphWarningAdvice(view?.instructionGraph, represented);
   if (warnings) additionalInstructions = [...(additionalInstructions ?? []), ...warnings];
   assign(output, "additionalInstruction", additionalInstructions);
   // A supplied indication already expresses PRN meaning. Keep an absent
@@ -2145,6 +2283,11 @@ function administrationToWire(
       infusionCarrierMaterialExtension(carrierMaterial),
     ];
   }
+  if (!a.schedule && a.provisionalSchedule) {
+    const modifiers = output.modifierExtension as FhirR6Extension[] | undefined;
+    if (!modifiers?.some(marker => marker.url === PROVISIONAL_TIMING_EXTENSION_URL && marker.valueBoolean === true))
+      output.modifierExtension = [...(modifiers ?? []), { url: PROVISIONAL_TIMING_EXTENSION_URL, valueBoolean: true }];
+  }
   if (a.cycleDays || (source && getCycleDayConstraint(source as FhirDosage))) {
     const previous = output.modifierExtension as FhirDosage["modifierExtension"];
     let found = false;
@@ -2159,8 +2302,8 @@ function administrationToWire(
     if (!found && a.cycleDays) modifiers.push(cycleDayConstraintExtension(a.cycleDays));
     output.modifierExtension = modifiers.length ? modifiers : undefined;
   }
-  const phaseParticipant = a.sourceMember !== undefined && (trackCycleMember || a.phasePredecessors !== undefined ||
-    a.schedule?.recurrence?.count !== undefined || a.schedule?.recurrence?.countMax !== undefined ||
+  const phaseParticipant = a.sourceMember !== undefined && (a.asNeeded === true || trackCycleMember || a.phasePredecessors !== undefined ||
+    a.schedule?.recurrence?.sharedCount !== undefined || a.schedule?.recurrence?.count !== undefined || a.schedule?.recurrence?.countMax !== undefined ||
     a.schedule?.recurrence?.occurrenceCap !== undefined ||
     a.limits?.some(limit => limit.scope === "period" || limit.scope === "lifetime"));
   if (
@@ -2172,6 +2315,21 @@ function administrationToWire(
     const existing = (output.modifierExtension as FhirDosage["modifierExtension"]) ?? [];
     const phaseOrigin = simpleQuantityForR5(a.phaseOrigin);
     const withPhaseIdentity = (marker: FhirExtension): FhirExtension => {
+      // An independently supplied pause applies to this event-bound
+      // member even if its event has only unresolved source wording.
+      if (a.phaseStart?.anchor === "coded-event" || a.phaseStart?.anchor === "unresolved") {
+        const fields = marker.extension ?? [];
+        const reference = fields.find(field => field.url === "onsetReference" && phaseOnsetReference(field.valueCode) !== undefined);
+        const days = fields.find(field => field.url === "onsetDays" && field.valueDecimal !== undefined);
+        if (a.onsetReference !== reference?.valueCode || a.onsetDays !== days?.valueDecimal) {
+          // Replace only the fields actually decoded into the current typed
+          // values. Unknown future references remain inert source metadata.
+          const retained = fields.filter(field => field !== reference && field !== days);
+          if (a.onsetReference) retained.push({ ...reference, url: "onsetReference", valueCode: a.onsetReference });
+          if (a.onsetDays !== undefined) retained.push({ ...days, url: "onsetDays", valueDecimal: a.onsetDays });
+          marker = { ...marker, extension: retained };
+        }
+      }
       if (!phaseParticipant) return marker;
       const children = marker.extension ?? [];
       const identity = children.find(child => child.url === "sourceMember");
@@ -2458,6 +2616,10 @@ function administrationToWire(
     }
     if (projected) output[field] = projected;
   }
+  if (!a.schedule && a.provisionalSchedule) {
+    if (output.timing && !Object.keys(output.timing).length) delete output.timing;
+    isolateProvisionalTiming(output as FhirDosage | FhirR6Dosage);
+  }
   if (agreedSourceFields)
     agreedSourceFields.push({ url: "projectionFingerprint", valueString:
       retainedSourceProjectionFingerprint(a.provenance!.data) ?? dosageClinicalProjectionFingerprint(output as FhirR6Dosage) });
@@ -2573,10 +2735,10 @@ export function stageFromFields(
 ): CanonicalStage {
   const stage: CanonicalStage = {
     administrations: members,
-    start: boundaryFromR6(fields.start),
-    end: boundaryFromR6(fields.end),
+    start: fields.start ? boundaryFromR6(fields.start) : undefined,
+    end: fields.end ? boundaryFromR6(fields.end) : undefined,
     count: fields.count,
-    safety: safetyFromWire(fields.safety, true),
+    safety: fields.safety ? safetyFromWire(fields.safety, true) : undefined,
     provenance: record(fields),
   };
   if (fields.count === undefined && fields._count !== undefined) stage.countUnresolved = true;
@@ -2686,6 +2848,7 @@ export function unchangedR6SourceDisplay(
 ): string | undefined {
   return raw.renderedInstruction && !raw.step?.length && !raw.repeatCycle &&
     !raw.safety?.doseLimit?.length && !raw.safety?.ifExceeded &&
+    !firstTranslationContent(raw.safety?._ifExceeded) &&
     getCourseCycleCount(raw) === undefined && !getCourseTrackCycles(raw)?.length &&
     !raw.extension?.some(item => item.url === R6_DRAFT_STEPS_SOURCE_URL) &&
     options?.realizationMode !== "normalized"
@@ -3035,7 +3198,10 @@ function stepOwnerFingerprint(step: FhirR6DosageStep): string {
  * replaces that authority rather than reviving an old safety instruction. */
 export function retainedSingleStepSafety(input: FhirR6DosageInstructionInput): LiftedSafety | undefined {
   const marker = input.extension?.find(item => item.url === R6_SINGLE_STEP_SAFETY_SOURCE_URL);
-  if (!marker) return undefined;
+  return marker ? reconcileRetainedSafety(input, marker) : undefined;
+}
+
+function reconcileRetainedSafety(input: FhirR6DosageInstructionInput, marker: FhirR6Extension): LiftedSafety | undefined {
   try {
     const saved = decodeR6SourceMetadata(marker, "safety") as unknown as LiftedSafety | undefined;
     const current = input.safety;

@@ -8,8 +8,10 @@
       "i18n": { "th": "ขับรถ" },
       "aliases": [
         "drive",
-        "driving"
+        "driving",
+        "ขับรถ"
       ],
+      "activityAliases": ["driving"],
       "adviceClauseHead": true,
       "argumentParser": "default",
       "realizer": "default"
@@ -434,6 +436,8 @@
       "activityAliases": ["rinsing", "ล้างออก", "ล้างด้วย"],
       "dualUseActivityAliases": ["ล้างออก", "ล้างด้วย"],
       "procedural": true,
+      "acceptsAmount": true,
+      "definesDose": true,
       "externalCodings": [
         {
           "system": "http://snomed.info/sct",
@@ -703,7 +707,9 @@
         {
           "lead": "เอา",
           "particle": "ออก"
-        }
+        },
+        { "lead": "ลอก", "particle": "ออก" },
+        { "lead": "แกะ", "particle": "ออก" }
       ]
     },
     {
@@ -766,8 +772,8 @@
       "semanticClass": "course",
       "display": "Resume insertion",
       "i18n": { "th": "เหน็บยาต่อ" },
-      "aliases": ["resume insertion", "restart insertion", "เริ่มเหน็บต่อ", "เหน็บยาต่อ", "เริ่มเหน็บยาต่อ"],
-      "localeAliases": { "th": ["เริ่ม เหน็บ ต่อ", "เหน็บ ยา ต่อ", "เริ่ม เหน็บ ยา ต่อ"] },
+      "aliases": ["resume insertion", "restart insertion", "เริ่มเหน็บต่อ", "เหน็บยาต่อ", "เริ่มเหน็บยาต่อ", "เหน็บต่อ"],
+      "localeAliases": { "th": ["เริ่ม เหน็บ ต่อ", "เหน็บ ยา ต่อ", "เริ่ม เหน็บ ยา ต่อ", "เหน็บ ต่อ"] },
       "semanticComponents": [
         { "role": "operation", "coding": { "system": "http://hl7.org/fhir/uv/cpg/CodeSystem/cpg-activity-type-cs", "code": "resume-activity", "display": "Resume an activity currently on hold" } },
         { "role": "operation", "coding": { "system": "http://snomed.info/sct", "code": "421257003", "display": "Insert - dosing instruction imperative" } }
@@ -1130,6 +1136,39 @@
         "ถอด"
       ],
       "procedural": true
+    },
+    {
+      "code": "reinsert",
+      "argumentParser": "object-time",
+      "realizer": "object-time",
+      "semanticClass": "manipulate",
+      "display": "Reinsert",
+      "i18n": {
+        "th": "ใส่กลับ"
+      },
+      "aliases": [
+        "reinsert",
+        "ใส่กลับ"
+      ],
+      "procedural": true,
+      "semanticComponents": [
+        {
+          "role": "operation",
+          "coding": {
+            "system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl",
+            "code": "C47886",
+            "display": "Repeat"
+          }
+        },
+        {
+          "role": "technique",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "738993004",
+            "display": "Insert"
+          }
+        }
+      ]
     },
     {
       "code": "replace",
@@ -1956,6 +1995,7 @@
       ],
       "procedural": true,
       "argumentParser": "bare-duration",
+      "argumentParserConfig": { "implicitMatchedConcept": "eye" },
       "realizer": "duration",
       "realizerConfig": {
         "locales": {
@@ -2174,7 +2214,9 @@
         "seek medical attention",
         "ปรึกษาแพทย์",
         "พบแพทย์",
-        "ไปพบแพทย์"
+        "ไปพบแพทย์",
+        "มาพบแพทย์",
+        "see a doctor"
       ],
       "procedural": true,
       "safetyScopeTarget": true
@@ -2197,7 +2239,11 @@
       "semanticClass": "administration_pattern",
       "display": "Double",
       "i18n": { "th": "เพิ่มเป็นสองเท่า" },
-      "aliases": ["double", "เพิ่มเป็นสองเท่า", "เพิ่มขนาดยาเป็นสองเท่า"],
+      "aliasSemanticComponents": [{
+        "aliases": ["กินเพิ่มเป็นสองเท่า", "รับประทานเพิ่มเป็นสองเท่า"],
+        "component": { "role": "technique", "coding": { "system": "http://snomed.info/sct", "code": "26643006", "display": "Oral route" } }
+      }],
+      "aliases": ["double", "เพิ่มเป็นสองเท่า", "เพิ่มขนาดยาเป็นสองเท่า", "กินเพิ่มเป็นสองเท่า", "รับประทานเพิ่มเป็นสองเท่า"],
       "procedural": true,
       "realizer": "default"
     },
@@ -2224,6 +2270,8 @@
     {
       "code": "apply_patch",
       "semanticClass": "administration",
+      "acceptsAmount": true,
+      "definesDose": true,
       "display": "Apply patch",
       "i18n": {
         "th": "แปะ"
@@ -2352,6 +2400,38 @@
       "procedural": true
     },
     {
+      "code": "repeat-suck",
+      "semanticClass": "repeat",
+      "display": "Suck again",
+      "i18n": {
+        "th": "อมซ้ำ"
+      },
+      "aliases": [
+        "อมซ้ำ"
+      ],
+      "semanticComponents": [
+        {
+          "role": "operation",
+          "coding": {
+            "system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl",
+            "code": "C47886",
+            "display": "Repeat"
+          }
+        },
+        {
+          "role": "technique",
+          "coding": {
+            "system": "http://snomed.info/sct",
+            "code": "764498003",
+            "display": "Suck"
+          }
+        }
+      ],
+      "acceptsAmount": true,
+      "procedural": true,
+      "realizer": "relation-duration"
+    },
+    {
       "code": "repeat",
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-action", "code": "repeat", "display": "Repeat", "i18n": {"th": "ทำซ้ำ"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C47886", "display": "Repeat"}],
@@ -2368,6 +2448,7 @@
         "ใช้ซ้ำ"
       ],
       "procedural": true,
+      "acceptsAmount": true,
       "realizer": "relation-duration"
     },
     {
@@ -2603,16 +2684,32 @@
       "verbRouteHint": "447694001"
     },
     {
+      "code": "contact",
+      "semanticClass": "communicate",
+      "display": "Contact",
+      "i18n": {
+        "th": "ติดต่อ"
+      },
+      "aliases": [
+        "contact",
+        "ติดต่อ"
+      ],
+      "procedural": true,
+      "argumentParser": "object-duration",
+      "realizer": "object-duration"
+    },
+    {
       "code": "call",
       "coding": {"system": "http://snomed.info/sct", "code": "420942008", "display": "Call"},
       "semanticClass": "communicate",
       "display": "Call",
       "i18n": {
-        "th": "ติดต่อ"
+        "th": "โทรติดต่อ"
       },
       "aliases": [
         "call",
-        "contact"
+        "โทรหา",
+        "โทรติดต่อ"
       ],
       "procedural": true,
       "argumentParser": "object-duration",
@@ -2628,7 +2725,8 @@
         "th": "เปิด"
       },
       "aliases": [
-        "open"
+        "open",
+        "แกะ"
       ],
       "procedural": true,
       "argumentParser": "object-duration",

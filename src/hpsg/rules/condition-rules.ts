@@ -2,11 +2,12 @@ import { hasPrecedingMedicationAmount } from "../quantity-lexicon";
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
-import { CALENDAR_EXCLUSION_TOKENS } from "../lexical-classes";
+import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, parseClockAt } from "../lexical-classes";
 import { medicationGuardLeadLexeme } from "../../medication-condition";
 import { registeredActivityDayAt, isProceduralInstructionFrame } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
+import { argumentEventTiming } from "../../instruction-graph-ownership";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
 import {
@@ -16,25 +17,25 @@ import {
 } from "../../date-interpretation";
 import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget, refineMedicationInstructionWithholdingSense } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
-import { closedInstructionPredicate, guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
+import { closedInstructionPredicate, sharedNegativeActionGroupStart, guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
 import {
   relationHasGrammarFeature,
   relationHasSemanticClass,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
+import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreAlternatives, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
-import { LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
+import { ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
-import { weekdayNominalAt, cadenceFirstFrequencyRule, compactIntervalRule, separatedIntervalRule, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
+import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, type MedicationDoseSlotEventSelection, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
+import { eventOffsetMinutes, relatedEventTimingExpression, weekdayNominalAt, recurrenceFillsSpan, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
 import { LexKind } from "../../lexer/token-types";
 import { dottedDoseUnitAt } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
-import { normalizeUnit } from "../../unit-lexicon";
+import { getQuantityDurationUnit, normalizeUnit } from "../../unit-lexicon";
 import { explicitDoseLexicalEnd } from "./core-rules";
 import { siteLexicalRule } from "./site-rules";
-import { mapIntervalUnit } from "../timing-lexicon";
+import { mapIntervalUnit, weekdayComplementNominalEnd } from "../timing-lexicon";
 import {
   HpsgClauseContext,
   lexicalRule,
@@ -274,12 +275,30 @@ function trailingCourseDurationBoundary(
       if (sign.synsem.head.schedule?.duration === undefined || !sign.tokens.length) continue;
       const start = Math.min(...sign.tokens.map((item) => item.sourceStart));
       const end = Math.max(...sign.tokens.map((item) => item.sourceEnd));
-      if (start <= exclusionStart || end > clauseEnd ||
-          !/^[\s.,!?]*$/u.test(context.state.input.slice(end, clauseEnd))) continue;
+      if (start <= exclusionStart || end > clauseEnd) continue;
+      if (!/^[\s.,!?]*$/u.test(context.state.input.slice(end, clauseEnd))) {
+        let next = sign.tokens[sign.tokens.length - 1].index + 1;
+        while (next < context.limit && LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[next]))) next++;
+        if (next >= context.limit || !guardedCourseEnd(context, next, clauseEnd)) continue;
+      }
       boundary = boundary === undefined ? start : Math.min(boundary, start);
     }
   }
   return boundary;
+}
+
+/** A complete guard or PRN after a course modifies its administration.
+ * Leave both constituents outside the preceding excluded dose nominal. */
+function guardedCourseEnd(context: HpsgClauseContext, at: number, end: number): boolean {
+  const closes = (stop: number) => stop <= end && /^[\s.,!?]*$/u.test(context.state.input.slice(stop, end));
+  const guard = medicationGuardForContext(context);
+  if (guard && guard.start === context.tokens[at].sourceStart &&
+      guard.end > guard.markerEnd && closes(guard.end)) return true;
+  return prnAt(context, at).some(sign => {
+    const need = sign.synsem.valence.prn;
+    if (!need || !sign.tokens.length || !closes(sign.tokens[sign.tokens.length - 1].sourceEnd)) return false;
+    return !!need.reasonText || sign.tokens.length > 1 || !isMedicationGuardMarker(context, at);
+  });
 }
 
 function overlappingAvailableTokens(
@@ -361,6 +380,18 @@ function withholdingSiteAt(
   return undefined;
 }
 
+/** A calendar-advice target must be the complete selected weekday nominal. */
+function isCompleteWithholdingWeekdayArgument(
+  context: HpsgClauseContext, frame: AdviceFrame, argument: AdviceFrame["args"][number]
+): boolean {
+  if (argument.role !== AdviceArgumentRole.Time) return false;
+  const span = actionArgumentSpan(context.state.input, frame, argument);
+  const tokens = span ? context.tokens.filter(token =>
+    span.start <= token.sourceStart && token.sourceEnd <= span.end) : [];
+  const calendar = weekdayNominalAt({ tokens, options: context.options }, 0);
+  return Boolean(calendar && !calendar.alternative && calendar.end === tokens.length);
+}
+
 /**
  * A conditional withhold action contributes the inverse administration
  * guard, not a positive permission to administer when the HOLD predicate is
@@ -370,7 +401,8 @@ function withholdingSiteAt(
  */
 function withholdsMedicationAdministration(
   context: HpsgClauseContext,
-  frame: AdviceFrame
+  frame: AdviceFrame,
+  calendarAdvice = false
 ): boolean {
   const action = frameActionDefinition(frame, context.options);
   // Absence of a requirement does not prohibit the selected dose.
@@ -398,6 +430,37 @@ function withholdsMedicationAdministration(
     if (span && context.tokens.some(token => token.sourceStart >= span.start && token.sourceEnd <= span.end &&
       SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(token)))) return false;
   }
+  // A directional limit can name a dose only when the existing event owner
+  // represents that complete relation. AFTER bedtime is not the bedtime dose;
+  // ordinary AT bedtime and supported meal/sleep relations keep their meaning.
+  for (const argument of frame.args) {
+    // A weekday endpoint identifies a local medication hold. The calendar
+    // reader keeps that sense without selecting a dose or excluding a day.
+    if (argument.role === AdviceArgumentRole.Time &&
+        (argument.relation ?? frame.relation) === AdviceRelation.Until) {
+      if (calendarAdvice && isCompleteWithholdingWeekdayArgument(context, frame, argument)) continue;
+      return false;
+    }
+    const relation = argument.relation;
+    if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) continue;
+    const eventTiming = argumentEventTiming(argument);
+    if (!eventTiming) {
+      // The calendar owner may retain a directional weekday as local advice.
+      // Conditional dose targeting still requires the complete event relation.
+      if (calendarAdvice && isCompleteWithholdingWeekdayArgument(context, frame, argument)) continue;
+      return false;
+    }
+    // A selected measured event already carries both its complete anchor and
+    // quantity. Its source includes that measurement before the governor.
+    if (argument.quantity && eventTiming && MEAL_TIMING_BY_RELATION.get(relation)?.get(eventTiming)) continue;
+    const span = actionArgumentSpan(context.state.input, frame, argument);
+    if (!span) return false;
+    const parts = context.tokens.filter(token => token.sourceStart >= span.start &&
+      token.sourceEnd <= span.end).map(normalizeTokenLower);
+    if (resolveActionRelationSurface(parts[0] ?? "") === relation) parts.shift();
+    const event = relatedEventTimingExpression(parts, relation);
+    if (!event || event.length !== parts.length) return false;
+  }
   const typedTarget = action && medicationInstructionActionTypedWithholdingTarget(
     action, frame.args, Boolean(prohibitedAdministration));
   if (typedTarget !== undefined) return typedTarget;
@@ -409,14 +472,8 @@ function withholdsMedicationAdministration(
     // A complete calendar can select the already authored medication amount
     // for an elliptical avoidance head. No physical or unresolved nominal,
     // standalone calendar, or independent clause supplies that proof.
-    if (effect === "withhold-selected-dose" && frame.args.length && frame.args.every(argument => {
-      if (argument.role !== AdviceArgumentRole.Time) return false;
-      const span = actionArgumentSpan(context.state.input, frame, argument);
-      const tokens = span ? context.tokens.filter(token =>
-        span.start <= token.sourceStart && token.sourceEnd <= span.end) : [];
-      const calendar = weekdayNominalAt({ tokens, options: context.options }, 0);
-      return calendar && !calendar.alternative && calendar.end === tokens.length;
-    })) {
+    if (effect === "withhold-selected-dose" && frame.args.length && frame.args.every(argument =>
+      isCompleteWithholdingWeekdayArgument(context, frame, argument))) {
       const head = context.tokens.findIndex(token => token.sourceStart === frame.span.start);
       if (head > 0 && hasPrecedingMedicationAmount({ tokens: context.tokens, options: context.options, limit: head }, head))
         return true;
@@ -433,6 +490,34 @@ function withholdsMedicationAdministration(
     const nominalTokens = span ? context.tokens.filter(token =>
       token.sourceStart >= span.start && token.sourceEnd <= span.end) : [];
     const words = nominalTokens.map(normalizeTokenLower);
+    // An exact object reference can inherit a medication reading only from a
+    // selected negative administration head and its known temporal daughter.
+    // The existing target binder must still match that slot to an authored
+    // administration; the reference itself is never a product/dose alias.
+    if (prohibitedAdministration &&
+        (action?.semanticClass === "administration" || action?.primaryAdministrationHead === true) &&
+        !argument.conceptId && !argument.coding && !argument.relation && words.length === 1 &&
+        medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input))
+          .medicationTargetReferences?.has(words[0]) &&
+        frame.args.every(member => member === argument ||
+          member.role === AdviceArgumentRole.Time ||
+          member.role === AdviceArgumentRole.Duration ||
+          member.role === AdviceArgumentRole.Site && Boolean(member.coding?.code)) &&
+        frame.args.some(member => {
+          if (argumentEventTiming(member)) return true;
+          if (member.role !== AdviceArgumentRole.Time || !member.normalized) return false;
+          const span = actionArgumentSpan(context.state.input, frame, member);
+          if (!span) return false;
+          const start = context.tokens.findIndex(token => token.sourceStart >= span.start);
+          if (start < 0) return false;
+          let end = start;
+          while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
+          // A suffix period can lie just outside the selected semantic span.
+          const limit = end + (context.tokens[end]?.sourceStart === span.end &&
+            context.tokens[end].original === "." ? 1 : 0);
+          const clock = parseClockAt(context.tokens, start, limit);
+          return Boolean(clock && clock.value === member.normalized && start + clock.tokens.length >= end);
+        })) return true;
     // A registered withholding predicate can select a temporal noun with an
     // elliptical DOSE head (hold 20:00 / omit PM). Physical objects remain
     // distinct; every token must belong to the temporal nominal constituent.
@@ -501,9 +586,17 @@ function withholdingDoseTarget(
 ): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
   const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> = {};
   let selectors: typeof target[] = [];
-  const nominalSpans: Array<AdviceFrame["span"] & { allowsSite: boolean }> = [];
+  const nominalSpans: Array<AdviceFrame["span"] & {
+    allowsSite: boolean; selectedNominal: boolean;
+    measuredEvent?: Pick<typeof target, "when" | "offset" | "offsetMin" | "offsetMax" |
+      "offsetMinExclusive" | "offsetMaxExclusive" | "offsetUnresolved">;
+  }> = [];
   const siteArguments: AdviceFrame["args"] = [];
   for (const argument of frame.args) {
+    if (argument.role === AdviceArgumentRole.Duration) {
+      target.durationBounded = true;
+      continue;
+    }
     if (argument.quantity && (argument.role === AdviceArgumentRole.Amount ||
         (argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Theme) &&
           (argument.conceptId === "medication-dose" || argument.conceptId === "product"))) {
@@ -522,19 +615,61 @@ function withholdingDoseTarget(
         argument.role !== AdviceArgumentRole.Time) continue;
     // Resolve source ownership once, then reuse the grammatical tokens.
     const span = actionArgumentSpan(context.state.input, frame, argument);
-    if (span) nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time });
+    if (span) {
+      let measuredEvent: typeof nominalSpans[number]["measuredEvent"];
+      if (argument.role === AdviceArgumentRole.Time && argument.quantity &&
+          (argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After)) {
+        const event = argumentEventTiming(argument);
+        const when = event && MEAL_TIMING_BY_RELATION.get(argument.relation)?.get(event);
+        const quantity = argument.quantity, unit = getQuantityDurationUnit(quantity);
+        const minutes = unit && quantity.value !== undefined && !quantity.range
+          ? eventOffsetMinutes(quantity.value, unit) : undefined;
+        if (when && unit && quantity.range && quantity.comparator === undefined) {
+          const minimum = quantity.range.low === undefined ? undefined : eventOffsetMinutes(quantity.range.low, unit);
+          const maximum = quantity.range.high === undefined ? undefined : eventOffsetMinutes(quantity.range.high, unit);
+          if (minimum !== undefined || maximum !== undefined) measuredEvent = { when: [when],
+            ...(minimum === undefined ? {} : { offsetMin: minimum }),
+            ...(maximum === undefined ? {} : { offsetMax: maximum }) };
+        } else if (when && minutes !== undefined &&
+            (quantity.comparator === undefined || quantity.comparator === ">=" || quantity.comparator === "<=" ||
+              quantity.comparator === ">" || quantity.comparator === "<")) {
+          measuredEvent = { when: [when],
+            ...(quantity.comparator === ">=" || quantity.comparator === ">"
+              ? { offsetMin: minutes, ...(quantity.comparator === ">" ? { offsetMinExclusive: true as const } : {}) }
+              : quantity.comparator === "<=" || quantity.comparator === "<"
+                ? { offsetMax: minutes, ...(quantity.comparator === "<" ? { offsetMaxExclusive: true as const } : {}) }
+                : { offset: minutes }) };
+        }
+        // A measured Time cannot become an unmeasured event target merely
+        // because its selected quantity has no executable offset predicate.
+        if (when && !measuredEvent) measuredEvent = { when: [when], offsetUnresolved: true };
+      }
+      nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time,
+        selectedNominal: Boolean(argument.conceptId || argument.coding?.code || argument.i18n), measuredEvent });
+    }
   }
-  // Wider, earlier nominals own their complete event phrase before overlapping
-  // Time arguments can contribute a less-specific token from the same source.
-  nominalSpans.sort((a, b) => a.start - b.start || b.end - a.end);
+  // A selected measured Time owns its quantity and event before the enclosing
+  // dose noun. Other wider nominals still precede less-specific Time tokens.
+  nominalSpans.sort((a, b) => Number(Boolean(b.measuredEvent)) - Number(Boolean(a.measuredEvent)) ||
+    a.start - b.start || b.end - a.end);
+  let measuredAt: Map<number, typeof target> | undefined;
   const qualifierTokens = new Set<number>();
   const words = context.tokens.map(normalizeTokenLower);
+  let targetLexicon: MedicationConditionLexicalFeatures | undefined;
   for (const span of nominalSpans) {
     let selector: typeof target | undefined;
     const start = context.tokens.findIndex(token => token.sourceStart >= span.start);
     if (start < 0) continue;
     let end = start;
     while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
+    if (span.measuredEvent) {
+      Object.assign(target, span.measuredEvent);
+      const measured = { ...span.measuredEvent };
+      selectors.push(measured);
+      (measuredAt ??= new Map()).set(start, measured);
+      for (let index = start; index < end; index++) qualifierTokens.add(index);
+      continue;
+    }
     // A physical unit establishes quantity, while the generic dose-slot noun
     // does not turn a recognized dotted clock into a numeric dose count.
     const amountAt = (index: number) => {
@@ -556,7 +691,19 @@ function withholdingDoseTarget(
     for (let index = start; index < end; index++) {
       const token = context.tokens[index];
       if (amount?.span && token.sourceStart >= amount.span.end) amount = amountAt(index);
-      if (qualifierTokens.has(index)) continue;
+      if (qualifierTokens.has(index)) {
+        // A measured Time nested in this same dose noun qualifies its
+        // current slot. A coordination boundary resets that slot below.
+        const measured = span.allowsSite && measuredAt?.get(index);
+        if (measured) {
+          if (selector && selector !== measured) {
+            Object.assign(selector, measured);
+            selectors.splice(selectors.indexOf(measured), 1);
+            measuredAt!.set(index, selector);
+          } else selector = measured;
+        }
+        continue;
+      }
       if (amount?.span && token.sourceStart >= amount.span.start && token.sourceEnd <= amount.span.end) {
         if (!selector) selectors.push(selector = {});
         selector.dose = amount.quantity;
@@ -575,17 +722,22 @@ function withholdingDoseTarget(
         while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
         // The registered anatomy inside this medication-dose noun phrase
         // qualifies its target just as the event/clock modifiers below do.
-        const site = withholdingSiteAt(context, frame, context.tokens, index, end)?.site;
-        if (site) {
+        const selectedSite = withholdingSiteAt(context, frame, context.tokens, index, end);
+        if (selectedSite) {
           if (!selector) selectors.push(selector = {});
-          selector.site = site;
+          selector.site = selectedSite.site;
+          for (let cursor = index; cursor < selectedSite.end; cursor++) qualifierTokens.add(cursor);
+          continue;
         }
       }
-      const following = context.tokens[index + 1];
-      const next = following && following.sourceEnd <= span.end ? following : undefined;
-      // Quantity daughters were consumed above; remaining dotted, colon and
-      // meridiem clocks keep their ordinary temporal meaning.
-      const clock = parseClockToken(token, next);
+      // Quantity daughters were consumed above; remaining dotted, colon,
+      // meridiem and registered suffix clocks keep their temporal meaning.
+      // The action nominal may end before the terminal punctuation that
+      // completes a registered clock suffix. Only that adjacent dot belongs
+      // to this clock reader; the nominal and other target readers stay bounded.
+      const clock = (context.tokens[end]?.sourceStart === span.end && context.tokens[end].original === "."
+          ? parseClockAt(context.tokens, index, end + 1) : undefined) ??
+        parseClockAt(context.tokens, index, end);
       if (clock) {
         target.timeOfDay = [...new Set([...(target.timeOfDay ?? []), clock.value])];
         if (!selector) selectors.push(selector = {});
@@ -605,7 +757,22 @@ function withholdingDoseTarget(
       let eventEnd = Math.min(context.tokens.length, index + MAX_EVENT_TIMING_EXPRESSION_PARTS);
       while (eventEnd > index && context.tokens[eventEnd - 1].sourceEnd > span.end) eventEnd--;
       const event = resolveEventTimingExpression(words, index, eventEnd);
-      if (!event) continue;
+      if (!event) {
+        // Keep every recognized target fact, but do not let a partial match
+        // cover unrelated authored directions inside the same opaque nominal.
+        if (!target.hasUnconsumedSource && !span.selectedNominal && !meridiemRange && !quantifier &&
+            !DOSE_TARGET_NOMINAL_MODIFIERS.has(word) && !DOSE_TARGET_SLOT_HEADS.has(word) &&
+            !MEDICATION_OBJECT_MODIFIERS.has(word) && !INSTRUCTION_NOMINAL_ARTICLES.has(word) &&
+            !relationHasGrammarFeature(resolveActionRelationSurface(word), "timeComplement")) {
+          const concept = resolveMedicationInstructionConcept(word, context.options);
+          if (concept?.code !== "medication-dose" && concept?.code !== "product") {
+            targetLexicon ??= medicationConditionLexicalFeatures(context.options?.locale ??
+              inferMedicationLocale(context.state.input));
+            if (!targetLexicon.medicationTargetReferences?.has(word)) target.hasUnconsumedSource = true;
+          }
+        }
+        continue;
+      }
       if (!selector) selectors.push(selector = {});
       for (let offset = 0; offset < event.length; offset++) qualifierTokens.add(index + offset);
       // The lexical governor may sit just outside the Time nominal's span.
@@ -687,6 +854,8 @@ function withholdingDoseTarget(
     for (const selector of selectors) {
       selector.site ??= target.site;
       selector.dose ??= target.dose;
+      if (target.hasUnconsumedSource) selector.hasUnconsumedSource = true;
+      if (target.durationBounded) selector.durationBounded = true;
     }
     // Shared anatomy has been donated to missing members. It must not also
     // prefilter independently named sites carried by the member selectors.
@@ -720,10 +889,24 @@ function withholdingAdjunct(
     }
     // An explicit ELSE branch does not invert the earlier permission guard.
     if (applicable?.alternative && applicable.alternative.end <= frame.span.start) continue;
-    targets.push(withholdingDoseTarget(context, frame));
+    const target = withholdingDoseTarget(context, frame);
+    target.sourceActionRanges = [{ ...frame.span }];
+    for (const member of target.members ?? []) member.sourceActionRanges = target.sourceActionRanges;
+    targets.push(target);
     selectedFrames.push(frame);
   }
   if (!targets.length) return undefined;
+  // A choice of actions does not license a mandatory hold. Keep the full
+  // conditional program for the instruction graph, before refining any verb.
+  for (let i = 1; i < scope.frames.length; i++) {
+    const left = scope.frames[i - 1], right = scope.frames[i];
+    if ((selectedFrames.indexOf(left) >= 0 || selectedFrames.indexOf(right) >= 0) &&
+        instructionActionsAreAlternatives(context, left.span.end, right.span.start) &&
+        // An OR inside a shared prohibition forbids both actions. Independent
+        // alternatives (skip the dose or call) do not require withholding.
+        (sharedNegativeActionGroupStart(scope.frames, i) ?? i) === i)
+      return undefined;
+  }
   // All selected targets share this already closed conditional daughter.
   const guard = applicable && (range.end >= applicable.end ||
       !context.state.input.slice(range.end, applicable.end).trim()) ? applicable
@@ -836,20 +1019,12 @@ export function medicationGuardLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
  * @param start Optional preposition/determiner or first noun constituent.
  */
 function weekdayComplementReferenceAt(context: HpsgClauseContext, start: number) {
-  const wordAt = (index: number) => context.tokens[index]
-    ? normalizeTokenLower(context.tokens[index]) : "";
-  const previous = wordAt(start - 1);
-  // EVERY OTHER DAY is the existing two-day interval, never an anaphor.
-  if (CALENDAR_UNIVERSAL_DAY_QUANTIFIERS.has(previous) &&
-      !CALENDAR_COMPLEMENT_DETERMINERS.has(previous)) return undefined;
-  let cursor = start;
-  if (resolveActionRelationSurface(wordAt(cursor)) === "on") cursor += 1;
-  while (CALENDAR_COMPLEMENT_DETERMINERS.has(wordAt(cursor))) cursor += 1;
-  const first = wordAt(cursor), second = wordAt(cursor + 1);
-  const modifierFirst = CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(first) && mapIntervalUnit(second) === "d";
-  const nounFirst = mapIntervalUnit(first) === "d" && CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(second);
-  if (!modifierFirst && !nounFirst) return undefined;
-  const tokens = tokensAvailable(context, start, cursor + 2 - start);
+  const token = context.tokens[start];
+  const relation = token && resolveActionRelationSurface(normalizeTokenLower(token));
+  const nominalStart = relation === AdviceRelation.On || relation === AdviceRelation.In ? start + 1 : start;
+  const end = weekdayComplementNominalEnd(context.tokens, nominalStart, context.limit);
+  if (end === undefined) return undefined;
+  const tokens = tokensAvailable(context, start, end - start);
   if (!tokens) return undefined;
   const range = rangeFromTokens(tokens);
   if (!range) return undefined;
@@ -900,7 +1075,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
     return nominal && !nominal.alternative ? { tokens: context.tokens.slice(head, nominal.end), dayOfWeek: nominal.dayOfWeek } : undefined;
   };
   for (const frame of getProceduralFrames(context)) {
-    if (!withholdsMedicationAdministration(context, frame)) continue;
+    if (!withholdsMedicationAdministration(context, frame, true)) continue;
     if (frame.span.start === lead.sourceStart) {
       // The very same registered activity-day constituent can modify a
       // withholding head. Its inverse belongs to administration, with the
@@ -925,6 +1100,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
     let rangeStart = frame.span.start, rangeEnd = frame.span.end;
     let calendarSpan: { start: number; end: number } | undefined;
     let hasSelectedCalendar = false;
+    let hasTemporalBoundary = false;
     let excluded: FhirDayOfWeek[] = [];
     for (const argument of frame.args) {
       if (argument.role !== AdviceArgumentRole.Time &&
@@ -937,6 +1113,14 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
       const days = weekdayAt(members[0].index, members[members.length - 1].index + 1);
       if (!days || !days.tokens.every(token =>
         token.sourceStart >= argumentSpan.start && token.sourceEnd <= argumentSpan.end)) continue;
+      const calendarRelation = argument.relation ?? frame.relation;
+      if (relationHasSemanticClass(calendarRelation, "temporal")) {
+        // The selected calendar still proves the omitted medication target.
+        // Its directional boundary is local advice, not a recurring exclusion.
+        refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
+        hasTemporalBoundary = true;
+        continue;
+      }
       for (const day of days.dayOfWeek) {
         if (excluded.indexOf(day) < 0) excluded.push(day);
       }
@@ -946,6 +1130,7 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
         : span;
       hasSelectedCalendar = true;
     }
+    if (hasTemporalBoundary) continue;
     if (isExclusion && frame.span.start >= lead.sourceEnd &&
         !context.state.input.slice(lead.sourceEnd, frame.span.start).trim()) rangeStart = lead.sourceStart;
     else if (relation === AdviceRelation.On && frame.span.start > lead.sourceStart) {
@@ -1001,6 +1186,87 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
   return undefined;
 }
 
+/** A complete dose nominal owns the clock or event in the exception,
+ * even when the same modifier could begin a positive cadence. */
+function excludedDoseNominal(
+  context: HpsgClauseContext, start: number, afterCue: number, end: number, beforeCourse: boolean,
+  clockBoundary?: HpsgClauseContext["tokens"][number]
+): HpsgSign | undefined {
+  const nominal = overlappingAvailableTokens(context, afterCue, end);
+  // A verified course duration closes the preceding dose nominal.
+  // Its separating punctuation does not request another dose member.
+  const last = nominal[nominal.length - 1];
+  const separator = beforeCourse && last && (last.kind === LexKind.Punctuation || last.kind === LexKind.Separator) &&
+    LIST_SEPARATORS.has(normalizeTokenLower(last)) ? nominal.pop() : undefined;
+  if (!nominal.length || nominal[0].sourceStart < afterCue) return;
+  const words = nominal.map(token => normalizeTokenLower(token));
+  const clockStart = INSTRUCTION_NOMINAL_ARTICLES.has(words[0]) ? 1 : 0;
+  // Only a provider-licensed clock may consume its adjacent terminal dot.
+  // Other nominal readers retain the original sentence boundary.
+  const suffix = clockBoundary?.sourceStart === end && clockBoundary.original === "." ? clockBoundary : undefined;
+  const clockTokens = suffix ? [...nominal, suffix] : nominal;
+  const pointClockAt = (index: number) => {
+    const extended = suffix ? parseClockAt(clockTokens, index) : undefined;
+    return extended && index + extended.tokens.length === clockTokens.length
+      ? extended : parseClockAt(nominal, index);
+  };
+  const clock = pointClockAt(clockStart);
+  // The anchor inside a dose nominal cannot double as a positive schedule.
+  // If its trailing qualification has no unique attachment, keep a local
+  // exception for review instead of applying it to every occurrence.
+  const own = (count: number, target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>): HpsgSign => {
+    const range = { start, end: nominal[count - 1].sourceEnd };
+    const rule = "hpsg.lex.clinical.excluded-dose";
+    const through = separator && count === nominal.length ? separator.sourceEnd : range.end;
+    return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, through), {
+      conditionTarget: { ...target, localException: true },
+      localRanges: [range], evidence: [{ rule, kind: "calendar-exclusion", ranges: [range] }]
+    });
+  };
+  const doseHead = (word: string | undefined) => !!word && (DOSE_TARGET_SLOT_HEADS.has(word) ||
+    resolveMedicationInstructionConcept(word, context.options)?.code === "medication-dose");
+  // A dose head can take a point clock after it. A directional
+  // governor or an incomplete complement cannot identify that slot.
+  const headFirst = !clock && doseHead(words[clockStart]);
+  const point = clockStart + 1 + (CLOCK_LEAD_TOKENS.has(words[clockStart + 1]) ? 1 : 0);
+  const selectedClock = clock ?? (headFirst ? pointClockAt(point) : undefined);
+  if (selectedClock) {
+    if (suffix && selectedClock.tokens.indexOf(suffix) >= 0) nominal.push(suffix);
+    const count = (headFirst ? point : clockStart + 1) + selectedClock.tokens.length;
+    if (!headFirst && !doseHead(words[count - 1])) return;
+    const tail = resolveActionRelationSurface(words[count] ?? "") === AdviceRelation.On ? count + 1 : count;
+    const days = tail < nominal.length && weekdayNominalAt({ tokens: nominal, options: context.options }, tail);
+    if (days) return own(days.end, { allocationUnresolved: true });
+    let end = count;
+    while (end < words.length && coordinationConnectorKind(words[end]) !== "unknown") {
+      const length = medicationDoseSlotNominalEnd(words.slice(end + 1), context.options, true);
+      if (!length) break;
+      end += 1 + length;
+    }
+    return own(end, count === nominal.length ? { timeOfDay: [selectedClock.value] } : { allocationUnresolved: true });
+  } else {
+    const selected: MedicationDoseSlotEventSelection = {};
+    const count = medicationDoseSlotNominalEnd(words, context.options, true, selected);
+    if (!count) return;
+    if (!selected.timing || selected.restrictive) return own(count, { allocationUnresolved: true });
+    const event = selected.timing;
+    // Use the same lexical event as a positive relative time. Its
+    // governor can select sleep or waking as well as a meal.
+    const relation = selected.relation;
+    const governed = selected.eventStart !== undefined &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After || relation === AdviceRelation.With)
+      ? relatedEventTimingExpression(words.slice(selected.eventStart), relation)?.timing : undefined;
+    // A registered locative point governor does not displace its event.
+    // Keep the bare daypart selector, including its actual clock range.
+    if (relation && !governed && !relationHasGrammarFeature(relation, "directTimeRealization"))
+      return own(count, { allocationUnresolved: true });
+    const exact = governed ?? (directionalMealEvents.has(event) ? event : undefined);
+    const range = exact ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
+    return own(count, { when: exact ? [exact] : [...doseTargetEventFamily(event)],
+      ...(range && { clockRanges: [{ ...range }] }) });
+  }
+}
+
 export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.clinical.calendar-exclusion", (context, start) => {
     const lead = context.tokens[start];
@@ -1019,8 +1285,13 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
       const previous = context.tokens[index - 1];
       // A weekday period continues its list when the next registered weekday
       // or known date is adjacent or reached through declared list connectors.
-      if (token.original !== "." || previous?.sourceEnd !== token.sourceStart ||
-          !hasDayOfWeekMeaning(previous)) return true;
+      if (token.original !== "." || previous?.sourceEnd !== token.sourceStart) return true;
+      if (!hasDayOfWeekMeaning(previous)) {
+        const before = context.tokens[index - 2];
+        const following = context.tokens[index + 1];
+        return !(before && following && following.index < context.limit &&
+          hasDayOfWeekMeaning(following) && parseClockAt([before, previous, token], 0));
+      }
       let next = index + 1;
       while (next < context.tokens.length && context.tokens[next].index < context.limit &&
           (LIST_SEPARATORS.has(normalizeTokenLower(context.tokens[next])) ||
@@ -1052,6 +1323,10 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
     if (!exclusion) {
       const targeted = targetedWithholdingCalendarAt(context, start);
       if (targeted) return [targeted];
+      const slot = excludedDoseNominal(context, lead.sourceStart, cue?.end ?? lead.sourceEnd,
+        durationBoundary ?? clauseEnd, durationBoundary !== undefined,
+        durationBoundary === undefined ? clauseBoundary : undefined);
+      if (slot) return [slot];
       // A registered activity DAY is a known calendar-domain predicate, even
       // when no static dates were supplied. Reuse its typed lexical sign before
       // falling back to source-only unknown-calendar preservation.
@@ -1164,13 +1439,7 @@ function hasStrongBoundary(text: string): boolean {
 function dottedDoseCadenceBeforeGuard(context: HpsgClauseContext, doseEnd: number, guardIndex: number): boolean {
   const dotIndex = context.tokens.findIndex(token => token.sourceStart === doseEnd);
   if (dotIndex < 1 || dotIndex + 1 >= guardIndex || !dottedDoseUnitAt(context.tokens, dotIndex - 1)) return false;
-  const cadenceIndex = dotIndex + 1;
-  const bounded = { ...context, limit: guardIndex };
-  const finalToken = context.tokens[guardIndex - 1];
-  const closesCadence = (rule: HpsgLexicalRule<HpsgClauseContext>) => rule.match(bounded, cadenceIndex).some(sign =>
-    sign.synsem.head.schedule?.periodUnit !== undefined && sign.tokens[sign.tokens.length - 1] === finalToken);
-  return closesCadence(cadenceFirstFrequencyRule()) || closesCadence(separatedIntervalRule()) ||
-    closesCadence(compactIntervalRule()) || closesCadence(timingLexicalRule()) || closesCadence(countFrequencyRule());
+  return recurrenceFillsSpan(context, dotIndex + 1, guardIndex);
 }
 
 function conditionTokens(
@@ -1303,6 +1572,13 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const tokens = conditionTokens(context, lead.sourceStart, targetStart);
       if (!tokens.length) return [];
       const conditionEnd = Math.max(...tokens.map((token) => token.sourceEnd));
+      // The comma and selected sequence marker belong to the consequent link.
+      // Keep their authored relation extent while bounding only its predicate.
+      const marker = tokens[tokens.length - 1];
+      const beforeSequence = tokens[tokens.length - 2];
+      const predicateEnd = ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(marker))
+        ? beforeSequence?.original === "," ? beforeSequence.sourceStart : marker.sourceStart
+        : conditionEnd;
       const text = context.state.input.slice(lead.sourceStart, conditionEnd).trim();
       const fullText = context.state.input.slice(lead.sourceStart, targetEnd).trim();
       const safety = program.some((frame) => frame.polarity === AdvicePolarity.Negate ||
@@ -1310,7 +1586,7 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const condition: HpsgConditionFeature = {
         relation, text, fullText, sourceStart: lead.sourceStart, sourceEnd: conditionEnd,
         targetStart, targetEnd, safety, frames: program,
-        ...closedInstructionPredicate(context.state.input, context.tokens, markerEnd, conditionEnd,
+        ...closedInstructionPredicate(context.state.input, context.tokens, markerEnd, predicateEnd,
           medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(text)), context.options)
       };
       const withheld = withholdingAdjunct(context, condition, markerEnd, guard);
@@ -1344,7 +1620,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const sign = selectedClinicalGuardSign(context, start, relation, previous, guard, frames);
       return sign ? [sign] : [];
     }
-    if (gap.trim() && !explicitlySequences(context, previous.span.end, lead.sourceStart)) return [];
+    // The shared postfix owner already proved an empty gap or complete cadence.
+    if (gap.trim() && !postfixOwner && !explicitlySequences(context, previous.span.end, lead.sourceStart)) return [];
     const conditionEnd = postfixConditionEnd(context, start, guard);
     const tokens = conditionTokens(context, lead.sourceStart, conditionEnd);
     if (!tokens.length) return [];
@@ -1352,12 +1629,15 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const text = context.state.input.slice(lead.sourceStart, sourceEnd).trim();
     const program = postfixOwner ? conditionalAdviceProgramAt(context, start)! : [previous];
     const targetStart = program[0].span.start;
+    // The selected postfix owner admits only a complete cadence in this gap.
+    // Include that daughter in the target constituent, leaving later caps outside.
+    const targetEnd = postfixOwner && gap.trim() ? context.tokens[start - 1].sourceEnd : previous.span.end;
     const fullText = context.state.input.slice(targetStart, sourceEnd).trim();
     const safety = program.some(frame => frame.polarity === AdvicePolarity.Negate ||
       isSafetyTarget(context, frame, frameActionDefinition(frame, context.options)));
     const condition: HpsgConditionFeature = {
       relation, text, fullText, sourceStart: lead.sourceStart, sourceEnd,
-      targetStart, targetEnd: previous.span.end, safety, frames: program,
+      targetStart, targetEnd, safety, frames: program,
       ...closedInstructionPredicate(context.state.input, context.tokens, markerEnd, sourceEnd,
           medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(text)), context.options)
     };

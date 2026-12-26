@@ -1,4 +1,5 @@
 import { inferRouteFromContext, inferUnitFromContext } from "../context";
+import { choiceAnchorCount } from "../timing-summary";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -505,7 +506,8 @@ function applySmartMealExpansion(state: ParserState, options: ParseOptions | und
         ...expanded
       ];
     }
-  } else if (!when.length && dailyCadence && mealExpansion !== "explicit") {
+  } else if (!when.length && dailyCadence && mealExpansion !== "explicit" &&
+      !state.primaryClause.schedule?.eventAlternatives?.length) {
     const expanded = expandRelationByFrequency(relationForContext(options), state.frequency, options);
     if (expanded) {
       when = expanded;
@@ -658,8 +660,8 @@ export function applyAdministrationDurationSemantics(
  * an independent frequency constituent explicitly specifies that cardinality. */
 function applyCoordinatedWeekdayFrequency(state: ParserState): void {
   const schedule = state.primaryClause.schedule;
-  if (!schedule?.dayOfWeek || schedule.dayOfWeek.length < 2 ||
-      schedule.frequency !== 1 || schedule.period !== 1 ||
+  if (!schedule?.dayOfWeek?.length || schedule.frequency !== 1 ||
+      !schedule.period || !Number.isInteger(schedule.period) || schedule.periodMax !== undefined ||
       schedule.periodUnit !== FhirPeriodUnit.Week || schedule.timingCode !== undefined) return;
   let weekdayRecurrence = false;
   for (const evidence of state.primaryClause.evidence) {
@@ -669,11 +671,24 @@ function applyCoordinatedWeekdayFrequency(state: ParserState): void {
     weekdayRecurrence = true;
   }
   if (weekdayRecurrence) {
+    // The reference will supply its actual positions in each alternative.
+    // An explicit frequency has already taken precedence above.
+    if (schedule.timingReference === "previous" && schedule.period > 1) {
+      delete schedule.frequency;
+      return;
+    }
     // Standalone meal/daypart events are administration slots, just as
     // explicit clocks are. Do not add both lists blindly: "08:00 morning"
     // can describe one clock-qualified dose rather than two doses.
-    const slots = schedule.timeOfDay?.length || schedule.when?.length || 1;
-    schedule.frequency = schedule.dayOfWeek.length * slots;
+    // Unification has already removed dayparts that qualify clocks.
+    const choice = choiceAnchorCount(schedule.eventAlternatives);
+    // Unlike options leave each to state its own count after selection.
+    if (choice === undefined) {
+      delete schedule.frequency;
+      return;
+    }
+    const slots = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) + choice;
+    schedule.frequency = schedule.dayOfWeek.length * (slots || 1);
   }
 }
 
@@ -698,6 +713,9 @@ function applyMonthlyDefaultForDayFilters(state: ParserState): void {
 function applyWeeklyDefaultForDayFilters(state: ParserState): void {
   if (
     state.dayOfWeek.length === 1 &&
+    // A reference can supply several positions on that day. Leave the
+    // weekday as a selector while the preceding phase supplies its Time.
+    state.primaryClause.schedule?.timingReference !== "previous" &&
     state.occurrenceCap === undefined &&
     state.frequency === undefined &&
     state.frequencyMax === undefined &&

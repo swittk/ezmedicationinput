@@ -27,8 +27,9 @@ export interface SuggestLocaleAdapter {
   matchBodySiteInput(input: string): { lead: string; partial: string } | undefined;
   joinBodySite(lead: string, surface: string): string;
   /** Own PRN recognition and vocabulary selection together. The vocabulary
-   * callback is lazy; legacy completion hooks remain the fallback. */
-  completePrn?(input: string, reasons: (locale?: string) => string[], limit: number): string[] | undefined;
+   * callback is lazy. Select conditional wording only for a proposition
+   * slot. Legacy completion hooks receive nominal reasons. */
+  completePrn?(input: string, reasons: (locale?: string, conditional?: boolean) => string[], limit: number): string[] | undefined;
   directPrnCompletion(input: string, reasons: string[], limit: number): string[] | undefined;
   buildUnitCandidate(prefix: string, dose: string, surface: string, route: string): string;
   unitSurface(unit: string, lexeme: SuggestLocaleLexemeResolver): string;
@@ -36,7 +37,7 @@ export interface SuggestLocaleAdapter {
     pairs: SuggestLocaleUnitRoutePair[],
     limit: number,
     lexeme: SuggestLocaleLexemeResolver,
-    prnReasons: () => string[]
+    prnReasons: (conditional?: boolean) => string[]
   ): string[];
   trajectoryScheduleSuffixes(routeCode: RouteCode | undefined, lexeme: SuggestLocaleLexemeResolver): string[];
   preferredPrnReasons(topical: boolean): string[];
@@ -75,7 +76,7 @@ export function directLocaleTimeSuggestions(locale: string, input: string, limit
  * matcher; a provider's independent legacy override remains a real fallback. */
 export function completeLocalePrnSuggestions(
   adapter: SuggestLocaleAdapter, locale: string, input: string,
-  reasons: (locale?: string) => string[], limit: number
+  reasons: (locale?: string, conditional?: boolean) => string[], limit: number
 ): string[] | undefined {
   // Unregistered locales retain the English lead capability with the caller's
   // selected vocabulary. Registered providers own even a declining hook.
@@ -327,33 +328,53 @@ function completeThaiPrnFragment(input: string, markerIndex: number, reasons: st
   return suggestions.length ? suggestions : undefined;
 }
 
-function completeThaiPrn(input: string, markerIndex: number, reasons: string[], limit: number): string[] | undefined {
+function completeThaiPrn(input: string, markerIndex: number, vocabulary: (index: number) => string[], limit: number): string[] | undefined {
   // A registered compound reason can itself contain the lead surface. Prefer
   // the complete matched fragment before interpreting an internal occurrence.
   const marker = "เมื่อ";
   for (let index = input.indexOf(marker); index >= 0 && index <= markerIndex;
       index = input.indexOf(marker, index + marker.length)) {
-    const completed = completeThaiPrnFragment(input, index, reasons, limit);
+    const completed = completeThaiPrnFragment(input, index, vocabulary(index), limit);
     if (completed?.length) return completed;
   }
   return undefined;
 }
 
 function completeThaiOrEnglishPrn(
-  input: string, reasons: (locale?: string) => string[], limit: number
+  input: string, reasons: (locale?: string, conditional?: boolean) => string[], limit: number
 ): string[] | undefined {
   const english = englishPrnLead(input);
   const markerIndex = activeThaiPrnMarker(input, english);
-  let thaiReasons: string[] | undefined;
+  // A complete symptom predicate requests its noun. A bare condition
+  // lead and a Thai fragment after PRN can still need the predicate.
+  let nominal: string[] | undefined, conditional: string[] | undefined;
+  const predicates = () => conditional ??= reasons("th", true);
+  const thaiVocabulary = (index: number) => {
+    if (index < 0 || !input.startsWith("เมื่อมีอาการ", index)) return predicates();
+    if (nominal) return nominal;
+    // The conditional vocabulary already ranks each caller's predicate
+    // and noun before stock terms. Keep that order when filling a noun slot.
+    const nouns = new Set(reasons("th"));
+    const seen = new Set<string>();
+    return nominal = predicates().map(label => {
+      const noun = label.startsWith("มี") && nouns.has(label.slice("มี".length)) ? label.slice("มี".length) : label;
+      return noun.startsWith("อาการ") && nouns.has(noun.slice("อาการ".length)) ? noun.slice("อาการ".length) : noun;
+    }).filter(label => {
+      if (!label.startsWith("มีอาการ") && !nouns.has(label) || seen.has(label)) return false;
+      seen.add(label);
+      return true;
+    });
+  };
   if (english) {
     const locale = english[2] ? THAI_SCRIPT.test(english[2]) ? "th" : "en" : undefined;
-    const vocabulary = reasons(locale);
+    const vocabulary = locale === "th" && !/\bfor$/i.test(english[1])
+      ? thaiVocabulary(markerIndex) : reasons(locale);
     const completed = completeEnglishPrn(english, vocabulary, limit);
     if (completed?.length) return completed;
-    if (locale === "th") thaiReasons = vocabulary;
   }
-  return markerIndex < 0 ? undefined :
-    completeThaiPrn(input, markerIndex, thaiReasons ?? reasons("th"), limit);
+  // An English "for" slot takes a noun; a second condition lead cannot fill it.
+  return markerIndex < 0 || english && /\bfor$/i.test(english[1]) ? undefined :
+    completeThaiPrn(input, markerIndex, thaiVocabulary, limit);
 }
 
 const TH_ADAPTER: SuggestLocaleAdapter = {
@@ -393,7 +414,7 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
     const onceDaily = lexeme("daily", "วันละครั้ง") ?? "วันละครั้ง";
     const daily = lexeme("daily", "วันละ") ?? "วันละ";
     const times = lexeme("times", "ครั้ง") ?? "ครั้ง";
-    const firstReason = prnReasons()[0];
+    const firstReason = prnReasons(true)[0];
     return [
       `${take} 1 ${unitSurface} ${onceDaily}`,
       `${take} 1 ${unitSurface} ${daily} 2 ${times}`,

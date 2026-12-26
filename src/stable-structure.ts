@@ -19,12 +19,12 @@ export function equalStructuredValues(left: unknown, right: unknown): boolean {
   }
   const before = left as Record<string, unknown>;
   const after = right as Record<string, unknown>;
-  for (const key of Object.keys(before)) {
+  for (const key in before) {
     if (before[key] === undefined) continue;
     if (!Object.prototype.hasOwnProperty.call(after, key) ||
         !equalStructuredValues(before[key], after[key])) return false;
   }
-  for (const key of Object.keys(after)) {
+  for (const key in after) {
     if (after[key] !== undefined && (!Object.prototype.hasOwnProperty.call(before, key) ||
         before[key] === undefined)) return false;
   }
@@ -82,7 +82,7 @@ export function hashStructuredValue(value: unknown): number {
       let hash = 0x6a09e667;
       let count = 0;
       const record = value as Record<string, unknown>;
-      for (const key of Object.keys(record)) {
+      for (const key in record) {
         const part = record[key];
         if (part === undefined) continue;
         hash = (hash + Math.imul(hashText(key, 0x85ebca6b) ^ hashStructuredValue(part), 0x01000193)) >>> 0;

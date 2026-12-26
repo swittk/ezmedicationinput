@@ -30,7 +30,11 @@ import {
   type SymptomDictionaryEntry
 } from "./symptom-terminology";
 import { objectEntries, objectFromEntries } from "./utils/object";
-import { normalizeLoosePhraseKey } from "./utils/text";
+import { isLoosePhraseSeparatorChar, normalizeLoosePhraseKey } from "./utils/text";
+import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
+import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
+import { localizedValue } from "./localization";
+import type { FhirPrimitiveElement, FhirR6PrimitiveElement } from "./types";
 
 type RouteSnomedEntry = [
   RouteCode,
@@ -64,17 +68,277 @@ export const ROUTE_BY_SNOMED = objectFromEntries(
   ROUTE_SNOMED_ENTRIES.map(([routeCode, meta]) => [meta.code, routeCode])
 ) as Record<SNOMEDCTRouteCodes, RouteCode>;
 
+const IV_REFINEMENT_ROUTES = new Set<RouteCode>([
+  RouteCode["Intravenous central route (qualifier value)"],
+  RouteCode["Intravenous peripheral route (qualifier value)"]
+]);
+
 /** Prefer the first explicitly identified route; keep a systemless legacy fallback. */
 export function routeCodeFromCodings(codings: readonly Pick<FhirCoding | FhirR6Coding, "system" | "_system" | "code">[] | undefined): RouteCode | undefined {
+  let selected: RouteCode | undefined;
   let fallback: RouteCode | undefined;
   for (const coding of codings ?? []) {
     if (!coding.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) continue;
     const route = ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes];
     if (!route) continue;
-    if (coding.system === SNOMED_SYSTEM) return route;
+    if (coding.system === SNOMED_SYSTEM) {
+      if (coding.code !== "47625008") {
+        if (!selected || IV_REFINEMENT_ROUTES.has(route)) return route;
+        continue;
+      }
+      selected ??= route;
+      continue;
+    }
     fallback ??= route;
   }
-  return fallback;
+  return selected ?? fallback;
+}
+
+
+function routeCodingTranslation(coding: FhirCoding | FhirR6Coding | undefined, locale: string): string | undefined {
+  return getPrimitiveTranslation(coding?._display, locale) ?? localizedValue(coding?.i18n, locale);
+}
+
+/** Select the same supplied Coding label for realization and translation audit. */
+export function routeCodingForDisplay(
+  codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, locale?: string, route?: RouteCode
+): FhirCoding | FhirR6Coding | undefined {
+  // A Coding naming another route, even a broader one, cannot label this one.
+  if (route && codings && codings.length > 1) codings = codings.filter(coding => {
+    const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
+      ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
+    return !coded || coded === route;
+  });
+  if (locale !== undefined) for (const coding of codings ?? []) {
+    if (routeCodingTranslation(coding, locale) !== undefined) return coding;
+  }
+  return codings?.find(item => item.display) ?? codings?.find(item => item._display);
+}
+
+/** A short event or route label must stand on its own, not just occur
+ * inside another word. Respect the locale's joined spelling as well. */
+export function wordingIncludesLabel(phrase: string, label: string): boolean {
+  const text = phrase.toLowerCase(), key = label.trim().toLowerCase();
+  if (!key) return false;
+  for (let i = text.indexOf(key); i >= 0; i = text.indexOf(key, i + 1)) {
+    const end = i + key.length;
+    if (i && !isLoosePhraseSeparatorChar(text[i - 1]) && !shouldJoinAdjacentSourceTokens(text[i - 1], key)) continue;
+    if (end === text.length || isLoosePhraseSeparatorChar(text[end]) || shouldJoinAdjacentSourceTokens(key, text[end])) return true;
+  }
+  return false;
+}
+
+export const TREATMENT_START_SYSTEM = "http://hl7.org/fhir/evidence-variable-event";
+/** A treatment-start label names a particular start only when it says more
+ * than the anchor itself, in interchange or the selected stock wording. */
+export function genericTreatmentStartLabel(label: string, stock?: string): boolean {
+  const key = label.trim().toLowerCase();
+  return key === "start of treatment" || key === stock?.toLowerCase();
+}
+
+export function genericTreatmentStartDisplay(coding: FhirCoding | FhirR6Coding): boolean {
+  return coding.system === TREATMENT_START_SYSTEM && coding.code === "treatment-start" &&
+    !!coding.display && genericTreatmentStartLabel(coding.display);
+}
+
+export function stockRouteLabel(route: RouteCode, text: string): boolean {
+  const key = normalizeLoosePhraseKey(text);
+  if (stockRouteKey(route, key)) return true;
+  const split = key.indexOf(" ");
+  return split > 0 && lexicalVocabulary.routeGovernors.indexOf(key.slice(0, split)) >= 0 &&
+    stockRouteKey(route, key.slice(split + 1));
+}
+
+function stockRouteKey(route: RouteCode, key: string): boolean {
+  const stock = DEFAULT_ROUTE_SYNONYMS[key];
+  const localized = lexicalVocabulary.routeLexicon.labels as Record<string, readonly string[]>;
+  return (localized[route]?.indexOf(key) ?? -1) >= 0 || stock?.code === route && stock.text === ROUTE_TEXT[route] ||
+    key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase();
+}
+
+/** Resolve the specific technique before choosing a language. A generic
+ * route name is not a translation of a specific administration method. */
+export function retainedRouteQualification(
+  codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, route: RouteCode | undefined,
+  locale: string, text: string | undefined, hasNativeRouteWording: typeof import("./i18n").hasNativeRouteWording
+): { text: string; scalar?: FhirR6PrimitiveElement; translated?: boolean } | undefined {
+  if (!codings?.length) return undefined;
+  const independent = (content: string) => {
+    if (!route) return true;
+    const candidate = normalizeLoosePhraseKey(content), alias = DEFAULT_ROUTE_SYNONYMS[candidate];
+    return !(alias && alias.code !== route || stockRouteLabel(route, candidate));
+  };
+  if (text !== undefined && (!route || !stockRouteLabel(route, text))) return undefined;
+  let fallback: { text: string; scalar?: FhirR6PrimitiveElement } | undefined;
+  let companion: { text: string; translated?: boolean; source?: FhirR6PrimitiveElement } | undefined;
+  for (const coding of codings) {
+    const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
+      ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
+    const compatibleGeneralIv = Boolean(coded === RouteCode["Intravenous route"] && route && IV_REFINEMENT_ROUTES.has(route));
+    if (coded && route && coded !== route && !compatibleGeneralIv) continue;
+    const codingIndependent = compatibleGeneralIv
+      ? (content: string) => {
+          const candidate = normalizeLoosePhraseKey(content), alias = DEFAULT_ROUTE_SYNONYMS[candidate];
+          return !(alias && alias.code !== route && alias.code !== coded ||
+            stockRouteLabel(route!, candidate) || stockRouteLabel(coded!, candidate));
+        }
+      : independent;
+    const display = coding.display?.trim();
+    const selected = getPrimitiveTranslation(coding._display, locale, codingIndependent) ??
+      localizedValue(coding.i18n, locale);
+    const translated = selected !== undefined && codingIndependent(selected);
+    if (display && codingIndependent(display)) {
+      if (translated) return { text: selected, translated: true };
+      fallback ??= { text: display, scalar: coding._display };
+      continue;
+    }
+    if (compatibleGeneralIv) continue;
+    const phrase = firstTranslationContent(coding._display, independent) ?? (translated ? selected : undefined);
+    if (!phrase) continue;
+    // A generic scalar can have a qualified primitive companion, such as
+    // the existing IV line. It cannot displace a separate technique.
+    if (!display) {
+      if (translated) return { text: selected, translated: true };
+      fallback ??= { text: phrase };
+    } else {
+      // A selected technique can accompany the route when the locale
+      // independently realizes that stock route. Otherwise the concept
+      // retains priority unless the source also establishes a qualification.
+      const source = getPrimitiveTranslation(coding._display, "en", independent) ?? localizedValue(coding.i18n, "en");
+      if (text !== undefined && (!source || !independent(source)) &&
+          (!route || !stockRouteLabel(route, display) || !hasNativeRouteWording(locale, route, text))) continue;
+      const label = translated ? { text: selected, translated: true, source: coding._display } : { text: phrase };
+      if (!companion || translated && !companion.translated) companion = label;
+    }
+  }
+  // Independent whole-route wording returned above. Repeated stock text
+  // does not cover a separate qualification on the coded display.
+  if (fallback && companion?.translated && companion.source &&
+      firstTranslationContent(companion.source, text =>
+        normalizeLoosePhraseKey(fallback!.text) === normalizeLoosePhraseKey(text))) return companion;
+  return fallback ?? companion;
+}
+
+/** A stock route scalar cannot consume a distinct administration technique. */
+export function routePrimitiveQualification(
+  text: string | undefined, element: FhirPrimitiveElement | FhirR6PrimitiveElement | undefined,
+  code: RouteCode | undefined, codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, locale: string
+): { text: string; translated: boolean } | undefined {
+  if (!element || (text?.trim() && (!code || !stockRouteLabel(code, text)))) return undefined;
+  const specific = firstTranslationContent(element, label => !code || !stockRouteLabel(code, label));
+  if (!specific) return undefined;
+  // Only a Coding that supplies this same technique may translate it.
+  const matches = (label: string) => Boolean(firstTranslationContent(element, candidate =>
+    (!code || !stockRouteLabel(code, candidate)) &&
+    normalizeLoosePhraseKey(label) === normalizeLoosePhraseKey(candidate)));
+  for (const coding of codings ?? []) {
+    if (!coding._display) continue;
+    const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
+      ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
+    if (code && coded && coded !== code) continue;
+    if (!(coding.display && matches(coding.display)) && !firstTranslationContent(coding._display, matches)) continue;
+    const selected = getPrimitiveTranslation(coding._display, locale, label => {
+      const alias = DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(label)];
+      return !code || !stockRouteLabel(code, label) && (!alias || alias.code === code);
+    });
+    if (selected) return { text: selected, translated: true };
+  }
+  const local = getPrimitiveTranslation(element, locale, label => !code || !stockRouteLabel(code, label));
+  return local ? { text: local, translated: true } : { text: specific, translated: false };
+}
+
+/** Resolve whole-concept wording separately from the selected coded-route label. */
+/** Classify selected route wording only; never assign this code to an order. */
+export function routeWordingCode(
+  coding: FhirCoding | FhirR6Coding | undefined, wholeTranslation: string | undefined,
+  code: RouteCode | undefined, locale: string, recognizedText = false
+): RouteCode | undefined {
+  const selectedWording = wholeTranslation ?? routeCodingTranslation(coding, locale);
+  // A clinic identifier supplies no standard code. An exact display match
+  // still identifies generic wording for this route, without recoding it.
+  let labelCode = code ?? (coding?.display
+    ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(coding.display)]?.code : undefined);
+  // A qualified clinic label may have only a stock translation. Use it
+  // to classify wording, without assigning a standard code to the order.
+  if (!labelCode && selectedWording && (recognizedText || coding &&
+      (coding.display || routeCodingTranslation(coding, locale) || firstTranslationContent(coding._display)))) {
+    const key = normalizeLoosePhraseKey(selectedWording);
+    labelCode = DEFAULT_ROUTE_SYNONYMS[key]?.code;
+    if (!labelCode) for (const route in lexicalVocabulary.routeLexicon.labels) {
+      if (stockRouteLabel(route as RouteCode, key)) {
+        labelCode = route as RouteCode;
+        break;
+      }
+    }
+  }
+  return labelCode;
+}
+
+export function routeDisplayForFormat(
+  route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
+    coding?: readonly (FhirCoding | FhirR6Coding)[] } | undefined,
+  code: RouteCode | undefined, locale: string, hasNativeRouteWording: typeof import("./i18n").hasNativeRouteWording
+): string | { codingDisplay: string } | undefined {
+  if (!route) return undefined;
+  const translated = route._text && getPrimitiveTranslation(route._text, locale);
+  const coding = routeCodingForDisplay(route.coding, locale, code);
+  const selectedWording = translated ?? routeCodingTranslation(coding, locale);
+  // An uncoded route can still name a registered technique. Classify its
+  // wording before a generic translation; this never adds Coding to the order.
+  const scalar = route.text?.trim() || translated;
+  const textCode = !code && !coding && scalar
+    ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(scalar)]?.code : undefined;
+  const qualifiedText = !textCode && !code && !coding && !!route.text && !!translated &&
+    hasNativeRouteWording(locale, undefined, route.text);
+  const labelCode = routeWordingCode(coding, translated, code, locale, qualifiedText) ?? textCode;
+  if (translated !== undefined && (!labelCode || !stockRouteLabel(labelCode, translated))) return translated;
+  if (!code && labelCode) {
+    const specific = routePrimitiveQualification(route.text, route._text, labelCode, route.coding, locale);
+    if (specific) return { codingDisplay: specific.text };
+  }
+  if (!code && labelCode && selectedWording !== undefined) {
+    const separateText = route.text === coding?.display ? undefined : route.text;
+    const retained = retainedRouteQualification(route.coding, labelCode, locale, separateText, hasNativeRouteWording);
+    if (retained) {
+      const aliases = (lexicalVocabulary.routeLexicon.labels as Record<string, readonly string[]>)[labelCode];
+      const namesRoute = wordingIncludesLabel(retained.text, selectedWording) ||
+        aliases?.some(alias => wordingIncludesLabel(retained.text, alias));
+      return { codingDisplay: namesRoute ? retained.text : selectedWording + " (" + retained.text + ")" };
+    }
+    if (!route.text || stockRouteLabel(labelCode, route.text)) return selectedWording;
+  }
+  if (code) {
+    // The whole route can specify an additional site or technique even
+    // when its scalar is generic and its Coding names a broader method.
+    // An exact stock label cannot displace a regional or language-level
+    // translation of the supplied technique.
+    if (route._text && (!route.text?.trim() || stockRouteLabel(code, route.text))) {
+      const selected = getPrimitiveTranslation(route._text, locale, label => !stockRouteLabel(code, label));
+      if (selected) return selected;
+    }
+    const specific = routePrimitiveQualification(route.text, route._text, code, route.coding, locale);
+    if (specific) return { codingDisplay: specific.text };
+    const retained = retainedRouteQualification(route.coding, code, locale, route.text, hasNativeRouteWording);
+    if (retained) return { codingDisplay: retained.text };
+    if (route.text && !stockRouteLabel(code, route.text)) return route.text;
+    if (translated !== undefined) return translated;
+    if (route.text !== undefined) return route.text;
+    const codingDisplay = routeCodingTranslation(coding, locale);
+    if (codingDisplay !== undefined) {
+      return stockRouteLabel(code, codingDisplay) && hasNativeRouteWording(locale, code, codingDisplay)
+        ? undefined : { codingDisplay };
+    }
+    const display = coding?.display;
+    const registered = display && DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(display)];
+    // Exact stock aliases are already expressed by the code. A complete
+    // authored qualifier or technique keeps the existing route-label owner.
+    if (display && !(registered && registered.text === ROUTE_TEXT[registered.code]) &&
+        display.toLowerCase() !== ROUTE_SNOMED[code].display.toLowerCase()) return { codingDisplay: display };
+    return undefined;
+  }
+  const text = route.text !== undefined && route.text !== coding?.display ? route.text
+    : routeCodingTranslation(coding, locale) ?? route.text ?? coding?.display;
+  return text?.trim() ? text : firstTranslationContent(route._text) ?? firstTranslationContent(coding?._display);
 }
 
 export interface RouteSynonym {
@@ -119,11 +383,18 @@ interface LateralizableBodySiteDefinition {
 }
 
 /** Canonical laterality metadata shared by anatomical lookup and realization. */
+/** Declarative per-locale word-boundary policy for anatomical laterality terms. */
+export const BODY_SITE_LATERALITY_WORD_BOUNDARIES: Readonly<Record<string, boolean>> = {
+  en: true,
+  th: false
+};
+
 export const BODY_SITE_LATERALITIES = [
   {
     textPrefix: "left",
     englishPrefix: "left",
     localeSuffixes: { th: ["ซ้าย"] },
+    localeWords: { en: ["left"], th: ["ซ้าย"] } as Readonly<Record<string, readonly string[]>>,
     code: SNOMED_CT_LEFT_QUALIFIER_CODE,
     display: SNOMED_CT_LEFT_QUALIFIER_DISPLAY
   },
@@ -131,6 +402,7 @@ export const BODY_SITE_LATERALITIES = [
     textPrefix: "right",
     englishPrefix: "right",
     localeSuffixes: { th: ["ขวา"] },
+    localeWords: { en: ["right"], th: ["ขวา"] } as Readonly<Record<string, readonly string[]>>,
     code: SNOMED_CT_RIGHT_QUALIFIER_CODE,
     display: SNOMED_CT_RIGHT_QUALIFIER_DISPLAY
   },
@@ -138,6 +410,7 @@ export const BODY_SITE_LATERALITIES = [
     textPrefix: "both",
     englishPrefix: "both",
     localeSuffixes: { th: ["ทั้งสองข้าง", "สองข้าง"] },
+    localeWords: { en: ["both"], th: ["ทั้งสองข้าง", "สองข้าง"] } as Readonly<Record<string, readonly string[]>>,
     code: SNOMED_CT_BILATERAL_QUALIFIER_CODE,
     display: SNOMED_CT_BILATERAL_QUALIFIER_DISPLAY
   }
@@ -293,7 +566,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["left eye", "ตาซ้าย", "ตาข้างซ้าย"],
+      names: ["left eye", "left eye structure", "ตาซ้าย", "ตาข้างซ้าย"],
       definition: {
         coding: { code: "1290031003", display: "Structure of left eye proper" },
         text: "left eye",
@@ -302,7 +575,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["right eye", "ตาขวา", "ตาข้างขวา"],
+      names: ["right eye", "right eye structure", "ตาขวา", "ตาข้างขวา"],
       definition: {
         coding: { code: "1290032005", display: "Structure of right eye proper" },
         text: "right eye",
@@ -312,7 +585,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     },
     {
       names: ["both eyes", "bilateral eyes", "each eye", "ตาทั้งสองข้าง", "ตาสองข้าง", "สองตา",
-        "ตา 2 ข้าง", "ตา2ข้าง", "ตา สอง ข้าง", "ตา ๒ ข้าง", "ตา๒ข้าง", "ตาข้างละ"],
+        "ตา 2 ข้าง", "ตา2ข้าง", "ตา สอง ข้าง", "ตา ๒ ข้าง", "ตา๒ข้าง", "ตาข้างละ", "ตา ข้างละ", "ตาแต่ละข้าง"],
       definition: {
         coding: { code: "40638003", display: "Structure of both eyes" },
         text: "both eyes",
@@ -423,16 +696,18 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["left nostril", "left naris"],
+      names: ["left nostril", "left naris", "จมูกข้างซ้าย", "รูจมูกซ้าย"],
       definition: {
         coding: { code: "723608007", display: "Structure of left anterior naris" },
+        i18n: { en: "left nostril", th: "รูจมูกซ้าย" },
         routeHint: RouteCode["Nasal route"]
       }
     },
     {
-      names: ["right nostril", "right naris"],
+      names: ["right nostril", "right naris", "จมูกข้างขวา", "รูจมูกขวา"],
       definition: {
         coding: { code: "723609004", display: "Structure of right anterior naris" },
+        i18n: { en: "right nostril", th: "รูจมูกขวา" },
         routeHint: RouteCode["Nasal route"]
       }
     },
@@ -463,6 +738,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       names: ["nose", "จมูก"],
       definition: {
         coding: { code: "181195007", display: "Entire nose" },
+        pairedOpeningCode: "1797002",
         i18n: { th: "จมูก" },
         routeHint: RouteCode["Nasal route"]
       }
@@ -590,16 +866,16 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "both upper arms", i18n: { th: "ต้นแขนทั้งสองข้าง" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["shoulder", "shoulders"],
-      definition: { coding: { code: "16982005", display: "Shoulder region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["shoulder", "shoulders", "ไหล่", "ข้อไหล่"],
+      definition: { coding: { code: "16982005", display: "Shoulder region structure" }, i18n: { en: "shoulder", th: "ไหล่" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left shoulder"],
-      definition: { coding: { code: "91775009", display: "Left shoulder" }, routeHint: RouteCode["Topical route"] }
+      names: ["left shoulder", "ไหล่ซ้าย", "ข้อไหล่ซ้าย", "ไหล่ข้างซ้าย", "ข้อไหล่ข้างซ้าย"],
+      definition: { coding: { code: "91775009", display: "Left shoulder" }, i18n: { en: "left shoulder", th: "ไหล่ซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right shoulder"],
-      definition: { coding: { code: "91774008", display: "Right shoulder" }, routeHint: RouteCode["Topical route"] }
+      names: ["right shoulder", "ไหล่ขวา", "ข้อไหล่ขวา", "ไหล่ข้างขวา", "ข้อไหล่ข้างขวา"],
+      definition: { coding: { code: "91774008", display: "Right shoulder" }, i18n: { en: "right shoulder", th: "ไหล่ขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["forearm"],
@@ -617,16 +893,16 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "right forearm", i18n: { th: "ปลายแขนขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["elbow"],
-      definition: { coding: { code: "127949000", display: "Elbow region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["elbow", "ข้อศอก"],
+      definition: { coding: { code: "127949000", display: "Elbow region structure" }, i18n: { en: "elbow", th: "ข้อศอก" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left elbow"],
-      definition: { coding: { code: "368148009", display: "Left elbow" }, routeHint: RouteCode["Topical route"] }
+      names: ["left elbow", "ข้อศอกซ้าย", "ข้อศอกข้างซ้าย"],
+      definition: { coding: { code: "368148009", display: "Left elbow" }, i18n: { en: "left elbow", th: "ข้อศอกซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right elbow"],
-      definition: { coding: { code: "368149001", display: "Right elbow" }, routeHint: RouteCode["Topical route"] }
+      names: ["right elbow", "ข้อศอกขวา", "ข้อศอกข้างขวา"],
+      definition: { coding: { code: "368149001", display: "Right elbow" }, i18n: { en: "right elbow", th: "ข้อศอกขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["both elbows", "bilateral elbows", "each of the elbows", "each of elbows", "ข้อศอกทั้งสองข้าง", "ข้อศอกข้างละ"],
@@ -738,16 +1014,17 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["knee"],
-      definition: { coding: { code: "72696002", display: "Knee region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["knee", "เข่า", "ข้อเข่า", "หัวเข่า"],
+      definition: { coding: { code: "72696002", display: "Knee region structure" }, i18n: { en: "knee", th: "เข่า" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left knee"],
-      definition: { coding: { code: "82169009", display: "Left knee" }, routeHint: RouteCode["Topical route"] }
+      names: ["left knee", "เข่าซ้าย", "ข้อเข่าซ้าย", "หัวเข่าซ้าย", "เข่าข้างซ้าย", "ข้อเข่าข้างซ้าย", "หัวเข่าข้างซ้าย"],
+      definition: { coding: { code: "82169009", display: "Left knee" },
+        i18n: { en: "left knee", th: "เข่าซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right knee"],
-      definition: { coding: { code: "6757004", display: "Right knee" }, routeHint: RouteCode["Topical route"] }
+      names: ["right knee", "เข่าขวา", "ข้อเข่าขวา", "หัวเข่าขวา", "เข่าข้างขวา", "ข้อเข่าข้างขวา", "หัวเข่าข้างขวา"],
+      definition: { coding: { code: "6757004", display: "Right knee" }, i18n: { en: "right knee", th: "เข่าขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["both knees", "bilateral knees", "each of the knees", "each of knees", "เข่าข้างละ"],
@@ -761,28 +1038,28 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["wrist"],
-      definition: { coding: { code: "8205005", display: "Wrist region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["wrist", "ข้อมือ"],
+      definition: { coding: { code: "8205005", display: "Wrist region structure" }, i18n: { en: "wrist", th: "ข้อมือ" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left wrist"],
-      definition: { coding: { code: "5951000", display: "Structure of left wrist" }, routeHint: RouteCode["Topical route"] }
+      names: ["left wrist", "ข้อมือซ้าย", "ข้อมือข้างซ้าย"],
+      definition: { coding: { code: "5951000", display: "Structure of left wrist" }, i18n: { en: "left wrist", th: "ข้อมือซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right wrist"],
-      definition: { coding: { code: "9736006", display: "Structure of right wrist" }, routeHint: RouteCode["Topical route"] }
+      names: ["right wrist", "ข้อมือขวา", "ข้อมือข้างขวา"],
+      definition: { coding: { code: "9736006", display: "Structure of right wrist" }, i18n: { en: "right wrist", th: "ข้อมือขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["ankle"],
-      definition: { coding: { code: "344001", display: "Ankle region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["ankle", "ข้อเท้า"],
+      definition: { coding: { code: "344001", display: "Ankle region structure" }, i18n: { en: "ankle", th: "ข้อเท้า" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left ankle"],
-      definition: { coding: { code: "51636004", display: "Structure of left ankle" }, routeHint: RouteCode["Topical route"] }
+      names: ["left ankle", "ข้อเท้าซ้าย", "ข้อเท้าข้างซ้าย"],
+      definition: { coding: { code: "51636004", display: "Structure of left ankle" }, i18n: { en: "left ankle", th: "ข้อเท้าซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right ankle"],
-      definition: { coding: { code: "6685009", display: "Structure of right ankle" }, routeHint: RouteCode["Topical route"] }
+      names: ["right ankle", "ข้อเท้าขวา", "ข้อเท้าข้างขวา"],
+      definition: { coding: { code: "6685009", display: "Structure of right ankle" }, i18n: { en: "right ankle", th: "ข้อเท้าขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["both ankles", "bilateral ankles", "each of the ankles", "each of ankles", "ข้อเท้าข้างละ"],
@@ -796,16 +1073,16 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       }
     },
     {
-      names: ["hip"],
-      definition: { coding: { code: "29836001", display: "Hip region structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["hip", "สะโพก", "ข้อสะโพก"],
+      definition: { coding: { code: "29836001", display: "Hip region structure" }, i18n: { en: "hip", th: "สะโพก" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["left hip"],
-      definition: { coding: { code: "287679003", display: "Left hip" }, routeHint: RouteCode["Topical route"] }
+      names: ["left hip", "สะโพกซ้าย", "ข้อสะโพกซ้าย", "สะโพกข้างซ้าย", "ข้อสะโพกข้างซ้าย"],
+      definition: { coding: { code: "287679003", display: "Left hip" }, i18n: { en: "left hip", th: "สะโพกซ้าย" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["right hip"],
-      definition: { coding: { code: "287579007", display: "Right hip" }, routeHint: RouteCode["Topical route"] }
+      names: ["right hip", "สะโพกขวา", "ข้อสะโพกขวา", "สะโพกข้างขวา", "ข้อสะโพกข้างขวา"],
+      definition: { coding: { code: "287579007", display: "Right hip" }, i18n: { en: "right hip", th: "สะโพกขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["hand", "มือ"],
@@ -822,6 +1099,15 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         coding: { code: "85562004", display: "Hand" },
         text: "hands",
         i18n: { en: "hands", th: "มือ" },
+        routeHint: RouteCode["Topical route"]
+      }
+    },
+    {
+      names: ["both hands", "มือทั้งสองข้าง"],
+      definition: {
+        coding: { code: buildSnomedBodySiteLateralityPostcoordinationCode("85562004", SNOMED_CT_BILATERAL_QUALIFIER_CODE), display: "Both hands" },
+        text: "both hands",
+        i18n: { en: "both hands", th: "มือทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -1281,8 +1567,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "77568009", display: "Back" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["chest"],
-      definition: { coding: { code: "51185008", display: "Thoracic structure" }, routeHint: RouteCode["Topical route"] }
+      names: ["chest", "หน้าอก"],
+      definition: { text: "chest", i18n: { th: "หน้าอก" },
+        coding: { code: "51185008", display: "Thoracic structure" }, routeHint: RouteCode["Topical route"] }
     },
     {
       names: ["chest wall"],
@@ -1641,7 +1928,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: {
         coding: { code: "362207005", display: "Entire external genitalia" },
         text: "external genitalia",
-        i18n: { th: "บริเวณอวัยวะเพศภายนอก" },
+        i18n: { en: "external genitalia", th: "บริเวณอวัยวะเพศภายนอก" },
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -1904,6 +2191,31 @@ const METRIC_UNIT_BASES: readonly UnitBaseDefinition[] = [
     ],
   },
 ];
+
+/** The registered English metric names are distinct from their symbols
+ * and from non-English aliases with the same UCUM code. */
+export function isEnglishMetricUnitName(unit: string): boolean {
+  const word = unit.toLowerCase();
+  for (const prefix of UNIT_PREFIXES) for (const name of prefix.names) {
+    if (!word.startsWith(name.singular)) continue;
+    const start = name.singular.length;
+    const stem = word.slice(start && word[start] === "-" ? start + 1 : start);
+    for (const base of METRIC_UNIT_BASES) for (const form of base.names)
+      if (stem === form.singular || stem === form.plural) return true;
+  }
+  return false;
+}
+
+/** Read the same registered abbreviation spellings used by metric unit lookup. */
+export function isMetricDoseUnitAbbreviation(unit: string): boolean {
+  const key = unit.toLowerCase();
+  for (const prefix of UNIT_PREFIXES) for (const base of METRIC_UNIT_BASES)
+    for (const prefixAbbreviation of prefix.abbreviations) for (const baseAbbreviation of base.abbreviations) {
+      const abbreviation = prefixAbbreviation + baseAbbreviation;
+      if (key === abbreviation || key === abbreviation + "s") return true;
+    }
+  return false;
+}
 
 function assignUnitSynonym(map: UnitSynonymMap, key: string, canonical: string) {
   const normalized = key.trim().toLowerCase();
@@ -2227,8 +2539,12 @@ export function getDoseQuantityUnit(
 
 /** Resolve a known dosage unit without changing its display or numerical value.
  * @param unit Canonical unit or supported synonym, including dimensional rates.
+ * @param acceptUcumLabel Optional coverage check for the canonical whole label or
+ * each registered rate factor, with its authored label. Physical coding alone
+ * may omit wording retained by the formatter.
  */
-export function getStandardDoseUnitCoding(unit: string | undefined):
+export function getStandardDoseUnitCoding(unit: string | undefined,
+  acceptUcumLabel?: (unit: string, code: string, authoredLabel: string) => boolean):
   { system: string; code: string } | undefined {
   if (!unit) return undefined;
   const canonical = DEFAULT_UNIT_SYNONYMS[unit.toLowerCase()] ?? unit;
@@ -2248,14 +2564,15 @@ export function getStandardDoseUnitCoding(unit: string | undefined):
     system: "http://snomed.info/sct", code: snomedDoseUnit
   };
   const measurable = UCUM_DOSE_UNIT_CODES[canonical];
-  if (measurable) return { system: "http://unitsofmeasure.org", code: measurable };
+  if (measurable) return !acceptUcumLabel || acceptUcumLabel(canonical, measurable, unit)
+    ? { system: "http://unitsofmeasure.org", code: measurable } : undefined;
   if (!unit.includes("/")) return undefined;
   const terms = unit.split("/");
   const codes: string[] = [];
   for (const term of terms) {
     const normalized = DEFAULT_UNIT_SYNONYMS[term.toLowerCase()] ?? term;
     const code = UCUM_DOSE_UNIT_CODES[normalized];
-    if (!code) return undefined;
+    if (!code || acceptUcumLabel && !acceptUcumLabel(normalized, code, term)) return undefined;
     codes.push(code);
   }
   return { system: "http://unitsofmeasure.org", code: codes.join("/") };

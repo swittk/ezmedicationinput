@@ -22,7 +22,27 @@
       "durationPrefix": "",
       "resultFormationPrefix": "ให้เกิด",
       "materialPrefix": "",
-      "amountMaterialDestinationTemplate": "{label}{material} {amount}{destination}"
+      "amountMaterialDestinationTemplate": "{label}{material} {amount}{destination}",
+      "negatedModalityDefault": "ห้าม",
+      "negatedModalityPrefixes": {
+        "may": "อาจไม่",
+        "can": "ไม่สามารถ",
+        "might": "อาจไม่",
+        "could": "อาจไม่",
+        "should": "ไม่ควร",
+        "must": "ห้าม",
+        "need": "ไม่ต้อง"
+      }
+    }
+  },
+  "medicationDoseSlotNominals": {
+    "MORN": {
+      "en": "the morning dose",
+      "th": "ยามื้อเช้า"
+    },
+    "HS": {
+      "en": "the bedtime dose",
+      "th": "ยามื้อก่อนนอน"
     }
   },
   "timeArguments": {

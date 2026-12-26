@@ -1,8 +1,79 @@
-import type { CanonicalScheduleExpr, FormatOptions } from "./types";
+import { getQuantityDurationUnit } from "./unit-lexicon";
+import type { CanonicalAdministration } from "./canonical/course";
+import { normalizeClock, parseClockParts } from "./execution/calendar";
+import type { CanonicalScheduleExpr, FhirR6Quantity, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
-import { TIMING_ABBREVIATIONS } from "./maps";
-import { compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA } from "./hpsg/lexical-classes";
+import { EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS } from "./maps";
+import { selectAdditionalInstructionCoding } from "./advice";
+import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA, positionQualifiesClock } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
+
+type DailyEventClock = (anchor: EventTiming) => string | undefined;
+
+function civilClockPosition(time: string): number {
+  const clock = parseClockParts(normalizeClock(time));
+  return ((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.milliseconds;
+}
+
+export type DailyPositionConflict = "clocks" | "events" | "mixed";
+
+/** A clock may qualify an event or resolve to the same civil position.
+ * A PRN ceiling or event list need not use every opportunity. */
+export function dailyClockConflict(
+  member: CanonicalAdministration | undefined, resolveEvent?: DailyEventClock
+): DailyPositionConflict | undefined {
+  return !member || member.asNeeded ? undefined : excessDailyPositions(member, resolveEvent);
+}
+
+function excessDailyPositions(member: CanonicalAdministration, resolveEvent?: DailyEventClock): DailyPositionConflict | undefined {
+  const timing = member.schedule, repeat = timing?.recurrence;
+  if (!repeat?.frequency || (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0) <= repeat.frequency ||
+      (repeat.period ?? 1) !== 1 || repeat.periodUnit !== "d" ||
+      repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
+      repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
+      timing?.explicitEvents?.length) return undefined;
+  const clocks = repeat.clocks, anchors = repeat.anchors;
+  if (clocks?.length === 1 && anchors?.length === 1 && isUnshiftedSingleDailyPosition(repeat) &&
+      hasDailyClockQualifier(member, anchors[0], clocks[0])) return undefined;
+  let times: Set<number> | undefined;
+  if (clocks?.length) {
+    times = new Set<number>();
+    for (const time of clocks) {
+      // Use the same civil clock precision as the occurrence constructor.
+      times.add(civilClockPosition(time));
+      if (times.size > repeat.frequency) return "clocks";
+    }
+  }
+  if (anchors?.length) {
+    // A generic meal is not a fixed list of three independent events.
+    const events = new Set<EventTiming>();
+    for (const anchor of anchors) {
+      if (INFERABLE_DAILY_EVENT_TIMINGS.has(anchor)) events.add(anchor);
+      if (!resolveEvent && events.size > repeat.frequency) return "events";
+    }
+    if ((times?.size ?? 0) + events.size > repeat.frequency) {
+      times ??= new Set<number>();
+      // An unresolved event range is not a second exact daily position.
+      // Keep independent clocks queryable until the range is resolved.
+      if (repeat.offsetMin !== repeat.offsetMax) return undefined;
+      // A coded qualifier was handled above. For a bare daypart,
+      // a resolved clinic clock is an independent position unless it
+      // coincides. An unresolved range has no second concrete clock.
+      let unplaced = 0;
+      for (const event of events) {
+        const effectiveOffset = repeat.offset ?? (repeat.offsetMin === repeat.offsetMax ? repeat.offsetMin : undefined);
+        const time = resolveEvent ? resolveEvent(event) :
+          event === EventTiming.Noon && !effectiveOffset ? "12:00:00" : undefined;
+        if (time !== undefined) times.add(civilClockPosition(time));
+        else if (!(times.size === 1 && events.size === 1 && clocks &&
+            isUnshiftedSingleDailyPosition(repeat) && positionQualifiesClock(event, clocks[0]))) unplaced++;
+      }
+      if (times.size + unplaced > repeat.frequency) return clocks?.length ? "mixed" : "events";
+    }
+  }
+  return undefined;
+}
 
 /** Resolve authored event-relative offsets without changing their stored sign. */
 export function signedTimingEventOffset(code: string, offset: number): number {
@@ -104,14 +175,40 @@ export const TIMING_CODE_HOURLY_PERIODS: Readonly<Record<string, number>> = {
   Q1H: 1, Q2H: 2, Q3H: 3, Q4H: 4, Q6H: 6, Q8H: 8
 };
 
-/** Exact elapsed scales used to compare a numeric cadence, without assigning
- * calendar-month lengths or choosing clinic clocks. */
-export const FIXED_TIMING_PERIOD_SECONDS: Readonly<Record<string, number>> = {
-  s: 1, min: 60, h: 3600, d: 86400, wk: 604800,
-};
+export { FIXED_TIMING_PERIOD_SECONDS } from "./hpsg/lexical-classes";
+
+/** Signed seconds from a clock to the position a measured limit selects.
+ * Parsing and execution order windows by the same position. A range is one
+ * position only at its near edge; NaN means the measure selects none. */
+export function measuredClockShiftSeconds(
+  quantity: FhirR6Quantity & { comparator?: string; range?: { low?: number } } | undefined,
+  before: boolean, nearEdge = false
+): number {
+  if (!quantity) return 0;
+  const unit = getQuantityDurationUnit(quantity);
+  const seconds = unit && FIXED_TIMING_PERIOD_SECONDS[unit];
+  const value = !quantity.range ? quantity.value : nearEdge ? quantity.range.low : undefined;
+  if (!seconds || quantity.comparator || value === undefined || !Number.isFinite(value) || value < 0) return NaN;
+  return (before ? -1 : 1) * value * seconds;
+}
 
 /** Exact grouping on treatment days within a whole civil-day interval.
  * Preview and execution retain their own behavior outside this shared scope. */
+/** Positions one choice contributes to an administration day. Its options
+ * are mutually exclusive, so one complete option is counted, never their sum.
+ * Returns 0 without a choice and undefined when the options disagree. */
+export function choiceAnchorCount(
+  alternatives: readonly { when?: readonly EventTiming[] }[] | undefined
+): number | undefined {
+  let count: number | undefined;
+  for (const option of alternatives ?? []) {
+    const own = option.when?.filter(event => event !== EventTiming.Immediate).length ?? 0;
+    if (count !== undefined && own !== count) return undefined;
+    count = own;
+  }
+  return count ?? 0;
+}
+
 export function isExactTreatmentDayCadence(
   repeat: { frequency?: number; frequencyMax?: number; period?: number; periodMax?: number; periodUnit?: string }
 ): boolean {
@@ -277,6 +374,49 @@ export function isSpecificMealTimingEvent(code: EventTiming): boolean {
   return MEAL_TIMING_DETAILS[code] !== undefined;
 }
 
+/** Equal authored endpoints describe one fixed cadence. Neither a true
+ * range nor a measured event displacement proves a single clock position. */
+export function isUnshiftedSingleDailyPosition(
+  timing: { frequency?: number; frequencyMax?: number; period?: number; periodMax?: number;
+    periodUnit?: string; offset?: number; offsetMin?: number; offsetMax?: number }
+): boolean {
+  return timing.frequency === 1 && (timing.frequencyMax === undefined || timing.frequencyMax === timing.frequency) &&
+    timing.periodUnit === FhirPeriodUnit.Day && (timing.period ?? 1) === 1 &&
+    (timing.periodMax === undefined || timing.periodMax === timing.period) &&
+    (timing.offset === undefined || timing.offset === 0) &&
+    (timing.offsetMin === undefined && timing.offsetMax === undefined ||
+      timing.offsetMin === 0 && timing.offsetMax === 0);
+}
+
+/** The explicit time of a single daily meal dose takes precedence over
+ * the institution's meal hours. Bedtime retains its daypart requirement. */
+export function isSingleDailyClockAnchor(anchor: EventTiming, clock: string): boolean {
+  if (anchor === EventTiming["Before Sleep"]) return positionQualifiesClock(EventTiming.Night, clock);
+  return isSpecificMealTimingEvent(anchor);
+}
+
+/** Lint and execution share the same interpretation of the single event
+ * attached to an explicit daily clock, including registered qualifiers. */
+export function hasDailyClockQualifier(dosage: CanonicalAdministration, anchor: EventTiming, clock: string): boolean {
+  if (!isSingleDailyClockAnchor(anchor, clock)) {
+    const instructions = dosage.additionalInstructions;
+    if (!instructions?.length) return false;
+    let qualified = false;
+    for (const instruction of instructions) {
+      const coding = selectAdditionalInstructionCoding(instruction.coding);
+      if (!coding?.code || !coding.system) continue;
+      const concept = getMedicationInstructionConcept(coding.code, coding.system);
+      if (concept?.role !== "time") continue;
+      const position = EVENT_TIMING_TOKENS[concept.code];
+      if (!position) continue;
+      if (position !== anchor || !positionQualifiesClock(position, clock, anchor)) return false;
+      qualified = true;
+    }
+    if (!qualified) return false;
+  }
+  return true;
+}
+
 const MEAL_ORDER: Record<MealName, number> = {
   breakfast: 0,
   lunch: 1,
@@ -415,4 +555,14 @@ export function inferDailyOccurrenceCount(
     return undefined;
   }
   return occurrences;
+}
+
+/** Whole civil weeks in one period. A day-counted period qualifies only when
+ * authored weekdays select the dates inside it. */
+export function wholeWeekPeriod(
+  period: number | undefined, periodUnit: string | undefined, dayFiltered: boolean
+): number | undefined {
+  const weeks = period === undefined ? undefined : periodUnit === "wk" ? period
+    : periodUnit === "d" && dayFiltered ? period / 7 : undefined;
+  return weeks !== undefined && weeks > 0 && Number.isInteger(weeks) ? weeks : undefined;
 }

@@ -5,6 +5,8 @@ import { arrayIncludes } from "./utils/array";
 
 interface SymptomSource {
   names: string[];
+  /** Declared predicates remain parser aliases but do not fill a noun slot. */
+  conditionAliases?: readonly string[];
   definition: SymptomDefinition;
 }
 
@@ -15,6 +17,7 @@ export interface SymptomDictionaryEntry {
 }
 
 const DEFAULT_SYMPTOM_SOURCE = source.symptoms as SymptomSource[];
+export const persistenceQualifierText = source.conditionQualifiers.persists;
 
 export function normalizeSymptomKey(value: string): string {
   return normalizeLoosePhraseKey(value);
@@ -39,6 +42,29 @@ function cloneDefinition(definition: SymptomDefinition): SymptomDefinition {
   };
 }
 
+/** The lexical declaration, rather than a surface grammar guess, separates
+ * proposition-only names from labels that also serve as ordinary nouns. */
+export function conditionOnlySymptomKeys(
+  definition: SymptomDefinition, conditionAliases: readonly string[] = []
+): Set<string> {
+  const keys = new Set<string>(conditionAliases.map(normalizeSymptomKey));
+  for (const locale in definition.conditionI18n ?? {}) {
+    const label = definition.conditionI18n?.[locale];
+    if (label) keys.add(normalizeSymptomKey(label));
+  }
+  const nominal = definition.text ?? definition.coding?.display;
+  if (nominal) keys.delete(normalizeSymptomKey(nominal));
+  for (const locale in definition.i18n ?? {}) {
+    const label = definition.i18n?.[locale];
+    if (label) keys.delete(normalizeSymptomKey(label));
+  }
+  return keys;
+}
+
+// A condition proposition can identify a symptom during parsing, but it
+// cannot be inserted as the noun phrase after a PRN preposition.
+export const DEFAULT_NOMINAL_SYMPTOMS: Record<string, SymptomDefinition> = {};
+
 export const DEFAULT_SYMPTOM_ENTRIES: SymptomDictionaryEntry[] =
   DEFAULT_SYMPTOM_SOURCE.map((symptom) => {
     const canonicalTerm =
@@ -60,11 +86,17 @@ export const DEFAULT_SYMPTOM_ENTRIES: SymptomDictionaryEntry[] =
         pushTerm(symptom.definition.i18n?.[locale]);
       }
     }
+    const propositions = conditionOnlySymptomKeys(symptom.definition, symptom.conditionAliases);
+    propositions.delete(normalizeSymptomKey(canonicalTerm ?? ""));
+    for (const key of seen) if (!propositions.has(key))
+      DEFAULT_NOMINAL_SYMPTOMS[key] = symptom.definition;
     for (const locale in symptom.definition.conditionI18n ?? {}) {
       if (Object.prototype.hasOwnProperty.call(symptom.definition.conditionI18n, locale)) {
         pushTerm(symptom.definition.conditionI18n?.[locale]);
       }
     }
+
+    for (const alias of symptom.conditionAliases ?? []) pushTerm(alias);
 
     return {
       canonical: normalizeSymptomKey(canonicalTerm ?? ""),
@@ -107,6 +139,11 @@ function resolveSymptomDefinitionFromMap(
   return undefined;
 }
 
+/** Internal stock read view; callers inspect immutable terminology and do not own it. */
+export function readDefaultSymptomDefinition(surface: string): Readonly<SymptomDefinition> | undefined {
+  return DEFAULT_SYMPTOM_DEFINITIONS[normalizeSymptomKey(surface)];
+}
+
 export function resolveSymptomDefinition(
   surface: string,
   ...customMaps: Array<Record<string, SymptomDefinition> | undefined>
@@ -115,22 +152,69 @@ export function resolveSymptomDefinition(
     const custom = resolveSymptomDefinitionFromMap(surface, map);
     if (custom) return custom;
   }
-  const definition = DEFAULT_SYMPTOM_DEFINITIONS[normalizeSymptomKey(surface)];
+  const definition = readDefaultSymptomDefinition(surface);
   return definition ? cloneDefinition(definition) : undefined;
+}
+
+/** Internal immutable stock read view; public lookup APIs still return their copies. */
+export function defaultSymptomDefinitionByCoding(system: string, code: string, display?: string): Readonly<SymptomDefinition> | undefined {
+  for (const symptom of DEFAULT_SYMPTOM_SOURCE) {
+    const coding = symptom.definition.coding;
+    if (coding?.system === system && coding.code === code &&
+        (display === undefined || coding.display === display || coding.display !== undefined &&
+          normalizeSymptomKey(coding.display) === normalizeSymptomKey(display))) return symptom.definition;
+  }
+  return undefined;
 }
 
 export function findSymptomDefinitionByCoding(
   system: string,
   code: string
 ): SymptomDefinition | undefined {
-  const definition = DEFAULT_SYMPTOM_SOURCE.find((symptom) =>
-    symptom.definition.coding?.system === system && symptom.definition.coding?.code === code
-  )?.definition;
+  const definition = defaultSymptomDefinitionByCoding(system, code);
   return definition ? cloneDefinition(definition) : undefined;
 }
 
+/** Internal exact stock text check; no display or alias fallback. */
+export function matchesDefaultSymptomText(
+  system: string, code: string, text: string | undefined
+): boolean {
+  // A broad coding can identify multiple distinct registered symptom texts.
+  for (const { definition } of DEFAULT_SYMPTOM_SOURCE) {
+    if (definition.coding?.system === system && definition.coding.code === code && definition.text === text)
+      return true;
+  }
+  return false;
+}
+
+/** Internal normalized stock wording check; retain the existing display fallback. */
+export function matchesDefaultSymptomWording(
+  system: string, code: string, wording: string
+): boolean {
+  const definition = defaultSymptomDefinitionByCoding(system, code);
+  return definition !== undefined && normalizeSymptomKey(wording) ===
+    normalizeSymptomKey(definition.text ?? definition.coding?.display ?? "");
+}
+
+/** Internal translation view; the importer creates its own output map.
+ * A supplied complete label must name the same finding before stock fallback. */
+export function defaultSymptomTextTranslations(
+  system: string | undefined, code: string | undefined, wording: string | undefined
+): Readonly<Record<string, string>> | undefined {
+  if (system === undefined || !code) return undefined;
+  const definition = wording ? DEFAULT_SYMPTOM_DEFINITIONS[normalizeSymptomKey(wording)] ??
+      defaultSymptomDefinitionByCoding(system, code, wording)
+    : defaultSymptomDefinitionByCoding(system, code);
+  return definition?.coding?.system === system && definition.coding.code === code
+    ? definition.i18n : undefined;
+}
+
 export function listSymptomDefinitions(): SymptomDefinition[] {
-  return DEFAULT_SYMPTOM_SOURCE.map((symptom) => cloneDefinition(symptom.definition));
+  const definitions: SymptomDefinition[] = [];
+  for (const symptom of DEFAULT_SYMPTOM_SOURCE) {
+    definitions.push(cloneDefinition(symptom.definition));
+  }
+  return definitions;
 }
 
 /** Shared exact selection keys for grammar ownership and later coding. */

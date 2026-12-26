@@ -3,9 +3,12 @@ import { TIMING_ABBREVIATIONS } from "../maps";
 import { ParserState } from "../parser-state";
 import { EventTiming, FhirPeriodUnit } from "../types";
 import {
+  mapPeriodUnitLabel, mapIntervalUnit,
   COUNT_CONNECTOR_WORDS_DATA,
-  COURSE_CONTINUATION_MODIFIERS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES,
+  CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS,
+  COURSE_CONTINUATION_MODIFIERS, COURSE_DURATION_UNITS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES,
   OCCURRENCE_COUNT_MODIFIERS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower, doseRangeNumberAt,
+  clinicalDurationAt, type ClinicalDurationMatch,
   COUNT_MARKER_TOKENS_DATA,
   EVERY_INTERVAL_TOKENS_DATA,
   FREQUENCY_ADVERB_UNITS_DATA,
@@ -25,18 +28,8 @@ export const FREQUENCY_NUMBER_WORDS: Record<string, number> = FREQUENCY_NUMBER_W
 export const FREQUENCY_TIMES_WORDS = FREQUENCY_TIMES_WORDS_DATA;
 export const FREQUENCY_CONNECTOR_WORDS = FREQUENCY_CONNECTOR_WORDS_DATA;
 
-function mapPeriodUnitLabel(label: string): FhirPeriodUnit | undefined {
-  return FhirPeriodUnit[label as keyof typeof FhirPeriodUnit];
-}
-
 const FREQUENCY_ADVERB_UNITS = new Map<string, FhirPeriodUnit>(
   Array.from(FREQUENCY_ADVERB_UNITS_DATA.entries())
-    .map(([token, label]) => [token, mapPeriodUnitLabel(label)] as const)
-    .filter((entry): entry is readonly [string, FhirPeriodUnit] => Boolean(entry[1]))
-);
-
-const INTERVAL_UNITS = new Map<string, FhirPeriodUnit>(
-  Array.from(INTERVAL_UNIT_TOKENS_DATA.entries())
     .map(([token, label]) => [token, mapPeriodUnitLabel(label)] as const)
     .filter((entry): entry is readonly [string, FhirPeriodUnit] => Boolean(entry[1]))
 );
@@ -197,21 +190,27 @@ export function buildPeriodScheduleFeature(
   };
 }
 
-export function mapIntervalUnit(token: string):
-  | FhirPeriodUnit.Minute
-  | FhirPeriodUnit.Hour
-  | FhirPeriodUnit.Day
-  | FhirPeriodUnit.Week
-  | FhirPeriodUnit.Month
-  | undefined {
-  const unit = INTERVAL_UNITS.get(token);
-  return unit === FhirPeriodUnit.Minute ||
-    unit === FhirPeriodUnit.Hour ||
-    unit === FhirPeriodUnit.Day ||
-    unit === FhirPeriodUnit.Week ||
-    unit === FhirPeriodUnit.Month
-    ? unit
-    : undefined;
+export { mapIntervalUnit } from "./lexical-classes";
+
+/** Complete remaining-day nominal shared by calendar and preposition ownership. */
+export function weekdayComplementNominalEnd(tokens: readonly LexToken[], start: number, limit = tokens.length): number | undefined {
+  const wordAt = (index: number) => index < limit && tokens[index] ? normalizeTokenLower(tokens[index]) : "";
+  const previous = wordAt(start - 1);
+  // EVERY OTHER DAY is an interval, never a weekday-set anaphor.
+  if (CALENDAR_UNIVERSAL_DAY_QUANTIFIERS.has(previous) &&
+      !CALENDAR_COMPLEMENT_DETERMINERS.has(previous)) return undefined;
+  let cursor = start;
+  while (CALENDAR_COMPLEMENT_DETERMINERS.has(wordAt(cursor))) cursor += 1;
+  const first = wordAt(cursor), second = wordAt(cursor + 1);
+  const modifierFirst = CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(first) && mapIntervalUnit(second) === "d";
+  const nounFirst = mapIntervalUnit(first) === "d" && CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(second);
+  return modifierFirst || nounFirst ? cursor + 2 : undefined;
+}
+
+/** A course licenses temporal units from the shared instruction vocabulary. */
+export function courseDurationUnit(surface: string): FhirPeriodUnit | undefined {
+  const unit = mapIntervalUnit(surface) ?? INSTRUCTION_DURATION_UNITS.get(surface);
+  return unit && COURSE_DURATION_UNITS.has(unit) ? unit as FhirPeriodUnit : undefined;
 }
 
 /** Bounded lexical constituent for a fronted following treatment course.
@@ -221,7 +220,8 @@ export function mapIntervalUnit(token: string):
  * @param start Candidate duration-lead index.
  */
 export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], start: number):
-  { valueIndex: number; tokenEnd: number; implicitSingle?: boolean; range?: { low: number; high: number } } | undefined {
+  { valueIndex: number; tokenEnd: number; implicitSingle?: boolean; prospective?: true;
+    range?: { low: number; high: number }; duration?: ClinicalDurationMatch } | undefined {
   const lead = tokens[start];
   if (!lead || !DURATION_LEAD_TOKENS.has(normalizeTokenLower(lead))) return undefined;
   let cursor = start + 1;
@@ -231,6 +231,7 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   if (hasArticle || article && EVENT_ARTICLE_TOKENS.has(article)) cursor++;
   const modifier = tokens[cursor] && normalizeTokenLower(tokens[cursor]);
   const followingCourse = Boolean(modifier && COURSE_CONTINUATION_MODIFIERS.has(modifier));
+  const prospectiveCourse = followingCourse || Boolean(article && hasArticle && COURSE_CONTINUATION_MODIFIERS.has(article));
   const hasFollowingModifier = followingCourse || Boolean(modifier && OCCURRENCE_COUNT_MODIFIERS.has(modifier));
   if (hasFollowingModifier) cursor++;
   const hasModifier = articleModifiesCount || hasFollowingModifier;
@@ -239,9 +240,21 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   // A qualified unit, such as "the next week" or "another week", names one.
   if (hasModifier && (hasArticle || followingCourse) && value &&
       (mapIntervalUnit(normalizeTokenLower(value)) ?? INSTRUCTION_DURATION_UNITS.get(normalizeTokenLower(value)))) {
-    return { valueIndex, tokenEnd: valueIndex + 1, implicitSingle: true };
+    return { valueIndex, tokenEnd: valueIndex + 1, implicitSingle: true,
+      ...(prospectiveCourse && courseDurationUnit(normalizeTokenLower(value)) ? { prospective: true } : {}) };
   }
-  if (!value || !(value.kind === LexKind.Number || value.kind === LexKind.NumberRange ||
+  if (!value) return undefined;
+  if (prospectiveCourse) {
+    // The registered prospective head selects the complete existing duration
+    // daughter; its consumer keeps the same authored values and units.
+    const duration = clinicalDurationAt({ tokens }, valueIndex, true, courseDurationUnit);
+    if (duration && Number.isFinite(duration.value) && duration.value > 0 && !duration.comparator)
+      return { valueIndex, tokenEnd: duration.end, prospective: true, duration,
+        ...(duration.range ? { range: {
+          low: duration.range.low.value, high: duration.range.high.value
+        } } : {}) };
+  }
+  if (!(value.kind === LexKind.Number || value.kind === LexKind.NumberRange ||
       FREQUENCY_NUMBER_WORDS[normalizeTokenLower(value)] !== undefined)) return undefined;
   const range = doseRangeNumberAt(tokens, valueIndex, tokens.length, false,
     token => FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)]);
@@ -251,7 +264,11 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   if (trailingModifier) unitIndex++;
   const unit = tokens[unitIndex];
   if (!unit || !(mapIntervalUnit(normalizeTokenLower(unit)) ?? INSTRUCTION_DURATION_UNITS.get(normalizeTokenLower(unit)))) return undefined;
-  return { valueIndex, tokenEnd: unitIndex + 1, ...(range ? { range: range.range } : {}) };
+  const count = range?.range.low ?? (value.kind === LexKind.Number ? value.value : FREQUENCY_NUMBER_WORDS[normalizeTokenLower(value)]);
+  return { valueIndex, tokenEnd: unitIndex + 1,
+    ...(prospectiveCourse && count !== undefined && Number.isFinite(count) && count > 0 &&
+      courseDurationUnit(normalizeTokenLower(unit)) ? { prospective: true } : {}),
+    ...(range ? { range: range.range } : {}) };
 }
 
 export function mapFrequencyAdverb(token: string): FhirPeriodUnit | undefined {

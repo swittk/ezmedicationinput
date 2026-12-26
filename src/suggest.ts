@@ -27,7 +27,7 @@ import {
   ROUTE_TEXT,
   TIMING_ABBREVIATIONS,
 } from "./maps";
-import { DEFAULT_SYMPTOM_DEFINITIONS } from "./symptom-terminology";
+import { DEFAULT_NOMINAL_SYMPTOMS, DEFAULT_SYMPTOM_DEFINITIONS, conditionOnlySymptomKeys, normalizeSymptomKey } from "./symptom-terminology";
 import { ParseOptions, RouteCode } from "./types";
 
 export interface SuggestSigOptions extends ParseOptions {
@@ -413,14 +413,14 @@ function buildUnitRoutePairs(
 
 const DEFAULT_PRN_REASON_CACHE = new WeakMap<object, Map<string, string[]>>();
 
-function defaultPrnReasonsForLocale(locale: string): string[] {
+function defaultPrnReasonsForLocale(locale: string, conditional: boolean): string[] {
   const adapter = getSuggestLocaleAdapter(locale);
   let byLocale = DEFAULT_PRN_REASON_CACHE.get(adapter);
   if (!byLocale) {
     byLocale = new Map<string, string[]>();
     DEFAULT_PRN_REASON_CACHE.set(adapter, byLocale);
   }
-  const localeKey = baseLanguageTag(locale) ?? locale.toLowerCase();
+  const localeKey = (baseLanguageTag(locale) ?? locale.toLowerCase()) + (conditional ? ":condition" : "");
   const cached = byLocale.get(localeKey);
   if (cached) return cached;
   const reasons = new Set<string>();
@@ -429,28 +429,32 @@ function defaultPrnReasonsForLocale(locale: string): string[] {
     const normalized = normalizeSpacing(reason.toLowerCase());
     if (normalized && adapter.acceptsSurface(normalized)) reasons.add(normalized);
   };
-  for (const surface in DEFAULT_SYMPTOM_DEFINITIONS) {
-    if (!Object.prototype.hasOwnProperty.call(DEFAULT_SYMPTOM_DEFINITIONS, surface)) continue;
-    const definition = DEFAULT_SYMPTOM_DEFINITIONS[surface];
-    add(localizedValue(definition.i18n, locale) ?? definition.text ??
-      localizedValue(definition.conditionI18n, locale) ?? surface);
+  for (const surface in DEFAULT_NOMINAL_SYMPTOMS) {
+    if (!Object.prototype.hasOwnProperty.call(DEFAULT_NOMINAL_SYMPTOMS, surface)) continue;
+    const definition = DEFAULT_NOMINAL_SYMPTOMS[surface];
+    add(localizedValue(definition.i18n, locale) ?? definition.text ?? surface);
   }
-  for (const surface in DEFAULT_SYMPTOM_DEFINITIONS) {
-    if (Object.prototype.hasOwnProperty.call(DEFAULT_SYMPTOM_DEFINITIONS, surface)) add(surface);
+  const forms = conditional ? DEFAULT_SYMPTOM_DEFINITIONS : DEFAULT_NOMINAL_SYMPTOMS;
+  for (const surface in forms) {
+    if (Object.prototype.hasOwnProperty.call(forms, surface)) add(surface);
   }
   const result = [...reasons];
   byLocale.set(localeKey, result);
   return result;
 }
 
-function buildPrnReasons(options?: SuggestSigOptions): string[] {
-  const locale = baseLanguageTag(options?.locale) ?? "en";
-  if(!options?.prnReasons?.length&&!options?.prnReasonMap&&!options?.symptomMap)
-    return defaultPrnReasonsForLocale(locale);
+function buildPrnReasons(options: SuggestSigOptions | undefined, conditional = false, selectedLocale?: string): string[] {
+  const requested = options?.locale;
+  const locale = baseLanguageTag(selectedLocale ?? requested) ?? "en";
+  // A provider may request another language for a mixed-language lead.
+  // In the original language preserve the caller's regional vocabulary.
+  const wordingLocale = requested && baseLanguageTag(requested) === locale ? requested : selectedLocale ?? locale;
+  if (!options?.prnReasons?.length && !options?.prnReasonMap && !options?.symptomMap)
+    return defaultPrnReasonsForLocale(locale, conditional);
   const reasons = new Set<string>();
   const adapter = getSuggestLocaleAdapter(locale);
-  const add = (reason: string | undefined) => {
-    if (!reason) return;
+  const add = (reason: string | undefined, excluded?: ReadonlySet<string>) => {
+    if (!reason || excluded?.has(normalizeSymptomKey(reason))) return;
     const normalized = normalizeSpacing(reason.toLowerCase());
     if (normalized && adapter.acceptsSurface(normalized)) reasons.add(normalized);
   };
@@ -462,13 +466,14 @@ function buildPrnReasons(options?: SuggestSigOptions): string[] {
     for (const surface in custom) {
       if (!Object.prototype.hasOwnProperty.call(custom, surface)) continue;
       const definition = custom[surface];
-      add(localizedValue(definition.i18n, locale) ?? definition.text ??
-        localizedValue(definition.conditionI18n, locale) ?? surface);
-      add(surface);
-      for (const alias of definition.aliases ?? []) add(alias);
+      const propositions = conditional ? undefined : conditionOnlySymptomKeys(definition);
+      if (conditional) add(localizedValue(definition.conditionI18n, wordingLocale));
+      add(localizedValue(definition.i18n, wordingLocale) ?? definition.text ?? surface, propositions);
+      add(surface, propositions);
+      for (const alias of definition.aliases ?? []) add(alias, propositions);
     }
   }
-  for (const reason of defaultPrnReasonsForLocale(locale)) reasons.add(reason);
+  for (const reason of defaultPrnReasonsForLocale(locale, conditional)) reasons.add(reason);
   return [...reasons];
 }
 
@@ -611,8 +616,8 @@ function directLocalePrnReasonSuggestions(
   adapter: SuggestLocaleAdapter,
 ): string[] | undefined {
   const normalized = normalizeSpacing(input);
-  return completeLocalePrnSuggestions(adapter, locale, normalized, reasonLocale =>
-    buildPrnReasons({ ...options, locale: reasonLocale ?? locale }), limit);
+  return completeLocalePrnSuggestions(adapter, locale, normalized, (reasonLocale, conditional) =>
+    buildPrnReasons(options, conditional, reasonLocale ?? locale), limit);
 }
 
 function localeLexemeByCanonical(locale: string, canonical: string, preferred?: string): string | undefined {
@@ -963,7 +968,7 @@ function defaultDirectionSuggestions(
     pairs,
     limit,
     (canonical, preferred) => localeLexemeByCanonical(locale, canonical, preferred),
-    () => buildPrnReasons({ ...options, locale })
+    (conditional = false) => buildPrnReasons(options, conditional, locale)
   );
 }
 
@@ -1152,7 +1157,7 @@ function representativePrnReason(
   locale: string,
   topical: boolean,
 ): string | undefined {
-  const reasons = buildPrnReasons({ ...options, locale });
+  const reasons = buildPrnReasons(options, false, locale);
   for (const wanted of getSuggestLocaleAdapter(locale).preferredPrnReasons(topical)) {
     const match = reasons.find((reason) => normalizeKey(reason) === normalizeKey(wanted));
     if (match) return match;

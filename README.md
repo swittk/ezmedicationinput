@@ -96,6 +96,26 @@ The extended rows under `fhir` remain the compatibility/editing surface.
 Use `toFhirR5Dosages(batch.fhir, batch.course)` for strict R5 wire export.
 This projects the extended clinical fields into supported R5 fields and extensions,
 while retaining the supplied course metadata.
+
+Keep each authored instruction in its own course record. In the public R6
+shape, `batch.fhirNext` contains that instruction's `step` list and retained
+`renderedInstruction`. When starting from one instruction's R5 rows,
+`toDosageDetails(rows)` restores the course wrapper. Keep the boundaries between
+separately authored instructions when storing or concatenating row arrays.
+
+The `medication-rendered-instruction` extension also carries row-local source
+agreement. Its presence on an inner row does not identify a new instruction:
+local agreement can have no `instruction` child. A whole-source marker carries
+the instruction and its row baselines; explicit course records are preferable
+to inferring boundaries from an extension URL.
+
+Source projection fingerprints bind a saved narrative to a particular projected
+clinical row and its retained phase context. They are not stable application
+course IDs. An R5 → R6 → R5 conversion can add required phase-context metadata,
+changing those fingerprints while preserving the dose, timing and source.
+Keep your application record identity separately, retain the source metadata,
+and let the import/export APIs evaluate agreement with current clinical fields.
+
 The `fhirNext` object follows the **pinned HL7 R6 CI build dated November 13, 2026**,
 whose profiles use the version label `6.0.0-snapshot1`. The
 [checked-in contract](fhir/r6/official-snapshot1-20261113-contract.json) records
@@ -187,6 +207,52 @@ Use `getPrimitiveTranslation` or `getPrimitiveTranslations` to read them.
 values while preserving the other annotations. Pass `"markdown"` as the fourth
 argument of `withPrimitiveTranslation` when writing R6 `renderedInstruction`,
 or pass `undefined` as the content to clear one exact locale.
+
+### Identify clinical text that still needs translation
+
+`hasUntranslatedText(dosage, locale)` returns `true` when clinically meaningful
+authored text lacks a supported localization for the requested locale. It accepts
+parsed batches, single R5 `Dosage` values, ordered R5 arrays, and current R6
+`DosageInstruction` values.
+
+The check uses existing structured meaning, registered terminology and explicit
+translations. It includes uncoded instructions, PRN reasons, leftover text and
+authored qualifiers that their codes do not fully represent. An independently
+authored R6 instruction without structured administrations is checked, including
+its language or translation metadata. Generated narrative summaries accompanying
+structured administrations do not by themselves set the flag.
+
+Quantity-unit labels follow the same rule: a registered localized label, shared
+metric notation, or an explicit whole-unit translation can cover the wording.
+A physical code alone does not cover an authored qualifier such as “blue
+measuring scoop” or the body-surface qualification in “% BSA”.
+
+```ts
+import {
+  hasUntranslatedText, parseSig, withPrimitiveTranslation, type FhirDosage
+} from "ezmedicationinput";
+
+const structured = parseSig("Take 1 tablet daily");
+hasUntranslatedText(structured, "th"); // false: the structured instruction localizes
+
+const advice: FhirDosage = {
+  patientInstruction: "Keep your symptom diary with you"
+};
+hasUntranslatedText(advice, "th"); // true: this authored advice needs translation
+
+const translatedAdvice: FhirDosage = {
+  ...advice,
+  _patientInstruction: withPrimitiveTranslation(
+    undefined, "th", "เก็บสมุดบันทึกอาการไว้กับตัว"
+  )
+};
+hasUntranslatedText(translatedAdvice, "th"); // false
+```
+
+Use the boolean alongside `combineMultilingualDosages` to indicate whether a
+language version still needs authored text translated. Explicit translations on
+primitive companions, canonical translations and compatible locale tags follow
+the same localization conventions as the other dosage APIs.
 
 ### Compare dosages without composing or executing them
 

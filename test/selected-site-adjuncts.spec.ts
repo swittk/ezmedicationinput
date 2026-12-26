@@ -105,8 +105,11 @@ describe("selected site adjunct daughters", () => {
   it("does not split an unresolved site merely because its final word is a manner", () => {
     const source = "Reapply 1 g to the marked area gently";
     const action = parseInstructionActionProgram(source).frames.find(frame => frame.predicate.lemma === "reapply");
-    expect(action?.args).toContainEqual(expect.objectContaining({ role: Role.Object, text: "the marked area gently" }));
-    expect(action?.args.some(arg => arg.role === Role.Site || arg.role === Role.Manner)).toBe(false);
+    const site = action?.args.find(arg => arg.role === Role.Site);
+    expect(site).toMatchObject({ text: "the marked area gently", relation: "to" });
+    expect(site?.coding).toBeUndefined();
+    expect(site?.conceptId).toBeUndefined();
+    expect(action?.args.some(arg => arg.role === Role.Object || arg.role === Role.Manner)).toBe(false);
   });
 });
 
