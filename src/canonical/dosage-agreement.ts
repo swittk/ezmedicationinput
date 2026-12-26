@@ -1358,6 +1358,15 @@ export function administrationDifference(
       adviceFrames(right.syntax?.additionalInstructions?.[otherIndex], b)))
       return differenceAt(state, rowPath, a, b);
     if (adviceUsesStockWording(a) && adviceUsesStockWording(b)) continue;
+    if (state && state.policy.narrative !== "ignore" && (a._text || b._text)) {
+      let conflict: DosageDifference | undefined;
+      visitIncomingTranslations({ value: a.text, element: a._text, locale: normalizeLocaleTag(wording.primaryLocale) },
+        { value: b.text, element: b._text, locale: normalizeLocaleTag(wording.otherLocale) }, "skip",
+        (tag, value, previous, differs) => {
+          if (differs) conflict ??= differenceAt(state, rowPath + "[" + tag + "]", previous, value, "different-translation");
+        });
+      if (conflict) return conflict;
+    }
     if (!wordingAgrees(a.text, b.text, rowPath, wording, a._text, b._text))
       return differenceAt(state, rowPath, a.text, b.text, "unpaired-text");
   }
@@ -1391,6 +1400,15 @@ export function alignOpaqueWording(
   const leftOwners = owners(leftGraph, before, 0, wording.otherLocale);
   const rightOwners = owners(rightGraph, after, 1, wording.primaryLocale);
   const pairs: Array<[number, number]> = [];
+  // Retain unmatched fragments by row and wording. Reordering a row must not
+  // erase its translations. Repeated occurrences have no unique correspondence.
+  const skipped = new Map<string, [number?, number?]>();
+  const remember = (side: 0 | 1, owner: number, text: string, index: number) => {
+    const key = owner + ":" + text;
+    const entry = skipped.get(key) ?? [];
+    entry[side] = entry[side] === undefined ? index : -1;
+    skipped.set(key, entry);
+  };
   let i = 0, j = 0;
   while (i < before.length || j < after.length) {
     const a = before[i], b = after[j], x = leftOwners[i] ?? -1, y = rightOwners[j] ?? -1;
@@ -1405,10 +1423,12 @@ export function alignOpaqueWording(
     } else if (x < 0 && y < 0) return { pairs, unresolved: [i, j] };
     else {
       const skipLeft = x >= 0 && (y < 0 || x <= y), skipRight = y >= 0 && (x < 0 || y <= x);
-      if (skipLeft) i++;
-      if (skipRight) j++;
+      if (skipLeft) remember(0, x, a.text, i++);
+      if (skipRight) remember(1, y, b.text, j++);
     }
   }
+  for (const [a, b] of skipped.values())
+    if (a !== undefined && b !== undefined && a >= 0 && b >= 0) pairs.push([a, b]);
   return { pairs };
 }
 

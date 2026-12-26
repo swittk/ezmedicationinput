@@ -140,7 +140,7 @@ function composeWording(
         element = { ...element, extension };
       }
     }
-  });
+  }, true);
   if (originalTag && original.value && (original !== primary ||
       element?.extension?.some(item => item.url === FHIR_TRANSLATION_EXTENSION_URL)))
     element = withPrimitiveLanguage(element, originalTag);

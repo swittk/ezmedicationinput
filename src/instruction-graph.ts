@@ -3821,8 +3821,8 @@ export function opaqueWordingElement(span: CanonicalSourceSpan) {
 }
 
 /** Translation of one confirmed, intact source fragment. Never translate a substring by it. */
-function opaqueWordingTranslation(span: CanonicalSourceSpan, locale: string): string | undefined {
-  return primitiveWordingFor({ value: span.text, element: opaqueWordingElement(span) }, locale)?.trim() || undefined;
+function opaqueWordingTranslation(span: CanonicalSourceSpan, locale: string, source: string | undefined): string | undefined {
+  return primitiveWordingFor({ value: span.text, element: opaqueWordingElement(span), locale: source }, locale)?.trim() || undefined;
 }
 
 /** Advice can consume part of a span. Only the intact span owns its translation. */
@@ -3844,9 +3844,11 @@ export function hasUntranslatedOpaqueWording(graph: CanonicalInstructionGraph,
   const ranges: TextRange[] = [];
   // A graph-owned row is not rendered itself, so its opaque text still is.
   for (const binding of bindings) if (binding.range &&
-      (!binding.graphOwnsWording || explicitAdviceWording(binding, locale))) ranges.push(binding.range);
+      (!binding.graphOwnsWording || binding.actionIndices.some(index =>
+        index !== graph.primaryOwnership?.administrationActionIndex) && explicitAdviceWording(binding, locale)))
+    ranges.push(binding.range);
   return graph.opaqueSpans.some(span => !patientCovers(span.text) &&
-    opaqueFragments(graph, span, ranges).some(part => !!part.text.trim() && !opaqueWordingTranslation(part, locale)));
+    opaqueFragments(graph, span, ranges).some(part => !!part.text.trim() && !opaqueWordingTranslation(part, locale, graph.sourceLocale)));
 }
 
 /** A translation belongs to the complete current parent text. A stale
@@ -5950,7 +5952,7 @@ function realizeInstructionGraphInternal(
     for (const opaque of graph.opaqueSpans ?? []) {
       if (!inRequestedPosition(opaque.start, opaque.end)) continue;
       for (const fragment of opaqueFragments(graph, opaque, directRanges ?? [])) {
-        const text = opaqueWordingTranslation(fragment, locale) ?? fragment.text.trim();
+        const text = opaqueWordingTranslation(fragment, locale, graph.sourceLocale) ?? fragment.text.trim();
         if (!text) continue;
         coveredRanges?.push(fragment);
         nodes.push({ start: fragment.start, end: fragment.end, text, understood: false });

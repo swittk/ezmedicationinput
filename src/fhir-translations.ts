@@ -154,12 +154,12 @@ export interface PrimitiveWording {
  * not at all, only against wording already held for that language, or as a confirmed variant. */
 export type IdenticalWording = "skip" | "check" | "add";
 
-/** The wording a label shows for a locale. The original governs its own language, except
- * for an exact translation into a more specific region; otherwise a translation is needed. */
+/** The wording a label shows for a locale. The original owns its exact locale. A related locale
+ * uses its own exact translation first, then the original. */
 export function primitiveWordingFor({ value, element, locale }: PrimitiveWording, target: string): string | undefined {
   const own = normalizeLocaleTag(getPrimitiveLanguage(element)) ?? locale, tag = normalizeLocaleTag(target);
   if (value && own && tag && relatedLocales(own, tag))
-    return tag.length > own.length ? getPrimitiveTranslations(element)?.[tag] ?? value : value;
+    return tag === own ? value : getPrimitiveTranslations(element)?.[tag] ?? value;
   return getPrimitiveTranslation(element, target);
 }
 
@@ -168,7 +168,8 @@ export function primitiveWordingFor({ value, element, locale }: PrimitiveWording
  * Composition and comparison share this decision about conflicting translations. */
 export function visitIncomingTranslations(
   original: PrimitiveWording, incoming: PrimitiveWording, identical: IdenticalWording,
-  visit: (locale: string, value: string, previous: string | undefined, conflict: boolean, annotation?: FhirR6Extension) => void
+  visit: (locale: string, value: string, previous: string | undefined, conflict: boolean, annotation?: FhirR6Extension) => void,
+  merging = false
 ): void {
   const originalTag = normalizeLocaleTag(getPrimitiveLanguage(original.element)) ?? original.locale;
   const translations = { ...getPrimitiveTranslations(original.element) };
@@ -197,7 +198,10 @@ export function visitIncomingTranslations(
   if (identical === "skip" || !original.value || !originalTag || relatedLocales(originalTag, incomingTag)) return;
   const theirs = conflicts.has(originalTag) ? undefined : primitiveWordingFor(incoming, originalTag);
   if (theirs !== undefined) report(originalTag, theirs, original.value);
-  const ours = conflicts.has(incomingTag) ? undefined : primitiveWordingFor(original, incomingTag);
+  // Agreement already checked the original pair. During composition, a newly
+  // staged exact entry takes precedence over fallbacks added by earlier inputs.
+  const ours = conflicts.has(incomingTag) || merging && translations[incomingTag] !== undefined
+    ? undefined : primitiveWordingFor(original, incomingTag);
   if (ours !== undefined) report(incomingTag, incoming.value, ours);
 }
 
