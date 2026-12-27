@@ -42,3 +42,42 @@ describe("prepared PRN use owns its local Immediate", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 });
+
+describe("scheduled administration with a purpose or preparation", () => {
+  it.each(["10 mg/kg", "500 mg"])("keeps %s scheduled and preserves the indication", amount => {
+    const parsed = parseSig(amount + " po q8h for infection", { locale: "en" });
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of [parsed.fhir, parsed.fhirNext].map(value => JSON.parse(JSON.stringify(value)))) {
+      const [row] = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(row.asNeeded).not.toBe(true);
+      expect(row.asNeededFor).toBeUndefined();
+      expect(row.timing?.repeat).toMatchObject({ period: 8, periodUnit: "h" });
+      const label = formatSig(input, "long", { locale: "en" });
+      expect(label).toMatch(/every 8 hours.*for infection/i);
+      expect(label).not.toMatch(/as needed/i);
+      expect(formatSig(input, "long", { locale: "th" })).not.toContain("ใช้เมื่อ");
+    }
+  });
+
+  it.each(["for pain", "prn for infection", "as needed for infection"])("keeps PRN evidence in %s", tail => {
+    expect(parseSig("1 tab po q8h " + tail).fhir[0].asNeeded).toBe(true);
+  });
+
+  it.each(["dilute in 10 mL water", "mix in water"])("does not infer a later action from a comma before %s", action => {
+    const parsed = parseSig("10 mg/kg po q8h, " + action, { locale: "en" });
+    for (const input of [parsed.fhir, parsed.fhirNext].map(value => JSON.parse(JSON.stringify(value)))) {
+      const label = formatSig(input, "long", { locale: "en" });
+      expect(label).toContain("every 8 hours");
+      expect(label.toLowerCase()).toContain(action.toLowerCase());
+      expect(label).not.toMatch(/\bthen\b/i);
+      const thai = formatSig(input, "long", { locale: "th" });
+      expect(thai).toContain("ทุก 8 ชั่วโมง");
+      expect(thai).not.toContain("จากนั้น");
+    }
+  });
+
+  it("retains an explicit sequence across the dose and schedule", () => {
+    const parsed = parseSig("10 mg/kg po q8h, then dilute in 10 mL water");
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/every 8 hours; then dilute/i);
+  });
+});

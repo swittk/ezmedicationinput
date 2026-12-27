@@ -1324,7 +1324,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const licensedBody = boundedTemporalNominal || instructionStartIsLicensed(context, cursor, consumed.length > 0);
     // If the ordinary fallback would admit the unresolved body, retain its
     // circumstantial governor in the same authored instruction span.
-    const unresolvedCircumstance = bodyRelation === AdviceRelation.While &&
+    const unresolvedCircumstance = (bodyRelation === AdviceRelation.While || bodyRelation === AdviceRelation.For) &&
       unresolvedAdministrationTailAt(context, cursor + 1);
     const unresolvedTail = directPurpose !== undefined || unresolvedCircumstance || !licensedBody && unresolvedAdministrationTailAt(context, cursor);
     if (!licensedBody && !unresolvedTail) {

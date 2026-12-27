@@ -620,10 +620,12 @@ function buildInstructionRelations(
       if (!explicitRelation && (hasSelectedSource || !onlyStructuralGap)) continue;
       // Whitespace/punctuation can license an implicit procedural sequence, but it
       // must not turn either independent safety statement into a temporal "then".
-      // Warnings/cautions need an explicit sequence marker to acquire that edge.
+      // A preparation following the dose in writing also needs an explicit
+      // sequence marker before we can tell the reader to do it afterwards.
       if (
         !explicitRelation &&
-        (current.force === AdviceForce.Warning || current.force === AdviceForce.Caution ||
+        (current.predicate.semanticClass === "prepare" && definitionCanRepresentPrimaryAdministration(frameActionDefinition(previous)) ||
+          current.force === AdviceForce.Warning || current.force === AdviceForce.Caution ||
           previous.force === AdviceForce.Warning || previous.force === AdviceForce.Caution)
       ) continue;
       const directEventLink = explicitRelation && relationHasSemanticClass(explicitRelation, "temporal") &&
@@ -5128,13 +5130,16 @@ function selectedCoordinationBetween(
   return undefined;
 }
 
+function administrationConnectors(graph: CanonicalInstructionGraph, start: number, end: number) {
+  return graph.connectorSpans?.filter(connector => connector.start >= start && connector.end <= end &&
+    !graph.sourceText.slice(connector.end, end).trim()) ?? [];
+}
+
 function administrationCoordinationSeparator(
   graph: CanonicalInstructionGraph, start: number, end: number,
   locale: string, adapter: InstructionActionLocaleAdapter
 ): string | undefined {
-  for (const connector of graph.connectorSpans ?? []) {
-    if (connector.start < start || connector.end > end ||
-        graph.sourceText.slice(connector.end, end).trim()) continue;
+  for (const connector of administrationConnectors(graph, start, end)) {
     // Current selected evidence owns the relation. Older or independent source
     // records retain their existing registered-surface fallback.
     const kind = connector.coordination ?? coordinationConnectorKind(normalizedInstructionSurface(connector.text));
@@ -6267,7 +6272,10 @@ function composeInstructionNodes(
         const firstPostAction = firstPost?.actionIndex === undefined ? undefined : graph.actions[firstPost.actionIndex];
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
           firstPostAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(primary.end, firstPost.start)) &&
-          (!(firstPostAction.modality || isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
+          (!(firstPostAction.predicate.semanticClass === "prepare" || firstPostAction.modality ||
+            isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
+            administrationConnectors(graph, primary.end, firstPost.start).some(connector =>
+              relationHasSemanticClass(relationFromSourceText(connector.text), "sequence")) ||
             relationHasSemanticClass(relationFromSourceText(graph.sourceText.slice(primary.end, firstPost.start)), "sequence")));
         if (preview.result.postFlowsFromAdministration && firstPost) {
           // The selected connector remains the owner when its left action is

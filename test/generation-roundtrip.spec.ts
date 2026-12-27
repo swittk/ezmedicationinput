@@ -701,11 +701,15 @@ describe("round49 endpoint units and normalized conditions", () => {
       expect(imported.longText).toBe(dose + " " + condition + (locale === "en" ? ". Otherwise hold." : ". otherwise hold."));
       expect(dosage.text).toBe(source);
     }
-    // Public parser agreement remains available after ordinary JSON persistence.
+    // A requested language owns wording even when the source is verified.
     for (const savedRow of [row, JSON.parse(JSON.stringify(row))]) {
-      for (const style of ["short", "long"] as const)
-        expect(formatSig(savedRow, style, { locale, realizationMode: "roundtrip" })).toBe(source);
-      expect(fromFhirDosage(savedRow, { locale, realizationMode: "roundtrip" }).longText).toBe(source);
+      const target = { locale, realizationMode: "roundtrip" as const };
+      expect(formatSig(savedRow, "short", target)).toBe(short);
+      const rendered = formatSig(savedRow, "long", target);
+      expect(rendered).toContain(condition);
+      expect(rendered).toMatch(/otherwise hold/i);
+      expect(fromFhirDosage(savedRow, target).longText).toBe(rendered);
+      expect(formatSig(savedRow, "long", { realizationMode: "roundtrip" })).toBe(source);
     }
     expect(JSON.stringify(row)).toBe(saved);
   });
@@ -816,7 +820,9 @@ describe("round63 imported member preview ownership", () => {
       "Instill 1 drop four times daily in the left eye. " +
       "From 1 month after treatment start onward: Instill 1 drop four times daily in the right eye; " +
       "Instill 1 drop twice daily in the left eye.");
-    expect(formatSigBatch(complete, "long", { locale: "en", realizationMode: "roundtrip" })).toBe(source);
+    expect(formatSigBatch(complete, "long", { realizationMode: "roundtrip" })).toBe(source);
+    expect(formatSigBatch(complete, "long", { locale: "en", realizationMode: "roundtrip" }))
+      .toBe(normalized.replace(/Instill 1 drop/g, "Instill 1 drop via ophthalmic route"));
   });
 });
 
@@ -1217,7 +1223,9 @@ describe("round23 external R6 wording across R5", () => {
     expect(JSON.stringify(current)).toContain("Take 1 tablet orally daily.");
     const native = courseFromR5(edit.dosages, undefined, edit.course);
     const projected = projectCanonicalCourse(native).fhir;
-    expect(formatSig(projected, "long", { locale: "en", realizationMode: "roundtrip" })).toBe(edit.course.renderedInstruction);
+    expect(formatSig(projected, "long", { realizationMode: "roundtrip" })).toBe(edit.course.renderedInstruction);
+    expect(formatSig(projected, "long", { locale: "en", realizationMode: "roundtrip" }))
+      .toBe("Perform this phase 2 times: Take 2 tablets orally once daily.");
     expect(projected[0].text).toContain("1 tablet");
     expect(formatSig(projected[0], "long", { locale: "en", realizationMode: "roundtrip" })).toContain("2 tablets");
   });
@@ -2336,7 +2344,9 @@ describe("round34 interchange current clinical ownership", () => {
     if (edit === "expression") row.safety!.doseLimit![0] = { scope: "administration", valueExpression: expression("originalLimit") };
     let saved = persist(withDosageEditProvenance([row], row.text)[0]);
     expect(dosageMatchesSavedProjection(saved)).toBe(true);
-    expect(formatSig(saved, "long", { locale: "en", realizationMode: "roundtrip" })).toBe(row.text);
+    expect(formatSig(saved, "long", { realizationMode: "roundtrip" })).toBe(row.text);
+    const originalLabel = formatSig(saved, "long", { locale: "en", realizationMode: "roundtrip" });
+    expect(originalLabel).toContain(edit === "expression" ? "originalLimit" : "4 tablet");
     saved = persist(saved);
     if (edit === "value") saved.safety!.doseLimit![0].valueQuantity!.value = 2;
     else if (edit === "period") saved.safety!.doseLimit![0].period!.value = 2;
@@ -4559,7 +4569,10 @@ describe("round42 public compatibility output and explicit source clears", () =>
       formatLong(context) { seen.push(context.realizationMode); return context.defaultText; },
     } };
     row.text = "Swallow 1 tablet whole at bedtime after discussion with the clinician.";
-    expect(fromFhirDosage(row, options).longText).toBe(row.text);
+    const replacement = fromFhirDosage(row, options).longText;
+    expect(replacement).toContain("1 tablet");
+    expect(replacement).toContain(row.text);
+    expect(replacement).not.toContain("per the agreed plan");
     row = persist(row);
     row.text = "";
     for (const text of [formatSig(row, "long", options), fromFhirDosage(row, options).longText]) {
@@ -4827,13 +4840,14 @@ describe("round44 interop ownership", () => {
     expect(saved.timing).toEqual(authored.timing);
     expect(saved.maxDosePerPeriod).toEqual(authored.maxDosePerPeriod);
     // The saved row has a new baseline matching its current clinical fields.
-    // Verified roundtrip can replay it; normalized still states every live fact.
+    // An explicit language renders the live infusion facts. Source replay
+    // remains available without a target language.
     expect(dosageMatchesSavedProjection(saved)).toBe(true);
+    expect(formatSig(saved, "long", { realizationMode: "roundtrip" })).toBe(row.text);
     for (const realizationMode of ["normalized", "roundtrip"] as const) {
-      const preview = realizationMode === "roundtrip" ? row.text : expected;
-      expect(formatSig(saved, "long", { locale: "en", realizationMode })).toBe(preview);
+      expect(formatSig(saved, "long", { locale: "en", realizationMode })).toBe(expected);
       const imported = fromFhirDosage(saved, { locale: "en", realizationMode });
-      expect(imported.longText).toBe(preview);
+      expect(imported.longText).toBe(expected);
       expect(imported.fhir).toEqual(savedSnapshot);
       expect(imported.meta.canonical.clauses[0].rawText).toBe(row.text);
     }
@@ -5317,7 +5331,8 @@ describe("round46 standalone administration source ownership", () => {
     expect(firstText).not.toContain("2 tablets");
     expect(secondText).toBe("Take 2 tablets orally twice daily.");
     expect(secondText).not.toContain("7 days");
-    expect(formatCanonicalCourse(course, "long", display)).toBe(source);
+    expect(formatCanonicalCourse(course, "long", { realizationMode: "roundtrip" })).toBe(source);
+    expect(formatCanonicalCourse(course, "long", display)).toBe(firstText + " Then " + secondText.toLowerCase());
   });
 
   it("keeps each parallel administration's amount and event separate", () => {
@@ -5330,7 +5345,8 @@ describe("round46 standalone administration source ownership", () => {
     expect(texts[1]).toContain("in the evening");
     expect(texts[0]).not.toContain("evening");
     expect(texts[1]).not.toContain("morning");
-    expect(formatCanonicalCourse(course, "long", display)).toBe(source);
+    expect(formatCanonicalCourse(course, "long", { realizationMode: "roundtrip" })).toBe(source);
+    expect(formatCanonicalCourse(course, "long", display)).toBe(texts.join("; "));
   });
 
   it("keeps a current external numeric edit ahead of inferred-dose source", () => {

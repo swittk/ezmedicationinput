@@ -296,6 +296,7 @@ export const SYMPTOM_ONSET_SUFFIX_PATTERNS = (source.symptomOnsetSuffixPatterns 
   .map((entry) => ({ lead: [...entry.lead], suffix: [...entry.suffix] }))
   .sort((left, right) => (right.lead.length + right.suffix.length) - (left.lead.length + left.suffix.length));
 export const PRN_REASON_LEAD_INS = setOf(source.prnReasonLeadIns);
+export const PRN_REASON_NOMINAL_PREFIXES = source.prnReasonNominalPrefixes;
 export const PRN_STANDALONE_REASON_LEADS = setOf(source.prnStandaloneReasonLeads);
 export const PRN_CONTEXTUAL_REASON_LEADS: ContextualPrnReasonLead[] =
   (source.prnContextualReasonLeads ?? []).map((lead) => ({

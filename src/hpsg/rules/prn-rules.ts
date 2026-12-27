@@ -48,6 +48,7 @@ import {
   PRN_REASON_LEAD_INS,
   PRN_REASON_MULTIWORD_LEAD_INS,
   PRN_REASON_SITE_CONNECTORS,
+  PRN_REASON_NOMINAL_PREFIXES,
   PRN_STANDALONE_REASON_LEADS,
   SITE_DISPLAY_FILLERS,
   SYMPTOM_ADJUSTMENT_CONNECTORS,
@@ -191,6 +192,15 @@ function isKnownPrnReasonText(context: HpsgClauseContext, text: string): boolean
     context.options?.prnReasonMap,
     context.options?.symptomMap
   ));
+}
+
+function knownPrnReason(context: HpsgClauseContext, request: PrnReasonLookupRequest): boolean {
+  return isKnownPrnReasonText(context, request.text) ||
+    PRN_REASON_NOMINAL_PREFIXES.some(prefix => request.text.startsWith(prefix) &&
+      isKnownPrnReasonText(context, request.text.slice(prefix.length).trim())) ||
+    Boolean(request.canonical && request.canonical !== request.text && isKnownPrnReasonText(context, request.canonical) ||
+      request.headCanonical && request.locativeSiteCoding?.code && isKnownPrnReasonText(context, request.headCanonical) ||
+      context.options?.prnReasonSelections && matchPrnReasonSelection(context.options.prnReasonSelections, request));
 }
 
 function normalizeLocatedReasonHead(text: string): string | undefined {
@@ -1097,6 +1107,11 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     const reasonAtoms = parsePrnReasonAtoms(context, reasonTokens, {
       predicative: hasConditionalReasonLead
     });
+    // A bare purpose ("for …") does not make a scheduled dose optional.
+    // Only recognized symptoms license implicit PRN. Explicit PRN can
+    // still carry an arbitrary authored reason.
+    if (leadLower === AdviceRelation.For && (!reasonAtoms.length ||
+        !reasonAtoms.every(({ request }) => knownPrnReason(context, request)))) return [];
     const primaryRequest = reasonAtoms[0]?.request;
     const canonical = normalizeSymptomKey(reasonText);
     return [
@@ -1161,10 +1176,7 @@ export function knownPrnNominalEndBefore(
   const complete = signs.find(sign => {
     if (sign.tokens[sign.tokens.length - 1].sourceEnd > boundary) return false;
     const requests = sign.synsem.valence.prn?.lookupRequests;
-    return Boolean(requests?.length && requests.every(request =>
-      isKnownPrnReasonText(context, request.text) ||
-      request.canonical && request.canonical !== request.text && isKnownPrnReasonText(context, request.canonical) ||
-      request.headCanonical && request.locativeSiteCoding?.code && isKnownPrnReasonText(context, request.headCanonical)));
+    return Boolean(requests?.length && requests.every(request => knownPrnReason(context, request)));
   });
   if (!complete) {
     const onset = symptomOnsetMatch(context, start);
