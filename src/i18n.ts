@@ -75,6 +75,7 @@ import { realizeCodedCondition,
   instructionGraphRichPrimaryAction,
   realizeRichPrimaryWithCanonicalDose,
   instructionGraphSourceConflictsWithDose,
+  opaqueSpansKeepSourceWording,
   instructionGraphPreparationOwnsDose,
   instructionGraphRoundTripPrimaryAction,
   realizeInstructionAction,
@@ -2657,6 +2658,7 @@ function formatLongThai(
     !authoredPrimary && !administrationTimingNote && !schedule.clockWindow && options?.realizationMode === "roundtrip" &&
     clause.instructionGraph?.sourceLocale?.toLowerCase().startsWith("th") &&
     clause.instructionGraph.sourceText.trim() && !instructionGraphSourceConflictsWithDose(clause, options) &&
+    opaqueSpansKeepSourceWording(clause.instructionGraph, adviceLocale) &&
     (!clause.clinicalAdjuncts?.condition || clause.sourceProjectionVerified !== false)
   ) {
     return clause.instructionGraph.sourceText.trim();

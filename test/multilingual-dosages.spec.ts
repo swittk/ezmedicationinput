@@ -2,7 +2,7 @@ import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { parseInstructionActions } from "../src";
 import { describe, expect, it } from "vitest";
 import {
-  areDosagesEquivalent, calculateTotalUnits, combineMultilingualDosages, compareDosages, hasUntranslatedText, FhirPeriodUnit, formatSig, fromFhir,
+  areDosagesEquivalent, calculateTotalUnits, combineMultilingualDosages, compareDosages, hasUntranslatedText, FhirPeriodUnit, formatSig, fromFhir, fromFhirDosage,
   getPrimitiveLanguage, getPrimitiveTranslation, importCanonicalCourse, parseSig, projectCanonicalCourse, toFhirR5Dosages,
   withPrimitiveLanguage, withPrimitiveTranslation
 } from "../src";
@@ -1220,6 +1220,22 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
     }
     opaqueText(en)._valueString = withPrimitiveTranslation(undefined, "en-GB", "sky cup");
     expect(formatSig(Array.isArray(en) ? en[0] : en, "long", { locale: "en" })).toMatch(/blue cup/i);
+  });
+  it.each([
+    ["th", "th-TH", "รับประทานครั้งละ 1 เม็ด ทุก 4 ชั่วโมง ใช้", "แก้วสีฟ้า", "แก้วฟ้าใส"],
+    ["en", "en-GB", "1 tab po q4h; ", "blue cup", "sky cup"]
+  ])("shows confirmed regional wording in %s roundtrip labels", (source, region, sig, original, regional) => {
+    const pairedText = [path, "stages[0].administrations[0].additionalInstructions[0]"];
+    const [a, b] = [original, regional].map(cup => copy(parseSig(sig + cup, { locale: source }).fhir));
+    const { fhir } = success(combineMultilingualDosages({ [source]: a, [region]: b }, { pairedText }));
+    for (const row of [fhir[0], copy(fhir[0])]) {
+      const options = { locale: region, realizationMode: "roundtrip" } as const;
+      for (const label of [formatSig(row, "long", options), fromFhirDosage(row, options).longText]) {
+        expect(label.toLowerCase()).toContain(regional);
+        expect(label.toLowerCase()).not.toContain(original);
+      }
+      expect(formatSig(row, "long", { ...options, locale: source })).toBe(sig + original);
+    }
   });
   it.each(["fhir", "fhirNext"] as const)("does not let a confirmed %s position equate two texts in one language", key => {
     // Both rows state en-US as their source language, so the "en" key holds en-US text too.

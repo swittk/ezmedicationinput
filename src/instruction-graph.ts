@@ -3835,6 +3835,11 @@ function opaqueWordingTranslation(span: CanonicalSourceSpan, fragment: Canonical
   return primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim() || undefined;
 }
 
+/** Whether a label in this locale shows every unparsed span exactly as authored. */
+export function opaqueSpansKeepSourceWording(graph: CanonicalInstructionGraph, locale: string): boolean {
+  return !graph.opaqueSpans?.some(span => (opaqueWordingTranslation(span, span, locale, graph) ?? span.text.trim()) !== span.text.trim());
+}
+
 /** Advice can consume part of a span. Only the intact span owns its translation. */
 function opaqueFragments(graph: CanonicalInstructionGraph, span: CanonicalSourceSpan, ranges: readonly TextRange[]) {
   if (!ranges.length) return [span];
