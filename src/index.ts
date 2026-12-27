@@ -8,7 +8,7 @@ import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { courseFromR5, hasUneditedSingleMemberHeader } from "./adapters/r5-course";
 import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5Administration } from "./adapters/r5-course";
-import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
+import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, canReplaySource, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
   suppliedAmountRoleWording, defaultAmountRoleWording, rateRangePreview, formatDoseLimits, independentTimingDisplay, hasTimingDisplayEvidence, bareBedtimeTiming } from "./canonical/format-course";
@@ -592,8 +592,7 @@ function collectCanonicalClauses(results: ParseResult[]): ParseResult["meta"]["c
   return clauses;
 }
 
-/** Prefer exact source wording for rich R6 course fields when it is available. */
-/** R5 maximum-dose fields have no lossless canonical text realizer yet. */
+/** Maximum-dose fields require the native course renderer for normalized display. */
 function hasMaximumDoseForDisplay(dosage: FhirDosage): boolean {
   return Boolean(
     dosage.maxDosePerPeriod?.length ||
@@ -1285,17 +1284,15 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
       !dosage.text?.trim()) return true;
   // Normalization is the default, including when no mode is supplied.
   // Explicit source replay keeps its separate authored-text behavior.
-  if (options?.realizationMode !== "roundtrip" &&
+  if (!canReplaySource(options) &&
       (primary?.rateQuantity || primary?.rateRatio || primary?.rateRange ||
        primary?.doseExpression || primary?.rateExpression || dosage.maxDosePerPeriod?.length ||
        dosage.maxDosePerAdministration || dosage.maxDosePerLifetime || dosage.safety ||
        dosage.condition?.length || dosage.modifierExtension?.some(extension =>
          extension.url === DOSAGE_CONDITION_R5_URL) ||
-       // The projected weight dose does not retain its period-total derivation.
-       // Keep that established source policy when a calendar qualifier coexists.
-       !primary?.doseQuantity?.unit?.includes("/kg") && (dosage.excludedDates?.length ||
-         dosage.extension?.some(extension => extension.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL) ||
-         dosage.modifierExtension?.some(extension => extension.url === DOSAGE_EXCLUDED_DATES_R5_URL)))) return true;
+       dosage.siteReference || dosage.excludedDates?.length ||
+       dosage.extension?.some(extension => extension.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL) ||
+       dosage.modifierExtension?.some(extension => extension.url === DOSAGE_EXCLUDED_DATES_R5_URL))) return true;
   const range = primary?.doseRange;
   return Boolean(range && (getQuantityComparator(range.low) || getQuantityComparator(range.high) ||
     range.low?.value !== undefined && range.high?.value !== undefined &&
@@ -1375,7 +1372,7 @@ export function formatSig(
   }
   const { text: originalText, agreement } = dosageNarrativeEvidence(dosage);
   const edit = sourceDisplayEdit(dosage, originalText);
-  if (typeof edit === "string" && options?.realizationMode === "roundtrip") return edit;
+  if (typeof edit === "string" && canReplaySource(options)) return edit;
   if (agreement === false || edit !== false) {
     const course = courseFromR5([dosage], undefined, undefined, undefined, true);
     // Source agreement or the submitted fields rejected retained wording.
@@ -1435,25 +1432,21 @@ export function formatSig(
       displayExcludedDates.length > 0 || displayExcludedWeekdays.length > 0;
   }
   if (hasMaximumDoseForDisplay(dosage)) {
-    if (typeof dosage.text === "string" && dosage.text.trim().length > 0) {
+    if (canReplaySource(options) && dosage.text?.trim()) {
       return dosage.text;
     }
     const clause = canonicalFromFhir(dosage, options);
     const localization = resolveSigLocalization(options?.locale, options?.i18n);
     return provisionalFhirDisplay(dosage, clause, style, localization, options, false);
   }
-  const quantity = dosage.doseAndRate?.[0];
-  // Retain source wording for weight-based amounts whose projected dose
-  // no longer carries an authored period total or division derivation.
-  // Other rich facts select native normalization or explicit source replay.
-  if (dosage.text && (
-    quantity?.rateQuantity || quantity?.rateRatio || quantity?.rateRange ||
-    quantity?.doseExpression || quantity?.rateExpression ||
-    (quantity?.doseQuantity?.unit !== undefined &&
-      quantity.doseQuantity.unit.indexOf("/kg") >= 0) ||
+  // Explicit roundtrip can replay a verified derivation (e.g. a daily
+  // total divided into doses). Never substitute it for a localized label.
+  const primary = dosage.doseAndRate?.[0];
+  if (canReplaySource(options) && dosage.text && (
+    primary?.rateQuantity || primary?.rateRatio || primary?.rateRange ||
+    primary?.doseExpression || primary?.rateExpression || primary?.doseQuantity?.unit?.includes("/kg") ||
     dosage.condition?.length || dosage.safety || dosage.siteReference ||
-    dosage.excludedDates?.length ||
-    hasDisplayRelevantModifier
+    dosage.excludedDates?.length || hasDisplayRelevantModifier
   )) return dosage.text;
   const clause = canonicalFromFhir(dosage, options);
   // Roundtrip can reuse an HPSG-owned source quantity omitted from the
@@ -1736,7 +1729,7 @@ function fromFhirDosageInternal(
   options = defaultFormatOptions(options);
   const { text: originalText, agreement } = dosageNarrativeEvidence(dosage);
   const edit = sourceDisplayEdit(dosage, originalText);
-  const replacementText = typeof edit === "string" && options?.realizationMode === "roundtrip" ? edit : undefined;
+  const replacementText = typeof edit === "string" && canReplaySource(options) ? edit : undefined;
   const unverified = replacementText === undefined &&
     (agreement === false || edit !== false);
   const nativeCourse = unverified || needsNativeR5Preview(dosage, options)
@@ -1759,7 +1752,7 @@ function fromFhirDosageInternal(
   if (unverified && nativeCourse)
     (nativeCourse.provenance ??= { format: "r5", data: {} }).sourceTextVerified = false;
   const hasMaximumDose = hasMaximumDoseForDisplay(dosage);
-  const maximumDoseSource = !unverified && hasMaximumDose &&
+  const maximumDoseSource = canReplaySource(options) && !unverified && hasMaximumDose &&
       typeof dosage.text === "string" && dosage.text.trim().length > 0
     ? dosage.text
     : undefined;
@@ -1774,7 +1767,7 @@ function fromFhirDosageInternal(
   const guarded = getDosageCondition(dosage) !== undefined ||
     getDosageExcludedDates(dosage).length > 0 ||
     getDosageExcludedWeekdays(dosage).length > 0;
-  const exactSource = replacementText ?? maximumDoseSource ?? (!unverified && guarded && dosage.text ? dosage.text : undefined);
+  const exactSource = replacementText ?? maximumDoseSource ?? (canReplaySource(options) && !unverified && guarded ? dosage.text : undefined);
   const authored = typeof edit === "object" && options?.realizationMode === "roundtrip" ? edit.authored : undefined;
   const shortAuthored = authored ? { text: authored, rendered: false } : undefined;
   const longAuthored = authored ? { text: authored, rendered: false } : undefined;

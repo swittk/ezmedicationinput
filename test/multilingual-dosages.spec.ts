@@ -628,6 +628,18 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
     .extension.find((item: { url: string }) => item.url.endsWith(":medication-instruction-graph"))
     .extension.find((item: { url: string }) => item.url === "opaque")
     .extension.find((item: { url: string }) => item.url === "text");
+  it.each(["fhir", "fhirNext"] as const)("renders the confirmed wording beside a weight dose in %s", key => {
+    const saved = copy(parseSig("10 mg/kg po q8h use the blue cup", { locale: "en" })[key]);
+    expect(hasUntranslatedText(saved, "th")).toBe(true);
+    const translated = copy(saved);
+    opaqueText(translated)._valueString = withPrimitiveTranslation(undefined, "th", "แก้วสีฟ้า");
+    const label = formatSig(translated, "long", { locale: "th" });
+    expect(label).toContain("10 mg/kg");
+    expect(label).toContain("ทุก 8 ชั่วโมง");
+    expect(label).toContain("แก้วสีฟ้า");
+    expect(label).not.toMatch(/blue cup|q8h/i);
+    expect(hasUntranslatedText(translated, "th")).toBe(false);
+  });
   const locales = { primaryLocale: "en-US", otherLocale: "th-TH" } as const;
   const reversed = { primaryLocale: "th-TH", otherLocale: "en-US" } as const;
   it.each(["fhir", "fhirNext"] as const)("rejects a saved %s fragment holding two translations for one locale", key => {

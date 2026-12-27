@@ -649,6 +649,12 @@ export function rateRangePreview(
     : (highComparator && highComparator !== "~" ? "" : "<=") + upper + (unit(high) ? " " + unit(high) : "");
 }
 
+/** A saved string has no guarantee of being in the requested language.
+ * Roundtrip with a target still uses the language-aware clause renderer. */
+export function canReplaySource(options?: FormatOptions): boolean {
+  return options?.realizationMode === "roundtrip" && !options.locale && !options.i18n;
+}
+
 export function prefersSourceInstruction(course: CanonicalCourse): boolean {
   return Boolean(
     course.cycleInterval || course.cycleCount !== undefined ||
@@ -1728,7 +1734,7 @@ function formatCanonicalBaseNative(
     return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), limits, style, env, undefined, response);
   }
   if (source.provenance?.format !== "r6" && clause.sourceProjectionVerified !== false &&
-      options?.realizationMode !== "normalized" && !a.predicate && !ifExceeded && a.text?.trim()) {
+      canReplaySource(options) && !a.predicate && !ifExceeded && a.text?.trim()) {
     const primary = a.amounts?.[0];
     const rich =
       primary?.rate ||
@@ -1928,7 +1934,7 @@ export function formatCanonicalAdministration(
   // A component's authored source is distinct from a course-wide instruction.
   if (
     a.provenance?.format !== "r6" && a.provenance?.sourceTextVerified !== false &&
-    options?.realizationMode !== "normalized" && !a.predicate && !stageSafety &&
+    canReplaySource(options) && !a.predicate && !stageSafety &&
     !safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety,
       resolveSigWordingLocale(options?.locale, options?.i18n)) && a.text?.trim() &&
     (a.schedule?.recurrence?.startOffset ||
@@ -2165,10 +2171,8 @@ export function formatCanonicalCourse(
     // An R5 carrier can retain a header and a separate course safety action.
     (!courseAction || headerInstruction?.includes(courseAction)) &&
     !(oneOrCourse.stages.length === 0 && oneOrCourse.safety?.limits?.length) &&
-    (options === undefined ||
-      options.realizationMode === "roundtrip" ||
-      (oneOrCourse.stages.length === 0 && !courseHasClinicalFacts(oneOrCourse) && !courseAction) ||
-      (options.realizationMode !== "normalized" && prefersSourceInstruction(oneOrCourse)))
+    (canReplaySource(options) ||
+      (oneOrCourse.stages.length === 0 && !courseHasClinicalFacts(oneOrCourse) && !courseAction))
   ) {
     if (authored && authored.text === oneOrCourse.instruction) authored.rendered = true;
     return headerInstruction!;

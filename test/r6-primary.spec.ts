@@ -4834,15 +4834,12 @@ describe("round49 primary administration condition placement", () => {
       : "1 เม็ด PO วันละ 2 ครั้ง เฉพาะเมื่อ BP > 160.";
     expect(formatCanonicalCourse(native, "long", options)).toBe(generated(locale, realizationMode));
     expect(formatCanonicalCourse(native, "short", options)).toBe(short);
-    const forms = [
-      { kind: "fresh", input: parsed.fhir },
-      { kind: "r6", input: parsed.fhirNext },
-      { kind: "cold", input: copy(toFhirR5Dosages(parsed.fhirNext)) },
-    ];
-    for (const { kind, input } of forms) {
-      const before = copy(input), replay = kind === "fresh" && realizationMode === "roundtrip";
-      expect(formatSig(input, "long", options)).toBe(replay ? source : generated(locale, realizationMode));
-      expect(formatSig(input, "short", options)).toBe(replay ? source : short);
+    // A target locale selects the same structured rendering for fresh
+    // R5, persisted R5 and R6, including in roundtrip mode.
+    for (const input of [parsed.fhir, parsed.fhirNext, copy(toFhirR5Dosages(parsed.fhirNext))]) {
+      const before = copy(input);
+      expect(formatSig(input, "long", options)).toBe(generated(locale, realizationMode));
+      expect(formatSig(input, "short", options)).toBe(short);
       expect(input).toEqual(before);
     }
   });
@@ -4896,12 +4893,10 @@ describe("round49 primary administration condition placement", () => {
     expect(fromFhir(parsed.fhirNext, options).longText).toBe(expected);
     expect(fromFhir(parsed.fhirNext, options).items[0].longText).toBe(expected);
     const roundtrip = { ...options, realizationMode: "roundtrip" as const };
-    for (const input of [parsed.fhir[0], parsed.fhir])
-      expect(formatSig(input, "long", roundtrip)).toBe(source);
-    expect(fromFhirDosage(parsed.fhir[0], roundtrip).longText).toBe(source);
     const roundtripExpected = mode === "literal" ? expected : generated(locale, "roundtrip");
-    for (const input of [parsed.fhirNext, native])
+    for (const input of [parsed.fhir[0], parsed.fhir, parsed.fhirNext, native])
       expect(formatSig(input, "long", roundtrip)).toBe(roundtripExpected);
+    expect(fromFhirDosage(parsed.fhir[0], roundtrip).longText).toBe(roundtripExpected);
     expect(fromFhir(parsed.fhirNext, roundtrip).longText).toBe(roundtripExpected);
     expect(JSON.stringify([parsed.fhir, parsed.fhirNext, native])).toBe(saved);
   });

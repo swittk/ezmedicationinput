@@ -465,8 +465,9 @@ Formatting options:
 - `locale`: selects the registered localization, such as `"en"` or `"th"`.
 - `realizationMode`: defaults to `"normalized"`. Use `"roundtrip"` when the
   generated text is expected to be parsed again: it chooses attachment-safe
-  wording, preserves source-faithful clinician text when the semantic graph has
-  same-locale provenance, and realizes typed graph semantics across locales.
+  wording. With a locale or custom localization, structured directions use the
+  requested wording even in roundtrip mode. To replay verified original wording
+  such as a divided daily total, request roundtrip without a target locale.
 - `i18n`: overrides or augments the registered localization callbacks.
 - `pairedSiteWording`: defaults to `"each"`. In normalized long text, use
   `"both"` to name both sites and retain the per-site dose, for example

@@ -396,6 +396,20 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(result.warnings).toContainEqual(expect.stringContaining("patient weight"));
   });
 
+  it("renders a structured weight dose in the requested language after interchange", () => {
+    const parsed = parseBatch("10 mg/kg po q8h", { locale: "en" });
+    const row = JSON.parse(JSON.stringify(parsed.fhir[0]));
+    const expected = "รับประทานครั้งละ 10 mg/kg ทุก 8 ชั่วโมง.";
+    for (const input of [parsed.fhir[0], row, [row], JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "th" })).toBe(expected);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "roundtrip" })).toContain("ทุก 8 ชั่วโมง");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(expected);
+      expect(formatSig(input, "long", { locale: "en" })).toBe("Take 10 mg/kg orally every 8 hours.");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
+    expect(fromFhirDosage(row, { locale: "th" }).longText).toBe(expected);
+  });
+
   it("divides an explicit daily weight-based total without treating dose count as the dose", () => {
     const result = parseSig("10 mg/kg/day divided into 3 doses");
     expect(result.fhir.doseAndRate?.[0].doseQuantity?.value).toBeCloseTo(10 / 3);
@@ -404,7 +418,9 @@ describe("clinical SIG correctness and boundary promotion", () => {
       frequency: 3, period: 1, periodUnit: "d"
     });
     expect(result.meta.leftoverText).toBeUndefined();
-    expect(formatSig(result.fhir)).toBe("10 mg/kg/day divided into 3 doses");
+    expect(formatSig(result.fhir, "short", { realizationMode: "roundtrip" }))
+      .toBe("10 mg/kg/day divided into 3 doses");
+    expect(formatSig(result.fhir, "long", { locale: "th" })).toContain("mg/kg วันละ 3 ครั้ง");
   });
 
   it("keeps an incomplete daily weight-based total available for correction", () => {
