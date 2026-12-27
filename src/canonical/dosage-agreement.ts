@@ -1403,8 +1403,9 @@ interface OpaqueFragment {
   shown?: string;
   /** Agreed advice row holding the fragment, or -1 outside agreed advice. */
   row: number;
-  /** Position among fragments of that row with the same text. */
+  /** Position among fragments of that row with the same text, and with the same shown wording. */
   occurrence: number;
+  shownOccurrence: number;
 }
 
 /** Unparsed fragments of one side. Those inside agreed advice are indexed, per row and for all
@@ -1419,7 +1420,8 @@ function opaqueFragments(graph: CanonicalInstructionGraph | undefined, rows: rea
     // A fragment's own translation must also occur in the agreed row.
     const row = ranges.findIndex((range, i) => !!range && range.start <= span.start && span.end <= range.end &&
       (shown === undefined || shown === text || !!rows[i][1 - side]?.includes(shown)));
-    const item = { index, text, wording, shown, row, occurrence: row < 0 ? 0 : advice.get(`${row}:${text}`)?.length ?? 0 };
+    const item = { index, text, wording, shown, row, occurrence: row < 0 ? 0 : advice.get(`${row}:${text}`)?.length ?? 0,
+      shownOccurrence: row < 0 || shown === undefined ? 0 : advice.get(`${row}<${shown}`)?.length ?? 0 };
     if (row >= 0) {
       const keys = [`${row}:${text}`, `:${text}`];
       if (shown !== undefined) keys.push(`${row}<${shown}`, `<${shown}`);
@@ -1437,14 +1439,21 @@ function opaqueFragments(graph: CanonicalInstructionGraph | undefined, rows: rea
 type OpaqueFragments = ReturnType<typeof opaqueFragments>;
 
 /** The fragment of the other side's agreed advice proven to match by the same text, by a
- * translation a label would show, or by filling the same row. Repeated wording matches by
- * occurrence, and is ambiguous when the sides repeat it a different number of times. */
+ * translation a label would show, or by filling the same row. Each kind of evidence counts its own
+ * repeats, matches them by occurrence, and is ambiguous when the sides repeat it a different number
+ * of times. The evidence shared by the fewest fragments decides. */
 function adviceMatch(item: OpaqueFragment, own: OpaqueFragments, other: OpaqueFragments): OpaqueFragment | undefined {
-  const row = item.row < 0 ? "" : `${item.row}`, repeats = item.row < 0 ? 1 : own.advice.get(`${row}:${item.text}`)!.length;
-  const matches = other.advice.get(`${row}:${item.text}`) ??
-    (item.shown === undefined ? undefined : other.advice.get(`${row}:${item.shown}`)) ??
-    other.advice.get(`${row}<${item.text}`) ?? (own.advice.get(row)?.[0] === item ? other.advice.get(row) : undefined);
-  return matches?.length === repeats ? matches[item.occurrence] : undefined;
+  const row = item.row < 0 ? "" : `${item.row}`, { text, shown, occurrence, shownOccurrence } = item;
+  let repeats = Infinity, match: OpaqueFragment | undefined;
+  const consider = (ownKey: string, otherKey: string, position: number) => {
+    const count = item.row < 0 ? 1 : own.advice.get(ownKey)!.length, matches = other.advice.get(otherKey);
+    if (matches?.length === count && count < repeats) { repeats = count; match = matches[position]; }
+  };
+  consider(`${row}:${text}`, `${row}:${text}`, occurrence);
+  if (shown !== undefined) consider(`${row}<${shown}`, `${row}:${shown}`, shownOccurrence);
+  consider(`${row}:${text}`, `${row}<${text}`, occurrence);
+  if (own.advice.get(row)?.[0] === item) consider(row, row, 0);
+  return match;
 }
 
 /** Match unparsed fragments once their advice rows agree. A confirmed path pairs the same
@@ -1460,7 +1469,11 @@ function matchOpaqueFragments(left: OpaqueFragments, right: OpaqueFragments, con
     return true;
   };
   for (const a of left.items) if (confirmed(a) && a.row === right.items[a.index]?.row) take(a, right.items[a.index], true);
-  for (const a of left.items) if (a.row >= 0) take(a, adviceMatch(a, left, right));
+  // Both sides must select each other, so the result does not depend on which is first.
+  for (const a of left.items) if (a.row >= 0) {
+    const b = adviceMatch(a, left, right);
+    if (b && adviceMatch(b, right, left) === a) take(a, b);
+  }
   const outside = (item: OpaqueFragment) => item.row < 0 && !used.has(item);
   const before = left.items.filter(outside), after = right.items.filter(outside);
   // Offer two texts for confirmation only where confirming that path would pair them.

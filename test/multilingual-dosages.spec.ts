@@ -892,6 +892,31 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
     const merged = success(combineMultilingualDosages({ en: fragments("en", [["blue cup"], ["blue cup"]], [{ text: "blue cup; blue cup" }]), fr: once }));
     expect(JSON.stringify(merged.fhir[0].extension)).not.toContain("blaue Tasse");
   });
+  it("matches repeated advice wording by the translations that tell it apart, in either order", () => {
+    const cups: Array<[string, Record<string, string>]> = [["blue cup", { th: "แก้วสีฟ้า", fr: "tasse" }], ["blue cup", { th: "ถ้วยสีฟ้า", fr: "gobelet" }]];
+    const en = fragments("en", cups, [{ text: "blue cup; blue cup", _text: withPrimitiveTranslation(undefined, "th", "แก้วสีฟ้า; ถ้วยสีฟ้า") }]);
+    const th = (second: string) => fragments("th", [["แก้วสีฟ้า", { fr: "tasse", de: "Tasse" }], ["ถ้วยสีฟ้า", { fr: second, de: "Becher" }]],
+      [{ text: "แก้วสีฟ้า; ถ้วยสีฟ้า" }]);
+    const german = (data: unknown) => [...JSON.stringify(data).matchAll(/Tasse|Becher/g)].map(match => match[0]);
+    for (const reversed of [false, true]) {
+      const compare = (other: typeof en) => reversed ? compareDosages(other, en, wordingOnly) : compareDosages(en, other, wordingOnly);
+      expect(compare(th("verre"))).toMatchObject({ status: "indeterminate", differences: [{ path: `${slotAt(1)}[fr]`, reason: "different-translation" }] });
+      expect(compare(th("gobelet"))).toEqual({ status: "equivalent", differences: [] });
+      const primaryLocale = reversed ? "th" : "en";
+      expect(combineMultilingualDosages({ en, th: th("verre") }, { primaryLocale })).toMatchObject({ ok: false, conflicts: [{ reason: "different-translation" }] });
+      const saved = success(combineMultilingualDosages({ en, th: th("gobelet") }, { primaryLocale })).fhir;
+      expect(german(saved[0].extension)).toEqual(["Tasse", "Becher"]);
+    }
+  });
+  it("does not pair advice wording that another fragment matches more precisely", () => {
+    const thai = "แก้ว; แก้ว", advice = [{ text: "blue cup; mug", _text: withPrimitiveTranslation(undefined, "th", thai) }];
+    const en = fragments("en", [["blue cup", { th: "แก้ว" }], ["mug", { th: "แก้ว" }]], advice);
+    // Only the mug is identified from both sides, whichever input comes first.
+    const partial = fragments("th", [["แก้ว", { en: "mug" }], ["แก้ว"]], [{ text: thai }]);
+    const swapped = fragments("th", [["แก้ว", { en: "mug" }], ["แก้ว", { en: "blue cup" }]], [{ text: thai }]);
+    for (const th of [partial, swapped]) for (const [a, b] of [[en, th], [th, en]])
+      expect(compareDosages(a, b, wordingOnly)).toEqual({ status: "equivalent", differences: [] });
+  });
   it("matches reordered fragments only where agreed advice fixes their place", () => {
     const en: Array<[string, Record<string, string>?]> = [["blue cup", { th: "แก้วสีฟ้า" }], ["keep upright", { th: "ตั้งตรง" }]];
     const th: Array<[string, Record<string, string>?]> = [["ตั้งตรง", { fr: "garder droit" }], ["แก้วสีฟ้า", { fr: "tasse bleue" }]];
