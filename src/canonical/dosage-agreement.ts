@@ -1516,7 +1516,7 @@ function opaqueWordingDifference(
   }
   const { pairs, unresolved } = matchOpaqueFragments(left, right, item => wording.pairedText.has(slot(item)));
   for (const [a, b, confirmed] of pairs) {
-    if (a.wording.element || b.wording.element) visitIncomingTranslations(a.wording, b.wording, "check", reportAt(a));
+    visitIncomingTranslations(a.wording, b.wording, "check", reportAt(a));
     if (difference) return difference;
     agreed.push([a.index, b.index, confirmed]);
   }

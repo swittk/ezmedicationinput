@@ -1221,6 +1221,20 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
     opaqueText(en)._valueString = withPrimitiveTranslation(undefined, "en-GB", "sky cup");
     expect(formatSig(Array.isArray(en) ? en[0] : en, "long", { locale: "en" })).toMatch(/blue cup/i);
   });
+  it.each(["fhir", "fhirNext"] as const)("does not let a confirmed %s position equate two texts in one language", key => {
+    // Both rows state en-US as their source language, so the "en" key holds en-US text too.
+    const [blue, sky] = ["blue", "sky"].map(cup => JSON.parse(JSON.stringify(parseSig(`1 tab po q4h use the ${cup} cup`, { locale: "en" })[key])
+      .replace(/("sourceLocale","valueCode":)"en"/g, '$1"en-US"')) as MultilingualDosageInput);
+    const conflict = { path: `${path}[en-us]`, primary: "blue cup", other: "sky cup", reason: "different-translation" };
+    const pairedText = [path], annotated = copy(blue);
+    opaqueText(annotated)._valueString = withPrimitiveTranslation(undefined, "fr", "tasse bleue");
+    for (const left of [blue, annotated]) {
+      expect(compareDosages(left, sky, { ...wordingOnly, primaryLocale: "en-US", otherLocale: "en", pairedText }))
+        .toMatchObject({ status: "indeterminate", differences: [conflict] });
+      expect(combineMultilingualDosages({ "en-US": left, en: sky }, { pairedText })).toMatchObject({ ok: false, conflicts: [conflict] });
+    }
+    expect(compareDosages(blue, copy(blue), { ...wordingOnly, pairedText }).status).toBe("equivalent");
+  });
   it.each(["fhir", "fhirNext"] as const)("checks other translations on agreed %s advice", key => {
     const pair = fragmentAdvice(key, "blue cup", "แก้วสีฟ้า");
     for (const [lang, text] of [["en-US", "tasse bleue"], ["th-TH", "tasse rouge"]] as const) {
