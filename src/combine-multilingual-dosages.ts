@@ -178,14 +178,14 @@ function mergeOpaqueWording(left: CanonicalAdministration, pair: DosageMemberPai
     return { ...graph, extension: graph.extension?.map(field => {
       if (field.url !== "opaque") return field;
       const parts = field.extension;
-      const index = spans.findIndex(span =>
-        span.start === parts?.find(x => x.url === "start")?.valueInteger &&
-        span.end === parts?.find(x => x.url === "end")?.valueInteger &&
-        span.text === parts?.find(x => x.url === "text")?.valueString);
-      if (index < 0) return field;
-      matched++;
-      return { ...field, extension: parts?.map(x => x.url === "text" && x.valueString === spans[index].text
-        ? { ...x, ...(wordings[index].element ? { _valueString: wordings[index].element } : {}) } : x) };
+      // Spans are read in stored order, so entries for the same source range stay distinct.
+      const span = spans[matched];
+      if (!span || span.start !== parts?.find(x => x.url === "start")?.valueInteger ||
+        span.end !== parts?.find(x => x.url === "end")?.valueInteger ||
+        span.text !== parts?.find(x => x.url === "text")?.valueString) return field;
+      const { element } = wordings[matched++];
+      return { ...field, extension: parts?.map(x => x.url === "text" && x.valueString === span.text
+        ? { ...x, ...(element ? { _valueString: element } : {}) } : x) };
     }) };
   });
   if (matched !== spans.length) conflicts.push({ primaryLocale: before.locale, locale: after.locale,

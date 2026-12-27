@@ -1048,6 +1048,17 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
     expect(hasUntranslatedText(saved, "th")).toBe(false);
     expect(hasUntranslatedText(saved, "fr")).toBe(true);
   });
+  it("keeps each repeated entry's own translations when saving confirmed wording", () => {
+    const en = fragments("en", [["blue cup", { fr: "tasse bleue" }], ["blue cup", { fr: "gobelet bleu" }]]);
+    const [first, second] = en[0].extension[0].extension!.filter(item => item.url === "opaque");
+    // Both entries name the same source range.
+    for (const field of ["start", "end"])
+      second.extension!.find(item => item.url === field)!.valueInteger = first.extension!.find(item => item.url === field)!.valueInteger;
+    const before = structuredClone(en), th = fragments("th", [["แก้วสีฟ้า"], ["แก้วสีฟ้า"]]);
+    const saved = success(combineMultilingualDosages({ en, th }, { pairedText: [path, slotAt(1)] })).fhir;
+    expect(savedFragments(saved)).toEqual([["blue cup", "แก้วสีฟ้า", "tasse bleue"], ["blue cup", "แก้วสีฟ้า", "gobelet bleu"]]);
+    expect(en).toEqual(before);
+  });
   it("compares stock advice alike in either order when its text states a language", () => {
     const coding = [{ system: SNOMED, code: "419822006" }];
     const en = [{ ...tablet(), additionalInstruction: [{ coding, text: "Avoid alcoholic drinks", _text: withPrimitiveTranslation(undefined, "th", "ห้ามดื่มสุรา") }] }];
