@@ -1021,6 +1021,21 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
       expect(hasUntranslatedText([data], "en")).toBe(true);
     }
   });
+  it("does not apply a confirmed position to a fragment that agreed advice matches elsewhere", () => {
+    const same = "BLUE-CUP", english = "keep upright", thai = "ตั้งตรง";
+    const en = fragments("en", [[same], [english]], [{ text: same },
+      { text: english, _text: withPrimitiveTranslation(undefined, "th", thai) }]);
+    const advice = [{ text: same }, { text: thai }];
+    const combine = (th: ReturnType<typeof fragments>) =>
+      success(combineMultilingualDosages({ en, th }, { pairedText: [slotAt(0)] })).fhir;
+    // Position 0 holds other wording in the moved source, so its confirmation covers nothing.
+    const moved = combine(fragments("th", [[thai], [same]], advice));
+    expect(savedFragments(moved)).toEqual([[same, undefined, undefined], [english, thai, undefined]]);
+    expect(hasUntranslatedText(moved, "th")).toBe(true);
+    const confirmed = combine(fragments("th", [[same], [thai]], advice));
+    expect(savedFragments(confirmed)).toEqual([[same, same, undefined], [english, thai, undefined]]);
+    expect(hasUntranslatedText(confirmed, "th")).toBe(false);
+  });
   it("compares stock advice alike in either order when its text states a language", () => {
     const coding = [{ system: SNOMED, code: "419822006" }];
     const en = [{ ...tablet(), additionalInstruction: [{ coding, text: "Avoid alcoholic drinks", _text: withPrimitiveTranslation(undefined, "th", "ห้ามดื่มสุรา") }] }];

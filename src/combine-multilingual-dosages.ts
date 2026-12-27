@@ -158,8 +158,8 @@ function composeConceptWording(a: FhirR6CodeableConcept, b: FhirR6CodeableConcep
 }
 
 /** Attach the wording of fragments the clinical agreement matched, keeping
- * the original text and offsets. Only a confirmed pair can certify identical
- * text as its own translation; a translated course header never does. */
+ * the original text and offsets. Only a confirmed pair, at the same position on both sides,
+ * can certify identical text as its own translation; a translated course header never does. */
 function mergeOpaqueWording(left: CanonicalAdministration, pair: DosageMemberPair, before: Source, after: Source,
   paired: ReadonlySet<string>, conflicts: MultilingualDosageConflict[], extensions: FhirR6Extension[] | undefined) {
   const graph = left.syntax?.instructionGraph, spans = graph?.opaqueSpans;
@@ -170,7 +170,7 @@ function mergeOpaqueWording(left: CanonicalAdministration, pair: DosageMemberPai
   for (const [i, j] of pair.opaque) {
     const key = slot + "[" + i + "]";
     wordings[i] = composeWording(wordings[i], opaqueWording(other!, other!.opaqueSpans![j], after.locale),
-      key, conflicts, before.locale, after.locale, "string", paired.has(key) ? "add" : "skip");
+      key, conflicts, before.locale, after.locale, "string", i === j && paired.has(key) ? "add" : "skip");
   }
   if (conflicts.length) return extensions;
   let matched = 0;
