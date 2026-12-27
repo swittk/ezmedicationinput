@@ -841,7 +841,7 @@ function translationDifference(
   if (!state || state.policy.narrative === "ignore" || !leftElement && !rightElement) return undefined;
   let difference: DosageDifference | undefined;
   visitIncomingTranslations({ value: left, element: leftElement, locale: normalizeLocaleTag(wording.primaryLocale) },
-    { value: right, element: rightElement, locale: normalizeLocaleTag(wording.otherLocale) }, "skip",
+    { value: right, element: rightElement, locale: normalizeLocaleTag(wording.otherLocale) }, "check",
     (tag, value, previous, conflict) => {
       if (conflict) difference ??= differenceAt(state, `${path}[${tag}]`, previous, value, "different-translation");
     });
@@ -1381,7 +1381,8 @@ export function administrationDifference(
       adviceFrames(left.syntax?.additionalInstructions?.[index], a),
       adviceFrames(right.syntax?.additionalInstructions?.[otherIndex], b)))
       return differenceAt(state, rowPath, a, b);
-    agreedRows.push([a.text, b.text]);
+    agreedRows.push([{ value: a.text, element: a._text, locale: normalizeLocaleTag(wording.primaryLocale) },
+      { value: b.text, element: b._text, locale: normalizeLocaleTag(wording.otherLocale) }]);
     // A code settles stock wording in any language; only its supplied translations can conflict.
     const stock = adviceUsesStockWording(a) && adviceUsesStockWording(b);
     const rowConflict = translationDifference(stock ? undefined : a.text, stock ? undefined : b.text, rowPath, wording, a._text, b._text);
@@ -1393,7 +1394,7 @@ export function administrationDifference(
     comparisonPath(state, path, "instructionGraph.opaqueSpans"), wording, opaque);
 }
 
-type AgreedRow = readonly [left: string | undefined, right: string | undefined];
+type AgreedRow = readonly [left: PrimitiveWording, right: PrimitiveWording];
 
 interface OpaqueFragment {
   index: number;
@@ -1408,24 +1409,28 @@ interface OpaqueFragment {
   shownOccurrence: number;
 }
 
+function fillsRow(row: PrimitiveWording, text: string): boolean {
+  return row.value?.trim() === text.trim();
+}
+
 /** Unparsed fragments of one side. Those inside agreed advice are indexed, per row and for all
  * rows, by their text (":") and by the wording shown to the other side ("<"); one that fills
  * its row is indexed by the row itself. */
 function opaqueFragments(graph: CanonicalInstructionGraph | undefined, rows: readonly AgreedRow[], side: 0 | 1, locale: string, peer: string | undefined) {
   const spans = empty(graph?.opaqueSpans), advice = new Map<string, OpaqueFragment[]>();
-  const ranges = spans.length ? rows.map(row => instructionSourceRange(graph!, row[side])) : [];
+  const ranges = spans.length ? rows.map(row => instructionSourceRange(graph!, row[side].value)) : [];
   const items = spans.map((span, index): OpaqueFragment => {
     const { text } = span, wording = opaqueWording(graph!, span, locale);
     const shown = peer && primitiveWordingFor(wording, peer) || undefined;
     // A fragment's own translation must also occur in the agreed row.
     const row = ranges.findIndex((range, i) => !!range && range.start <= span.start && span.end <= range.end &&
-      (shown === undefined || shown === text || !!rows[i][1 - side]?.includes(shown)));
+      (shown === undefined || shown === text || !!rows[i][1 - side].value?.includes(shown)));
     const item = { index, text, wording, shown, row, occurrence: row < 0 ? 0 : advice.get(`${row}:${text}`)?.length ?? 0,
       shownOccurrence: row < 0 || shown === undefined ? 0 : advice.get(`${row}<${shown}`)?.length ?? 0 };
     if (row >= 0) {
       const keys = [`${row}:${text}`, `:${text}`];
       if (shown !== undefined) keys.push(`${row}<${shown}`, `<${shown}`);
-      if (rows[row][side]?.trim() === text.trim()) keys.push(`${row}`);
+      if (fillsRow(rows[row][side], text)) keys.push(`${row}`);
       for (const key of keys) {
         const bucket = advice.get(key);
         if (bucket) bucket.push(item);
@@ -1482,14 +1487,15 @@ function matchOpaqueFragments(left: OpaqueFragments, right: OpaqueFragments, con
     const offered = before.length === after.length && a && b && outside(a) && outside(b);
     return { pairs, unresolved: offered ? [a, b] : item === a ? [a] : [undefined, b] };
   };
-  let next = 0;
-  for (const a of before) {
-    const b: OpaqueFragment | undefined = after[next];
-    if (b && (a.text === b.text || a.shown === b.text || b.shown === a.text) && take(a, b)) next++;
+  let i = 0, j = 0;
+  while (i < before.length || j < after.length) {
+    const a: OpaqueFragment | undefined = before[i], b: OpaqueFragment | undefined = after[j];
+    if (a && b && (a.text === b.text || a.shown === b.text || b.shown === a.text) && take(a, b)) { i++; j++; }
     // Only one side's source may locate the advice that holds this wording.
-    else if (!take(a, adviceMatch(a, left, right))) return unresolved(a);
+    else if (a && take(a, adviceMatch(a, left, right))) i++;
+    else if (b && take(adviceMatch(b, right, left), b)) j++;
+    else return unresolved(a ?? b);
   }
-  for (const b of after.slice(next)) if (!take(adviceMatch(b, right, left), b)) return unresolved(b);
   return { pairs, unresolved: undefined };
 }
 
@@ -1517,6 +1523,12 @@ function opaqueWordingDifference(
   const { pairs, unresolved } = matchOpaqueFragments(left, right, item => wording.pairedText.has(slot(item)));
   for (const [a, b, confirmed] of pairs) {
     visitIncomingTranslations(a.wording, b.wording, "check", reportAt(a));
+    // A label shows a complete advice row instead of its fragment, so the
+    // other side's fragment must agree with that row too.
+    if (a.row >= 0 && fillsRow(rows[a.row][0], a.text))
+      visitIncomingTranslations(rows[a.row][0], b.wording, "check", reportAt(a));
+    if (b.row >= 0 && fillsRow(rows[b.row][1], b.text))
+      visitIncomingTranslations(a.wording, rows[b.row][1], "check", reportAt(a));
     if (difference) return difference;
     agreed.push([a.index, b.index, confirmed]);
   }

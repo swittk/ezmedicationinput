@@ -928,6 +928,40 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
     expect(savedFragments(success(combineMultilingualDosages(pair)).fhir))
       .toEqual([["blue cup", "แก้วสีฟ้า", "tasse bleue"], ["keep upright", "ตั้งตรง", "garder droit"]]);
   });
+  it("matches advice located by only one source in either direction", () => {
+    const advice = [{ text: "blue cup; keep upright" }];
+    const a = fragments("en", [["keep upright"], ["blue cup"]], advice);
+    const b = fragments("en", [["blue cup"], ["keep upright"], ["blue cup"]], advice);
+    for (const [left, right] of [[a, b], [b, a]])
+      expect(compareDosages(left, right, wordingOnly)).toEqual({ status: "equivalent", differences: [] });
+    const reordered = fragments("en", [["blue cup"], ["keep upright"]]), other = fragments("en", [["keep upright"], ["blue cup"]]);
+    expect(compareDosages(reordered, other, wordingOnly)).toMatchObject({ differences: [{ reason: "unpaired-text" }] });
+  });
+  it("requires a fragment to agree with the complete advice row that replaces it", () => {
+    const row = (french: string) => [{ text: "blue cup", _text: withPrimitiveTranslation(
+      withPrimitiveTranslation(undefined, "th", "แก้วสีฟ้า"), "fr", french) }];
+    const th = fragments("th", [["แก้วสีฟ้า", { fr: "tasse bleue" }]], [{ text: "แก้วสีฟ้า" }]);
+    for (const [french, agrees] of [["tasse rouge", false], ["tasse bleue", true]] as const) {
+      const en = fragments("en", [["blue cup"]], row(french));
+      for (const [a, b] of [[en, th], [th, en]]) expect(compareDosages(a, b, wordingOnly)).toMatchObject(agrees
+        ? { status: "equivalent" } : { status: "indeterminate", differences: [{ reason: "different-translation" }] });
+      for (const primaryLocale of ["en", "th"]) expect(combineMultilingualDosages({ en, th }, { primaryLocale })).toMatchObject(agrees
+        ? { ok: true } : { ok: false, conflicts: [{ reason: "different-translation" }] });
+    }
+  });
+  it.each(["additionalInstruction", "patientInstruction"] as const)("reports a regional %s conflict that a label would show", field => {
+    const dosage = (locale: string, text: string, target: string, value: string) => {
+      const _text = withPrimitiveTranslation(undefined, target, value);
+      const data = fragments(locale, [["123"]])[0];
+      return [field === "patientInstruction" ? { ...data, patientInstruction: text, _patientInstruction: _text }
+        : { ...data, additionalInstruction: [{ text, _text }] }];
+    };
+    const en = dosage("en-US", "keep upright", "th-TH", "ตั้งตรง");
+    for (const [text, status] of [["lie down", "indeterminate"], ["keep upright", "equivalent"]]) {
+      const th = dosage("th-TH", "ตั้งตรง", "en", text);
+      for (const [a, b] of [[en, th], [th, en]]) expect(compareDosages(a, b, wordingOnly).status).toBe(status);
+    }
+  });
   it("does not credit a complete advice translation suppressed by the primary action", () => {
     const text = "Take 1 tablet; use the blue cup";
     const graph = buildInstructionGraphExtension({ sourceText: text, sourceLocale: "en-US",
