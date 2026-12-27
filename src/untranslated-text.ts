@@ -830,7 +830,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   }
 
   if (graph) {
-    if (graph.opaqueSpans?.length && !compatibleLocale(sourceLocale, locale)) {
+    if (graph.opaqueSpans?.length) {
       // The label itself reports which unparsed text it printed untranslated.
       const sourceOpaque: CanonicalSourceSpan[] = [];
       formatNativeCanonicalClause(clauseForAdministration(a, { locale }), "long", resolveSigLocalization(locale), { locale, sourceOpaque });

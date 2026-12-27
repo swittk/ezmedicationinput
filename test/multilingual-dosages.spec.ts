@@ -982,6 +982,28 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
       expect(hasUntranslatedText([data], "th")).toBe(missing);
     }
   });
+  it("reports a fragment in another language than its instructions by its own language", () => {
+    const row = (source: string, text: string, own?: string, translations: Record<string, string> = {}) => {
+      const [data] = fragments(source, [[text, translations]]);
+      const field = data.extension[0].extension!.find(item => item.url === "opaque")!.extension!.find(item => item.url === "text")!;
+      if (own) field._valueString = withPrimitiveLanguage(field._valueString, own);
+      return data;
+    };
+    const french = "tasse bleue", thai = "แก้วสีฟ้า", english = "blue cup";
+    const cases: Array<[ReturnType<typeof row>, string, string, boolean]> = [
+      [row("en", english), "en", english, false],
+      [row("en", english, "en"), "en", english, false],
+      [row("en", french, "fr"), "en", french, true],
+      [row("en", french, "fr", { th: thai }), "en", french, true],
+      [row("en", french, "fr", { th: thai }), "th", thai, false],
+      [row("en", french, "fr", { en: english }), "en", english, false],
+      [row("th", english, "en"), "th", english, true]
+    ];
+    for (const [data, locale, shown, missing] of cases) {
+      expect(formatSig(data, "long", { locale }).toLowerCase()).toContain(shown);
+      expect(hasUntranslatedText([data], locale)).toBe(missing);
+    }
+  });
   it("compares stock advice alike in either order when its text states a language", () => {
     const coding = [{ system: SNOMED, code: "419822006" }];
     const en = [{ ...tablet(), additionalInstruction: [{ coding, text: "Avoid alcoholic drinks", _text: withPrimitiveTranslation(undefined, "th", "ห้ามดื่มสุรา") }] }];
