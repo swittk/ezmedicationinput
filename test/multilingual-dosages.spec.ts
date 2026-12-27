@@ -1036,6 +1036,18 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
     expect(savedFragments(confirmed)).toEqual([[same, same, undefined], [english, thai, undefined]]);
     expect(hasUntranslatedText(confirmed, "th")).toBe(false);
   });
+  it("applies a confirmed position only in the source whose fragments it paired", () => {
+    const same = "BLUE-CUP", advice = [{ text: "BLUE-CUP" }];
+    // Only the English and Thai wording locate the advice row; French matches through the advice alone.
+    const fr = fragments("fr", [[same]], advice);
+    const source = fr[0].extension[0].extension!.find(item => item.url === "sourceText")!;
+    source.valueString += " / " + same;
+    const saved = success(combineMultilingualDosages({ en: fragments("en", [[same]], advice), th: fragments("th", [[same]], advice), fr },
+      { pairedText: [path] })).fhir;
+    expect(savedFragments(saved)).toEqual([[same, same, undefined]]);
+    expect(hasUntranslatedText(saved, "th")).toBe(false);
+    expect(hasUntranslatedText(saved, "fr")).toBe(true);
+  });
   it("compares stock advice alike in either order when its text states a language", () => {
     const coding = [{ system: SNOMED, code: "419822006" }];
     const en = [{ ...tablet(), additionalInstruction: [{ coding, text: "Avoid alcoholic drinks", _text: withPrimitiveTranslation(undefined, "th", "ห้ามดื่มสุรา") }] }];

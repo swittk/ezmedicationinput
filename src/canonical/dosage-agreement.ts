@@ -1452,14 +1452,14 @@ function adviceMatch(item: OpaqueFragment, own: OpaqueFragments, other: OpaqueFr
  * agreed advice match in any order and may stay unmatched, since boundaries differ between
  * languages. Fragments outside it must all match, with proof and in authored order. */
 function matchOpaqueFragments(left: OpaqueFragments, right: OpaqueFragments, confirmed: (a: OpaqueFragment) => boolean) {
-  const pairs: Array<[a: OpaqueFragment, b: OpaqueFragment]> = [], used = new Set<OpaqueFragment>();
-  const take = (a: OpaqueFragment | undefined, b: OpaqueFragment | undefined) => {
+  const pairs: Array<[a: OpaqueFragment, b: OpaqueFragment, confirmed: boolean]> = [], used = new Set<OpaqueFragment>();
+  const take = (a: OpaqueFragment | undefined, b: OpaqueFragment | undefined, byPath = false) => {
     if (!a || !b || used.has(a) || used.has(b)) return false;
     used.add(a).add(b);
-    pairs.push([a, b]);
+    pairs.push([a, b, byPath]);
     return true;
   };
-  for (const a of left.items) if (confirmed(a) && a.row === right.items[a.index]?.row) take(a, right.items[a.index]);
+  for (const a of left.items) if (confirmed(a) && a.row === right.items[a.index]?.row) take(a, right.items[a.index], true);
   for (const a of left.items) if (a.row >= 0) take(a, adviceMatch(a, left, right));
   const outside = (item: OpaqueFragment) => item.row < 0 && !used.has(item);
   const before = left.items.filter(outside), after = right.items.filter(outside);
@@ -1502,10 +1502,10 @@ function opaqueWordingDifference(
     if (difference) return difference;
   }
   const { pairs, unresolved } = matchOpaqueFragments(left, right, item => wording.pairedText.has(slot(item)));
-  for (const [a, b] of pairs) {
+  for (const [a, b, confirmed] of pairs) {
     if (a.wording.element || b.wording.element) visitIncomingTranslations(a.wording, b.wording, "check", reportAt(a));
     if (difference) return difference;
-    agreed.push([a.index, b.index]);
+    agreed.push([a.index, b.index, confirmed]);
   }
   if (!unresolved) return undefined;
   const [a, b] = unresolved;
@@ -1554,8 +1554,8 @@ export function memberTimingIdentity(a: CanonicalAdministration): string | undef
 
 export { sameDuration };
 
-/** Indices of two matching unparsed fragments. */
-export type OpaqueWordingPair = readonly [left: number, right: number];
+/** Indices of two matching unparsed fragments, and whether a confirmed path paired them. */
+export type OpaqueWordingPair = readonly [left: number, right: number, confirmed: boolean];
 
 export interface DosageMemberPair {
   left: CanonicalAdministration;

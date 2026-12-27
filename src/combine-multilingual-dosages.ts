@@ -158,19 +158,18 @@ function composeConceptWording(a: FhirR6CodeableConcept, b: FhirR6CodeableConcep
 }
 
 /** Attach the wording of fragments the clinical agreement matched, keeping
- * the original text and offsets. Only a confirmed pair, at the same position on both sides,
- * can certify identical text as its own translation; a translated course header never does. */
+ * the original text and offsets. Only a pair matched by its confirmed path can certify
+ * identical text as its own translation; a translated course header never does. */
 function mergeOpaqueWording(left: CanonicalAdministration, pair: DosageMemberPair, before: Source, after: Source,
-  paired: ReadonlySet<string>, conflicts: MultilingualDosageConflict[], extensions: FhirR6Extension[] | undefined) {
+  conflicts: MultilingualDosageConflict[], extensions: FhirR6Extension[] | undefined) {
   const graph = left.syntax?.instructionGraph, spans = graph?.opaqueSpans;
   if (!spans?.length) return extensions;
   const other = pair.right.syntax?.instructionGraph;
   const slot = pair.path + ".instructionGraph.opaqueSpans";
   const wordings = spans.map(span => opaqueWording(graph!, span, before.locale));
-  for (const [i, j] of pair.opaque) {
-    const key = slot + "[" + i + "]";
+  for (const [i, j, confirmed] of pair.opaque) {
     wordings[i] = composeWording(wordings[i], opaqueWording(other!, other!.opaqueSpans![j], after.locale),
-      key, conflicts, before.locale, after.locale, "string", i === j && paired.has(key) ? "add" : "skip");
+      slot + "[" + i + "]", conflicts, before.locale, after.locale, "string", confirmed ? "add" : "skip");
   }
   if (conflicts.length) return extensions;
   let matched = 0;
@@ -212,12 +211,12 @@ function checkMergedOpaqueWording(course: CanonicalCourse, primary: Source, sour
 }
 
 function mergeMember(left: CanonicalAdministration, pair: DosageMemberPair,
-  before: Source, after: Source, conflicts: MultilingualDosageConflict[], paired: ReadonlySet<string>): CanonicalAdministration {
+  before: Source, after: Source, conflicts: MultilingualDosageConflict[]): CanonicalAdministration {
   const { left: original, right, path } = pair;
   const raw = left.provenance?.data as FhirR6Dosage | undefined;
   const other = right.provenance?.data as FhirR6Dosage | undefined;
   const base = addExtensions(raw?.extension, other?.extension, sourceOwnedExtensions);
-  const extension = mergeOpaqueWording(left, pair, before, after, paired, conflicts, base);
+  const extension = mergeOpaqueWording(left, pair, before, after, conflicts, base);
   // Only wording changed. Preserve inferred round ownership absent from the wire graph.
   const graph = left.syntax?.instructionGraph;
   const syntax = extension !== base && graph && left.syntax ? { ...left.syntax,
@@ -259,7 +258,7 @@ function mergeMember(left: CanonicalAdministration, pair: DosageMemberPair,
 }
 
 function combinePair(before: Source, after: Source, current: CanonicalCourse, pairs: readonly DosageMemberPair[],
-  pairedText: ReadonlySet<string>, conflicts: MultilingualDosageConflict[]): CanonicalCourse {
+  conflicts: MultilingualDosageConflict[]): CanonicalCourse {
   const left = before.course, right = after.course;
   const stages = [];
   let pairIndex = 0;
@@ -267,7 +266,7 @@ function combinePair(before: Source, after: Source, current: CanonicalCourse, pa
     const step = current.stages[i], administrations = [];
     for (let j = 0; j < left.stages[i].administrations.length; j++) {
       const pair = pairs[pairIndex++];
-      administrations.push(mergeMember(step.administrations[j], pair, before, after, conflicts, pairedText));
+      administrations.push(mergeMember(step.administrations[j], pair, before, after, conflicts));
     }
     stages.push({ ...step, administrations, provenance: mergeAnnotations(step.provenance ?? {}, right.stages[i].provenance) });
   }
@@ -334,7 +333,7 @@ export function combineMultilingualDosages(
       conflicts.push({ ...difference, primaryLocale: primary.locale, locale: source.locale });
       continue;
     }
-    course = combinePair(primary, source, course, pairs, pairedText, conflicts);
+    course = combinePair(primary, source, course, pairs, conflicts);
     agreed.push([source, pairs]);
   }
   if (!conflicts.length)
