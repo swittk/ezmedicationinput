@@ -63,6 +63,45 @@ describe("scheduled administration with a purpose or preparation", () => {
     expect(parseSig("1 tab po q8h " + tail).fhir[0].asNeeded).toBe(true);
   });
 
+  it.each(["skin infection", "ear infection", "chest infection", "foot ulcer", "water retention",
+    "heart failure with swelling", "skin infection without fever", "prevention of pain"])("keeps the words of %s out of the dosing facts", purpose => {
+    const parsed = parseSig("1 tab po q8h for " + purpose, { locale: "en" });
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of [parsed.fhir, parsed.fhirNext].map(value => JSON.parse(JSON.stringify(value)))) {
+      const [row] = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
+      expect(row.site).toBeUndefined();
+      expect(row.asNeeded).not.toBe(true);
+      expect(formatSig(input, "long", { locale: "en" }))
+        .toBe("Take 1 tablet orally every 8 hours. For " + purpose + ".");
+    }
+  });
+
+  it.each(["1 tab po q8h for ear infection x 7 days", "1 tab po q8h for ear infection for 7 days"])("keeps the duration in %s", source => {
+    const [row] = [parseSig(source).fhir].flat();
+    expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: 7, code: "d" });
+    expect(formatSig(row, "long")).toBe("Take 1 tablet orally every 8 hours for 7 days. For ear infection.");
+  });
+
+  it.each([["1 tab po prn q4h for pain", "pain"], ["1 tab po prn q4h for infection", "infection"]])(
+    "keeps the reason after an earlier PRN in %s", (source, reason) => {
+      const [row] = [parseSig(source, { locale: "en" }).fhir].flat();
+      expect(row.asNeededFor?.map(item => item.text)).toEqual([reason]);
+      expect(formatSig(row, "long")).toBe(`Take 1 tablet orally every 4 hours as needed for ${reason}.`);
+    });
+
+  it("keeps an explicit PRN after a purpose", () => {
+    const [row] = [parseSig("1 tab po q8h for skin infection prn").fhir].flat();
+    expect(row.asNeeded).toBe(true);
+    expect(row.site).toBeUndefined();
+  });
+
+  it.each(["severe pain", "dry cough", "itchy rash"])("recognizes the symptom in %s", reason => {
+    const [row] = [parseSig("1 tab po q8h for " + reason).fhir].flat();
+    expect(row.asNeeded).toBe(true);
+    expect(row.asNeededFor?.[0].text).toBe(reason);
+    expect(row.site).toBeUndefined();
+  });
+
   it.each(["dilute in 10 mL water", "mix in water"])("does not infer a later action from a comma before %s", action => {
     const parsed = parseSig("10 mg/kg po q8h, " + action, { locale: "en" });
     for (const input of [parsed.fhir, parsed.fhirNext].map(value => JSON.parse(JSON.stringify(value)))) {
