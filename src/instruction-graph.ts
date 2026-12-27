@@ -3828,9 +3828,11 @@ export function opaqueWording(graph: CanonicalInstructionGraph, span: CanonicalS
   return { value: span.text, element, locale: normalizeLocaleTag(getPrimitiveLanguage(element)) ?? opaqueSourceLocale(graph, supplied) };
 }
 
-/** Translation of one confirmed, intact source fragment. Never translate a substring by it. */
-function opaqueWordingTranslation(span: CanonicalSourceSpan, locale: string, graph: CanonicalInstructionGraph): string | undefined {
-  return primitiveWordingFor(opaqueWording(graph, span), locale)?.trim() || undefined;
+/** Wording for a source fragment in its span's language. Only the intact span owns its translations. */
+function opaqueWordingTranslation(span: CanonicalSourceSpan, fragment: CanonicalSourceSpan, locale: string,
+  graph: CanonicalInstructionGraph): string | undefined {
+  const wording = opaqueWording(graph, span);
+  return primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim() || undefined;
 }
 
 /** Advice can consume part of a span. Only the intact span owns its translation. */
@@ -5943,7 +5945,7 @@ function realizeInstructionGraphInternal(
     for (const opaque of graph.opaqueSpans ?? []) {
       if (!inRequestedPosition(opaque.start, opaque.end)) continue;
       for (const fragment of opaqueFragments(graph, opaque, directRanges ?? [])) {
-        const translation = opaqueWordingTranslation(fragment, locale, graph);
+        const translation = opaqueWordingTranslation(opaque, fragment, locale, graph);
         const text = translation ?? fragment.text.trim();
         if (!text) continue;
         if (translation === undefined) options?.sourceOpaque?.push(fragment);

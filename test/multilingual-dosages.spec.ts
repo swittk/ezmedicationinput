@@ -1004,6 +1004,23 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
       expect(hasUntranslatedText([data], locale)).toBe(missing);
     }
   });
+  it("keeps a fragment's own language when advice replaces part of it", () => {
+    const text = "Tenir droit. Utiliser la tasse bleue", rest = "tasse bleue";
+    const row = (own?: string) => {
+      const [data] = fragments(own ? "en" : "fr", [[text, { en: "whole translation" }]], [{ text: "Tenir droit",
+        _text: withPrimitiveTranslation(undefined, "en", "Keep upright") }]);
+      const field = data.extension[0].extension!.find(item => item.url === "opaque")!.extension!.find(item => item.url === "text")!;
+      if (own) field._valueString = withPrimitiveLanguage(field._valueString, own);
+      return data;
+    };
+    for (const data of [row("fr"), row()]) {
+      const label = formatSig(data, "long", { locale: "en" });
+      expect(label).toContain("Keep upright");
+      expect(label).toContain(rest);
+      expect(label).not.toContain("whole translation");
+      expect(hasUntranslatedText([data], "en")).toBe(true);
+    }
+  });
   it("compares stock advice alike in either order when its text states a language", () => {
     const coding = [{ system: SNOMED, code: "419822006" }];
     const en = [{ ...tablet(), additionalInstruction: [{ coding, text: "Avoid alcoholic drinks", _text: withPrimitiveTranslation(undefined, "th", "ห้ามดื่มสุรา") }] }];
