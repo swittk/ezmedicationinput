@@ -1409,8 +1409,9 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (definition && isStockAdditionalInstructionWording(authored, definition)) integratedThinLayer = instruction;
   }
   const roundTrip = options?.realizationMode === "roundtrip";
-  const graphSourceMatchesLocale = !clause.instructionGraph?.sourceLocale ||
-    baseLanguageTag(clause.instructionGraph.sourceLocale) === baseLanguageTag(locale);
+  const graphSourceMatchesLocale = (!clause.instructionGraph?.sourceLocale ||
+    baseLanguageTag(clause.instructionGraph.sourceLocale) === baseLanguageTag(locale)) &&
+    (!roundTrip || !clause.instructionGraph || opaqueSpansKeepSourceWording(clause.instructionGraph, adviceLocale));
   const primaryGraphAction = roundTrip && clause.instructionGraph
     ? instructionGraphRoundTripPrimaryAction(clause)
     : undefined;
@@ -1608,7 +1609,6 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       !authoredPrimary && !hasCalendarQualifiers && !schedule.clockWindow && !administrationTimingNote && roundTrip &&
       (!hasExplicitMethod || primaryGraphAction && !needsCurrentPrimary) && graphSourceMatchesLocale &&
       clause.instructionGraph?.sourceText.trim() && !instructionGraphSourceConflictsWithDose(clause, options) &&
-      opaqueSpansKeepSourceWording(clause.instructionGraph, adviceLocale) &&
       (!condition || clause.sourceProjectionVerified !== false)
     ) {
       return clause.instructionGraph.sourceText.trim();

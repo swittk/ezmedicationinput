@@ -1237,6 +1237,19 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
       expect(formatSig(row, "long", { ...options, locale: source })).toBe(sig + original);
     }
   });
+  it.each(["fhir", "fhirNext"] as const)("keeps the dose and cadence beside confirmed regional %s wording in roundtrip labels", key => {
+    const pairedText = [path, ...["additionalInstructions[0]", "patientInstruction"].map(row => `stages[0].administrations[0].${row}`)];
+    for (const action of ["Swallow 1 tablet whole", "Dissolve 1 tablet in water"]) {
+      const [a, b] = ["blue", "sky"].map(cup => copy(parseSig(`${action} twice daily; ${cup} cup`, { locale: "en" })[key]));
+      const { fhir, fhirNext } = success(combineMultilingualDosages({ en: a, "en-GB": b }, { pairedText }));
+      for (const input of [fhir[0], fhir, fhirNext]) {
+        const label = formatSig(input, "long", { locale: "en-GB", realizationMode: "roundtrip" });
+        expect(label).toMatch(new RegExp(`^${action}\\b[^.]* twice daily\\.`));
+        expect(label).toMatch(/sky cup/i);
+        expect(label).not.toMatch(/blue cup/i);
+      }
+    }
+  });
   it.each(["fhir", "fhirNext"] as const)("does not let a confirmed %s position equate two texts in one language", key => {
     // Both rows state en-US as their source language, so the "en" key holds en-US text too.
     const [blue, sky] = ["blue", "sky"].map(cup => JSON.parse(JSON.stringify(parseSig(`1 tab po q4h use the ${cup} cup`, { locale: "en" })[key])
