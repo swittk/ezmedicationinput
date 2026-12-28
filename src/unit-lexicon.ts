@@ -1,11 +1,13 @@
 import {
   DEFAULT_UNIT_BY_NORMALIZED_FORM,
   DEFAULT_UNIT_SYNONYMS,
+  DOSE_UNIT_TERMINOLOGY,
+  DOSE_UNIT_BY_UCUM_CODE,
+  getRegisteredUnitAliases,
   HOUSEHOLD_VOLUME_UNITS,
   KNOWN_DOSAGE_FORMS_TO_DOSE,
   stripUcumAnnotations
 } from "./maps";
-import unitTerminologySource from "./unit-terminology.json";
 import { FhirPeriodUnit } from "./types";
 import type {
   DoseUnitApproximation,
@@ -41,9 +43,12 @@ const MASS_DISPENSED_SEMISOLID_DOSAGE_FORMS = new Set([
   "eye ointment"
 ]);
 
-const DOSE_UNIT_TERMINOLOGY = unitTerminologySource.terms as DoseUnitTerminologyEntry[];
-
-const DOSE_UNIT_TERMINOLOGY_BY_KEY = new Map<string, DoseUnitTerminologyEntry>();
+const DOSE_UNIT_TERMINOLOGY_BY_KEY = new Map<string, (typeof DOSE_UNIT_TERMINOLOGY)[number]>();
+// Plain unit strings accept case-insensitive aliases; coded FHIR quantities
+// still validate UCUM case in getDoseQuantityUnit before using this lookup.
+const DOSE_UNIT_BY_NORMALIZED_CODE = new Map(
+  [...DOSE_UNIT_BY_UCUM_CODE].map(([code, entry]) => [code.toLowerCase(), entry])
+);
 const DISCRETE_UNIT_KINDS = new Set<DoseUnitKind>([
   "biologic_unit",
   "counted_presentation",
@@ -53,7 +58,7 @@ const DISCRETE_UNIT_KINDS = new Set<DoseUnitKind>([
 ]);
 
 for (const entry of DOSE_UNIT_TERMINOLOGY) {
-  const keys = [entry.unit, ...(entry.aliases ?? [])];
+  const keys = [entry.unit, ...getRegisteredUnitAliases(entry)];
   for (const key of keys) {
     const normalized = normalizeUnitKey(key);
     if (normalized) {
@@ -75,7 +80,7 @@ export function normalizeUnit(token: string, options?: ParseOptions): string | u
   if (defaultUnit) {
     return defaultUnit;
   }
-  const terminologyEntry = getDoseUnitTerminologyEntry(token);
+  const terminologyEntry = getLexicalDoseUnitEntry(token);
   const terminologyUnit = terminologyEntry?.parseAsDose === false
     ? undefined
     : terminologyEntry?.unit;
@@ -173,14 +178,21 @@ function bridgeApproximationToMassDispensedTopical(
   };
 }
 
-function getDoseUnitTerminologyEntry(unit: string | undefined): DoseUnitTerminologyEntry | undefined {
-  if (!unit) {
-    return undefined;
-  }
-  // Parsed unit codes are already normalized. Reuse their indexed entry
-  // directly; external mixed-case/whitespace aliases still normalize below.
-  return DOSE_UNIT_TERMINOLOGY_BY_KEY.get(unit) ??
-    DOSE_UNIT_TERMINOLOGY_BY_KEY.get(normalizeUnitKey(unit) ?? "");
+function getLexicalDoseUnitEntry(unit: string | undefined) {
+  if (!unit) return undefined;
+  const direct = DOSE_UNIT_TERMINOLOGY_BY_KEY.get(unit);
+  if (direct) return direct;
+  const key = normalizeUnitKey(unit);
+  return DOSE_UNIT_TERMINOLOGY_BY_KEY.get(key ?? "") ??
+    DOSE_UNIT_TERMINOLOGY_BY_KEY.get(normalizeUnitKey(DEFAULT_UNIT_SYNONYMS[key ?? ""]) ?? "");
+}
+
+export function getDoseUnitTerminologyEntry(unit: string | undefined): DoseUnitTerminologyEntry | undefined {
+  if (!unit) return undefined;
+  // Case-sensitive UCUM code identity is preferred over permissive lexical aliases.
+  const entry = DOSE_UNIT_BY_UCUM_CODE.get(unit.trim()) ?? getLexicalDoseUnitEntry(unit) ??
+    DOSE_UNIT_BY_NORMALIZED_CODE.get(normalizeUnitKey(unit) ?? "");
+  return entry?.semanticUnit ? getLexicalDoseUnitEntry(entry.semanticUnit) : entry;
 }
 
 export function getDoseUnitKind(unit: string | undefined): DoseUnitKind | undefined {
@@ -228,14 +240,18 @@ export function getDoseUnitSemantics(
 }
 
 export function listDoseUnitTerminology(): DoseUnitTerminologyEntry[] {
-  return DOSE_UNIT_TERMINOLOGY.map((entry) => ({
-    ...entry,
-    aliases: entry.aliases ? [...entry.aliases] : undefined,
-    parseAsDose: entry.parseAsDose,
-    approximateQuantity: entry.approximateQuantity
-      ? { ...entry.approximateQuantity }
-      : undefined
-  }));
+  return DOSE_UNIT_TERMINOLOGY.map((entry) => {
+    const aliases = getRegisteredUnitAliases(entry);
+    return {
+      unit: entry.unit,
+      kind: entry.kind,
+      aliases: aliases.length ? aliases : undefined,
+      parseAsDose: entry.parseAsDose,
+      approximateQuantity: entry.approximateQuantity
+        ? { ...entry.approximateQuantity }
+        : undefined
+    };
+  });
 }
 
 export function enforceHouseholdUnitPolicy(

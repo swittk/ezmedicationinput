@@ -1,4 +1,5 @@
 import lexicalVocabulary from "./hpsg/lexical-classes.json";
+import unitTerminologySource from "./unit-terminology.json";
 import {
   BodySiteDefinition,
   EventTiming,
@@ -6,6 +7,7 @@ import {
   type FhirCoding,
   type FhirR6Coding,
   type FhirR6Quantity,
+  type DoseUnitTerminologyEntry,
   FhirPeriodUnit,
   PrnReasonDefinition,
   RouteCode,
@@ -2267,147 +2269,99 @@ function addMetricUnitSynonyms(map: UnitSynonymMap) {
 
 export const HOUSEHOLD_VOLUME_UNITS = ["tsp", "tbsp"] as const;
 
-const STATIC_UNIT_SYNONYMS: UnitSynonymMap = {
-  u: "U",
-  unit: "U",
-  units: "U",
-  iu: "IU",
-  "i.u": "IU",
-  "i.u.": "IU",
-  ius: "IU",
-  tab: "tab",
-  tabs: "tab",
-  tablet: "tab",
-  tablets: "tab",
-  cap: "cap",
-  caps: "cap",
-  capsule: "cap",
-  capsules: "cap",
-  puff: "puff",
-  puffs: "puff",
-  spray: "spray",
-  sprays: "spray",
-  drop: "drop",
-  drops: "drop",
-  pump: "pump",
-  pumps: "pump",
-  "ปั๊ม": "pump",
-  squeeze: "squeeze",
-  squeezes: "squeeze",
-  applicatorful: "applicatorful",
-  applicatorfuls: "applicatorful",
-  capful: "capful",
-  capfuls: "capful",
-  scoop: "scoop",
-  scoops: "scoop",
-  tube: "tube",
-  tubes: "tube",
-  bottle: "bottle",
-  bottles: "bottle",
-  container: "container",
-  containers: "container",
-  jar: "jar",
-  jars: "jar",
-  packet: "packet",
-  packets: "packet",
-  sachet: "sachet",
-  sachets: "sachet",
-  application: "application",
-  applications: "application",
-  ribbon: "ribbon",
-  patch: "patch",
-  patches: "patch",
-  supp: "suppository",
-  suppository: "suppository",
-  suppositories: "suppository",
-  tsp: "tsp",
-  "tsp.": "tsp",
-  tsps: "tsp",
-  "tsps.": "tsp",
-  teaspoon: "tsp",
-  teaspoons: "tsp",
-  tbsp: "tbsp",
-  "tbsp.": "tbsp",
-  tbs: "tbsp",
-  "tbs.": "tbsp",
-  tablespoon: "tbsp",
-  tablespoons: "tbsp",
+/** Authored unit definitions, lexical aliases and standard codes share one source.
+ * A lexical label may keep its own spelling while sharing a semantic identity.
+ * Pure dimensional factors (e.g. time in rates) are not medication doses.
+ */
+type UnitCodingSystem = "ucum" | "edqm" | "ema" | "ncit" | "snomed";
+type RegisteredDoseUnit = DoseUnitTerminologyEntry & {
+  coding?: readonly [UnitCodingSystem, string];
+  /** Ordinary shorthand normalized by the parser and calculation labels.
+   * Other aliases identify the unit without rewriting an authored label. */
+  canonicalAliases?: string[];
+  semanticUnit?: string;
+  /** Reuse a wire coding without equating distinct authored dose labels. */
+  codingOf?: string;
+  calculationUnit?: string;
+  /** Conversion to mg or mL, only for exact physical measures. */
+  measure?: readonly ["mass" | "volume", number];
 };
+export const DOSE_UNIT_TERMINOLOGY = unitTerminologySource.terms as RegisteredDoseUnit[];
+export function getRegisteredUnitAliases(entry: RegisteredDoseUnit): string[] {
+  return [...(entry.canonicalAliases ?? []), ...(entry.aliases ?? [])];
+}
+
+const REGISTERED_UNITS = new Map(DOSE_UNIT_TERMINOLOGY.map((entry) => [entry.unit, entry]));
+function unitCoding(entry: RegisteredDoseUnit): readonly [UnitCodingSystem, string] | undefined {
+  const owner = entry.codingOf ?? entry.semanticUnit;
+  return entry.coding ?? (owner ? REGISTERED_UNITS.get(owner)?.coding : undefined);
+}
+
+export function getRegisteredMeasure(unit: string): readonly ["mass" | "volume", number] | undefined {
+  const entry = REGISTERED_UNITS.get(unit);
+  return entry?.measure ?? (entry?.semanticUnit ? REGISTERED_UNITS.get(entry.semanticUnit)?.measure : undefined);
+}
 
 export const DEFAULT_UNIT_SYNONYMS: Record<string, string> = (() => {
-  const map: UnitSynonymMap = { ...STATIC_UNIT_SYNONYMS };
+  const map: UnitSynonymMap = {};
+  for (const entry of DOSE_UNIT_TERMINOLOGY) {
+    if (!entry.canonicalAliases) continue;
+    for (const alias of [entry.unit, ...entry.canonicalAliases]) assignUnitSynonym(map, alias, entry.unit);
+  }
+  for (const entry of unitTerminologySource.lexicalOnly) {
+    for (const alias of [entry.unit, ...entry.aliases]) assignUnitSynonym(map, alias, entry.unit);
+  }
   addMetricUnitSynonyms(map);
   return map;
 })();
 
-/** Exact measurable units; household spoon volumes follow the existing metric policy. */
-const UCUM_DOSE_UNIT_CODES: Record<string, string> = {
-  kg: "kg", g: "g", mg: "mg", mcg: "ug", ug: "ug", microg: "ug", ng: "ng",
-  L: "L", mL: "mL", dL: "dL", mcL: "uL", uL: "uL", nL: "nL", cm3: "cm3",
-  IU: "[iU]", U: "[iU]", "[iU]": "[iU]", tsp: "5.mL", tbsp: "15.mL",
-  "[tsp_m]": "[tsp_m]", "[tbs_m]": "[tbs_m]", "[tsp_us]": "[tsp_us]", "[tbs_us]": "[tbs_us]",
-  // The source labels retain *what* is measured (product ribbon, BSA, drops).
-  // UCUM conveys only the physical measure, never a calibrated device dose.
-  cm: "cm", "[in_i]": "[in_i]", "%": "%",
-  "cm ribbon": "cm", "inch ribbon": "[in_i]",
-  "cm strip": "cm", "cm line": "cm", "inch line": "[in_i]",
-  "% BSA": "%", "drop/min": "[drp]/min", "[drp]/min": "[drp]/min",
-  s: "s", min: "min", h: "h", d: "d", wk: "wk", mo: "mo", a: "a"
-};
+// Derived indices, not independently authored unit registries.
+const UCUM_DOSE_UNIT_CODES: Record<string, string> = {};
+const EDQM_PRESENTATION_UNIT_CODES: Record<string, string> = {};
+const EMA_PRESENTATION_UNIT_CODES: Record<string, string> = {};
+const NCIT_PRODUCT_DOSE_UNIT_CODES: Record<string, string> = {};
+const SNOMED_PRODUCT_DOSE_UNIT_CODES: Record<string, string> = {};
+const UNIT_CODES_BY_SYSTEM = {
+  ucum: UCUM_DOSE_UNIT_CODES,
+  edqm: EDQM_PRESENTATION_UNIT_CODES,
+  ema: EMA_PRESENTATION_UNIT_CODES,
+  ncit: NCIT_PRODUCT_DOSE_UNIT_CODES,
+  snomed: SNOMED_PRODUCT_DOSE_UNIT_CODES
+} satisfies Record<UnitCodingSystem, Record<string, string>>;
 
-/** EDQM units of presentation, not the distinct container/device identifiers.
- * Source: https://ig.fhir.de/igs/medication/1.0.6/ValueSet-EDQMUnitOfPresentation.html
- */
-const EDQM_PRESENTATION_UNIT_CODES: Record<string, string> = {
-  actuation: "15001000", ampule: "15002000", applicatorful: "15004000",
-  bag: "15005000", blister: "15007000", bottle: "15009000", cap: "15012000",
-  cartridge: "15013000", container: "15016000", drop: "15022000", film: "15023000",
-  implant: "15025000", insert: "15027000", jar: "15028000", lozenge: "15029000",
-  pad: "15033000", patch: "15036000", pen: "15037000", pessary: "15039000",
-  sachet: "15045000", stick: "15048000", strip: "15050000", suppository: "15051000",
-  syringe: "15052000", tab: "15054000", tube: "15058000", vial: "15060000",
-  puff: "15061000", swab: "15062000"
-};
+/** Lookup an emitted UCUM dose code without confusing a physical measure
+ * with a product or body-area qualifier that happens to have the same code. */
+export const DOSE_UNIT_BY_UCUM_CODE = new Map<string, RegisteredDoseUnit>();
+const UCUM_CALCULATION_UNITS = new Map<string, string>();
+for (const entry of DOSE_UNIT_TERMINOLOGY) {
+  const coding = unitCoding(entry);
+  if (!coding) continue;
+  const [system, code] = coding;
+  UNIT_CODES_BY_SYSTEM[system][entry.unit] = code;
+  if (system !== "ucum") continue;
+  UCUM_DOSE_UNIT_CODES[code] = code;
+  const current = DOSE_UNIT_BY_UCUM_CODE.get(code);
+  // Prefer an exact physical-unit entry when labels share a code; otherwise
+  // use the semantic owner rather than a display-only alias.
+  if (!current || entry.unit === code || !current.coding && entry.coding) {
+    DOSE_UNIT_BY_UCUM_CODE.set(code, entry);
+  }
+  if (entry.calculationUnit) UCUM_CALCULATION_UNITS.set(code, entry.calculationUnit);
+}
+for (const unit of unitTerminologySource.dimensionalFactors) UCUM_DOSE_UNIT_CODES[unit] = unit;
 
 const EDQM_UNIT_BY_CODE = new Map<string, string>(
   objectEntries(EDQM_PRESENTATION_UNIT_CODES).map(([unit, code]): [string, string] => [code, unit])
 );
-/** EMA SPOR presentation entries without an EDQM mapping in this lexicon.
- * https://pms.ema.europa.eu/fhir/ig/CodeSystem-200000000014.html
- */
-const EMA_PRESENTATION_UNIT_CODES: Record<string, string> = {
-  dose: "200000016427", packet: "200000016428", wafer: "200000016444",
-  pellet: "200000016446", spray: "200000016451",
-  canister: "200000022801", ring: "200000022816", troche: "200000022841"
-};
 const EMA_UNIT_BY_CODE = new Map<string, string>(
   objectEntries(EMA_PRESENTATION_UNIT_CODES).map(([unit, code]): [string, string] => [code, unit])
 );
-
-/** NCI/CDISC dosage-unit definitions (NCIt 26.09d). These are product
- * presentation quantities, NOT fixed mass/volume conversions.
- * https://api-evsrest.nci.nih.gov/api/v1/concept/ncit/C71321
- */
-const NCIT_PRODUCT_DOSE_UNIT_CODES: Record<string, string> = {
-  FTU: "C71321", capful: "C102405", pump: "C111984", nebule: "C71204",
-  // A respule is a single-dose nebulizer solution container, equivalent to
-  // one nebule for unit-of-presentation counting (not a fixed mL conversion).
-  respule: "C71204",
-  // An ovule is a vaginal pessary presentation, not an ovum/anatomical entity.
-  ovule: "C149756"
-};
-/** Exact SNOMED CT US 2026 product-usage/amount qualifiers. */
-const SNOMED_PRODUCT_DOSE_UNIT_CODES: Record<string, string> = {
-  dropperful: "421954001", scoop: "415505006", "pea-sized amount": "769392001",
-  enema: "1382282001"
-};
 const NCIT_UNIT_BY_CODE = new Map<string, string>(
   objectEntries(NCIT_PRODUCT_DOSE_UNIT_CODES).map(([unit, code]): [string, string] => [code, unit])
 );
 const SNOMED_UNIT_BY_CODE = new Map<string, string>(
   objectEntries(SNOMED_PRODUCT_DOSE_UNIT_CODES).map(([unit, code]): [string, string] => [code, unit])
 );
-
 
 /** Remove non-dimensional UCUM annotations for comparison only.
  * Callers retain their own terminology, supported-unit and case rules. */
@@ -2506,8 +2460,8 @@ export function getDoseQuantityUnit(
     // The existing litre identity also applies before registered unit lookup.
     const comparisonCode = explicitUcum && label.indexOf("l") >= 0
       ? label.replace(/l(?=\/|$)/g, "L") : label;
-    if (comparisonCode === "5.mL") return "tsp";
-    if (comparisonCode === "15.mL") return "tbsp";
+    const calculationUnit = UCUM_CALCULATION_UNITS.get(comparisonCode);
+    if (calculationUnit) return calculationUnit;
     const synonym = DEFAULT_UNIT_SYNONYMS[label.toLowerCase()];
     const canonical = synonym ?? label;
     // Recognized lexical units retain their canonical label even if no
@@ -2519,8 +2473,7 @@ export function getDoseQuantityUnit(
     if (explicitUcum && (standard.system !== "http://unitsofmeasure.org" ||
         standard.code !== label && standard.code !== comparisonCode)) return label;
     const measured = UCUM_DOSE_UNIT_CODES[canonical] ?? canonical;
-    return measured === "5.mL" ? "tsp" :
-      measured === "15.mL" ? "tbsp" : measured;
+    return UCUM_CALCULATION_UNITS.get(measured) ?? measured;
   };
   if (quantity.system === "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl" && quantity.code) {
     return recognizedUnit(quantity.unit) ?? NCIT_UNIT_BY_CODE.get(quantity.code) ?? quantity.unit ?? fallbackCode ?? "";

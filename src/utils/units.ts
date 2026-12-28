@@ -1,34 +1,22 @@
-import { getDoseQuantityUnit, getStandardDoseUnitCoding, stripUcumAnnotations } from "../maps";
+import { DOSE_UNIT_TERMINOLOGY, DEFAULT_UNIT_SYNONYMS, getRegisteredMeasure, getRegisteredUnitAliases, getDoseQuantityUnit, getStandardDoseUnitCoding, stripUcumAnnotations } from "../maps";
 
-export const MASS_UNITS: Record<string, number> = {
-    kg: 1000000,
-    g: 1000,
-    mg: 1,
-    mcg: 0.001,
-    ug: 0.001,
-    microg: 0.001,
-    ng: 0.000001
-};
+/** Exact conversion factors, derived from registered unit definitions. */
+export const MASS_UNITS: Record<string, number> = {};
+export const VOLUME_UNITS: Record<string, number> = {};
+for (const entry of DOSE_UNIT_TERMINOLOGY) {
+    const measure = getRegisteredMeasure(entry.unit);
+    if (!measure) continue;
+    const target = measure[0] === "mass" ? MASS_UNITS : VOLUME_UNITS;
+    for (const label of [entry.unit, ...getRegisteredUnitAliases(entry)]) target[label.toLowerCase()] = measure[1];
+}
+
+for (const alias in DEFAULT_UNIT_SYNONYMS) {
+    const measure = getRegisteredMeasure(DEFAULT_UNIT_SYNONYMS[alias]!);
+    if (measure) (measure[0] === "mass" ? MASS_UNITS : VOLUME_UNITS)[alias] = measure[1];
+}
 
 const MASS_PER_WEIGHT_UNITS: Record<string, number> = {};
 for (const unit in MASS_UNITS) MASS_PER_WEIGHT_UNITS[unit + "/kg"] = MASS_UNITS[unit];
-
-export const VOLUME_UNITS: Record<string, number> = {
-    l: 1000,
-    dl: 100,
-    ml: 1,
-    ul: 0.001,
-    nl: 0.000001,
-    microl: 0.001,
-    cm3: 1,
-    tsp: 5,
-    tbsp: 15,
-    // UCUM metric spoons, distinct from U.S. customary spoon codes.
-    "[tsp_m]": 5,
-    "[tbs_m]": 15,
-    "[tsp_us]": 4.92892159375,
-    "[tbs_us]": 14.78676478125
-};
 
 const VOLUME_PER_WEIGHT_UNITS: Record<string, number> = {};
 for (const unit in VOLUME_UNITS) VOLUME_PER_WEIGHT_UNITS[unit + "/kg"] = VOLUME_UNITS[unit];

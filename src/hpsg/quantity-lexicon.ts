@@ -2,7 +2,8 @@ import { LexKind } from "../lexer/token-types";
 import lexicalVocabulary from "./lexical-classes.json";
 import type { Token } from "../parser-state";
 import type { CanonicalDoseRange, ParseOptions } from "../types";
-import { normalizeUnit } from "../unit-lexicon";
+import { getDoseUnitTerminologyEntry, normalizeUnit } from "../unit-lexicon";
+import { getStandardDoseUnitCoding } from "../maps";
 import { isMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
@@ -109,14 +110,17 @@ export function compoundDoseUnitAt(
 
 export function clinicalMassTerm(value: number, raw: string): HpsgDimensionalQuantityTerm | undefined {
   const normalized = raw.toLowerCase().replace(/[μµ]/gu, "u");
-  if (normalized === "mcg" || normalized === "ug") {
-    return { value, unit: "ug", dimension: "mass" };
+  const lexical = normalizeUnit(normalized) ?? raw;
+  const semantics = getDoseUnitTerminologyEntry(lexical);
+  const coding = getStandardDoseUnitCoding(semantics?.unit ?? lexical);
+  if (coding?.system !== "http://unitsofmeasure.org") return undefined;
+  if (semantics?.kind === "biologic_unit") {
+    return { value, unit: coding.code, dimension: "biologic-activity" };
   }
-  if (normalized === "mg" || normalized === "g") {
-    return { value, unit: normalized, dimension: "mass" };
-  }
-  if (/^(?:u|iu|\[iu\]|unit|units)$/u.test(normalized)) {
-    return { value, unit: "[iU]", dimension: "biologic-activity" };
+  // The dimensional clinical-amount construction licenses these mass
+  // numerators (not arbitrary patient-weight or volume terms).
+  if (coding.code === "ug" || coding.code === "mg" || coding.code === "g") {
+    return { value, unit: coding.code, dimension: "mass" };
   }
   return undefined;
 }

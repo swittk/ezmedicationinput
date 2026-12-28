@@ -11,6 +11,7 @@ import { joinLocalizedTokens } from "../locale-realization";
 import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, isNextDayScheduleRule, coordinationConnectorKind } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
+import { getDoseUnitKind } from "../unit-lexicon";
 import {
   HpsgDoseFeature,
   HpsgMotherAcceptance,
@@ -1093,7 +1094,7 @@ export function unifySynsem(
     }] : [];
     const category = getUnitCategory(dose.unit);
     const dimension: HpsgClinicalQuantityDimension = category === "other"
-      ? (dose.unit === "[iU]" ? "biologic-activity" : "administration-unit") : category;
+      ? (getDoseUnitKind(dose.unit) === "biologic_unit" ? "biologic-activity" : "administration-unit") : category;
     if (dose.value !== undefined) {
       const projectedDose = { value: dose.value / dose.divisionCount, unit: dose.unit,
         ...(dose.comparator ? { comparator: dose.comparator } : {}) };
