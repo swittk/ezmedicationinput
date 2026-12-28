@@ -7143,7 +7143,8 @@ describe("round 25 live rate and wire boundary regressions", () => {
     const source = "Infuse at 5 mL/h";
     const fresh = parseSig(source).fhir[0];
     let row = persisted ? persist(fresh) : fresh;
-    expect(formatSig(row, "long", { locale: "en", realizationMode: "roundtrip" })).toBe(source);
+    expect(formatSig(row, "long", { realizationMode: "roundtrip" })).toBe(source);
+    expect(formatSig(row, "long", { locale: "en", realizationMode: "roundtrip" })).toContain("Rate: 5 mL/h");
     expect(formatSig(row, "long", { locale: "en" })).toContain("Rate: 5 mL/h");
     row = persist(row);
     row.doseAndRate![0].rateQuantity!.value = 10;
@@ -7162,7 +7163,8 @@ describe("round 25 live rate and wire boundary regressions", () => {
     const source = "Infuse 120 mL over 2 hours";
     const fresh = parseSig(source).fhir[0];
     let row = persisted ? persist(fresh) : fresh;
-    expect(formatSig(row, "long", { locale: "en", realizationMode: "roundtrip" })).toBe(source);
+    expect(formatSig(row, "long", { realizationMode: "roundtrip" })).toBe(source);
+    expect(formatSig(row, "long", { locale: "en", realizationMode: "roundtrip" })).toContain("Rate: 120 mL / 2 h");
     expect(formatSig(row, "long", { locale: "en" })).toContain("Rate: 120 mL / 2 h");
     row = persist(row);
     row.doseAndRate![0].rateRatio!.denominator!.value = 4;
@@ -7779,8 +7781,10 @@ describe("round59 interop live wire ownership", () => {
     const empty: EzDosage[] = persist(unchanged);
     empty[0].excludedDates = [];
     expect(dosageMatchesSavedProjection(empty[0])).toBe(true);
-    expect(formatSig(empty[0], "long", { locale: "en", realizationMode: "roundtrip" }))
-      .toBe(unchanged[0].text);
+    expect(formatSig(empty[0], "long", { realizationMode: "roundtrip" })).toBe(unchanged[0].text);
+    const options = { locale: "en", realizationMode: "roundtrip" as const };
+    expect(formatSig(empty[0], "long", options)).toBe(formatSig(unchanged[0], "long", options));
+    expect(formatSig(empty[0], "long", options)).toContain("maximum: 2 tablets per 1 day");
   });
 });
 

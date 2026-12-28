@@ -7112,13 +7112,16 @@ it.each([
   "กิน 2 เม็ดเช้า, 3 เม็ดเย็น เป็นเวลา 1 สัปดาห์",
   "1 drop OD q2h x7d then qid; 1 drop OS qid x1mo then bid",
   "2 tabs morning, 1 tab evening for 1 week then 2 tabs morning for 1 month then 1/2 tab PO on monday-friday"
-])("retains parser-owned rich-course source preference separately from public formatting defaults: %s", async source => {
+])("retains parser-owned rich-course source separately from public formatting defaults: %s", async source => {
   const { formatCanonicalCourse } = await import("../src/index");
   const parsed = parseSig(source);
-  expect(parsed.shortText).toBe(source);
-  expect(parsed.longText).toBe(source);
+  const replayed = parseSig(source, { realizationMode: "roundtrip" });
+  expect(replayed.shortText).toBe(source);
+  expect(replayed.longText).toBe(source);
   const normalized = parseSig(source, { realizationMode: "normalized" });
   expect(normalized.longText).not.toBe(source);
+  expect(parsed.shortText).toBe(normalized.shortText);
+  expect(parsed.longText).toBe(normalized.longText);
   const course = importCanonicalCourse(parsed), before = structuredClone(course);
   expect(formatCanonicalCourse(course, "long")).toBe(normalized.longText);
   expect(formatCanonicalCourse(course, "long", { realizationMode: "roundtrip" })).toBe(source);
@@ -7159,8 +7162,15 @@ describe("normalized R5 previews with structured calendar restrictions", () => {
       expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.renderedInstruction).toBe(source);
       expect(input).toEqual(before);
     }
-    for (const input of [rows[0], rows])
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "roundtrip" })).toBe(source);
+    for (const input of [rows[0], rows]) {
+      expect(formatSig(input, "long", { realizationMode: "roundtrip" })).toBe(source);
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "roundtrip" });
+      expect(thai).toContain(detail);
+      expect(thai).toContain(unit === "drop" ? "1 หยด" : "1 เม็ด");
+      expect(thai).toContain("08:00");
+      if (unit === "drop") expect(thai).toContain("20:00");
+      expect(thai).not.toContain(source);
+    }
   });
 });
 
@@ -7172,8 +7182,14 @@ it.each(["", " except Fridays"])("retains a divided daily total's authored frami
     } } };
   const rows = JSON.parse(JSON.stringify(parsed.fhir));
   for (const input of [rows[0], rows]) {
-    expect(formatSig(input, "short")).toBe(source);
-    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(source);
+    expect(formatSig(input, "short", { realizationMode: "roundtrip" })).toBe(source);
+    for (const realizationMode of ["normalized", "roundtrip"] as const) {
+      const thai = formatSig(input, "long", { locale: "th", realizationMode });
+      expect(thai).toContain((10 / 3) + " mg/kg");
+      expect(thai).toContain("วันละ 3 ครั้ง");
+      if (tail) expect(thai).toContain("ยกเว้นวันศุกร์");
+      expect(thai).not.toContain("divided into");
+    }
     expect(formatSig(input, "long", { realizationMode: "roundtrip" })).toBe(source);
   }
   for (const input of [parsed.meta.canonical.course!, rows, JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -7487,9 +7503,12 @@ describe("review89 public boundaries and shared site semantics", () => {
     const administration = parseSig("Infuse 50 mL/h").meta.canonical.course!.stages[0].administrations[0];
     const formatLong = vi.fn(() => "Clinic rate");
     expect(formatCanonicalAdministration(administration, "long", {
-      realizationMode: "roundtrip", i18n: { locale: "en", formatLong }
+      realizationMode: "roundtrip"
     })).toBe("Infuse 50 mL/h");
-    expect(formatLong).not.toHaveBeenCalled();
+    expect(formatCanonicalAdministration(administration, "long", {
+      realizationMode: "roundtrip", i18n: { locale: "en", formatLong }
+    })).toBe("Clinic rate");
+    expect(formatLong).toHaveBeenCalledTimes(1);
   });
   it.each(["both nostrils", "both nostrils only", "only both nostrils"])(
     "retains focus modifiers in per-target previews: %s", text => {

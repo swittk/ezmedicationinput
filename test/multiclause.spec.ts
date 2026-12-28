@@ -3563,7 +3563,9 @@ describe("round32 phase origin and numeric ownership audit", () => {
       maxDosePerPeriod: [{ numerator: { value: 3, unit: "tab" }, denominator: { value: 1, unit: "d" } }],
     }], text)[0];
     const options = { locale: "en", realizationMode: "roundtrip" as const };
-    expect(formatSig(row, "long", options)).toBe(text);
+    expect(formatSig(row, "long", { realizationMode: "roundtrip" })).toBe(text);
+    expect(formatSig(row, "long", options)).toContain("0 to 3 times daily");
+    expect(formatSig(row, "long", options)).toContain("maximum: 3 tablets per 1 day");
     row = structuredClone(row);
     row.timing!.repeat!.extension![0].valueInteger = 2;
     expect(canonicalFromFhir(row).schedule?.frequency).toBe(2);
@@ -3596,7 +3598,10 @@ describe("round32 live schedule modifier proof family", () => {
       modifierExtension: [modifier],
     }], text)[0];
     const options = { locale: "en", realizationMode: "roundtrip" as const };
-    expect(formatSig(row, "long", options)).toBe(text);
+    expect(formatSig(row, "long", { realizationMode: "roundtrip" })).toBe(text);
+    const initial = formatSig(row, "long", options);
+    expect(initial).toContain(kind === "delay" ? "30 minutes later" : "days 1 and 8");
+    expect(initial).toContain("maximum: 2 tablets per 1 day");
     row = structuredClone(row);
     if (kind === "delay") row.modifierExtension![0].valueQuantity!.value = 60;
     else row.modifierExtension![0].extension![1].valueInteger = 15;
@@ -5448,10 +5453,12 @@ describe("round74 source and timing authority", () => {
     }
     const verified = parseSig("Take 1 tablet daily max 2 tablets per day");
     for (const input of [verified.fhir[0], JSON.parse(JSON.stringify(verified.fhir[0]))]) {
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "roundtrip" }))
-        .toBe("Take 1 tablet daily max 2 tablets per day");
-      expect(fromFhirDosage(input, { locale: "en", realizationMode: "roundtrip" }).longText)
-        .toBe("Take 1 tablet daily max 2 tablets per day");
+      const sourceReplay = { realizationMode: "roundtrip" as const };
+      expect(formatSig(input, "long", sourceReplay)).toBe("Take 1 tablet daily max 2 tablets per day");
+      expect(fromFhirDosage(input, sourceReplay).longText).toBe("Take 1 tablet daily max 2 tablets per day");
+      const localized = { locale: "en", realizationMode: "roundtrip" as const };
+      expect(formatSig(input, "long", localized)).toBe("Take 1 tablet orally once daily; maximum: 2 tablets per 1 day");
+      expect(fromFhirDosage(input, localized).longText).toBe(formatSig(input, "long", localized));
     }
     expect(JSON.stringify(row)).toBe(before);
   });

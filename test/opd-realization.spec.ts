@@ -1308,7 +1308,9 @@ describe("round36 live predicate and explicit amountless primary controls", () =
     };
     const restriction = row.site!.extension!.find(item => item.url.endsWith("medication-body-site-restriction"))!;
     const before = JSON.stringify({ row, sourced });
-    expect(formatSig(sourced, "long", { locale: "en", realizationMode: "roundtrip" })).toBe(source);
+    expect(formatSig(sourced, "long", { realizationMode: "roundtrip" })).toBe(source);
+    expect(formatSig(sourced, "long", { locale: "en", realizationMode: "roundtrip" }))
+      .toBe("Apply 1 g topically once daily to the skin where skin is itchy; maximum: 2 g per 1 day");
     for (const current of [row, toFhirR5Dosages(toDosageDetails([row]))[0]]) {
       expect(current.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
       expect(current.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day });
@@ -1507,7 +1509,8 @@ describe("round38 live dose and action participant ownership", () => {
     const source = "Take 5 mg/kg once daily";
     const parsed = parsePublicSig(source);
     const fresh = structuredClone(parsed.fhir[0]!);
-    expect(formatSig(structuredClone(fresh), "long")).toBe(source);
+    expect(formatSig(structuredClone(fresh), "long", { realizationMode: "roundtrip" })).toBe(source);
+    expect(formatSig(structuredClone(fresh), "long")).toBe("Take 5 mg/kg orally once daily.");
     fresh.doseAndRate![0].doseQuantity!.value = value;
     for (const input of [fresh, JSON.parse(JSON.stringify(toFhirR5Dosages([fresh])))]) {
       for (const locale of ["en", "th"]) {

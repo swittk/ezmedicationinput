@@ -3704,7 +3704,7 @@ describe("withholding target identity", () => {
         expect(text.indexOf(right)).toBeLessThan(text.indexOf(cause));
       }
       if (index < 2) {
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "roundtrip" })).toBe(source);
+        expect(formatSig(input, "long", { realizationMode: "roundtrip" })).toBe(source);
       }
       expect(member.syntax?.instructionGraph?.sourceText).toContain(source.slice(source.indexOf("Skip")));
       const projected = projectCanonicalCourse(course);

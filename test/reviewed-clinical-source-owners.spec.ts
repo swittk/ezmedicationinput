@@ -3535,7 +3535,11 @@ describe("Regional clinical wording and typed observation keys", () => {
       { administrations: [{ kind: "administration", text: "IV infusion over one hour",
         amounts: [{ quantity: { value: 25, unit: "mL" }, rate: { value: 25, unit: "mL/h" } }] }] }
     ] };
-    expect(api.formatSig(course, "long", { locale: "en", realizationMode: "roundtrip" })).toContain("Then: IV infusion over one hour");
+    expect(api.formatSig(course, "long", { realizationMode: "roundtrip" })).toContain("Then: IV infusion over one hour");
+    const localized = api.formatSig(course, "long", { locale: "en", realizationMode: "roundtrip" });
+    expect(localized).toContain("25 mL");
+    expect(localized).toContain("25 mL/h");
+    expect(course.stages[1].administrations[0].text).toBe("IV infusion over one hour");
   });
   it("uses the plural finding key in both coordinated and expanded observations", () => {
     for (const condition of ["nausea and tender breasts persist", "nausea persists and tender breasts persist"]) {

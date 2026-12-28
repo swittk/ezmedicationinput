@@ -3794,8 +3794,12 @@ describe("review 26 external display ownership", () => {
         ] }] } }
     }], source)[0])) as FhirDosage;
     const options = { locale: "en", realizationMode: "roundtrip" as const };
-    expect(formatSig(structuredClone(row), "long", options)).toBe(source);
-    expect(formatSig(structuredClone(row), "long", options)).toBe(source);
+    expect(formatSig(structuredClone(row), "long", { realizationMode: "roundtrip" })).toBe(source);
+    const initial = formatSig(structuredClone(row), "long", options);
+    expect(initial).toContain("5 mL/h");
+    expect(initial).toMatch(/08:00|8:00 am/u);
+    expect(initial).toMatch(/18:00|6:00 pm/u);
+    expect(initial).toContain("every 2 hours");
     const window = row.timing!.repeat!.extension![0].extension!;
     window[0].valueTime = "09:00:00";
     const text = formatSig(structuredClone(row), "long", options);
@@ -3924,8 +3928,13 @@ it.each(["fresh", "persisted"] as const)("keeps %s clinician text edits and hono
   const options = { locale: "en", realizationMode: "roundtrip" as const };
   const replacement = "Swallow 1 tablet whole at bedtime after discussion with the clinician.";
   row.text = replacement;
-  expect(formatSig(structuredClone(row), "long", options)).toBe(replacement);
-  expect(fromFhirDosage(structuredClone(row), options).longText).toBe(replacement);
+  const sourceReplay = { realizationMode: "roundtrip" as const };
+  expect(formatSig(structuredClone(row), "long", sourceReplay)).toBe(replacement);
+  expect(fromFhirDosage(structuredClone(row), sourceReplay).longText).toBe(replacement);
+  const localized = formatSig(structuredClone(row), "long", options);
+  expect(localized).toContain("1 tablet");
+  expect(localized).toContain("original directions: " + replacement);
+  expect(fromFhirDosage(structuredClone(row), options).longText).toBe(localized);
   const normalized = formatSig(structuredClone(row), "long", { ...options, realizationMode: "normalized" });
   const current = normalized.split("; original directions:")[0];
   expect(current).toContain("1 tablet");
@@ -3953,10 +3962,15 @@ it("keeps replacement text authoritative on a qualified range while preserving r
   const persisted = JSON.parse(JSON.stringify(row)) as FhirDosage;
   persisted.text = "Use 2 mg to less than 5 mg after discussing the plan with the clinician.";
   const options = { locale: "en", realizationMode: "roundtrip" as const };
-  expect(formatSig(persisted, "long", options)).toBe(persisted.text);
+  const sourceReplay = { realizationMode: "roundtrip" as const };
+  expect(formatSig(persisted, "long", sourceReplay)).toBe(persisted.text);
+  const replayed = fromFhirDosage(persisted, sourceReplay);
+  expect(replayed.longText).toBe(persisted.text);
+  expect(replayed.shortText).toBe(persisted.text);
   const imported = fromFhirDosage(persisted, options);
-  expect(imported.longText).toBe(persisted.text);
-  expect(imported.shortText).toBe(persisted.text);
+  expect(imported.longText).toContain("<5");
+  expect(imported.longText).toContain("original directions: " + persisted.text);
+  expect(formatSig(persisted, "long", options)).toBe(imported.longText);
   expect(imported.meta.canonical.administration?.amounts?.[0].range?.high)
     .toMatchObject({ value: 5, unit: "mg", comparator: "<" });
   expect(fromFhirDosage(persisted, { ...options, realizationMode: "normalized" }).longText).toContain("<5");
