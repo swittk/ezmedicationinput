@@ -1217,7 +1217,9 @@ const result = calculateTotalUnits({
 
 It can also handle strength-based conversions (e.g. calculating how many 100mL bottles are needed for a 500mg TID dose of a 250mg/5mL suspension).
 
-Natural SIG units are classified from `unit-terminology.json` instead of being treated as one physics-style unit enum. Parsed results expose `meta.normalized.unitKind` / `unitSemantics`, and callers can inspect the same vocabulary with `listDoseUnitTerminology()` or `getDoseUnitSemantics(unit)`.
+Natural SIG units are classified from `unit-terminology.json` instead of being treated as one physics-style unit enum. This is also the source of lexical aliases, standard dose-unit codes, and exact mass/volume conversion factors. Parsed results expose `meta.normalized.unitKind` / `unitSemantics`, and callers can inspect the same vocabulary with `listDoseUnitTerminology()` or `getDoseUnitSemantics(unit)`.
+
+The semantics lookup accepts both dose labels and calculation unit codes: for example, `getDoseUnitSemantics("[iU]")` identifies `IU`. Clinical identity does not require rewriting the display label of an imported quantity. Shared physical codes (such as `cm`) do not imply a product-specific meaning (such as a cream ribbon), and an unspecified `unit` label remains distinct from explicit `IU`.
 
 ```ts
 const parsed = parseSig("apply 2 FTU to face twice daily");
