@@ -30,7 +30,6 @@ import {
   ACTION_DIRECTIVE_PREFIXES,
   DOSE_TARGET_DAYPART_CLOCK_RANGES,
   AS_NEEDED_LEAD_PHRASES,
-  BODY_SITE_PARTITIVE_CONNECTORS,
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
   EVENT_PREPOSITIONS,
@@ -49,7 +48,6 @@ import {
   PRN_REASON_LEAD_INS,
   PRN_REASON_MULTIWORD_LEAD_INS,
   PRN_REASON_SITE_CONNECTORS,
-  PRN_REASON_NOMINAL_PREFIXES,
   PRN_STANDALONE_REASON_LEADS,
   SITE_DISPLAY_FILLERS,
   SYMPTOM_ADJUSTMENT_CONNECTORS,
@@ -60,9 +58,9 @@ import {
   coordinationConnectorKind
 } from "../lexical-classes";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
-import { eventTimingExpressionAt, isExplicitPrnClauseLead, isMedicationDoseSlotNominal } from "../../event-timing-expression";
+import { eventTimingExpressionAt, isMedicationDoseSlotNominal } from "../../event-timing-expression";
 import { timedMedicationActivityAt } from "../../instruction-action-parser";
-import { ACTION_SEQUENCE_MARKERS, resolveActionRelationSurface, resolveAdviceRelationSurface } from "../../relation-terminology";
+import { ACTION_SEQUENCE_MARKERS } from "../../relation-terminology";
 import {
   HpsgClauseContext,
   maximumCountLeadAt,
@@ -193,43 +191,6 @@ function isKnownPrnReasonText(context: HpsgClauseContext, text: string): boolean
     context.options?.prnReasonMap,
     context.options?.symptomMap
   ));
-}
-
-function knownPrnReason(context: HpsgClauseContext, request: PrnReasonLookupRequest): boolean {
-  return isKnownPrnReasonText(context, request.text) ||
-    PRN_REASON_NOMINAL_PREFIXES.some(prefix => request.text.startsWith(prefix) &&
-      isKnownPrnReasonText(context, request.text.slice(prefix.length).trim())) ||
-    Boolean(request.canonical && request.canonical !== request.text && isKnownPrnReasonText(context, request.canonical) ||
-      request.headCanonical && request.locativeSiteCoding?.code && isKnownPrnReasonText(context, request.headCanonical) ||
-      context.options?.prnReasonSelections && matchPrnReasonSelection(context.options.prnReasonSelections, request));
-}
-
-/** A modifier or complement does not change the symptom head: "severe pain in
- * the left knee" is still pain, while "prevention of pain" is prevention. */
-function hasKnownSymptomHead(context: HpsgClauseContext, tokens: readonly Token[]): boolean {
-  const complement = tokens.findIndex((token, index) => {
-    const word = normalizeTokenLower(token);
-    return isExplicitPrnClauseLead(tokens, index) || PRN_REASON_SITE_CONNECTORS.has(word) || BODY_SITE_PARTITIVE_CONNECTORS.has(word) ||
-      Boolean(resolveActionRelationSurface(word));
-  });
-  const head = complement < 0 ? tokens : tokens.slice(0, complement);
-  return head.some((_, start) => isKnownPrnReasonText(context, joinTokenText(head.slice(start))));
-}
-
-/** An explicit need without a reason of its own ("for pain as needed"). */
-function bareNeedAt(context: HpsgClauseContext, index: number): HpsgSign | undefined {
-  if (!isExplicitPrnClauseLead(context.tokens, index, context.state.consumed)) return undefined;
-  return prnAt(context, index).find(({ synsem: { valence: { prn } } }) => prn?.enabled && !prn.reasonText);
-}
-
-/** "Infection without fever" qualifies the purpose; "with food" does not. */
-function accompanyingSymptomEnd(context: HpsgClauseContext, start: number): number | undefined {
-  const connector = context.tokens[start];
-  const relation = connector && resolveAdviceRelationSurface(normalizeTokenLower(connector));
-  if (relation !== AdviceRelation.With && relation !== AdviceRelation.Without) return undefined;
-  for (let end = start + 1; end < context.limit && !endsPrnReasonAt(context, end, true); end++)
-    if (isKnownPrnReasonText(context, joinTokenText(context.tokens.slice(start + 1, end + 1)))) return end + 1;
-  return undefined;
 }
 
 function normalizeLocatedReasonHead(text: string): string | undefined {
@@ -1074,11 +1035,6 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
       }
-      const need = leadLower === AdviceRelation.For && reasonTokens.length ? bareNeedAt(context, cursor) : undefined;
-      if (need) {
-        tokens.push(...need.tokens);
-        break;
-      }
       // Keep a preposition with its complete administration event. Only
       // a selected indication spanning that event can take precedence.
       if (reasonTokens.length && cursor >= selectedReasonEnd &&
@@ -1141,36 +1097,6 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     const reasonAtoms = parsePrnReasonAtoms(context, reasonTokens, {
       predicative: hasConditionalReasonLead
     });
-    if (leadLower === AdviceRelation.For && !reasonAtoms.length) return [];
-    // A bare purpose ("for …") does not make a scheduled dose optional.
-    // Only recognized symptoms license implicit PRN. Explicit PRN on either
-    // side can still carry an arbitrary authored reason. Any other purpose stays
-    // whole, so its site or action words cannot become dosing facts.
-    if (leadLower === AdviceRelation.For &&
-        !context.tokens.slice(0, context.limit).some((_, index) => index < start
-          ? isExplicitPrnClauseLead(context.tokens, index, context.state.consumed)
-          : index >= cursor && Boolean(bareNeedAt(context, index))) &&
-        !reasonAtoms.every(({ request, tokens }) =>
-          knownPrnReason(context, request) || hasKnownSymptomHead(context, tokens))) {
-      const modifier = tokens.findIndex((token, index) => index > 0 &&
-        (isExplicitPrnClauseLead(tokens, index, context.state.consumed) ||
-          index > 1 && durationNominalAt(context.tokens, start + index, context.limit)));
-      const end = start + (modifier < 0 ? tokens.length : modifier);
-      const purpose = context.tokens.slice(start, accompanyingSymptomEnd(context, end) ?? end);
-      const span = requireConditionalOwner && purpose.length > 1 && rangeFromTokens(purpose);
-      if (!span) return [];
-      const text = context.state.input.slice(span.start, span.end);
-      return [lexicalSign({
-        type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction", tokens: purpose,
-        synsem: {
-          head: {},
-          valence: { instructions: [{ text, frames: [], evidence: [{ rule: "hpsg.lex.instruction",
-            lexicalCategory: "instruction", clinicalKind: "unresolved", spans: [{ ...span, text }] }] }] },
-          cont: { clauseKind: "administration" }
-        },
-        score: 9
-      })];
-    }
     const primaryRequest = reasonAtoms[0]?.request;
     const canonical = normalizeSymptomKey(reasonText);
     return [
@@ -1235,7 +1161,10 @@ export function knownPrnNominalEndBefore(
   const complete = signs.find(sign => {
     if (sign.tokens[sign.tokens.length - 1].sourceEnd > boundary) return false;
     const requests = sign.synsem.valence.prn?.lookupRequests;
-    return Boolean(requests?.length && requests.every(request => knownPrnReason(context, request)));
+    return Boolean(requests?.length && requests.every(request =>
+      isKnownPrnReasonText(context, request.text) ||
+      request.canonical && request.canonical !== request.text && isKnownPrnReasonText(context, request.canonical) ||
+      request.headCanonical && request.locativeSiteCoding?.code && isKnownPrnReasonText(context, request.headCanonical)));
   });
   if (!complete) {
     const onset = symptomOnsetMatch(context, start);

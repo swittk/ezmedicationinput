@@ -968,6 +968,12 @@ function uncoveredSourceRanges(range: TextRange, covered: readonly TextRange[]):
   return fragments;
 }
 
+/** Whether a label prints a source range only as its unparsed fragments. */
+export function opaqueSpansCover(graph: CanonicalInstructionGraph, range: TextRange): boolean {
+  return uncoveredSourceRanges(range, graph.opaqueSpans ?? []).every(gap =>
+    !trimOpaqueSpan(graph.sourceText, gap.start, gap.end, graph.connectorSpans));
+}
+
 function selectedScheduleSpans(input: string, schedule: CanonicalSigClause["schedule"]): TextRange[] | undefined {
   let selected: TextRange[] | undefined;
   // A selected schedule daughter owns only its exact, still represented

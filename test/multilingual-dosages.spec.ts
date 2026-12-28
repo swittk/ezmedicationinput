@@ -961,6 +961,16 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
       expect(result).toMatchObject(ok ? { ok } : { ok, conflicts: [{ reason: "different-translation" }] });
     }
   });
+  it.each(["fhir", "fhirNext"] as const)("audits %s patient wording covered by several fragments", key => {
+    for (const [second, untranslated] of [[{ th: "ใช้แก้วสีฟ้า" }, false], [undefined, true]] as const) {
+      const [data] = fragments("en", [["Keep upright", { th: "ตั้งตรง" }], ["Use the blue cup", second]]);
+      const sourceText = data.extension![0].extension!.find(item => item.url === "sourceText")!.valueString!;
+      for (const [patientInstruction, expected] of [[sourceText, untranslated], [sourceText + "; keep dry", true]] as const) {
+        const course = projectCanonicalCourse(importCanonicalCourse({ ...data, patientInstruction }));
+        expect(hasUntranslatedText(course[key], "th")).toBe(expected);
+      }
+    }
+  });
   it("does not report patient wording that the label prints as a translated fragment", () => {
     const [data] = fragments("en", [["blue cup", { th: "แก้วสีฟ้า" }]]);
     for (const [patientInstruction, untranslated] of [["blue cup", false], ["keep dry", true], ["blue cup, keep dry", true]] as const) {
