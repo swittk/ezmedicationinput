@@ -197,7 +197,10 @@ Structured facts are compared independently of that wording. To associate opaque
 supplemental instructions or PRN wording, pass their conflict paths in `pairedText`, for example
 `["stages[0].administrations[0].additionalInstructions[0]"]`. Only use paths for
 wording you have confirmed conveys the same instruction. Both slots must have
-wording and their structured context must agree.
+wording and their structured context must agree. Wording the parser retained
+without interpreting is paired the same way, for example
+`["stages[0].administrations[0].instructionGraph.opaqueSpans[0]"]`. A path names the
+same position on both sides. A conflict reports both texts only when that path can pair them.
 
 Original wording and embedded translations travel on the relevant primitive
 companions, such as `_renderedInstruction`, `additionalInstruction[]._text`, or
@@ -462,8 +465,9 @@ Formatting options:
 - `locale`: selects the registered localization, such as `"en"` or `"th"`.
 - `realizationMode`: defaults to `"normalized"`. Use `"roundtrip"` when the
   generated text is expected to be parsed again: it chooses attachment-safe
-  wording, preserves source-faithful clinician text when the semantic graph has
-  same-locale provenance, and realizes typed graph semantics across locales.
+  wording. With a locale or custom localization, structured directions use the
+  requested wording even in roundtrip mode. To replay verified original wording
+  such as a divided daily total, request roundtrip without a target locale.
 - `i18n`: overrides or augments the registered localization callbacks.
 - `pairedSiteWording`: defaults to `"each"`. In normalized long text, use
   `"both"` to name both sites and retain the per-site dose, for example

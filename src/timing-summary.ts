@@ -1,7 +1,7 @@
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import type { CanonicalAdministration } from "./canonical/course";
 import { normalizeClock, parseClockParts } from "./execution/calendar";
-import type { CanonicalScheduleExpr, FhirR6Quantity, FormatOptions } from "./types";
+import type { CanonicalScheduleExpr, CanonicalSourceSpan, FhirR6Quantity, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
 import { EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS } from "./maps";
 import { selectAdditionalInstructionCoding } from "./advice";
@@ -333,6 +333,8 @@ export interface TimingSummaryOptions extends Pick<ParseOptions, "locale" | "i18
   includeTimesPerDaySummary?: boolean;
   sitePlacement?: "natural" | "trailing";
   pairedSiteWording?: FormatOptions["pairedSiteWording"];
+  /** Collects the unparsed source text a label prints without a translation. */
+  sourceOpaque?: CanonicalSourceSpan[];
 }
 
 export type MealRelation = "before" | "after" | "with";

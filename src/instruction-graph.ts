@@ -28,9 +28,9 @@ import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, PRODUCT_FORM_HINTS, wordingIncludesLabel } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
-import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
+import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, normalizeLocaleTag, quantityComparatorText, type CourseLanguage } from "./localization";
 import { hasCustomLocaleDetector, inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { getPrimitiveTranslation } from "./fhir-translations";
+import { getPrimitiveLanguage, getPrimitiveTranslation, primitiveWordingFor, type PrimitiveWording } from "./fhir-translations";
 import { conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered, isCompleteMeasurementComparison } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
@@ -620,10 +620,12 @@ function buildInstructionRelations(
       if (!explicitRelation && (hasSelectedSource || !onlyStructuralGap)) continue;
       // Whitespace/punctuation can license an implicit procedural sequence, but it
       // must not turn either independent safety statement into a temporal "then".
-      // Warnings/cautions need an explicit sequence marker to acquire that edge.
+      // A preparation following the dose in writing also needs an explicit
+      // sequence marker before we can tell the reader to do it afterwards.
       if (
         !explicitRelation &&
-        (current.force === AdviceForce.Warning || current.force === AdviceForce.Caution ||
+        (current.predicate.semanticClass === "prepare" && definitionCanRepresentPrimaryAdministration(frameActionDefinition(previous)) ||
+          current.force === AdviceForce.Warning || current.force === AdviceForce.Caution ||
           previous.force === AdviceForce.Warning || previous.force === AdviceForce.Caution)
       ) continue;
       const directEventLink = explicitRelation && relationHasSemanticClass(explicitRelation, "temporal") &&
@@ -964,6 +966,12 @@ function uncoveredSourceRanges(range: TextRange, covered: readonly TextRange[]):
     if (!fragments.length) break;
   }
   return fragments;
+}
+
+/** Whether a label prints a source range only as its unparsed fragments. */
+export function opaqueSpansCover(graph: CanonicalInstructionGraph, range: TextRange): boolean {
+  return uncoveredSourceRanges(range, graph.opaqueSpans ?? []).every(gap =>
+    !trimOpaqueSpan(graph.sourceText, gap.start, gap.end, graph.connectorSpans));
 }
 
 function selectedScheduleSpans(input: string, schedule: CanonicalSigClause["schedule"]): TextRange[] | undefined {
@@ -3815,6 +3823,43 @@ export function conditionGuardCoverage(
   return { wording, aspects };
 }
 
+/** Language of a graph's unparsed text. The locale an input is supplied under decides it,
+ * unless the source states the same language more precisely. */
+export function opaqueSourceLocale(graph: CanonicalInstructionGraph | undefined, supplied?: string): string | undefined {
+  const source = normalizeLocaleTag(graph?.sourceLocale), given = normalizeLocaleTag(supplied);
+  return !given || source?.startsWith(`${given}-`) ? source : given;
+}
+
+/** A fragment's text and translations in its authored language. */
+export function opaqueWording(graph: CanonicalInstructionGraph, span: CanonicalSourceSpan, supplied?: string): PrimitiveWording {
+  const element = span.sourceExtensions?.find(item => item.url === "text" && item.valueString === span.text)?._valueString;
+  return { value: span.text, element, locale: normalizeLocaleTag(getPrimitiveLanguage(element)) ?? opaqueSourceLocale(graph, supplied) };
+}
+
+/** Wording for a source fragment in its span's language. Only the intact span owns its translations. */
+function opaqueWordingTranslation(span: CanonicalSourceSpan, fragment: CanonicalSourceSpan, locale: string,
+  graph: CanonicalInstructionGraph): string | undefined {
+  const wording = opaqueWording(graph, span);
+  return primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim() || undefined;
+}
+
+/** Whether a label in this locale shows every unparsed span exactly as authored. */
+export function opaqueSpansKeepSourceWording(graph: CanonicalInstructionGraph, locale: string): boolean {
+  return !graph.opaqueSpans?.some(span => (opaqueWordingTranslation(span, span, locale, graph) ?? span.text.trim()) !== span.text.trim());
+}
+
+/** Advice can consume part of a span. Only the intact span owns its translation. */
+function opaqueFragments(graph: CanonicalInstructionGraph, span: CanonicalSourceSpan, ranges: readonly TextRange[]) {
+  if (!ranges.length) return [span];
+  const fragments: CanonicalSourceSpan[] = [];
+  for (const range of uncoveredSourceRanges(span, ranges)) {
+    const part = range.start === span.start && range.end === span.end ? span
+      : trimOpaqueSpan(graph.sourceText, range.start, range.end);
+    if (part) fragments.push(part);
+  }
+  return fragments;
+}
+
 /** A translation belongs to the complete current parent text. A stale
  * retained primitive cannot authorize a changed clinical restriction. */
 export function compoundWordingTranslation(
@@ -5091,13 +5136,16 @@ function selectedCoordinationBetween(
   return undefined;
 }
 
+function administrationConnectors(graph: CanonicalInstructionGraph, start: number, end: number) {
+  return graph.connectorSpans?.filter(connector => connector.start >= start && connector.end <= end &&
+    !graph.sourceText.slice(connector.end, end).trim()) ?? [];
+}
+
 function administrationCoordinationSeparator(
   graph: CanonicalInstructionGraph, start: number, end: number,
   locale: string, adapter: InstructionActionLocaleAdapter
 ): string | undefined {
-  for (const connector of graph.connectorSpans ?? []) {
-    if (connector.start < start || connector.end > end ||
-        graph.sourceText.slice(connector.end, end).trim()) continue;
+  for (const connector of administrationConnectors(graph, start, end)) {
     // Current selected evidence owns the relation. Older or independent source
     // records retain their existing registered-surface fallback.
     const kind = connector.coordination ?? coordinationConnectorKind(normalizedInstructionSurface(connector.text));
@@ -5206,6 +5254,8 @@ export function realizeInstructionGraph(
     /** Prefer deliberately unambiguous lexical labels when generating parse-safe text. */
     roundtripSafe?: boolean;
     instructionActionMap?: ParseOptions["instructionActionMap"];
+    /** Collects each unparsed span with wording emitted in its source language. */
+    sourceOpaque?: CanonicalSourceSpan[];
   }
 ): string | undefined {
   return realizeInstructionGraphInternal(graph, locale, options);
@@ -5910,20 +5960,13 @@ function realizeInstructionGraphInternal(
   if (!options?.onlyWarnings) {
     for (const opaque of graph.opaqueSpans ?? []) {
       if (!inRequestedPosition(opaque.start, opaque.end)) continue;
-      if (!directRanges?.length) {
-        const text = opaque.text.trim();
-        if (text) {
-          coveredRanges?.push(opaque);
-          nodes.push({ start: opaque.start, end: opaque.end, text, understood: false });
-        }
-        continue;
-      }
-      for (const range of uncoveredSourceRanges(opaque, directRanges)) {
-        const fragment = trimOpaqueSpan(graph.sourceText, range.start, range.end);
-        if (fragment) {
-          coveredRanges?.push(fragment);
-          nodes.push({ start: fragment.start, end: fragment.end, text: fragment.text, understood: false });
-        }
+      for (const fragment of opaqueFragments(graph, opaque, directRanges ?? [])) {
+        const translation = opaqueWordingTranslation(opaque, fragment, locale, graph);
+        const text = translation ?? fragment.text.trim();
+        if (!text) continue;
+        if (translation === undefined) options?.sourceOpaque?.push(fragment);
+        coveredRanges?.push(fragment);
+        nodes.push({ start: fragment.start, end: fragment.end, text, understood: false });
       }
     }
   }
@@ -6235,7 +6278,10 @@ function composeInstructionNodes(
         const firstPostAction = firstPost?.actionIndex === undefined ? undefined : graph.actions[firstPost.actionIndex];
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
           firstPostAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(primary.end, firstPost.start)) &&
-          (!(firstPostAction.modality || isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
+          (!(firstPostAction.predicate.semanticClass === "prepare" || firstPostAction.modality ||
+            isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
+            administrationConnectors(graph, primary.end, firstPost.start).some(connector =>
+              relationHasSemanticClass(relationFromSourceText(connector.text), "sequence")) ||
             relationHasSemanticClass(relationFromSourceText(graph.sourceText.slice(primary.end, firstPost.start)), "sequence")));
         if (preview.result.postFlowsFromAdministration && firstPost) {
           // The selected connector remains the owner when its left action is
