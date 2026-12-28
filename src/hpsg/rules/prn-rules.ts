@@ -204,15 +204,16 @@ function knownPrnReason(context: HpsgClauseContext, request: PrnReasonLookupRequ
       context.options?.prnReasonSelections && matchPrnReasonSelection(context.options.prnReasonSelections, request));
 }
 
-/** A nominal modifier does not change its symptom head: "severe pain" is
- * still pain. A complement ("prevention of pain") is not that head. */
+/** A modifier or complement does not change the symptom head: "severe pain in
+ * the left knee" is still pain, while "prevention of pain" is prevention. */
 function hasKnownSymptomHead(context: HpsgClauseContext, tokens: readonly Token[]): boolean {
-  for (let head = 1; head < tokens.length; head++) {
-    const modifier = normalizeTokenLower(tokens[head - 1]);
-    if (BODY_SITE_PARTITIVE_CONNECTORS.has(modifier) || resolveActionRelationSurface(modifier)) return false;
-    if (isKnownPrnReasonText(context, joinTokenText(tokens.slice(head)))) return true;
-  }
-  return false;
+  const complement = tokens.findIndex(token => {
+    const word = normalizeTokenLower(token);
+    return PRN_REASON_SITE_CONNECTORS.has(word) || BODY_SITE_PARTITIVE_CONNECTORS.has(word) ||
+      Boolean(resolveActionRelationSurface(word));
+  });
+  const head = complement < 0 ? tokens : tokens.slice(0, complement);
+  return head.some((_, start) => isKnownPrnReasonText(context, joinTokenText(head.slice(start))));
 }
 
 /** "Infection without fever" qualifies the purpose; "with food" does not. */

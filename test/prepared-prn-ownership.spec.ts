@@ -64,7 +64,8 @@ describe("scheduled administration with a purpose or preparation", () => {
   });
 
   it.each(["skin infection", "ear infection", "chest infection", "foot ulcer", "water retention",
-    "heart failure with swelling", "skin infection without fever", "prevention of pain"])("keeps the words of %s out of the dosing facts", purpose => {
+    "heart failure with swelling", "skin infection without fever", "prevention of pain",
+    "infection in left knee", "prevention of pain in left knee"])("keeps the words of %s out of the dosing facts", purpose => {
     const parsed = parseSig("1 tab po q8h for " + purpose, { locale: "en" });
     expect(parsed.meta.leftoverText).toBeUndefined();
     for (const input of [parsed.fhir, parsed.fhirNext].map(value => JSON.parse(JSON.stringify(value)))) {
@@ -95,7 +96,8 @@ describe("scheduled administration with a purpose or preparation", () => {
     expect(row.site).toBeUndefined();
   });
 
-  it.each(["severe pain", "dry cough", "itchy rash"])("recognizes the symptom in %s", reason => {
+  it.each(["severe pain", "dry cough", "itchy rash", "severe pain in left knee", "severe pain of left knee",
+    "pain in lower back"])("recognizes the symptom in %s", reason => {
     const [row] = [parseSig("1 tab po q8h for " + reason).fhir].flat();
     expect(row.asNeeded).toBe(true);
     expect(row.asNeededFor?.[0].text).toBe(reason);
