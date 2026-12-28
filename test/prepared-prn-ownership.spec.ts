@@ -96,6 +96,23 @@ describe("scheduled administration with a purpose or preparation", () => {
     expect(row.site).toBeUndefined();
   });
 
+  it.each([
+    ["for akathisia as needed", "akathisia"], ["for akathisia prn", "akathisia"], ["for infection prn", "infection"],
+    ["for pain prn", "pain"], ["for severe pain in left knee prn", "severe pain in left knee"],
+    ["for akathisia for 5 days prn", "akathisia"], ["for infection prn pain", "pain"], ["for infection as needed for pain", "pain"]
+  ])("keeps the reason when the explicit PRN follows it: %s", (words, reason) => {
+    const [row] = [parseSig("1 tab po q4h " + words).fhir].flat();
+    expect(row.asNeeded).toBe(true);
+    expect(row.asNeededFor?.map(item => item.text)).toEqual([reason]);
+    expect(row.additionalInstruction?.map(item => item.text)).toEqual(reason === "pain" && words.includes("infection")
+      ? ["for infection"] : undefined);
+  });
+
+  it("does not borrow PRN from another instruction", () => {
+    const rows = [parseSig("1 tab po q8h for infection. 1 tab po q6h prn pain").fhir].flat();
+    expect(rows.map(row => [row.asNeeded, row.asNeededFor?.[0].text])).toEqual([[undefined, undefined], [true, "pain"]]);
+  });
+
   it.each(["severe pain", "dry cough", "itchy rash", "severe pain in left knee", "severe pain of left knee",
     "pain in lower back"])("recognizes the symptom in %s", reason => {
     const [row] = [parseSig("1 tab po q8h for " + reason).fhir].flat();

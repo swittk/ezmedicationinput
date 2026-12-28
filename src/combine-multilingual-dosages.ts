@@ -20,7 +20,7 @@ import {
   getTranslationParts, primitiveWordingFor, visitIncomingTranslations, withPrimitiveLanguage, withPrimitiveTranslation
 } from "./fhir-translations";
 import { parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
-import { opaqueWording } from "./instruction-graph";
+import { instructionSourceRange, opaqueWording } from "./instruction-graph";
 import { normalizeLocaleTag } from "./localization";
 import { equalStructuredValues } from "./stable-structure";
 import type { IdenticalWording, PrimitiveWording as Wording } from "./fhir-translations";
@@ -210,6 +210,24 @@ function checkMergedOpaqueWording(course: CanonicalCourse, primary: Source, sour
   }
 }
 
+/** A label prints a complete advice row instead of the fragment that fills it. Each input agreed
+ * with the primary alone, so two inputs can still supply different translations of that wording. */
+function checkMergedAdvice(member: CanonicalAdministration, path: string, before: Source, after: Source,
+  conflicts: MultilingualDosageConflict[]) {
+  const graph = member.syntax?.instructionGraph, spans = graph?.opaqueSpans;
+  if (!spans?.length) return;
+  for (const concept of member.additionalInstructions ?? []) {
+    const row = concept as FhirR6CodeableConcept, range = instructionSourceRange(graph!, row.text);
+    const index = range ? spans.findIndex(span => span.start === range.start && span.end === range.end) : -1;
+    if (index < 0) continue;
+    visitIncomingTranslations(opaqueWording(graph!, spans[index], before.locale),
+      { value: row.text, element: row._text, locale: before.locale }, "skip", (locale, value, previous, conflict) => {
+        if (conflict) conflicts.push({ primaryLocale: before.locale, locale: after.locale, reason: "different-translation",
+          path: `${path}.instructionGraph.opaqueSpans[${index}][${locale}]`, primary: previous, other: value });
+      });
+  }
+}
+
 function mergeMember(left: CanonicalAdministration, pair: DosageMemberPair,
   before: Source, after: Source, conflicts: MultilingualDosageConflict[]): CanonicalAdministration {
   const { left: original, right, path } = pair;
@@ -251,10 +269,12 @@ function mergeMember(left: CanonicalAdministration, pair: DosageMemberPair,
   });
   const timing = left.schedule;
   const schedule = timing && { ...timing, provenance: mergeAnnotations(timing.provenance ?? {}, right.schedule?.provenance) };
-  return { ...left, syntax, text: text.value, patientInstruction: patient.value, additionalInstructions,
+  const merged = { ...left, syntax, text: text.value, patientInstruction: patient.value, additionalInstructions,
     amounts, schedule, route: mergeAnnotations(left.route, right.route), target: mergeAnnotations(left.target, right.target),
     method: mergeAnnotations(left.method, right.method) ?? right.method,
     provenance: { ...left.provenance, format: left.provenance?.format ?? "r6", data } };
+  checkMergedAdvice(merged, path, before, after, conflicts);
+  return merged;
 }
 
 function combinePair(before: Source, after: Source, current: CanonicalCourse, pairs: readonly DosageMemberPair[],

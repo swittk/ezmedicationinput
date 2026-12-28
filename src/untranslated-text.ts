@@ -797,7 +797,10 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   const patientTranslated = suppliedTranslation(locale, patientElement, syntax?.patientInstructionI18n,
     fromSource ? sourceLocale : undefined);
   const patientCovers = (text: string) => Boolean(patientTranslated && patient?.includes(text));
-  if (patient?.trim() && !patientTranslated && !represented) return true;
+  // The label prints wording repeated from unparsed text only as that text, checked below.
+  const printedAsFragment = graph?.opaqueSpans?.length && patient && patientInstructionRanges(graph, patient)?.every(range =>
+    graph.opaqueSpans!.some(span => span.start <= range.start && range.end <= span.end));
+  if (patient?.trim() && !patientTranslated && !represented && !printedAsFragment) return true;
 
   for (const leftover of syntax?.leftovers ?? [])
     if (leftover.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(leftover.text)) return true;

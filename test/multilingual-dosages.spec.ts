@@ -949,6 +949,29 @@ describe("confirmed wording on an otherwise unparsed instruction fragment", () =
         ? { ok: true } : { ok: false, conflicts: [{ reason: "different-translation" }] });
     }
   });
+  it.each([["tasse rouge", false], ["tasse bleue", true]] as const)("checks a row and its fragment translated by two other inputs (%s)", (french, ok) => {
+    const translated = (values: Record<string, string>) => Object.entries(values).reduce<FhirR6PrimitiveElement | undefined>(
+      (element, [locale, value]) => withPrimitiveTranslation(element, locale, value), undefined);
+    const local = { th: "แก้วสีฟ้า", es: "taza azul" };
+    const en = fragments("en", [["blue cup", local]], [{ text: "blue cup", _text: translated(local) }]);
+    const th = fragments("th", [[local.th]], [{ text: local.th, _text: translated({ fr: french }) }]);
+    const es = fragments("es", [[local.es, { fr: "tasse bleue" }]], [{ text: local.es }]);
+    for (const inputs of [{ en, th, es }, { en, es, th }]) {
+      const result = combineMultilingualDosages(inputs, { primaryLocale: "en" });
+      expect(result).toMatchObject(ok ? { ok } : { ok, conflicts: [{ reason: "different-translation" }] });
+    }
+  });
+  it("does not report patient wording that the label prints as a translated fragment", () => {
+    const [data] = fragments("en", [["blue cup", { th: "แก้วสีฟ้า" }]]);
+    for (const [patientInstruction, untranslated] of [["blue cup", false], ["keep dry", true], ["blue cup, keep dry", true]] as const) {
+      const r5 = { ...data, patientInstruction };
+      for (const input of [r5, projectCanonicalCourse(importCanonicalCourse(r5)).fhirNext]) {
+        expect(hasUntranslatedText(input, "th")).toBe(untranslated);
+        expect(hasUntranslatedText(input, "fr")).toBe(true);
+        expect(formatSig(input, "long", { locale: "th" }).toLowerCase().includes(patientInstruction)).toBe(untranslated);
+      }
+    }
+  });
   it.each(["additionalInstruction", "patientInstruction"] as const)("reports a regional %s conflict that a label would show", field => {
     const dosage = (locale: string, text: string, target: string, value: string) => {
       const _text = withPrimitiveTranslation(undefined, target, value);

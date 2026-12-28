@@ -207,13 +207,19 @@ function knownPrnReason(context: HpsgClauseContext, request: PrnReasonLookupRequ
 /** A modifier or complement does not change the symptom head: "severe pain in
  * the left knee" is still pain, while "prevention of pain" is prevention. */
 function hasKnownSymptomHead(context: HpsgClauseContext, tokens: readonly Token[]): boolean {
-  const complement = tokens.findIndex(token => {
+  const complement = tokens.findIndex((token, index) => {
     const word = normalizeTokenLower(token);
-    return PRN_REASON_SITE_CONNECTORS.has(word) || BODY_SITE_PARTITIVE_CONNECTORS.has(word) ||
+    return isExplicitPrnClauseLead(tokens, index) || PRN_REASON_SITE_CONNECTORS.has(word) || BODY_SITE_PARTITIVE_CONNECTORS.has(word) ||
       Boolean(resolveActionRelationSurface(word));
   });
   const head = complement < 0 ? tokens : tokens.slice(0, complement);
   return head.some((_, start) => isKnownPrnReasonText(context, joinTokenText(head.slice(start))));
+}
+
+/** An explicit need without a reason of its own ("for pain as needed"). */
+function bareNeedAt(context: HpsgClauseContext, index: number): HpsgSign | undefined {
+  if (!isExplicitPrnClauseLead(context.tokens, index, context.state.consumed)) return undefined;
+  return prnAt(context, index).find(({ synsem: { valence: { prn } } }) => prn?.enabled && !prn.reasonText);
 }
 
 /** "Infection without fever" qualifies the purpose; "with food" does not. */
@@ -1068,6 +1074,11 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
       }
+      const need = leadLower === AdviceRelation.For && reasonTokens.length ? bareNeedAt(context, cursor) : undefined;
+      if (need) {
+        tokens.push(...need.tokens);
+        break;
+      }
       // Keep a preposition with its complete administration event. Only
       // a selected indication spanning that event can take precedence.
       if (reasonTokens.length && cursor >= selectedReasonEnd &&
@@ -1132,12 +1143,13 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     });
     if (leadLower === AdviceRelation.For && !reasonAtoms.length) return [];
     // A bare purpose ("for …") does not make a scheduled dose optional.
-    // Only recognized symptoms license implicit PRN. Explicit PRN can
-    // still carry an arbitrary authored reason. Any other purpose stays
+    // Only recognized symptoms license implicit PRN. Explicit PRN on either
+    // side can still carry an arbitrary authored reason. Any other purpose stays
     // whole, so its site or action words cannot become dosing facts.
     if (leadLower === AdviceRelation.For &&
-        !context.tokens.slice(0, start).some((_, index) =>
-          isExplicitPrnClauseLead(context.tokens, index, context.state.consumed)) &&
+        !context.tokens.slice(0, context.limit).some((_, index) => index < start
+          ? isExplicitPrnClauseLead(context.tokens, index, context.state.consumed)
+          : index >= cursor && Boolean(bareNeedAt(context, index))) &&
         !reasonAtoms.every(({ request, tokens }) =>
           knownPrnReason(context, request) || hasKnownSymptomHead(context, tokens))) {
       const modifier = tokens.findIndex((token, index) => index > 0 &&
