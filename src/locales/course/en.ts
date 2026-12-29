@@ -162,7 +162,7 @@ export const ENGLISH_CLAUSE_TIMING = {
   offset: (minutes: number) => Math.abs(minutes) + (minutes < 0 ? " minutes earlier each time" : " minutes later each time"),
   dayShift: (days: number) => days === 1 ? "the following day" : days === -1 ? "the previous day"
     : Math.abs(days) + (days < 0 ? " days earlier" : " days later"),
-  provisional: "unconfirmed timing; review before use"
+  provisional: "unconfirmed timing requiring review before use"
 };
 
 // These abbreviations are also ordinary English positional words. Only an

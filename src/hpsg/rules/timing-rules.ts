@@ -661,7 +661,7 @@ export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!interval) return [];
     const end = longerMealCadenceEnd(context, start, interval.end);
     return end === undefined ? cadenceSigns(context.tokens, start, interval)
-      : [authoredTimingAdjunct(context, context.tokens.slice(start, end), interval.rule, true)];
+      : [authoredEventOffset(context, context.tokens.slice(start, end), interval.rule, true)];
   });
 }
 
@@ -1193,7 +1193,7 @@ export function cadenceNominalEnd(context: QuantityLexicalContext, start: number
 export function countFrequencyRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.frequency", (context, start) => {
     const nominal = independentCountFrequencyAt(context, start);
-    return nominal?.unresolved ? [authoredTimingAdjunct(
+    return nominal?.unresolved ? [authoredEventOffset(
       context, context.tokens.slice(start, nominal.end), nominal.rule, true)]
       : cadenceSigns(context.tokens, start, nominal);
   });
@@ -1285,7 +1285,7 @@ function alternateEventCadenceAt(
 export function alternateEventCadenceRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.alternateEventCadence", (context, start) => {
     const cadence = alternateEventCadenceAt(context, start);
-    if (cadence && "unresolved" in cadence) return [authoredTimingAdjunct(
+    if (cadence && "unresolved" in cadence) return [authoredEventOffset(
       context, context.tokens.slice(start, cadence.end), "hpsg.lex.instruction.alternateEventCadence", true)];
     return cadenceSigns(context.tokens, start, cadence);
   });
@@ -1371,8 +1371,20 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const lower = normalizeTokenLower(token);
     if (PROVISIONAL_TIMING_LEADS.has(lower)) {
       const length = timingSequenceLength(context, start, PROVISIONAL_TIMING_SEQUENCES);
-      if (length) return [authoredTimingAdjunct(context, context.tokens.slice(start, start + length),
-        "hpsg.lex.instruction.provisionalTiming", true)];
+      if (length) {
+        const tokens = context.tokens.slice(start, start + length);
+        const range = rangeFromTokens(tokens)!;
+        // This is a known qualification of the schedule. The provisional
+        // cadence already renders its own cue, so it is not a second instruction.
+        return [lexicalSign({
+          type: "schedule-sign", rule: "hpsg.lex.schedule.provisionalTiming", tokens,
+          synsem: {
+            head: { schedule: { sourceRanges: [range] } }, valence: {},
+            cont: { clauseKind: "administration",
+              clinicalAdjunct: { unresolvedTiming: true, localRanges: [range], evidence: [] } }
+          }, score: 52 + length
+        })];
+      }
     }
     // A postposed discourse adjunct can restate a transition already licensed
     // by the regimen sequence construction ("then ... afterwards"). It owns
@@ -2588,9 +2600,9 @@ function eventOffsetQuantityStartsEndingAt(context: QuantityLexicalContext, end:
   return starts.filter(start => eventOffsetQuantityAt(context, start)?.next === end);
 }
 
-/** Preserve an authored timing constituent as one adjunct. A provisional
- * time or an inexact offset cannot authorize execution at default clocks. */
-function authoredTimingAdjunct(context: HpsgClauseContext, tokens: Token[],
+/** Preserve an understood event constituent whose quantified bound has no
+ * exact execution interpretation. The original wording remains one adjunct. */
+function authoredEventOffset(context: HpsgClauseContext, tokens: Token[],
   rule = "hpsg.lex.instruction.eventOffsetRange", unresolved = false): HpsgSign {
   const text = context.state.input.slice(tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd);
   const range = unresolved ? rangeFromTokens(tokens) : undefined;
@@ -2661,7 +2673,7 @@ function measuredActivityOffsetSign(
   const window = semanticActivityWindowAt(context, relationIndex, true);
   if (!window) {
     const opaque = leading && opaqueEventOffsetTokens(context, start, relationIndex);
-    return opaque ? authoredTimingAdjunct(context, opaque, "hpsg.lex.instruction.eventOffset.opaque") : undefined;
+    return opaque ? authoredEventOffset(context, opaque, "hpsg.lex.instruction.eventOffset.opaque") : undefined;
   }
   const windowEnd = relationIndex + window.tokens.length;
   const quantity = leading ?? eventOffsetQuantityAt(context, windowEnd);
@@ -2686,16 +2698,16 @@ function measuredActivityOffsetSign(
   // administration, not an independent procedure or event linker.
   if (!window.definition || !leading) {
     if (preparedUseOwnsActivity(context, range.start, range.end, true)) {
-      return authoredTimingAdjunct(context, tokens, "hpsg.lex.instruction.eventOffset.activity");
+      return authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.activity");
     }
     if (actionEventRelationAt(context, relationIndex) ||
         sourceRangeAttachmentClass(context, range.start, range.end) !== "administration" ||
         followingProcedureOwnsTemporalAdjunct(context, range.start, range.end)) {
       return leading && !window.definition
-        ? authoredTimingAdjunct(context, tokens, "hpsg.lex.instruction.eventOffset.activity") : undefined;
+        ? authoredEventOffset(context, tokens, "hpsg.lex.instruction.eventOffset.activity") : undefined;
     }
   }
-  if (quantity.minutes === undefined || !activity) return authoredTimingAdjunct(context, tokens,
+  if (quantity.minutes === undefined || !activity) return authoredEventOffset(context, tokens,
     quantity.ranged ? "hpsg.lex.instruction.eventOffsetRange" : quantity.minutes === undefined
       ? "hpsg.lex.instruction.eventOffset.comparison" : "hpsg.lex.instruction.eventOffset.activity");
   const { minutes, bound } = quantity;
@@ -2752,7 +2764,7 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
     const list = relatedEventSpanAt(context, start + 2, relation, true, 1, undefined, index =>
       index === start + 2 ? qualifiedEnd :
         qualifiedMealStateNominalEnd(context.tokens, index, context.options, context.state.input));
-    return authoredTimingAdjunct(context, context.tokens.slice(start, list?.next ?? qualifiedEnd),
+    return authoredEventOffset(context, context.tokens.slice(start, list?.next ?? qualifiedEnd),
       "hpsg.lex.instruction.eventOffset.qualifiedNominal", true);
   }
   if (!event || !timing) return undefined;
@@ -2790,7 +2802,7 @@ function zeroEventOffsetSign(context: HpsgClauseContext, start: number): HpsgSig
     if (qualifiedTail !== undefined && (!tailEvent || qualifiedTail > tailStart + tailEvent.length)) {
       const list = relatedEventSpanAt(context, tailStart, relation, true, 1, undefined, index =>
         qualifiedMealStateNominalEnd(context.tokens, index, context.options, context.state.input));
-      return authoredTimingAdjunct(context, context.tokens.slice(start, list?.next ?? qualifiedTail),
+      return authoredEventOffset(context, context.tokens.slice(start, list?.next ?? qualifiedTail),
         "hpsg.lex.instruction.eventOffset.qualifiedNominal", true);
     }
     if (!tailEvent || !tailTiming) break;
@@ -2866,7 +2878,7 @@ function measuredEventOffsetSign(
       ? eventOffsetSchedule(quantity, unmeasured[1].when) : undefined;
     if (measuredLeft) return eventOffsetAlternativeSign(context, start, qualified.end,
       [measuredLeft, measuredRight ?? unmeasured![1]]);
-    return authoredTimingAdjunct(context, context.tokens.slice(start, qualified.end),
+    return authoredEventOffset(context, context.tokens.slice(start, qualified.end),
       "hpsg.lex.instruction.eventOffset.qualifiedNominal", true);
   }
 
@@ -2883,7 +2895,7 @@ function measuredEventOffsetSign(
   const events = relatedEventSpanAt(context, relationIndex + 1, relation, true, 1, undefined, qualifiedEndAt,
     Boolean(sharedQuantity || followsQuantityChoice));
   if (!events) return undefined;
-  if (events.hasQualifiedNominal) return authoredTimingAdjunct(context, context.tokens.slice(start, events.next),
+  if (events.hasQualifiedNominal) return authoredEventOffset(context, context.tokens.slice(start, events.next),
     "hpsg.lex.instruction.eventOffset.qualifiedNominal", true);
   // The complete comparison owns both quantities. Its exact second arm
   // cannot independently establish an executable offset.
@@ -2903,7 +2915,7 @@ function measuredEventOffsetSign(
     relationToken,
     ...eventTokens
   ];
-  if (!schedule || sharedQuantity) return authoredTimingAdjunct(context, tokens,
+  if (!schedule || sharedQuantity) return authoredEventOffset(context, tokens,
     quantity.ranged || sharedQuantity?.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison",
     sharedQuantity !== undefined);
 
@@ -2957,7 +2969,7 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
         EVENT_TIMING_TOKENS[normalizeTokenLower(immediate)] === EventTiming.Immediate &&
         sourceRangeAttachmentClass(context, immediate.sourceStart, immediate.sourceEnd) !== "procedure") {
       const tokens = [relationToken, ...eventTokens, immediate];
-      if (events.hasQualifiedNominal) return [authoredTimingAdjunct(context, tokens,
+      if (events.hasQualifiedNominal) return [authoredEventOffset(context, tokens,
         "hpsg.lex.instruction.eventOffset.qualifiedNominal", true)];
       const sign = lexicalSign({
         type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.immediate",
@@ -2981,9 +2993,9 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
       ...eventTokens,
       ...context.tokens.slice(offsetStart, quantity.next)
     ];
-    if (events.hasQualifiedNominal) return [authoredTimingAdjunct(context, tokens,
+    if (events.hasQualifiedNominal) return [authoredEventOffset(context, tokens,
       "hpsg.lex.instruction.eventOffset.qualifiedNominal", true)];
-    if (quantity.minutes === undefined) return [authoredTimingAdjunct(context, tokens,
+    if (quantity.minutes === undefined) return [authoredEventOffset(context, tokens,
       quantity.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison")];
     const { minutes } = quantity;
     const schedule = bound === "minimum"

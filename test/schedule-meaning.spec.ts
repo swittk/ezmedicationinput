@@ -40,6 +40,15 @@ describe("divided daily totals and withholding instructions", () => {
     }
   });
 
+  it.each(["en", "th"] as const)("renders the provisional cue exactly once across %s reads", locale => {
+    const options = { locale, realizationMode: "normalized" as const };
+    const course = parseSig(divided + ". Take 1 tablet at bedtime" + warning).meta.canonical.course!;
+    const label = formatSig(course, "long", options);
+    const fresh = parseSig(label, { locale });
+    expect(fresh.meta.leftoverText).toBeUndefined();
+    expect(formatSig(fresh.meta.canonical.course!, "long", options)).toBe(label);
+  });
+
   it("distinguishes a per-visit warning from a different amount or an absent warning", () => {
     for (const dosage of views(divided + ". Do not take 20 mg if dizzy")) {
       expect(nextDueDoses(dosage, { ...query, evaluateCondition: () => false })).toEqual([]);
