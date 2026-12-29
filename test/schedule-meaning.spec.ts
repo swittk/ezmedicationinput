@@ -197,6 +197,31 @@ describe("general withholding instructions", () => {
     }
   });
 
+  it.each([
+    [group + "; do not take the next dose if dizzy. Do not crush", [0, 1]],
+    [group + "; do not crush. Do not take the next dose if dizzy", [0, 1]],
+    [group + "; do not take for two days if dizzy. Do not crush", [0, 1]],
+    [appointments + "; do not take if dizzy. Do not crush", [0, 1, 1]]
+  ])("shares separate advice with every dose while the hold keeps its own scope in %s", (source, holds) => {
+    const doses = parseSig(source).meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+    const advice = doses.map(dose => dose.additionalInstructions?.map(row => row.text?.toLowerCase()) ?? []);
+    expect(advice.map(rows => rows.filter(text => text === "do not crush").length)).toEqual(holds.map(() => 1));
+    expect(advice.map(rows => rows.filter(text => text?.includes("dizzy")).length)).toEqual(holds);
+  });
+
+  it("keeps every next-day dose when separate advice follows the first one", () => {
+    for (const dosage of views(appointments + "; do not take if dizzy. Do not crush")) {
+      const labels = (["en", "th"] as const).map(locale =>
+        parseSig(formatSig(dosage, "long", { locale, realizationMode: "normalized" }), { locale }));
+      for (const value of [dosage, ...labels]) for (const allowed of [false, undefined, true]) {
+        const options = { ...query, evaluateCondition: () => allowed };
+        expect(nextDueDoses(value, options).slice(5).map(time => time.slice(8, 16)))
+          .toEqual(allowed ? ["10T06:00", "10T15:00"] : []);
+        expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed ? 10 : 5);
+      }
+    }
+  });
+
   it("shows a partial warning once, beside the dose it holds", () => {
     const course = parseSig(group + "; do not take the next dose if dizzy").meta.canonical.course!;
     const label = formatSig(course, "long", { locale: "en", realizationMode: "normalized" });

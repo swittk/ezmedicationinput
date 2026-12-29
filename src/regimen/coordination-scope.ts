@@ -1480,11 +1480,18 @@ export function scopeTrailingSharedNegativeInstructions(
   const terminalPlanIndex = planSegmentIndex(plan, segments[donorIndex]);
   if (terminalPlanIndex === undefined) return;
   const paths = relationPathsTo(plan, terminalPlanIndex);
+  // Only the withholding warning follows its target's scope. Separate advice
+  // in the same tail is still shared with every related dose.
+  const holdRanges = selectedTarget ? undefined : target?.sourceActionRanges;
+  const otherAdvice = holdRanges?.length ? shared.filter(instruction => !negativeActions.some(action =>
+    holdRanges.some(range => range.start === action.span.start && range.end === action.span.end) &&
+    instruction.frames?.some(frame => sameSourceAction(action, frame)))) : shared;
+  const localHold = Boolean(holdRanges?.length && staysOnOwnDose(target!));
   for (let recipientIndex = 0; recipientIndex < donorIndex; recipientIndex += 1) {
     const recipientPlanIndex = planSegmentIndex(plan, segments[recipientIndex]);
     const path = recipientPlanIndex === undefined ? undefined : paths.get(recipientPlanIndex);
-    if (target?.sourceActionRanges?.length && !selectedTarget &&
-        (staysOnOwnDose(target) || !withinDoseGroup(path))) continue;
+    const advice = localHold || !withinDoseGroup(path) ? otherAdvice : shared;
+    if (!advice.length) continue;
     const recipient = states[recipientIndex];
     const targetClause = recipient.primaryClause;
     const selected = grammaticalTrailingInstructionScope({
@@ -1498,12 +1505,12 @@ export function scopeTrailingSharedNegativeInstructions(
     if (!selected) continue;
 
     const donorOffset = segments[donorIndex].start - segments[recipientIndex].start;
-    const additions = shared.filter(instruction =>
+    const additions = advice.filter(instruction =>
       !targetClause.additionalInstructions?.some(existing => instruction.frames!.every(frame =>
         existing.frames?.some(retained => sameSourceAction(frame, retained, donorOffset))
       ))
     );
-    if (!additions.length && !sharedGuard) continue;
+    if (!additions.length && (target || !sharedGuard)) continue;
     const scopeEvidence: CanonicalEvidence = {
       rule: selected.construction.id,
       spans: [
