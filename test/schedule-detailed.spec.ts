@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  EventTiming, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig,
-  projectCanonicalCourse,
+  EventTiming, FhirDayOfWeek, FhirPeriodUnit, calculateTotalUnits, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed,
+  parseSig, projectCanonicalCourse,
 } from "../src/index";
 import type { CanonicalAdministration, CanonicalCourse, CanonicalRecurrence, DueDose,
   FhirDosage, NextDueDoseOptions } from "../src/index";
@@ -109,6 +109,47 @@ describe("detailed scheduled opportunities", () => {
       ],
     ]]);
     expect(first).toEqual(before);
+  });
+
+  it.each([
+    { period: 1, periodUnit: FhirPeriodUnit.Week, day: FhirDayOfWeek.Monday, date: "2026-01-05" },
+    { period: 7, periodUnit: FhirPeriodUnit.Day, day: FhirDayOfWeek.Tuesday, date: "2026-01-06" },
+  ])("places all three weekly doses on the selected weekday ($date)", ({ date, day, ...period }) => {
+    const recurrence: CanonicalRecurrence = { ...period, frequency: 3, dayOfWeek: [day] };
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{
+      kind: "administration", amounts: [{ quantity: { value: 200, unit: "mg" } }], schedule: { recurrence },
+    }] }] };
+    const before = structuredClone(course);
+    for (const dosage of views(course)) {
+      const options = { ...utc, limit: 3 };
+      expect(due(dosage, options).map(d => d.time)).toEqual(["08:00", "14:00", "20:00"].map(t => at(date, t)));
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 600, unit: "mg" });
+    }
+    expect(course).toEqual(before);
+  });
+
+  it("keeps a coded bedtime ahead of default weekday rounds", () => {
+    const dosage: CanonicalAdministration = { kind: "administration", schedule: {
+      recurrence: { frequency: 3, period: 1, periodUnit: FhirPeriodUnit.Week, dayOfWeek: [FhirDayOfWeek.Monday] },
+      code: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "BED" }] },
+    } };
+    expect(nextDueDoses(dosage, { ...utc, limit: 2, eventClock: { [EventTiming["Before Sleep"]]: "22:00" } }))
+      .toEqual([at("2026-01-05", "22:00"), at("2026-01-12", "22:00")]);
+  });
+
+  it("shares clinic rounds across weekdays without reopening a spent weekly allowance", () => {
+    const dosage = member(1, { frequency: 3, period: 1, periodUnit: FhirPeriodUnit.Week,
+      dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday] });
+    const options = { ...utc, frequencyDefaults: { byFrequency: { "freq:2/d": ["07:30", "18:30"] } } };
+    const result = due(dosage, options);
+    expect(result.map(d => d.time)).toEqual([
+      at("2026-01-05", "07:30"), at("2026-01-05", "18:30"), at("2026-01-08", "07:30"), at("2026-01-12", "07:30"),
+    ]);
+    expect(result[0].origins).toEqual([{ kind: "configured-clock", clock: "07:30:00" }]);
+    const late = { ...options, from: "2026-01-06T00:00:00Z", limit: 2 };
+    expect(due(dosage, late).map(d => d.time)).toEqual([at("2026-01-08", "07:30"), at("2026-01-12", "07:30")]);
+    expect(calculateTotalUnits({ dosage, ...late, durationValue: 6, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
   });
 
   it("excludes an exhausted source-period origin from an accepted coincident clock", () => {

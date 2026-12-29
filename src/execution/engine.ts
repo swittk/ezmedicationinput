@@ -1813,6 +1813,19 @@ function resolveFrequencyCadence(
   }
   return result;
 }
+/** A weekly frequency counts all administrations in the period. When one
+ * round per eligible date cannot cover it, use the smallest daily grid that
+ * can. The calendar walker still owns weekday eligibility and the period cap. */
+function weekdayRounds(repeat: CanonicalRecurrence): number | undefined {
+  if (!repeat.dayOfWeek?.length) return;
+  const frequency = positiveInteger(repeat.frequency);
+  if (!frequency || frequency <= 1) return;
+  const weeks = wholeWeekPeriod(repeat.period, repeat.periodUnit, true);
+  if (!weeks) return;
+  const dates = weeks * new Set(repeat.dayOfWeek).size;
+  return frequency > dates ? Math.ceil(frequency / dates) : undefined;
+}
+
 /** Resolve execution cadence without changing the authored recurrence:
  * an omitted daily frequency means once; QOD uses alternate-day institution
  * clocks, while hourly codes and intervals retain elapsed spacing. */
@@ -1841,31 +1854,31 @@ function executionRecurrence(
     // Normalize only the execution copy so equivalent civil-day units use
     // the same clinic clock. The authored recurrence keeps its original unit.
     repeat = { ...repeat, frequency: 1, period: 1, periodUnit: DurationUnit.Day };
-  if (repeat?.frequencyWithinDay) {
-    if (!isExactTreatmentDayCadence(repeat))
-      throw new MedicationQuantityCalculationError("timing-required",
-        "Divided treatment-day frequency requires an exact whole civil-day interval and administration count.");
-    if (!repeat.clocks?.length && !repeat.anchors?.length && !timing?.explicitEvents?.length) {
-      // Only the execution copy receives ordinary daily clinic clocks. The
-      // authored interval, occurrence allowance and course bounds stay intact.
-      const daily: CanonicalRecurrence = { frequency: repeat.frequency, period: 1, periodUnit: DurationUnit.Day };
-      const resolved = resolveFrequencyCadence(dosage, { recurrence: daily }, daily, config, undefined, !!origins);
-      if (origins) origins.derived = resolved.origins;
-      repeat = { ...repeat, clocks: resolved.clocks };
-    }
-  }
-  if (!repeat || !timing?.code || repeat.clocks?.length || repeat.anchors?.length ||
-      timing.explicitEvents?.length) return repeat;
-  const coding = executionTimingCoding(timing);
-  const meaning = isRegisteredTimingCoding(coding) ? timingCodeMeaning(coding) : undefined;
+  if (repeat?.frequencyWithinDay && !isExactTreatmentDayCadence(repeat))
+    throw new MedicationQuantityCalculationError("timing-required",
+      "Divided treatment-day frequency requires an exact whole civil-day interval and administration count.");
+  if (!repeat || repeat.clocks?.length || repeat.anchors?.length || timing?.explicitEvents?.length) return repeat;
+  const coding = timing?.code ? executionTimingCoding(timing) : undefined;
+  const meaning = coding && isRegisteredTimingCoding(coding) ? timingCodeMeaning(coding) : undefined;
   const descriptor = meaning ? timingPreviewDescriptor(meaning) : undefined;
-  if (descriptor?.when?.length && descriptor.frequency === undefined && descriptor.period === undefined) {
+  if (timing && !repeat.frequencyWithinDay && descriptor?.when?.length &&
+      descriptor.frequency === undefined && descriptor.period === undefined) {
     const resolved = resolveFrequencyCadence(dosage, timing, repeat, config, coding, !!origins);
     if (origins && !resolved.anchors) origins.derived = resolved.origins;
     // An event anchor retains its signed day shift at the existing expansion
     // owner; clinic-selected clocks still have ordinary clock precedence.
     return resolved.anchors ? { ...repeat, anchors: resolved.anchors } : { ...repeat, clocks: resolved.clocks };
   }
+  const rounds = repeat.frequencyWithinDay ? repeat.frequency : weekdayRounds(repeat);
+  if (rounds) {
+    // Derive clinic clocks on the execution copy only. Keep the original
+    // period and frequency for both dose generation and supply counting.
+    const daily: CanonicalRecurrence = { frequency: rounds, period: 1, periodUnit: DurationUnit.Day };
+    const resolved = resolveFrequencyCadence(dosage, { recurrence: daily }, daily, config, undefined, !!origins);
+    if (origins) origins.derived = resolved.origins;
+    return { ...repeat, clocks: resolved.clocks };
+  }
+  if (!timing?.code) return repeat;
   if (descriptor && isStandardTimingCoding(coding) && descriptor.period === repeat.period &&
       descriptor.periodUnit === repeat.periodUnit && repeat.frequency === (descriptor.frequency ?? 1) &&
       (repeat.periodUnit === DurationUnit.Week || repeat.periodUnit === DurationUnit.Month)) {
