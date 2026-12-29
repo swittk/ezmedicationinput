@@ -180,6 +180,30 @@ describe("general withholding instructions", () => {
     }
   );
 
+  it.each([
+    [". Do not take the next dose if dizzy", 4], ["; do not take the next dose if dizzy", 4],
+    ["; do not take the last dose if dizzy", 4], ["; do not take for two days if dizzy", 10]
+  ])("keeps a partial or bounded warning on its own dose across labels (%s)", (warning, withheldTotal) => {
+    for (const dosage of views(group + warning)) {
+      const labels = (["en", "th"] as const).map(locale =>
+        parseSig(formatSig(dosage, "long", { locale, realizationMode: "normalized" }), { locale }));
+      for (const value of [dosage, ...labels]) for (const allowed of [false, undefined, true]) {
+        const options = { ...query, durationValue: 2, limit: 4, evaluateCondition: () => allowed };
+        const held = !allowed && withheldTotal === 4;
+        expect(nextDueDoses(value, options).slice(0, 2).map(time => time.slice(8, 16)))
+          .toEqual(["05T06:00", held ? "06T06:00" : "05T15:00"]);
+        expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed ? 10 : withheldTotal);
+      }
+    }
+  });
+
+  it("shows a partial warning once, beside the dose it holds", () => {
+    const course = parseSig(group + "; do not take the next dose if dizzy").meta.canonical.course!;
+    const label = formatSig(course, "long", { locale: "en", realizationMode: "normalized" });
+    expect(label.match(/next dose/g)).toHaveLength(1);
+    expect(label.indexOf("next dose")).toBeGreaterThan(label.indexOf("3 tablets"));
+  });
+
   it("covers the whole group and either choice without promoting local or incomplete targets", () => {
     expect(positions("Take 1 tablet at 06:00, 2 tablets at 12:00 and 3 tablets at 15:00" + hold))
       .toEqual(["not", "not", "not"]);

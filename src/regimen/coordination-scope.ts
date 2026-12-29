@@ -1354,6 +1354,15 @@ function withinDoseGroup(path: BoundaryRelation[] | undefined): boolean {
   return !!path && path.every(edge => edge.kind === 'coordination' || edge.kind === 'alternative');
 }
 
+/** A partial reference, bounded advice or an explicit fallback stays with the
+ * dose that carries it, for both its readable warning and its predicate. */
+function staysOnOwnDose(
+  target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
+): boolean {
+  return Boolean(target.hasUnconsumedSource || target.durationBounded || target.condition ||
+    target.members?.some(staysOnOwnDose));
+}
+
 /** A time-only reference is local to its dose track. Explicit anatomical,
  * dose or collective targets can still select their named administrations. */
 function conditionTargetAcceptsPath(
@@ -1474,7 +1483,8 @@ export function scopeTrailingSharedNegativeInstructions(
   for (let recipientIndex = 0; recipientIndex < donorIndex; recipientIndex += 1) {
     const recipientPlanIndex = planSegmentIndex(plan, segments[recipientIndex]);
     const path = recipientPlanIndex === undefined ? undefined : paths.get(recipientPlanIndex);
-    if (target?.sourceActionRanges?.length && !selectedTarget && !withinDoseGroup(path)) continue;
+    if (target?.sourceActionRanges?.length && !selectedTarget &&
+        (staysOnOwnDose(target) || !withinDoseGroup(path))) continue;
     const recipient = states[recipientIndex];
     const targetClause = recipient.primaryClause;
     const selected = grammaticalTrailingInstructionScope({
@@ -2157,10 +2167,9 @@ function bindConditionTargets(
     for (const member of targets) {
       const explicitTarget = hasExplicitConditionTarget(member);
       // A withholding action with no nominal selector modifies its coordinated
-      // dosage group. A bare local condition has no such action. Keep partial
-      // references, bounded advice and an explicit fallback on their owner.
+      // dosage group. A bare local condition has no such action.
       const groupHold = !explicitTarget && !calendarTarget && !!member.sourceActionRanges?.length &&
-        !member.hasUnconsumedSource && !member.durationBounded && !target.condition;
+        !target.condition && !staysOnOwnDose(member);
       const connectedTarget = explicitTarget || calendarTarget || groupHold;
       if (connectedTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
       const selected: number[] = [];
