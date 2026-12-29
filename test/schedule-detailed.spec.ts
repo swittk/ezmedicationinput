@@ -129,6 +129,40 @@ describe("detailed scheduled opportunities", () => {
     expect(course).toEqual(before);
   });
 
+  it.each(["between 10:00 and 18:00", "while awake"])("spaces Monday doses inside the window %s", window => {
+    const parsed = parseSig(`Take 1 tablet three times a week on Monday ${window}`, { locale: "en" });
+    const options = { ...utc, eventClock: { WAKE: "10:00", HS: "18:00" } };
+    for (const dosage of views(parsed.meta.canonical!.course!)) {
+      expect(due(dosage, options).map(d => d.time)).toEqual([
+        at("2026-01-05", "10:00"), at("2026-01-05", "12:40"), at("2026-01-05", "15:20"), at("2026-01-12", "10:00"),
+      ]);
+      expect(calculateTotalUnits({ dosage, ...options, durationValue: 13, durationUnit: FhirPeriodUnit.Hour }).totalUnits)
+        .toBe(2);
+    }
+  });
+
+  it("keeps overnight rounds on the opening weekday and respects the weekly total on a later query", () => {
+    const dosage = member(1, { frequency: 3, period: 1, periodUnit: FhirPeriodUnit.Week,
+      dayOfWeek: [FhirDayOfWeek.Monday, FhirDayOfWeek.Thursday],
+      clockWindow: { start: "20:00", end: "08:00", endInclusive: false } });
+    const options = { ...utc, from: "2026-01-06T00:00:00Z", limit: 3 };
+    expect(due(dosage, options).map(d => d.time)).toEqual([
+      at("2026-01-06", "02:00"), at("2026-01-08", "20:00"), at("2026-01-12", "20:00"),
+    ]);
+    expect(calculateTotalUnits({ dosage, ...options, durationValue: 6, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+      .toBe(2);
+  });
+
+  it("keeps a registered eight-hour interval across a full week of selected days", () => {
+    const dosage = member(1, { frequency: 21, period: 1, periodUnit: FhirPeriodUnit.Week,
+      dayOfWeek: Object.values(FhirDayOfWeek) });
+    dosage.schedule!.code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "Q8H" }] };
+    expect(due(dosage, utc).map(d => d.time)).toEqual([
+      at("2026-01-05", "00:00"), at("2026-01-05", "08:00"), at("2026-01-05", "16:00"), at("2026-01-06", "00:00"),
+    ]);
+    expect(calculateTotalUnits({ dosage, ...utc, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(21);
+  });
+
   it("keeps a coded bedtime ahead of default weekday rounds", () => {
     const dosage: CanonicalAdministration = { kind: "administration", schedule: {
       recurrence: { frequency: 3, period: 1, periodUnit: FhirPeriodUnit.Week, dayOfWeek: [FhirDayOfWeek.Monday] },
