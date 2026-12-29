@@ -59,6 +59,9 @@ export const THAI_COURSE: CourseLanguage = {
   exceptDates: "ยกเว้นวันที่",
   exceptWeekdays: "ยกเว้น",
   choicePrefix: "เลือกอย่างใดอย่างหนึ่ง: ",
+  // A bare conjunction can extend the preceding condition. Keep the
+  // clause boundary and conjunction together inside the same phase.
+  nextDaySequence: { transition: " จากนั้นวันถัดไป ", memberSeparator: ", และ " },
   stageSeparator: " จากนั้น ",
   sequentialPhase(text, style) {
     return style === "long" && this.stageSeparator === " จากนั้น "

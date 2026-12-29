@@ -84,7 +84,7 @@ import {
   EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES,
   DOSE_COMPARATOR_PREFIXES, DOSE_COMPARATOR_SYMBOLS, doseComparatorPrefixAt, doseComparatorNumberAt,
   doseComparatorPrefixStartsEndingAt, clinicalDurationStartsEndingAt, FIXED_EVENT_PHRASES,
-  EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES,
+  EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES, PROVISIONAL_TIMING_SEQUENCES,
   EVENT_PREPOSITIONS,
   TIMING_ANAPHORA_PHRASES,
   FOOD_EVENT_ALIASES,
@@ -1369,6 +1369,23 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const lower = normalizeTokenLower(token);
+    if (PROVISIONAL_TIMING_LEADS.has(lower)) {
+      const length = timingSequenceLength(context, start, PROVISIONAL_TIMING_SEQUENCES);
+      if (length) {
+        const tokens = context.tokens.slice(start, start + length);
+        const range = rangeFromTokens(tokens)!;
+        // This is a known qualification of the schedule. The provisional
+        // cadence already renders its own cue, so it is not a second instruction.
+        return [lexicalSign({
+          type: "schedule-sign", rule: "hpsg.lex.schedule.provisionalTiming", tokens,
+          synsem: {
+            head: { schedule: { sourceRanges: [range] } }, valence: {},
+            cont: { clauseKind: "administration",
+              clinicalAdjunct: { unresolvedTiming: true, localRanges: [range], evidence: [] } }
+          }, score: 52 + length
+        })];
+      }
+    }
     // A postposed discourse adjunct can restate a transition already licensed
     // by the regimen sequence construction ("then ... afterwards"). It owns
     // its source token as a typed temporal adjunct, without creating another
@@ -2407,7 +2424,9 @@ function coordinatedRelatedEventSign(
   return sign;
 }
 
-function eventOffsetLeadLength(
+const PROVISIONAL_TIMING_LEADS = new Set(PROVISIONAL_TIMING_SEQUENCES.map(parts => parts[0]));
+
+function timingSequenceLength(
   context: QuantityLexicalContext,
   start: number,
   sequences: readonly (readonly string[])[]
@@ -2509,10 +2528,10 @@ export function eventOffsetQuantityAt(
       bound: qualified.comparator === ">=" ? "minimum" : "maximum", next: qualified.end };
   }
 
-  const minimumLead = eventOffsetLeadLength(context, start, EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES);
+  const minimumLead = timingSequenceLength(context, start, EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES);
   const maximumLead = minimumLead
     ? 0
-    : eventOffsetLeadLength(context, start, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES);
+    : timingSequenceLength(context, start, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES);
   const comparison = !canStartWithValue
     ? doseComparatorPrefixAt(context.tokens, start, context.limit ?? context.tokens.length, firstLower) : undefined;
   const cursor = comparison?.numericIndex ?? start + (minimumLead || maximumLead);
@@ -2574,7 +2593,7 @@ function eventOffsetQuantityStartsEndingAt(context: QuantityLexicalContext, end:
     for (const sequences of [EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES, EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES])
       for (const sequence of sequences) {
         const start = base - sequence.length;
-        if (start >= 0 && eventOffsetLeadLength(context, start, sequences) === sequence.length &&
+        if (start >= 0 && timingSequenceLength(context, start, sequences) === sequence.length &&
             starts.indexOf(start) < 0) starts.push(start);
       }
   }

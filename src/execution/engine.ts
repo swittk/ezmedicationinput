@@ -1747,7 +1747,13 @@ function resolveFrequencyCadence(
   let codeClocks: string[] | undefined;
   if (!staleDailyCode && normalizedCode) {
     codeClocks = configuredCodeClocks;
-    if (codeClocks === undefined && isStandardTimingCoding(coding)) {
+    // A bare daily count (QD/BID/etc.) and its numeric equivalent share
+    // the frequency lookup below. Prefer an explicit clinic code mapping,
+    // but do not let a stock code clock mask configured frequency rounds.
+    // AM and PM carry their own daypart, even at the same frequency.
+    const useDailyRounds = codeFrequency !== undefined && codeFrequency === liveDailyFrequency &&
+      normalizedCode !== "AM" && normalizedCode !== "PM";
+    if (codeClocks === undefined && !useDailyRounds && isStandardTimingCoding(coding)) {
       const meaning = timingCodeMeaning(coding);
       codeClocks = meaning ? DEFAULT_FREQUENCY_DEFAULTS.byCode[meaning.toUpperCase()] : undefined;
       if (codeClocks === undefined && isRegisteredTimingCoding(coding)) {
