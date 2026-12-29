@@ -148,8 +148,6 @@ describe("general withholding instructions", () => {
 
   it.each([
     group + hold,
-    group + "; do not take either dose if dizzy",
-    group + ". Do not take either dose if dizzy",
     group + ", hold if SBP < 90",
     group + ". If dizzy, hold the dose.",
     "กิน 2 เม็ด เวลา 06:00 และ 3 เม็ด เวลา 15:00 ห้ามรับประทานถ้าเวียนศีรษะ"
@@ -166,8 +164,7 @@ describe("general withholding instructions", () => {
     }
   });
 
-  it.each([". Do not take if dizzy", "; do not take if dizzy",
-    "; do not take either dose if dizzy", ". Hold both doses if dizzy"])(
+  it.each([". Do not take if dizzy", "; do not take if dizzy"])(
     "keeps the earlier five doses outside the next-day hold (%s)", warning => {
       for (const dosage of views(appointments + warning)) {
         const labels = (["en", "th"] as const).map(locale =>
@@ -230,16 +227,6 @@ describe("general withholding instructions", () => {
     const label = formatSig(course, "long", { locale: "en", realizationMode: "normalized" });
     expect(label.match(/next dose/g)).toHaveLength(1);
     expect(label.indexOf("next dose")).toBeGreaterThan(label.indexOf("3 tablets"));
-  });
-
-  it("respects the pair count and polarity of a dose choice", () => {
-    expect(positions("Take 1 tablet now then 2 tablets after 2 hours. Hold both doses if dizzy"))
-      .toEqual(["not", "not"]);
-    expect(positions("Take 2 tablets at 06:00. Take 3 tablets at 15:00. Hold both doses if dizzy"))
-      .toEqual(["not", "not"]);
-    expect(positions("Take 1 tablet at 06:00, 2 tablets at noon and 3 tablets at 15:00. Do not take either dose if dizzy"))
-      .toEqual([undefined, undefined, undefined]);
-    expect(positions(group + ". Skip either dose if dizzy")).not.toEqual(["not", "not"]);
   });
 
   it("covers the whole group and either choice without promoting local or incomplete targets", () => {

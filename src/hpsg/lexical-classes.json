@@ -46,7 +46,6 @@
   "doseTargetSlotHeads": [
     "มื้อ"
   ],
-  "negativeDosePairDeterminers": ["either"],
   "doseTargetQuantifiers": {
     "all": "all",
     "both": "both",

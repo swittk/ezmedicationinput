@@ -25,7 +25,7 @@ import {
 } from "../../relation-terminology";
 import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreAlternatives, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
-import { ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, NEGATIVE_DOSE_PAIR_DETERMINERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
+import { ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, type MedicationDoseSlotEventSelection, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { eventOffsetMinutes, relatedEventTimingExpression, weekdayNominalAt, recurrenceFillsSpan, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule, dayRangeLexicalRule, maximumOccurrenceAt, isIndependentMaximum, cycleSchedulesForContext } from "./timing-rules";
@@ -752,10 +752,7 @@ function withholdingDoseTarget(
         (target.clockRanges ??= []).push({ ...meridiemRange });
         (selector.clockRanges ??= []).push({ ...meridiemRange });
       }
-      // Negation of a choice excludes each member. An affirmative choice
-      // to skip one of the doses does not authorize withholding the pair.
-      const quantifier = frame.polarity === AdvicePolarity.Negate && NEGATIVE_DOSE_PAIR_DETERMINERS.has(word)
-        ? "both" : DOSE_TARGET_QUANTIFIERS.get(word);
+      const quantifier = DOSE_TARGET_QUANTIFIERS.get(word);
       if (quantifier) target.quantifier = quantifier;
       let eventEnd = Math.min(context.tokens.length, index + MAX_EVENT_TIMING_EXPRESSION_PARTS);
       while (eventEnd > index && context.tokens[eventEnd - 1].sourceEnd > span.end) eventEnd--;
