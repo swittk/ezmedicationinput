@@ -69,7 +69,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
   exceptDates: "except",
   exceptWeekdays: "except ",
   choicePrefix: "Choose one: ",
-  nextDayTransition: " then the next day ",
+  nextDaySequence: { transition: " then the next day " },
   stageSeparator: " then ",
   sequentialPhase(text, style, generatedPrimary) {
     if (style === "short" || this.stageSeparator !== " then ") return this.stageSeparator + text;

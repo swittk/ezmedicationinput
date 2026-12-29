@@ -78,6 +78,24 @@ describe("next-day appointments after a finite course", () => {
     }
   });
 
+  it.each(["en", "th"] as const)("ends the morning condition before the independent afternoon dose in %s", locale => {
+    for (const dosage of views(appointments + ". Do not take 2 tablets if dizzy")) {
+      const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+      const fresh = parseSig(label, { locale }).meta.canonical.course!;
+      expect(fresh.stages[1].administrations).toHaveLength(2);
+      const [morning, afternoon] = fresh.stages[1].administrations;
+      expect(morning.predicate).toBeDefined();
+      expect(afternoon.predicate).toBeUndefined();
+      for (const allowed of [true, false, undefined]) {
+        const options = { ...query, evaluateCondition: () => allowed };
+        const due = nextDueDoses(fresh, options);
+        expect(due).toEqual(nextDueDoses(dosage, options));
+        expect(due).toHaveLength(allowed ? 7 : 6);
+        expect(due[due.length - 1]).toBe("2027-01-10T15:00:00+00:00");
+      }
+    }
+  });
+
   it("preserves a separate recurring afternoon course", () => {
     for (const dosage of views(appointments + " daily"))
       expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(22);
