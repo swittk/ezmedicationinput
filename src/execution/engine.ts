@@ -285,6 +285,8 @@ interface ExpandedTime {
   eventTime?: string;
   eventClock?: ClockParts;
   elapsedOffsetMinutes?: number;
+  /** Calendar rounds use the actual elapsed span of their source day's window. */
+  windowRound?: { index: number; count: number; end: string };
 }
 function exactEventClock(time: string, minutes: number): ExpandedTime {
   const shifted = applyOffset(time, minutes);
@@ -294,12 +296,24 @@ function exactEventClock(time: string, minutes: number): ExpandedTime {
   }
   return shifted;
 }
+function calendarWindowEnd(wake: Date, end: string, overnight: boolean, zone: string): Date | null {
+  const sleep = makeZonedDateFromDay(overnight ? addLocalDays(wake, 1, zone) : wake, zone, end);
+  if (sleep && sleep <= wake) throw new Error("Cannot execute a waking-hours interval unless configured WAKE precedes HS");
+  return sleep;
+}
 /** Source-day ownership stays civil; only an authored event offset is elapsed. */
 function resolveExpandedTime(day: Date, entry: ExpandedTime, zone: string): Date | null {
   if (entry.elapsedOffsetMinutes !== undefined) {
     const event = makeZonedDateFromDay(day, zone, entry.eventClock!);
     if (event) event.setTime(event.getTime() + entry.elapsedOffsetMinutes! * 60000);
     return event;
+  }
+  if (entry.windowRound) {
+    const { index, count, end } = entry.windowRound;
+    const wake = makeZonedDateFromDay(day, zone, entry.time);
+    const sleep = wake && calendarWindowEnd(wake, end, !!entry.dayShift, zone);
+    if (!wake || !sleep) return null;
+    return index ? new Date(+wake + Math.floor((+sleep - +wake) * index / count)) : wake;
   }
   const targetDay = entry.dayShift ? addLocalDays(day, entry.dayShift, zone) : day;
   return makeZonedDateFromDay(targetDay, zone, entry.time);
@@ -1813,6 +1827,19 @@ function resolveFrequencyCadence(
   }
   return result;
 }
+/** A weekly frequency counts all administrations in the period. When one
+ * round per eligible date cannot cover it, use the smallest daily grid that
+ * can. The calendar walker still owns weekday eligibility and the period cap. */
+function weekdayRounds(repeat: CanonicalRecurrence): number | undefined {
+  if (!repeat.dayOfWeek?.length) return;
+  const frequency = positiveInteger(repeat.frequency);
+  if (!frequency || frequency <= 1) return;
+  const weeks = wholeWeekPeriod(repeat.period, repeat.periodUnit, true);
+  if (!weeks) return;
+  const dates = weeks * new Set(repeat.dayOfWeek).size;
+  return frequency > dates ? Math.ceil(frequency / dates) : undefined;
+}
+
 /** Resolve execution cadence without changing the authored recurrence:
  * an omitted daily frequency means once; QOD uses alternate-day institution
  * clocks, while hourly codes and intervals retain elapsed spacing. */
@@ -1841,31 +1868,39 @@ function executionRecurrence(
     // Normalize only the execution copy so equivalent civil-day units use
     // the same clinic clock. The authored recurrence keeps its original unit.
     repeat = { ...repeat, frequency: 1, period: 1, periodUnit: DurationUnit.Day };
-  if (repeat?.frequencyWithinDay) {
-    if (!isExactTreatmentDayCadence(repeat))
-      throw new MedicationQuantityCalculationError("timing-required",
-        "Divided treatment-day frequency requires an exact whole civil-day interval and administration count.");
-    if (!repeat.clocks?.length && !repeat.anchors?.length && !timing?.explicitEvents?.length) {
-      // Only the execution copy receives ordinary daily clinic clocks. The
-      // authored interval, occurrence allowance and course bounds stay intact.
-      const daily: CanonicalRecurrence = { frequency: repeat.frequency, period: 1, periodUnit: DurationUnit.Day };
-      const resolved = resolveFrequencyCadence(dosage, { recurrence: daily }, daily, config, undefined, !!origins);
-      if (origins) origins.derived = resolved.origins;
-      repeat = { ...repeat, clocks: resolved.clocks };
-    }
-  }
-  if (!repeat || !timing?.code || repeat.clocks?.length || repeat.anchors?.length ||
-      timing.explicitEvents?.length) return repeat;
-  const coding = executionTimingCoding(timing);
-  const meaning = isRegisteredTimingCoding(coding) ? timingCodeMeaning(coding) : undefined;
+  if (repeat?.frequencyWithinDay && !isExactTreatmentDayCadence(repeat))
+    throw new MedicationQuantityCalculationError("timing-required",
+      "Divided treatment-day frequency requires an exact whole civil-day interval and administration count.");
+  if (!repeat || repeat.clocks?.length || repeat.anchors?.length || timing?.explicitEvents?.length) return repeat;
+  const coding = timing?.code ? executionTimingCoding(timing) : undefined;
+  const meaning = coding && isRegisteredTimingCoding(coding) ? timingCodeMeaning(coding) : undefined;
   const descriptor = meaning ? timingPreviewDescriptor(meaning) : undefined;
-  if (descriptor?.when?.length && descriptor.frequency === undefined && descriptor.period === undefined) {
+  if (timing && !repeat.frequencyWithinDay && descriptor?.when?.length &&
+      descriptor.frequency === undefined && descriptor.period === undefined) {
     const resolved = resolveFrequencyCadence(dosage, timing, repeat, config, coding, !!origins);
     if (origins && !resolved.anchors) origins.derived = resolved.origins;
     // An event anchor retains its signed day shift at the existing expansion
     // owner; clinic-selected clocks still have ordinary clock precedence.
     return resolved.anchors ? { ...repeat, anchors: resolved.anchors } : { ...repeat, clocks: resolved.clocks };
   }
+  // A matching aggregate count (Q4H + 6/day) does not erase the code's
+  // elapsed spacing. Explicit events and clocks remain authoritative above.
+  const hours = coding?.code && isStandardTimingCoding(coding)
+    ? TIMING_CODE_HOURLY_PERIODS[coding.code.toUpperCase()] : undefined;
+  if (hours && !repeat.frequencyWithinDay && repeat.frequency && repeat.frequency > 1 && repeat.period && repeat.periodUnit &&
+      matchesDailyCodeCadence(24 / hours, repeat))
+    return { ...repeat, frequency: 1, period: hours, periodUnit: DurationUnit.Hour };
+  const rounds = repeat.frequencyWithinDay ? repeat.frequency : weekdayRounds(repeat);
+  if (rounds && !repeat.frequencyWithinDay && isWakingHoursInterval(repeat)) return repeat;
+  if (rounds) {
+    // Derive clinic clocks on the execution copy only. Keep the original
+    // period and frequency for both dose generation and supply counting.
+    const daily: CanonicalRecurrence = { frequency: rounds, period: 1, periodUnit: DurationUnit.Day };
+    const resolved = resolveFrequencyCadence(dosage, { recurrence: daily }, daily, config, undefined, !!origins);
+    if (origins) origins.derived = resolved.origins;
+    return { ...repeat, clocks: resolved.clocks };
+  }
+  if (!timing?.code) return repeat;
   if (descriptor && isStandardTimingCoding(coding) && descriptor.period === repeat.period &&
       descriptor.periodUnit === repeat.periodUnit && repeat.frequency === (descriptor.frequency ?? 1) &&
       (repeat.periodUnit === DurationUnit.Week || repeat.periodUnit === DurationUnit.Month)) {
@@ -1889,14 +1924,7 @@ function executionRecurrence(
     if (origins) origins.derived = resolved.origins;
     return { ...cadence, clocks: resolved.clocks };
   }
-  if (repeat.frequency === 1) return repeat;
-  // A matching aggregate count (Q4H + 6/day) does not erase the code's
-  // elapsed spacing. Explicit events and clocks remain authoritative above.
-  const hours = isStandardTimingCoding(coding) && coding?.code
-    ? TIMING_CODE_HOURLY_PERIODS[coding.code.toUpperCase()] : undefined;
-  return hours && repeat.frequency && repeat.period && repeat.periodUnit &&
-      matchesDailyCodeCadence(24 / hours, repeat)
-    ? { ...repeat, frequency: 1, period: hours, periodUnit: DurationUnit.Hour } : repeat;
+  return repeat;
 }
 /** The known code supplies one concrete cadence inside an authored
  * repeat range. Only the execution copy is resolved; neither endpoint nor
@@ -8161,18 +8189,6 @@ function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
       resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
     const calendarEligibility = calendarOptions?.calendarEligibility;
     const results: T[] = [];
-    let checkedWindow: Date | undefined;
-    const opensWindow = (at: Date): boolean => {
-      if (checkedWindow === at) return true;
-      const sleepDay = overnight ? addLocalDays(at, 1, timeZone) : at;
-      const sleep = makeZonedDateFromDay(sleepDay, timeZone, sleepClock);
-      if (!sleep) return false;
-      if (sleep <= at) {
-        throw new Error("Cannot execute a waking-hours interval unless configured WAKE precedes HS");
-      }
-      checkedWindow = at;
-      return true;
-    };
     const openingClock = [openingEntry ?? { time: wakeClock, dayShift: 0 }];
     if (hasDistributedClockFrequency(repeat, openingClock, enforceDayFilter)) {
       return generateFrequencyPerPeriodSeries(
@@ -8185,22 +8201,28 @@ function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
           if (repeat.frequency! > periodDays)
             throw new MedicationQuantityCalculationError("timing-required",
               "This calendar frequency needs explicit intraday clocks within its authored window.");
-          return opensWindow(at) && (!calendarOptions?.eligibleFrom || at >= calendarOptions.eligibleFrom) &&
+          return !!calendarWindowEnd(at, sleepClock, overnight, timeZone) &&
+            (!calendarOptions?.eligibleFrom || at >= calendarOptions.eligibleFrom) &&
             (!calendarEligibility || calendarEligibility(at));
         }, emit
       );
     }
-    visitClockOccurrences(undefined, repeat, openingClock, calendarAnchor,
-      from, orderedAt, courseEnd, timeZone, limit, dayFilter, enforceDayFilter, calendarDays, at => {
-        // The visitor can omit quota state when every opportunity fits. Both
-        // admission paths still require the exact closing endpoint to exist.
-        if (!opensWindow(at)) return false;
+    // Keep the source weekday and period allowance even when a round
+    // lands after midnight. dayShift bounds the latest possible date,
+    // the window close. Only the opening carries the authored origin.
+    const count = weekdayRounds(repeat) ?? 1;
+    const slots: ClockEntry[] = Array.from({ length: count }, (_, index) => ({
+      time: wakeClock, dayShift: overnight ? 1 : 0, windowRound: { index, count, end: sleepClock },
+      origins: index === 0 ? openingEntry?.origins : undefined,
+    }));
+    visitClockOccurrences(undefined, repeat, slots, calendarAnchor,
+      from, orderedAt, courseEnd, timeZone, limit, dayFilter, enforceDayFilter, calendarDays, (at, origins) => {
         const iso = formatZonedIso(at, timeZone);
-        results.push(emit ? emit(iso, openingEntry) : iso as T);
+        results.push(emit ? emit(iso, origins ? openingEntry : undefined) : iso as T);
         return results.length >= limit;
-      }, calendarOptions?.eligibleFrom, calendarOptions?.clockOrigin,
-      at => opensWindow(at) && (!calendarEligibility || calendarEligibility(at)),
-      calendarOptions?.deferredCalendarAllowances, calendarOptions?.countedActualTimes, inferPast);
+      }, calendarOptions?.eligibleFrom, calendarOptions?.clockOrigin, calendarEligibility,
+      calendarOptions?.deferredCalendarAllowances, calendarOptions?.countedActualTimes, inferPast,
+      undefined, undefined, !!emit);
     return results;
   }
   const elapsedPeriod = calendarCadence ? undefined : elapsedPeriodMilliseconds(repeat);
@@ -9742,7 +9764,8 @@ function visitClockOccurrences(
         for (const entry of expanded) {
           const nominalDay = entry.elapsedOffsetMinutes !== undefined
             ? startOfLocalDay(new Date(at - entry.elapsedOffsetMinutes! * 60000), timeZone)
-            : entry.dayShift ? addLocalDays(actualDay, -entry.dayShift, timeZone) : actualDay;
+            : entry.dayShift && (!entry.windowRound || inferredLocalClock(actualDate, timeZone) < entry.time)
+              ? addLocalDays(actualDay, -entry.dayShift, timeZone) : actualDay;
           const sourceDay = getLocalDayNumber(nominalDay, timeZone);
           if (!matchesCalendarDay(nominalDay, dayFilter, enforceDayFilter, calendarDays, timeZone) ||
               (fullPeriodFrequency ? sourceDay < anchorNumber
