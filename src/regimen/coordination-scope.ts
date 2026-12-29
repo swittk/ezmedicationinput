@@ -2152,6 +2152,7 @@ function bindConditionTargets(
       const connectedTarget = explicitTarget || calendarTarget;
       if (connectedTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
       const selected: number[] = [];
+      let totals: CanonicalSigClause[] | undefined;
       let opportunities = 0, administrations = 0, consistentOpportunities = true, consistentAdministrations = true;
       let conjunctiveSiteTargets = true;
       let projectedOpportunities: Map<NonNullable<ParserState["eventAlternativeProjection"]>["source"],
@@ -2164,7 +2165,13 @@ function bindConditionTargets(
         }
         const clause = states[index].primaryClause;
         if (!clause.dose && !clause.method && !clause.schedule) continue;
-        if (!matchesConditionTarget(clause, member)) continue;
+        if (!matchesConditionTarget(clause, member)) {
+          const q = clause.clinicalQuantity;
+          if (member.dose && clause.dose && q?.dailyTotal && q.dividedDoseCount !== undefined && q.dividedDoseCount > 1 &&
+              matchesConditionTarget({ ...clause, dose: { ...q.numerator, unit: clause.dose.unit } }, member))
+            (totals ??= []).push(clause);
+          continue;
+        }
         const siteTargets = unexpandedAdministrationTargets(states[index].clauses);
         const administrationCount = siteTargets?.length ?? 1;
         if (member.quantifier === "both" && conjunctiveSiteTargets && !siteTargets &&
@@ -2230,6 +2237,15 @@ function bindConditionTargets(
       // A pair of clocks and a pair of conjunctive sites are alternative
       // antecedents of 'both', not a multiplied Cartesian administration count.
       if (!selected.length) {
+        // A warning naming a divided total does not select a single visit.
+        // Preserve the typed amount and cadence for review on its owner only.
+        if (totals) for (const clause of totals) {
+          if (clause.schedule) {
+            clause.provisionalSchedule = clause.schedule;
+            delete clause.schedule;
+          }
+          (clause.clinicalAdjuncts ??= {}).conditionTarget = { ...member, condition: predicate, allocationUnresolved: true };
+        }
         unresolved = true;
         continue;
       }

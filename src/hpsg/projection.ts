@@ -37,6 +37,37 @@ function hasGenericMealAnchor(positions: readonly EventTiming[] | undefined): bo
     position === EventTiming["Before Meal"] || position === EventTiming["After Meal"]) ?? false;
 }
 
+/** A civil-day appointment bounds its selected positions, unless the
+ * recipient already states an independent recurrence or course. */
+export function boundNextDayPositions(state: ParserState, schedule: HpsgScheduleFeature,
+  dividedCount?: number): boolean {
+  const eligible =
+    schedule.count === undefined && schedule.countMax === undefined &&
+    schedule.frequency === undefined && schedule.frequencyMax === undefined &&
+    schedule.period === undefined && schedule.periodMax === undefined && schedule.periodUnit === undefined &&
+    !schedule.timingCode && (!schedule.timingReference || schedule.timingReference === "previous") &&
+    !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length &&
+    !schedule.calendarEvents?.length && schedule.weekdayOrdinal === undefined &&
+    !schedule.cycleDayConstraint && !schedule.repeatCycle && !schedule.activityTiming?.length &&
+    schedule.duration === undefined && schedule.durationMax === undefined && schedule.durationUnit === undefined &&
+    !schedule.boundsEnd;
+  if (!eligible || state.asNeeded || state.primaryClause.clinicalAdjuncts?.courseEnd) return false;
+  state.duration = 1;
+  state.durationUnit = FhirPeriodUnit.Day;
+  const positions = schedule.when;
+  const alternatives = state.primaryClause.schedule?.eventAlternatives;
+  // Generic meals expand at execution, so a single anchor can mean several visits.
+  if (schedule.timingReference === "previous" ||
+      dividedCount === undefined && (hasGenericMealAnchor(positions) ||
+        alternatives?.some(alternative => hasGenericMealAnchor(alternative.when)))) return true;
+  state.count = dividedCount ?? Math.max(1, (positions?.length ?? 0) + (schedule.timeOfDay?.length ?? 0));
+  if (dividedCount === undefined && alternatives?.length)
+    state.primaryClause.schedule!.eventAlternatives = alternatives.map(alternative => ({
+      ...alternative, count: Math.max(1, alternative.when?.length ?? 0)
+    }));
+  return true;
+}
+
 export interface HpsgProjectionDeps {
   addDayOfWeekList: (state: ParserState, days: FhirDayOfWeek[]) => void;
   addWhen: (target: EventTiming[], whenCode: EventTiming) => void;
@@ -667,56 +698,13 @@ export function projectHpsgSignToState(
     applySchedule(state, schedule, deps);
   }
 
-  // HPSG composition already distinguishes clock qualifiers from independent events.
-  const positions = schedule?.when;
-
   const dividedCount = dose?.attachmentClass !== "procedure"
     ? dose?.clinicalQuantity?.dividedDoseCount : undefined;
 
-  // NEXT day/daypart locates the composed administration positions once.
-  // An independently stated cadence or course keeps its own recurrence; the onset supplies
-  // neither a daily repetition nor an invented event clock.
-  let nextDayCourseDuration = false;
-  if (schedule?.phaseStartReference === "treatment-day-start" &&
-      schedule.count === undefined && schedule.countMax === undefined &&
-      schedule.frequency === undefined && schedule.frequencyMax === undefined &&
-      schedule.period === undefined && schedule.periodMax === undefined && schedule.periodUnit === undefined &&
-      !schedule.timingCode && (!schedule.timingReference || schedule.timingReference === "previous") &&
-      !schedule.dayOfWeek?.length && !schedule.dayOfMonth?.length &&
-      !schedule.calendarEvents?.length && schedule.weekdayOrdinal === undefined &&
-      !schedule.cycleDayConstraint && !schedule.repeatCycle && !schedule.activityTiming?.length &&
-      schedule.duration === undefined && schedule.durationMax === undefined && schedule.durationUnit === undefined &&
-      !schedule.boundsEnd && !sign.synsem.cont.clinicalAdjunct?.courseEnd &&
-      !state.primaryClause.clinicalAdjuncts?.courseEnd &&
-      sign.evidence.some(item => item.rule === NEXT_DAY_SCHEDULE_RULE)) {
-    // A PRN onset locates eligibility; it does not prescribe one lifetime use.
-    if (!state.asNeeded) {
-      const alternatives = state.primaryClause.schedule?.eventAlternatives;
-      if (schedule.timingReference === "previous" ||
-          dividedCount === undefined && (hasGenericMealAnchor(positions) ||
-            alternatives?.some(alternative => hasGenericMealAnchor(alternative.when)))) {
-        // Anaphoric or generic meal positions are resolved after projection.
-        // NEXT owns one civil day; their cardinality is not the anchor-code count.
-        state.duration = 1;
-        state.durationUnit = FhirPeriodUnit.Day;
-        nextDayCourseDuration = true;
-      } else {
-        // Fixed positions still belong to that one civil day. Their finite
-        // cardinality does not turn NEXT into an open-ended starting date.
-        state.duration = 1;
-        state.durationUnit = FhirPeriodUnit.Day;
-        nextDayCourseDuration = true;
-        state.count = dividedCount ?? Math.max(1, (positions?.length ?? 0) + (schedule.timeOfDay?.length ?? 0));
-        if (dividedCount === undefined && alternatives?.length) {
-          // NEXT locates each selected option's own positions once. Its finite
-          // count is not the empty parent list's one-administration fallback.
-          state.primaryClause.schedule!.eventAlternatives = alternatives.map(alternative => ({
-            ...alternative, count: Math.max(1, alternative.when?.length ?? 0)
-          }));
-        }
-      }
-    }
-  }
+  const nextDayCourseDuration = schedule?.phaseStartReference === "treatment-day-start" &&
+    !sign.synsem.cont.clinicalAdjunct?.courseEnd &&
+    sign.evidence.some(item => item.rule === NEXT_DAY_SCHEDULE_RULE) &&
+    boundNextDayPositions(state, schedule, dividedCount);
 
   const clinicalDuration = dose?.attachmentClass !== "procedure"
     ? dose?.clinicalQuantity?.administrationDuration

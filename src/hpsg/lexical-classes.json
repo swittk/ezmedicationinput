@@ -1876,6 +1876,11 @@
     "—",
     "ถึง"
   ],
+  "provisionalTimingSequences": [
+    ["unconfirmed", "timing"],
+    ["at", "ยัง", "ไม่", "ยืนยัน", "กรุณา", "ตรวจ", "สอบ", "before", "use"],
+    ["at", "ยัง", "ไม่", "ยืนยัน"]
+  ],
   "eventOffsetMinimumLeadSequences": [
     [
       "at",
@@ -3059,6 +3064,7 @@
     "evening",
     "night"
   ],
+  "nextDayPostmodifiers": [["ถัด", "ไป"]],
   "nextDayStartLeads": [
     "from",
     "starting"

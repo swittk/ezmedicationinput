@@ -58,7 +58,7 @@ import {
   MEAL_TIMING_BY_RELATION,
   SLEEP_EVENT_ALIASES,
   NEXT_DAY_MODIFIERS,
-  NEXT_DAY_HEADS,
+  NEXT_DAY_HEADS, NEXT_DAY_POSTMODIFIERS,
   NEXT_DAY_PREPOSITIONS,
   NEXT_DAY_START_LEADS,
   WORKFLOW_NOUNS,
@@ -762,7 +762,18 @@ export function nextDayOnsetAt(tokens: readonly Token[], start: number, limit: n
   const article = tokens[cursor];
   if (article && EVENT_ARTICLE_TOKENS.has(article.canonical ?? article.lower)) cursor++;
   const modifier = tokens[cursor];
-  if (!modifier || !NEXT_DAY_MODIFIERS.has(modifier.canonical ?? modifier.lower)) return undefined;
+  if (!modifier) return undefined;
+  if (!NEXT_DAY_MODIFIERS.has(modifier.canonical ?? modifier.lower)) {
+    if (!NEXT_DAY_HEADS.has(modifier.canonical ?? modifier.lower)) return undefined;
+    for (const tail of NEXT_DAY_POSTMODIFIERS) {
+      if (cursor + tail.length < limit && tail.every((part, i) => {
+        const token = tokens[cursor + i + 1];
+        return token && (token.canonical ?? token.lower) === part;
+      }) && !hasRelativeTimeEndGovernor(tokens, start))
+        return { headIndex: cursor, tokenEnd: cursor + 1 + tail.length, explicitStart };
+    }
+    return undefined;
+  }
   const headIndex = cursor + 1;
   const head = headIndex < limit ? tokens[headIndex] : undefined;
   if (!head || !NEXT_DAY_HEADS.has(head.canonical ?? head.lower)) return undefined;

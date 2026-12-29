@@ -675,6 +675,7 @@ export function compactDurationParts(surface: string): {
     ? { value, unitSurface: match[3] }
     : undefined;
 }
+export const PROVISIONAL_TIMING_SEQUENCES = source.provisionalTimingSequences;
 export const EVENT_OFFSET_MINIMUM_LEAD_SEQUENCES =
   (source.eventOffsetMinimumLeadSequences ?? []).map((parts) => [...parts]);
 export const EVENT_OFFSET_MAXIMUM_LEAD_SEQUENCES =
@@ -792,6 +793,7 @@ export const CYCLE_COUNT_HEADS = setOf(source.cycleCountHeads);
 export const TREATMENT_PERIOD_START_LEADS = setOf(source.treatmentPeriodStartLeads);
 export const RELATIVE_TIME_END_LEADS = setOf(source.relativeTimeEndLeads);
 export const NEXT_DAY_MODIFIERS = setOf(source.nextDayModifiers);
+export const NEXT_DAY_POSTMODIFIERS = source.nextDayPostmodifiers;
 export const NEXT_DAY_HEADS = setOf(source.nextDayHeads);
 export const NEXT_DAY_PREPOSITIONS = setOf(source.nextDayPrepositions);
 export const NEXT_DAY_START_LEADS = setOf(source.nextDayStartLeads);

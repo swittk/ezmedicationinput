@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+import {
+  calculateTotalUnits, FhirPeriodUnit, formatSig, nextDueDoses, nextDueDosesDetailed,
+  parseSig, toFhirR5Dosages
+} from "../src";
+
+const query = {
+  from: "2027-01-04T23:00:00Z", orderedAt: "2027-01-04T23:00:00Z", timeZone: "UTC",
+  durationValue: 10, durationUnit: FhirPeriodUnit.Day, limit: 12, eventClock: { HS: "21:00" },
+  frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } }
+};
+
+function views(source: string) {
+  const p = parseSig(source);
+  return [p.meta.canonical.course!, ...[p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]
+    .map(wire => JSON.parse(JSON.stringify(wire)) as typeof wire)];
+}
+
+const divided = "Take 60 mg/day in 3 divided doses";
+const warning = ". Do not take 60 mg if dizzy";
+const appointments = "Take 1 tablet daily for 5 doses then take 2 tablets at 06:00 the next day and 3 tablets at 15:00";
+
+describe("divided daily totals and withholding instructions", () => {
+  it.each(["", " if needed", ". Take 1 tablet at bedtime"])("keeps the unresolved target on its own dose (%s)", extra => {
+    for (const dosage of views(divided + extra + warning)) {
+      const expected = extra.startsWith(".") ? Array(12).fill(["21:00", 1]) : [];
+      const visits = (value: typeof dosage, evaluateCondition?: () => boolean | undefined) =>
+        nextDueDosesDetailed(value, { ...query, evaluateCondition }).map(visit =>
+          [visit.time.slice(11, 16), visit.administration.amounts?.[0]?.quantity?.value]);
+      for (const decision of [true, false, undefined]) expect(visits(dosage, () => decision)).toEqual(expected);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(
+        expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      for (const locale of ["en", "th"] as const) {
+        const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+        expect(label).toContain("60");
+        expect(label).toContain("20");
+        const reread = parseSig(label, { locale }).meta.canonical.course!;
+        expect(visits(reread)).toEqual(expected);
+      }
+    }
+  });
+
+  it("distinguishes a per-visit warning from a different amount or an absent warning", () => {
+    for (const dosage of views(divided + ". Do not take 20 mg if dizzy")) {
+      expect(nextDueDoses(dosage, { ...query, evaluateCondition: () => false })).toEqual([]);
+      expect(nextDueDoses(dosage, { ...query, evaluateCondition: () => true })).toHaveLength(12);
+    }
+    for (const suffix of ["", ". Do not take 10 mg if dizzy"])
+      for (const dosage of views(divided + suffix))
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(600);
+  });
+});
+
+describe("next-day appointments after a finite course", () => {
+  it("bounds every coordinated position to the day after actual completion", () => {
+    for (const dosage of views(appointments)) {
+      expect(nextDueDosesDetailed(dosage, query).map(visit =>
+        [visit.time.slice(8, 16), visit.administration.amounts?.[0]?.quantity?.value])).toEqual([
+        ["05T08:00", 1], ["06T08:00", 1], ["07T08:00", 1], ["08T08:00", 1],
+        ["09T08:00", 1], ["10T06:00", 2], ["10T15:00", 3]
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(10);
+      for (const locale of ["en", "th"] as const) {
+        const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+        const fresh = parseSig(label, { locale });
+        expect(nextDueDoses(fresh, query)).toEqual(nextDueDoses(dosage, query));
+        expect(calculateTotalUnits({ ...query, dosage: fresh }).totalUnits).toBe(10);
+      }
+    }
+  });
+
+  it("preserves a separate recurring afternoon course", () => {
+    for (const dosage of views(appointments + " daily"))
+      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(22);
+  });
+});
+
+describe("clinic clock precedence", () => {
+  it("keeps the clinic's daily clock through normalized wording in both languages", () => {
+    for (const dosage of views("Take 1 tablet daily")) {
+      for (const locale of ["en", "th"] as const) {
+        const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+        const parsed = parseSig(label, { locale });
+        expect(nextDueDoses(parsed, query)).toEqual(nextDueDoses(dosage, query));
+        expect(nextDueDoses(parsed, query)[0]).toBe("2027-01-05T08:00:00+00:00");
+      }
+    }
+  });
+
+  it("keeps explicit clock positions and dayparts separate from a plain daily count", () => {
+    for (const dosage of views("Take 1 tablet at 16:00 daily"))
+      expect(nextDueDoses(dosage, query)[0]).toContain("T16:00:");
+    for (const code of ["AM", "PM"]) {
+      const timing = { code: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code }] },
+        repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } };
+      expect(nextDueDoses([{ timing, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] }],
+        { ...query, frequencyDefaults: { byFrequency: { "freq:1/d": ["11:00"] } } })[0])
+        .toContain(code === "AM" ? "T08:00:" : "T15:00:");
+    }
+  });
+
+  it("prefers configured codes, then specific and general frequency settings, then stock hours", () => {
+    for (const dosage of views("Take 1 tablet BID")) {
+      const byFrequency = { "freq:2/d": ["06:00", "18:00"] };
+      const specific = { ...byFrequency, "freq:2/per:1d": ["07:00", "19:00"] };
+      const first = (frequencyDefaults: NonNullable<Parameters<typeof nextDueDoses>[1]>["frequencyDefaults"]) =>
+        nextDueDoses(dosage, { ...query, frequencyDefaults })[0].slice(11, 16);
+      expect(first(undefined)).toBe("08:00");
+      expect(first({ byFrequency })).toBe("06:00");
+      expect(first({ byFrequency: specific })).toBe("07:00");
+      expect(first({ byFrequency: specific, byCode: { BID: ["10:00", "22:00"] } })).toBe("10:00");
+    }
+  });
+});

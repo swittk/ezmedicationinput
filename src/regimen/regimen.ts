@@ -2,10 +2,10 @@ import { isPreviousPhaseAnchor } from "../canonical/course";
 import { choiceAnchorCount } from "../timing-summary";
 import { normalizeClock } from "../execution/calendar";
 import { eventAlternativeScheduleProjections, remainingDosePositions, sharePartitionedAdministrationAllowance } from "./coordination-scope";
-import { DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
+import { NEXT_DAY_SCHEDULE_RULE, DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
 import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay, localTerminalPostAdministrationAction, hasContinuingRelativePhase } from "./grammar";
 import { applyAdministrationDurationSemantics } from "../hpsg/defaults";
-import { hasRecurringSchedule as hasIndependentRecurrence, selectedAdministrationTargetIndex } from "../hpsg/projection";
+import { boundNextDayPositions, hasRecurringSchedule as hasIndependentRecurrence, selectedAdministrationTargetIndex } from "../hpsg/projection";
 import { EventTiming as SequenceEventTiming, FhirPeriodUnit } from '../types';
 import { equalStructuredValues, cloneStructuredValue } from '../stable-structure';
 import type { BoundaryPlan, BoundaryRelation } from '../hpsg/signature';
@@ -616,7 +616,7 @@ function inheritSequentialPhases(
     // Only one typed terminal action can supply a shared pause. Conflicting
     // pauses remain counseling instead of becoming an executable guess.
     if (terminalPauses !== 1) phasePauseDays = 0;
-    let nextDayRelation = false;
+    let nextDayRelation = false, finiteNextDay = false;
     let contextualNextDay = false;
     let localNextDay = false;
     let datedNextDay: string | undefined;
@@ -682,6 +682,9 @@ function inheritSequentialPhases(
         continue;
       }
       nextDayRelation = true;
+      if (schedule.duration === 1 && schedule.durationUnit === FhirPeriodUnit.Day &&
+          schedule.evidence.some(item => item.rule === NEXT_DAY_SCHEDULE_RULE) &&
+          !schedule.evidence.some(item => (item.scheduleFields?.indexOf("duration") ?? -1) >= 0)) finiteNextDay = true;
       if (singleClockPredecessor !== undefined) {
         const predecessor = states[singleClockPredecessor].primaryClause;
         predecessor.schedule!.count = 1;
@@ -739,6 +742,9 @@ function inheritSequentialPhases(
         if (states[member]?.relativePhaseStart || schedule?.phaseStartReference || schedule?.treatmentStartOffsetDays !== undefined ||
             schedule?.boundsStart || schedule?.calendarEvents?.length) continue;
         clause.schedule ??= {};
+        if (finiteNextDay && schedule && !schedule.sharedCount && !schedule.openEndedStart &&
+            (schedule.timeOfDay?.length || schedule.when?.length || schedule.eventAlternatives?.length))
+          boundNextDayPositions(states[member], schedule, clause.clinicalQuantity?.dividedDoseCount);
         if (datedNextDay) clause.schedule.boundsStart = datedNextDay;
         else {
           clause.schedule.phaseStartReference = contextualNextDay ? 'previous-phase-next-day' : "treatment-day-start";

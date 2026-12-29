@@ -190,6 +190,8 @@ export interface CourseLanguage {
   readonly sharedSelectionFor?: string;
   readonly amountRoleNames?: Readonly<Record<"ordered" | "calculated", string>>;
   readonly stageSeparator: string;
+  /** Inline transition for appointments confined to the next civil day. */
+  readonly nextDayTransition?: string;
   /** Contextual sequence wording; authored/custom text is never inflected. */
   sequentialPhase?(text: string, style: "short" | "long", generatedPrimary: boolean): string;
   readonly doseLabel: string;

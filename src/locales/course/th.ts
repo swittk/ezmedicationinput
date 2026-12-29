@@ -59,6 +59,7 @@ export const THAI_COURSE: CourseLanguage = {
   exceptDates: "ยกเว้นวันที่",
   exceptWeekdays: "ยกเว้น",
   choicePrefix: "เลือกอย่างใดอย่างหนึ่ง: ",
+  nextDayTransition: " จากนั้นวันถัดไป ",
   stageSeparator: " จากนั้น ",
   sequentialPhase(text, style) {
     return style === "long" && this.stageSeparator === " จากนั้น "

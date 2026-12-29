@@ -1978,7 +1978,7 @@ function formatStageScope(
     ? oneOrCourse.stages[index - 1] : undefined;
   const inheritedStart = previous && !previous.countUnresolved && (previous.count === undefined || previous.count === 1)
     ? treatmentStepOffsetQuantity(previous.end) : undefined;
-  if (step.start || displayEnd || index > 0 && !contextualSequence) {
+  if (!contextualSequence && (step.start || displayEnd || index > 0)) {
     const reversedWindow = startAnchor === endAnchor &&
       startDays !== undefined && endDays !== undefined && endDays <= startDays;
     if (
@@ -2650,11 +2650,25 @@ function formatCourseStages(
     !groups.size
     ? [] as Array<NonNullable<ReturnType<typeof sharedInstructionDisplayView>>> : undefined;
   const { windows, activeWindows, hasTimedStages, gapAnchor, mixedGapOrigins } = previewCourseWindows(oneOrCourse, groups);
+  // Keep a finite appointment sequence in one sentence. An open "from ...
+  // onward" heading loses both the preceding count and the day boundary
+  // when a generated label is read as a new instruction.
+  const nextDayTransition = hasTimedStages && options?.realizationMode === "normalized" &&
+    style === "long" && words.nextDayTransition && oneOrCourse.stages.every((stage, index) =>
+      !stage.end && !stage.count && !stage.countUnresolved && stage.administrations.length > 0 &&
+      (index === 0 ? !stage.start : stage.start?.anchor === "previous-phase-next-day" &&
+        !stage.start.displacement && !stage.start.displacementRange && !stage.start.description && !stage.start.contextCode &&
+        stage.administrations.every(member => {
+          const repeat = member.schedule?.recurrence;
+          return !hasMemberPhaseBoundary(member) && !member.delayMinutes &&
+            repeat?.clocks?.length && repeat.count === repeat.clocks.length &&
+            !repeat.courseLengthRange && exactCourseDays(repeat.courseLength) === 1;
+        }))) ? words.nextDayTransition : undefined;
   // In an ordinary sequence the transition already states phase order.
   // Standalone policies and explicit windows retain their complete headings.
   const contextualSequence = Boolean(words.sequentialPhase && !customFormatter &&
     options?.separator === undefined && oneOrCourse.stages.length > 1 &&
-    !hasTimedStages && !groups.size && !oneOrCourse.cycleInterval &&
+    (!hasTimedStages || nextDayTransition) && !groups.size && !oneOrCourse.cycleInterval &&
     oneOrCourse.cycleCount === undefined && !oneOrCourse.cycleCountUnresolved);
   for (let index = 0; index < oneOrCourse.stages.length; index++) {
     const step = oneOrCourse.stages[index];
@@ -2818,7 +2832,7 @@ function formatCourseStages(
       },
       groups.size ? member => member.choice : undefined,
       words,
-      options?.separator,
+      contextualSequence && nextDayTransition ? words.allSeparator : options?.separator,
       labels,
       sharedGroups && !(localGroups ?? sharedGroups).size ? undefined : member => {
         const shared = (member.schedule ?? member.provisionalSchedule)?.recurrence?.sharedCount;
@@ -2831,7 +2845,7 @@ function formatCourseStages(
       rendered = localAllowance.sharedPreambles.join(" ") + " " + rendered;
     const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment,
       cycleStart, customFormatter, contextualSequence);
-    if (scoped) stages.push(contextualSequence && stages.length
+    if (scoped) stages.push(contextualSequence && !nextDayTransition && stages.length
       ? words.sequentialPhase!(scoped, style, generatedPrimary) : scoped);
   }
   const pauseText = (pause: { start: number; end: number }, anchor: CanonicalBoundary["anchor"] | undefined): string =>
@@ -2861,7 +2875,8 @@ function formatCourseStages(
   if (repetition) stages.push(repetition);
   const heading = choiceCount && options?.separator === undefined
     ? stages.splice(0, choiceCount).join(" ") : "";
-  const directions = stages.join(contextualSequence ? "" : options?.separator ??
+  const directions = contextualSequence && nextDayTransition ? joinGeneratedClauses(stages, nextDayTransition)
+    : stages.join(contextualSequence ? "" : options?.separator ??
     (hasTimedStages || oneOrCourse.cycleInterval || oneOrCourse.cycleCount !== undefined || oneOrCourse.cycleCountUnresolved
       ? " " : words.stageSeparator));
   const body = heading ? heading + (directions ? " " + directions : "") : directions;
