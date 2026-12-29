@@ -408,6 +408,7 @@ export const OPEN_ENDED_COURSE_END_LEADS = setOf(source.openEndedCourseEndLeads)
 /** Nominal quantifiers and event membership for typed medication-dose references. */
 export const DOSE_TARGET_NOMINAL_MODIFIERS = setOf(source.doseTargetNominalModifiers);
 export const DOSE_TARGET_SLOT_HEADS = setOf(source.doseTargetSlotHeads);
+export const NEGATIVE_DOSE_PAIR_DETERMINERS = setOf(source.negativeDosePairDeterminers);
 export const DOSE_TARGET_QUANTIFIERS = new Map<string, "all" | "both">(
   Object.keys(source.doseTargetQuantifiers).map(key => [key,
     (source.doseTargetQuantifiers as Record<string, "all" | "both">)[key]])

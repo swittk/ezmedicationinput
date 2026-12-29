@@ -1347,11 +1347,13 @@ function relationPathsTo(
   return paths;
 }
 
-/** Both the readable instruction and its executable guard stop at a phase
- * boundary or an independent treatment. Same-day ordered doses have already
- * been classified as coordination by the boundary grammar. */
-function withinDoseGroup(path: BoundaryRelation[] | undefined): boolean {
-  return !!path && path.every(edge => edge.kind === 'coordination' || edge.kind === 'alternative');
+/** A general hold follows a coordinated dose group. An explicit pair
+ * prefers that group when present. Otherwise the two doses can be stated
+ * separately, even in sequence. Binding still checks exact cardinality. */
+function withinDoseGroup(path: BoundaryRelation[] | undefined, paired: boolean): boolean {
+  if (!path) return false;
+  if (paired && path[path.length - 1]?.kind !== 'coordination') return true;
+  return path.every(edge => edge.kind === 'coordination' || edge.kind === 'alternative');
 }
 
 /** A partial reference, bounded advice or an explicit fallback stays with the
@@ -1391,11 +1393,12 @@ function composeMedicationCondition(
   else delete clinical.calendarDayCondition;
 }
 
+/** A bare pair constrains the size of the group without naming a dose. */
 function hasExplicitConditionTarget(
   target: NonNullable<NonNullable<CanonicalSigClause["clinicalAdjuncts"]>["conditionTarget"]>
 ): boolean {
   return Boolean(target.dose || target.site || target.when?.length || target.timeOfDay?.length ||
-    target.clockRanges?.length || target.quantifier || target.members?.some(hasExplicitConditionTarget));
+    target.clockRanges?.length || target.quantifier === "all" || target.members?.some(hasExplicitConditionTarget));
 }
 
 /** An unqualified nominal amount names the standing dose without replacing
@@ -1490,7 +1493,7 @@ export function scopeTrailingSharedNegativeInstructions(
   for (let recipientIndex = 0; recipientIndex < donorIndex; recipientIndex += 1) {
     const recipientPlanIndex = planSegmentIndex(plan, segments[recipientIndex]);
     const path = recipientPlanIndex === undefined ? undefined : paths.get(recipientPlanIndex);
-    const advice = localHold || !withinDoseGroup(path) ? otherAdvice : shared;
+    const advice = localHold || !withinDoseGroup(path, target?.quantifier === "both") ? otherAdvice : shared;
     if (!advice.length) continue;
     const recipient = states[recipientIndex];
     const targetClause = recipient.primaryClause;
@@ -2192,7 +2195,7 @@ function bindConditionTargets(
           const source = planSegmentIndex(plan, segments[index]);
           const path = source === undefined ? undefined : paths?.get(source);
           if (groupHold) {
-            if (!withinDoseGroup(path) || !sameRoute(clause.route, donor.primaryClause.route) ||
+            if (!withinDoseGroup(path, member.quantifier === "both") || !sameRoute(clause.route, donor.primaryClause.route) ||
                 !compatibleMethod(clause.method, donor.primaryClause.method)) continue;
           } else if (!conditionTargetAcceptsPath(member, path)) continue;
         }
