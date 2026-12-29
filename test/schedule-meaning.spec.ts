@@ -139,3 +139,58 @@ describe("clinic clock precedence", () => {
     }
   });
 });
+
+describe("general withholding instructions", () => {
+  const group = "Take 2 tablets at 06:00 and 3 tablets at 15:00";
+  const hold = ". Do not take if dizzy";
+  const positions = (source: string) => parseSig(source).meta.canonical.course!.stages
+    .flatMap(stage => stage.administrations.map(dose => dose.predicate?.kind));
+
+  it.each([
+    group + hold,
+    group + ", hold if SBP < 90",
+    group + ". If dizzy, hold the dose.",
+    "กิน 2 เม็ด เวลา 06:00 และ 3 เม็ด เวลา 15:00 ห้ามรับประทานถ้าเวียนศีรษะ"
+  ])("applies a general hold to each coordinated dose in %s", source => {
+    for (const dosage of views(source)) {
+      for (const allowed of [false, undefined, true]) {
+        const options = { ...query, durationValue: 2, limit: 4, evaluateCondition: () => allowed };
+        expect(nextDueDosesDetailed(dosage, options).map(visit =>
+          [visit.time.slice(8, 16), visit.administration.amounts?.[0]?.quantity?.value])).toEqual(allowed ? [
+          ["05T06:00", 2], ["05T15:00", 3], ["06T06:00", 2], ["06T15:00", 3]
+        ] : []);
+        expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(allowed ? 10 : 0);
+      }
+    }
+  });
+
+  it.each([". Do not take if dizzy", "; do not take if dizzy"])(
+    "keeps the earlier five doses outside the next-day hold (%s)", warning => {
+      for (const dosage of views(appointments + warning)) {
+        const labels = (["en", "th"] as const).map(locale =>
+          parseSig(formatSig(dosage, "long", { locale, realizationMode: "normalized" }), { locale }));
+        for (const value of [dosage, ...labels]) for (const allowed of [false, undefined, true]) {
+          const options = { ...query, evaluateCondition: () => allowed };
+          const times = nextDueDoses(value, options).map(time => time.slice(8, 16));
+          expect(times).toEqual(["05T08:00", "06T08:00", "07T08:00", "08T08:00", "09T08:00",
+            ...(allowed ? ["10T06:00", "10T15:00"] : [])]);
+          expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed ? 10 : 5);
+        }
+      }
+    }
+  );
+
+  it("covers the whole group and either choice without promoting local or incomplete targets", () => {
+    expect(positions("Take 1 tablet at 06:00, 2 tablets at 12:00 and 3 tablets at 15:00" + hold))
+      .toEqual(["not", "not", "not"]);
+    expect(positions("Take 2 tablets at 06:00 or 3 tablets at 15:00" + hold)).toEqual(["not", "not"]);
+    expect(positions(group + ". Do not take the morning dose if dizzy")).toEqual(["not", undefined]);
+    expect(positions(group + ". Do not take 3 tablets if dizzy")).toEqual([undefined, "not"]);
+    expect(positions(group + " unless dizzy")).toEqual([undefined, "not"]);
+    expect(positions(group + ". Skip the next dose if dizzy")).toEqual([undefined, "not"]);
+    expect(positions(group + ". Do not take for two days if dizzy")).toEqual([undefined, undefined]);
+    expect(positions("Take 1 tablet daily. Take 2 tablets at bedtime" + hold)).toEqual([undefined, "not"]);
+    expect(positions("Take 1 tablet at 08:00 and apply 2 drops to the left eye at 18:00. Hold if dizzy"))
+      .toEqual([undefined, "not"]);
+  });
+});

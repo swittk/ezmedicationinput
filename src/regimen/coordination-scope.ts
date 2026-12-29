@@ -1347,6 +1347,13 @@ function relationPathsTo(
   return paths;
 }
 
+/** Both the readable instruction and its executable guard stop at a phase
+ * boundary or an independent treatment. Same-day ordered doses have already
+ * been classified as coordination by the boundary grammar. */
+function withinDoseGroup(path: BoundaryRelation[] | undefined): boolean {
+  return !!path && path.every(edge => edge.kind === 'coordination' || edge.kind === 'alternative');
+}
+
 /** A time-only reference is local to its dose track. Explicit anatomical,
  * dose or collective targets can still select their named administrations. */
 function conditionTargetAcceptsPath(
@@ -1467,6 +1474,7 @@ export function scopeTrailingSharedNegativeInstructions(
   for (let recipientIndex = 0; recipientIndex < donorIndex; recipientIndex += 1) {
     const recipientPlanIndex = planSegmentIndex(plan, segments[recipientIndex]);
     const path = recipientPlanIndex === undefined ? undefined : paths.get(recipientPlanIndex);
+    if (target?.sourceActionRanges?.length && !selectedTarget && !withinDoseGroup(path)) continue;
     const recipient = states[recipientIndex];
     const targetClause = recipient.primaryClause;
     const selected = grammaticalTrailingInstructionScope({
@@ -1517,7 +1525,9 @@ export function scopeTrailingSharedNegativeInstructions(
     const graphDonorOffset = segments[donorIndex].start - graphOrigin;
     inheritInstructionRelations(targetClause, donorClause.instructionGraph!, inherited,
       donorOffset, source.slice(graphOrigin), graphDonorOffset);
-    if (sharedGuard?.condition) {
+    // bindConditionTargets owns action predicates, including unqualified
+    // holds. Composing them here too would duplicate an existing conjunction.
+    if (sharedGuard?.condition && !target) {
       const clinical = targetClause.clinicalAdjuncts ?? (targetClause.clinicalAdjuncts = {});
       composeMedicationCondition(clinical, sharedGuard.condition!, Boolean(sharedGuard.calendarDayCondition &&
         equalStructuredValues(sharedGuard.calendarDayCondition, sharedGuard.condition)));
@@ -2146,10 +2156,12 @@ function bindConditionTargets(
     let unresolved = false;
     for (const member of targets) {
       const explicitTarget = hasExplicitConditionTarget(member);
-      // A proven whole-medication calendar exclusion reaches the connected
-      // regimen through the same target paths. Earlier independent tracks
-      // still fail conditionTargetAcceptsPath for an unqualified target.
-      const connectedTarget = explicitTarget || calendarTarget;
+      // A withholding action with no nominal selector modifies its coordinated
+      // dosage group. A bare local condition has no such action. Keep partial
+      // references, bounded advice and an explicit fallback on their owner.
+      const groupHold = !explicitTarget && !calendarTarget && !!member.sourceActionRanges?.length &&
+        !member.hasUnconsumedSource && !member.durationBounded && !target.condition;
+      const connectedTarget = explicitTarget || calendarTarget || groupHold;
       if (connectedTarget && !paths && terminal !== undefined) paths = relationPathsTo(plan, terminal);
       const selected: number[] = [];
       let totals: CanonicalSigClause[] | undefined;
@@ -2159,11 +2171,15 @@ function bindConditionTargets(
         Map<number | undefined, { opportunities: number; administrations: number }>> | undefined;
       for (let index = 0; index <= donorIndex; index += 1) {
         if (!connectedTarget && index !== donorIndex) continue;
+        const clause = states[index].primaryClause;
         if (index !== donorIndex) {
           const source = planSegmentIndex(plan, segments[index]);
-          if (source === undefined || !conditionTargetAcceptsPath(member, paths?.get(source))) continue;
+          const path = source === undefined ? undefined : paths?.get(source);
+          if (groupHold) {
+            if (!withinDoseGroup(path) || !sameRoute(clause.route, donor.primaryClause.route) ||
+                !compatibleMethod(clause.method, donor.primaryClause.method)) continue;
+          } else if (!conditionTargetAcceptsPath(member, path)) continue;
         }
-        const clause = states[index].primaryClause;
         if (!clause.dose && !clause.method && !clause.schedule) continue;
         if (!matchesConditionTarget(clause, member)) {
           const q = clause.clinicalQuantity;
