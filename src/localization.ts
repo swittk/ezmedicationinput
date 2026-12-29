@@ -193,7 +193,7 @@ export interface CourseLanguage {
   /** Inline transition for appointments confined to the next civil day. */
   readonly nextDaySequence?: {
     transition: string;
-    /** Keep separate administrations outside the preceding condition. */
+    /** Keep separate administrations outside the preceding condition or advice. */
     memberSeparator?: string;
   };
   /** Contextual sequence wording; authored/custom text is never inflected. */
