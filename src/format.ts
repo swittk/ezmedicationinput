@@ -224,7 +224,7 @@ type FrequencyDisplayMode =
   | "daily" | "daily-count" | "daily-range" | "daily-maximum"
   | "period" | "period-maximum" | "alternate-days" | "treatment-day-count"
   | "calendar-count" | "calendar-range" | "calendar-maximum"
-  | "code" | "code-period" | "count" | "count-bounds";
+  | "calendar-daily" | "code" | "code-period" | "count" | "count-bounds";
 
 interface FrequencyDisplay {
   mode: FrequencyDisplayMode;
@@ -328,6 +328,14 @@ export function frequencyDisplay(
   let rangeEnd: number | undefined;
   let codePeriod: FrequencyDisplay["codePeriod"];
 
+  // A clinic may assign different clocks to a shorthand and a numeric
+  // frequency. Keep that identity on an otherwise untimed weekday list.
+  if (schedule?.dayOfWeek?.length && !schedule.timeOfDay?.length && !schedule.when?.length &&
+      frequency === 1 && (frequencyMax ?? 1) === 1 && period === 1 && !rangedPeriod &&
+      periodUnit === FhirPeriodUnit.Day && !schedule.frequencyWithinDay) {
+    if (!timingCode || timingCode.toUpperCase() === "QD")
+      return { mode: "calendar-daily", countPrefix: "none", timingCode: timingCode?.toUpperCase() };
+  }
   // Treatment-day wording has the same exact civil-day scope as execution.
   // Other supplied bounds and units retain their ordinary display meaning.
   if (schedule?.frequencyWithinDay && isExactTreatmentDayCadence(schedule)) {

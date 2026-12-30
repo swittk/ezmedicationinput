@@ -9,6 +9,31 @@ import { getMedicationInstructionConcept } from "./instruction-concept-terminolo
 import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA, positionQualifiesClock } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
+/** An exact dose with a position selector can be checked at each visit.
+ * A partial target or a shared amount still needs an allocation decision. */
+export function measuredPositionDose(target: CanonicalAdministration["conditionTarget"]) {
+  const dose = target?.dose;
+  if (!target || !dose?.unit || dose.value === undefined || dose.range || dose.defaulted ||
+      dose.allocation || dose.comparator || target.site || target.members || target.quantifier ||
+      target.durationBounded || target.hasUnconsumedSource || target.incompleteClockWindow ||
+      target.clockRanges || target.offsetUnresolved || target.offsetMinExclusive || target.offsetMaxExclusive ||
+      !(target.clockLimit || target.timeOfDay?.length || target.when?.length)) return;
+  return dose;
+}
+
+/** A daypart can name a single written slot but cannot break a tie
+ * between distinct clocks on the same morning or evening. */
+export function ambiguousDaypart(anchor: EventTiming, clocks: readonly string[]): boolean {
+  let first: string | undefined;
+  for (const clock of clocks) {
+    if (!positionQualifiesClock(anchor, clock)) continue;
+    const normalized = normalizeClock(clock);
+    if (first && normalized !== first) return true;
+    first = normalized;
+  }
+  return false;
+}
+
 type DailyEventClock = (anchor: EventTiming) => string | undefined;
 
 function civilClockPosition(time: string): number {

@@ -6,6 +6,7 @@ import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMa
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import {
+  DOSAGE_CONDITION_R5_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, DOSAGE_EXCLUDED_DATES_R5_URL,
   setDosageCondition, setDosageExcludedDates, setDosageExcludedWeekdays, attachQualifiedR5Details,
   getDosageCondition, getDosageCalendarDayCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
   retainField, readRetainedField, DOSAGE_RECONCILIATION_SOURCE_URL, withTimingCountMinimum, withTimingDurationMinimum, withTimingPeriodMinimum
@@ -44,7 +45,7 @@ import { formatCanonicalClause } from "./format";
 import {
   getQuantityComparator, simpleQuantityForR5, quantityPrimitiveForR5, quantityForR5, quantityFromR5
 } from "./fhir-quantity-operator";
-import { buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import { clockTargetExtension, readClockTarget, buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom, normalizedPrnReasonText } from "./prn";
@@ -103,7 +104,7 @@ import {
 import { objectValues } from "./utils/object";
 import { arrayIncludes } from "./utils/array";
 import { equalStructuredValues } from "./stable-structure";
-import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
+import { measuredPositionDose, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
 /** Known modifier: normal Timing fields retain recognized facts, but eligibility is unresolved. */
 export const PROVISIONAL_TIMING_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing";
@@ -348,9 +349,26 @@ export const CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL =
 export function buildConditionAllocationUnresolvedExtension(
   target?: CanonicalClinicalAdjuncts["conditionTarget"]
 ): FhirExtension {
-  if (!target?.site && !target?.condition)
-    return { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, valueBoolean: true };
+  const flag = { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, valueBoolean: true };
+  if (!target) return flag;
   const children: FhirExtension[] = [{ url: "allocationUnresolved", valueBoolean: true }];
+  // The selector belongs to the warning, never to the parent's Timing.
+  const dose = measuredPositionDose(target);
+  if (dose?.value !== undefined) {
+    children.push({ url: "targetDose", valueQuantity: buildFhirDoseQuantity(dose.value, dose.unit, undefined, dose.unitIdentity) });
+    if (target.clockLimit) children.push(clockTargetExtension(target.clockLimit));
+    for (const event of target.when ?? []) children.push({ url: "targetEvent", valueCode: event });
+    for (const clock of target.timeOfDay ?? []) children.push({ url: "targetClock", valueTime: clock });
+    for (const key of ["offset", "offsetMin", "offsetMax"] as const) {
+      const item = activityTimingOffsetChild(key, target[key]);
+      if (item) children.push(item);
+    }
+    const scoped: FhirDosage = {};
+    if (target.excludedWeekdays?.length) setDosageExcludedWeekdays(scoped, target.excludedWeekdays);
+    if (target.excludedDates?.length) setDosageExcludedDates(scoped, target.excludedDates);
+    if (scoped.extension) children.push(...scoped.extension);
+  } else if (target.clockLimit || target.incompleteClockWindow)
+    children.push({ url: "incompleteClockWindow", valueBoolean: true });
   if (target.site) {
     const clause = createEmptyCanonicalClause("");
     clause.site = target.site;
@@ -362,7 +380,15 @@ export function buildConditionAllocationUnresolvedExtension(
     setDosageCondition(scoped, target.condition);
     children.push(...(scoped.modifierExtension ?? []));
   }
-  return { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, extension: children };
+  if (children.length === 1) return flag;
+  // The versioned clock envelope prevents older readers from applying
+  // only the unqualified dose or condition when they cannot read the time.
+  if (dose && (target.clockLimit || target.timeOfDay?.length && target.excludedWeekdays?.length && !target.when?.length))
+    return { url: flag.url, extension: [children[0], { url: "incompleteClockWindow", valueBoolean: true },
+      { url: "clockRestriction", extension: [
+        { url: "version", valueCode: "1" }, { url: "target", extension: children.slice(1) }
+      ] }] };
+  return { url: flag.url, extension: children };
 }
 
 export function conditionAllocationTargetFromExtension(
@@ -372,10 +398,45 @@ export function conditionAllocationTargetFromExtension(
       !(marker.valueBoolean === true || marker.extension?.some(child =>
         child.url === "allocationUnresolved" && child.valueBoolean === true))) return undefined;
   const target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]> = { allocationUnresolved: true };
+  if (!marker.extension) return target;
+  const restriction = marker.extension.find(field => field.url === "clockRestriction");
+  if (restriction) {
+    const nested = restriction.extension?.find(field => field.url === "target");
+    if (!nested || extensionChild(restriction, "version")?.valueCode !== "1")
+      return { ...target, incompleteClockWindow: true };
+    marker = nested;
+  }
+  for (const field of marker.extension ?? []) {
+    if (field.url === "targetDose" && field.valueQuantity && !target.dose) {
+      const q = field.valueQuantity;
+      target.dose = { value: q.value, unit: q.unit, unitIdentity: getDoseQuantityUnit(q),
+        comparator: getQuantityComparator(q) };
+    } else if (field.url === "targetClock" && field.valueTime) {
+      (target.timeOfDay ??= []).push(field.valueTime);
+    } else if (field.url === "targetEvent" && field.valueCode &&
+        objectValues(EventTiming).indexOf(field.valueCode as EventTiming) >= 0) {
+      (target.when ??= []).push(field.valueCode as EventTiming);
+    } else if (field.url === "targetClockLimit" && !target.clockLimit) {
+      target.clockLimit = readClockTarget(field);
+      if (!target.clockLimit) target.incompleteClockWindow = true;
+    } else if (field.url === "offset" || field.url === "offsetMin" || field.url === "offsetMax") {
+      const minutes = activityTimingQuantityMinutes(field);
+      if (minutes !== undefined) target[field.url] = minutes;
+      else target.incompleteClockWindow = true;
+    } else if (field.url !== "allocationUnresolved" && field.url !== "targetSite" &&
+        field.url !== DOSAGE_CONDITION_R5_URL && field.url !== DOSAGE_EXCLUDED_WEEKDAYS_R5_URL &&
+        field.url !== DOSAGE_EXCLUDED_DATES_R5_URL) target.incompleteClockWindow = true;
+  }
+  const days = getDosageExcludedWeekdays({ extension: marker.extension });
+  if (days.length) target.excludedWeekdays = days;
+  const dates = getDosageExcludedDates({ extension: marker.extension });
+  if (dates.length) target.excludedDates = dates;
   const site = marker.extension?.find(child => child.url === "targetSite")?.valueCodeableConcept;
   if (site) target.site = deserializeCanonicalContext({ site }).site;
   const condition = getDosageCondition({ modifierExtension: marker.extension });
   if (condition) target.condition = condition;
+  else if (marker.extension?.some(field => field.url === DOSAGE_CONDITION_R5_URL))
+    target.incompleteClockWindow = true;
   return target;
 }
 

@@ -525,7 +525,7 @@ function replacementExtensions(
 }
 
 const CONDITION_FIELDS={
-  measurement:new Set(["kind","name","operation","value","unit","text"]),
+  measurement:new Set(["kind","name","operation","value","unit","text","registeredMeasurement"]),
   state:new Set(["kind","name","text","expected","finding","wording"]),
   text:new Set(["kind","text"]),
   not:new Set(["kind","condition"]),
@@ -542,6 +542,7 @@ function isMedicationCondition(value: unknown, depth = 0): value is MedicationCo
   switch (candidate.kind) {
     case "measurement":
       return hasOnlyKeys(candidate, CONDITION_FIELDS.measurement) &&
+        (candidate.registeredMeasurement === undefined || candidate.registeredMeasurement === true) &&
         typeof candidate.name === "string" && candidate.name.length > 0 &&
         (candidate.operation==="gt"||candidate.operation==="ge"||candidate.operation==="lt"||
           candidate.operation==="le"||candidate.operation==="eq"||candidate.operation==="ne") &&
@@ -2802,6 +2803,7 @@ const PREDICATE: Record<string, BridgeField> = {
   kind: { value: "valueCode" }, name: { value: "valueString" },
   operation: { value: "valueCode" }, value: { value: "valueDecimal" },
   unit: { value: "valueString" }, text: { value: "valueString" },
+  registeredMeasurement: { value: "valueBoolean" },
   expected: { value: "valueBoolean" }, finding: { value: "valueCoding" },
   wording: { instructionCondition: true }
 };

@@ -672,7 +672,7 @@ export interface EzDoseAndRate extends FhirDoseAndRate {
  * Free-text predicates remain representable but need a caller evaluator.
  */
 export type MedicationCondition =
-  | { kind: "measurement"; name: string; operation: "gt" | "ge" | "lt" | "le" | "eq" | "ne"; value: number; unit?: string; text: string }
+  | { kind: "measurement"; name: string; registeredMeasurement?: true; operation: "gt" | "ge" | "lt" | "le" | "eq" | "ne"; value: number; unit?: string; text: string }
   | { kind: "state"; name: string; text: string; expected: boolean;
       finding?: { system: string; code: string; version?: string; display?: string };
       /** Selected wording of this complete state; the observation key stays unchanged. */
@@ -2408,6 +2408,9 @@ export interface CanonicalClinicalAdjuncts {
     /** Parse-only selected event quantity whose comparator or unit has no
      * executable offset target. The complete quantity remains on the action. */
     offsetUnresolved?: true;
+    /** A measured clock refers to one existing position, never a new occurrence. */
+    clockLimit?: AdviceClockLimit;
+    incompleteClockWindow?: true;
     /** Explicit existing clock slots selected by the nominal dose object. */
     timeOfDay?: string[];
     /** Lexical daypart membership over already stated clocks; creates no times. */

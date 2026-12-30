@@ -91,13 +91,13 @@ import type {
   TotalUnitsResult,
 } from "../types";
 import { arrayIncludes } from "../utils/array";
-import { convertValue, convertQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
+import { convertValue, convertQuantityValue, sameConvertedQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
 import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../hpsg/lexical-classes";
 import { getDoseQuantityUnit } from "../maps";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
-  measuredClockShiftSeconds,
+  measuredClockShiftSeconds, measuredPositionDose, ambiguousDaypart,
   TIMING_CODE_DAILY_FREQUENCIES,
   TIMING_CODE_HOURLY_PERIODS,
   FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
@@ -6516,10 +6516,10 @@ function chronologicalRepeatedEvents(
         (!event.member.asNeeded && !(event.quota.shared ?? event.quota).hasActualHistory);
       const conditionEligible = actual || !eligibleOpportunity || !event.quota.advance ||
         conditionAllowsAdministration(getDosageCondition(event.member), options, event.iso);
-      if (quantityEstimation && event.member.conditionAllocationUnresolved &&
-          !actual && eligibleOpportunity && conditionEligible)
-        requireResolvedConditionAllocation(event.member, options, event.iso);
-      const accepted = actual || eligibleOpportunity && conditionEligible && accept(event);
+      const accepted = actual || eligibleOpportunity && conditionEligible &&
+        (!event.member.conditionAllocationUnresolved ||
+          allocationAllowsOccurrence(event.member, options, event.iso, !!quantityEstimation, zone,
+            measuredPositionDose(event.member.conditionTarget) ? selectedPosition(event.member, options, zone) : undefined)) && accept(event);
       if (actual) {
         (event.quota.shared ?? event.quota).lastRecordedAt = event.at;
         const dailyMax = (event.member as PrnCycleMember)[cycleDailyMaximum];
@@ -7919,7 +7919,9 @@ function scheduleDue(
   }
   if (hasUntimedSupplyCapacity(one)) return [];
   const guard = getDosageCondition(one);
-  const allocationUnresolved = requiresCompleteSupplyTiming(options) && one.conditionAllocationUnresolved;
+  const supply = requiresCompleteSupplyTiming(options);
+  const selective = one.conditionAllocationUnresolved && !!measuredPositionDose(one.conditionTarget);
+  const allocationUnresolved = selective || supply && one.conditionAllocationUnresolved;
   const exclusions = getDosageExcludedDates(one);
   // Small exclusion sets are common; avoid allocating a Set for one date.
   // Larger lists must not perform O(doses × excludedDates) array searches.
@@ -7937,6 +7939,7 @@ function scheduleDue(
     const timeZone = options?.timeZone ?? options?.config?.timeZone;
     if (!timeZone) throw new Error("A timeZone is required for excluded-date/weekday scheduling");
     const from = coerceDate(options.from, "from");
+    const position = selective ? selectedPosition(one, options, timeZone) : undefined;
     const eligibleDate = exclusions.length || excludedWeekdays.size ? (date: Date): boolean => {
       if (excludedWeekdays.has(getLocalWeekday(date, timeZone))) return false;
       if (exclusions.length) {
@@ -8022,8 +8025,7 @@ function scheduleDue(
       let conditionEligibleTimes: Set<number> | undefined;
       const acceptsCondition = (at: string): boolean => {
         if (!conditionAllowsAdministration(guard, options, at)) return false;
-        if (allocationUnresolved) requireResolvedConditionAllocation(one, options, at);
-        return true;
+        return !allocationUnresolved || allocationAllowsOccurrence(one, options, at, supply, timeZone, position);
       };
       const allowanceEligibility = guard && options.evaluateCondition || allocationUnresolved ? (date: Date): boolean => {
         if (eligibleDate && !eligibleDate(date) ||
@@ -8333,6 +8335,79 @@ function unresolvedConditionAllocation(): never {
     "Resolve that allocation or verify that its condition allows the complete dose at every occurrence; " +
     "the complete dose, target and condition remain retained.");
 }
+/** Resolve a selector once per schedule, without creating an extra visit.
+ * Elapsed event offsets use the calendar engine even on a DST transition. */
+function selectedPosition(one: CanonicalAdministration, options: NextDueDoseOptions, zone: string) {
+  const target = one.conditionTarget!;
+  const limit = target.clockLimit;
+  const offset = resolvedEventOffsetMinutes(target);
+  if (target.timeOfDay?.length) {
+    if (target.timeOfDay.length !== 1 || limit || target.when?.length || offset !== undefined)
+      unresolvedConditionAllocation();
+    return normalizeClock(target.timeOfDay[0]);
+  } else if (limit) {
+    const shift = measuredClockShiftSeconds(limit.quantity, limit.relation === "before");
+    if (target.when?.length || offset !== undefined || !limit.quantity || !Number.isFinite(shift))
+      unresolvedConditionAllocation();
+    const point = applyOffset(normalizeClock(limit.time), shift / 60);
+    if (point.dayShift) unresolvedConditionAllocation();
+    return point.time;
+  } else {
+    if (target.when?.length !== 1 || offset === null) unresolvedConditionAllocation();
+    const repeat = one.schedule?.recurrence, event = target.when[0];
+    if (!offset && repeat?.clocks && repeat.clocks.length > 1 &&
+        (!repeat.anchors || repeat.anchors.indexOf(event) < 0) &&
+        ambiguousDaypart(event, repeat.clocks)) unresolvedConditionAllocation();
+    const positions = expandTiming(event, resolveExecutionConfig(options, zone), target);
+    if (positions.length !== 1 || positions[0].dayShift) unresolvedConditionAllocation();
+    return positions[0].elapsedOffsetMinutes ? positions[0] : positions[0].time;
+  }
+}
+
+/** The scalar scheduler and the overlapping-cycle ledger admit the same
+ * positions before spending any shared allowance. */
+function allocationAllowsOccurrence(one: CanonicalAdministration, options: NextDueDoseOptions,
+  at: string, supply: boolean, zone: string, position: string | ExpandedTime | undefined): boolean {
+  if (position === undefined) {
+    if (supply) requireResolvedConditionAllocation(one, options, at);
+    return true;
+  }
+  const target = one.conditionTarget!;
+  // Both admission paths supply formatZonedIso in the execution zone.
+  // Reuse its civil fields instead of formatting every candidate again.
+  if (typeof position === "string") {
+    if (at.slice(11, -6) !== position) return true;
+  } else {
+    const date = new Date(at);
+    if (resolveExpandedTime(date, position, zone)?.getTime() !== date.getTime()) return true;
+  }
+  if (target.excludedWeekdays?.length &&
+      (target.excludedWeekdays as readonly string[]).indexOf(getLocalWeekday(new Date(at), zone)) < 0) return true;
+  if (target.excludedDates?.length && target.excludedDates.indexOf(at.slice(0, 10)) < 0) return true;
+  if (target.condition) {
+    if (!options.evaluateCondition && !supply) return true;
+    const allowed = options.evaluateCondition?.(target.condition, at);
+    if (allowed === true) return true;
+    if (allowed === undefined && supply) unresolvedConditionAllocation();
+  }
+  const dose = target.dose!, amount = one.amounts?.[0], quantity = amount?.quantity;
+  if (one.amounts?.length !== 1 || one.targetCount || one.doseAllocation || one.siteReference ||
+      !quantity || quantity.value === undefined || getQuantityComparator(quantity) || amount?.range ||
+      amount?.rate || amount?.rateRange || amount?.rateRatio || amount?.rateExpression || amount?.expression ||
+      dose.value === undefined)
+    unresolvedConditionAllocation();
+  const measure = dose.unitIdentity ? { unit: dose.unitIdentity } : dose;
+  if (!sameConvertedQuantityValue(convertQuantityValue(dose.value, measure, quantity), quantity.value, measure, quantity))
+    unresolvedConditionAllocation();
+  return false;
+}
+
+/** Supply normally assumes upper-bound eligibility. Do not supply a
+ * positive decision on behalf of a missing selective allowance. */
+function supplyEvaluator(dosage: CanonicalAdministration, options: Pick<NextDueDoseOptions, "evaluateCondition">) {
+  return options.evaluateCondition ?? (dosage.conditionAllocationUnresolved ? undefined : () => true);
+}
+
 /** A selective target allowance can preserve the full amount, but cannot
  * determine the affected share when that target is withheld. */
 function requireResolvedConditionAllocation(
@@ -8340,7 +8415,7 @@ function requireResolvedConditionAllocation(
   options: Pick<NextDueDoseOptions, "evaluateCondition">,
   at?: string
 ): void {
-  if (!dosage.conditionAllocationUnresolved) return;
+  if (!dosage.conditionAllocationUnresolved || measuredPositionDose(dosage.conditionTarget)) return;
   const condition = dosage.conditionTarget?.condition;
   if (!condition || !options.evaluateCondition ||
       at !== undefined && options.evaluateCondition(condition, at) !== true)
@@ -10499,7 +10574,7 @@ function measureRangedSchedule(
     deferredCalendarAllowances: calendarAllowances, countedActualTimes: countedActual,
     explicitEventStatus: eventStatus,
     priorDoseTimes: undefined, limit: 10000, quantityEstimation: true, supplyWindowEnd: end,
-    evaluateCondition: options.evaluateCondition ?? (() => true),
+    evaluateCondition: supplyEvaluator(dosage, options),
   } as PhaseCountOptions, review ? { owners: new Map() } : undefined);
   if (candidates.length === 10000 && Date.parse(occurrenceTime(candidates[9999])) < end.getTime())
     throw new MedicationQuantityCalculationError("schedule-horizon-too-dense",
@@ -11356,7 +11431,7 @@ function calculateTotalUnitsSingle(
       from: countFrom,
       limit: maximumCandidates,
       orderedAt: effectiveOrderedAt ?? options.orderedAt,
-      evaluateCondition: options.evaluateCondition ?? (() => true),
+      evaluateCondition: supplyEvaluator(dosage, options),
     } as PhaseCountOptions, review ? { owners: new Map() } : undefined);
     if (
       scheduled.length === maximumCandidates &&
@@ -11468,7 +11543,7 @@ function calculateTotalUnitsSingle(
       quantityEstimation: true,
       from: countFrom,
       orderedAt: effectiveOrderedAt ?? options.orderedAt,
-      evaluateCondition: options.evaluateCondition ?? (() => true),
+      evaluateCondition: supplyEvaluator(dosage, options),
       limit: 10000,
     } as PhaseCountOptions), (options as PhaseCountOptions).shortfall) ?? []);
     const upperCount = upperBoundTimes.filter((date) => Date.parse(date) < endDay.getTime()).length;

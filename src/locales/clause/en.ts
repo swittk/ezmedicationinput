@@ -407,6 +407,7 @@ export function describeFrequency(schedule: CanonicalScheduleExpr | undefined, w
       ? frequency === 1 ? "once " : frequency === 2 ? "twice " : `${stripTrailingZero(frequency!)} times `
       : display.countPrefix === "maximum" ? `up to ${stripTrailingZero(frequencyMax!)} times ` : "";
   switch (display.mode) {
+    case "calendar-daily": return display.timingCode ? EN_TIMES_PER_DAY[1] + " (" + display.timingCode + ")" : "daily";
     case "daily": return "daily";
     case "daily-count": return EN_TIMES_PER_DAY[frequency!] ?? `${stripTrailingZero(frequency!)} times daily`;
     case "daily-range": return frequency === 1 && frequencyMax === 2 ? "one to two times daily"

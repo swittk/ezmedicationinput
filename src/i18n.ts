@@ -1560,6 +1560,7 @@ function describeFrequencyThai(schedule: CanonicalScheduleExpr | undefined, word
     : display.countPrefix === "count" ? `${stripTrailingZero(frequency!)} ครั้ง `
       : display.countPrefix === "maximum" ? `ไม่เกิน ${stripTrailingZero(frequencyMax!)} ครั้ง ` : "";
   switch (display.mode) {
+    case "calendar-daily": return TH_TIMES_PER_DAY[1] + (display.timingCode ? " (" + display.timingCode + ")" : "");
     case "daily": return "ทุกวัน";
     case "daily-count": return TH_TIMES_PER_DAY[frequency!] ?? `วันละ ${stripTrailingZero(frequency!)} ครั้ง`;
     case "daily-range": return `วันละ ${stripTrailingZero(frequency!)} ถึง ${stripTrailingZero(frequencyMax!)} ครั้ง`;

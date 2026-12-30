@@ -2323,8 +2323,12 @@ export function translatedArgument(
     if (arg.quantity.value !== undefined || arg.quantity.range?.low !== undefined ||
         arg.quantity.range?.high !== undefined) {
       const amount = translatedQuantity(arg.quantity, locale);
-      if (arg.role === AdviceArgumentRole.Activity && arg.conceptId &&
-          getQuantityDurationUnit(arg.quantity)) {
+      if (arg.role === AdviceArgumentRole.Activity && getQuantityDurationUnit(arg.quantity)) {
+        const anchor = measuredConditionActivityAnchor(arg, locale);
+        if (anchor) return joinLocalizedTokens(locale, [
+          amount, localizeAdviceRelation(arg.relation!, locale, "temporal") ?? arg.relation, anchor.text
+        ]);
+        if (!arg.conceptId) return amount;
         const profile = localeRealizationProfile(locale);
         return translatedArgumentConcept(arg, locale) + profile.quantitySeparator +
           (profile.durationPrefix ? profile.durationPrefix + profile.quantitySeparator : "") + amount;
@@ -2729,6 +2733,12 @@ function realizeAction(
     const firstTime = firstArguments[AdviceArgumentRole.Time];
     const additionalTime = arg.role === AdviceArgumentRole.Time && firstTime !== undefined;
     const additionalActivity = arg.role === AdviceArgumentRole.Activity && firstArguments[AdviceArgumentRole.Activity] !== undefined;
+    // A measured Activity is a complete temporal adjunct, including its
+    // direction. A separate elapsed Duration remains on the action.
+    if (isActivityOffset(arg)) {
+      (temporalAdjuncts ??= []).push(arg);
+      continue;
+    }
     if (arg.role === AdviceArgumentRole.Time) {
       if (!localCadence && frame.predicate.semanticClass === "communicate" && !missingClockOptions(arg)) {
         localCadence = communicationCadence(arg, locale);
@@ -2765,6 +2775,15 @@ function realizeAction(
     const arg = firstArguments[role];
     return arg ? argumentText(arg) : undefined;
   };
+  const displacement = firstArguments[AdviceArgumentRole.Duration];
+  if (temporalAdjuncts && displacement?.quantity) {
+    const index = temporalAdjuncts.findIndex(a => a.role === AdviceArgumentRole.Activity &&
+      !a.quantity && durationIsActivityOffset(displacement, a.relation));
+    if (index >= 0) {
+      temporalAdjuncts[index] = { ...temporalAdjuncts[index], quantity: displacement.quantity };
+      delete firstArguments[AdviceArgumentRole.Duration];
+    }
+  }
   const label = actionLabel(frame, locale, definition, roundtripSafe);
   let amount = first(AdviceArgumentRole.Amount);
   const amountArgument = firstArguments[AdviceArgumentRole.Amount];
@@ -2991,7 +3010,7 @@ function realizeAction(
       const effectiveAdjunct = warningCoversAdjunctLabel && adjunct.role === AdviceArgumentRole.Time
         ? { ...adjunct, text: "", i18n: undefined } : adjunct;
       const value = argumentText(effectiveAdjunct);
-      const temporalPhrase = (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
+      const temporalPhrase = isActivityOffset(adjunct) ? value : (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
         locale, time: value, selectedTime: effectiveAdjunct, timeRelation: effectiveAdjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
         localizeAdviceRelation(adjunct.relation!, locale) ?? adjunct.relation, value
@@ -3896,12 +3915,16 @@ export function instructionConditionRetainsAuthoredQualifier(
   return !selectedConditionCoversRelationSource(relation, sourceLocale);
 }
 
+function isActivityOffset(arg: AdviceArgument): boolean {
+  return arg.role === AdviceArgumentRole.Activity && !!arg.quantity &&
+    (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) &&
+    !!getQuantityDurationUnit(arg.quantity);
+}
+
 /** The measured condition and its audit select the same complete Activity.
  * A registered head cannot translate an extra authored qualification. */
 export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: string) {
-  if (timing.role !== AdviceArgumentRole.Activity || !timing.quantity ||
-      !getQuantityDurationUnit(timing.quantity) ||
-      (timing.relation !== AdviceRelation.Before && timing.relation !== AdviceRelation.After)) return undefined;
+  if (!isActivityOffset(timing)) return undefined;
   const stock = timing.normalized && localizedTimeArgument(timing.normalized, "en");
   const selected = localizedValue(timing.i18n, locale) ??
     (timing.normalized && (!timing.text || timing.text === timing.normalized ||
@@ -3923,15 +3946,8 @@ export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: 
 }
 
 function realizeConditionTiming(timing: AdviceArgument, locale: string): string | undefined {
-  const anchor = measuredConditionActivityAnchor(timing, locale);
-  if (anchor && timing.quantity && timing.relation) {
-    return joinLocalizedTokens(locale, [
-      translatedQuantity(timing.quantity, locale) || translatedArgument(timing, locale),
-      localizeAdviceRelation(timing.relation, locale, "temporal") ?? timing.relation,
-      anchor.text
-    ]);
-  }
   const time = translatedArgument(timing, locale);
+  if (isActivityOffset(timing)) return time;
   return realizeTimeArgument({
     locale, selectedTime: timing, timeRelation: timing.relation, time: qualifiedPointSource(timing, time, locale) ?? time
   });
