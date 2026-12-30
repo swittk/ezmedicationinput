@@ -5131,7 +5131,7 @@ describe("selected withholding occurrence realization", () => {
       if (fixture.kind === "calendar") {
         expect.soft(administration.excludedWeekdays).toEqual(["sun"]);
         expect.soft(administration.schedule?.recurrence?.dayOfWeek).toEqual(["mon", "tue", "wed", "thu", "fri", "sat"]);
-        expect.soft(en).toBe("Take 1 tablet orally once daily except Sunday.");
+        expect.soft(en).toBe("Take 1 tablet orally daily except Sunday.");
         expect.soft(th).toContain("ยกเว้นวันอาทิตย์");
         expect.soft(th).not.toContain("จันทร์");
         expect.soft(formatSig(input, "short", { locale: "en" })).not.toContain("Mon");
@@ -5242,7 +5242,7 @@ describe("selected withholding occurrence realization", () => {
         relation: fixture.relation, args: [{ role: AdviceArgumentRole.Time, relation: fixture.relation, normalized: "mon" }]
       }]);
       expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Take 1 tablet orally once daily except Monday." + fixture.en);
+        .toBe("Take 1 tablet orally daily except Monday." + fixture.en);
       expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง ยกเว้นวันจันทร์." + fixture.th);
       expect.soft(JSON.stringify(input)).toBe(before);

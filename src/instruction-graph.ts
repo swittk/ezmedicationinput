@@ -2324,10 +2324,7 @@ export function translatedArgument(
         arg.quantity.range?.high !== undefined) {
       const amount = translatedQuantity(arg.quantity, locale);
       if (arg.role === AdviceArgumentRole.Activity && getQuantityDurationUnit(arg.quantity)) {
-        const anchor = measuredConditionActivityAnchor(arg, locale);
-        if (anchor) return joinLocalizedTokens(locale, [
-          amount, localizeAdviceRelation(arg.relation!, locale, "temporal") ?? arg.relation, anchor.text
-        ]);
+        if (isActivityOffset(arg)) return realizeActivityOffset(arg, amount, locale) ?? amount;
         if (!arg.conceptId) return amount;
         const profile = localeRealizationProfile(locale);
         return translatedArgumentConcept(arg, locale) + profile.quantitySeparator +
@@ -2776,11 +2773,12 @@ function realizeAction(
     return arg ? argumentText(arg) : undefined;
   };
   const displacement = firstArguments[AdviceArgumentRole.Duration];
+  let displacedAdjunct: AdviceArgument | undefined;
   if (temporalAdjuncts && displacement?.quantity) {
     const index = temporalAdjuncts.findIndex(a => a.role === AdviceArgumentRole.Activity &&
       !a.quantity && durationIsActivityOffset(displacement, a.relation));
     if (index >= 0) {
-      temporalAdjuncts[index] = { ...temporalAdjuncts[index], quantity: displacement.quantity };
+      displacedAdjunct = temporalAdjuncts[index] = { ...temporalAdjuncts[index], quantity: displacement.quantity };
       delete firstArguments[AdviceArgumentRole.Duration];
     }
   }
@@ -3009,8 +3007,9 @@ function realizeAction(
       }
       const effectiveAdjunct = warningCoversAdjunctLabel && adjunct.role === AdviceArgumentRole.Time
         ? { ...adjunct, text: "", i18n: undefined } : adjunct;
-      const value = argumentText(effectiveAdjunct);
-      const temporalPhrase = isActivityOffset(adjunct) ? value : (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
+      const value = adjunct === displacedAdjunct
+        ? realizeActivityOffset(adjunct, translatedQuantity(adjunct.quantity!, locale), locale) : argumentText(effectiveAdjunct);
+      const temporalPhrase = adjunct === displacedAdjunct || isActivityOffset(adjunct) ? value : (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
         locale, time: value, selectedTime: effectiveAdjunct, timeRelation: effectiveAdjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
         localizeAdviceRelation(adjunct.relation!, locale) ?? adjunct.relation, value
@@ -3915,7 +3914,17 @@ export function instructionConditionRetainsAuthoredQualifier(
   return !selectedConditionCoversRelationSource(relation, sourceLocale);
 }
 
+/** A registered measured nominal, such as a seven-day medication break,
+ * owns its elapsed duration. An unregistered provider concept keeps that
+ * reading too, because only its measured valence attaches the quantity. */
 function isActivityOffset(arg: AdviceArgument): boolean {
+  if (!hasDirectedActivityDuration(arg)) return false;
+  if (!arg.conceptId) return true;
+  const definition = getMedicationInstructionConcept(arg.conceptId);
+  return !!definition && !definition.measuredActivity;
+}
+
+function hasDirectedActivityDuration(arg: AdviceArgument): boolean {
   return arg.role === AdviceArgumentRole.Activity && !!arg.quantity &&
     (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) &&
     !!getQuantityDurationUnit(arg.quantity);
@@ -3924,7 +3933,7 @@ function isActivityOffset(arg: AdviceArgument): boolean {
 /** The measured condition and its audit select the same complete Activity.
  * A registered head cannot translate an extra authored qualification. */
 export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: string) {
-  if (!isActivityOffset(timing)) return undefined;
+  if (!hasDirectedActivityDuration(timing)) return undefined;
   const stock = timing.normalized && localizedTimeArgument(timing.normalized, "en");
   const selected = localizedValue(timing.i18n, locale) ??
     (timing.normalized && (!timing.text || timing.text === timing.normalized ||
@@ -3945,9 +3954,17 @@ export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: 
   return { text: source, retained: Boolean(source) };
 }
 
+function realizeActivityOffset(arg: AdviceArgument, amount: string | undefined, locale: string): string | undefined {
+  const anchor = measuredConditionActivityAnchor(arg, locale);
+  return anchor && joinLocalizedTokens(locale, [
+    amount, localizeAdviceRelation(arg.relation!, locale, "temporal") ?? arg.relation, anchor.text
+  ]);
+}
+
 function realizeConditionTiming(timing: AdviceArgument, locale: string): string | undefined {
+  if (hasDirectedActivityDuration(timing)) return realizeActivityOffset(
+    timing, translatedQuantity(timing.quantity!, locale) || translatedArgument(timing, locale), locale);
   const time = translatedArgument(timing, locale);
-  if (isActivityOffset(timing)) return time;
   return realizeTimeArgument({
     locale, selectedTime: timing, timeRelation: timing.relation, time: qualifiedPointSource(timing, time, locale) ?? time
   });

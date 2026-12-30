@@ -366,7 +366,8 @@ export function buildConditionAllocationUnresolvedExtension(
     const scoped: FhirDosage = {};
     if (target.excludedWeekdays?.length) setDosageExcludedWeekdays(scoped, target.excludedWeekdays);
     if (target.excludedDates?.length) setDosageExcludedDates(scoped, target.excludedDates);
-    if (scoped.extension) children.push(...scoped.extension);
+    // Weekdays are an ordinary extension. Dates are a modifier.
+    children.push(...(scoped.extension ?? []), ...(scoped.modifierExtension ?? []));
   } else if (target.clockLimit || target.incompleteClockWindow)
     children.push({ url: "incompleteClockWindow", valueBoolean: true });
   if (target.site) {
@@ -429,7 +430,7 @@ export function conditionAllocationTargetFromExtension(
   }
   const days = getDosageExcludedWeekdays({ extension: marker.extension });
   if (days.length) target.excludedWeekdays = days;
-  const dates = getDosageExcludedDates({ extension: marker.extension });
+  const dates = getDosageExcludedDates({ modifierExtension: marker.extension });
   if (dates.length) target.excludedDates = dates;
   const site = marker.extension?.find(child => child.url === "targetSite")?.valueCodeableConcept;
   if (site) target.site = deserializeCanonicalContext({ site }).site;

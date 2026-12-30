@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig,
   projectCanonicalCourse, toFhirR5Dosages } from "../src";
 import type { CanonicalAdministration, CanonicalCourse, CanonicalRecurrence } from "../src";
 import { AdviceArgumentRole as Role, AdviceForce, AdviceRelation as Rel, EventTiming as Event,
@@ -91,6 +91,48 @@ describe("selecting an existing administration without splitting its dose", () =
         expect(read).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
     }
   });
+
+  it("selects the written morning clock when the clinic's morning default differs", () => {
+    for (const clocks of [["09:00:00", "21:00:00"], ["09:00:00"]])
+      for (const dosage of views({ clocks }, { when: [Event.Morning] })) {
+        const due = nextDueDoses(dosage, week).filter(t => t < "2027-01-11");
+        expect(due.map(t => t.slice(11, 16))).toEqual(clocks.length > 1 ? Array(7).fill("21:00") : []);
+        expect(calculateTotalUnits({ dosage, ...week }).totalUnits).toBe(clocks.length > 1 ? 7 : 0);
+      }
+    // A named morning visit still uses the clinic's own morning clock.
+    for (const dosage of views({ anchors: [Event.Morning], clocks: ["09:00:00"] }, { when: [Event.Morning] }))
+      expect(nextDueDoses(dosage, week).slice(0, 2).map(t => t.slice(8, 16))).toEqual(["04T09:00", "05T09:00"]);
+  });
+
+  it("withholds a dated morning only on that date after conversion", () => {
+    for (const target of [{ timeOfDay: ["08:00:00"] }, { when: [Event.Morning] },
+      { timeOfDay: ["08:00:00"], excludedWeekdays: [Day.Monday] }])
+      for (const dosage of views({ clocks: ["08:00:00", "21:00:00"] }, { ...target, excludedDates: ["2027-01-04"] })) {
+        expect(nextDueDoses(dosage, week).slice(0, 2).map(t => t.slice(8, 16))).toEqual(["04T21:00", "05T08:00"]);
+        expect(calculateTotalUnits({ dosage, ...week }).totalUnits).toBe(13);
+      }
+  });
+
+  it("treats an explicit single target as one whole dose, but not a split dose", () => {
+    const [course] = views({ clocks: ["08:00:00", "21:00:00"] }, { timeOfDay: ["08:00:00"] });
+    const dose = course.stages[0].administrations[0];
+    const withFacts = (facts: Partial<CanonicalAdministration>): CanonicalCourse =>
+      ({ kind: "course", stages: [{ administrations: [{ ...dose, ...facts }] }] });
+    for (const facts of [{ doseAllocation: "total" }, { targetCount: 1 }, { targetCount: 1, doseAllocation: "per-target" }] as const)
+      expect(nextDueDoses(withFacts(facts), week).slice(0, 2).map(t => t.slice(8, 16))).toEqual(["04T21:00", "05T21:00"]);
+    for (const facts of [{ targetCount: 2 }, { doseAllocation: "per-target" }, { targetCount: 2, doseAllocation: "total" }] as const)
+      expect(() => nextDueDoses(withFacts(facts), week))
+        .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+  });
+
+  it("reports the condition on the selected visit and not on its neighbor", () => {
+    for (const dosage of views({ clocks: ["08:00:00", "21:00:00"] },
+      { timeOfDay: ["08:00:00"], excludedWeekdays: [Day.Monday], condition: pulse }))
+      for (const evaluateCondition of [undefined, () => true])
+        expect(nextDueDosesDetailed(dosage, { ...week, evaluateCondition }).slice(0, 3)
+          .map(dose => [dose.time.slice(8, 16), dose.condition])).toEqual([
+          ["04T08:00", evaluateCondition ? "evaluated" : "assumed"], ["04T21:00", "none"], ["05T08:00", "none"]]);
+  });
 });
 
 describe("structured labels", () => {
@@ -102,6 +144,17 @@ describe("structured labels", () => {
       const times = nextDueDoses(parseSig(label, { locale }), query);
       expect(times.slice(0, 2).map(t => t.slice(8, 16))).toEqual(coded ? ["04T06:00", "07T06:00"] : ["04T08:00", "07T08:00"]);
     }
+  });
+
+  it("keeps numeric daily and QD clocks distinct beside an excluded weekday", () => {
+    const query = { ...week, frequencyDefaults: { byCode: { QD: ["06:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+    for (const [source, time] of [["Take 1 tablet daily except Monday", "05T08:00"], ["Take 1 tablet QD except Monday", "05T06:00"]])
+      for (const locale of ["en", "th"]) {
+        const parsed = parseSig(source);
+        const label = formatSig(parsed.meta.canonical.course!, "long", { locale, realizationMode: "normalized" });
+        for (const input of [parsed, parseSig(label, { locale })])
+          expect(nextDueDoses(input, query)[0].slice(8, 16)).toBe(time);
+      }
   });
 
   it.each([Rel.Before, Rel.After])("distinguishes %s dialysis from elapsed contact time", relation => {
@@ -122,5 +175,23 @@ describe("structured labels", () => {
     }
     expect(render([{ role: Role.Duration, relation: Rel.For, text: "30 minutes", quantity }, activity]))
       .toContain("for 30 minutes " + relation + " dialysis");
+  });
+
+  it("keeps an elapsed break with its activity and a separate displacement before it", () => {
+    const quantity = { value: 7, unit: "d" };
+    const render = (args: AdviceFrame["args"], locale: string) => {
+      const sourceText = "Start a new pack";
+      return realizeInstructionAction({ force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText,
+        predicate: { lemma: "start", semanticClass: "administration", display: "Start", i18n: { th: "เริ่ม" } },
+        args: [{ role: Role.Object, text: "pack", i18n: { en: "pack", th: "แผงยา" } }, ...args] }, locale, undefined, false);
+    };
+    for (const [conceptId, text, th] of [["medication-break", "a medication break", "เว้นยา"],
+      ["clinic-treatment-pause", "a treatment pause", "พักการรักษา"]]) {
+      const activity = { role: Role.Activity, relation: Rel.After, conceptId, text, normalized: text, i18n: { en: text, th } };
+      expect(render([{ ...activity, quantity }], "en")).toContain("after " + text + " for 7 days");
+      expect(render([{ ...activity, quantity }], "th")).toContain("หลัง" + th + " 7 วัน");
+      expect(render([{ role: Role.Duration, relation: Rel.After, text: "7 days", quantity }, activity], "en"))
+        .toContain("7 days after " + text);
+    }
   });
 });

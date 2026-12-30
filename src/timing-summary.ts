@@ -21,17 +21,17 @@ export function measuredPositionDose(target: CanonicalAdministration["conditionT
   return dose;
 }
 
-/** A daypart can name a single written slot but cannot break a tie
- * between distinct clocks on the same morning or evening. */
-export function ambiguousDaypart(anchor: EventTiming, clocks: readonly string[]): boolean {
+/** A daypart names its single written slot. It cannot break a tie between
+ * distinct clocks on the same morning or evening, which returns null. */
+export function writtenDaypartClock(anchor: EventTiming, clocks: readonly string[]): string | null | undefined {
   let first: string | undefined;
   for (const clock of clocks) {
     if (!positionQualifiesClock(anchor, clock)) continue;
     const normalized = normalizeClock(clock);
-    if (first && normalized !== first) return true;
+    if (first && normalized !== first) return null;
     first = normalized;
   }
-  return false;
+  return first;
 }
 
 type DailyEventClock = (anchor: EventTiming) => string | undefined;

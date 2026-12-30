@@ -97,7 +97,7 @@ import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../hpsg/lexical-classes";
 import { getDoseQuantityUnit } from "../maps";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
-  measuredClockShiftSeconds, measuredPositionDose, ambiguousDaypart,
+  measuredClockShiftSeconds, measuredPositionDose, writtenDaypartClock,
   TIMING_CODE_DAILY_FREQUENCIES,
   TIMING_CODE_HOURLY_PERIODS,
   FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
@@ -7742,16 +7742,33 @@ export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: Ne
     scalar = dueOwner(detail, administration);
     detail.owners.set(administration, scalar);
   }
-  return scheduleDue(prnExecutionInput(dosage, options?.priorDoseTimes, detail), options, detail).map(value => {
+  const doses = scheduleDue(prnExecutionInput(dosage, options?.priorDoseTimes, detail), options, detail);
+  const zone = options.timeZone ?? options.config?.timeZone;
+  let positions: Map<CanonicalAdministration, string | ExpandedTime> | undefined;
+  // A selective condition decides its own visit, not the neighboring ones.
+  const conditional = (administration: CanonicalAdministration, at: string): boolean => {
+    if (getDosageCondition(administration)) return true;
+    const target = administration.conditionTarget;
+    if (!administration.conditionAllocationUnresolved || !target?.condition || !zone ||
+        !measuredPositionDose(target)) return false;
+    let position = positions?.get(administration);
+    if (position === undefined) {
+      position = selectedPosition(administration, options, zone);
+      (positions ??= new Map()).set(administration, position);
+    }
+    return targetSelectsVisit(target, at, zone, position);
+  };
+  return doses.map(value => {
     const occurrence = typeof value === "string" ? undefined : value;
     const { administration, source } = occurrence?.owner ?? scalar!;
+    const time = occurrenceTime(value);
     return {
-      time: occurrenceTime(value),
+      time,
       administration: administration as DueDose["administration"],
       source,
       origins: occurrence?.origins?.length ? occurrence.origins : undefined,
       asNeeded: !!administration.asNeeded,
-      condition: getDosageCondition(administration) ? options.evaluateCondition ? "evaluated" : "assumed" : "none",
+      condition: conditional(administration, time) ? options.evaluateCondition ? "evaluated" : "assumed" : "none",
     };
   });
 }
@@ -8355,13 +8372,33 @@ function selectedPosition(one: CanonicalAdministration, options: NextDueDoseOpti
   } else {
     if (target.when?.length !== 1 || offset === null) unresolvedConditionAllocation();
     const repeat = one.schedule?.recurrence, event = target.when[0];
-    if (!offset && repeat?.clocks && repeat.clocks.length > 1 &&
-        (!repeat.anchors || repeat.anchors.indexOf(event) < 0) &&
-        ambiguousDaypart(event, repeat.clocks)) unresolvedConditionAllocation();
+    // An anchor owns its clinic clock. Otherwise the daypart refers to the
+    // written slot, whatever the clinic's default for that event is.
+    if (!offset && repeat?.clocks && (!repeat.anchors || repeat.anchors.indexOf(event) < 0)) {
+      const written = writtenDaypartClock(event, repeat.clocks);
+      if (written === null) unresolvedConditionAllocation();
+      if (written) return written;
+    }
     const positions = expandTiming(event, resolveExecutionConfig(options, zone), target);
     if (positions.length !== 1 || positions[0].dayShift) unresolvedConditionAllocation();
     return positions[0].elapsedOffsetMinutes ? positions[0] : positions[0].time;
   }
+}
+
+/** Whether a visit is the one named by its administration's selector. */
+function targetSelectsVisit(target: NonNullable<CanonicalAdministration["conditionTarget"]>,
+  at: string, zone: string, position: string | ExpandedTime): boolean {
+  // Callers supply formatZonedIso in the execution zone.
+  // Reuse its civil fields instead of formatting every candidate again.
+  if (typeof position === "string") {
+    if (at.slice(11, -6) !== position) return false;
+  } else {
+    const date = new Date(at);
+    if (resolveExpandedTime(date, position, zone)?.getTime() !== date.getTime()) return false;
+  }
+  if (target.excludedWeekdays?.length &&
+      (target.excludedWeekdays as readonly string[]).indexOf(getLocalWeekday(new Date(at), zone)) < 0) return false;
+  return !target.excludedDates?.length || target.excludedDates.indexOf(at.slice(0, 10)) >= 0;
 }
 
 /** The scalar scheduler and the overlapping-cycle ledger admit the same
@@ -8373,17 +8410,7 @@ function allocationAllowsOccurrence(one: CanonicalAdministration, options: NextD
     return true;
   }
   const target = one.conditionTarget!;
-  // Both admission paths supply formatZonedIso in the execution zone.
-  // Reuse its civil fields instead of formatting every candidate again.
-  if (typeof position === "string") {
-    if (at.slice(11, -6) !== position) return true;
-  } else {
-    const date = new Date(at);
-    if (resolveExpandedTime(date, position, zone)?.getTime() !== date.getTime()) return true;
-  }
-  if (target.excludedWeekdays?.length &&
-      (target.excludedWeekdays as readonly string[]).indexOf(getLocalWeekday(new Date(at), zone)) < 0) return true;
-  if (target.excludedDates?.length && target.excludedDates.indexOf(at.slice(0, 10)) < 0) return true;
+  if (!targetSelectsVisit(target, at, zone, position)) return true;
   if (target.condition) {
     if (!options.evaluateCondition && !supply) return true;
     const allowed = options.evaluateCondition?.(target.condition, at);
@@ -8391,7 +8418,7 @@ function allocationAllowsOccurrence(one: CanonicalAdministration, options: NextD
     if (allowed === undefined && supply) unresolvedConditionAllocation();
   }
   const dose = target.dose!, amount = one.amounts?.[0], quantity = amount?.quantity;
-  if (one.amounts?.length !== 1 || one.targetCount || one.doseAllocation || one.siteReference ||
+  if (one.amounts?.length !== 1 || (one.targetCount ?? (one.doseAllocation === "per-target" ? 0 : 1)) !== 1 || one.siteReference ||
       !quantity || quantity.value === undefined || getQuantityComparator(quantity) || amount?.range ||
       amount?.rate || amount?.rateRange || amount?.rateRatio || amount?.rateExpression || amount?.expression ||
       dose.value === undefined)
