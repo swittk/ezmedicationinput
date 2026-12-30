@@ -1,5 +1,8 @@
 import type { CanonicalChoice, CanonicalTrackCycle } from "./canonical/course";
-import { buildConditionExtension, parseConditionExtension, isModeledConditionExtension, hasCodingMetadata, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import {
+  buildConditionExtension, parseConditionExtension, isModeledConditionExtension, hasCodingMetadata,
+  MEASUREMENT_FIELDS, isMeasurement, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL
+} from "./instruction-graph-fhir";
 import { appendClinicalConditionText, resolveCourseLanguage } from "./i18n";
 import { inferMedicationLocale } from "./locale-detection";
 import {courseFromR5} from "./adapters/r5-course";
@@ -524,12 +527,12 @@ function replacementExtensions(
   dosage.modifierExtension=result.length?result:undefined;
 }
 
-const CONDITION_FIELDS={
-  measurement:new Set(["kind","name","operation","value","unit","text","registeredMeasurement"]),
-  state:new Set(["kind","name","text","expected","finding","wording"]),
-  text:new Set(["kind","text"]),
-  not:new Set(["kind","condition"]),
-  multiple:new Set(["kind","conditions"])
+const CONDITION_FIELDS = {
+  measurement: new Set(["kind", ...Object.keys(MEASUREMENT_FIELDS)]),
+  state: new Set(["kind", "name", "text", "expected", "finding", "wording"]),
+  text: new Set(["kind", "text"]),
+  not: new Set(["kind", "condition"]),
+  multiple: new Set(["kind", "conditions"])
 };
 function hasOnlyKeys(candidate:Record<string,unknown>,allowed:ReadonlySet<string>):boolean {
   for(const key in candidate)if(!allowed.has(key)&&Object.prototype.hasOwnProperty.call(candidate,key))return false;
@@ -541,14 +544,8 @@ function isMedicationCondition(value: unknown, depth = 0): value is MedicationCo
   const candidate = value as Record<string, unknown>;
   switch (candidate.kind) {
     case "measurement":
-      return hasOnlyKeys(candidate, CONDITION_FIELDS.measurement) &&
-        (candidate.registeredMeasurement === undefined || candidate.registeredMeasurement === true) &&
-        typeof candidate.name === "string" && candidate.name.length > 0 &&
-        (candidate.operation==="gt"||candidate.operation==="ge"||candidate.operation==="lt"||
-          candidate.operation==="le"||candidate.operation==="eq"||candidate.operation==="ne") &&
-        typeof candidate.value === "number" && Number.isFinite(candidate.value) &&
-        (candidate.unit === undefined || typeof candidate.unit === "string") &&
-        typeof candidate.text === "string" && candidate.text.length > 0;
+      if (!isMeasurement(candidate) || !candidate.name || !candidate.text) return false;
+      return Number.isFinite(candidate.value) && hasOnlyKeys(candidate, CONDITION_FIELDS.measurement);
     case "state": {
       const finding = candidate.finding as { system?: unknown; code?: unknown } | null | undefined;
       const wording = candidate.wording as { role?: unknown; text?: unknown; aspect?: unknown } | null | undefined;
@@ -580,48 +577,11 @@ function valueKeys(extension: FhirExtension): string[] {
     (extension as unknown as Record<string, unknown>)[key] !== undefined);
 }
 
-/** Fast decoder for the ordinary typed leaf predicates emitted by this
- * codec. It reads each named field once, preserving last-defined-value
- * semantics. Composite or foreign field shapes use the existing complete
- * codec below; no input text is interpreted here and no information is lost. */
-function ordinaryConditionLeaf(node:FhirR6Extension):MedicationCondition|undefined {
-  if(!node.extension||node.valueString!==undefined)return undefined;
-  let kind:string|undefined,name:string|undefined,operation:string|undefined,
-    value:number|undefined,unit:string|undefined,text:string|undefined,expected:boolean|undefined;
-  let supplied=0;
-  for(const field of node.extension)switch(field.url){
-    case "kind":if(field.valueCode!==undefined)kind=field.valueCode;break;
-    case "name":if(field.valueString!==undefined){name=field.valueString;supplied|=1;}break;
-    case "operation":if(field.valueCode!==undefined){operation=field.valueCode;supplied|=2;}break;
-    case "value":if(field.valueDecimal!==undefined){value=field.valueDecimal;supplied|=4;}break;
-    case "unit":if(field.valueString!==undefined){unit=field.valueString;supplied|=8;}break;
-    case "text":if(field.valueString!==undefined)text=field.valueString;break;
-    case "expected":if(field.valueBoolean!==undefined){expected=field.valueBoolean;supplied|=16;}break;
-    case "empty":break;
-    default:return undefined;
-  }
-  if(typeof text!=="string"||!text.length)return undefined;
-  if(kind==="text"&&!supplied)return {kind,text};
-  if(typeof name!=="string"||!name.length)return undefined;
-  if(kind==="state"&&!(supplied&14)&&typeof expected==="boolean")return {kind,name,text,expected};
-  if(kind==="measurement"&&!(supplied&16)&&typeof value==="number"&&Number.isFinite(value)&&
-    (unit===undefined||typeof unit==="string")&&
-    (operation==="gt"||operation==="ge"||operation==="lt"||operation==="le"||operation==="eq"||operation==="ne")){
-    const result:Extract<MedicationCondition,{kind:"measurement"}>={kind,name,operation,value,text};
-    // Avoid ES6 spread-descriptor helpers for one optional scalar field.
-    if(unit!==undefined)result.unit=unit;
-    return result;
-  }
-  return undefined;
-}
-
 function parseConditionModifier(extension: FhirR6Extension): MedicationCondition | undefined {
   // Read/edit paths are intentionally tolerant. The complete extension stays
   // on the dosage, while the first usable predicate supplies a suggestion.
   for (const predicate of extension.extension ?? []) {
     if (predicate.url !== "predicate") continue;
-    const leaf=ordinaryConditionLeaf(predicate);
-    if(leaf)return leaf;
     const value = decodeConditionPredicate(predicate);
     if (isMedicationCondition(value)) return value;
   }
@@ -2808,10 +2768,7 @@ export function decodeR6SourceMetadata(
 }
 
 const PREDICATE: Record<string, BridgeField> = {
-  kind: { value: "valueCode" }, name: { value: "valueString" },
-  operation: { value: "valueCode" }, value: { value: "valueDecimal" },
-  unit: { value: "valueString" }, text: { value: "valueString" },
-  registeredMeasurement: { value: "valueBoolean" },
+  kind: { value: "valueCode" }, ...MEASUREMENT_FIELDS,
   expected: { value: "valueBoolean" }, finding: { value: "valueCoding" },
   wording: { instructionCondition: true }
 };
@@ -2927,6 +2884,13 @@ function decodeFields(
       const extensions = (result.extension ??= []) as FhirR6Extension[];
       extensions.push({ url: "urn:ezmedicationinput:StructureDefinition:medication-unrecognized-bridge-field",
         extension: [cloneStructuredValue(child)] });
+      continue;
+    }
+    // Predicates read scalar values once, including nested and registered
+    // measurements. Annotations stay on the source extension for round trips.
+    if (shape === PREDICATE && field.value && field.value !== "valueCoding") {
+      const value = child[field.value];
+      if (value !== undefined) result[child.url] = value;
       continue;
     }
     let value: unknown;

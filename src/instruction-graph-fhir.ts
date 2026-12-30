@@ -15,6 +15,7 @@ import {
   CanonicalInstructionGraph,
   CanonicalInstructionRelation,
   CanonicalSourceSpan,
+  MedicationCondition,
   FhirCoding,
   FhirR6Coding,
   FhirR6PrimitiveElement,
@@ -1160,6 +1161,33 @@ function retainIncompleteSpanFields(
   return source;
 }
 
+type Measurement = Extract<MedicationCondition, { kind: "measurement" }>;
+
+/** Direct predicates and graph leaves share the same primitive fields.
+ * Only the direct predicate needs a kind tag. */
+export const MEASUREMENT_FIELDS = {
+  name: { value: "valueString" },
+  operation: { value: "valueCode" },
+  value: { value: "valueDecimal" },
+  unit: { value: "valueString" },
+  text: { value: "valueString" },
+  registeredMeasurement: { value: "valueBoolean" },
+} as const satisfies Record<Exclude<keyof Measurement, "kind">, { value: keyof FhirExtension }>;
+const measurementKeys = Object.keys(MEASUREMENT_FIELDS) as (keyof typeof MEASUREMENT_FIELDS)[];
+
+/** Both wire forms supply the same typed measurement. The graph can use
+ * its parent label when the nested text primitive was omitted. */
+export function isMeasurement(value: Record<string, unknown>): value is Measurement {
+  if (value.kind !== "measurement" || typeof value.name !== "string" || typeof value.text !== "string") return false;
+  if (typeof value.value !== "number") return false;
+  if (value.unit !== undefined && typeof value.unit !== "string") return false;
+  if (value.registeredMeasurement !== undefined && value.registeredMeasurement !== true) return false;
+  switch (value.operation) {
+    case "gt": case "ge": case "lt": case "le": case "eq": case "ne": return true;
+    default: return false;
+  }
+}
+
 export function buildConditionExtension(condition: CanonicalInstructionCondition): FhirExtension {
   if ("operator" in condition) {
     const fields: FhirExtension[] = [{url: "operator", valueCode: condition.operator}];
@@ -1187,16 +1215,14 @@ export function buildConditionExtension(condition: CanonicalInstructionCondition
     const sourceIndex = nested.findIndex(field => field.url === "measurement");
     const source = sourceIndex >= 0 ? nested[sourceIndex] : undefined;
     const sourceText = source?.extension?.find(field => field.url === "text");
-    const fields: FhirExtension[] = [
-      { url: "name", valueString: measurement.name },
-      { url: "operation", valueCode: measurement.operation },
-      { url: "value", valueDecimal: measurement.value }
-    ];
-    // An imported display fallback is not a supplied primitive value.
-    if (!source || sourceText?.valueString !== undefined)
-      add(fields, valueString("text", measurement.text || undefined));
-    add(fields, valueString("unit", measurement.unit));
-    add(fields, valueBoolean("registeredMeasurement", measurement.registeredMeasurement));
+    const fields: FhirExtension[] = [];
+    for (const url of measurementKeys) {
+      const value = measurement[url];
+      if (value === undefined) continue;
+      // An imported display fallback is not a supplied text primitive.
+      if (url === "text" && (!value || source && sourceText?.valueString === undefined)) continue;
+      fields.push({ url, [MEASUREMENT_FIELDS[url].value]: value });
+    }
     addFieldSources(fields, source?.extension);
     const node: FhirExtension = { ...source, url: "measurement", extension: fields };
     if (sourceIndex >= 0) nested[sourceIndex] = node;
@@ -1281,35 +1307,29 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
   }
   const node = extension.extension?.find(field => field.url === "measurement");
   if (node) {
-    let name: string | undefined, operation: string | undefined, value: number | undefined;
-    let unit: string | undefined, text: string | undefined, registered: boolean | undefined;
+    const measurement: Record<string, unknown> = { kind: "measurement" };
     let retainSource = hasFieldMetadata(node, "extension");
     for (const field of node.extension ?? []) {
-      switch (field.url) {
-        case "name": name ??= field.valueString;
-          retainSource ||= hasFieldMetadata(field, "valueString"); break;
-        case "operation": operation ??= field.valueCode;
-          retainSource ||= hasFieldMetadata(field, "valueCode"); break;
-        case "value": value ??= field.valueDecimal;
-          retainSource ||= hasFieldMetadata(field, "valueDecimal"); break;
-        case "unit": unit ??= field.valueString;
-          retainSource ||= hasFieldMetadata(field, "valueString"); break;
-        case "text": text ??= field.valueString;
-          retainSource ||= hasFieldMetadata(field, "valueString"); break;
-        case "registeredMeasurement": registered ??= field.valueBoolean;
-          retainSource ||= hasFieldMetadata(field, "valueBoolean"); break;
-        default: retainSource = true;
+      const key = field.url as keyof typeof MEASUREMENT_FIELDS;
+      if (!Object.prototype.hasOwnProperty.call(MEASUREMENT_FIELDS, key)) {
+        retainSource = true;
+        continue;
       }
+      // Graph fields keep their first supplied value and original annotations.
+      const primitive = MEASUREMENT_FIELDS[key].value;
+      measurement[key] ??= field[primitive];
+      retainSource ||= hasFieldMetadata(field, primitive);
     }
-    if (name !== undefined && value !== undefined &&
-        (operation === "gt" || operation === "ge" || operation === "lt" ||
-         operation === "le" || operation === "eq" || operation === "ne")) {
-      const measurement = { kind: "measurement", name, operation, value } as NonNullable<typeof condition.measurement>;
-      if (unit !== undefined) measurement.unit = unit;
-      if (registered) measurement.registeredMeasurement = true;
-      measurement.text = text ?? leaf.text;
+    const suppliedText = measurement.text !== undefined;
+    measurement.text ??= leaf.text;
+    // Only true is a registration marker. Preserve an explicit false on the wire.
+    if (measurement.registeredMeasurement === false) {
+      retainSource = true;
+      delete measurement.registeredMeasurement;
+    }
+    if (isMeasurement(measurement)) {
       condition.measurement = measurement;
-      if (!retainSource && text !== undefined) {
+      if (!retainSource && suppliedText) {
         const source = condition.sourceExtensions?.filter(field => field !== node);
         condition.sourceExtensions = source?.length ? source : undefined;
       }
@@ -1343,7 +1363,7 @@ export function isModeledConditionExtension(extension: FhirExtension): boolean {
       // The writer needs the original node to distinguish an absent text
       // primitive from the inherited condition label. Verify its fields below.
       if (field.url === "measurement" && value.measurement && field.extension?.every(child =>
-          child.url === "name" || child.url === "operation" || child.url === "value" || child.url === "unit"))
+          Object.prototype.hasOwnProperty.call(MEASUREMENT_FIELDS, child.url)))
         return false;
       return field.url !== "coding" && field.url !== "argumentCoding" || !modeledCoding(field);
     })) return true;

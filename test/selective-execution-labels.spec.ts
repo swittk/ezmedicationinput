@@ -55,6 +55,20 @@ describe("selecting an existing administration without splitting its dose", () =
     }
   });
 
+  it("stops weekly evaluation once the requested visit is admitted", () => {
+    const recurrence = { frequency: 1, period: 1, periodUnit: Period.Week,
+      dayOfWeek: [Day.Monday, Day.Thursday], clocks: ["08:00:00"] };
+    for (const dosage of views(recurrence, { when: [Event.Morning], condition: pulse })) {
+      const evaluated: string[] = [];
+      const visits = nextDueDosesDetailed(dosage, { ...week, limit: 1, evaluateCondition: (_, at) => {
+        evaluated.push(at.slice(8, 16));
+        return evaluated.length > 1;
+      } });
+      expect(visits.map(visit => visit.time.slice(8, 16))).toEqual(["07T08:00"]);
+      expect(evaluated).toEqual(["04T08:00", "07T08:00"]);
+    }
+  });
+
   it.each([
     { target: { when: [Event["Before Breakfast"]] }, time: "07:30:00" },
     { target: { when: [Event["Before Breakfast"]], offset: 15 }, time: "07:15:00" },
@@ -309,6 +323,16 @@ describe("selecting an existing administration without splitting its dose", () =
       }
     });
 
+    it("uses the prescription start when a later query supplies no separate order time", () => {
+      const recurrence = { clocks: ["06:00:00", "09:00:00"], calendarWindow: { start } };
+      const query = { timeZone: "UTC", from: "2027-01-04T08:00:00Z", limit: 1,
+        durationUnit: Period.Hour, durationValue: 2, evaluateCondition: () => true };
+      for (const dosage of views(recurrence, { when: [Event.Morning], condition: pulse })) {
+        for (const read of [() => nextDueDoses(dosage, query), () => calculateTotalUnits({ dosage, ...query })])
+          expect(read).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      }
+    });
+
     it("finds the other morning visit whichever query or weekly allowance offers the first", () => {
       const early = "2027-01-04T03:00:00Z";
       const weekly = { ...every(1, Period.Week, 5), dayOfWeek: [Day.Monday, Day.Tuesday],
@@ -395,24 +419,23 @@ describe("selecting an existing administration without splitting its dose", () =
     }
   });
 
+  const measurement = { kind: "measurement" as const, name: "pulse", registeredMeasurement: true as const,
+    operation: "ge" as const, value: 60, unit: "bpm", text: "pulse >= 60 bpm" };
+
   it("carries a registered measurement through direct R6 and follows its native edits", () => {
     const [course] = views({ clocks: ["08:00:00"] });
-    const predicate = { kind: "measurement" as const, name: "pulse", registeredMeasurement: true as const,
-      operation: "ge" as const, value: 60, unit: "bpm", text: "pulse >= 60 bpm" };
     const { fhir, fhirNext } = projectCanonicalCourse({ kind: "course", stages: [{ administrations: [
-      { ...course.stages[0].administrations[0], predicate }] }] });
+      { ...course.stages[0].administrations[0], predicate: measurement }] }] });
     const read = (dosage: Parameters<typeof importCanonicalCourse>[0]) =>
       importCanonicalCourse(dosage).stages[0].administrations[0].predicate;
     for (const dosage of [fhir, fhirNext, projectCanonicalCourse(importCanonicalCourse(fhirNext)).fhir])
-      expect(read(dosage)).toEqual(predicate);
+      expect(read(dosage)).toEqual(measurement);
     const edited = JSON.parse(JSON.stringify(fhirNext).replace(/("valueQuantity":\{"value":)60/, "$155"));
     expect(read(edited)).toMatchObject({ value: 55, registeredMeasurement: true });
   });
 
   it("keeps a registered measurement in a structured instruction", () => {
     const sourceText = "Hold if pulse >= 60 bpm", span = { start: 0, end: sourceText.length };
-    const measurement = { kind: "measurement" as const, name: "pulse", registeredMeasurement: true as const,
-      operation: "ge" as const, value: 60, unit: "bpm", text: "pulse >= 60 bpm" };
     const action: AdviceFrame = { force: AdviceForce.Instruction, sourceText, span,
       predicate: { lemma: "hold", semanticClass: "administration" }, args: [] };
     const row = { extension: [buildInstructionGraphExtension({ sourceText, sourceLocale: "en", actions: [action],
@@ -557,6 +580,35 @@ describe("structured labels", () => {
       const wire = JSON.parse(JSON.stringify(input));
       expect(formatSig(wire, "long", { locale: "en", realizationMode: "normalized" })).toBe("Stop aspirin 7 days before surgery.");
       expect(formatSig(wire, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/หยุดแอสไพริน\s*7 วันก่อนผ่าตัด/);
+    }
+  });
+
+  it("keeps a separate offset on the first activity that owns its direction", () => {
+    const sourceText = "Stop metformin";
+    for (const relation of [Rel.Before, Rel.After]) {
+      const frame: AdviceFrame = {
+        force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText, relation,
+        predicate: { lemma: "stop", semanticClass: "administration", display: "Stop", i18n: { th: "หยุด" } },
+        args: [{ role: Role.Object, text: "metformin", i18n: { th: "เมตฟอร์มิน" } },
+          { role: Role.Duration, relation: Rel.Before, text: "48 hours", quantity: { value: 48, unit: "h" } },
+          { role: Role.Activity, relation, text: "surgery", normalized: "surgery", i18n: { th: "ผ่าตัด" } },
+          { role: Role.Activity, relation: Rel.Before, text: "contrast administration", normalized: "contrast administration",
+            i18n: { th: "ฉีดสารทึบรังสี" } }]
+      };
+      const row = { extension: [buildInstructionGraphExtension({ sourceText, sourceLocale: "en", actions: [frame] })!] };
+      const { fhir, fhirNext } = projectCanonicalCourse(importCanonicalCourse(row));
+      for (const input of [fhir, fhirNext]) {
+        const wire = JSON.parse(JSON.stringify(input));
+        const english = formatSig(wire, "long", { locale: "en", realizationMode: "normalized" });
+        const thai = formatSig(wire, "long", { locale: "th", realizationMode: "normalized" });
+        if (relation === Rel.Before) {
+          expect(english).toBe("Stop metformin 48 hours before surgery before contrast administration.");
+          expect(thai).toMatch(/48 ชั่วโมงก่อนผ่าตัดก่อนฉีดสารทึบรังสี/);
+        } else {
+          expect(english).toBe("Stop metformin after surgery 48 hours before contrast administration.");
+          expect(thai).toMatch(/หลังผ่าตัด\s*48 ชั่วโมงก่อนฉีดสารทึบรังสี/);
+        }
+      }
     }
   });
 

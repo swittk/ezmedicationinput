@@ -2466,6 +2466,15 @@ function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgu
   return joinLocalizedTokens(c.locale, [localized, target]);
 }
 
+/** An explicit activity relation takes precedence. A frame relation can
+ * supply it only when no other argument already owns that relation. */
+function activityRelationFor(frame: AdviceFrame, activity: AdviceArgument | undefined,
+  selected = defaultActionArguments(frame)): AdviceRelation | undefined {
+  if (activity?.relation) return activity.relation;
+  if (selected.frameRelationOwner && selected.frameRelationOwner !== activity) return undefined;
+  return frame.relation;
+}
+
 const DEFAULT_ACTION_REALIZER = (
   c: ActionRealizationContext, selected = defaultActionArguments(c.frame)
 ): string => {
@@ -2489,8 +2498,7 @@ const DEFAULT_ACTION_REALIZER = (
     return `${base}${base ? profile.quantitySeparator : ""}${phrase}`;
   };
 
-  const selectedActivityRelation = c.selectedActivity?.relation ??
-    (selected.frameRelationOwner && selected.frameRelationOwner !== c.selectedActivity ? undefined : c.frame.relation);
+  const selectedActivityRelation = activityRelationFor(c.frame, c.selectedActivity, selected);
   const activityRelation = c.activity &&
     (relationHasGrammarFeature(selectedActivityRelation, "activityFallback") ||
       relationHasSemanticClass(selectedActivityRelation, "accompaniment"))
@@ -2758,23 +2766,31 @@ function realizeAction(
         continue;
       }
     }
-    // A temporal Result is an adjunct even when its governor also owns the
-    // frame. Physical formation Results remain with their selected valence.
-    const temporalResult = arg.role === AdviceArgumentRole.Result &&
-      relationHasSemanticClass(arg.relation, "temporal");
+    // Only these roles can become temporal adjuncts. A second point time
+    // needs no relation, but a governed time must license a complement.
+    let adjunct = false;
     const temporalRelation = arg.relation ?? (additionalTime ? inheritedTimeRelation : undefined);
-    const additionalPointTime = additionalTime && !temporalRelation;
-    if (additionalPointTime || (independentTemporal || additionalTime || additionalActivity || temporalResult || (arg.role === AdviceArgumentRole.Result || arg.role === AdviceArgumentRole.Time ||
-        arg.role === AdviceArgumentRole.Activity) && arg.relation !== frame.relation) &&
-        temporalRelation &&
-        (arg.role === AdviceArgumentRole.Activity || arg.role === AdviceArgumentRole.Time ||
-          arg.role === AdviceArgumentRole.Result) &&
-        (relationHasSemanticClass(temporalRelation, "temporal") ||
-          arg.role === AdviceArgumentRole.Time &&
-          (additionalTime || arg.relation !== undefined && arg.relation !== frame.relation) &&
-          relationHasGrammarFeature(temporalRelation, "timeComplement"))) {
+    switch (arg.role) {
+      case AdviceArgumentRole.Time:
+        if (additionalTime && !temporalRelation) adjunct = true;
+        else if (additionalTime || independentTemporal || arg.relation !== frame.relation) {
+          adjunct = relationHasSemanticClass(temporalRelation, "temporal");
+          if (!adjunct && (additionalTime || arg.relation !== frame.relation))
+            adjunct = relationHasGrammarFeature(temporalRelation, "timeComplement");
+        }
+        break;
+      case AdviceArgumentRole.Activity:
+        if (additionalActivity || independentTemporal || arg.relation !== frame.relation)
+          adjunct = relationHasSemanticClass(temporalRelation, "temporal");
+        break;
+      case AdviceArgumentRole.Result:
+        // Physical formation results stay with their selected valence.
+        adjunct = relationHasSemanticClass(temporalRelation, "temporal");
+        break;
+    }
+    if (adjunct)
       (temporalAdjuncts ??= []).push(arg.relation || !temporalRelation ? arg : { ...arg, relation: temporalRelation });
-    } else firstArguments[arg.role] ??= arg;
+    else firstArguments[arg.role] ??= arg;
   }
   const first = (role: AdviceArgumentRole): string | undefined => {
     const arg = firstArguments[role];
@@ -2782,7 +2798,12 @@ function realizeAction(
   };
   const displacement = firstArguments[AdviceArgumentRole.Duration];
   let displacedAdjunct: AdviceArgument | undefined;
-  if (temporalAdjuncts && displacement?.quantity) {
+  // Bind a separate duration to the primary activity first. Only an
+  // unclaimed displacement can qualify a later activity in the frame.
+  const primary = firstArguments[AdviceArgumentRole.Activity];
+  const primaryOwnsDuration = primary && displacement?.quantity &&
+    durationIsActivityOffset(displacement, activityRelationFor(frame, primary, defaultArguments));
+  if (temporalAdjuncts && displacement?.quantity && !primaryOwnsDuration) {
     const index = temporalAdjuncts.findIndex(a => a.role === AdviceArgumentRole.Activity &&
       !a.quantity && durationIsActivityOffset(displacement, a.relation));
     if (index >= 0) {
