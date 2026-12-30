@@ -186,6 +186,42 @@ describe("selecting an existing administration without splitting its dose", () =
       .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
   });
 
+  it("finds the scheduled visit of another anchor, a fraction or a clock change", () => {
+    const night = { clocks: ["01:30:00", "13:30:00"] };
+    const spring = { from: "2027-03-13T00:00:00-05:00", orderedAt: "2027-03-13T00:00:00-05:00",
+      timeZone: "America/New_York", durationValue: 3, durationUnit: Period.Day, limit: 14, eventClock: { MORN: "01:30", HS: "21:00" } };
+    const clinic = { ...week, eventClock: { MORN: "08:00", ACM: "07:30", CM: "08:00", HS: "21:00" } };
+    const meals = { anchors: [Event["Before Breakfast"], Event["Before Sleep"]] };
+    const cases: [Parameters<typeof views>[0], Parameters<typeof views>[1], number | undefined, typeof clinic | typeof spring, string[], number][] = [
+      [meals, { when: [Event.Morning] }, undefined, clinic, ["04T21:00", "05T21:00"], 7],
+      [meals, { when: [Event.Morning] }, 60, clinic, ["04T22:00", "05T22:00"], 7],
+      [{ ...meals, offset: 30 }, { when: [Event.Morning] }, undefined, clinic, ["04T20:30", "05T20:30"], 7],
+      [{ clocks: ["08:00:00.500", "21:00:00"] }, { timeOfDay: ["08:00:00.500"] }, undefined, clinic, ["04T21:00", "05T21:00"], 7],
+      // One elapsed hour after 01:30 is 03:30 when the clocks go forward.
+      [night, { when: [Event.Night] }, 60, spring, ["13T14:30", "14T14:30"], 3],
+      [night, { timeOfDay: ["02:30:00"] }, 60, spring, ["13T14:30", "14T14:30"], 3],
+      [{ anchors: [Event.Morning, Event["Before Sleep"]] }, { when: [Event.Morning] }, 60, spring, ["13T22:00", "14T22:00"], 3]
+    ];
+    for (const [recurrence, target, delayMinutes, query, first, left] of cases) {
+      const [course] = views(recurrence, { ...target, condition: pulse });
+      const source: CanonicalCourse = { kind: "course", stages: [{ administrations: [
+        { ...course.stages[0].administrations[0], delayMinutes }] }] };
+      const { fhir, fhirNext } = projectCanonicalCourse(source);
+      const next = importCanonicalCourse(fhirNext);
+      const held = { ...query, evaluateCondition: () => false };
+      const end = Date.parse(query.from) + query.durationValue * 86400000;
+      for (const dosage of [source, importCanonicalCourse(fhir), next, importCanonicalCourse(projectCanonicalCourse(next).fhir)]) {
+        const due = nextDueDoses(dosage, held).filter(t => Date.parse(t) < end);
+        expect(due.slice(0, 2).map(t => t.slice(8, 16))).toEqual(first);
+        expect(due).toHaveLength(left);
+        expect(calculateTotalUnits({ dosage, ...held }).totalUnits).toBe(left);
+      }
+    }
+    // Two morning anchors leave the named visit unresolved.
+    for (const dosage of views({ anchors: [Event["Before Breakfast"], Event.Breakfast, Event["Before Sleep"]] }, { when: [Event.Morning] }))
+      expect(() => nextDueDoses(dosage, clinic)).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+  });
+
   it("stops looking when a hold rejects every visit of a shared count", () => {
     const [dosage] = views({ clocks: ["08:00:00"], sharedCount: { groupId: "G", count: 2 } },
       { timeOfDay: ["08:00:00"], condition: pulse });

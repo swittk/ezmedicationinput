@@ -8350,61 +8350,84 @@ function unresolvedConditionAllocation(): never {
     "Resolve that allocation or verify that its condition allows the complete dose at every occurrence; " +
     "the complete dose, target and condition remain retained.");
 }
+/** A visit's own clock, or the scheduled source event that produces it. */
+type SelectedPosition = string | { event: ExpandedTime; delayMs: number };
+
 /** Resolve a selector once per schedule, without creating an extra visit.
- * Elapsed event offsets use the calendar engine even on a DST transition. */
-function selectedPosition(one: CanonicalAdministration, options: NextDueDoseOptions, zone: string) {
+ * A delayed or measured event uses elapsed time even on a DST transition. */
+function selectedPosition(one: CanonicalAdministration, options: NextDueDoseOptions, zone: string): SelectedPosition {
   const target = one.conditionTarget!;
   const limit = target.clockLimit;
   const offset = resolvedEventOffsetMinutes(target);
-  if (target.timeOfDay?.length) {
-    if (target.timeOfDay.length !== 1 || limit || target.when?.length || offset !== undefined)
-      unresolvedConditionAllocation();
-    return normalizeClock(target.timeOfDay[0]);
-  } else if (limit) {
-    const shift = measuredClockShiftSeconds(limit.quantity, limit.relation === "before");
-    if (target.when?.length || offset !== undefined || !limit.quantity || !Number.isFinite(shift))
-      unresolvedConditionAllocation();
-    const point = applyOffset(normalizeClock(limit.time), shift / 60);
-    if (point.dayShift) unresolvedConditionAllocation();
-    return point.time;
-  } else {
-    if (target.when?.length !== 1 || offset === null) unresolvedConditionAllocation();
-    const event = target.when[0], config = resolveExecutionConfig(options, zone);
-    // An anchor owns its clinic clock. Otherwise the daypart refers to the
-    // scheduled slot, whatever the clinic's default for that event is.
-    const clocks = offset ? undefined : scheduledClocks(one, event, config);
-    const delay = getAdministrationOffsetMinutes(one);
-    if (clocks) {
-      // The visit, not the nominal clock before its displacement, is named.
-      const scheduled = singleDaypartClock(event,
-        delay ? clocks.map(clock => applyOffset(normalizeClock(clock), delay).time) : clocks);
-      if (scheduled === null) unresolvedConditionAllocation();
-      if (scheduled) return scheduled;
+  const config = resolveExecutionConfig(options, zone);
+  const delay = getAdministrationOffsetMinutes(one) ?? 0;
+  const visitClock = (entry: ExpandedTime) => delay ? applyOffset(entry.time, delay).time : entry.time;
+  const located = (entry: ExpandedTime): SelectedPosition => {
+    if (!delay && !entry.elapsedOffsetMinutes) return occurrenceClock(entry.time);
+    if (entry.elapsedOffsetMinutes && entry.dayShift) unresolvedConditionAllocation();
+    // The delayed visit identifies its source day, including a meal offset
+    // that already crossed midnight.
+    return { event: entry.dayShift ? { ...entry, dayShift: 0 } : entry, delayMs: delay * 60000 };
+  };
+  if (target.timeOfDay?.length || limit) {
+    let clock: string;
+    if (target.timeOfDay?.length) {
+      if (target.timeOfDay.length !== 1 || limit || target.when?.length || offset !== undefined)
+        unresolvedConditionAllocation();
+      clock = normalizeClock(target.timeOfDay[0]);
+    } else {
+      const shift = measuredClockShiftSeconds(limit!.quantity, limit!.relation === "before");
+      if (target.when?.length || offset !== undefined || !limit!.quantity || !Number.isFinite(shift))
+        unresolvedConditionAllocation();
+      const point = applyOffset(normalizeClock(limit!.time), shift / 60);
+      if (point.dayShift) unresolvedConditionAllocation();
+      clock = point.time;
     }
-    const positions = expandTiming(event, config, target);
-    if (positions.length !== 1 || positions[0].dayShift) unresolvedConditionAllocation();
-    if (delay && !offset && one.schedule?.recurrence?.anchors?.indexOf(event)! >= 0)
-      return applyOffset(positions[0].time, delay).time;
-    return positions[0].elapsedOffsetMinutes ? positions[0] : positions[0].time;
+    const entry = delay || one.schedule?.recurrence?.anchors?.length
+      ? scheduledPositions(one, config)?.find(position => visitClock(position) === clock) : undefined;
+    return entry ? located(entry) : occurrenceClock(clock);
   }
+  if (target.when?.length !== 1 || offset === null) unresolvedConditionAllocation();
+  const event = target.when![0];
+  // The daypart refers to the scheduled slot, whatever the clinic's default
+  // for that event is. An anchor of the schedule names its own slot.
+  const scheduled = offset ? undefined : scheduledPositions(one, config);
+  if (scheduled) {
+    const own = one.schedule?.recurrence?.anchors && one.schedule.recurrence.anchors.indexOf(event) >= 0
+      ? scheduled.filter(entry => entry.origins?.some(origin => origin.kind === "anchor" && origin.code === event)) : [];
+    if (own.length > 1) unresolvedConditionAllocation();
+    if (own.length) return located(own[0]);
+    const clock = singleDaypartClock(event, scheduled.map(visitClock));
+    if (clock === null) unresolvedConditionAllocation();
+    if (clock) return located(scheduled.find(entry => visitClock(entry) === clock)!);
+  }
+  const positions = expandTiming(event, config, target);
+  if (positions.length !== 1 || positions[0].dayShift) unresolvedConditionAllocation();
+  return positions[0].elapsedOffsetMinutes ? { event: positions[0], delayMs: 0 } : occurrenceClock(positions[0].time);
 }
 
-/** Written clocks, or the clinic rounds that an untimed frequency uses. */
-function scheduledClocks(
-  one: CanonicalAdministration, event: TimingEvent, config: NextDueDoseConfig
-): string[] | undefined {
+/** The clock as an occurrence writes it, with whole milliseconds. */
+function occurrenceClock(time: string): string {
+  const { milliseconds } = parseClockParts(time);
+  return time.slice(0, 8) + (milliseconds ? "." + String(1000 + milliseconds).slice(1) : "");
+}
+
+/** Written clocks and anchored events, or the clinic rounds that an untimed
+ * frequency uses, before any administration delay. */
+function scheduledPositions(one: CanonicalAdministration, config: NextDueDoseConfig): ExpandedTime[] | undefined {
   const timing = one.schedule, repeat = executionRecurrence(one, config);
-  if (!timing || !repeat || repeat.anchors && repeat.anchors.indexOf(event) >= 0) return undefined;
-  if (repeat.clocks?.length) return repeat.clocks;
-  if (repeat.anchors?.length || repeat.activityTiming?.length || timing.explicitEvents?.length ||
+  if (!timing || !repeat) return undefined;
+  if (repeat.clocks?.length || repeat.anchors?.length)
+    return resolveExplicitClockEntries(one, repeat, config, !!repeat.dayOfWeek?.length, false, true);
+  if (repeat.activityTiming?.length || timing.explicitEvents?.length ||
       !repeat.frequency || !repeat.period || !repeat.periodUnit) return undefined;
-  return resolveFrequencyCadence(one, timing, repeat, config).clocks;
+  return resolveFrequencyCadence(one, timing, repeat, config).clocks.map(clock => clockEntry(clock, false));
 }
 
 /** One course can offer many visits of the same administration. */
 function selectedPositions(options: NextDueDoseOptions, zone: string) {
-  let positions: Map<CanonicalAdministration, string | ExpandedTime> | undefined;
-  return (one: CanonicalAdministration): string | ExpandedTime => {
+  let positions: Map<CanonicalAdministration, SelectedPosition> | undefined;
+  return (one: CanonicalAdministration): SelectedPosition => {
     let position = positions?.get(one);
     if (position === undefined) (positions ??= new Map()).set(one, position = selectedPosition(one, options, zone));
     return position;
@@ -8413,14 +8436,14 @@ function selectedPositions(options: NextDueDoseOptions, zone: string) {
 
 /** Whether a visit is the one named by its administration's selector. */
 function targetSelectsVisit(target: NonNullable<CanonicalAdministration["conditionTarget"]>,
-  at: string, zone: string, position: string | ExpandedTime): boolean {
+  at: string, zone: string, position: SelectedPosition): boolean {
   // Callers supply formatZonedIso in the execution zone.
   // Reuse its civil fields instead of formatting every candidate again.
   if (typeof position === "string") {
     if (at.slice(11, -6) !== position) return false;
   } else {
-    const date = new Date(at);
-    if (resolveExpandedTime(date, position, zone)?.getTime() !== date.getTime()) return false;
+    const source = new Date(Date.parse(at) - position.delayMs);
+    if (resolveExpandedTime(source, position.event, zone)?.getTime() !== source.getTime()) return false;
   }
   if (target.excludedWeekdays?.length &&
       (target.excludedWeekdays as readonly string[]).indexOf(getLocalWeekday(new Date(at), zone)) < 0) return false;
@@ -8430,7 +8453,7 @@ function targetSelectsVisit(target: NonNullable<CanonicalAdministration["conditi
 /** The scalar scheduler and the overlapping-cycle ledger admit the same
  * positions before spending any shared allowance. */
 function allocationAllowsOccurrence(one: CanonicalAdministration, options: NextDueDoseOptions,
-  at: string, supply: boolean, zone: string, position: string | ExpandedTime | undefined): boolean {
+  at: string, supply: boolean, zone: string, position: SelectedPosition | undefined): boolean {
   if (position === undefined) {
     if (supply) requireResolvedConditionAllocation(one, options, at);
     return true;
