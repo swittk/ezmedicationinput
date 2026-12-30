@@ -2437,6 +2437,8 @@ type ActionRealizationContext = InstructionActionRealizationInput & {
   stockDailyCadence?: true;
   selectedTime?: AdviceArgument;
   selectedManner?: AdviceArgument;
+  /** Arguments that the composer places after the action. */
+  temporalAdjuncts?: readonly AdviceArgument[];
 };
 
 type ActionRealizer = (context: ActionRealizationContext) => string;
@@ -2600,7 +2602,7 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   let targetArgument: AdviceArgument | undefined;
   let materialArgument: AdviceArgument | undefined, nextMaterialArgument: AdviceArgument | undefined;
   let unmarkedMaterial: AdviceArgument | undefined, unmarkedSubstance: AdviceArgument | undefined;
-  let offsetOwnsRelation = false;
+  let adjunctOwnsRelation = false;
   // A separate duration and the activity it measures are one offset.
   const activityRelation = c.duration && c.selectedActivity && !isActivityOffset(c.selectedActivity)
     ? activityRelationFor(c.frame, c.selectedActivity) : undefined;
@@ -2610,8 +2612,9 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
     if (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) continue;
     // A measured Activity renders once, as a temporal adjunct that also
     // owns the direction it shares with the frame.
-    if (arg === offsetActivity || isActivityOffset(arg)) {
-      offsetOwnsRelation ||= (arg.relation ?? activityRelation) === c.frame.relation;
+    // Any other temporal adjunct also renders once, after the preparation.
+    if (arg === offsetActivity || isActivityOffset(arg) || c.temporalAdjuncts && c.temporalAdjuncts.indexOf(arg) >= 0) {
+      adjunctOwnsRelation ||= (arg.relation ?? activityRelation) === c.frame.relation;
       continue;
     }
     if (arg.relation && arg.relation === c.frame.relation) {
@@ -2634,7 +2637,7 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   }
   // A legacy frame-level relation can own only an unmarked daughter. A
   // destination already attached by TO cannot also become the WITH vehicle.
-  if (!targetArgument && c.frame.relation && !offsetOwnsRelation) {
+  if (!targetArgument && c.frame.relation && !adjunctOwnsRelation) {
     targetArgument = unmarkedSubstance;
     if (targetArgument === materialArgument) materialArgument = nextMaterialArgument;
   }
@@ -2938,7 +2941,7 @@ function realizeAction(
     substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity] ?? offsetActivity,
     time, selectedTime: timeArg,
     timeRelation: timeArg ? timeArg.relation ?? inheritedTimeRelation : undefined, duration, material, manner,
-    selectedManner: firstArguments[AdviceArgumentRole.Manner],
+    selectedManner: firstArguments[AdviceArgumentRole.Manner], temporalAdjuncts,
     realizerConfig: frame.predicate.realizerConfig ?? definition?.realizerConfig,
     definition,
     timeWasRendered: coverage || frame.polarity === AdvicePolarity.Negate ? false : undefined,

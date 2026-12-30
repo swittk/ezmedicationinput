@@ -8411,7 +8411,11 @@ function selectedPosition(member: CanonicalAdministration, options: NextDueDoseO
 
   // A named slot wins over a second clock in the same part of the day.
   // Keep the source event for elapsed offsets across a clock change.
-  if (slots && !offset && (anchor || delay || member.schedule?.recurrence?.anchors?.length)) {
+  // An explicit zero is the event's own time, so it cannot take a slot that
+  // the schedule moves before or after that event.
+  const ownOffset = offset === 0 ? resolvedEventOffsetMinutes(member.schedule?.recurrence ?? {}) : undefined;
+  const bareEvent = offset === undefined || offset === 0 && (ownOffset === undefined || ownOffset === 0);
+  if (slots && bareEvent && (anchor || delay || member.schedule?.recurrence?.anchors?.length)) {
     let selected: ExpandedTime | undefined;
     let named: ExpandedTime | undefined;
     let ambiguous = false;
@@ -8441,7 +8445,7 @@ function selectedPosition(member: CanonicalAdministration, options: NextDueDoseO
     }
   }
   if (!anchor) return occurrenceClock(clock!);
-  if (!offset && daypart) return daypart;
+  if (bareEvent && daypart) return daypart;
   const positions = expandTiming(anchor, resolveExecutionConfig(options, zone), target);
   if (positions.length !== 1 || positions[0].dayShift) unresolvedConditionAllocation();
   return positions[0].elapsedOffsetMinutes ? { event: positions[0], delayMs: 0 } : occurrenceClock(positions[0].time);
@@ -8506,6 +8510,8 @@ function selectiveHold(member: CanonicalAdministration, options: PhaseCountOptio
       const sameDaypart = (neighbor?: Occurrence): boolean => {
         if (!neighbor) return false;
         const other = occurrenceTime(neighbor);
+        // An interval's nominal origin can precede the phase that gives it.
+        if (options.eligibleFrom && Date.parse(other) < options.eligibleFrom.getTime()) return false;
         if (!clockHourInRange(Number(other.slice(11, 13)), range)) return false;
         if (range.startHour <= range.endHour) return at.slice(0, 10) === other.slice(0, 10);
         const night = (iso: string) => Date.parse(iso.slice(0, 10)) -
@@ -8537,6 +8543,7 @@ function selectiveHold(member: CanonicalAdministration, options: PhaseCountOptio
           if (!inScope(formatZonedIso(opening, zone))) opening = midnight;
         } else if (!inScope(formatZonedIso(midnight, zone))) closing = midnight;
       }
+      if (options.eligibleFrom && opening < options.eligibleFrom) opening = options.eligibleFrom;
       const probe: PhaseCountOptions = {
         ...options, limit: 2, from: opening, orderedAt: hold.origin ?? options.orderedAt, queryEnd: closing,
         hold: undefined, calendarEligibility: undefined, deferredCalendarAllowances: undefined,
