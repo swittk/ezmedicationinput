@@ -1764,8 +1764,8 @@ export function writeAdministrationDoseAllocation(
   if (allocation === undefined) return;
   const markers = output.modifierExtension;
   const original = markers?.find(marker => marker.url === DOSAGE_DOSE_ALLOCATION_EXTENSION_URL);
-  // "Total" is the wire default. A selective hold on a referenced site, whose
-  // own count of one has no marker, still needs that allocation stated.
+  // A reference alone cannot establish how the amount is allocated.
+  // Preserve an explicit total for selective holds even without a site count.
   if (original?.valueCode === allocation || !original && allocation === "total" &&
       !(administration.conditionTarget && administration.siteReference)) return;
   const marker = { ...original, url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: allocation };

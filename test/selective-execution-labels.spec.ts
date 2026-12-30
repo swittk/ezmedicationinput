@@ -5,6 +5,7 @@ import type { CanonicalAdministration, CanonicalCourse, CanonicalRecurrence } fr
 import { AdviceArgumentRole as Role, AdviceForce, AdviceRelation as Rel, EventTiming as Event,
   FhirDayOfWeek as Day, FhirPeriodUnit as Period, type AdviceFrame, type MedicationCondition } from "../src/types";
 import { realizeInstructionAction } from "../src/instruction-graph";
+import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 
 const start = "2027-01-04T00:00:00Z";
 const week = { from: start, orderedAt: start, timeZone: "UTC", durationValue: 7, durationUnit: Period.Day,
@@ -343,17 +344,19 @@ describe("selecting an existing administration without splitting its dose", () =
   });
 
   it("holds a whole dose at one referenced site only when its allocation is known", () => {
-    for (const known of [true, false]) {
+    for (const [targetCount, doseAllocation] of [[1, "total"], [1, "per-target"], [1, undefined],
+      [undefined, "per-target"], [undefined, undefined]] as const) {
       const [course] = views({ clocks: ["08:00:00", "21:00:00"] }, { timeOfDay: ["08:00:00"] });
       Object.assign(course.stages[0].administrations[0], { siteReference: { reference: "BodyStructure/1" },
-        ...(known && { targetCount: 1, doseAllocation: "total" }) });
+        targetCount, doseAllocation });
       const wire = projectCanonicalCourse(course);
       for (const dosage of [course, wire.fhir, wire.fhirNext, toFhirR5Dosages(wire.fhirNext)]
-        .map(value => importCanonicalCourse(value))) {
+        .map(value => importCanonicalCourse(JSON.parse(JSON.stringify(value))))) {
+        expect(dosage.stages[0].administrations[0].targetCount).toBe(targetCount);
         const query = { ...week, durationValue: 3, limit: 3, evaluateCondition: () => false };
         const due = () => nextDueDoses(dosage, query).map(at => at.slice(8, 16));
         const supply = () => calculateTotalUnits({ dosage, ...query }).totalUnits;
-        if (known) {
+        if (targetCount === 1) {
           expect(due()).toEqual(["04T21:00", "05T21:00", "06T21:00"]);
           expect(supply()).toBe(3);
         } else for (const read of [due, supply])
@@ -491,6 +494,23 @@ describe("structured labels", () => {
       expect(render([{ ...activity, quantity }], "th")).toContain("หลัง" + th + " 7 วัน");
       expect(render([{ role: Role.Duration, relation: Rel.After, text: "7 days", quantity }, activity], "en"))
         .toContain("7 days after " + text);
+    }
+  });
+
+  it("keeps the medication when a measured activity supplies the timing", () => {
+    const sourceText = "Stop aspirin";
+    const frame: AdviceFrame = {
+      force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText, relation: Rel.Before,
+      predicate: { lemma: "stop", semanticClass: "administration", display: "Stop", i18n: { th: "หยุด" } },
+      args: [{ role: Role.Object, text: "aspirin", i18n: { th: "แอสไพริน" } },
+        { role: Role.Activity, relation: Rel.Before, text: "surgery", normalized: "surgery",
+          i18n: { th: "ผ่าตัด" }, quantity: { value: 7, unit: "d" } }]
+    };
+    const row = { extension: [buildInstructionGraphExtension({ sourceText, sourceLocale: "en", actions: [frame] })!] };
+    for (const input of [row, projectCanonicalCourse(importCanonicalCourse(row)).fhirNext]) {
+      const wire = JSON.parse(JSON.stringify(input));
+      expect(formatSig(wire, "long", { locale: "en", realizationMode: "normalized" })).toBe("Stop aspirin 7 days before surgery.");
+      expect(formatSig(wire, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/หยุดแอสไพริน\s*7 วันก่อนผ่าตัด/);
     }
   });
 

@@ -2724,6 +2724,7 @@ function realizeAction(
     ? defaultActionArguments(frame) : undefined;
   const firstArguments: Partial<Record<AdviceArgumentRole, AdviceArgument>> = {};
   let temporalAdjuncts: AdviceArgument[] | undefined = siteCadence ? [siteCadence] : undefined;
+  let offsetActivity: AdviceArgument | undefined;
   let localCadence: string | undefined;
   let retainedMeasuredSource: string | undefined;
   const independentTemporal = !frame.relation || !relationHasSemanticClass(frame.relation, "temporal");
@@ -2736,9 +2737,10 @@ function realizeAction(
     const firstTime = firstArguments[AdviceArgumentRole.Time];
     const additionalTime = arg.role === AdviceArgumentRole.Time && firstTime !== undefined;
     const additionalActivity = arg.role === AdviceArgumentRole.Activity && firstArguments[AdviceArgumentRole.Activity] !== undefined;
-    // A measured Activity is a complete temporal adjunct, including its
-    // direction. A separate elapsed Duration remains on the action.
+    // A measured Activity owns its timing text. Keep its relation for
+    // renderer selection so the action still names the medication.
     if (isActivityOffset(arg)) {
+      offsetActivity ??= arg;
       (temporalAdjuncts ??= []).push(arg);
       continue;
     }
@@ -2903,7 +2905,8 @@ function realizeAction(
     frame, locale, label, amount, theme, container, destination, site, selectedObject: objectArg,
     modalityText: registeredWording && hasRegisteredAdviceWording(locale, "realizeModality")
       ? advice.realizeModality(frame.modality) : undefined,
-    substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity], time, selectedTime: timeArg,
+    substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity] ?? offsetActivity,
+    time, selectedTime: timeArg,
     timeRelation: timeArg ? timeArg.relation ?? inheritedTimeRelation : undefined, duration, material, manner,
     selectedManner: firstArguments[AdviceArgumentRole.Manner],
     realizerConfig: frame.predicate.realizerConfig ?? definition?.realizerConfig,
