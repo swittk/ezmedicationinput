@@ -2716,6 +2716,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       cycleDayConstraint,
       administrationOffsetMinutes,
       timingCode,
+      timingCodeTextOnly: timingCode && !timingCoding ? true : undefined,
       timingText,
       timingTextIsLiteral,
       count: repeat.count,

@@ -2601,12 +2601,17 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   let materialArgument: AdviceArgument | undefined, nextMaterialArgument: AdviceArgument | undefined;
   let unmarkedMaterial: AdviceArgument | undefined, unmarkedSubstance: AdviceArgument | undefined;
   let offsetOwnsRelation = false;
+  // A separate duration and the activity it measures are one offset.
+  const activityRelation = c.duration && c.selectedActivity
+    ? activityRelationFor(c.frame, c.selectedActivity) : undefined;
+  const offsetActivity = activityRelation && durationIsActivityOffset(
+    c.frame.args.find(arg => arg.role === AdviceArgumentRole.Duration), activityRelation) ? c.selectedActivity : undefined;
   for (const arg of c.frame.args) {
     if (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) continue;
     // A measured Activity renders once, as a temporal adjunct that also
     // owns the direction it shares with the frame.
-    if (isActivityOffset(arg)) {
-      offsetOwnsRelation ||= arg.relation === c.frame.relation;
+    if (arg === offsetActivity || isActivityOffset(arg)) {
+      offsetOwnsRelation ||= (arg.relation ?? activityRelation) === c.frame.relation;
       continue;
     }
     if (arg.relation && arg.relation === c.frame.relation) {
@@ -2666,7 +2671,10 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
     material,
     destination: destination ? `${profile.tokenSeparator}${destination}` : undefined
   });
-  if (c.duration) {
+  if (offsetActivity) {
+    text = joinLocalizedTokens(c.locale, [text,
+      realizeActivityOffset({ ...offsetActivity, relation: activityRelation }, c.duration, c.locale)]);
+  } else if (c.duration) {
     const duration = realizeDurationArgument(c, profile.durationPrefix ? profile.durationPrefix + profile.tokenSeparator : "");
     text = `${text}${text ? profile.quantitySeparator : ""}${duration}`;
   }

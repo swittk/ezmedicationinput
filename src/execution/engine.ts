@@ -8511,10 +8511,18 @@ function selectiveHold(member: CanonicalAdministration, options: PhaseCountOptio
       // most two visits, without the query cutoff or any admission callbacks.
       const date = new Date(at);
       const day = hour < range.startHour ? addLocalDays(date, -1, zone) : date;
-      const opening = makeZonedDateFromDay(day, zone, pad(range.startHour) + ":00:00");
+      let opening = makeZonedDateFromDay(day, zone, pad(range.startHour) + ":00:00");
       const closingDay = range.endHour === 24 || range.endHour < range.startHour ? addLocalDays(day, 1, zone) : day;
-      const closing = makeZonedDateFromDay(closingDay, zone, pad(range.endHour % 24) + ":00:00");
+      let closing = makeZonedDateFromDay(closingDay, zone, pad(range.endHour % 24) + ":00:00");
       if (!opening || !closing) return true;
+      // A night can cross into a date outside the target. Visits there must
+      // not use up the two that this search reads.
+      if (range.startHour > range.endHour && (weekdays?.length || dates?.length)) {
+        const midnight = startOfLocalDay(closing, zone);
+        if (hour < range.endHour) {
+          if (!selectedDate(formatZonedIso(opening, zone))) opening = midnight;
+        } else if (!selectedDate(formatZonedIso(midnight, zone))) closing = midnight;
+      }
       const probe: PhaseCountOptions = {
         ...options, limit: 2, from: opening, orderedAt: hold.origin ?? options.orderedAt, queryEnd: closing,
         hold: undefined, calendarEligibility: undefined, deferredCalendarAllowances: undefined,
@@ -13458,12 +13466,13 @@ function finiteAdministrationCompletion(
   let probe = future && !isSingleAdministrationRepeat(executionRepeat ?? {}, dosage.schedule?.explicitEvents) ? {
     ...local, schedule: { ...local.schedule, recurrence: { ...executionRepeat, count: undefined, countMax: undefined } },
   } : local;
-  const searchEnd = earlierDate(endExclusive, (options as PhaseCountOptions).completionSearchEnd ?? null);
-  if (searchEnd) {
-    if (searchEnd <= eligibleFrom || future && searchEnd <= queryFrom) return undefined;
-    const nominalEnd = searchEnd.getTime() - (getAdministrationOffsetMinutes(dosage) ?? 0) * 60000;
-    // Clip candidate generation at the actual search fence, retaining the
-    // original recurrence origin, accepted history and finite allowance.
+  const phase = options as PhaseCountOptions;
+  const searchEnd = earlierDate(endExclusive, phase.completionSearchEnd ?? null);
+  if (searchEnd && (searchEnd <= eligibleFrom || future && searchEnd <= queryFrom)) return undefined;
+  if (endExclusive) {
+    const nominalEnd = endExclusive.getTime() - (getAdministrationOffsetMinutes(dosage) ?? 0) * 60000;
+    // The member's own end closes its calendar. A search fence only limits
+    // the query, so a selective hold can still see the visit after it.
     const recurrence = probe.schedule!.recurrence!;
     probe = { ...probe, schedule: { ...probe.schedule, recurrence: { ...recurrence,
       calendarWindow: { ...recurrence.calendarWindow, end: new Date(nominalEnd - 1).toISOString() }
@@ -13477,6 +13486,7 @@ function finiteAdministrationCompletion(
     orderedAt: start,
     clockOrigin,
     priorCount: undefined,
+    queryEnd: earlierDate(phase.queryEnd ?? null, phase.completionSearchEnd ?? null) ?? undefined,
     limit: remaining,
     // The resolved window owns this gate. A positive delay alone is not a
     // later eligibility cut and must not re-anchor a count-only administration.
