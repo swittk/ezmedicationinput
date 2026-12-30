@@ -1196,6 +1196,7 @@ export function buildConditionExtension(condition: CanonicalInstructionCondition
     if (!source || sourceText?.valueString !== undefined)
       add(fields, valueString("text", measurement.text || undefined));
     add(fields, valueString("unit", measurement.unit));
+    add(fields, valueBoolean("registeredMeasurement", measurement.registeredMeasurement));
     addFieldSources(fields, source?.extension);
     const node: FhirExtension = { ...source, url: "measurement", extension: fields };
     if (sourceIndex >= 0) nested[sourceIndex] = node;
@@ -1281,7 +1282,7 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
   const node = extension.extension?.find(field => field.url === "measurement");
   if (node) {
     let name: string | undefined, operation: string | undefined, value: number | undefined;
-    let unit: string | undefined, text: string | undefined;
+    let unit: string | undefined, text: string | undefined, registered: boolean | undefined;
     let retainSource = hasFieldMetadata(node, "extension");
     for (const field of node.extension ?? []) {
       switch (field.url) {
@@ -1295,6 +1296,8 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
           retainSource ||= hasFieldMetadata(field, "valueString"); break;
         case "text": text ??= field.valueString;
           retainSource ||= hasFieldMetadata(field, "valueString"); break;
+        case "registeredMeasurement": registered ??= field.valueBoolean;
+          retainSource ||= hasFieldMetadata(field, "valueBoolean"); break;
         default: retainSource = true;
       }
     }
@@ -1303,6 +1306,7 @@ export function parseConditionExtension(extension: FhirExtension): CanonicalInst
          operation === "le" || operation === "eq" || operation === "ne")) {
       const measurement = { kind: "measurement", name, operation, value } as NonNullable<typeof condition.measurement>;
       if (unit !== undefined) measurement.unit = unit;
+      if (registered) measurement.registeredMeasurement = true;
       measurement.text = text ?? leaf.text;
       condition.measurement = measurement;
       if (!retainSource && text !== undefined) {

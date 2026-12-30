@@ -309,6 +309,36 @@ describe("selecting an existing administration without splitting its dose", () =
       }
     });
 
+    it("finds the other morning visit whichever query or weekly allowance offers the first", () => {
+      const early = "2027-01-04T03:00:00Z";
+      const weekly = { ...every(1, Period.Week, 5), dayOfWeek: [Day.Monday, Day.Tuesday],
+        clockWindow: { start: "06:00:00", end: "18:00:00", endInclusive: false } };
+      for (const [recurrence, orderedAt, hours] of [[every(6), early, 3], [every(6), early, 12],
+        [weekly, start, 168]] as const) for (const dosage of views(recurrence, { when: [Event.Morning], condition: pulse })) {
+        const query = { ...week, from: orderedAt, orderedAt, durationValue: hours, durationUnit: Period.Hour,
+          evaluateCondition: () => false };
+        for (const read of [() => nextDueDoses(dosage, query), () => calculateTotalUnits({ dosage, ...query })])
+          expect(read).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      }
+    });
+
+    it("uses the course's own end to tell whether a morning has one visit", () => {
+      const early = "2027-01-04T03:00:00Z", late = "2027-01-04T08:00:00Z", clocks = ["06:00:00", "09:00:00"];
+      const lasts = (value: number, unit: string) => ({ courseLength: { value, unit } });
+      for (const [recurrence, orderedAt, unique] of [
+        [{ ...every(6), ...lasts(5, "h") }, early, true], [{ clocks, ...lasts(4, "h") }, late, true],
+        [{ clocks, ...lasts(2, "d") }, late, false]] as const)
+        for (const dosage of views(recurrence as CanonicalRecurrence, { when: [Event.Morning], condition: pulse })) {
+          const query = { ...week, from: orderedAt, orderedAt, durationValue: 2, evaluateCondition: () => false };
+          const due = () => nextDueDoses(dosage, query), supply = () => calculateTotalUnits({ dosage, ...query }).totalUnits;
+          if (unique) {
+            expect(due()).toEqual([]);
+            expect(supply()).toBe(0);
+          } else for (const read of [due, supply])
+            expect(read).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+        }
+    });
+
     it("checks a dated daypart for two visits only on the days that the hold names", () => {
       const explicitEvents = ["2027-01-05T08:00:00Z", "2027-01-05T09:00:00Z", "2027-01-08T10:00:00Z"];
       for (const named of [{ excludedWeekdays: [Day.Friday] }, { excludedDates: ["2027-01-08"] },
@@ -377,6 +407,22 @@ describe("selecting an existing administration without splitting its dose", () =
       expect(read(dosage)).toEqual(predicate);
     const edited = JSON.parse(JSON.stringify(fhirNext).replace(/("valueQuantity":\{"value":)60/, "$155"));
     expect(read(edited)).toMatchObject({ value: 55, registeredMeasurement: true });
+  });
+
+  it("keeps a registered measurement in a structured instruction", () => {
+    const sourceText = "Hold if pulse >= 60 bpm", span = { start: 0, end: sourceText.length };
+    const measurement = { kind: "measurement" as const, name: "pulse", registeredMeasurement: true as const,
+      operation: "ge" as const, value: 60, unit: "bpm", text: "pulse >= 60 bpm" };
+    const action: AdviceFrame = { force: AdviceForce.Instruction, sourceText, span,
+      predicate: { lemma: "hold", semanticClass: "administration" }, args: [] };
+    const row = { extension: [buildInstructionGraphExtension({ sourceText, sourceLocale: "en", actions: [action],
+      relations: [{ kind: Rel.If, toActionIndex: 0, span,
+        condition: { role: Role.Condition, text: measurement.text, measurement } }] })!] };
+    const { fhir, fhirNext } = projectCanonicalCourse(importCanonicalCourse(row));
+    for (const wire of [row, fhir, fhirNext, toFhirR5Dosages(fhirNext)]) {
+      const read = importCanonicalCourse(JSON.parse(JSON.stringify(wire))).stages[0].administrations[0];
+      expect(read.syntax?.instructionGraph?.relations?.[0].condition).toMatchObject({ measurement });
+    }
   });
 
   it("stops looking when a hold rejects every visit of a shared count", () => {

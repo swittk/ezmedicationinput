@@ -7166,6 +7166,9 @@ type PhaseCountOptions = NextDueDoseOptions & {
   /** Numeric supply has an explanation field for retained unevaluated caps. */
   /** Exclusive end of the requested supply window. */
   supplyWindowEnd?: Date;
+  /** The prescription's own end when a query has clipped the schedule before
+   * it; null when the prescription is open. Never a count or a completion. */
+  visitsUntil?: Date | null;
   quantityEstimation?: true;
   /** A finite supply query needs completion only while it can affect that query.
    * This search fence never becomes an authored end or a completion point. */
@@ -8429,7 +8432,11 @@ function selectedPosition(hold: SelectiveHold, zone: string): NonNullable<Select
       selected = entry;
     }
     if (named) selected = named;
-    else if (ambiguous) unresolvedConditionAllocation();
+    else if (ambiguous) {
+      // The course may admit only one of these slots on a given day.
+      if (!anchor) unresolvedConditionAllocation();
+      selected = undefined;
+    }
     if (selected) {
       if (!delay && !selected.elapsedOffsetMinutes) return occurrenceClock(selected.time);
       if (selected.elapsedOffsetMinutes && selected.dayShift) unresolvedConditionAllocation();
@@ -8450,7 +8457,8 @@ function occurrenceClock(time: string): string {
 }
 
 /** Visits arrive in chronological order. Only the immediate neighbors
- * can share this visit's daypart. A night can straddle local midnight. */
+ * can share this visit's daypart. A night can straddle local midnight.
+ * A caller that lacks either neighbor cannot prove that the visit is unique. */
 function targetSelectsVisit(hold: SelectiveHold, at: string, zone: string, previous?: Occurrence, next?: Occurrence): boolean {
   const target = hold.member.conditionTarget!;
   const selectedDate = (iso: string): boolean => {
@@ -8477,23 +8485,34 @@ function targetSelectsVisit(hold: SelectiveHold, at: string, zone: string, previ
     return night(at) === night(other) && selectedDate(other);
   };
   if (sameDaypart(previous) || sameDaypart(next)) unresolvedConditionAllocation();
-  // A query beginning at 08:00 must not turn a 06:00 and 09:00 pair
-  // into a unique morning dose. Ask the same unguarded scheduler for
-  // one witness in the clipped prefix. Never replay the patient's guard.
-  if (previous || hold.slots) return true;
-  const { from, member, options } = hold;
-  const order = options.orderedAt && coerceDate(options.orderedAt, "orderedAt");
-  if (order ? order >= from : !member.schedule?.explicitEvents?.length) return true;
+  if (previous && next) return true;
+  // A query covering only 08:00 to 09:00 must not turn a 06:00, 08:30 and
+  // 10:00 morning into a unique dose. Ask the same unguarded scheduler for
+  // the whole daypart, within the prescription. Never replay the patient's guard.
+  const { from, options } = hold;
+  let member = hold.member;
   const day = Number(at.slice(11, 13)) < range.startHour ? addLocalDays(new Date(at), -1, zone) : new Date(at);
   const opening = makeZonedDateFromDay(day, zone, pad(range.startHour) + ":00:00");
-  if (opening && opening < from) {
-    const prefix: PhaseCountOptions = {
-      ...options, from: opening, eligibleUntil: from, limit: 1, hold: undefined,
-      calendarEligibility: undefined, deferredCalendarAllowances: undefined,
-      explicitEventStatus: undefined, candidateOnly: true, evaluateCondition: undefined
-    };
-    if (sameDaypart(nextDueDosesSingle(member, prefix)[0])) unresolvedConditionAllocation();
+  const closingDay = range.endHour === 24 || range.endHour < range.startHour ? addLocalDays(day, 1, zone) : day;
+  const closing = makeZonedDateFromDay(closingDay, zone, pad(range.endHour % 24) + ":00:00");
+  if (!opening || !closing) return true;
+  let until = options.eligibleUntil ?? null;
+  if (options.visitsUntil !== undefined) {
+    until = options.visitsUntil;
+    const schedule = member.schedule, recurrence = schedule?.recurrence;
+    if (recurrence?.calendarWindow?.end) member = { ...member, schedule: { ...schedule, recurrence: {
+      ...recurrence, calendarWindow: { ...recurrence.calendarWindow, end: undefined } } } };
   }
+  // Without an order time the query floor is the origin of the cadence.
+  const floating = options.orderedAt === undefined && !member.schedule?.explicitEvents?.length;
+  const visits = nextDueDosesSingle(member, {
+    ...options, from: floating && opening < from ? from : opening, orderedAt: floating ? from : options.orderedAt,
+    eligibleUntil: earlierDate(closing, until) ?? undefined, limit: 2, hold: undefined,
+    calendarEligibility: undefined, deferredCalendarAllowances: undefined,
+    explicitEventStatus: undefined, candidateOnly: true, evaluateCondition: undefined
+  } as PhaseCountOptions);
+  for (const visit of visits)
+    if (occurrenceTime(visit) !== at && sameDaypart(visit)) unresolvedConditionAllocation();
   return true;
 }
 
@@ -11461,8 +11480,12 @@ function calculateTotalUnitsSingle(
   const baseCandidate = effectiveOrderedAt ?? nominalBoundsStart ??
     (admissionDisplacement ? new Date(countFrom.getTime() - admissionDisplacement) : countFrom);
   const baseTime = nominalBoundsStart && nominalBoundsStart > baseCandidate ? nominalBoundsStart : baseCandidate;
-  endDay = minDate(endDay, resolveRepeatDurationCapEnd(dosage, baseTime, timeZone, undefined, admissionDisplacement));
+  const durationEnd = resolveRepeatDurationCapEnd(dosage, baseTime, timeZone, undefined, admissionDisplacement);
+  endDay = minDate(endDay, durationEnd);
   endDay = minDate(endDay, boundsPeriod.end);
+  // The local windows below clip counting, not the visits a hold must distinguish.
+  if (dosage.conditionAllocationUnresolved && (options as PhaseCountOptions).visitsUntil === undefined)
+    options = { ...options, visitsUntil: earlierDate(durationEnd, boundsPeriod.end) } as typeof options;
   const needsFilteredEnumeration =
     dosage.conditionAllocationUnresolved ||
     conditional ||
@@ -12795,6 +12818,7 @@ function calculateCourseTotalUnits(
       memberOptions.orderedAt = member.recurrenceOrigin;
       memberOptions.clockOrigin = member.clockOrigin;
       memberOptions.eligibleFrom = member.allowanceStart;
+      memberOptions.visitsUntil = nativeEnd ?? cycleDefaultEnd ?? null;
       memberOptions.priorCount = member.priorCount;
       memberOptions.roundToMultiple = undefined;
       if (rollingUsage && !weighted)
