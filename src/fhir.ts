@@ -421,7 +421,8 @@ export function conditionAllocationTargetFromExtension(
       target.clockLimit = readClockTarget(field);
       if (!target.clockLimit) target.incompleteClockWindow = true;
     } else if (field.url === "offset" || field.url === "offsetMin" || field.url === "offsetMax") {
-      const minutes = activityTimingQuantityMinutes(field);
+      // An event offset can be negative, as in 30 minutes before a named meal.
+      const minutes = signedTimingMinutes(field);
       if (minutes !== undefined) target[field.url] = minutes;
       else target.incompleteClockWindow = true;
     } else if (field.url !== "allocationUnresolved" && field.url !== "targetSite" &&
@@ -1141,9 +1142,14 @@ function buildActivityTimingExtension(
 }
 
 function activityTimingQuantityMinutes(extension: NonNullable<FhirR6TimingRepeat["extension"]>[number] | undefined): number | undefined {
+  const minutes = signedTimingMinutes(extension);
+  return minutes !== undefined && minutes < 0 ? undefined : minutes;
+}
+
+function signedTimingMinutes(extension: NonNullable<FhirR6TimingRepeat["extension"]>[number] | undefined): number | undefined {
   const value = extension?.valueQuantity?.value;
   const unit = extension?.valueQuantity?.code ?? extension?.valueQuantity?.unit;
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
   const durationUnit = getQuantityDurationUnit(extension?.valueQuantity);
   if (durationUnit === FhirPeriodUnit.Second) return value / 60;
   if (!unit || durationUnit === FhirPeriodUnit.Minute) return value;

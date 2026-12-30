@@ -2602,7 +2602,7 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   let unmarkedMaterial: AdviceArgument | undefined, unmarkedSubstance: AdviceArgument | undefined;
   let offsetOwnsRelation = false;
   // A separate duration and the activity it measures are one offset.
-  const activityRelation = c.duration && c.selectedActivity
+  const activityRelation = c.duration && c.selectedActivity && !isActivityOffset(c.selectedActivity)
     ? activityRelationFor(c.frame, c.selectedActivity) : undefined;
   const offsetActivity = activityRelation && durationIsActivityOffset(
     c.frame.args.find(arg => arg.role === AdviceArgumentRole.Duration), activityRelation) ? c.selectedActivity : undefined;
@@ -2673,7 +2673,7 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   });
   if (offsetActivity) {
     text = joinLocalizedTokens(c.locale, [text,
-      realizeActivityOffset({ ...offsetActivity, relation: activityRelation }, c.duration, c.locale)]);
+      realizeSeparateOffset({ ...offsetActivity, relation: activityRelation }, c.duration, c.locale)]);
   } else if (c.duration) {
     const duration = realizeDurationArgument(c, profile.durationPrefix ? profile.durationPrefix + profile.tokenSeparator : "");
     text = `${text}${text ? profile.quantitySeparator : ""}${duration}`;
@@ -2813,9 +2813,10 @@ function realizeAction(
     durationIsActivityOffset(displacement, activityRelationFor(frame, primary, defaultArguments));
   if (temporalAdjuncts && displacement?.quantity && !primaryOwnsDuration) {
     const index = temporalAdjuncts.findIndex(a => a.role === AdviceArgumentRole.Activity &&
-      !a.quantity && durationIsActivityOffset(displacement, a.relation));
+      (!a.quantity || hasDirectedActivityDuration(a) && !isActivityOffset(a)) &&
+      durationIsActivityOffset(displacement, a.relation));
     if (index >= 0) {
-      displacedAdjunct = temporalAdjuncts[index] = { ...temporalAdjuncts[index], quantity: displacement.quantity };
+      displacedAdjunct = temporalAdjuncts[index];
       delete firstArguments[AdviceArgumentRole.Duration];
     }
   }
@@ -3046,7 +3047,7 @@ function realizeAction(
       const effectiveAdjunct = warningCoversAdjunctLabel && adjunct.role === AdviceArgumentRole.Time
         ? { ...adjunct, text: "", i18n: undefined } : adjunct;
       const value = adjunct === displacedAdjunct
-        ? realizeActivityOffset(adjunct, translatedQuantity(adjunct.quantity!, locale) || argumentText(displacement!), locale)
+        ? realizeSeparateOffset(adjunct, translatedQuantity(displacement!.quantity!, locale) || argumentText(displacement!), locale)
         : isActivityOffset(adjunct) && !hasKnownAmount(adjunct.quantity!)
           ? realizeActivityOffset(adjunct, undefined, locale) : argumentText(effectiveAdjunct);
       const temporalPhrase = adjunct === displacedAdjunct || isActivityOffset(adjunct) ? value : (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
@@ -3059,7 +3060,7 @@ function realizeAction(
       // preparation, so its cadence cannot appear to modify that preparation.
       // This output partition leaves the typed graph and provider wording intact.
       if (trailingPreparations && !registeredWording && adjunct.role === AdviceArgumentRole.Activity &&
-          !adjunct.quantity && (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After))
+          !adjunct.quantity && adjunct !== displacedAdjunct && (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After))
         (preparationPhrases ??= []).push(temporalPhrase);
       // An Until result limits the whole administration. Let the composer
       // finish its route and regimen before placing that selected condition.
@@ -4009,6 +4010,15 @@ function realizeActivityOffset(arg: AdviceArgument, amount: string | undefined, 
   return joinLocalizedTokens(locale, [
     amount, localizeAdviceRelation(arg.relation!, locale, "temporal") ?? arg.relation, anchor.text
   ]);
+}
+
+/** The offset comes from another argument, so a measured activity such as
+ * a two-hour infusion still states its own duration. */
+function realizeSeparateOffset(activity: AdviceArgument, amount: string | undefined, locale: string): string {
+  return activity.quantity && hasKnownAmount(activity.quantity)
+    ? joinLocalizedTokens(locale, [amount, localizeAdviceRelation(activity.relation!, locale, "temporal") ?? activity.relation,
+      translatedArgument(activity, locale)])
+    : realizeActivityOffset(activity, amount, locale);
 }
 
 function realizeConditionTiming(timing: AdviceArgument, locale: string): string | undefined {

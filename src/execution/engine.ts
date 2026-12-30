@@ -5468,7 +5468,8 @@ function scheduleTreatmentRelativeCourse(
           localOptions.priorDoseTimes = rollingPriorTimes(rollingUsage, key, options.priorDoseTimes);
         if (member.countEligibilityStart) localOptions.countEligibilityStart = member.countEligibilityStart;
         if (collect && original.conditionAllocationUnresolved && measuredPositionDose(original.conditionTarget)) {
-          localOptions.hold = quota.hold = selectiveHold(execution, localOptions, timeZone);
+          localOptions.hold = quota.hold = selectiveHold(execution, localOptions, timeZone,
+            dateEligibility(getDosageExcludedDates(original), new Set(getDosageExcludedWeekdays(original)), timeZone));
         }
         if ((deferred || shared) && collect) {
           // Search and cycle clipping bound the opportunities we can inspect.
@@ -7957,9 +7958,6 @@ function scheduleDue(
   const selective = one.conditionAllocationUnresolved && !!measuredPositionDose(one.conditionTarget);
   const allocationUnresolved = selective || supply && one.conditionAllocationUnresolved;
   const exclusions = getDosageExcludedDates(one);
-  // Small exclusion sets are common; avoid allocating a Set for one date.
-  // Larger lists must not perform O(doses × excludedDates) array searches.
-  const excludedDateSet = exclusions.length > 1 ? new Set(exclusions) : undefined;
   const excludedWeekdays = new Set<string>(getDosageExcludedWeekdays(one));
   if (guard || allocationUnresolved || exclusions.length || excludedWeekdays.size) {
     const limit = options?.limit ?? 10;
@@ -7973,15 +7971,7 @@ function scheduleDue(
     const timeZone = options?.timeZone ?? options?.config?.timeZone;
     if (!timeZone) throw new Error("A timeZone is required for excluded-date/weekday scheduling");
     const from = coerceDate(options.from, "from");
-    const eligibleDate = exclusions.length || excludedWeekdays.size ? (date: Date): boolean => {
-      if (excludedWeekdays.has(getLocalWeekday(date, timeZone))) return false;
-      if (exclusions.length) {
-        const { year, month, day } = getTimeParts(date, timeZone);
-        const localDate = `${pad(year, 4)}-${pad(month)}-${pad(day)}`;
-        if (excludedDateSet ? excludedDateSet.has(localDate) : exclusions[0] === localDate) return false;
-      }
-      return true;
-    } : undefined;
+    const eligibleDate = dateEligibility(exclusions, excludedWeekdays, timeZone);
     const eventStatus = (options as PhaseCountOptions).explicitEventStatus;
     const inheritedDateEligibility = (options as PhaseCountOptions).explicitEventDateEligibility;
     const explicitEventDateEligibility = eligibleDate ? {
@@ -8048,7 +8038,7 @@ function scheduleDue(
       excludedDates: undefined,
       excludedWeekdays: undefined,
     });
-    const hold = selective ? selectiveHold(unconstrained, options, timeZone) : undefined;
+    const hold = selective ? selectiveHold(unconstrained, options, timeZone, eligibleDate) : undefined;
     let candidateLimit = Math.min(10000,
       Math.max(16, Math.floor((maximumEligible ?? limit) * 2)));
     const recorded = (options as PhaseCountOptions).countedActualTimes;
@@ -8460,10 +8450,28 @@ function occurrenceClock(time: string): string {
   return time.slice(0, 8) + (milliseconds ? "." + String(1000 + milliseconds).slice(1) : "");
 }
 
+/** The dates an administration may use after its own exclusions. */
+function dateEligibility(
+  dates: readonly string[], weekdays: ReadonlySet<string>, zone: string
+): ((date: Date) => boolean) | undefined {
+  if (!dates.length && !weekdays.size) return undefined;
+  // Small exclusion sets are common; avoid allocating a Set for one date.
+  // Larger lists must not perform O(doses × excludedDates) array searches.
+  const dateSet = dates.length > 1 ? new Set(dates) : undefined;
+  return date => {
+    if (weekdays.has(getLocalWeekday(date, zone))) return false;
+    if (!dates.length) return true;
+    const { year, month, day } = getTimeParts(date, zone);
+    const localDate = `${pad(year, 4)}-${pad(month)}-${pad(day)}`;
+    return dateSet ? !dateSet.has(localDate) : dates[0] !== localDate;
+  };
+}
+
 /** Select against this scheduler's positions before evaluating a guard or
  * spending an allowance. At a clipped edge, look only inside the affected
  * civil daypart. The prescription and its cadence remain unchanged. */
-function selectiveHold(member: CanonicalAdministration, options: PhaseCountOptions, zone: string): SelectiveHold {
+function selectiveHold(member: CanonicalAdministration, options: PhaseCountOptions, zone: string,
+  eligible?: (date: Date) => boolean): SelectiveHold {
   const target = member.conditionTarget!;
   const dates = target.excludedDates;
   const dateSet = dates && dates.length > 1 ? new Set(dates) : undefined;
@@ -8474,6 +8482,8 @@ function selectiveHold(member: CanonicalAdministration, options: PhaseCountOptio
     const date = iso.slice(0, 10);
     return dateSet ? dateSet.has(date) : dates[0] === date;
   };
+  // A visit the prescription excludes is no neighbor of the selected one.
+  const inScope = (iso: string): boolean => selectedDate(iso) && (!eligible || eligible(new Date(iso)));
   let position: SelectedPosition | undefined;
   const hold: SelectiveHold = {
     selects(at, index) {
@@ -8497,7 +8507,7 @@ function selectiveHold(member: CanonicalAdministration, options: PhaseCountOptio
         if (range.startHour <= range.endHour) return at.slice(0, 10) === other.slice(0, 10);
         const night = (iso: string) => Date.parse(iso.slice(0, 10)) -
           (Number(iso.slice(11, 13)) < range.endHour ? 86400000 : 0);
-        return night(at) === night(other) && selectedDate(other);
+        return night(at) === night(other) && inScope(other);
       };
       if (index !== undefined && hold.visits) {
         const previous = index ? hold.visits[index - 1] : hold.previous;
@@ -8515,13 +8525,14 @@ function selectiveHold(member: CanonicalAdministration, options: PhaseCountOptio
       const closingDay = range.endHour === 24 || range.endHour < range.startHour ? addLocalDays(day, 1, zone) : day;
       let closing = makeZonedDateFromDay(closingDay, zone, pad(range.endHour % 24) + ":00:00");
       if (!opening || !closing) return true;
-      // A night can cross into a date outside the target. Visits there must
+      // A night can cross into a date outside the target or excluded from
+      // the prescription. Visits there must
       // not use up the two that this search reads.
-      if (range.startHour > range.endHour && (weekdays?.length || dates?.length)) {
+      if (range.startHour > range.endHour && (weekdays?.length || dates?.length || eligible)) {
         const midnight = startOfLocalDay(closing, zone);
         if (hour < range.endHour) {
-          if (!selectedDate(formatZonedIso(opening, zone))) opening = midnight;
-        } else if (!selectedDate(formatZonedIso(midnight, zone))) closing = midnight;
+          if (!inScope(formatZonedIso(opening, zone))) opening = midnight;
+        } else if (!inScope(formatZonedIso(midnight, zone))) closing = midnight;
       }
       const probe: PhaseCountOptions = {
         ...options, limit: 2, from: opening, orderedAt: hold.origin ?? options.orderedAt, queryEnd: closing,
@@ -11689,14 +11700,10 @@ function calculateTotalUnitsSingle(
     // Scheduling keeps every stated clock/code as the concrete partial plan.
     // Numeric supply can still report the prescribed upper bound without
     // mutating or deleting those anchors on the caller's FHIR object.
+    // The query only bounds counting. The course keeps its own end.
     const maximumRepeat: CanonicalRecurrence = {
       ...maximumSupplyOpportunities(maximalTiming.maximumRecurrence!, maximalTiming.frequencyMaximum),
-      calendarWindow: {
-        ...(dosage.schedule.recurrence.calendarWindow?.start
-          ? { start: dosage.schedule.recurrence.calendarWindow.start }
-          : {}),
-        end: new Date(endDay.getTime() - admissionDisplacement - 1).toISOString(),
-      },
+      calendarWindow: dosage.schedule.recurrence.calendarWindow,
     };
     const maximumDosage: CanonicalAdministration = {
       ...dosage,
@@ -11715,6 +11722,7 @@ function calculateTotalUnitsSingle(
     const upperBoundTimes = finiteAllowanceExhausted ? [] : (optionalUpperPlan(() => dueTimes(maximumDosage, {
       ...options,
       quantityEstimation: true,
+      queryEnd: endDay,
       from: countFrom,
       orderedAt: effectiveOrderedAt ?? options.orderedAt,
       evaluateCondition: supplyEvaluator(dosage, options),

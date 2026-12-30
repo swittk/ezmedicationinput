@@ -505,6 +505,44 @@ describe("selecting an existing administration without splitting its dose", () =
         orderedAt: "2027-01-03T21:00:00Z", from: "2027-01-04T03:00:00Z", durationValue, durationUnit: Period.Hour,
         evaluateCondition: () => true })).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
   });
+
+  it("ignores a neighboring night visit that the prescription excludes", () => {
+    const { fhir, fhirNext } = projectCanonicalCourse({ kind: "course", stages: [{ administrations: [
+      { kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }], method: { text: "Take" },
+        excludedWeekdays: [Day.Tuesday], schedule: { recurrence: { frequency: 1, period: 8, periodUnit: Period.Hour,
+          courseLength: { value: 12, unit: "h" } } }, conditionAllocationUnresolved: true,
+        conditionTarget: { allocationUnresolved: true, dose: { value: 1, unit: "tab" }, when: [Event.Night], condition: pulse } },
+      { kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }], method: { text: "Take" },
+        schedule: { recurrence: { frequency: 1, period: 1, periodUnit: Period.Day, clocks: ["12:00:00"] } } }
+    ] }] });
+    for (const wire of [fhir, fhirNext]) for (const single of [true, false]) for (const allowed of [true, false]) {
+      const dosage = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+      if (single) dosage.stages[0].administrations.length = 1;
+      const query = { ...week, orderedAt: "2027-01-04T21:00:00Z", from: "2027-01-04T21:00:00Z", limit: 1, evaluateCondition: () => allowed };
+      expect(nextDueDoses(dosage, query).map(t => t.slice(8, 16))).toEqual(allowed ? ["04T21:00"] : single ? [] : ["05T12:00"]);
+      for (const durationValue of [1, 12])
+        expect(calculateTotalUnits({ dosage, ...query, durationValue, durationUnit: Period.Hour }).totalUnits).toBe(allowed ? 1 : 0);
+    }
+  });
+
+  it("sees the upper plan's second morning visit after a short supply", () => {
+    for (const dosage of views({ frequency: 2, frequencyMax: 3, period: 1, periodUnit: Period.Day,
+      clockWindow: { start: "06:00:00", end: "18:00:00", endInclusive: true } }, { when: [Event.Morning], condition: pulse }))
+      for (const durationValue of [2, 12])
+        expect(() => calculateTotalUnits({ dosage, ...week, orderedAt: "2027-01-04T06:00:00Z", from: "2027-01-04T06:00:00Z",
+          durationValue, durationUnit: Period.Hour, evaluateCondition: () => false }))
+          .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+  });
+
+  it.each([{ offset: -30 }, { offsetMin: -30, offsetMax: -30 }])("keeps a target 30 minutes before a named meal: %j", offset => {
+    for (const dosage of views({ frequency: 2, period: 1, periodUnit: Period.Day, clocks: ["07:30:00", "21:00:00"] },
+      { when: [Event.Breakfast], ...offset, condition: pulse })) {
+      expect(dosage.stages[0].administrations[0].conditionTarget).toMatchObject(offset);
+      const query = { ...week, eventClock: { CM: "08:00" }, evaluateCondition: () => false };
+      expect(nextDueDoses(dosage, query).every(t => t.slice(11, 16) === "21:00")).toBe(true);
+      expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(7);
+    }
+  });
 });
 
 describe("structured labels", () => {
@@ -690,6 +728,27 @@ describe("structured labels", () => {
         expect(label(relation, "en", wire)).toBe("Dilute solution with water 30 minutes " + relation + " dialysis.");
         expect(label(relation, "th", wire)).toMatch(relation === Rel.Before ? /น้ำ\s*30 นาทีก่อนฟอกไต/ : /น้ำ\s*30 นาทีหลังฟอกไต/);
         expect(label(Rel.For, "en", wire)).toContain("for 30 minutes");
+      }
+    }
+  });
+
+  it("keeps a measured activity's own duration beside a separate offset", () => {
+    const sourceText = "Prepare the solution";
+    for (const relation of [Rel.Before, Rel.After]) for (const shared of [true, false]) for (const lemma of ["dilute", "soak"]) {
+      const frame: AdviceFrame = { force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText,
+        relation: shared ? relation : undefined,
+        predicate: lemma === "dilute" ? { lemma, semanticClass: "preparation", display: "Dilute", i18n: { th: "เจือจาง" } }
+          : { lemma, semanticClass: "prepare", display: "Soak", i18n: { th: "แช่" } },
+        args: [{ role: Role.Substance, text: "solution", i18n: { th: "สารละลาย" } },
+          { role: Role.Duration, relation, text: "30 minutes", quantity: { value: 30, unit: "min" } },
+          { role: Role.Activity, relation, conceptId: "clinic-infusion", text: "infusion", normalized: "infusion",
+            i18n: { en: "infusion", th: "การให้ยา" }, quantity: { value: 2, unit: "h" } }] };
+      const row = { extension: [buildInstructionGraphExtension({ sourceText, sourceLocale: "en", actions: [frame] })!] };
+      const { fhir, fhirNext } = projectCanonicalCourse(importCanonicalCourse(row));
+      for (const wire of [fhir, fhirNext]) {
+        const label = (locale: string) => formatSig(JSON.parse(JSON.stringify(wire)), "long", { locale, realizationMode: "normalized" });
+        expect(label("en")).toContain("30 minutes " + relation + " infusion for 2 hours");
+        expect(label("th")).toContain("30 นาที" + (relation === Rel.Before ? "ก่อน" : "หลัง") + "การให้ยา 2 ชั่วโมง");
       }
     }
   });
