@@ -286,8 +286,30 @@ describe("selecting an existing administration without splitting its dose", () =
         for (const dosage of views(recurrence, { when: [when] })) expect(held(dosage, days)).toEqual(due);
       });
 
+    it("follows an elapsed interval that starts from one written clock", () => {
+      for (const dosage of views({ ...every(8), clocks: ["09:00:00"] }, { when: [Event.Night], condition: pulse })) {
+        expect(held(dosage, 3)).toEqual(["04T09:00", "04T17:00", "05T09:00", "05T17:00", "06T09:00", "06T17:00"]);
+        expect(() => calculateTotalUnits({ dosage, ...week, from, orderedAt: from, evaluateCondition: () => undefined }))
+          .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      }
+    });
+
+    it("checks a dated daypart for two visits only on the days that the hold names", () => {
+      const explicitEvents = ["2027-01-05T08:00:00Z", "2027-01-05T09:00:00Z", "2027-01-08T10:00:00Z"];
+      for (const named of [{ excludedWeekdays: [Day.Friday] }, { excludedDates: ["2027-01-08"] },
+        { excludedWeekdays: [Day.Tuesday] }]) {
+        const [course] = views({}, { when: [Event.Morning], ...named });
+        course.stages[0].administrations[0].schedule = { explicitEvents };
+        const wire = projectCanonicalCourse(course);
+        for (const dosage of [course, wire.fhir, wire.fhirNext].map(value => importCanonicalCourse(value)))
+          if (named.excludedWeekdays?.[0] === Day.Tuesday) expect(() => held(dosage, 7))
+            .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+          else expect(held(dosage, 7)).toEqual(["05T08:00", "05T09:00"]);
+      }
+    });
+
     it("does not choose between two order-following visits in one daypart", () => {
-      for (const recurrence of [every(6), { ...every(1, Period.Day, 4), clockWindow: window }])
+      for (const recurrence of [every(6), { ...every(6), clocks: ["06:00:00"] }, { ...every(1, Period.Day, 4), clockWindow: window }])
         for (const dosage of views(recurrence, { when: [Event.Morning] }))
           expect(() => held(dosage, 3)).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
     });
@@ -455,6 +477,23 @@ describe("structured labels", () => {
       expect(render([{ ...activity, quantity }], "th")).toContain("หลัง" + th + " 7 วัน");
       expect(render([{ role: Role.Duration, relation: Rel.After, text: "7 days", quantity }, activity], "en"))
         .toContain("7 days after " + text);
+    }
+  });
+
+  it("states a preparation's activity offset once when the frame shares its direction", () => {
+    const sourceText = "Dilute the solution with water before dialysis";
+    const render = (role: Role, relation: Rel | undefined, locale: string) => realizeInstructionAction({
+      force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText, relation,
+      predicate: { lemma: "dilute", semanticClass: "preparation", display: "Dilute", i18n: { th: "เจือจาง" } },
+      args: [{ role, text: "solution", i18n: { th: "สารละลาย" } },
+        { role: Role.Material, relation: Rel.With, text: "water", i18n: { th: "น้ำ" } },
+        { role: Role.Activity, relation: Rel.Before, text: "dialysis", normalized: "dialysis", i18n: { th: "ฟอกไต" },
+          quantity: { value: 30, unit: "min" } }] }, locale, undefined, false);
+    for (const role of [Role.Substance, Role.Object]) for (const locale of ["en", "th"]) {
+      const shared = render(role, Rel.Before, locale);
+      expect(shared).toBe(render(role, undefined, locale));
+      expect(shared.split(locale === "en" ? "dialysis" : "ฟอกไต")).toHaveLength(2);
+      if (locale === "en") expect(shared).toMatch(/solution with water 30 minutes before dialysis$/);
     }
   });
 });

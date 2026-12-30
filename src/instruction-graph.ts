@@ -2592,8 +2592,15 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   let targetArgument: AdviceArgument | undefined;
   let materialArgument: AdviceArgument | undefined, nextMaterialArgument: AdviceArgument | undefined;
   let unmarkedMaterial: AdviceArgument | undefined, unmarkedSubstance: AdviceArgument | undefined;
+  let offsetOwnsRelation = false;
   for (const arg of c.frame.args) {
     if (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) continue;
+    // A measured Activity renders once, as a temporal adjunct that also
+    // owns the direction it shares with the frame.
+    if (isActivityOffset(arg)) {
+      offsetOwnsRelation ||= arg.relation === c.frame.relation;
+      continue;
+    }
     if (arg.relation && arg.relation === c.frame.relation) {
       targetArgument ??= arg;
     } else if (!arg.relation && arg.role !== AdviceArgumentRole.Amount &&
@@ -2614,7 +2621,7 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   }
   // A legacy frame-level relation can own only an unmarked daughter. A
   // destination already attached by TO cannot also become the WITH vehicle.
-  if (!targetArgument && c.frame.relation) {
+  if (!targetArgument && c.frame.relation && !offsetOwnsRelation) {
     targetArgument = unmarkedSubstance;
     if (targetArgument === materialArgument) materialArgument = nextMaterialArgument;
   }

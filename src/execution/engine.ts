@@ -8444,7 +8444,9 @@ function orderedVisits(
 ): AdjacentVisits | undefined {
   const timing = one.schedule, authored = timing?.recurrence;
   if (!timing || authored?.activityTiming?.length) return undefined;
-  const positioned = !!authored?.clocks?.length || !!authored?.anchors?.length;
+  // One clock can seed an elapsed interval without naming its later visits.
+  const positioned = !!authored?.anchors?.length ||
+    !!authored?.clocks?.length && elapsedGridClock(authored) === undefined;
   if (timing.explicitEvents?.length) {
     if (positioned) return undefined;
     const visits = timing.explicitEvents.filter(value => value.length > 10).map(value => Date.parse(value) + delayMs);
@@ -8475,7 +8477,8 @@ function orderedVisits(
   }
   if (positioned) return undefined;
   const repeat = executionRecurrence(one, config);
-  if (!repeat || repeat.clocks?.length || repeat.anchors?.length) return undefined;
+  if (!repeat || repeat.anchors?.length ||
+      repeat.clocks?.length && elapsedGridClock(repeat) === undefined) return undefined;
   const spacing = elapsedPeriodMilliseconds(repeat);
   if (usesIntervalCadence(repeat)) return every(spacing);
   // A calendar day selection without a clock keeps the order's own time.
@@ -8509,14 +8512,20 @@ function targetSelectsVisit(target: NonNullable<CanonicalAdministration["conditi
   if (typeof position === "string") {
     if (at.slice(11, -6) !== position) return false;
   } else if ("daypart" in position) {
-    if (!positionQualifiesClock(position.daypart, at.slice(11, -6))) return false;
+    // A day outside the hold cannot make its daypart ambiguous.
+    if (!positionQualifiesClock(position.daypart, at.slice(11, -6)) || !targetSelectsDate(target, at, zone)) return false;
     for (const other of position.adjacent(Date.parse(at)))
       if (positionQualifiesClock(position.daypart, formatZonedIso(new Date(other), zone).slice(11, -6)))
         unresolvedConditionAllocation();
+    return true;
   } else {
     const source = new Date(Date.parse(at) - position.delayMs);
     if (resolveExpandedTime(source, position.event, zone)?.getTime() !== source.getTime()) return false;
   }
+  return targetSelectsDate(target, at, zone);
+}
+
+function targetSelectsDate(target: NonNullable<CanonicalAdministration["conditionTarget"]>, at: string, zone: string): boolean {
   if (target.excludedWeekdays?.length &&
       (target.excludedWeekdays as readonly string[]).indexOf(getLocalWeekday(new Date(at), zone)) < 0) return false;
   return !target.excludedDates?.length || target.excludedDates.indexOf(at.slice(0, 10)) >= 0;
