@@ -45,7 +45,7 @@ import { formatCanonicalClause } from "./format";
 import {
   getQuantityComparator, simpleQuantityForR5, quantityPrimitiveForR5, quantityForR5, quantityFromR5
 } from "./fhir-quantity-operator";
-import { clockTargetExtension, readClockTarget, buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import { fhirClock, clockTargetExtension, readClockTarget, buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom, normalizedPrnReasonText } from "./prn";
@@ -358,7 +358,7 @@ export function buildConditionAllocationUnresolvedExtension(
     children.push({ url: "targetDose", valueQuantity: buildFhirDoseQuantity(dose.value, dose.unit, undefined, dose.unitIdentity) });
     if (target.clockLimit) children.push(clockTargetExtension(target.clockLimit));
     for (const event of target.when ?? []) children.push({ url: "targetEvent", valueCode: event });
-    for (const clock of target.timeOfDay ?? []) children.push({ url: "targetClock", valueTime: clock });
+    for (const clock of target.timeOfDay ?? []) children.push({ url: "targetClock", valueTime: fhirClock(clock) });
     for (const key of ["offset", "offsetMin", "offsetMax"] as const) {
       const item = activityTimingOffsetChild(key, target[key]);
       if (item) children.push(item);

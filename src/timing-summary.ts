@@ -13,7 +13,7 @@ import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./h
  * A partial target or a shared amount still needs an allocation decision. */
 export function measuredPositionDose(target: CanonicalAdministration["conditionTarget"]) {
   const dose = target?.dose;
-  if (!target || !dose?.unit || dose.value === undefined || dose.range || dose.defaulted ||
+  if (!target || !(dose?.unit || dose?.unitIdentity) || dose.value === undefined || dose.range || dose.defaulted ||
       dose.allocation || dose.comparator || target.site || target.members || target.quantifier ||
       target.durationBounded || target.hasUnconsumedSource || target.incompleteClockWindow ||
       target.clockRanges || target.offsetUnresolved || target.offsetMinExclusive || target.offsetMaxExclusive ||
@@ -21,9 +21,9 @@ export function measuredPositionDose(target: CanonicalAdministration["conditionT
   return dose;
 }
 
-/** A daypart names its single written slot. It cannot break a tie between
+/** A daypart names its single scheduled slot. It cannot break a tie between
  * distinct clocks on the same morning or evening, which returns null. */
-export function writtenDaypartClock(anchor: EventTiming, clocks: readonly string[]): string | null | undefined {
+export function singleDaypartClock(anchor: EventTiming, clocks: readonly string[]): string | null | undefined {
   let first: string | undefined;
   for (const clock of clocks) {
     if (!positionQualifiesClock(anchor, clock)) continue;

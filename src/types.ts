@@ -2155,6 +2155,8 @@ export interface CanonicalScheduleExpr {
   /** Elapsed delay from each opportunity in this explicitly retained base schedule. */
   administrationOffsetMinutes?: number;
   timingCode?: string;
+  /** The code is display text without a Coding, so it selects no clinic clock. */
+  timingCodeTextOnly?: true;
   /** Independent authored Timing.code.text, separate from the cadence code. */
   timingText?: string;
   /** Label selected from an explicit nonstandard Coding, never a cadence abbreviation. */
@@ -2229,7 +2231,7 @@ export interface CanonicalScheduleExpr {
 }
 
 /** Schedule fields explicitly contributed by typed grammar evidence. */
-export type CanonicalScheduleSemanticField = Exclude<keyof CanonicalScheduleExpr, "evidence" | "timingTextIsLiteral" | "openEndedStart">;
+export type CanonicalScheduleSemanticField = Exclude<keyof CanonicalScheduleExpr, "evidence" | "timingCodeTextOnly" | "timingTextIsLiteral" | "openEndedStart">;
 
 export interface CanonicalPrnReasonExpr {
   text?: string;

@@ -411,7 +411,7 @@ export function scopeDelayedTargetAdministrations(
         const value = localSchedule[field];
         if (value === undefined || Array.isArray(value) && !value.length) continue;
         writable[field] = value;
-        if (field !== "timingTextIsLiteral" && field !== "openEndedStart") localFields.add(field);
+        if (field !== "timingCodeTextOnly" && field !== "timingTextIsLiteral" && field !== "openEndedStart") localFields.add(field);
       }
       if (authoredCount || localSchedule.countMax !== undefined || localSchedule.sharedCount) {
         // A local occurrence bound owns the entire group, including absent endpoints.

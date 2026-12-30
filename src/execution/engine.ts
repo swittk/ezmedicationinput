@@ -97,7 +97,7 @@ import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../hpsg/lexical-classes";
 import { getDoseQuantityUnit } from "../maps";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
-  measuredClockShiftSeconds, measuredPositionDose, writtenDaypartClock,
+  measuredClockShiftSeconds, measuredPositionDose, singleDaypartClock,
   TIMING_CODE_DAILY_FREQUENCIES,
   TIMING_CODE_HOURLY_PERIODS,
   FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
@@ -6475,6 +6475,7 @@ function chronologicalRepeatedEvents(
   }
   const accept = chronologicalCapAcceptor(prior, zone, context, !quantityEstimation, quantityEstimation,
     from.getTime(), undefined, lifetimeUsage, rangedSharedGroups, quantitySharedGroups);
+  const positionOf = selectedPositions(options, zone);
   const drain = (before: number): void => {
     let next = queue.first();
     while (next && next.at < before) {
@@ -6514,12 +6515,14 @@ function chronologicalRepeatedEvents(
       // of this phase's actual history has drained.
       const eligibleOpportunity = event.at >= from.getTime() ||
         (!event.member.asNeeded && !(event.quota.shared ?? event.quota).hasActualHistory);
-      const conditionEligible = actual || !eligibleOpportunity || !event.quota.advance ||
-        conditionAllowsAdministration(getDosageCondition(event.member), options, event.iso);
-      const accepted = actual || eligibleOpportunity && conditionEligible &&
+      // A selective hold is a condition too. Its rejected visits must not
+      // renew the search allowance, or an open course never stops looking.
+      const conditionEligible = actual || !eligibleOpportunity || (!event.quota.advance ||
+        conditionAllowsAdministration(getDosageCondition(event.member), options, event.iso)) &&
         (!event.member.conditionAllocationUnresolved ||
           allocationAllowsOccurrence(event.member, options, event.iso, !!quantityEstimation, zone,
-            measuredPositionDose(event.member.conditionTarget) ? selectedPosition(event.member, options, zone) : undefined)) && accept(event);
+            measuredPositionDose(event.member.conditionTarget) ? positionOf(event.member) : undefined));
+      const accepted = actual || eligibleOpportunity && conditionEligible && accept(event);
       if (actual) {
         (event.quota.shared ?? event.quota).lastRecordedAt = event.at;
         const dailyMax = (event.member as PrnCycleMember)[cycleDailyMaximum];
@@ -7744,19 +7747,14 @@ export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: Ne
   }
   const doses = scheduleDue(prnExecutionInput(dosage, options?.priorDoseTimes, detail), options, detail);
   const zone = options.timeZone ?? options.config?.timeZone;
-  let positions: Map<CanonicalAdministration, string | ExpandedTime> | undefined;
+  const positionOf = zone ? selectedPositions(options, zone) : undefined;
   // A selective condition decides its own visit, not the neighboring ones.
   const conditional = (administration: CanonicalAdministration, at: string): boolean => {
     if (getDosageCondition(administration)) return true;
     const target = administration.conditionTarget;
-    if (!administration.conditionAllocationUnresolved || !target?.condition || !zone ||
+    if (!administration.conditionAllocationUnresolved || !target?.condition || !zone || !positionOf ||
         !measuredPositionDose(target)) return false;
-    let position = positions?.get(administration);
-    if (position === undefined) {
-      position = selectedPosition(administration, options, zone);
-      (positions ??= new Map()).set(administration, position);
-    }
-    return targetSelectsVisit(target, at, zone, position);
+    return targetSelectsVisit(target, at, zone, positionOf(administration));
   };
   return doses.map(value => {
     const occurrence = typeof value === "string" ? undefined : value;
@@ -8371,18 +8369,41 @@ function selectedPosition(one: CanonicalAdministration, options: NextDueDoseOpti
     return point.time;
   } else {
     if (target.when?.length !== 1 || offset === null) unresolvedConditionAllocation();
-    const repeat = one.schedule?.recurrence, event = target.when[0];
+    const event = target.when[0], config = resolveExecutionConfig(options, zone);
     // An anchor owns its clinic clock. Otherwise the daypart refers to the
-    // written slot, whatever the clinic's default for that event is.
-    if (!offset && repeat?.clocks && (!repeat.anchors || repeat.anchors.indexOf(event) < 0)) {
-      const written = writtenDaypartClock(event, repeat.clocks);
-      if (written === null) unresolvedConditionAllocation();
-      if (written) return written;
+    // scheduled slot, whatever the clinic's default for that event is.
+    const clocks = offset ? undefined : scheduledClocks(one, event, config);
+    if (clocks) {
+      const scheduled = singleDaypartClock(event, clocks);
+      if (scheduled === null) unresolvedConditionAllocation();
+      if (scheduled) return scheduled;
     }
-    const positions = expandTiming(event, resolveExecutionConfig(options, zone), target);
+    const positions = expandTiming(event, config, target);
     if (positions.length !== 1 || positions[0].dayShift) unresolvedConditionAllocation();
     return positions[0].elapsedOffsetMinutes ? positions[0] : positions[0].time;
   }
+}
+
+/** Written clocks, or the clinic rounds that an untimed frequency uses. */
+function scheduledClocks(
+  one: CanonicalAdministration, event: TimingEvent, config: NextDueDoseConfig
+): string[] | undefined {
+  const timing = one.schedule, repeat = executionRecurrence(one, config);
+  if (!timing || !repeat || repeat.anchors && repeat.anchors.indexOf(event) >= 0) return undefined;
+  if (repeat.clocks?.length) return repeat.clocks;
+  if (repeat.anchors?.length || repeat.activityTiming?.length || timing.explicitEvents?.length ||
+      !repeat.frequency || !repeat.period || !repeat.periodUnit) return undefined;
+  return resolveFrequencyCadence(one, timing, repeat, config).clocks;
+}
+
+/** One course can offer many visits of the same administration. */
+function selectedPositions(options: NextDueDoseOptions, zone: string) {
+  let positions: Map<CanonicalAdministration, string | ExpandedTime> | undefined;
+  return (one: CanonicalAdministration): string | ExpandedTime => {
+    let position = positions?.get(one);
+    if (position === undefined) (positions ??= new Map()).set(one, position = selectedPosition(one, options, zone));
+    return position;
+  };
 }
 
 /** Whether a visit is the one named by its administration's selector. */

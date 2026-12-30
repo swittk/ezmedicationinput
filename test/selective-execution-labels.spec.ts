@@ -133,6 +133,56 @@ describe("selecting an existing administration without splitting its dose", () =
           .map(dose => [dose.time.slice(8, 16), dose.condition])).toEqual([
           ["04T08:00", evaluateCondition ? "evaluated" : "assumed"], ["04T21:00", "none"], ["05T08:00", "none"]]);
   });
+
+  it("selects the clinic round of an untimed frequency", () => {
+    const query = { ...week, eventClock: { MORN: "07:00", HS: "21:00" }, frequencyDefaults: {
+      byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"], "freq:3/d": ["06:00", "10:00", "20:00"] } } };
+    const morning = { when: [Event.Morning], condition: pulse };
+    for (const [frequency, left] of [[1, 0], [2, 7]])
+      for (const dosage of views({ frequency, period: 1, periodUnit: Period.Day }, morning)) {
+        const held = { ...query, evaluateCondition: () => false };
+        expect(nextDueDoses(dosage, held).filter(t => t < "2027-01-11")).toHaveLength(left);
+        expect(calculateTotalUnits({ dosage, ...held }).totalUnits).toBe(left);
+        expect(calculateTotalUnits({ dosage, ...query, evaluateCondition: () => true }).totalUnits).toBe(7 * frequency);
+        expect(() => calculateTotalUnits({ dosage, ...query, evaluateCondition: () => undefined }))
+          .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      }
+    for (const dosage of views({ frequency: 3, period: 1, periodUnit: Period.Day }, morning))
+      expect(() => nextDueDoses(dosage, query)).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    // The bedtime of a morning-and-night order is not a daily round.
+    for (const dosage of views({ frequency: 1, period: 1, periodUnit: Period.Day }, { when: [Event["Before Sleep"]] }))
+      expect(nextDueDoses(dosage, query).filter(t => t < "2027-01-11")).toHaveLength(7);
+  });
+
+  it("stops looking when a hold rejects every visit of a shared count", () => {
+    const [dosage] = views({ clocks: ["08:00:00"], sharedCount: { groupId: "G", count: 2 } },
+      { timeOfDay: ["08:00:00"], condition: pulse });
+    const due = (evaluateCondition: () => boolean) => nextDueDoses(dosage, { ...week, evaluateCondition });
+    expect(due(() => false)).toEqual([]);
+    expect(due(() => true).map(t => t.slice(8, 16))).toEqual(["04T08:00", "05T08:00"]);
+    let asked = 0;
+    expect(due(() => ++asked > 3).map(t => t.slice(8, 16))).toEqual(["07T08:00", "08T08:00"]);
+  });
+
+  it("writes a complete FHIR time and reads a dose that has only a coded unit", () => {
+    const [course] = views({ clocks: ["08:00", "21:00"] }, { timeOfDay: ["08:00"] });
+    const projected = projectCanonicalCourse(course);
+    for (const wire of [projected.fhir, projected.fhirNext])
+      expect(JSON.stringify(wire)).toContain('"targetClock","valueTime":"08:00:00"');
+    expect(course.stages[0].administrations[0].conditionTarget?.timeOfDay).toEqual(["08:00"]);
+    const dose = course.stages[0].administrations[0];
+    const metric = projectCanonicalCourse({ kind: "course", stages: [{ administrations: [{ ...dose,
+      amounts: [{ quantity: { value: 5, unit: "mg", system: "http://unitsofmeasure.org", code: "mg" } }],
+      conditionTarget: { ...dose.conditionTarget!, dose: { value: 5, unit: "mg" } } }] }] });
+    for (const wire of [metric.fhir, metric.fhirNext]) {
+      const uncaptioned = JSON.parse(JSON.stringify(wire, (key, value) => key === "unit" && value === "mg" ? undefined : value));
+      const dosage = importCanonicalCourse(uncaptioned), again = projectCanonicalCourse(dosage);
+      for (const input of [dosage, importCanonicalCourse(again.fhir), importCanonicalCourse(again.fhirNext)]) {
+        expect(nextDueDoses(input, week).slice(0, 2).map(t => t.slice(8, 16))).toEqual(["04T21:00", "05T21:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...week }).totalUnits).toBe(35);
+      }
+    }
+  });
 });
 
 describe("structured labels", () => {
@@ -144,6 +194,22 @@ describe("structured labels", () => {
       const times = nextDueDoses(parseSig(label, { locale }), query);
       expect(times.slice(0, 2).map(t => t.slice(8, 16))).toEqual(coded ? ["04T06:00", "07T06:00"] : ["04T08:00", "07T08:00"]);
     }
+  });
+
+  it("does not turn uncoded QD text into the clinic's QD clock", () => {
+    const query = { ...week, frequencyDefaults: { byCode: { QD: ["06:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
+    const [plain] = views({ frequency: 1, period: 1, periodUnit: Period.Day, dayOfWeek: [Day.Monday, Day.Thursday] });
+    const dose = plain.stages[0].administrations[0];
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ ...dose,
+      schedule: { ...dose.schedule, code: { text: "QD" } } }] }] };
+    const { fhir, fhirNext } = projectCanonicalCourse(course);
+    expect(fhir[0].timing?.code).toEqual({ text: "QD" });
+    for (const dosage of [course, importCanonicalCourse(fhir), importCanonicalCourse(fhirNext)])
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+        for (const input of [dosage, parseSig(label, { locale })])
+          expect(nextDueDoses(input, query)[0].slice(8, 16)).toBe("04T08:00");
+      }
   });
 
   it("keeps numeric daily and QD clocks distinct beside an excluded weekday", () => {

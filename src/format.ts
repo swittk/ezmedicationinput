@@ -334,7 +334,8 @@ export function frequencyDisplay(
       frequency === 1 && (frequencyMax ?? 1) === 1 && period === 1 && !rangedPeriod &&
       periodUnit === FhirPeriodUnit.Day && !schedule.frequencyWithinDay) {
     if (!timingCode || timingCode.toUpperCase() === "QD")
-      return { mode: "calendar-daily", countPrefix: "none", timingCode: timingCode?.toUpperCase() };
+      return { mode: "calendar-daily", countPrefix: "none",
+        timingCode: schedule.timingCodeTextOnly ? undefined : timingCode?.toUpperCase() };
   }
   // Treatment-day wording has the same exact civil-day scope as execution.
   // Other supplied bounds and units retain their ordinary display meaning.
