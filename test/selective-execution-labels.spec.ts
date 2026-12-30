@@ -294,6 +294,20 @@ describe("selecting an existing administration without splitting its dose", () =
       }
     });
 
+    it("checks only real neighbors inside the course, even when the query clips one", () => {
+      // The order starts at 09:00. There was no 03:00 dose in this 12-hour course.
+      for (const dosage of views({ ...every(6), courseLength: { value: 12, unit: Period.Hour } }, { when: [Event.Morning] }))
+        expect(held(dosage, 1)).toEqual(["04T15:00"]);
+
+      // With an earlier start, 03:00 and 09:00 really are two morning
+      // doses. Asking for one result from 08:00 cannot pick between them.
+      const late = { ...week, from: "2027-01-04T08:00:00Z", orderedAt: "2027-01-04T03:00:00Z", limit: 1 };
+      for (const dosage of views(every(6), { when: [Event.Morning] })) {
+        expect(() => nextDueDoses(dosage, late)).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+        expect(() => calculateTotalUnits({ dosage, ...late })).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      }
+    });
+
     it("checks a dated daypart for two visits only on the days that the hold names", () => {
       const explicitEvents = ["2027-01-05T08:00:00Z", "2027-01-05T09:00:00Z", "2027-01-08T10:00:00Z"];
       for (const named of [{ excludedWeekdays: [Day.Friday] }, { excludedDates: ["2027-01-08"] },
