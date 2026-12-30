@@ -93,7 +93,7 @@ import type {
 import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, sameConvertedQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
-import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../hpsg/lexical-classes";
+import { DOSE_TARGET_DAYPART_CLOCK_RANGES, positionQualifiesClock } from "../hpsg/lexical-classes";
 import { getDoseQuantityUnit } from "../maps";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
@@ -8351,8 +8351,14 @@ function unresolvedConditionAllocation(): never {
     "Resolve that allocation or verify that its condition allows the complete dose at every occurrence; " +
     "the complete dose, target and condition remain retained.");
 }
-/** A visit's own clock, or the scheduled source event that produces it. */
-type SelectedPosition = string | { event: ExpandedTime; delayMs: number };
+/** A visit's own clock, the scheduled source event that produces it, or a
+ * daypart of visits whose clocks follow the order instead of the clinic. */
+type SelectedPosition = string | { event: ExpandedTime; delayMs: number } |
+  { daypart: TimingEvent; adjacent: AdjacentVisits };
+/** Other visits close enough to share one visit's daypart. */
+type AdjacentVisits = (at: number) => number[];
+/** No registered daypart is longer than twelve hours. */
+const LONGEST_DAYPART_MS = 12 * 3600000;
 
 /** Resolve a selector once per schedule, without creating an extra visit.
  * A delayed or measured event uses elapsed time even on a DST transition. */
@@ -8392,6 +8398,9 @@ function selectedPosition(one: CanonicalAdministration, options: NextDueDoseOpti
   const event = target.when![0];
   // The daypart refers to the scheduled slot, whatever the clinic's default
   // for that event is. An anchor of the schedule names its own slot.
+  const adjacent = offset || !DOSE_TARGET_DAYPART_CLOCK_RANGES.has(event) ? undefined
+    : orderedVisits(prepareTimingCodeCadence(one), config, zone, delay * 60000);
+  if (adjacent) return { daypart: event, adjacent };
   const scheduled = offset ? undefined : scheduledPositions(one, config);
   if (scheduled) {
     const own = one.schedule?.recurrence?.anchors && one.schedule.recurrence.anchors.indexOf(event) >= 0
@@ -8422,9 +8431,64 @@ function scheduledPositions(one: CanonicalAdministration, config: NextDueDoseCon
   if (!timing || !repeat) return undefined;
   if (repeat.clocks?.length || repeat.anchors?.length)
     return resolveExplicitClockEntries(one, repeat, config, !!repeat.dayOfWeek?.length, false, true);
-  if (repeat.activityTiming?.length || timing.explicitEvents?.length ||
+  if (repeat.activityTiming?.length || timing.explicitEvents?.length || usesIntervalCadence(repeat) ||
       !repeat.frequency || !repeat.period || !repeat.periodUnit) return undefined;
   return resolveFrequencyCadence(one, timing, repeat, config).clocks.map(clock => clockEntry(clock, false));
+}
+
+/** Intervals, windows and dated visits take their clocks from the order. Keep
+ * that cadence and only locate the visits beside a candidate. Undefined means
+ * that written, anchored or clinic clocks own the visits. */
+function orderedVisits(
+  one: CanonicalAdministration, config: NextDueDoseConfig, zone: string, delayMs: number
+): AdjacentVisits | undefined {
+  const timing = one.schedule, authored = timing?.recurrence;
+  if (!timing || authored?.activityTiming?.length) return undefined;
+  const positioned = !!authored?.clocks?.length || !!authored?.anchors?.length;
+  if (timing.explicitEvents?.length) {
+    if (positioned) return undefined;
+    const visits = timing.explicitEvents.filter(value => value.length > 10).map(value => Date.parse(value) + delayMs);
+    return at => visits.filter(visit => visit !== at && Math.abs(visit - at) < LONGEST_DAYPART_MS);
+  }
+  const every = (spacing: number | undefined, admits?: (at: number) => boolean): AdjacentVisits => at => {
+    if (!spacing || spacing >= LONGEST_DAYPART_MS) return [];
+    const visits = [at - spacing, at + spacing];
+    return admits ? visits.filter(admits) : visits;
+  };
+  if (authored && isWakingHoursInterval(authored)) {
+    const clocks = getTimingClockWindow(authored), events = intervalEventWindow(authored);
+    const start = clocks?.start ?? (events && config.eventClock?.[events.start]);
+    const end = clocks?.end ?? (events && config.eventClock?.[events.end]);
+    if (!start || !end) return undefined;
+    const opens = occurrenceClock(normalizeClock(start)), closes = occurrenceClock(normalizeClock(end));
+    const admits = (at: number): boolean => {
+      const clock = formatZonedIso(new Date(at - delayMs), zone).slice(11, -6);
+      const beforeClose = clock < closes || !!clocks?.endInclusive && clock === closes;
+      return closes < opens ? clock >= opens || beforeClose : clock >= opens && beforeClose;
+    };
+    if (usesIntervalCadence(authored)) return every(elapsedPeriodMilliseconds(authored), admits);
+    // The window distributes its daily count across its own length.
+    const rounds = authored.period === 1 && authored.periodUnit === DurationUnit.Day
+      ? authored.frequency : weekdayRounds(authored);
+    const length = (Date.parse("1970-01-01T" + closes + "Z") - Date.parse("1970-01-01T" + opens + "Z") + 86400000) % 86400000;
+    return every(rounds && rounds > 1 ? length / rounds : undefined, admits);
+  }
+  if (positioned) return undefined;
+  const repeat = executionRecurrence(one, config);
+  if (!repeat || repeat.clocks?.length || repeat.anchors?.length) return undefined;
+  const spacing = elapsedPeriodMilliseconds(repeat);
+  if (usesIntervalCadence(repeat)) return every(spacing);
+  // A calendar day selection without a clock keeps the order's own time.
+  if (!repeat.frequency || !repeat.period || !repeat.periodUnit)
+    return repeat.dayOfWeek?.length || repeat.monthDays?.length ? every(undefined) : undefined;
+  const cadence = resolveFrequencyCadence(one, timing, repeat, config), clocks = cadence.clocks.length;
+  // Same rule as the series: clinic clocks own a longer period only when
+  // their count can produce its frequency. Otherwise it is distributed.
+  const days = spacing && spacing / 86400000;
+  const clinic = cadence.daily || clocks && (!days || (normalizedCalendarInterval(repeat.period, repeat.periodUnit)
+    ? repeat.frequency <= days || repeat.frequency === days * clocks
+    : cadence.configured && repeat.frequency === clocks));
+  return clinic ? undefined : every(spacing && spacing / repeat.frequency);
 }
 
 /** One course can offer many visits of the same administration. */
@@ -8444,6 +8508,11 @@ function targetSelectsVisit(target: NonNullable<CanonicalAdministration["conditi
   // Reuse its civil fields instead of formatting every candidate again.
   if (typeof position === "string") {
     if (at.slice(11, -6) !== position) return false;
+  } else if ("daypart" in position) {
+    if (!positionQualifiesClock(position.daypart, at.slice(11, -6))) return false;
+    for (const other of position.adjacent(Date.parse(at)))
+      if (positionQualifiesClock(position.daypart, formatZonedIso(new Date(other), zone).slice(11, -6)))
+        unresolvedConditionAllocation();
   } else {
     const source = new Date(Date.parse(at) - position.delayMs);
     if (resolveExpandedTime(source, position.event, zone)?.getTime() !== source.getTime()) return false;
@@ -8470,7 +8539,8 @@ function allocationAllowsOccurrence(one: CanonicalAdministration, options: NextD
     if (allowed === undefined && supply) unresolvedConditionAllocation();
   }
   const dose = target.dose!, amount = one.amounts?.[0], quantity = amount?.quantity;
-  if (one.amounts?.length !== 1 || (one.targetCount ?? (one.doseAllocation === "per-target" ? 0 : 1)) !== 1 || one.siteReference ||
+  if (one.amounts?.length !== 1 || (one.targetCount ?? (one.doseAllocation === "per-target" ||
+        one.siteReference && one.doseAllocation !== "total" ? 0 : 1)) !== 1 ||
       !quantity || quantity.value === undefined || getQuantityComparator(quantity) || amount?.range ||
       amount?.rate || amount?.rateRange || amount?.rateRatio || amount?.rateExpression || amount?.expression ||
       dose.value === undefined)

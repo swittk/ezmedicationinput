@@ -259,6 +259,73 @@ describe("selecting an existing administration without splitting its dose", () =
     }
   });
 
+  describe("visits whose clocks follow the order", () => {
+    const from = "2027-01-04T09:00:00Z";
+    const held = (dosage: CanonicalCourse, days: number) => {
+      const query = { ...week, from, orderedAt: from, limit: 60, durationValue: days, evaluateCondition: () => false };
+      const end = new Date(Date.parse(from) + days * 86400000);
+      const due = nextDueDoses(dosage, query).filter(at => new Date(at) < end).map(at => at.slice(8, 16));
+      expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(due.length);
+      return due;
+    };
+    const every = (period: number, periodUnit = Period.Hour, frequency = 1) => ({ frequency, period, periodUnit });
+    const window = { start: "08:00:00", end: "20:00:00", endInclusive: false };
+
+    it.each([
+      { name: "q12h", recurrence: every(12), when: Event.Morning, days: 3, due: ["04T21:00", "05T21:00", "06T21:00"] },
+      { name: "q8h", recurrence: every(8), when: Event.Night, days: 2, due: ["04T09:00", "04T17:00", "05T09:00", "05T17:00"] },
+      { name: "q36h", recurrence: every(36), when: Event.Morning, days: 6, due: ["05T21:00", "08T21:00"] },
+      { name: "weekly", recurrence: every(1, Period.Week), when: Event.Morning, days: 15, due: [] },
+      { name: "Thursdays", recurrence: { dayOfWeek: [Day.Thursday] }, when: Event.Morning, days: 7, due: [] },
+      { name: "three doses per two days", recurrence: every(2, Period.Day, 3), when: Event.Morning, days: 4,
+        due: ["05T17:00", "07T17:00"] },
+      { name: "q4h in a window", recurrence: { ...every(4), clockWindow: window }, when: Event.Morning, days: 2,
+        due: ["04T12:00", "04T16:00", "05T12:00", "05T16:00"] },
+    ] as { name: string; recurrence: CanonicalRecurrence; when: Event; days: number; due: string[] }[])(
+      "holds the actual $name visits in the daypart", ({ recurrence, when, days, due }) => {
+        for (const dosage of views(recurrence, { when: [when] })) expect(held(dosage, days)).toEqual(due);
+      });
+
+    it("does not choose between two order-following visits in one daypart", () => {
+      for (const recurrence of [every(6), { ...every(1, Period.Day, 4), clockWindow: window }])
+        for (const dosage of views(recurrence, { when: [Event.Morning] }))
+          expect(() => held(dosage, 3)).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    });
+
+    it("keeps a delayed interval and dated visits on their own grid", () => {
+      const [delayed] = views(every(12), { when: [Event.Morning] });
+      delayed.stages[0].administrations[0].delayMinutes = 60;
+      const [dated] = views({}, { when: [Event.Morning] });
+      dated.stages[0].administrations[0].schedule = {
+        explicitEvents: ["2027-01-05T10:00:00Z", "2027-01-05T20:00:00Z", "2027-01-06T10:00:00Z"] };
+      for (const [course, due] of [[delayed, ["04T22:00", "05T22:00", "06T22:00"]], [dated, ["05T20:00"]]] as const) {
+        const wire = projectCanonicalCourse(course);
+        for (const dosage of [course, wire.fhir, wire.fhirNext].map(value => importCanonicalCourse(value)))
+          expect(held(dosage, 3)).toEqual(due);
+      }
+    });
+  });
+
+  it("holds a whole dose at one referenced site only when its allocation is known", () => {
+    for (const known of [true, false]) {
+      const [course] = views({ clocks: ["08:00:00", "21:00:00"] }, { timeOfDay: ["08:00:00"] });
+      Object.assign(course.stages[0].administrations[0], { siteReference: { reference: "BodyStructure/1" },
+        ...(known && { targetCount: 1, doseAllocation: "total" }) });
+      const wire = projectCanonicalCourse(course);
+      for (const dosage of [course, wire.fhir, wire.fhirNext, toFhirR5Dosages(wire.fhirNext)]
+        .map(value => importCanonicalCourse(value))) {
+        const query = { ...week, durationValue: 3, limit: 3, evaluateCondition: () => false };
+        const due = () => nextDueDoses(dosage, query).map(at => at.slice(8, 16));
+        const supply = () => calculateTotalUnits({ dosage, ...query }).totalUnits;
+        if (known) {
+          expect(due()).toEqual(["04T21:00", "05T21:00", "06T21:00"]);
+          expect(supply()).toBe(3);
+        } else for (const read of [due, supply])
+          expect(read).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      }
+    }
+  });
+
   it("carries a registered measurement through direct R6 and follows its native edits", () => {
     const [course] = views({ clocks: ["08:00:00"] });
     const predicate = { kind: "measurement" as const, name: "pulse", registeredMeasurement: true as const,
