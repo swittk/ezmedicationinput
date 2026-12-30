@@ -859,7 +859,11 @@ export function conditionToR6(condition: MedicationCondition, context?: {
         value: condition.value,
         ...(condition.unit ? { unit: condition.unit } : {})
       },
-      text: condition.text
+      text: condition.text,
+      // Native fields own the measurement. The logic only adds the marker
+      // that they cannot hold.
+      ...(condition.registeredMeasurement ? { extension: [{ url: DOSAGE_CONDITION_R6_LOGIC_URL,
+        extension: [encodeConditionPredicate(condition)] }] } : {})
     };
   }
   if (condition.kind === "state") {
@@ -896,11 +900,14 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
     extension.url === DOSAGE_CONDITION_R6_LOGIC_URL)?.extension
     ?.find(child => child.url === "predicate");
   let state: Extract<MedicationCondition, { kind: "state" }> | undefined;
+  let marked: Extract<MedicationCondition, { kind: "measurement" }> | undefined;
   if (logic) {
     const parsed = decodeConditionPredicate(logic);
     if (isMedicationCondition(parsed)) {
-      if (parsed.kind !== "state" || parsed.finding || !value.details?.coding?.length) return parsed;
-      state = parsed;
+      if (parsed.kind === "measurement" && parsed.registeredMeasurement &&
+          value.valueQuantity?.value !== undefined && value.operation) marked = parsed;
+      else if (parsed.kind !== "state" || parsed.finding || !value.details?.coding?.length) return parsed;
+      else state = parsed;
     }
     // The original extension remains attached when its meaning is unfamiliar.
   }
@@ -976,7 +983,8 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
   if (value.valueQuantity?.value !== undefined && value.operation && name &&
     ["gt", "ge", "lt", "le", "eq", "ne"].indexOf(value.operation) >= 0) {
     return {
-      kind: "measurement", name, operation: value.operation as "gt" | "ge" | "lt" | "le" | "eq" | "ne",
+      kind: "measurement", name, ...(marked?.name === name ? { registeredMeasurement: true as const } : {}),
+      operation: value.operation as "gt" | "ge" | "lt" | "le" | "eq" | "ne",
       value: value.valueQuantity.value,
       unit: value.valueQuantity.unit ?? (getDoseQuantityUnit(value.valueQuantity, false) || undefined),
       text: value.text ?? label ?? name

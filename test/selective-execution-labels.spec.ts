@@ -222,6 +222,57 @@ describe("selecting an existing administration without splitting its dose", () =
       expect(() => nextDueDoses(dosage, clinic)).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
   });
 
+  it("spends a total count only on visits that the hold allows", () => {
+    const clocks = ["08:00:00", "21:00:00"];
+    const held = { ...week, evaluateCondition: () => false };
+    for (const count of [{ countMax: 2 }, { count: 2 }]) {
+      const [course] = views({ clocks, ...count }, { timeOfDay: ["09:00:00"], condition: pulse });
+      const { fhir, fhirNext } = projectCanonicalCourse({ kind: "course", stages: [{ administrations: [
+        { ...course.stages[0].administrations[0], delayMinutes: 60 }] }] });
+      for (const dosage of [importCanonicalCourse(fhir), importCanonicalCourse(fhirNext)]) {
+        expect(nextDueDoses(dosage, held).map(t => t.slice(8, 16))).toEqual(["04T22:00", "05T22:00"]);
+        expect(calculateTotalUnits({ dosage, ...held }).totalUnits).toBe(2);
+      }
+    }
+    // An administration already given leaves one of the two.
+    for (const dosage of views({ clocks, count: 2 }, { timeOfDay: ["08:00:00"], condition: pulse }))
+      expect(nextDueDoses(dosage, { ...held, from: "2027-01-04T12:00:00Z", priorDoseTimes: ["2027-01-04T10:00:00Z"] })
+        .map(t => t.slice(8, 16))).toEqual(["04T21:00"]);
+  });
+
+  it("selects the clinic round of a cadence known only from its code", () => {
+    const query = { ...week, eventClock: { MORN: "08:00" } };
+    const code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QD" }] };
+    for (const recurrence of [{ sharedCount: { groupId: "G", count: 2 } }, {}]) {
+      const [course] = views(recurrence, { when: [Event.Morning], condition: pulse });
+      const dose = course.stages[0].administrations[0];
+      const { fhir, fhirNext } = projectCanonicalCourse({ kind: "course", stages: [{ administrations: [
+        { ...dose, schedule: { ...dose.schedule, code } }] }] });
+      for (const dosage of [importCanonicalCourse(fhir), importCanonicalCourse(fhirNext)]) {
+        const held = { ...query, evaluateCondition: () => false };
+        expect(nextDueDoses(dosage, held).filter(t => t < "2027-01-11")).toEqual([]);
+        expect(calculateTotalUnits({ dosage, ...held }).totalUnits).toBe(0);
+        const given = nextDueDosesDetailed(dosage, { ...query, evaluateCondition: () => true });
+        expect(given.slice(0, 2).map(visit => [visit.time.slice(8, 16), visit.condition]))
+          .toEqual([["04T09:00", "evaluated"], ["05T09:00", "evaluated"]]);
+      }
+    }
+  });
+
+  it("carries a registered measurement through direct R6 and follows its native edits", () => {
+    const [course] = views({ clocks: ["08:00:00"] });
+    const predicate = { kind: "measurement" as const, name: "pulse", registeredMeasurement: true as const,
+      operation: "ge" as const, value: 60, unit: "bpm", text: "pulse >= 60 bpm" };
+    const { fhir, fhirNext } = projectCanonicalCourse({ kind: "course", stages: [{ administrations: [
+      { ...course.stages[0].administrations[0], predicate }] }] });
+    const read = (dosage: Parameters<typeof importCanonicalCourse>[0]) =>
+      importCanonicalCourse(dosage).stages[0].administrations[0].predicate;
+    for (const dosage of [fhir, fhirNext, projectCanonicalCourse(importCanonicalCourse(fhirNext)).fhir])
+      expect(read(dosage)).toEqual(predicate);
+    const edited = JSON.parse(JSON.stringify(fhirNext).replace(/("valueQuantity":\{"value":)60/, "$155"));
+    expect(read(edited)).toMatchObject({ value: 55, registeredMeasurement: true });
+  });
+
   it("stops looking when a hold rejects every visit of a shared count", () => {
     const [dosage] = views({ clocks: ["08:00:00"], sharedCount: { groupId: "G", count: 2 } },
       { timeOfDay: ["08:00:00"], condition: pulse });
@@ -310,6 +361,10 @@ describe("structured labels", () => {
       expect(render(args)).toContain("30 minutes " + relation + " dialysis");
       expect(render(args, "th")).toContain("30 นาที" + (relation === Rel.Before ? "ก่อน" : "หลัง") + "การฟอกไต");
     }
+    // An unknown value cannot displace the activity, but its relation remains.
+    expect(render([{ ...activity, quantity: { unit: "min" } }])).toContain("Soak gauze " + relation + " dialysis");
+    expect(render([{ ...activity, quantity: { unit: "min" } }], "th"))
+      .toContain((relation === Rel.Before ? "ก่อน" : "หลัง") + "การฟอกไต");
     // A local unit label stays as written beside the activity it measures.
     for (const local of [{ value: 30, unit: "นาที" }, { value: 30, unit: "local-min", system: "urn:local", code: "m30" }])
       expect(render([{ role: Role.Duration, relation, text: "30 " + local.unit, quantity: local }, activity]))

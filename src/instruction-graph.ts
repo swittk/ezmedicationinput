@@ -2320,8 +2320,7 @@ export function translatedArgument(
   // Keep the original source argument for review instead of displaying
   // a fabricated valueless "at most mg" quantity.
   if (arg.quantity) {
-    if (arg.quantity.value !== undefined || arg.quantity.range?.low !== undefined ||
-        arg.quantity.range?.high !== undefined) {
+    if (hasKnownAmount(arg.quantity)) {
       const amount = translatedQuantity(arg.quantity, locale);
       if (arg.role === AdviceArgumentRole.Activity && getQuantityDurationUnit(arg.quantity)) {
         if (isActivityOffset(arg)) return realizeActivityOffset(arg, amount, locale) ?? amount;
@@ -3009,7 +3008,8 @@ function realizeAction(
         ? { ...adjunct, text: "", i18n: undefined } : adjunct;
       const value = adjunct === displacedAdjunct
         ? realizeActivityOffset(adjunct, translatedQuantity(adjunct.quantity!, locale) || argumentText(displacement!), locale)
-        : argumentText(effectiveAdjunct);
+        : isActivityOffset(adjunct) && !hasKnownAmount(adjunct.quantity!)
+          ? realizeActivityOffset(adjunct, undefined, locale) : argumentText(effectiveAdjunct);
       const temporalPhrase = adjunct === displacedAdjunct || isActivityOffset(adjunct) ? value : (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
         locale, time: value, selectedTime: effectiveAdjunct, timeRelation: effectiveAdjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
@@ -3923,6 +3923,11 @@ function isActivityOffset(arg: AdviceArgument): boolean {
   if (!arg.conceptId) return true;
   const definition = getMedicationInstructionConcept(arg.conceptId);
   return !!definition && !definition.measuredActivity;
+}
+
+/** An unknown value leaves only the activity and its relation to display. */
+function hasKnownAmount(quantity: NonNullable<AdviceArgument["quantity"]>): boolean {
+  return quantity.value !== undefined || quantity.range?.low !== undefined || quantity.range?.high !== undefined;
 }
 
 function hasDirectedActivityDuration(arg: AdviceArgument): boolean {

@@ -7850,7 +7850,8 @@ function scheduleDue(
       (repeatForCount.count !== undefined || repeatForCount.countMax !== undefined) &&
       !isSingleAdministrationRepeat(repeatForCount, one.schedule?.explicitEvents) &&
       (hasPeriodLimits(one) || getTimingOccurrenceCap(repeatForCount) ||
-       one.predicate || one.excludedDates?.length || one.excludedWeekdays?.length)
+       one.predicate || one.excludedDates?.length || one.excludedWeekdays?.length ||
+       one.conditionAllocationUnresolved && measuredPositionDose(one.conditionTarget))
     ? repeatOccurrenceCap(repeatForCount) : undefined;
   const acceptedCount = eligibleCount ?? constrainedCount;
   if (acceptedCount !== undefined) {
@@ -8415,6 +8416,8 @@ function occurrenceClock(time: string): string {
 /** Written clocks and anchored events, or the clinic rounds that an untimed
  * frequency uses, before any administration delay. */
 function scheduledPositions(one: CanonicalAdministration, config: NextDueDoseConfig): ExpandedTime[] | undefined {
+  // The course ledger passes authored members, whose code can own the cadence.
+  one = prepareTimingCodeCadence(one);
   const timing = one.schedule, repeat = executionRecurrence(one, config);
   if (!timing || !repeat) return undefined;
   if (repeat.clocks?.length || repeat.anchors?.length)
