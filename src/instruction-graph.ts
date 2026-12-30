@@ -3008,7 +3008,8 @@ function realizeAction(
       const effectiveAdjunct = warningCoversAdjunctLabel && adjunct.role === AdviceArgumentRole.Time
         ? { ...adjunct, text: "", i18n: undefined } : adjunct;
       const value = adjunct === displacedAdjunct
-        ? realizeActivityOffset(adjunct, translatedQuantity(adjunct.quantity!, locale), locale) : argumentText(effectiveAdjunct);
+        ? realizeActivityOffset(adjunct, translatedQuantity(adjunct.quantity!, locale) || argumentText(displacement!), locale)
+        : argumentText(effectiveAdjunct);
       const temporalPhrase = adjunct === displacedAdjunct || isActivityOffset(adjunct) ? value : (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
         locale, time: value, selectedTime: effectiveAdjunct, timeRelation: effectiveAdjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
@@ -3933,7 +3934,10 @@ function hasDirectedActivityDuration(arg: AdviceArgument): boolean {
 /** The measured condition and its audit select the same complete Activity.
  * A registered head cannot translate an extra authored qualification. */
 export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: string) {
-  if (!hasDirectedActivityDuration(timing)) return undefined;
+  return hasDirectedActivityDuration(timing) ? activityAnchor(timing, locale) : undefined;
+}
+
+function activityAnchor(timing: AdviceArgument, locale: string) {
   const stock = timing.normalized && localizedTimeArgument(timing.normalized, "en");
   const selected = localizedValue(timing.i18n, locale) ??
     (timing.normalized && (!timing.text || timing.text === timing.normalized ||
@@ -3954,9 +3958,11 @@ export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: 
   return { text: source, retained: Boolean(source) };
 }
 
-function realizeActivityOffset(arg: AdviceArgument, amount: string | undefined, locale: string): string | undefined {
-  const anchor = measuredConditionActivityAnchor(arg, locale);
-  return anchor && joinLocalizedTokens(locale, [
+/** The caller has established the displacement. A local unit label can remain
+ * in its amount without a registered time dimension. */
+function realizeActivityOffset(arg: AdviceArgument, amount: string | undefined, locale: string): string {
+  const anchor = activityAnchor(arg, locale);
+  return joinLocalizedTokens(locale, [
     amount, localizeAdviceRelation(arg.relation!, locale, "temporal") ?? arg.relation, anchor.text
   ]);
 }

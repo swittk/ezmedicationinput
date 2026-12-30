@@ -154,6 +154,38 @@ describe("selecting an existing administration without splitting its dose", () =
       expect(nextDueDoses(dosage, query).filter(t => t < "2027-01-11")).toHaveLength(7);
   });
 
+  it("selects the visit after an administration delay, in scheduling and supply", () => {
+    const written = { clocks: ["08:00:00", "20:00:00"] };
+    const query = { ...week, eventClock: { MORN: "07:00", HS: "21:00" },
+      frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+    const cases: [Parameters<typeof views>[0], Parameters<typeof views>[1], number, string[], number][] = [
+      [written, { when: [Event.Morning] }, 60, ["04T21:00", "05T21:00"], 7],
+      [written, { timeOfDay: ["09:00:00"] }, 60, ["04T21:00", "05T21:00"], 7],
+      [written, { timeOfDay: ["08:00:00"] }, 60, ["04T09:00", "04T21:00"], 14],
+      [{ frequency: 2, period: 1, periodUnit: Period.Day }, { when: [Event.Morning] }, 60, ["04T21:00", "05T21:00"], 7],
+      [{ anchors: [Event.Morning, Event["Before Sleep"]] }, { when: [Event.Morning] }, 60, ["04T22:00", "05T22:00"], 7],
+      // The evening visit is given after midnight; Tuesday names its actual date.
+      [written, { timeOfDay: ["01:00:00"], excludedWeekdays: [Day.Tuesday] }, 300, ["04T13:00", "05T13:00"], 12]
+    ];
+    for (const [recurrence, target, delayMinutes, first, left] of cases) {
+      const [course] = views(recurrence, target);
+      const delayed: CanonicalCourse = { kind: "course", stages: [{ administrations: [
+        { ...course.stages[0].administrations[0], delayMinutes }] }] };
+      const { fhir, fhirNext } = projectCanonicalCourse(delayed);
+      const next = importCanonicalCourse(fhirNext);
+      for (const dosage of [delayed, importCanonicalCourse(fhir), next, importCanonicalCourse(projectCanonicalCourse(next).fhir)]) {
+        const due = nextDueDoses(dosage, query).filter(t => t < "2027-01-11");
+        expect(due.slice(0, 2).map(t => t.slice(8, 16))).toEqual(first);
+        expect(due).toHaveLength(left);
+        expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(left);
+      }
+    }
+    const [close] = views({ clocks: ["08:00:00", "09:00:00"] }, { when: [Event.Morning] });
+    expect(() => nextDueDoses({ kind: "course", stages: [{ administrations: [
+      { ...close.stages[0].administrations[0], delayMinutes: 60 }] }] }, query))
+      .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+  });
+
   it("stops looking when a hold rejects every visit of a shared count", () => {
     const [dosage] = views({ clocks: ["08:00:00"], sharedCount: { groupId: "G", count: 2 } },
       { timeOfDay: ["08:00:00"], condition: pulse });
@@ -200,16 +232,19 @@ describe("structured labels", () => {
     const query = { ...week, frequencyDefaults: { byCode: { QD: ["06:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
     const [plain] = views({ frequency: 1, period: 1, periodUnit: Period.Day, dayOfWeek: [Day.Monday, Day.Thursday] });
     const dose = plain.stages[0].administrations[0];
-    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ ...dose,
-      schedule: { ...dose.schedule, code: { text: "QD" } } }] }] };
-    const { fhir, fhirNext } = projectCanonicalCourse(course);
-    expect(fhir[0].timing?.code).toEqual({ text: "QD" });
-    for (const dosage of [course, importCanonicalCourse(fhir), importCanonicalCourse(fhirNext)])
-      for (const locale of ["en", "th"]) {
-        const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
-        for (const input of [dosage, parseSig(label, { locale })])
-          expect(nextDueDoses(input, query)[0].slice(8, 16)).toBe("04T08:00");
-      }
+    // A coding that has only a display is also text, not a code.
+    for (const code of [{ text: "QD" }, { text: "QD", coding: [{ display: "once daily" }] }]) {
+      const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ ...dose,
+        schedule: { ...dose.schedule, code } }] }] };
+      const { fhir, fhirNext } = projectCanonicalCourse(course);
+      expect(fhir[0].timing?.code).toEqual(code);
+      for (const dosage of [course, importCanonicalCourse(fhir), importCanonicalCourse(fhirNext)])
+        for (const locale of ["en", "th"]) {
+          const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+          for (const input of [dosage, parseSig(label, { locale })])
+            expect(nextDueDoses(input, query)[0].slice(8, 16)).toBe("04T08:00");
+        }
+    }
   });
 
   it("keeps numeric daily and QD clocks distinct beside an excluded weekday", () => {
@@ -239,6 +274,10 @@ describe("structured labels", () => {
       expect(render(args)).toContain("30 minutes " + relation + " dialysis");
       expect(render(args, "th")).toContain("30 นาที" + (relation === Rel.Before ? "ก่อน" : "หลัง") + "การฟอกไต");
     }
+    // A local unit label stays as written beside the activity it measures.
+    for (const local of [{ value: 30, unit: "นาที" }, { value: 30, unit: "local-min", system: "urn:local", code: "m30" }])
+      expect(render([{ role: Role.Duration, relation, text: "30 " + local.unit, quantity: local }, activity]))
+        .toContain("30 " + local.unit + " " + relation + " dialysis");
     expect(render([{ role: Role.Duration, relation: Rel.For, text: "30 minutes", quantity }, activity]))
       .toContain("for 30 minutes " + relation + " dialysis");
   });

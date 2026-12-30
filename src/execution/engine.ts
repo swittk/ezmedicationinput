@@ -8373,13 +8373,18 @@ function selectedPosition(one: CanonicalAdministration, options: NextDueDoseOpti
     // An anchor owns its clinic clock. Otherwise the daypart refers to the
     // scheduled slot, whatever the clinic's default for that event is.
     const clocks = offset ? undefined : scheduledClocks(one, event, config);
+    const delay = getAdministrationOffsetMinutes(one);
     if (clocks) {
-      const scheduled = singleDaypartClock(event, clocks);
+      // The visit, not the nominal clock before its displacement, is named.
+      const scheduled = singleDaypartClock(event,
+        delay ? clocks.map(clock => applyOffset(normalizeClock(clock), delay).time) : clocks);
       if (scheduled === null) unresolvedConditionAllocation();
       if (scheduled) return scheduled;
     }
     const positions = expandTiming(event, config, target);
     if (positions.length !== 1 || positions[0].dayShift) unresolvedConditionAllocation();
+    if (delay && !offset && one.schedule?.recurrence?.anchors?.indexOf(event)! >= 0)
+      return applyOffset(positions[0].time, delay).time;
     return positions[0].elapsedOffsetMinutes ? positions[0] : positions[0].time;
   }
 }
@@ -11223,11 +11228,12 @@ function calculateTotalUnitsSingle(
   if (!timeZone) throw new Error("timeZone is required for calculateTotalUnits");
   const from = coerceDate(options.from, "from");
   const administrationOffset = getAdministrationOffsetMinutes(sourceDosage);
-  // Civil occurrence allowances and month/year quantity caps must see
+  // Selected positions, civil occurrence allowances and month/year caps see
   // actual dates. Keep elapsed-cap arithmetic shifted, while the existing
   // filtered enumerator owns displaced candidates for civil admission.
   const shiftedAdmission = administrationOffset !== undefined &&
-    (!!sourceDosage.excludedDates?.length || !!sourceDosage.excludedWeekdays?.length ||
+    (!!sourceDosage.conditionAllocationUnresolved && !!measuredPositionDose(sourceDosage.conditionTarget) ||
+      !!sourceDosage.excludedDates?.length || !!sourceDosage.excludedWeekdays?.length ||
       !!getTimingOccurrenceCap(sourceDosage.schedule?.recurrence) ||
       !!sourceDosage.limits?.some(limit => {
         const unit = limit.scope === "period" ? parseBoundsDurationUnit(limit.period) : undefined;

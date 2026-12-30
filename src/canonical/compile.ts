@@ -879,7 +879,7 @@ function scheduleForAdministration(
     schedule = Object.assign({}, source, fields);
   }
   // Execution gives uncoded text the numeric clinic clock, not the code's.
-  if (!timing.code?.coding?.length && schedule.timingCode) schedule.timingCodeTextOnly = true;
+  if (!coding && schedule.timingCode) schedule.timingCodeTextOnly = true;
   else if (schedule.timingCodeTextOnly) delete schedule.timingCodeTextOnly;
   if (source) {
     if (!r.sharedCount && schedule.sharedCount) delete schedule.sharedCount;
