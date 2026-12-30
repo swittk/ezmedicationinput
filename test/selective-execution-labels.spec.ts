@@ -567,6 +567,23 @@ describe("selecting an existing administration without splitting its dose", () =
         expect(nextDueDoses(dosage, { ...week, evaluateCondition: () => false })).toEqual([]);
   });
 
+  it.each([
+    // 01:30 plus four elapsed hours is 06:30 when the clocks go forward, so it is no longer at night.
+    { date: "2027-01-14", delay: 240, kept: ["17:30"] }, { date: "2027-03-14", delay: 240, kept: ["06:30", "17:30"] },
+    // Five hours is normally 06:30, but 05:30 when the clocks go back.
+    { date: "2027-01-14", delay: 300, kept: ["06:30"] }, { date: "2027-11-07", delay: 300, kept: [] }
+  ])("places a delayed visit in a daypart by its actual time: $date, $delay minutes", ({ date, delay, kept }) => {
+    const [course] = views({ clocks: ["01:30:00", "13:30:00"] }, { when: [Event.Night], condition: pulse });
+    course.stages[0].administrations[0].delayMinutes = delay;
+    const wire = projectCanonicalCourse(course);
+    for (const dosage of [course, ...[wire.fhir, wire.fhirNext].map(value => importCanonicalCourse(value))]) {
+      const query = { timeZone: "America/New_York", from: date + "T05:00:00Z", orderedAt: date + "T05:00:00Z", limit: 4,
+        durationValue: 1, durationUnit: Period.Day, evaluateCondition: () => false };
+      expect(nextDueDoses(dosage, query).filter(at => at.startsWith(date)).map(at => at.slice(11, 16))).toEqual(kept);
+      expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(kept.length);
+    }
+  });
+
   it("ignores interval positions from before the phase that gives them", () => {
     const daily = { frequency: 1, period: 1, periodUnit: Period.Day };
     const [first] = views({ ...daily, clocks: ["08:00:00"], count: 1 }, {});
@@ -833,6 +850,23 @@ describe("structured labels", () => {
       }
     }
   });
+
+  it.each([["exercise", "exercise"], ["dialysis", "dialysis-procedure"], ["exercise", "clinic-exercise"]])(
+    "keeps the caller's measured meaning of %s under the code %s", (name, code) => {
+      const measured = { instructionConceptMap: { [name]: { code, role: Role.Activity, measuredActivity: true as const } } };
+      for (const relation of ["before", "after"]) {
+        const { longText, fhir, fhirNext } = parseSig(`Stop medication ${relation} ${name} for 30 minutes`, measured);
+        const expected = `Stop ${relation} ${name} for 30 minutes.`;
+        expect(longText).toBe(expected);
+        for (const wire of [fhir, fhirNext]) {
+          const saved = JSON.parse(JSON.stringify(wire));
+          expect(formatSig(saved, "long", { locale: "en" })).toBe(expected);
+          expect(formatSig(saved, "long", { locale: "th" })).toMatch(/30 นาที\.?$/);
+        }
+        // An authored offset stays an offset.
+        expect(parseSig(`Stop medication 30 minutes ${relation} ${name}`, measured).longText).toBe(`Stop 30 minutes ${relation} ${name}.`);
+      }
+    });
 
   it("names each of a dilution's two activities once", () => {
     const sourceText = "Dilute the solution";

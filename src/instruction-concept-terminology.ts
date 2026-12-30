@@ -278,6 +278,8 @@ export function argumentFromConceptDefinition(
     text: sourceText,
     normalized: definition.display,
     conceptId: definition.code,
+    // A caller can reuse a stock code, which alone would select the stock meaning.
+    ...(definition.measuredActivity && DEFAULT_BY_CODE.get(definition.code) !== definition ? { measuredActivity: true as const } : {}),
     ...(definition.components?.length ? { components: cloneMedicationInstructionConceptComponents(definition.components) } : {}),
     coding: codings[0],
     codings,

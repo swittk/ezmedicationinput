@@ -3962,7 +3962,7 @@ export function instructionConditionRetainsAuthoredQualifier(
  * owns its elapsed duration. An unregistered provider concept keeps that
  * reading too, because only its measured valence attaches the quantity. */
 function isActivityOffset(arg: AdviceArgument): boolean {
-  if (!hasDirectedActivityDuration(arg)) return false;
+  if (arg.measuredActivity || !hasDirectedActivityDuration(arg)) return false;
   if (!arg.conceptId) return true;
   const definition = getMedicationInstructionConcept(arg.conceptId);
   return !!definition && !definition.measuredActivity;

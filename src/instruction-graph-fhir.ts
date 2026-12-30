@@ -299,6 +299,7 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
     }
   }
   add(nested, valueString("conceptId", argument.conceptId));
+  add(nested, valueBoolean("measuredActivity", argument.measuredActivity));
   add(nested, valueInteger("administrationTargetCount", argument.administrationTargetCount));
   add(nested, valueCoding("coding", argument.coding));
   for (const coding of argument.codings ?? []) {
@@ -798,6 +799,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
   let role:FhirExtension|undefined,text:FhirExtension|undefined,relation:FhirExtension|undefined,
     relationCoding:FhirExtension|undefined,normalized:FhirExtension|undefined,concept:FhirExtension|undefined,
     coding:FhirExtension|undefined,administrationTargetCount:FhirExtension|undefined,
+    measuredActivity:FhirExtension|undefined,
     spanStart:FhirExtension|undefined,spanEnd:FhirExtension|undefined,
     quantity:FhirExtension|undefined;
   const codings: FhirCoding[] = [];
@@ -832,6 +834,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
       case "conceptId":
         if(!concept)concept=entry;
         if(hasFieldMetadata(entry,"valueString"))(sourceExtensions??=[]).push(entry);
+        break;
+      case "measuredActivity":
+        if(!measuredActivity)measuredActivity=entry;
+        if(hasFieldMetadata(entry,"valueBoolean"))(sourceExtensions??=[]).push(entry);
         break;
       case "coding":
         if(!coding)coding=entry;
@@ -923,6 +929,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     relation:firstRelation(relationCoding?.valueCoding,relation?.valueCode),
     normalized:normalized?.valueString,conceptId:concept?.valueString,
     coding:readCoding(coding?.valueCoding),codings};
+  if(measuredActivity?.valueBoolean===true)result.measuredActivity=true;
   if(administrationTargetCount?.valueInteger!==undefined)
     result.administrationTargetCount=administrationTargetCount.valueInteger;
   if(extension.id!==undefined)result.sourceId=extension.id;

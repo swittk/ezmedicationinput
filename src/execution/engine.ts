@@ -8427,6 +8427,12 @@ function selectedPosition(member: CanonicalAdministration, options: NextDueDoseO
       }
       const time = delay ? applyOffset(entry.time, delay).time : entry.time;
       if (anchor) {
+        // A clock change can move an elapsed visit into or out of the daypart.
+        // Let the actual visit decide, unless the slot names this event.
+        if (delay || entry.elapsedOffsetMinutes) {
+          ambiguous = true;
+          continue;
+        }
         if (!daypart || !clockHourInRange(Number(time.slice(0, 2)), daypart)) continue;
       } else if (time !== clock) continue;
       if (selected && selected.time !== entry.time) ambiguous = true;

@@ -1260,6 +1260,8 @@ export interface AdviceArgument {
   sourceRelationCoding?: FhirCoding;
   normalized?: string;
   conceptId?: string;
+  /** The caller's concept says that this activity's quantity is how long it lasts. */
+  measuredActivity?: true;
   coding?: FhirCoding;
   codings?: FhirCoding[];
   /** Resolved anatomical multiplicity of this Site argument. */
