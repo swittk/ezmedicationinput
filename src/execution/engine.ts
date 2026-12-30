@@ -7176,6 +7176,8 @@ type PhaseCountOptions = NextDueDoseOptions & {
   completionSearchEnd?: Date;
   /** Boundary probes need candidates, not query-level incomplete-timing diagnostics. */
   candidateOnly?: true;
+  /** These visits complete a phase, so supply cannot assume that a selective hold allowed them. */
+  provesCompletion?: true;
   /** Completion/range callers decide completeness after their own count admission. */
   explicitEventStatus?: ExplicitEventStatus;
   /** Only rounded course supply collects one remaining ceiling per contributing member. */
@@ -7954,8 +7956,9 @@ function scheduleDue(
   }
   if (hasUntimedSupplyCapacity(one)) return [];
   const guard = getDosageCondition(one);
-  const supply = requiresCompleteSupplyTiming(options);
   const selective = one.conditionAllocationUnresolved && !!measuredPositionDose(one.conditionTarget);
+  const supply = requiresCompleteSupplyTiming(options) || !!selective &&
+    !!(options as PhaseCountOptions).quantityEstimation && !!(options as PhaseCountOptions).provesCompletion;
   const allocationUnresolved = selective || supply && one.conditionAllocationUnresolved;
   const exclusions = getDosageExcludedDates(one);
   const excludedWeekdays = new Set<string>(getDosageExcludedWeekdays(one));
@@ -8794,9 +8797,10 @@ function nextDueDosesSingle(
   }
   const config = resolveExecutionConfig(options, timeZone);
   const timing: CanonicalTiming | undefined = dosage.schedule;
-  const clockOrigins: ResolvedClockOrigins | undefined = detail ? {} : undefined;
-  const repeat = executionRecurrence(dosage, config, clockOrigins);
   const phase = options as PhaseCountOptions;
+  // A selective hold matches the event behind a coded clock.
+  const clockOrigins: ResolvedClockOrigins | undefined = detail || phase.hold ? {} : undefined;
+  const repeat = executionRecurrence(dosage, config, clockOrigins);
   const { clockOrigin, calendarEligibility } = phase;
   const boundsPeriod = validateRepeatBoundsPeriod(repeat, timeZone);
   const boundsStart = boundsPeriod.start;
@@ -8953,7 +8957,7 @@ function nextDueDosesSingle(
       !(supplyEnd && historyExcludesDaypart(repeat, config, from, supplyEnd, timeZone));
     const hold = (options as PhaseCountOptions).hold;
     const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, needAllPositions,
-      !!detail || !!hold && !!whenCodes.length, clockOrigins?.derived);
+      !!detail || !!hold && (!!whenCodes.length || !!clockOrigins?.derived), clockOrigins?.derived);
     const includesImmediate = arrayIncludes(whenCodes, TimingEvent.Immediate);
     if (includesImmediate) {
       const immediateOrder = orderedAt ? effectiveOrderedAt : null;
@@ -13126,7 +13130,7 @@ function resolveExplicitClockEntries(
   const frequency = repeat.frequency ?? 0;
   // PRN frequencies cap opportunities. A named meal does not require
   // additional invented positions just to exhaust that allowance.
-  const independent = requireComplete && !dosage.asNeeded && !derived && !repeat[upperFrequencyPlan] &&
+  const independent = requireComplete && !dosage.asNeeded && !repeat[upperFrequencyPlan] &&
     repeat.period === 1 && repeat.periodUnit === DurationUnit.Day && frequency >= positions;
   const entries = expandWhenCodes(when, config, repeat, allowFallback, capture, independent);
   for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));
@@ -13401,7 +13405,7 @@ function explicitAdministrationCompletion(
   const priorCount = count !== undefined ? used : undefined;
   const from = query && (consumed > 0 || priorCount !== undefined) && query > eligibleFrom ? query : eligibleFrom;
   const due = dueTimes(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from, orderedAt: start,
-    candidateOnly: true, explicitEventStatus: eventStatus,
+    candidateOnly: true, provesCompletion: true, explicitEventStatus: eventStatus,
     priorCount, priorDoseTimes: localAdmission ? options.priorDoseTimes : undefined,
     limit: 10000 } as PhaseCountOptions);
   // The sorted probe can include later absolute events. Only this cycle's
@@ -13489,6 +13493,7 @@ function finiteAdministrationCompletion(
   const due = scheduleDue(probe, {
     ...options,
     candidateOnly: true,
+    provesCompletion: true,
     from: future && queryFrom > eligibleFrom ? queryFrom : eligibleFrom,
     eligibleFrom,
     orderedAt: start,

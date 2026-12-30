@@ -276,8 +276,16 @@ describe("selecting an existing administration without splitting its dose", () =
 
   describe("visits whose clocks follow the order", () => {
     const from = "2027-01-04T09:00:00Z";
+    const heldQuery = (days: number) =>
+      ({ ...week, from, orderedAt: from, limit: 60, durationValue: days, evaluateCondition: () => false });
+    // Each API must refuse on its own; one error must not hide the other's answer.
+    const expectAmbiguous = (dosage: CanonicalCourse, days: number) => {
+      const query = heldQuery(days);
+      for (const read of [() => nextDueDoses(dosage, query), () => calculateTotalUnits({ dosage, ...query })])
+        expect(read).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    };
     const held = (dosage: CanonicalCourse, days: number) => {
-      const query = { ...week, from, orderedAt: from, limit: 60, durationValue: days, evaluateCondition: () => false };
+      const query = heldQuery(days);
       const end = new Date(Date.parse(from) + days * 86400000);
       const due = nextDueDoses(dosage, query).filter(at => new Date(at) < end).map(at => at.slice(8, 16));
       expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(due.length);
@@ -371,8 +379,7 @@ describe("selecting an existing administration without splitting its dose", () =
         course.stages[0].administrations[0].schedule = { explicitEvents };
         const wire = projectCanonicalCourse(course);
         for (const dosage of [course, wire.fhir, wire.fhirNext].map(value => importCanonicalCourse(value)))
-          if (named.excludedWeekdays?.[0] === Day.Tuesday) expect(() => held(dosage, 7))
-            .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+          if (named.excludedWeekdays?.[0] === Day.Tuesday) expectAmbiguous(dosage, 7);
           else expect(held(dosage, 7)).toEqual(["05T08:00", "05T09:00"]);
       }
     });
@@ -380,7 +387,7 @@ describe("selecting an existing administration without splitting its dose", () =
     it("does not choose between two order-following visits in one daypart", () => {
       for (const recurrence of [every(6), { ...every(6), clocks: ["06:00:00"] }, { ...every(1, Period.Day, 4), clockWindow: window }])
         for (const dosage of views(recurrence, { when: [Event.Morning] }))
-          expect(() => held(dosage, 3)).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+          expectAmbiguous(dosage, 3);
     });
 
     it("keeps a delayed interval and dated visits on their own grid", () => {
@@ -539,8 +546,56 @@ describe("selecting an existing administration without splitting its dose", () =
       { when: [Event.Breakfast], ...offset, condition: pulse })) {
       expect(dosage.stages[0].administrations[0].conditionTarget).toMatchObject(offset);
       const query = { ...week, eventClock: { CM: "08:00" }, evaluateCondition: () => false };
-      expect(nextDueDoses(dosage, query).every(t => t.slice(11, 16) === "21:00")).toBe(true);
+      expect(nextDueDoses(dosage, query).filter(at => at < "2027-01-11"))
+        .toEqual([4, 5, 6, 7, 8, 9, 10].map(day => `2027-01-${String(day).padStart(2, "0")}T21:00:00+00:00`));
       expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(7);
+    }
+  });
+
+  it("matches the event behind a coded clock without detailed output", () => {
+    const [course] = views({ frequency: 1, period: 1, periodUnit: Period.Day }, { when: [Event["Before Sleep"]], condition: pulse });
+    course.stages[0].administrations[0].schedule!.code = {
+      coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "BED" }] };
+    const wire = projectCanonicalCourse(course);
+    for (const dosage of [course, ...[wire.fhir, wire.fhirNext].map(value => importCanonicalCourse(value))]) {
+      const query = { ...week, eventClock: { HS: "21:00" }, frequencyDefaults: { byCode: { BED: ["22:00"] } } };
+      const refused = { ...query, evaluateCondition: () => false };
+      expect(nextDueDoses(dosage, { ...query, limit: 1 })).toEqual(["2027-01-04T22:00:00+00:00"]);
+      expect(nextDueDoses(dosage, refused)).toEqual([]);
+      expect(nextDueDosesDetailed(dosage, refused)).toEqual([]);
+      expect(calculateTotalUnits({ dosage, ...refused }).totalUnits).toBe(0);
+      expect(() => calculateTotalUnits({ dosage, ...query }))
+        .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      // One clinic clock still cannot supply two daily doses.
+      const twice: CanonicalCourse = JSON.parse(JSON.stringify(dosage));
+      twice.stages[0].administrations[0].schedule!.recurrence!.frequency = 2;
+      expect(() => calculateTotalUnits({ dosage: twice, ...refused }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+  it("does not assume that an unevaluated hold let an earlier stage finish", () => {
+    const [first] = views({ frequency: 1, period: 1, periodUnit: Period.Day, clocks: ["08:00:00"], count: 1 },
+      { timeOfDay: ["08:00:00"], condition: pulse });
+    const [second] = views({ frequency: 1, period: 1, periodUnit: Period.Day, clocks: ["21:00:00"] }, {});
+    const nightly = second.stages[0].administrations[0];
+    delete nightly.conditionTarget;
+    delete nightly.conditionAllocationUnresolved;
+    nightly.amounts![0].quantity!.value = 2;
+    const course: CanonicalCourse = { ...first, stages: [...first.stages, ...second.stages] };
+    const dated: CanonicalCourse = JSON.parse(JSON.stringify(course));
+    dated.stages[0].administrations[0].schedule = { explicitEvents: ["2027-01-04T08:00:00Z"] };
+    for (const source of [course, dated]) {
+      const wire = projectCanonicalCourse(source);
+      for (const dosage of [source, ...[wire.fhir, wire.fhirNext].map(value => importCanonicalCourse(value))]) {
+        const query = { ...week, from: "2027-01-05T00:00:00Z", durationValue: 1 };
+        expect(() => calculateTotalUnits({ dosage, ...query }))
+          .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+        // Due times still show the opportunity; an answer or a record settles supply.
+        expect(nextDueDoses(dosage, { ...query, limit: 1 })).toEqual(["2027-01-05T21:00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage, ...query, evaluateCondition: () => true }).totalUnits).toBe(2);
+        expect(calculateTotalUnits({ dosage, ...query, priorDoseTimes: ["2027-01-04T08:00:00Z"] }).totalUnits).toBe(2);
+      }
     }
   });
 });
