@@ -3970,7 +3970,6 @@ describe("FULL625815 provider-owned clock and workflow facts", () => {
       const tokens = lexInput(source, { locale: "th" });
       const before = structuredClone(tokens);
       const suffix = tokens.findIndex(token => token.clockSuffixLength !== undefined);
-      const clock = parseClockAt(tokens, 0);
     }
     const slashSource = "รับประทาน 1 เม็ด เวลา 08:00 นาฬิกา/20 นาฬิกา";
     const slashParsed = parseSig(slashSource, { locale: "th" });
@@ -3998,7 +3997,6 @@ describe("FULL625815 provider-owned clock and workflow facts", () => {
       const tokens = lexInput(source, { locale: "en" });
       const selected = tokens.findIndex(token => token.original === "octoclock");
       const before = structuredClone(tokens);
-      const clock = parseClockAt(tokens, selected);
       const parsed = parseSig(source, { locale: "en" });
       for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
         JSON.parse(JSON.stringify(parsed.fhirNext))]) {
