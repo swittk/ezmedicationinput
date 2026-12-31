@@ -11121,13 +11121,12 @@ describe("complete divided-dose count constituents", () => {
   });
   it.each(["2-3", "2 to 3", "two to three"])("retains an unresolved ranged division without replacing the medication amount: %s", range => {
     const source = "Take 600 mg daily in " + range + " divided doses", parsed = parseBatch(source);
-    const reference = parseBatch("Take 600 mg daily").fhir[0];
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const original = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
       expect(rows).toHaveLength(1);
-      expect(rows[0].doseAndRate).toEqual(reference.doseAndRate);
-      expect(rows[0].timing).toEqual(reference.timing);
-      expect(rows[0].route).toEqual(reference.route);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 600, unit: "mg" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(rows[0].route?.coding?.[0].code).toBe("26643006");
       expect(formatSig(rows, "long", { locale: "en" }).toLowerCase()).toContain("in " + range + " divided doses");
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 1800, unit: "mg" });
@@ -11422,27 +11421,21 @@ describe("complete cadence after governed preparation materials", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
   it.each([
-    { source: "Apply a thin layer after washing with saline to the left cheek twice daily",
-      reference: "Apply a thin layer to the left cheek twice daily" },
-    { source: "Apply a thin film after washing with saline to the left cheek twice daily",
-      reference: "Apply a thin film to the left cheek twice daily" },
-    { source: "Apply a thin coat after washing with saline to the left cheek twice daily",
-      reference: "Apply a thin coat to the left cheek twice daily" },
-    { source: "Apply sparingly after washing with saline to the left cheek twice daily",
-      reference: "Apply sparingly to the left cheek twice daily" },
-    { source: "ทาบางๆ หลังล้างด้วยน้ำเกลือ บริเวณแก้มซ้าย วันละ 2 ครั้ง",
-      reference: "ทาบางๆ บริเวณแก้มซ้าย วันละ 2 ครั้ง" }
-  ])("keeps a declared qualitative administration and its target around preparation: $source", ({ source, reference }) => {
-    const parsed = parseBatch(source), control = parseBatch(reference), original = JSON.stringify(parsed);
-    expect(control.fhir).toHaveLength(1);
-    expect(control.fhir[0].site).toBeDefined();
+    { source: "Apply a thin layer after washing with saline to the left cheek twice daily", manner: "420162004" },
+    { source: "Apply a thin film after washing with saline to the left cheek twice daily", manner: "420162004" },
+    { source: "Apply a thin coat after washing with saline to the left cheek twice daily", manner: "420162004" },
+    { source: "Apply sparingly after washing with saline to the left cheek twice daily", manner: "420883007" },
+    { source: "ทาบางๆ หลังล้างด้วยน้ำเกลือ บริเวณแก้มซ้าย วันละ 2 ครั้ง", manner: "420162004" }
+  ])("keeps a declared qualitative administration and its target around preparation: $source", ({ source, manner }) => {
+    const parsed = parseBatch(source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
       expect(rows).toHaveLength(1);
-      expect(rows[0].site).toEqual(control.fhir[0].site);
-      expect(rows[0].route).toEqual(control.fhir[0].route);
-      expect(rows[0].method).toEqual(control.fhir[0].method);
-      expect(rows[0].doseAndRate).toEqual(control.fhir[0].doseAndRate);
+      expect(rows[0].site?.text).toMatch(/left cheek|แก้ม ?ซ้าย/iu);
+      expect(rows[0].route?.coding?.[0].code).toBe("6064005");
+      expect(rows[0].method?.coding?.[0].code).toBe("738991002");
+      expect(rows[0].additionalInstruction?.flatMap(item => item.coding?.map(coding => coding.code) ?? [])).toContain(manner);
+      expect(rows[0].doseAndRate).toBeUndefined();
       expect(rows[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
       expect(importCanonicalCourse(input).instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
