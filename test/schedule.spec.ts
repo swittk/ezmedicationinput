@@ -9856,3 +9856,16 @@ describe("British course-length shorthand", () => {
     expect(parsePublicSig("1/2 tab od").fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(0.5);
   });
 });
+
+describe("an overt maximum with a distributed window", () => {
+  it.each([
+    ["max 4 tabs every day", 4, 1, "d"], ["maximum 4 tabs each day", 4, 1, "d"],
+    ["max 2 tabs every 6 hours", 2, 6, "h"]
+  ])("is a ceiling rather than a dose in %s", (input, amount, period, code) => {
+    const result = parsePublicSig(input);
+    expect(result.fhir[0].maxDosePerPeriod).toMatchObject([
+      { numerator: { value: amount }, denominator: { value: period, code } }]);
+    expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+    expect(result.meta.leftoverText).toBeFalsy();
+  });
+});

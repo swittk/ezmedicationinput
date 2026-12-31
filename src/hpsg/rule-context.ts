@@ -678,7 +678,17 @@ export function maximumDosePerPeriodAt(
   matched.push(...quantityTokens);
   cursor = unitEnd;
 
-  const period: MaximumDosePeriod | undefined = periodFirst ?? compact?.period ?? maximumDosePeriodAt(context, cursor);
+  // "Max 4 tabs every day": after an overt maximum head, "every" names the
+  // window. A comparative ("no more than ... every day") keeps its cadence.
+  const distributed = !comparative && /^(?:every|each)$/u.test(context.tokens[cursor]?.lower ?? "") &&
+    maximumTokensAvailable(context, cursor, 2);
+  const distributedUnit = distributed ? mapIntervalUnit(normalizeTokenLower(distributed[1])) : undefined;
+  const window = distributed && !distributedUnit ? clinicalDurationAt(context, cursor + 1) : undefined;
+  const period: MaximumDosePeriod | undefined = periodFirst ?? compact?.period ?? maximumDosePeriodAt(context, cursor) ??
+    (distributed && distributedUnit ? { tokens: distributed, period: 1, periodUnit: distributedUnit } :
+      window && window.value > 0 && !window.comparator && !DAYPART_INTERVAL_TOKENS.has(window.unitSurface!)
+        ? { tokens: context.tokens.slice(cursor, window.end), period: window.value, periodUnit: window.unit,
+          numericWindow: true } : undefined);
   if (!period) return undefined;
   // A comparative quantity followed by a bare cadence is an administered dose
   // ("at most 2 tablets daily"). A preceding medication amount makes that
