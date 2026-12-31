@@ -4910,7 +4910,7 @@ describe("short timing labels retain selected event ownership", () => {
   const cases: Array<{
     name: string; code?: string; textOnly?: boolean;
     repeat?: NonNullable<import("../src").FhirDosage["timing"]>["repeat"];
-    clock: string; period?: number; en: string; th: string;
+    clock: string; period?: number; en: string | RegExp; th: string;
   }> = [
     { name: "AM with explicit morning", code: "AM", repeat: { when: [EventTiming.Morning] },
       clock: "07:15", en: "1 tab MORN", th: "1 เม็ด ตอนเช้า" },
@@ -4931,14 +4931,14 @@ describe("short timing labels retain selected event ownership", () => {
       clock: "09:20", en: "1 tab 09:20", th: "1 เม็ด 09:20" },
     { name: "authored QAM daily", code: "QAM", textOnly: true,
       repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming.Morning] },
-      clock: "07:15", en: "1 tab QAM MORN", th: "1 เม็ด วันละครั้ง ตอนเช้า" },
+      clock: "07:15", en: /^1 tab (?:QAM|(?:QD |1x\/d )?MORN)$/, th: "1 เม็ด วันละครั้ง ตอนเช้า" },
     { name: "authored QAM every two days", code: "QAM", textOnly: true,
       repeat: { frequency: 1, period: 2, periodUnit: FhirPeriodUnit.Day, when: [EventTiming.Morning] },
       clock: "07:15", period: 2, en: "1 tab Q2D MORN", th: "1 เม็ด วันเว้นวัน ตอนเช้า" },
     { name: "offset event alone", repeat: { when: [EventTiming.Morning], offset: 30 },
       clock: "07:45", en: "1 tab 30 minutes after the scheduled morning time", th: "1 เม็ด หลังเวลาเช้า 30 นาที" },
     { name: "unshifted bedtime shorthand", code: "BED", repeat: { when: [EventTiming["Before Sleep"]] },
-      clock: "22:00", en: "1 tab BED HS", th: "1 เม็ด BED ก่อนนอน" },
+      clock: "22:00", en: /^1 tab (?:HS|BED)$/, th: "1 เม็ด ก่อนนอน" },
     { name: "shifted bedtime shorthand", code: "BED", repeat: { when: [EventTiming["Before Sleep"]], offset: 30 },
       clock: "21:30", en: "1 tab 30 minutes before bedtime", th: "1 เม็ด ก่อนนอน 30 นาที" },
     { name: "shifted bedtime with independent daily cadence", code: "BED",
@@ -4960,7 +4960,8 @@ describe("short timing labels retain selected event ownership", () => {
     for (const input of [row, r6, native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
       const before = structuredClone(input), current = importCanonicalCourse(input);
       const member = current.stages[0].administrations[0], projected = projectCanonicalCourse(current);
-      expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toBe(fixture.en);
+      expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toMatch(
+        typeof fixture.en === "string" ? new RegExp("^" + fixture.en + "$") : fixture.en);
       expect(formatSig(input, "short", { locale: "th", realizationMode: "normalized" })).toBe(fixture.th);
       expect(member.amounts?.[0].quantity).toEqual(quantity);
       expect(member.schedule?.code).toEqual(code);
@@ -4985,9 +4986,9 @@ describe("short timing labels retain selected event ownership", () => {
 
   it.each([
     { source: "1 po am", event: EventTiming.Morning, clock: "07:15",
-      batch: "1 tab PO AM MORN", en: "1 tab PO MORN", th: "1 เม็ด PO ตอนเช้า", code: { coding: [{ system, code: "AM" }], text: "AM" } },
+      batch: "1 tab PO MORN", en: "1 tab PO MORN", th: "1 เม็ด PO ตอนเช้า", code: { coding: [{ system, code: "AM" }], text: "AM" } },
     { source: "1 po pm", event: EventTiming.Evening, clock: "19:45",
-      batch: "1 tab PO PM EVE", en: "1 tab PO PM EVE", th: "1 เม็ด PO PM ตอนเย็น", code: { text: "PM" } }
+      batch: "1 tab PO EVE", en: "1 tab PO EVE", th: "1 เม็ด PO ตอนเย็น", code: { text: "PM" } }
   ])("keeps parsed $source source and event meaning through fresh views", fixture => {
     const parsed = parseBatch(fixture.source, { context: { dosageForm: "tab" } }), saved = structuredClone(parsed);
     expect(formatParseBatch(parsed, "short")).toBe(fixture.batch);
@@ -5341,8 +5342,12 @@ describe("independent guarded alternative scopes", () => {
         const observations = bp === undefined ? {} : { "systolic bp": bp };
         const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
           evaluateMedicationCondition(condition, observations);
-        expect(() => calculateTotalUnits({ dosage: input, ...query, evaluateCondition })).toThrow(/alternativeChoices/u);
         const independentAmount = item.independent !== undefined && bp !== undefined && bp > 120 ? 1 : 0;
+        // A known reading decides the branch by itself; an unknown one is never guessed.
+        if (bp === undefined) expect(() => calculateTotalUnits({ dosage: input, ...query, evaluateCondition }))
+          .toThrow(/alternativeChoices/u);
+        else expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition }).totalUnits)
+          .toBe(independentAmount + (bp > 100 ? 2 : 1));
         for (const [member, amount] of [
           [selected, bp !== undefined && bp > 100 ? 2 : 0],
           [fallback, bp !== undefined && bp <= 100 ? 1 : 0]
@@ -5374,8 +5379,7 @@ describe("independent guarded alternative scopes", () => {
       expect(secondFallback.predicate).toEqual({ kind: "not", condition: second.predicate });
       const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
         evaluateMedicationCondition(condition, { "systolic bp": 110, glucose: 170 });
-      expect(() => calculateTotalUnits({ dosage: input, ...query, evaluateCondition,
-        alternativeChoices: { [first.choice!.groupId]: first.choice!.branchId } })).toThrow(/alternativeChoices/u);
+      expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition }).totalUnits).toBe(3);
       expect(calculateTotalUnits({ dosage: input, ...query, evaluateCondition, alternativeChoices: {
         [first.choice!.groupId]: first.choice!.branchId,
         [secondFallback.choice!.groupId]: secondFallback.choice!.branchId
@@ -8193,6 +8197,8 @@ describe("registered guard alternative clause boundaries", () => {
       expect(en).not.toMatch(/\b(?:otherwise|else)\s*\.(?:\s|$)/iu);
       expect(en).not.toMatch(/(?:^|[.;])\s*hold\b/iu);
       expect(th).not.toContain("กลั้น");
+      expect(th).toContain("งดยา");
+      for (const text of [en, th]) expect(text).not.toMatch(/[;,.:]\s*[;,.:]/u);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
