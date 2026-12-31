@@ -22,7 +22,6 @@ import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../src/instruction-g
 import {
 DEFAULT_BODY_SITE_SNOMED,
 DEFAULT_UNIT_SYNONYMS,
-EVENT_TIMING_TOKENS,
 ROUTE_TEXT
 } from "../src/maps";
 import {
@@ -4820,13 +4819,39 @@ describe("when ordering", () => {
 });
 
 describe("event timing token coverage", () => {
-  for (const token of Object.keys(EVENT_TIMING_TOKENS)) {
-    const expected = EVENT_TIMING_TOKENS[token];
-    it(`maps ${token} to ${expected}`, () => {
-      const result = parseSig(token);
-      expect(result.fhir.timing?.repeat?.when).toEqual([expected]);
-    });
-  }
+  // Natural terms and conventional shorthand, stated independently of the registry.
+  it.each([
+    ["ac", "AC"],
+    ["acm", "ACM"],
+    ["wm", "C"],
+    ["with meals", "C"],
+    ["with food", "C"],
+    ["breakfast", "CM"],
+    ["lunch", "CD"],
+    ["acd", "ACD"],
+    ["dinner", "CV"],
+    ["morning", "MORN"],
+    ["noon", "NOON"],
+    ["acv", "ACV"],
+    ["afternoon", "AFT"],
+    ["qam", "MORN"],
+    ["qpm", "EVE"],
+    ["evening", "EVE"],
+    ["nightly", "NIGHT"],
+    ["hs", "HS"],
+    ["pc", "PC"],
+    ["bedtime", "HS"],
+    ["waking", "WAKE"],
+    ["stat", "IMD"],
+    ["now", "IMD"],
+    ["pcm", "PCM"],
+    ["pcd", "PCD"],
+    ["pcv", "PCV"]
+  ])("maps %s to %s", (token, expected) => {
+    const result = parseSig("1 tab po " + token);
+    expect(result.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(result.fhir.timing?.repeat?.when).toEqual([expected]);
+  });
 });
 
 describe("topical workflow and timing", () => {
@@ -9541,7 +9566,7 @@ describe("event timing token coverage", () => {
     ["after-dinner", EventTiming["After Dinner"]]
   ] as const) {
     it(`maps ${token} to ${expected}`, () => {
-      const result = parseSig(token);
+      const result = parseSig("1 tab po " + token);
       expect(result.fhir.timing?.repeat?.when).toEqual([expected]);
     });
   }
