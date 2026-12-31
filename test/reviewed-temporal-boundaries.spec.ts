@@ -6867,7 +6867,7 @@ describe("PR #16 0.3.2 clock-qualified meal choice", () => {
 
 describe("AgentBoard #58330 cumulative maximum enforcement", () => {
   it.each([
-    { max: 6, expectedSupply: 30, expectedDueCount: 3, contradictory: true },
+    { max: 6, expectedSupply: 0, expectedDueCount: 0, contradictory: true },
     { max: 20, expectedSupply: 20, expectedDueCount: 2, contradictory: false },
     { max: 60, expectedSupply: 30, expectedDueCount: 3, contradictory: false }
   ])("handles no more than $max mg/48h consistently across canonical, R5, and R6", ({ max, expectedSupply, expectedDueCount, contradictory }) => {
@@ -6877,10 +6877,11 @@ describe("AgentBoard #58330 cumulative maximum enforcement", () => {
     const r5 = toFhirR5Dosages(r6);
     const canonical = parsed.meta.canonical.course ?? parsed.meta.canonical.administration;
     for (const input of [canonical, r6, r5]) {
-      const supply = calculateTotalUnits({ dosage: input as any, from: start, durationValue: 48, durationUnit: FhirPeriodUnit.Hour, timeZone: "UTC" });
-      expect(supply.totalUnits).toBe(expectedSupply);
-      expect(supply.unit).toBe("mg");
-      if (contradictory) expect(supply.explanation).toContain("unevaluable maximum-dose constraint");
+      const supply = () => calculateTotalUnits({ dosage: input as any, from: start, durationValue: 48,
+        durationUnit: FhirPeriodUnit.Hour, timeZone: "UTC" });
+      // Each divided 10 mg dose exceeds 6 mg/48h, so no amount is eligible.
+      if (contradictory) expect(supply).toThrow(/maximum/i);
+      else expect(supply()).toMatchObject({ totalUnits: expectedSupply, unit: "mg" });
       const due = nextDueDoses(input as any, { from: start, start, until: "2027-01-03T00:00:00Z", count: 10, timeZone: "UTC" } as any);
       const inFirst48h = due.filter((iso: string) => Date.parse(iso) < Date.parse("2027-01-03T00:00:00Z"));
       expect(inFirst48h).toHaveLength(expectedDueCount);

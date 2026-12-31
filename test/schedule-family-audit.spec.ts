@@ -6480,16 +6480,20 @@ describe("current course bounds and measured execution", () => {
     const original = structuredClone({ row, context });
     for (const dosage of forms(row)) {
       const before = structuredClone(dosage);
-      const half = calculateTotalUnits({ dosage, ...query, context, patientWeightKg: weight,
-        durationValue: 12, durationUnit: FhirPeriodUnit.Hour });
-      expect(half).toMatchObject({ totalUnits: expected, unit: "mL" });
-      const conflict = weight === 70 && runtime !== "upper";
-      if (runtime !== "exact" || conflict) expect(half.quantityKind).toBe("maximum");
-      expect(half.explanation?.includes("unevaluable maximum-dose constraint") ?? false).toBe(conflict);
-      const whole = calculateTotalUnits({ dosage, ...query, context, patientWeightKg: weight,
-        durationValue: 24, durationUnit: FhirPeriodUnit.Hour });
-      expect(whole).toMatchObject({ totalUnits: expectedDay, unit: "mL" });
-      expect(whole.explanation?.includes("unevaluable maximum-dose constraint") ?? false).toBe(conflict);
+      const supply = (durationValue: number) => calculateTotalUnits({ dosage, ...query, context,
+        patientWeightKg: weight, durationValue, durationUnit: FhirPeriodUnit.Hour });
+      // The shortest permitted run already exceeds the administration ceiling:
+      // there is no eligible dose, so neither the authored nor a clamped amount is supply.
+      if (weight === 70 && runtime !== "upper") {
+        expect(() => supply(12)).toThrow(/maximum/i);
+        expect(() => supply(24)).toThrow(/maximum/i);
+        expect(nextDueDoses(dosage, { ...query, context, patientWeightKg: weight })).toEqual([]);
+      } else {
+        const half = supply(12);
+        expect(half).toMatchObject({ totalUnits: expected, unit: "mL" });
+        if (runtime !== "exact") expect(half.quantityKind).toBe("maximum");
+        expect(supply(24)).toMatchObject({ totalUnits: expectedDay, unit: "mL" });
+      }
       expect(dosage).toStrictEqual(before);
     }
     expect({ row, context }).toStrictEqual(original);
@@ -6575,10 +6579,10 @@ describe("current course bounds and measured execution", () => {
     for (const dosage of forms(row)) {
       const before = structuredClone({ dosage, context });
       for (const [hours, totalUnits] of [[12, halfAmount], [24, dayAmount]]) {
-        const result = calculateTotalUnits({ dosage, ...query, context, patientWeightKg: 60,
+        const supply = () => calculateTotalUnits({ dosage, ...query, context, patientWeightKg: 60,
           durationValue: hours, durationUnit: FhirPeriodUnit.Hour });
-        expect(result).toMatchObject({ totalUnits, unit: "mL", quantityKind: "maximum" });
-        expect(result.explanation?.includes("unevaluable maximum-dose constraint") ?? false).toBe(conflict);
+        if (conflict) expect(supply).toThrow(/maximum/i);
+        else expect(supply()).toMatchObject({ totalUnits, unit: "mL", quantityKind: "maximum" });
       }
       expect({ dosage, context }).toStrictEqual(before);
     }
@@ -6593,10 +6597,8 @@ describe("current course bounds and measured execution", () => {
     };
     for (const dosage of forms(row)) {
       const before = structuredClone(dosage);
-      const result = calculateTotalUnits({ dosage, ...query, patientWeightKg: 70,
-        durationValue: 12, durationUnit: FhirPeriodUnit.Hour });
-      expect(result).toMatchObject({ totalUnits: 7, unit: "mL", quantityKind: "maximum" });
-      expect(result.explanation).toMatch(/unevaluable maximum-dose constraint/);
+      expect(() => calculateTotalUnits({ dosage, ...query, patientWeightKg: 70,
+        durationValue: 12, durationUnit: FhirPeriodUnit.Hour })).toThrow(/maximum/i);
       expect(dosage).toStrictEqual(before);
     }
   });
@@ -6611,10 +6613,9 @@ describe("current course bounds and measured execution", () => {
     };
     for (const dosage of forms(row)) {
       const before = fresh(dosage);
-      const result = calculateTotalUnits({ dosage, ...query, durationValue: 12,
-        durationUnit: FhirPeriodUnit.Hour, patientWeightKg: 70 });
-      expect(result).toMatchObject({ totalUnits: 100, unit: "mg", quantityKind: "maximum" });
-      expect(result.explanation).toMatch(/unevaluable maximum-dose constraint/);
+      // The whole authored range is above the administration ceiling; never invent 50 mg.
+      expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 12,
+        durationUnit: FhirPeriodUnit.Hour, patientWeightKg: 70 })).toThrow(/maximum/i);
       expect(dosage).toEqual(before);
     }
   });
@@ -6623,8 +6624,8 @@ describe("current course bounds and measured execution", () => {
     const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 70, unit: "mg" } }],
       timing: { repeat: { count: 1 } }, maxDosePerAdministration: { value: 50, unit: "mg" } };
     const before = fresh(row);
-    expect(calculateTotalUnits({ dosage: row, ...query, durationValue: 1, durationUnit: FhirPeriodUnit.Day,
-      patientWeightKg: 70 })).toMatchObject({ totalUnits: 70, unit: "mg", quantityKind: "maximum" });
+    expect(() => calculateTotalUnits({ dosage: row, ...query, durationValue: 1,
+      durationUnit: FhirPeriodUnit.Day, patientWeightKg: 70 })).toThrow(/maximum/i);
     expect(row).toEqual(before);
   });
 
