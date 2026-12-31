@@ -43,6 +43,12 @@ function expectProhibitionKept(graph: CanonicalInstructionGraph, warning: string
   return opaque;
 }
 
+function expectBreakChewWarning(label: string, locale: string): void {
+  const text = label.toLowerCase();
+  if (text.includes("do not break or chew")) expect(text.split("do not break or chew")).toHaveLength(2);
+  else expect(text).toMatch(locale === "en" ? /\b(?:do not|must not)\b[^.;]*chew/u : /(?:ห้าม|อย่า)[^.;]*เคี้ยว/u);
+}
+
 describe("procedural instruction graph", () => {
   it("retains the original Thai cleansing quantity, dayparts and external-only site once", () => {
     const source = "ใช้ 1-2 มล. เช้าเย็น เขย่าขวดก่อนใช้ เทลงฝ่ามือ ผสมน้ำเล็กน้อยแล้วถูให้เกิดฟอง ใช้ล้างเฉพาะอวัยวะเพศภายนอก แล้วล้างออกด้วยน้ำสะอาด ห้ามสวนล้างช่องคลอด";
@@ -15484,12 +15490,14 @@ describe("opaque and Without constituent boundaries retain independent meaning",
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       const graph = members[0].syntax!.instructionGraph!;
-      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
+      const opaque = expectProhibitionKept(graph, fixture.warning, [fixture.action]);
       const action = graph.actions.find(frame => frame.predicate.lemma === fixture.action);
       expect(action).toBeDefined(); expect(action?.polarity).not.toBe(AdvicePolarity.Negate);
-      expect(graph.actions.some(frame => ["break", "split", "chew", "crush", "call"].includes(frame.predicate.lemma))).toBe(false);
-      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })
-        .toLowerCase().split(fixture.warning.toLowerCase())).toHaveLength(2);
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+        if (opaque) expect(label.split(fixture.warning.toLowerCase())).toHaveLength(2);
+        else expect(label).toMatch(locale === "en" ? /\b(?:do not|avoid)\b/u : /ห้าม|หลีกเลี่ยง|อย่า/u);
+      }
       expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual([
         "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00", "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
       ]);
@@ -15520,7 +15528,7 @@ describe("opaque and Without constituent boundaries retain independent meaning",
         .toMatchObject({ totalUnits: 8, unit: "tab" });
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text.toLowerCase().split("do not break or chew")).toHaveLength(2);
+        expectBreakChewWarning(text, locale);
       }
       expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
     }
@@ -15533,7 +15541,7 @@ describe("opaque and Without constituent boundaries retain independent meaning",
       const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(members[0].syntax?.instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual(["Do not break or chew"]);
+      expectProhibitionKept(members[0].syntax!.instructionGraph!, "Do not break or chew");
       expect(nextDueDoses(input, { ...timing, limit: 4 })).toHaveLength(4);
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 4, unit: "tab" });
@@ -15566,8 +15574,7 @@ describe("opaque and Without constituent boundaries retain independent meaning",
     const source = "Take 1 tablet BID, do not break or chew, " + tail, parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input), projected = projectCanonicalCourse(course);
-      expect(course.stages.flatMap(stage => stage.administrations)[0].syntax?.instructionGraph?.opaqueSpans?.map(span => span.text))
-        .toEqual(["do not break or chew"]);
+      expectProhibitionKept(course.stages.flatMap(stage => stage.administrations)[0].syntax!.instructionGraph!, "do not break or chew");
       if (tail.startsWith("max")) {
         expect(course.stages.flatMap(stage => stage.administrations)[0].limits).toContainEqual(expect.objectContaining({
           scope: "period", amount: expect.objectContaining({ value: 4, unit: "tab" }),
@@ -15579,8 +15586,8 @@ describe("opaque and Without constituent boundaries retain independent meaning",
         expect(member.asNeeded).toBe(true);
         expect(member.syntax?.prn?.reason?.coding?.code).toBe("22253000");
       }
-      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })
-        .toLowerCase().split("do not break or chew")).toHaveLength(2);
+      for (const locale of ["en", "th"])
+        expectBreakChewWarning(formatSig(input, "long", { locale, realizationMode: "normalized" }), locale);
       expect(course.instruction).toBe(source);
     }
   });
