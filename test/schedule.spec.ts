@@ -9840,3 +9840,19 @@ describe("split doses counted without a repeated unit", () => {
     expect(result.meta.leftoverText).toBeFalsy();
   });
 });
+
+describe("British course-length shorthand", () => {
+  it.each([
+    ["1 tab od for 5/7", 5, "d"], ["1 tab tds x 5/7", 5, "d"],
+    ["5 ml tds for 1/52.", 1, "wk"], ["1 tab od for 1/12", 1, "mo"]
+  ])("reads the course length in %s", (input, value, code) => {
+    const result = parsePublicSig(input);
+    expect(result.fhir[0].timing?.repeat?.boundsDuration).toMatchObject({ value, code });
+    expect(result.meta.leftoverText).toBeFalsy();
+  });
+
+  it("does not read a course length as a fractional dose", () => {
+    expect(parsePublicSig("bd for 1/52").fhir[0].doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+    expect(parsePublicSig("1/2 tab od").fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(0.5);
+  });
+});

@@ -3753,6 +3753,13 @@ export function durationNominalAt(
     continuation.end, continuation.value, continuation.unit,
     "hpsg.lex.schedule.duration.continuation", 18 + continuation.end - start
   );
+  // British course shorthand: "for 5/7" days, "x 1/52" weeks, "for 1/12" months.
+  // It needs the course head and a closed tail, so a fractional dose stays one.
+  const shorthand = (headed || marked) && tokens[start + 1]?.sourceText?.match(/^([1-9][0-9]?)\/(7|52|12)$/u);
+  if (shorthand && /^(?:then|[,;.)])?$/u.test(tokens[start + 2] ? normalizeTokenLower(tokens[start + 2]) : ""))
+    return make(start + 2, Number(shorthand[1]), shorthand[2] === "7" ? FhirPeriodUnit.Day :
+      shorthand[2] === "52" ? FhirPeriodUnit.Week : FhirPeriodUnit.Month,
+      "hpsg.lex.schedule.duration.fractionShorthand", 22);
   let cursor = start + (headed || marked ? 1 : 0);
   const article = tokens[cursor];
   const hasArticle = Boolean(article && EVENT_OFFSET_ARTICLES.has(normalizeTokenLower(article)));
