@@ -7010,7 +7010,7 @@ describe("complete typed action participants", () => {
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toBe("Chew 2 tablets calcium carbonate.");
-      expect(th).toBe("เคี้ยว 2 เม็ดcalcium carbonate.");
+      expect(th).toBe("เคี้ยว 2 เม็ด calcium carbonate.");
     }
     expect(JSON.stringify(parsed.fhirNext)).toBe(before);
   });
@@ -8499,7 +8499,7 @@ describe("review814 selected action arguments and occurrence scopes", () => {
           expect.objectContaining({ normalized: "soap", relation: AdviceRelation.Without })]);
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain(locale === "en" ? "with saline without soap" : "ด้วยsalineโดยไม่ใช้soap");
+        expect(text).toContain(locale === "en" ? "with saline without soap" : "ด้วย saline โดยไม่ใช้ soap");
         expect(text.match(/saline/gu)).toHaveLength(1);
         expect(text.match(/soap/gu)).toHaveLength(1);
       }
@@ -16615,7 +16615,7 @@ describe("fresh graph measurement wording and primitive presence", () => {
       expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toContain("Call the clinic if SBP < 90 mmHg.");
       expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toContain("โทรติดต่อคลินิกถ้าSBP < 90 mmHg.");
+        .toContain("โทรติดต่อคลินิกถ้า SBP < 90 mmHg.");
       assertIndependentMedication(course);
       expect.soft(JSON.stringify(input)).toBe(before);
     }
