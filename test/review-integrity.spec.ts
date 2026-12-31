@@ -3937,7 +3937,7 @@ describe("published course providers with shared schedule limits", () => {
       const before = JSON.stringify(input);
       const text = formatSig(input, "long", { i18n, realizationMode: "normalized" });
       expect(text.match(/4 clinic administrations/gu)).toHaveLength(1);
-      expect(text).toContain(inherit === "en" ? "Schedule sharing its limits" : "ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน");
+      expect(text).not.toMatch(/sharing its limits|ใช้ข้อจำกัดร่วมกัน/u);
       expect(text).toMatch(inherit === "en" ? /8:00 am/u : /08:00/u);
       expect(text).toMatch(inherit === "en" ? /8:00 pm/u : /20:00/u);
       expect(text).toContain(inherit === "en" ? "except Monday" : "ยกเว้นวันจันทร์");

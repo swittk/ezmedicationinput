@@ -2294,7 +2294,7 @@ describe("round 44: course-wide choice and timing ownership", () => {
     for (const input of views(course)) {
       const before = JSON.stringify(input);
       expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
-        .toBe((locale === "en" ? "Until 3 days after treatment start: " : "จนถึง3 วันหลังเริ่มการรักษา: ") + text);
+        .toBe((locale === "en" ? "Until 3 days after treatment start: " : "จนถึง 3 วันหลังเริ่มการรักษา: ") + text);
       expect(JSON.stringify(input)).toBe(before);
     }
     const untimed = courseToR6({ ...course, stages: [{ administrations: [{ kind: "administration", text }] }] });
@@ -2782,13 +2782,13 @@ describe("round 53: saved graph and calendar realization ownership", () => {
         for (const locale of ["en", "th"]) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(text.match(locale === "en" ? /(?:^|[^0-9.])10 mL/gu : /(?:^|[^0-9.])10 มิลลิลิตร/gu)).toHaveLength(1);
-          expect(text).toContain(locale === "en" ? "to 10 mL" : "ไปยัง10 มิลลิลิตร");
+          expect(text).toContain(locale === "en" ? "to 10 mL" : "ให้ได้ 10 มิลลิลิตร");
           if (kind !== "legacy-to") {
             expect(text.match(locale === "en" ? /saline/gu : /น้ำเกลือ/gu)).toHaveLength(1);
             expect(text.match(locale === "en" ? /(?:^|[^0-9.])1 mL/gu : /(?:^|[^0-9.])1 มิลลิลิตร/gu)).toHaveLength(1);
             expect(text).toMatch(locale === "en"
               ? kind === "unmarked-material" ? /(?:^|[^0-9.])1 mL of saline/u : /(?:^|[^0-9.])1 mL with saline/u
-              : kind === "unmarked-material" ? /น้ำเกลือ 1 มิลลิลิตร/u : /(?:^|[^0-9.])1 มิลลิลิตรพร้อมน้ำเกลือ/u);
+              : kind === "unmarked-material" ? /น้ำเกลือ 1 มิลลิลิตร/u : /(?:^|[^0-9.])1 มิลลิลิตรด้วยน้ำเกลือ/u);
           }
         }
         expect(JSON.stringify(input)).toBe(before);
@@ -2968,7 +2968,7 @@ describe("round54: current unit identity and graph argument ownership", () => {
         const before = JSON.stringify(input);
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source + ".");
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-          .toBe("เจือจาง 1 มิลลิลิตรพร้อมน้ำเกลือไปยัง10 มิลลิลิตร.");
+          .toBe("เจือจาง 1 มิลลิลิตรด้วยน้ำเกลือให้ได้ 10 มิลลิลิตร.");
         checkSavedGraph(input, expected);
         expect(JSON.stringify(input)).toBe(before);
       }
@@ -4468,7 +4468,7 @@ describe("round62 review execution and phase boundaries", () => {
             "From 1 day after " + originEn + " until 3 days after " + originEn +
             ": Use 1 tablet once daily at 9:00 am.");
           expect(formatSig(dosage, "long", { locale: "th" })).toBe(
-            "ตั้งแต่1 วันหลัง" + originTh + "จนถึง3 วันหลัง" + originTh +
+            "ตั้งแต่ 1 วันหลัง" + originTh + " จนถึง 3 วันหลัง" + originTh +
             ": ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 09:00.");
           expect(nextDueDoses(dosage, { ...options, limit: 4 })).toEqual([
             "2026-01-02T09:00:00+00:00", "2026-01-03T09:00:00+00:00",
@@ -4789,7 +4789,7 @@ describe("shared administration totals in current previews", () => {
       for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
         const text = formatSig(input, style, { locale, realizationMode: "normalized" });
         expect(text.match(/\b4\b/gu)).toHaveLength(1);
-        expect(text).toContain(locale === "en" ? "sharing its limits" : "ใช้ข้อจำกัดร่วมกัน");
+        expect(text).not.toMatch(/sharing its limits|ใช้ข้อจำกัดร่วมกัน/u);
         expect(text).toMatch(locale === "en" && style === "long" ? /8:00 am/u : /08:00/u);
         expect(text).toMatch(locale === "en" && style === "long" ? /8:00 pm/u : /20:00/u);
         expect(text).toContain(locale === "en" ? "except Monday" : "ยกเว้นวันจันทร์");
@@ -4809,7 +4809,7 @@ describe("shared administration totals in current previews", () => {
     expect(formatParseBatch(parsed, "long").match(/\b4\b/gu)).toHaveLength(1);
     for (const item of parsed.items) {
       expect(item.longText.match(/\b4\b/gu)).toHaveLength(1);
-      expect(item.longText).toContain("sharing its limits");
+      expect(item.longText).not.toContain("sharing its limits");
       expect(item.longText.match(/8:00 (?:am|pm)/gu)).toHaveLength(1);
     }
   });
@@ -4818,8 +4818,8 @@ describe("shared administration totals in current previews", () => {
     const am = { ...member("08:00:00", 4), excludedWeekdays: ["mon" as const] };
     const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [am, independent(), member("20:00:00", 4)] }] };
     const expected = {
-      en: "(Schedule sharing its limits and a total of 4 administrations: Use 1 tablet once daily at 8:00 am except Monday; Use 1 tablet once daily at 8:00 pm.); Use 2 tablets once daily at 12:00 pm for 2 doses.",
-      th: "(ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน และให้ยา 4 ครั้งรวมทั้งชุด: ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 ยกเว้นวันจันทร์; ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 20:00.); ใช้ครั้งละ 2 เม็ด วันละครั้ง เวลา 12:00 จำนวน 2 ครั้ง."
+      en: "(A total of 4 administrations: Use 1 tablet once daily at 8:00 am except Monday; Use 1 tablet once daily at 8:00 pm.); Use 2 tablets once daily at 12:00 pm for 2 doses.",
+      th: "(ให้ยา 4 ครั้งรวมทั้งชุด: ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 ยกเว้นวันจันทร์; ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 20:00.); ใช้ครั้งละ 2 เม็ด วันละครั้ง เวลา 12:00 จำนวน 2 ครั้ง."
     };
     for (const input of views(course)) {
       const before = JSON.stringify(input);
@@ -4850,7 +4850,7 @@ describe("shared administration totals in current previews", () => {
     }
     for (const input of views(capped)) for (const locale of ["en", "th"]) {
       const text = formatSig(input, "long", { locale });
-      expect(text).toContain(locale === "en" ? "Schedule sharing its limits:" : "ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน:");
+      expect(text).not.toMatch(/sharing its limits|ใช้ข้อจำกัดร่วมกัน/u);
       expect(text).toContain(locale === "en" ? "maximum: 1 tablet per 1 day" : "สูงสุด 1 เม็ดต่อ 1 วัน");
       expect(text).not.toContain("a total of");
       expect(text).not.toContain("รวมทั้งชุด");
@@ -4915,8 +4915,8 @@ describe("shared administration totals in current previews", () => {
       { ...member("08:00:00", 4), choice }, { ...independent(), choice }, { ...member("20:00:00", 4), choice }, alternative
     ] }] };
     const expected = {
-      en: "Choose one: ((Schedule sharing its limits and a total of 4 administrations: Use 1 tablet once daily at 8:00 am; Use 1 tablet once daily at 8:00 pm); Use 2 tablets once daily at 12:00 pm for 2 doses) or Use 1 tablet once daily at 6:00 pm.",
-      th: "เลือกอย่างใดอย่างหนึ่ง: ((ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน และให้ยา 4 ครั้งรวมทั้งชุด: ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00; ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 20:00); ใช้ครั้งละ 2 เม็ด วันละครั้ง เวลา 12:00 จำนวน 2 ครั้ง) หรือ ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 18:00."
+      en: "Choose one: ((A total of 4 administrations: Use 1 tablet once daily at 8:00 am; Use 1 tablet once daily at 8:00 pm); Use 2 tablets once daily at 12:00 pm for 2 doses) or Use 1 tablet once daily at 6:00 pm.",
+      th: "เลือกอย่างใดอย่างหนึ่ง: ((ให้ยา 4 ครั้งรวมทั้งชุด: ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00; ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 20:00); ใช้ครั้งละ 2 เม็ด วันละครั้ง เวลา 12:00 จำนวน 2 ครั้ง) หรือ ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 18:00."
     };
     for (const input of views(course)) {
       const before = JSON.stringify(input);

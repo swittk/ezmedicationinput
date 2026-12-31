@@ -760,7 +760,7 @@ describe("FULL621116 Time anchors, resolution, and comma lists", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toBe("Call the clinic 15 minutes before " + enAnchor + ".");
-      expect(th).toBe("โทรติดต่อคลินิก15 นาทีก่อน" + thAnchor + ".");
+      expect(th).toBe("โทรติดต่อคลินิก 15 นาทีก่อน" + thAnchor + ".");
       expect(JSON.stringify(input)).toBe(before);
     }
   });

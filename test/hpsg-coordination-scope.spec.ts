@@ -4269,11 +4269,11 @@ describe("shared bounds of a selectively partitioned administration", () => {
       expect(morning.shortText.match(/Monday/gu)).toHaveLength(1);
       expect(evening.shortText).not.toContain("Monday");
       if (name === "shared four") {
-        expect(morning.shortText).toBe("Schedule sharing its limits and a total of 4 administrations: 1 tab PO 08:00 except Monday.");
+        expect(morning.shortText).toBe("A total of 4 administrations: 1 tab PO 08:00 except Monday.");
         const thai = parsePublicSig(source, { locale: "th" });
         const thaiMorning = thai.items.find(item => item.fhir.timing?.repeat?.timeOfDay?.[0] === "08:00:00")!;
         const thaiEvening = thai.items.find(item => item.fhir.timing?.repeat?.timeOfDay?.[0] === "20:00:00")!;
-        expect(thaiMorning.shortText).toBe("ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน และให้ยา 4 ครั้งรวมทั้งชุด: 1 เม็ด PO 08:00 ยกเว้นวันจันทร์.");
+        expect(thaiMorning.shortText).toBe("ให้ยา 4 ครั้งรวมทั้งชุด: 1 เม็ด PO 08:00 ยกเว้นวันจันทร์.");
         expect(thaiEvening.shortText).not.toContain("วันจันทร์");
       }
     }

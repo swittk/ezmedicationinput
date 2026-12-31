@@ -34,7 +34,7 @@ describe("FULL621388 measured Time and selected wording precedence", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic 15 minutes before " + anchor + (anchor.endsWith(".") ? "" : "."));
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก15 นาทีก่อน" + normalized + ".");
+        .toBe("โทรติดต่อคลินิก 15 นาทีก่อน" + normalized + ".");
       expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" })).toThrow();
       expect(input).toStrictEqual(before);
@@ -410,7 +410,7 @@ describe("FULL621755 complete measured Time labels", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       if (item.id === "bare-qualified-range") {
         expect(en).toMatch(/^Call the clinic 10(?:-|–| to )15 minutes before breakfast at home\.$/u);
-        expect(th).toMatch(/^โทรติดต่อคลินิก10(?:-|–| ถึง )15\s*นาที\s*ก่อน\s*breakfast at home\.$/u);
+        expect(th).toMatch(/^โทรติดต่อคลินิก 10(?:-|–| ถึง )15\s*นาที\s*ก่อน\s*breakfast at home\.$/u);
       } else {
         expect(en).toBe("Call the clinic " + item.expectedEn + ".");
         expect(th).toBe("โทรติดต่อคลินิก" + item.expectedTh + ".");
@@ -499,7 +499,7 @@ describe("FULL621954 complete Time and provider displacement ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic 15 minutes before " + point + ".");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก15 นาทีก่อน" + point + ".");
+        .toBe("โทรติดต่อคลินิก 15 นาทีก่อน" + point + ".");
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);

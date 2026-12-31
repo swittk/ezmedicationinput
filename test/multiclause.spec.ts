@@ -1091,8 +1091,8 @@ describe("round 23: no-dose gaps include repeated stage coverage", () => {
     expect(english).toContain("No doses from 2 days after treatment start until 3 days after treatment start");
     expect(english).not.toContain("No doses from 1 day after treatment start");
     const thai = formatCanonicalCourse(source, "long", { locale: "th" });
-    expect(thai).toContain("งดยาตั้งแต่2 วันหลังเริ่มการรักษาจนถึง3 วันหลังเริ่มการรักษา");
-    expect(thai).not.toContain("งดยาตั้งแต่1 วันหลังเริ่มการรักษา");
+    expect(thai).toContain("งดยาตั้งแต่ 2 วันหลังเริ่มการรักษา จนถึง 3 วันหลังเริ่มการรักษา");
+    expect(thai).not.toContain("งดยาตั้งแต่ 1 วันหลังเริ่มการรักษา");
     expect(JSON.stringify(source)).toBe(before);
   });
 
