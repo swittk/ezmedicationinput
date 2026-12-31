@@ -9869,3 +9869,11 @@ describe("an overt maximum with a distributed window", () => {
     expect(result.meta.leftoverText).toBeFalsy();
   });
 });
+
+describe("a preparation span", () => {
+  it.each([
+    "mix in 100 ml water over 2 hours", "dissolve powder in water over 5 minutes"
+  ])("keeps over in %s", input => {
+    expect(parsePublicSig(input).longText).toMatch(/water over [25] (?:hours|minutes)\./u);
+  });
+});

@@ -1868,7 +1868,11 @@ function renderEnglish(
       let companionsText = "";
       if (additionalCompanions) for (const arg of additionalCompanions) {
         const { amount, text } = instructionCompanionContent(c, arg);
-        const relation = localizeAdviceRelation(arg.relation!, c.locale) ?? arg.relation;
+        // "Over four hours" is a span; do not restate its relation as place or day "on".
+        const spanned = arg.relation === AdviceRelation.On && arg.span && c.frame.sourceText &&
+          /^(?:[0-9.–-]+|[a-z]+)\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)$/iu.test(arg.text) &&
+          /\bover\s*$/iu.test(c.frame.sourceText.slice(0, arg.span.start - c.frame.span.start));
+        const relation = spanned ? "over" : localizeAdviceRelation(arg.relation!, c.locale) ?? arg.relation;
         if (amount || text) companionsText += ` ${relation} ${amount ?? ""}${amount && text ? " " : ""}${text ?? ""}`;
       }
       return `${c.label}${themeText}${substance || substanceAmount ? ` ${materialRelation} ${amountText}${substance ?? ""}` : ""}${companionsText}${time ? ` ${time}` : ""}`;
