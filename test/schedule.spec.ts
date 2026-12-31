@@ -9800,3 +9800,11 @@ describe("an exception the parser cannot schedule", () => {
       expect(formatSig(JSON.parse(JSON.stringify(saved)), "long", { locale }).toLowerCase()).toContain(exception);
   });
 });
+
+describe("saved advice without a dose", () => {
+  it.each(["do not split crush or chew", "do not split, crush, chew, or dissolve"])("shows %s once", advice => {
+    const saved = parsePublicSig(advice).fhir[0];
+    for (const locale of ["en", "th"])
+      expect(formatSig(saved, "long", { locale }).toLowerCase()).toBe(advice + ".");
+  });
+});

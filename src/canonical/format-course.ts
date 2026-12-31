@@ -1732,7 +1732,10 @@ function formatCanonicalBaseNative(
       ? formatNativeCanonicalClause(clause, covered ? "long" : style, env.localization, options) : "";
     if (covered && advice.trim())
       return appendDoseLimits(advice, limits, style, env, undefined, response);
-    return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), limits, style, env, undefined, response);
+    // Saved unparsed wording can return as its own advice; show it once.
+    const wording = (text: string) => text.trim().replace(/[.!?;]+$/u, "").toLowerCase();
+    return appendDoseLimits(wording(advice) === wording(authoredText!) ? authoredText!
+      : joinGeneratedClauses([authoredText!, advice].filter(Boolean)), limits, style, env, undefined, response);
   }
   if (source.provenance?.format !== "r6" && clause.sourceProjectionVerified !== false &&
       canReplaySource(options) && !a.predicate && !ifExceeded && a.text?.trim()) {
