@@ -2294,6 +2294,8 @@ describe("cycle-day constraints survive source-less FHIR import", () => {
     expect(asyncResult.fhirNext).toEqual(sync.fhirNext);
     expect(asyncResult.fhirNext.renderedInstruction).toBe(source);
     expect(() => nextDueDoses(asyncResult, base)).toThrow(/cycle|anchor|eligib/i);
+    // The cycle days are ordinary wording and belong in the label language.
+    expect(formatSig(asyncResult.fhir[0], "long", { locale: "th" })).not.toMatch(/cycle|days/u);
   });
 
   it("does not retain an unresolved constraint after the clinician supplies the cycle anchor", () => {
@@ -2313,6 +2315,12 @@ describe("cycle-day constraints survive source-less FHIR import", () => {
     const ordinary = parseSig("1 cap PV HS x10d");
     expect(calculateTotalUnits({ dosage: ordinary.fhirNext, ...base,
       durationValue: 30, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(10);
+    // A patient reads the cycle rule, not thirty separate calendar dates.
+    for (const locale of ["en", "th"] as const) {
+      const label = formatSig(parsed.fhir[0], "long", { locale });
+      expect(label).toMatch(/16\s*(?:-|to|ถึง)\s*25/u);
+      expect(label).not.toMatch(/17 Nov 2026|17\/11\/2569/u);
+    }
   });
 });
 
@@ -2340,6 +2348,8 @@ describe("delayed target preserves independently stated recipient quantities", (
         timeZone: "Asia/Bangkok", durationValue: 1, durationUnit: FhirPeriodUnit.Day
       }).totalUnits).toBe(firstDose + secondDose);
     }
+    for (const locale of ["en", "th"] as const)
+      expect(formatSigBatch(parsed.fhir, "long", { locale })).not.toMatch(/later each time|ช้ากว่าเวลาเดิมแต่ละครั้ง/u);
   });
 
   it("does not replace a separately supplied recipient schedule with an inherited wait", () => {
