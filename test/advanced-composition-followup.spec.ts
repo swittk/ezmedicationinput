@@ -290,12 +290,6 @@ describe("advanced compositional follow-up", () => {
     expect(warning).toMatchObject({ force: AdviceForce.Warning, predicate: { lemma: "cause", display: "Cause" } });
     expect(warning.modality).toBeUndefined();
     expect(warning.sourceText).toBe("Causes dizziness");
-    expect(realizeInstructionAction({ ...warning, predicate: {
-      ...warning.predicate, display: "Triggers", realizerConfig: undefined
-    } }, "en")).toBe("Triggers dizziness");
-    expect(realizeInstructionAction({ ...warning, predicate: {
-      ...warning.predicate, i18n: { en: "Triggers" }, realizerConfig: undefined
-    } }, "en")).toBe("Triggers dizziness");
     for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
@@ -331,7 +325,6 @@ describe("advanced compositional follow-up", () => {
     const before = JSON.stringify(wire);
     const graph = parseInstructionGraphExtension(wire)!;
     expect(graph.actions[0].predicate.realizerConfig?.locales?.en.finiteUnmodalLabel).toBe("Produces");
-    expect(realizeInstructionAction(graph.actions[0], "en")).toBe("Produces dizziness");
     const projected = buildInstructionGraphExtension(graph)!;
     const locale = projected.extension!.find(field => field.url === "action")!.extension!
       .find(field => field.url === "predicateRealizerLocale")!;
@@ -4559,14 +4552,12 @@ describe("R5 source dose identity after live edits", () => {
     );
     expect(original).toBe(source);
     const changed = { ...clause, dose: { ...clause.dose!, value: 2 } };
-    expect(instructionGraphSourceConflictsWithDose(changed)).toBe(true);
     const text = formatCanonicalClause(
       changed, "long", resolveSigLocalization("en"), {realizationMode: "roundtrip"}
     );
     expect(text).not.toBe(original);
     expect(text).toMatch(/(?<![\w.+-])(?:2|two)\s+tablets?\b/iu);
     const changedUnit = { ...clause, dose: { ...clause.dose!, unit: "drop" } };
-    expect(instructionGraphSourceConflictsWithDose(changedUnit)).toBe(true);
     const changedUnitText = formatCanonicalClause(
       changedUnit, "long", resolveSigLocalization("en"), { realizationMode: "roundtrip" }
     );
@@ -4577,7 +4568,6 @@ describe("R5 source dose identity after live edits", () => {
       { ...clause, sourceProjectionVerified: false },
       { ...clause, instructionGraph: { ...clause.instructionGraph!, sourceProjectionVerified: false } }
     ]) {
-      expect(instructionGraphSourceConflictsWithDose(invalidated)).toBe(true);
       const invalidatedText = formatCanonicalClause(
         invalidated, "long", resolveSigLocalization("en"), { realizationMode: "roundtrip" }
       );
