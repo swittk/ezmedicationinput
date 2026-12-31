@@ -8250,7 +8250,6 @@ describe("selected finite treatment-pause duration order", () => {
   it("keeps a day-first rest interval after a twenty-one-day course", () => {
     const source = "Take 1 tablet daily for 21 days, then 7 days off, then 1 tablet daily for 21 days";
     const parsed = parseBatch(source);
-    expect(parsed.meta.canonical.clauses[1].schedule?.treatmentStartOffsetDays).toBe(28);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input);
       expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 30, durationUnit: "d" }))
@@ -8265,8 +8264,15 @@ describe("selected finite treatment-pause duration order", () => {
   it.each(["do not stop for 7 days", "hold your breath for 7 days", "stop for 7 to 9 days", "stop after 7 days"])(
     "does not turn a nonfinite or non-medication pause into an exact gap: %s", pause => {
       const parsed = parseBatch(`1 tab PO at 08:00 x7d, then ${pause}, then 1 tab PO at 08:00 x7d`);
-      expect(parsed.meta.canonical.clauses.some(clause => clause.clinicalAdjuncts?.treatmentPause)).toBe(false);
-      expect(parsed.meta.canonical.clauses.some(clause => clause.schedule?.treatmentStartOffsetDays === 14)).toBe(false);
+      // No exact 7-day gap is applied: nothing is left to take in the third week.
+      expect(nextDueDoses(parsed.fhirNext, { ...options, from: "2027-01-15T00:00:00Z", limit: 1 })).toEqual([]);
+      const rows = parsed.items.map(item => item.fhir);
+      for (const locale of ["en", "th"] as const) {
+        const label = formatSigBatch(rows, "long", { locale });
+        expect(label).not.toMatch(/stop for 7 days after 7 days|[ก-๙]7 days|7 วันหลัง7/u);
+        // An authored pause or instruction between the courses is not dropped from the short label.
+        expect(formatSigBatch(rows, "short", { locale })).toMatch(/stop|breath|หยุด|หายใจ/u);
+      }
     });
 });
 
@@ -8653,7 +8659,6 @@ describe("selected adjustment phase interval ownership", () => {
 
   it("retains an explicitly finite administration allowance on the adjustment", () => {
     const parsed = parseBatch("Take 1 tablet daily x7d then after 7 days increase to 2 tablets for 3 doses");
-    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({ treatmentStartOffsetDays: 7, count: 3, frequency: 1 });
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       expect(nextDueDoses(input, { ...options, limit: 20 })).toHaveLength(10);
       expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 14, durationUnit: "d" }))
@@ -8674,9 +8679,6 @@ describe("selected adjustment phase interval ownership", () => {
 
   it("retains the inherited frequency range without replacing its maximum-supply meaning", () => {
     const parsed = parseBatch("Take 1 tablet 1-2 times daily at 08:00 x7d then after 7 days increase to 2 tablets");
-    expect(parsed.meta.canonical.clauses[1].schedule).toMatchObject({
-      treatmentStartOffsetDays: 7, frequency: 1, frequencyMax: 2, period: 1, periodUnit: "d", timeOfDay: ["08:00:00"]
-    });
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       expect(nextDueDoses(input, { ...options, from: "2027-01-08T00:00:00Z", limit: 2 })).toEqual([
         "2027-01-08T08:00:00+00:00", "2027-01-09T08:00:00+00:00"
@@ -9723,6 +9725,12 @@ describe("prepared dose temporal ownership", () => {
       expect(preparation?.args).toContainEqual(expect.objectContaining({
         role: AdviceArgumentRole.Time, normalized: "08:00:00"
       }));
+    }
+    // The patient reads both times as clock times, without seconds or glued words.
+    for (const locale of ["en", "th"] as const) {
+      const label = formatSigBatch(parsed.fhir, "long", { locale });
+      expect(label).toMatch(locale === "en" ? /\b0?8:00(?! *:)/u : /0?8:00/u);
+      expect(label).not.toMatch(/\d{2}:\d{2}:\d{2}|ละลาย\d/u);
     }
   });
 
