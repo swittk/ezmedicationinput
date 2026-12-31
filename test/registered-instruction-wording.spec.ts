@@ -6141,7 +6141,9 @@ describe("FULL6263473258 Release selected labels and effective timing", () => {
         } else if (expected.kind === "expression") {
           for (const style of ["short", "long"] as const) {
             const th = text("th", style);
-            expect(th).toContain("unevaluated dose expression: " + expected.detail);
+            expect(th).toContain(expected.detail);
+              expect(th).toMatch(/ยังคำนวณขนาดยาไม่ได้|ตรวจสอบ[^.]*ขนาดยา/u);
+              expect(th).not.toContain("unevaluated dose expression");
           }
           expect(member.amounts?.[0].quantity).toBeUndefined();
           expect(member.amounts?.[0].expression).toStrictEqual(fixture.r6.step[0].component[0].doseAndRate[0].doseExpression);

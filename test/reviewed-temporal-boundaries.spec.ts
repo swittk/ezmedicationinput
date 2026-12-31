@@ -533,11 +533,11 @@ describe("FULL621116 surviving Activity offset", () => {
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         if (order === "unmeasured") {
           expect(en.match(/after wound cleaning/g)).toHaveLength(1);
-          expect(th.match(/หลังwound cleaning/g)).toHaveLength(1);
+          expect(th.match(/หลัง ?(?:การ)?ทำความสะอาดแผล/gu)).toHaveLength(1);
           expect(en).not.toContain("10 minutes");
         } else {
           expect(en).toContain("10 minutes after wound cleaning");
-          expect(th).toContain("10 นาทีหลังwound cleaning");
+          expect(th).toMatch(/10 นาทีหลัง ?(?:การ)?ทำความสะอาดแผล/u);
           expect(en).not.toContain("after 10 minutes");
         }
         expect(en).toContain("for 7 days");

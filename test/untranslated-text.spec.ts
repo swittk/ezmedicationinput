@@ -1486,9 +1486,12 @@ describe("review621209 selected unit and route wording obligations", () => {
     const row = base(); row.doseAndRate![0].doseQuantity!.unit = unit;
     for (const input of independent(row)) {
       const before = JSON.stringify(input); clinical(input, unit);
-      expect(hasUntranslatedText(input, "en")).toBe(unit === "หน่วยปลายนิ้ว");
-      for (const style of ["short", "long"] as const)
-        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain(unit);
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        expect(en).toMatch(/1 ?(?:FTU|fingertip unit)/u);
+        expect(en).not.toContain("หน่วยปลายนิ้ว");
+      }
       expect(JSON.stringify(input)).toBe(before);
     }
   });

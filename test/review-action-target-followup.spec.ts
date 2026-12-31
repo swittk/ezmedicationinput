@@ -1017,7 +1017,7 @@ describe("FULL621209 selected Time and complement preservation", () => {
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(en).toContain("Apply 1 g 1 day after wound cleaning");
         expect(en).toContain("for 1 day");
-        expect(th).toContain("1 วันหลังwound cleaning");
+        expect(th).toMatch(/1 วันหลัง ?(?:การ)?ทำความสะอาดแผล/u);
         expect(th).toContain("เป็นเวลา 1 วัน");
         // The course bounds supply. A clinic default cannot locate wound cleaning.
         expect(nextDueDoses(input, query)).toEqual([]);
