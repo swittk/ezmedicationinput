@@ -4025,8 +4025,15 @@ function realizeSeparateOffset(activity: AdviceArgument, amount: string | undefi
 }
 
 function realizeConditionTiming(timing: AdviceArgument, locale: string): string | undefined {
-  if (hasDirectedActivityDuration(timing)) return realizeActivityOffset(
+  if (isActivityOffset(timing)) return realizeActivityOffset(
     timing, translatedQuantity(timing.quantity!, locale) || translatedArgument(timing, locale), locale);
+  if (hasDirectedActivityDuration(timing)) {
+    // The activity itself lasts this long, so its duration follows its name.
+    const lasting = translatedQuantity(timing.quantity!, locale);
+    const { durationPrefix, quantitySeparator } = localeRealizationProfile(locale);
+    return realizeActivityOffset(timing, undefined, locale) + (lasting && quantitySeparator +
+      (durationPrefix ? durationPrefix + quantitySeparator : "") + lasting);
+  }
   const time = translatedArgument(timing, locale);
   return realizeTimeArgument({
     locale, selectedTime: timing, timeRelation: timing.relation, time: qualifiedPointSource(timing, time, locale) ?? time

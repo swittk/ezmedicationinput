@@ -8990,6 +8990,8 @@ function nextDueDosesSingle(
       if (expanded.length === 0) {
         return results.slice(0, effectiveLimit);
       }
+      // These entries are the slots that either visitor below will actually use.
+      if (hold) hold.slots = expanded;
       if (hasDistributedClockFrequency(repeat, expanded, enforceDayFilter)) {
         return results
           .concat(
@@ -9011,8 +9013,6 @@ function nextDueDosesSingle(
           )
           .slice(0, effectiveLimit);
       }
-      // These entries are the slots the clock visitor will actually use.
-      if (hold) hold.slots = expanded;
       // IMMEDIATE owns an order-time opportunity outside this clock visitor.
       const admission = includesImmediate ? undefined : clockAdmission;
       visitClockOccurrences(dosage, repeat, expanded, cadenceAnchor, from, effectiveOrderedAt, courseEnd,

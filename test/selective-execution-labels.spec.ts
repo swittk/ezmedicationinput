@@ -638,6 +638,29 @@ describe("selecting an existing administration without splitting its dose", () =
     }
   });
 
+  it("holds a coded or offset event on doses spread through the week", () => {
+    const query = { ...week, eventClock: { HS: "21:00", CM: "08:00" }, frequencyDefaults: { byCode: { BED: ["22:00"] } } };
+    const cases = [[Event["Before Sleep"], {}, "22:00"], [Event.Breakfast, { anchors: [Event.Breakfast], offset: -30 }, "07:30"]] as const;
+    for (const frequency of [2, 3]) for (const [event, position, clock] of cases) for (const named of [true, false]) {
+      const [course] = views({ frequency, period: 1, periodUnit: Period.Week, ...position, anchors: "anchors" in position ? [...position.anchors] : undefined },
+        named ? { when: [event], condition: pulse } : { timeOfDay: ["12:00:00"], condition: pulse });
+      if (!("anchors" in position)) course.stages[0].administrations[0].schedule!.code = {
+        coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "BED" }] };
+      const wire = projectCanonicalCourse(course);
+      for (const dosage of [course, ...[wire.fhir, wire.fhirNext].map(value => importCanonicalCourse(value))]) {
+        const units = (evaluateCondition: () => boolean | undefined) =>
+          calculateTotalUnits({ dosage, ...query, evaluateCondition }).totalUnits;
+        const kept = units(() => true);
+        expect(kept).toBeGreaterThan(0);
+        expect(nextDueDoses(dosage, { ...query, limit: 1, evaluateCondition: () => true })[0].slice(11, 16)).toBe(clock);
+        // A hold on another time of day leaves these doses alone.
+        expect(units(() => false)).toBe(named ? 0 : kept);
+        if (named) expect(() => units(() => undefined))
+          .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      }
+    }
+  });
+
   it("does not assume that an unevaluated hold let an earlier stage finish", () => {
     const [first] = views({ frequency: 1, period: 1, periodUnit: Period.Day, clocks: ["08:00:00"], count: 1 },
       { timeOfDay: ["08:00:00"], condition: pulse });
@@ -891,6 +914,31 @@ describe("structured labels", () => {
         expect(formatSig(bare, "long", { locale: "en" })).toBe(formatSig(marked, "long", { locale: "en" }));
         expect(compareDosages(marked, bare).status).toBe("equivalent");
       }
+    }
+  });
+
+  it("states whether a condition follows an activity's duration or its offset", () => {
+    const sourceText = "Take medication";
+    const label = (conceptId: string | undefined, relation: Rel, locale: string, measuredActivity?: true) => {
+      const row = { method: { text: "Take" }, extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en",
+        actions: [{ force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText,
+          predicate: { lemma: "take", semanticClass: "administration", display: "Take", i18n: { th: "รับประทาน" } },
+          args: [{ role: Role.Object, text: "medication", i18n: { th: "ยา" } }] }],
+        relations: [{ kind: Rel.If, toActionIndex: 0, condition: { role: Role.Condition, text: "pain", i18n: { th: "ปวด" } },
+          conditionTiming: { role: Role.Activity, relation, text: "exercise", conceptId, measuredActivity,
+            quantity: { value: 30, unit: "min" } } }] })!] };
+      const saved = projectCanonicalCourse(importCanonicalCourse(JSON.parse(JSON.stringify(row))));
+      const labels = [saved.fhir, saved.fhirNext].map(wire =>
+        formatSig(JSON.parse(JSON.stringify(wire)), "long", { locale, realizationMode: "normalized" }));
+      expect(labels[1]).toBe(labels[0]);
+      return labels[0];
+    };
+    for (const relation of [Rel.Before, Rel.After]) for (const conceptId of ["exercise", undefined]) {
+      const thai = relation === Rel.Before ? "ก่อน" : "หลัง";
+      expect(label(conceptId, relation, "en")).toContain(`if pain 30 minutes ${relation} exercise.`);
+      expect(label(conceptId, relation, "th")).toContain(`30 นาที${thai}ออกกำลังกาย`);
+      expect(label(conceptId, relation, "en", true)).toContain(`if pain ${relation} exercise for 30 minutes.`);
+      expect(label(conceptId, relation, "th", true)).toContain(`${thai}ออกกำลังกาย 30 นาที`);
     }
   });
 
