@@ -9890,3 +9890,14 @@ describe("a site named relative to the other side", () => {
     expect(result.meta.leftoverText).toBeFalsy();
   });
 });
+
+describe("a maximum before a variable interval", () => {
+  it.each([
+    "max 2 tablets every 4-6 hours", "maximum of 2 tablets every 4-6 hours"
+  ])("qualifies each dose in %s", input => {
+    const result = parsePublicSig(input);
+    expect(result.longText).toBe("Use at most 2 tablets every 4 to 6 hours.");
+    expect(result.meta.leftoverText).toBeFalsy();
+    expect(result.fhir[0].maxDosePerPeriod).toBeUndefined();
+  });
+});

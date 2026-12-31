@@ -1162,6 +1162,16 @@ export function doseComparatorPrefixAt(
       prefixLength = candidate.words.length;
     }
   }
+  // "Maximum 2 tablets every 4-6 hours" caps each dose: a variable interval
+  // leaves no single period, so this is "at most" rather than a period maximum.
+  if (!comparator && (lower === "max" || lower === "maximum")) {
+    const value = start + (tokens[start + 1]?.lower === "of" ? 2 : 1);
+    if (value + 3 < limit && tokens[value].kind === LexKind.Number &&
+        tokens[value + 2].lower === "every" && tokens[value + 3].kind === LexKind.NumberRange) {
+      comparator = "<=";
+      prefixLength = value - start;
+    }
+  }
   if (!comparator) return undefined;
   let numericIndex = start + prefixLength;
   // A dotted approximation is one lexical qualifier (e.g. "approx. 5 mg").
@@ -1187,7 +1197,7 @@ export function doseComparatorNumberAt(
   tokens: readonly LexToken[], start: number, limit: number, lower: string, allowMillion = true
 ): { comparator: "<" | "<=" | ">" | ">=" | "~";
   value: number; numericIndex: number; rawUnit?: string } | undefined {
-  if (!DOSE_COMPARATOR_PREFIXES.has(lower) &&
+  if (!DOSE_COMPARATOR_PREFIXES.has(lower) && lower !== "max" && lower !== "maximum" &&
       !DOSE_COMPARATOR_SYMBOLS[lower] && !/^[~≈<>≥≤]/u.test(lower)) return undefined;
   const glued = lower.match(/^(~|≈|>=|≥|<=|≤|>|<)((?:\d+\/\d+|\d+(?:\.\d+)?|\.\d+))([a-zμµ]+(?:\/(?:\d*\.\d+[a-z]*|[a-z0-9]+))*)?$/u);
   if (glued) {

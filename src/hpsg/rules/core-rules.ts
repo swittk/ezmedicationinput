@@ -1344,7 +1344,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     // Avoid even constructing a comparator lexical candidate unless the
     // first token can license one. Ordinary numeric dose signs stay cheap.
-    if (DOSE_COMPARATOR_PREFIXES.has(lower) ||
+    if (DOSE_COMPARATOR_PREFIXES.has(lower) || lower === "max" || lower === "maximum" ||
         DOSE_COMPARATOR_SYMBOLS[lower] || /^[~≈<>≥≤]/u.test(lower)) {
       const comparativeDose = comparativeDoseAt(context, start, lower);
       if (comparativeDose) return [comparativeDose];
