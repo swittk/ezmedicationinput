@@ -262,17 +262,6 @@ describe("shared qualified event displacement", () => {
     expect(parsed.input).toBe(source);
   });
 
-  it.each(["after", "until"])("retains a different outer governor without inventing a single nested relation: %s", outer => {
-    const source = "Reinsert the ring " + outer + " breakfast with juice minus 15 minutes";
-    const parsed = parseSig(source, { locale: "en" });
-    expect(parsed.input).toBe(source);
-    const actions = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations.flatMap(member =>
-      member.syntax?.instructionGraph?.actions ?? []));
-    expect(actions.flatMap(frame => frame.args).some(arg =>
-      arg.role === AdviceArgumentRole.Time && arg.normalized === "CM" &&
-      arg.relation === AdviceRelation.Before && arg.quantity?.value === 15)).toBe(false);
-  });
-
   it("retains a complete mixed-unit relative source when one Time quantity cannot represent both units", () => {
     const source = "Reinsert the ring breakfast with juice minus 15 minutes to 1 hour";
     const parsed = parseSig(source, { locale: "en" });

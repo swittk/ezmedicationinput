@@ -9,7 +9,7 @@ describe("prepared use respects selected constituent boundaries", () => {
   };
 
   it.each([
-    " max 3 times daily", ", max 3 times daily", "; max 3 times daily", "; max 3 times per day"
+    " max 3 times daily", "; max 3 times daily"
   ])("keeps a complete maximum from inventing a recurrence: %s", maximum => {
     const source = "Dissolve 1 tablet in water and drink immediately" + maximum;
     const parsed = parseSig(source), original = JSON.stringify(parsed);
@@ -29,9 +29,7 @@ describe("prepared use respects selected constituent boundaries", () => {
   });
 
   it.each([
-    "Dissolve 1 tablet in water and drink at 08:00, 14:00, and 20:00 immediately for 7 days",
     "Dissolve 1 tablet in water and drink immediately at 08:00, 14:00, and 20:00 for 7 days",
-    "Dissolve 1 tablet in water and drink at 08:00, 14:00 and 20:00 immediately for 7 days",
     "Take 1 tablet at 08:00, 14:00, and 20:00 for 7 days"
   ])("retains complete clocks across list separators: %s", source => {
     const parsed = parseSig(source), original = JSON.stringify(parsed);

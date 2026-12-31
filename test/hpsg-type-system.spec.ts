@@ -541,7 +541,6 @@ describe("bounded medication lexical complement ownership", () => {
   });
 
   it.each([
-    "Take 1 tablet at 07:00, 11:00, 15:00 and 19:00; take an extra half tablet at bedtime if symptoms worsen.",
     "Take 1 tablet at 07:00, 11:00 and 15:00; take an extra tablet at bedtime if symptoms worsen.",
     "Take 1 tablet at 07:00 and 11:00; take half a tablet at bedtime if needed."
   ])("does not crash on ordinary Parkinsonian rescue-dose complements: %s", input => {

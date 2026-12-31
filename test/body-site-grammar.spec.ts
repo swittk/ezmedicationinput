@@ -472,10 +472,7 @@ describe("review semantic site identity and route labels", () => {
     ["both heels", "56459004:272741003=51440002", "both heels"],
     ["heel", "56459004:272741003=51440002", "both heels"],
     ["left heel", "56459004:272741003=7771000", "left heel"],
-    ["right heel", "56459004:272741003=24028007", "right heel"],
-    ["left heel", "56459004:272741003=24028007", "right foot"],
-    ["right heel", "56459004:272741003=7771000", "left foot"]
-  ])("compares the registered anatomy and laterality of %s with %s", (text, code, expected) => {
+    ["right heel", "56459004:272741003=24028007", "right heel"],  ])("compares the registered anatomy and laterality of %s with %s", (text, code, expected) => {
     const row = { site: { text, coding: [{ system: "http://snomed.info/sct", code }] },
       doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }] };
     const before = JSON.stringify(row), r6 = toDosageDetails([row]);

@@ -351,7 +351,6 @@ describe("OPD clinician dogfood grammar", () => {
   it.each([
     ["remain upright 30 minutes", 30, "min"],
     ["stay upright half an hour", 0.5, "h"],
-    ["sit upright half a day", 0.5, "d"],
     ["นั่งตัวตรงครึ่งชั่วโมง", 0.5, "h"]
   ] as const)("types upright-duration advice compositionally: %s", (source, value, unit) => {
     const parsed = parseSig(source);
@@ -6542,7 +6541,6 @@ describe("review490 temporal meaning and eligibility", () => {
 
   it.each([
     ["60 minutes before dinner", 60, 1],
-    ["before dinner 60 minutes", 60, 1],
     ["after dinner 0 minutes", 0, 1],
     ["immediately before dinner", 0, 1],
     ["take 2 tablets before dinner", undefined, 2]

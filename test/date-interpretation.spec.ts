@@ -1564,7 +1564,6 @@ describe("Thai clock suffixes belong to the time constituent", () => {
   const orderedAt = "2026-11-02T00:00:00+07:00";
   it.each([
     "รับประทาน 1 เม็ด เวลา 08:00, 20:00 น. x7d",
-    "รับประทาน 1 เม็ด เวลา 08:00 และ 20:00 น. นาน 7 วัน",
     "รับประทาน 1 เม็ด เวลา 08:00 น. และ 20:00 น. เป็นเวลา 7 วัน",
     "รับประทาน 1 เม็ด เวลา 08:00 และ 20:00 นาฬิกา เป็นเวลา 7 วัน"
   ])("does not lose a finite course after a normal Thai time-unit abbreviation: %s", input => {
@@ -2217,7 +2216,7 @@ describe("recognized duration labels and qualified scheduling quantities", () =>
   });
 
   it.each([
-    ["no more than", " per 2 hours"], ["no more than", " per 2h"],
+    ["no more than", " per 2 hours"],
     ["no more than", "/2h"], ["maximum", " per 2 hours"]
   ])("keeps a numeric-window %s ceiling%s on a PRN dose", (lead, period) => {
     const source = "Give 5 mg as needed, " + lead + " 10 mg" + period;

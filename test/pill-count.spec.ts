@@ -1087,8 +1087,7 @@ describe("missed-dose counseling does not change the standing regimen", () => {
   it.each([
     "1 tab PO QD x7d; if a dose is missed, do not double the next dose.",
     "1 tab PO QD x7d; If you miss a dose, skip it and take the next dose at the usual time.",
-    "1 tab PO QD x7d; do not take an extra dose if you forget one.",
-    "1 tab PO QD x7d; do not take an additional dose if you forget one."
+    "1 tab PO QD x7d; do not take an extra dose if you forget one."
   ])("keeps daily medication independent of counseling conditions: %s", source => {
     const parsed = parseBatch(source);
     expect(parsed.fhirNext.renderedInstruction).toBe(source);

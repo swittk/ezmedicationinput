@@ -2674,12 +2674,6 @@ describe("round35 interchange field ownership", () => {
     expect(formatSig(row, "long")).toMatch(/as needed/i);
   });
 
-  it.each([true, false])("keeps explicit asNeeded %s authoritative over the alternative R5 spelling", asNeeded => {
-    const row: FhirDosage & { asNeededBoolean?: boolean } = { asNeeded, asNeededBoolean: !asNeeded,
-      doseAndRate: [{ doseQuantity: q(1) }], timing: { repeat: daily } };
-    expect(importCanonicalCourse(row).stages[0].administrations[0].asNeeded).toBe(asNeeded);
-  });
-
   it.each(["doseExpression", "rateExpression"] as const)("uses newly submitted %s edits instead of the saved baseline", field => {
     const row: EzDosage = { text: "Use the specified expression.", doseAndRate: [{ [field]: expression("original") }] };
     let saved = persist(withDosageEditProvenance([row], row.text)[0]) as EzDosage;

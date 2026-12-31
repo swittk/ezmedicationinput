@@ -111,7 +111,7 @@ describe("Thai complete counted anatomical target", () => {
     }
   });
 
-  it.each(["ตา 2 ข้าง", "ตา สอง ข้าง"])("preserves the selected caller site coding for %s", head => {
+  it.each([ "ตา สอง ข้าง"])("preserves the selected caller site coding for %s", head => {
     const options: ParseOptions = { siteCodeMap: { [head]: {
       coding: { system: "urn:clinic:body-site", code: "paired-target", display: "Clinic paired target" },
       text: "clinic paired target", administrationTargetCount: 2

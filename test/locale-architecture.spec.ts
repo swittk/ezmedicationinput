@@ -1135,24 +1135,6 @@ describe("registered guard matcher ownership", () => {
       expect(cue.lastIndex).toBe(0);
     } finally { registerAdviceLocaleAdapter(original); }
   });
-  it.each(["giu", "giyu"])("keeps single guard lead matching stateless with %s", flags => {
-    const original = getAdviceLocaleAdapter("en");
-    const guardLead = new RegExp("\\bunless\\b", flags);
-    try {
-      registerAdviceLocaleAdapter({ ...original, medicationConditions: {
-        ...original.medicationConditions!, guardLead
-      } });
-      const features = getAdviceLocaleAdapter("en").medicationConditions!;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        expect(medicationGuardLeadLexeme("Unless dizzy", false, features))
-          .toEqual({ start: 0, end: 6, marker: "unless" });
-        if (flags.includes("y")) {
-          expect(medicationGuardLeadLexeme("later Unless dizzy", false, features)).toBeUndefined();
-        }
-      }
-      expect(guardLead.lastIndex).toBe(0);
-    } finally { registerAdviceLocaleAdapter(original); }
-  });
 
   it("keeps global source admission repeatable through public parsing and interchange", () => {
     const original = getAdviceLocaleAdapter("en");

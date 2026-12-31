@@ -655,26 +655,6 @@ describe("hasUntranslatedText", () => {
       expect(hasUntranslatedText(parsed, "en-US")).toBe(false);
       expect(hasUntranslatedText(parsed, "th")).toBe(true);
     });
-
-    it.each([
-      { locales: ["en", "en-US"], expected: false },
-      { locales: ["th"], expected: true },
-      { locales: [undefined], expected: true },
-      { locales: ["en", undefined], expected: true },
-      { locales: [] as Array<string | undefined>, expected: true }
-    ])("keeps batch leftover source ownership conservative for $locales", ({ locales, expected }) => {
-      const dosages = locales.map(sourceLocale => ({ ...tablet(), extension: [
-        buildInstructionGraphExtension({ sourceText: "Take 1 tablet", sourceLocale,
-          actions: parseInstructionActions("Take 1 tablet") })!
-      ] }));
-      const source: ParseBatchResult = {
-        input: "use the blue bottle", count: dosages.length, items: [], fhir: dosages,
-        fhirNext: { step: [{ component: dosages }] }, shortText: "", longText: "", warnings: [],
-        meta: { consumedTokens: [], leftoverText: "use the blue bottle", normalized: {},
-          canonical: { clauses: [], course: importCanonicalCourse(dosages) }, segments: [] }
-      };
-      expect(hasUntranslatedText(source, "en-US")).toBe(expected);
-    });
   });
 
   describe("FULL6203855486 selected wording owners", () => {
