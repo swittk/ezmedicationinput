@@ -9819,3 +9819,11 @@ describe("common cadence and stop shorthand", () => {
       .toBe("Use 1 tablet once daily; then stop after 2 weeks.");
   });
 });
+
+describe("days in each week", () => {
+  it.each(["1 tab 3 days a week", "1 tab daily 3 days per week"])("is not read as a course length: %s", input => {
+    const saved = parsePublicSig(input).fhir[0];
+    expect(saved.timing?.repeat?.boundsDuration).toBeUndefined();
+    expect(formatSig(saved, "long", { locale: "en" }).toLowerCase()).toMatch(/3 days (a|per) week/);
+  });
+});

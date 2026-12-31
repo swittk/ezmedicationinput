@@ -3825,6 +3825,10 @@ export function durationNominalAt(
   // A repeated-unit range is one duration nominal. Its existing selecting
   // construction still decides course versus administration scope.
   const end = cursor + 1;
+  // "3 days a week" counts days in each week. It is not a 3-day course.
+  if (!headed && !marked && unit === FhirPeriodUnit.Day && end + 1 < limit &&
+      /^(?:a|per|each)$/u.test(normalizeTokenLower(tokens[end])) &&
+      mapIntervalUnit(normalizeTokenLower(tokens[end + 1])) === FhirPeriodUnit.Week) return undefined;
   const rangeConnector = tokens[end];
   if (unit && value !== undefined && !range && end < limit && rangeConnector &&
       RANGE_CONNECTORS.has(normalizeTokenLower(rangeConnector))) {
@@ -3845,6 +3849,18 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const lower = normalizeTokenLower(token);
     const signs: HpsgSign[] = [];
+    // "3 days a week" stays readable as written: the days are not chosen.
+    const perWeek = context.tokens[start + 3];
+    if (token.kind === LexKind.Number && perWeek && quantityTokenAvailable(context, start + 3) &&
+        mapIntervalUnit(normalizeTokenLower(context.tokens[start + 1])) === FhirPeriodUnit.Day &&
+        /^(?:a|per|each)$/u.test(normalizeTokenLower(context.tokens[start + 2])) &&
+        mapIntervalUnit(normalizeTokenLower(perWeek)) === FhirPeriodUnit.Week &&
+        !DURATION_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[start - 1] ?? token)) &&
+        // A separated phrase already stays as its own wording.
+        !/[,;.]/u.test(context.state.input.slice(context.tokens[start - 1]?.sourceEnd ?? 0, token.sourceStart)) &&
+        !/^[,;.]$/u.test(context.tokens[start - 1]?.original ?? ""))
+      return [authoredEventOffset(context, context.tokens.slice(start, start + 4),
+        "hpsg.lex.instruction.daysPerWeek", true)];
     const nextDay = nextDayScheduleSign(context, start);
     if (nextDay) return [nextDay];
     const relativePeriod = treatmentRelativePeriodSign(context, start);
