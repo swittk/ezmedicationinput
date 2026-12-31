@@ -420,7 +420,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
           value: 5, code: rateUnit
         });
         for (const locale of ["en", "th"]) {
-          const current = formatSig(parsed.fhir, "long", { locale }).split(/; (?:original directions|ข้อความเดิม):/u)[0];
+          const label = formatSig(parsed.fhir, "long", { locale });
+          // An order nobody edited is stated once, not as a change against its original.
+          if (sig === "5 mg/kg/week IV") expect(label).not.toMatch(/original directions|ข้อความเดิม/u);
+          const current = label.split(/; (?:original directions|ข้อความเดิม):/u)[0];
           expect(current).toMatch(/(?<!\d)5 mg\/kg\s*(?:\/|per |ต่อ)\s*(?:wk|week|สัปดาห์)/u);
         }
       } else {
@@ -3329,8 +3332,10 @@ describe("clinical execution adversarial source keeps patient intent and dose id
     expect(parsed.items).toHaveLength(1);
     expect(getDosageCondition(parsed.items[0].fhir)).toBeUndefined();
     expect(parsed.items[0].fhir.doseAndRate?.[0]?.doseQuantity).toBeUndefined();
-    expect(parsed.meta.canonical.clauses[0].rawText)
-      .toContain("Hold your breath");
+    expect(formatSig(parsed.items[0].fhir, "long", { locale: "en" })).toMatch(/hold your breath/iu);
+    const th = formatSig(parsed.items[0].fhir, "long", { locale: "th" });
+    expect(th).toMatch(/กลั้นหายใจ/u);
+    expect(th).not.toMatch(/[ก-๙][A-Za-z]|blood pressure/u);
   });
 
   it.each([
@@ -3346,7 +3351,12 @@ describe("clinical execution adversarial source keeps patient intent and dose id
     expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
     expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
     expect(getDosageCondition(row)).toBeUndefined();
-    expect(parsed.meta.canonical.clauses[0].rawText).toBe(source);
+    expect(parsed.input).toBe(source);
+    expect(formatSig(row, "long", { locale: "en" }).toLowerCase()).toContain(source.split("; ")[1].split(" if ")[0]);
+    const th = formatSig(row, "long", { locale: "th" });
+    expect(th).not.toMatch(/[ก-๙][A-Za-z]|ขนาดยาที่ให้/u);
+    // กลั้น means holding breath or urine; it is not how to keep hold of an inhaler.
+    if (source.includes("inhaler")) expect(th).not.toMatch(/กลั้นยา/u);
   });
 
   it("reuses typed withholding valence for a newly configured action without a surface rule", () => {
@@ -3388,6 +3398,7 @@ describe("clinical execution adversarial source keeps patient intent and dose id
       });
       expect(parsed.items[0].fhir.timing?.repeat)
         .toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(formatSig(parsed.items[0].fhir, "long", { locale: "th" })).not.toMatch(/blood sugar/u);
     }
   );
 
@@ -3487,8 +3498,14 @@ describe("clinical execution adversarial source keeps patient intent and dose id
       expect(r6Components).toHaveLength(2);
       expect(r6Components.map(component => Boolean(component.condition?.length)))
         .toEqual([...guarded]);
+      // The condition is said once, on the dose it guards, in the language of the label.
+      for (const locale of ["en", "th"]) {
+        const label = formatSigBatch(rows, "long", { locale });
+        expect(label.match(/80/gu)).toHaveLength(1);
+        if (locale === "th") expect(label).not.toMatch(/(?:omit|skip|hold) \w+ dose/iu);
+      }
       r6Components.forEach((component, index) => {
-        if (guarded[index]) expect(component.condition?.[0]?.text).toBe("unless glucose < 80.");
+        if (guarded[index]) expect(component.condition?.[0]?.text).toMatch(/^unless glucose < 80\.?$/u);
       });
     }
   );
@@ -3505,10 +3522,11 @@ describe("clinical execution adversarial source keeps patient intent and dose id
     expect(parsed.items.some(item =>
       getDosageCondition(item.fhir)?.kind === "not"
     )).toBe(false);
-    expect(parsed.items.flatMap(item =>
-      item.meta.canonical.clauses[0]?.clinicalAdjuncts?.evidence ?? []
-    ).some(evidence => evidence.rule === "hpsg.cx.medication-withholding-conditional"))
-      .toBe(false);
+    // Skipping a meal, salt or a booking is not a dosing order: no medication use or withholding may appear.
+    const rows = parsed.items.map(item => item.fhir);
+    expect(formatSigBatch(rows, "long", { locale: "en" })).not.toMatch(/use the medication|withhold administration|original directions/iu);
+    const th = formatSigBatch(rows, "long", { locale: "th" });
+    expect(th).not.toMatch(/ใช้ยา|งดการให้ยา|[ก-๙][A-Za-z]|Omit /u);
   });
 
   it("leaves independent PRN and positive administration conditions unchanged", () => {
@@ -3533,6 +3551,7 @@ describe("clinical execution adversarial source keeps patient intent and dose id
     expect(getDosageCondition(parsed.items[1].fhir)).toMatchObject({
       kind: "measurement", name: "glucose", operation: "gt", value: 70
     });
+    expect(formatSig(parsed.items[1].fhir, "long", { locale: "en" })).not.toMatch(/original directions/u);
   });
 
   it("does not silently stop a right-eye q2h taper after 4 doses or lose the subsequent QID stage", () => {
@@ -3548,6 +3567,8 @@ describe("clinical execution adversarial source keeps patient intent and dose id
     expect(first.timing?.repeat).toMatchObject({
       period: 2, periodUnit: "h", boundsDuration: { value: 7, code: "d" }
     });
+    // The patient needs the order of phases, not a description of the timeline.
+    expect(formatSigBatch(parsed.items.map(item => item.fhir), "long", { locale: "th" })).not.toMatch(/ตั้งแต่เริ่มการรักษาจนถึง/u);
     expect(first.timing?.repeat?.count).toBeUndefined();
     expect(second.timing?.repeat).toMatchObject({ frequency: 4, period: 1, periodUnit: "d" });
     expect(left.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
