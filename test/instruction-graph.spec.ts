@@ -9288,6 +9288,10 @@ describe("fragment recovery respects selected material nominals", () => {
       expect(projectCanonicalCourse(current).fhirNext.renderedInstruction).toBe(source);
       expect(input).toStrictEqual(before);
     }
+    const { th } = publicLabels(source);
+    expect(th).not.toMatch(englishInThai);
+    // The liquid follows the Thai noun-then-amount order.
+    expect(th).not.toMatch(/มิลลิลิตร(?:น้ำ|[A-Za-z])/u);
   });
 
   it.each([
@@ -9362,6 +9366,9 @@ describe("fragment recovery respects selected material nominals", () => {
     }
     expect(wire.fhirNext.extension).toContainEqual(note);
     expect(raw).toStrictEqual(baseline);
+    const { en, th } = publicLabels(source);
+    expect(en.match(/\btake\b/giu)).toHaveLength(1);
+    expect(th).not.toMatch(englishInThai);
   });
 });
 
@@ -9583,6 +9590,10 @@ describe("qualitative Dissolve vehicles retain the medication amount", () => {
     }
     expect(initial.fhirNext.extension).toContainEqual(note);
     expect(raw).toStrictEqual(saved);
+    const { th } = publicLabels(source);
+    expect(th).not.toMatch(englishInThai);
+    // The liquid follows the Thai noun-then-amount order.
+    expect(th).not.toMatch(/มิลลิลิตร(?:น้ำ|[A-Za-z])/u);
   });
 });
 
@@ -9846,6 +9857,10 @@ describe("registered qualitative material continuations", () => {
         expect.objectContaining({ quantity: { value: 30, unit: "s" } })
       ]);
     }
+    const { en, th } = publicLabels(source);
+    expect(en).not.toMatch(/\d{2}:\d{2}:\d{2}|\bon 8/iu);
+    expect(th).not.toMatch(/\d{2}:\d{2}:\d{2}/u);
+    expect(th).not.toMatch(englishInThai);
   });
 
   it("retains the licensed activity after a complete selected duration", () => {
@@ -10699,6 +10714,10 @@ describe("review6c supported instruction owners", () => {
     expect(frame.args.filter(arg => arg.role === AdviceArgumentRole.Time)).toHaveLength(timed ? 1 : 0);
     if (timed) expect(parsed.longText).toContain("at bedtime");
     expect(parsed.longText).toContain("1 minute");
+    const { th } = publicLabels(source);
+    expect(th).not.toMatch(englishInThai);
+    // The liquid follows the Thai noun-then-amount order.
+    expect(th).not.toMatch(/มิลลิลิตร(?:น้ำ|[A-Za-z])/u);
   });
 
   it.each([false, true])("codes only an unconditional drowsiness warning (conditional=%s)", conditional => {
@@ -10713,6 +10732,10 @@ describe("review6c supported instruction owners", () => {
       expect(codes).not.toContain("418914006");
       expect(parsed.longText).toContain("if taken with alcohol");
     } else expect(codes).toContain("418954008");
+    const { th } = publicLabels(source);
+    expect(th).not.toMatch(englishInThai);
+    // The liquid follows the Thai noun-then-amount order.
+    expect(th).not.toMatch(/มิลลิลิตร(?:น้ำ|[A-Za-z])/u);
   });
 
   it.each([undefined, "8 hours"])("retains the exact duration of a composed driving warning (%s)", duration => {
@@ -10997,6 +11020,8 @@ describe("independent guard alternatives", () => {
     const parsed = parsePublicSig(source);
     expect(parsed.input).toBe(source);
     expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    // The unfinished second sentence must not turn its condition into a reason to take the first dose.
+    expect(publicLabels(source).en).not.toMatch(/as needed for pulse/iu);
   });
   it.each(["", "then ", "then you should "])("binds the second guard alternative after %s", consequent => {
     const parsed = parsePublicSig("If systolic BP > 100, take 1 tablet in the morning; if pulse > 60, " +
@@ -11203,6 +11228,7 @@ describe("independent procedure criteria and explicit instruments", () => {
         expect(row.method?.coding?.some(coding => coding.code === "447056002") ?? false).toBe(required);
       }
     }
+    expect(publicLabels("Apply ointment then " + tail).th).not.toMatch(englishInThai);
   });
 
   it.each([AdviceRelation.With, AdviceRelation.Without, undefined])(
@@ -11343,12 +11369,18 @@ describe("dose-defining quantified rinse complement", () => {
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
+    const { th } = publicLabels(source);
+    expect(th).not.toMatch(englishInThai);
+    // The liquid follows the Thai noun-then-amount order.
+    expect(th).not.toMatch(/มิลลิลิตร(?:น้ำ|[A-Za-z])/u);
   });
 
   it("keeps a negated measured rinse out of the positive dose", () => {
     const parsed = parsePublicSig("Do not rinse mouth with 15 mL of chlorhexidine for 30 seconds");
     expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
     expect(parsed.meta.canonical.clauses[0].instructionGraph!.actions[0].polarity).toBe(AdvicePolarity.Negate);
+    expect(publicLabels("Do not rinse mouth with 15 mL of chlorhexidine for 30 seconds").th)
+      .not.toMatch(/มิลลิลิตร[A-Za-z]/u);
   });
 
   it("keeps a separately authored swallow dose distinct from its water quantity", () => {
@@ -11357,6 +11389,7 @@ describe("dose-defining quantified rinse complement", () => {
     const frame = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
     expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toMatchObject({ value: 1, unit: "tab" });
     expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Substance)?.quantity).toMatchObject({ value: 200, unit: "mL" });
+    expect(publicLabels("Swallow 1 tablet with 200 mL water").th).not.toMatch(/มิลลิลิตรน้ำ/u);
   });
 });
 
@@ -11867,6 +11900,9 @@ describe("occlusive technique material and recipient ownership", () => {
         expect(projection.fhirNext.step![0].component[0].site?.concept?.coding
           ?.some(coding => coding.code === "82169009")).toBe(true);
       }
+      const { en, th } = publicLabels("Apply ointment to the left knee and cover " + recipient + " with an occlusive dressing");
+      expect(en).not.toMatch(/medication topical|\(Occlusive dressing technique\)/u);
+      expect(th).not.toMatch(englishInThai);
     }
   );
 
