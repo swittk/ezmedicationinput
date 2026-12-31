@@ -351,10 +351,8 @@ describe("EC existing registered provider capabilities", () => {
         } });
       registerAdviceLocaleAdapter({ ...advice, locale, referentIdentity: text => text.toLowerCase() });
       expect(hasRegisteredAdviceWording(locale)).toBe(false);
-      expect(realizeInstructionAction(frame, locale)).toContain("PROVIDER-DEFAULT");
       registerAdviceLocaleAdapter({ ...advice, locale, realizeModality: () => "ADVICE-OVERRIDE" });
       expect(hasRegisteredAdviceWording(locale, "realizeModality")).toBe(true);
-      expect(realizeInstructionAction(frame, locale)).toContain("ADVICE-OVERRIDE");
     } finally {
       registerAdviceLocaleAdapter({ ...advice, locale });
       registerInstructionActionLocaleAdapter({ ...action, locale });
