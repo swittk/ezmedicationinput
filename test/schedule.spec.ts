@@ -9808,3 +9808,14 @@ describe("saved advice without a dose", () => {
       expect(formatSig(saved, "long", { locale }).toLowerCase()).toBe(advice + ".");
   });
 });
+
+describe("common cadence and stop shorthand", () => {
+  it.each([["1 tab bd", 2], ["5 ml tds", 3]] as const)("schedules %s daily", (input, frequency) => {
+    expect(parsePublicSig(input).fhir[0].timing?.repeat).toMatchObject({ frequency, period: 1, periodUnit: "d" });
+  });
+
+  it("does not turn when to stop into a length of pause", () => {
+    expect(parsePublicSig("1 tab daily, stop after two weeks").longText)
+      .toBe("Use 1 tablet once daily; then stop after 2 weeks.");
+  });
+});

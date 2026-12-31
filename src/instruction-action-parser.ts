@@ -3804,6 +3804,13 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     activity = { ...activity, quantity: duration.quantity,
       span: { start: activity.span!.start, end: duration.span!.end } };
   }
+  // "Stop after two weeks": the measure says when to stop. It is not also an
+  // event of that name, nor the length of the stop.
+  if (c.definition.semanticClass === "stop" && c.relation === AdviceRelation.After && duration?.span &&
+      activity?.span?.start === duration.span.start && activity.span.end === duration.span.end) {
+    duration.relation = c.relation;
+    activity = undefined;
+  }
   const args = parsedArgs(measuredActivity ? undefined : duration, localTime, activity);
   return relationInDuration ? { args, ownsFrameRelation: true, tailRelationIndex } : { args };
 };

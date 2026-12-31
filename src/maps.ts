@@ -2604,6 +2604,8 @@ export const TIMING_ABBREVIATIONS: Record<string, FrequencyDescriptor> = {
     periodUnit: FhirPeriodUnit.Day,
     discouraged: "AD"
   },
+  bd: { code: "BID", frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day },
+  tds: { code: "TID", frequency: 3, period: 1, periodUnit: FhirPeriodUnit.Day },
   bid: {
     code: "BID",
     frequency: 2,
