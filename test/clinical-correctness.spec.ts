@@ -3736,7 +3736,7 @@ describe("Parkinson week-phase and real administration execution oracles", () =>
     for (const locale of ["en", "th"] as const) for (const style of ["long", "short"] as const) {
       const label = formatSigBatch(parsed.fhir, style, { locale });
       expect(label).not.toMatch(/between after|original directions|ข้อความเดิม/u);
-      expect(label.match(locale === "en" ? /wak(?:e|ing)\b/giu : /ตื่น/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+      expect(label.match(locale === "en" ? /wak(?:e|ing)\b/giu : /ตื่น/gu)?.length ?? 0).toBe(1);
       if (locale === "th") expect(label).not.toContain("symptoms persist");
     }
   });
@@ -3773,7 +3773,7 @@ describe("Parkinson week-phase and real administration execution oracles", () =>
       const label = formatSigBatch(parsed.fhir, style, { locale });
       expect(label).not.toMatch(/between after/u);
       // "while awake" is one fact and is said once.
-      expect(label.match(locale === "en" ? /wak(?:e|ing)\b/giu : /ตื่น/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+      expect(label.match(locale === "en" ? /wak(?:e|ing)\b/giu : /ตื่น/gu)?.length ?? 0).toBe(1);
     }
   });
 
@@ -3819,7 +3819,7 @@ describe("Parkinson week-phase and real administration execution oracles", () =>
       const label = formatSigBatch(parsed.fhir, style, { locale });
       expect(label).not.toMatch(/between after/u);
       // "while awake" is one fact and is said once.
-      expect(label.match(locale === "en" ? /wak(?:e|ing)\b/giu : /ตื่น/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+      expect(label.match(locale === "en" ? /wak(?:e|ing)\b/giu : /ตื่น/gu)?.length ?? 0).toBe(1);
     }
   });
 
