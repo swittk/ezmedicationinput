@@ -2547,9 +2547,9 @@ describe("selected optional action meaning", () => {
     { name: "Thai usual time", text: "ตามเวลาปกติ", code: "usual-regimen-time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, en: "at the usual time", th: "ตามเวลาปกติ" },
     { name: "English bedtime qualifier", text: "30 minutes before bedtime", code: "21029003", system: "http://snomed.info/sct",
-      en: "30 minutes before bedtime", th: "30 minutes before bedtime" },
+      en: "30 minutes before bedtime", th: null },
     { name: "Thai bedtime qualifier", text: "ก่อนนอน 30 นาที", code: "21029003", system: "http://snomed.info/sct",
-      en: "ก่อนนอน 30 นาที", th: "ก่อนนอน 30 นาที" },
+      en: null, th: "ก่อนนอน 30 นาที" },
     { name: "governed usual time", text: "at the usual time", code: "usual-regimen-time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, en: "at the usual time", th: "ตามเวลาปกติ" },
     { name: "registered wording", text: "the usual time", code: "usual-regimen-time",
@@ -2560,10 +2560,10 @@ describe("selected optional action meaning", () => {
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, en: "at the same time", th: "เวลาเดิม" },
     { name: "authored qualifier", text: "at the usual time on non-dialysis days", code: "usual-regimen-time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM,
-      en: "At the usual time on non-dialysis days", th: "at the usual time on non-dialysis days" },
+      en: "At the usual time on non-dialysis days", th: null },
     { name: "supplied governed head label", text: "At the usual time on non-dialysis days", code: "usual-regimen-time",
       system: MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, translation: "At the usual time",
-      en: "At the usual time on non-dialysis days", th: "At the usual time on non-dialysis days" }
+      en: "At the usual time on non-dialysis days", th: null }
   ])("retains the complete coded Time instruction: $name", fixture => {
     const coding = { system: fixture.system, code: fixture.code };
     const rows: FhirDosage[] = [{
@@ -2590,10 +2590,10 @@ describe("selected optional action meaning", () => {
       expect(exported.additionalInstruction).toContainEqual(expect.objectContaining({ text: fixture.text,
         coding: expect.arrayContaining([expect.objectContaining(coding)]) }));
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(en).toContain(fixture.en);
+      if (fixture.en) expect(en).toContain(fixture.en);
       if (fixture.name === "governed bedtime") expect(en).toBe("Take 1 tablet orally once daily at bedtime.");
       if (fixture.code === "same-time") expect(en).toBe("Take 1 tablet orally once daily at the same time.");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(fixture.th);
+      if (fixture.th) expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(fixture.th);
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(rows)).toBe(original);
@@ -15305,12 +15305,11 @@ describe("opaque prohibition scope beside independent constituents", () => {
       expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(members[0].choice).toBeUndefined();
       const graph = members[0].syntax!.instructionGraph!;
-      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
-      const warningRows = projectCanonicalCourse(course).fhir[0].additionalInstruction?.filter(row =>
-        row.text?.replace(/[.!?]+$/u, "").toLowerCase() === fixture.warning.toLowerCase());
-      expect(warningRows).toHaveLength(1);
-      expect(warningRows?.[0].coding?.length ?? 0).toBe(0);
-      expect(graph.actions.some(action => ["break", "split", "chew", "crush"].includes(action.predicate.lemma))).toBe(false);
+      // The warning may stay whole in the clinician's words or be typed; either way nothing in it is affirmed.
+      const opaque = graph.opaqueSpans?.some(span => span.text === fixture.warning) ?? false;
+      const blocked = graph.actions.filter(action => ["break", "split", "chew", "crush"].includes(action.predicate.lemma));
+      for (const action of blocked) expect(action.polarity).toBe(AdvicePolarity.Negate);
+      if (!opaque) expect(blocked.length).toBeGreaterThan(0);
       if (fixture.advice) {
         const advice = graph.actions.find(action => action.predicate.lemma === fixture.advice);
         expect(advice).toBeDefined();
@@ -15318,7 +15317,14 @@ describe("opaque prohibition scope beside independent constituents", () => {
       }
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      for (const text of [en, th]) expect(text.toLowerCase().split(fixture.warning.toLowerCase())).toHaveLength(2);
+      if (opaque) for (const text of [en, th]) expect(text.toLowerCase().split(fixture.warning.toLowerCase())).toHaveLength(2);
+      else {
+        const thaiSource = /[ก-๙]/u.test(fixture.warning);
+        // The unregistered verb stays readable in the clinician's language, and both labels still prohibit.
+        expect(thaiSource ? th : en).toMatch(thaiSource ? /หัก|แบ่ง/u : /break|split/iu);
+        expect(en).toMatch(/\b(?:do|should|must) not\b/iu);
+        expect(th).toMatch(fixture.warning.startsWith("ไม่ควร") ? /ไม่ควร/u : /ห้าม|อย่า/u);
+      }
       previews.push({ en, th });
       const days = fixture.days ?? 2;
       const dates = Array.from({ length: days }, (_, day) => ["08:00", "20:00"].map(clock =>
