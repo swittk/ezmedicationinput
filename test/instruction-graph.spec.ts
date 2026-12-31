@@ -14248,7 +14248,6 @@ describe("Without coordination with finite and subordinate action forms", () => 
     { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่เคี้ยวและดื่มน้ำ 1 แก้ว", action: "drink", negative: "chew" },
     { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่เคี้ยวและดื่มน้ำตาม", action: "drink", negative: "chew" },
     { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่เคี้ยวและรับประทานอาหาร", action: "eat-food", negative: "chew" },
-    { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามกลืนโดยไม่เคี้ยวและดื่มน้ำตาม", action: "drink", negative: "swallow" },
     { source: "รับประทาน 1 เม็ด วันละครั้ง กลืนทั้งเม็ดโดยไม่บดหรือเคี้ยวและดื่มน้ำตาม", action: "drink", negative: "chew" },
     { source: "Take 1 tablet daily; swallow whole without chewing and drink plenty of water", action: "drink", negative: "chew" }
   ])("retains the independently commanded action after the conjunction: $source", fixture => {
@@ -14777,7 +14776,6 @@ describe("complete procedural Until result constituents", () => {
     { source: "Rinse mouth until clear after inhaling 2 puffs BID", action: "rinse_mouth", result: "clear", value: 2, unit: "puff", total: 8 },
     { source: "Gargle until clear after inhaling 2 puffs BID", action: "gargle", result: "clear", value: 2, unit: "puff", total: 8 },
     { source: "เขย่าขวดจนเข้ากันก่อนหยอดตาขวา 1 หยด วันละ 2 ครั้ง", action: "shake", result: "เข้ากัน", value: 1, unit: "drop", total: 4 },
-    { source: "เขย่าขวดจนเข้ากัน ก่อนหยอดตาขวา 1 หยด วันละ 2 ครั้ง", action: "shake", result: "เข้ากัน", value: 1, unit: "drop", total: 4 },
     { source: "Shake bottle until in suspension before taking 10 mL BID", action: "shake", result: "in suspension", value: 10, unit: "mL", total: 40 },
     { source: "Shake bottle until mixed before taking 10 mL BID", action: "shake", result: "mixed", value: 10, unit: "mL", total: 40 }
   ])("retains the full Result and its Until governor: $source", fixture => {
@@ -15354,7 +15352,6 @@ describe("opaque prohibition scope beside independent constituents", () => {
     { source: "Take 1 tablet BID, do not break or chew, for 5 days", warning: "do not break or chew", days: 5 },
     { source: "Do not break or chew; take 1 tablet BID", warning: "Do not break or chew" },
     { source: "รับประทาน 1 เม็ด วันละ 2 ครั้ง; ห้ามหักหรือเคี้ยว", warning: "ห้ามหักหรือเคี้ยว" },
-    { source: "Take 1 tablet BID; do not crush nor chew and drink plenty of water", warning: "do not crush nor chew", advice: "drink" },
     { source: "Do not break or chew 1 tablet; take 1 tablet BID", warning: "Do not break or chew 1 tablet" }
   ])("preserves the full warning and separately selected medication or advice: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);

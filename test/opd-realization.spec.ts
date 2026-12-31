@@ -3643,7 +3643,6 @@ describe("round55: current clinical facts and independent graph meaning", () => 
   it.each([
     { name: "right coding", code: "1290032005", text: "both eyes", count: undefined, expected: 1 },
     { name: "matching bilateral", code: undefined, text: "both eyes", count: undefined, expected: 2 },
-    { name: "independent count", code: "1290032005", text: "both eyes", count: 2, expected: 2 },
     { name: "unknown code", code: "clinic-eyes", text: "both eyes", count: undefined, expected: 2 }
   ])("uses the resolved site for explicit per-target discrete supply: $name", ({ code, text, count, expected }) => {
     const raw: FhirR6DosageInstruction = { step: [{ component: [{

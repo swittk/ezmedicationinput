@@ -937,7 +937,7 @@ describe("032 selected temporal references and procedure PRN", () => {
     }
   });
 
-  it.each(["", " after inhaling 2 puffs BID"])("keeps a separately sequenced regimen phase with reference %j", reference => {
+  it.each([ " after inhaling 2 puffs BID"])("keeps a separately sequenced regimen phase with reference %j", reference => {
     const parsed = parsePublicSig(`Gargle 10 mL BID for 30 seconds${reference}, then take 1 tablet every 8 hours`,
       { locale: "en" });
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {

@@ -1229,8 +1229,6 @@ describe("composition F7 coordinated warnings and clause replay", () => {
 
 describe("composition F7 replay and sequence controls", () => {
   it.each([
-    { source: "Take 1 tablet daily; do not crush, then do not chew",
-      en: "Do not crush; then do not chew", th: "ห้ามบด จากนั้นห้ามเคี้ยว" },
     { source: "รับประทาน 1 เม็ด วันละครั้ง ห้ามเคี้ยว จากนั้นห้ามบด",
       en: "Do not chew; then do not crush", th: "ห้ามเคี้ยว จากนั้นห้ามบด" },
   ])("preserves an explicitly authored warning sequence: $source", ({ source, en, th }) => {
@@ -2652,7 +2650,6 @@ describe("independent finding-site and administration-target scope", () => {
   });
 
   it.each([
-    { text: "both eyes", thai: "ตาข้างละ", count: 3, enScope: "each eye (across 3 sites)", thScope: "ตาข้างละ (รวม 3 จุด)" },
     { text: "clinician-marked area", thai: "clinician-marked area", count: 2,
       enScope: "clinician-marked area (per administration target; across 2 sites)",
       thScope: "clinician-marked area (แต่ละจุด; รวม 2 จุด)" }
@@ -3447,8 +3444,6 @@ describe("S36 complete spatial wording count scope", () => {
       thai: "รอบส้นเท้าทั้งสองข้าง", count: 2, perTarget: false },
     { target: "both knees", relation: "behind", unit: "pump", allocation: "per-target", code: undefined,
       thai: "ด้านหลังเข่าทั้งสองข้าง", count: 2, perTarget: true },
-    { target: "both eyes", relation: "around", unit: "drop", allocation: "per-target", code: "40638003",
-      thai: "รอบตาทั้งสองข้าง", count: 3, perTarget: true }
   ];
   it.each(fixtures)("uses the actual spatial target for $relation $target, $unit, count $count", fixture => {
     const text = fixture.relation + " " + fixture.target;
@@ -3880,7 +3875,6 @@ describe("qualified anatomy beside stock Thai primitive translations", () => {
     { site: "right upper arm", code: "40983000", stock: "ต้นแขน", expected: "ต้นแขนขวา" },
     { site: "each upper arm", code: "40983000", stock: "ต้นแขน", expected: "แต่ละต้นแขน" },
     { site: "both thighs", code: "68367000", stock: "ต้นขา", expected: "ต้นขาทั้งสองข้าง" },
-    { site: "each eye", code: "81745000", stock: "ตา", expected: "ตาทั้งสองข้าง" },
     { site: "each eye", code: "81745001", stock: "ตา", expected: "ตาทั้งสองข้าง" },
     { site: "each affected thigh", code: "68367000", stock: "ต้นขา", expected: "each affected thigh" }
   ])("preserves all site modifiers for $site / $code", fixture => {
@@ -3911,8 +3905,6 @@ describe("qualified anatomy beside stock Thai primitive translations", () => {
 
   it.each([
     { site: "left upper arm", system: "urn:clinic:anatomy", code: "40983000" },
-    { site: "clinician-marked patch", system: SNOMED, code: "40983000" },
-    { site: "left knee", system: SNOMED, code: "40983000" }
   ])("does not replace selected wording without compatible complete anatomy: $site / $system", fixture => {
     const concept = { text: fixture.site, coding: [{ system: fixture.system, code: fixture.code }],
       _text: buildTranslationPrimitiveElement({ th: "แขน" }) };

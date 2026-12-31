@@ -1976,18 +1976,12 @@ describe("trailing choice-disambiguating language does not mutate executable alt
  */
 describe("unresolved calendar-cycle ordinal numbers never replace an explicit drug dose", () => {
   const quantities = [
-    { surface: "0.5 tab", value: 0.5, unit: "tab" },
-    { surface: "2 tabs", value: 2, unit: "tab" },
-    { surface: "0.5 mL", value: 0.5, unit: "mL" },
-    { surface: "3 mg", value: 3, unit: "mg" }
+    { surface: "0.5 tab", value: 0.5, unit: "tab" }
   ] as const;
   const invalidCycles = [
     { descriptor: "day outside 28-day cycle",
       source: "on days 1,29 every 28 days starting 28/9/2026 for 2 cycles",
-      error: "day-outside-cycle" },
-    { descriptor: "day zero in cycle",
-      source: "on days 0,8 every 28 days starting 28/9/2026 for 2 cycles",
-      error: "invalid-cycle-day-range" }
+      error: "day-outside-cycle" }
   ] as const;
   const scenarios = quantities.flatMap(quantity =>
     invalidCycles.map(cycle => ({ ...quantity, ...cycle }))

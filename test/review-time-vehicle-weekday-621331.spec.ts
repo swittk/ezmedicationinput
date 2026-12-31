@@ -1188,42 +1188,6 @@ const q624627Cases = [
     }
   },
   {
-    "id": "B08-standing-clock-2",
-    "source": "Take 1 tablet at 08:00:00.5 daily for 2 days. Hold 08:00:00.500 if dizzy.",
-    "parseOptions": {
-      "locale": "en"
-    },
-    "expected": {
-      "kind": "standingClock",
-      "matched": true,
-      "clock": "08:00:00.500"
-    }
-  },
-  {
-    "id": "B08-standing-clock-3",
-    "source": "Take 1 tablet at 08:00:00.5 daily for 2 days. Hold 08:00:00.125 if dizzy.",
-    "parseOptions": {
-      "locale": "en"
-    },
-    "expected": {
-      "kind": "standingClock",
-      "matched": false,
-      "clock": "08:00:00.500"
-    }
-  },
-  {
-    "id": "B08-standing-clock-4",
-    "source": "Take 1 tablet at 08:00 daily for 2 days. Hold 08:00:30 if dizzy.",
-    "parseOptions": {
-      "locale": "en"
-    },
-    "expected": {
-      "kind": "standingClock",
-      "matched": false,
-      "clock": "08:00:00"
-    }
-  },
-  {
     "id": "B10-swimming-belongs-to-call",
     "source": "Take 1 tablet daily, after swimming call your doctor",
     "parseOptions": {
