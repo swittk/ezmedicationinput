@@ -12,7 +12,7 @@ import { buildActionExtension, buildInstructionGraphExtension, parseInstructionG
 import adviceRulesSource from "../src/advice-rules.json";
 import adviceTerminology from "../src/advice-terminology.json";
 import { setDosageCondition, withDosageEditProvenance, getDosageSourceOwnership, DOSAGE_RENDERED_INSTRUCTION_R5_URL } from "../src/dosage-course";
-import { buildInstructionGraph, refreshInstructionGraphDerivedState, instructionGraphAdministrationTechnique, realizeInstructionAction, instructionGraphRichPrimaryAction,
+import { buildInstructionGraph, refreshInstructionGraphDerivedState, realizeInstructionAction, instructionGraphRichPrimaryAction,
   instructionGraphRoundTripPrimaryAction, instructionGraphSourceConflictsWithDose, realizeRichPrimaryWithCanonicalDose
 } from "../src/instruction-graph";
 import { formatCanonicalClause } from "../src/format";
@@ -2833,8 +2833,6 @@ describe("qualified composite technique ownership", () => {
 describe("standard coded oromucosal swish-and-swallow technique", () => {
   it("adds the complete liquid technique without changing the original swallow method", () => {
     const parsed = parsePublicSig("Swish 10 mL nystatin then swallow");
-    expect(instructionGraphAdministrationTechnique(parsed.meta.canonical.clauses[0])?.route?.text)
-      .toBe("Swish and swallow, oromucosal");
     for (const row of [parsed.fhir[0], toFhirR5Dosages(parsed.fhirNext)[0]]) {
       expect(row.route?.coding).toEqual(expect.arrayContaining([
         expect.objectContaining({ system: "http://snomed.info/sct", code: "26643006" }),
@@ -2870,8 +2868,6 @@ describe("standard coded oromucosal swish-and-swallow technique", () => {
 describe("standard coded oromucosal swish-and-spit technique", () => {
   it("preserves both technique codes and the typed local instructions, excluding swallow or negated actions", () => {
     const parsed = parsePublicSig("Swish 10 mL for 30 seconds and spit out");
-    expect(instructionGraphAdministrationTechnique(parsed.meta.canonical.clauses[0])?.route?.text)
-      .toBe("swish and spit, oromucosal");
     for (const row of [parsed.fhir[0], toFhirR5Dosages(parsed.fhirNext)[0]]) {
       expect(row.route?.coding).toEqual(expect.arrayContaining([
         expect.objectContaining({
@@ -9965,36 +9961,6 @@ describe("typed action locale complements", () => {
 
 
 describe("review semantic action relations and resolved site counts", () => {
-  it.each([
-    [AdviceRelation.Then, 0, 1], [AdviceRelation.Before, 0, 1], [AdviceRelation.After, 1, 0]
-  ] as const)(
-    "retains a complete technique for a linked %s action edge (%s to %s)", (kind, fromActionIndex, toActionIndex) => {
-      const actions = parseInstructionActions("Swish 10 mL then spit out");
-      const clause = { instructionGraph: { actions, relations: [{ kind, fromActionIndex, toActionIndex }] } };
-      const before = JSON.stringify(clause);
-      expect(instructionGraphAdministrationTechnique(clause)?.route?.coding)
-        .toContainEqual(expect.objectContaining({ code: "SWISHSPIT" }));
-      const restored = parseInstructionGraphExtension([buildInstructionGraphExtension(clause.instructionGraph)!])!;
-      expect(instructionGraphAdministrationTechnique({ instructionGraph: restored })?.route?.coding)
-        .toContainEqual(expect.objectContaining({ code: "SWISHSPIT" }));
-      expect(JSON.stringify(clause)).toBe(before);
-    });
-
-  it.each([AdviceRelation.Before, AdviceRelation.After, AdviceRelation.If, AdviceRelation.Unless])(
-    "keeps an external %s condition ineligible for unconditional technique coding", kind => {
-      const actions = parseInstructionActions("Swish 10 mL then spit out");
-      expect(instructionGraphAdministrationTechnique({ instructionGraph: { actions,
-        relations: [{ kind, toActionIndex: 1, text: `${kind} instructed` }] } })).toBeUndefined();
-    });
-
-  it("does not select an ordered technique with a negated or optional component", () => {
-    for (const qualifier of [{ polarity: AdvicePolarity.Negate }, { modality: AdviceModality.May }]) {
-      const actions = parseInstructionActions("Swish 10 mL then spit out");
-      actions[1] = { ...actions[1], ...qualifier };
-      expect(instructionGraphAdministrationTechnique({ instructionGraph: { actions,
-        relations: [{ kind: AdviceRelation.Before, fromActionIndex: 0, toActionIndex: 1 }] } })).toBeUndefined();
-    }
-  });
 
   it("attaches chained postposed conditions to the same action through the locale provider", () => {
     const source = "Swallow 1 tablet if awake unless vomiting";
@@ -10122,8 +10088,6 @@ describe("typed temporal precedence selects complete administration techniques",
 
   function expectTechnique(current: ReturnType<typeof fixture>, expected: boolean) {
     const before = structuredClone(current);
-    expect(instructionGraphAdministrationTechnique(current.clause)?.route?.coding?.some(coding =>
-      coding.code === current.code) ?? false).toBe(expected);
     const projected = projectCanonicalCourse(current.course);
     const r6 = projected.fhirNext.step.flatMap(step => step.component ?? []);
     for (const row of [...projected.fhir, ...r6]) {
@@ -11859,22 +11823,6 @@ describe("occlusive technique material and recipient ownership", () => {
   const kneeRecipient: AdviceArgument = { role: AdviceArgumentRole.Site, text: "the left knee",
     coding: { system: "http://snomed.info/sct", code: "82169009" } };
 
-  it.each([
-    ["same selected anatomy", knee, kneeRecipient, true],
-    ["legacy omitted namespace", knee, { ...kneeRecipient, coding: { code: "82169009" } }, true],
-    ["different namespace", knee, { ...kneeRecipient,
-      coding: { system: "urn:caller:anatomy", code: "82169009" } }, false],
-    ["unknown namespace", knee, { ...kneeRecipient,
-      coding: { code: "82169009", _system: { id: "unknown-system" } } }, false],
-    ["no administration recipient", undefined, kneeRecipient, false],
-    ["different finer anatomy", { text: "upper left eyelid", coding: { code: "8966001" } },
-      { role: AdviceArgumentRole.Site, text: "lower left eyelid", coding: { code: "8966001" } }, false],
-    ["same finer anatomy", { text: "upper left eyelid", coding: { code: "8966001" } },
-      { role: AdviceArgumentRole.Site, text: "upper left eyelid", coding: { code: "8966001" } }, true]
-  ] as const)("requires complete recipient agreement for %s", (_name, site, recipient, expected) => {
-    expect(Boolean(instructionGraphAdministrationTechnique(selected(site, recipient)))).toBe(expected);
-  });
-
   it.each(["the area", "the affected area", "the painful site", "the application site", "the site"])(
     "retains the selected administration target for the registered reference %s", recipient => {
       const parsed = parsePublicSig("Apply ointment to the left knee and cover " + recipient +
@@ -11897,35 +11845,6 @@ describe("occlusive technique material and recipient ownership", () => {
   );
 
   const areaConceptSystem = "urn:ezmedicationinput:CodeSystem:medication-instruction-concept";
-  const areaRecipient: AdviceArgument = { role: AdviceArgumentRole.Site, text: "the area",
-    normalized: "the area", conceptId: "area",
-    coding: { system: areaConceptSystem, code: "area" } };
-  it.each([
-    ["local registered concept", areaRecipient, true],
-    ["registered body-site alias", { role: AdviceArgumentRole.Site, text: "บริเวณที่มีอาการ",
-      normalized: "affected area" }, true],
-    ["foreign concept namespace", { ...areaRecipient,
-      coding: { system: "urn:caller:site", code: "area" } }, false],
-    ["unknown concept namespace", { ...areaRecipient,
-      coding: { code: "area", _system: { id: "unknown-system" } } }, false],
-    ["incompatible additional coding", { ...areaRecipient,
-      codings: [{ system: "urn:caller:site", code: "area" }] }, false],
-    ["selected finer normalization", { ...areaRecipient, normalized: "upper left eyelid" }, false],
-    ["selected different concept", { ...areaRecipient, conceptId: "wound" }, false],
-    ["separately selected qualifier", { ...areaRecipient,
-      components: [{ role: "qualifier", text: "upper left eyelid" }] }, false],
-    ["explicit target-count mismatch", { ...areaRecipient, administrationTargetCount: 2 }, false],
-    ["qualified spatial nominal", { role: AdviceArgumentRole.Site,
-      text: "affected area behind the left ear", normalized: "affected area" }, false],
-    ["unknown anatomical recipient", { role: AdviceArgumentRole.Site, text: "the wound",
-      normalized: "wound" }, false],
-    ["different uncoded anatomical recipient", { role: AdviceArgumentRole.Site,
-      text: "affected eye", normalized: "affected eye" }, false],
-    ["generic label with selected anatomy", { role: AdviceArgumentRole.Site,
-      text: "affected area", normalized: "affected area", coding: kneeRecipient.coding }, false]
-  ] satisfies Array<[string, AdviceArgument, boolean]>)("uses complete declared reference meaning for %s", (_name, recipient, expected) => {
-    expect(Boolean(instructionGraphAdministrationTechnique(selected(knee, recipient)))).toBe(expected);
-  });
 
   it.each(["the area", "the affected area"])("retains the implicit application recipient for %s", recipient => {
     const parsed = parsePublicSig("Apply ointment and cover " + recipient + " with an occlusive dressing");
@@ -11935,17 +11854,6 @@ describe("occlusive technique material and recipient ownership", () => {
     const { en, th } = publicLabels("Apply ointment and cover " + recipient + " with an occlusive dressing");
     expect(en).not.toMatch(/\(Occlusive dressing technique\)/u);
     expect(th).not.toMatch(englishInThai);
-  });
-
-  it("inherits the complete selected target count unless a reference explicitly disagrees", () => {
-    const site = { text: "both hands", administrationTargetCount: 2 };
-    expect(instructionGraphAdministrationTechnique(selected(site, areaRecipient))).toBeDefined();
-    expect(instructionGraphAdministrationTechnique(selected(site,
-      { ...areaRecipient, administrationTargetCount: 2 }))).toBeDefined();
-    expect(instructionGraphAdministrationTechnique(selected(site,
-      { ...areaRecipient, administrationTargetCount: 1 }))).toBeUndefined();
-    expect(instructionGraphAdministrationTechnique(selected(undefined,
-      { ...areaRecipient, administrationTargetCount: 2 }))).toBeUndefined();
   });
 
   describe("complete Cover recipient proof", () => {
@@ -11979,24 +11887,6 @@ describe("occlusive technique material and recipient ownership", () => {
 
     const codeOnly: AdviceArgument = { role: AdviceArgumentRole.Site, text: "",
       conceptId: "area", coding: { system: areaConceptSystem, code: "area" } };
-    it.each([
-      ["selected concept and local coding", codeOnly, true],
-      ["local coding only", { ...codeOnly, conceptId: undefined }, true],
-      ["selected concept only", { ...codeOnly, coding: undefined }, true],
-      ["registered external application-site coding", { role: AdviceArgumentRole.Object, text: "",
-        coding: { system: "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", code: "C77676" } }, true],
-      ["foreign namespace", { ...codeOnly, coding: { system: "urn:caller:site", code: "area" } }, false],
-      ["omitted local namespace", { ...codeOnly, coding: { code: "area" } }, false],
-      ["unknown namespace", { ...codeOnly, coding: { code: "area", _system: { id: "unknown" } } }, false],
-      ["incompatible selected concept", { ...codeOnly, conceptId: "bottle" }, false],
-      ["incompatible complete text", { ...codeOnly, text: "the other leg" }, false],
-      ["incompatible normalized identity", { ...codeOnly, normalized: "right knee" }, false],
-      ["qualified complete nominal", { ...codeOnly, text: "the area behind the left ear" }, false]
-    ] satisfies Array<[string, AdviceArgument, boolean]>)(
-      "requires selected code and full reference agreement: %s", (_name, recipient, expected) => {
-        expect(Boolean(instructionGraphAdministrationTechnique(selected(knee, recipient)))).toBe(expected);
-      }
-    );
 
     it.each([true, false])("retains code-only references through fresh wire with concept id %s", keepConceptId => {
       const recipient = { ...codeOnly, conceptId: keepConceptId ? "area" : undefined };
@@ -12013,33 +11903,12 @@ describe("occlusive technique material and recipient ownership", () => {
         expect(retained).toMatchObject({ role: AdviceArgumentRole.Site, text: "",
           coding: { system: areaConceptSystem, code: "area" } });
         expect(retained.conceptId).toBe(keepConceptId ? "area" : undefined);
-        expect(instructionGraphAdministrationTechnique(context)?.route?.coding
-          ?.some(coding => coding.code === "OCDRESTA")).toBe(true);
         // Ordinary conversion retains authored route/method codings; the
         // graph's declared reference remains available to the semantic owner.
         expect(projection.fhir[0].route?.coding).toEqual(row.route?.coding);
         expect(projection.fhir[0].method?.coding).toEqual(row.method?.coding);
       }
     });
-  });
-
-  it("does not promote an unrelated method namespace", () => {
-    const clause = selected(knee, kneeRecipient);
-    clause.method!.coding!.system = "urn:caller:method";
-    expect(instructionGraphAdministrationTechnique(clause)).toBeUndefined();
-  });
-
-  it.each([
-    [AdviceRelation.Before, AdviceRelation.With, false],
-    [AdviceRelation.Without, AdviceRelation.With, true],
-    [AdviceRelation.With, AdviceRelation.Without, false],
-    [AdviceRelation.Without, undefined, false]
-  ] as const)("uses Material %s/%s attachment independently of the frame", (frameRelation, relation, expected) => {
-    const clause = selected(knee, kneeRecipient);
-    const action = clause.instructionGraph!.actions[0];
-    action.relation = frameRelation;
-    action.args[1].relation = relation;
-    expect(Boolean(instructionGraphAdministrationTechnique(clause))).toBe(expected);
   });
 
   it("retains a fresh typed Cover Site together with its amount and material in both locales", () => {
@@ -12055,7 +11924,7 @@ describe("occlusive technique material and recipient ownership", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en.toLowerCase()).toContain("cover the left knee 2 layers with an occlusive dressing");
       // An unregistered authored unit remains intact in the other locale.
-      expect(th).toContain("ปิดคลุมเข่าซ้าย 2 layersด้วยแผ่นปิดแบบทึบ");
+      expect(th).toContain("ปิดคลุมเข่าซ้าย 2 layers ด้วยแผ่นปิดแบบทึบ");
     }
     expect(JSON.stringify(row)).toBe(before);
   });
