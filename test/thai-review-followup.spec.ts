@@ -2084,3 +2084,9 @@ describe("English input with a Thai label", () => {
     expect(parseSig(input, { locale: "th" }).longText).toBe(label);
   });
 });
+
+describe("bare prohibitions from English input with a Thai label", () => {
+  it("words every coordinated action in Thai", () => {
+    expect(parseSig("do not crush or chew", { locale: "th" }).longText).toBe("ห้ามบด. ห้ามเคี้ยว.");
+  });
+});

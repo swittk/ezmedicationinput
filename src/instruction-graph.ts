@@ -5865,6 +5865,11 @@ function realizeInstructionGraphInternal(
       options?.preferSourceText || secondarySource || authoredWithholding ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
+      // A bare action with its own Thai verb has nothing to replay when the
+      // Latin-script source only shares the label's requested locale.
+      !(targetLanguage === "th" && !frame.args.length && frame.predicate.i18n?.th &&
+        !graph.relations?.some(relation => relation.toActionIndex === actionIndex) &&
+        inferMedicationLocale(frame.sourceText, "en") === "en") &&
       (targetLanguage === sourceLanguage || actionLocale === sourceLocale || authoredWithholding) && sourceCoversAction(frame, sourceLocale)
       ? trimSemanticText(frame.sourceText)
       : undefined;
