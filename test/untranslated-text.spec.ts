@@ -3445,9 +3445,8 @@ describe("FULL6294756902 selected directions and translation coverage", () => {
         const range = importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0].range;
         expect(range).toMatchObject(doseRange);
         const text = formatSig(input, "long", th);
-        if (unit === "milliliters") expect(text).toContain("2 milliliters – 4 mL");
-        else expect(text).toContain("2 ถึง 4 มิลลิลิตร");
-        expect(hasUntranslatedText(input, "th")).toBe(unit === "milliliters");
+        expect(text).toContain("2 ถึง 4 มิลลิลิตร");
+        expect(hasUntranslatedText(input, "th")).toBe(false);
       });
     }
   });
@@ -4414,8 +4413,8 @@ describe("Shared timing and selected wording on independent orders", () => {
     const course = importCanonicalCourse(wire);
     for (const input of [wire, course, fresh(projectCanonicalCourse(course).fhirNext)]) {
       const th = wording(input, "th");
-      expect(th).toContain(unit === "mL" ? "10 มิลลิลิตร" : "10 milliliters");
-      expect(hasUntranslatedText(input, "th")).toBe(unit === "milliliters");
+      expect(th).toContain("10 มิลลิลิตร");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
     }
   });
 

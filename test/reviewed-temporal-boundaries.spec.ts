@@ -1707,10 +1707,11 @@ describe("FULL6282200340 selected clinical wording and eligible phase coverage",
         for (const style of styles) {
           const preview = formatSig(input, style, { ...en, locale: "en-GB" });
           expect(preview.split(label)).toHaveLength(2);
-          expect(formatSig(input, style, th)).toContain("during waking hours");
+          expect(formatSig(input, style, th)).toMatch(/ช่วง(?:เวลา)?(?:ที่)?ตื่น/u);
+          expect(formatSig(input, style, th)).not.toContain("during waking hours");
         }
         expect(q628220.hasUntranslatedText(input, "en-GB")).toBe(false);
-        expect(q628220.hasUntranslatedText(input, "th")).toBe(true);
+        expect(q628220.hasUntranslatedText(input, "th")).toBe(false);
         expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
           "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"
         ]);
@@ -4408,7 +4409,7 @@ describe("Guard wording and authored timing on fresh doses", () => {
       } }] }] };
     const projected = projectCanonicalCourse(course);
     for (const input of [course, fresh(projected.fhir), fresh(projected.fhirNext)]) {
-      expect(fmt(input)).toContain("only if not rash");
+      expect(fmt(input)).toMatch(/only if you do not have a rash/iu);
       expect(importCanonicalCourse(input).stages[0].administrations[0].predicate).toMatchObject({ expected: false });
     }
   });
