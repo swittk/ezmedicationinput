@@ -8384,9 +8384,12 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
       for (const pulse of [50, 80]) {
         const query = { ...timing, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
           evaluateMedicationCondition(condition, { pulse }) };
-        expect(nextDueDoses(input, { ...query, limit: 10 })).toEqual(dates(2, ["08:00", "20:00"]));
+        // Under the guard one of the two slots is held but the source does not say which:
+        // neither is confirmed due, while exactly one dose a day is still supplied.
+        const held = pulse < 60;
+        expect(nextDueDoses(input, { ...query, limit: 10 })).toEqual(held ? [] : dates(2, ["08:00", "20:00"]));
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
-          .toMatchObject({ totalUnits: 4, unit: "tab" });
+          .toMatchObject({ totalUnits: held ? 2 : 4, unit: "tab" });
       }
       const times = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
         .flatMap(action => action.args).filter(argument => argument.role === AdviceArgumentRole.Time);

@@ -253,6 +253,10 @@ describe("selected temporal boundaries and independent clock ownership", () => {
     for (const input of views(parsed))
       expect(nextDueDoses(input, { ...query, limit: 2, evaluateCondition: () => false }).map(time => time.slice(8, 16)))
         .toEqual(["01T08:00", "01T20:00"]);
+    // With dizziness the 8 PM dose may be the chosen skip, so it is not confirmed due.
+    for (const input of views(parsed))
+      expect(nextDueDoses(input, { ...query, limit: 2, evaluateCondition: () => true }).map(time => time.slice(8, 16)))
+        .toEqual(["01T08:00", "02T08:00"]);
   });
 
   it("distinguishes the clock list of a daily interval from an explicit count in both languages", () => {

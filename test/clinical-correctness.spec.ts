@@ -11297,25 +11297,27 @@ describe("withholding weekday phrase completeness", () => {
     { source: en + "hold medication Monday and Wednesday", days: [0, 2], whole: true },
     { source: th + "งดยาในวันจันทร์และวันพุธ", days: [0, 2], whole: true },
     { source: en + "hold medication on Monday and Wednesday", days: [0, 2], whole: true },
-    { source: en + "withhold the bedtime dose on Monday or Wednesday", days: [], whole: false },
-    { source: th + "งดยามื้อก่อนนอนวันจันทร์หรือวันพุธ", days: [], whole: false },
+    { source: en + "withhold the bedtime dose on Monday or Wednesday", days: [], uncertain: [0, 2], supply: 13, whole: false },
+    { source: th + "งดยามื้อก่อนนอนวันจันทร์หรือวันพุธ", days: [], uncertain: [0, 2], supply: 13, whole: false },
     { source: en + "hold your breath on Monday and Wednesday", days: [], whole: false },
     ...["", "at "].flatMap(prefix => ["and", "or"].map(connector => ({
       source: "Take 1 tablet at 08:00 and at 20:00 for 7 days; hold " + prefix + "08:00 " + connector + " 20:00 on Monday",
-      days: connector === "and" ? [0] : [], whole: true, clock: "20:00"
+      days: connector === "and" ? [0] : [], uncertain: connector === "or" ? [0] : [],
+      supply: connector === "or" ? 13 : undefined, whole: true, clock: "20:00"
     })))
-  ])("preserves complete authored calendar and choice scope: $source", ({ source, days: excluded, whole, clock = "22:00" }) => {
+  ])("preserves complete authored calendar and choice scope: $source", ({ source, days: excluded, whole, clock = "22:00", uncertain = [] as number[], supply }: { source: string; days: number[]; whole: boolean; clock?: string; uncertain?: number[]; supply?: number }) => {
     const parsed = parseBatch(source), original = JSON.stringify(parsed);
     const days = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-10"];
-    const expected = days.flatMap((day, index) => (excluded.includes(index) ? whole ? [] : ["08:00"] : ["08:00", clock])
-      .map(time => day + "T" + time + ":00+00:00"));
+    // A dose that might be the held one (unresolved "or") is not confirmed as due.
+    const expected = days.flatMap((day, index) => (excluded.includes(index) || uncertain.includes(index)
+      ? whole ? [] : ["08:00"] : ["08:00", clock]).map(time => day + "T" + time + ":00+00:00"));
     const options = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
       eventClock: { MORN: "08:00", HS: "22:00" } };
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input);
       expect(nextDueDoses(input, { ...options, limit: 20 })).toEqual(expected);
       expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 7, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: expected.length, unit: "tab" });
+        .toMatchObject({ totalUnits: supply ?? expected.length, unit: "tab" });
       expect(importCanonicalCourse(input).instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -11598,27 +11600,27 @@ describe("complete fronted and ranged withholding calendars", () => {
   it.each([
     { source: en + "on Monday and Wednesday, hold the bedtime dose", days: [0, 2], whole: false },
     { source: en + "on Monday and Wednesday, hold medication", days: [0, 2], whole: true },
-    { source: en + "on Monday or Wednesday, hold the bedtime dose", days: [], whole: false },
-    { source: en + "on Monday or Wednesday, hold medication", days: [], whole: true },
+    { source: en + "on Monday or Wednesday, hold the bedtime dose", days: [], uncertain: [0, 2], supply: 13, whole: false },
+    { source: en + "on Monday or Wednesday, hold medication", days: [], uncertain: [0, 2], supply: 12, whole: true },
     { source: th + "วันจันทร์และวันพุธ งดยามื้อก่อนนอน", days: [0, 2], whole: false },
-    { source: th + "วันจันทร์หรือวันพุธ งดยามื้อก่อนนอน", days: [], whole: false },
+    { source: th + "วันจันทร์หรือวันพุธ งดยามื้อก่อนนอน", days: [], uncertain: [0, 2], supply: 13, whole: false },
     { source: en + "hold the bedtime dose on Monday to Wednesday", days: [0, 1, 2], whole: false },
     { source: en + "hold the bedtime dose Monday to Wednesday", days: [0, 1, 2], whole: false },
     { source: en + "do not take the bedtime dose on Monday and Wednesday", days: [0, 2], whole: false },
     { source: "Take 1 tablet at 08:00 and at 20:00 for 7 days; hold at 20:00 on Monday and Wednesday",
       days: [0, 2], whole: false, clock: "20:00" }
-  ])("keeps the complete directive local to its administration target: $source", ({ source, days: excluded, whole, clock = "22:00" }) => {
+  ])("keeps the complete directive local to its administration target: $source", ({ source, days: excluded, whole, clock = "22:00", uncertain = [] as number[], supply }: { source: string; days: number[]; whole: boolean; clock?: string; uncertain?: number[]; supply?: number }) => {
     const parsed = parseBatch(source), original = JSON.stringify(parsed);
     const dates = ["2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-10"];
-    const expected = dates.flatMap((day, index) => (excluded.includes(index) ? whole ? [] : ["08:00"] : ["08:00", clock])
-      .map(time => day + "T" + time + ":00+00:00"));
+    const expected = dates.flatMap((day, index) => (excluded.includes(index) || uncertain.includes(index)
+      ? whole ? [] : ["08:00"] : ["08:00", clock]).map(time => day + "T" + time + ":00+00:00"));
     const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
       eventClock: { MORN: "08:00", HS: "22:00" } };
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input);
       expect(nextDueDoses(input, { ...query, limit: 20 })).toEqual(expected);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: expected.length, unit: "tab" });
+        .toMatchObject({ totalUnits: supply ?? expected.length, unit: "tab" });
       expect(importCanonicalCourse(input).instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
