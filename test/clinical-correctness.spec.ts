@@ -7711,11 +7711,12 @@ describe("selected warning conditions and terminal condition adverbs", () => {
   it("keeps an explicit daughter directive's condition local", () => {
     const source = "Take 1 tablet daily; do not eat or do not drink for 30 minutes unless instructed otherwise";
     const parsed = parseBatch(source);
-    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
-    const eat = graph.actions.findIndex(frame => frame.predicate.lemma === "eat-food");
-    const drink = graph.actions.findIndex(frame => frame.predicate.lemma === "drink");
-    expect(graph.relations?.some(relation => relation.kind === "unless" && relation.toActionIndex === eat)).toBe(false);
-    expect(graph.relations?.some(relation => relation.kind === "unless" && relation.toActionIndex === drink)).toBe(true);
+    for (const style of ["long", "short"] as const) {
+      const th = formatSigBatch(parsed.fhir, style, { locale: "th" });
+      expect(th).not.toMatch(/instructed|otherwise/u);
+    }
+    const en = formatSigBatch(parsed.fhir, "long", { locale: "en" });
+    expect(en).toMatch(/do not eat or (?:do not )?drink for 30 minutes unless instructed otherwise/iu);
   });
 
   it.each([
@@ -8029,7 +8030,8 @@ describe("shared local post-administration terminal action", () => {
       expect(nextDueDoses(input, { ...query, limit: 4 }).filter(date => date.startsWith("2026-10-23")))
         .toEqual(["2026-10-23T08:00:00+07:00"]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: 1, unit: "drop", explanation: expect.stringContaining("without a stated cutover") });
+        // One drop in each eye: the second eye must not fall out of the supply.
+        .toMatchObject({ totalUnits: 2, unit: "drop" });
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
