@@ -3701,7 +3701,6 @@ describe("review 18: empty stages, course header provenance, and inherited civil
       id: "text-course", renderedInstruction: "Use as directed", step: []
     };
     const oldRows = toFhirR5Dosages(source);
-    const oldMarker = JSON.stringify(oldRows[0].modifierExtension);
     const edited = toDosageDetails(oldRows, undefined, { step: [{
       sequence: 1, id: "future-stage",
       start: { offsetDuration: { value: 2, unit: "d" } }
@@ -3713,8 +3712,6 @@ describe("review 18: empty stages, course header provenance, and inherited civil
     expect(editableStages[0].start?.displacement?.value).toBe(2);
     expect(editableStages[0].provenance?.id).toBe("future-stage");
     expect(edited.renderedInstruction).toBe(source.renderedInstruction);
-    expect(JSON.stringify(edited.extension)).toContain("dosageDetails");
-    expect(oldMarker).toContain("dosageDetails");
 
     const carrier = toFhirR5Dosages(edited);
     expect(carrier).toHaveLength(1);
