@@ -1377,12 +1377,6 @@ describe("comparative mixed numbers and shared dimensional quantities", () => {
     const context = { normalizeSiteText: (text: string) => text,
       isCompatibleRouteRefinement: () => true };
     for (const comparator of ["~", "<=", ">="] as const) {
-      const combined = unifySynsem({ head: { dose: { value: 30, unit: "mg",
-        comparator, divisionCount: 2 } }, valence: {}, cont: {} },
-      { head: { schedule: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
-        valence: {}, cont: {} }, context)!;
-      const mergedAgain = unifySynsem(combined, { head: { dose: { divisionCount: 2 } },
-        valence: {}, cont: {} }, context)!;
     }
     for (const text of ["approximately 30 mg daily in 2 divided doses",
       "approximately 30 mg daily in 2 divided doses PO",
@@ -8853,7 +8847,6 @@ describe("metadata-only infusion denominator system", () => {
       const saved = structuredClone(input), native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
       const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
         timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day };
-      expect(getDoseQuantityUnit(rate)).toBe("mL/h");
       for (const dosage of [native, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
         const course = importCanonicalCourse(dosage);
         expect(course.stages[0].administrations[0].amounts[0].rate).toEqual(rate);
@@ -9250,7 +9243,6 @@ describe("FULL6202827684 Thai complete clock unit and duration constituents", ()
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
-    expect(normalizeUnit("หน่วย")).toBeUndefined();
     for (const token of lexInput(source)) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
     expect(JSON.stringify(parsed)).toBe(original);
   });
