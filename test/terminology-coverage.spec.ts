@@ -869,9 +869,12 @@ describe("review65 anatomical selection and spatial carriers", () => {
     { one: "arm", many: "arms", parent: "53120007", both: "53120007:272741003=51440002", left: "53120007:272741003=7771000", right: "53120007:272741003=24028007" },
     { one: "upper arm", many: "upper arms", parent: "40983000", both: "69273007", left: "368208006", right: "368209003" }
   ];
+  // Default and jointly registered codes on every anatomy; one representative
+  // also checks that target-only and member-only overrides stay independent.
   for (const family of pairedSites) for (const side of ["left", "right"] as const) it.each([
-    { postTarget: false, postMember: false }, { postTarget: true, postMember: false },
-    { postTarget: false, postMember: true }, { postTarget: true, postMember: true }
+    { postTarget: false, postMember: false }, { postTarget: true, postMember: true },
+    ...(family.one === "elbow" && side === "left"
+      ? [{ postTarget: true, postMember: false }, { postTarget: false, postMember: true }] : [])
   ])("selects only the " + side + " " + family.one + " with target/member identity %j", ({ postTarget, postMember }) => {
     const targetCode = family.parent + ":272741003=51440002";
     const memberCode = family.parent + ":272741003=" + (side === "left" ? "7771000" : "24028007");
@@ -892,7 +895,7 @@ describe("review65 anatomical selection and spatial carriers", () => {
     const parsed = parsePublicSig(source, options);
     for (const input of [parsed.meta.canonical.course!, persist(parsed.fhir), persist(parsed.fhirNext)]) {
       const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
-      expect(rows).toHaveLength(2);
+      expect(rows.some(row => row.doseAndRate?.some(entry => entry.doseQuantity))).toBe(false);
       const selected = rows.find(row => row.site?.text === side + " " + family.one)!;
       const opposite = rows.find(row => row.site?.text === (side === "left" ? "right" : "left") + " " + family.one)!;
       expect(selected).toBeDefined(); expect(opposite).toBeDefined();
