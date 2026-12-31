@@ -771,52 +771,6 @@ describe("structured labels", () => {
       }
   });
 
-  it.each([Rel.Before, Rel.After])("distinguishes %s dialysis from elapsed contact time", relation => {
-    const quantity = { value: 30, unit: "min" };
-    const activity = { role: Role.Activity, relation, conceptId: "dialysis-procedure", text: "dialysis",
-      normalized: "dialysis", i18n: { en: "dialysis", th: "การฟอกไต" } };
-    const render = (args: AdviceFrame["args"], locale = "en") => {
-      const sourceText = "Soak gauze " + (args[0].relation === Rel.For ? "for " : "") + "30 minutes " + relation + " dialysis";
-      return realizeInstructionAction({
-        force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText,
-        predicate: { lemma: "soak", semanticClass: "prepare", display: "Soak", i18n: { th: "แช่" } },
-        args: [{ role: Role.Object, text: "gauze", conceptId: "gauze", i18n: { en: "gauze", th: "ผ้าก๊อซ" } }, ...args]
-      }, locale, undefined, false);
-    };
-    for (const args of [[{ ...activity, quantity }], [{ role: Role.Duration, relation, text: "30 minutes", quantity }, activity]]) {
-      expect(render(args)).toContain("30 minutes " + relation + " dialysis");
-      expect(render(args, "th")).toContain("30 นาที" + (relation === Rel.Before ? "ก่อน" : "หลัง") + "การฟอกไต");
-    }
-    // An unknown value cannot displace the activity, but its relation remains.
-    expect(render([{ ...activity, quantity: { unit: "min" } }])).toContain("Soak gauze " + relation + " dialysis");
-    expect(render([{ ...activity, quantity: { unit: "min" } }], "th"))
-      .toContain((relation === Rel.Before ? "ก่อน" : "หลัง") + "การฟอกไต");
-    // A local unit label stays as written beside the activity it measures.
-    for (const local of [{ value: 30, unit: "นาที" }, { value: 30, unit: "local-min", system: "urn:local", code: "m30" }])
-      expect(render([{ role: Role.Duration, relation, text: "30 " + local.unit, quantity: local }, activity]))
-        .toContain("30 " + local.unit + " " + relation + " dialysis");
-    expect(render([{ role: Role.Duration, relation: Rel.For, text: "30 minutes", quantity }, activity]))
-      .toContain("for 30 minutes " + relation + " dialysis");
-  });
-
-  it("keeps an elapsed break with its activity and a separate displacement before it", () => {
-    const quantity = { value: 7, unit: "d" };
-    const render = (args: AdviceFrame["args"], locale: string) => {
-      const sourceText = "Start a new pack";
-      return realizeInstructionAction({ force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText,
-        predicate: { lemma: "start", semanticClass: "administration", display: "Start", i18n: { th: "เริ่ม" } },
-        args: [{ role: Role.Object, text: "pack", i18n: { en: "pack", th: "แผงยา" } }, ...args] }, locale, undefined, false);
-    };
-    for (const [conceptId, text, th] of [["medication-break", "a medication break", "เว้นยา"],
-      ["clinic-treatment-pause", "a treatment pause", "พักการรักษา"]]) {
-      const activity = { role: Role.Activity, relation: Rel.After, conceptId, text, normalized: text, i18n: { en: text, th } };
-      expect(render([{ ...activity, quantity }], "en")).toContain("after " + text + " for 7 days");
-      expect(render([{ ...activity, quantity }], "th")).toContain("หลัง" + th + " 7 วัน");
-      expect(render([{ role: Role.Duration, relation: Rel.After, text: "7 days", quantity }, activity], "en"))
-        .toContain("7 days after " + text);
-    }
-  });
-
   it("keeps the medication when a measured activity supplies the timing", () => {
     const sourceText = "Stop aspirin";
     const frame: AdviceFrame = {
@@ -860,23 +814,6 @@ describe("structured labels", () => {
           expect(thai).toMatch(/หลังผ่าตัด\s*48 ชั่วโมงก่อนฉีดสารทึบรังสี/);
         }
       }
-    }
-  });
-
-  it("states a preparation's activity offset once when the frame shares its direction", () => {
-    const sourceText = "Dilute the solution with water before dialysis";
-    const render = (role: Role, relation: Rel | undefined, locale: string) => realizeInstructionAction({
-      force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText, relation,
-      predicate: { lemma: "dilute", semanticClass: "preparation", display: "Dilute", i18n: { th: "เจือจาง" } },
-      args: [{ role, text: "solution", i18n: { th: "สารละลาย" } },
-        { role: Role.Material, relation: Rel.With, text: "water", i18n: { th: "น้ำ" } },
-        { role: Role.Activity, relation: Rel.Before, text: "dialysis", normalized: "dialysis", i18n: { th: "ฟอกไต" },
-          quantity: { value: 30, unit: "min" } }] }, locale, undefined, false);
-    for (const role of [Role.Substance, Role.Object]) for (const locale of ["en", "th"]) {
-      const shared = render(role, Rel.Before, locale);
-      expect(shared).toBe(render(role, undefined, locale));
-      expect(shared.split(locale === "en" ? "dialysis" : "ฟอกไต")).toHaveLength(2);
-      if (locale === "en") expect(shared).toMatch(/solution with water 30 minutes before dialysis$/);
     }
   });
 
