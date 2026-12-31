@@ -2676,7 +2676,6 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
       const before = structuredClone(instructionActionMap);
       expect(instructionActionMap).toStrictEqual(before);
     }
-    const embedded = lex628220("patient กิน 1 tablet", { locale: "th" });
   });
 
   it("keeps qualified inline wording with persistence on the selected finding", () => {
@@ -3223,7 +3222,6 @@ describe("FULL6293349824 registered wording and timing evidence", () => {
           expect(input).toStrictEqual(before);
         }
       }
-      const other = lex628220("label hours-local/20 hours-local", { locale: "th" });
     } finally { api.registerMedicationLexerLocalePack(previous); }
   });
 
