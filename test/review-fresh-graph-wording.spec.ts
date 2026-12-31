@@ -27,6 +27,17 @@ const doseRow = (graph?: CanonicalInstructionGraph): FhirDosage => ({
 });
 /** Thai needs a visible boundary next to digits and Latin letters. */
 const gluedThai = /[\u0E00-\u0E7F][0-9A-Za-z]|[0-9A-Za-z][\u0E00-\u0E7F]/u;
+/** "Call the clinic if low blood pressure (SBP < 90 mmHg)": one sentence with one label and one threshold. */
+function expectLabelledThreshold(en: string, th: string) {
+  for (const once of [/call the clinic/giu, /\bif\b/giu, /low blood pressure/giu, /(?<!\d)90 mmHg\b/gu, /(?<!\d)90(?!\d)/gu])
+    expect(en.match(once)).toHaveLength(1);
+  for (const once of [/โทร\S*\s*คลินิก/gu, /ถ้า/gu, /ความดันโลหิตต่ำ/gu, /(?<!\d)90 mmHg\b/gu, /(?<!\d)90(?!\d)/gu])
+    expect(th.match(once)).toHaveLength(1);
+  expect(en).toMatch(/if [^.]*(?:<|below)\s*90/iu);
+  expect(th).toMatch(/ถ้า[^.]*(?:<|ต่ำกว่า|น้อยกว่า)\s*90/u);
+  expect(th).not.toMatch(/\b(?:if|low|below|blood|pressure)\b/iu);
+  expect(th).not.toMatch(gluedThai);
+}
 function independentViews(input: FhirDosage[] | FhirR6DosageInstruction) {
   const native = importCanonicalCourse(input);
   const projected = projectCanonicalCourse(native);
@@ -7843,19 +7854,24 @@ describe("FULL6250313744 fresh graph semantics and complete wording", () => {
           expect(th.match(/15\s*นาที/gu)).toHaveLength(1);
           expect(th.split(fixture.expectedTh!)).toHaveLength(2);
         } else if (fixture.case === "measurement") {
-          const condition = graph.relations![0].condition!;
-          expect("operator" in condition).toBe(false);
-          if ("operator" in condition) throw new Error("Expected this fixture's complete leaf condition");
-          expect(condition.measurement).toMatchObject(fixture.expectedMeasurement!);
-          expect(condition.i18n).toStrictEqual(fixture.expectedLabel);
-          expect(condition.sourceExtensions).toContainEqual({ url: "urn:clinic:review625031-note", valueString: "retain the complete fresh selected source" });
-          // This non-negated relation retains its complete authored English wording.
-          expect(en).toContain("Call the clinic if low blood pressure.");
-          expect(th).toContain(fixture.expectedLabel!.th);
-          expect(th).toContain("SBP < 90 " + fixture.expectedMeasurement!.unit);
-          if (fixture.completeMeasurement) expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
-          else expect(th).toContain(fixture.expectedMeasurement!.text);
-          if (fixture.unknownUnit) expect(review625031.hasUntranslatedText(input, "th")).toBe(true);
+          const { fhir, fhirNext } = review625031.projectCanonicalCourse(course);
+          for (const row of [fhir[0], fhirNext.step![0].component![0]])
+            expect(row.extension).toEqual([review625031.buildInstructionGraphExtension(review625031Fresh(fixture.graph!))]);
+          // One call, one condition, one threshold in one sentence; no unit is guessed or converted.
+          const threshold = new RegExp("(?<!\\d)90 " + fixture.expectedMeasurement!.unit + "\\b", "gu");
+          for (const once of [/call the clinic/giu, /\bif\b/giu, /(?<!\d)90(?!\d)/gu, threshold])
+            expect(en.match(once)).toHaveLength(1);
+          for (const once of [/โทร\S*\s*คลินิก/gu, /ถ้า/gu, /(?<!\d)90(?!\d)/gu, threshold])
+            expect(th.match(once)).toHaveLength(1);
+          expect(en).toMatch(/if [^.]*(?:<|below)\s*90/iu);
+          expect(th).toMatch(/ถ้า[^.]*(?:<|ต่ำกว่า|น้อยกว่า)\s*90/u);
+          if (!fixture.completeMeasurement) {
+            expect(en.match(/low blood pressure/giu)).toHaveLength(1);
+            expect(th.match(/ความดันโลหิตต่ำ/gu)).toHaveLength(1);
+          }
+          expect(th).not.toMatch(/\b(?:if|low|below|blood|pressure)\b/iu);
+          expect(th).not.toMatch(gluedThai);
+          expect(review625031.hasUntranslatedText(input, "th")).toBe(!!fixture.unknownUnit);
         } else if (fixture.case === "aspect") {
           const condition = graph.relations![0].condition!;
           expect("operator" in condition).toBe(false);
@@ -8153,43 +8169,14 @@ const review625031OmittedMeasurementText = {
 describe("FULL6250313744 fresh optional measurement wording", () => {
   it("I05 retains the typed threshold when fresh measurement wire text is omitted", () => {
     const fixture = review625031OmittedMeasurementText, savedFixture = structuredClone(fixture);
-    const retainedMeasurement = {
-  "url": "measurement",
-  "extension": [
-    {
-      "url": "name",
-      "valueString": "sbp"
-    },
-    {
-      "url": "operation",
-      "valueCode": "lt"
-    },
-    {
-      "url": "value",
-      "valueDecimal": 90
-    },
-    {
-      "url": "unit",
-      "valueString": "mmHg"
-    }
-  ]
-};
     for (const [formIndex, input] of review625031Views(fixture).entries()) {
       const before = structuredClone(input), course = review625031.importCanonicalCourse(input);
-      const beforeCourse = structuredClone(course), member = course.stages[0].administrations[0];
-      const condition = member.syntax!.instructionGraph!.relations![0].condition!;
-      expect("operator" in condition).toBe(false);
-      if ("operator" in condition) throw new Error("Expected the fresh selected measurement leaf");
-      expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
-      expect(condition.i18n).toStrictEqual(fixture.expectedLabel);
-      expect(condition.sourceExtensions).toContainEqual(retainedMeasurement);
+      const beforeCourse = structuredClone(course), { fhir, fhirNext } = review625031.projectCanonicalCourse(course);
+      // The missing threshold text is not made up on export; the comparison and annotations are kept.
+      for (const row of [fhir[0], fhirNext.step![0].component![0]]) expect(row.extension).toEqual(fixture.r5.extension);
       const en = review625031.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = review625031.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("Call the clinic if low blood pressure.");
-      expect(th).toContain("ความดันโลหิตต่ำ");
-      expect(th).toContain("SBP < 90 mmHg");
-      expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
-      expect(th).not.toContain("low blood pressure");
+      expectLabelledThreshold(en, th);
       expect(review625031.hasUntranslatedText(input, "th")).toBe(false);
       const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
       const savedOptions = structuredClone(options);
@@ -8456,20 +8443,11 @@ describe("FULL6250313744 fresh optional measurement wording", () => {
     const fixture = review625031ExplicitMeasurementText, savedFixture = structuredClone(fixture);
     for (const [formIndex, input] of review625031Views(fixture).entries()) {
       const before = structuredClone(input), course = review625031.importCanonicalCourse(input);
-      const beforeCourse = structuredClone(course), member = course.stages[0].administrations[0];
-      const condition = member.syntax!.instructionGraph!.relations![0].condition!;
-      expect("operator" in condition).toBe(false);
-      if ("operator" in condition) throw new Error("Expected the fresh selected measurement leaf");
-      expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
-      expect(condition.i18n).toStrictEqual(fixture.expectedLabel);
-      expect(condition.sourceExtensions?.filter(field => field.url === "measurement") ?? []).toStrictEqual([]);
+      const beforeCourse = structuredClone(course), { fhir, fhirNext } = review625031.projectCanonicalCourse(course);
+      for (const row of [fhir[0], fhirNext.step![0].component![0]]) expect(row.extension).toEqual(fixture.r5.extension);
       const en = review625031.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = review625031.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("Call the clinic if low blood pressure.");
-      expect(th).toContain("ความดันโลหิตต่ำ");
-      expect(th).toContain("SBP < 90 mmHg");
-      expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
-      expect(th).not.toContain("low blood pressure");
+      expectLabelledThreshold(en, th);
       expect(review625031.hasUntranslatedText(input, "th")).toBe(false);
       const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
       const savedOptions = structuredClone(options);
