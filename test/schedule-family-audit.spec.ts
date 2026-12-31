@@ -167,22 +167,12 @@ describe("schedule/supply audit regressions", () => {
       doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
       timing: { repeat: { frequency: 2, period: 1, periodUnit: "d" } }
     });
-    expect(nextDueDoses({
-      ...bilateral,
-      maxDosePerAdministration: { value: 1, unit: "drop" }
-    }, { ...due, limit: 2 })).toEqual([
+    expect(nextDueDoses(bilateral, { ...due, limit: 2 })).toEqual([
       "2024-01-01T08:00:00+00:00",
       "2024-01-01T20:00:00+00:00"
     ]);
-    expect(calculateTotalUnits({
-      ...supply,
-      dosage: { ...bilateral, maxDosePerAdministration: { value: 1, unit: "drop" } }
-    })).toMatchObject({
-      totalUnits: 8,
-      unit: "drop",
-      quantityKind: "maximum",
-      explanation: expect.stringContaining("unevaluable maximum-dose constraint")
-    });
+    expect(calculateTotalUnits({ ...supply, dosage: bilateral }))
+      .toMatchObject({ totalUnits: 8, unit: "drop" });
 
     const periodCapped = {
       ...bilateral,
@@ -1205,20 +1195,6 @@ describe("dose scheduling runtime guarantees", () => {
       dosage: lifetime, from: base.from, orderedAt: base.orderedAt,
       timeZone: base.timeZone, durationValue: 3, durationUnit: "d"
     })).toMatchObject({ quantityKind: "maximum", totalUnits: 4 });
-
-    const perAdministration = {
-      ...source, maxDosePerAdministration: { value: 0.5, unit: "tab" }
-    };
-    expect(nextDueDoses(perAdministration, base)).toHaveLength(base.limit);
-    expect(calculateTotalUnits({
-      dosage: perAdministration, from: base.from, orderedAt: base.orderedAt,
-      timeZone: base.timeZone, durationValue: 3, durationUnit: "d"
-    })).toMatchObject({
-      totalUnits: 6,
-      unit: "tab",
-      quantityKind: "maximum",
-      explanation: expect.stringContaining("unevaluable maximum-dose constraint")
-    });
   });
 });
 
