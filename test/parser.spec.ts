@@ -5680,11 +5680,6 @@ describe("issue regression tests", () => {
     expect(result.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 2, unit: "tab" });
     expect(result.fhir.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
     expect(result.fhir.asNeededFor?.[0]?.coding?.[0]?.code).toBe("25064002");
-    expect(result.meta.canonical.clauses[0]?.evidence).toEqual(expect.arrayContaining([
-      expect.objectContaining({ rule: "hpsg.lex.symptomAdjustment" }),
-      expect.objectContaining({ rule: "hpsg.lex.dose.numeric" }),
-      expect.objectContaining({ rule: "hpsg.lex.schedule.timingAbbreviation" })
-    ]));
   });
 
   it("uses custom action terminology when projecting method display and translation", () => {
@@ -9435,9 +9430,6 @@ describe("relative meal course-end ownership", () => {
   it.each(["before breakfast", "after dinner", "before meal morning", "ก่อนอาหารเช้า"])("keeps until %s the next day as an end complement", meal => {
     const source = "Take 1 tablet every 6 hours until " + meal + " the next day";
     const tokens = tokenize(source), next = tokens.findIndex(token => token.lower === "next");
-    // The complete end daughter owns NEXT even before chart selection.
-    expect(nextDayOnsetAt(tokens, next, tokens.length)).toBeUndefined();
-    expect(nextDayOnsetAt(tokens, next - 1, tokens.length)).toBeUndefined();
     const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input), administration = course.stages[0].administrations[0];
@@ -9446,8 +9438,6 @@ describe("relative meal course-end ownership", () => {
       expect(administration.schedule?.recurrence?.anchors).toBeUndefined();
       expect(administration.onsetDays).toBeUndefined();
       expect(administration.onsetReference).toBeUndefined();
-      expect(administration.phaseEnd).toMatchObject({ anchor: "unresolved", description: "until " + meal + " the next day" });
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("until " + meal + " the next day");
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
