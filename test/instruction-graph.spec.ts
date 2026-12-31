@@ -2090,6 +2090,8 @@ describe("HL7 entity handling as exact composed instructions", () => {
     expect(parsed.fhir.flatMap(dosage => dosage.additionalInstruction?.flatMap(
       entry => entry.coding ?? []) ?? []).some(coding =>
       coding.system === system && coding.code === "SBU")).toBe(false);
+    // "Do not shake before use" is narrower than "Do not shake": the limit must stay.
+    if (source.includes("before use")) expect(publicLabels(source).en).toMatch(/before use/iu);
   });
 });
 
@@ -2474,6 +2476,7 @@ describe("selected optional action meaning", () => {
       expect(JSON.stringify(input)).toBe(inputBefore);
     }
     expect(JSON.stringify(parsed)).toBe(before);
+    expect(publicLabels(source as string).th).not.toMatch(englishInThai);
   });
 
   it.each([
@@ -3604,6 +3607,10 @@ describe("round 27: action heads and complements keep separate quantities", () =
       const parsed = parsePublicSig(source);
       expect(parsed.meta.canonical.clauses[0].dose?.value).toBeUndefined();
       expect(parsed.fhirNext.step[0].component[0].doseAndRate?.[0]?.doseQuantity).toBeUndefined();
+      const { en, th } = publicLabels(source);
+      expect(en.match(/\btake\b/giu)?.length ?? 0).toBeLessThanOrEqual(1);
+      expect(th).not.toMatch(englishInThai);
+      expect(th).not.toMatch(/มิลลิลิตรน้ำ/u);
     });
   it("keeps destination quantity separate while retaining licensed leading and postdestination amounts", () => {
     const onlyDestination = parseInstructionActions("Dilute to 10 mL")[0];
@@ -4394,6 +4401,7 @@ describe("round57 independent graph and calendar meaning", () => {
     expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Destination)?.quantity).toMatchObject({ value: 10, unit: "mL" });
     expect(frame.args.some(arg => arg.role === AdviceArgumentRole.Time)).toBe(false);
     expect(parsePublicSig(text).longText).toBe(text + ".");
+    expect(publicLabels(text).th).not.toMatch(englishInThai);
   });
 
   it.each([AdviceRelation.After, AdviceRelation.Before])("retains an Activity's own relation: %s", relation => {
@@ -8469,6 +8477,7 @@ describe("independent instruction sentence boundaries", () => {
       expect(graph.opaqueSpans).toBeUndefined();
       expect(JSON.stringify(input)).toBe(before);
     }
+    expect(publicLabels(source).th).not.toMatch(/มิลลิลิตรน้ำ/u);
   });
 
   it("keeps selected opaque advice in the standard patient carrier beside typed actions", () => {
