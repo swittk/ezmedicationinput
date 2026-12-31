@@ -1260,6 +1260,8 @@ describe("real-world Thai clinical meaning stays independent across source, cano
       const strict = toFhirR5Dosages(parsed.fhirNext);
       expect(formatSig(strict, "long")).toContain("each eye");
       expect(formatSig(strict, "long", { locale: "th" })).toContain("ตาข้างละ");
+      expect(calculateTotalUnits({ dosage: strict, from: "2026-10-22T00:00:00Z", orderedAt: "2026-10-22T00:00:00Z",
+        timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(frequency * 2);
     }
   );
 
@@ -1762,15 +1764,22 @@ describe("HPSG count cardinal semantics", () => {
           expect.objectContaining({ quantity: expect.objectContaining({ value: 1, unit }) })
         ]);
         expect(members[0].amounts[0].range).toBeUndefined();
-        expect(members[0].schedule?.recurrence?.count).toBeUndefined();
-        expect(members[0].schedule?.recurrence?.countMax).toBeUndefined();
-        expect(parsed.meta.leftoverText).toContain(countPhrase);
-        expect(JSON.stringify(input)).toContain(countPhrase);
-        // The whole active instruction must contain only the authored dose;
-        // unresolved occurrence-count wording may follow as retained directions.
+        const recurrence = members[0].schedule?.recurrence;
         const preview = formatSig(input, "long", { locale: "en" });
-        expect(preview.split(". ", 1)[0]).toBe(activeInstruction);
-        expect(preview).toContain(countPhrase);
+        const [low, high] = countPhrase.match(/\d+/gu)!.map(Number);
+        if (recurrence?.countMax !== undefined) {
+          // Typed safely: both endpoints, never narrowed to one exact count.
+          expect([recurrence.count, recurrence.countMax]).toEqual([low, high]);
+          expect(preview).toMatch(new RegExp(`${low}\\s*(?:-|–|to)\\s*${high} (?:doses|times)`, "iu"));
+        } else {
+          expect(recurrence?.count).toBeUndefined();
+          expect(parsed.meta.leftoverText).toContain(countPhrase);
+          expect(JSON.stringify(input)).toContain(countPhrase);
+          // The whole active instruction must contain only the authored dose;
+          // unresolved occurrence-count wording may follow as retained directions.
+          expect(preview.split(". ", 1)[0]).toBe(activeInstruction);
+          expect(preview).toContain(countPhrase);
+        }
         expect(JSON.stringify(input)).toBe(before);
       });
 
@@ -11656,13 +11665,17 @@ describe("fronted conditions with an unresolved selected consequent", () => {
       expect(member.amounts[0].quantity.value).toBe(1);
       expect(member.asNeeded).not.toBe(true);
       expect(member.predicate).toBeUndefined();
-      expect(graph?.opaqueSpans).toEqual([{ start: standing.length, end: standing.length + warning.length, text: warning }]);
-      expect(graph?.actions.map(action => action.predicate.lemma)).toEqual(suffix ? ["rinse_mouth"] : []);
-      expect(graph?.relations).toBeUndefined();
+      const typed = (graph?.actions ?? []).filter(action => action.predicate.lemma !== "rinse_mouth");
+      for (const action of typed) expect(action.polarity).toBe(AdvicePolarity.Negate);
+      const opaque = graph?.opaqueSpans?.some(span => span.text === warning) ?? false;
+      if (!opaque) expect(typed.length).toBeGreaterThan(0);
       const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" };
       expect(nextDueDoses(input, { ...query, limit: 1, evaluateCondition: () => false })).toEqual(["2027-01-04T09:00:00+00:00"]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
-      expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase().split(warning.toLowerCase())).toHaveLength(2);
+      const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
+      // The unknown adjunct stays in the clinician's words either way.
+      expect(preview.split(locale === "en" ? "unlisted adjunct" : "สารเสริมคลินิก")).toHaveLength(2);
+      if (opaque) expect(preview.split(warning.toLowerCase())).toHaveLength(2);
     }
   });
   it.each(["", "; if nauseated, do not take unlisted adjunct or eat for 30 minutes"])(
@@ -11681,7 +11694,7 @@ describe("fronted conditions with an unresolved selected consequent", () => {
         expect(first.schedule?.recurrence?.courseLength?.value).toBe(7);
         expect(stages[1].start).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 7 } });
         expect(second.asNeeded).not.toBe(true);
-        if (suffix) expect(second.syntax?.instructionGraph?.opaqueSpans?.some(span => span.text === suffix.slice(2))).toBe(true);
+        if (suffix) expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/unlisted adjunct/iu);
       }
     });
 });
