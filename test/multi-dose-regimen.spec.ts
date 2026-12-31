@@ -17,7 +17,7 @@ import {
   toFhirR5Dosages,
   parseSig as parseProductionSig
 } from "../src/index";
-import { parseSig, parseSigAsync } from "./helpers/r5-parser";
+import { parseSig, parseSigAsync, parseSoleSig } from "./helpers/r5-parser";
 import { corpus as obgynOriginalCorpus } from "./obgyn-original-corpus.fixture";
 import { AdviceArgumentRole, AdviceForce, FhirDosage } from "../src/types";
 import { DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, getDosageCalendarDayCondition, setDosageCondition } from "../src/dosage-course";
@@ -1492,7 +1492,7 @@ describe("weekday-set complement anaphora", () => {
   });
 
   it("does not invent a weekday set without a weekday antecedent", () => {
-    const parsed = parseSig("Take 0.5 tablet on the other days.");
+    const parsed = parseSoleSig("Take 0.5 tablet on the other days.");
     expect(repeat(parsed, 0)?.dayOfWeek).toBeUndefined();
     expect(parsed.longText.toLowerCase()).toContain("other days");
     expect(parsed.fhir.site).toBeUndefined();
@@ -1563,7 +1563,7 @@ describe("course durations remain outside administration adjunct arguments", () 
   });
 
   it("keeps a separate washing duration procedural rather than truncating the medication course", () => {
-    const p = parseSig("Take 1 tablet daily for 14 days; wash hands for 1 minute.");
+    const p = parseSoleSig("Take 1 tablet daily for 14 days; wash hands for 1 minute.");
     expect(p.items).toHaveLength(1);
     expect(p.fhir.timing?.repeat?.boundsDuration).toMatchObject({ value: 14, code: "d" });
     expect(p.longText.toLowerCase()).toContain("minute");
@@ -1633,7 +1633,7 @@ describe("complementary registered activity-day predicates", () => {
     "รับประทาน 1 เม็ดเวลา 08:00 ในวันที่ไม่ฟอกไต",
     "รับประทาน 1 เม็ดเวลา 08:00 เฉพาะวันไม่ฟอกไต"
   ])("retains negated membership rather than an unconditional daily dose: %s", source => {
-    const p = parseSig(source);
+    const p = parseSoleSig(source);
     const condition = getDosageCondition(p.fhir);
     expect(condition?.kind).toBe("not");
     const base = { orderedAt: "2026-11-02T00:00:00+07:00", from: "2026-11-02T00:00:00+07:00", timeZone: "Asia/Bangkok", limit: 1 };
@@ -1663,12 +1663,12 @@ describe("complementary registered activity-day predicates", () => {
     });
   });
   it("leaves a separate negative activity-day counseling instruction scoped to that instruction", () => {
-    const p = parseSig("Take 1 tablet daily. Do not exercise on non-dialysis days.");
+    const p = parseSoleSig("Take 1 tablet daily. Do not exercise on non-dialysis days.");
     expect(getDosageCondition(p.fhir)).toBeUndefined();
     expect(p.longText.toLowerCase()).toContain("non-dialysis days");
   });
   it("composes exclusion with a negative day domain without losing either operator", () => {
-    const p = parseSig("Take 1 tablet at 08:00 except on non-dialysis days.");
+    const p = parseSoleSig("Take 1 tablet at 08:00 except on non-dialysis days.");
     expect(getDosageCondition(p.fhir)).toMatchObject({ kind: "text", text: "dialysis days" });
   });
 });
@@ -1738,7 +1738,7 @@ describe("scheduled courses followed by independently dosed PRN use", () => {
   });
 
   it("retains a single PRN course when no new administration is stated", () => {
-    const p = parseSig("Take 1 tablet daily for 7 days as needed.");
+    const p = parseSoleSig("Take 1 tablet daily for 7 days as needed.");
     expect(p.items).toHaveLength(1);
     expect(p.fhir.asNeeded).toBe(true);
   });
@@ -1797,7 +1797,7 @@ describe("maximum occurrence count adverbs retain PRN semantics", () => {
     ["no more than thrice daily", 3, "d"], ["maximum twice weekly", 2, "wk"],
     ["up to 2 times daily", 2, "d"], ["maximum 3 times weekly", 3, "wk"]
   ])("composes %s as a cap, not a scheduled cadence or opaque advice", (phrase, max, unit) => {
-    const p = parseSig(`Take 1 tablet as needed ${phrase}.`);
+    const p = parseSoleSig(`Take 1 tablet as needed ${phrase}.`);
     expect(p.fhir.asNeeded).toBe(true);
     expect(p.meta.canonical.clauses[0].schedule?.occurrenceCap)
       .toEqual({ max, period: 1, periodUnit: unit });
@@ -1811,7 +1811,7 @@ describe("maximum occurrence count adverbs retain PRN semantics", () => {
   });
 
   it("does not reinterpret an unqualified twice-daily cadence as a maximum", () => {
-    const p = parseSig("Take 1 tablet twice daily.");
+    const p = parseSoleSig("Take 1 tablet twice daily.");
     expect(p.fhir.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
     expect(p.meta.canonical.clauses[0].schedule?.occurrenceCap).toBeUndefined();
     expect(p.fhir.asNeeded).not.toBe(true);
@@ -1833,7 +1833,7 @@ describe("calendar-day predicate type survives condition projection", () => {
     "Take 1 tablet at 08:00 except on dialysis days.",
     "รับประทาน 1 เม็ดเวลา 08:00 เฉพาะวันฟอกไต"
   ])("retains a typed day-domain witness, not a guessed interpretation of its text: %s", source => {
-    const p = parseSig(source);
+    const p = parseSoleSig(source);
     expect(p.meta.canonical.clauses[0].clinicalAdjuncts?.calendarDayCondition).toBeDefined();
     for (const row of [p.fhir, ...p.fhirNext.step.flatMap(step => step.component), ...toFhirR5Dosages(p.fhirNext)]) {
       expect(row.modifierExtension?.some(extension => extension.extension?.some(part => part.url === "calendarDayPredicate"))).toBe(true);
@@ -1844,7 +1844,7 @@ describe("calendar-day predicate type survives condition projection", () => {
 
 describe("calendar-day typing does not outlive an edited condition", () => {
   it("reads the same source-certified predicate in all representations", () => {
-    const p = parseSig("Take 1 tablet at 08:00 on dialysis days.");
+    const p = parseSoleSig("Take 1 tablet at 08:00 on dialysis days.");
     const expected = getDosageCondition(p.fhir);
     for (const row of [p.fhir, ...p.fhirNext.step[0].component, ...toFhirR5Dosages(p.fhirNext)]) {
       expect(getDosageCalendarDayCondition(row)).toEqual(expected);
@@ -1982,7 +1982,7 @@ describe("independent conditional counseling cannot absorb prescription timing",
   it.each(["avoid driving if drowsy", "ห้ามขับรถหากง่วง", "avoid driving", "do not drive if drowsy"])(
     "preserves the finite PRN course and cap beside %s", counseling => {
       const source = `1 tab PO q4h PRN pain max 4 doses/day x7d; ${counseling}`;
-      const p = parseSig(source);
+      const p = parseSoleSig(source);
       expect(p.fhir.timing?.repeat?.boundsDuration?.value).toBe(7);
       expect(p.meta.canonical.clauses[0]?.schedule?.occurrenceCap).toEqual({ max: 4, period: 1, periodUnit: "d" });
       expect(p.fhir.maxDosePerPeriod).toBeUndefined();
@@ -2119,7 +2119,7 @@ describe("dose-times-frequency whitespace preserves the same clinical regimen", 
   it.each(["1x3", "1 x3", "1x 3", "1 x 3", "1 * 3"])(
     "keeps %s as one tablet three times daily, not three tablets once", shorthand => {
       const source = `${shorthand} po pc x5d`;
-      const parsed = parseSig(source, { context: TABLET_CONTEXT });
+      const parsed = parseSoleSig(source, { context: TABLET_CONTEXT });
       expect(parsed.fhirNext.renderedInstruction).toBe(source);
       expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
       expect(parsed.meta.canonical.clauses[0].schedule).toMatchObject({ frequency: 3, period: 1, periodUnit: "d", duration: 5, durationUnit: "d" });

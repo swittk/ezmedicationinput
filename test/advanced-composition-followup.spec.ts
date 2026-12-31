@@ -5,7 +5,7 @@ import {
   nextDueDoses, toDosageDetails, toFhirR5Dosages,
   parseSig as parseProductionSig
 } from "../src/index";
-import { parseSig } from "./helpers/r5-parser";
+import { parseSig, parseSoleSig } from "./helpers/r5-parser";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import type { BodySiteRestriction } from "../src/types";
 import {
@@ -672,7 +672,7 @@ describe("bilingual clinical argument ownership", () => {
     "กลั้วปาก 10 มล. 1 นาที แล้วบ้วนทิ้ง ห้ามกลืน และงดอาหารน้ำ 30 นาที",
     "กลั้วปาก 10 mL 1 นาที แล้วบ้วนทิ้ง งดอาหารและน้ำ 30 นาที"
   ])("attaches an avoidance interval to its action rather than to the medication course: %s", (input) => {
-    const parsed = parseSig(input);
+    const parsed = parseSoleSig(input);
     const clause = parsed.meta.canonical.clauses[0];
     expect(clause.dose).toMatchObject({ value: 10, unit: "mL" });
     expect(clause.schedule?.duration).toBeUndefined();
@@ -747,7 +747,7 @@ describe("nominal prohibition and recurring procedural adjuncts", () => {
   });
 
   it("continues to distinguish negated verb coordination from nominal coordination", () => {
-    const parsed = parseSig("Avoid eating or drinking for 30 minutes");
+    const parsed = parseSoleSig("Avoid eating or drinking for 30 minutes");
     const actions = parsed.meta.canonical.clauses[0].instructionGraph?.actions;
     expect(actions).toEqual(expect.arrayContaining([
       expect.objectContaining({ polarity: "negate", predicate: expect.objectContaining({ lemma: "eat-food" }) }),
@@ -790,7 +790,7 @@ describe("nominal prohibition and recurring procedural adjuncts", () => {
   });
 
   it("retains an ordinary positive drinking administration", () => {
-    const parsed = parseSig("Drink 10 mL daily");
+    const parsed = parseSoleSig("Drink 10 mL daily");
     expect(parsed.fhir.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 10, unit: "mL" });
     expect(parsed.fhir.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
     expect(parsed.meta.canonical.clauses[0].route?.code).toBe("26643006");
@@ -986,7 +986,7 @@ describe("typed avoidance complements and Thai lexical selection", () => {
   });
 
   it("keeps a repeated administration head with water as advice when there is no product complement", () => {
-    const parsed = parseSig("Take 1 tablet daily; take with water", { locale: "en" });
+    const parsed = parseSoleSig("Take 1 tablet daily; take with water", { locale: "en" });
     expect(parsed.meta.canonical.clauses).toHaveLength(1);
     const clause = parsed.meta.canonical.clauses[0];
     expect(clause.dose).toMatchObject({ value: 1, unit: "tab" });
@@ -1315,13 +1315,13 @@ describe("negated procedural complements of typed WITHOUT relation", () => {
     expect(formatSig(parsed.fhir,"long",{locale:"en"})).toMatch(new RegExp("do not "+negatedAction,"i"));
   });
   it("uses shared typed swallow-whole/negative-chew advice code without a positive-chew code", () => {
-    const p=parseSig("Swallow two tablets whole without chewing");
+    const p=parseSoleSig("Swallow two tablets whole without chewing");
     const codings=p.fhir.additionalInstruction?.flatMap(a=>a.coding?.map(c=>c.code)??[])??[];
     expect(codings).toContain("418693002");
     expect(codings).not.toContain("418991002");
   });
   it("does not fabricate prohibition when an actual positive chewing action starts a new clause", () => {
-    const p=parseSig("Swallow tablets whole; chew one tablet after dinner");
+    const p=parseSoleSig("Swallow tablets whole; chew one tablet after dinner");
     expect(p.meta.canonical.clauses[0].instructionGraph?.actions.find(a=>a.predicate.lemma==="chew")?.polarity).not.toBe("negate");
     const codes=p.fhir.additionalInstruction?.flatMap(a=>a.coding?.map(c=>c.code)??[])??[];
     expect(codes).not.toContain("418693002");
@@ -1440,7 +1440,7 @@ describe("hydration counseling as an auxiliary action rather than a medication d
   });
 
   it("keeps a Thai water prohibition negated and never codes affirmative hydration",()=>{
-    const parsed=parseSig("ห้ามดื่มน้ำ 30 นาที",{locale:"th"});
+    const parsed=parseSoleSig("ห้ามดื่มน้ำ 30 นาที",{locale:"th"});
     expect(parsed.fhir.additionalInstruction?.flatMap(x=>x.coding?.map(y=>y.code)??[]))
       .not.toContain("419303009");
     expect(parsed.meta.canonical.clauses[0].instructionGraph?.actions.some(a=>
@@ -1506,7 +1506,7 @@ describe("reconstitution advice requires affirmative material and temporal entai
     ["Dissolve tablet in water before drinking", "dissolve"],
     ["Mix powder with water before drinking", "mix"]
   ] as const)("codes affirmative water reconstitution before the drinking event: %s", (source, verb) => {
-    const parsed = parseSig(source, { locale: "en" });
+    const parsed = parseSoleSig(source, { locale: "en" });
     const dosage = parsed.fhir;
     const action = parsed.meta.canonical.clauses[0].instructionGraph?.actions.find(a =>
       a.predicate.lemma === verb);
@@ -1543,7 +1543,7 @@ describe("reconstitution advice requires affirmative material and temporal entai
     "Mix powder without water before drinking",
     "Do not dissolve tablet in water before drinking"
   ])("never invents affirmative reconstitution for missing/reversed temporal or material evidence: %s", source => {
-    const parsed = parseSig(source, { locale: "en" });
+    const parsed = parseSoleSig(source, { locale: "en" });
     const strict = toFhirR5Dosages(parsed.fhirNext)[0];
     const imported = fromFhirDosage(strict, { locale: "en" });
     for (const row of [parsed.fhir, strict, imported.fhir]) {
@@ -1556,7 +1556,7 @@ describe("reconstitution advice requires affirmative material and temporal entai
     "Mix powder with water before taking",
     "Dissolve tablet in water before taking"
   ])("codes only genuinely composed positive water-preparation before medication: %s",source=>{
-    const parsed=parseSig(source,{locale:"en"});
+    const parsed=parseSoleSig(source,{locale:"en"});
     expect(codings(source)).toContain(code);
     expect(parsed.meta.canonical.clauses[0].instructionGraph?.actions[0]?.polarity).not.toBe("negate");
     const restored=fromFhirDosage(parsed.fhir,{locale:"en"});
@@ -1881,7 +1881,7 @@ describe("source-ordered course-end counseling", () => {
   });
 
   it("does not turn a calendar course end into unstructured outcome advice", () => {
-    const parsed = parseSig("Take 1 tablet daily until 2026-11-25.");
+    const parsed = parseSoleSig("Take 1 tablet daily until 2026-11-25.");
     expect(parsed.fhir.timing?.repeat?.boundsPeriod?.end).toBe("2026-11-25");
     expect(parsed.fhir.timing?.repeat?.frequency).toBe(1);
     expect(getDosageCondition(parsed.fhir)).toBeUndefined();
@@ -2113,7 +2113,7 @@ describe("preparatory sentence remains part of its medication", () => {
     "Shake well; measure 5 mL with oral syringe. Take 5 mL by mouth twice daily.",
     "เขย่าขวดก่อนใช้. รับประทาน 5 มิลลิลิตร วันละ 2 ครั้ง"
   ])("keeps preparation and the following complete dose in one instruction: %s", input => {
-    const parsed = parseSig(input);
+    const parsed = parseSoleSig(input);
     expect(parsed.items).toHaveLength(1);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 5, unit: "mL" });
     expect(parsed.fhir.route?.coding?.[0]?.code).toBe("26643006");
@@ -2195,12 +2195,12 @@ describe("registered nominal compounds own product-like words", () => {
   });
 
   it("retains actual product-route and alternating-day dosage interpretations", () => {
-    const nasal = parseSig("Use nasal spray 1 puff twice daily");
+    const nasal = parseSoleSig("Use nasal spray 1 puff twice daily");
     expect(nasal.fhir.route?.coding?.[0]?.code).toBe("46713006");
     expect(nasal.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
-    const topical = parseSig("Apply cream to scalp twice daily");
+    const topical = parseSoleSig("Apply cream to scalp twice daily");
     expect(topical.fhir.route?.coding?.[0]?.code).toBe("6064005");
-    const everyOther = parseSig("Take 1 tablet every other day");
+    const everyOther = parseSoleSig("Take 1 tablet every other day");
     expect(everyOther.fhir.timing?.repeat).toMatchObject({ period: 2, periodUnit: "d" });
   });
 });
@@ -2211,7 +2211,7 @@ describe("independent release oracles for newly observed realistic clinical erro
     "Take 1 tablet if BG above 180; otherwise skip",
     "Take 1 tablet if BG above 180, otherwise skip"
   ])("does not reverse the condition for a positive dose with a negative ELSE: %s", (source) => {
-    const parsed = parseSig(source);
+    const parsed = parseSoleSig(source);
     expect(parsed.items).toHaveLength(1);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
     expect(getDosageCondition(parsed.fhir)).toMatchObject({
@@ -2239,7 +2239,7 @@ describe("independent release oracles for newly observed realistic clinical erro
     "Take one and a half tablets every morning",
     "Take 1 and a half tablets every morning"
   ])("keeps additive fractional dose rather than interpreting only the half: %s", source => {
-    const parsed = parseSig(source);
+    const parsed = parseSoleSig(source);
     expect(parsed.items).toHaveLength(1);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity)
       .toMatchObject({ value: 1.5, unit: "tab" });
@@ -2298,7 +2298,7 @@ describe("independent release oracles for newly observed realistic clinical erro
   });
 
   it("does not erase an explicit Sunday exclusion and four-week course", () => {
-    const parsed = parseSig("Take 1 tablet every day except Sunday for 4 weeks");
+    const parsed = parseSoleSig("Take 1 tablet every day except Sunday for 4 weeks");
     const row = parsed.fhir;
     expect(row.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
     expect(row.timing?.repeat?.boundsDuration?.value).toBe(4);
@@ -2395,7 +2395,7 @@ describe("independent release oracles for newly observed realistic clinical erro
     "Take 1 tablet only if SBP below 90 or above 180",
     "Take 1 tablet only if glucose <70 or >180"
   ])("inherits the same measurement head across OR's headless comparison: %s", source => {
-    const parsed = parseSig(source);
+    const parsed = parseSoleSig(source);
     const condition = getDosageCondition(parsed.fhir);
     expect(condition).toMatchObject({
       kind: "any",
@@ -2414,7 +2414,7 @@ describe("independent release oracles for newly observed realistic clinical erro
   });
 
   it("keeps two SBP bounds on the same measurement", () => {
-    const parsed = parseSig("Take one tablet only if SBP above 100 and below 160");
+    const parsed = parseSoleSig("Take one tablet only if SBP above 100 and below 160");
     expect(getDosageCondition(parsed.fhir)).toMatchObject({
       kind: "all",
       conditions: [
