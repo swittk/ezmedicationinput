@@ -9901,3 +9901,15 @@ describe("a maximum before a variable interval", () => {
     expect(result.fhir[0].maxDosePerPeriod).toBeUndefined();
   });
 });
+
+describe("the opening days of a course", () => {
+  it.each([
+    ["1 tab bid for the first 2 days", 2], ["for the first 3 days, take 2 tabs daily", 3],
+    ["1 tab bid for the first two days then daily", 2]
+  ])("is a length rather than a reason for use in %s", (input, days) => {
+    const result = parsePublicSig(input);
+    expect(result.fhir[0].asNeededFor).toBeUndefined();
+    expect(result.fhir[0].timing?.repeat?.boundsDuration?.value).toBe(days);
+    expect(result.meta.leftoverText).toBeFalsy();
+  });
+});

@@ -3780,6 +3780,13 @@ export function durationNominalAt(
       "hpsg.lex.schedule.duration.indefiniteQuantity", 21);
   }
   if (headed && tokens[cursor] && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(tokens[cursor]))) cursor += 1;
+  // "For the first 2 days" counts the opening days of the course; the ordinal
+  // never turns that span into a reason for use.
+  const ordinal = tokens[cursor];
+  const counted = tokens[cursor + 1];
+  if (headed && ordinal && normalizeTokenLower(ordinal) === "first" && counted &&
+      tokens[cursor + 2] && courseDurationUnit(normalizeTokenLower(tokens[cursor + 2])) &&
+      (counted.kind === LexKind.Number || FREQUENCY_NUMBER_WORDS[normalizeTokenLower(counted)] !== undefined)) cursor += 1;
   const following = headed ? followingCourseDurationHeaderAt(tokens, start) : undefined;
   if (following?.implicitSingle) {
     const unit = tokens[following.valueIndex];
