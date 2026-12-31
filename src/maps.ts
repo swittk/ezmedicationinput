@@ -594,7 +594,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         administrationTargetCount: 2,
         perTargetText: "each eye",
         perTargetI18n: { th: "ตาข้างละ" },
-        pairedDoseScopeI18n: { en: "per eye", th: "ทั้งสองข้าง" },
+        pairedDoseScopeI18n: { en: "each", th: "ข้างละ" },
         i18n: { th: "ตาทั้งสองข้าง" },
         routeHint: RouteCode["Ophthalmic route"]
       }
@@ -623,8 +623,9 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "both ears",
         administrationTargetCount: 2,
         perTargetText: "each ear",
+        i18n: { th: "หูทั้งสองข้าง" },
         perTargetI18n: { th: "หูข้างละ" },
-        pairedDoseScopeI18n: { en: "per ear", th: "ทั้งสองข้าง" },
+        pairedDoseScopeI18n: { en: "each", th: "ข้างละ" },
         routeHint: RouteCode["Otic route"]
       }
     },
@@ -731,7 +732,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         administrationTargetCount: 2,
         perTargetText: "each nostril",
         perTargetI18n: { th: "รูจมูกข้างละ" },
-        pairedDoseScopeI18n: { en: "per nostril", th: "ทั้งสองข้าง" },
+        pairedDoseScopeI18n: { en: "each", th: "ข้างละ" },
         i18n: { th: "รูจมูกทั้งสองข้าง" },
         routeHint: RouteCode["Nasal route"]
       }
@@ -919,7 +920,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "both elbows",
         perTargetText: "each of the elbows",
         perTargetI18n: { th: "ข้อศอกข้างละ" },
-        pairedDoseScopeI18n: { en: "per elbow", th: "ทั้งสองข้าง" },
+        pairedDoseScopeI18n: { en: "each", th: "ข้างละ" },
         i18n: { th: "ข้อศอกทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
       }
@@ -1029,13 +1030,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "6757004", display: "Right knee" }, i18n: { en: "right knee", th: "เข่าขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both knees", "bilateral knees", "each of the knees", "each of knees", "เข่าข้างละ"],
+      names: ["both knees", "bilateral knees", "each of the knees", "each of knees", "เข่าทั้งสองข้าง", "เข่าข้างละ"],
       definition: {
         coding: { code: "36701003", display: "Both knees" },
         text: "both knees",
         perTargetText: "each of the knees",
+        i18n: { th: "เข่าทั้งสองข้าง" },
         perTargetI18n: { th: "เข่าข้างละ" },
-        pairedDoseScopeI18n: { en: "per knee", th: "ทั้งสองข้าง" },
+        pairedDoseScopeI18n: { en: "each", th: "ข้างละ" },
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -1064,13 +1066,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "6685009", display: "Structure of right ankle" }, i18n: { en: "right ankle", th: "ข้อเท้าขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both ankles", "bilateral ankles", "each of the ankles", "each of ankles", "ข้อเท้าข้างละ"],
+      names: ["both ankles", "bilateral ankles", "each of the ankles", "each of ankles", "ข้อเท้าทั้งสองข้าง", "ข้อเท้าข้างละ"],
       definition: {
         coding: { code: "69948000", display: "Both ankles" },
         text: "both ankles",
         perTargetText: "each of the ankles",
+        i18n: { th: "ข้อเท้าทั้งสองข้าง" },
         perTargetI18n: { th: "ข้อเท้าข้างละ" },
-        pairedDoseScopeI18n: { en: "per ankle", th: "ทั้งสองข้าง" },
+        pairedDoseScopeI18n: { en: "each", th: "ข้างละ" },
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -1590,13 +1593,14 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "73056007", display: "Right breast" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both breasts", "bilateral breasts", "each of the breasts", "each of breasts", "เต้านมข้างละ"],
+      names: ["both breasts", "bilateral breasts", "each of the breasts", "each of breasts", "เต้านมทั้งสองข้าง", "เต้านมข้างละ"],
       definition: {
         coding: { code: "63762007", display: "Both breasts" },
         text: "both breasts",
         perTargetText: "each of the breasts",
+        i18n: { th: "เต้านมทั้งสองข้าง" },
         perTargetI18n: { th: "เต้านมข้างละ" },
-        pairedDoseScopeI18n: { en: "per breast", th: "ทั้งสองข้าง" },
+        pairedDoseScopeI18n: { en: "each", th: "ข้างละ" },
         routeHint: RouteCode["Topical route"]
       }
     },
@@ -2107,6 +2111,9 @@ export const DEFAULT_BODY_SITE_SNOMED = objectFromEntries(
       }
       entries.push([key, definition]);
     }
+    // A paired site can name both sides followed by the dose qualifier.
+    const pair = definition.pairedDoseScopeI18n?.th;
+    if (pair && definition.i18n?.th) entries.push([definition.i18n.th + " " + pair, definition]);
     return entries;
   }, [])
 ) as Record<string, BodySiteDefinition>;

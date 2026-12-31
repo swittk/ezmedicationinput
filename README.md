@@ -471,7 +471,7 @@ Formatting options:
 - `i18n`: overrides or augments the registered localization callbacks.
 - `pairedSiteWording`: defaults to `"each"`. In normalized long text, use
   `"both"` to name both sites and retain the per-site dose, for example
-  “Instill 1 drop in both eyes (dose per eye)” or “หยอดตาข้างละ 1 หยด ให้ครบทั้งสองข้าง”.
+  “Instill 1 drop each in both eyes” or “หยอดตาทั้งสองข้าง ข้างละ 1 หยด”.
 - `groupMealTimingsByRelation`: compacts repeated meal relation phrases when all
   meal anchors share the same relation.
   Example EN: `after breakfast, lunch and dinner`

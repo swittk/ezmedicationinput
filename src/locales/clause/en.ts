@@ -742,6 +742,8 @@ interface RenderedBodySite {
   text: string;
   /** A spatial post-modifier does not repeat the administration's preposition. */
   modifierText?: string;
+  /** Keep the dose qualifier next to its amount, ahead of the site and timing. */
+  pairedScope?: string;
   /** Registered anatomy expressed by these words, not the supplied site code. */
   wordingCoding?: FhirCoding;
   /** The complete realized location, not an independent spatial modifier. */
@@ -1006,11 +1008,10 @@ function formatSite(
     renderedSpatialSite?.modifierText && lower.includes(renderedSpatialSite.modifierText.toLowerCase()) ||
     spatial?.relationText && targetText && lower.includes(`${spatial.relationText} ${targetText}`.toLowerCase()));
   if (spatialSite && !spatialIncluded) noun += ` ${renderedSpatialSite?.modifierText ?? spatialSite}`;
-  if (pairedScope) noun += ` (dose ${pairedScope})`;
   const wordingCoding = resolvedSite?.features.kind === "locative" ? undefined : resolvedSite?.coding;
   const spatialRelation = !spatialSite || spatialIncluded ? resolvedSite?.spatialRelation : undefined;
   if (resolvedSite?.features.kind === "locative" || directObject)
-    return { text: appendSiteRestrictionsEnglish(clause, noun), wordingCoding, spatialRelation };
+    return { text: appendSiteRestrictionsEnglish(clause, noun), pairedScope, wordingCoding, spatialRelation };
   const preferredPreposition = resolvedSite?.preferredPreposition;
   const primarySiteRelation = instructionGraphPrimarySiteRelation(clause);
   const sourcePreposition = relationHasSemanticClass(primarySiteRelation, "locative")
@@ -1023,7 +1024,7 @@ function formatSite(
   if (!preposition) {
     preposition = "at";
   }
-  return { text: appendSiteRestrictionsEnglish(clause, `${preposition} ${noun}`.trim()), wordingCoding, spatialRelation };
+  return { text: appendSiteRestrictionsEnglish(clause, `${preposition} ${noun}`.trim()), pairedScope, wordingCoding, spatialRelation };
 }
 
 function formatIsoCalendarDateEnglish(value: string | undefined): string | undefined {
@@ -1535,7 +1536,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (dosePart) {
       segments.push(dosePart);
     }
-    if (directSiteObject && sitePart) {
+    if (renderedSite?.pairedScope) segments.push(renderedSite.pairedScope);
+    if ((directSiteObject || renderedSite?.pairedScope) && sitePart) {
       segments.push(sitePart);
     }
     if (routePart) {
@@ -1548,7 +1550,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (asNeededPart) {
       segments.push(asNeededPart);
     }
-    if (sitePart && !directSiteObject && !(roundTrip && asNeededPart)) {
+    if (sitePart && !directSiteObject && !renderedSite?.pairedScope && !(roundTrip && asNeededPart)) {
       segments.push(sitePart);
     }
     body = segments.join(" ").replace(/\s+/g, " ").trim();

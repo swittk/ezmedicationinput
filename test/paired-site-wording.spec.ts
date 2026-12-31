@@ -35,38 +35,38 @@ describe("paired-site wording", () => {
       sig: "1 drop OU BID", method: "Instill", site: "both eyes", unit: "drop",
       siteCode: "40638003",
       route: RouteCode["Ophthalmic route"], eachEn: "Instill 1 drop twice daily in each eye.",
-      bothEn: "Instill 1 drop twice daily in both eyes (dose per eye).",
+      bothEn: "Instill 1 drop each in both eyes twice daily.",
       eachTh: "หยอดตาข้างละ 1 หยด วันละ 2 ครั้ง.",
-      bothTh: "หยอดตาข้างละ 1 หยด ให้ครบทั้งสองข้าง วันละ 2 ครั้ง."
+      bothTh: "หยอดตาทั้งสองข้าง ข้างละ 1 หยด วันละ 2 ครั้ง."
     },
     {
       sig: "Instill 1 drop into each ear twice daily", method: "Instill", site: "both ears", unit: "drop",
       siteCode: "34338003",
       route: RouteCode["Otic route"], eachEn: "Instill 1 drop twice daily in each ear.",
-      bothEn: "Instill 1 drop twice daily in both ears (dose per ear).",
+      bothEn: "Instill 1 drop each in both ears twice daily.",
       eachTh: "หยอดหูข้างละ 1 หยด วันละ 2 ครั้ง.",
-      bothTh: "หยอดหูข้างละ 1 หยด ให้ครบทั้งสองข้าง วันละ 2 ครั้ง."
+      bothTh: "หยอดหูทั้งสองข้าง ข้างละ 1 หยด วันละ 2 ครั้ง."
     },
     {
       sig: "Spray 1 spray into each nostril twice daily", method: "Spray", site: "both nostrils", unit: "spray",
       siteCode: "244506005",
       route: RouteCode["Nasal route"], eachEn: "Spray 1 spray twice daily into each nostril.",
-      bothEn: "Spray 1 spray twice daily into both nostrils (dose per nostril).",
+      bothEn: "Spray 1 spray each into both nostrils twice daily.",
       eachTh: "พ่นเข้ารูจมูกข้างละ 1 ครั้ง วันละ 2 ครั้ง.",
-      bothTh: "พ่นเข้ารูจมูกข้างละ 1 ครั้ง ให้ครบทั้งสองข้าง วันละ 2 ครั้ง."
+      bothTh: "พ่นเข้ารูจมูกทั้งสองข้าง ข้างละ 1 ครั้ง วันละ 2 ครั้ง."
     },
     ...([
-      ["knees", "knee", "เข่า", "36701003"],
-      ["elbows", "elbow", "ข้อศอก", "127949000:272741003=51440002"],
-      ["ankles", "ankle", "ข้อเท้า", "69948000"],
-      ["breasts", "breast", "เต้านม", "63762007"]
-    ] as const).map(([site, side, thai, siteCode]) => ({
+      ["knees", "เข่า", "36701003"],
+      ["elbows", "ข้อศอก", "127949000:272741003=51440002"],
+      ["ankles", "ข้อเท้า", "69948000"],
+      ["breasts", "เต้านม", "63762007"]
+    ] as const).map(([site, thai, siteCode]) => ({
       sig: `Apply 1 pump to each of the ${site} twice daily`, method: "Apply", site: `both ${site}`,
       unit: "pump", siteCode, route: RouteCode["Topical route"],
       eachEn: `Apply 1 pump twice daily to each of the ${site}.`,
-      bothEn: `Apply 1 pump twice daily to both ${site} (dose per ${side}).`,
+      bothEn: `Apply 1 pump each to both ${site} twice daily.`,
       eachTh: `ทาบริเวณ${thai}ข้างละ 1 ปั๊ม วันละ 2 ครั้ง.`,
-      bothTh: `ทาบริเวณ${thai}ข้างละ 1 ปั๊ม ให้ครบทั้งสองข้าง วันละ 2 ครั้ง.`
+      bothTh: `ทาบริเวณ${thai}ทั้งสองข้าง ข้างละ 1 ปั๊ม วันละ 2 ครั้ง.`
     }))
   ])("names $site explicitly without changing its dose", fixture => {
     const parsed = parseSig(fixture.sig);
@@ -150,7 +150,7 @@ describe("paired-site wording", () => {
 
   it("keeps the Thai dose qualifier with its amount in trailing placement and in custom defaults", () => {
     const input = parseSig("หยอดตาข้างละ 1 หยด วันละ 2 ครั้ง", { locale: "th" }).fhir;
-    const expected = "หยอดวันละ 2 ครั้ง ที่ตาข้างละ 1 หยด ให้ครบทั้งสองข้าง.";
+    const expected = "หยอดวันละ 2 ครั้ง ที่ตาทั้งสองข้าง ข้างละ 1 หยด.";
     let calls = 0;
     const text = formatSig(input, "long", { locale: "th-TH", sitePlacement: "trailing", pairedSiteWording: "both",
       i18n: { inherit: "th", formatLong: context => {
@@ -166,9 +166,9 @@ describe("paired-site wording", () => {
 
   it.each([
     ["Spray 1 spray into each nostril twice daily", "both nostrils", "spray", RouteCode["Nasal route"],
-      "พ่นวันละ 2 ครั้ง เข้ารูจมูกข้างละ 1 ครั้ง ให้ครบทั้งสองข้าง."],
+      "พ่นวันละ 2 ครั้ง เข้ารูจมูกทั้งสองข้าง ข้างละ 1 ครั้ง."],
     ["Apply 1 pump to both knees twice daily", "both knees", "pump", RouteCode["Topical route"],
-      "ทาวันละ 2 ครั้ง บริเวณเข่าข้างละ 1 ปั๊ม ให้ครบทั้งสองข้าง."]
+      "ทาวันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง ข้างละ 1 ปั๊ม."]
   ] as const)("reparses the explicit pair with Thai trailing placement: %s", (sig, site, unit, route, expected) => {
     const generated = formatSig(parseSig(sig).fhir, "long", {
       locale: "th", sitePlacement: "trailing", pairedSiteWording: "both"

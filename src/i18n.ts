@@ -1970,7 +1970,8 @@ function formatSiteThai(
     ? resolveMedicationInstructionConcept(text) : undefined;
   const registeredSiteTranslation = registeredSite?.role === AdviceArgumentRole.Site
     ? localizedValue(registeredSite.i18n, "th") : undefined;
-  let translated = perTarget ?? selectedTranslation ?? structuralTranslation ??
+  const pairedScope = explicitPair && perTarget ? pairedSiteDoseScope(count, resolvedSite, "th") : undefined;
+  let translated = (pairedScope ? undefined : perTarget) ?? selectedTranslation ?? structuralTranslation ??
     resolvedSite?.siteI18n?.th ?? registeredSiteTranslation ?? (text
       ? translateSiteThai(text, codingCode, clause.site?.spatialRelation, renderedMeaning, wordingLocale)
       : translateSpatialSiteThai(undefined, wordingLocale, clause.site?.spatialRelation)) ?? codingCode;
@@ -1989,9 +1990,7 @@ function formatSiteThai(
     const label = !bareAnatomy && codingTranslation ? codingTranslation : placement;
     if (!translated.includes(label)) translated = label.includes(translated) ? label : translated + " (" + label + ")";
   }
-  if (wording && explicitPair && perTarget) {
-    wording.pairedDoseScope = pairedSiteDoseScope(count, resolvedSite, "th");
-  }
+  if (wording) wording.pairedDoseScope = pairedScope;
   // A following site can share anatomy only when its actual localized words
   // express that identity. Selected coding cannot prove opaque provider text.
   if (wording && clause.prn?.enabled) {
@@ -2704,7 +2703,6 @@ function formatLongThai(
   );
   const dosePart = usesGenericMedicationObject ? explicitDosePart ?? "ยา" : explicitDosePart;
   const pairedDoseScope = siteWording?.pairedDoseScope;
-  const bothSites = pairedDoseScope ? `ให้ครบ${pairedDoseScope}` : undefined;
   const configuredRoutePhrase = clause.route?.code
     ? methodLocaleConfig?.routePhrases?.[clause.route.code]
     : undefined;
@@ -2792,8 +2790,8 @@ function formatLongThai(
     : sitePart;
   // Keep the registered each-site phrase immediately before its quantity.
   // A count written as ครั้ง is a nasal dose in this construction.
-  const pairedSiteAndDose = bothSites && placedSitePart && dosePart
-    ? `${placedSitePart} ${dosePart} ${bothSites}` : undefined;
+  const pairedSiteAndDose = pairedDoseScope && placedSitePart && dosePart
+    ? `${placedSitePart} ${pairedDoseScope} ${dosePart}` : undefined;
   if (siteFirst && placedSitePart) {
     segments.push(pairedSiteAndDose ?? placedSitePart);
   }
@@ -2860,7 +2858,7 @@ function formatLongThai(
         independentTiming: temporalQualifiers
           ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
         clock: clockPart, asNeeded: asNeeded,
-        site: bothSites && sitePart ? `${sitePart} ${bothSites}` : sitePart,
+        site: sitePart,
         coversSingleEvent: richPrimaryCoversSingleEvent
       })
     : [];

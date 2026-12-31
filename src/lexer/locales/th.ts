@@ -348,6 +348,8 @@ for (const daySurface of Object.keys(DAY_OF_WEEK_TOKENS)) {
 }
 
 registerKnownThaiTerms(Object.keys(THAI_LEXEME_ALIASES));
+const distributive = "ข้างละ";
+registerKnownThaiTerms([distributive]);
 registerKnownThaiTerms(Object.keys(DEFAULT_BODY_SITE_SNOMED));
 registerKnownThaiTerms(Object.keys(DEFAULT_SYMPTOM_DEFINITIONS));
 registerKnownThaiTerms(Object.keys(DEFAULT_ROUTE_SYNONYMS));
@@ -1314,7 +1316,6 @@ function completeThaiDurationRange(tokens: LexToken[], start: number): void {
 
 const bilateralSuffixes = BODY_SITE_LATERALITIES.find(side =>
   side.code === SNOMED_CT_BILATERAL_QUALIFIER_CODE)!.localeSuffixes.th;
-const distributive = "ข้างละ";
 
 export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string, clockSuffixProbe = false): LexToken[] {
   // Only numeric dates with adjoining digits and / or - can need the
@@ -1396,6 +1397,17 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
   let durationRangeStarts: number[] | undefined;
   for (let index = 0; index < normalized.length; index += 1) {
     const token = normalized[index], dot = normalized[index + 1];
+    // The segmenter can split either half of a registered paired-site phrase.
+    // Join it after compound recognition so a following count gets the site's unit.
+    if (token.original === distributive && end && !clockSuffixProbe) {
+      const previous = normalized[end - 1];
+      const phrase = input.slice(previous.sourceStart, token.sourceEnd);
+      if (DEFAULT_BODY_SITE_SNOMED[phrase]?.pairedDoseScopeI18n?.th === distributive) {
+        normalized[end - 1] = mergeSourceSpan([previous, token], 0, 1, input);
+        normalized[end - 1].index = end - 1;
+        continue;
+      }
+    }
     if (token.lower === "ครึ่ง" && foldThaiPostunitFraction(normalized, end, token, dot, input,
         durationRangeStarts?.[durationRangeStarts.length - 1])) continue;
     if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
