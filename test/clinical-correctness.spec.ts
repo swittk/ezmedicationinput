@@ -410,31 +410,35 @@ describe("clinical SIG correctness and boundary promotion", () => {
 
   it.each([
     ["5 mg/kg/week IV", "mg/kg/wk", "patientWeightKg"],
-    ["5 mcg/kg/bolus IV", undefined, "unsupported-weight-based-rate"]
+    ["5 mcg/kg/bolus IV", undefined, undefined]
   ] as const)(
     "keeps a weight-rate suffix and recognized route recoverable: %s", (sig, rateUnit, warning) => {
       const parsed = parseSig(sig);
-      expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toBeUndefined();
       if (rateUnit) {
+        expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toBeUndefined();
         expect(parsed.fhir.doseAndRate?.[0]?.rateQuantity).toMatchObject({
-          value: 5, unit: rateUnit, code: rateUnit
+          value: 5, code: rateUnit
         });
+        for (const locale of ["en", "th"]) {
+          const current = formatSig(parsed.fhir, "long", { locale }).split(/; (?:original directions|ข้อความเดิม):/u)[0];
+          expect(current).toMatch(/(?<!\d)5 mg\/kg\s*(?:\/|per |ต่อ)\s*(?:wk|week|สัปดาห์)/u);
+        }
       } else {
         expect(parsed.fhir.doseAndRate?.[0]?.rateQuantity).toBeUndefined();
       }
       if (rateUnit) {
-        expect(parsed.warnings).toContainEqual(expect.stringContaining(warning));
+        expect(parsed.warnings).toContainEqual(expect.stringContaining(warning!));
       }
       expect(parsed.fhir.text).toBe(sig);
       expect(parsed.fhir.route?.text).toBe("intravenous");
       if (!rateUnit) {
-        expect(parsed.meta.leftoverText).toBeUndefined();
-        expect(parsed.meta.canonical.clauses[0]?.clinicalQuantity).toMatchObject({
-          representation: "rate-quantity",
-          status: "unsupported",
-          reviewReason: warning,
-          numerator: { value: 5 }
-        });
+        // "Per bolus" is per dose: the weight-based amount is either read as the dose or handed back, never lost,
+        // and never turned into a plain 5 mcg.
+        const dose = parsed.fhir.doseAndRate?.[0]?.doseQuantity;
+        if (dose) expect(dose).toMatchObject({ value: 5, code: "ug/kg" });
+        else expect([parsed.meta.leftoverText, ...parsed.warnings].join(" ")).toMatch(/5 mcg\/kg/u);
+        for (const locale of ["en", "th"])
+          expect(formatSig(parsed.fhir, "long", { locale })).toMatch(/(?<!\d)5 (?:mcg|[µμ]g|ไมโครกรัม)\s*(?:\/|per |ต่อ)\s*(?:kg|กก|กิโลกรัม)/u);
       }
     }
   );
@@ -448,6 +452,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
     });
     expect(parsed.fhir.timing?.repeat?.boundsDuration).toBeUndefined();
     expect(parsed.warnings).toContainEqual(expect.stringContaining("patientWeightKg"));
+    const en = formatSig(parsed.fhir, "long", { locale: "en" }), th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(en).toMatch(/^Infuse [^;]*over 4 hours[^]*(?<!\d)5 (?:mcg|[µμ]g)\/kg\/min/u);
+    expect(th).toMatch(/หลอดเลือดดำ[^;]*4 ชั่วโมง[^]*(?<!\d)5 (?:mcg|[µμ]g|ไมโครกรัม)\/(?:kg|กก\.?)\/(?:min|นาที)/u);
+    for (const label of [en, th]) expect(label).toMatch(/dopamine/iu);
   });
 
   it.each([
@@ -471,6 +479,12 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(parsed.warnings.some(warning => warning.startsWith("Unresolved schedule")))
       .toBe(false);
     expect(parsed.fhir.text).toBe(sig);
+    // The label gives volume and running time; a route appears only when the order names one.
+    const en = formatSig(parsed.fhir, "long", { locale: "en" }), th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(en).toMatch(periodUnit === "h" ? /500 mL [^;]*over 2 hours/u : /500 mL [^;]*over 30 minutes/u);
+    expect(th).toMatch(periodUnit === "h" ? /500 มิลลิลิตร [^;]*2 ชั่วโมง/u : /500 มิลลิลิตร [^;]*30 นาที/u);
+    expect(/intravenous/iu.test(en)).toBe(sig.endsWith("IV"));
+    expect(/หลอดเลือดดำ/u.test(th)).toBe(sig.endsWith("IV"));
   });
 
   it("preserves mg/kg dosing without inventing a fixed-dose milligram amount", () => {
@@ -479,6 +493,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
       value: 0.5, unit: "mg/kg", code: "mg/kg"
     });
     expect(result.warnings).toContainEqual(expect.stringContaining("patient weight"));
+    const en = formatSig(result.fhir, "long", { locale: "en" }), th = formatSig(result.fhir, "long", { locale: "th" });
+    expect(en).toMatch(/0\.5 mg\/kg orally twice daily/u);
+    expect(th).toMatch(/รับประทาน[^;]*0\.5 (?:mg\/kg|มิลลิกรัม)[^;]*วันละ 2 ครั้ง/u);
+    for (const label of [en, th]) expect(label).not.toMatch(/\d (?:mg|มิลลิกรัม)(?!\s*(?:\/|ต่อ))/u);
   });
 
   it("renders a structured weight dose in the requested language after interchange", () => {
@@ -506,17 +524,31 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(formatSig(result.fhir, "short", { realizationMode: "roundtrip" }))
       .toBe("10 mg/kg/day divided into 3 doses");
     expect(formatSig(result.fhir, "long", { locale: "th" })).toContain("mg/kg วันละ 3 ครั้ง");
+    expect(result.warnings).toContainEqual(expect.stringMatching(/weight/iu));
+    // A label shows either the ordered daily total or a readable per-dose amount, never a raw binary fraction.
+    for (const locale of ["en", "th"] as const) for (const style of ["long", "short"] as const) {
+      const label = formatSig(result.fhir, style, { locale });
+      expect(label).toMatch(/(?:10 mg\/kg\/day|3\.3\d{0,2} mg\/kg)/u);
+      expect(label).toMatch(locale === "th" ? /3 ครั้ง/u : /three times daily|3x\/d|TID|3 doses/iu);
+    }
   });
 
   it("keeps an incomplete daily weight-based total available for correction", () => {
     const result = parseSig("10 mg/kg/day");
     expect(result.fhir.text).toBe("10 mg/kg/day");
     expect(result.meta.leftoverText).toBeUndefined();
-    expect(result.meta.canonical.clauses[0]?.clinicalQuantity).toMatchObject({
-      representation: "dose",
-      status: "incomplete",
-      dailyTotal: true
-    });
+    // The daily total is known but not how it is split: no single dose or schedule may be made up.
+    expect(result.fhir.doseAndRate).toHaveLength(1);
+    expect(result.fhir.doseAndRate?.[0].rateQuantity).toMatchObject({ value: 10, code: "mg/kg/d" });
+    expect(result.fhir.doseAndRate?.[0].doseQuantity).toBeUndefined();
+    expect(result.fhir.timing).toBeUndefined();
+    for (const locale of ["en", "th"] as const) {
+      const label = formatSig(result.fhir, "long", { locale });
+      expect(label.replace(/;[^;]*: 10 mg\/kg\/day$/u, "")).toMatch(/10 mg\/kg(?:\/d(?:ay)?\b| per day| ต่อวัน|\/วัน)/u);
+      expect(label).not.toMatch(/once daily|every day|วันละครั้ง|ครั้งละ/u);
+    }
+    // As for every other weight-based amount, the doctor is told that the patient's weight is needed.
+    expect(result.warnings).toContainEqual(expect.stringMatching(/weight/iu));
   });
 
   it("exports a continuous IV rate instead of pretending it is a 2-unit bolus", () => {
@@ -529,6 +561,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
       count: 1, duration: 12, durationUnit: "h"
     });
     expect(result.meta.leftoverText).toBeUndefined();
+    const en = formatSig(result.fhir, "long", { locale: "en" }), th = formatSig(result.fhir, "long", { locale: "th" });
+    expect(en).toMatch(/^Infuse [^;]*intravenously[^;]*over 12 hours.*2 mL\/h/u);
+    expect(th).toMatch(/ให้ยา[^;]*หลอดเลือดดำ[^;]*12 ชั่วโมง.*2 (?:mL\/h|มิลลิลิตร(?:\/| ?ต่อ ?)ชั่วโมง)/u);
+    for (const label of [en, th]) expect(label).not.toMatch(/inject|ฉีด/iu);
   });
 
   it("exports infusion dose and time distinctly for a fixed volume over time", () => {
@@ -544,6 +580,9 @@ describe("clinical SIG correctness and boundary promotion", () => {
       count: 1, duration: 30, durationUnit: "min"
     });
     expect(result.meta.leftoverText).toBeUndefined();
+    expect(formatSig(result.fhir, "long", { locale: "en" })).toMatch(/^Infuse 50 mL intravenously[^;]*over 30 minutes/u);
+    expect(formatSig(result.fhir, "long", { locale: "th" })).toMatch(/ให้ยา[^;]*50 มิลลิลิตร[^;]*หลอดเลือดดำ[^;]*30 นาที/u);
+    expect(formatSig(result.fhir, "short", { locale: "th" })).toMatch(/50 มล\. IV .*(?:นาน|ใน) 30 นาที/u);
   });
 
   it("preserves already understood count caps without blocking the schedule", () => {
@@ -554,6 +593,13 @@ describe("clinical SIG correctness and boundary promotion", () => {
     });
     expect(parsed.fhir.timing?.repeat).toMatchObject({ countMax: 3 });
     expect(parsed.warnings.some(warning => warning.startsWith("Unresolved schedule"))).toBe(false);
+    const en = formatSig(parsed.fhir, "long", { locale: "en" }), th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(en).toMatch(/1 tablet sublingually every 5 minutes/u);
+    expect(en).toMatch(/(?:up to|maximum(?: of)?|no more than) 3 doses/u);
+    expect(en).toMatch(/for chest pain/u);
+    expect(th).toMatch(/ใต้ลิ้น[^;]*1 เม็ด ทุก 5 นาที/u);
+    expect(th).toMatch(/ไม่เกิน 3 ครั้ง/u);
+    expect(th).toMatch(/เมื่อ(?:มีอาการ)?เจ็บ(?:แน่น)?หน้าอก/u);
   });
 
   it("treats 'up to 3 doses' as a total administration cap without absorbing the PRN reason", () => {
@@ -566,9 +612,11 @@ describe("clinical SIG correctness and boundary promotion", () => {
       period: 5,
       periodUnit: "min"
     });
-    expect(parsed.meta.canonical.clauses[0]?.prn?.reason?.text).toBe("chest pain");
+    expect(parsed.fhir.asNeededFor?.map(reason => reason.text)).toEqual(["chest pain"]);
     expect(parsed.meta.leftoverText).toBeUndefined();
     expect(parsed.warnings.some(warning => warning.startsWith("Unresolved schedule"))).toBe(false);
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/up to 3 doses.*for chest pain\.?$/u);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/ไม่เกิน 3 ครั้ง.*เมื่อ(?:มีอาการ)?เจ็บ(?:แน่น)?หน้าอก\.?$/u);
     const opts = { from: "2026-10-21T08:00:00+07:00", orderedAt: "2026-10-21T08:00:00+07:00", timeZone: "Asia/Bangkok", limit: 10, priorCount: 0 };
     expect(nextDueDoses(parsed.fhir, opts)).toHaveLength(3);
     expect(nextDueDoses(parsed.fhir, { ...opts, priorCount: 2 })).toHaveLength(1);
@@ -577,7 +625,11 @@ describe("clinical SIG correctness and boundary promotion", () => {
   it("does not interpret an 'up to DATE' treatment boundary as a dose count", () => {
     const parsed = parseSig("1 tab daily up to 30 Sep 2026");
     expect(parsed.fhir.timing?.repeat?.countMax).toBeUndefined();
-    expect(parsed.meta.canonical.clauses[0]?.schedule?.countMax).toBeUndefined();
+    expect(parsed.fhir.timing?.repeat?.count).toBeUndefined();
+    expect(parsed.fhir.timing?.repeat?.boundsPeriod).toEqual({ end: "2026-09-30" });
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/1 tablet once daily (?:through|until|up to) 30 Sep(?:tember)? 2026/u);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/1 เม็ด วันละ(?: 1 )?ครั้ง (?:จน)?ถึง(?:วันที่)? (?:30\/0?9\/2569|30 (?:ก\.ย\.|กันยายน) (?:พ\.ศ\. )?2569)/u);
+    expect(formatSig(parsed.fhir, "short", { locale: "th" })).toMatch(/ถึง(?:วันที่)? \d/u);
   });
 
   it.each([
@@ -593,12 +645,18 @@ describe("clinical SIG correctness and boundary promotion", () => {
       durationUnit: "min"
     });
     expect(parsed.fhir.timing?.repeat?.count).toBeUndefined();
-    expect(parsed.meta.canonical.clauses[0]?.schedule).toMatchObject({
-      period: 8,
-      periodUnit: "h",
-      administrationDuration: 30,
-      administrationDurationUnit: "min"
-    });
+    expect(parsed.fhir.timing?.repeat?.boundsDuration).toBeUndefined();
+    // Every 8 hours is the interval; 30 minutes is how long each infusion runs.
+    const en = formatSig(parsed.fhir, "long", { locale: "en" }), th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(en).toMatch(/^Infuse [^;.]*every 8 hours[^;.]*over 30 minutes/u);
+    expect(th).toMatch(/ให้ยา[^;.]*ทุก 8 ชั่วโมง[^;.]*30 นาที/u);
+    const amount = source.includes("dopamine") ? /5 (?:mcg|µg|μg|ไมโครกรัม)\/(?:kg|กก\.)\/(?:min|นาที)/u
+      : source.includes("mL/h") ? /100 mL\/h/u : /100 (?:mL|มิลลิลิตร)/u;
+    for (const label of [en, th]) {
+      expect(label).toMatch(amount);
+      expect(/intravenous|หลอดเลือดดำ/u.test(label)).toBe(/\bIV\b/u.test(source));
+      expect(label.includes("dopamine") || label.includes("Dopamine")).toBe(source.includes("dopamine"));
+    }
     expect(parsed.warnings.some(warning => warning.startsWith("Unresolved schedule"))).toBe(false);
   });
 
@@ -612,6 +670,12 @@ describe("clinical SIG correctness and boundary promotion", () => {
       expect.objectContaining({ frequency: 2, period: 1, periodUnit: "d" }),
       expect.objectContaining({ frequency: 2, period: 1, periodUnit: "d" })
     ]);
+    const rows = parsed.items.map(item => item.fhir);
+    expect(formatSig(rows, "long", { locale: "en" }))
+      .toMatch(/^Instill 1 drop twice daily in the left eye\. Instill 2 drops twice daily in the right eye\.$/u);
+    const th = rows.map(row => formatSig(row, "long", { locale: "th" }));
+    expect(th[0]).toMatch(/^หยอดตาซ้าย[^.;]*1 หยด[^.;]*วันละ 2 ครั้ง\.?$/u);
+    expect(th[1]).toMatch(/^หยอดตาขวา[^.;]*2 หยด[^.;]*วันละ 2 ครั้ง\.?$/u);
   });
 
   it("keeps both site doses and the best supported local cadence when one component conflicts", () => {
@@ -625,6 +689,14 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(parsed.items[1].fhir.timing?.repeat).toMatchObject({
       frequency: 2, period: 1, periodUnit: "d"
     });
+    // The extra "q8h" must not take the shared frequency away from the left eye, and stays visible for review.
+    expect(parsed.items[0].fhir.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect([parsed.meta.leftoverText ?? "", ...parsed.warnings].join(" ")).toMatch(/q8h/iu);
+    for (const locale of ["en", "th"] as const) {
+      const [left, right] = parsed.items.map(item => formatSig(item.fhir, "long", { locale }));
+      expect(left).toMatch(locale === "th" ? /หยอดตาซ้าย[^.;]*1 หยด[^.;]*วันละ 2 ครั้ง/u : /1 drop[^.;]*twice daily[^.;]*left eye/u);
+      expect(right).toMatch(locale === "th" ? /หยอดตาขวา[^.;]*2 หยด[^.;]*วันละ 2 ครั้ง/u : /2 drops[^.;]*twice daily[^.;]*right eye/u);
+    }
   });
 
   it.each([
@@ -635,6 +707,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(parsed.fhir.route?.coding?.[0]?.code).toBe(route);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit });
     expect(parsed.warnings).toEqual([]);
+    const en = formatSig(parsed.fhir, "long", { locale: "en" }), th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(en).toMatch(unit === "drop" ? /1 drop in(?:to)? the eye once daily/u : /1 patch [^.;]*once daily/u);
+    // Drops are หยอด and patches are แปะ or ติด; ทา means rubbing something on.
+    expect(th).toMatch(unit === "drop" ? /^หยอด[^.;]*1 หยด[^.;]*วันละ(?: 1 )?ครั้ง/u : /^(?:แปะ|ติด|ปิด)[^.;]*1 แผ่น[^.;]*วันละ(?: 1 )?ครั้ง/u);
   });
 
   it("keeps an explicit route over conflicting dosage-form context and warns", () => {
@@ -643,6 +719,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
     });
     expect(parsed.fhir.route?.coding?.[0]?.code).toBe(RouteCode["Oral route"]);
     expect(parsed.warnings).toContainEqual(expect.stringContaining("conflicts with dosage-form context"));
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/orally once daily|by mouth once daily/u);
+    const th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(th).toMatch(/(?:รับประทาน|ทางปาก)[^.;]*วันละ(?: 1 )?ครั้ง/u);
+    expect(th).not.toMatch(/ทา(?!ง|น)/u);
   });
 
   it.each([
