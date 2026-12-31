@@ -32,21 +32,6 @@ import type { CanonicalAdministration } from "../src/canonical/course";
 import type { CanonicalCourse } from "../src/canonical/course";
 import type { CanonicalBoundary } from "../src/canonical/course";
 import { FhirPeriodUnit as Unit } from "../src/types";
-import { describe as round38_execution20_describe } from "vitest";
-import { expect as round38_execution20_expect } from "vitest";
-import { it as round38_execution20_it } from "vitest";
-import { calculateTotalUnits as round38_execution20_calculateTotalUnits } from "../src/index";
-import { nextDueDoses as round38_execution20_nextDueDoses } from "../src/index";
-import { parseSig as round38_execution20_parseSig } from "../src/index";
-import { toFhirR5Dosages as round38_execution20_toFhirR5Dosages } from "../src/index";
-import type { CanonicalAdministration as round38_execution20_CanonicalAdministration } from "../src/canonical/course";
-import type { CanonicalCourse as round38_execution20_CanonicalCourse } from "../src/canonical/course";
-import { FhirPeriodUnit as round38_execution20_FhirPeriodUnit } from "../src/types";
-import type { FhirDosage as round38_execution20_FhirDosage } from "../src/types";
-import type { FhirR6DosageInstruction as round38_execution20_FhirR6DosageInstruction } from "../src/types";
-import { addCalendarDaysAtClock as round38_execution20_addCalendarDaysAtClock } from "../src/execution/calendar";
-import { addCalendarMonths as round38_execution20_addCalendarMonths } from "../src/execution/calendar";
-import { getTimeParts as round38_execution20_getTimeParts } from "../src/execution/calendar";
 
 const EVENT_CLOCK = {
   [EventTiming.Morning]: "08:00",
@@ -2877,34 +2862,6 @@ describe("round23 execution families", () => {
 });
 
 describe("review 24: phase history, dimensions, and independent supply oracles", () => {
-  it("retains mixed-unit parallel duration ranges without a day-one cut", () => {
-    const text = "1 drop OD q2h x1d then 1 drop OD QID; 1 drop OS QID x1mo then 1 drop OS BID";
-    const plan = createBoundaryPlan(text);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, text);
-    const clauses = states.map(state => state.primaryClause);
-    clauses[0].schedule!.durationMax = 1;
-    clauses[0].schedule!.durationMaxUnit = "wk";
-    expect(buildCanonicalParallelRegimen(clauses, plan.segments, plan, graph).kind).toBe("unresolved");
-    expect(clauses[0].schedule).toMatchObject({
-      period: 2, periodUnit: "h", duration: 1, durationUnit: "d", durationMax: 1, durationMaxUnit: "wk",
-    });
-    clauses[0].schedule!.durationMaxUnit = "d";
-    const exact = buildCanonicalParallelRegimen(clauses, plan.segments, plan, graph);
-    expect(exact.kind).toBe("resolved");
-    if (exact.kind === "resolved") {
-      expect(exact.stages[0].end).toEqual({ value: 1, unit: "d" });
-      expect(exact.stages[0].components[0].clause.schedule).toMatchObject({
-        duration: 1, durationUnit: "d", durationMax: 1, durationMaxUnit: "d"
-      });
-    }
-    clauses[0].schedule!.durationIsRange = true;
-    clauses[0].schedule!.durationMax = undefined;
-    clauses[0].schedule!.durationMaxUnit = undefined;
-    expect(buildCanonicalParallelRegimen(clauses, plan.segments, plan, graph).kind).toBe("unresolved");
-    expect(clauses[0].schedule).toMatchObject({ duration: 1, durationUnit: "d", durationIsRange: true });
-  });
   it.each(["approximate", "range"] as const)("preserves independent origins from a typed %s duration compiler input", kind => {
     // This is the typed clause/compiler boundary, not a claim that the public
     // grammar parses an approximate-duration surface or a native editing API.

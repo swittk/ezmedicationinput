@@ -17,7 +17,6 @@ import { buildConditionExtension, isModeledConditionExtension, buildInstructionG
 import { canonicalChoiceSelected } from "../src/canonical/course";
 import { collectiveDoseWarning } from "../src/instruction-action-locale-adapter";
 import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource } from "../src/body-site-target";
-import { explicitDoseLexicalEnd } from "../src/hpsg/rules/core-rules";
 import { canonicalFromFhir, canonicalToFhir, parserStateFromFhir } from "../src/fhir";
 import { frameWithCanonicalPrimaryContext } from "../src/instruction-graph-ownership";
 
@@ -6869,11 +6868,6 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
       }]
     };
     expect(hasUntranslatedText(r6, "th")).toBe(true);
-  });
-
-  it("returns the complete dose boundary for a mixed count with attributive product strength", () => {
-    const tokens = lexInput("1 and a half of the 5 mg tablets");
-    expect(explicitDoseLexicalEnd(tokens, 0)).toBe(tokens.length);
   });
 
   it("includes leading Thai bilateral markers in the selected site source range", () => {

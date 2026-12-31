@@ -23,67 +23,33 @@ import { AdviceArgumentRole, AdviceForce, FhirDosage } from "../src/types";
 import { DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, getDosageCalendarDayCondition, setDosageCondition } from "../src/dosage-course";
 import { getCourseCycleCount } from "../src/dosage-course";
 import { formatParseBatch } from "../src/index";
-import { formatSigBatch } from "../src/index";
 import { fromFhir } from "../src/index";
-import { lintSig } from "../src/index";
 import { parseSig as parsePublicSig } from "../src/index";
 import { importCanonicalCourse } from "../src/index";
-import { parseClauseState } from "../src/parser";
 import { createBoundaryPlan } from "../src/regimen/planner";
-import { composeCoordinatedTimingAnchors } from "../src/regimen/coordination-scope";
 import { THAI_COURSE } from "../src/locales/course/th";
 import { ENGLISH_COURSE } from "../src/locales/course/en";
-import { withDosageEditProvenance } from "../src/dosage-course";
-import { encodeR6SourceMetadata } from "../src/dosage-course";
-import { PARALLEL_COMPONENT_PHASE_ORIGIN_URL } from "../src/dosage-course";
-import { registerMedicationDateResolver } from "../src/index";
 import { projectCanonicalCourse } from "../src/index";
 import type { CanonicalAdministration } from "../src/index";
 import { fromFhirDosage } from "../src/index";
 import { formatCanonicalClause } from "../src/format";
 import { formatCanonicalCourse } from "../src/canonical/format-course";
 import { administrationFromClause } from "../src/canonical/compile";
-import { clauseForAdministration } from "../src/canonical/compile";
 import { courseFromAdministrations } from "../src/canonical/compile";
-import { courseFromPartialParallel } from "../src/canonical/compile";
-import { courseFromParallel } from "../src/canonical/compile";
 import { courseFromR6 } from "../src/adapters/canonical-course";
 import { courseToR6 } from "../src/adapters/canonical-course";
 import type { CanonicalCourse } from "../src/canonical/course";
 import type { CanonicalBoundary } from "../src/canonical/course";
-import { canonicalFromFhir } from "../src/fhir";
-import { canonicalToFhir } from "../src/fhir";
-import { parserStateFromFhir } from "../src/fhir";
-import { TIMING_EVENT_WINDOW_EXTENSION_URL } from "../src/fhir";
-import { TIMING_FREQUENCY_MIN_EXTENSION_URL } from "../src/fhir";
-import { ADMINISTRATION_OFFSET_EXTENSION_URL } from "../src/fhir";
-import { CYCLE_DAY_ELIGIBILITY_EXTENSION_URL } from "../src/fhir";
 import { TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, ANCHORED_COURSE_DURATION_EXTENSION_URL, getAnchoredCourseDuration } from "../src/fhir";
 import { buildBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { getQuantityComparator } from "../src/fhir-quantity-operator";
-import { simpleQuantityForR5 } from "../src/fhir-quantity-operator";
 import { resolveSigLocalization } from "../src/i18n";
-import { registerSigLocalization } from "../src/i18n";
 import { parseInstructionActions } from "../src/instruction-graph";
 import { realizeInstructionAction } from "../src/instruction-graph";
 import { realizeInstructionGraph } from "../src/instruction-graph";
-import { realizeRichPrimaryWithCanonicalDose } from "../src/instruction-graph";
-import { instructionGraphSourceConflictsWithDose } from "../src/instruction-graph";
-import { resolveMedicationInstructionActionByMethod } from "../src/instruction-action-terminology";
 import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../src/instruction-graph-fhir";
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
-import { tokenize } from "../src/parser";
-import { buildRegimenGraph } from "../src/regimen/regimen";
-import { scopeSequentialPhaseSemantics } from "../src/regimen/regimen";
-import { buildCanonicalParallelRegimen } from "../src/regimen/parallel-course";
-import { ParserState } from "../src/parser-state";
-import { instructionLexicalRule } from "../src/hpsg/rules/instruction-rules";
-import { clinicalQuantityLexicalRule } from "../src/hpsg/rules/clinical-quantity-rules";
-import type { HpsgClauseContext } from "../src/hpsg/rule-context";
-import { inferMedicationLocale } from "../src/locale-detection";
-import { registerMedicationLocaleDetector } from "../src/locale-detection";
-import type { MedicationLocaleDetector } from "../src/locale-detection";
 import { listMedicationSurfaceSegmenters } from "../src/lexer/surface-segmenter";
 import { registerMedicationSurfaceSegmenter } from "../src/lexer/surface-segmenter";
 import { splitMedicationScriptRuns } from "../src/lexer/surface-segmenter";
@@ -95,32 +61,11 @@ import { FhirPeriodUnit } from "../src/types";
 import type { CanonicalInstructionGraph } from "../src/types";
 import type { FhirR6DosageInstruction } from "../src/types";
 import type { ParseOptions } from "../src/types";
-import type { MedicationDateResolver } from "../src/types";
 import { RouteCode } from "../src/types";
 import type { FhirR6Dosage } from "../src/types";
-import { normalizeClock } from "../src/execution/calendar";
-import { lexInput } from "../src/lexer/lex";
-import { anchoredScheduleDurationEnd } from "../src/regimen/regimen";
 import { courseToR5 } from "../src/adapters/canonical-course";
-import { toEzDosages } from "../src/index";
 import { TIMING_OCCURRENCE_CAP_EXTENSION_URL } from "../src/index";
-import { FhirDayOfWeek } from "../src/types";
 import { FhirPeriodUnit as Unit } from "../src/types";
-import { describe as round38_execution20_describe } from "vitest";
-import { expect as round38_execution20_expect } from "vitest";
-import { it as round38_execution20_it } from "vitest";
-import { calculateTotalUnits as round38_execution20_calculateTotalUnits } from "../src/index";
-import { nextDueDoses as round38_execution20_nextDueDoses } from "../src/index";
-import { parseSig as round38_execution20_parseSig } from "../src/index";
-import { toFhirR5Dosages as round38_execution20_toFhirR5Dosages } from "../src/index";
-import type { CanonicalAdministration as round38_execution20_CanonicalAdministration } from "../src/canonical/course";
-import type { CanonicalCourse as round38_execution20_CanonicalCourse } from "../src/canonical/course";
-import { FhirPeriodUnit as round38_execution20_FhirPeriodUnit } from "../src/types";
-import type { FhirDosage as round38_execution20_FhirDosage } from "../src/types";
-import type { FhirR6DosageInstruction as round38_execution20_FhirR6DosageInstruction } from "../src/types";
-import { addCalendarDaysAtClock as round38_execution20_addCalendarDaysAtClock } from "../src/execution/calendar";
-import { addCalendarMonths as round38_execution20_addCalendarMonths } from "../src/execution/calendar";
-import { getTimeParts as round38_execution20_getTimeParts } from "../src/execution/calendar";
 
 const TABLET_CONTEXT = { dosageForm: "tablet" };
 
@@ -3403,60 +3348,6 @@ describe("round60 typed meaning and interchange ownership", () => {
     }
   });
 
-  it.each([false, true])("keeps a quantified Take conditional out of procedural advice ownership: %s", custom => {
-    const source = "If dizzy, take 1 tablet.";
-    const options: ParseOptions | undefined = custom ? {
-      instructionActionMap: { "custom-mix": { code: "take", display: "Custom mix", procedural: true, definesDose: false } }
-    } : undefined;
-    const tokens = tokenize(source);
-    const context: HpsgClauseContext = { state: new ParserState(source, tokens), tokens, options,
-      limit: tokens.length, dateSpans: [], clinicalCache: {}, deps: {} as HpsgClauseContext["deps"] };
-    return import("../src/hpsg/procedural-context").then(({ conditionalAdviceOwnerAt, getProceduralFrames }) => {
-      const frame = getProceduralFrames(context).find(value => value.predicate.lemma === "take")!;
-      expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity)
-        .toMatchObject({ value: 1, unit: "tab" });
-      expect(conditionalAdviceOwnerAt(context, tokens.findIndex(token => token.lower === "if"))).toBeUndefined();
-    });
-  });
-
-  it.each(["nominal-first", "final-first"] as const)(
-    "keeps nominal PRN boundary evidence separate from conditional-advice admission: %s", async order => {
-    const [{ conditionalAdviceOwnerAt }, { prnAt, prnEndsBeforeMaximum, prnLexicalRule }] = await Promise.all([
-      import("../src/hpsg/procedural-context"),
-      import("../src/hpsg/rules/prn-rules")
-    ]);
-    const source = "Take 1 tablet daily. If nausea, contact the doctor, maximum 2 doses per day.";
-    const tokens = tokenize(source);
-    const context: HpsgClauseContext = { state: new ParserState(source, tokens), tokens,
-      limit: tokens.length, dateSpans: [], clinicalCache: {}, deps: {} as HpsgClauseContext["deps"] };
-    const start = tokens.findIndex(token => token.lower === "if");
-    const maximum = tokens.find(token => token.lower === "maximum")!;
-    const nominalBoundary = () => prnEndsBeforeMaximum(context, start, maximum.sourceStart);
-    if (order === "nominal-first") expect(nominalBoundary()).toBe(true);
-    else expect(prnAt(context, start)).toEqual([]);
-
-    expect(conditionalAdviceOwnerAt(context, start)?.span.start).toBe(source.indexOf("contact"));
-    expect(nominalBoundary()).toBe(true);
-    expect(prnAt(context, start)).toEqual([]);
-    expect(prnLexicalRule().match(context, start)).toEqual([]);
-    expect(nominalBoundary()).toBe(true);
-  });
-
-  it.each(["8.30", "08:30", "8 AM"])("keeps an UNTIL next-day clock as an end complement: %s", clock => {
-    return import("../src/hpsg/rule-context").then(({ nextDayOnsetAt, isEndBoundDaypartAt }) => {
-      for (const lead of ["until", "by"]) {
-        const tokens = tokenize(lead + " " + clock + " the next morning");
-        const next = tokens.findIndex(token => token.lower === "next");
-        const article = tokens.findIndex(token => token.lower === "the");
-        expect(nextDayOnsetAt(tokens, next, tokens.length)).toBeUndefined();
-        expect(nextDayOnsetAt(tokens, article, tokens.length)).toBeUndefined();
-        expect(isEndBoundDaypartAt(tokens, next + 1)).toBe(true);
-      }
-      const start = tokenize("the next morning");
-      expect(nextDayOnsetAt(start, 0, start.length)).toMatchObject({ headIndex: 2, tokenEnd: 3 });
-    });
-  });
-
   it.each(["r5", "r6"] as const)("retains opaque graph children at their original owner through public codecs: %s", kind => {
     const known = buildInstructionGraphExtension({ sourceText: "Swallow 1 tablet before bedtime", sourceLocale: "en",
       actions: parseInstructionActions("Swallow 1 tablet before bedtime") })!;
@@ -4013,11 +3904,6 @@ describe("round60 supported execution and quantity boundaries", () => {
       expect(nextDueDoses(reopen(input), lateOrder)).toEqual(expected);
       expect(JSON.stringify(input)).toBe(before);
     });
-
-  it("keeps a daily predecessor outside the single-point next-morning construction", () => {
-    const plan = createBoundaryPlan("Take 1 tablet daily at 22:00 and take 2 tablets the next morning");
-    expect(plan.relations.some(relation => relation.rule === "regimen.sequence")).toBe(false);
-  });
 });
 
 

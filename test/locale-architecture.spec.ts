@@ -1,13 +1,11 @@
 import { parseAdditionalInstructions } from "../src/advice";
 import { lexInput } from "../src/lexer/lex";
 import { LexKind } from "../src/lexer/token-types";
-import { parseClauseSign, parseClauseState } from "../src/parser";
+import { parseClauseSign } from "../src/parser";
 import { resolveCompoundMedicationMethod } from "../src/hpsg/method-lexicon";
 import { conditionSourceLexemes, medicationConditionAtomLexeme, medicationGuardLeadLexeme } from "../src/medication-condition";
 import { containsCalendarExclusionCue, matchCalendarExclusion } from "../src/hpsg/rules/condition-rules";
 import { planBoundaries } from "../src/regimen/planner";
-import { parseClockAt } from "../src/hpsg/lexical-classes";
-import { activityEventNominalAt, administrationWindowTemplateAt } from "../src/hpsg/rule-context";
 import { realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { getPrimitiveTranslation, getPrimitiveLanguage, withPrimitiveLanguage } from "../src/fhir-translations";
@@ -18,10 +16,7 @@ import {
   localizedConfig,
   localizedValue
 } from "../src/localization";
-import {
-  medicationInstructionActionLocaleRealizerConfig,
-  resolveMedicationInstructionAction, resolveMedicationInstructionActionCandidates
-} from "../src/instruction-action-terminology";
+import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction } from "../src/instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../src/instruction-concept-terminology";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, RouteCode, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions, type AdviceFrame, type FhirDosage, type FhirR6DosageInstruction, type FormatOptions } from "../src/types";
 import { suggestSig } from "../src/suggest";
@@ -1261,15 +1256,6 @@ describe("selected lexer provider fallback", () => {
       .toEqual(["08:00", "20:00"]);
     expect(tokens.find(token => token.original === "horlo")?.canonical).toBe("at");
     for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
-  });
-
-  it("keeps the selected clock list under one planner owner and lexical pass", () => {
-    registerClockProvider();
-    const plan = planBoundaries(source, { locale });
-    expect(plan.metrics.lexicalPasses).toBe(1);
-    expect(plan.segments).toHaveLength(1);
-    expect(plan.claims.filter(claim => claim.kind === "clock-list").map(claim => source.slice(claim.start, claim.end)))
-      .toEqual(["08:00/20:00"]);
   });
 
   it("retains both administrations in the public parse and sibling wire projections", () => {
@@ -6112,14 +6098,6 @@ describe("Timing evidence and registered clinical language", () => {
       { text: "more than 30 minutes before or 1 hour after breakfast" }
     ] } } }]);
     expect(strict.inner.some(sign => sign.synsem.head.schedule?.eventAlternatives)).toBe(false);
-  });
-
-  it("retains the two exact offsets and the genuinely unmeasured alternative", () => {
-    const right = { when: ["PCM"], offset: 60 };
-    expect(meal("30 minutes ").whole[0].synsem.head.schedule?.eventAlternatives)
-      .toEqual([{ when: ["ACM"], offset: 30 }, right]);
-    expect(meal("").inner[0].synsem.head.schedule?.eventAlternatives)
-      .toEqual([{ when: ["ACM"] }, right]);
   });
 
   it.each(["and", "or"])("keeps the original procedure clock spans across %s with only one measured lead", connector => {

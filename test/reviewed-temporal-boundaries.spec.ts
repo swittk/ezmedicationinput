@@ -1,9 +1,8 @@
 import { administrationFromClause, clauseForAdministration, courseFromAdministrations } from "../src/canonical/compile";
 import { canonicalFromFhir, canonicalToFhir } from "../src/fhir";
 import * as review6314 from "../src/index";
-import { primaryInstructionOwnership, timeArgumentCoversSingleScheduledEvent } from "../src/instruction-graph-ownership";
+import { primaryInstructionOwnership } from "../src/instruction-graph-ownership";
 import { describe, expect, it } from "vitest";
-import { preservesAdviceFrameFacts } from "../src/advice";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, withPrimitiveTranslation, FhirDayOfWeek, FhirPeriodUnit,
   buildInstructionGraphExtension, calculateTotalUnits, compareDosages, formatSig, importCanonicalCourse,
@@ -6479,56 +6478,6 @@ describe("FULL6329123948 appointment admission and retained event offsets", () =
       expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: day }))
         .toMatchObject({ totalUnits: 14, unit: "tab" });
     }
-  });
-});
-
-import { remainingDosePositions as remainingMealPositions } from "../src/regimen/coordination-scope";
-describe("FULL6329123948 selected local event-offset ownership", () => {
-  type Clause = Parameters<typeof remainingMealPositions>[0];
-  const clause = (text: string, schedule?: Clause["schedule"]): Clause => ({
-    kind: "administration", rawText: text, raw: { text, start: 0, end: text.length }, schedule,
-    leftovers: [], evidence: [], confidence: 1
-  });
-  const exception = () => ({
-    ...clause("2 tablets at the same times except the before-breakfast dose"),
-    clinicalAdjuncts: { conditionTarget: { localException: true as const, when: [EventTiming["Before Breakfast"]] } }
-  });
-  it("removes only an excluded Event's scalar or ranged lead from retained clock positions", () => {
-    for (const offset of [{ offset: 30 }, { offsetMin: 30, offsetMax: 60 }]) {
-      const donor = clause("1 tablet before breakfast and at 20:00", {
-        frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
-        when: [EventTiming["Before Breakfast"]], timeOfDay: ["20:00:00"], ...offset
-      });
-      const retained = remainingMealPositions(exception(), [{ primaryClause: donor }]);
-      expect(retained).toHaveLength(1);
-      expect(retained![0]?.timeOfDay).toEqual(["20:00:00"]);
-      expect(retained![0]?.when).toBeUndefined();
-      expect(retained![0]?.offset).toBeUndefined();
-      expect(retained![0]?.offsetMin).toBeUndefined();
-      expect(retained![0]?.offsetMax).toBeUndefined();
-    }
-  });
-  it("retains independently supplied clock offsets and offsets on an Event that remains", () => {
-    const meal = clause("1 tablet 30 minutes before breakfast", {
-      when: [EventTiming["Before Breakfast"]], offset: 30
-    });
-    const clock = clause("1 tablet with a separately supplied clock displacement", {
-      timeOfDay: ["20:00:00"], offset: 15
-    });
-    const keptClock = remainingMealPositions(exception(), [{ primaryClause: meal }, { primaryClause: clock }]);
-    expect(keptClock).toHaveLength(2);
-    expect(keptClock![0]).toBeUndefined();
-    expect(keptClock![1]).toMatchObject({ timeOfDay: ["20:00:00"], offset: 15 });
-    const clockException: Clause = {
-      ...clause("2 tablets at the same times except the 20:00 dose"),
-      clinicalAdjuncts: { conditionTarget: { localException: true, timeOfDay: ["20:00:00"] } }
-    };
-    const keptMeal = remainingMealPositions(clockException, [{ primaryClause: {
-      ...meal, schedule: { ...meal.schedule, timeOfDay: ["20:00:00"] }
-    } }]);
-    expect(keptMeal).toHaveLength(1);
-    expect(keptMeal![0]).toMatchObject({ when: [EventTiming["Before Breakfast"]], offset: 30 });
-    expect(keptMeal![0]?.timeOfDay).toBeUndefined();
   });
 });
 

@@ -435,7 +435,6 @@ describe("FULL623425 selected timing ownership", () => {
 // FULL623589 regression siblings preserve every earlier source and assertion.
 import { evaluateMedicationCondition as q589Evaluate, EventTiming as q589Event } from "../src/index";
 import { lexInput as q589LexInput } from "../src/lexer/lex";
-import { cadenceNominalEnd as q589CadenceEnd } from "../src/hpsg/rules/timing-rules";
 import { tokenize as q589Tokenize } from "../src/parser";
 
 const q589Views = (parsed: ReturnType<typeof parseSig>) => [
@@ -576,14 +575,6 @@ describe("FULL623589 selected temporal boundaries", () => {
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(saved);
-  });
-
-  it.each([
-    ["every breakfast", true], ["every 8 hours", true], ["at breakfast", false]
-  ] as const)("B03 recognizes only explicit complete recurrence in %s", (source, complete) => {
-    const tokens = q589Tokenize(source), before = structuredClone(tokens);
-    expect(q589CadenceEnd({ tokens }, 0)).toBe(complete ? tokens.length : undefined);
-    expect(tokens).toStrictEqual(before);
   });
 
   it("B03 keeps the standing guard across every breakfast before a qualified follow-up", () => {

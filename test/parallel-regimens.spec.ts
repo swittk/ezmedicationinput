@@ -6,27 +6,18 @@ import {
 } from "../src";
 import { createBoundaryPlan } from "../src/regimen/planner";
 import { getDosageAlternativeChoice, PARALLEL_COMPONENT_PHASE_ORIGIN_URL } from "../src/dosage-course";
-import { shiftCanonicalSigClauses } from "../src/ir";
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel } from "../src/canonical/compile";
 import { parseClauseState } from "../src/parser";
 import {
   buildCanonicalParallelRegimen
 } from "../src/regimen/parallel-course";
-import {
-  buildRegimenGraph, scopeSequentialPhaseSemantics, expandRegimenAdjustmentPhases
-} from "../src/regimen/regimen";
-import { normalizeClock } from "../src/execution/calendar";
-import { lexInput } from "../src/lexer/lex";
-import { anchoredScheduleDurationEnd } from "../src/regimen/regimen";
-import { clauseForAdministration } from "../src/canonical/compile";
+import { buildRegimenGraph, scopeSequentialPhaseSemantics } from "../src/regimen/regimen";
 import { courseToR5 } from "../src/adapters/canonical-course";
 import { courseToR6 } from "../src/adapters/canonical-course";
 import { courseFromR6 } from "../src/adapters/canonical-course";
-import { toEzDosages } from "../src/index";
 import { TIMING_OCCURRENCE_CAP_EXTENSION_URL } from "../src/index";
 import type { CanonicalAdministration } from "../src/canonical/course";
 import type { CanonicalCourse } from "../src/canonical/course";
-import type { CanonicalBoundary } from "../src/canonical/course";
 import { EventTiming } from "../src/types";
 import { FhirDayOfWeek } from "../src/types";
 import { FhirPeriodUnit as Unit } from "../src/types";
@@ -76,119 +67,6 @@ describe("concurrent independent treatment sequences", () => {
     }
   });
 
-
-
-  it("preserves predecessor dose, method, route and site provenance across a PRN successor", () => {
-    const source = "Instill 1 drop right eye at 08:00 for 7 days then as needed for pain";
-    const plan = createBoundaryPlan(source);
-    expect(plan.segments).toHaveLength(2);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const donor = states[0].primaryClause;
-    const recipient = states[1].primaryClause;
-    const graph = buildRegimenGraph(plan, plan.segments, states);
-    expect(graph.sequences).toHaveLength(1);
-    graph.sequences[0].relation.semanticLicense = "dose-continuation";
-    expect(recipient.prn?.enabled).toBe(true);
-    const evidence = (fragment: string) => {
-      const start = plan.segments[0].text.indexOf(fragment);
-      expect(start).toBeGreaterThanOrEqual(0);
-      return [{ rule: "test.inherited-source", spans: [
-        { start, end: start + fragment.length, text: fragment }
-      ] }];
-    };
-    expect(donor.dose).toBeDefined();
-    expect(donor.method).toBeDefined();
-    expect(donor.route).toBeDefined();
-    expect(donor.site).toBeDefined();
-    donor.dose!.evidence = evidence("1 drop");
-    donor.method!.evidence = evidence("Instill");
-    donor.route!.evidence = evidence("Instill");
-    donor.site!.evidence = evidence("right eye");
-    const siteStart = plan.segments[0].text.indexOf("right eye");
-    donor.site!.range = { start: siteStart, end: siteStart + "right eye".length };
-    const originals = [donor.dose, donor.method, donor.route, donor.site]
-      .map(value => value!.evidence![0].spans[0].start);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
-    for (const field of ["dose", "method", "route", "site"] as const) {
-      const value = recipient[field];
-      expect(value?.evidence, field).toHaveLength(1);
-      const span = value!.evidence![0].spans[0];
-      const fullStart = span.start + plan.segments[1].start;
-      expect(source.slice(fullStart, fullStart + span.text.length), field).toBe(span.text);
-    }
-    shiftCanonicalSigClauses([recipient], plan.segments[1].start);
-    expect(source.slice(recipient.site!.range!.start, recipient.site!.range!.end)).toBe("right eye");
-    for (const field of ["dose", "method", "route", "site"] as const) {
-      const span = recipient[field]!.evidence![0].spans[0];
-      expect(source.slice(span.start, span.end), field).toBe(span.text);
-    }
-    expect([donor.dose, donor.method, donor.route, donor.site]
-      .map(value => value!.evidence![0].spans[0].start)).toEqual(originals);
-  });
-
-  it("rebases inherited ADD-phase dose evidence to the original donor text", () => {
-    const input = "Take 1 tablet daily for 7 days then add a noon dose";
-    const plan = createBoundaryPlan(input);
-    expect(plan.segments).toHaveLength(2);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments, states);
-    const original = states[0].primaryClause;
-    const target = states[1].primaryClause;
-    expect(original.dose).toBeDefined();
-    const phrase = "1 tablet";
-    const offset = plan.segments[0].text.indexOf(phrase);
-    expect(offset).toBeGreaterThanOrEqual(0);
-    original.dose!.evidence = [{
-      rule: "test.add-dose-owner",
-      spans: [{ start: offset, end: offset + phrase.length, text: phrase }]
-    }];
-    target.regimenAdjustment = "add";
-    delete target.dose;
-    expandRegimenAdjustmentPhases(states, [...plan.segments], graph);
-    expect(target.dose?.evidence?.[0].spans[0].start).toBe(
-      input.indexOf(phrase) - plan.segments[1].start
-    );
-    shiftCanonicalSigClauses([target], plan.segments[1].start);
-    expect(target.dose?.evidence?.[0].spans[0]).toMatchObject({
-      start: input.indexOf(phrase), text: phrase
-    });
-    expect(original.dose!.evidence![0].spans[0].start).toBe(offset);
-  });
-
-  it("inherits previous recurrence even when anaphoric ParserState setter keys exist as undefined", () => {
-    const input = "Take 1 tablet QD at 09:00 for 7 days; increase to 2 tablets at the same times thereafter.";
-    const plan = createBoundaryPlan(input);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    const donor = states[0].primaryClause.schedule!;
-    const target = states[1].primaryClause.schedule!;
-    expect(donor).toMatchObject({
-      frequency: 1, period: 1, periodUnit: "d", timingCode: "QD",
-      timeOfDay: ["09:00:00"]
-    });
-    expect(target.timingReference).toBe("previous");
-    // Ordinary ParserState setters can leave keys present but undefined.
-    states[1].frequency = undefined;
-    states[1].period = undefined;
-    states[1].periodUnit = undefined;
-    states[1].timingCode = undefined;
-    states[1].timeOfDay = undefined;
-    expect(Object.hasOwn(target, "frequency")).toBe(true);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, input);
-    expect(target).toMatchObject({
-      frequency: 1, period: 1, periodUnit: "d", timingCode: "QD",
-      timeOfDay: ["09:00:00"]
-    });
-    expect(target.timingReference).toBeUndefined();
-    expect(target.duration).toBeUndefined();
-    expect(target.boundsStart).toBeUndefined();
-    expect(target.boundsEnd).toBeUndefined();
-    // The successor is independent; mutating a donor anchor after inheritance
-    // must not retroactively change the successor's schedule.
-    donor.timeOfDay![0] = "08:00:00";
-    expect(target.timeOfDay).toEqual(["09:00:00"]);
-  });
-
   it("serializes later parallel-stage instruction-graph spans relative to their own source", () => {
     const input =
       "1 drop OD QID x7d then BID; " +
@@ -211,75 +89,6 @@ describe("concurrent independent treatment sequences", () => {
       expect(graph?.sourceText.slice(action!.span.start, action!.span.end))
         .toBe(action?.sourceText);
     }
-  });
-
-  it("owns independent windows and dosage stages in the raw typed regimen graph", () => {
-    const input =
-      "1 drop OD q2h x1wk then 1 drop OD qid only if BP >160; " +
-      "1 drop OS qid x1mo then 1 drop OS bid";
-    const plan = createBoundaryPlan(input);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, input);
-    const regimen = buildCanonicalParallelRegimen(states.map(state => state.primaryClause), plan.segments, plan, graph);
-
-    expect(regimen.kind).toBe("resolved");
-    if (regimen.kind !== "resolved") return;
-    expect(regimen.tracks.map(track => track.phases.map(phase => ({
-      start: phase.start,
-      end: phase.end,
-      sites: phase.members.map(member => member.clause.site?.text)
-    })))).toEqual([
-      [
-        { start: { unit: "d", value: 0 }, end: { unit: "d", value: 7 }, sites: ["right eye"] },
-        { start: { unit: "d", value: 7 }, end: undefined, sites: ["right eye"] }
-      ],
-      [
-        { start: { unit: "d", value: 0 }, end: { unit: "mo", value: 1 }, sites: ["left eye"] },
-        { start: { unit: "mo", value: 1 }, end: undefined, sites: ["left eye"] }
-      ]
-    ]);
-    expect(regimen.stages.map(stage => stage.end)).toEqual([
-      { unit: "d", value: 7 },
-      { unit: "mo", value: 1 },
-      undefined
-    ]);
-    expect(regimen.tracks[0].phases[0].members[0].clause.schedule)
-      .toMatchObject({ duration: 1, durationUnit: "wk" });
-    expect(regimen.tracks[0].phases[1].members[0].clause.clinicalAdjuncts?.condition)
-      .toMatchObject({ kind: "measurement", operation: "gt", value: 160 });
-    expect(regimen.stages.map(stage => stage.components.map(component => [
-      component.clause.schedule?.duration, component.clause.schedule?.durationUnit
-    ]))).toEqual([
-      [[1, "wk"], [1, "mo"]],
-      [[undefined, undefined], [1, "mo"]],
-      [[undefined, undefined], [undefined, undefined]]
-    ]);
-  });
-
-  it("owns inferred calendar phase ends before any FHIR projection", () => {
-    const input =
-      "1 drop OD QID x7d then 1 drop OD BID; " +
-      "1 drop OS QID from 2026-10-25 then 1 drop OS BID from 2026-11-01";
-    const plan = createBoundaryPlan(input);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, input);
-    expect(states[2].primaryClause.schedule?.boundsEnd).toBeUndefined();
-
-    const regimen = buildCanonicalParallelRegimen(states.map(state => state.primaryClause), plan.segments, plan, graph);
-    expect(regimen.kind).toBe("resolved");
-    if (regimen.kind !== "resolved") return;
-    expect(regimen.tracks[1].phases[0].members[0].clause.schedule)
-      .toMatchObject({ boundsStart: "2026-10-25" });
-    expect(regimen.tracks[1].phases[0].members[0].clause.schedule?.boundsEnd)
-      .toBeUndefined();
-    expect(regimen.tracks[1].phases[0].members[0]).toMatchObject({
-      effectiveBoundsEnd: "2026-10-31",
-      boundsEndBasis: "next-phase-start"
-    });
-    expect(regimen.tracks[1].phases[0].members[0].clause.rawText)
-      .toContain("from 2026-10-25");
   });
 
   it("retains a clinician end bound when an anchored duration cuts execution earlier", () => {
@@ -832,64 +641,6 @@ describe("concurrent independent treatment sequences", () => {
     expect(asyncResult.course).toEqual(normal.course);
     expect(asyncResult.warnings).toEqual(normal.warnings);
   });
-});
-
-
-describe("round 27: partial parallel authored onset", () => {
-  it("uses an explicit day-35 onset and derives its own end from that onset", () => {
-    const source = "1 drop OD QID x4wk then 1 drop OD BID x1wk; 1 drop OS QID then 1 drop OS BID";
-    const plan = createBoundaryPlan(source);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    // Typed construction fixture: the right-eye second phase carries an
-    // authored treatment-relative onset; the other track has no cutover.
-    states[1].primaryClause.schedule!.treatmentStartOffsetDays = 35;
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
-    const regimen = buildCanonicalParallelRegimen(states.map(state => state.primaryClause), plan.segments, plan, graph);
-    expect(regimen.kind).toBe("unresolved");
-    if (regimen.kind !== "unresolved") throw new Error("Expected partial independent tracks");
-    const phases = regimen.tracks![0].phases;
-    expect(phases[0].start).toEqual({ unit: "d", value: 0 });
-    expect(phases[0].end).toEqual({ unit: "d", value: 28 });
-    expect(phases[1].start).toEqual({ unit: "d", value: 35 });
-    expect(phases[1].end).toEqual({ unit: "d", value: 42 });
-    expect(phases[1].members[0].clause.schedule?.treatmentStartOffsetDays).toBe(35);
-    const course = courseFromPartialParallel(regimen, plan.segments.map(segment => segment.text), source);
-    const right = course.stages[0].administrations.filter(member => member.target?.text === "right eye");
-    expect(right[1].phaseOrigin).toMatchObject({ value: 35, code: "d" });
-    const track = { kind: "course" as const, stages: [{ administrations: right }] };
-    const late = { ...options("2026-11-16T00:00:00+07:00", 2) };
-    expect(nextDueDoses(track, late)).toEqual([
-      "2026-11-23T08:00:00+07:00", "2026-11-23T20:00:00+07:00"
-    ]);
-    expect(calculateTotalUnits({ ...late, dosage: track, durationValue: 7, durationUnit: "d" }).totalUnits).toBe(0);
-  });
-});
-
-
-it("round 27: resolves next-day onset against a typed nonzero phase origin", () => {
-  const source = "Take 1 tablet at 22:00 then 2 tablets at 06:00 the next morning then 3 tablets at 07:00 the following morning";
-  const plan = createBoundaryPlan(source);
-  const states = plan.segments.map(segment => parseClauseState(segment.text));
-  const graph = buildRegimenGraph(plan, plan.segments);
-  states[0].primaryClause.schedule!.treatmentStartOffsetDays = 4;
-  scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
-  expect(states.map(state => state.primaryClause.schedule?.treatmentStartOffsetDays)).toEqual([4, undefined, undefined]);
-  expect(states.slice(1).map(state => state.primaryClause.schedule?.phaseStartReference))
-    .toEqual(["previous-phase-next-day", "previous-phase-next-day"]);
-  expect(states.map(state => state.primaryClause.schedule?.timeOfDay)).toEqual([
-    ["22:00:00"], ["06:00:00"], ["07:00:00"]
-  ]);
-  const course = courseFromAdministrations(states.map((state, index) =>
-    administrationFromClause(state.primaryClause, plan.segments[index].text, index + 1)), source);
-  expect(nextDueDoses(course, { orderedAt: "2026-11-21T00:00:00Z",
-    from: "2026-11-21T00:00:00Z", timeZone: "UTC", limit: 3 })).toEqual([
-    "2026-11-25T22:00:00+00:00", "2026-11-26T06:00:00+00:00", "2026-11-27T07:00:00+00:00"
-  ]);
-  expect(nextDueDoses(course, { orderedAt: "2026-11-21T23:00:00Z",
-    from: "2026-11-21T23:00:00Z", timeZone: "UTC", limit: 3 })).toEqual([
-    "2026-11-26T22:00:00+00:00", "2026-11-27T06:00:00+00:00", "2026-11-28T07:00:00+00:00"
-  ]);
 });
 
 

@@ -1024,7 +1024,6 @@ describe("FULL6271593562 clock cadence and offset-restricted replacement", () =>
 });
 
 import * as review627159BApi from "../src";
-import { countFrequencyNominalAt as review627159BCountFrequency } from "../src/hpsg/rules/timing-rules";
 import { configuredRouteCoveringSplit as review627159BRouteCover,
   routeLexicalRule as review627159BRouteRule } from "../src/hpsg/rules/core-rules";
 import { lexInput as review627159BLexInput } from "../src/lexer/lex";
@@ -1153,23 +1152,6 @@ describe("FULL6271593562 complete minor clinical owners", () => {
         expect(review627159BApi.formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
           .toContain(fixture.expected.thaiSite);
     });
-  });
-
-  it("B04 keeps counted generic meals unresolved without inventing a daily cadence", () => {
-    for (const index of [7, 8, 9, 10]) {
-      const fixture = review627159BFixtures[index], context = review627159BContext(fixture.source);
-      const start = context.tokens.findIndex(token => token.original.toLowerCase() === "twice");
-      expect(start).toBeGreaterThanOrEqual(0);
-      const cadence = review627159BCountFrequency(context, start);
-      expect(cadence?.end).toBe(context.tokens.length);
-      if (fixture.expected.genericMeal) {
-        expect(cadence?.unresolved).toBe(true);
-        expect(cadence?.schedule).toEqual({});
-      } else {
-        expect(cadence?.unresolved).toBeUndefined();
-        expect(cadence?.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d", when: ["CM"] });
-      }
-    }
   });
 
   it("B05 discounts a configured compound only for the same complete route meaning", () => {

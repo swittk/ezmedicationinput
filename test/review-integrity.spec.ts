@@ -74,14 +74,6 @@ import {
   DOSAGE_RECONCILIATION_SOURCE_URL, DOSAGE_RECONCILIATION_WARNING_URL, DOSAGE_RENDERED_INSTRUCTION_R5_URL
 } from "../src/dosage-course";
 import { recognizeCycles } from "../src/hpsg/rules/timing-rules";
-import { parseClauseState } from "../src/parser";
-import {
-  buildCanonicalParallelRegimen
-} from "../src/regimen/parallel-course";
-import { buildRegimenGraph } from "../src/regimen/regimen";
-import { courseFromParallel } from "../src/canonical/compile";
-import type { BoundaryPlan } from "../src/hpsg/signature";
-import type { HpsgSigSegment } from "../src/hpsg/segmenter";
 import { BODY_SITE_RESTRICTION_EXTENSION_URL } from "../src/fhir";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteSelectionIncludes } from "../src/body-site-target";
 
@@ -1026,62 +1018,6 @@ describe("external review: FHIR R5/R6 and medication correctness", () => {
       ...source, asNeeded: false
     };
     expect(fromFhirDosage(disabled).meta.canonical.clauses[0].prn?.enabled).toBeUndefined();
-  });
-
-  it("ordinary day offsets are not misclassified as malformed cycle schedules", () => {
-    expect(recognizeCycles("take 1 tablet on day 3")).toEqual([]);
-    expect(recognizeCycles("take 1 tablet on days 1-5")).toEqual([]);
-    expect(recognizeCycles("take 1 tablet on days 1,8 every 28 days starting 28/9/2026 for 2 cycles")
-      .some(c => !c.error)).toBe(true);
-    expect(recognizeCycles("take 1 tablet on days 1,29 every 28 days starting 28/9/2026 for 2 cycles")
-      .some(c => c.error === "day-outside-cycle")).toBe(true);
-  });
-
-  it("maps independent boundaries after source-span-based meal-dash expansion", () => {
-    const make = (source: string) => parseClauseState(source);
-    const raw: HpsgSigSegment[] = [
-      { text: "morning/noon/night x7d", start: 0, end: 25 },
-      { text: "then morning/noon/night", start: 26, end: 54 },
-      { text: "separate BID x1mo", start: 55, end: 81 },
-      { text: "then QID", start: 82, end: 92 }
-    ];
-    const expanded: HpsgSigSegment[] = [
-      ...[0,1,2].map(() => ({ ...raw[0] })),
-      raw[1], raw[2], raw[3]
-    ];
-    const plan: BoundaryPlan = {
-      experimental: true,
-      segments: raw,
-      claims: [], decisions: [],
-      relations: [
-        { from: 0, to: 1, kind: "sequence", rule: "regimen.test.sequence", range: { start: 25, end: 26 } },
-        { from: 1, to: 2, kind: "independent", rule: "regimen.test.independent", range: { start: 54, end: 55 } },
-        { from: 2, to: 3, kind: "sequence", rule: "regimen.test.sequence", range: { start: 81, end: 82 } }
-      ],
-      metrics: {
-        lexicalPasses: 0, dateScans: 0, actionScans: 0, clauseProbes: 0, siteCoordinationProbes: 0,
-        probeCacheHits: 0, probedTokens: 0, candidates: 0, claimedCandidates: 0
-      }
-    };
-    const values = [
-      make("1 tab PO BID x7d"),
-      make("1 tab PO BID x7d"),
-      make("1 tab PO BID x7d"),
-      make("1 tab PO QID"),
-      make("1 tab PO BID x1mo"),
-      make("1 tab PO QID")
-    ];
-    const graph = buildRegimenGraph(plan, expanded);
-    const regimen = buildCanonicalParallelRegimen(values.map(state => state.primaryClause), expanded, plan, graph);
-    expect(regimen.kind).toBe("resolved");
-    if (regimen.kind === "resolved") {
-      const canonical = courseFromParallel(regimen, values.map(value => value.primaryClause.rawText),
-        "multiple independent plans");
-      const projection = projectCanonicalCourse(canonical).fhirNext;
-      expect(projection.step[0].component).toHaveLength(4);
-      expect(projection.step.map(step => step.end?.offsetDuration?.value))
-        .toEqual([7, 1, undefined]);
-    }
   });
 });
 

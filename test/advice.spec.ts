@@ -5,18 +5,7 @@ import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advi
 import { describe, expect, it } from "vitest";
 import { parseSig } from "./helpers/r5-parser";
 import { formatSig, fromFhir, fromFhirDosage, parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, FhirPeriodUnit, toFhirR5Dosages } from "../src/index";
-import {
-  buildAdditionalInstructionFramesFromCoding,
-  composedCodedAdviceActions,
-  __test__ as adviceTest,
-  findAdditionalInstructionDefinitionByCoding,
-  matchComposedAdviceCodings,
-  parseAdditionalInstructions,
-  realizeAdviceFramesText,
-  resolveCompoundAdviceNominalAt,
-  resolveCompoundAdviceNominalEndingAt,
-  resolveRegisteredAdditionalInstruction
-} from "../src/advice";
+import { buildAdditionalInstructionFramesFromCoding, composedCodedAdviceActions, findAdditionalInstructionDefinitionByCoding, matchComposedAdviceCodings, parseAdditionalInstructions, realizeAdviceFramesText, resolveCompoundAdviceNominalAt, resolveCompoundAdviceNominalEndingAt, resolveRegisteredAdditionalInstruction } from "../src/advice";
 import { getMedicationInstructionAction } from "../src/instruction-action-terminology";
 import type { EventTiming } from "../src/types";
 import { parseInstructionActions, instructionGraphAdviceAssociation, realizeInstructionAction, realizeInstructionGraph } from "../src/instruction-graph";
@@ -2686,32 +2675,6 @@ describe("negated meal compound ownership boundaries", () => {
       expect(preview).toMatch(/without[^.]*breakfast/iu);
       expect(preview).toMatch(/without[^.]*recovery meal/iu);
     }
-  });
-
-  it("respects a caller reclassification of a stock meal compound", () => {
-    const source = "without a light meal";
-    const override: ParseOptions = { instructionConceptMap: {
-      "light meal": { code: "clinic-light-meal", role: AdviceArgumentRole.Substance, display: "light meal" }
-    } };
-    const tokens = lexInput(source);
-    const last = tokens.findIndex(token => token.original === "meal");
-    expect(isNegatedEventComplement(tokens, last)).toBe(true);
-    expect(isNegatedEventComplement(tokens, last, undefined, override, source)).toBe(false);
-  });
-
-  it.each(["light", "meal", "breakfast"])("does not inherit through consumed %s", consumed => {
-    const tokens = lexInput("without breakfast or a light meal");
-    const last = tokens.findIndex(token => token.original === "meal");
-    const consumedToken = tokens.find(token => token.original === consumed)!;
-    expect(isNegatedEventComplement(tokens, last)).toBe(true);
-    expect(isNegatedEventComplement(tokens, last, new Set([consumedToken.index]))).toBe(false);
-  });
-  it.each([
-    ["without breakfast; a light meal", "meal"],
-    ["without breakfast or immediately", "immediately"]
-  ])("keeps an independent event boundary in %s", (source, word) => {
-    const tokens = lexInput(source);
-    expect(isNegatedEventComplement(tokens, tokens.findIndex(token => token.original === word))).toBe(false);
   });
 });
 

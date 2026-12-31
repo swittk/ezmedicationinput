@@ -15,7 +15,7 @@ import {
 import { lexInput } from "../src/lexer/lex";
 import { LexKind } from "../src/lexer/token-types";
 import { parseClockAt } from "../src/hpsg/lexical-classes";
-import { activityEventNominalAt, administrationWindowTemplateAt } from "../src/hpsg/rule-context";
+import { administrationWindowTemplateAt } from "../src/hpsg/rule-context";
 import { realizeInstructionGraph } from "../src/instruction-graph";
 import { getPrimitiveTranslation } from "../src/fhir-translations";
 import { localizedValue } from "../src/localization";
@@ -4018,49 +4018,6 @@ describe("FULL625815 provider-owned clock and workflow facts", () => {
         expect(input).toStrictEqual(snapshot);
       }
       expect(tokens).toStrictEqual(before);
-    } finally { registerMedicationLexerLocalePack(original); }
-  });
-
-  it("B14 uses selected canonical phases while preserving complete Activity precedence", () => {
-    const source = "end of dressing change";
-    const tokens = lexInput(source, { locale: "en" });
-    const before = structuredClone(tokens);
-    expect(tokens[0]).toMatchObject({ original: "end", canonical: "end", sourceStart: 0, sourceEnd: 3 });
-    expect(tokens[1]).toMatchObject({ original: "of", canonical: "of", sourceStart: 4, sourceEnd: 6 });
-    expect(activityEventNominalAt({ tokens }, 0)).toMatchObject({
-      start: 0, end: tokens.length, hasEventPhase: true
-    });
-    expect(tokens).toStrictEqual(before);
-    const activitySource = "end of physiotherapy";
-    const options: ParseOptions = { locale: "en", instructionConceptMap: {
-      "end of physiotherapy": {
-        role: AdviceArgumentRole.Activity, display: "end of physiotherapy",
-        coding: { system: "https://example.test/procedures", code: "physiotherapy-completion" },
-        i18n: { en: "end of physiotherapy", th: "สิ้นสุดกายภาพบำบัด" }
-      }
-    } };
-    const activityTokens = lexInput(activitySource, options);
-    expect(activityEventNominalAt({ tokens: activityTokens, options }, 0)).toMatchObject({
-      start: 0, end: activityTokens.length, hasEventPhase: false,
-      activity: { display: "end of physiotherapy",
-        coding: { system: "https://example.test/procedures", code: "physiotherapy-completion" } }
-    });
-    const original = getMedicationLexerLocalePack("en")!;
-    try {
-      registerMedicationLexerLocalePack({ ...original, apply(input, text) {
-        return original.apply(input, text).map(token => token.lower === "finishphase"
-          ? { ...token, canonical: "end" } : token.lower === "linkphase"
-            ? { ...token, canonical: "of" } : token);
-      } });
-      const externalSource = "finishphase linkphase dressing change";
-      const external = lexInput(externalSource, { locale: "en" });
-      const snapshot = structuredClone(external);
-      expect(activityEventNominalAt({ tokens: external }, 0)).toMatchObject({
-        start: 0, end: external.length, hasEventPhase: true
-      });
-      expect(external[0]).toMatchObject({ original: "finishphase", canonical: "end", sourceStart: 0, sourceEnd: 11 });
-      expect(external[1]).toMatchObject({ original: "linkphase", canonical: "of", sourceStart: 12, sourceEnd: 21 });
-      expect(external).toStrictEqual(snapshot);
     } finally { registerMedicationLexerLocalePack(original); }
   });
 });

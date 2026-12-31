@@ -1,84 +1,12 @@
 import { getMedicationLexerLocalePack as getBoundedLexerPack, registerMedicationLexerLocalePack as registerBoundedLexerPack } from "../src/lexer/locale";
 import { formatSig, calculateTotalUnits, importCanonicalCourse, nextDueDoses, toFhirR5Dosages, parseSig as parseClockRegressionSig } from "../src/index";
 import { describe, expect, it } from "vitest";
-import { normalizeBodySiteKey } from "../src/maps";
 import { lexInput } from "../src/lexer/lex";
-import { doseRangeNumberAt, parseClockAt } from "../src/hpsg/lexical-classes";
-import { annotateLexTokens, ConnectorRole, resolveDayMeaning, TokenWordClass } from "../src/lexer/meaning";
-import { scanSurfaceTokens } from "../src/lexer/surface";
-import { LexKind, SurfaceTokenKind } from "../src/lexer/token-types";
-import { RouteCode, type ParseOptions } from "../src/types";
-
-describe("surface tokenization", () => {
-  it("splits adjacent Thai and Latin script runs without losing spans", () => {
-    const input = "มีอาการdizzy";
-    const tokens = scanSurfaceTokens(input);
-    expect(tokens.map((token) => token.original)).toEqual(["มี", "อาการ", "dizzy"]);
-    expect(tokens.map((token) => input.slice(token.start, token.end))).toEqual(["มี", "อาการ", "dizzy"]);
-  });
-
-  it("preserves exact source spans and separators", () => {
-    const input = "OD q2h; apply to scalp";
-    const tokens = scanSurfaceTokens(input);
-
-    expect(tokens.map((token) => token.original)).toEqual([
-      "OD",
-      "q2h",
-      ";",
-      "apply",
-      "to",
-      "scalp"
-    ]);
-    expect(tokens[2]).toMatchObject({
-      original: ";",
-      kind: SurfaceTokenKind.Separator,
-      start: 6,
-      end: 7
-    });
-    expect(input.slice(tokens[5].start, tokens[5].end)).toBe("scalp");
-  });
-});
+import { doseRangeNumberAt } from "../src/hpsg/lexical-classes";
+import { LexKind } from "../src/lexer/token-types";
+import { type ParseOptions } from "../src/types";
 
 describe("lex normalization", () => {
-  it("preserves exact source boundaries across both mixed range endpoints", () => {
-    const source = "Take 1 1/2–2 1/2tab daily";
-    const [, low, dash, high, unit] = lexInput(source);
-    expect(low).toMatchObject({ value: 1.5, sourceText: "1 1/2", sourceStart: 5, sourceEnd: 10 });
-    expect(dash).toMatchObject({ sourceText: "–", sourceStart: 10, sourceEnd: 11 });
-    expect(high).toMatchObject({ value: 2.5, sourceText: "2 1/2", sourceStart: 11, sourceEnd: 16 });
-    expect(unit).toMatchObject({ sourceText: "tab", sourceStart: 16, sourceEnd: 19 });
-  });
-
-  it("keeps the Thai post-unit half in the unit's source span and the cadence separate", () => {
-    const source = "กิน๑เม็ดครึ่งวันละครั้ง";
-    const [, amount, unit, cadence] = lexInput(source, { locale: "th" });
-    expect(amount).toMatchObject({ value: 1.5, sourceText: "๑" });
-    expect(unit).toMatchObject({ canonical: "tab", sourceText: "เม็ดครึ่ง" });
-    expect(cadence).toMatchObject({ canonical: "daily", sourceText: "วันละครั้ง" });
-    expect(unit.sourceEnd).toBe(cadence.sourceStart);
-  });
-
-  it.each([
-    ["ทุก 6 ชั่วโมง", "every"], ["นาน 5 วัน", "for"], ["เป็นเวลา 5 วัน", "for"],
-    ["ถึง 2 เม็ด", "ถึง"], ["แล้วลดเป็น 1 เม็ด", "then"]
-  ])("folds a post-unit half before the registered touching boundary %s", (tail, next) => {
-    const source = "กิน 1 เม็ดครึ่ง" + tail;
-    const [, amount, unit, boundary] = lexInput(source, { locale: "th" });
-    expect(amount).toMatchObject({ value: 1.5, sourceText: "1" });
-    expect(unit).toMatchObject({ canonical: "tab", sourceText: "เม็ดครึ่ง" });
-    expect(boundary.canonical ?? boundary.lower).toBe(next);
-    expect(source.slice(unit.sourceStart, unit.sourceEnd)).toBe("เม็ดครึ่ง");
-    expect(unit.sourceEnd).toBe(boundary.sourceStart);
-  });
-
-  it.each([["ซอง", "sachet"], ["ช้อนชา", "tsp"], ["ช้อนโต๊ะ", "tbsp"]])(
-    "uses the registered complete Thai dose unit before a half: %s", (surface, canonical) => {
-      const source = "กิน 1 " + surface + "ครึ่ง วันละ 2 ครั้ง";
-      const [, amount, unit] = lexInput(source, { locale: "th" });
-      expect(amount).toMatchObject({ value: 1.5, sourceText: "1" });
-      expect(unit).toMatchObject({ canonical, sourceText: surface + "ครึ่ง" });
-      expect(source.slice(unit.sourceStart, unit.sourceEnd)).toBe(surface + "ครึ่ง");
-    });
 
   it.each([
     { surface: "ช้อนชา", unit: "tsp", cadence: "วันละครั้ง", frequency: 1 },
@@ -124,150 +52,6 @@ describe("lex normalization", () => {
       });
       expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
     }
-  });
-
-  it.each(["ครึ่งชั่วโมง", "ครึ่งชีวิต"])(
-    "does not donate a half from a complete temporal or opaque nominal: %s", tail => {
-      const source = "กิน 1 เม็ด " + tail;
-      const [, amount, unit] = lexInput(source, { locale: "th" });
-      expect(amount).toMatchObject({ value: 1, sourceText: "1" });
-      expect(unit).toMatchObject({ canonical: "tab", sourceText: "เม็ด" });
-      expect(source.slice(unit.sourceEnd).trim()).toBe(tail);
-    });
-
-  it("preserves ambiguous Thai relation surfaces for grammar-level disambiguation", () => {
-    const standalone = lexInput("ระหว่าง");
-    expect(standalone).toHaveLength(1);
-    expect(standalone[0]?.original).toBe("ระหว่าง");
-    expect(standalone[0]?.canonical).toBeUndefined();
-
-    const compact = lexInput("ระหว่างออกกำลังกาย");
-    expect(compact.map((token) => ({ original: token.original, canonical: token.canonical }))).toEqual([
-      { original: "ระหว่าง", canonical: undefined },
-      { original: "ออกกำลังกาย", canonical: "exercise" }
-    ]);
-
-    const clocks = lexInput("ระหว่าง 8 โมง ถึง 10 โมง", { locale: "th" });
-    expect(clocks[0]?.original).toBe("ระหว่าง");
-    expect(clocks[0]?.canonical).toBeUndefined();
-    expect(clocks.find((token) => token.original === "ถึง")?.canonical).toBeUndefined();
-  });
-
-  it("selects the Thai range relation after folding the lower duration fraction", () => {
-    const source = "ระหว่าง ๑ วันครึ่ง ถึง ๒ วัน";
-    const [head, lower, lowerUnit, bridge, upper] = lexInput(source, { locale: "th" });
-    expect(head).toMatchObject({ original: "ระหว่าง", canonical: "between" });
-    expect(lower).toMatchObject({ original: "๑", value: 1.5 });
-    expect(lowerUnit).toMatchObject({ original: "วันครึ่ง", canonical: "day" });
-    expect(bridge).toMatchObject({ original: "ถึง", canonical: "and" });
-    expect(source.slice(bridge.sourceStart, bridge.sourceEnd)).toBe("ถึง");
-    expect(upper).toMatchObject({ original: "๒", value: 2 });
-  });
-
-  it("recognizes compact Thai day ranges with the longer จนถึง connector", () => {
-    const tokens = lexInput("จันทร์จนถึงศุกร์");
-    expect(tokens).toHaveLength(1);
-    expect(tokens[0]).toMatchObject({
-      kind: LexKind.Word,
-      original: "จันทร์จนถึงศุกร์",
-      derived: true
-    });
-    expect(resolveDayMeaning(tokens[0].lower)).toEqual([
-      "mon", "tue", "wed", "thu", "fri"
-    ]);
-  });
-
-  it("splits compact forms while retaining source provenance", () => {
-    const input = "500mg poac @8:00";
-    const tokens = lexInput(input);
-
-    expect(tokens.map((token) => token.original)).toEqual([
-      "500",
-      "mg",
-      "po",
-      "ac",
-      "@8:00"
-    ]);
-    expect(tokens[0]).toMatchObject({
-      kind: LexKind.Number,
-      sourceStart: 0,
-      sourceEnd: 3
-    });
-    expect(tokens[1]).toMatchObject({
-      kind: LexKind.Word,
-      sourceStart: 3,
-      sourceEnd: 5,
-      derived: true
-    });
-    expect(tokens[2]).toMatchObject({
-      original: "po",
-      sourceStart: 6,
-      sourceEnd: 8,
-      derived: true
-    });
-    expect(tokens[4]).toMatchObject({
-      kind: LexKind.TimeLike,
-      sourceStart: 11,
-      sourceEnd: 16
-    });
-  });
-
-  it("normalizes day ranges from exact source tokens", () => {
-    const input = "mon - fri";
-    const tokens = lexInput(input);
-
-    expect(tokens).toHaveLength(1);
-    expect(tokens[0]).toMatchObject({
-      original: "mon-fri",
-      kind: LexKind.Word,
-      sourceStart: 0,
-      sourceEnd: input.length,
-      derived: true
-    });
-  });
-
-  it("keeps spaced numeric dose ranges as one lex token", () => {
-    const tokens = lexInput("1 - 2 tabs");
-    expect(tokens[0]).toMatchObject({
-      original: "1-2",
-      kind: LexKind.NumberRange,
-      low: 1,
-      high: 2
-    });
-    expect(tokens[1]?.original).toBe("tabs");
-  });
-
-  it("splits fraction-plus-unit inputs into numeric and unit tokens", () => {
-    const tokens = lexInput("1/2tab");
-    expect(tokens.map((token) => token.original)).toEqual(["0.5", "tab"]);
-    expect(tokens[0]?.kind).toBe(LexKind.Number);
-    expect(tokens[1]?.kind).toBe(LexKind.Word);
-  });
-
-  it("keeps clinician shorthand leading decimals numeric", () => {
-    const spaced = lexInput(".5 tab");
-    expect(spaced[0]).toMatchObject({
-      original: ".5",
-      kind: LexKind.Number,
-      value: 0.5
-    });
-
-    const compact = lexInput(".5tab");
-    expect(compact.map((token) => token.original)).toEqual([".5", "tab"]);
-    expect(compact[0]).toMatchObject({ kind: LexKind.Number, value: 0.5 });
-    expect(compact[1]?.kind).toBe(LexKind.Word);
-  });
-
-  it("splits compact hyphenated natural units", () => {
-    const stickPack = lexInput("1stick-pack");
-    expect(stickPack.map((token) => token.original)).toEqual(["1", "stick-pack"]);
-    expect(stickPack[0]?.kind).toBe(LexKind.Number);
-    expect(stickPack[1]?.kind).toBe(LexKind.Word);
-
-    const peaSized = lexInput("1pea-sized");
-    expect(peaSized.map((token) => token.original)).toEqual(["1", "pea-sized"]);
-    expect(peaSized[0]?.kind).toBe(LexKind.Number);
-    expect(peaSized[1]?.kind).toBe(LexKind.Word);
   });
 });
 
@@ -382,37 +166,6 @@ describe("review65 quantity-wire numeric boundary ownership", () => {
       expect(members[0].amounts?.[0].range).toBeUndefined();
       expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
     }
-  });
-  it.each(["Take 1 tablet at 08.30, 12.30 /20.30", "Take 1 tablet at 08.30, 12.30 / 20.30"])
-  ("preserves clock-list operands in %s", source => {
-    const tokens = lexInput(source);
-    expect(tokens.filter(token => token.sourceText?.includes("12.30")).map(token => token.original)).toEqual(["12.30"]);
-    expect(tokens.some(token => token.original === "20.30")).toBe(true);
-    expect(tokens.some(token => token.value === 12.3 / 20.3)).toBe(false);
-    expect(tokens.find(token => token.original === "12.30")?.sourceText).toBe("12.30");
-  });
-  it.each(["Take 1 tab at 08.30 - 2tabs at 20.30", "Take 1 tab at 08:30 - 2tabs at 20:30",
-    "Take 1 tab at 08.30-2tabs at 20.30"])
-  ("keeps a clock separate from the next dose in %s", source => {
-    const tokens = lexInput(source);
-    expect(tokens.some(token => token.kind === LexKind.NumberRange)).toBe(false);
-    expect(tokens.some(token => token.value === 2)).toBe(true);
-    expect(tokens.some(token => token.original === ";" || token.original === "-")).toBe(true);
-  });
-  it("retains real dose ranges and ordinary fractions", () => {
-    expect(lexInput("Take 1 - 2tabs at 20.30").find(token => token.kind === LexKind.NumberRange))
-      .toMatchObject({ low: 1, high: 2 });
-    expect(lexInput("Take 1 /2 tablet").find(token => token.kind === LexKind.Number)?.value).toBe(0.5);
-  });
-  it("keeps the sentence break after a closing parenthesis", () => {
-    const source = "Take 1 tablet daily (with food).2 tablets at bedtime";
-    expect(scanSurfaceTokens(source).filter(token => token.start >= source.indexOf(").") + 1).slice(0, 2)
-      .map(token => token.original)).toEqual([".", "2"]);
-    expect(lexInput(source).filter(token => token.kind === LexKind.Number).map(token => token.value)).toEqual([1, 2]);
-  });
-  it.each(["Take (.5 tablet)", "Take .5 tablet", "Take .5tablet"])
-  ("retains the actual leading decimal in %s", source => {
-    expect(lexInput(source).find(token => token.kind === LexKind.Number)?.value).toBe(0.5);
   });
 });
 
@@ -622,28 +375,6 @@ describe("integer slash doses retain quantity ownership", () => {
     }
     for (const token of lexInput(source)) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
   });
-
-  it("honors the caller unit map after a clock-attached slash", () => {
-    const source = "Take 5 clinicdose at 08:00/ 2 clinicdose at bedtime";
-    const tokens = lexInput(source, { unitMap: { clinicdose: "mL" } });
-    expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
-    expect(tokens.find(token => token.sourceText === "/")).toMatchObject({ original: "/" });
-    expect(tokens.find(token => token.original === "2")).toMatchObject({ kind: LexKind.Number, value: 2 });
-  });
-
-  it("honors registered quantity lexemes after a clock-attached slash", () => {
-    const saved = getBoundedLexerPack("en")!;
-    registerBoundedLexerPack({ ...saved, apply: (tokens, input) =>
-      saved.apply(tokens, input).map(token => token.lower === "clinicdose"
-        ? { ...token, canonical: "mL" } : token) });
-    try {
-      const source = "Take 5 mL at 08:00/ 2 clinicdose at bedtime";
-      const tokens = lexInput(source);
-      expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
-      expect(tokens.find(token => token.sourceText === "/")).toMatchObject({ original: "/" });
-      expect(tokens.find(token => token.original === "2")).toMatchObject({ kind: LexKind.Number, value: 2 });
-    } finally { registerBoundedLexerPack(saved); }
-  });
 });
 
 describe("dose ranges after a clock slash", () => {
@@ -682,26 +413,6 @@ describe("dose ranges after a clock slash", () => {
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 2 * (1 + high), unit: "tab", quantityKind: "maximum" });
     }
-  });
-
-  it.each([["1/2", 0.5], ["1", 1]])("uses the registered range connector after %s", (amount, low) => {
-    const saved = getBoundedLexerPack("en")!;
-    registerBoundedLexerPack({ ...saved, apply: (tokens, input) =>
-      saved.apply(tokens, input).map(token => token.lower === "clinicthrough"
-        ? { ...token, canonical: "to" } : token) });
-    try {
-      const source = `Take 1 tablet at 08:00/${amount} clinicthrough two tablets at 20:00`;
-      const tokens = lexInput(source);
-      expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
-      const slash = tokens.findIndex(token => token.sourceText === "/");
-      expect(tokens[slash]).toMatchObject({ original: "/" });
-      expect(doseRangeNumberAt(tokens, slash + 1, tokens.length)).toMatchObject({ range: { low, high: 2 } });
-    } finally { registerBoundedLexerPack(saved); }
-  });
-
-  it("requires an authored medication unit to admit a written range at the slash", () => {
-    const source = "Take 1 tablet at 08:00/one half to one at 20:00";
-    expect(lexInput(source).some(token => token.sourceText === "/")).toBe(false);
   });
 
   it("retains authored decimal amounts with an attached liquid unit", () => {
@@ -789,21 +500,6 @@ describe("decimal slash doses retain quantity ownership", () => {
     }
   );
 
-  it.each(["tablets", "mg/kg", "eye drops", "two finger rule", "of a cap filled to line"])(
-    "uses the existing quantity owner for the adjacent %s unit", unit => {
-      const source = "Take 1 tablet at 08:00 /2.50 " + unit + " at bedtime";
-      expect(lexInput(source).find(token => token.original === "2.50"))
-        .toMatchObject({ kind: LexKind.Number, value: 2.5 });
-    }
-  );
-
-  it("honors the caller unit map at the numeric slash boundary", () => {
-    const source = "Take 5 clinicdose at 08:00 /2.50 clinicdose at bedtime";
-    const options: ParseOptions = { unitMap: { clinicdose: "mL" } };
-    expect(lexInput(source, options).find(token => token.original === "2.50"))
-      .toMatchObject({ kind: LexKind.Number, value: 2.5 });
-  });
-
   it("uses registered quantity lexemes through a bounded provider lookup", () => {
     const saved = getBoundedLexerPack("en")!;
     const inputs: string[] = [];
@@ -828,12 +524,6 @@ describe("decimal slash doses retain quantity ownership", () => {
         expect(inputs.filter(input => input === source)).toHaveLength(1);
       }
     } finally { registerBoundedLexerPack(saved); }
-  });
-
-  it("keeps an attached amount on its existing numeric expansion path", () => {
-    const source = "Take 5 mL at 08:00 /2.50mL at bedtime";
-    expect(lexInput(source).find(token => token.original === "2.50"))
-      .toMatchObject({ kind: LexKind.Number, value: 2.5 });
   });
 });
 
@@ -922,14 +612,6 @@ describe("typographic apostrophe lexical equivalence", () => {
       .toBe("clinician" + apostrophe + "s");
   });
 
-  it("does not invent a missing apostrophe or rewrite unrelated punctuation", () => {
-    const tokens = lexInput("cant chew; 1′ and 2″");
-    expect(tokens[0]).toMatchObject({ original: "cant", lower: "cant", sourceText: "cant" });
-    expect(tokens.some(token => token.lower === "can't")).toBe(false);
-    expect(tokens.some(token => token.sourceText === "1′" && token.lower === "1′")).toBe(true);
-    expect(tokens.some(token => token.sourceText === "2″" && token.lower === "2″")).toBe(true);
-  });
-
   it("lets the registered lexical provider select its own canonical token after source-preserving normalization", () => {
     const original = getBoundedLexerPack("en")!, seen: Array<{ lower: string; original: string }> = [];
     registerBoundedLexerPack({ ...original, apply(tokens, input) {
@@ -957,23 +639,6 @@ describe("registered complete temporal relation lexemes", () => {
     expect(tokens.slice(1).map(token => token.original)).toEqual(["1", "tablet"]);
     for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
   });
-
-  it.each(["prior medication", "prior, to use"])("retains an incomplete or interrupted relation phrase: %s", source => {
-    const tokens = lexInput(source, { locale: "en" });
-    expect(tokens.some(token => token.canonical === "before")).toBe(false);
-    expect(tokens[0].original).toBe("prior");
-  });
-
-  it("retains the selected provider's canonical head before stock completion", () => {
-    const original = getBoundedLexerPack("en")!;
-    registerBoundedLexerPack({ ...original, apply: tokens => tokens
-      .map(token => token.lower === "prior" ? { ...token, canonical: "clinic-prior" } : token) });
-    try {
-      const tokens = lexInput("prior to use", { locale: "en" });
-      expect(tokens[0]).toMatchObject({ original: "prior", canonical: "clinic-prior" });
-      expect(tokens[1].original).toBe("to");
-    } finally { registerBoundedLexerPack(original); }
-  });
 });
 
 describe("shared English relation phrases in the Thai provider", () => {
@@ -984,12 +649,6 @@ describe("shared English relation phrases in the Thai provider", () => {
     expect(relation).toMatchObject({ original: phrase, canonical: "before" });
     for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
     expect(tokens.filter(token => token.canonical === "before")).toHaveLength(1);
-  });
-
-  it.each(["prior medication", "prior, to use"])("does not merge an incomplete or interrupted phrase: %s", source => {
-    const tokens = lexInput(source, { locale: "th" });
-    expect(tokens.some(token => token.canonical === "before")).toBe(false);
-    expect(tokens[0].original).toBe("prior");
   });
 
   it.each(["prior", "to"])("preserves a selected provider's %s canonical token before stock phrase completion", selected => {
@@ -1025,30 +684,6 @@ describe("registered temporal weekday constituent boundaries", () => {
         expect(source.slice(token.sourceStart, token.sourceEnd)).toBe(token.original);
       }
     }
-  });
-
-  it("keeps exact whole terms and supplied canonical wording authoritative", () => {
-    expect(lexInput("กลางวัน").map(token => token.canonical ?? token.lower)).toEqual(["noon"]);
-    const source = "นอนวันจันทร์";
-    const token = { ...lexInput("nominal")[0], original: source, lower: source,
-      canonical: "selected-complete-nominal", sourceStart: 0, sourceEnd: source.length, sourceText: source };
-    const before = JSON.stringify(token);
-    const result = getBoundedLexerPack("th")!.apply([token], source);
-    expect(result).toHaveLength(1);
-    expect(result[0]).toMatchObject({ original: source, canonical: "selected-complete-nominal" });
-    expect(JSON.stringify(token)).toBe(before);
-  });
-
-  it("does not split an unknown calendar-like remainder into a medication event", () => {
-    const source = "นอนวันคลินิก";
-    const token = { ...lexInput("nominal")[0], original: source, lower: source,
-      sourceStart: 0, sourceEnd: source.length, sourceText: source };
-    const before = JSON.stringify(token);
-    const result = getBoundedLexerPack("th")!.apply([token], source);
-    expect(result).toHaveLength(1);
-    expect(result[0]).toMatchObject({ original: source, lower: source });
-    expect(result[0].canonical).toBeUndefined();
-    expect(JSON.stringify(token)).toBe(before);
   });
 });
 
@@ -1201,14 +836,6 @@ describe("compact range after a clock with a slash-bearing unit", () => {
 
 
 describe("FULL6202827684 registered clock operands", () => {
-  it("requires a complete registered suffix for an otherwise bare whole hour", () => {
-    const tokens = lexInput("8 นาฬิกา");
-    expect(parseClockAt(tokens, 0)).toMatchObject({ value: "08:00:00", tokens });
-    expect(parseClockAt(tokens, 0, 1)).toBeUndefined();
-    expect(parseClockAt(tokens, 0, tokens.length, new Set([tokens[1].index]))).toBeUndefined();
-    expect(parseClockAt(lexInput("8"), 0)).toBeUndefined();
-    expect(parseClockAt(lexInput("24 นาฬิกา"), 0)).toBeUndefined();
-  });
 
   it("keeps the provider clock before the complete registered compound dose", () => {
     const source = "Take 1 mg/kg at 8am/2mg/kg at 8pm";

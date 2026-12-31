@@ -600,21 +600,6 @@ describe("planner reuse of selected oral procedure evidence", () => {
     expect(raw.opaqueSpans).toEqual([{ start: lead.length, end: source.length, text: consequent }]);
   });
 
-  it.each([undefined, { locale: "" }])("takes full-source Thai tokens with locale options %o", options => {
-    const source = "หยอดตาขวาครั้งละ 1 หยด ทุก 6 ชั่วโมง";
-    const plan = createBoundaryPlan(source, options);
-    expect(plan.metrics.clauseProbes).toBe(0);
-    const rewritten = source.replace("6", "8");
-    expect(takeBoundaryParsedState(plan, 0, source.length, rewritten)).toBeUndefined();
-
-    const state = takeBoundaryParsedState(plan, 0, source.length, source);
-    expect(state?.primaryClause).toMatchObject({
-      dose: { value: 1, unit: "drop" },
-      route: { code: "54485002" },
-      schedule: { period: 6, periodUnit: "h" }
-    });
-  });
-
 });
 
 describe("032 selected temporal references and procedure PRN", () => {

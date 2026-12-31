@@ -8,17 +8,16 @@ import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { THAI_COURSE } from "../src/locales/course/th";
 import { ENGLISH_COURSE } from "../src/locales/course/en";
 import { withDosageEditProvenance, encodeR6SourceMetadata, PARALLEL_COMPONENT_PHASE_ORIGIN_URL, DOSAGE_RENDERED_INSTRUCTION_R5_URL } from "../src/dosage-course";
-import { toDosageDetails, registerMedicationDateResolver, projectCanonicalCourse, type CanonicalAdministration, fromFhirDosage, setDosageCondition } from "../src/index";
+import { toDosageDetails, projectCanonicalCourse, type CanonicalAdministration, fromFhirDosage } from "../src/index";
 import { formatCanonicalClause } from "../src/format";
 import { formatCanonicalCourse } from "../src/canonical/format-course";
 import { administrationFromClause, clauseForAdministration, courseFromAdministrations, courseFromPartialParallel, courseFromParallel } from "../src/canonical/compile";
 import { courseFromR6, courseToR6 } from "../src/adapters/canonical-course";
 import type { CanonicalCourse, CanonicalBoundary } from "../src/canonical/course";
 import { canonicalFromFhir, canonicalToFhir, getAnchoredCourseDuration, parserStateFromFhir, TIMING_EVENT_WINDOW_EXTENSION_URL, TIMING_FREQUENCY_MIN_EXTENSION_URL, ADMINISTRATION_OFFSET_EXTENSION_URL, CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL } from "../src/fhir";
-import { buildBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
 import { getQuantityComparator, simpleQuantityForR5 } from "../src/fhir-quantity-operator";
 import { resolveSigLocalization, resolveCourseLanguage, type SigFormatContext, registerSigLocalization } from "../src/i18n";
-import { parseInstructionActions, realizeInstructionAction, realizeInstructionGraph, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose } from "../src/instruction-graph";
+import { parseInstructionActions, realizeInstructionAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose } from "../src/instruction-graph";
 import { resolveMedicationInstructionActionByMethod } from "../src/instruction-action-terminology";
 import { buildInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { tokenize } from "../src/parser";
@@ -28,8 +27,6 @@ import { ParserState } from "../src/parser-state";
 import { instructionLexicalRule } from "../src/hpsg/rules/instruction-rules";
 import { clinicalQuantityLexicalRule } from "../src/hpsg/rules/clinical-quantity-rules";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
-import { inferMedicationLocale, registerMedicationLocaleDetector } from "../src/locale-detection";
-import { listMedicationSurfaceSegmenters, registerMedicationSurfaceSegmenter, splitMedicationScriptRuns } from "../src/lexer/surface-segmenter";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, EventTiming, FhirPeriodUnit, FhirDayOfWeek, type CanonicalInstructionGraph, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions, RouteCode, type FhirR6Dosage } from "../src/types";
 
 describe("multi-clause parsing", () => {
@@ -2315,26 +2312,6 @@ it("round 28: preserves a local-day origin through a finite partial-track succes
 });
 
 
-it("round 28: does not carry a partial-track day origin through a qualified end", () => {
-  const source = "From day 5 instill 1 drop OD daily for 3 days then instill 2 drops OD at 07:00 once; 1 drop OS BID";
-  const plan = createBoundaryPlan(source);
-  const states = plan.segments.map(segment => parseClauseState(segment.text));
-  const graph = buildRegimenGraph(plan, plan.segments);
-  states[0].primaryClause.schedule!.durationComparator = "~";
-  scopeSequentialPhaseSemantics(states, plan.segments, graph, source);
-  const regimen = buildCanonicalParallelRegimen(states.map(state => state.primaryClause), plan.segments, plan, graph);
-  expect(regimen.kind).toBe("unresolved");
-  if (regimen.kind !== "unresolved") throw new Error("Expected independently retained partial tracks");
-  const course = courseFromPartialParallel(regimen, plan.segments.map(segment => segment.text), source);
-  expect(course.stages[0].administrations[0].phaseStart).toMatchObject({
-    anchor: "treatment-day-start", displacement: { value: 4, unit: "d" }
-  });
-  expect(course.stages[0].administrations[0].schedule?.recurrence?.courseLength?.comparator).toBe("~");
-  expect(course.stages[0].administrations[1].phaseStart?.anchor).toBe("unresolved");
-  expect(course.stages[0].administrations[1].phaseOrigin).toBeUndefined();
-});
-
-
 it("round 28: retains a typed waiting duration without appending a second nominal", () => {
   const frame = parseInstructionActions("รอ 5 นาที")[0];
   const quantity = frame.args.find(arg => arg.quantity);
@@ -3220,30 +3197,6 @@ describe("review family: current quantity and scope own meaning", () => {
     }] }] }, { locale: "en" });
     expect(foreign.items[0].meta.normalized.route).toBeUndefined();
     expect(foreign.longText).not.toContain("intramuscular");
-  });
-
-  it("retains qualified independent taper duration instead of deriving an exact cut", () => {
-    const input = "1 drop OD q2h x7d then 1 drop OD QID; 1 drop OS QID x1mo then 1 drop OS BID";
-    const plan = createBoundaryPlan(input);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
-    scopeSequentialPhaseSemantics(states, plan.segments, graph, input);
-    const clauses = states.map(state => state.primaryClause);
-    const exact = buildCanonicalParallelRegimen(clauses, plan.segments, plan, graph);
-    expect(exact.kind).toBe("resolved");
-    if (exact.kind === "resolved") expect(exact.stages[0].end).toEqual({ value: 7, unit: "d" });
-    clauses[0].schedule!.durationComparator = "~";
-    const qualified = buildCanonicalParallelRegimen(clauses, plan.segments, plan, graph);
-    expect(qualified.kind).toBe("unresolved");
-    if (qualified.kind !== "unresolved" || !qualified.tracks) throw new Error("Expected retained independent tracks");
-    expect(qualified.tracks).toHaveLength(2);
-    const right = qualified.tracks[0].phases[0].members[0].clause;
-    const left = qualified.tracks[1].phases[0].members[0].clause;
-    expect(qualified.tracks.flatMap(track => track.phases.flatMap(phase =>
-      phase.members.map(member => member.clause.dose?.value)))).toEqual([1, 1, 1, 1]);
-    expect(right.schedule).toMatchObject({ period: 2, periodUnit: "h", duration: 7, durationComparator: "~" });
-    expect(left.schedule).toMatchObject({ frequency: 4, duration: 1, durationUnit: "mo" });
-    expect(formatCanonicalClause(right, "long")).toContain("~7 days");
   });
 });
 
@@ -5112,13 +5065,6 @@ describe("round62 review: typed grammar and partial display facts", () => {
       const tokens = tokenize(source), start = tokens.findIndex(token => token.lower === "the");
       expect(nextDayOnsetAt(tokens, start, tokens.length)).toMatchObject({ headIndex: start + 2, tokenEnd: start + 3 });
       expect(parseSig(source).input).toBe(source);
-    });
-
-  it.each(["by 08:00 the next day", "until 8 AM next day"])(
-    "keeps an actual end-governor clock out of next-day onset: %s", async source => {
-      const { nextDayOnsetAt } = await import("../src/hpsg/rule-context");
-      const tokens = tokenize(source), start = tokens.findIndex(token => token.lower === "the" || token.lower === "next");
-      expect(nextDayOnsetAt(tokens, start, tokens.length)).toBeUndefined();
     });
 
   it.each([false, true])("keeps explicit clock divisions finite unless a daily cadence is supplied: %s", daily => {

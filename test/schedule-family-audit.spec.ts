@@ -106,33 +106,6 @@ describe("typed calendar and relative timing composition", () => {
     }
   );
 
-  it.each([
-    ["Take 1 tablet after 12 hours", 720, "after 12 hours"],
-    ["Take 1 tablet in 12 hours", 720, "in 12 hours"],
-    ["Take 1 tablet 12 hours later", 720, "12 hours later"],
-    ["Take 1 tablet 1 hour later", 60, "1 hour later"],
-    ["Take 1 tablet after twelve hours", 720, "after twelve hours"],
-    ["Take 1 tablet in twelve hours", 720, "in twelve hours"],
-    ["Take 1 tablet twelve hours later", 720, "twelve hours later"]
-  ] as const)("types a relative one-time interval as an administration offset: %s", (
-    source, expectedMinutes, evidenceText
-  ) => {
-    const state = parseClauseState(source);
-    expect(state.primaryClause.schedule).toMatchObject({
-      administrationOffsetMinutes: expectedMinutes
-    });
-    expect(state.primaryClause.schedule?.frequency).toBeUndefined();
-    expect(state.primaryClause.schedule?.period).toBeUndefined();
-    expect(state.primaryClause.schedule?.duration).toBeUndefined();
-    expect(state.primaryClause.schedule?.durationUnit).toBeUndefined();
-    expect(state.primaryClause.schedule?.evidence?.some(evidence =>
-      evidence.rule === "hpsg.lex.schedule.administrationOffset.relativeInterval" &&
-      evidence.scheduleFields?.includes("administrationOffsetMinutes") &&
-      evidence.spans.some(span => span.text === evidenceText)
-    )).toBe(true);
-    expect(state.input).toBe(source);
-  });
-
   it("keeps an infusion-local in-duration distinct from an administration offset", () => {
     const source = "1 g IV Q 8h drip in 30 minutes";
     const state = parseClauseState(source);

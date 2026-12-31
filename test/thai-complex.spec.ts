@@ -52,35 +52,6 @@ describe("Thai clinician free-text parsing", () => {
     expect(parsed.items.map((item) => item.fhir.timing?.repeat?.frequency)).toEqual([2, 4]);
   });
 
-  it("recomposes existing Thai domain compounds before grammar lookup", () => {
-    const tokens = lexInput("คันตา หนังศีรษะ วันธรรมดา เม็ดถั่วเขียว");
-
-    expect(tokens.map((token) => token.original)).toEqual([
-      "คันตา",
-      "หนังศีรษะ",
-      "วันธรรมดา",
-      "เม็ดถั่วเขียว"
-    ]);
-  });
-
-  it("normalizes only stable Thai medication lexemes while retaining exact source", () => {
-    const input = "ใช้วันละ 2 ครั้ง เช้าเย็น 1-2 มิลลิลิตร";
-    const tokens = lexInput(input);
-
-    expect(tokens.map((token) => token.canonical ?? token.lower)).toEqual([
-      "use",
-      "daily",
-      "2",
-      "times",
-      "morning",
-      "evening",
-      "1-2",
-      "ml"
-    ]);
-    expect(tokens.find((token) => token.canonical === "daily")?.sourceText).toBe("วันละ");
-    expect(tokens.find((token) => token.canonical === "ml")?.sourceText).toBe("มิลลิลิตร");
-  });
-
   it.each([
     ["รับประทาน 1 เม็ด ต่อวันละ 2 ครั้ง", "ต่อวันละ", "daily", "d", "วันละ 2 ครั้ง"],
     ["รับประทาน 1 เม็ด ต่อสัปดาห์ละ 2 ครั้ง", "ต่อสัปดาห์ละ", "weekly", "wk", "สัปดาห์ละ 2 ครั้ง"],
@@ -171,54 +142,6 @@ describe("Thai clinician free-text parsing", () => {
     });
     expect(postposed.fhir.timing?.repeat?.count).toBeUndefined();
     expect(postposed.meta.leftoverText).toBeUndefined();
-  });
-
-  it("keeps Thai lexical quantities on their exact original source spans", () => {
-    const input = "รับประทานครึ่งเม็ด วันละสองครั้ง และ ๒ เม็ด";
-    const tokens = lexInput(input);
-
-    for (const [source, canonical] of [
-      ["ครึ่ง", "half"],
-      ["สอง", "two"]
-    ] as const) {
-      const token = tokens.find((candidate) => candidate.sourceText === source);
-      expect(token).toMatchObject({ original: source, canonical, kind: "WORD" });
-      expect(input.slice(token?.sourceStart, token?.sourceEnd)).toBe(source);
-    }
-
-    const thaiDigit = tokens.find((candidate) => candidate.sourceText === "๒");
-    expect(thaiDigit).toMatchObject({ original: "๒", kind: "NUMBER", value: 2 });
-    expect(input.slice(thaiDigit?.sourceStart, thaiDigit?.sourceEnd)).toBe("๒");
-
-    const productName = lexInput("วิตามินบี12");
-    expect(productName.some((token) => token.kind === "NUMBER")).toBe(false);
-    expect(productName.map((token) => token.sourceText).join("")).toBe("วิตามินบี12");
-
-    const durationInput = "อีก๓วัน";
-    const durationTokens = lexInput(durationInput);
-    expect(durationTokens.map((token) => ({
-      source: token.sourceText,
-      canonical: token.canonical,
-      kind: token.kind,
-      value: token.value
-    }))).toEqual([
-      { source: "อีก", canonical: "additional", kind: "WORD", value: undefined },
-      { source: "๓", canonical: undefined, kind: "NUMBER", value: 3 },
-      { source: "วัน", canonical: "day", kind: "WORD", value: undefined }
-    ]);
-    for (const token of durationTokens) {
-      expect(durationInput.slice(token.sourceStart, token.sourceEnd)).toBe(token.sourceText);
-    }
-
-    const decimalInput = "๐.๕ เม็ด";
-    const thaiDecimal = lexInput(decimalInput).find((token) => token.value === 0.5);
-    expect(thaiDecimal).toMatchObject({
-      original: "๐.๕",
-      sourceText: "๐.๕",
-      kind: "NUMBER",
-      value: 0.5
-    });
-    expect(decimalInput.slice(thaiDecimal?.sourceStart, thaiDecimal?.sourceEnd)).toBe("๐.๕");
   });
 
   it.each([

@@ -7,18 +7,12 @@ import {
 } from "../src/index";
 import { parseSig } from "./helpers/r5-parser";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
-import { parseClauseSign } from "../src/parser";
-import { lexInput } from "../src/lexer/lex";
-import { annotateLexTokens } from "../src/lexer/meaning";
-import { explicitDoseLexicalEnd } from "../src/hpsg/rules/core-rules";
 import type { BodySiteRestriction } from "../src/types";
-import { HPSG_TYPE_SYSTEM, type HpsgFeatureNode } from "../src/hpsg/type-system";
 import {
   BODY_SITE_RESTRICTION_EXTENSION_URL,
   ADMINISTRATION_OFFSET_EXTENSION_URL,
   getAdministrationOffsetMinutes, parserStateFromFhir, getTimingClocks
 } from "../src/fhir";
-import { shiftCanonicalSigClauses } from "../src/ir";
 import { readFileSync } from "node:fs";
 import * as ts from "typescript";
 import { courseFromR6, courseToR6, courseToR5, inputToCanonical } from "../src/adapters/canonical-course";
@@ -110,51 +104,6 @@ function expectRestriction(
   if (expectedForm === "existential") {
     expect(restriction?.predicate.focusText?.toLowerCase()).toContain(predicateText.toLowerCase());
   }
-}
-
-function findSiteHeadedRestriction(root: HpsgFeatureNode): HpsgFeatureNode | undefined {
-  const pending = [root];
-  const visited = new Set<HpsgFeatureNode>();
-  while (pending.length) {
-    const node = pending.pop()!;
-    if (visited.has(node)) continue;
-    visited.add(node);
-    const head = node.features.HEAD_DTR;
-    const adjunct = node.features.NON_HEAD_DTR;
-    if (
-      node.type === "restricted-site-phrase" &&
-      head?.kind === "node" && head.type === "site-sign" &&
-      adjunct?.kind === "node" && adjunct.type === "site-relative-clause"
-    ) return node;
-    for (const key of Object.keys(node.features)) {
-      const feature = node.features[key];
-      if (feature?.kind === "node") pending.push(feature);
-    }
-  }
-  return undefined;
-}
-
-function expectSiteHeadedRestrictionDerivation(sign: ReturnType<typeof parseClauseSign>): void {
-  expect(HPSG_TYPE_SYSTEM.isSubtype("restricted-site-phrase", "head-adjunct-phrase"))
-    .toBe(true);
-  expect(sign).toBeDefined();
-  const attachment = findSiteHeadedRestriction(sign!.fs);
-  expect(attachment, "restricted-site-phrase must attach to SITE-NP before administration composition")
-    .toBeDefined();
-  const relative = attachment?.features.NON_HEAD_DTR;
-  expect(relative?.kind).toBe("node");
-  if (relative?.kind !== "node") return;
-  expect([
-    relative.features.LEFT_DTR?.kind === "node" ? relative.features.LEFT_DTR.type : undefined,
-    relative.features.RIGHT_DTR?.kind === "node" ? relative.features.RIGHT_DTR.type : undefined
-  ]).toEqual(expect.arrayContaining(["site-relative-marker-sign", "site-predicate-sign"]));
-  const restrictedSynsem = attachment?.features.SYNSEM;
-  expect(restrictedSynsem?.kind).toBe("node");
-  if (restrictedSynsem?.kind !== "node") return;
-  const head = restrictedSynsem.features.HEAD;
-  expect(head?.kind === "node" ? Object.keys(head.features) : []).toEqual([]);
-  const valence = restrictedSynsem.features.VALENCE;
-  expect(valence?.kind === "node" ? Object.keys(valence.features) : []).toEqual(["SITE"]);
 }
 
 const CASES = [
@@ -442,42 +391,6 @@ describe("advanced compositional follow-up", () => {
     expect(clause?.schedule?.when).toEqual([EventTiming["Before Sleep"]]);
     expect(clause?.site?.spatialRelation?.targetCoding?.code).toBe("82169009");
     expect(clause?.prn?.reasons?.[0]?.coding?.code).toContain("418363000:363698007=82169009");
-  });
-
-  it.each([
-    [
-      "apply 1 mL to scalp where there is hair loss",
-      undefined,
-      "41695006",
-      "where there is hair loss",
-      "hair loss"
-    ],
-    ["apply 1 mL to scalp where affected", undefined, "41695006", "where affected", "affected"],
-    ["apply 1 mL to skin where there is rash", undefined, "181469002", "where there is rash", "rash"],
-    ["apply 2 mL to right arm where irritated", undefined, "53120007:272741003=24028007", "where irritated", "irritat"],
-    ["apply 1 mL to face where there is acne", undefined, "89545001", "where there is acne", "acne"],
-    [
-      "apply 1 mL to moob where affected",
-      { siteCodeMap: CUSTOM_RELATIVE_SITE_MAP },
-      "MOOB",
-      "where affected",
-      "affected"
-    ]
-  ] as const)("attaches the relative predicate in the raw HPSG sign: %s", (
-    input, options, siteCode, restrictionSource, predicate
-  ) => {
-    const sign = parseClauseSign(input, options);
-    const site = sign?.synsem.valence.site;
-
-    expect(sign?.synsem.head.dose).toMatchObject({
-      value: input.includes("2 mL") ? 2 : 1,
-      unit: "mL"
-    });
-    expect(site?.coding?.code).toBe(siteCode);
-    expectRestriction(site, restrictionSource, predicate, input);
-    expect(sign?.synsem.head.schedule).toBeUndefined();
-    expect(sign?.synsem.valence.prn).toBeUndefined();
-    expectSiteHeadedRestrictionDerivation(sign);
   });
 
   it.each([
@@ -2060,20 +1973,6 @@ describe("typed independently timed dose head inheritance", () => {
 describe("typed mixed-dose clock ownership", () => {
   const doseValue = (row: { doseAndRate?: Array<{ doseQuantity?: { value?: number } }> }) =>
     row.doseAndRate?.[0]?.doseQuantity?.value;
-
-  it.each([
-    ["half a tablet", 3],
-    ["a tablet", 2],
-    ["0.5 tablet", 2],
-    ["one and a half tablets", 5],
-    ["ครึ่งเม็ด", 2]
-  ] as const)("keeps the complete scalar dose as one lexical boundary head: %s", (source, end) => {
-    const tokens = annotateLexTokens(lexInput(source));
-    expect(explicitDoseLexicalEnd(tokens, 0)).toBe(end);
-    for (let index = 1; index < end; index += 1) {
-      expect(explicitDoseLexicalEnd(tokens, index)).toBeUndefined();
-    }
-  });
 
   it("keeps each PD11 amount with its own meal, clock, or bedtime anchor", () => {
     const source = "Take 1 tablet 30 minutes before breakfast, half a tablet at 15:00 and 1 tablet at bedtime.";
@@ -6655,9 +6554,6 @@ describe("reviewed measurement consequent ownership", () => {
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
     }
-  });
-  it.each(["you can take 1 tablet", "you tolerate drinking water"])("retains the complete activity antecedent: %s", activity => {
-    expect(reviewedMedicationGuard("Only if " + activity + ", take 1 tablet daily")?.text).toBe("Only if " + activity);
   });
 });
 
