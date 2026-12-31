@@ -2597,6 +2597,16 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const realized = classifier || label
       ? { ...input, ...(classifier ? { manner: `ทั้ง${classifier}` } : {}), ...(label ? { label } : {}) }
       : input;
+    if (realized.frame.predicate.semanticClass === "withhold-administration" &&
+        realized.label === "งดการให้ยา") {
+      // "งดยา" already names the dose, so a generic dose object adds nothing.
+      const nominals = realized.frame.args.filter(argument => argument.role === AdviceArgumentRole.Object ||
+        argument.role === AdviceArgumentRole.Theme);
+      // A qualified dose ("the morning dose") keeps its own wording.
+      if (nominals.length === 1 && nominals[0].conceptId === "medication-dose" &&
+          !nominals[0].quantity && realized.theme === "ขนาดยาที่ให้")
+        return { ...realized, label: "งดยา", theme: undefined };
+    }
     if (realized.frame.predicate.semanticClass !== "avoidance" || !realized.site) return realized;
     return {
       ...realized,
