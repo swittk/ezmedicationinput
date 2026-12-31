@@ -2072,3 +2072,15 @@ describe("Complete Thai bedtime dose target under persistent conditions", () => 
     expect(JSON.stringify(parsed)).toBe(parsedBefore);
   });
 });
+
+describe("English input with a Thai label", () => {
+  it.each([
+    ["Stop if rash.", "หยุดใช้ถ้ามีผื่น."],
+    ["Stop if dizzy or nausea.", "หยุดใช้ถ้าเวียนศีรษะ หรือ คลื่นไส้."],
+    ["Consult doctor if rash.", "ปรึกษาแพทย์ถ้ามีผื่น."],
+    // A negated order without Thai wording stays one authored sentence.
+    ["Do not stop if rash.", "Do not stop if rash."],
+  ])("words the coded finding in %s", (input, label) => {
+    expect(parseSig(input, { locale: "th" }).longText).toBe(label);
+  });
+});

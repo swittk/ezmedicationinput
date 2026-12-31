@@ -3824,6 +3824,13 @@ function conditionHasRequestedWording(condition: CanonicalInstructionCondition, 
 }
 
 
+function allFindingsHaveWording(condition: CanonicalInstructionCondition, locale: string): boolean {
+  if (!("operator" in condition)) return !condition.measurement && !condition.aspect &&
+    localizedValue(condition.i18n, locale) !== undefined;
+  return condition.operands.every(operand => allFindingsHaveWording(operand, locale));
+}
+
+
 /** Check each selected operand against its own part of the authored guard.
  * A qualifier on one side of OR must not be credited to the other side. */
 export function conditionGuardCoverage(
@@ -4780,7 +4787,13 @@ function instructionGraphCondition(
     }
   }
   const preposed = !!relation.span && relation.span.end <= target.span.start;
-  const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale,
+  // A requested Thai label does not turn Latin-script wording into Thai. Coded
+  // findings can then be worded in Thai. A negated action keeps the whole
+  // authored sentence rather than joining an English order to a Thai guard.
+  const wordingSource = sourceLocale === "th" && targetLocale === "th" && relation.condition &&
+    target.polarity !== AdvicePolarity.Negate && allFindingsHaveWording(relation.condition, targetLocale) &&
+    inferMedicationLocale(relation.text ?? "", "en") === "en" ? "en" : sourceLocale;
+  const localized = localizeConditionRelationText(relation, wordingSource, targetLocale,
     selectedInlineBody, selectedInlineBodyCoversTiming, preposed);
   const text = typeof localized === "string" ? localized : localized?.authored;
   if (!text) return undefined;
