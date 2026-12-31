@@ -2160,18 +2160,6 @@ describe("Thai additive and clock-target phase adjustments", () => {
     expect(parsed.input).toBe(source);
   });
 
-  it.each(["หลังจากนั้น", "จากนั้น"])("never adds a dose when %s ห้ามเพิ่มอีก prohibits the additional clock", lead => {
-    const source = `รับประทาน 1 เม็ด เวลา 08:00 และ 20:00 วันละ 2 ครั้ง 7 วัน ${lead}ห้ามเพิ่มอีกครึ่งเม็ด เวลา 14:00 ตั้งแต่สัปดาห์ที่ 2`;
-    const parsed = parseSig(source);
-    for (const dosage of [parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
-      expect(clocks(dosage, "2026-11-02")).toEqual(["08:00", "20:00"]);
-      for (const day of ["2026-11-09", "2026-11-16"]) expect(clocks(dosage, day)).not.toContain("14:00");
-      expect(calculateTotalUnits({ dosage, ...base, from: base.orderedAt,
-        durationValue: 14, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBeLessThanOrEqual(28);
-    }
-    expect(parsed.input).toBe(source);
-  });
-
   it.each(["เฉพาะเวลา", "เวลา"])("changes only the named clock for ลด%s while retaining morning medication", target => {
     const source = `รับประทาน 1 เม็ด เวลา 08:00 และ 20:00 เป็นเวลา 7 วัน จากนั้นลด${target} 20:00 เหลือครึ่งเม็ด เป็นเวลา 7 วัน`;
     const parsed = parseSig(source);

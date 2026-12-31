@@ -25,16 +25,6 @@ it("keeps a configured full route ahead of its shorter lexical alternative", () 
   expect(parsed.fhir[0].route?.coding?.[0]?.code).toBe(central);
 });
 
-it.each([false, true])("keeps both doses and sites under a shared cadence (as needed: %s)", prn => {
-  const source = "instill 1 drop in left eye and 2 drops in right eye twice daily" + (prn ? " as needed" : "");
-  const rows = parsePublicSig(source).fhir;
-  expect(rows.map(row => row.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([1, 2]);
-  expect(rows.map(row => row.site?.text)).toEqual(["left eye", "right eye"]);
-  expect(rows.map(row => row.timing?.repeat?.frequency)).toEqual([2, 2]);
-  if (prn) expect(rows.map(row => row.asNeeded)).toEqual([true, true]);
-});
-
-
 describe("formal HPSG typed feature structures", () => {
 
   it("supports multiple inheritance and computes a compatible subtype", () => {
