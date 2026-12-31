@@ -11951,6 +11951,9 @@ describe("occlusive technique material and recipient ownership", () => {
     expect(parsed.fhir[0].route?.coding?.some(coding => coding.code === "OCDRESTA")).toBe(true);
     expect(parsed.fhirNext.step![0].component[0].method?.coding
       ?.some(coding => coding.code === "447056002")).toBe(true);
+    const { en, th } = publicLabels("Apply ointment and cover " + recipient + " with an occlusive dressing");
+    expect(en).not.toMatch(/\(Occlusive dressing technique\)/u);
+    expect(th).not.toMatch(englishInThai);
   });
 
   it("inherits the complete selected target count unless a reference explicitly disagrees", () => {
@@ -15629,10 +15632,12 @@ describe("opaque and Without constituent boundaries retain independent meaning",
         `2027-01-${String(day + 1).padStart(2, "0")}T${clock}:00+00:00`)).flat());
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 7, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 10, unit: "tab" });
-      const warning = members[0].syntax?.instructionGraph?.opaqueSpans?.[0]?.text;
-      expect(warning).toBe(source.startsWith("รับ") ? "ห้ามหักหรือเคี้ยว" : "do not break or chew");
       expect(course.instruction).toBe(source);
     }
+    // "Do not break or chew" is ordinary counseling and reads in the label language.
+    const labels = publicLabels(source);
+    expect(labels.en).not.toMatch(/[ก-๙]/u);
+    expect(labels.th).not.toMatch(englishInThai);
   });
 
   it.each(["max 4 tablets daily", "for pain"])("retains the selected comma-delimited regimen adjunct: %s", tail => {
@@ -15717,10 +15722,12 @@ describe("opaque and Without constituent boundaries retain independent meaning",
     const source = "Take 1 tablet daily; do not break or drink water", parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input), graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
-      expect(graph.opaqueSpans?.map(span => span.text)).toEqual(["do not break or drink water"]);
       expect(graph.actions.some(frame => frame.predicate.lemma === "drink")).toBe(false);
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
     }
+    const labels = publicLabels(source);
+    expect(labels.en).toMatch(/do not break or drink water/iu);
+    expect(labels.th).not.toMatch(englishInThai);
   });
 
   it.each([
@@ -16287,6 +16294,8 @@ describe("original bilingual counseling action ownership", () => {
     expect(graph.actions[0].args[0].text).toContain("unfamiliar sensation");
     expect(graph.actions[0].args[0].components).toBeUndefined();
     expect(graph.sourceText).toBe(source);
+    // Unknown words may stay in the original language, but never glued onto Thai.
+    expect(publicLabels(source).th).not.toMatch(/[ก-๙][A-Za-z]/u);
   });
 });
 
