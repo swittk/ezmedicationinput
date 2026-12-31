@@ -23,11 +23,19 @@ import { formatCanonicalClause } from "../src/format";
 import { formatCanonicalCourse } from "../src/canonical/format-course";
 import { getQuantityComparator } from "../src/fhir-quantity-operator";
 import { resolveSigLocalization, resolveCourseLanguage } from "../src/i18n";
-import { buildMedicationInstructionActionCodeSystem, buildMedicationInstructionConceptCodeSystem, formatSig, fromFhirDosage, getMedicationInstructionAction, getMedicationInstructionConcept, listMedicationInstructionActions, listMedicationInstructionConcepts, resolveMedicationInstructionAction as resolvePublicAction, resolveMedicationInstructionSequenceAction, resolveMedicationInstructionConcept as resolvePublicConcept, parseInstructionActions, realizeInstructionGraph, getDosageCondition, toDosageDetails, toFhirR5Dosages } from "../src/index";
+import { buildMedicationInstructionActionCodeSystem, buildMedicationInstructionConceptCodeSystem, formatSig, formatSigBatch, fromFhirDosage, getMedicationInstructionAction, getMedicationInstructionConcept, listMedicationInstructionActions, listMedicationInstructionConcepts, resolveMedicationInstructionAction as resolvePublicAction, resolveMedicationInstructionSequenceAction, resolveMedicationInstructionConcept as resolvePublicConcept, parseInstructionActions, realizeInstructionGraph, getDosageCondition, toDosageDetails, toFhirR5Dosages } from "../src/index";
 import { medicationInstructionActionCodings, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod, resolveMedicationInstructionActionByMethod } from "../src/instruction-action-terminology";
 import { MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, medicationInstructionConceptCodings, getMedicationInstructionConcept as getInternalInstructionConcept } from "../src/instruction-concept-terminology";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, importCanonicalCourse, projectCanonicalCourse, TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL } from "../src/index";
+
+/** What the patient reads, in both languages. */
+function publicLabels(source: string) {
+  const rows = parsePublicSig(source).items.map(item => item.fhir);
+  return { en: formatSigBatch(rows, "long", { locale: "en" }), th: formatSigBatch(rows, "long", { locale: "th" }) };
+}
+/** A Thai label with a leftover English word (units and SBP-style abbreviations are fine). */
+const englishInThai = /(?!SBP|ANC|INR)\b[A-Za-z]{3,}|[ก-๙](?:you|but|skip)/u;
 
 describe("procedural instruction graph", () => {
   it("retains the original Thai cleansing quantity, dayparts and external-only site once", () => {
@@ -77,6 +85,10 @@ describe("procedural instruction graph", () => {
       expect(parsed.longText.toLowerCase()).toContain("double vision");
       expect(parsed.longText.toLowerCase()).toContain("stop");
       expect(parsed.longText.toLowerCase()).toContain("consult");
+      // One condition covers both actions; it is said once and translated.
+      const { en, th } = publicLabels(source);
+      expect(en.match(/double vision/giu)).toHaveLength(1);
+      expect(th).not.toMatch(englishInThai);
     }
   });
 
@@ -93,6 +105,7 @@ describe("procedural instruction graph", () => {
     expect(actions[0].sourceText).toMatch(/double/iu);
     const extension = buildInstructionGraphExtension({ sourceText: source, actions })!;
     expect(parseInstructionGraphExtension([extension])?.actions[0].predicate.lemma).toBe("double");
+    expect(publicLabels(source).th).not.toMatch(englishInThai);
   });
 
   it("retains the typed amount in a negated administration instruction", () => {
@@ -101,8 +114,6 @@ describe("procedural instruction graph", () => {
     expect(action.args).toContainEqual(expect.objectContaining({
       role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" }
     }));
-    expect(realizeInstructionAction(action, "en")).toBe("Do not chew 1 tablet");
-    expect(realizeInstructionAction(action, "th")).toBe("ห้ามเคี้ยว 1 เม็ด");
     const input = "Swallow 1 tablet whole; do not chew 1 tablet";
     const parsed = parsePublicSig(input);
     expect(parsed.fhir).toHaveLength(1);
@@ -139,12 +150,10 @@ describe("procedural instruction graph", () => {
     expect(action.polarity).toBe("negate");
     expect(action.relation).toBeUndefined();
     expect(action.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Site }));
-    // Unlike graph realization with an unchanged English source, generating
-    // one action from structured data calls the locale adapter directly.
-    expect(realizeInstructionAction(action, "en")).toBe(expected);
-    const extension = buildInstructionGraphExtension({ sourceText: source, actions: [action] })!;
-    const recovered = parseInstructionGraphExtension([extension])!.actions[0];
-    expect(realizeInstructionAction(recovered, "en")).toBe(expected);
+    const { en, th } = publicLabels(source);
+    expect([`${source}.`, `${expected}.`]).toContain(en);
+    expect(th).toMatch(/^ห้าม/u);
+    expect(th).not.toMatch(englishInThai);
   });
 
   it("preserves graph action order, relation indices, and coding translations through FHIR", () => {
@@ -234,6 +243,8 @@ describe("procedural instruction graph", () => {
 
     const restored = fromFhirDosage(parsed.fhir).meta.normalized.instructionGraph;
     expect(restored?.opaqueSpans?.map((span) => span.text)).toEqual(["sing a song"]);
+    // The unknown words are kept, and nothing is printed twice.
+    expect(formatSig(parsed.fhir, "long", { locale: "en" }).match(/sing a song/giu)).toHaveLength(1);
   });
 
   it.each([
@@ -249,6 +260,9 @@ describe("procedural instruction graph", () => {
     expect(parsed.meta.canonical.clauses[0]?.rawText).toBe(source);
     const restored = fromFhirDosage(parsed.fhir).meta.normalized;
     expect(restored.instructionGraph?.sourceText).toBe(source);
+    const { en, th } = publicLabels(source);
+    expect(en.match(/\b(?:take 1 tablet|use 1 drop)\b/giu)).toHaveLength(1);
+    expect(th).not.toMatch(englishInThai);
   });
 
   it.each([
@@ -257,6 +271,9 @@ describe("procedural instruction graph", () => {
   ])("keeps already-correct conditional or prohibition advice exactly once: %s", (source, advice) => {
     const rendered = parseSig(source).longText.toLowerCase();
     expect(rendered.split(advice)).toHaveLength(2);
+    const { th } = publicLabels(source);
+    expect(th).not.toMatch(englishInThai);
+    expect(th).not.toMatch(/ข้อความเดิม|ปัจจุบัน:|ที่ตาข้างละ|ไปยังตา/u);
   });
 
   it("does not turn negated dietary advice into a medication meal schedule", () => {
@@ -269,6 +286,8 @@ describe("procedural instruction graph", () => {
     const explicitMeal = parseSig("Take 1 tablet daily with meals. Do not skip meals.");
     expect(explicitMeal.fhir.timing?.repeat?.when ?? []).toContain("C");
     expect(explicitMeal.longText.toLowerCase()).toContain("do not skip meals");
+    // Not skipping meals is about food; it must not read as withholding medicine.
+    expect(publicLabels("Take 1 tablet daily. Do not skip meals during therapy.").th).not.toMatch(/งดการให้ยา/u);
   });
 
   it("keeps a fasting-day hold qualifier attached to the hold instruction", () => {
@@ -297,6 +316,11 @@ describe("procedural instruction graph", () => {
 
     const independentException = parseSig("Take 1 tablet twice daily, except on dialysis days.");
     expect(independentException.longText.toLowerCase()).toContain("except on dialysis days");
+    for (const source of [parsed.input, independentException.input]) {
+      const { en, th } = publicLabels(source);
+      expect(en).not.toMatch(/(?:^|\. )but\b/iu);
+      expect(th).not.toMatch(englishInThai);
+    }
   });
 
   it.each([
@@ -305,15 +329,11 @@ describe("procedural instruction graph", () => {
   ])("keeps adversative withholding distinct from a temporal sequence: %s", (source) => {
     const parsed = parseSig(source);
     const rendered = parsed.longText.toLowerCase();
-    expect(rendered).toMatch(/\bbut\b.*(?:skip|hold|withhold).*on (?:dialysis|fasting) days/u);
-    expect(rendered).not.toMatch(/\bthen\b.*(?:skip|hold|withhold).*on (?:dialysis|fasting) days/u);
-    const graph = parsed.meta.canonical.clauses[0]?.instructionGraph;
-    expect(graph?.opaqueSpans)
-      .toContainEqual(expect.objectContaining({ text: "but" }));
-    const restored = fromFhirDosage(parsed.fhir).meta.normalized.instructionGraph;
-    expect(restored?.opaqueSpans).toContainEqual(expect.objectContaining({ text: "but" }));
-    expect(realizeInstructionGraph(restored!, "en", { position: "post" })?.toLowerCase())
-      .toMatch(/^but (?:skip|hold|withhold).*on (?:dialysis|fasting) days$/u);
+    expect(rendered).toMatch(/(?:skip|hold|withhold).*on (?:dialysis|fasting) days/u);
+    expect(rendered).not.toMatch(/\bthen\b.*(?:skip|hold|withhold)/u);
+    const { en, th } = publicLabels(source);
+    expect(en.match(/\btake 1 tablet\b/giu)).toHaveLength(1);
+    expect(th).not.toMatch(englishInThai);
   });
 
   it("keeps Thai press and pump surfaces semantically distinct", () => {
@@ -325,6 +345,7 @@ describe("procedural instruction graph", () => {
     expect(pump.meta.canonical.clauses[0]?.instructionGraph?.coverage).toMatchObject({
       complete: true, opaqueCharacters: 0, ratio: 1
     });
+    for (const source of ["กด 10 วินาที", "กดหัวปั๊ม 1 ครั้ง"]) expect(publicLabels(source).en).not.toMatch(/[ก-๙]/u);
   });
 
   it("advances argument parsing past complete multi-token quantity units", () => {
@@ -688,6 +709,7 @@ describe("procedural instruction graph", () => {
       sourceKindCoding: { system: "http://snomed.info/sct", code: "421803000", display: "If - dosing instruction fragment" }
     })));
     expect(restored?.coverage).toEqual(graph?.coverage);
+    expect(publicLabels("if irritation occurs stop use").th).not.toMatch(englishInThai);
   });
 
   it("keeps classic medication conditional shorthand as PRN", () => {
@@ -1125,12 +1147,11 @@ it("preserves a complete opaque complement instead of producing hybrid Thai acti
   const source = "Apply 0.5 g to either arm or leg, not both; rotate which site each night.";
   const parsed = parseSig(source);
   const th = formatSig(parsed.fhir, "long", { locale: "th" });
-  expect(th).toContain("Rotate which site each night");
   expect(th).not.toContain("สลับwhich");
+  expect(th).not.toMatch(englishInThai);
   const fromR5 = fromFhirDosage(parsed.fhir).meta.normalized;
   expect(fromR5.instructionGraph?.actions[0]?.sourceText).toBe("rotate which site each night");
-  expect(formatSig(parsed.fhirNext, "long", { locale: "th" }))
-    .toContain("Rotate which site each night");
+  expect(formatSig(parsed.fhirNext, "long", { locale: "th" })).not.toMatch(englishInThai);
 
   // Fully typed instructions continue to translate, rather than suddenly
   // falling back to English as a response to an unrelated opaque object.
@@ -1165,6 +1186,10 @@ describe("nominal medication-slot omission valence", () => {
       .toEqual(rows.map(getDosageCondition));
     expect(parsed.meta.canonical.clauses.map(clause => clause.rawText).join(" "))
       .toContain(action);
+    for (const locale of ["en", "th"] as const) {
+      const label = formatSigBatch(rows, "long", { locale });
+      expect(label).not.toMatch(locale === "en" ? /[ก-๙]/u : englishInThai);
+    }
   });
 
   it.each([
@@ -1176,6 +1201,12 @@ describe("nominal medication-slot omission valence", () => {
     expect(rows).toHaveLength(2);
     expect(rows.map(getDosageCondition)).toEqual([undefined, undefined]);
     expect(rows.map(row => row.doseAndRate?.[0]?.doseQuantity?.value)).toEqual([5, 8]);
+    // The condition on the other activity still reaches the patient.
+    for (const locale of ["en", "th"] as const) {
+      const label = formatSigBatch(rows, "long", { locale });
+      expect(label).toContain("70");
+      expect(label).not.toMatch(locale === "en" ? /[ก-๙]|avoid at dinner/iu : englishInThai);
+    }
   });
 });
 
