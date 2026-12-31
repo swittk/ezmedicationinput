@@ -357,8 +357,11 @@ describe("FULL621260 independent condition meaning", () => {
       const label = (locale: string) => formatSig(value, "long", { locale, realizationMode: "normalized" });
       const en = label("en"), th = label("th");
       expect(en.startsWith(dailyTablet.en) && th.startsWith(dailyTablet.th), view).toBe(true);
-      expect(en, view).toContain(relationText);
-      for (const once of [/dizziness/giu, /after/giu, /breakfast/giu, /call the clinic/giu]) expect(en.match(once), view).toHaveLength(1);
+      if (aspect) expect(en, view).toContain(relationText);
+      else expect(en, view).toMatch(qualified
+        ? /\bif (?:you (?:feel dizzy|have dizziness) while standing|dizziness while standing occurs) after breakfast\b/iu
+        : /\bif (?:you (?:feel dizzy|have dizziness)|dizziness occurs) after breakfast\b/iu);
+      for (const once of [/dizz(?:y|iness)/giu, /after/giu, /breakfast/giu, /call the clinic/giu]) expect(en.match(once), view).toHaveLength(1);
       // One Thai condition states symptom, posture, change and time, then the call; nothing stays in English.
       const guard = th.slice(dailyTablet.th.length);
       expect(guard, view).toMatch(/ถ้า[^.]*โทรติดต่อคลินิก/u);
@@ -395,8 +398,9 @@ describe("FULL621260 independent condition meaning", () => {
       const saved = JSON.stringify(value);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain(relationText);
-      expect(en.match(/dizziness/giu)).toHaveLength(1);
+      if (aspect) expect(en).toContain(relationText);
+      else expect(en).toMatch(/\bif (?:you (?:feel dizzy|have dizziness)|dizziness occurs)\b/iu);
+      expect(en.match(/dizz(?:y|iness)/giu)).toHaveLength(1);
       expect(en).toMatch(/call the clinic/iu);
       const guard = th.slice(dailyTablet.th.length);
       expect(en.startsWith(dailyTablet.en) && th.startsWith(dailyTablet.th)).toBe(true);
@@ -711,7 +715,7 @@ describe("FULL621511 graph condition semantics", () => {
             condition: { kind: "state", name: "vomiting", expected: true } });
           expect(graph.relations![0].kind).toBe(fixture.relationWord);
           if (fixture.retainWarning) {
-            expect(en.toLowerCase()).toContain(fixture.relationWord + " vomiting");
+            expect(en).toMatch(new RegExp("\\b" + fixture.relationWord + " (?:you are )?vomiting\\b", "iu"));
             expect(en).toMatch(/\bhold\b/iu);
           } else {
             expect(en.match(/vomiting/giu)).toHaveLength(1);
@@ -723,14 +727,14 @@ describe("FULL621511 graph condition semantics", () => {
           } });
           if (fixture.retainWarning) {
             expect(en).toMatch(/\bhold\b/iu);
-            expect(en.toLowerCase()).toContain("if low blood pressure");
+            expect(en).toMatch(/\bif (?:you have )?low blood pressure\b/iu);
             if (fixture.id === "measurement/different") expect(graph.relations![0].condition).toMatchObject({
               measurement: { name: "sbp", operation: "lt", value: 80, unit: "mmHg" }
             });
           } else expect(en).not.toMatch(/\bhold\b/iu);
         } else if (fixture.family === "boolean") {
           expect(graph.relations![0].condition).toMatchObject({ operator: fixture.operator });
-          expect(en.toLowerCase()).toContain("if rash " + (fixture.operator === "any" ? "or" : "and") + " swelling");
+          expect(en).toMatch(new RegExp("\\bif (?:you have (?:a )?)?rash " + (fixture.operator === "any" ? "or" : "and") + " swelling\\b", "iu"));
           expect(en.match(/\brash\b/giu)).toHaveLength(1);
           expect(en.match(/\bswelling\b/giu)).toHaveLength(1);
           if (fixture.operator === "any") expect(en.toLowerCase()).not.toContain("rash and swelling");
