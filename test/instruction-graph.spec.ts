@@ -1923,6 +1923,7 @@ describe("continuation directive ownership", () => {
     const parsed = parsePublicSig(source);
     expect(parsed.longText).not.toContain("continue taking medication");
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    expect(publicLabels(source).th).not.toMatch(englishInThai);
   });
 
   it.each(["Continue", "Continue treatment", "Take 1 tab daily; then continue", "Do not continue"])(
@@ -2062,6 +2063,12 @@ describe("HL7 entity handling as exact composed instructions", () => {
       .toEqual(expect.arrayContaining([
         expect.objectContaining({ coding: expect.objectContaining(code) })
       ]));
+    const { en, th } = publicLabels(source);
+    if (source.includes("well")) {
+      expect(en).toMatch(/shake[^.]*\bwell\b/iu);
+      expect(th).toMatch(/เขย่า[^.]*(?:ให้ดี|แรง|ให้เข้ากัน)/u);
+    }
+    expect(th).not.toMatch(englishInThai);
   });
   it("keeps the actual shake timing relation in both output languages", () => {
     const result = parsePublicSig("Shake after use");
