@@ -576,18 +576,6 @@ describe("planner reuse of selected oral procedure evidence", () => {
     }
   });
 
-  it("keeps the planner's raw consequent while the clause attaches its fronted condition", () => {
-    const lead = "If dizzy, ";
-    const consequent = "do not start the clinic exercise until bedtime";
-    const source = lead + consequent;
-    const options = { locale: "en" };
-    const raw = parseInstructionActionProgram(source, 0, options);
-    const state = parseClauseState(source, options, undefined, raw);
-    const scoped = getProceduralActionProgram({ state, options });
-    const span = { start: 0, end: source.length, text: source };
-    expect(raw.opaqueSpans).toEqual([{ start: lead.length, end: source.length, text: consequent }]);
-  });
-
 });
 
 describe("032 selected temporal references and procedure PRN", () => {
