@@ -9924,3 +9924,13 @@ describe("a qualified time span", () => {
     expect(dosage.asNeededFor).toBeUndefined();
   });
 });
+
+describe("a stated total course length", () => {
+  it.each([
+    ["1 tab od for a total of 5 days", 5, "d"], ["for a total of 2 weeks take 1 tab bid", 2, "wk"]
+  ])("bounds the course in %s", (input, value, code) => {
+    const result = parsePublicSig(input);
+    expect(result.fhir[0].timing?.repeat?.boundsDuration).toMatchObject({ value, code });
+    expect(result.meta.leftoverText).toBeFalsy();
+  });
+});

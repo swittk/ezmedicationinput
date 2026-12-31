@@ -3787,6 +3787,9 @@ export function durationNominalAt(
   if (headed && ordinal && normalizeTokenLower(ordinal) === "first" && counted &&
       tokens[cursor + 2] && courseDurationUnit(normalizeTokenLower(tokens[cursor + 2])) &&
       (counted.kind === LexKind.Number || FREQUENCY_NUMBER_WORDS[normalizeTokenLower(counted)] !== undefined)) cursor += 1;
+  // "For a total of 5 days" states the whole length of the course.
+  if (headed && tokens[cursor + 2] && normalizeTokenLower(tokens[cursor]) === "total" &&
+      normalizeTokenLower(tokens[cursor + 1]) === "of") cursor += 2;
   const following = headed ? followingCourseDurationHeaderAt(tokens, start) : undefined;
   if (following?.implicitSingle) {
     const unit = tokens[following.valueIndex];
