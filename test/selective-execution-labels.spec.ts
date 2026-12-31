@@ -1010,9 +1010,9 @@ describe("structured labels", () => {
       const thai = relation === Rel.Before ? "ก่อน" : "หลัง";
       const surgery = { role: Role.Activity, relation, text: "surgery", i18n: { th: "ผ่าตัด" }, quantity: { value: 5, unit: "d" } };
       const cases: Array<[AdviceFrame["args"], string, string]> = [
-        [[warfarin, surgery, therapy], `Stop warfarin therapy 5 days ${relation} surgery.`, `หยุดวาร์ฟารินการรักษา5 วัน${thai}ผ่าตัด.`],
-        [[warfarin, therapy, surgery], `Stop warfarin therapy 5 days ${relation} surgery.`, `หยุดวาร์ฟารินการรักษา5 วัน${thai}ผ่าตัด.`],
-        [[warfarin, surgery], `Stop warfarin 5 days ${relation} surgery.`, `หยุดวาร์ฟาริน5 วัน${thai}ผ่าตัด.`]
+        [[warfarin, surgery, therapy], `Stop warfarin therapy 5 days ${relation} surgery.`, `หยุดการรักษาด้วยวาร์ฟาริน 5 วัน${thai}ผ่าตัด.`],
+        [[warfarin, therapy, surgery], `Stop warfarin therapy 5 days ${relation} surgery.`, `หยุดการรักษาด้วยวาร์ฟาริน 5 วัน${thai}ผ่าตัด.`],
+        [[warfarin, surgery], `Stop warfarin 5 days ${relation} surgery.`, `หยุดวาร์ฟาริน 5 วัน${thai}ผ่าตัด.`]
       ];
       for (const [args, english, thaiText] of cases) {
         const frame: AdviceFrame = { force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText,

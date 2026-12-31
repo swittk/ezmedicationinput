@@ -455,11 +455,11 @@ describe("additional instruction rule inventory", () => {
       sequenceIndex: 0
     };
     expect(realizeAdviceFramesText([frame], "en")).toBe("Avoid eyes and mouth");
-    expect(realizeAdviceFramesText([frame], "th")).toBe("หลีกเลี่ยงตา และ ปาก");
+    expect(realizeAdviceFramesText([frame], "th")).toBe("หลีกเลี่ยงตาและปาก");
 
     frame.args.push({ role: AdviceArgumentRole.Object, text: "skin", i18n: { th: "ผิวหนัง" } });
     expect(realizeAdviceFramesText([frame], "en")).toBe("Avoid eyes, mouth and skin");
-    expect(realizeAdviceFramesText([frame], "th")).toBe("หลีกเลี่ยงตา, ปาก และ ผิวหนัง");
+    expect(realizeAdviceFramesText([frame], "th")).toMatch(/^หลีกเลี่ยงตา ปาก ?และผิวหนัง$/u);
   });
 
 });

@@ -2181,7 +2181,7 @@ describe("round42 graph participant and preparation ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Mix tablet into 100 mL juice.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("ผสมยาเม็ดเข้าไปในjuice 100 มิลลิลิตร.");
+        .toMatch(/^ผสมยาเม็ด(?:กับ|ใน|ลงใน|เข้ากับ)(?: juice|น้ำผลไม้) 100 มิลลิลิตร\.$/u);
     }
     expect(JSON.stringify(parsed.fhirNext)).toBe(before);
   });

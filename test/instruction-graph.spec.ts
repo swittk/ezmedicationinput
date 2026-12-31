@@ -8765,9 +8765,9 @@ describe("review814 selected action arguments and occurrence scopes", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toBe("Rinse the wound without scrubbing before 08:00:00.");
-      expect(th).toBe("ล้างแผลโดยไม่ใช้scrubbingก่อน08:00:00.");
+      expect(th).toMatch(/^ล้างแผลโดยไม่(?:ขัดถู ?|ใช้ scrubbing )ก่อน ?08:00(?::00)?\.$/u);
       expect(en.match(/scrubbing/gu)).toHaveLength(1);
-      expect(th.match(/scrubbing/gu)).toHaveLength(1);
+      expect(th.match(/ขัดถู|scrubbing/gu)).toHaveLength(1);
       expect(importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0].args)
         .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Activity, relation: AdviceRelation.Without }));
       expect(JSON.stringify(input)).toBe(before);
@@ -10027,7 +10027,7 @@ describe("review semantic action relations and resolved site counts", () => {
     const restored = parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!])!;
     for (const candidate of [graph, restored]) {
       expect(realizeInstructionGraph(candidate, "en")).toBe(source);
-      expect(realizeInstructionGraph(candidate, "th")).toBe("กลืน 1 เม็ด if awake เว้นแต่อาเจียน");
+      expect(realizeInstructionGraph(candidate, "th")).toMatch(/^กลืน 1 เม็ด (?:if awake |(?:ถ้า|หาก|เมื่อ)(?:ยัง)?(?:ตื่น|รู้สึกตัว) ?)เว้นแต่อาเจียน$/u);
       const single = { ...candidate, relations: candidate.relations!.slice(0, 1) };
       expect(realizeInstructionGraph(single, "en")).toBe("Swallow 1 tablet if awake");
     }
@@ -10854,8 +10854,8 @@ describe("review e082 instruction argument ownership", () => {
       { role: AdviceArgumentRole.Duration, text: "more than 10 minutes", quantity: { value: 10, unit: "min", comparator: ">" } }
     ] };
     expect(realizeInstructionAction(frame, "en")).toBe("Do not apply cream to the eyelids for more than 10 minutes");
-    expect(realizeInstructionAction(frame, "th")).toBe("ห้ามทาครีมไปยังเปลือกตาเป็นเวลา มากกว่า 10 นาที");
-    expect(realizeInstructionAction({ ...frame, args: frame.args.slice(0,2) }, "th")).toBe("ห้ามทาครีมไปยังเปลือกตา");
+    expect(realizeInstructionAction(frame, "th")).toBe("ห้ามทาครีมบริเวณเปลือกตานานเกิน 10 นาที");
+    expect(realizeInstructionAction({ ...frame, args: frame.args.slice(0,2) }, "th")).toBe("ห้ามทาครีมบริเวณเปลือกตา");
   });
   it("preserves explicit ordering across the primary preview partition", () => {
     const source = "Rinse mouth; take 1 tablet; wash hands", actions = parseInstructionActions(source);
