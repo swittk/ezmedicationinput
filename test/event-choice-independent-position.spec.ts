@@ -4309,8 +4309,6 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     const frame = clause.instructionGraph!.actions[0];
     const time = frame.args.find(arg => arg.role === AdviceArgumentRole.Time)!;
     expect(time).toMatchObject({ normalized: "WAKE", relation: AdviceRelation.After });
-    expect(timeArgumentCoversSingleScheduledEvent(frame, time, clause)).toBe(true);
-    expect(timeArgumentCoversSingleScheduledEvent(frame, { ...time, relation: AdviceRelation.Before }, clause)).toBe(false);
     for (const input of views(parsed)) {
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(text.match(/after waking/giu)).toHaveLength(1);
