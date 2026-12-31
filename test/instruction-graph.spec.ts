@@ -1579,6 +1579,10 @@ describe("negated dietary advice cannot schedule the medication", () => {
     const strict = toFhirR5Dosages(toDosageDetails([parsed.fhir]))[0];
     expect(strict.timing?.repeat?.when).toBeUndefined();
     expect(strict.timing?.repeat?.frequency).toBe(1);
+    const { th } = publicLabels(source);
+    expect(th).not.toMatch(englishInThai);
+    // Meal advice is about food, never about withholding medicine.
+    expect(th).not.toMatch(/งดการให้ยา/u);
   });
 
   it("retains positive administration meal timing, independent of dietary negative advice", () => {
@@ -1618,6 +1622,9 @@ describe("coded procedural timing rather than administration-method homographs",
       const restored = fromFhirDosage(row).meta.canonical.clauses[0]?.schedule?.activityTiming;
       expect(restored?.[0]).toMatchObject(expected);
     }
+    const { en, th } = publicLabels(source);
+    expect(en).not.toMatch(/peritoneal orally|[ก-๙]/u);
+    expect(th).not.toMatch(englishInThai);
   });
 
   it.each([
@@ -1701,6 +1708,11 @@ describe("registered activity-day adjunct membership and exclusion", () => {
       expect(disabled).toEqual([]);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    for (const locale of ["en", "th"] as const) {
+      const label = formatSigBatch(parsed.fhir, "long", { locale });
+      // The day restriction is said once, grammatically and in one language.
+      expect(label).not.toMatch(locale === "en" ? /[ก-๙]|only if [^.]*days|; then/iu : /[A-Za-z]{3,}|จากนั้น/u);
+    }
   });
 
   it("composes a caller-registered activity with the same day-noun construction", () => {
@@ -1713,6 +1725,7 @@ describe("registered activity-day adjunct membership and exclusion", () => {
     expect(getDosageCondition(parsed.fhir[0])).toMatchObject({ kind: "text" });
     expect(parsed.fhir[0].timing?.repeat?.dayOfWeek).toBeUndefined();
     expect(parsed.meta.canonical.clauses[0].schedule?.activityTiming).toBeUndefined();
+    expect(formatSigBatch(parsed.fhir, "long", { locale: "en" })).toMatch(/on physiotherapy days/u);
   });
 
   it("does not change ordinary weekdays, procedure-relative timing, or unrelated warnings", () => {
