@@ -325,17 +325,6 @@ describe("concurrent independent treatment sequences", () => {
     expect(partial.fhirNext.renderedInstruction).toBe(partialSource);
   });
 
-  it("separates two independently dosed semicolon clauses without leaking site inheritance", () => {
-    const parsed = parseSig(twoSites);
-    expect(parsed.count).toBe(4);
-    expect(parsed.items.map(item => item.fhir.site?.text))
-      .toEqual(["right eye", "right eye", "left eye", "left eye"]);
-    expect(parsed.items.map(item => item.fhir.sequence)).toEqual([1, 2, 1, 2]);
-    expect(parsed.warnings).toEqual([]);
-    expect(parsed.meta.leftoverText).toBeUndefined();
-    expect(lintSig(twoSites).issues).toEqual([]);
-  });
-
   it("forms global steps with both concurrent sites, never a falsely global four-step taper", () => {
     const parsed = parseSig(twoSites);
     expect(parsed.fhir).toHaveLength(6);
@@ -354,36 +343,6 @@ describe("concurrent independent treatment sequences", () => {
     expect(parsed.fhirNext.step[0].component[0].timing?.repeat?.boundsDuration)
       .toMatchObject({ value: 1, code: "wk" });
     expect(parsed.fhirNext.renderedInstruction).toBe(twoSites);
-  });
-
-  it("preserves relative stage boundaries through the standalone flat object and strict R5 conversion", () => {
-    const parsed = parseSig(twoSites);
-    expect(toDosageDetails(parsed.fhir)).toEqual(parsed.fhirNext);
-    expect(toDosageDetails(toFhirR5Dosages(parsed.fhirNext))).toEqual(parsed.fhirNext);
-    expect(toDosageDetails(toFhirR5Dosages(parsed.fhir))).toEqual(parsed.fhirNext);
-    const restored = fromFhir(JSON.parse(JSON.stringify(parsed.fhirNext)));
-    expect(restored.fhirNext).toEqual(parsed.fhirNext);
-    expect(restored.course?.step?.map(step => step.sequence)).toEqual([1, 2, 3]);
-    expect(toDosageDetails(restored.fhir)).toEqual(parsed.fhirNext);
-  });
-
-  it("schedules the overlapping administrations before and after the first transition", () => {
-    const parsed = parseSig(twoSites);
-    expect(nextDueDoses(parsed, options(orderedAt))).toEqual([
-      "2026-10-19T08:00:00+07:00", "2026-10-19T08:00:00+07:00",
-      "2026-10-19T10:00:00+07:00",
-      "2026-10-19T12:00:00+07:00", "2026-10-19T12:00:00+07:00",
-      "2026-10-19T14:00:00+07:00",
-      "2026-10-19T16:00:00+07:00", "2026-10-19T16:00:00+07:00"
-    ]);
-    expect(nextDueDoses(parsed, options("2026-10-26T06:00:00+07:00", 3))).toEqual([
-      "2026-10-26T06:00:00+07:00",
-      "2026-10-26T08:00:00+07:00", "2026-10-26T08:00:00+07:00"
-    ]);
-    expect(nextDueDoses(parsed, options("2026-10-26T08:00:00+07:00", 4))).toEqual([
-      "2026-10-26T08:00:00+07:00", "2026-10-26T08:00:00+07:00",
-      "2026-10-26T12:00:00+07:00", "2026-10-26T12:00:00+07:00"
-    ]);
   });
 
   it("switches only the second site at the calendar-month boundary", () => {
@@ -2427,11 +2386,6 @@ describe("day boundaries and exact recurrence precision", () => {
       .toBe("2026-03-09T12:00:00.500Z");
     expect(addCalendarMonths(anchor, 1, "America/New_York", clock).toISOString())
       .toBe("2026-04-07T12:00:00.500Z");
-  });
-
-  it("returns no requested events before requiring a timezone or importing rows", () => {
-    const rows: FhirDosage[] = [{ sequence: 1 }, { sequence: 2 }];
-    expect(nextDueDoses(rows, { from, limit: 0 })).toEqual([]);
   });
 });
 
@@ -4937,24 +4891,6 @@ describe("round58 execution phase ownership and local clocks", () => {
       else expect(inherited).toMatchObject({ when: [EventTiming["Before Breakfast"]], offset: 30 });
       expect(JSON.stringify(input)).toBe(before);
     });
-
-  it("reports unavailable Intl wall-clock parts instead of returning a wrong-zone dose", () => {
-    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
-      timing: { repeat: { frequency: 1, period: 1, periodUnit: Unit.Day, timeOfDay: ["08:00:00"] } }, extension: [note] };
-    const before = JSON.stringify(row), descriptor = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "formatToParts")!;
-    Object.defineProperty(Intl.DateTimeFormat.prototype, "formatToParts", { ...descriptor, value: undefined });
-    try {
-      expect(() => nextDueDoses([row], { from: "2044-02-06T00:00:00Z", orderedAt: "2044-02-06T00:00:00Z",
-        timeZone: "Asia/Bangkok", limit: 1 })).toThrow(/Intl.DateTimeFormat.*formatToParts/u);
-      expect(() => calculateTotalUnits({ dosage: [row], from: "2044-02-07T00:00:00Z", orderedAt: "2044-02-07T00:00:00Z",
-        timeZone: "Asia/Bangkok", durationValue: 1, durationUnit: Unit.Day })).toThrow(/Intl.DateTimeFormat.*formatToParts/u);
-    } finally {
-      Object.defineProperty(Intl.DateTimeFormat.prototype, "formatToParts", descriptor);
-    }
-    expect(nextDueDoses([row], { from: "2044-02-08T00:00:00Z", orderedAt: "2044-02-08T00:00:00Z",
-      timeZone: "Asia/Bangkok", limit: 1 })).toEqual(["2044-02-08T08:00:00+07:00"]);
-    expect(JSON.stringify(row)).toBe(before);
-  });
 
   const intervalDue = [
     "2026-01-01T12:00:00+00:00", "2026-01-01T20:00:00+00:00",

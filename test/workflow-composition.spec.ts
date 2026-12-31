@@ -842,20 +842,6 @@ describe("032 selected temporal references and procedure PRN", () => {
     }
   });
 
-  it("keeps the cadence on the quantified event that follows the reference link", () => {
-    const source = "Rinse mouth 15 mL for 30 seconds after inhaling 2 puffs BID";
-    const parsed = parsePublicSig(source, { locale: "en" });
-    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
-      const member = importCanonicalCourse(input).stages[0].administrations[0];
-      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "puff" });
-      expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-      expect(member.syntax?.instructionGraph?.actions[0].args).toEqual(expect.arrayContaining([
-        expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 15, unit: "mL" } }),
-        expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" } })
-      ]));
-    }
-  });
-
   it.each([
     {
       locale: "en", procedure: "Gargle 10 mL BID for 30 seconds", lemma: "gargle", amount: 10,

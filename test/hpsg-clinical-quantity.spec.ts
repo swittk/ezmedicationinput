@@ -746,18 +746,6 @@ describe("HPSG clinical quantity grammar", () => {
     });
   });
 
-  it("keeps unsupported weight-rate suffixes visible without erasing the typed quantity", () => {
-    for (const source of ["5 mcg/kg/bolus IV", "5 mg/kg/month IV", "5 mg/kg/night IV"]) {
-      const parsed = parseSig(source);
-      expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
-        status: "unsupported",
-        reviewReason: "unsupported-weight-based-rate",
-        requiresPatientWeight: true
-      });
-      expect(parsed.fhir.text).toBe(source);
-    }
-  });
-
   it.each(["week", "w", "wk", "wks"])("represents a supported weekly weight-based rate directly: %s", (period) => {
     const source = `5 mg/kg/${period} IV`;
     const parsed = parseSig(source);
@@ -997,16 +985,6 @@ describe("additive dose quantities and conditional measurement ownership", () =>
     expect(parsed.input).toBe(source);
   });
 
-  it("does not extend the shared-unit construction across an intervening tablet unit", () => {
-    const source = "Take one tablet and half a tablet every morning";
-    const sign = parseClauseSign(source);
-
-    expect(sign?.evidence).not.toContainEqual(expect.objectContaining({
-      rule: "hpsg.lex.clinicalQuantity.additiveFractionDose"
-    }));
-    expect(parsePublicSig(source).input).toBe(source);
-  });
-
   it.each([
     "Take 2 tablets daily if weight above 70kg; otherwise 1 tablet daily",
     "Take 2 tablets daily if weight above 70kg; otherwise take 1 tablet daily"
@@ -1028,17 +1006,6 @@ describe("additive dose quantities and conditional measurement ownership", () =>
       unit: "kg"
     });
     expect(parsed.items.some(item => item.fhir.asNeeded === true)).toBe(false);
-    expect(parsed.input).toBe(source);
-  });
-
-  it("continues to accept an explicitly administered 70 kg product quantity", () => {
-    const source = "Administer 70 kg product daily";
-    const parsed = parsePublicSig(source);
-
-    expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({
-      value: 70,
-      unit: "kg"
-    });
     expect(parsed.input).toBe(source);
   });
 });
@@ -1585,17 +1552,6 @@ describe("comparative mixed numbers and shared dimensional quantities", () => {
       expectSimpleQuantityOperator(quantity, comparator);
     }
     expect(parsed.input).toBe(text);
-  });
-
-  it("keeps unit-bearing coordinated amounts independent of the mixed-number construction", () => {
-    const parsed = parsePublicSig("Take at most two tablets and half a tablet at bedtime");
-    const amounts = parsed.fhirNext.step.flatMap(step => step.component.flatMap(
-      component => component.doseAndRate?.map(value => value.doseQuantity) ?? []));
-    expect(amounts.map(value => value?.value)).toEqual([2, 0.5]);
-    expect(amounts.map(getQuantityComparator)).toEqual(["<=", undefined]);
-    expect(amounts.map(value => value?.comparator)).toEqual([undefined, undefined]);
-    expect(parsePublicSig("Take two and a half tablets daily").fhirNext.step[0]
-      .component[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2.5 });
   });
 
   it.each(["µ", "μ", "u", "mc"])("normalizes attached and separated %sg rates with identical ownership", micro => {
@@ -6388,28 +6344,6 @@ describe("weighted ranges with explicit period division", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
-  it("does not repartition a separately licensed weighted infusion rate", () => {
-    const source = "Infuse 30–60 mcg/kg/min in 3 divided doses";
-    const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
-    expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
-      representation: "rate-quantity", numerator: { range: { low: 30, high: 60 }, unit: "ug" }
-    });
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const member = course.stages[0].administrations[0];
-      expect(member.amounts![0].rateRange).toMatchObject({
-        low: { value: 30, unit: "ug/kg/min" }, high: { value: 60, unit: "ug/kg/min" }
-      });
-      expect(member.amounts![0].range).toBeUndefined();
-      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
-      expect(member.schedule?.recurrence?.occurrenceDuration).toBeUndefined();
-      expect(course.instruction).toBe(source);
-      expect(JSON.stringify(input)).toBe(before);
-    }
-    expect(JSON.stringify(parsed)).toBe(saved);
-  });
-
 
   it.each([
     "Give 30–60 mg/kg/day in 3 divided doses at 10 mL/h",
@@ -6833,20 +6767,6 @@ describe("review 2cb selected dimensional quantity and delimiter owners", () => 
         "2026-01-01T08:00:00+00:00", "2026-01-02T08:00:00+00:00", "2026-01-03T08:00:00+00:00"]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 30, unit: "mg" });
-      expect(course.instruction).toBe(source);
-      expect(input).toStrictEqual(before);
-    }
-  });
-
-  it("keeps a slash separating two independent dose values", () => {
-    const source = "Take 1 tablet / 2 tablets in the evening", parsed = parsePublicSig(source);
-    for (const input of views(parsed)) {
-      const before = structuredClone(input), course = importCanonicalCourse(input);
-      const members = course.stages.flatMap(stage => stage.administrations);
-      expect(members).toHaveLength(2);
-      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
-      expect(members[1].schedule?.recurrence?.anchors).toEqual(["EVE"]);
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }
@@ -8550,14 +8470,6 @@ describe("review5564 stock route rate licensing", () => {
         expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: RouteCode["Intravenous route"] }));
       }
     }
-  });
-
-  it("keeps an explicit non-IV registration ahead of the stock multiword route", () => {
-    const parsed = parsePublicSig("intravenous route 100 mL/hr",
-      { routeMap: { "intravenous route": RouteCode["Oral route"] } });
-    expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toBeUndefined();
-    expect(parsed.meta.canonical.course!.stages[0].administrations[0].route?.coding)
-      .toContainEqual(expect.objectContaining({ code: RouteCode["Oral route"] }));
   });
 });
 

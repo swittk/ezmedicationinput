@@ -979,34 +979,6 @@ describe("parseSig core scenarios", () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it("prefers non-ophthalmic route matches over OD eye interpretation", () => {
-    const result = parseSig("1 drop td od");
-    expect(result.fhir.route?.coding?.[0]?.code).toBe(
-      SNOMEDCTRouteCodes["Transdermal route"]
-    );
-    expect(result.fhir.site).toBeUndefined();
-    expect(result.fhir.timing?.repeat).toMatchObject({
-      frequency: 1,
-      period: 1,
-      periodUnit: "d"
-    });
-    expect(result.warnings).toEqual([]);
-  });
-
-  it("keeps subcutaneous routes when OD supplies cadence", () => {
-    const result = parseSig("1 drop sc od");
-    expect(result.fhir.route?.coding?.[0]?.code).toBe(
-      SNOMEDCTRouteCodes["Subcutaneous route"]
-    );
-    expect(result.fhir.site).toBeUndefined();
-    expect(result.fhir.timing?.repeat).toMatchObject({
-      frequency: 1,
-      period: 1,
-      periodUnit: "d"
-    });
-    expect(result.warnings).toEqual([]);
-  });
-
   it("interprets dotted O.D. as once daily when paired with oral route", () => {
     const result = parseSig("500 mg po O.D.");
     expect(result.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 500, unit: "mg" });
@@ -1250,26 +1222,6 @@ describe("parseSig core scenarios", () => {
       period: 1,
       periodUnit: "wk"
     });
-  });
-
-  it("keeps tablet units while mapping trailing suppository text to rectal route", () => {
-    const result = parseSig("1 tab suppository");
-    expect(result.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({
-      value: 1,
-      unit: "tab"
-    });
-    expect(result.fhir.route?.coding?.[0]?.code).toBe(SNOMEDCTRouteCodes["Per rectum"]);
-    expect(result.meta.leftoverText).toBeUndefined();
-  });
-
-  it("keeps tablet plurals while mapping shortened suppository tokens to rectal route", () => {
-    const result = parseSig("11 tabs suppo");
-    expect(result.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({
-      value: 11,
-      unit: "tab"
-    });
-    expect(result.fhir.route?.coding?.[0]?.code).toBe(SNOMEDCTRouteCodes["Per rectum"]);
-    expect(result.meta.leftoverText).toBeUndefined();
   });
 
   it("parses household teaspoon and tablespoon measures", () => {

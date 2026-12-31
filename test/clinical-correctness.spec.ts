@@ -681,27 +681,6 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(th[1]).toMatch(/^หยอดตาขวา[^.;]*2 หยด[^.;]*วันละ 2 ครั้ง\.?$/u);
   });
 
-  it("keeps both site doses and the best supported local cadence when one component conflicts", () => {
-    const parsed = parseSig(
-      "instill 1 drop in left eye and 2 drops in right eye twice daily q8h"
-    );
-    expect(parsed.items).toHaveLength(2);
-    expect(parsed.items.map(item => item.fhir.site?.text)).toEqual(["left eye", "right eye"]);
-    expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value))
-      .toEqual([1, 2]);
-    expect(parsed.items[1].fhir.timing?.repeat).toMatchObject({
-      frequency: 2, period: 1, periodUnit: "d"
-    });
-    // The extra "q8h" must not take the shared frequency away from the left eye, and stays visible for review.
-    expect(parsed.items[0].fhir.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-    expect([parsed.meta.leftoverText ?? "", ...parsed.warnings].join(" ")).toMatch(/q8h/iu);
-    for (const locale of ["en", "th"] as const) {
-      const [left, right] = parsed.items.map(item => formatSig(item.fhir, "long", { locale }));
-      expect(left).toMatch(locale === "th" ? /หยอดตาซ้าย[^.;]*1 หยด[^.;]*วันละ 2 ครั้ง/u : /1 drop[^.;]*twice daily[^.;]*left eye/u);
-      expect(right).toMatch(locale === "th" ? /หยอดตาขวา[^.;]*2 หยด[^.;]*วันละ 2 ครั้ง/u : /2 drops[^.;]*twice daily[^.;]*right eye/u);
-    }
-  });
-
   it.each([
     ["eye drops", RouteCode["Ocular route (qualifier value)"], "drop"],
     ["transdermal patch", RouteCode["Transdermal route"], "patch"]

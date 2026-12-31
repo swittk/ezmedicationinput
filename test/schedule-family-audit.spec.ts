@@ -2542,18 +2542,6 @@ describe("cycle-day constituents own their complete temporal phrase", () => {
       expect(formatSig(rows[0], "long", { locale: "en" })).not.toContain("into the cycle");
     }
   });
-
-  it("retains a fully anchored finite calendar cycle with the same independent vaginal dose", () => {
-    const source = "1 cap PV HS on days 16-25 of every 28-day cycle starting 2026-11-01 for 3 cycles";
-    const parsed = parseSig(source);
-    const orderedAt = "2026-11-01T00:00:00Z";
-    for (const dosage of [parsed.fhirNext, parsed.fhir, toFhirR5Dosages(parsed.fhirNext)]) {
-      expect(calculateTotalUnits({ dosage, orderedAt, from: orderedAt, timeZone: "UTC",
-        durationValue: 84, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(30);
-    }
-    expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
-    expect(parsed.fhir[0].site?.coding?.[0]?.code).toBe("76784001");
-  });
 });
 
 

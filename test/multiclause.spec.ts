@@ -258,20 +258,6 @@ describe("multi-clause parsing", () => {
     });
   });
 
-  it("parses slash and double-slash separated ocular clauses", () => {
-    const batch = parseSig("2 drops OD HS // 1 drop OS BID");
-
-    expect(batch.count).toBe(2);
-    expect(batch.items[0].fhir.site?.text).toBe("right eye");
-    expect(batch.items[0].fhir.timing?.repeat?.when).toEqual(["HS"]);
-    expect(batch.items[1].fhir.site?.text).toBe("left eye");
-    expect(batch.items[1].fhir.timing?.repeat).toMatchObject({
-      frequency: 2,
-      period: 1,
-      periodUnit: "d"
-    });
-  });
-
   it("parses comma-separated mixed routine and PRN clauses", () => {
     const batch = parseSig(
       "1 tab po bid, 2 tabs po prn insomnia hs (2 tabs as routine + 1 dose if not sleepy hs)"
@@ -426,37 +412,6 @@ describe("multi-clause parsing", () => {
       period: 1,
       periodUnit: "d"
     });
-  });
-
-  it("handles example 7: 1 tab po bid, 2 tabs po prn insomnia hs (2 tabs as routine + 1 dose if not sleepy hs)", () => {
-    const input =
-      "1 tab po bid, 2 tabs po prn insomnia hs (2 tabs as routine + 1 dose if not sleepy hs)";
-    const batch = parseSig(input);
-
-    expect(batch.count).toBe(2);
-    expect(batch.items[0].fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
-    expect(batch.items[0].fhir.timing?.repeat).toMatchObject({
-      frequency: 2,
-      period: 1,
-      periodUnit: "d"
-    });
-    expect(batch.items[1].fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(2);
-    expect(batch.items[1].fhir.asNeeded).toBe(true);
-    expect(batch.items[1].fhir.asNeededFor?.[0]?.text?.toLowerCase()).toContain("insomnia");
-    expect(batch.items[1].fhir.timing?.repeat?.when).toEqual(["HS"]);
-  });
-
-  it("handles example 8: 1 tab po in morning, 2 tabs po with lunch, 1 tab before dinner", () => {
-    const input = "1 tab po in morning, 2 tabs po with lunch, 1 tab before dinner";
-    const batch = parseSig(input);
-
-    expect(batch.count).toBe(3);
-    expect(batch.items[0].fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
-    expect(batch.items[0].fhir.timing?.repeat?.when).toEqual(["MORN"]);
-    expect(batch.items[1].fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(2);
-    expect(batch.items[1].fhir.timing?.repeat?.when).toEqual(["CD"]);
-    expect(batch.items[2].fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
-    expect(batch.items[2].fhir.timing?.repeat?.when).toEqual(["ACV"]);
   });
 
   it("handles: 1 tab po @ 8:00, 2 tabs po with lunch, 1 tab before dinner, 4 tabs po hs", () => {

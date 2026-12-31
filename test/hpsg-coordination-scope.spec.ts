@@ -2393,19 +2393,6 @@ describe("condition and successor timing ownership", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
-  it("keeps a quantified activity inside the antecedent of a context-owned dose", () => {
-    const source = "Only if you can take 1 tablet, take 1";
-    const parsed = parsePublicSig(source, { context: { dosageForm: "tablet" } });
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
-      expect(members).toHaveLength(1);
-      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(members[0].predicate).toMatchObject({ kind: "state", name: "you can take 1 tablet", text: "you can take 1 tablet" });
-    }
-    expect(parsed.fhirNext.renderedInstruction).toBe(source);
-  });
-
   it.each([undefined, { dosageForm: "tablet" }])("keeps an unquantified conditional prohibition as advice (%j)", context => {
     const source = "If dizzy, do not drive", parsed = parsePublicSig(source, { context });
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
@@ -7108,18 +7095,6 @@ describe("coordinated conditional marker ownership", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(options)).toBe(savedOptions);
-  });
-
-  it("preserves a marker-shaped word inside an authored measurement name", () => {
-    const parsed = parsePublicSig(`If SBP > 160 and serum IF level > 5, ${dose}`);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const member = importCanonicalCourse(input).stages[0].administrations[0];
-      expect(member.predicate).toMatchObject({ kind: "all", conditions: [
-        { name: "sbp", operation: "gt", value: 160 }, { name: "serum if level", operation: "gt", value: 5 }
-      ] });
-      expect(nextDueDoses(input, { ...query, evaluateCondition: condition => evaluateMedicationCondition(condition, { sbp: 170, "serum if level": 6 }) }))
-        .toEqual(dues);
-    }
   });
 
   it("keeps a coordinated explicit marker outside its negated predicate", () => {

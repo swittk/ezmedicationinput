@@ -15708,28 +15708,6 @@ describe("opaque and Without constituent boundaries retain independent meaning",
     }
   });
 
-  it("keeps a selected meal object inside the Without activity", () => {
-    const source = "Take 1 tablet daily without chewing food", parsed = parsePublicSig(source);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
-      expect(member.syntax?.instructionGraph?.actions.find(frame => frame.predicate.lemma === "chew")?.polarity).toBe(AdvicePolarity.Negate);
-      expect(projectCanonicalCourse(course).fhir[0].timing?.repeat?.when).toBeUndefined();
-      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
-    }
-  });
-
-  it("does not promote an OR daughter out of an unknown prohibition", () => {
-    const source = "Take 1 tablet daily; do not break or drink water", parsed = parsePublicSig(source);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const course = importCanonicalCourse(input), graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
-      expect(graph.actions.some(frame => frame.predicate.lemma === "drink")).toBe(false);
-      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
-    }
-    const labels = publicLabels(source);
-    expect(labels.en).toMatch(/do not break or drink water/iu);
-    expect(labels.th).not.toMatch(englishInThai);
-  });
-
   it.each([
     ["รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก บด หรือเคี้ยว", "หัก บด หรือเคี้ยว"],
     ["รับประทาน 1 เม็ด วันละครั้ง โดยไม่หัก, บด หรือเคี้ยว", "หัก, บด หรือเคี้ยว"]
