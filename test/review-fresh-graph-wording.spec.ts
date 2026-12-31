@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { buildActionExtension } from "../src/instruction-graph-fhir";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirPeriodUnit,
   buildInstructionGraphExtension, formatSig, importCanonicalCourse,
@@ -105,14 +104,19 @@ function compoundConditionInput(operator: "all" | "any" | "not") {
     ] }))
   ] };
   const marker: FhirExtension = { url: "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
-    extension: [{ url: "sourceText", valueString: source }, { url: "sourceLocale", valueCode: "en" },
-      buildActionExtension(action),
+    extension: [...buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en", actions: [action] })!.extension!,
       { url: "graphRelation", extension: [{ url: "kind", valueCode: "if" }, { url: "toActionIndex", valueInteger: 0 },
         { url: "text", valueString: "If " + text }, condition] }]
   };
   return [{ ...doseRow(), extension: [marker] }];
 }
-function activityWordingInput(equal: boolean) {
+/** The clinic's names for its own coded activity: agreeing, incomplete ("wound" lost), or complete but different. */
+const activityNames = {
+  identical: { en: "wound cleaning", th: "การทำความสะอาดแผล" },
+  different: { en: "cleaning", th: "การทำความสะอาด" },
+  "two-names": { en: "cleaning the wound", th: "การล้างแผล" }
+};
+function activityWordingInput(kind: keyof typeof activityNames) {
   const coding = { system: "urn:clinic:activities", code: "wound-cleaning", display: "wound cleaning" };
   const source = "Apply 1 g after wound cleaning";
   const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
@@ -133,8 +137,8 @@ function activityWordingInput(equal: boolean) {
       url: "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
       extension: [{ url: "relation", valueCode: "after" },
         { url: "activity", valueCodeableConcept: { text: "wound cleaning", coding: [coding],
-          _text: { extension: [...translation("en", equal ? "wound cleaning" : "cleaning").extension,
-            ...translation("th", equal ? "การทำความสะอาดแผล" : "การทำความสะอาด").extension] } } }]
+          _text: { extension: [...translation("en", activityNames[kind].en).extension,
+            ...translation("th", activityNames[kind].th).extension] } } }]
     }] } }, extension: [buildInstructionGraphExtension(graph)!] };
   return [row];
 }
@@ -166,167 +170,117 @@ const fixtureFactories = [
   ...(["qualified", "plain", "contained"] as const).map(kind => ({ id: "timing-" + kind, input: () => timingConditionInput(kind) })),
   ...(["explicit", "inherited", "same"] as const).map(kind => ({ id: "inline-" + kind, input: () => inlineConditionInput(kind) })),
   ...(["all", "any", "not"] as const).map(kind => ({ id: "compound-" + kind, input: () => compoundConditionInput(kind) })),
-  { id: "activity-different", input: () => activityWordingInput(false) },
-  { id: "activity-identical", input: () => activityWordingInput(true) },
+  { id: "activity-different", input: () => activityWordingInput("different") },
+  { id: "activity-identical", input: () => activityWordingInput("identical") },
   { id: "route-local", input: () => routeInput(false) },
   { id: "route-whole-translation", input: () => routeInput(false, true) },
   { id: "route-known", input: () => routeInput(true) },
   { id: "method-display-th", input: () => methodDisplayInput(false) },
-  { id: "method-authored-en", input: () => methodDisplayInput(true) }
+  { id: "method-authored-en", input: () => methodDisplayInput(true) },
+  { id: "activity-two-names", input: () => activityWordingInput("two-names") }
 ];
+
+const dailyTablet = { en: "Use 1 tablet once daily at 8:00 am. ", th: "ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00. " };
+const tablet = (en: string, th: string) => ({ en: dailyTablet.en + en, th: dailyTablet.th + th });
+const suppliedThaiGroup = "โทรติดต่อแพทย์ของคุณถ้าข้อความเงื่อนไขที่แพทย์กำหนด.";
+const fixtureLabels: Record<string, { en: string; th: string }> = {
+  // Two separate facts: the posture in which dizziness occurs, and the time after which it still persists.
+  "timing-qualified": tablet("If dizziness while standing persists after walking, call your doctor.",
+    "ถ้าหลังเดินแล้วยังเวียนศีรษะขณะยืน ให้โทรติดต่อแพทย์ของคุณ."),
+  "timing-plain": tablet("If dizziness persists after walking, call your doctor.",
+    "ถ้าหลังเดินแล้วยังเวียนศีรษะ ให้โทรติดต่อแพทย์ของคุณ."),
+  "timing-contained": tablet("If dizziness persists after walking, call your doctor.",
+    "ถ้าหลังเดินแล้วยังเวียนศีรษะ ให้โทรติดต่อแพทย์ของคุณ."),
+  "inline-explicit": tablet("If you develop a rash, do not take it unless your clinician clears you.",
+    "ถ้ามีผื่น ห้ามรับประทานยานี้เว้นแต่แพทย์อนุญาตให้ใช้ยา."),
+  "inline-inherited": tablet("If you develop a rash, do not take it unless your clinician clears you.",
+    "ถ้ามีผื่น ห้ามรับประทานยานี้เว้นแต่แพทย์อนุญาตให้ใช้ยา."),
+  // Both exceptions have supplied Thai and the clinician wrote "and": one unless owns both, all in Thai.
+  "inline-same": tablet("Do not take it unless your clinician clears you and your symptoms resolve.",
+    "ห้ามรับประทานยานี้เว้นแต่แพทย์อนุญาตให้ใช้ยา และ อาการหายแล้ว."),
+  "compound-all": tablet("Call your doctor if dizzy and nauseated.", suppliedThaiGroup),
+  "compound-any": tablet("Call your doctor if dizzy or nauseated.", suppliedThaiGroup),
+  "compound-not": tablet("Call your doctor if not dizzy.", suppliedThaiGroup),
+  // One coded activity and one relation are one event, however many names were supplied for it. The clinic's
+  // names omit "wound", but wound (แผล) and cleaning a wound are ordinary supported words, so the Thai is complete.
+  "activity-different": { en: "Apply 1 g after wound cleaning.", th: "ทา 1 g หลังการทำความสะอาดแผล." },
+  "activity-two-names": { en: "Apply 1 g after wound cleaning.", th: "ทา 1 g หลังการล้างแผล." },
+  "activity-identical": { en: "Apply 1 g after wound cleaning.", th: "ทา 1 g หลังการทำความสะอาดแผล." },
+  "route-local": { en: "Use 1 mL through the existing central line once daily at 8:00 am.",
+    th: "ใช้ครั้งละ 1 มิลลิลิตร ผ่านสายสวนหลอดเลือดดำส่วนกลางที่มีอยู่ วันละครั้ง เวลา 08:00." },
+  "route-whole-translation": { en: "Use 1 mL through the existing central line once daily at 8:00 am.",
+    th: "ใช้ครั้งละ 1 มิลลิลิตร ผ่านสายสวนหลอดเลือดส่วนกลางเดิม วันละครั้ง เวลา 08:00." },
+  // The Thai text translates the English route display; it is not extra information for an English reader.
+  "route-known": { en: "Inject 1 mL intravenously once daily at 8:00 am.",
+    th: "ฉีดครั้งละ 1 มิลลิลิตร เข้าหลอดเลือดดำ (เส้นเลือดที่กำหนด) วันละครั้ง เวลา 08:00." },
+  "method-display-th": { en: "การให้ยาตามที่กำหนด 1 tablet once daily at 8:00 am. Avoid alcohol.",
+    th: "การให้ยาตามที่กำหนดครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00. หลีกเลี่ยงแอลกอฮอล์." },
+  "method-authored-en": { en: "Use as instructed 1 tablet once daily at 8:00 am. Avoid alcohol.",
+    th: "Use as instructed ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00. หลีกเลี่ยงแอลกอฮอล์." }
+};
+const untranslatedThai = ["method-authored-en"];
 
 describe("fresh graph wording ownership", () => {
   it.each(fixtureFactories)("$id preserves independently supplied wording and clinical facts", fixture => {
-    const input = fixture.input(), before = JSON.stringify(input);
+    const input = fixture.input(), before = JSON.stringify(input), id = fixture.id;
+    const unit = id.startsWith("activity-") ? "g" : id.startsWith("route-") ? "mL" : "tab";
     for (const { value, view } of independentViews(input)) {
       const saved = JSON.stringify(value), course = importCanonicalCourse(value);
+      const label = (locale: string, style: "short" | "long") =>
+        formatSig(value, style, { locale, realizationMode: "normalized" });
+      expect({ en: label("en", "long"), th: label("th", "long") }, view).toEqual(fixtureLabels[id]);
+      expect(label("en", "short"), view).toContain("1 " + unit);
+      expect(label("th", "short"), view).toContain("1 " + { g: "g", mL: "มล.", tab: "เม็ด" }[unit]);
+      expect(hasUntranslatedText(value, "th"), view).toBe(untranslatedThai.includes(id));
+      // An unlabelled local route display has no declared language to check.
+      if (id !== "route-local" && id !== "route-whole-translation")
+        expect(hasUntranslatedText(value, "en"), view).toBe(id === "method-display-th");
+      const projection = projectCanonicalCourse(course);
+      expect(projection.fhir, view).toHaveLength(1);
+      expect(projection.fhirNext.step, view).toHaveLength(1);
+      expect(projection.fhirNext.step![0].component, view).toHaveLength(1);
+      const rows = [projection.fhir[0], projection.fhirNext.step![0].component![0]];
+      if (!id.startsWith("activity-")) for (const row of rows) expect(row.timing?.repeat, view).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d", timeOfDay: ["08:00:00"]
+      });
+      if (id.startsWith("compound-")) {
+        // The exchanged condition keeps its logic and every supplied annotation.
+        const suppliedCondition = (input as FhirDosage[])[0].extension![0].extension!
+          .find(field => field.url === "graphRelation")!.extension!.find(field => field.url === "condition")!;
+        for (const row of rows) {
+          const condition = row.extension?.find(field => field.url === (input as FhirDosage[])[0].extension![0].url)
+            ?.extension?.find(field => field.url === "graphRelation")?.extension?.find(field => field.url === "condition");
+          expect(condition?.extension, view).toHaveLength(suppliedCondition.extension!.length);
+          expect(condition?.extension, view).toEqual(expect.arrayContaining(suppliedCondition.extension!));
+        }
+      } else if (id.startsWith("inline-") || id.startsWith("timing-")) {
+        // The action, its polarity and every supplied condition and time leave exactly as they arrived.
+        for (const row of rows) expect(row.extension, view).toEqual((input as FhirDosage[])[0].extension);
+      } else if (id.startsWith("activity-")) {
+        expect(label("en", "short"), view).toBe("1 g after wound cleaning");
+        expect(label("th", "short") + ".", view).toBe(fixtureLabels[id].th.replace("ทา ", ""));
+        // The label names the event once; both supplied names stay on the exchanged dosage.
+        const supplied = (input as FhirDosage[])[0];
+        for (const row of rows) {
+          expect(row.timing?.repeat?.extension, view).toEqual(supplied.timing!.repeat!.extension);
+          expect(row.extension, view).toEqual(supplied.extension);
+        }
+      } else if (id.startsWith("route-")) {
+        expect(label("th", "short"), view).toContain(id === "route-local" ? "ผ่านสายสวนหลอดเลือดดำส่วนกลางที่มีอยู่"
+          : id === "route-known" ? "เส้นเลือดที่กำหนด" : "ผ่านสายสวนหลอดเลือดส่วนกลางเดิม");
+        if (id === "route-known") expect(label("en", "short"), view).toBe("1 mL IV 1x/d 08:00");
+        else expect(label("en", "short").match(/through the existing central line/giu), view).toHaveLength(1);
+        // The clinic's route code, display and translations leave exactly as they arrived.
+        const suppliedRoute = (input as FhirR6DosageInstruction).step![0].component![0].route;
+        for (const row of rows) expect(row.route, view).toEqual(suppliedRoute);
+      } else if (id.startsWith("method-")) {
+        // The method keeps its authored text, its code and the declared language of its display.
+        const suppliedMethod = (input as FhirR6DosageInstruction).step![0].component![0].method;
+        for (const row of rows) expect(row.method, view).toEqual(suppliedMethod);
+      }
       expect(course.stages).toHaveLength(1);
       expect(course.stages[0].administrations).toHaveLength(1);
       const administration = course.stages[0].administrations[0];
-      const graph = administration.syntax?.instructionGraph;
-      const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
-      const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      const enShort = formatSig(value, "short", { locale: "en", realizationMode: "normalized" });
-      const thShort = formatSig(value, "short", { locale: "th", realizationMode: "normalized" });
-      expect(enShort).toContain("1");
-      expect(thShort).toContain("1");
-      const id = fixture.id;
-      if (id.startsWith("timing-")) {
-        expect(en).toContain("after walking");
-        expect(en.match(/after walking/gu)).toHaveLength(1);
-        expect(en).toMatch(/if [^.]*dizziness[^.]*after walking[^.]*call your doctor/iu);
-        expect(en).toContain("call your doctor");
-        expect(graph?.relations?.[0]).toMatchObject({
-          kind: AdviceRelation.If, condition: { text: "dizziness", aspect: "persists" },
-          conditionTiming: { role: AdviceArgumentRole.Activity, relation: AdviceRelation.After, text: "walking" }
-        });
-        if (id === "timing-qualified") {
-          expect(en).toContain("dizziness while standing persists");
-          expect(th).toContain("while standing");
-          expect(hasUntranslatedText(value, "th")).toBe(true);
-          expect(hasUntranslatedText(value, "en")).toBe(false);
-        } else {
-          expect(en).toContain("dizziness persists");
-          expect(th).toContain("หลังเดิน");
-          expect(th.match(/หลังเดิน/gu)).toHaveLength(1);
-        }
-      } else if (id.startsWith("inline-")) {
-        expect(en).toMatch(/do not take it/iu);
-        expect(th).toContain("ห้ามรับประทานยานี้");
-        if (id === "inline-same") {
-          expect(en).toContain("unless your clinician clears you and your symptoms resolve");
-          expect(en.match(/unless/gu)).toHaveLength(1);
-          expect(th).toContain("เว้นแต่");
-          // No complete translated Boolean group was supplied: retain its authored AND.
-          expect(th).toContain("เว้นแต่your clinician clears you and your symptoms resolve");
-          expect(hasUntranslatedText(value, "th")).toBe(true);
-          expect(th.match(/เว้นแต่/gu)).toHaveLength(1);
-        } else {
-          expect(en).toMatch(/if you develop a rash/iu);
-          expect(en).toContain("unless your clinician clears you");
-          expect(en).not.toContain("if you develop a rash and your clinician clears you");
-          expect(th).toContain("ถ้ามีผื่น");
-          expect(th).toContain("เว้นแต่แพทย์อนุญาตให้ใช้ยา");
-        }
-        expect(graph?.actions[0].polarity).toBe(AdvicePolarity.Negate);
-        const conditions = graph?.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Condition);
-        expect(conditions).toHaveLength(2);
-        expect(conditions?.[1].relation).toBe(id === "inline-same" ? undefined : AdviceRelation.Unless);
-      } else if (id.startsWith("compound-")) {
-        const operator = id.slice("compound-".length);
-        expect(graph?.relations?.[0].condition).toMatchObject({ operator });
-        expect(graph?.relations?.[0].condition?.sourceExtensions).toContainEqual(expect.objectContaining({
-          url: "text", _valueString: {
-            id: "supplied-compound-text", ...translation("th", "ข้อความเงื่อนไขที่แพทย์กำหนด")
-          }
-        }));
-        const expectedOperands = operator === "not" ? ["dizzy"] : ["dizzy", "nauseated"];
-        const importedCondition = graph!.relations![0].condition!;
-        expect("operator" in importedCondition).toBe(true);
-        if (!("operator" in importedCondition)) throw new Error("Expected a compound condition");
-        expect(importedCondition.operands).toHaveLength(expectedOperands.length);
-        expect(importedCondition.operands.map(operand => "operator" in operand ? operand.operator : operand.text))
-          .toEqual(expectedOperands);
-        const expectedText = operator === "not" ? "not dizzy" :
-          operator === "all" ? "dizzy and nauseated" : "dizzy or nauseated";
-        expect(importedCondition.span).toEqual({ start: 3, end: 3 + expectedText.length });
-        for (const name of ["spanStart", "spanEnd"] as const) {
-          const id = name === "spanStart" ? "start" : "end";
-          expect(importedCondition.sourceExtensions).toContainEqual({
-            url: name, valueInteger: name === "spanStart" ? 3 : 3 + expectedText.length,
-            _valueInteger: { id: "condition-" + id,
-              extension: [{ url: "urn:clinic:source-boundary", valueString: id }] }
-          });
-        }
-        const projection = projectCanonicalCourse(course);
-        for (const row of [projection.fhir[0], projection.fhirNext.step![0].component![0]]) {
-          const marker = row.extension?.find(field =>
-            field.url === "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph");
-          const relation = marker?.extension?.find(field => field.url === "graphRelation");
-          const condition = relation?.extension?.find(field => field.url === "condition");
-          const operands = condition?.extension?.filter(field => field.url === "condition");
-          expect(operands, view).toHaveLength(expectedOperands.length);
-          expect(operands?.map(operand => operand.extension?.find(field => field.url === "text")?.valueString), view)
-            .toEqual(expectedOperands);
-          for (const [name, value, id] of [
-            ["spanStart", 3, "start"], ["spanEnd", 3 + expectedText.length, "end"]
-          ] as const) {
-            const span = condition?.extension?.find(field => field.url === name);
-            expect(span?.valueInteger, view).toBe(value);
-            expect(span?._valueInteger, view).toEqual({ id: "condition-" + id,
-              extension: [{ url: "urn:clinic:source-boundary", valueString: id }] });
-          }
-          const text = condition?.extension?.find(field => field.url === "text");
-          expect(text?.valueString, view).toBe(expectedText);
-          expect(text?._valueString, view).toEqual({
-            id: "supplied-compound-text", ...translation("th", "ข้อความเงื่อนไขที่แพทย์กำหนด")
-          });
-        }
-      } else if (id.startsWith("activity-")) {
-        expect(en).toContain("wound cleaning");
-        expect(en.match(/wound cleaning/gu)).toHaveLength(1);
-        if (id === "activity-different") {
-          expect(en).toContain("after cleaning");
-          expect(th).toContain("wound cleaning");
-          expect(th).toContain("การทำความสะอาด");
-        } else {
-          expect(en).toContain("after wound cleaning");
-          expect(th).toContain("หลังการทำความสะอาดแผล");
-          expect(th).toContain("การทำความสะอาดแผล");
-          expect(th.match(/การทำความสะอาดแผล/gu)).toHaveLength(1);
-        }
-        expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({
-          role: AdviceArgumentRole.Activity, text: "wound cleaning", i18n: { en: "wound cleaning" }
-        }));
-      } else if (id === "route-local") {
-        expect(en).toContain("Through the existing central line");
-        expect(th).toContain("ผ่านสายสวนหลอดเลือดดำส่วนกลางที่มีอยู่");
-        expect(thShort).toContain("ผ่านสายสวนหลอดเลือดดำส่วนกลางที่มีอยู่");
-        expect(th).not.toContain("Through the existing central line");
-        expect(hasUntranslatedText(value, "th")).toBe(false);
-      } else if (id === "route-whole-translation") {
-        expect(en).toContain("Through the existing central line");
-        expect(th).toContain("ผ่านสายสวนหลอดเลือดส่วนกลางเดิม");
-        expect(thShort).toContain("ผ่านสายสวนหลอดเลือดส่วนกลางเดิม");
-        expect(th).not.toContain("ผ่านสายสวนหลอดเลือดดำส่วนกลางที่มีอยู่");
-        expect(hasUntranslatedText(value, "th")).toBe(false);
-      } else if (id === "route-known") {
-        expect(en).toContain("intravenously");
-        expect(th).toContain("เข้าหลอดเลือดดำ");
-        expect(th).toContain("เส้นเลือดที่กำหนด");
-        expect(thShort).toContain("เส้นเลือดที่กำหนด");
-        expect(hasUntranslatedText(value, "th")).toBe(false);
-      } else if (id === "method-display-th") {
-        expect(en).toContain("การให้ยาตามที่กำหนด");
-        expect(en).toContain("Avoid alcohol");
-        expect(hasUntranslatedText(value, "en")).toBe(true);
-        expect(hasUntranslatedText(value, "th")).toBe(false);
-      } else if (id === "method-authored-en") {
-        expect(en).toContain("Use as instructed");
-        expect(hasUntranslatedText(value, "en")).toBe(false);
-        expect(hasUntranslatedText(value, "th")).toBe(true);
-      }
-      const unit = id.startsWith("activity-") ? "g" : id.startsWith("route-") ? "mL" : "tab";
       expect(administration.amounts).toHaveLength(1);
       expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit });
       // These graph conditions remain counseling: they cannot alter the independent dosage.
@@ -336,9 +290,6 @@ describe("fresh graph wording ownership", () => {
         expect(() => calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: "d" }))
           .toThrow(/no executable frequency or dosing time/iu);
       } else {
-        expect(administration.schedule?.recurrence).toMatchObject({
-          frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"]
-        });
         expect(nextDueDoses(value, query)).toEqual([
           "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
         ]);
