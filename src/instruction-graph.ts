@@ -3961,7 +3961,7 @@ export function instructionConditionRetainsAuthoredQualifier(
 /** A registered measured nominal, such as a seven-day medication break,
  * owns its elapsed duration. An unregistered provider concept keeps that
  * reading too, because only its measured valence attaches the quantity. */
-function isActivityOffset(arg: AdviceArgument): boolean {
+export function isActivityOffset(arg: AdviceArgument): boolean {
   if (arg.measuredActivity || !hasDirectedActivityDuration(arg)) return false;
   if (!arg.conceptId) return true;
   const definition = getMedicationInstructionConcept(arg.conceptId);

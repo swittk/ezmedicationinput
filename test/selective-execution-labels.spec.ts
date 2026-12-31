@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig,
+import { areDosagesEquivalent, calculateTotalUnits, compareDosages, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig,
   projectCanonicalCourse, toFhirR5Dosages } from "../src";
 import type { CanonicalAdministration, CanonicalCourse, CanonicalRecurrence } from "../src";
 import { AdviceArgumentRole as Role, AdviceForce, AdviceRelation as Rel, EventTiming as Event,
@@ -867,6 +867,32 @@ describe("structured labels", () => {
         expect(parseSig(`Stop medication 30 minutes ${relation} ${name}`, measured).longText).toBe(`Stop 30 minutes ${relation} ${name}.`);
       }
     });
+
+  it("compares an activity's duration and offset as different orders", () => {
+    const marker = '{"url":"measuredActivity","valueBoolean":true},';
+    const orders = (name: string, code: string, relation: string) => {
+      const marked = JSON.stringify(parseSig(`1 tab po daily; stop medication ${relation} ${name} for 30 minutes`,
+        { instructionConceptMap: { [name]: { code, role: Role.Activity, measuredActivity: true } } }).fhirNext);
+      expect(marked).toContain(marker);
+      return [JSON.parse(marked), JSON.parse(marked.replace(marker, ""))];
+    };
+    for (const relation of ["before", "after"]) {
+      const [lasting, offset] = orders("dialysis", "dialysis-procedure", relation);
+      expect(formatSig(lasting, "long", { locale: "en" })).toContain(`Stop ${relation} dialysis for 30 minutes.`);
+      expect(formatSig(offset, "long", { locale: "en" })).toContain(`Stop 30 minutes ${relation} dialysis.`);
+      for (const [left, right] of [[lasting, offset], [offset, lasting]]) {
+        expect(compareDosages(left, right).status).toBe("different");
+        expect(areDosagesEquivalent(left, right)).toBe(false);
+      }
+      expect(areDosagesEquivalent(lasting, JSON.parse(JSON.stringify(lasting)))).toBe(true);
+      // The marker adds nothing when the concept alone already reads as a duration.
+      for (const [name, code] of [["medication break", "medication-break"], ["exercise", "clinic-exercise"]]) {
+        const [marked, bare] = orders(name, code, relation);
+        expect(formatSig(bare, "long", { locale: "en" })).toBe(formatSig(marked, "long", { locale: "en" }));
+        expect(compareDosages(marked, bare).status).toBe("equivalent");
+      }
+    }
+  });
 
   it("names each of a dilution's two activities once", () => {
     const sourceText = "Dilute the solution";
