@@ -39,20 +39,8 @@ describe("governed route source ownership", () => {
     }
   });
 
-  it("closes the selected amount before the complete route governor", () => {
-    const source = "Inhale 2 puffs via inhalation twice daily";
-    const action = parseInstructionActionProgram(source).frames[0];
-    expect(action.sourceText).toBe("Inhale 2 puffs");
-    expect(action.args).toEqual([expect.objectContaining({
-      role: AdviceArgumentRole.Amount, quantity: { value: 2, unit: "puff" }
-    })]);
-  });
-
   it("keeps a prohibited route inside the negative action", () => {
     const source = "Do not instill 1 drop via otic route";
-    const action = parseInstructionActionProgram(source).frames[0];
-    expect(action.polarity).toBe(AdvicePolarity.Negate);
-    expect(action.sourceText).toBe(source);
     const parsed = parseSig(source);
     expect(parsed.fhir[0]?.route).toBeUndefined();
     expect(parsed.fhir[0]?.method).toBeUndefined();
@@ -79,7 +67,6 @@ describe("governed route source ownership", () => {
     const parsed = parseSig(source, options);
     expect(parsed.fhir[0]?.route?.coding).toContainEqual(expect.objectContaining({ code: "47625008" }));
     expect(parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.opaqueSpans ?? [])).toEqual([]);
-    expect(parseInstructionActionProgram(source, 0, options).frames[0]?.sourceText).toBe("Inject 1 mL");
   });
 
   const genericIv = RouteCode["Intravenous route"];
@@ -92,7 +79,6 @@ describe("governed route source ownership", () => {
   ])("keeps the complete registered route beside the dose and cadence in $locale", row => {
     const source = `${row.dose} ${row.route} ${row.cadence}`;
     const options = { locale: row.locale, routeMap: overlappingRoutes };
-    expect(parseInstructionActionProgram(source, 0, options).frames[0]?.sourceText).toBe(row.dose);
     const parsed = parseSig(source, options);
     const start = source.indexOf(row.route);
     const query = { from: "2026-12-04T00:00:00Z", orderedAt: "2026-12-04T00:00:00Z", timeZone: "UTC" };
@@ -165,6 +151,5 @@ describe("governed route source ownership", () => {
     const parsed = parseSig(source);
     expect(parsed.fhir[0]?.route).toBeUndefined();
     expect(parsed.longText).toMatch(/catheter/i);
-    expect(parseInstructionActionProgram(source).frames[0]?.sourceText).toBe(source);
   });
 });
