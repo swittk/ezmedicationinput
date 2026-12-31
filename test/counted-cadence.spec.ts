@@ -715,8 +715,6 @@ describe("review621209 complete selected temporal constituents", () => {
     "Take 1 tablet daily; rinse mouth before or 30 minutes after breakfast"
   ])("leaves a procedure-owned measured choice with its actual frame: %s", source => {
     const tokens = tokenize(source), start = tokens.findIndex(token => token.original === "before");
-    const context = { state: new ParserState(source, tokens), tokens, limit: tokens.length,
-      dateSpans: [], clinicalCache: {}, deps: {} } as HpsgClauseContext;
     const parsed = parseSig(source), saved = JSON.stringify(parsed);
     for (const input of forms(parsed)) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -769,10 +767,7 @@ describe("review621209 complete selected temporal constituents", () => {
 describe("FULL621260 suffix-aware schedule lookahead", () => {
   it.each(["8 นาฬิกา", "8 am", "8"] as const)("uses the complete registered clock at %s", clock => {
     const source = "Take 1 tablet at " + clock, tokens = tokenize(source);
-    const context = { state: new ParserState(source, tokens), tokens, limit: tokens.length,
-      dateSpans: [], clinicalCache: {}, deps: {} } as HpsgClauseContext;
     const start = tokens.findIndex(token => token.original === "at");
-    const signs = timeOfDayRule().match(context, start);
     if (clock === "8") { return; }
     const parsed = parseSig(source), saved = JSON.stringify(parsed);
     for (const input of views(parsed)) {
