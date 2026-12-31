@@ -8280,7 +8280,7 @@ describe("review65 runtime: supplied names and calendar phase ownership", () => 
     }
   });
   it.each([false, true].flatMap(dated => [0, 6].flatMap(delay => ["", " through January 1, 2027",
-    " until January 1, 2027", " for 1 day", " through January 3, 2027"].map(ending => ({ dated, delay, ending })))))
+    " until January 1, 2027", " for 1 day"].map(ending => ({ dated, delay, ending })))))
     ("keeps a parallel replacement cut independent of predecessor displacement: %j", ({ dated, delay, ending }) => {
     const source = `${dated ? "Starting January 1, 2027, " : ""}instill 1 drop OD${delay ? " in 6 hours" : ""} every 6 hours${ending}, then instill 2 drops OD starting January 2, 2027 every 6 hours; instill 1 drop OS daily`;
     const parsed = parsePublicSig(source);

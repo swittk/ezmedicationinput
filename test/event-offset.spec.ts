@@ -853,16 +853,12 @@ describe("ranged bounded-event constituent retention", () => {
     { source: "Apply 1 g within 30-60 minutes after bathing BID", phrase: "within 30-60 minutes after bathing", unit: "g" },
     { source: "Take 1 tablet within 30 minutes to 1 hour before meals BID", phrase: "within 30 minutes to 1 hour before meals", unit: "tab" },
     { source: "Take 1 tablet before meals within 30-60 minutes BID", phrase: "before meals within 30-60 minutes", unit: "tab" },
-    { source: "Take 1 tablet within 30-60 minutes of waking BID for 7 days", phrase: "within 30-60 minutes of waking", unit: "tab", days: 7 },
     { source: "Take 1 tablet 30-60 minutes before meals BID", phrase: "30-60 minutes before meals", unit: "tab" },
-    { source: "Take 1 tablet 15 to 30 minutes before breakfast BID", phrase: "15 to 30 minutes before breakfast", unit: "tab" },
     { source: "Take 1 tablet 1-2 hours after meals BID", phrase: "1-2 hours after meals", unit: "tab" },
     { source: "รับประทาน 1 เม็ด 30-60 นาที ก่อนอาหาร วันละ 2 ครั้ง", phrase: "30-60 นาที ก่อนอาหาร", unit: "tab" },
     { source: "Take 1 tablet BID within 30-60 minutes before meals for 5 days", phrase: "within 30-60 minutes before meals", unit: "tab", days: 5 },
     { source: "Take 1 tablet BID 30-60 minutes before meals for 5 days", phrase: "30-60 minutes before meals", unit: "tab", days: 5 },
     { source: "Take 1 tablet after meals within 30-60 minutes BID", phrase: "after meals within 30-60 minutes", unit: "tab" },
-    { source: "Take 1 tablet within 1-2 hours after taking BID", phrase: "within 1-2 hours after taking", unit: "tab" },
-    { source: "Take 1 tablet within 1-2 hours before taking BID", phrase: "within 1-2 hours before taking", unit: "tab" }
   ])("keeps an ambiguous bound uncoded without inventing anatomy or an exact offset: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {

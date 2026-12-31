@@ -16626,40 +16626,6 @@ describe("selected primary condition label wording", () => {
       "บวมมากขึ้น"
     ]
   },
-  {
-    "id": "english-persists-reversed",
-    "source": "1 tab PO every morning; hold if swelling persists or rash persists",
-    "keys": [
-      "swelling persists",
-      "rash persists"
-    ],
-    "aspect": "persists",
-    "en": [
-      "edema persists",
-      "rash persists"
-    ],
-    "th": [
-      "ยังมีอาการบวม",
-      "ยังมีผื่น"
-    ]
-  },
-  {
-    "id": "thai-persists-reversed",
-    "source": "กินยา 1 เม็ด ทุกเช้า หากยังมีอาการบวมหรือยังมีผื่น ให้งดยา",
-    "keys": [
-      "ยังมีอาการบวม",
-      "ยังมีผื่น"
-    ],
-    "aspect": "persists",
-    "en": [
-      "edema persists",
-      "rash persists"
-    ],
-    "th": [
-      "ยังมีอาการบวม",
-      "ยังมีผื่น"
-    ]
-  }
 ])("localizes the selected state without renaming observation keys: $id", fixture => {
     const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!,

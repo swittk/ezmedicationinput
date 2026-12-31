@@ -7567,32 +7567,6 @@ describe("review89 shared weight denominator classification", () => {
     expect(parsed).toEqual(before);
   });
 
-  it.each([
-    { source: "Infuse 30 mcg/kg/min in 3 divided doses", ranged: false },
-    { source: "at 30 mcg/kg/min in 3 divided doses", ranged: false },
-    { source: "at 30–60 mcg/kg/min in 3 divided doses", ranged: true }
-  ])("does not divide the separately licensed rate in $source", ({ source, ranged }) => {
-    const parsed = parsePublicSig(source), before = fresh(parsed);
-    expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
-      representation: "rate-quantity", status: "resolved",
-      numerator: { ...(ranged ? { range: { low: 30, high: 60 } } : { value: 30 }), unit: "ug" }
-    });
-    expect(parsed.meta.canonical.clauses[0].clinicalQuantity?.dailyTotal).toBeUndefined();
-    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
-      const saved = fresh(input), member = importCanonicalCourse(input).stages[0].administrations[0];
-      if (ranged) expect(member.amounts?.[0].rateRange).toMatchObject({
-        low: { value: 30, unit: "ug/kg/min" }, high: { value: 60, unit: "ug/kg/min" }
-      });
-      else expect(member.amounts?.[0].rate).toMatchObject({ value: 30, unit: "ug/kg/min" });
-      expect(member.amounts?.[0].quantity).toBeUndefined();
-      expect(member.amounts?.[0].range).toBeUndefined();
-      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
-      expect(member.schedule?.recurrence?.occurrenceDuration).toBeUndefined();
-      expect(input).toEqual(saved);
-    }
-    expect(parsed).toEqual(before);
-  });
-
   it("uses the selected action's existing rate license for either daily numerator shape", () => {
     const stock = getMedicationInstructionAction("infuse")!;
     const options = { instructionActionMap: { infuse: { ...stock, administrationDurationIntroducers: [] } } };

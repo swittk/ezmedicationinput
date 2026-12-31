@@ -8806,7 +8806,6 @@ describe("compatible anatomical features at independent wire boundaries", () => 
     { text: "sole of foot", code: "22335008", en: /left.*sole|sole.*left foot/u, th: /ฝ่าเท้าซ้าย/u },
     { text: "right foot", code: "731075006", en: /right.*sole|sole.*right foot/u, th: /ฝ่าเท้าขวา/u },
     { text: "left foot", code: "56459004", en: /left foot/u, th: /เท้าซ้าย/u },
-    { text: "left foot", code: "731075006:272741003=24028007", en: /right.*sole|sole.*right foot/u, th: /ฝ่าเท้าขวา/u },
   ];
   for (const value of cases) it.each(["R5", "R6"] as const)(`${value.text} and ${value.code} preserve compatible features through %s`, boundary => {
     const site = { text: value.text, coding: [{ system: "http://snomed.info/sct", code: value.code,

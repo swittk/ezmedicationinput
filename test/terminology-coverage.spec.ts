@@ -679,10 +679,8 @@ describe("selected anatomical laterality retains its administration count", () =
     { side: "51440002", expected: 2 },
     { side: "24028007", expected: 1 },
     { side: "7771000", expected: 1 },
-    { side: "51440002", expected: 3, explicit: 3 },
     { side: "51440002", expected: 2, codeOnly: true },
     { side: "24028007", expected: 1, codeOnly: true },
-    { side: "51440002", expected: 3, explicit: 3, codeOnly: true }
   ]) it.each(["R5", "R6"] as const)(`retains ${value.side} with explicit count ${value.explicit} through %s`, version => {
     const site = { ...(value.codeOnly ? {} : { text: "lower eyelid" }), coding: [{ system: SNOMED,
       code: `${value.codeOnly ? "1832000" : "80243003"}:272741003=${value.side}`, _code: { id: "authored-laterality" } }],

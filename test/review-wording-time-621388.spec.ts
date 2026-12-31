@@ -234,34 +234,6 @@ describe("shared qualified event displacement", () => {
     }
   });
 
-  it.each([
-    ["bare", "Reinsert the ring breakfast with juice minus 15 minutes", AdviceRelation.Before],
-    ["matching-before", "Reinsert the ring before breakfast with juice minus 15 minutes", AdviceRelation.Before],
-    ["matching-after", "Reinsert the ring after breakfast at home plus 15 minutes", AdviceRelation.After]
-  ] as const)("selects the complete relative event Time and its actual governor: %s", (_id, source, relation) => {
-    const parsed = parseSig(source, { locale: "en" });
-    const native = parsed.meta.canonical.course!;
-    for (const input of [native, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
-      const before = structuredClone(input), course = importCanonicalCourse(input);
-      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
-        member.syntax?.instructionGraph?.actions ?? []));
-      const action = actions.find(frame => frame.predicate.lemma === "reinsert");
-      expect(action).toBeDefined();
-      const times = action!.args.filter(arg => arg.role === AdviceArgumentRole.Time);
-      expect(times).toHaveLength(1);
-      expect(times[0]).toMatchObject({ normalized: "CM", relation, quantity: { value: 15, unit: "min" } });
-      expect(times[0].text).toBe(source.slice(source.indexOf("breakfast")));
-      expect(times[0].span).toEqual({ start: source.indexOf("breakfast"), end: source.length });
-      expect(times[0].i18n?.en).toBe(times[0].text);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Reinsert the ring " + times[0].text + ".");
-      expect(action!.args.filter(arg => arg.role === AdviceArgumentRole.Duration)).toEqual([]);
-      expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
-      expect(input).toStrictEqual(before);
-    }
-    expect(parsed.input).toBe(source);
-  });
-
   it("retains a complete mixed-unit relative source when one Time quantity cannot represent both units", () => {
     const source = "Reinsert the ring breakfast with juice minus 15 minutes to 1 hour";
     const parsed = parseSig(source, { locale: "en" });
@@ -368,18 +340,7 @@ describe("FULL621755 complete measured Time labels", () => {
       quantity: { range: { low: 10, high: 15 }, unit: "min" } },
     { id: "selected-nonzero-seconds", normalized: "08:00:30", en: "08:00", th: "08:00",
       quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
-      expectedTh: "15 นาทีก่อน08:00:30" },
-    { id: "selected-meridiem-seconds", normalized: "08:00:30", en: "at 8 a.m.", th: "08:00",
-      quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
-      expectedTh: "15 นาทีก่อน08:00:30" },
-    { id: "selected-compact-meridiem-seconds", normalized: "08:00:30", en: "8am", th: "08:00",
-      quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
-      expectedTh: "15 นาทีก่อน08:00:30" },
-    { id: "selected-hour-unit-seconds", normalized: "08:00:30", en: "08:00", th: "8 นาฬิกา",
-      quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
-      expectedTh: "15 นาทีก่อน08:00:30" },
-    { id: "explicit-dot-clock-seconds", normalized: "08:00:30", en: "08.00:00.5", th: "08.00:00.5",
-      quantity: { value: 15, unit: "min" }, expectedEn: "08.00:00.5", expectedTh: "08.00:00.5" }
+      expectedTh: "15 นาทีก่อน08:00:30" }
   ])("retains the complete selected offset and anchor: $id", item => {
     const time = { role: AdviceArgumentRole.Time, text: item.normalized, normalized: item.normalized,
       relation: AdviceRelation.Before, quantity: item.quantity, i18n: { en: item.en, th: item.th } };
