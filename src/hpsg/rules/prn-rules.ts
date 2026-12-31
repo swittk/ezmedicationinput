@@ -138,6 +138,22 @@ export function qualifiedNeedAt(context: HpsgClauseContext, start: number): bool
       !endsPrnReasonAt(context, cursor + 2, true);
 }
 
+const SPAN_QUALIFIER = /^(?:a|an|the|of|at|least|most|about|up|to|total|last|past|remaining|rest|whole|entire|full|minimum|maximum|around|approximately)$/u;
+
+function qualifiedTimeSpanAt(context: HpsgClauseContext, start: number): boolean {
+  let cursor = start;
+  let whole = false;
+  const word = () => quantityTokenAvailable(context, cursor)
+    ? normalizeTokenLower(context.tokens[cursor]) : "";
+  while (SPAN_QUALIFIER.test(word())) whole = /^(?:whole|entire|full)$/u.test(context.tokens[cursor++].lower) || whole;
+  if (cursor === start) return false;
+  const kind = context.tokens[cursor]?.kind;
+  const counted = kind === LexKind.Number || kind === LexKind.NumberRange ||
+    FREQUENCY_NUMBER_WORDS[word()] !== undefined;
+  if (counted) cursor++;
+  return (counted || whole) && Boolean(mapIntervalUnit(word()));
+}
+
 function startsDoseComplement(context: HpsgClauseContext, start: number): boolean {
   const amount = context.tokens[start];
   const unit = context.tokens[start + 1];
@@ -970,6 +986,9 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
             FREQUENCY_NUMBER_WORDS[nextLower ?? ""] !== undefined) &&
           durationUnitToken &&
           mapIntervalUnit(normalizeTokenLower(durationUnitToken))) return [];
+      // Nor is a qualified span ("for at least 5 days", "for the whole week"):
+      // leave it unread rather than inventing an as-needed reason.
+      if (leadLower === "for" && qualifiedTimeSpanAt(context, start + 1)) return [];
       if (!nextLower || next?.kind === LexKind.Number || next?.kind === LexKind.NumberRange ||
           prnReasonBoundary(nextLower, context)) {
         return [];

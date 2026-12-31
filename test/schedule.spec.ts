@@ -9913,3 +9913,14 @@ describe("the opening days of a course", () => {
     expect(result.meta.leftoverText).toBeFalsy();
   });
 });
+
+describe("a qualified time span", () => {
+  it.each([
+    "1 tab od for at least 5 days", "1 tab od for a total of 5 days",
+    "1 tab od for the remaining 5 days", "1 tab od for the whole week"
+  ])("is not turned into a reason for use in %s", input => {
+    const dosage = parsePublicSig(input).fhir[0];
+    expect(dosage.asNeededBoolean).toBeUndefined();
+    expect(dosage.asNeededFor).toBeUndefined();
+  });
+});
