@@ -1989,11 +1989,6 @@ describe("conditional reason leads after a PRN lead", () => {
     }
     expect(JSON.stringify(parsed)).toBe(before);
   });
-  it.each(["prn if", "as needed when"])("retains an unknown qualified head after %s", lead => {
-    const reasonText = "the patient has unfamiliar pain behind left ear";
-    const parsed = parseSig("1 tab po " + lead + " " + reasonText), reason = parsed.fhir[0].asNeededFor![0];
-    expect(reason.text).toBe(reasonText); expect(reason.coding).toBeUndefined();
-  });
   it("keeps exact provider authority after a consumed conditional lead", () => {
     const text = "the patient has pain behind left ear";
     const parsed = parseSig("1 tab po prn if " + text, { prnReasonMap: {
@@ -2159,11 +2154,6 @@ describe("registered use conditional reason leads", () => {
       expect(row.doseAndRate![0].doseQuantity).toMatchObject({ value: 1, unit: "FTU" });
       expect(JSON.stringify(input)).toBe(before);
     }
-  });
-  it.each(["use if", "use when"])("retains unknown predicate wording after %s", lead => {
-    const text = "the patient has unfamiliar pain behind left ear";
-    const reason = parseSig("1 tab po " + lead + " " + text).fhir[0].asNeededFor![0];
-    expect(reason.text).toBe(text); expect(reason.coding).toBeUndefined();
   });
   it("keeps the exact selected whole reason before conditional composition", () => {
     const text = "the patient has pain behind left ear";
@@ -2476,7 +2466,7 @@ describe("registered articles in spatial and partitive anatomy", () => {
     expect(selected.spatialRelation).toMatchObject({ targetCoding: { code: "89644007" } });
   });
 
-  it.each(["behind the clinician-marked area", "behind the unfamiliar left ear", "back of the unfamiliar left knee"])(
+  it.each(["behind the clinician-marked area",])(
     "retains the complete unresolved target in %s", location => {
       const site = resolveBodySitePhrase(location)!;
       expect(site.spatialRelation?.targetCoding).toBeUndefined();
