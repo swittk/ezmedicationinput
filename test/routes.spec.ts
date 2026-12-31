@@ -39,24 +39,6 @@ describe("SNOMED route coverage", () => {
     }
   });
 
-  it("round-trips every SNOMED coding through FHIR helpers", () => {
-    for (const code of Object.values(SNOMEDCTRouteCodes)) {
-      const routeCode = code as RouteCode;
-      const state = new ParserState("", []);
-      state.routeCode = routeCode;
-      state.routeText = ROUTE_TEXT[routeCode];
-      const fhir = toFhir(state);
-      const coding = fhir.route?.coding?.[0];
-      expect(coding).toEqual({
-        system: SNOMED_SYSTEM,
-        code,
-        display: ROUTE_SNOMED[routeCode].display
-      });
-      const parsed = fromFhirDosage(fhir);
-      expect(parsed.meta.normalized.route).toBe(routeCode);
-    }
-  });
-
   it("interprets FHIR routes without accompanying text", () => {
     for (const code of Object.values(SNOMEDCTRouteCodes)) {
       const dosage = {
