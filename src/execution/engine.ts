@@ -7150,6 +7150,8 @@ type PhaseCountOptions = NextDueDoseOptions & {
   advanceInitialStageCompletion?: (initial: AcceptedStageCompletion, anchor: Date) => AcceptedStageCompletion;
   /** Resolved event source-day cadence, separate from the finite duration origin. */
   clockOrigin?: Date;
+  /** Cadence origin when no order time is known. It does not limit admission. */
+  cadenceOrigin?: Date;
   /** The clock walker supplies its resolved slots before any selective admission. */
   hold?: SelectiveHold;
   /** Actual structural opening, independent of the nominal cadence anchor. */
@@ -8533,7 +8535,9 @@ function selectiveHold(member: CanonicalAdministration, options: PhaseCountOptio
 
       // Calendar callbacks can run before a batch exists. A short supply
       // window can also hide either neighbor. Ask the raw scheduler for at
-      // most two visits, without the query cutoff or any admission callbacks.
+      // most two visits, without the query cutoff, a calendar allowance or any
+      // admission callbacks. A query start aligns the cadence but, unlike an
+      // order time, does not rule out an earlier visit.
       const date = new Date(at);
       const day = hour < range.startHour ? addLocalDays(date, -1, zone) : date;
       let opening = makeZonedDateFromDay(day, zone, pad(range.startHour) + ":00:00");
@@ -8551,8 +8555,10 @@ function selectiveHold(member: CanonicalAdministration, options: PhaseCountOptio
       }
       if (options.eligibleFrom && opening < options.eligibleFrom) opening = options.eligibleFrom;
       const probe: PhaseCountOptions = {
-        ...options, limit: 2, from: opening, orderedAt: hold.origin ?? options.orderedAt, queryEnd: closing,
-        hold: undefined, calendarEligibility: undefined, deferredCalendarAllowances: undefined,
+        ...options, limit: 2, from: opening, queryEnd: closing, cadenceOrigin: hold.origin,
+        orderedAt: options.orderedAt === undefined ? undefined : hold.origin ?? options.orderedAt,
+        hold: undefined, calendarEligibility: undefined,
+        deferredCalendarAllowances: { events: new Map(), periods: new Map() },
         explicitEventStatus: undefined, candidateOnly: true, evaluateCondition: undefined
       };
       for (const visit of nextDueDosesSingle(member, probe))
@@ -8826,7 +8832,7 @@ function nextDueDosesSingle(
     ? recordedUseInWindow(options.priorDoseTimes, historyOrigin, from)?.count : undefined;
   if (recordedPriorCount !== undefined) priorCount = recordedPriorCount;
   const needsDerivedPriorCount = priorCountInput === undefined && !dosage.asNeeded && recordedPriorCount === undefined;
-  const baseTime = effectiveOrderedAt ?? from;
+  const baseTime = effectiveOrderedAt ?? phase.cadenceOrigin ?? from;
   // Edge lookups reuse this exact cadence, including a calendar start
   // supplied without orderedAt. Explicit events carry their own dates.
   if (phase.hold && !timing?.explicitEvents?.length) phase.hold.origin ??= baseTime;
@@ -8963,7 +8969,7 @@ function nextDueDosesSingle(
   const whenCodes = repeat.anchors ?? [];
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
-    const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
+    const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? phase.cadenceOrigin ?? from;
     // Supply needs no clock for a daypart that cannot fall in its window.
     const supplyEnd = (options as PhaseCountOptions).queryEnd;
     const needAllPositions = requiresCompleteSupplyTiming(options) &&

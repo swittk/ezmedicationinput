@@ -896,6 +896,9 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
     if (name !== undefined) break;
   }
   name ??= label;
+  // The kind code alone names no observation, so the logic's name still applies.
+  if (name === undefined && marked && !value.code?.coding?.some(coding =>
+    coding.system !== INTERNAL_CONDITION_CODE_SYSTEM || coding.code !== "measurement")) name = marked.name;
   if (value.valueBoolean !== undefined &&
       (value.operation === undefined && value._operation === undefined ||
         value.operation === "eq" || value.operation === "ne")) {

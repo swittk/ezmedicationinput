@@ -5,6 +5,8 @@ import {
   type FhirDosage, type FhirR6DosageInstruction
 } from "../src/index";
 import { DOSAGE_DOSE_ALLOCATION_EXTENSION_URL } from "../src/fhir";
+import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { AdviceArgumentRole, AdviceForce } from "../src/types";
 
 const repeat = { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day };
 const supplyWindow = {
@@ -180,5 +182,34 @@ describe("paired-site wording", () => {
       amounts: [{ quantity: { value: 1, unit } }], route: { coding: [{ code: route }] },
       schedule: { recurrence: repeat }
     });
+  });
+
+  it.each([
+    ["both knees", "Apply", "pump", RouteCode["Topical route"], "Apply 1 pump each gently twice daily to both knees.",
+      "Apply 1 pump gently twice daily to both knees.", "ทาเบาๆ วันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง ข้างละ 1 ปั๊ม."],
+    ["both nostrils", "Spray", "spray", RouteCode["Nasal route"], "Spray 1 spray each gently twice daily into both nostrils.",
+      "Spray 1 spray gently twice daily into both nostrils.", "พ่นเบาๆ วันละ 2 ครั้ง เข้ารูจมูกทั้งสองข้าง ข้างละ 1 ครั้ง."]
+  ] as const)("keeps the dose for each of %s beside an instruction's manner", (site, method, unit, route, each, total, thai) => {
+    const span = { start: 0, end: 1 };
+    const graph = buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", primaryAdministrationSpan: span,
+      actions: [{ force: AdviceForce.Instruction, span, sourceText: "",
+        predicate: { lemma: method.toLowerCase(), semanticClass: "administration" },
+        args: [{ role: AdviceArgumentRole.Amount, text: `1 ${unit}`, quantity: { value: 1, unit } },
+          { role: AdviceArgumentRole.Manner, text: "gently", normalized: "gently", i18n: { th: "เบาๆ" } }] }] })!;
+    for (const allocation of ["per-target", "total"] as const) {
+      const [r5] = pairedWireInputs(site, method, unit, route, allocation);
+      const fresh = { ...r5, extension: [graph] };
+      for (const input of [fresh, projectCanonicalCourse(importCanonicalCourse(fresh)).fhirNext]) {
+        expect(calculateTotalUnits({ dosage: input, ...supplyWindow }).totalUnits).toBe(allocation === "total" ? 4 : 8);
+        expect(formatSig(input, "long", { locale: "en", pairedSiteWording: "both" })).toBe(allocation === "total" ? total : each);
+        const label = formatSig(input, "long", { locale: "th", pairedSiteWording: "both" });
+        if (allocation === "total") expect(label).not.toContain("ข้างละ");
+        else {
+          expect(label).toBe(thai);
+          expect(importCanonicalCourse(parseSig(label, { locale: "th" }).fhir).stages[0].administrations[0])
+            .toMatchObject({ doseAllocation: "per-target", amounts: [{ quantity: { value: 1, unit } }] });
+        }
+      }
+    }
   });
 });

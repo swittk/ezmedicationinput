@@ -55,6 +55,26 @@ describe("selecting an existing administration without splitting its dose", () =
     }
   });
 
+  it("leaves a morning dose unresolved whichever of two morning clocks the query reaches", () => {
+    const weekly = { frequency: 1, period: 1, periodUnit: Period.Week, dayOfWeek: [Day.Monday, Day.Tuesday] };
+    const daily = { frequency: 2, period: 1, periodUnit: Period.Day };
+    const clocks = ["08:00:00", "09:00:00"], target = { when: [Event.Morning], condition: pulse };
+    const at = (time: string) => "2027-01-04T" + time + ":00Z";
+    const supply = (dosage: CanonicalCourse, from: string, orderedAt: string | undefined, hours: number) =>
+      calculateTotalUnits({ ...week, dosage, from: at(from), orderedAt, durationValue: hours, durationUnit: Period.Hour,
+        evaluateCondition: () => false }).totalUnits;
+    // The weekly allowance or the query start hides one of the two visits.
+    for (const [recurrence, from, orderedAt] of [[weekly, "07:30", start], [daily, "08:30", undefined]] as const)
+      for (const hours of [1, 2, 5]) for (const dosage of views({ ...recurrence, clocks }, target))
+        expect(() => supply(dosage, from, orderedAt, hours))
+          .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    // An order after the first clock, or a single morning clock, leaves one candidate.
+    for (const dosage of views({ ...daily, clocks }, target)) expect(supply(dosage, "08:30", at("08:30"), 1)).toBe(0);
+    for (const dosage of views({ ...weekly, clocks: clocks.slice(0, 1) }, target)) expect(supply(dosage, "07:30", start, 1)).toBe(0);
+    for (const dosage of views({ ...daily, clocks: ["09:00:00", "20:00:00"] }, target))
+      expect(supply(dosage, "08:30", undefined, 12)).toBe(1);
+  });
+
   it("stops weekly evaluation once the requested visit is admitted", () => {
     const recurrence = { frequency: 1, period: 1, periodUnit: Period.Week,
       dayOfWeek: [Day.Monday, Day.Thursday], clocks: ["08:00:00"] };
@@ -439,6 +459,28 @@ describe("selecting an existing administration without splitting its dose", () =
       expect(read(dosage)).toEqual(measurement);
     const edited = JSON.parse(JSON.stringify(fhirNext).replace(/("valueQuantity":\{"value":)60/, "$155"));
     expect(read(edited)).toMatchObject({ value: 55, registeredMeasurement: true });
+
+    // The kind code names no observation. Another observation's identity still wins.
+    type Condition = { code?: unknown; operation?: string; valueQuantity?: { value: number; unit?: string } };
+    const relabel = (edit: (condition: Condition) => void) => {
+      const wire = JSON.parse(JSON.stringify(fhirNext));
+      const visit = (value: unknown): void => {
+        if (!value || typeof value !== "object") return;
+        const condition = value as Condition;
+        if (condition.operation && condition.valueQuantity) edit(condition);
+        else Object.values(value).forEach(visit);
+      };
+      visit(wire);
+      return read(wire);
+    };
+    const kind = { system: "urn:ezmedicationinput:CodeSystem:medication-condition", code: "measurement" };
+    expect(relabel(condition => Object.assign(condition, { code: { coding: [kind] }, operation: "lt",
+      valueQuantity: { value: 90, unit: "/min" } })))
+      .toMatchObject({ kind: "measurement", name: "pulse", registeredMeasurement: true, operation: "lt", value: 90, unit: "/min" });
+    expect(relabel(condition => { condition.code = { coding: [kind], text: "temperature" }; }))
+      .toEqual(expect.not.objectContaining({ registeredMeasurement: true }));
+    expect(relabel(condition => { condition.code = { coding: [kind, { system: "http://loinc.org", code: "9999-9" }] }; }))
+      .toEqual(expect.not.objectContaining({ name: "pulse" }));
   });
 
   it("keeps a registered measurement in a structured instruction", () => {

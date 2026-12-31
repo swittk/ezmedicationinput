@@ -2813,7 +2813,7 @@ function formatLongThai(
   const stopPhrases: string[] | undefined = richPrimaryPreparations ? [] : undefined;
   const richPrimaryGraphText = richPrimaryGraphAction
     ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options,
-        richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases)
+        richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases, pairedSiteAndDose && "")
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const prnCanAttachToVerb = segments.length === 0;
@@ -2858,7 +2858,7 @@ function formatLongThai(
         independentTiming: temporalQualifiers
           ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
         clock: clockPart, asNeeded: asNeeded,
-        site: sitePart,
+        site: pairedSiteAndDose ?? sitePart,
         coversSingleEvent: richPrimaryCoversSingleEvent
       })
     : [];

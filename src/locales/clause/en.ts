@@ -1433,11 +1433,6 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) ?? null : undefined;
   const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && options?.realizationMode !== "roundtrip" ? [] : undefined;
   const stopPhrases: string[] | undefined = richPrimaryPreparations ? [] : undefined;
-  const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options,
-        richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases)
-    : undefined;
-  const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   let body = "";
   let timingText: string | undefined;
   let richGraphAdministrationSentence: string | undefined;
@@ -1456,6 +1451,12 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options),
       resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n)) : undefined;
     const sitePart = renderedSite?.text;
+    const richPrimaryGraphText = richPrimaryGraphAction
+      ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options,
+          richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases,
+          renderedSite?.pairedScope && `${explicitDosePart} ${renderedSite.pairedScope}`)
+      : undefined;
+    const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
     const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
     let routePart = !retainedRoute && shouldSuppressRoutePhrase(clause, grammar, baseVerb)
       ? undefined

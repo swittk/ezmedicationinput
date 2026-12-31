@@ -3160,7 +3160,9 @@ export function realizeRichPrimaryWithCanonicalDose(
   coverage?: { singleScheduledEvent: boolean },
   amountOwner: PrimaryDoseAmountOwner | null | undefined =
     clause.instructionGraph ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) : undefined,
-  trailingPreparations?: string[], stopPhrases?: string[]
+  trailingPreparations?: string[], stopPhrases?: string[],
+  /** The complete per-site amount, or an empty string when the site phrase already states it. */
+  pairedDose?: string
 ): string {
   const sourceFrame = frame;
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
@@ -3207,6 +3209,13 @@ export function realizeRichPrimaryWithCanonicalDose(
       codings: method.coding ? [method.coding] : undefined } };
   }
   const dose = clause.dose;
+  if (pairedDose !== undefined) {
+    // One amount is stated for each site, so the source's own copy gives way.
+    const args = frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount);
+    if (pairedDose) args.unshift({ role: AdviceArgumentRole.Amount, text: pairedDose, i18n: { [locale]: pairedDose } });
+    return realizeAction({ ...frame, sourceText: "", args }, locale, clause.instructionGraph?.sourceLocale, false,
+      coverage, clause, true, trailingPreparations, stopPhrases);
+  }
   if (!dose || frame.args.some(arg =>
     arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
     (dose.value === undefined && !dose.range)) return realizeAction(frame, locale, clause.instructionGraph?.sourceLocale, false, coverage, clause, true, trailingPreparations, stopPhrases);
