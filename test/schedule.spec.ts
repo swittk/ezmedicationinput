@@ -9877,3 +9877,16 @@ describe("a preparation span", () => {
     expect(parsePublicSig(input).longText).toMatch(/water over [25] (?:hours|minutes)\./u);
   });
 });
+
+describe("a site named relative to the other side", () => {
+  it.each([
+    ["put one drop in the other eye", "other eye"], ["1 drop in other eye", "other eye"],
+    ["instill one drop in the unaffected eye", "unaffected eye"], ["put one in the other eye", "other eye"]
+  ])("does not read in as intranasal in %s", (input, site) => {
+    const result = parsePublicSig(input);
+    expect(result.fhir[0].route?.text).toBeUndefined();
+    expect(result.fhir[0].site?.text).toBe(site);
+    expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(result.meta.leftoverText).toBeFalsy();
+  });
+});

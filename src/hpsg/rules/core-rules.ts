@@ -441,6 +441,10 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
   if (span !== 1) return false;
   const token = context.tokens[start];
   if (!token || !SITE_ANCHORS.has(normalizeTokenLower(token))) return false;
+  // A determiner needs a nominal complement: "in the other eye" is a
+  // preposition even when the nominal is not a coded site.
+  const complement = start + 1 < context.limit ? normalizeTokenLower(context.tokens[start + 1]) : "";
+  if (/^(?:the|your|a|an|other|unaffected)$/u.test(complement)) return true;
   // "in the right" governs a side; it is never the intranasal abbreviation.
   let side = start + 1;
   while (side < context.limit && SITE_FILLERS.has(normalizeTokenLower(context.tokens[side]))) side++;
@@ -1619,7 +1623,9 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           for (let length = 1; length <= 4 && start + 2 + length <= context.limit; length++) {
             const siteTokens = tokensAvailable(context, start + 2, length);
             if (!siteTokens) break;
-            const site = resolveBodySiteLexeme(joinTokenText(siteTokens), context.options?.siteCodeMap, {
+            // "The other eye" names a registered site relative to the last one.
+            const named = joinTokenText(siteTokens).replace(/^(?:the\s+)?(?:other|unaffected)\s+/iu, "");
+            const site = resolveBodySiteLexeme(named, context.options?.siteCodeMap, {
               bodySiteContext: context.options?.context?.bodySiteContext
             });
             if (!site?.coding && !site?.definition) continue;
