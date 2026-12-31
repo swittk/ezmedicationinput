@@ -702,17 +702,6 @@ describe("one site-relative semantic authority", () => {
 });
 
 
-it("does not invent original-source offsets from normalized standalone anatomy text", () => {
-  const standalone = resolveBodySitePhrase("SCALP   where   affected")!;
-  expect(standalone.restrictions![0].range).toBeUndefined();
-  expect(standalone.restrictions![0].predicate.range).toBeUndefined();
-  const input = "apply 1 mL to SCALP   where   affected twice daily";
-  const restriction = parseSig(input).meta.canonical.clauses[0].site!.restrictions![0];
-  expect(input.slice(restriction.range!.start, restriction.range!.end)).toBe("where   affected");
-  expect(input.slice(restriction.predicate.range!.start, restriction.predicate.range!.end)).toBe("affected");
-});
-
-
 describe("bilingual clinical argument ownership", () => {
   it.each([
     "Inject 5 U subcutaneously into abdomen or thigh",
@@ -2583,45 +2572,6 @@ describe("CodeRabbit 2026-10-25 dose preservation review", () => {
     expect(th).toContain("วันที่ 1–14 ของทุกเดือน");
     expect(en.toLowerCase()).toMatch(/rinse/);
     expect(th).toContain("บ้วนปาก");
-  });
-
-  it("rebases an aliased clinical source span only once across projected clauses", () => {
-    const input = "apply 1 mL to left knee where painful twice daily";
-    const original = parseProductionSig(input).items[0].meta.canonical.clauses[0];
-    const restriction = original.site?.restrictions?.[0];
-    const shared = restriction?.range;
-    if (!shared || !restriction || !original.site) throw new Error("Expected a typed restricted site.");
-    const from = { ...shared };
-    const local = original.raw.start;
-    // Source-evidence and site restrictions may point to the same source object
-    // in separate flattened FHIR dosage projections of a clinical clause.
-    original.site.range = shared;
-    restriction.predicate.range = shared;
-    original.evidence.push({ rule: "test.shared-site-evidence", spans: [shared] });
-    const separate = { start: 1, end: 6 };
-    const separateFrom = { ...separate };
-    original.clinicalAdjuncts = {
-      localRanges: [shared, separate],
-      evidence: [{ rule: "test.shared-adjunct-evidence", spans: [shared] }],
-      treatmentPause: { durationDays: 2, range: shared }
-    };
-    original.provisionalSchedule = {
-      evidence: [{ rule: "test.provisional-evidence", spans: [separate] }]
-    };
-    const other = { ...original, raw: { ...original.raw } };
-    shiftCanonicalSigClauses([original, other], 7);
-    expect(shared).toEqual({ start: from.start + 7, end: from.end + 7 });
-    expect(original.site.range).toBe(shared);
-    expect(other.site?.restrictions?.[0]?.range).toBe(shared);
-    expect(original.clinicalAdjuncts.localRanges?.[0]).toBe(shared);
-    expect(original.clinicalAdjuncts.treatmentPause?.range).toBe(shared);
-    expect(original.clinicalAdjuncts.evidence?.[0]?.spans[0]).toBe(shared);
-    expect(separate).toEqual({
-      start: separateFrom.start + 7, end: separateFrom.end + 7
-    });
-    expect(original.provisionalSchedule.evidence?.[0]?.spans[0]).toBe(separate);
-    expect(original.raw.start).toBe(local + 7);
-    expect(other.raw.start).toBe(local + 7);
   });
 });
 

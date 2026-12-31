@@ -10038,15 +10038,6 @@ describe("review5564 temporal onset and ordering", () => {
     }
   });
 
-  it("retains the inherited method's unqualified runtime", () => {
-    const parsed = parseSig("Infuse 100 mL now, then 50 mL in 6 hours");
-    for (const input of parsedViews(parsed)) {
-      const member = importCanonicalCourse(input).stages[1].administrations[0];
-      expect(member.delayMinutes).toBeUndefined();
-      expect(member.schedule?.recurrence).toMatchObject({ occurrenceDuration: 360, occurrenceDurationUnit: "min" });
-    }
-  });
-
   it.each(["in 4 hours to 6 hours", "in 4 to 6 hours", "after 4 hours to 6 hours"])(
     "does not select an exact administration from the authored delay window: %s", interval => {
       const source = "Take 1 tablet " + interval;

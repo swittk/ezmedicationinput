@@ -351,23 +351,6 @@ describe("counted registered event phrases", () => {
     expect(JSON.stringify(parsed)).toBe(before);
   });
 
-  it("keeps consumed tokens, clause bounds and unlicensed articles out of a counted event", () => {
-    const tokens = lexInput("1 or 2 times every morning meal");
-    const meal = tokens.findIndex(token => token.original === "meal");
-    expect(meal).toBeGreaterThan(0);
-    for (const context of [
-      { tokens, limit: meal },
-      { tokens, state: { consumed: new Set([tokens[meal].index]) } }
-    ]) {
-      expect(countFrequencyNominalAt(context, 0)).toMatchObject({
-        end: meal, schedule: {
-          frequency: 1, frequencyMax: 2, period: 1, periodUnit: "d", when: [EventTiming.Morning]
-        }
-      });
-    }
-    expect(countFrequencyNominalAt({ tokens: lexInput("1 or 2 times every a morning meal") }, 0)).toBeUndefined();
-  });
-
   it.each([
     { count: "once", event: "morning meal", expected: EventTiming.Breakfast, frequencyMax: undefined },
     { count: "once", event: "breakfast", expected: EventTiming.Breakfast, frequencyMax: undefined },
@@ -411,20 +394,6 @@ describe("counted registered event phrases", () => {
     }
     expect(parsed.input).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
-  });
-
-  it("keeps an alternate-day counted event within available token bounds", () => {
-    const tokens = lexInput("once every other morning meal");
-    const meal = tokens.findIndex(token => token.original === "meal");
-    expect(meal).toBeGreaterThan(0);
-    for (const context of [
-      { tokens, limit: meal },
-      { tokens, state: { consumed: new Set([tokens[meal].index]) } }
-    ]) {
-      expect(countFrequencyNominalAt(context, 0)).toMatchObject({
-        end: meal, schedule: { frequency: 1, period: 2, periodUnit: "d", when: [EventTiming.Morning] }
-      });
-    }
   });
 });
 

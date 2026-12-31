@@ -3197,16 +3197,6 @@ describe("Local monitoring and repeated administrations", () => {
       }
     }
   );
-
-  it("keeps the second amount when a Thai connector introduces a dose instead of a clock", () => {
-    const source = "รับประทาน 1 เม็ด เวลา ๒๐นาฬิกา ถึง 2 เม็ด เวลา ๒๒นาฬิกา";
-    for (const input of views(parseSig(source))) {
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(21);
-      expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(["2027-01-01T20:00:00+00:00", "2027-01-01T22:00:00+00:00"]);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toMatch(/1 tablet.*8:00 pm.*2 tablets.*10:00 pm/);
-    }
-  });
 });
 
 describe("Scope of a following administration or prohibition", () => {

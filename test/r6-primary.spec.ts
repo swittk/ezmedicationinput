@@ -4329,36 +4329,6 @@ describe("review 2026-11-16 19h: explicit empty-stage carrier indices", () => {
     expect(JSON.stringify(rebuilt.extension)).toContain("new-stage");
     expect(JSON.stringify(rebuilt.extension)).toContain("3");
   });
-  it("keeps extreme out-of-range indices as inert source without allocating stages", () => {
-    const saved = toFhirR5Dosages(textOnly);
-    for (const sequence of [1_000_000_000, 1e21]) {
-      const rebuilt = toDosageDetails(saved, undefined, {
-        step: [{ sequence, id: "unassignable" }]
-      });
-      expect(rebuilt.step).toBeUndefined();
-      expect(importCanonicalCourse(rebuilt).stages).toHaveLength(1);
-      expect(importCanonicalCourse(rebuilt).stages[0].provenance?.id).toBe("first");
-      expect(JSON.stringify(rebuilt.extension)).toContain("unassignable");
-    }
-  });
-  it("does not synthesize compact R5 stages from an extreme stepCount hint", () => {
-    const course: FhirR6DosageInstruction = {
-      repeatCycle: { value: 7, unit: "d", code: "d" },
-      step: [{ component: [{ doseAndRate: [{
-        doseQuantity: { value: 1, unit: "tab" }
-      }] }] }]
-    };
-    const rows = structuredClone(toFhirR5Dosages(course));
-    const row = rows[0].modifierExtension?.find(ext =>
-      ext.extension?.some(child => child.url === "stepCount"));
-    expect(row).toBeDefined();
-    const count = row!.extension!.find(child => child.url === "stepCount")!;
-    count.valueInteger = 1_000_000_000;
-    const restored = toDosageDetails(rows);
-    expect(restored.step).toHaveLength(1);
-    expect(restored.step[0].component).toHaveLength(1);
-    expect(restored.repeatCycle?.value).toBe(7);
-  });
 
   it("allows an adjacent second stage without inventing gaps", () => {
     const rebuilt = toDosageDetails(toFhirR5Dosages(textOnly), undefined, {

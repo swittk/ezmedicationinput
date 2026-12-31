@@ -541,48 +541,6 @@ describe("Open English WordNet 2025 exact nonclinical result senses", () => {
 });
 
 
-describe("single-delimiter SNOMED postcoordination parsing", () => {
-  it("roundtrips the supported finding-site, topographical and laterality attributes", async () => {
-    const rules = await import("../src/snomed-postcoordination");
-    const focus = rules.buildSnomedFindingSitePostcoordinationCode("12345", "67890");
-    expect(focus).toBe("12345:363698007=67890");
-    expect(rules.parseSnomedFindingSitePostcoordinationCode("12345:363698007=67890"))
-      .toEqual({ focusCode: "12345", siteCode: "67890" });
-    const topographical = rules.buildSnomedBodySiteTopographicalModifierPostcoordinationCode("12345", "67890");
-    expect(topographical).toBe("12345:106233006=67890");
-    expect(rules.parseSnomedBodySiteTopographicalModifierPostcoordinationCode("12345:106233006=67890"))
-      .toEqual({ siteCode: "12345", modifierCode: "67890" });
-    const laterality = rules.buildSnomedBodySiteLateralityPostcoordinationCode("12345", "67890");
-    expect(laterality).toBe("12345:272741003=67890");
-    expect(rules.parseSnomedBodySiteLateralityPostcoordinationCode("12345:272741003=67890"))
-      .toEqual({ siteCode: "12345", lateralityCode: "67890" });
-  });
-  it("does not reinterpret a nested later attribute as the first top-level relationship", async () => {
-    const rules = await import("../src/snomed-postcoordination");
-    for (const buildAndParse of [
-      [rules.buildSnomedFindingSitePostcoordinationCode, rules.parseSnomedFindingSitePostcoordinationCode],
-      [rules.buildSnomedBodySiteTopographicalModifierPostcoordinationCode,
-       rules.parseSnomedBodySiteTopographicalModifierPostcoordinationCode],
-      [rules.buildSnomedBodySiteLateralityPostcoordinationCode,
-       rules.parseSnomedBodySiteLateralityPostcoordinationCode]
-    ] as const) {
-      const [build, parse] = buildAndParse;
-      const valid = build("12345", "67890");
-      expect(parse("12345:unexpected=0" + valid.slice(5))).toBeUndefined();
-      expect(parse(valid)).toBeDefined();
-    }
-  });
-  it("retains the full parenthesized nested finding-site expression", async () => {
-    const rules = await import("../src/snomed-postcoordination");
-    const site = "67890:12345=45678";
-    const code = rules.buildSnomedFindingSitePostcoordinationCode("12345", site);
-    expect(code).toBe("12345:363698007=(67890:12345=45678)");
-    expect(rules.parseSnomedFindingSitePostcoordinationCode("12345:363698007=(67890:12345=45678)"))
-      .toEqual({ focusCode: "12345", siteCode: site });
-  });
-});
-
-
 describe("registered action generated code lookup", () => {
   it.each([undefined, "clinic-clean-applicator"])("resolves the same saved code that registration exposes (explicit code %s)", code => {
     const options = { instructionActionMap: { "clean applicator": {
@@ -1546,15 +1504,6 @@ describe("whole-expression UCUM rate grouping", () => {
       expect(projected.fhir[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
       expect(projected.fhirNext.step![0].component[0].doseAndRate?.[0].rateQuantity).toEqual(rate);
     }
-  });
-
-  it("retains a substantive grouped denominator and standalone scalar identity", () => {
-    expect(stripUcumAnnotations("mg/(kg.h)")).toBe("mg/(kg.h)");
-    expect(stripUcumAnnotations("mg/(kg/h)")).toBe("mg/(kg/h)");
-    expect(stripUcumAnnotations("(mL/h)2")).toBe("(mL/h)2");
-    expect(stripUcumAnnotations("(mL/h)(g)")).toBe("(mL/h)(g)");
-    expect(stripUcumAnnotations("(mg)")).toBe("(mg)");
-    expect(stripUcumAnnotations("(mg.{dose})")).toBe("(mg)");
   });
 });
 

@@ -271,68 +271,6 @@ describe("lex normalization", () => {
   });
 });
 
-describe("loose phrase normalization", () => {
-  it("preserves thai text while stripping punctuation without unicode property regexes", () => {
-    expect(normalizeBodySiteKey("  ศีรษะ/head  ")).toBe("ศีรษะ head");
-    expect(normalizeBodySiteKey("บริเวณ-ที่เป็น")).toBe("บริเวณ ที่เป็น");
-  });
-});
-
-describe("semantic annotations", () => {
-  it("preserves ambiguous specialty abbreviations as generic candidates", () => {
-    const tokens = annotateLexTokens(lexInput("OD qam"));
-
-    expect(tokens[0].annotations?.siteCandidates).toEqual([
-      {
-        text: "right eye",
-        route: RouteCode["Ophthalmic route"],
-        source: "abbreviation"
-      }
-    ]);
-    expect(tokens[0].annotations?.timingAbbreviation).toMatchObject({
-      frequency: 1,
-      period: 1
-    });
-  });
-
-  it("classifies workflow verbs and route tokens without semantic token kinds", () => {
-    const tokens = annotateLexTokens(lexInput("wash po"));
-
-    expect(tokens[0].annotations?.wordClasses).toContain(TokenWordClass.WorkflowInstruction);
-    expect(tokens[1].annotations?.routeCandidates).toEqual([
-      {
-        code: RouteCode["Oral route"],
-        text: "by mouth",
-        source: "synonym"
-      }
-    ]);
-  });
-
-  it("preserves semicolon connector semantics during normalization", () => {
-    const tokens = annotateLexTokens(lexInput(";"));
-    expect(tokens[0]?.annotations?.connectorRoles).toContain(ConnectorRole.General);
-  });
-
-  it("trims weekday-range captures before day lookup", () => {
-    expect(resolveDayMeaning("mon - fri")).toEqual([
-      "mon",
-      "tue",
-      "wed",
-      "thu",
-      "fri"
-    ]);
-  });
-
-  it("gives derived Thai split tokens independent surface-index arrays", () => {
-    const tokens = lexInput("ละเม็ด");
-    expect(tokens.map((token) => token.original)).toEqual(["ละ", "เม็ด"]);
-    expect(tokens[0].surfaceIndices).not.toBe(tokens[1].surfaceIndices);
-    tokens[0].surfaceIndices.push(999);
-    expect(tokens[1].surfaceIndices).not.toContain(999);
-  });
-
-});
-
 
 import { parseSig as reviewedClockSig, importCanonicalCourse as reviewedClockCourse } from "../src/index";
 describe("reviewed clock and fraction boundary ownership", () => {

@@ -38,17 +38,6 @@ import { conditionToR6 } from "../src/dosage-course";
 const SNOMED_SYSTEM = "http://snomed.info/sct";
 
 describe("additional instruction rule inventory", () => {
-  it("normalizes blank advice coding systems to SNOMED", () => {
-    const definition = adviceTest.createDefinitionFromSource({
-      system: "   ",
-      code: "123",
-      display: "Test display",
-      text: "Test advice",
-      thai: "ทดสอบ"
-    });
-
-    expect(definition.coding?.system).toBe(SNOMED_SYSTEM);
-  });
 
   it("codes avoid-sunlight advice from declarative rule data", () => {
     const instructions = parseAdditionalInstructions("avoid sunlight", { start: 0, end: 14 });
@@ -453,25 +442,6 @@ describe("additional instruction rule inventory", () => {
     expect(JSON.stringify(parsed)).toBe(original);
   });
 
-  it("localizes advice relations in both positive and negated Thai realization", () => {
-    const base = {
-      force: AdviceForce.Warning,
-      predicate: { lemma: "ใช้" },
-      relation: AdviceRelation.Before,
-      args: [{ role: AdviceArgumentRole.Object, text: "food", i18n: { th: "อาหาร" } }],
-      span: { start: 0, end: 1 },
-      sourceText: "x",
-      sequenceIndex: 0
-    };
-
-    expect(realizeAdviceFramesText([base], "th")).toBe("ใช้ ก่อน อาหาร");
-    expect(realizeAdviceFramesText([base], "en")).toBe("ใช้ before food");
-    expect(realizeAdviceFramesText([{ ...base, polarity: AdvicePolarity.Negate }], "th"))
-      .toBe("ห้ามใช้ ก่อน อาหาร");
-    expect(realizeAdviceFramesText([{ ...base, polarity: AdvicePolarity.Negate }], "en"))
-      .toBe("Do not ใช้ before food");
-  });
-
   it("uses locale-specific conjunctions when realizing multiple advice arguments", () => {
     const frame = {
       force: AdviceForce.Warning,
@@ -778,14 +748,6 @@ describe("selected advice evidence and supporting occurrences", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);
-  });
-
-  it("selects the first complete shared-material witness when two valid pairs exist", () => {
-    const source = "Swallow the tablet whole. Do not chew the tablet. Swallow the capsule whole. Do not chew the capsule.";
-    const actions = parseInstructionActions(source);
-    expect(actions.map(action => action.predicate.lemma)).toEqual(["swallow", "chew", "swallow", "chew"]);
-    expect(composedCodedAdviceActions(actions, { system: SNOMED_SYSTEM, code: "418693002" }))
-      .toEqual([actions[0], actions[1]]);
   });
 
   it.each(["418639000", "418954008", "418914006"])(

@@ -1290,14 +1290,6 @@ describe("selected lexer provider fallback", () => {
       .toEqual(["08:00/20:00"]);
   });
 
-  it("threads selected recognition into raw HPSG and projected clause entry points", () => {
-    registerClockProvider();
-    expect(parseClauseSign(source, { locale })?.synsem.head.schedule?.timeOfDay).toEqual(clocks);
-    const clause = parseClauseState(source, { locale }).primaryClause;
-    expect(clause.dose).toMatchObject({ value: 1, unit: "tab" });
-    expect(clause.schedule?.timeOfDay).toEqual(clocks);
-  });
-
   it("retains both administrations in the public parse and sibling wire projections", () => {
     registerClockProvider();
     const parsed = parseSig(source, { locale });

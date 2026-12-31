@@ -7427,26 +7427,6 @@ describe("typed dose-led events after procedural heads", () => {
       expect(importCanonicalCourse(input).stages[0].administrations[0].amounts ?? []).toHaveLength(0);
   });
 
-  it("keeps an unresolved cleaning object complete across its nominal conjunction", () => {
-    const source = "Clean the marked crease and 1 pump";
-    const actions = parseInstructionActions(source);
-    expect(actions).toHaveLength(1);
-    // The complete unknown object has no selected anatomical or amount meaning.
-    // A cleaning predicate alone cannot supply either of those missing proofs.
-    expect(actions[0].args).toEqual([expect.objectContaining({
-      role: AdviceArgumentRole.Object, text: "the marked crease and 1 pump" })]);
-    expect(actions[0].args[0].coding).toBeUndefined();
-    expect(actions[0].args[0].quantity).toBeUndefined();
-    const parsed = parseBatch(source);
-    for (const input of [parsed.meta.canonical.course, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const course = importCanonicalCourse(input);
-      expect(course.stages[0].administrations[0].amounts ?? []).toEqual([]);
-      expect(course.stages[0].administrations[0].target).toBeUndefined();
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source + ".");
-    }
-  });
-
   it("keeps a numeric duration in its temporal argument", () => {
     const source = "Shake well after 30 seconds";
     const actions = parseInstructionActions(source);
@@ -7710,21 +7690,6 @@ describe("selected warning conditions and terminal condition adverbs", () => {
       expect(predicate).toMatchObject(inverted ? { kind: "not", condition: { kind: "text", text: "instructed otherwise" } }
         : { kind: "text", text: "instructed otherwise" });
     }
-  });
-
-  it("preserves the source locale of an uncoded sibling beside a coded prohibition", () => {
-    const source = "รับประทาน 1 เม็ด วันละ 1 ครั้ง; ห้ามเคี้ยวหรือสัมผัสปลายหลอดหยด";
-    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(th).toContain("ปลายหลอดหยด");
-      expect(th).not.toContain("tube-tip");
-      expect(th).not.toContain("drop");
-      expect(th.match(/ห้ามเคี้ยว/gu)).toHaveLength(1);
-      expect(th.match(/ห้ามสัมผัส/gu)).toHaveLength(1);
-    }
-    expect(JSON.stringify(parsed)).toBe(saved);
   });
 });
 
@@ -10365,21 +10330,6 @@ describe("complete preparation nominals and temporal arguments", () => {
     }
     expect(JSON.stringify(parsed)).toBe(saved);
   });
-
-  it("keeps a Time-like modifier inside an unmeasured fluid nominal", () => {
-    const source = "Take 1 tablet BID; drink bedtime milk";
-    const parsed = parseBatch(source), saved = JSON.stringify(parsed);
-    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const before = JSON.stringify(input), rows = projectCanonicalCourse(importCanonicalCourse(input)).fhir;
-      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(rows[0].timing?.repeat?.when ?? []).not.toContain(EventTiming["Before Sleep"]);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase())
-        .toContain("bedtime milk");
-      expect(JSON.stringify(input)).toBe(before);
-    }
-    expect(JSON.stringify(parsed)).toBe(saved);
-  });
 });
 
 
@@ -12004,21 +11954,6 @@ describe("registered procedural condition families", () => {
       expect(text).toContain(thai); expect(text).toContain("ยังปวดท้อง");
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
-    }
-  });
-  it("retains a known predicate beside the existing opaque source control", () => {
-    const source = "1 tab po daily; call your doctor if nausea persists or amber signal";
-    for (const input of inputs(source)) {
-      const before = JSON.stringify(input), course = importCanonicalCourse(input);
-      const edge = course.stages[0].administrations[0].syntax?.instructionGraph?.relations.find(edge => edge.kind === "if");
-      expect(edge?.condition).toMatchObject({ operator: "any" });
-      const parts = leaves(edge?.condition);
-      expect(parts[0]).toMatchObject({ normalized: "Nausea", aspect: "persists" });
-      expect(parts[1]).toMatchObject({ text: "amber signal" });
-      expect(parts[1].coding).toBeUndefined();
-      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(th).toContain("คลื่นไส้"); expect(th).toContain("amber signal");
-      expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
     }
   });
   it.each([

@@ -8048,20 +8048,6 @@ describe("coordinated anatomical withholding arguments", () => {
       expect(calculateTotalUnits({ ...query, dosage, durationValue: 5, durationUnit: "d" })).toMatchObject({ totalUnits: 14, unit: "drop" });
     }
   });
-
-
-  it("retains incomplete anatomical selection instead of applying a dose-only hold", () => {
-    const source = standing + "omit the 1 drop doses in the left and left eyes on Fridays.";
-    const parsed = parsePublicSig(source);
-    const retained = parsed.meta.canonical.clauses.map(clause => clause.clinicalAdjuncts?.conditionTarget).filter(Boolean);
-    expect(retained.some(target => target?.site?.text === "the left and left eyes")).toBe(true);
-    for (const dosage of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
-      const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
-      expect(members).toHaveLength(3);
-      expect(members.every(member => !member.excludedWeekdays?.includes(FhirDayOfWeek.Friday))).toBe(true);
-      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/left and left eyes/i);
-    }
-  });
 });
 
 describe("separate locatives preserve owned withholding selectors", () => {

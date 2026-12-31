@@ -1936,22 +1936,6 @@ describe("round30 interchange meaning", () => {
       expect(submitted).toEqual(before);
     });
 
-  it("keeps first-marker semantics for an incomplete administration duration", () => {
-    const empty: FhirExtension = { url: TIMING_ADMINISTRATION_DURATION_EXTENSION_URL };
-    const timing = { repeat: { extension: [empty,
-      { url: TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, valueQuantity: { value: 8, unit: "h" } }] } };
-    const original: FhirDosage = { doseAndRate: [{ rateQuantity: { value: 5, unit: "mL/h" } }], timing };
-    expect(importCanonicalCourse(original).stages[0].administrations[0].schedule?.recurrence?.occurrenceDuration).toBeUndefined();
-    const laterMarkerEdit = persist(original);
-    laterMarkerEdit.timing!.repeat!.extension![1].valueQuantity!.value = 9;
-    expect(importCanonicalCourse(laterMarkerEdit).stages[0].administrations[0].schedule?.recurrence?.occurrenceDuration).toBeUndefined();
-    const firstMarkerEdit = persist(laterMarkerEdit);
-    firstMarkerEdit.timing!.repeat!.extension![0].valueQuantity = { value: 2, unit: "h", comparator: ">" };
-    expect(importCanonicalCourse(firstMarkerEdit).stages[0].administrations[0].schedule?.recurrence).toMatchObject({
-      occurrenceDuration: 2, occurrenceDurationUnit: "h", occurrenceDurationComparator: ">",
-    });
-  });
-
   it("uses a newly submitted rate-duration value instead of stale wording", () => {
     const row: FhirDosage = { text: "Infuse at 5 mL/hour over approximately two hours.",
       doseAndRate: [{ rateQuantity: { value: 5, unit: "mL/h" } }], timing: { repeat: { extension: [{

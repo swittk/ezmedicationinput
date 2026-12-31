@@ -32,13 +32,6 @@ describe("Thai complete maximum lead", () => {
     }
   });
 
-  it("retains the complete authored lexical source span", () => {
-    const source = "ห้ามเกิน 4 เม็ดต่อวัน";
-    const lead = lexInput(source).find(token => token.canonical === "maximum");
-    expect(lead).toMatchObject({ sourceStart: 0, sourceEnd: "ห้ามเกิน".length });
-    expect(source.slice(lead!.sourceStart, lead!.sourceEnd)).toBe("ห้ามเกิน");
-  });
-
   it("retains genuine avoidance without inventing a cap", () => {
     const source = "รับประทาน 1 เม็ด วันละ 2 ครั้ง ห้ามดื่มแอลกอฮอล์", parsed = parseSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {

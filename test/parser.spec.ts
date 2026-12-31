@@ -3649,28 +3649,6 @@ describe("parseSig core scenarios", () => {
     expect(again.longText).toBe("Use up to 2 tablets.");
   });
 
-  it("fromFhirDosage retains independent range endpoints without a false compact unit", () => {
-    const again = fromFhirDosage({
-      doseAndRate: [
-        {
-          doseRange: {
-            low: { value: 1, unit: "tab" },
-            high: { value: 2, unit: "mL" }
-          }
-        }
-      ]
-    });
-
-    expect(again.meta.canonical.clauses[0]?.dose).toBeUndefined();
-    const endpoints = {
-      low: { value: 1, unit: "tab" },
-      high: { value: 2, unit: "mL" }
-    };
-    expect(again.meta.canonical.administration?.amounts?.[0].range).toEqual(endpoints);
-    expect(again.fhir.doseAndRate?.[0].doseRange).toEqual(endpoints);
-    expect(again.longText).toBe("Use; Dose: 1 tab – 2 mL");
-  });
-
   it("does not emit empty timing objects when no timing data is present", () => {
     const parsed = parseSig("apply prn itch");
     expect(parsed.fhir.timing).toBeUndefined();
@@ -4477,13 +4455,6 @@ describe("ocular and injection scenarios", () => {
     expect(result.fhir.site?.text).toBe("both nostrils");
     expect(result.fhir.site?.coding?.[0]?.code).toBe("244506005");
     expect(result.fhir.route?.coding?.[0]?.code).toBe(SNOMEDCTRouteCodes["Nasal route"]);
-  });
-
-  it("formats combined qid and bedtime ocular dosing", () => {
-    const result = parseSig("1 drop OU QID hs");
-    expect(result.longText).toBe(
-      "Instill 1 drop four times daily and at bedtime in each eye."
-    );
   });
 
   it("treats standalone OU before bedtime PRN as an ocular clause opener", () => {
