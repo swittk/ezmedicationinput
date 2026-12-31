@@ -5068,7 +5068,6 @@ describe("FULL6282200340 complete transition and cadence ownership", () => {
     const tokens = release628Lex(source);
     const from = tokens.findIndex(x => x.original === "every");
     const limit = tokens.findIndex(x => x.original === "if");
-    const counted = release628Lex("once every night feed");
     const plain = parseSig("Take 1 tablet every night", options);
     const slot = plain.meta.canonical.course!.stages[0].administrations[0];
     expect(slot.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
@@ -6096,7 +6095,6 @@ describe("Translated conditions and Thai time expressions", () => {
         "รับประทาน 1 เม็ด เวลา 8 น./12 น./20 น.",
         "รับประทาน 1 เม็ด เวลา ๘.๐๐ น./12 น./๒๐:๐๐ น."
       ]) {
-        const tokens = release628Lex(source);
         for (const clock of source.includes("๘") ? ["๘.๐๐", "12", "๒๐:๐๐"] : ["8", "12", "20"]) {
           const start = source.indexOf(clock);
         }
