@@ -5944,7 +5944,7 @@ describe("round70 quantified vehicle nominal ownership", () => {
         expect(th).toContain(`พร้อม${amount} มิลลิลิตร${nominal}`);
       } else {
         expect(en).toBe("Dilute 1 mL to 10 mL.");
-        expect(th).toBe("เจือจาง 1 มิลลิลิตรไปยัง10 มิลลิลิตร.");
+        expect(th).toBe("เจือจาง 1 มิลลิลิตรให้ได้ 10 มิลลิลิตร.");
       }
     }
   });
@@ -8843,7 +8843,7 @@ describe("review814 selected action arguments and occurrence scopes", () => {
 
   it("uses the patch verb only for the stock Apply label and a selected patch object", () => {
     const patch = parseInstructionActions("Apply the patch in the morning")[0];
-    expect(realizeInstructionAction(patch, "th")).toBe("แปะแผ่นแปะตอนเช้า");
+    expect(realizeInstructionAction(patch, "th")).toBe("แปะแผ่นยาตอนเช้า");
     expect(realizeInstructionAction({ ...patch, predicate: { ...patch.predicate, i18n: { th: "ติด" } } }, "th"))
       .toBe("ติดแผ่นแปะตอนเช้า");
     const cream: AdviceFrame = { ...patch, args: [{ role: AdviceArgumentRole.Object, text: "cream", normalized: "cream", i18n: { th: "ครีม" } }] };

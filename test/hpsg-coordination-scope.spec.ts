@@ -8227,7 +8227,7 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
         }
         const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
         expect.soft(actions.some(action => action.predicate.semanticClass === "withhold-administration")).toBe(true);
-        expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("งดการให้ยา");
+        expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/งด(?:ยา|มื้อ)/u);
         expect(course.instruction).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
       }
@@ -8248,7 +8248,7 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
         .toEqual([...dates(5, ["08:00", "20:00"]), ...dates(5, ["08:00", "20:00"], [4])].sort());
       expect.soft(calculateTotalUnits({ dosage: input, ...timing, durationValue: 5, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 18, unit: "drop" });
-      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("งดการให้ยา");
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/งด(?:ยา|มื้อ)/u);
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);
@@ -8333,9 +8333,8 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
         const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(thai).toContain("ยกเว้นวันจันทร์");
         expect(thai).not.toContain("กลั้น");
-        if (target === "Hold" || target === "Omit" || target === "Skip")
-          expect(thai).not.toContain("งดการให้ยา");
-        else if (target !== "Hold 08:00 and 20:00") expect(thai).toContain("งดการให้ยา");
+        expect(thai).not.toContain("งดการให้ยา");
+        if (!["Hold", "Omit", "Skip", "Hold 08:00 and 20:00"].includes(target)) expect(thai).toMatch(/งด(?:ยา|มื้อ)/u);
         expect(course.instruction).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
       }

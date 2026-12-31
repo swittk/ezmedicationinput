@@ -3331,8 +3331,9 @@ describe("round51 saved dilution and patch facts", () => {
         const th = formatSig(input, "long", { locale: "th", realizationMode });
         expect(en).toContain(source);
         expect(th).toContain(value + " มิลลิลิตร");
-        if (relation) expect(th).toContain("ไปยัง");
-        else expect(th).not.toContain("ไปยัง");
+        if (relation) expect(th).toContain("ให้ได้ 10 มิลลิลิตร");
+        else expect(th).not.toContain("ให้ได้");
+        expect(th).not.toContain("ไปยัง");
         if (negated) expect(th).toContain("ห้าม");
       }
     expect(JSON.stringify(raw)).toBe(before);

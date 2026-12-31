@@ -1527,7 +1527,7 @@ describe("Until boundaries and selected directive modifiers", () => {
       }
       expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Hold until Monday");
       expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toMatch(/งดการให้ยา.*จน(?:กว่า|ถึง).*วันจันทร์/u);
+        .toMatch(/งดยา.*จน(?:กว่า|ถึง).*วันจันทร์/u);
       expect.soft(course.instruction).toBe(source);
       expect.soft(JSON.stringify(input)).toBe(before);
     }

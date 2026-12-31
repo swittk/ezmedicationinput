@@ -1006,7 +1006,7 @@ describe("FULL621209 selected target and option contracts", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text).toContain(locale === "en" ? "Monday" : "จันทร์");
         expect(text).toMatch(locale === "en" ? /2 weeks/i : /2\s*สัปดาห์/);
-        expect(text).toMatch(locale === "en" ? /hold the dose for 2 weeks on Mondays/i : /งดการให้ยา[^.]*2\s*สัปดาห์[^.]*จันทร์/u);
+        expect(text).toMatch(locale === "en" ? /hold the dose for 2 weeks on Mondays/i : /งดยา[^.]*2\s*สัปดาห์[^.]*จันทร์/u);
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(saved);
@@ -2183,7 +2183,7 @@ describe("site-qualified withholding retains the original timing choice", () => 
       expect(en.match(/withhold the (?:left|right) eye/giu)).toEqual(["withhold the " + side + " eye"]);
       expect(en.match(/if dizzy, call your doctor/giu)).toHaveLength(1);
       const th = formatSig(input, "long", { locale: "th" });
-      expect(th.match(/งดการให้ยาตา(?:ซ้าย|ขวา)/gu)).toEqual(["งดการให้ยาตา" + (side === "left" ? "ซ้าย" : "ขวา")]);
+      expect(th.match(/งดยาตา(?:ซ้าย|ขวา)/gu)).toEqual(["งดยาตา" + (side === "left" ? "ซ้าย" : "ขวา")]);
       expect(th.match(/ถ้าเวียนศีรษะให้โทร/gu)).toHaveLength(1);
     }
   });

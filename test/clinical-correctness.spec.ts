@@ -9738,7 +9738,7 @@ describe("selected withholding sense follows complete medication target proof", 
         .flatMap(member => member.syntax?.instructionGraph?.actions ?? [])
         .find(action => action.predicate.lemma === "hold");
       expect(hold?.predicate.semanticClass).toBe("withhold-administration");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("งดการให้ยา");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/งด(?:ยา|มื้อ)/u);
       const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" };
       const due = nextDueDoses(input, { ...timing, limit: 20 });
       expect(due).toHaveLength(fixture.total);

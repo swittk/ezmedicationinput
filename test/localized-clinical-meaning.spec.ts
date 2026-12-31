@@ -1016,7 +1016,7 @@ describe("composition F3 signed relative boundary display", () => {
     for (const input of views(source)) {
       expect(normalized(input)).toContain(expected);
       const th = normalized(input, "th");
-      if (expected.includes("before")) expect(th).toContain("ก่อนSurgical procedure");
+      if (expected.includes("before")) expect(th).toMatch(/ก่อน(?:การผ่าตัด| Surgical procedure)/u);
       expect(th).not.toMatch(/-\d/);
       const returned = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step![0][side]!;
       if (fields.offsetDuration) {

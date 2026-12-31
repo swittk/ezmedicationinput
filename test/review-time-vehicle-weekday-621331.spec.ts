@@ -969,7 +969,7 @@ describe("FULL623865 complete selected timing owners", () => {
         expect(row.source.slice(time.span.start, time.span.end)).toBe(expected.timeText);
         if (!expected.held) for (const locale of ["en", "th"] as const) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-          expect(text).toContain(locale === "en" ? "withhold administration" : "งดการให้ยา");
+          expect(text).toContain(locale === "en" ? "withhold administration" : "งดยา");
           expect(text).toContain(expected.timeText!);
           expect(text).toContain(String(expected.value));
           if (expected.comparator === "~") expect(text).toContain("ประมาณ");

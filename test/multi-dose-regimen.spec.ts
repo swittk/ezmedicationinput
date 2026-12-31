@@ -5226,8 +5226,8 @@ describe("selected withholding occurrence realization", () => {
 
   it.each([
     { relation: AdviceRelation.On, en: "", th: "" },
-    { relation: AdviceRelation.Before, en: " Hold before Monday.", th: " งดการให้ยาก่อนวันจันทร์." },
-    { relation: AdviceRelation.After, en: " Hold after Monday.", th: " งดการให้ยาหลังวันจันทร์." }
+    { relation: AdviceRelation.Before, en: " Hold before Monday.", th: " งดยาก่อนวันจันทร์." },
+    { relation: AdviceRelation.After, en: " Hold after Monday.", th: " งดยาหลังวันจันทร์." }
   ])("shares only equivalent weekday exclusion advice: $relation", fixture => {
     const source = "Take 1 tablet daily except Mondays; hold " + fixture.relation + " Monday.";
     const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
@@ -5278,7 +5278,7 @@ describe("selected withholding occurrence realization", () => {
         args: [{ role: AdviceArgumentRole.Time, relation: AdviceRelation.Until, normalized: "mon" }]
       }]);
       expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Hold until Monday");
-      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/งดการให้ยา.*จน(?:ถึง|กว่า).*วันจันทร์/);
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/งดยา.*จน(?:ถึง|กว่า).*วันจันทร์/u);
       expect.soft(JSON.stringify(input)).toBe(before);
     }
   });
