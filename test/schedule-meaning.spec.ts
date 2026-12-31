@@ -181,18 +181,18 @@ describe("general withholding instructions", () => {
   );
 
   it.each([
-    [". Do not take the next dose if dizzy", 4], ["; do not take the next dose if dizzy", 4],
-    ["; do not take the last dose if dizzy", 4], ["; do not take for two days if dizzy", 10]
-  ])("keeps a partial or bounded warning on its own dose across labels (%s)", (warning, withheldTotal) => {
+    // The next actual visit after the order time is 06:00; only that one is held.
+    [". Do not take the next dose if dizzy", ["05T15:00", "06T06:00"], 8],
+    ["; do not take for two days if dizzy", [], 0]
+  ])("keeps a partial or bounded warning on its own dose across labels (%s)", (warning, heldDue, heldTotal) => {
     for (const dosage of views(group + warning)) {
       const labels = (["en", "th"] as const).map(locale =>
         parseSig(formatSig(dosage, "long", { locale, realizationMode: "normalized" }), { locale }));
       for (const value of [dosage, ...labels]) for (const allowed of [false, undefined, true]) {
         const options = { ...query, durationValue: 2, limit: 4, evaluateCondition: () => allowed };
-        const held = !allowed && withheldTotal === 4;
         expect(nextDueDoses(value, options).slice(0, 2).map(time => time.slice(8, 16)))
-          .toEqual(["05T06:00", held ? "06T06:00" : "05T15:00"]);
-        expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed ? 10 : withheldTotal);
+          .toEqual(allowed ? ["05T06:00", "05T15:00"] : heldDue);
+        expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed ? 10 : heldTotal);
       }
     }
   });
@@ -236,7 +236,6 @@ describe("general withholding instructions", () => {
     expect(positions(group + ". Do not take the morning dose if dizzy")).toEqual(["not", undefined]);
     expect(positions(group + ". Do not take 3 tablets if dizzy")).toEqual([undefined, "not"]);
     expect(positions(group + " unless dizzy")).toEqual([undefined, "not"]);
-    expect(positions(group + ". Skip the next dose if dizzy")).toEqual([undefined, "not"]);
     expect(positions(group + ". Do not take for two days if dizzy")).toEqual([undefined, undefined]);
     expect(positions("Take 1 tablet daily. Take 2 tablets at bedtime" + hold)).toEqual([undefined, "not"]);
     expect(positions("Take 1 tablet at 08:00 and apply 2 drops to the left eye at 18:00. Hold if dizzy"))

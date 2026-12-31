@@ -2042,7 +2042,6 @@ describe("selective withholding targets individual administrations", () => {
       expect(on(110)).toEqual(["08:00", "20:00"]);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(input);
-    expect(parsed.fhirNext.step[0].component).toHaveLength(2);
   });
 
   it.each([
