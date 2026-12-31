@@ -1953,7 +1953,7 @@
       "semanticComponents": [{"role":"operation","coding":{"system":"http://snomed.info/sct","code":"421139008","display":"Hold - dosing instruction fragment"}}],
       "semanticClass": "withhold-administration",
       "display": "Withhold administration",
-      "i18n": { "th": "งดการให้ยา" },
+      "i18n": { "th": "งดยา" },
       "aliases": [
         "omit", "skip", "withhold", "งดยา", "งดให้ยา", "ไม่ต้องให้ยา"
       ],

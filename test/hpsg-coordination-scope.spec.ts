@@ -7351,7 +7351,7 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
       const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
       const withholding = actions.find(action => action.predicate.semanticClass === "withhold-administration");
       expect(withholding).toBeDefined();
-      expect(withholding?.predicate.i18n?.th).toBe("งดการให้ยา");
+      expect(withholding?.predicate.i18n?.th).toBe("งดยา");
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(thai).toContain("เว้นแต่ ชีพจร < 60");
       expect(thai).not.toContain("กลั้น");

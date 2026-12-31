@@ -154,7 +154,7 @@ describe("complete clinical owners after measured and selected nominals", () => 
             expect(option.replace(/\.$/u, "")).toBe(locale === "en"
               ? "Take 1 tablet orally " + before + " before breakfast unless dizziness. If dizzy, hold medication dose " +
                 target + " before breakfast"
-              : "รับประทานครั้งละ 1 เม็ด ก่อนอาหารเช้า " + minutes + " เว้นแต่ เวียนศีรษะ. ถ้าเวียนศีรษะให้งดการให้ยาขนาดยาที่ให้" +
+              : "รับประทานครั้งละ 1 เม็ด ก่อนอาหารเช้า " + minutes + " เว้นแต่ เวียนศีรษะ. ถ้าเวียนศีรษะให้งดยา" +
                 threshold + "ก่อนอาหารเช้า");
             expect(option).toMatch(locale === "en" ? /\b(?:unless|hold|omit|skip)\b|only if\s+not/iu : /เว้นแต่|งด|ห้าม|เฉพาะเมื่อไม่/u);
             if (locale === "en") {
