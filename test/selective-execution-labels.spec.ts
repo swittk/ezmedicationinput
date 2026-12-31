@@ -960,6 +960,29 @@ describe("structured labels", () => {
     }
   });
 
+  it("names a stopped medicine beside its therapy and another activity's offset", () => {
+    const sourceText = "Stop warfarin";
+    const warfarin = { role: Role.Object, text: "warfarin", i18n: { th: "วาร์ฟาริน" } };
+    const therapy = { role: Role.Activity, text: "therapy", i18n: { th: "การรักษา" } };
+    for (const relation of [Rel.Before, Rel.After]) for (const shared of [relation, undefined]) {
+      const thai = relation === Rel.Before ? "ก่อน" : "หลัง";
+      const surgery = { role: Role.Activity, relation, text: "surgery", i18n: { th: "ผ่าตัด" }, quantity: { value: 5, unit: "d" } };
+      const cases: Array<[AdviceFrame["args"], string, string]> = [
+        [[warfarin, surgery, therapy], `Stop warfarin therapy 5 days ${relation} surgery.`, `หยุดวาร์ฟารินการรักษา5 วัน${thai}ผ่าตัด.`],
+        [[warfarin, therapy, surgery], `Stop warfarin therapy 5 days ${relation} surgery.`, `หยุดวาร์ฟารินการรักษา5 วัน${thai}ผ่าตัด.`],
+        [[warfarin, surgery], `Stop warfarin 5 days ${relation} surgery.`, `หยุดวาร์ฟาริน5 วัน${thai}ผ่าตัด.`]
+      ];
+      for (const [args, english, thaiText] of cases) {
+        const frame: AdviceFrame = { force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText,
+          relation: shared, predicate: { lemma: "stop", semanticClass: "administration", display: "Stop", i18n: { th: "หยุด" } }, args };
+        const row = { extension: [buildInstructionGraphExtension({ sourceText, sourceLocale: "en", actions: [frame] })!] };
+        const { fhir, fhirNext } = projectCanonicalCourse(importCanonicalCourse(row));
+        for (const wire of [fhir, fhirNext]) for (const [locale, text] of [["en", english], ["th", thaiText]])
+          expect(formatSig(JSON.parse(JSON.stringify(wire)), "long", { locale, realizationMode: "normalized" })).toBe(text);
+      }
+    }
+  });
+
   it("names each of a dilution's two activities once", () => {
     const sourceText = "Dilute the solution";
     for (const relation of [Rel.Before, Rel.After]) for (const shared of [true, false]) {

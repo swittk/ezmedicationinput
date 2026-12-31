@@ -1953,17 +1953,20 @@ function renderEnglish(
     }
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
+      const head = c.theme && c.activity ? `${c.label} ${c.theme}` : c.label;
       const target = c.activity ?? c.substance ?? c.result;
       if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
       if (c.frame.relation) {
         const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
-        return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation} ${target}`;
+        return `${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation} ${target}`;
       }
-      return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
+      return `${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
     }
     case "activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
-      const base = `${c.label}${c.activity ? ` ${c.activity}` : ""}`;
+      // A lone generic object stays implicit; beside an activity it names
+      // what that activity treats.
+      const base = c.activity ? `${c.label}${c.theme ? ` ${c.theme}` : ""} ${c.activity}` : c.label;
       return c.duration ? `${base} ${realizeDurationArgument(c, "for ")}` : base;
     }
     default: return undefined;
@@ -2136,19 +2139,21 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     }
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
+      const head = c.activity ? c.label + thaiAsciiSeparated(c.theme) : c.label;
       const target = c.activity ?? c.substance ?? c.result;
       if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
       if (c.frame.relation) {
         const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
         return relationHasSemanticClass(c.frame.relation, "interval")
-          ? `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation}${target}`
-          : `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${relation}${target}`;
+          ? `${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation}${target}`
+          : `${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${relation}${target}`;
       }
-      return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
+      return `${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
     }
     case "activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
-      const base = suppressActivity(c) || !c.activity ? c.label : `${c.label}${c.activity}`;
+      const head = c.activity ? c.label + thaiAsciiSeparated(c.theme) : c.label;
+      const base = suppressActivity(c) || !c.activity ? head : `${head}${c.activity}`;
       return c.duration ? `${base}${realizeDurationArgument(c, "เป็นเวลา ")}` : base;
     }
     default: return undefined;
