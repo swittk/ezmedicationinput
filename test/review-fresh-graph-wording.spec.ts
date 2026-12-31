@@ -1021,7 +1021,9 @@ describe("FULL621621 graph timing and inherited Boolean relations", () => {
       expect(member.syntax!.instructionGraph!.relations![0].conditionTiming).toMatchObject(timing);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("30 minutes after breakfast");
+      // Typed facts need a finite clause; the clinician's own contained wording may be echoed.
+      expect(en).toMatch(kind === "authored-contained" ? /30 minutes after breakfast/iu
+        : /\bif (?:you (?:feel dizzy|have dizziness)|dizziness occurs) 30 minutes after breakfast\b/iu);
       expect(en.match(/breakfast/gu)).toHaveLength(1);
       if (kind === "authored-contained") {
         expect(th).toContain(phrase);
@@ -1056,7 +1058,7 @@ describe("FULL621621 graph timing and inherited Boolean relations", () => {
       expect(member.syntax!.instructionGraph!.relations![0].condition).toMatchObject({ operator, operands: [rash, swelling] });
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("if rash " + (operator === "any" ? "or" : "and") + " swelling");
+      expect(en).toMatch(new RegExp("\\bif (?:you have (?:a )?)?rash " + (operator === "any" ? "or" : "and") + " swelling\\b", "u"));
       expect(en.match(/\brash\b/gu)).toHaveLength(1);
       expect(en.match(/\bswelling\b/gu)).toHaveLength(1);
       expect(en).toContain("unless your clinician clears you");
@@ -1098,7 +1100,7 @@ describe("FULL621755 typed condition timing and authored Boolean coverage", () =
       expect(member.syntax!.instructionGraph!.relations![0].conditionTiming).toMatchObject(timing);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toMatch(/if dizzy 30 minutes after cleaning/iu);
+      expect(en).toMatch(/\bif (?:you (?:are|feel) )?dizzy 30 minutes after cleaning\b/iu);
       expect(th).toMatch(/ถ้า\s*เวียนศีรษะ\s*30\s*นาที\s*หลัง\s*ทำความสะอาด/u);
       expect(en.match(/\b30\b/gu)).toHaveLength(1);
       expect(th.match(/\b30\b/gu)).toHaveLength(1);
@@ -1142,8 +1144,8 @@ describe("FULL621755 typed condition timing and authored Boolean coverage", () =
       const before = structuredClone(value);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("if rash " + connector + " swelling");
-      if (partial) expect(en).toContain("if rash or swelling or fever");
+      expect(en).toMatch(new RegExp("\\bif (?:you have (?:a )?)?rash " + connector + " swelling\\b", "u"));
+      if (partial) expect(en).toMatch(/\bif (?:you have (?:a )?)?rash or swelling or fever\b/u);
       if (partial) expect(th).toMatch(/rash\s+or\s+swelling\s+or\s+fever|มีผื่น\s*หรือ\s*มีอาการบวม\s*หรือ\s*มีไข้/u);
       expect(en).toContain("unless your clinician clears you");
       expect(th).toMatch(/เว้นแต่\s*แพทย์อนุญาตให้ใช้ยา/u);
@@ -1186,7 +1188,7 @@ describe("FULL621755 selected Activity concept offset followthrough", () => {
       expect(member.syntax!.instructionGraph!.relations![0].conditionTiming).toMatchObject(timing);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toMatch(/if dizzy 30 minutes after cleaning/iu);
+      expect(en).toMatch(/\bif (?:you (?:are|feel) )?dizzy 30 minutes after cleaning\b/iu);
       expect(th).toMatch(/ถ้า\s*เวียนศีรษะ\s*30\s*นาที\s*หลัง\s*ทำความสะอาด/u);
       expect(en.match(/\b30\b/gu)).toHaveLength(1);
       expect(th.match(/\b30\b/gu)).toHaveLength(1);
@@ -15579,7 +15581,11 @@ describe("FULL6278860982 selected guards and clock choices", () => {
           expect(text).not.toMatch(/dizz|eruption of skin|rash/);
           expect(th).not.toMatch(/เวียนศีรษะ|ผื่น/);
         } else {
-          expect(text).toContain("if " + expected.english!);
+          // A bare symptom needs a finite clause; "dizziness persists/worsens" already has one.
+          const posture = /(?: while| on) standing$/u.exec(expected.english!)?.[0] ?? "";
+          expect(text).toMatch(expected.english!.replace(posture, "") === "dizziness"
+            ? new RegExp("\\bif you (?:feel dizzy|have dizziness)" + posture + "\\b", "u")
+            : new RegExp("\\bif " + expected.english! + "\\b", "u"));
           expect(text.match(/dizz/g)).toHaveLength(1);
           if (expected.thai) expect(th.split(expected.thai)).toHaveLength(2);
           else expect(th).not.toContain("เวียนศีรษะ");
