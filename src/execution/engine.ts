@@ -8715,6 +8715,17 @@ function nextDueDosesSingle(
   }
   dosage = prepareBestEffortTiming(dosage);
   const capContext = (options as Partial<CanonicalSupplyOptions>).context;
+  if (dosage.limits?.length && dosage.amounts?.[0] && !dosage.amounts[0].quantity) {
+    const strength = measuredStrengthRatio(capContext);
+    const ceiling = numericAdministrationLimits(dosage, strength).administration;
+    if (ceiling?.value !== undefined) try {
+      if (rateRequiresMoreThanMaximum(dosage, options as CanonicalSupplyOptions, strength,
+          ceiling as typeof ceiling & { value: number })) return [];
+    } catch (error) {
+      // An unmeasurable rate keeps its schedule; supply reports why.
+      if (!(error instanceof MedicationQuantityCalculationError)) throw error;
+    }
+  }
   const requireExactPeriod = !(options as PhaseCountOptions).quantityEstimation;
   const range = hasAuthoredQuantityRange(dosage)
       ? executableDoseRange(dosage, capContext, requireExactPeriod) : undefined;
@@ -10964,6 +10975,24 @@ function maximumChronologicalSupplyCourse(
     hasClockAlternative, originalOf,
   };
 }
+/** True when even the shortest permitted run of a rate exceeds the
+ * per-administration maximum, so no dose honors both. A stated quantity keeps
+ * its editable estimate; a runtime range can still fit at its floor. */
+function rateRequiresMoreThanMaximum(
+  dosage: CanonicalAdministration,
+  options: CanonicalSupplyOptions,
+  strength: ReturnType<typeof measuredStrengthRatio>,
+  limit: NonNullable<ReturnType<typeof numericAdministrationLimits>["administration"]> & { value?: number }
+): boolean {
+  const amount = dosage.amounts?.length === 1 ? dosage.amounts[0] : undefined;
+  if (!amount || amount.quantity || !(amount.rate || amount.rateRatio) ||
+      dosage.schedule?.recurrence?.occurrenceDuration === undefined) return false;
+  const least = prepareMeasuredDose(dosage, options, strength).amounts?.[0]?.quantity;
+  if (least?.value === undefined || getQuantityComparator(least)) return false;
+  const smallest = convertQuantityValue(least.value, least, limit, strength);
+  return smallest !== null && limit.value !== undefined &&
+    smallest * getAdministrationTargetMultiplier(dosage, options.context) > limit.value + 1e-9;
+}
 function prepareMeasuredDose(
   dosage: CanonicalAdministration,
   options: CanonicalSupplyOptions,
@@ -11519,7 +11548,12 @@ function calculateTotalUnitsSingle(
       } else {
         const actual = perTarget * getAdministrationTargetMultiplier(dosage, context);
         if (actual > limit.value + 1e-9 || limitOperator === "<" &&
-            actual >= limit.value - 1e-9 && getQuantityComparator(dose) !== "<") unevaluatedMaximumDose = true;
+            actual >= limit.value - 1e-9 && getQuantityComparator(dose) !== "<") {
+          if (rateRequiresMoreThanMaximum(sourceDosage, options, strength, limit))
+            throw new MedicationQuantityCalculationError("dose-exceeds-maximum",
+              "The stated rate and duration require more than the stated maximum for one administration. Correct the rate, duration or maximum; all are retained.");
+          unevaluatedMaximumDose = true;
+        }
       }
     }
   }
