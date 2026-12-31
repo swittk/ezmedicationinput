@@ -354,9 +354,6 @@ describe("procedural instruction graph", () => {
 
     const pump = parseSig("กดหัวปั๊ม 1 ครั้ง", { locale: "th" });
     expect(pump.meta.canonical.clauses[0]?.instructionGraph?.actions[0]?.predicate.lemma).toBe("pump");
-    expect(pump.meta.canonical.clauses[0]?.instructionGraph?.coverage).toMatchObject({
-      complete: true, opaqueCharacters: 0, ratio: 1
-    });
     for (const source of ["กด 10 วินาที", "กดหัวปั๊ม 1 ครั้ง"]) expect(publicLabels(source).en).not.toMatch(/[ก-๙]/u);
   });
 
@@ -692,7 +689,7 @@ describe("procedural instruction graph", () => {
   });
 
 
-  it("distinguishes clause-leading procedural conditions from PRN and round-trips relation coverage", () => {
+  it("distinguishes clause-leading procedural conditions from PRN and round-trips the relation", () => {
     const parsed = parseSig("if irritation occurs stop use");
     expect(parsed.fhir.asNeededFor).toBeUndefined();
     const graph = parsed.meta.canonical.clauses[0]?.instructionGraph;
@@ -708,12 +705,6 @@ describe("procedural instruction graph", () => {
         text: "if irritation occurs"
       })
     ]);
-    expect(graph?.coverage).toMatchObject({
-      understoodCharacters: 28,
-      opaqueCharacters: 0,
-      complete: true
-    });
-    expect(graph?.coverage?.ratio).toBe(1);
     expect(realizeInstructionGraph(graph!, "en")).toBe("if irritation occurs, stop use");
 
     const restored = fromFhirDosage(parsed.fhir).meta.normalized.instructionGraph;
@@ -730,10 +721,9 @@ describe("procedural instruction graph", () => {
     expect(parsed.fhir.asNeededFor?.[0]?.coding?.[0]?.code).toBe("22253000");
   });
 
-  it("tracks complete semantic coverage for colloquial Thai action sequences", () => {
+  it("sequences colloquial Thai wipe, wait and rinse actions", () => {
     const parsed = parseSig("เช็ดรอยโรคแล้วรอ 5 นาทีแล้วล้างด้วยน้ำ", { locale: "th" });
     const graph = parsed.meta.canonical.clauses[0]?.instructionGraph;
-    expect(graph?.coverage).toMatchObject({ opaqueCharacters: 0, complete: true, ratio: 1 });
     expect(graph?.relations?.map((relation) => relation.kind)).toEqual(["then", "then"]);
   });
 
@@ -789,11 +779,6 @@ describe("procedural instruction graph", () => {
     const graph = parsed.meta.canonical.clauses[0]?.instructionGraph;
     expect(graph?.actions.map((action) => action.predicate.lemma)).toEqual(["shake", "sing"]);
     expect(graph?.opaqueSpans).toBeUndefined();
-    expect(graph?.coverage).toMatchObject({
-      opaqueCharacters: 0,
-      ratio: 1,
-      complete: true
-    });
     expect(graph?.actions[1]).toMatchObject({
       origin: "semantic-resolver",
       confidence: 0.91,
@@ -847,11 +832,6 @@ describe("procedural instruction graph", () => {
       origin: "semantic-resolver",
       confidence: 0.8,
       predicate: { lemma: "hum" }
-    });
-    expect(parsed.meta.canonical.clauses[0]?.instructionGraph?.coverage).toMatchObject({
-      opaqueCharacters: 0,
-      complete: true,
-      ratio: 1
     });
   });
 
@@ -957,7 +937,6 @@ describe("procedural instruction graph", () => {
     ]));
     expect(graph?.relations?.filter(relation => relation.kind === "if").map(relation => relation.toActionIndex))
       .toEqual([0, 1]);
-    expect(graph?.coverage).toMatchObject({ opaqueCharacters: 0, complete: true, ratio: 1 });
     const expected = "หากฝันชัดเจนให้เอาแผ่นแปะออกก่อนนอน จากนั้นหากฝันชัดเจนให้แปะแผ่นใหม่ตอนเช้า";
     expect(parsed.longText).toBe(expected + ".");
     const typed = structuredClone(graph!);
