@@ -9857,12 +9857,13 @@ describe("FULL621331 lexical denominator and compact seconds", () => {
     expect(lexInput(source, { locale: "th" }).find(token => token.canonical === "daily")?.unitDenominator).toBeUndefined();
     for (const input of views(parsed)) {
       const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
-      expect(member.amounts?.[0].quantity).toMatchObject({ value: 4, unit: "tab", comparator: "<=" });
-      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-      expect(member.limits).toBeUndefined();
-      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
-        .toMatchObject({ totalUnits: 8, unit: "tab", quantityKind: "maximum" });
+      // A daily ceiling, not an order to take four: no fixed positive dose and nothing due.
+      const amount = member.amounts?.[0].quantity;
+      if (amount) expect(amount).toMatchObject({ value: 4, unit: "tab", comparator: "<=" });
+      else expect(member.limits).toContainEqual(expect.objectContaining({
+        scope: "period", amount: expect.objectContaining({ value: 4, unit: "tab" })
+      }));
+      expect(nextDueDoses(input, query)).toEqual([]);
       expect(JSON.stringify(input)).toBe(before);
     }
   });
