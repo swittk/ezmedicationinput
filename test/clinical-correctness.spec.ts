@@ -3629,6 +3629,11 @@ describe("Parkinson movement-disorder dosing near-neighbors", () => {
         dosage.timing?.repeat?.when?.includes("HS") &&
         (dosage.asNeeded === true || Boolean(getDosageCondition(dosage)));
     })).toBe(true);
+    for (const locale of ["en", "th"] as const) for (const style of ["long", "short"] as const) {
+      const label = formatSigBatch(dosages, style, { locale });
+      expect(label).not.toMatch(/as needed for symptoms worsen|[ก-๙]symptoms|symptoms worsen(?=$|[.,])[^]*ใช้เมื่อ/u);
+      if (locale === "th") expect(label).not.toContain("symptoms worsen");
+    }
   });
 });
 
@@ -3697,6 +3702,11 @@ describe("Parkinson week-phase and real administration execution oracles", () =>
       });
       expect(total.totalUnits).toBe(total21);
     }
+    for (const locale of ["en", "th"] as const) for (const style of ["long", "short"] as const) {
+      const label = formatSigBatch(parsed.fhir, style, { locale });
+      // A heading or the dose line already says when it starts; no stray fragments.
+      expect(label).not.toMatch(/Add a\b|treatment start:|เริ่มการรักษา:|only from the second week/u);
+    }
   });
 
   it("executes distinct week 1, week 2 and week 3 dose/clock regimens", () => {
@@ -3734,6 +3744,10 @@ describe("Parkinson week-phase and real administration execution oracles", () =>
     expect(dueTimes(parsed, "2026-11-09")).toEqual(["08:00", "22:00"]);
     expect(dueTimes(parsed, "2026-11-16")).toEqual([]);
     expect(total(parsed, 21)).toBe(24.5);
+    for (const locale of ["en", "th"] as const) for (const style of ["long", "short"] as const) {
+      const label = formatSigBatch(parsed.fhir, style, { locale });
+      expect(label).not.toMatch(/treatment start|เริ่มการรักษา/u);
+    }
   });
 
   it("keeps a later conditional half-tablet bedtime dose independent of a scheduled waking-hours interval", () => {
@@ -3764,6 +3778,12 @@ describe("Parkinson week-phase and real administration execution oracles", () =>
       expect(total.quantityKind).toBe("maximum");
     }
     expect(parsed.input).toBe(input);
+    for (const locale of ["en", "th"] as const) for (const style of ["long", "short"] as const) {
+      const label = formatSigBatch(parsed.fhir, style, { locale });
+      expect(label).not.toMatch(/between after|original directions|ข้อความเดิม/u);
+      expect(label.match(locale === "en" ? /wak(?:e|ing)\b/giu : /ตื่น/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+      if (locale === "th") expect(label).not.toContain("symptoms persist");
+    }
   });
 
   it("round-trips a typed waking-hour interval without turning the window into a single WAKE dose", () => {
@@ -3794,6 +3814,12 @@ describe("Parkinson week-phase and real administration execution oracles", () =>
     ]);
     expect(total(parsed, 7)).toBe(42);
     expect(parsed.input).toBe(input);
+    for (const locale of ["en", "th"] as const) for (const style of ["long", "short"] as const) {
+      const label = formatSigBatch(parsed.fhir, style, { locale });
+      expect(label).not.toMatch(/between after/u);
+      // "while awake" is one fact and is said once.
+      expect(label.match(locale === "en" ? /wak(?:e|ing)\b/giu : /ตื่น/gu)?.length ?? 0).toBeLessThanOrEqual(1);
+    }
   });
 
   it("keeps a punctual waking-time dose distinct from a recurring waking-hours window", () => {
@@ -3833,6 +3859,12 @@ describe("Parkinson week-phase and real administration execution oracles", () =>
         dosage: regimen, ...base, from: orderedAt,
         durationValue: 8, durationUnit: "d"
       }).totalUnits).toBe(36);
+    }
+    for (const locale of ["en", "th"] as const) for (const style of ["long", "short"] as const) {
+      const label = formatSigBatch(parsed.fhir, style, { locale });
+      expect(label).not.toMatch(/between after/u);
+      // "while awake" is one fact and is said once.
+      expect(label.match(locale === "en" ? /wak(?:e|ing)\b/giu : /ตื่น/gu)?.length ?? 0).toBeLessThanOrEqual(1);
     }
   });
 
@@ -3902,6 +3934,11 @@ describe("Thai sequential first dose cannot silently disappear", () => {
     expect(toFhirR5Dosages(parsed.fhirNext)[0]?.doseAndRate?.[0]?.doseQuantity)
       .toMatchObject({ value: 2, unit: "tab" });
     expect(parsed.input).toBe(source);
+    for (const locale of ["en", "th"] as const) for (const style of ["long", "short"] as const) {
+      const label = formatSigBatch(parsed.fhir, style, { locale });
+      // Both the first and the later dose reach the patient, in every label.
+      expect(label).toMatch(/(?:^|[^\d.])1(?: tab\b| tablet| เม็ด)/u);
+    }
   });
 });
 
