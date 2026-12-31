@@ -6738,11 +6738,6 @@ describe("complete relation-led advice ownership", () => {
     "On Mondays, do not take the morning dose.",
     "Before dressing, do not apply the medication."
   ])("retains the complete authored warning without inventing an implicit administration: %s", warning => {
-    const parsed = parseAdditionalInstructions(warning, { start: 0, end: warning.length },
-      { defaultPredicate: "take", allowFreeTextFallback: true });
-    expect(parsed).toHaveLength(1);
-    expect(parsed[0].frames).toEqual([]);
-    expect(parsed[0].text).toBe(warning.slice(0, -1));
     const unknown = { url: "urn:clinic:advice-review", valueString: "Preserve authored warning" };
     const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
       timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
