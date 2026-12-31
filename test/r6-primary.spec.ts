@@ -1279,6 +1279,8 @@ describe("dimensioned infusion carrier noun phrase composition", () => {
     // "over four hours" is a span for one dose, never four doses every hour.
     expect(result.items[0].fhir.timing?.repeat?.frequency ?? 1).toBe(1);
     expect(formatSig(result.items[0].fhir, "long", { locale: "en" })).not.toMatch(/4 times every/iu);
+    expect(formatSig(result.items[0].fhir, "long", { locale: "en" })).toMatch(/over (?:4|four) hours/iu);
+    expect(formatSig(result.items[0].fhir, "long", { locale: "th" })).toMatch(/4\s*(?:ชั่วโมง|ชม\.)/u);
   });
 
   it("publishes a draft extension definition matching the uncoded vehicle child contract", () => {
@@ -1330,7 +1332,12 @@ describe("dimensioned infusion carrier noun phrase composition", () => {
     expect(parsed.items[0].fhir.additionalInstruction?.some(value =>
       /pause|hold/iu.test(value.text ?? ""))).toBe(true);
     expect(formatSig(parsed.items[0].fhir, "long", { locale: "en" })).toMatch(/pause only if SBP (?:falls below|<) ?90/iu);
-    expect(formatSig(parsed.items[0].fhir, "long", { locale: "th" })).not.toMatch(/pause|only|falls below/u);
+    const thai = formatSig(parsed.items[0].fhir, "long", { locale: "th" });
+    expect(thai).not.toMatch(/pause|only|falls below/u);
+    // The conditional pause itself must survive, not merely lose its English.
+    expect(thai).toMatch(/(?:หยุด[^;]{0,20}ชั่วคราว|พักการ)/u);
+    expect(thai).toMatch(/SBP[^;]*(?:ต่ำกว่า|น้อยกว่า)\s*90/u);
+    expect(thai).toMatch(/(?:ถ้า|หาก|เมื่อ|กรณี)/u);
   });
 });
 
