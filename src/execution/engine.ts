@@ -6815,6 +6815,42 @@ function executionChoice(dosage: CanonicalAdministration) {
   }
   return choice;
 }
+/** A guard and its stated fallback are one choice that the reading itself
+ * decides. Each member keeps its predicate, so every visit is still checked;
+ * an unknown reading leaves the choice to the clinician.
+ */
+function guardDecidedChoices(
+  members: readonly CanonicalAdministration[],
+  options: NextDueDoseOptions
+): Set<string> | undefined {
+  const evaluate = options.evaluateCondition;
+  if (!evaluate) return undefined;
+  const groups = new Map<string, CanonicalAdministration[]>();
+  for (const member of members) {
+    const choice = executionChoice(member);
+    if (!choice) continue;
+    const group = groups.get(choice.groupId);
+    if (group) group.push(member);
+    else groups.set(choice.groupId, [member]);
+  }
+  let decided: Set<string> | undefined;
+  for (const [id, group] of groups) {
+    if (options.alternativeChoices?.[id] || group.length !== 2) continue;
+    const [first, second] = group;
+    if (first.choice!.nested || second.choice!.nested ||
+        first.choice!.branchId === second.choice!.branchId) continue;
+    const a = first.predicate, b = second.predicate;
+    if (!a || !b) continue;
+    const guard = b.kind === "not" && equalStructuredValues(b.condition, a) ? a
+      : a.kind === "not" && equalStructuredValues(a.condition, b) ? b : undefined;
+    if (!guard) continue;
+    const start = options.from ?? options.orderedAt;
+    const at = start instanceof Date ? start.toISOString() : String(start ?? "");
+    if (evaluate(guard, at) !== undefined) (decided ??= new Set()).add(id);
+  }
+  return decided;
+}
+
 /** Resolve outer groups before considering choices in their selected branches.
  * Returned members retain identity; the course owner removes resolved markers.
  */
@@ -6827,8 +6863,10 @@ function selectedAlternativeMembers<T extends CanonicalAdministration>(
   // Index each reachable membership, stopping at the first inactive parent.
   const groups = new Map<string, Set<string>>();
   const active: T[] = [];
+  const decided = guardDecidedChoices(members, options);
   for (const member of members) {
     let choice = executionChoice(member);
+    if (choice && decided?.has(choice.groupId)) choice = undefined;
     while (choice) {
       let branches = groups.get(choice.groupId);
       if (!branches) groups.set(choice.groupId, branches = new Set());
