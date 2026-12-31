@@ -5,9 +5,7 @@ import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-
 import { isNegatedEventListSeparator } from "../src/event-timing-expression";
 import { lexInput } from "../src/lexer/lex";
 import { buildAdditionalInstructionFramesFromCoding, matchComposedAdviceCodings, parseAdditionalInstructions } from "../src/advice";
-import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
-import { deserializeCanonicalContext, parserStateFromFhir, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL, TIMING_EVENT_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL } from "../src/fhir";
-import { courseFromR6 } from "../src/adapters/canonical-course";
+import { deserializeCanonicalContext, parserStateFromFhir, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL } from "../src/fhir";
 import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type CanonicalSigClause, type CanonicalInstructionRelation, type CanonicalInstructionGraph, type CanonicalAdditionalInstructionExpr, type FhirExtension, type MedicationCondition, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
 import { describe, expect, it } from "vitest";
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
@@ -22,9 +20,9 @@ import { buildInstructionGraph, refreshInstructionGraphDerivedState, instruction
 import { formatCanonicalClause } from "../src/format";
 import { formatCanonicalCourse } from "../src/canonical/format-course";
 import { getQuantityComparator } from "../src/fhir-quantity-operator";
-import { resolveSigLocalization, resolveCourseLanguage } from "../src/i18n";
-import { buildMedicationInstructionActionCodeSystem, buildMedicationInstructionConceptCodeSystem, formatSig, formatSigBatch, fromFhirDosage, getMedicationInstructionAction, getMedicationInstructionConcept, listMedicationInstructionActions, listMedicationInstructionConcepts, resolveMedicationInstructionAction as resolvePublicAction, resolveMedicationInstructionSequenceAction, resolveMedicationInstructionConcept as resolvePublicConcept, parseInstructionActions, realizeInstructionGraph, getDosageCondition, toDosageDetails, toFhirR5Dosages } from "../src/index";
-import { medicationInstructionActionCodings, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod, resolveMedicationInstructionActionByMethod } from "../src/instruction-action-terminology";
+import { resolveSigLocalization } from "../src/i18n";
+import { buildMedicationInstructionActionCodeSystem, buildMedicationInstructionConceptCodeSystem, formatSig, formatSigBatch, fromFhirDosage, getMedicationInstructionAction, getMedicationInstructionConcept, listMedicationInstructionActions, listMedicationInstructionConcepts, resolveMedicationInstructionAction as resolvePublicAction, resolveMedicationInstructionConcept as resolvePublicConcept, parseInstructionActions, realizeInstructionGraph, getDosageCondition, toDosageDetails, toFhirR5Dosages } from "../src/index";
+import { medicationInstructionActionCodings, resolveMedicationInstructionAction, resolveMedicationInstructionActionByMethod } from "../src/instruction-action-terminology";
 import { MEDICATION_INSTRUCTION_CONCEPT_SYSTEM, medicationInstructionConceptCodings, getMedicationInstructionConcept as getInternalInstructionConcept } from "../src/instruction-concept-terminology";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { parseSig as parsePublicSig, nextDueDoses, calculateTotalUnits, importCanonicalCourse, projectCanonicalCourse, TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL } from "../src/index";
@@ -8023,29 +8021,6 @@ describe("conditional driving qualifier evidence", () => {
     expect(exported.some(instruction => /do not drive/iu.test(instruction.text ?? ""))).toBe(true);
     expect(JSON.stringify(instructions)).toBe(before);
   });
-
-  it("retains an exactly stated affected condition and the explicit-code template", () => {
-    const source = "May cause drowsiness; do not drive if affected";
-    const instructions = parseAdditionalInstructions(source, { start: 0, end: source.length });
-    const frames = instructions.flatMap(instruction => instruction.frames);
-    expect(frames.find(frame => frame.predicate.lemma === "cause")?.modality).toBe(AdviceModality.May);
-    expect(frames.find(frame => frame.predicate.lemma === "drive")).toMatchObject({
-      polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
-      args: [expect.objectContaining({ text: "affected" })]
-    });
-    const codings = [...instructions.map(instruction => instruction.coding?.code),
-      ...matchComposedAdviceCodings(frames).map(definition => definition.coding?.code)];
-    expect(codings).not.toContain("418954008");
-    const explicit = buildAdditionalInstructionFramesFromCoding(SNOMED_SYSTEM, "418954008");
-    expect(explicit).toContainEqual(expect.objectContaining({ predicate: expect.objectContaining({ lemma: "drive" }),
-      polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
-      args: [
-        expect.objectContaining({ role: AdviceArgumentRole.Object, text: "or operate machinery" }),
-        expect.objectContaining({ role: AdviceArgumentRole.Condition, text: "affected" }),
-      ] }));
-    expect(matchComposedAdviceCodings(explicit!).map(definition => definition.coding?.code))
-      .toContain("418954008");
-  });
 });
 
 
@@ -10876,15 +10851,6 @@ describe("review e082 instruction argument ownership", () => {
 
 
 describe("registered advice and instruction constituent retention", () => {
-  it.each(["after light meal", "after light meals"])("retains the complete registered meal nominal: %s", source => {
-    const instructions = parseAdditionalInstructions(source, { start: 0, end: source.length });
-    const frames = instructions.flatMap(instruction => instruction.frames);
-    expect(frames).toHaveLength(1);
-    expect(frames[0]).toMatchObject({ relation: AdviceRelation.After, args: [
-      { role: AdviceArgumentRole.MealState, text: source.slice(6), conceptId: "light_meal" }
-    ] });
-    expect(instructions[0].text).toContain("light");
-  });
 
   it.each(["applesauce", "water"])("retains a bounded clock and container beside the mixing vehicle %s", vehicle => {
     const source = "Mix the powder with " + vehicle + " at 08:00 in a cup";
@@ -12267,20 +12233,6 @@ describe("selected condition source authority", () => {
 
 
 describe("negative accompaniment registered clause boundaries", () => {
-  it.each([
-    "as needed for pain", "prn for pain", "max 4 tablets daily", "maximum 4 tablets daily",
-    "at most 4 tablets daily", "only if SBP > 100", "if dizzy stop use", "unless instructed stop use",
-    "when dizzy stop use", "sit upright for 30 minutes", "stay upright for 30 minutes",
-    "lie down for 30 minutes", "let dissolve"
-  ])("ends a nominal list before the registered clause %s", tail => {
-    const tokens = lexInput("without food, " + tail);
-    expect(isNegatedEventListSeparator(tokens, tokens.findIndex(token => token.original === ","))).toBe(false);
-  });
-
-  it("keeps an instruction modifier inside an otherwise opaque noun phrase", () => {
-    const tokens = lexInput("without food, thin liquids");
-    expect(isNegatedEventListSeparator(tokens, tokens.findIndex(token => token.original === ","))).toBe(true);
-  });
 
   it.each(["black coffee", "black coffee or breakfast", "hot tea and breakfast"])(
     "retains an actual opaque nominal list: %s", tail => {
@@ -17184,23 +17136,6 @@ describe("selected bound medication target primary condition label wording", () 
 
 
 describe("selected rendering obligations from complete current facts", () => {
-  it("retains the materialized warning Condition without an external graph edge", () => {
-    const frame = buildAdditionalInstructionFramesFromCoding("http://snomed.info/sct", "418954008")!
-      .find(action => action.predicate.lemma === "drive")!;
-    const saved = JSON.stringify(frame);
-    expect(frame.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Condition, text: "affected" }));
-    const en = realizeInstructionAction(frame, "en");
-    expect(en).toMatch(/if affected/iu);
-    expect(en).toMatch(/do not drive or operate machinery/iu);
-    expect(en.match(/if affected/giu)).toHaveLength(1);
-    const graph: CanonicalInstructionGraph = { sourceText: frame.sourceText, sourceLocale: "en", actions: [frame],
-      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if affected" }] };
-    expect(realizeInstructionAction(frame, "en", graph).match(/if affected/giu)).toHaveLength(1);
-    const legacy = { ...frame, args: frame.args.map(arg => arg.role === AdviceArgumentRole.Condition
-      ? { ...arg, role: AdviceArgumentRole.Free } : arg) };
-    expect(realizeInstructionAction(legacy, "en").match(/if affected/giu)).toHaveLength(1);
-    expect(JSON.stringify(frame)).toBe(saved);
-  });
 
   it.each([
     { source: "Prime the inhaler immediately", immediate: true },

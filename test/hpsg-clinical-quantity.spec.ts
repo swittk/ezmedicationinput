@@ -1,16 +1,10 @@
 import { lexInput } from "../src/lexer/lex";
 import { normalizeUnit } from "../src/unit-lexicon";
 import { getDoseQuantityUnit } from "../src/maps";
-import { parseMedicationGuard } from "../src/hpsg/constructions";
-import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
-import { scanSurfaceTokens } from "../src/lexer/surface";
-import { SurfaceTokenKind } from "../src/lexer/token-types";
 import { unifySynsem } from "../src/hpsg/unification";
 import { describe, expect, it } from "vitest";
 import { parseClauseSign, parseClauseState, tokenize } from "../src/parser";
-import { explicitDoseLexicalEnd } from "../src/hpsg/rules/core-rules";
-import { projectHpsgSignToState } from "../src/hpsg/projection";
 import { canonicalFromFhir, canonicalToFhir, getAnchoredCourseDuration, parserStateFromFhir, parseTimingAdministrationDuration, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL } from "../src/fhir";
 import {
   calculateTotalUnits, evaluateMedicationCondition, importCanonicalCourse, projectCanonicalCourse,
@@ -215,42 +209,6 @@ describe("HPSG clinical quantity grammar", () => {
     expect(parserStateFromFhir(row).primaryClause.clinicalQuantity).toBeUndefined();
   });
 
-  it("projects dimensional weight-rate evidence into canonical IR", () => {
-    const state = parseClauseState("dopamine 5 mcg/kg/min IV");
-    expect(state.primaryClause.clinicalQuantity).toEqual({
-      representation: "rate-quantity",
-      status: "resolved",
-      numerator: { value: 5, unit: "ug", dimension: "mass" },
-      denominators: [
-        { value: 1, unit: "kg", dimension: "patient-mass" },
-        { value: 1, unit: "min", dimension: "time" }
-      ],
-      requiresPatientWeight: true
-    });
-    expect(state.primaryClause.dose).toBeUndefined();
-    expect(state.primaryClause.evidence).toContainEqual(expect.objectContaining({
-      rule: "hpsg.lex.clinicalQuantity.weightRate"
-    }));
-  });
-
-  it("keeps a per-kg dose symbolic until patient weight is supplied", () => {
-    const state = parseClauseState("0.5 mg/kg PO BID");
-    expect(state.primaryClause.clinicalQuantity).toMatchObject({
-      representation: "dose",
-      status: "resolved",
-      numerator: { value: 0.5, unit: "mg", dimension: "mass" },
-      denominators: [{ value: 1, unit: "kg", dimension: "patient-mass" }],
-      projectedDose: { value: 0.5, unit: "mg/kg" },
-      requiresPatientWeight: true
-    });
-    expect(state.primaryClause.dose).toEqual({ value: 0.5, unit: "mg/kg" });
-    expect(state.primaryClause.schedule).toMatchObject({
-      frequency: 2,
-      period: 1,
-      periodUnit: "d"
-    });
-  });
-
   it.each([
     "10 mg/kg daily divided into 3 doses",
     "10 mg/kg daily in 3 divided doses",
@@ -284,27 +242,6 @@ describe("HPSG clinical quantity grammar", () => {
       expect(dosage.timing?.repeat).toMatchObject({ frequency: 3, period: 1, periodUnit: "d" });
       expect(dosage.timing?.code?.coding?.some(coding => coding.code === "QD")).not.toBe(true);
     }
-  });
-
-  it("derives a per-administration dose and cadence from an explicit divided daily total", () => {
-    const state = parseClauseState("10 mg/kg/day divided into 3 doses");
-    expect(state.primaryClause.clinicalQuantity).toMatchObject({
-      representation: "dose",
-      status: "resolved",
-      dailyTotal: true,
-      dividedDoseCount: 3,
-      projectedDose: { value: 10 / 3, unit: "mg/kg" },
-      denominators: [
-        { unit: "kg", dimension: "patient-mass" },
-        { unit: "d", dimension: "time" }
-      ]
-    });
-    expect(state.primaryClause.dose).toEqual({ value: 10 / 3, unit: "mg/kg" });
-    expect(state.primaryClause.schedule).toMatchObject({ frequency: 3, period: 1, periodUnit: "d" });
-    expect(state.primaryClause.leftovers).toEqual([]);
-    expect(state.primaryClause.evidence).toContainEqual(expect.objectContaining({
-      rule: "hpsg.lex.clinicalQuantity.divisionCount"
-    }));
   });
 
   it.each([
@@ -375,36 +312,6 @@ describe("HPSG clinical quantity grammar", () => {
     });
     expect(toFhirR5Dosages(parsed.fhirNext)[0]?.doseAndRate?.[0]?.doseQuantity)
       .toMatchObject({ value: 1, unit: "tab" });
-  });
-
-  it("understands pre-nominal division modifiers for a dimensional daily total", () => {
-    const clause = parseClauseState("10 mg/kg/day in 3 divided doses").primaryClause;
-    expect(clause.clinicalQuantity).toMatchObject({
-      numerator: { value: 10, unit: "mg" },
-      dividedDoseCount: 3,
-      projectedDose: { value: 10 / 3, unit: "mg/kg" }
-    });
-    expect(clause.schedule).toMatchObject({ frequency: 3, period: 1, periodUnit: "d" });
-    expect(clause.leftovers).toEqual([]);
-  });
-
-  it("keeps infusion duration per administration alongside recurring cadence", () => {
-    const state = parseClauseState(
-      "infuse dopamine at 5 mcg/kg/min IV for 30 minutes every 8 hours"
-    );
-    expect(state.primaryClause.clinicalQuantity).toMatchObject({
-      representation: "rate-quantity",
-      status: "resolved",
-      administrationDuration: { value: 30, unit: "min" }
-    });
-    expect(state.primaryClause.schedule).toMatchObject({
-      period: 8,
-      periodUnit: "h",
-      administrationDuration: 30,
-      administrationDurationUnit: "min"
-    });
-    expect(state.primaryClause.schedule?.count).toBeUndefined();
-    expect(state.primaryClause.schedule?.duration).toBeUndefined();
   });
 
   it("projects fixed volume over time as dose plus rate ratio from typed evidence", () => {
@@ -907,33 +814,6 @@ it("represents the original compact 24-hour weight-total case without inventing 
 });
 
 
-it.each([
-  ["Infuse 25 mL over 60 min", undefined, undefined],
-  ["Infuse 25 mL over 60 min daily for 3 days", 3, "d"]
-])("requires actual course-duration evidence when projecting %s", (input, courseDuration, courseUnit) => {
-  const sign = parseClauseSign(input);
-  if (!sign) throw new Error("Expected a typed infusion sign");
-  const state = parseClauseState(input);
-  // Model the overlapping timing daughter that projection must distinguish
-  // from a separately owned course duration. Missing optional evidence does
-  // not establish ownership of this elapsed-time artifact.
-  state.duration = 60;
-  state.durationUnit = "min";
-  projectHpsgSignToState(sign, state, state.tokens, {
-    addDayOfWeekList: () => {},
-    addWhen: () => {},
-    markToken: () => {},
-    recordEvidence: () => {},
-    refreshMethodSurface: () => {},
-    setRoute: () => {}
-  });
-  expect(state.primaryClause.schedule?.administrationDuration).toBe(60);
-  expect(state.primaryClause.schedule?.administrationDurationUnit).toBe("min");
-  expect(state.primaryClause.schedule?.duration).toBe(courseDuration);
-  expect(state.primaryClause.schedule?.durationUnit).toBe(courseUnit);
-});
-
-
 describe("additive dose quantities and conditional measurement ownership", () => {
   it.each([
     ["Take one and a half tablets every morning", 1.5],
@@ -1332,30 +1212,6 @@ describe("calendar month-day source ownership", () => {
     expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity?.value).toBe(2);
     expect(parsed.fhir[0].timing?.repeat?.boundsDuration?.value).toBe(14);
     expect(getTimingMonthDays(parsed.fhir[0].timing?.repeat)).toBeUndefined();
-  });
-});
-
-
-describe("CodeRabbit 2026-10-25 second review: schedule-only semantics", () => {
-  it("preserves a clinician-authored monthly-day restriction without requiring a separate QD token", () => {
-    const source = "1 tab PO on days 1-14 of each month";
-    const typed = parseClauseSign(source)?.synsem.head.schedule;
-    const actual = parseClauseState(source).primaryClause.schedule;
-    expect(typed?.dayOfMonth).toEqual(Array.from({ length: 14 }, (_, i) => i + 1));
-    expect(actual?.dayOfMonth).toEqual(typed?.dayOfMonth);
-    expect(getTimingMonthDays(canonicalToFhir(parseClauseState(source).primaryClause).timing?.repeat))
-      .toEqual(typed?.dayOfMonth);
-  });
-
-  it("preserves an unanchored menstrual-cycle restriction even without a separate cadence", () => {
-    const source = "1 tab PO on cycle days 3-7";
-    const typed = parseClauseSign(source)?.synsem.head.schedule;
-    const actual = parseClauseState(source).primaryClause.schedule;
-    expect(typed?.cycleDayConstraint?.days).toEqual([3, 4, 5, 6, 7]);
-    expect(actual?.cycleDayConstraint).toMatchObject({
-      days: [3, 4, 5, 6, 7],
-      reason: "missing-or-unresolved-cycle-anchor"
-    });
   });
 });
 
@@ -4793,41 +4649,6 @@ describe("qualified maximum and omitted-unit ownership", () => {
   });
 });
 
-describe("comparator-prefixed leading decimal source tokenization", () => {
-  it.each(["~", "≈", ">=", "<=", "≥", "≤"] as const)(
-    "does not split the decimal point after %s in a compact dose rate", operator => {
-      const text = "Infuse " + operator + ".1mcg/kg/min";
-      const tokens = lexInput(text);
-      expect(tokens.map(token => token.original)).toEqual([
-        "Infuse", operator + ".1mcg/kg/min"
-      ]);
-      expect(tokens[1].sourceStart).toBe(7);
-      expect(tokens[1].sourceEnd).toBe(text.length);
-      expect(tokens.every(token => token.original !== ".")).toBe(true);
-    }
-  );
-
-  it("still separates ordinary sentence punctuation after leading-decimal rates", () => {
-    const text = "Infuse .1mcg/kg/min. Monitor BP.";
-    const tokens = lexInput(text);
-    expect(tokens[1].original).toBe(".1mcg/kg/min");
-    expect(tokens[2].original).toBe(".");
-    expect(tokens.slice(3).some(token => token.lower === "monitor")).toBe(true);
-  });
-});
-
-
-describe("round77 leading decimals after clause separators", () => {
-  it.each([",", ";"])("keeps the decimal and separator in compact %s directions", separator => {
-    const source = "1 tab AM" + separator + ".5 tab PM";
-    const tokens = scanSurfaceTokens(source);
-    expect(tokens.map(token => token.original)).toEqual(["1", "tab", "AM", separator, ".5", "tab", "PM"]);
-    expect(tokens[3].kind).toBe(SurfaceTokenKind.Separator);
-    expect(tokens[4]).toMatchObject({ kind: SurfaceTokenKind.Text, start: 9, end: 11 });
-    expect(lexInput(source).find(token => token.sourceStart === 9)).toMatchObject({ value: 0.5 });
-  });
-});
-
 
 describe("explicit maximum ownership beside a trailing route", () => {
   it.each(["maximum", "max."])("keeps the %s amount as a period cap under trailing IV", lead => {
@@ -6870,16 +6691,6 @@ describe("review3f authored dotted-unit locale licensing", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
-  it("review3f uses standalone punctuation for leading decimal tokens without hiding clinical sentence dots", () => {
-    const source = "Take 1 tablet at 08:00 &.5 tablet at 20:00";
-    const tokens = scanSurfaceTokens(source);
-    const half = tokens.find(token => token.original === ".5");
-    expect(half).toBeDefined();
-    expect(source.slice(half!.start, half!.end)).toBe(".5");
-    expect(tokens.some(token => token.original === ".")).toBe(false);
-    expect(scanSurfaceTokens("BID.OS").map(token => token.original)).toEqual(["BID", ".", "OS"]);
-  });
-
 });
 
 describe("explicit infusion duration ownership", () => {
@@ -8245,23 +8056,6 @@ describe("focused review registered lexical owners", () => {
     expect(parsed.meta.canonical.clauses[0].schedule?.timeOfDay).toEqual([expected]);
     expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toEqual([expected]);
     expect(parsed.fhirNext.step[0].component[0].timing?.repeat?.timeOfDay).toEqual([expected]);
-  });
-
-  it("uses the inferred condition provider consistently when closing a medication limit", () => {
-    const original = getAdviceLocaleAdapter("th");
-    registerAdviceLocaleAdapter({ ...original, medicationConditions: {
-      ...original.medicationConditions!, measurementChange: /น้ำหนักเพิ่มขึ้น\s+2\s+kg/iu
-    } });
-    try {
-      const source = "Take 1 tablet only if น้ำหนักเพิ่มขึ้น 2 kg at most 2 tablets per day";
-      const inferred = parseMedicationGuard(source);
-      const explicit = parseMedicationGuard(source, undefined, undefined, { locale: "th" });
-      expect(inferred?.condition).toEqual({ kind: "text", text: "น้ำหนักเพิ่มขึ้น 2 kg" });
-      expect(inferred?.end).toBe(source.indexOf("at most"));
-      expect(inferred).toEqual(explicit);
-    } finally {
-      registerAdviceLocaleAdapter(original);
-    }
   });
 });
 

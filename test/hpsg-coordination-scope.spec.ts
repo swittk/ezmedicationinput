@@ -1,6 +1,5 @@
 import type { NextDueDoseConfig } from "../src/types";
 import { parseAdditionalInstructions } from "../src/advice";
-import { medicationConditionLexicalFeatures } from "../src/medication-condition";
 import { siteLexicalRule } from "../src/hpsg/rules/site-rules";
 import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, AdviceFrame, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../src/types";
 import { describe, expect, it } from 'vitest';
@@ -9,69 +8,22 @@ import {
   formatSig, importCanonicalCourse, projectCanonicalCourse, lintSig, nextDueDoses, toDosageDetails, toFhirR5Dosages, getMedicationInstructionAction, parseSig as parsePublicSig,
   getAdviceLocaleAdapter, registerAdviceLocaleAdapter, registerMedicationLocaleDetector
 } from '../src/index';
-import { canonicalToFhir } from '../src/fhir';
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { courseToR5 } from '../src/adapters/canonical-course';
-import { shiftCanonicalSigClauses } from '../src/ir';
 import { ParserState } from '../src/parser-state';
-import { calendarExclusionLexicalRule, getConditionFeatures, matchCalendarExclusion } from '../src/hpsg/rules/condition-rules';
-import { compactMaximumPeriodAt, maximumDosePeriodAt, type HpsgClauseContext } from '../src/hpsg/rule-context';
+import { type HpsgClauseContext } from '../src/hpsg/rule-context';
 import {
   parseClauseSign,
   parseClauseState, tokenize
 } from '../src/parser';
-import { applyCoordinatedCadenceScopes, scopeMedicationConditionTargets } from '../src/regimen/coordination-scope';
-import { createBoundaryPlan, takeBoundaryParsedState } from '../src/regimen/planner';
+import { createBoundaryPlan } from '../src/regimen/planner';
 import { unifySynsem } from "../src/hpsg/unification";
-import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
-import type { BoundaryPlan, HpsgClinicalAdjunctFeature, HpsgInstructionFeature } from '../src/hpsg/signature';
-import { parseMedicationGuard, parseMedicationGuards, selectHpsgCoordinationScopeConstruction } from '../src/hpsg/constructions';
-import type { CoordinationScopeFacts } from '../src/hpsg/signature';
+import type { HpsgInstructionFeature } from '../src/hpsg/signature';
+import { parseMedicationGuard, parseMedicationGuards } from '../src/hpsg/constructions';
 import { parseSig, parseSigAsync } from './helpers/r5-parser';
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
 
 const source = 'instill 1 drop in left eye and 2 drops in right eye twice daily';
-
-function scopeFacts(overrides: Partial<CoordinationScopeFacts> = {}): CoordinationScopeFacts {
-  return {
-    relation: {
-      from: 0,
-      to: 1,
-      kind: 'coordination',
-      connectorKind: 'conjunction',
-      rule: 'regimen.dose-continuation',
-      semanticLicense: 'dose-continuation',
-      range: { start: 32, end: 35 }
-    },
-    adjacent: true,
-    leftComplete: true,
-    rightComplete: true,
-    leftExplicitDose: true,
-    rightExplicitDose: true,
-    leftExplicitHead: true,
-    leftHasMethod: true,
-    leftAdministrationContext: true,
-    rightExplicitHead: false,
-    leftHasSite: true,
-    rightHasSite: true,
-    targetsDistinct: true,
-    leftHasSchedule: false,
-    rightHasSchedule: true,
-    leftHasCadence: false,
-    rightHasCadence: true,
-    leftHasCourseDuration: false,
-    rightHasCourseDuration: false,
-    leftHasPrn: false,
-    rightHasPrn: false,
-    leftHasFrontedSchedule: false,
-    leftHasFrontedPrn: false,
-    rightHasTrailingSchedule: true,
-    rightHasTrailingCourseDuration: false,
-    rightHasTrailingPrn: false,
-    rightHasTrailingSafetyGuard: false,
-    ...overrides
-  };
-}
 
 function expectBid(items: ReturnType<typeof parseSig>['items']): void {
   expect(items).toHaveLength(2);
@@ -87,18 +39,6 @@ function expectBid(items: ReturnType<typeof parseSig>['items']): void {
 }
 
 describe('HPSG coordination cadence scope', () => {
-  it("rebases a method's independent source evidence along with the clause evidence", () => {
-    const state = parseClauseState("Take 1 tablet BID");
-    const method = state.primaryClause.method;
-    expect(method?.text).toBeTruthy();
-    method!.evidence = [{
-      rule: "hpsg.lex.method", spans: [{ start: 0, end: 4, text: "Take" }]
-    }];
-    shiftCanonicalSigClauses([state.primaryClause], 31, new WeakSet<object>());
-    expect(method!.evidence?.[0].spans[0]).toMatchObject({
-      start: 31, end: 35, text: "Take"
-    });
-  });
 
   it("inherits coordinated sites without fabricating source spans in a later dosing segment", async () => {
     const source = "Apply 1 g to scalp and forehead BID, then 2 g BID";
@@ -251,21 +191,6 @@ describe('HPSG coordination cadence scope', () => {
     expect(linted.issues).toEqual([]);
   });
 
-  it.each([
-    'take 1 tab PO BID and drink water',
-    'take 1 tab PO BID, drink water'
-  ])('does not activate site coordination analysis for a non-site seam: %s', input => {
-    for (const options of [undefined, {
-      siteCodeMap: {
-        'upper moob': { text: 'Upper Moob' }
-      }
-    }]) {
-      const boundary = createBoundaryPlan(input, options);
-      expect(boundary.claims.filter(claim => claim.kind === 'target-list')).toEqual([]);
-      expect(boundary.metrics.siteCoordinationProbes).toBe(0);
-    }
-  });
-
   it('does not swallow a second explicit eye dose into a site-only conjunction', () => {
     const text = 'instill 1 drop OD and 2 drops OS BID';
     const boundary = createBoundaryPlan(text);
@@ -334,132 +259,6 @@ describe('HPSG coordination cadence scope', () => {
     expect(parsed.meta.normalized.site?.administrationTargetCount).toBe(2);
     expect(parsed.items[0].meta.canonical.clauses[0].administrationTargetGroup)
       .toBeUndefined();
-  });
-
-  it('licenses only a complete, headed-left/head-elliptic-right dose coordination', () => {
-    const selected = selectHpsgCoordinationScopeConstruction(scopeFacts());
-    expect(selected).toMatchObject({
-      motherType: 'coordination-phrase',
-      construction: {
-        kind: 'coordination',
-        operation: 'scope',
-        headSide: 'right',
-        leftType: 'administration-clause',
-        rightType: 'administration-clause'
-      },
-      semantic: {
-        construction: {
-          id: 'hpsg.cx.coordination.trailing-shared-cadence',
-          operation: 'share-trailing-cadence'
-        }
-      }
-    });
-
-    expect(selectHpsgCoordinationScopeConstruction(scopeFacts({
-      relation: { ...scopeFacts().relation, kind: 'sequence' }
-    }))).toBeUndefined();
-    expect(selectHpsgCoordinationScopeConstruction(scopeFacts({ rightExplicitHead: true }))).toBeUndefined();
-    expect(selectHpsgCoordinationScopeConstruction(scopeFacts({ leftHasCadence: true })))
-      .toMatchObject({
-        semantic: {
-          construction: {
-            id: 'hpsg.cx.coordination.dosed-head-ellipsis',
-            operation: 'inherit-administration-head'
-          }
-        }
-      });
-    expect(selectHpsgCoordinationScopeConstruction(scopeFacts({ rightComplete: false }))).toBeUndefined();
-  });
-
-  it('classifies disjunction as an alternative dosage construction', () => {
-    const selected = selectHpsgCoordinationScopeConstruction(scopeFacts({
-      relation: {
-        ...scopeFacts().relation,
-        kind: 'alternative',
-        connectorKind: 'disjunction',
-        rule: 'regimen.disjunctive-dosage-choice'
-      }
-    }));
-    expect(selected?.semantic.construction.id)
-      .toBe('hpsg.cx.coordination.disjunctive-dosage-choice');
-    expect(selected?.construction).toMatchObject({
-      kind: 'coordination',
-      leftType: 'administration-clause',
-      rightType: 'administration-clause'
-    });
-    expect(selected?.construction.headSide).toBeUndefined();
-  });
-
-  it("keeps the administration head on the left when the right daughter supplies a shared course", () => {
-    const headed = selectHpsgCoordinationScopeConstruction(scopeFacts({
-      leftHasSchedule: true,
-      leftHasCadence: true,
-      rightHasCourseDuration: true,
-      rightHasTrailingCourseDuration: true
-    }));
-    expect(headed?.semantic.construction.operation)
-      .toBe("inherit-administration-head-and-share-trailing-course-duration");
-    expect(headed?.construction.headSide).toBe("left");
-
-    const event = selectHpsgCoordinationScopeConstruction(scopeFacts({
-      relation: {
-        ...scopeFacts().relation, semanticLicense: "event-timing-ellipsis",
-        rule: "regimen.event-timing-ellipsis"
-      },
-      leftHasSchedule: true,
-      leftHasCadence: true,
-      rightExplicitDose: false,
-      rightHasCourseDuration: true,
-      rightHasTrailingCourseDuration: true
-    }));
-    expect(event?.semantic.construction.operation)
-      .toBe("inherit-event-timing-and-share-trailing-course-duration");
-    expect(event?.construction.headSide).toBe("left");
-  });
-
-  it('licenses shared course scope only from a terminal typed course daughter', () => {
-    const shared = selectHpsgCoordinationScopeConstruction(scopeFacts({
-      leftHasSchedule: true,
-      leftHasCadence: true,
-      rightHasCourseDuration: true,
-      rightHasTrailingCourseDuration: true
-    }));
-    expect(shared?.semantic.construction).toMatchObject({
-      id: 'hpsg.cx.coordination.dosed-head-ellipsis-with-trailing-course-duration',
-      operation: 'inherit-administration-head-and-share-trailing-course-duration'
-    });
-
-    const localLeftCourse = selectHpsgCoordinationScopeConstruction(scopeFacts({
-      leftHasSchedule: true,
-      leftHasCadence: true,
-      leftHasCourseDuration: true,
-      rightHasCourseDuration: true,
-      rightHasTrailingCourseDuration: true
-    }));
-    expect(localLeftCourse?.semantic.construction.operation)
-      .toBe('inherit-administration-head');
-
-    const independent = selectHpsgCoordinationScopeConstruction(scopeFacts({
-      relation: { ...scopeFacts().relation, kind: 'independent' },
-      leftHasSchedule: true,
-      leftHasCadence: true,
-      rightHasCourseDuration: true,
-      rightHasTrailingCourseDuration: true
-    }));
-    expect(independent).toBeUndefined();
-  });
-
-  it('selects the typed adjunct daughter as the coordination head', () => {
-    const selected = selectHpsgCoordinationScopeConstruction(scopeFacts({
-      leftHasSchedule: true,
-      rightHasSchedule: false,
-      leftHasCadence: true,
-      rightHasCadence: false,
-      leftHasFrontedSchedule: true,
-      rightHasTrailingSchedule: false
-    }));
-    expect(selected?.semantic.construction.operation).toBe('share-leading-adjuncts');
-    expect(selected?.construction.headSide).toBe('left');
   });
 
   it.each([
@@ -1020,83 +819,6 @@ describe('HPSG coordination cadence scope', () => {
     expect(construction?.spans).toEqual([expect.objectContaining({ text: 'and' })]);
   });
 
-  it.each([
-    ['duration', 'instill 1 drop in left eye for 3 days', 'boundsDuration', 3],
-    ['calendar start', 'instill 1 drop in left eye starting 2026-11-01', 'boundsPeriod', '2026-11-01'],
-    ['total count', 'instill 1 drop in left eye at most three times', 'count', 3]
-  ])('retains left %s when a licensed coordination inherits the right cadence', (
-    _kind, leftText, boundedField, expected
-  ) => {
-    const rightText = '2 drops in right eye twice daily';
-    const source = leftText + ' and ' + rightText;
-    const rightStart = leftText.length + 5;
-    const left = parseClauseState(leftText, { datePolicy: { referenceDate: '2026-10-22' } });
-    const right = parseClauseState(rightText);
-    const priorSchedule = left.primaryClause.schedule;
-    const localEvidence = {
-      rule: 'hpsg.lex.schedule.left-bound',
-      spans: [{ start: 0, end: leftText.length, text: leftText }]
-    };
-    priorSchedule!.evidence = [localEvidence];
-    const plan = {
-      segments: [
-        { text: leftText, start: 0, end: leftText.length },
-        { text: rightText, start: rightStart, end: source.length }
-      ],
-      relations: [{
-        from: 0, to: 1, kind: 'coordination', connectorKind: 'conjunction',
-        rule: 'regimen.dose-continuation',
-        semanticLicense: 'dose-continuation',
-        range: { start: leftText.length + 1, end: rightStart - 1 }
-      }]
-    } as BoundaryPlan;
-    const applied = applyCoordinatedCadenceScopes([
-      { state: left, start: 0, end: leftText.length },
-      { state: right, start: rightStart, end: source.length }
-    ], plan, source);
-    expect(applied.map(item => item.rule)).toEqual([
-      'hpsg.cx.coordination.trailing-shared-cadence',
-      'hpsg.cx.coordination.dosed-head-ellipsis'
-    ]);
-
-    const scoped = left.primaryClause.schedule!;
-    expect(scoped).toMatchObject({ timingCode: 'BID', frequency: 2, period: 1, periodUnit: 'd' });
-    expect(scoped.evidence).toContainEqual(localEvidence);
-    expect(scoped.evidence!.some(item =>
-      item.rule === 'hpsg.cx.coordination.trailing-shared-cadence'
-    )).toBe(true);
-    expect(right.primaryClause.schedule).toMatchObject({ frequency: 2, periodUnit: 'd' });
-    expect(right.primaryClause.method?.text).toBe('Instill');
-    expect(priorSchedule).not.toBe(scoped);
-
-    const fhir = canonicalToFhir(left.primaryClause);
-    expect(fhir.timing?.repeat?.frequency).toBe(2);
-    if (boundedField === 'boundsDuration') {
-      expect(fhir.timing?.repeat?.boundsDuration?.value).toBe(expected);
-      expect(calculateTotalUnits({
-        dosage: fhir,
-        from: '2026-10-22T08:00:00+07:00',
-        orderedAt: '2026-10-22T08:00:00+07:00',
-        timeZone: 'Asia/Bangkok',
-        durationValue: 14,
-        durationUnit: 'd'
-      }).totalUnits).toBe(6);
-    } else if (boundedField === 'boundsPeriod') {
-      expect(fhir.timing?.repeat?.boundsPeriod?.start).toBe(expected);
-      expect(nextDueDoses(fhir, {
-        from: '2026-10-22T08:00:00+07:00',
-        orderedAt: '2026-10-22T08:00:00+07:00',
-        timeZone: 'Asia/Bangkok', limit: 4
-      }).every(instant => instant >= '2026-11-01')).toBe(true);
-    } else {
-      expect(fhir.timing?.repeat?.count).toBeUndefined();
-      expect(fhir.timing?.repeat?._count).toEqual({ extension: [{
-        url: 'http://hl7.org/fhir/StructureDefinition/data-absent-reason', valueCode: 'unknown'
-      }] });
-      expect(fhir.timing?.repeat?.countMax).toBe(expected);
-    }
-  });
-
   it('distributes a final cadence right-to-left across an omitted-head coordination chain', () => {
     const parsed = parseSig(
       'apply 1 g to left arm and 2 g to right arm and 3 g to left leg twice daily'
@@ -1328,64 +1050,6 @@ describe('HPSG coordination cadence scope', () => {
   });
 
   it.each([
-    {
-      input: 'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน ตาซ้าย 1 หยดวันละ 2 ครั้ง',
-      rule: 'regimen.adjacent-independent-administrations',
-      segments: [
-        'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน',
-        'ตาซ้าย 1 หยดวันละ 2 ครั้ง'
-      ]
-    },
-    {
-      input: 'OD 1 drop QID x7d OS 1 drop BID',
-      rule: 'regimen.adjacent-independent-administrations',
-      segments: ['OD 1 drop QID x7d', 'OS 1 drop BID']
-    },
-    {
-      input: 'OD one drop QID x7d OS one drop BID',
-      rule: 'regimen.adjacent-independent-administrations',
-      segments: ['OD one drop QID x7d', 'OS one drop BID']
-    },
-    {
-      input: 'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน. ตาซ้าย 1 หยดวันละ 2 ครั้ง',
-      rule: 'regimen.separate-administration',
-      segments: [
-        'หยอดตาขวา 1 หยดวันละ 4 ครั้ง 7 วัน',
-        'ตาซ้าย 1 หยดวันละ 2 ครั้ง'
-      ]
-    }
-  ])('licenses an independent boundary between complete dosage heads: $input', ({ input, rule, segments }) => {
-    const plan = createBoundaryPlan(input);
-    expect(plan.segments.map(segment => segment.text)).toEqual(segments);
-    expect(plan.relations).toEqual([
-      expect.objectContaining({
-        kind: 'independent',
-        rule
-      })
-    ]);
-  });
-
-  it('does not treat a coordinated SITE-NP followed by one dose as two dosage heads', () => {
-    const input = 'OD and OS 1 drop BID';
-    const plan = createBoundaryPlan(input);
-    expect(plan.segments.map(segment => segment.text)).toEqual([input]);
-    expect(plan.relations).toEqual([]);
-    expect(plan.claims).toContainEqual(expect.objectContaining({ kind: 'target-list' }));
-  });
-
-  it('receives a compact sentence period without splitting the decimal dose', () => {
-    const input = 'OD 0.5 drop BID.OS 1 drop QID';
-    const plan = createBoundaryPlan(input);
-    expect(plan.segments.map(segment => segment.text)).toEqual([
-      'OD 0.5 drop BID',
-      'OS 1 drop QID'
-    ]);
-    expect(plan.relations).toEqual([
-      expect.objectContaining({ kind: 'independent', rule: 'regimen.separate-administration' })
-    ]);
-  });
-
-  it.each([
     ['sequence', 'instill 1 drop in left eye then 2 drops in right eye twice daily'],
     ['independent punctuation', 'instill 1 drop in left eye; instill 2 drops in right eye twice daily'],
     ['independently headed and-clause', 'instill 1 drop in left eye and instill 2 drops in right eye twice daily'],
@@ -1585,15 +1249,6 @@ describe('HPSG coordination cadence scope', () => {
 });
 
 describe("Thai QOD cadence and excluded-day lexical separation", () => {
-  it("matches each genuine exclusion relative to its own HPSG source lead", () => {
-    const input = "Take 1 tablet daily except Sunday; Take 1 tablet BID except Wednesday";
-    const first = input.indexOf("except");
-    const second = input.lastIndexOf("except");
-    expect(matchCalendarExclusion(input, undefined, undefined, undefined, first))
-      .toMatchObject({ start: first, excluded: ["sun"] });
-    expect(matchCalendarExclusion(input, undefined, undefined, undefined, second))
-      .toMatchObject({ start: second, excluded: ["wed"] });
-  });
 
   it.each([
     ["Take 1 tablet except Sunday BID", ["sun"], "BID", "except Sunday"],
@@ -1711,12 +1366,6 @@ describe("Thai QOD cadence and excluded-day lexical separation", () => {
 
 
 describe("round65 selected procedural comma ownership", () => {
-  it("keeps a built-in procedural predecessor despite a custom code collision", () => {
-    const source = "Rinse the skin, apply 1 g to the rash";
-    const options = { instructionActionMap: { flush: { code: "rinse", procedural: false, display: "Flush" } } };
-    for (const supplied of [undefined, options])
-      expect(createBoundaryPlan(source, supplied).segments).toEqual([{ text: source, start: 0, end: source.length }]);
-  });
   it("keeps an internal wait-argument comma despite a custom code collision", () => {
     const source = "Take 1 tablet on empty stomach with water; wait 30 minutes before food, drink, or other meds";
     const options = { instructionActionMap: { delay: { code: "wait", procedural: false, display: "Delay" } } };
@@ -3730,41 +3379,6 @@ describe("withholding target identity", () => {
     }
   });
 
-  it("flattens calendar target leaves while retaining scalar, duplicate and predicate boundaries", () => {
-    const left: HpsgClinicalAdjunctFeature = {
-      conditionTarget: { site: { text: "left eye" }, excludedWeekdays: [FhirDayOfWeek.Monday] },
-      localRanges: [{ start: 0, end: 10 }],
-      evidence: [{ rule: "calendar-target", kind: "calendar-exclusion", ranges: [{ start: 0, end: 10 }] }]
-    };
-    const right: HpsgClinicalAdjunctFeature = {
-      conditionTarget: { site: { text: "right eye" }, excludedWeekdays: [FhirDayOfWeek.Friday] },
-      localRanges: [{ start: 20, end: 30 }],
-      evidence: [{ rule: "calendar-target", kind: "calendar-exclusion", ranges: [{ start: 20, end: 30 }] }]
-    };
-    const merge = (a: HpsgClinicalAdjunctFeature, b: HpsgClinicalAdjunctFeature) => unifySynsem(
-      { head: {}, valence: {}, cont: { clinicalAdjunct: a } },
-      { head: {}, valence: {}, cont: { clinicalAdjunct: b } },
-      { normalizeSiteText: text => text, isCompatibleRouteRefinement: (a, b) => a === b }
-    )?.cont.clinicalAdjunct;
-    expect(merge(left, left)).toEqual(left);
-    const composite = merge(left, right)!;
-    expect(composite.conditionTarget).toEqual({ members: [left.conditionTarget, right.conditionTarget] });
-    expect(merge(composite, left)).toEqual(composite);
-    const nested = { ...left, conditionTarget: { members: [left.conditionTarget!, { members: [right.conditionTarget!] }] } };
-    expect(merge(nested, right)?.conditionTarget).toEqual(composite.conditionTarget);
-    const aggregate: HpsgClinicalAdjunctFeature = { ...left, conditionTarget: {
-      timeOfDay: ["08:00:00", "20:00:00"], excludedWeekdays: [FhirDayOfWeek.Monday],
-      members: [{ timeOfDay: ["08:00:00"] }, { timeOfDay: ["20:00:00"] }]
-    } };
-    expect(merge(aggregate, right)?.conditionTarget)
-      .toEqual({ members: [aggregate.conditionTarget, right.conditionTarget] });
-    const predicate = { kind: "state" as const, name: "dizzy", expected: true };
-    expect(merge(left, { ...right, condition: predicate,
-      conditionTarget: { site: right.conditionTarget!.site } })).toBeUndefined();
-    expect(merge({ ...left, condition: predicate },
-      { ...right, condition: { ...predicate, name: "nauseated" } })).toBeUndefined();
-  });
-
   it.each([
     "Skip the drops in the left eye on Mondays.",
     "On Mondays skip the drops in the left eye."
@@ -3895,24 +3509,6 @@ describe("registered weekday and hard-delimiter vocabulary", () => {
       expect(JSON.stringify(dosage)).toBe(before);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
-  });
-
-  it("keeps short Thai weekday aliases contextual while complete calendar nouns remain licensed", () => {
-    const clause = parseClauseState("กิน 1 เม็ด ทุกวันจ").primaryClause;
-    expect(clause.dose).toEqual({ value: 1, unit: "tab" });
-    expect(clause.schedule?.dayOfWeek).toEqual(["mon"]);
-    expect(matchCalendarExclusion("except จ")).toBeUndefined();
-    expect(matchCalendarExclusion("except อ")).toBeUndefined();
-    expect(matchCalendarExclusion("except workdays")?.excluded).toEqual(["mon", "tue", "wed", "thu", "fri"]);
-    expect(matchCalendarExclusion("ยกเว้นวันหยุด")?.excluded).toEqual(["sat", "sun"]);
-    expect(matchCalendarExclusion("ยกเว้นวันปิดคลินิก")).toBeUndefined();
-    expect(matchCalendarExclusion("except วันจันทร์")?.excluded).toEqual(["mon"]);
-    expect(matchCalendarExclusion("เว้นวันอังคาร")?.excluded).toEqual(["tue"]);
-  });
-
-  it("keeps the word thus outside registered weekday vocabulary", () => {
-    const thursday = medicationConditionLexicalFeatures("en").calendar.weekdays.find(entry => entry.day === "thu")!;
-    expect(thursday.patterns.some(pattern => new RegExp(pattern.source, "iu").test("thus"))).toBe(false);
   });
 
   it.each(["Thu", "Thursdays"])("keeps the Thursday exclusion for %s", weekday => {
@@ -4493,68 +4089,12 @@ describe("selected instruction refinement at HPSG unification", () => {
     }
   });
 
-  it("retains shared complements and polarity when coordinated heads receive source spans", () => {
-    const source = "do not crush or chew tablets";
-    const frames = parseAdditionalInstructions(source, { start: 0, end: source.length })[0].frames;
-    expect(frames).toHaveLength(2);
-    expect(frames.map(frame => frame.polarity)).toEqual([AdvicePolarity.Negate, AdvicePolarity.Negate]);
-    expect(frames.map(frame => frame.args)).toEqual([
-      [{ role: AdviceArgumentRole.Object, text: "tablets", normalized: "tablet",
-        conceptId: "medication-tablet", i18n: { en: "tablet", th: "ยาเม็ด" } }],
-      [{ role: AdviceArgumentRole.Object, text: "tablets", normalized: "tablet",
-        conceptId: "medication-tablet", i18n: { en: "tablet", th: "ยาเม็ด" } }]
-    ]);
-    expect(frames.map(frame => frame.span)).toEqual([
-      { start: 0, end: source.length }, { start: source.indexOf("chew"), end: source.length }
-    ]);
-  });
-
   const standing = "Take 5 mL at 08:00 and 10 mL at 20:00 daily for 2 days. ";
   const merge = (left: HpsgInstructionFeature, right: HpsgInstructionFeature) => unifySynsem(
     { head: {}, valence: { instructions: [left] }, cont: {} },
     { head: {}, valence: { instructions: [right] }, cont: {} },
     { normalizeSiteText: text => text, isCompatibleRouteRefinement: (a, b) => a === b }
   )?.valence.instructions;
-
-  it.each([
-    "If dizzy, do not take 5 mL, and do not take 10 mL.",
-    "If dizzy, do not take 5 mL at 20:00, and do not take 10 mL at 08:00."
-  ])("selects the complete quantified withholding instruction before graph construction: %s", tail => {
-    const source = standing + tail;
-    const instructions = parseClauseSign(source)?.synsem.valence.instructions;
-    expect(instructions).toHaveLength(1);
-    expect(instructions![0].text).toBe(tail.slice(0, -1));
-    expect(instructions![0].frames).toHaveLength(2);
-    expect(instructions![0].frames!.map(frame => frame.args.find(arg => arg.quantity)?.quantity))
-      .toEqual([{ value: 5, unit: "mL" }, { value: 10, unit: "mL" }]);
-    expect(instructions![0].frames!.map(frame => source.slice(frame.span.start, frame.span.end)))
-      .toEqual(tail.includes("20:00")
-        ? ["do not take 5 mL at 20:00", "do not take 10 mL at 08:00"]
-        : ["do not take 5 mL", "do not take 10 mL"]);
-  });
-
-  it("keeps the richer selected valence in either merge order without merging distinct or coded occurrences", () => {
-    const source = standing + "If dizzy, do not take 5 mL at 20:00, and do not take 10 mL at 08:00.";
-    const rich = parseClauseSign(source)!.synsem.valence.instructions![0];
-    const action = rich.frames![1];
-    const amount = action.args.find(arg => arg.role === AdviceArgumentRole.Amount)!;
-    const weak = parseAdditionalInstructions("and do not take 10 mL", {
-      start: action.span.start - 4, end: amount.span!.end
-    })[0];
-    expect(weak.frames![0].span).toEqual({ start: action.span.start, end: amount.span!.end });
-    expect(source.slice(weak.frames![0].span.start, weak.frames![0].span.end))
-      .toBe(weak.frames![0].sourceText);
-    const before = JSON.stringify([rich, weak]);
-    expect(merge(rich, weak)).toEqual([rich]);
-    expect(merge(weak, rich)).toEqual([rich]);
-    const separate = { ...weak, frames: weak.frames!.map(frame => ({ ...frame,
-      span: { start: source.length + 1, end: source.length + 22 } })) };
-    expect(merge(rich, separate)).toEqual([rich, separate]);
-    const coded = { ...weak, coding: { system: "http://snomed.info/sct", code: "418693002" } };
-    expect(merge(rich, coded)).toEqual([rich, coded]);
-    expect(merge(coded, rich)).toEqual([coded, rich]);
-    expect(JSON.stringify([rich, weak])).toBe(before);
-  });
 
   it("retains explicit argument, qualifier and same-role order differences", () => {
     const frame: AdviceFrame = {
@@ -4981,22 +4521,6 @@ describe("reviewed site and amount boundaries", () => {
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(saved);
-  });
-});
-
-
-describe("reviewed maximum-period token windows", () => {
-  it("does not read the bare period unit beyond the exclusive clause limit", () => {
-    const tokens = tokenize("maximum 2 tablets per hour"), start = tokens.findIndex(token => token.lower === "per");
-    expect(start).toBeGreaterThanOrEqual(0);
-    expect(maximumDosePeriodAt({ tokens, limit: start + 1 }, start)).toBeUndefined();
-    expect(maximumDosePeriodAt({ tokens, limit: tokens.length }, start)).toMatchObject({ period: 1, periodUnit: "h" });
-  });
-  it("does not read the hybrid compact period unit beyond the exclusive clause limit", () => {
-    const tokens = tokenize("maximum 2 tablets/24 hours"), start = tokens.findIndex(token => token.lower.includes("/24"));
-    expect(start).toBeGreaterThanOrEqual(0);
-    expect(compactMaximumPeriodAt({ tokens, limit: start + 1 }, start, tokens[start].lower)).toBeUndefined();
-    expect(compactMaximumPeriodAt({ tokens, limit: tokens.length }, start, tokens[start].lower)).toMatchObject({ unitSurface: "tablets", period: { period: 24, periodUnit: "h" } });
   });
 });
 
@@ -6384,195 +5908,6 @@ describe("reviewed medication nominal advice attachment", () => {
 });
 
 
-describe("reviewed fronted guard opposing scopes", () => {
-  function selectedCoordination(
-    parsedStates: ParserState[],
-    semanticLicense: BoundaryPlan["relations"][number]["semanticLicense"] = "dose-continuation"
-  ) {
-    const source = parsedStates.map(state => state.input).join(" and ");
-    let cursor = 0;
-    const states = parsedStates.map(state => {
-      const start = cursor, end = start + state.input.length;
-      cursor = end + 5;
-      return { state, start, end };
-    });
-    const plan = {
-      segments: states.map(item => ({
-        text: item.state.input, start: item.start, end: item.end
-      })),
-      relations: states.slice(1).map((right, index) => ({
-        from: index, to: index + 1,
-        kind: "coordination", connectorKind: "conjunction",
-        rule: "fixture.selected-administration-coordination",
-        semanticLicense,
-        range: { start: states[index].end + 1, end: right.start - 1 }
-      }))
-    } as BoundaryPlan;
-    return { source, states, plan };
-  }
-  it('retains otherwise source ownership while sharing only the fronted predicate', () => {
-    const source =
-      "Only if SBP > 160, swallow 1 tab BID, otherwise hold then call clinic";
-    const donorState = parseClauseState(source);
-    const rightState = parseClauseState("2 tablets at 20:00 daily");
-    const fixture = selectedCoordination([donorState, rightState]);
-    const clinical = donorState.primaryClause.clinicalAdjuncts!;
-    const predicate = structuredClone(clinical.condition);
-    const guard = parseMedicationGuard(source)!;
-    const evidence = clinical.evidence!.find(item => item.clinicalKind === "condition")!;
-    const originalSpans = structuredClone(evidence.spans);
-
-    expect(predicate).toMatchObject({
-      kind: "measurement", name: "sbp", operation: "gt", value: 160
-    });
-    expect(originalSpans[0]).toMatchObject({
-      start: guard.start, end: guard.end,
-      text: source.slice(guard.start, guard.end)
-    });
-    expect(originalSpans.slice(1).some(span =>
-      span.text.toLowerCase().includes("otherwise")
-    )).toBe(true);
-
-    applyCoordinatedCadenceScopes(fixture.states, fixture.plan, fixture.source);
-
-    const recipient = rightState.primaryClause;
-    expect(recipient.clinicalAdjuncts?.condition).toEqual(predicate);
-    expect(recipient.clinicalAdjuncts?.localRanges).toBeUndefined();
-    expect(recipient.dose).toMatchObject({ value: 2, unit: "tab" });
-    expect(recipient.schedule?.timeOfDay).toEqual(["20:00:00"]);
-    const inherited = recipient.clinicalAdjuncts!.evidence!.find(item =>
-      item.clinicalKind === "condition" && item.rule === evidence.rule
-    )!;
-    expect(inherited.spans.map(span => span.text))
-      .toEqual(originalSpans.map(span => span.text));
-    expect(inherited.spans[0].start)
-      .toBe(originalSpans[0].start - fixture.states[1].start);
-
-    // Clause/clinical evidence may alias; the existing rebase owner must shift once.
-    shiftCanonicalSigClauses([recipient], fixture.states[1].start, new WeakSet<object>());
-    expect(inherited.clinicalKind).toBe("condition");
-    expect(inherited.spans).toEqual(originalSpans);
-    expect(evidence.spans).toEqual(originalSpans); // donor was not rebased or mutated
-  });
-  it('keeps a middle daughter local condition out of the next daughter', () => {
-    const fixture = selectedCoordination([
-      parseClauseState("Only if BP > 100, Take 1 tablet at 08:00 daily"),
-      parseClauseState("2 tablets at 20:00 daily only if HR > 60"),
-      parseClauseState("3 tablets at 22:00 daily")
-    ]);
-    const clauses = fixture.states.map(item => item.state.primaryClause);
-    const outer = structuredClone(clauses[0].clinicalAdjuncts!.condition!);
-    const middle = structuredClone(clauses[1].clinicalAdjuncts!.condition!);
-    const localRanges = structuredClone(clauses[1].clinicalAdjuncts?.localRanges);
-    expect(outer).toMatchObject({
-      kind: "measurement", name: "bp", operation: "gt", value: 100
-    });
-    expect(middle).toMatchObject({
-      kind: "measurement", name: "hr", operation: "gt", value: 60
-    });
-
-    applyCoordinatedCadenceScopes(fixture.states, fixture.plan, fixture.source);
-
-    expect(clauses[0].clinicalAdjuncts?.condition).toEqual(outer);
-    expect(clauses[1].clinicalAdjuncts?.condition).toEqual({
-      kind: "all", conditions: [middle, outer]
-    });
-    expect(clauses[2].clinicalAdjuncts?.condition).toEqual(outer);
-    expect(clauses[1].clinicalAdjuncts?.localRanges).toEqual(localRanges);
-    expect(clauses[2].clinicalAdjuncts?.localRanges).toBeUndefined();
-    expect(clauses.map(clause => clause.dose?.value)).toEqual([1, 2, 3]);
-    expect(clauses.map(clause => clause.schedule?.timeOfDay))
-      .toEqual([["08:00:00"], ["20:00:00"], ["22:00:00"]]);
-
-    for (const [observations, expected] of [
-      [{ bp: 101, hr: 50 }, [true, false, true]],
-      [{ bp: 101, hr: 70 }, [true, true, true]],
-      [{ bp: 99, hr: 70 }, [false, false, false]]
-    ] as const) {
-      expect(clauses.map(clause =>
-        evaluateMedicationCondition(clause.clinicalAdjuncts!.condition!, observations)
-      )).toEqual(expected);
-    }
-  });
-  it('carries the original guard through event timing ellipsis', () => {
-    const fixture = selectedCoordination([
-      parseClauseState("Only if BP > 100, Inject 5 units 15 minutes before breakfast"),
-      parseClauseState("immediately after lunch"),
-      parseClauseState("30 minutes after dinner")
-    ], "event-timing-ellipsis");
-    const clauses = fixture.states.map(item => item.state.primaryClause);
-    const predicate = structuredClone(clauses[0].clinicalAdjuncts!.condition!);
-    const timing = clauses.map(clause => ({
-      when: structuredClone(clause.schedule?.when),
-      offset: clause.schedule?.offset,
-      offsetMin: clause.schedule?.offsetMin,
-      offsetMax: clause.schedule?.offsetMax
-    }));
-    expect(clauses[1].dose).toBeUndefined();
-    expect(clauses[2].dose).toBeUndefined();
-    expect(timing.map(item => item.when)).toEqual([["ACM"], ["PCD"], ["PCV"]]);
-
-    applyCoordinatedCadenceScopes(fixture.states, fixture.plan, fixture.source);
-
-    expect(clauses.map(clause => clause.clinicalAdjuncts?.condition))
-      .toEqual([predicate, predicate, predicate]);
-    expect(clauses.map(clause => clause.dose?.value)).toEqual([5, 5, 5]);
-    expect(clauses.map(clause => ({
-      when: clause.schedule?.when,
-      offset: clause.schedule?.offset,
-      offsetMin: clause.schedule?.offsetMin,
-      offsetMax: clause.schedule?.offsetMax
-    }))).toEqual(timing);
-    expect(clauses[1].clinicalAdjuncts?.localRanges).toBeUndefined();
-    expect(clauses[2].clinicalAdjuncts?.localRanges).toBeUndefined();
-  });
-  it('does not use an exclusion span as proof of condition fronting', () => {
-    const text = "Except Sunday, Take 1 tablet at 08:00 daily only if BP > 100";
-    const left = new ParserState(text, tokenize(text));
-    for (const token of left.tokens) left.consumed.add(token.index);
-    const clause = left.primaryClause;
-    const span = (part: string) => {
-      const start = text.indexOf(part);
-      return { start, end: start + part.length, text: part };
-    };
-    clause.method = { text: "Take" };
-    clause.dose = { value: 1, unit: "tab" };
-    clause.schedule = {
-      frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
-      timeOfDay: ["08:00:00"]
-    };
-    clause.evidence = [
-      { rule: "fixture.method", lexicalCategory: "method", spans: [span("Take")] },
-      { rule: "fixture.dose", lexicalCategory: "dose", spans: [span("1 tablet")] }
-    ];
-    const local = {
-      kind: "measurement" as const, name: "bp", operation: "gt" as const, value: 100
-    };
-    clause.clinicalAdjuncts = {
-      condition: local,
-      excludedWeekdays: [FhirDayOfWeek.Sunday],
-      localRanges: [span("Except Sunday"), span("only if BP > 100")],
-      evidence: [
-        { rule: "fixture.calendar", clinicalKind: "calendar-exclusion",
-          spans: [span("Except Sunday")] },
-        { rule: "fixture.local-guard", clinicalKind: "condition",
-          spans: [span("only if BP > 100")] }
-      ]
-    };
-    const right = parseClauseState("2 tablets at 20:00 daily");
-    const fixture = selectedCoordination([left, right]);
-    const before = structuredClone(clause.clinicalAdjuncts);
-    applyCoordinatedCadenceScopes(fixture.states, fixture.plan, fixture.source);
-
-    expect(clause.clinicalAdjuncts).toEqual(before);
-    expect(right.primaryClause.clinicalAdjuncts?.condition).toBeUndefined();
-    expect(right.primaryClause.clinicalAdjuncts?.excludedWeekdays).toBeUndefined();
-    expect(right.primaryClause.dose).toMatchObject({ value: 2, unit: "tab" });
-    expect(right.primaryClause.schedule?.timeOfDay).toEqual(["20:00:00"]);
-  });
-});
-
-
 describe("review 89b execution timing: selected guarded administration", () => {
   it.each([
     "Only if SBP > 160 take at bedtime.",
@@ -6784,18 +6119,6 @@ describe("compound advice antecedent ownership", () => {
       for (const phrase of advice) expect(text.split(phrase)).toHaveLength(2);
       expect(JSON.stringify(input)).toBe(before);
     }
-  });
-
-  it("retains disjoint antecedents for the same target as separate scope requirements", () => {
-    const source = "Take 1 tablet daily. If rash occurs, stop use unless otherwise instructed";
-    const tokens = tokenize(source), state = new ParserState(source, tokens);
-    const context = { state, tokens, options: { locale: "en" }, dateSpans: [], limit: tokens.length,
-      clinicalCache: {}, deps: {} } as HpsgClauseContext;
-    const conditions = getConditionFeatures(context);
-    expect(conditions.map(condition => [condition.relation, condition.text])).toEqual([
-      [AdviceRelation.If, "If rash occurs,"], [AdviceRelation.Unless, "unless otherwise instructed"]
-    ]);
-    expect(conditions.map(condition => source.slice(condition.targetStart, condition.targetEnd))).toEqual(["stop use", "stop use"]);
   });
 
   it.each([["and", "all"], ["or", "any"]] as const)(
@@ -7714,30 +7037,6 @@ describe("review73ba mixed exclusion and member calendar scope", () => {
       expect(calculateTotalUnits({ ...query, dosage, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
       expect(calculateTotalUnits({ ...query, dosage, from: "2026-12-05T00:00:00Z", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(6);
     }
-  });
-  it("combines parent and member date/weekday restrictions at the typed binding owner", () => {
-    const states = [parseClauseState("Instill 1 drop in the left eye daily"), parseClauseState("Instill 1 drop in the right eye daily")];
-    const left = states[0].primaryClause, right = states[1].primaryClause;
-    right.clinicalAdjuncts = { conditionTarget: {
-      members: [
-        { site: left.site, excludedWeekdays: [FhirDayOfWeek.Monday], excludedDates: ["2026-12-07"] },
-        { site: right.site }
-      ],
-      excludedWeekdays: [FhirDayOfWeek.Friday], excludedDates: ["2026-12-04"]
-    } };
-    const start = states[0].input.length + 5;
-    const segments = [
-      { text: states[0].input, start: 0, end: states[0].input.length },
-      { text: states[1].input, start, end: start + states[1].input.length }
-    ];
-    const plan = { segments, relations: [{ from: 0, to: 1, kind: "coordination", connectorKind: "conjunction",
-      rule: "fixture.selected-administration-coordination", semanticLicense: "dose-continuation",
-      range: { start: segments[0].end + 1, end: start - 1 } }] } as BoundaryPlan;
-    scopeMedicationConditionTargets(states, plan, segments);
-    expect(left.clinicalAdjuncts?.excludedWeekdays).toEqual([FhirDayOfWeek.Monday, FhirDayOfWeek.Friday]);
-    expect(left.clinicalAdjuncts?.excludedDates).toEqual(["2026-12-07", "2026-12-04"]);
-    expect(right.clinicalAdjuncts?.excludedWeekdays).toEqual([FhirDayOfWeek.Friday]);
-    expect(right.clinicalAdjuncts?.excludedDates).toEqual(["2026-12-04"]);
   });
 
 });

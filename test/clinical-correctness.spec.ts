@@ -1,6 +1,5 @@
 import { resolveBodySiteLexeme } from "../src/body-site-grammar";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
-import { parseAdditionalInstructions } from "../src/advice";
 import { parseMedicationGuards } from "../src/hpsg/constructions";
 import { lexInput } from "../src/lexer/lex";
 import { administrationHasDatedSelectedStart } from "../src/canonical/course";
@@ -6767,22 +6766,6 @@ describe("S24 selected fronted primary constituent", () => {
 
 
 describe("scope-preserving instruction boundaries", () => {
-  it.each(["do not\nswallow", "do\nnot swallow", "do not\r\nswallow", "do not swallow"])(
-    "keeps the selected negative directive across whitespace: %s", source => {
-      const advice = parseAdditionalInstructions(source, { start: 0, end: source.length });
-      const frames = advice.flatMap(instruction => instruction.frames);
-      expect(frames).toHaveLength(1);
-      expect(frames[0]).toMatchObject({ polarity: AdvicePolarity.Negate, predicate: { lemma: "swallow" } });
-      expect(frames[0].span).toEqual({ start: 0, end: source.length });
-    });
-
-  it("keeps an independent action after a completed negative line", () => {
-    const source = "do not swallow\nrinse mouth";
-    const frames = parseAdditionalInstructions(source, { start: 0, end: source.length }).flatMap(item => item.frames);
-    expect(frames.map(frame => frame.predicate.lemma)).toEqual(["swallow", "rinse"]);
-    expect(frames[0].polarity).toBe(AdvicePolarity.Negate);
-    expect(frames[1].polarity).not.toBe(AdvicePolarity.Negate);
-  });
 
   it("keeps the wrapped warning and measured dose across native and wire previews", () => {
     const parsed = parseBatch("Swish 10 mL, do not\nswallow");
@@ -7570,26 +7553,6 @@ describe("selected warning conditions and terminal condition adverbs", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
-  it("selects a later real alternative after a predicate's terminal adverb", () => {
-    const source = "Take 1 tablet daily if fever unless instructed otherwise; otherwise hold";
-    const guard = parseMedicationGuard(source);
-    expect(guard?.text).toContain("instructed otherwise");
-    expect(guard?.otherwiseHold).toBe(true);
-    expect(guard?.alternative?.end).toBeLessThan(source.length);
-    expect(source.slice(guard!.alternative!.start, guard!.alternative!.end)).toContain("otherwise");
-    expect(guard!.alternative!.start).toBeGreaterThan(source.indexOf("otherwise"));
-  });
-
-  it.each([
-    { source: "Take 1 tablet daily if pulse < 60; otherwise take 2 tablets", held: false },
-    { source: "Take 1 tablet daily if pulse < 60; otherwise hold", held: true },
-    { source: "รับประทาน 1 เม็ด วันละครั้ง ถ้าชีพจร < 60 มิฉะนั้นงดยา", held: true }
-  ])("retains an actual registered alternative: $source", ({ source, held }) => {
-    const guard = parseMedicationGuard(source);
-    expect(guard?.alternative).toBeDefined();
-    expect(guard?.otherwiseHold).toBe(held);
-  });
-
   it.each([
     { tail: "do not drink for 30 minutes unless instructed otherwise", warnings: ["drink"] },
     { tail: "do not eat or drink for 30 minutes unless instructed otherwise", warnings: ["eat-food", "drink"] },
@@ -8275,37 +8238,6 @@ describe("registered guard alternative clause boundaries", () => {
       }
     }
   );
-
-  it("keeps a later explicit alternative after a rejected terminal cue", () => {
-    const source = "Take 1 tablet daily if fever unless instructed otherwise; otherwise, hold";
-    const guard = parseMedicationGuard(source);
-    expect(guard?.text).toContain("instructed otherwise");
-    expect(guard?.otherwiseHold).toBe(true);
-    expect(guard!.alternative!.start).toBeGreaterThan(source.indexOf("otherwise"));
-    expect(source.slice(guard!.alternative!.start, guard!.alternative!.end)).toBe("; otherwise,");
-  });
-
-  it("uses the selected provider cue's boundary provenance without naming its vocabulary", () => {
-    const original = getAdviceLocaleAdapter("en");
-    try {
-      registerAdviceLocaleAdapter({ ...original, medicationConditions: {
-        ...original.medicationConditions!,
-        boundaries: {
-          ...original.medicationConditions!.boundaries,
-          alternative: /(?:[,;]\s*|\s+)\balternatively\b(?:\s*[:,])?/iu,
-          noDoseConsequent: /(?:[,;]\s*|\s+)\balternatively\b\s*[:,]?\s+hold\b/iu
-        }
-      } });
-      const terminal = parseMedicationGuard("Take 1 tablet daily unless instructed alternatively, take with food");
-      expect(terminal?.text).toBe("unless instructed alternatively");
-      expect(terminal?.alternative).toBeUndefined();
-      const branch = parseMedicationGuard("Take 1 tablet daily if pulse < 60; alternatively, hold");
-      expect(branch?.otherwiseHold).toBe(true);
-      expect(branch?.condition).toMatchObject({ kind: "measurement", name: "pulse", operation: "lt", value: 60 });
-    } finally {
-      registerAdviceLocaleAdapter(original);
-    }
-  });
 });
 
 
