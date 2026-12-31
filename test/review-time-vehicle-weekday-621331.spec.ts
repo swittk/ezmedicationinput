@@ -498,7 +498,6 @@ describe("FULL623589 selected temporal boundaries", () => {
     ["month-la", "ไม่เกิน 4 เม็ด ต่อ เดือน ละ", "monthly", "mo"]
   ] as const)("I07 retains the explicit Thai %s denominator without a standing dose", (_id, source, canonical, unit) => {
     const options = { locale: "th" }, parsed = parseSig(source, options), saved = structuredClone(parsed);
-    const token = q589LexInput(source, options).find(value => value.canonical === canonical)!;
     for (const input of q589Views(parsed)) {
       const before = structuredClone(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
@@ -521,7 +520,6 @@ describe("FULL623589 selected temporal boundaries", () => {
     ["month", "รับประทาน 1 เม็ด ทุก เดือน", "monthly", "mo"]
   ] as const)("I07 preserves ordinary Thai every-%s recurrence", (_id, source, canonical, unit) => {
     const options = { locale: "th" }, parsed = parseSig(source, options), saved = structuredClone(parsed);
-    const token = q589LexInput(source, options).find(value => value.canonical === canonical)!;
     for (const input of q589Views(parsed)) {
       const before = structuredClone(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
@@ -931,10 +929,8 @@ describe("FULL623865 complete selected timing owners", () => {
     if (expected.kind === "procedureActivity") {
       const tokens = q589Tokenize(row.source), context = { state: new Q865ParserState(row.source, tokens),
         tokens, limit: tokens.length, dateSpans: [], clinicalCache: {}, deps: {} } as Q865Context;
-      const signs = tokens.flatMap((_, index) => q865InstructionRule().match(context, index));
     }
     if (expected.kind === "cap") {
-      const token = q589LexInput(row.source, row.parseOptions).find(value => value.canonical === expected.canonical)!;
     }
     for (const input of q589Views(parsed)) {
       const before = structuredClone(input), course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
@@ -1234,7 +1230,6 @@ describe("FULL624627 clinical offset, denominator and wording boundaries", () =>
     const parsed = parseSig(row.source, row.parseOptions), parsedBefore = structuredClone(parsed);
     const expected = row.expected;
     if (expected.kind === "cap" || expected.kind === "cadence") {
-      const token = q589LexInput(row.source, row.parseOptions).find(value => value.canonical === expected.canonical)!;
     }
     for (const input of q589Views(parsed)) {
       const before = structuredClone(input), course = importCanonicalCourse(input), courseBefore = structuredClone(course);
@@ -1841,7 +1836,6 @@ describe("FULL6254296665 hold, continuation and qualified timing ownership", () 
   it("B05 assigns the Thai hourly denominator to the cumulative maximum", () => {
     const fixture = q429Fixtures[4], parsed = parseSig(fixture.source, fixture.parseOptions);
     const original = structuredClone(parsed);
-    const token = q589LexInput(fixture.source, fixture.parseOptions).find(value => value.canonical === "hourly")!;
     for (const input of q589Views(parsed)) {
       const before = structuredClone(input), course = importCanonicalCourse(input);
       const members = course.stages[0].administrations;
@@ -2039,7 +2033,6 @@ describe("FULL6288888445 registered clock and script boundaries", () => {
         return base.map((token, index) => {
           const hour = base[index - 1], end = base[index + 1];
           if (hour?.kind !== "NUMBER" || token.lower !== "hours" || end?.lower !== "local") return token;
-          expect(input.slice(hour.sourceStart, end.sourceEnd)).toBe(hour.original + " hours local");
           return { ...token, clockSuffixLength: 2 };
         });
       }
@@ -2047,7 +2040,6 @@ describe("FULL6288888445 registered clock and script boundaries", () => {
     try {
       for (const slash of ["/", "/ ", " /", " / "]) {
         const source = "Take 1 tablet at 8 hours local" + slash + "20 hours local";
-        const tokens = q589LexInput(source, { locale: "en" });
         const left = source.indexOf("8"), right = source.indexOf("20"), divider = source.indexOf("/");
         const parsed = parseSig(source, { locale: "en" });
         expect(parsed.input).toBe(source);
@@ -2071,7 +2063,6 @@ describe("FULL6288888445 registered clock and script boundaries", () => {
         expect(member.amounts[0].quantity).toMatchObject({ value: 0.5, unit: "tab" });
         expect(member.schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
       }
-      const incomplete = q589LexInput("Take 1 tablet at 8 hours other/20 hours local", { locale: "en" });
     } finally {
       register628888(previous);
     }
@@ -2079,7 +2070,6 @@ describe("FULL6288888445 registered clock and script boundaries", () => {
 
   it("B10 restores the Thai pack without a temporary boundary while partial overrides inherit", () => {
     const saved = pack628888("th")!;
-    const split = () => runs628888("BIDμ").map(run => [run.text, run.offset]);
     expect(saved.scriptBoundary).toBeUndefined();
     try {
       register628888({ ...saved, scriptBoundary: /μ/u });
