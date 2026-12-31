@@ -10027,7 +10027,7 @@ describe("review semantic action relations and resolved site counts", () => {
     const restored = parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!])!;
     for (const candidate of [graph, restored]) {
       expect(realizeInstructionGraph(candidate, "en")).toBe(source);
-      expect(realizeInstructionGraph(candidate, "th")).toMatch(/^กลืน 1 เม็ด (?:if awake |(?:ถ้า|หาก|เมื่อ)(?:ยัง)?(?:ตื่น|รู้สึกตัว) ?)เว้นแต่อาเจียน$/u);
+      expect(realizeInstructionGraph(candidate, "th")).toMatch(/^กลืน 1 เม็ด (?:ถ้า|หาก|เมื่อ|ขณะ)(?:ยัง)?ตื่น(?:อยู่)? ?เว้นแต่(?:จะ)?อาเจียน$/u);
       const single = { ...candidate, relations: candidate.relations!.slice(0, 1) };
       expect(realizeInstructionGraph(single, "en")).toBe("Swallow 1 tablet if awake");
     }
@@ -10040,6 +10040,16 @@ describe("review semantic action relations and resolved site counts", () => {
       expect(joined).toEqual(["if awake", "unless vomiting"]);
     } finally { registerInstructionActionLocaleAdapter(stock); }
     expect(JSON.stringify(graph)).toBe(before);
+  });
+
+  it("keeps an unregistered postposed condition literal and spaced beside a translated exception", () => {
+    const source = "Swallow 1 tablet if zorptastic unless vomiting";
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+      actions: parseInstructionActions("Swallow 1 tablet"), relations: [
+        { kind: AdviceRelation.If, toActionIndex: 0, text: "if zorptastic", span: { start: 17, end: 30 } },
+        { kind: AdviceRelation.Unless, toActionIndex: 0, text: "unless vomiting", span: { start: 31, end: source.length } }
+      ] };
+    expect(realizeInstructionGraph(graph, "th")).toMatch(/^กลืน 1 เม็ด (?:(?:ถ้า|หาก) ?)?(?:if )?zorptastic เว้นแต่(?:จะ)?อาเจียน$/u);
   });
 
   it("keeps a following action's antecedent separate from the prior postposed condition", () => {
