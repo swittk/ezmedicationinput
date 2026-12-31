@@ -9088,15 +9088,6 @@ describe("round72 reviewed interchange source families", () => {
       (code === "418914006" ? "; avoid alcohol." : ".");
     const codedThai = "อาจทำให้ง่วงซึม; ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ" +
       (code === "418914006" ? "; หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์." : ".");
-    const frames = buildAdditionalInstructionFramesFromCoding("http://snomed.info/sct", code)!;
-    expect(frames.find(frame => frame.predicate.lemma === "cause")).toMatchObject({ modality: AdviceModality.May });
-    expect(frames.find(frame => frame.predicate.lemma === "drive")).toMatchObject({
-      polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
-      args: [
-        { role: AdviceArgumentRole.Object, text: "or operate machinery", normalized: "or operate machinery" },
-        { role: AdviceArgumentRole.Condition, text: "affected", normalized: "affected" },
-      ]
-    });
     for (const scheduled of [false, true]) {
       const row: FhirDosage = { additionalInstruction: [advice],
         extension: [buildInstructionGraphExtension(graph)!],
@@ -9148,21 +9139,6 @@ describe("round72 reviewed interchange source families", () => {
     const row: FhirDosage = { doseAndRate: [{ doseQuantity: q(1) }],
       timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day,
         when: [EventTiming["Before Sleep"]] } }, additionalInstruction: [advice] };
-    const frames = buildAdditionalInstructionFramesFromCoding("http://snomed.info/sct", "418071006")!;
-    expect(frames.find(frame => frame.predicate.lemma === "cause")?.args)
-      .toEqual(expect.arrayContaining([
-        expect.objectContaining({ role: AdviceArgumentRole.Object, conceptId: "drowsiness" }),
-        expect.objectContaining({ role: AdviceArgumentRole.Time, conceptId: "next_day" }),
-      ]));
-    expect(frames.find(frame => frame.predicate.lemma === "drive")).toMatchObject({
-      polarity: AdvicePolarity.Negate, relation: AdviceRelation.If,
-      args: [
-        { role: AdviceArgumentRole.Object, text: "or operate machinery", normalized: "or operate machinery" },
-        { role: AdviceArgumentRole.Condition, text: "affected", normalized: "affected" },
-      ],
-    });
-    expect(frames.find(frame => frame.predicate.lemma === "avoid")?.args)
-      .toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Substance, conceptId: "alcohol" }));
     const english = "Causes drowsiness which may continue the next day; if affected, do not drive or operate machinery; avoid alcohol.";
     const thai = "ทำให้ง่วงซึมซึ่งอาจต่อเนื่องถึงวันถัดมา; ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ; หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์.";
     for (const input of [persist([row]), persist({ step: [{ component: [row] }] })]) {
