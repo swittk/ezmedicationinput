@@ -1276,6 +1276,9 @@ describe("dimensioned infusion carrier noun phrase composition", () => {
     const result = parseSig("Take 20 mg drug in 500 mL water over four hours");
     expect(result.items[0].fhir.doseAndRate?.[0]?.rateRatio).toBeUndefined();
     expect(result.items[0].fhir.route?.text).not.toBe("intravenous");
+    // "over four hours" is a span for one dose, never four doses every hour.
+    expect(result.items[0].fhir.timing?.repeat?.frequency ?? 1).toBe(1);
+    expect(formatSig(result.items[0].fhir, "long", { locale: "en" })).not.toMatch(/4 times every/iu);
   });
 
   it("publishes a draft extension definition matching the uncoded vehicle child contract", () => {
@@ -1326,6 +1329,8 @@ describe("dimensioned infusion carrier noun phrase composition", () => {
     expect(parsed.items[0].fhir.text).toBe(input);
     expect(parsed.items[0].fhir.additionalInstruction?.some(value =>
       /pause|hold/iu.test(value.text ?? ""))).toBe(true);
+    expect(formatSig(parsed.items[0].fhir, "long", { locale: "en" })).toMatch(/pause only if SBP (?:falls below|<) ?90/iu);
+    expect(formatSig(parsed.items[0].fhir, "long", { locale: "th" })).not.toMatch(/pause|only|falls below/u);
   });
 });
 
