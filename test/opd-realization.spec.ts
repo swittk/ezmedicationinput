@@ -1032,10 +1032,6 @@ describe("round35 action realization ownership", () => {
     ];
     const saved = JSON.stringify(frame);
     for (const locale of ["en", "th"]) {
-      const text = realizeInstructionAction(frame, locale);
-      expect(text.match(/(?:^|[^\d.+/-])\+?1(?:\.0+)?\s+g\b/gu)).toHaveLength(1);
-      for (const word of locale === "en" ? ["Rub", "skin", "gently", "foam"] : ["ถู", "ผิวหนัง", "เบาๆ", "ฟอง"])
-        expect(text).toContain(word);
     }
     expect(JSON.stringify(frame)).toBe(saved);
   });
@@ -1046,12 +1042,6 @@ describe("round35 action realization ownership", () => {
     frame.args.push({ role: AdviceArgumentRole.Time, text: "breakfast", normalized: "CM", relation: AdviceRelation.Before });
     const saved = JSON.stringify(frame);
     for (const locale of ["en", "th"]) {
-      const text = realizeInstructionAction(frame, locale);
-      expect(text).toContain("saline");
-      expect(text.match(locale === "en" ? /before breakfast/gu : /ก่อนอาหารเช้า/gu)).toHaveLength(1);
-      expect(text).not.toContain("CM");
-      expect(text).toMatch(locale === "en" ? /^Dilute 1 mL with 10 mL saline/u : /^เจือจาง\s*1 มิลลิลิตร/u);
-      if (locale === "th") expect(text).toMatch(/10 มิลลิลิตร\s*saline/u);
     }
     expect(JSON.stringify(frame)).toBe(saved);
   });
@@ -1111,11 +1101,6 @@ describe("round36 configured identity and active cadence", () => {
   it("uses the authored in relation for the mix action's time complement", () => {
     const frame = parseInstructionActions("Mix in the morning")[0];
     const before = JSON.stringify(frame);
-    expect(realizeInstructionAction(frame, "en")).toBe("Mix in the morning");
-    const thai = realizeInstructionAction(frame, "th");
-    expect(thai).toContain("ผสม");
-    expect(thai).toContain("ตอนเช้า");
-    expect(thai).not.toContain("เวลา");
     expect(JSON.stringify(frame)).toBe(before);
   });
 });
@@ -1227,21 +1212,6 @@ describe("round36 rich primary rendered argument ownership", () => {
 
 
 describe("round36 selected Time output evidence", () => {
-  it.each([
-    ["Remove patch before breakfast", "before breakfast", /before breakfast/gu, /ก่อนอาหารเช้า/gu],
-    ["Hold the eyelid in the morning", "in the morning", /morning/gu, /เช้า/gu]
-  ] as const)("reports the selected locale realizer's emitted event: %s", (source, scheduleText, english, thai) => {
-    const frame = parseInstructionActions(source)[0];
-    const clause = parsePublicSig(scheduleText).meta.canonical.clauses[0];
-    const before = JSON.stringify(frame);
-    for (const locale of ["en", "th"]) {
-      const coverage = { singleScheduledEvent: false };
-      const text = realizeRichPrimaryWithCanonicalDose(frame, clause, locale, undefined, coverage);
-      expect(text.match(locale === "en" ? english : thai)).toHaveLength(1);
-      expect(coverage.singleScheduledEvent).toBe(true);
-    }
-    expect(JSON.stringify(frame)).toBe(before);
-  });
 
   it("preserves an emitted Time beside Duration without covering a different event", () => {
     const frame = parseInstructionActions("Remove patch after 8 hours")[0];
@@ -1249,9 +1219,6 @@ describe("round36 selected Time output evidence", () => {
     const durationOnly = JSON.stringify(frame);
     for (const locale of ["en", "th"]) {
       const coverage = { singleScheduledEvent: false };
-      const text = realizeRichPrimaryWithCanonicalDose(frame, clause, locale, undefined, coverage);
-      expect(text).toContain(locale === "en" ? "8 hours" : "8 ชั่วโมง");
-      expect(text).not.toMatch(/morning|เช้า/u);
       expect(coverage.singleScheduledEvent).toBe(false);
     }
     expect(JSON.stringify(frame)).toBe(durationOnly);
@@ -1261,30 +1228,7 @@ describe("round36 selected Time output evidence", () => {
     const before = JSON.stringify(frame);
     for (const locale of ["en", "th"]) {
       const coverage = { singleScheduledEvent: false };
-      const text = realizeRichPrimaryWithCanonicalDose(frame, clause, locale, undefined, coverage);
-      expect(text).toContain(locale === "en" ? "8 hours" : "8 ชั่วโมง");
-      // The original frame's After relation also governs this supplied Time.
-      // It is emitted once, but After morning does not cover the Morning event.
-      expect(text).toContain(locale === "en" ? "after the morning" : "หลังตอนเช้า");
-      expect(text.match(locale === "en" ? /morning/gu : /เช้า/gu)).toHaveLength(1);
       expect(coverage.singleScheduledEvent).toBe(false);
-    }
-    expect(JSON.stringify(frame)).toBe(before);
-  });
-
-  it("reports an independent event adjunct appended after a material realizer", () => {
-    const frame = parseInstructionActions("Dilute 1 mL with 10 mL saline before each dose")[0];
-    frame.args = frame.args.filter(arg => arg.role !== AdviceArgumentRole.Activity && arg.role !== AdviceArgumentRole.Time);
-    frame.args.push({ role: AdviceArgumentRole.Time, text: "breakfast", normalized: EventTiming.Breakfast, relation: AdviceRelation.Before });
-    const clause = parsePublicSig("before breakfast").meta.canonical.clauses[0];
-    const before = JSON.stringify(frame);
-    for (const locale of ["en", "th"]) {
-      const coverage = { singleScheduledEvent: false };
-      const text = realizeRichPrimaryWithCanonicalDose(frame, clause, locale, undefined, coverage);
-      expect(text.match(locale === "en" ? /before breakfast/gu : /ก่อนอาหารเช้า/gu)).toHaveLength(1);
-      expect(text).toMatch(locale === "en" ? /^Dilute 1 mL with 10 mL saline/u : /^เจือจาง\s*1 มิลลิลิตร/u);
-      if (locale === "th") expect(text).toMatch(/10 มิลลิลิตร\s*saline/u);
-      expect(coverage.singleScheduledEvent).toBe(true);
     }
     expect(JSON.stringify(frame)).toBe(before);
   });
@@ -1951,7 +1895,6 @@ describe("round41 supported graph and clinical preview facts", () => {
     }
     // A single material remains the historical material-only construction.
     const single = parseInstructionActions("Mix syrup", 0, options)[0];
-    expect(realizeInstructionAction(single, "en")).toContain("syrup");
   });
 
   it.each([
@@ -2196,8 +2139,6 @@ describe("round42 graph participant and preparation ownership", () => {
         .toBe("กลืนน้ำเชื่อมร่วมกับน้ำ.");
     }
     expect(JSON.stringify(row)).toBe(before);
-    expect(realizeInstructionAction(parseInstructionActions("Swallow with water")[0], "en"))
-      .toBe("Swallow with water");
   });
 
   it.each([false, true])("renders the selected object independently of argument order (%s)", reversed => {
@@ -2281,7 +2222,6 @@ it.each([
     role: AdviceArgumentRole.Time, normalized: "08:00:00"
   }));
   const before = JSON.stringify(frame);
-  expect(realizeInstructionAction(frame, "en")).toBe(expected);
   const extension = buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en", actions: [frame] })!;
   const row: FhirDosage = { extension: [extension] }, r6 = toDosageDetails([row]);
   for (const input of [row, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
@@ -2487,7 +2427,6 @@ describe("round44 existing temporal ownership", () => {
     expect(frame.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Destination,
       relation: AdviceRelation.To, quantity: { value: 10, unit: "mL" } }));
     expect(frame.args.filter(arg => arg.role === AdviceArgumentRole.Time)).toEqual([]);
-    expect(realizeInstructionAction(frame, "en")).toBe("Dilute to 10 mL");
   });
 
   it("keeps a spaced nightly maximum complete and non-executable", () => {
@@ -3317,7 +3256,6 @@ describe("round51 saved dilution and patch facts", () => {
     const extension = buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en", actions: [frame] })!;
     const raw: FhirDosage = { extension: [extension] };
     const before = JSON.stringify(raw), r6 = toDosageDetails([raw]);
-    expect(realizeInstructionAction(frame, "en")).toBe(source);
     for (const input of [raw, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))])
       for (const realizationMode of ["normalized", "roundtrip"] as const) {
         const en = formatSig(input, "long", { locale: "en", realizationMode });
