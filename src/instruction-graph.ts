@@ -4042,7 +4042,7 @@ function lastingActivity(activity: string, amount: string, locale: string): stri
 
 function realizeConditionTiming(timing: AdviceArgument, locale: string): string | undefined {
   if (isActivityOffset(timing)) return realizeActivityOffset(
-    timing, translatedQuantity(timing.quantity!, locale) || translatedArgument(timing, locale), locale);
+    timing, translatedQuantity(timing.quantity!, locale), locale);
   if (hasDirectedActivityDuration(timing)) {
     // The activity itself lasts this long, so its duration follows its name.
     return lastingActivity(realizeActivityOffset(timing, undefined, locale), translatedQuantity(timing.quantity!, locale), locale);

@@ -651,8 +651,9 @@ describe("selecting an existing administration without splitting its dose", () =
         const units = (evaluateCondition: () => boolean | undefined) =>
           calculateTotalUnits({ dosage, ...query, evaluateCondition }).totalUnits;
         const kept = units(() => true);
-        expect(kept).toBeGreaterThan(0);
-        expect(nextDueDoses(dosage, { ...query, limit: 1, evaluateCondition: () => true })[0].slice(11, 16)).toBe(clock);
+        expect(kept).toBe(frequency);
+        const due = nextDueDoses(dosage, { ...query, limit: frequency + 1, evaluateCondition: () => true });
+        expect(due.filter(time => time < "2027-01-11").map(time => time.slice(11, 16))).toEqual(Array(frequency).fill(clock));
         // A hold on another time of day leaves these doses alone.
         expect(units(() => false)).toBe(named ? 0 : kept);
         if (named) expect(() => units(() => undefined))
@@ -930,14 +931,13 @@ describe("structured labels", () => {
 
   it("states whether a condition follows an activity's duration or its offset", () => {
     const sourceText = "Take medication";
-    const label = (conceptId: string | undefined, relation: Rel, locale: string, measuredActivity?: true) => {
+    const label = (conceptId: string | undefined, relation: Rel, locale: string, measuredActivity?: true, quantity: AdviceFrame["args"][0]["quantity"] = { value: 30, unit: "min" }) => {
       const row = { method: { text: "Take" }, extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en",
         actions: [{ force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText,
           predicate: { lemma: "take", semanticClass: "administration", display: "Take", i18n: { th: "รับประทาน" } },
           args: [{ role: Role.Object, text: "medication", i18n: { th: "ยา" } }] }],
         relations: [{ kind: Rel.If, toActionIndex: 0, condition: { role: Role.Condition, text: "pain", i18n: { th: "ปวด" } },
-          conditionTiming: { role: Role.Activity, relation, text: "exercise", conceptId, measuredActivity,
-            quantity: { value: 30, unit: "min" } } }] })!] };
+          conditionTiming: { role: Role.Activity, relation, text: "exercise", conceptId, measuredActivity, quantity } }] })!] };
       const saved = projectCanonicalCourse(importCanonicalCourse(JSON.parse(JSON.stringify(row))));
       const labels = [saved.fhir, saved.fhirNext].map(wire =>
         formatSig(JSON.parse(JSON.stringify(wire)), "long", { locale, realizationMode: "normalized" }));
@@ -950,6 +950,13 @@ describe("structured labels", () => {
       expect(label(conceptId, relation, "th")).toContain(`30 นาที${thai}ออกกำลังกาย`);
       expect(label(conceptId, relation, "en", true)).toContain(`if pain ${relation} exercise for 30 minutes.`);
       expect(label(conceptId, relation, "th", true)).toContain(`${thai}ออกกำลังกาย 30 นาที`);
+      // An unknown amount leaves the relation and names the activity once.
+      for (const measured of [undefined, true] as const) {
+        expect(label(conceptId, relation, "en", measured, { unit: "min" })).toContain(`if pain ${relation} exercise.`);
+        const text = label(conceptId, relation, "th", measured, { unit: "min" });
+        expect(text).toContain(`${thai}ออกกำลังกาย`);
+        expect(text).not.toMatch(/exercise|นาที/);
+      }
     }
   });
 
