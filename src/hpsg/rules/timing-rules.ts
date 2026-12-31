@@ -1135,8 +1135,16 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
           return { end: cursor, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0 };
         cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [when] };
         break;
-      } else if (sawCue || (token.kind !== LexKind.Number && token.kind !== LexKind.NumberRange) ||
-          mapFrequencyAdverb(surface)) {
+      } else if (!sawCue && surface === "hourly") {
+        // "4 hourly" is the clinical "every 4 hours", not four doses an hour.
+        return {
+          end: cursor + 1, rule: "hpsg.lex.schedule.separatedInterval", score,
+          schedule: { period: value, ...(valueMax === undefined ? {} : { periodMax: valueMax }),
+            periodUnit: FhirPeriodUnit.Hour }
+        };
+      } else if (sawCue || mapFrequencyAdverb(surface)) {
+        // A bare cardinal before a unit measures it ("four hours before");
+        // only a times cue or an adverb such as "daily" makes it a count.
         cadence = singleUnitCadence(surface);
       }
       if (cadence) cursor += 1;

@@ -9769,3 +9769,20 @@ describe("FULL6254296665 recorded completion and recurring range expiry", () => 
     expect(fixture).toStrictEqual(beforeFixture);
   });
 });
+
+describe("a number of hours is not a number of doses", () => {
+  it.each([
+    "Take 1 tab four hours before surgery",
+    "Take 20 mg over four hours",
+  ])("does not read a repeat count out of %s", input => {
+    expect(parsePublicSig(input).fhir[0].timing?.repeat?.frequency).toBeUndefined();
+  });
+
+  it.each([
+    ["Take 1 tab 4 hourly", 4],
+    ["Take 1 tab two hourly", 2],
+    ["1 tab po four hourly", 4],
+  ] as const)("reads %s as an interval", (input, period) => {
+    expect(parsePublicSig(input).fhir[0].timing?.repeat).toEqual({ period, periodUnit: "h" });
+  });
+});
