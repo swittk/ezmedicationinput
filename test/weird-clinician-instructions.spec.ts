@@ -5,7 +5,7 @@ import {
   parseSig as parsePublicSig, importCanonicalCourse, projectCanonicalCourse,
   type AdviceFrame, type ParseBatchResult
 } from "../src/index";
-import { parseSig } from "./helpers/r5-parser";
+import { parseSoleSig } from "./helpers/r5-parser";
 
 interface WeirdCase {
   name: string;
@@ -82,7 +82,7 @@ function hasDurationRange(result: ParseBatchResult, low: number, high: number): 
 describe("weird TH/EN clinician instructions", () => {
   for (const value of cases as WeirdCase[]) {
     it(value.name, () => {
-      const result = parseSig(value.input, { locale: value.locale });
+      const result = parseSoleSig(value.input, { locale: value.locale });
       const clause = primaryClause(result);
       expect(result.count).toBeGreaterThan(0);
       expect(result.longText.trim().length).toBeGreaterThan(0);
@@ -96,6 +96,10 @@ describe("weird TH/EN clinician instructions", () => {
       if (value.noPrn) expect(result.fhir.asNeeded, "must not become PRN").not.toBe(true);
       if (value.prnReason) expect(prnText(result).toLowerCase(), "PRN reason").toContain(value.prnReason.toLowerCase());
       if (value.warningContains) expect(additionalText(result).toLowerCase(), "warning text").toContain(value.warningContains.toLowerCase());
+      if (value.frequencyMax !== undefined) {
+        expect(result.fhir.asNeeded, "zero-to-two range is as needed").toBe(true);
+        expect(clause?.schedule?.frequency, "explicit zero lower bound").toBe(0);
+      }
       if (value.forbidDose) expect(result.fhir.doseAndRate, "frequency range must not become a dose").toBeUndefined();
       if (value.noLeftover) expect((result.meta.leftoverText ?? "").trim(), "unexpected leftovers").toBe("");
 
@@ -111,13 +115,14 @@ describe("weird TH/EN clinician instructions", () => {
 
 
   it("preserves the explicit zero lower frequency bound through FHIR", () => {
-    const parsed = parseSig(
+    const parsed = parseSoleSig(
       "หยอดตาทั้งสองข้าง วันละ 0-2 ครั้ง ปรับตามช่วงที่มีอาการคันตา",
       { locale: "th" }
     );
     const repeat = parsed.fhir.timing?.repeat;
     expect(repeat?.frequency).toBeUndefined();
     expect(repeat?.frequencyMax).toBe(2);
+    expect(parsed.fhir.doseAndRate).toBeUndefined();
     expect(repeat?.extension?.find((extension) =>
       extension.url === TIMING_FREQUENCY_MIN_EXTENSION_URL
     )?.valueInteger).toBe(0);
@@ -134,7 +139,7 @@ describe("weird TH/EN clinician instructions", () => {
   });
 
   it("keeps safety conditions separate from PRN across FHIR round-trip", () => {
-    const parsed = parseSig(
+    const parsed = parseSoleSig(
       "หยอดสองตาวันละครั้งก่อนนอน หากมีอาการเคืองตาควรปรึกษาแพทย์",
       { locale: "th" }
     );
@@ -188,8 +193,8 @@ describe("negated conditional PRN lead ownership", () => {
   });
 
   it.each([
-    { source: "apply patch to site of pain if having period", reason: "having period", code: undefined },
-    { source: "Take 1 tablet when pain begins", reason: "pain", code: "22253000" }
+    { source: "apply patch to site of pain if having period", reason: "having period", code: undefined, dose: undefined },
+    { source: "Take 1 tablet when pain begins", reason: "pain", code: "22253000", dose: 1 }
   ])("retains the opposing positive indication: $source", fixture => {
     const parsed = parsePublicSig(fixture.source);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
@@ -198,6 +203,9 @@ describe("negated conditional PRN lead ownership", () => {
       expect(rows[0].asNeeded).toBe(true);
       expect(rows[0].asNeededFor?.[0].text).toBe(fixture.reason);
       expect(rows[0].asNeededFor?.[0].coding?.[0].code).toBe(fixture.code);
+      expect(rows[0].doseAndRate?.[0].doseQuantity?.value).toBe(fixture.dose);
+      expect(rows[0].timing?.repeat?.frequency).toBeUndefined();
+      expect(rows[0].timing?.repeat?.period).toBeUndefined();
       expect(course.instruction).toBe(fixture.source);
     }
   });
