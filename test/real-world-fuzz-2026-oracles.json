@@ -115,21 +115,28 @@
     "rows": 2
   },
   "ophthalmic-030": {
-    "dose": 1,
     "unit": "drop",
-    "site": "left eye",
-    "frequency": 2,
-    "rows": 2
+    "pairedTargets": {
+      "left": "1290031003",
+      "right": "1290032005",
+      "firstAmount": 1,
+      "lastAmount": 2,
+      "frequency": 2
+    }
   },
   "ophthalmic-031": {
-    "dose": 1,
     "unit": "drop",
-    "review": "disjunctive-dose-choice"
+    "review": "disjunctive-dose-choice",
+    "choiceAmounts": [
+      1,
+      2
+    ]
   },
   "ophthalmic-032": {
     "dose": 1,
     "unit": "drop",
-    "review": "timing-text-needs-review"
+    "review": "incompatible-coded-cadences",
+    "site": "right eye"
   },
   "ophthalmic-035": {
     "dose": 1,
@@ -140,7 +147,12 @@
   "ophthalmic-037": {
     "dose": 1,
     "unit": "drop",
-    "review": "frequency-clock-count-conflict"
+    "site": "right eye",
+    "clocks": [
+      "08:00:00",
+      "20:00:00"
+    ],
+    "threeDaySupply": 6
   },
   "ophthalmic-038": {
     "dose": 1,
@@ -251,7 +263,9 @@
     "duration": 7
   },
   "pediatric-weight-065": {
-    "review": "unsupported-weight-based-rate"
+    "rate": 5,
+    "rateUnit": "mg/kg/wk",
+    "route": "by mouth"
   },
   "pediatric-weight-066": {
     "review": "incomplete-weight-based-dose"
@@ -308,7 +322,10 @@
     "rateUnit": "[iU]/kg/h"
   },
   "pediatric-weight-080": {
-    "review": "unsupported-weight-based-dose"
+    "dose": 5,
+    "unit": "mg/kg",
+    "frequency": 2,
+    "periodMinutes": 1440
   },
   "infusion-081": {
     "dose": 500,
@@ -386,7 +403,11 @@
     "frequency": 2
   },
   "infusion-096": {
-    "review": "unresolved-infusion-instructions"
+    "dose": 1,
+    "unit": "g",
+    "route": "intravenous",
+    "carrierVolume": 100,
+    "runtimeMinutes": 30
   },
   "infusion-097": {
     "rate": 125,
@@ -447,7 +468,9 @@
     "review": "daily-dose-exceeds-explicit-maximum"
   },
   "prn-safety-109": {
-    "review": "timing-text-needs-review"
+    "dose": 1,
+    "unit": "tab",
+    "review": "incompatible-coded-cadences"
   },
   "prn-safety-110": {
     "review": "timing-text-needs-review"
@@ -456,7 +479,10 @@
     "review": "timing-text-needs-review"
   },
   "prn-safety-112": {
-    "review": "unresolved-calendar-exclusion"
+    "dose": 1,
+    "unit": "tab",
+    "frequency": 1,
+    "retainedUnresolvedSource": "except public holidays"
   },
   "prn-safety-113": {
     "dose": 1,
@@ -476,7 +502,9 @@
     "prn": false
   },
   "prn-safety-117": {
-    "review": "unresolved-critical-constraint"
+    "dose": 1,
+    "unit": "tab",
+    "frequency": 2
   },
   "prn-safety-118": {
     "dose": 1,
@@ -534,7 +562,8 @@
   "temporal-137": {
     "dose": 1,
     "unit": "tab",
-    "review": "unresolved-critical-constraint"
+    "frequency": 1,
+    "endDate": "2026-11-01"
   },
   "thai-141": {
     "dose": 1,
@@ -575,14 +604,21 @@
     "site": "both eyes"
   },
   "thai-148": {
-    "dose": 1,
     "unit": "drop",
-    "frequency": 2,
-    "site": "left eye",
-    "rows": 2
+    "pairedTargets": {
+      "left": "1290031003",
+      "right": "1290032005",
+      "firstAmount": 1,
+      "lastAmount": 2,
+      "frequency": 2
+    }
   },
   "thai-149": {
-    "review": "disjunctive-dose-choice"
+    "review": "disjunctive-dose-choice",
+    "choiceAmounts": [
+      1,
+      2
+    ]
   },
   "thai-150": {
     "dose": 1,
@@ -590,7 +626,10 @@
     "frequency": 1
   },
   "thai-152": {
-    "review": "invalid-or-ambiguous-calendar-bound"
+    "dose": 1,
+    "unit": "tab",
+    "frequency": 1,
+    "endDate": "2026-11-01"
   },
   "thai-153": {
     "dose": 1,
@@ -615,10 +654,14 @@
     "prn": true
   },
   "thai-159": {
-    "dose": 1,
     "unit": "g",
-    "frequency": 2,
-    "rows": 2
+    "pairedTargets": {
+      "left": "53120007:272741003=7771000",
+      "right": "53120007:272741003=24028007",
+      "firstAmount": 1,
+      "lastAmount": 2,
+      "frequency": 2
+    }
   },
   "thai-160": {
     "dose": 2,
@@ -653,10 +696,15 @@
     "frequency": 2
   },
   "procedures-178": {
-    "dose": 1,
     "unit": "drop",
-    "frequency": 1,
-    "rows": 2
+    "pairedTargets": {
+      "left": "1290031003",
+      "right": "1290032005",
+      "firstAmount": 1,
+      "lastAmount": 2,
+      "frequency": 1,
+      "when": "HS"
+    }
   },
   "tricky-conflicts-181": {
     "dose": 1,
@@ -664,10 +712,13 @@
     "frequency": 4
   },
   "tricky-conflicts-182": {
-    "review": "timing-text-needs-review"
+    "review": "timing-code-repeat-conflict"
   },
   "tricky-conflicts-183": {
-    "review": "timing-text-needs-review"
+    "dose": 1,
+    "unit": "drop",
+    "site": "right eye",
+    "frequency": 2
   },
   "tricky-conflicts-184": {
     "dose": 2,
@@ -691,7 +742,11 @@
     "review": "conflicting-infusion-stop-duration"
   },
   "tricky-conflicts-189": {
-    "review": "disjunctive-dose-choice"
+    "review": "disjunctive-dose-choice",
+    "choiceAmounts": [
+      1,
+      2
+    ]
   },
   "tricky-conflicts-190": {
     "dose": 1,
@@ -699,10 +754,12 @@
     "period": 6,
     "periodUnit": "h",
     "prn": true,
-    "invalidSupply": true
+    "review": "dose-exceeds-explicit-maximum",
+    "refusedSupply": true
   },
   "tricky-conflicts-191": {
-    "review": "unresolved-calendar-exclusion"
+    "review": "no-authored-permitted-days",
+    "noDue": true
   },
   "tricky-conflicts-192": {
     "review": "calendar-start-after-end"
@@ -726,10 +783,13 @@
     "period": 3,
     "periodUnit": "d",
     "periodMax": 4,
-    "invalidSupply": true
+    "maxSupply": 1
   },
   "tricky-conflicts-198": {
-    "review": "incomplete-weight-based-dose"
+    "dose": 7.5,
+    "unit": "mg/kg",
+    "frequency": 2,
+    "periodMinutes": 1440
   },
   "tricky-conflicts-200": {
     "dose": 1,
@@ -741,7 +801,15 @@
   "temporal-124": {
     "dose": 1,
     "unit": "tab",
-    "review": "unresolved-monthly-weekday-ordinal"
+    "monthlyOrdinal": {
+      "day": "mon",
+      "ordinal": 1
+    },
+    "dueDates": [
+      "2026-11-02",
+      "2026-12-07",
+      "2027-01-04"
+    ]
   },
   "temporal-125": {
     "dose": 1,
@@ -751,7 +819,7 @@
   "temporal-140": {
     "dose": 1,
     "unit": "tab",
-    "review": "unresolved-relative-course-start"
+    "review": "unresolved-external-course-start"
   },
   "tricky-conflicts-193": {
     "dose": 1,
