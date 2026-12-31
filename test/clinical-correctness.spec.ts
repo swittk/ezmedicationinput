@@ -10753,7 +10753,8 @@ describe("prepared use keeps independent timing and governed material", () => {
 
 describe("registered Thai active and rest course repetitions", () => {
   const orderedAt = "2026-12-01T00:00:00+07:00";
-  const options = { orderedAt, from: "2026-12-20T00:00:00+07:00", timeZone: "Asia/Bangkok", limit: 4 };
+  const options = { orderedAt, from: "2026-12-20T00:00:00+07:00", timeZone: "Asia/Bangkok", limit: 4,
+    frequencyDefaults: { byCode: { QD: ["09:00"] }, byFrequency: { "freq:1/d": ["09:00"] } } };
   const activeDates = ["20", "21"].map(day => `2026-12-${day}T09:00:00+07:00`);
   const recurringDates = [...activeDates, ...["29", "30"].map(day => `2026-12-${day}T09:00:00+07:00`)];
   it.each([
