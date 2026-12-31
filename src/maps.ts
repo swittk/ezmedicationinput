@@ -2651,6 +2651,7 @@ export const TIMING_ABBREVIATIONS: Record<string, FrequencyDescriptor> = {
   q1mo: { code: "MO", period: 1, periodUnit: FhirPeriodUnit.Month },
   q2mo: { code: "Q2MO", period: 2, periodUnit: FhirPeriodUnit.Month },
   wk: { code: "WK", period: 1, periodUnit: FhirPeriodUnit.Week },
+  hourly: { code: "Q1H", period: 1, periodUnit: FhirPeriodUnit.Hour },
   weekly: { code: "WK", period: 1, periodUnit: FhirPeriodUnit.Week },
   mo: { code: "MO", period: 1, periodUnit: FhirPeriodUnit.Month },
   monthly: { code: "MO", period: 1, periodUnit: FhirPeriodUnit.Month },

@@ -9786,3 +9786,9 @@ describe("a number of hours is not a number of doses", () => {
     expect(parsePublicSig(input).fhir[0].timing?.repeat).toEqual({ period, periodUnit: "h" });
   });
 });
+
+describe("a bare hourly order", () => {
+  it.each(["Take 1 tab hourly", "1 tab po hourly", "1 drop OD hourly"])("schedules every hour for %s", input => {
+    expect(parsePublicSig(input).fhir[0].timing?.repeat).toEqual({ period: 1, periodUnit: "h" });
+  });
+});
