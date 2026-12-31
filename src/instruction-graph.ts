@@ -1874,7 +1874,12 @@ export function buildInstructionGraph(
     }
   }
   const reconciledOpaque = reconcileOpaqueWithSemanticCoverage(
-    input, opaqueSpans, actions, clause.additionalInstructions, clause.clinicalAdjuncts?.localRanges,
+    // Unresolved clinical wording was not understood, so it stays readable in
+    // saved forms instead of disappearing beside the structured suggestion.
+    input, opaqueSpans, actions, clause.additionalInstructions,
+    clause.clinicalAdjuncts?.localRanges?.filter(range => !clause.clinicalAdjuncts!.evidence?.some(item =>
+      item.clinicalKind === "unresolved" &&
+      item.spans.some(span => span.start === range.start && span.end === range.end))),
     clause.evidence, scheduleSpans);
   const connectorSpans = selectedConnectorRanges(input, clause.evidence).filter(span => opaqueTextIsMeaningful(span.text));
   const graph: CanonicalInstructionGraph = {

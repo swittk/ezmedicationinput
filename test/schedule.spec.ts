@@ -9792,3 +9792,11 @@ describe("a bare hourly order", () => {
     expect(parsePublicSig(input).fhir[0].timing?.repeat).toEqual({ period: 1, periodUnit: "h" });
   });
 });
+
+describe("an exception the parser cannot schedule", () => {
+  it.each(["except public holidays", "except when fasting"])("stays readable after saving: %s", exception => {
+    const saved = parsePublicSig("1 tab daily " + exception).fhir[0];
+    for (const locale of ["en", "th"])
+      expect(formatSig(JSON.parse(JSON.stringify(saved)), "long", { locale }).toLowerCase()).toContain(exception);
+  });
+});
