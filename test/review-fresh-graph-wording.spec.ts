@@ -339,27 +339,25 @@ describe("FULL621260 independent condition meaning", () => {
       }]
     };
     const input = [doseRow(graph)], original = JSON.stringify(input);
-    for (const { value } of independentViews(input)) {
+    for (const { value, view } of independentViews(input)) {
       const saved = JSON.stringify(value), course = importCanonicalCourse(value);
-      expect(course.stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0])
-        .toMatchObject({ text: relationText, condition: { text: "dizziness", ...(aspect ? { aspect } : {}) },
-          conditionTiming: { text: "breakfast", relation: AdviceRelation.After } });
-      const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
-      const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain(relationText);
-      expect(en.match(/breakfast/gu)).toHaveLength(1);
-      if (qualified) {
-        expect(th).toContain(relationText);
-        expect(th.match(/breakfast/gu)).toHaveLength(1);
-        expect(hasUntranslatedText(value, "th")).toBe(true);
-      } else {
-        expect(th).toContain("เวียนศีรษะ");
-        expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
-        expect(th).toContain("หลังอาหารเช้า");
-        expect(th).not.toContain("dizziness");
-        if (aspect === "persists") expect(th).toContain("ยัง");
-        if (aspect === "worsens") expect(th).toContain("มากขึ้น");
-      }
+      const label = (locale: string) => formatSig(value, "long", { locale, realizationMode: "normalized" });
+      const en = label("en"), th = label("th");
+      expect(en.startsWith(dailyTablet.en) && th.startsWith(dailyTablet.th), view).toBe(true);
+      expect(en, view).toContain(relationText);
+      for (const once of [/dizziness/giu, /after/giu, /breakfast/giu, /call the clinic/giu]) expect(en.match(once), view).toHaveLength(1);
+      // One Thai condition states symptom, posture, change and time, then the call; nothing stays in English.
+      const guard = th.slice(dailyTablet.th.length);
+      expect(guard, view).toMatch(/ถ้า[^.]*โทรติดต่อคลินิก/u);
+      expect(guard, view).toContain(qualified ? "เวียนศีรษะขณะยืน" : "เวียนศีรษะ");
+      expect(guard.match(/หลังอาหารเช้า/gu), view).toHaveLength(1);
+      expect(guard.includes("ยัง"), view).toBe(aspect === "persists");
+      expect(guard.includes("มากขึ้น"), view).toBe(aspect === "worsens");
+      expect(guard, view).not.toMatch(/[A-Za-z]/u);
+      for (const locale of ["en", "th"]) expect(hasUntranslatedText(value, locale), view + locale).toBe(false);
+      const { fhir, fhirNext } = projectCanonicalCourse(course);
+      for (const row of [fhir[0], fhirNext.step![0].component![0]])
+        expect(row.extension, view).toEqual(input[0].extension);
       expect(JSON.stringify(value)).toBe(saved);
     }
     expect(JSON.stringify(input)).toBe(original);
@@ -385,11 +383,18 @@ describe("FULL621260 independent condition meaning", () => {
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain(relationText);
-      expect(th).toContain("เวียนศีรษะ");
-      expect(th).not.toContain("dizziness");
-      if (aspect === "persists") expect(th).toContain("ยัง");
-      if (aspect === "worsens") expect(th).toContain("มากขึ้น");
-      expect(hasUntranslatedText(value, "th")).toBe(false);
+      expect(en.match(/dizziness/giu)).toHaveLength(1);
+      expect(en).toMatch(/call the clinic/iu);
+      const guard = th.slice(dailyTablet.th.length);
+      expect(en.startsWith(dailyTablet.en) && th.startsWith(dailyTablet.th)).toBe(true);
+      expect(guard).toMatch(/ถ้า[^.]*โทรติดต่อคลินิก/u);
+      expect(guard.match(/เวียนศีรษะ/gu)).toHaveLength(1);
+      expect(guard).not.toMatch(/[A-Za-z]/u);
+      expect(guard.includes("ยัง")).toBe(aspect === "persists");
+      expect(guard.includes("มากขึ้น")).toBe(aspect === "worsens");
+      for (const locale of ["en", "th"]) expect(hasUntranslatedText(value, locale)).toBe(false);
+      const { fhir, fhirNext } = projectCanonicalCourse(importCanonicalCourse(value));
+      for (const row of [fhir[0], fhirNext.step![0].component![0]]) expect(row.extension).toEqual(input[0].extension);
       expect(JSON.stringify(value)).toBe(saved);
     }
     expect(JSON.stringify(input)).toBe(original);
@@ -415,17 +420,19 @@ describe("FULL621260 independent condition meaning", () => {
     const input = [doseRow(graph)], original = JSON.stringify(input);
     for (const { value } of independentViews(input)) {
       const saved = JSON.stringify(value);
+      const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      if (qualified) {
-        expect(th).toContain(relationText);
-        expect(hasUntranslatedText(value, "th")).toBe(true);
-      } else {
-        expect(th).toContain("เวียนศีรษะ");
-        expect(th).toContain("คลื่นไส้");
-        expect(th).not.toContain("dizziness");
-        expect(th).toMatch(/เวียนศีรษะ\s*หรือ\s*คลื่นไส้/u);
-        expect(th).not.toMatch(/เวียนศีรษะ\s*และ\s*คลื่นไส้/u);
-      }
+      expect(en.startsWith(dailyTablet.en) && th.startsWith(dailyTablet.th)).toBe(true);
+      expect(en).toContain(relationText);
+      for (const once of [/dizziness/giu, /nausea/giu, /call the clinic/giu]) expect(en.match(once)).toHaveLength(1);
+      // Either symptom is enough; the posture belongs to the dizziness only.
+      const guard = th.slice(dailyTablet.th.length);
+      expect(guard).toMatch(qualified ? /ถ้าเวียนศีรษะขณะยืน\s*หรือ\s*คลื่นไส้[^.]*โทรติดต่อคลินิก/u
+        : /ถ้าเวียนศีรษะ\s*หรือ\s*คลื่นไส้[^.]*โทรติดต่อคลินิก/u);
+      expect(guard).not.toMatch(/[A-Za-z]/u);
+      for (const locale of ["en", "th"]) expect(hasUntranslatedText(value, locale)).toBe(false);
+      const { fhir, fhirNext } = projectCanonicalCourse(importCanonicalCourse(value));
+      for (const row of [fhir[0], fhirNext.step![0].component![0]]) expect(row.extension).toEqual(input[0].extension);
       expect(JSON.stringify(value)).toBe(saved);
     }
     expect(JSON.stringify(input)).toBe(original);
@@ -480,30 +487,22 @@ describe("FULL621260 independent condition meaning", () => {
     }
     const original = JSON.stringify(input);
     for (const { value } of independentViews(input)) {
-      const saved = JSON.stringify(value), course = importCanonicalCourse(value);
-      const selected = course.stages[0].administrations[0].syntax?.instructionGraph;
-      if (omitGraphSource) {
-        expect(selected?.sourceText).toBe("");
-        expect(selected?.actions[0].sourceText).toBe(source.slice(prefix.length));
-      }
-      expect(selected?.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Condition)
-        .map(arg => arg.text)).toEqual(["rash", "swelling"]);
-      if (operator) expect(selected?.relations?.[0].condition).toMatchObject({ operator });
-      if (partialLeaf) expect(selected?.relations?.[0].condition).toMatchObject({ text: "rash" });
+      const saved = JSON.stringify(value);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("if " + body);
-      expect(en.match(/\brash\b/gu)).toHaveLength(1);
-      expect(en.match(/\bswelling\b/gu)).toHaveLength(1);
-      if (connector === "or") expect(en).not.toContain("rash and swelling");
-      if (operator) {
-        expect(th).toContain(operator === "any" ? "หรือ" : "และ");
-        expect(th.match(/ผื่น/gu)).toHaveLength(1);
-        expect(th.match(/บวม/gu)).toHaveLength(1);
-      } else {
-        expect(th).toContain(body);
-        expect(hasUntranslatedText(value, "th")).toBe(true);
-      }
+      expect(en.startsWith(dailyTablet.en) && th.startsWith(dailyTablet.th)).toBe(true);
+      expect(en.toLowerCase()).toContain("do not take it if " + body);
+      for (const once of [/\brash\b/gu, /\bswelling\b/gu]) expect(en.match(once)).toHaveLength(1);
+      // Both symptoms have supplied Thai and the clinician's connector is known, typed or not.
+      const warning = th.slice(dailyTablet.th.length);
+      expect(warning).toContain("ห้ามรับประทานยานี้");
+      expect(warning).toMatch(connector === "or" ? /ถ้า(?:มี)?ผื่น\s*หรือ\s*(?:มี)?(?:อาการ)?บวม/u
+        : /ถ้า(?:มี)?ผื่น\s*และ\s*(?:มี)?(?:อาการ)?บวม/u);
+      for (const once of [/ผื่น/gu, /บวม/gu]) expect(warning.match(once)).toHaveLength(1);
+      expect(warning).not.toMatch(/[A-Za-z]/u);
+      for (const locale of ["en", "th"]) expect(hasUntranslatedText(value, locale)).toBe(false);
+      const { fhir, fhirNext } = projectCanonicalCourse(importCanonicalCourse(value));
+      for (const row of [fhir[0], fhirNext.step![0].component![0]]) expect(row.extension).toEqual(input[0].extension);
       expect(JSON.stringify(value)).toBe(saved);
     }
     expect(JSON.stringify(input)).toBe(original);
