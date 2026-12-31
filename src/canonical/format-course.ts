@@ -1,3 +1,4 @@
+import { RouteCode } from "../types";
 /** Native clinical course realization. This module reads canonical facts
  * and the existing grammar renderer, never FHIR rows or persistence markers.
  * Display stays separate from executable interpretation: unknown expressions
@@ -1578,7 +1579,7 @@ function formatCanonicalBase(
   const env = environment ?? courseEnvironment(options);
   if (!hasClauseFormatOverride(env.localization, style))
     return formatCanonicalBaseNative(a, style, options, compiled, env, source, authored, deferredDirections);
-  const clause = patientClause(a, compiled ?? clauseForAdministration(a, options), env.locale);
+  const clause = infusionClause(a, patientClause(a, compiled ?? clauseForAdministration(a, options), env.locale));
   return formatCanonicalClause(clause, style, env.localization, options, target =>
     formatCanonicalBaseNative(a, target, options, clause, env, source, authored, deferredDirections));
 }
@@ -1722,7 +1723,7 @@ function formatCanonicalBaseNative(
   }
   // This one compiled view carries native and imported source-agreement proof.
   const base = compiled ?? clauseForAdministration(a, options);
-  const clause = patientClause(a, base, env.locale, patient);
+  const clause = infusionClause(a, patientClause(a, base, env.locale, patient));
   if (authoredDirectionsOnly) {
     // When advice is the only content, keep it visible even in the compact
     // preview. Independent directions and custom clause providers stay intact.
@@ -2349,7 +2350,18 @@ function courseChoiceLabels(
 
 function rateUnit(measure: (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined,
     locale?: string, fallback = measure?.code): string | undefined {
-  return measureUnitTranslation(measure, locale) ?? measure?.unit ?? firstTranslationContent(measure?._unit) ?? fallback;
+  const unit = measureUnitTranslation(measure, locale) ?? measure?.unit ?? firstTranslationContent(measure?._unit) ?? fallback;
+  // Compound UCUM codes are not reading text: "ug" is easily misread as "mg".
+  // A lone unit symbol is kept as the clinician wrote it.
+  return unit && unit === measure?.code && unit.indexOf("/") >= 0
+    ? unit.replace(/(^|\/)ug(?=\/|$)/u, "$1mcg").replace("[iU]", "units") : unit;
+}
+
+/** A running rate into a vein is an infusion, not an injection. */
+function infusionClause(a: CanonicalAdministration, clause: CanonicalSigClause): CanonicalSigClause {
+  if (clause.method || clause.route?.code !== RouteCode["Intravenous route"] ||
+      !a.amounts?.some(amount => amount.rate || amount.rateRange || amount.rateRatio)) return clause;
+  return { ...clause, method: { text: "Infuse" } };
 }
 
 /** Add only the separate terms that this amount supplies. The primary
