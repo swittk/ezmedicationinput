@@ -9827,3 +9827,16 @@ describe("days in each week", () => {
     expect(formatSig(saved, "long", { locale: "en" }).toLowerCase()).toMatch(/3 days (a|per) week/);
   });
 });
+
+describe("split doses counted without a repeated unit", () => {
+  it.each([
+    ["1 tab in the morning and two at night", 1, 2],
+    ["one in the morning and two at night", 1, 2],
+    ["2 in the morning and 1 at night", 2, 1]
+  ])("keeps each dose with its own time in %s", (input, morning, night) => {
+    const result = parsePublicSig(input);
+    expect(result.fhir.map(item => [item.doseAndRate?.[0]?.doseQuantity?.value, item.timing?.repeat?.when]))
+      .toEqual([[morning, ["MORN"]], [night, ["NIGHT"]]]);
+    expect(result.meta.leftoverText).toBeFalsy();
+  });
+});

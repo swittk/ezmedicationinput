@@ -1120,7 +1120,9 @@ function explicitScalarDoseLexicalEnd(
     cursor = doseUnitIndexAfter({ tokens, options, limit }, cursor) ?? cursor;
   const strengthEnd = attributiveStrengthAfter({ tokens, options, limit }, cursor);
   if (strengthEnd < limit && tokens[strengthEnd].productStrength === "attributive") cursor = strengthEnd + 1;
-  return directDoseUnitAfter({ tokens, options, limit }, cursor)?.end;
+  // "... and two at night": a spelled count at an event is a dose head, like a digit.
+  return directDoseUnitAfter({ tokens, options, limit }, cursor)?.end ??
+    (numerator && token.kind !== LexKind.Number && countsAtEvent({ tokens: tokens as Token[], limit }, start) ? start + 1 : undefined);
 }
 
 /**
@@ -1598,6 +1600,11 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (numerator !== undefined && token.kind !== LexKind.Number) {
       const unit = unitAfter(context, start + 1);
+      if (!unit && countsAtEvent(context, start)) return [lexicalSign({
+        type: "dose-sign", rule: "hpsg.lex.dose.cardinalAtEvent",
+        tokens: [token], synsem: { head: { dose: { value: numerator } },
+          valence: {}, cont: { clauseKind: "administration" } }, score: 4
+      })];
       if (!unit) {
         const modifier = context.tokens[start + 1];
         const modifierLower = modifier && !context.state.consumed.has(modifier.index)
@@ -1747,6 +1754,18 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       })
     ];
   });
+}
+
+/** "Two at night": a cardinal before a daily event counts the dose, with the
+ * unit carried from the clause it abbreviates. No unit is invented. */
+function countsAtEvent(context: Parameters<typeof quantityTokenAvailable>[0], start: number): boolean {
+  let cursor = start + 1;
+  const word = () => quantityTokenAvailable(context, cursor)
+    ? normalizeTokenLower(context.tokens[cursor]) : "";
+  if (!/^(?:at|in)$/u.test(word())) return false;
+  cursor++;
+  if (word() === "the") cursor++;
+  return EVENT_TIMING_TOKENS[word()] !== undefined || /^(?:night|noon|morning|evening|bedtime|afternoon)$/u.test(word());
 }
 
 /** Only a complete clock list can carry its governor across a connector.

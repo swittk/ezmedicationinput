@@ -1888,7 +1888,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           inheritedAdministration, explicitRightUnit: rightUnit,
           get rightOpensNumber() {
             const kind = tokens[site.rightIndex]?.kind;
-            return kind === LexKind.Number || kind === LexKind.NumberRange;
+            return kind === LexKind.Number || kind === LexKind.NumberRange ||
+              DOSE_NUMBER_WORDS.has(lexeme(tokens[site.rightIndex])) &&
+              explicitDoseLexicalEnd(tokens, site.rightIndex, options) !== undefined;
           },
           get rightOpensClock() {
             return parseClockToken(tokens[site.rightIndex], tokens[site.rightIndex + 1])?.tokens.length === 2;

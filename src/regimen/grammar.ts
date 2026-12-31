@@ -209,7 +209,10 @@ const hasContinuationDoseUnit = (f: BoundaryFacts): boolean =>
   // "1 tab qam and 2 qhs": a conjoined bare amount with its own time or
   // anatomy elides the same unit.
   f.site.kind === 'coordination' && f.connectorKind === 'conjunction' && !f.right.method &&
-    f.right.clause.dose?.value !== undefined && Boolean(f.left.clause.dose?.unit) &&
+    f.right.clause.dose?.value !== undefined &&
+    // "2 in the morning and 1 at night": two bare counts, each at its own event.
+    Boolean(f.left.clause.dose?.unit || f.left.clause.dose?.value !== undefined &&
+      f.left.clause.schedule?.when?.length && f.right.clause.schedule?.when?.length) &&
     (!f.right.clause.dose.unit || f.right.clause.dose.unit === f.left.clause.dose!.unit) &&
     // Calendar days and clock-range members are not amounts.
     !f.rightOpensClock && f.rightOpensNumber &&
