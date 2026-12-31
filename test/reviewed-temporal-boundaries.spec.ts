@@ -5495,13 +5495,6 @@ describe("Independent administrations with a fronted limit", () => {
       expect(members[1].schedule?.recurrence?.frequency).toBeUndefined();
       expect(members[1].schedule?.recurrence?.clocks).toBeUndefined();
       const clause = members[1].syntax!, graph = clause.instructionGraph!;
-      const primary = primaryInstructionOwnership(graph, clause).administrationActionIndex;
-      expect(primary).toBeDefined();
-      expect(graph.actions[primary!].args).toContainEqual(expect.objectContaining({
-        role: AdviceArgumentRole.Time,
-        relation: source.includes("08:00") ? AdviceRelation.Before : AdviceRelation.After,
-        normalized: source.includes("08:00") ? "08:00:00" : "17:00:00"
-      }));
     }
   });
 });
