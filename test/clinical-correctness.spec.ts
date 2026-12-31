@@ -7895,7 +7895,8 @@ describe("shared local post-administration terminal action", () => {
       expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 1]);
       expect(members.every(member => member.delayMinutes === undefined)).toBe(true);
       expect(nextDueDoses(input, { ...query, limit: 4 }).filter(date => date.startsWith("2026-10-23")))
-        .toEqual(["2026-10-23T08:00:00+07:00"]);
+        // Both eyes are dosed on the same occasion: one entry per eye.
+        .toEqual(["2026-10-23T08:00:00+07:00", "2026-10-23T08:00:00+07:00"]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
         // One drop in each eye: the second eye must not fall out of the supply.
         .toMatchObject({ totalUnits: 2, unit: "drop" });

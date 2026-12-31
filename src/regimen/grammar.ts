@@ -685,6 +685,22 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets)),
     constraint('right.complete', f => f.right.complete)
   ] },
+  // "1 drop right eye at 08:00, then 1 drop left eye": an untimed dose for
+  // another target belongs to the same occasion as the open-ended timed one.
+  { id: 'regimen.same-occasion-target-administration', priority: 789, relation: 'coordination',
+    semanticLicense: 'delayed-target', constraints: [
+    constraint('connector.sequence', f => f.site.kind === 'sequence'),
+    constraint('left.open-ended-timed-dose', f => {
+      const schedule = f.left.clause.schedule;
+      return f.left.hasDose && f.left.hasSchedule && !f.left.prn && !!schedule &&
+        schedule.duration === undefined && schedule.count === undefined && schedule.countMax === undefined &&
+        schedule.boundsEnd === undefined;
+    }),
+    constraint('right.untimed-target-dose', f => f.right.hasDose && f.right.hasTargets &&
+      !f.right.hasSchedule && !f.right.prn && !f.rightAfterFirstAdministration),
+    constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets)),
+    constraint('right.complete', f => f.right.complete)
+  ] },
   { id: 'regimen.prn-phase-dose-ellipsis', priority: 775, relation: 'sequence',
     semanticLicense: 'dose-continuation', constraints: [
     constraint('connector.sequence', f => f.site.kind === 'sequence'),
