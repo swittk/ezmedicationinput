@@ -979,21 +979,22 @@ describe("structured labels", () => {
 
   it("keeps a measured activity's own duration beside a separate offset", () => {
     const sourceText = "Prepare the solution";
-    for (const relation of [Rel.Before, Rel.After]) for (const shared of [true, false]) for (const lemma of ["dilute", "soak"]) {
+    for (const relation of [Rel.Before, Rel.After]) for (const shared of [true, false]) for (const lemma of ["dilute", "soak"])
+      for (const own of [{ conceptId: "clinic-infusion" }, { measuredActivity: true as const }]) for (const separate of [true, false]) {
       const frame: AdviceFrame = { force: AdviceForce.Instruction, span: { start: 0, end: sourceText.length }, sourceText,
         relation: shared ? relation : undefined,
         predicate: lemma === "dilute" ? { lemma, semanticClass: "preparation", display: "Dilute", i18n: { th: "เจือจาง" } }
           : { lemma, semanticClass: "prepare", display: "Soak", i18n: { th: "แช่" } },
         args: [{ role: Role.Substance, text: "solution", i18n: { th: "สารละลาย" } },
-          { role: Role.Duration, relation, text: "30 minutes", quantity: { value: 30, unit: "min" } },
-          { role: Role.Activity, relation, conceptId: "clinic-infusion", text: "infusion", normalized: "infusion",
+          ...(separate ? [{ role: Role.Duration, relation, text: "30 minutes", quantity: { value: 30, unit: "min" } }] : []),
+          { role: Role.Activity, relation, ...own, text: "infusion", normalized: "infusion",
             i18n: { en: "infusion", th: "การให้ยา" }, quantity: { value: 2, unit: "h" } }] };
       const row = { extension: [buildInstructionGraphExtension({ sourceText, sourceLocale: "en", actions: [frame] })!] };
       const { fhir, fhirNext } = projectCanonicalCourse(importCanonicalCourse(row));
       for (const wire of [fhir, fhirNext]) {
         const label = (locale: string) => formatSig(JSON.parse(JSON.stringify(wire)), "long", { locale, realizationMode: "normalized" });
-        expect(label("en")).toContain("30 minutes " + relation + " infusion for 2 hours");
-        expect(label("th")).toContain("30 นาที" + (relation === Rel.Before ? "ก่อน" : "หลัง") + "การให้ยา 2 ชั่วโมง");
+        expect(label("en")).toContain((separate ? "30 minutes " : "") + relation + " infusion for 2 hours");
+        expect(label("th")).toContain((separate ? "30 นาที" : "") + (relation === Rel.Before ? "ก่อน" : "หลัง") + "การให้ยา 2 ชั่วโมง");
       }
     }
   });

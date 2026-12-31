@@ -2324,10 +2324,10 @@ export function translatedArgument(
       const amount = translatedQuantity(arg.quantity, locale);
       if (arg.role === AdviceArgumentRole.Activity && getQuantityDurationUnit(arg.quantity)) {
         if (isActivityOffset(arg)) return realizeActivityOffset(arg, amount, locale) ?? amount;
-        if (!arg.conceptId) return amount;
-        const profile = localeRealizationProfile(locale);
-        return translatedArgumentConcept(arg, locale) + profile.quantitySeparator +
-          (profile.durationPrefix ? profile.durationPrefix + profile.quantitySeparator : "") + amount;
+        // The marker makes this the activity's own duration, so keep its name.
+        const name = arg.conceptId ? translatedArgumentConcept(arg, locale)
+          : arg.measuredActivity && activityAnchor(arg, locale).text;
+        return name ? lastingActivity(name, amount, locale) : amount;
       }
       // A measured nominal keeps its entity; a bare quantity's normalized
       // unit is already part of the amount realization.
@@ -4035,15 +4035,17 @@ function realizeSeparateOffset(activity: AdviceArgument, amount: string | undefi
     : realizeActivityOffset(activity, amount, locale);
 }
 
+function lastingActivity(activity: string, amount: string, locale: string): string {
+  const { durationPrefix, quantitySeparator } = localeRealizationProfile(locale);
+  return activity + (amount && quantitySeparator + (durationPrefix ? durationPrefix + quantitySeparator : "") + amount);
+}
+
 function realizeConditionTiming(timing: AdviceArgument, locale: string): string | undefined {
   if (isActivityOffset(timing)) return realizeActivityOffset(
     timing, translatedQuantity(timing.quantity!, locale) || translatedArgument(timing, locale), locale);
   if (hasDirectedActivityDuration(timing)) {
     // The activity itself lasts this long, so its duration follows its name.
-    const lasting = translatedQuantity(timing.quantity!, locale);
-    const { durationPrefix, quantitySeparator } = localeRealizationProfile(locale);
-    return realizeActivityOffset(timing, undefined, locale) + (lasting && quantitySeparator +
-      (durationPrefix ? durationPrefix + quantitySeparator : "") + lasting);
+    return lastingActivity(realizeActivityOffset(timing, undefined, locale), translatedQuantity(timing.quantity!, locale), locale);
   }
   const time = translatedArgument(timing, locale);
   return realizeTimeArgument({
