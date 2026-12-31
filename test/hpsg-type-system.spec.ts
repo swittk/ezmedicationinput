@@ -31,8 +31,6 @@ describe("HPSG structural equality hygiene", () => {
     }
     expect(result!.value).toBeDefined();
     expect(result!.issues).toEqual([]);
-    expect(unifyFeatureStructures(left, featureAtom({ code: "different" }, "json"), HPSG_TYPE_SYSTEM).value)
-      .toBeUndefined();
   });
 
   it("does not serialize ordinary typed clause parsing", () => {

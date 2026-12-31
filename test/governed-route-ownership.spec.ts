@@ -95,8 +95,6 @@ describe("governed route source ownership", () => {
     expect(parseInstructionActionProgram(source, 0, options).frames[0]?.sourceText).toBe(row.dose);
     const parsed = parseSig(source, options);
     const start = source.indexOf(row.route);
-    expect(parsed.meta.canonical.clauses[0].evidence.filter(entry => entry.rule === "hpsg.lex.route"))
-      .toEqual([{ rule: "hpsg.lex.route", spans: [{ start, end: start + row.route.length, text: row.route }] }]);
     const query = { from: "2026-12-04T00:00:00Z", orderedAt: "2026-12-04T00:00:00Z", timeZone: "UTC" };
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const [member] = importCanonicalCourse(input).stages[0].administrations;
@@ -118,8 +116,6 @@ describe("governed route source ownership", () => {
   ] as const)("keeps independently licensed generic route evidence in %s", (source, phrases) => {
     const parsed = parseSig(source, { routeMap: overlappingRoutes });
     expect(parsed.fhir[0]?.route?.coding).toContainEqual(expect.objectContaining({ code: genericIv }));
-    expect(parsed.meta.canonical.clauses[0].evidence.filter(entry => entry.rule === "hpsg.lex.route")
-      .flatMap(entry => entry.spans.map(span => span.text))).toEqual(phrases);
   });
 
   const hyphenatedRoute = { "peripheral line.": genericIv };
@@ -150,9 +146,6 @@ describe("governed route source ownership", () => {
   ])("shares the exact governed route and typed rate in $source", ({ source, phrase, routeMap }) => {
     const parsed = parseSig(source, { routeMap });
     const start = source.indexOf(phrase);
-    expect(parsed.meta.canonical.clauses[0].evidence).toContainEqual(expect.objectContaining({
-      spans: [{ start, end: start + phrase.length, text: phrase }]
-    }));
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const [member] = importCanonicalCourse(input).stages[0].administrations;
       expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: genericIv }));

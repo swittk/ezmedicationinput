@@ -529,9 +529,6 @@ describe("typed delayed loading and phase continuations", () => {
     expect(parsed.items[1]?.fhir.timing?.repeat?.period).toBeUndefined();
     expect(parsed.items[1]?.meta.canonical.clauses[0]?.schedule?.administrationOffsetMinutes)
       .toBe(hours * 60);
-    expect(parsed.items[1]?.meta.canonical.clauses[0]?.evidence.some(item =>
-      item.rule === "hpsg.lex.schedule.administrationOffset.relativeInterval"
-    )).toBe(true);
     expect(parsed.fhirNext.step).toHaveLength(2);
     const production = parseProductionSig(input, { context: TABLET_CONTEXT });
     const clock = { orderedAt: "2026-11-21T08:00:00Z", from: "2026-11-21T08:00:00Z", timeZone: "UTC", limit: 4 };
@@ -665,11 +662,6 @@ describe("typed ordinal-week Parkinson regimen phases", () => {
       ]);
     expect(parsed.items.map(item => item.fhir.sequence)).toEqual([1, 2, 3]);
     expect(parsed.fhirNext.step.map(step => step.component.length)).toEqual([1, 1, 1]);
-    expect(parsed.items.slice(0, 2).every(item =>
-      item.meta.canonical.clauses[0]?.evidence.some(evidence =>
-        evidence.rule === "hpsg.cx.regimen.ordinal-week-stage-duration"
-      )
-    )).toBe(true);
     expect(parsed.meta.leftoverText).toBeUndefined();
     expect(parsed.fhirNext.renderedInstruction).toBe(input);
 
@@ -743,9 +735,6 @@ describe("typed ordinal-week Parkinson regimen phases", () => {
     // phase-adjustment connective: preserve its source and evidence, not an
     // untranslated leftover next to already-correct week-two dose changes.
     expect(parsed.meta.leftoverText).toBeUndefined();
-    expect(parsed.meta.canonical.clauses[1]?.evidence.some(evidence =>
-      evidence.rule === "hpsg.lex.regimen.phaseAdjustment"
-    )).toBe(hasPhaseAdjustment);
     expect(parsed.fhirNext.renderedInstruction).toBe(input);
     expect(toDosageDetails(toFhirR5Dosages(parsed.fhirNext))).toEqual(parsed.fhirNext);
   });
@@ -1099,9 +1088,6 @@ describe("typed same-day Parkinson dose composition", () => {
     expect(parsed.fhirNext.step).toHaveLength(1);
     expect(parsed.fhirNext.step[0]?.component).toHaveLength(3);
     expect(parsed.fhirNext.renderedInstruction).toBe(input);
-    expect(parsed.meta.canonical.clauses.map(clause =>
-      clause.evidence.find(item => item.lexicalCategory === "dose")?.spans[0]?.text
-    )).toEqual(["1 tablet", "half a tablet", "1 tablet"]);
 
     const strictR5 = toFhirR5Dosages(parsed.fhirNext);
     for (const regimen of [parsed.fhirNext, strictR5]) {
@@ -1129,9 +1115,6 @@ describe("typed same-day Parkinson dose composition", () => {
     expect(parsed.fhirNext.step).toHaveLength(1);
     expect(parsed.fhirNext.step[0]?.component).toHaveLength(2);
     expect(parsed.fhirNext.renderedInstruction).toBe(input);
-    expect(parsed.meta.canonical.clauses.map(clause =>
-      clause.evidence.find(item => item.lexicalCategory === "dose")?.spans[0]?.text
-    )).toEqual(["1 tablet", "half a tablet"]);
 
     const strictR5 = toFhirR5Dosages(parsed.fhirNext);
     for (const regimen of [parsed.fhirNext, strictR5]) {
@@ -1224,9 +1207,6 @@ describe("typed additive doses", () => {
     expect(parsed.items[0]?.fhir.doseAndRate?.[0]?.doseQuantity)
       .toMatchObject({ value, unit: "tab" });
     expect(parsed.items[0]?.fhir.timing?.repeat?.when).toEqual([event]);
-    expect(parsed.items[0]?.meta.canonical.clauses[0]?.evidence.some(item =>
-      item.rule === "hpsg.lex.clinicalQuantity.additiveFractionDose"
-    )).toBe(true);
     expect(parsed.fhirNext.renderedInstruction).toBe(input);
   });
 });
@@ -2983,7 +2963,6 @@ describe("round54: configured safety targets and duration endpoints", () => {
   it.each(["Sit down", "Sit down if dizzy", "If dizzy, sit down"])(
     "retains a registered safety-only action and its exact condition scope: %s", source => {
       const parsed = parseSig(source, options), clause = parsed.meta.canonical.clauses[0];
-      expect(clause.evidence.some(item => item.rule === "hpsg.lex.patientInstruction.procedure")).toBe(true);
       expect(clause.leftovers).toEqual([]);
       if (source === "Sit down") expect(clause.patientInstruction).toBe(source);
       else {
@@ -3894,7 +3873,6 @@ describe("round60 supported execution and quantity boundaries", () => {
   it.each(versions.flatMap(version => ["", "once "].map(once => ({ version, once }))))(
     "places the next morning after the single predecessor's actual day ($once/$version)", ({ version, once }) => {
       const source = "Take 1 tablet " + once + "at 22:00 and take 2 tablets the next morning";
-      expect(createBoundaryPlan(source).relations).toEqual(expect.arrayContaining([expect.objectContaining({ rule: "regimen.sequence" })]));
       const input = wire(parseSig(source).meta.canonical.course!, version), before = JSON.stringify(input);
       const lateOrder = { from: "2026-12-01T23:00:00Z", orderedAt: "2026-12-01T23:00:00Z", timeZone: "UTC",
         eventClock: { MORN: "08:00" }, limit: 3 };

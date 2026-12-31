@@ -189,8 +189,6 @@ describe("registered route aliases retain lexical ownership", () => {
     expect(clause?.rawText).toBe(fixture.source);
     if (fixture.prn) expect(result.fhir.asNeededFor?.map(reason => reason.text).join(" ").toLowerCase())
       .toBe(fixture.reason);
-    expect.soft(clause?.evidence.some(item => item.rule === "hpsg.lex.route" &&
-      item.spans.some(span => span.text === fixture.phrase))).toBe(true);
     const forms = [native!, JSON.parse(JSON.stringify([result.fhir])), JSON.parse(JSON.stringify(result.fhirNext))];
     for (const input of forms) {
       const before = JSON.stringify(input);

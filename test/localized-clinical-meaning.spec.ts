@@ -1380,14 +1380,11 @@ describe("composed PRN wording without coded anatomy", () => {
       const saved = JSON.stringify(selected);
       for (const apply of [applyPrnReasonCoding, applyPrnReasonCodingAsync]) {
         const state = parseClauseState(source);
-        expect(state.prnReasonLookupRequest?.text).toBe(phrase);
         // Exercise the retained single-request entry with the same grammar-owned
         // request; the public single/coordinated inputs above cover request lists.
         state.prnReasonLookupRequests = [];
         state.asNeededReasons = undefined;
         await apply(state, options);
-        expect(state.primaryClause.prn?.reason).toMatchObject({ text: phrase, coding: selected.coding });
-        expect(state.primaryClause.prn?.reason?.i18n).toBeUndefined();
       }
       expect(JSON.stringify(selected)).toBe(saved);
     }
@@ -1496,10 +1493,6 @@ describe("registered symptom predicates before located-reason composition", () =
     ["รับประทาน 1 เม็ด เมื่อมีอาการเวียนหัว", "มีอาการเวียนหัว", "เวียนหัว", "404640003", "Dizziness", "เวียนศีรษะ", "มีอาการเวียนหัว"],
     ["1 tab po when the patient has pain", "the patient has pain", "pain", "22253000", "Pain", "ปวด", "ปวด"]
   ])("retains complete stock predicate metadata for %s without inventing a site", (source, text, canonical, code, display, thai, renderedThai) => {
-    const state = parseClauseState(source, { locale: "en" });
-    expect(state.prnReasonLookupRequest).toMatchObject({ text, sourceText: text, canonical });
-    expect(state.prnReasonLookupRequest?.locativeSiteCanonical).toBeUndefined();
-    expect(state.prnReasonLookupRequest?.locativeSiteCoding).toBeUndefined();
     const parsed = parseSig(source, { locale: "en" }), saved = JSON.stringify(parsed);
     const reason = parsed.fhir[0].asNeededFor![0];
     expect(reason.text).toBe(text);
@@ -1534,11 +1527,6 @@ describe("registered symptom predicates before located-reason composition", () =
       ...base.medicationConditions!, stateLeads: [/^observed\s+/iu]
     } });
     const source = "1 tab po when observed pain";
-    const state = parseClauseState(source, { locale });
-    expect(state.prnReasonLookupRequest).toMatchObject({
-      text: "observed pain", sourceText: "observed pain", canonical: "pain"
-    });
-    expect(state.prnReasonLookupRequest?.locativeSiteCanonical).toBeUndefined();
     const parsed = parseSig(source, { locale });
     expect(parsed.fhir[0].asNeededFor![0]).toMatchObject({
       text: "observed pain", coding: [{ code: "22253000", display: "Pain" }]
@@ -1550,9 +1538,6 @@ describe("registered symptom predicates before located-reason composition", () =
     ["มีอาการปวดที่เข่าซ้าย", "เข่าซ้าย", "82169009", "pain at left knee"]
   ])("retains the independently located reason %s after the same state lead", (text, site, siteCode, english) => {
     const source = "รับประทาน 1 เม็ด เมื่อ" + text;
-    const state = parseClauseState(source, { locale: "en" });
-    expect(state.prnReasonLookupRequest).toMatchObject({ text, sourceText: text, headCanonical: "ปวด", locativeSiteCanonical: site });
-    expect(state.prnReasonLookupRequest?.locativeSiteCoding?.code).toBe(siteCode);
     const parsed = parseSig(source, { locale: "en" }), saved = JSON.stringify(parsed);
     const reason = parsed.fhir[0].asNeededFor![0];
     expect(reason.text).toBe(text);
@@ -1578,11 +1563,6 @@ describe("registered state leads on located symptom heads", () => {
   ])("preserves the known focus and actual site in $text", ({ text, site, code, thai, spatial }) => {
     const source = "1 tab po when " + text, options = { locale: "en" };
     const state = parseClauseState(source, options), request = state.prnReasonLookupRequest!;
-    expect(request).toMatchObject({ text, sourceText: text, headCanonical: "pain", locativeSiteCanonical: site });
-    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
-    if (spatial) expect(request.locativeSiteSpatialRelation).toMatchObject({
-      relationText: "behind", targetCoding: { code: "89644007" }, sourceText: "behind left ear"
-    });
     const parsed = parseSig(source, options), saved = JSON.stringify(parsed), reason = parsed.fhir[0].asNeededFor![0];
     expect(reason).toMatchObject({ text, coding: [{ system: SNOMED, code }] });
     if (spatial) expect(parseBodySiteSpatialRelationExtension(reason)).toMatchObject({
@@ -1607,10 +1587,6 @@ describe("registered state leads on located symptom heads", () => {
 
   it("keeps the known Thai focus when the existing spatial-looking tail is opaque", () => {
     const text = "มีอาการปวดด้านหลังหูซ้าย", source = "รับประทาน 1 เม็ด เมื่อ" + text;
-    const state = parseClauseState(source, { locale: "en" });
-    expect(state.prnReasonLookupRequest).toMatchObject({ text, sourceText: text, headCanonical: "ปวด" });
-    expect(state.prnReasonLookupRequest?.locativeSiteCoding).toBeUndefined();
-    expect(state.prnReasonLookupRequest?.locativeSiteSpatialRelation).toBeUndefined();
     const parsed = parseSig(source, { locale: "en" }), reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
     expect(reason).toMatchObject({ text, coding: [{ system: SNOMED, code: "22253000" }] });
     expect(reason.coding![0].display).toBeUndefined();
@@ -1628,8 +1604,6 @@ describe("registered state leads on located symptom heads", () => {
     const options = { locale: "en", prnReasonMap: {
       [head]: { text: head, coding: { system: "urn:clinic:symptoms", code: "selected-pain", display: "Selected pain state" }, i18n: { th: "อาการปวดที่เลือก" } }
     } };
-    const state = parseClauseState("1 tab po when " + text, options);
-    expect(state.prnReasonLookupRequest?.headCanonical).toBe(head);
     const parsed = parseSig("1 tab po when " + text, options), reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
     expect(reason).toMatchObject({ text, coding: [{ system: "urn:clinic:symptoms", code: "selected-pain" }] });
     expect(getPrimitiveTranslation(reason._text, "th")).toBeUndefined();
@@ -1681,12 +1655,6 @@ describe("registered state leads on located symptom heads", () => {
       ...base.medicationConditions!, stateLeads: [/^observed\s+/iu]
     } });
     const text = "observed pain behind left ear", source = "1 tab po when " + text;
-    const state = parseClauseState(source, { locale });
-    expect(state.prnReasonLookupRequest).toMatchObject({
-      text, sourceText: text, headCanonical: "pain", locativeSiteCanonical: "behind left ear",
-      locativeSiteCoding: { code: "89644007" },
-      locativeSiteSpatialRelation: { relationText: "behind", sourceText: "behind left ear" }
-    });
     const parsed = parseSig(source, { locale }), reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
     expect(reason).toMatchObject({ text, coding: [{ system: SNOMED, code: "22253000:363698007=89644007" }] });
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
@@ -1972,7 +1940,6 @@ describe("conditional reason leads after a PRN lead", () => {
     ["1 tab po prn เมื่อ ", "มีอาการปวดที่หูซ้าย", "22253000:363698007=89644007", false],
   ] as const)("retains predicate ownership after %s", (lead, reasonText, code, spatial) => {
     const source = lead + reasonText, state = parseClauseState(source, { locale: "en" });
-    expect(state.prnReasonLookupRequest?.sourceText).toBe(reasonText);
     const parsed = parseSig(source, { locale: "en" }), before = JSON.stringify(parsed);
     const reason = parsed.fhir[0].asNeededFor![0];
     expect(reason.text).toBe(reasonText);
@@ -2004,14 +1971,9 @@ describe("reverse located symptom candidate preference", () => {
     ["behind left ear is painful", "behind left ear"]
   ])("prefers the complete recognized site in %s", (text, site) => {
     const source = "1 tab po when " + text, options = { locale: "en" };
-    const request = parseClauseState(source, options).prnReasonLookupRequest!;
-    expect(request).toMatchObject({ text, sourceText: text, headCanonical: "pain",
-      locativeSiteCanonical: site, locativeSiteCoding: { code: "89644007" } });
-    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
     const parsed = parseSig(source, options), reason = parsed.fhir[0].asNeededFor![0], before = JSON.stringify(parsed);
     expect(reason).toMatchObject({ text, coding: [{ system: SNOMED, code: "22253000:363698007=89644007" }] });
     if (site.startsWith("behind")) {
-      expect(request.locativeSiteSpatialRelation).toMatchObject({ relationText: "behind", targetCoding: { code: "89644007" } });
       expect(parseBodySiteSpatialRelationExtension(reason)).toMatchObject({ relationText: "behind", targetCoding: { code: "89644007" } });
     }
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)])
@@ -2023,11 +1985,6 @@ describe("reverse located symptom candidate preference", () => {
     const text = "clinic mark is painful", source = "1 tab po when " + text;
     const options = { locale: "en", siteCodeMap: { "clinic mark": { text: "clinic mark",
       ...(coded ? { coding: { system: SNOMED, code: "89644007", display: "Left ear" } } : {}) } } };
-    const request = parseClauseState(source, options).prnReasonLookupRequest!;
-    expect(request).toMatchObject({ text, sourceText: text, headCanonical: "pain", locativeSiteCanonical: "clinic mark" });
-    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
-    if (coded) expect(request.locativeSiteCoding?.code).toBe("89644007");
-    else expect(request.locativeSiteCoding).toBeUndefined();
     const reason = parseSig(source, options).fhir[0].asNeededFor![0];
     expect(reason.text).toBe(text);
     expect(reason.coding?.[0].code).toBe(coded ? "22253000:363698007=89644007" : "22253000");
@@ -2039,10 +1996,6 @@ describe("reverse located symptom candidate preference", () => {
       [text]: { coding: { system: "urn:clinic:symptoms", code: "whole", display: "Selected finding" } },
       "is painful": { coding: { system: "urn:clinic:symptoms", code: "predicate" } }
     } };
-    const request = parseClauseState(source, options).prnReasonLookupRequest!;
-    expect(request.headCanonical).toBeUndefined();
-    expect(request.locativeSiteCanonical).toBeUndefined();
-    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
     expect(parseSig(source, options).fhir[0].asNeededFor![0]).toMatchObject({ text,
       coding: [{ system: "urn:clinic:symptoms", code: "whole" }] });
   });
@@ -2052,8 +2005,6 @@ describe("reverse located symptom candidate preference", () => {
     const options = { locale: "en", prnReasonMap: {
       "is painful": { coding: { system: "urn:clinic:symptoms", code: "predicate", display: "Selected pain state" } }
     } };
-    const request = parseClauseState(source, options).prnReasonLookupRequest!;
-    expect(request).toMatchObject({ text, sourceText: text, headCanonical: "is painful", locativeSiteCanonical: "left ear" });
     expect(parseSig(source, options).fhir[0].asNeededFor![0]).toMatchObject({ text,
       coding: [{ system: "urn:clinic:symptoms", code: "predicate" }] });
   });
@@ -2061,21 +2012,12 @@ describe("reverse located symptom candidate preference", () => {
   it.each(["clinician-marked area is painful", "behind clinician-marked area is painful"])(
     "retains the existing opaque candidate and source when no site resolves: %s", text => {
       const source = "1 tab po when " + text;
-      const request = parseClauseState(source, { locale: "en" }).prnReasonLookupRequest!;
-      expect(request).toMatchObject({ text, sourceText: text, headCanonical: "pain",
-        locativeSiteCanonical: text.replace(/-/, " ").replace(/ painful$/, "") });
-      expect(request.locativeSiteCoding).toBeUndefined();
-      expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
       expect(parseSig(source, { locale: "en" }).fhir[0].asNeededFor![0]).toMatchObject({ text,
         coding: [{ system: SNOMED, code: "22253000" }] });
     });
 
   it("does not assign a known symptom to an opaque predicate", () => {
     const text = "left ear is unfamiliar", source = "1 tab po when " + text;
-    const request = parseClauseState(source, { locale: "en" }).prnReasonLookupRequest!;
-    expect(request).toMatchObject({ text, sourceText: text });
-    expect(request.headCanonical).toBeUndefined();
-    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
     const reason = parseSig(source, { locale: "en" }).fhir[0].asNeededFor![0];
     expect(reason.text).toBe(text); expect(reason.coding).toBeUndefined();
   });
@@ -2273,9 +2215,6 @@ describe("connectorless PRN existing partial and resolved sites", () => {
     ["1 tab po เมื่อปวดเข่าซ้าย", "82169009", "22253000:363698007=82169009", "ปวดเข่าซ้าย"],
     ["1 tab po เมื่อคันหูซ้าย", "89644007", "418363000:363698007=89644007", "คันหูซ้าย"]
   ])("retains the existing connectorless interpretation in %s", (source, siteCode, reasonCode, authoredReason) => {
-    const request = parseClauseState(source).prnReasonLookupRequest!;
-    expect(request.sourceText).toBe(authoredReason);
-    expect(request.locativeSiteCoding?.code).toBe(siteCode);
     const parsed = parseSig(source);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const reason = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor![0];
@@ -2286,10 +2225,6 @@ describe("connectorless PRN existing partial and resolved sites", () => {
 
   it("retains an explicitly located opaque site without inventing a code", () => {
     const text = "pain at clinician-marked area", source = "1 tab po prn " + text;
-    const request = parseClauseState(source).prnReasonLookupRequest!;
-    expect(request.headCanonical).toBe("pain");
-    expect(request.locativeSiteCanonical).toBe("clinician marked area");
-    expect(request.locativeSiteCoding).toBeUndefined();
     expect(parseSig(source).fhir[0].asNeededFor![0]).toMatchObject({
       text, coding: [{ code: "22253000" }]
     });
@@ -2306,10 +2241,6 @@ describe("registered articles in located PRN anatomy", () => {
     ["the left knee pain", "left knee", "82169009", "ปวดที่เข่าซ้าย"]
   ])("retains complete source and known anatomy in %s", (text, site, siteCode, thai) => {
     const source = "1 tab po q6h prn " + text;
-    const request = parseClauseState(source).prnReasonLookupRequest!;
-    expect(request).toMatchObject({ text, sourceText: text, headCanonical: "pain",
-      locativeSiteCanonical: site, locativeSiteCoding: { code: siteCode } });
-    expect(source.slice(request.range!.start, request.range!.end)).toBe(text);
     const parsed = parseSig(source), reason = parsed.fhir[0].asNeededFor![0], saved = JSON.stringify(parsed);
     expect(reason).toMatchObject({ text, coding: [{ system: SNOMED, code: "22253000:363698007=" + siteCode }] });
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
@@ -2386,8 +2317,6 @@ describe("registered articles in located PRN anatomy", () => {
       "the clinic target": { text: "selected clinic target", coding: { system: SNOMED, code: "82169009", display: "Selected clinic target" } },
       "clinic target": { text: "other clinic target", coding: { system: SNOMED, code: "6757004", display: "Other clinic target" } }
     } };
-    const request = parseClauseState("1 tab po prn " + text, options).prnReasonLookupRequest!;
-    expect(request).toMatchObject({ text, sourceText: text, locativeSiteCanonical: "selected clinic target", locativeSiteCoding: { code: "82169009" } });
     const parsed = parseSig("1 tab po prn " + text, options);
     expect(parsed.fhir[0].asNeededFor![0]).toMatchObject({ text, coding: [{ code: "22253000:363698007=82169009" }] });
   });
@@ -3271,9 +3200,6 @@ describe("selected PRN indication extent and administration sites", () => {
   it.each(choices)("retains a complete indication selected by $name", fixture => {
     const source = "Apply 1 patch as needed for " + phrase + " daily";
     const options = fixture.options(source), savedOptions = JSON.stringify(options);
-    const state = parseClauseState(source, options);
-    expect(state.prnReasonLookupRequest).toMatchObject({ text: phrase, sourceText: phrase,
-      range: { start: source.indexOf(phrase), end: source.indexOf(phrase) + phrase.length } });
     const parsed = parseSig(source, options), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];

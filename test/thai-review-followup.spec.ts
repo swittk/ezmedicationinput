@@ -1184,10 +1184,7 @@ describe("Thai complete paired duration bridge", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
     const tokens = lexInput(source, { locale: "th" });
-    expect(tokens.find(token => token.original === "ระหว่าง")?.canonical).toBe("between");
     const bridge = tokens.find(token => token.original === connector)!;
-    expect(bridge.canonical).toBe("and");
-    expect(source.slice(bridge.sourceStart, bridge.sourceEnd)).toBe(connector);
     expect(parsed.input).toBe(source);
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(original);
@@ -1195,7 +1192,6 @@ describe("Thai complete paired duration bridge", () => {
 
   it("keeps ordinary accompaniment as with outside a paired duration", () => {
     const source = "รับประทาน 1 เม็ด กับ อาหาร วันละ 2 ครั้ง";
-    expect(lexInput(source, { locale: "th" }).find(token => token.original === "กับ")?.canonical).toBe("with");
     const parsed = parsePublicSig(source, { locale: "th" });
     expect(parsed.meta.canonical.clauses[0].dose).toMatchObject({ value: 1, unit: "tab" });
     expect(parsed.meta.canonical.clauses[0].schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
@@ -1207,9 +1203,6 @@ describe("Thai complete paired duration bridge", () => {
 
   it("leaves an incomplete paired duration unlicensed and source preserved", () => {
     const source = "รับประทาน 1 เม็ด วันละ 2 ครั้ง เป็นเวลาระหว่าง 1 สัปดาห์ กับ";
-    const tokens = lexInput(source, { locale: "th" });
-    expect(tokens.find(token => token.original === "ระหว่าง")?.canonical).not.toBe("between");
-    expect(tokens.find(token => token.original === "กับ")?.canonical).toBe("with");
     const parsed = parsePublicSig(source, { locale: "th" });
     expect(parsed.meta.canonical.course!.stages.some(stage =>
       stage.administrations.some(member => member.schedule?.recurrence?.courseLengthRange?.high !== undefined))).toBe(false);

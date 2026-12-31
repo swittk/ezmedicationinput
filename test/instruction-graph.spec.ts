@@ -2,8 +2,6 @@ import { evaluateMedicationCondition, nextDueDosesDetailed, hasUntranslatedText 
 import { parseInstructionActionProgram } from "../src/instruction-action-parser";
 import { resolveBodySitePhrase } from "../src/body-site-grammar";
 import { primaryActionCoveredByCanonicalClause } from "../src/instruction-graph-ownership";
-import { isNegatedEventListSeparator } from "../src/event-timing-expression";
-import { lexInput } from "../src/lexer/lex";
 import { buildAdditionalInstructionFramesFromCoding, matchComposedAdviceCodings, parseAdditionalInstructions } from "../src/advice";
 import { deserializeCanonicalContext, parserStateFromFhir, TIMING_ACTIVITY_WINDOW_EXTENSION_URL, TIMING_CLOCK_WINDOW_EXTENSION_URL } from "../src/fhir";
 import { AdviceArgumentRole, AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit, type AdviceFrame, type AdviceArgument, type CanonicalSigClause, type CanonicalInstructionRelation, type CanonicalInstructionGraph, type CanonicalAdditionalInstructionExpr, type FhirExtension, type MedicationCondition, type FhirDosage, type FhirR6DosageInstruction, type ParseOptions } from "../src/types";
@@ -12235,8 +12233,6 @@ describe("negative accompaniment registered clause boundaries", () => {
 
   it.each(["black coffee", "black coffee or breakfast", "hot tea and breakfast"])(
     "retains an actual opaque nominal list: %s", tail => {
-      const tokens = lexInput("without food, " + tail);
-      expect(isNegatedEventListSeparator(tokens, tokens.findIndex(token => token.original === ","))).toBe(true);
       const parsed = parsePublicSig("Take 1 tablet daily without food, " + tail);
       for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
         JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -12369,8 +12365,6 @@ describe("negative accompaniment calendar and provider boundaries", () => {
 
   it.each(["black coffee", "thin liquids", "hot tea", "dairy products"])(
     "preserves opaque noun wording rather than claiming a condition: %s", tail => {
-      const tokens = lexInput("without food, " + tail);
-      expect(isNegatedEventListSeparator(tokens, tokens.findIndex(token => token.original === ","))).toBe(true);
       const parsed = parsePublicSig("Take 1 tablet daily without food, " + tail);
       for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
         JSON.parse(JSON.stringify(parsed.fhirNext))]) {

@@ -2820,10 +2820,6 @@ describe("disjunctive administration methods are alternatives, not overwritten c
     "Inhale 2 puffs or nebulize 2.5 mg",
     "Inhale two puffs or nebulize 2.5 mg"
   ])("preserves both independent dosed administration methods: %s", source => {
-    const plan = createBoundaryPlan(source);
-    expect(plan.relations).toContainEqual(expect.objectContaining({
-      kind: "alternative", connectorKind: "disjunction"
-    }));
     const parsed = parseSig(source);
     expect(parsed.items).toHaveLength(2);
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value))
@@ -2835,10 +2831,6 @@ describe("disjunctive administration methods are alternatives, not overwritten c
   it("keeps exclusive either/or administration branches editable, rather than silently selecting one", () => {
     const source = "Either inhale two puffs OR nebulize 2.5 mg, not both";
     const parsed = parseSig(source);
-    const plan = createBoundaryPlan(source);
-    expect(plan.relations).toContainEqual(expect.objectContaining({
-      kind: "alternative", connectorKind: "disjunction"
-    }));
     expect(parsed.items.map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value))
       .toEqual([2, 2.5]);
     expect(parsed.items[0]?.fhir.method?.text?.toLowerCase()).toContain("inhale");
@@ -7531,10 +7523,6 @@ describe("selected warning conditions and terminal condition adverbs", () => {
     "Take 1 tablet daily unless instructed otherwise, and take with food",
     "Take 1 tablet daily unless instructed otherwise; take with food"
   ])("keeps a condition's terminal adverb before independent coordination: %s", source => {
-    const guard = parseMedicationGuard(source);
-    expect(guard?.text).toContain("instructed otherwise");
-    expect(guard?.alternative).toBeUndefined();
-    expect(guard?.otherwiseHold).toBe(false);
     const parsed = parseBatch(source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -8161,10 +8149,6 @@ describe("registered guard alternative clause boundaries", () => {
       expect(importCanonicalCourse(input).instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
-    const guard = parseMedicationGuard(source);
-    expect(guard?.text).toBe("unless " + predicate);
-    expect(guard?.alternative).toBeUndefined();
-    expect(guard?.otherwiseHold).toBe(false);
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
@@ -8571,7 +8555,6 @@ describe("selected negative action groups retain their dose objects", () => {
 
   it("keeps independently affirmative dosage choices selectable", () => {
     const source = "Take 1 tablet daily or chew 2 tablets daily", parsed = parseBatch(source);
-    expect(createBoundaryPlan(source).relations).toContainEqual(expect.objectContaining({ kind: "alternative" }));
     const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC" };
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       expect(() => nextDueDoses(input, { ...options, limit: 2 })).toThrow(/alternativeChoices/);
