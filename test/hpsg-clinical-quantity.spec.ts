@@ -9771,11 +9771,26 @@ describe("FULL621331 lexical denominator and compact seconds", () => {
       const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
       // A daily ceiling, not an order to take four: no fixed positive dose and nothing due.
       const amount = member.amounts?.[0].quantity;
-      if (amount) expect(amount).toMatchObject({ value: 4, unit: "tab", comparator: "<=" });
-      else expect(member.limits).toContainEqual(expect.objectContaining({
-        scope: "period", amount: expect.objectContaining({ value: 4, unit: "tab" })
+      if (amount) {
+        expect(amount).toMatchObject({ value: 4, unit: "tab", comparator: "<=" });
+        expect(member.schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "d" });
+      } else expect(member.limits).toContainEqual(expect.objectContaining({
+        scope: "period", amount: expect.objectContaining({ value: 4, unit: "tab" }),
+        period: expect.objectContaining({ value: 1, unit: "d" })
       }));
       expect(nextDueDoses(input, query)).toEqual([]);
+      // A ceiling is never a definite supply: refuse, or report it only as a bound.
+      let supply: ReturnType<typeof calculateTotalUnits> | undefined;
+      try { supply = calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }); }
+      catch { supply = undefined; }
+      if (supply) {
+        expect(supply.quantityKind).toBe("maximum");
+        expect(supply.totalUnits).toBeLessThanOrEqual(8);
+      }
+      expect(formatSig(input, "long", { locale: "th" }))
+        .toMatch(/(?:วันละ\s*ไม่เกิน\s*4 เม็ด|ไม่เกิน[^.;]*4 เม็ด[^.;]*(?:ต่อ\s*(?:1\s*)?วัน|ทุกวัน)|ไม่เกินวันละ\s*4 เม็ด)/u);
+      expect(formatSig(input, "long", { locale: "en" }))
+        .toMatch(/(?:no more than|not more than|at most|up to|max(?:imum)?)[^.;]*4 tablets?[^.;]*(?:daily|per (?:1 )?day|a day|each day)/iu);
       expect(JSON.stringify(input)).toBe(before);
     }
   });
