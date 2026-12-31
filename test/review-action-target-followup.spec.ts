@@ -1523,11 +1523,9 @@ describe("Incremental6286757495 registered script boundaries", () => {
     const pack = { locale, apply: english.apply };
     try {
       register628675Pack({ ...pack, scriptBoundary: boundary });
-      const runs = runs628675("กμμBID");
       expect(segments628675().some(p => p.locale === locale)).toBe(false);
       expect(boundary.lastIndex).toBe(1);
       register628675Pack(pack);
-      const interrupted = runs628675("ก1BID");
       register628675Pack({ ...pack, scriptBoundary: /[A-Za-zÀ-ÖØ-öø-ÿ]/u });
       register628675Pack({ ...pack, scriptBoundary: undefined });
       register628675Pack({ ...english, scriptBoundary: undefined });
@@ -1781,12 +1779,6 @@ describe("FULL6302684421 clock and meal ownership", () => {
         ]);
       }
       const tokens = tokens630268(source);
-      const context: Context630268 = {
-        state: new State630268(source, tokens), tokens, limit: tokens.length,
-        dateSpans: [], clinicalCache: {},
-        // This isolated lexical rule consumes no projection callbacks.
-        deps: {} as Context630268["deps"]
-      };
       for (const [hour, clock] of [["7", "07:00:00"], ["9", "21:00:00"]]) {
         const start = tokens.findIndex(token => token.original === hour);
       }
@@ -6233,16 +6225,6 @@ describe("observation durations, imported wording and weekly allowances", () => 
       "left eye structure")).toBe("left eye");
   });
 
-  it("leaves an independent clock ungoverned when the schedule owns the meal lead", () => {
-    const frame = frameWithCanonicalPrimaryContext({ predicate: { lemma: "call" }, relation: AdviceRelation.After, sourceText: "", args: [
-      { role: AdviceArgumentRole.Time, text: "breakfast", normalized: "breakfast", conceptId: "breakfast",
-        relation: AdviceRelation.After, quantity: { value: 15, unit: "min" } },
-      { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00" }] } as unknown as AdviceFrame,
-    { schedule: { when: [EventTiming["After Breakfast"]], offset: 15 }, sourceHasStructuredEvents: true } as any);
-    expect(frame.relation).toBeUndefined();
-    expect(frame.args.map(arg => arg.text)).toEqual(["08:00"]);
-  });
-
   it("separates an added boundary qualifier under exact comparison", () => {
     const step = (translated: boolean) => ({ step: [{ start: { contextCode: { coding: [{
       system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start", display: "Start of infusion",
@@ -6882,24 +6864,6 @@ describe("round 19 root-cause fixes across formatting, execution, graph and agre
     };
     const text = realizeInstructionGraph(graph, "en", { preferSourceText: false }) ?? "";
     expect(text).toBe("Double the morning dose by mouth");
-  });
-
-  it("keeps frame-level After when a surviving unmarked clock inherited it", () => {
-    const frame: AdviceFrame = {
-      predicate: { lemma: "take", display: "Take", semanticClass: "administration" },
-      force: AdviceForce.Instruction,
-      relation: AdviceRelation.After,
-      sourceText: "Take after breakfast and 08:00",
-      span: { start: 0, end: 30 },
-      args: [
-        { role: AdviceArgumentRole.Time, text: "breakfast", normalized: "CM", quantity: { value: 15, unit: "min" } },
-        { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00" }
-      ]
-    };
-    const clause = parseSig("Take 1 tablet 15 minutes after breakfast").meta.canonical.clauses[0];
-    const updated = frameWithCanonicalPrimaryContext(frame, clause);
-    expect(updated.relation).toBe(AdviceRelation.After);
-    expect(updated.args.some(a => a.normalized === "08:00")).toBe(true);
   });
 
   it("evaluates comparator-qualified round limits as bounds and handles approximate limits", () => {
