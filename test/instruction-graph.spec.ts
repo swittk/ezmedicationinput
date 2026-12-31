@@ -274,15 +274,21 @@ describe("procedural instruction graph", () => {
     expect(restored.instructionGraph?.sourceText).toBe(source);
     const { en, th } = publicLabels(source);
     expect(en.match(/\b(?:take 1 tablet|use 1 drop)\b/giu)).toHaveLength(1);
+    expect(en.toLowerCase().split(advice)).toHaveLength(2);
     expect(th).not.toMatch(englishInThai);
+    expect(th.match(source.includes("dialysis") ? /ฟอกไต/gu : /เช็ด/gu)).toHaveLength(1);
+    expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+    expect(parsed.fhir.timing?.repeat).toMatchObject({ frequency: /twice/u.test(source) ? 2 : 1, period: 1, periodUnit: "d" });
   });
 
   it.each([
     ["Take 1 tablet daily; hold dose if nausea develops.", "if nausea develops"],
     ["Use one drop in both eyes twice daily; do not touch dropper tip to eye.", "do not touch dropper tip to eye"]
   ])("keeps already-correct conditional or prohibition advice exactly once: %s", (source, advice) => {
-    const rendered = parseSig(source).longText.toLowerCase();
+    const parsed = parseSig(source);
+    const rendered = parsed.longText.toLowerCase();
     expect(rendered.split(advice)).toHaveLength(2);
+    expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
     const { th } = publicLabels(source);
     expect(th).not.toMatch(englishInThai);
     expect(th).not.toMatch(/ข้อความเดิม|ปัจจุบัน:|ที่ตาข้างละ|ไปยังตา/u);
@@ -394,7 +400,9 @@ describe("procedural instruction graph", () => {
       predicate: { lemma: "rinse" },
       relation: "in"
     });
-    expect(rinseAction?.args[0]).toMatchObject({ role: "time", normalized: "the morning" });
+    expect(rinseAction?.args[0]).toMatchObject({ role: "time", text: "the morning" });
+    expect(formatSig(rinse.fhir, "long", { locale: "en" })).toBe("Rinse in the morning.");
+    expect(formatSig(rinse.fhir, "long", { locale: "th" })).toBe("ล้างตอนเช้า.");
   });
 
   it.each([
