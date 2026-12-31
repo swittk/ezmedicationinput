@@ -510,6 +510,27 @@
       ]
     },
     {
+      "code": "tissue",
+      "role": "material",
+      "display": "tissue",
+      "i18n": { "th": "กระดาษทิชชู" },
+      "aliases": ["tissue", "กระดาษทิชชู"]
+    },
+    {
+      "code": "spoon",
+      "role": "object",
+      "display": "spoon",
+      "i18n": { "th": "ช้อน" },
+      "aliases": ["spoon", "ช้อน"]
+    },
+    {
+      "code": "gauze",
+      "role": "material",
+      "display": "gauze",
+      "i18n": { "th": "ผ้าก๊อซ" },
+      "aliases": ["gauze", "ผ้าก๊อซ"]
+    },
+    {
       "code": "cream",
       "coding": {"system": "http://snomed.info/sct", "code": "385099005", "display": "Cream"},
       "role": "material",
