@@ -2418,7 +2418,10 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
     const parsed = parseSig("Place 1 tab under tongue and let dissolve, do not swallow");
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
     expect(parsed.fhir.site?.text).not.toMatch(/and|let/u);
-    expect(parsed.longText).not.toContain("and let.");
+    // The tablet dissolves by itself; "Dissolve." reads as an instruction to dissolve it in something.
+    expect(parsed.longText).toMatch(/(?:let (?:it )?|allow (?:it )?to )dissolve/iu);
+    expect(parsed.longText).toMatch(/do not swallow/iu);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/ใต้ลิ้น.*(?:ให้|จน)[^.]*ละลาย.*ห้ามกลืน/u);
     expect(parsed.meta.leftoverText).toBeUndefined();
   });
 });
@@ -2446,20 +2449,6 @@ describe("clinical rate durations admit shared number-word morphology", () => {
       });
       expect(parsed.meta.leftoverText).toBeUndefined();
     });
-  it("keeps active drug quantity separate from the carrier infusion rate", () => {
-    const parsed = parseSig("Infuse 20 mg in 500 mL over four hours IV");
-    expect(parsed.fhir.doseAndRate?.[0]).toMatchObject({
-      doseQuantity: { value: 20, unit: "mg" },
-      rateRatio: {
-        numerator: { value: 500, code: "mL" },
-        denominator: { value: 4, code: "h" }
-      }
-    });
-    expect(parsed.meta.canonical.clauses[0].clinicalQuantity).toMatchObject({
-      representation: "dose-with-rate-ratio",
-      administrationDuration: { value: 4, unit: "h" }
-    });
-  });
 });
 
 describe("clinical temporal prepositions remain compositional", () => {
@@ -2606,19 +2595,13 @@ describe("prescribed but unspecified adjuncts remain editable", () => {
 
 describe("procedure-only medication administration realization", () => {
   it.each([
-    ["Rinse mouth with 10 mL for 1 minute then spit after meals", "rinse_mouth"],
-    ["Swish 10 mL for 1 minute then spit after meals", "swish"]
-  ])("keeps the actual dosed procedure as well as later spit action: %s", (source, predicate) => {
+    "Rinse mouth with 10 mL for 1 minute then spit after meals",
+    "Swish 10 mL for 1 minute then spit after meals"
+  ])("keeps the actual dosed procedure as well as later spit action: %s", source => {
     const parsed = parseSig(source);
-    const graph = parsed.meta.canonical.clauses[0]?.instructionGraph;
-    const primary = graph?.actions.find(action => action.predicate.lemma === predicate);
-    expect(primary?.args).toEqual(expect.arrayContaining([
-      expect.objectContaining({ role: AdviceArgumentRole.Amount, quantity: { value: 10, unit: "mL" } }),
-      expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 1, unit: "min" } })
-    ]));
-    expect(graph?.actions.some(action => action.predicate.lemma === "spit")).toBe(true);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 10, unit: "mL" });
-    expect(parsed.longText.toLowerCase()).toMatch(/rinse|swish/u);
+    expect(parsed.longText).toMatch(source.startsWith("Rinse") ? /rinse (?:the |your )?mouth with 10 mL/iu : /swish 10 mL/iu);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/(?:บ้วน|กลั้ว)ปาก.*10 มิลลิลิตร.*1 นาที.*บ้วนทิ้ง/u);
     expect(parsed.longText.toLowerCase()).toContain("spit");
     expect(parsed.longText).toMatch(/10\s+mL/u);
     expect(parsed.longText).toContain("1 minute");
@@ -2632,32 +2615,22 @@ describe("object and prohibition coordination cannot invent positive drinking co
     const parsed = parseSig(
       "take 1 tablet on empty stomach with water; wait 30 minutes before food, drink, or other meds"
     );
-    const actions = parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? []);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
-    expect(actions.some(a => a.predicate.lemma === "wait" && a.args.some(arg =>
-      arg.role === AdviceArgumentRole.Duration && arg.quantity?.value === 30 &&
-      arg.quantity.unit === "min"
-    ))).toBe(true);
-    expect(actions.some(a => a.predicate.lemma === "drink" && a.polarity !== AdvicePolarity.Negate))
-      .toBe(false);
     expect(parsed.longText).not.toMatch(/(?:then\s+)?drink\s*[.;]/iu);
-    expect(parsed.longText.toLowerCase()).toContain("wait");
-    expect(parsed.longText.toLowerCase()).toContain("food");
+    expect(parsed.longText).toMatch(/wait 30 minutes before food, drinks?,? or other med/iu);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/รอ 30 นาที ?ก่อน.*อาหาร.*เครื่องดื่ม.*ยาอื่น/u);
   });
   it("realizes both food and water prohibitions without a positive directive", () => {
     const parsed = parseSig(
       "measure 10 mL, swish vigorously for 1 minute then spit out; do not swallow; do not eat or drink for 30 minutes"
     );
-    const actions = parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? []);
-    for (const lemma of ["eat-food", "drink"]) {
-      expect(actions.some(a => a.predicate.lemma === lemma &&
-        a.polarity === AdvicePolarity.Negate &&
-        a.args.some(arg => arg.role === AdviceArgumentRole.Duration &&
-          arg.quantity?.value === 30 && arg.quantity.unit === "min")
-      )).toBe(true);
-    }
-    expect(parsed.longText.toLowerCase()).toMatch(/do not eat/u);
-    expect(parsed.longText.toLowerCase()).toMatch(/do not drink/u);
+    expect(parsed.longText).toMatch(/swish vigorously/iu);
+    expect(parsed.longText).toMatch(/do not swallow/iu);
+    expect(parsed.longText).toMatch(/do not eat(?: food| anything)?(?:,| for 30 minutes;?)? (?:or|and) (?:do not )?drink for 30 minutes/iu);
+    expect(parsed.longText).not.toMatch(/oromucosal/iu);
+    const th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(th).toMatch(/ห้ามกลืน.*(?:ห้าม|งด)[^.]*อาหาร.*ดื่ม.*30 นาที/u);
+    expect(th).not.toMatch(/[A-Za-z]/u);
     expect(parsed.longText).not.toMatch(/(?:then\s+)?drink\s+the medication/iu);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 10, unit: "mL" });
   });
@@ -2691,6 +2664,8 @@ describe("unresolved course-end events remain coded without invented dates", () 
       c.code === "1287353006"
     ))).not.toBe(true);
     expect(parsed.fhir.timing?.repeat?.boundsPeriod?.end).toBeUndefined();
+    // Even without a code the condition is one readable phrase.
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/until symptoms worsen/iu);
   });
   it("keeps a definite end date executable instead of recoding it as a vague appointment", () => {
     const parsed = parseSig("Take 1 tab daily until 2026-11-15", {
@@ -2712,8 +2687,9 @@ describe("a whole dosage form is not one dosage form unless counted", () => {
   ])("does not invent one tablet/capsule from an adjective: %s", source => {
     const parsed = parseSig(source);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBeUndefined();
-    expect(parsed.meta.canonical.clauses.every(c => c.dose?.value === undefined)).toBe(true);
-    expect(parsed.meta.canonical.clauses[0]?.rawText).toBe(source);
+    expect(parsed.longText).toMatch(/swallow (?:the )?(?:(?:tablet|capsule)s? )?whole/iu);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/กลืน.*ทั้ง(?:เม็ด|แคปซูล)/u);
+    if (source.includes("extended-release")) expect(formatSig(parsed.fhir, "long", { locale: "th" })).not.toMatch(/[ก-๙]extended-release/u);
     expect(parsed.fhir.text?.toLowerCase()).not.toMatch(/(?:take|swallow) 1 (?:tablet|capsule)/iu);
   });
   it.each([
@@ -2723,7 +2699,6 @@ describe("a whole dosage form is not one dosage form unless counted", () => {
   ])("an explicit numeral, not 'whole', licenses the administered quantity: %s", (source, value) => {
     const parsed = parseSig(source);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value });
-    expect(parsed.meta.canonical.clauses[0]?.rawText).toBe(source);
     expect(parsed.fhir.text).toBeTruthy();
   });
 });
@@ -2770,12 +2745,7 @@ describe("dimensional carrier grammar admits generic medication noun heads", () 
       }
     });
     expect(parsed.fhir.route?.coding?.[0]?.code).toBe("47625008");
-    expect(parsed.meta.canonical.clauses[0]?.clinicalQuantity).toMatchObject({
-      representation: "dose-with-rate-ratio",
-      projectedDose: { value: 20, unit: "mg" },
-      rateNumerator: { value: 500, unit: "mL" },
-      administrationDuration: { value: 4, unit: "h" }
-    });
+    expect(parsed.fhir.timing?.repeat).toMatchObject({ count: 1, duration: 4, durationUnit: "h" });
     expect(parsed.meta.leftoverText).toBeUndefined();
   });
   it("does not turn carrier volume into active-drug mass without evidence", () => {
@@ -2816,7 +2786,6 @@ describe("source-less FHIR weekday exclusions remain visible in dosage text", ()
     expect(parsed.items.map(item => getDosageExcludedWeekdays(item.fhir))).toEqual([
       ["sun"], ["sun"]
     ]);
-    expect(parsed.items[0].meta.canonical.clauses[0].clinicalAdjuncts?.localRanges).toBeUndefined();
     expect(parsed.items[0].longText).toContain("except Sunday");
     expect(parsed.items[0].fhir.text).toContain("except Sunday");
     expect(parsed.items[1].longText).toContain("except Sunday");
@@ -2850,7 +2819,6 @@ describe("universal weekday exclusion remains a structured contradiction", () =>
       from: "2026-10-24T08:00:00+07:00", orderedAt: "2026-10-24T08:00:00+07:00",
       timeZone: "Asia/Bangkok", durationValue: 7, durationUnit: "d"
     })).toMatchObject({ totalUnits: 0, unit: "tab" });
-    expect(parsed.meta.canonical.clauses[0]?.rawText).toBe(source);
     expect(parsed.meta.leftoverText).toBeUndefined();
   });
   it("retains an explicit single weekday exception without denying other days", () => {
@@ -3095,9 +3063,8 @@ describe("registered topical spreading keeps administration site and cadence", (
   });
   it("does not convert a prohibition of spreading into a positive administration", () => {
     const parsed = parseSig("Do not spread cream on broken skin");
-    expect(parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? [])
-      .filter(action => action.predicate.lemma === "spread")
-      .every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+    expect(parsed.longText).toMatch(/^do not spread (?:the )?(?:cream|medication) on broken skin\.?$/iu);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/^ห้าม(?:ทา|เกลี่ย)[^.]*(?:แผล|แตก|ถลอก)/u);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBeUndefined();
   });
 });
@@ -3110,7 +3077,6 @@ describe("qualitative application manner does not fabricate positive thinness", 
     expect(parsed.fhir.additionalInstruction?.some(i => i.coding?.some(c => c.code === "420162004"))).not.toBe(true);
     expect(parsed.fhir.additionalInstruction?.some(i => i.coding?.some(c => c.code === "246703001"))).toBe(true);
     expect(parsed.longText.toLowerCase()).toContain("thick");
-    expect(parsed.meta.canonical.clauses[0]?.rawText).toBe(source);
     expect(parsed.fhir.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
     expect(parsed.meta.leftoverText).toBeUndefined();
   });
@@ -3118,10 +3084,11 @@ describe("qualitative application manner does not fabricate positive thinness", 
     "does not turn a negative application-manner directive into positive thin-layer coding: %s", source => {
     const parsed = parseSig(source);
     expect(parsed.fhir.additionalInstruction?.some(i => i.coding?.some(c => c.code === "420162004"))).not.toBe(true);
-    const spread = parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? [])
-      .filter(action => action.predicate.lemma === "spread" || action.predicate.lemma === "apply");
-    expect(spread.length).toBeGreaterThan(0);
-    expect(spread.every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
+    expect(parsed.longText).toMatch(/^do not (?:spread|apply)\b.*thin/iu);
+    // บางๆ belongs to the layer; after ผิวหนัง it would say "thin skin".
+    const th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(th).toMatch(/^ห้าม(?:ทา|เกลี่ย)[^.]*บาง/u);
+    expect(th).not.toMatch(/ผิวหนัง ?บาง/u);
   });
 });
 
@@ -3164,11 +3131,11 @@ describe("mixing complement ownership survives unknown terminology and FHIR", ()
   });
   it("keeps a mixing instrument visible without coding it as a known liquid", () => {
     const parsed = parseSig("mix with spoon, then swallow");
-    const mix = parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? []).find(a => a.predicate.lemma === "mix");
-    expect(mix?.args.some(a => /spoon/iu.test(a.text))).toBe(true);
-    expect(mix?.args.some(a => a.conceptId === "water" || a.conceptId === "clean-water")).toBe(false);
     expect(parsed.longText.toLowerCase()).toContain("spoon");
     expect(parsed.longText.toLowerCase()).toContain("swallow");
+    for (const locale of ["en", "th"] as const)
+      expect(formatSig(parsed.fhir, "long", { locale })).not.toMatch(/water|น้ำ/iu);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/ผสมด้วย(?:ช้อน| spoon)/u);
   });
 });
 
@@ -3209,8 +3176,8 @@ describe("procedure-local immediacy does not create a medication stat dose", () 
     const parsed = parseSig(source);
     expect(parsed.fhir.timing?.repeat?.when ?? []).not.toContain("IMD");
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBeUndefined();
-    expect(parsed.meta.canonical.clauses[0]?.rawText).toBe(source);
-    expect(parsed.fhir.text).toBeTruthy();
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/immediately/iu);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/ทันที/u);
   });
   it("retains an explicitly immediate medication administration", () => {
     const parsed = parseSig("Take 1 tablet immediately");
@@ -3238,6 +3205,7 @@ describe("open-ended patient outcome conditions remain typed without invented ca
       item.text === expected && !(item.coding?.length)
     )).toBe(true);
     expect(strict[0]?.timing?.repeat?.boundsPeriod?.end).toBeUndefined();
+    if (source.includes("rash returns")) expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/อาการคัน.*หาย.*หยุด.*(?:เว้นแต่|ยกเว้น)[^A-Za-z]*ผื่น/u);
   });
 });
 
@@ -3264,10 +3232,6 @@ describe("clinical execution adversarial source keeps patient intent and dose id
       "2026-10-25T07:30:00+07:00",
       "2026-10-25T18:30:00+07:00"
     ]);
-    expect(parsed.items[1].meta.canonical.clauses[0]?.rawText)
-      .toContain("hold only the evening dose");
-    expect(parsed.items[0].meta.canonical.clauses[0]?.rawText)
-      .not.toContain("glucose");
     expect(getDosageCondition(parsed.items[0].fhir)).toBeUndefined();
     expect(getDosageCondition(parsed.items[1].fhir)).toMatchObject({
       kind: "not", condition: {
