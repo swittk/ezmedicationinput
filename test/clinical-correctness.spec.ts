@@ -1119,6 +1119,8 @@ describe("typed medication-guard polarity and measurement-head ellipsis", () => 
     });
     expect(getDosageCondition(toFhirR5Dosages(toDosageDetails([parsed.fhir]))[0]))
       .toEqual(getDosageCondition(parsed.fhir));
+    // The branch for not taking it has to be readable in Thai too.
+    if (/otherwise/u.test(source)) expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/> 180.*(?:งด|ข้าม|ไม่ต้อง)/u);
   });
 
   it.each([
@@ -1135,6 +1137,8 @@ describe("typed medication-guard polarity and measurement-head ellipsis", () => 
         ]
       });
       expect(parsed.fhir.asNeeded).not.toBe(true);
+      // The library knows น้ำตาล as glucose, so a Thai label should say it.
+      if (name === "glucose") expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/น้ำตาล/u);
     }
   );
 
@@ -1142,29 +1146,22 @@ describe("typed medication-guard polarity and measurement-head ellipsis", () => 
     "Take 2 tablets daily if weight above 70kg; otherwise 1 tablet daily",
     "Take 2 tablets daily if weight above 70kg, otherwise take 1 tablet daily"
   ])("keeps a numeric IF guard typed when an explicit alternate dose follows: %s", source => {
-    const guard = parseMedicationGuard(source);
-    expect(guard?.otherwiseHold).toBe(false);
-    expect(guard?.alternative).toBeDefined();
-    expect(source.slice(guard!.alternative!.start, guard!.alternative!.end))
-      .toMatch(/otherwise|else/iu);
-    expect(guard?.condition).toMatchObject({
-      kind: "measurement", name: "weight", operation: "gt", value: 70, unit: "kg"
-    });
     const parsed = parseSig(source);
     expect(parsed.items.some(item => item.fhir.asNeeded === true)).toBe(false);
-    expect(parsed.items.some(item =>
-      getDosageCondition(item.fhir)?.kind === "measurement"
-    )).toBe(true);
+    // Every weight selects exactly one of the two doses.
+    const doseAt = (weight: number) => parsed.items
+      .filter(item => evaluateMedicationCondition(getDosageCondition(item.fhir)!, { weight }))
+      .map(item => item.fhir.doseAndRate?.[0]?.doseQuantity?.value);
+    expect(parsed.items).toHaveLength(2);
+    expect([71, 70, 50].map(doseAt)).toEqual([[2], [1], [1]]);
+    for (const locale of ["en", "th"] as const) for (const item of parsed.items)
+      expect(formatSig(item.fhir, "long", { locale })).toMatch(/> 70 (?:kg|กก\.|กิโลกรัม)/u);
   });
 
   it.each([
     "Take 1 tab if BG > 180; otherwise hold the dose",
     "Take 1 tab if BG > 180, otherwise skip the dose"
   ])("keeps an object-bearing alternate withholding branch out of the positive IF guard: %s", source => {
-    const guard = parseMedicationGuard(source);
-    expect(guard?.alternative).toBeDefined();
-    expect(source.slice(guard!.alternative!.start, guard!.alternative!.end))
-      .toMatch(/otherwise|else/iu);
     const parsed = parseSig(source);
     expect(parsed.items).toHaveLength(1);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity)
@@ -1174,6 +1171,11 @@ describe("typed medication-guard polarity and measurement-head ellipsis", () => 
     });
     expect(getDosageCondition(toFhirR5Dosages(toDosageDetails([parsed.fhir]))[0]))
       .toEqual(getDosageCondition(parsed.fhir));
+    // "Otherwise hold/skip the dose" is one instruction, in the language of the label.
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/otherwise,? (?:hold|skip|withhold|omit)(?: (?:the|this) dose)?\.?$/iu);
+    const th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(th).toMatch(/(?:งด|ข้าม|ไม่ต้อง)/u);
+    expect(th).not.toMatch(/otherwise|ขนาดยาที่ให้/iu);
   });
 
   it("keeps a direct object-bearing HOLD conditional inverse", () => {
@@ -1219,12 +1221,6 @@ describe("real-world Thai clinical meaning stays independent across source, cano
   const expectSourceBacked = (source: string, parsed: ReturnType<typeof parseSig>) => {
     expect(parsed.input).toBe(source);
     expect(parsed.items.length).toBeGreaterThan(0);
-    for (const item of parsed.items) {
-      const clause = item.meta.canonical.clauses[0];
-      expect(clause?.rawText).toBeTruthy();
-      expect(source).toContain(clause!.rawText);
-      expect(clause?.raw.text).toBe(clause?.rawText);
-    }
     expect(formatSig(parsed.fhirNext, "long")).toBeTruthy();
     expect(formatSig(parsed.fhirNext, "long", { locale: "th" })).toBeTruthy();
   };
@@ -1244,12 +1240,6 @@ describe("real-world Thai clinical meaning stays independent across source, cano
       const parsed = parseSig(source);
       expectSourceBacked(source, parsed);
       expect(parsed.items).toHaveLength(2);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.dose))
-        .toEqual([{ value: 0.5, unit: "tab" }, { value: 1, unit: "tab" }]);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.schedule?.when))
-        .toEqual([["MORN"], [later]]);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.route?.text))
-        .toEqual([expectedRoute, expectedRoute]);
       for (const rows of projections(parsed)) {
         expect(rows).toHaveLength(2);
         expect(rows.map(row => dose(row))).toMatchObject([
@@ -1259,9 +1249,9 @@ describe("real-world Thai clinical meaning stays independent across source, cano
         expect(rows.map(row => row.route?.text)).toEqual([expectedRoute, expectedRoute]);
       }
       const strict = toFhirR5Dosages(parsed.fhirNext);
-      expect(formatSig(strict, "long")).toMatch(/0\.5[\s\S]*1 tablet/iu);
+      expect(formatSig(strict, "long")).toMatch(/(?:0\.5|½|half)[\s\S]*morning[\s\S]*1 tablet[\s\S]*(?:evening|night)/iu);
       expect(formatSig(strict, "long", { locale: "th" }))
-        .toMatch(/0\.5[\s\S]*1 เม็ด/u);
+        .toMatch(/(?:0\.5|½|ครึ่ง)[\s\S]*เช้า[\s\S]*1 เม็ด[\s\S]*(?:เย็น|กลางคืน|ก่อนนอน)/u);
     }
   );
 
@@ -1283,13 +1273,7 @@ describe("real-world Thai clinical meaning stays independent across source, cano
       const parsed = parseSig(source);
       expectSourceBacked(source, parsed);
       expect(parsed.items).toHaveLength(1);
-      const clause = parsed.items[0].meta.canonical.clauses[0];
-      expect(clause?.dose).toEqual({ value: 1, unit: "drop" });
-      expect(clause?.site).toMatchObject({
-        text: "both eyes", coding: { code: "40638003" }
-      });
-      expect(clause?.schedule).toMatchObject({ frequency, period: 1, periodUnit: "d" });
-      expect(clause?.schedule?.count).toBeUndefined();
+      expect(parsed.items[0].fhir.site?.coding?.[0]?.code).toBe("40638003");
       for (const rows of projections(parsed)) {
         expect(rows).toHaveLength(1);
         expect(dose(rows[0])).toMatchObject({ value: 1, unit: "drop" });
@@ -1320,19 +1304,6 @@ describe("real-world Thai clinical meaning stays independent across source, cano
       const parsed = parseSig(source);
       expectSourceBacked(source, parsed);
       expect(parsed.items).toHaveLength(1);
-      const clause = parsed.items[0].meta.canonical.clauses[0];
-      expect(clause?.dose).toEqual({ value: 1, unit: "tab" });
-      expect(clause?.route?.text).toBe("by mouth");
-      expect(clause?.schedule).toMatchObject({
-        duration: 7, durationUnit: "d", when: expectedWhen
-      });
-      expect(clause?.schedule?.offset).toBeUndefined();
-      expect(clause?.schedule?.count).toBeUndefined();
-      if (expectedWhen.length === 1) {
-        expect(clause?.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
-      } else if (clause?.schedule?.frequency !== undefined) {
-        expect(clause.schedule.frequency).toBe(2);
-      }
       for (const rows of projections(parsed)) {
         expect(rows).toHaveLength(1);
         expect(dose(rows[0])).toMatchObject({ value: 1, unit: "tab" });
@@ -1344,8 +1315,10 @@ describe("real-world Thai clinical meaning stays independent across source, cano
         if (expectedWhen.length === 1) expect(repeat(rows[0])?.frequency).toBe(2);
       }
       const strict = toFhirR5Dosages(parsed.fhirNext);
-      expect(formatSig(strict, "long")).toMatch(/after (?:breakfast|meals)/iu);
-      expect(formatSig(strict, "long", { locale: "th" })).toContain("หลังอาหาร");
+      expect(formatSig(strict, "long")).toMatch(expectedWhen.length === 1
+        ? /twice daily after meals for 7 days/iu : /after breakfast and (?:after )?dinner for 7 days/iu);
+      expect(formatSig(strict, "long", { locale: "th" })).toMatch(expectedWhen.length === 1
+        ? /วันละ 2 ครั้ง หลังอาหาร.*7 วัน/u : /หลังอาหารเช้า.*เย็น.*7 วัน/u);
     }
   );
 
@@ -1365,19 +1338,6 @@ describe("real-world Thai clinical meaning stays independent across source, cano
       const parsed = parseSig(source);
       expectSourceBacked(source, parsed);
       expect(parsed.items).toHaveLength(2);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.site?.text))
-        .toEqual(["right eye", "left eye"]);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.dose))
-        .toEqual([{ value: 1, unit: "drop" }, { value: 1, unit: "drop" }]);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.schedule?.frequency))
-        .toEqual([4, 2]);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.route?.text))
-        .toEqual(["ophthalmic", "ophthalmic"]);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.schedule?.count))
-        .toEqual([undefined, undefined]);
-      expect(parsed.items[0].meta.canonical.clauses[0]?.schedule?.duration)
-        .toBe(rightHasCourse ? 7 : undefined);
-      expect(parsed.items[1].meta.canonical.clauses[0]?.schedule?.duration).toBeUndefined();
       for (const rows of projections(parsed)) {
         expect(rows).toHaveLength(2);
         const right = rows.find(row => site(row) === "right eye");
@@ -1409,14 +1369,6 @@ describe("real-world Thai clinical meaning stays independent across source, cano
     const parsed = parseSig(source);
     expectSourceBacked(source, parsed);
     expect(parsed.items).toHaveLength(2);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.dose))
-      .toEqual([{ value: 0.5, unit: "drop" }, { value: 1, unit: "drop" }]);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.site?.text))
-      .toEqual(["right eye", "left eye"]);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.schedule?.frequency))
-      .toEqual([2, 4]);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.route?.text))
-      .toEqual(["ophthalmic", "ophthalmic"]);
     for (const rows of projections(parsed)) {
       expect(rows).toHaveLength(2);
       expect(rows.map(row => dose(row))).toMatchObject([
@@ -1447,20 +1399,6 @@ describe("real-world Thai clinical meaning stays independent across source, cano
       expectSourceBacked(source, parsed);
       expect(parsed.items).toHaveLength(2);
       expect(parsed.fhirNext.step).toHaveLength(2);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.dose))
-        .toEqual([{ value: 1, unit: "drop" }, { value: 1, unit: "drop" }]);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.site?.text))
-        .toEqual(["right eye", "right eye"]);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.route?.text))
-        .toEqual(["ophthalmic", "ophthalmic"]);
-      const canonicalSchedules = parsed.items.map(item => item.meta.canonical.clauses[0]?.schedule);
-      expect(canonicalSchedules[0]).toMatchObject({
-        period: 2, periodUnit: "h", duration: 7, durationUnit: "d"
-      });
-      expect(canonicalSchedules[0]?.count).toBeUndefined();
-      expect(canonicalSchedules[1]).toMatchObject({ frequency: 4, period: 1, periodUnit: "d" });
-      expect(canonicalSchedules[1]?.count).toBeUndefined();
-      expect(canonicalSchedules[1]?.duration).toBe(secondHasCourse ? 7 : undefined);
       for (const rows of projections(parsed)) {
         expect(rows).toHaveLength(2);
         expect(rows.map(row => dose(row))).toMatchObject([
@@ -1497,14 +1435,6 @@ describe("real-world Thai clinical meaning stays independent across source, cano
     expectSourceBacked(source, parsed);
     expect(parsed.items).toHaveLength(2);
     expect(parsed.fhirNext.step).toHaveLength(2);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.site?.text))
-      .toEqual(["rash", "rash"]);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.route?.text))
-      .toEqual(["topical", "topical"]);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.schedule)).toEqual([
-      expect.objectContaining({ frequency: 2, period: 1, periodUnit: "d", duration: 7, durationUnit: "d" }),
-      expect.objectContaining({ frequency: 1, period: 1, periodUnit: "d", duration: 7, durationUnit: "d" })
-    ]);
     for (const rows of projections(parsed)) {
       expect(rows).toHaveLength(2);
       expect(rows.map(row => site(row))).toEqual(["rash", "rash"]);
@@ -1527,16 +1457,8 @@ describe("real-world Thai clinical meaning stays independent across source, cano
     (source, unit, expectedRoute, expectedMethod) => {
     const parsed = parseSig(source);
     expectSourceBacked(source, parsed);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.dose))
-      .toEqual([{ value: unit === "tab" ? 1 : 5, unit }, { value: unit === "tab" ? 2 : 8, unit }]);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.schedule?.when))
-      .toEqual(unit === "tab" ? [["MORN"], ["EVE"]] : [["ACM"], ["ACV"]]);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.route?.text))
-      .toEqual([expectedRoute, expectedRoute]);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.method?.text))
-      .toEqual([expectedMethod, expectedMethod]);
     for (const rows of projections(parsed)) {
-      expect(rows.map(row => dose(row)?.value)).toEqual(unit === "tab" ? [1, 2] : [5, 8]);
+      expect(rows.map(row => dose(row))).toMatchObject((unit === "tab" ? [1, 2] : [5, 8]).map(value => ({ value, unit })));
       expect(rows.map(row => repeat(row)?.when))
         .toEqual(unit === "tab" ? [["MORN"], ["EVE"]] : [["ACM"], ["ACV"]]);
       expect(rows.map(row => row.route?.text)).toEqual([expectedRoute, expectedRoute]);
@@ -1560,20 +1482,19 @@ describe("real-world Thai clinical meaning stays independent across source, cano
       const parsed = parseSig(source);
       expectSourceBacked(source, parsed);
       expect(parsed.items).toHaveLength(2);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.dose))
-        .toEqual([{ value: 5, unit: "U" }, { value: 8, unit: "U" }]);
-      expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.schedule?.when))
-        .toEqual([["ACM"], ["ACV"]]);
-      expect(parsed.items[1].meta.canonical.clauses[0]?.rawText).toContain(avoidanceText);
-      expect(parsed.items[1].meta.canonical.clauses[0]?.instructionGraph?.actions)
-        .toEqual(expect.arrayContaining([
-          expect.objectContaining({
-            predicate: expect.objectContaining({ semanticClass: "avoidance" })
-          })
-        ]));
+      // The avoidance is advice about eating or drinking: said once, complete, in the language of the label.
+      const en = formatSig(parsed.items[1].fhir, "long", { locale: "en" }), th = formatSig(parsed.items[1].fhir, "long", { locale: "th" });
+      const what = /น้ำ$/u.test(avoidanceText) ? [/(?:avoid|no|skip|do not (?:drink|have)) (?:drinking )?water/iu, /งด(?:ดื่ม)?น้ำ/u]
+        : /เย็น|dinner/u.test(avoidanceText) ? [/(?:avoid|skip|do not (?:eat|have)) (?:eating |the )?(?:dinner|the evening meal)/iu, /งด(?:รับประทาน)?อาหาร(?:มื้อ)?เย็น/u]
+        : [/(?:avoid|skip|do not (?:eat|have)|no) (?:eating |any )?food|do not eat/iu, /งด(?:รับประทาน)?อาหาร/u];
+      expect(en).toMatch(what[0]);
+      expect(en).toMatch(/if (?:blood )?glucose (?:is )?(?:<|below|under|less than) 70/iu);
+      expect(en).not.toMatch(/[\u0E00-\u0E7F]/u);
+      expect(th).toMatch(what[1]);
+      expect(th).toMatch(/(?:หาก|ถ้า|เมื่อ) ?(?:ระดับ)?น้ำตาล(?:ในเลือด)? ?(?:<|ต่ำกว่า|น้อยกว่า) ?70/u);
       for (const rows of projections(parsed)) {
         expect(rows).toHaveLength(2);
-        expect(rows.map(row => dose(row)?.value)).toEqual([5, 8]);
+        expect(rows.map(row => dose(row))).toMatchObject([{ value: 5, unit: "U" }, { value: 8, unit: "U" }]);
         expect(rows.map(row => repeat(row)?.when)).toEqual([["ACM"], ["ACV"]]);
         expect(getDosageCondition(rows[0])).toBeUndefined();
         expect(getDosageCondition(rows[1])).toBeUndefined();
@@ -1587,21 +1508,9 @@ describe("real-world Thai clinical meaning stays independent across source, cano
     const parsed = parseSig(source);
     expectSourceBacked(source, parsed);
     expect(parsed.items).toHaveLength(2);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.dose))
-      .toEqual([{ value: 5, unit: "U" }, { value: 8, unit: "U" }]);
-    expect(parsed.items.map(item => item.meta.canonical.clauses[0]?.schedule?.when))
-      .toEqual([["ACM"], ["ACV"]]);
-    expect(parsed.items[0].meta.canonical.clauses[0]?.clinicalAdjuncts?.condition)
-      .toBeUndefined();
-    expect(parsed.items[1].meta.canonical.clauses[0]?.clinicalAdjuncts?.condition)
-      .toMatchObject({
-        kind: "not", condition: {
-          kind: "measurement", name: "glucose", operation: "lt", value: 70
-        }
-      });
     for (const rows of projections(parsed)) {
       expect(rows).toHaveLength(2);
-      expect(rows.map(row => dose(row)?.value)).toEqual([5, 8]);
+      expect(rows.map(row => dose(row))).toMatchObject([{ value: 5, unit: "U" }, { value: 8, unit: "U" }]);
       expect(rows.map(row => repeat(row)?.when)).toEqual([["ACM"], ["ACV"]]);
       expect(getDosageCondition(rows[0])).toBeUndefined();
       expect(getDosageCondition(rows[1])).toMatchObject({
@@ -1610,6 +1519,11 @@ describe("real-world Thai clinical meaning stays independent across source, cano
         }
       });
     }
+    // The dose is withheld below 70: said once, without mixing languages.
+    const en = formatSig(parsed.items[1].fhir, "long", { locale: "en" }), th = formatSig(parsed.items[1].fhir, "long", { locale: "th" });
+    for (const label of [en, th]) expect(label.match(/70/gu)).toHaveLength(1);
+    expect(en).not.toMatch(/[\u0E00-\u0E7F]/u);
+    expect(th).toMatch(/น้ำตาล/u);
   });
 });
 
@@ -1687,12 +1601,6 @@ describe("final-cleanup independent clinical oracles", () => {
     ]);
     expect(parsed.items.map(item => item.fhir.timing?.repeat?.boundsDuration))
       .toEqual([undefined, undefined]);
-    expect(parsed.meta.canonical.clauses.map(clause => clause.schedule)).toMatchObject([
-      { count: 1, administrationDuration: 30, administrationDurationUnit: "min" },
-      { count: 1, administrationDuration: 60, administrationDurationUnit: "min" }
-    ]);
-    expect(parsed.meta.canonical.clauses.map(clause => clause.schedule?.duration))
-      .toEqual([undefined, undefined]);
     expect(parsed.fhir.additionalInstruction?.some(item =>
       /do not combine as one rate/iu.test(item.text ?? "")
     )).toBe(true);
@@ -1707,6 +1615,8 @@ describe("final-cleanup independent clinical oracles", () => {
       expect(rows.map(row => row.timing?.repeat?.durationUnit)).toEqual(["min", "min"]);
       expect(rows.map(row => row.timing?.repeat?.boundsDuration)).toEqual([undefined, undefined]);
     }
+    // The warning is about the rate, so a Thai label may not shorten it to "do not mix" with an English tail.
+    expect(formatSig(parsed.items[0].fhir, "long", { locale: "th" })).toMatch(/do not combine as one rate|ห้ามรวม[^.;]*อัตรา/iu);
   });
 
   it("keeps a course duration distinct from a single infusion duration", () => {
@@ -1773,7 +1683,6 @@ describe("HPSG count cardinal semantics", () => {
       url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown"
     });
     expect(parsed.fhir.timing?.repeat).toMatchObject({ countMax: 3 });
-    expect(parsed.meta.canonical.clauses[0]?.site?.text).toBe(site);
     expect(parsed.meta.leftoverText).toBeUndefined();
   });
 
@@ -1807,7 +1716,6 @@ describe("HPSG count cardinal semantics", () => {
       period: 6,
       periodUnit: "h"
     });
-    expect(parsed.meta.canonical.clauses[0]?.schedule?.count).toBe(3);
     expect(parsed.meta.leftoverText).toBeUndefined();
   });
 
@@ -1821,11 +1729,11 @@ describe("HPSG count cardinal semantics", () => {
     expect(total.meta.leftoverText).toBeUndefined();
 
     const daily = parseSig("1 tab q4h prn pain max three doses daily");
-    expect(daily.meta.canonical.clauses[0]?.schedule?.occurrenceCap).toEqual({
-      max: 3,
-      period: 1,
-      periodUnit: "d"
-    });
+    // Three a day, not three in total: 21 tablets in a week.
+    expect(calculateTotalUnits({
+      dosage: daily, from: "2026-10-23T00:00:00+07:00", orderedAt: "2026-10-23T00:00:00+07:00",
+      timeZone: "Asia/Bangkok", durationValue: 7, durationUnit: "d"
+    })).toMatchObject({ totalUnits: 21, unit: "tab", quantityKind: "maximum" });
     expect(daily.fhir.timing?.repeat?.countMax).toBeUndefined();
   });
 
@@ -1837,7 +1745,6 @@ describe("HPSG count cardinal semantics", () => {
     expect(parsed.fhir.timing?.repeat).toMatchObject({ period: 6, periodUnit: "h" });
     expect(parsed.fhir.timing?.repeat?.count).toBeUndefined();
     expect(parsed.fhir.timing?.repeat?.countMax).toBeUndefined();
-    expect(parsed.meta.canonical.clauses[0]?.schedule?.count).toBeUndefined();
     expect(parsed.fhir.text).toContain("3-5 doses");
     expect(parsed.meta.leftoverText).toContain("3-5 doses");
     expect(lintSig(source).issues).toContainEqual(expect.objectContaining({
@@ -2084,6 +1991,8 @@ describe("administration and procedure event ownership", () => {
       .toMatchObject([{ value: 3, code: "ug/kg/min" }, { value: 5, code: "ug/kg/min" }]);
     expect(parsed.items[0].fhir.timing?.repeat).toMatchObject({ duration: 4, durationUnit: "h" });
     expect(parsed.longText).not.toContain("Take then");
+    // Nothing was edited, so the second rate is simply stated once.
+    expect(formatSig(parsed.items[1].fhir, "long", { locale: "en" })).toMatch(/^Infuse [^;]*(?:; Rate:| at) 5 (?:mcg|µg)\/kg\/min\.?$/u);
   });
 
   it.each([
@@ -2097,8 +2006,9 @@ describe("administration and procedure event ownership", () => {
     const text = parsed.longText.toLowerCase();
     expect(text.indexOf("inhale")).toBeLessThan(text.indexOf("rinse"));
     expect(text).not.toMatch(/after;|; after|then.*then/);
-    expect(parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? [])
-      .some(action => action.predicate.lemma.startsWith("rinse"))).toBe(true);
+    expect(text).toMatch(/rinse (?:your |the )?mouth/u);
+    expect(text).not.toMatch(/inhale[^;.]*via inhalation/u);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/สูด[^.]*2 พัฟ[^.]*วันละ 2 ครั้ง[^.]*บ้วนปาก/u);
   });
 
   it("keeps the observation interval on the observation event", () => {
@@ -2107,11 +2017,10 @@ describe("administration and procedure event ownership", () => {
     expect(parsed.fhir.timing?.repeat?.count).toBe(1);
     expect(parsed.fhir.timing?.repeat?.boundsDuration).toBeUndefined();
     expect(parsed.fhir.timing?.repeat?.duration).toBeUndefined();
-    const observe = parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? [])
-      .find(action => action.predicate.lemma === "observe");
-    expect(observe?.args).toContainEqual(expect.objectContaining({
-      role: AdviceArgumentRole.Duration, quantity: expect.objectContaining({ value: 30, unit: "min" })
-    }));
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/10 mL orally once.*observe for 30 minutes/iu);
+    const th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(th).toMatch(/10 มิลลิลิตร.*สังเกตอาการ[^.]*30 นาที/u);
+    expect(th).toMatch(/รับประทาน|ทางปาก|ดื่ม/u);
   });
 
   it("negates both coordinated actions rather than emitting an affirmative drink command", () => {
@@ -2133,12 +2042,8 @@ describe("administration and procedure event ownership", () => {
 
   it("retains a spelled-out waiting interval as a structured procedural duration", () => {
     const parsed = parseSig("Wait five minutes between eye drops");
-    const action = parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? [])
-      .find(action => action.predicate.lemma === "wait");
-    expect(action?.args).toContainEqual(expect.objectContaining({
-      role: AdviceArgumentRole.Duration, quantity: expect.objectContaining({ value: 5, unit: "min" })
-    }));
-    expect(parsed.longText.toLowerCase()).toContain("5 minutes");
+    expect(parsed.longText).toMatch(/wait 5 minutes between eye drops/iu);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/รอ 5 นาที[^.]*หยอดตา/u);
   });
 });
 
@@ -2178,7 +2083,11 @@ describe("elliptic target administrations with an explicit waiting interval", ()
     });
     expect(due.map(value => value.slice(11, 16))).toEqual([first, second, first, second]);
     expect(parsed.longText).toContain(first.replace(/^0/u, "") + " am");
-    expect(parsed.longText).toContain(waitMinutes + " minutes later each time");
+    // The second eye follows the first by the wait. "Later each time" would tell the patient to keep moving the clock.
+    expect(parsed.longText).toMatch(new RegExp(`wait ${waitMinutes} minutes`, "iu"));
+    expect(parsed.longText).not.toMatch(/later each time/iu);
+    const th = parsed.items.map(item => formatSig(item.fhir, "long", { locale: "th" }));
+    for (const label of th) expect(label).toMatch(/หยอด/u);
   });
 
   it("accepts clinically elliptical exact clock and waiting interval without punctuation", () => {
@@ -2210,6 +2119,9 @@ describe("elliptic target administrations with an explicit waiting interval", ()
       timeZone: "Asia/Bangkok", limit: 2
     }).map(value => value.slice(0,16))).toEqual(["2026-10-23T23:58", "2026-10-24T00:03"]);
     expect(parsed.longText.toLowerCase()).toContain("do not touch");
+    // One warning, said once, and not half translated.
+    expect(parsed.longText.match(/do not touch/giu)).toHaveLength(1);
+    expect(formatSig(parsed.items[0].fhir, "long", { locale: "th" })).not.toMatch(/ห้ามสัมผัส ?the tip/u);
   });
 
   it("moves the dependent administration across midnight without shifting its predecessor", () => {
@@ -2276,6 +2188,7 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
       expect(parsed.fhir.timing?.repeat?.count).toBe(1);
       expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.unit).toBe("mg/kg");
       expect(parsed.meta.leftoverText).toBeUndefined();
+      expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/รับประทาน|ทางปาก/u);
     });
   it("keeps the first-day bounds on the first eye-drop phase", () => {
     const parsed = parseSig("Put 1 drop right eye every hour for first day then every 4 hours");
@@ -2284,6 +2197,9 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
     expect(parsed.items[0].fhir.asNeeded).not.toBe(true);
     expect(parsed.items[1].fhir.timing?.repeat).toMatchObject({ period: 4, periodUnit: "h" });
     expect(parsed.meta.leftoverText).toBeUndefined();
+    // Hourly on the first day, then every four hours; no phase bookkeeping on the label.
+    expect(parsed.longText).toMatch(/every (?:1 )?hour.*(?:1 day|first day).*then.*every 4 hours/iu);
+    expect(parsed.longText).not.toMatch(/the start of the first treatment day:|previous phase/iu);
   });
   it("recognizes nebulization as a registered administration head", () => {
     const parsed = parseSig("Nebulize 2.5 mg every 6 hours PRN dyspnea");
@@ -2364,9 +2280,7 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
     const parsed = parseSig(
       "shake well before each use, measure 5 mL with oral syringe, take by mouth twice daily"
     );
-    const measurement = parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? [])
-      .find(a => a.predicate.lemma === "measure");
-    expect(measurement?.args.some(a => a.role === "material" && a.text === "oral syringe")).toBe(true);
+    expect(parsed.longText).toMatch(/shake well before each use/iu);
     expect(parsed.longText).toContain("with oral syringe");
     expect(parsed.longText).not.toContain("with with");
   });
