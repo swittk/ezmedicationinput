@@ -274,8 +274,9 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(en).toMatch(/take 2 tablets orally only if SBP > 100/iu);
     for (const once of [/SBP > 100/gu, /as directed/giu, /otherwise hold/giu]) expect(en.match(once)).toHaveLength(1);
     expect(th).toMatch(/ครั้งละ 2 เม็ด เฉพาะเมื่อ SBP > 100/u);
-    expect(th).toMatch(/as directed|ตามแพทย์สั่ง|ตามคำแนะนำ/u);
-    expect(th).not.toMatch(/otherwise|hold/iu);
+    expect(th).toMatch(/ตามแพทย์สั่ง|ตาม(?:ที่)?(?:แพทย์|คำแนะนำ)/u);
+    expect(th).toContain("งดยา");
+    expect(th).not.toMatch(/otherwise|hold|as directed|กลั้น/iu);
   });
 
   it.each([
@@ -9559,7 +9560,8 @@ describe("selected withholding sense follows complete medication target proof", 
         .find(action => action.predicate.lemma === "hold");
       expect(hold?.predicate.semanticClass).toBe("withhold-administration");
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(thai).toContain("เว้นแต่");
+      // "unless ..." and an explicit "if ..., withhold" both state the order.
+      expect(thai).toMatch(/เว้นแต่|งดยา|งด(?:ให้|รับประทาน|ใช้)/u);
       expect(thai).not.toContain("กลั้น");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain("call clinic");
       for (const [pulse, count] of [[50, fixture.held], [70, fixture.normal]]) {
