@@ -12,14 +12,11 @@ import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { courseToR5 } from '../src/adapters/canonical-course';
 import { ParserState } from '../src/parser-state';
 import { type HpsgClauseContext } from '../src/hpsg/rule-context';
-import {
-  parseClauseSign,
-  parseClauseState, tokenize
-} from '../src/parser';
+import { parseClauseSign, tokenize } from '../src/parser';
 import { createBoundaryPlan } from '../src/regimen/planner';
 import { unifySynsem } from "../src/hpsg/unification";
 import type { HpsgInstructionFeature } from '../src/hpsg/signature';
-import { parseMedicationGuard, parseMedicationGuards } from '../src/hpsg/constructions';
+import { parseMedicationGuards } from '../src/hpsg/constructions';
 import { parseSig, parseSigAsync } from './helpers/r5-parser';
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
 
@@ -68,9 +65,6 @@ describe('HPSG coordination cadence scope', () => {
 
   it('builds typed administration-target atoms before canonical and FHIR projection', () => {
     const input = 'apply to scalp and forehead bid';
-    const sign = parseClauseSign(input);
-
-    const state = parseClauseState(input);
 
     const parsed = parseSig(input);
     expect(parsed.items.map(item => item.fhir.site?.text)).toEqual(['scalp', 'forehead']);
@@ -86,7 +80,6 @@ describe('HPSG coordination cadence scope', () => {
     const input =
       'หยอดตาขวาและตาซ้าย ครั้งละ 1 หยด เวลา 08:00 และ ' +
       'หยอดตาขวาและตาซ้าย ครั้งละ 1 หยด เวลา 20:00';
-    const boundary = createBoundaryPlan(input);
 
     const check = (result: ReturnType<typeof parseSig>) => {
       expect(result.items).toHaveLength(2);
@@ -156,7 +149,6 @@ describe('HPSG coordination cadence scope', () => {
 
     for (const clock of ['08:00', '20:00']) {
       const clause = `apply to ${groupText} 1 g at ${clock}`;
-      const sign = parseClauseSign(clause, options);
     }
 
     const boundary = createBoundaryPlan(input, options);
@@ -193,7 +185,6 @@ describe('HPSG coordination cadence scope', () => {
 
   it('does not swallow a second explicit eye dose into a site-only conjunction', () => {
     const text = 'instill 1 drop OD and 2 drops OS BID';
-    const boundary = createBoundaryPlan(text);
     const parsed = parseSig(text);
     expect(parsed.items.map(item => item.fhir.site?.text))
       .toEqual(['right eye', 'left eye']);
@@ -205,7 +196,6 @@ describe('HPSG coordination cadence scope', () => {
 
   it('keeps disjunctive sites typed without inventing simultaneous administrations', () => {
     const input = 'apply to scalp or forehead bid';
-    const sign = parseClauseSign(input);
 
     const parsed = parseSig(input);
     expect(parsed.items).toHaveLength(1);
@@ -227,8 +217,6 @@ describe('HPSG coordination cadence scope', () => {
     expect(coordinated.items.map(item => item.fhir.timing?.repeat?.frequency))
       .toEqual([4, 4]);
     expect(coordinated.meta.leftoverText).toBeUndefined();
-
-    const bilateralSign = parseClauseSign('instill 1 drop OU QID');
     const bilateral = parseSig('instill 1 drop OU QID');
     expect(bilateral.items).toHaveLength(1);
     expect(bilateral.meta.normalized.site?.administrationTargetCount).toBe(2);
@@ -236,7 +224,6 @@ describe('HPSG coordination cadence scope', () => {
 
   it('coordinates Thai site atoms and shares the adjacent cadence', () => {
     const input = 'หยอด 1 หยด ตาขวา และ ตาซ้าย วันละ 4 ครั้ง';
-    const sign = parseClauseSign(input, { locale: 'th' });
     const parsed = parseSig(input, { locale: 'th' });
     expect(parsed.items.map(item => item.fhir.site?.text)).toEqual(['right eye', 'left eye']);
     expect(parsed.items.map(item => item.fhir.timing?.repeat?.frequency)).toEqual([4, 4]);
@@ -270,7 +257,6 @@ describe('HPSG coordination cadence scope', () => {
   ] as const)('keeps both editable disjunctive dosage suggestions: %s', async (
     input, expectedFrequencies, expectedTimes
   ) => {
-    const plan = createBoundaryPlan(input);
     const sync = parseSig(input);
     const asyncParsed = await parseSigAsync(input);
     const linted = lintSig(input);
@@ -372,7 +358,6 @@ describe('HPSG coordination cadence scope', () => {
     ["ถ้า SBP > 160 ให้เคี้ยว 1 เม็ด", "738992009"]
   ] as const)("keeps an admitted guard on its registered administration: %s", (input, methodCode) => {
     const condition = { kind: "measurement", name: "sbp", operation: "gt", value: 160 };
-    const sign = parseClauseSign(input);
     const parsed = parsePublicSig(input);
     expect(parsed.meta.canonical.clauses).toHaveLength(1);
     expect(parsed.meta.canonical.clauses[0].dose).toEqual({ value: 1, unit: "tab" });
@@ -1370,7 +1355,6 @@ describe("round65 selected procedural comma ownership", () => {
     const source = "Take 1 tablet on empty stomach with water; wait 30 minutes before food, drink, or other meds";
     const options = { instructionActionMap: { delay: { code: "wait", procedural: false, display: "Delay" } } };
     for (const supplied of [undefined, options]) {
-      const plan = createBoundaryPlan(source, supplied);
       const parsed = parseSig(source, supplied);
       expect(parsed.meta.canonical.clauses).toHaveLength(1);
       const actions = parsed.meta.canonical.clauses[0].instructionGraph?.actions;
@@ -5004,7 +4988,6 @@ describe("review b03 complete guard and consequent boundaries", () => {
   it.each([".", ","])("keeps a fronted measurement before a %s-delimited dose", delimiter => {
     const source = `If SBP < 100 mmHg${delimiter} Take 1 tablet`;
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
-    const guard = parseMedicationGuard(source)!;
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
@@ -6184,7 +6167,6 @@ describe("coordinated conditional marker ownership", () => {
           .toEqual(expected === true ? dues : []);
       }
       if (fixture.form === "native") {
-        const guard = parseMedicationGuard(fixture.source)!;
       }
       expect(parsed.input).toBe(fixture.source);
       expect(parsed.fhirNext.renderedInstruction).toBe(fixture.source);
@@ -6354,7 +6336,6 @@ describe("strict comparative guard vocabulary", () => {
       }
       if (measurement.endsWith("BP")) expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toContain(`${name.toUpperCase()} > 100`);
-      const guard = parseMedicationGuard(source)!;
       expect(parsed.input).toBe(source);
       expect(parsed.fhirNext.renderedInstruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -6390,7 +6371,6 @@ describe("selected provider circumstantial guard admission", () => {
         expect(evaluateMedicationCondition(members[0].predicate!, observations)).toBe(expected);
         expect(nextDueDoses(input, { ...query, evaluateCondition: condition => evaluateMedicationCondition(condition, observations) })).toEqual(expected ? dues : []);
       }
-      const guard = parseMedicationGuard(source, undefined, true, options)!;
       expect(parsed.input).toBe(source);
       expect(parsed.fhirNext.renderedInstruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -7448,7 +7428,6 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
     });
 
   it("keeps physical decimal quantities and ordinary dose counts distinct from dotted clock slots", () => {
-    const target = parseClauseSign("If dizzy, skip 8 doses.")?.synsem.cont.clinicalAdjunct?.conditionTarget;
     const source = "Take 8.00 tablets at 08:00 and 1 tablet at 20:00 daily for 2 days. If dizzy, hold 8.00 tablets.";
     const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {

@@ -8613,7 +8613,6 @@ describe("review51 selected instruction facts and native defaults", () => {
       expect(formatSig(input, "long", { locale: "th" })).toContain("ห้ามเคี้ยว");
       expect(input).toEqual(before);
     }
-    const positive = parseAdditionalInstructions("Crush or chew the tablet", { start: 0, end: 24 })[0].frames!;
   });
 
   it.each([
@@ -12354,7 +12353,6 @@ describe("negative accompaniment calendar and provider boundaries", () => {
       } });
       for (let attempt = 0; attempt < 2; attempt++) {
         for (const tail of ["si dizzy stop use", "salvo Sundays"]) {
-          const tokens = lexInput("without food, " + tail, { locale });
         }
       }
       const parsed = parsePublicSig("Take 1 tablet daily without food, salvo Sundays", { locale });
@@ -12412,7 +12410,6 @@ describe("registered negative accompaniment and PRN ownership", () => {
   it.each(["ไม่พร้อม", "โดยไม่มี", "โดยไม่พร้อม"].flatMap(surface =>
     [false, true].map(calendar => ({ surface, calendar }))))(
     "retains the declared Thai negative complement $surface (calendar=$calendar)", ({ surface, calendar }) => {
-      const tokens = lexInput(surface + "อาหาร");
       const source = "รับประทาน 1 เม็ด วันละครั้ง " + surface + "อาหาร" +
         (calendar ? ", ยกเว้นวันอาทิตย์" : "");
       const parsed = parsePublicSig(source);

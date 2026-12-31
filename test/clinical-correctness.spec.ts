@@ -1,7 +1,5 @@
 import { resolveBodySiteLexeme } from "../src/body-site-grammar";
 import { getAdviceLocaleAdapter, registerAdviceLocaleAdapter } from "../src/advice-locale-adapter";
-import { parseMedicationGuards } from "../src/hpsg/constructions";
-import { lexInput } from "../src/lexer/lex";
 import { administrationHasDatedSelectedStart } from "../src/canonical/course";
 import { canonicalToFhir, getTimingClocks } from "../src/fhir";
 import { DOSAGE_RETAINED_R5_SEQUENCE_URL, DOSAGE_RECONCILIATION_SOURCE_URL } from "../src/dosage-course";
@@ -3117,7 +3115,6 @@ describe("Boolean condition constituents own their internal coordination boundar
     ["Take 1 tab BID only if SBP > 160 and HR >= 60", "all"],
     ["Take 1 tab BID only if SBP > 160 or HR >= 60", "any"]
   ])("does not reparse a typed Boolean connective as two regimens: %s", (source, kind) => {
-    const plan = createBoundaryPlan(source, undefined, { trace: true });
     const parsed = parseSig(source);
     expect(getDosageCondition(parsed.fhir)).toMatchObject({ kind, conditions: [
       { kind: "measurement", name: "sbp", operation: "gt", value: 160 },
@@ -6156,7 +6153,6 @@ describe("coordinated guard marker ownership", () => {
   });
   it.each([",", ";", "."])("retains a fronted guard after %s and", punctuation => {
     const source = `Take 1 tablet now${punctuation} and only if glucose > 180 take 2 tablets`;
-    const guard = parseMedicationGuard(source)!;
     const members = parseBatch(source).meta.canonical.course.stages.flatMap(stage => stage.administrations);
     expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
     expect(members[0].predicate).toBeUndefined();
@@ -6293,7 +6289,6 @@ describe("registered guard boundaries and fractional endpoints", () => {
     { source: "If temperature is over 38 C please give 5 mL", administration: true,
       condition: { kind: "measurement", name: "temperature", operation: "gt", value: 38, unit: "C" } }
   ])("separates a procedural consequent from an administration: $source", ({ source, administration, condition }) => {
-    const guard = parseMedicationGuard(source)!;
     const parsed = parseBatch(source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!,
       JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
@@ -6822,7 +6817,6 @@ describe("scope-preserving instruction boundaries", () => {
   it.each(["", "Then "])("gives the independent fronted guard its own alternative after %s", prefix => {
     const source = "If glucose > 180, take 2 units at breakfast. " + prefix +
       "if glucose > 200, take 2 units at lunch; otherwise take 1 unit at lunch";
-    const guards = parseMedicationGuards(source, lexInput(source));
     const parsed = parseBatch(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -6870,7 +6864,6 @@ describe("scope-preserving instruction boundaries", () => {
   it("gives a complete withholding consequent its own guarded alternative", () => {
     const source = "If pulse > 100, take 2 tablets in the morning. " +
       "If pulse < 60, skip the evening dose; otherwise take 1 tablet at bedtime";
-    const guards = parseMedicationGuards(source, lexInput(source));
     const parsed = parseBatch(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -8225,7 +8218,6 @@ describe("registered guard alternative clause boundaries", () => {
   it.each([" otherwise, take 2 tablets", " else: take 2 tablets"])(
     "retains a registered whitespace-led quantified alternative: %s", tail => {
       const source = "Take 1 tablet daily if pulse < 60" + tail;
-      const guard = parseMedicationGuard(source);
       const parsed = parseBatch(source);
       for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
         JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -8543,7 +8535,6 @@ describe("selected negative action groups retain their dose objects", () => {
     { source: "Take 1 tablet daily; do not crush 1 tablet or chew 1 tablet", frequency: 1 },
     { source: "1 tablet; do not crush or chew", frequency: 0 }
   ])("retains one medication with the complete warning: $source", ({ source, frequency }) => {
-    const plan = createBoundaryPlan(source);
     const parsed = parseBatch(source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -8664,7 +8655,6 @@ describe("typed predicate before non-dose alternative", () => {
   it.each([" otherwise, call clinic", " otherwise: call clinic", " else, call clinic", "; otherwise, call clinic"])(
     "retains a selected measurement before advice: %s", tail => {
       const source = "Take 1 tablet at 08:00 daily for 2 days if pulse < 60" + tail;
-      const guard = parseMedicationGuard(source);
       const parsed = parseBatch(source), saved = JSON.stringify(parsed);
       for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
         JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -8689,7 +8679,6 @@ describe("typed predicate before non-dose alternative", () => {
   );
   it.each(["มิฉะนั้น: งดยา", "มิฉะนั้น, หยุดยา"])("retains the registered Thai no-dose alternative: %s", tail => {
     const source = "รับประทาน 1 เม็ด เฉพาะเมื่อปวด " + tail;
-    const guard = parseMedicationGuard(source);
     const parsed = parseBatch(source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -8702,7 +8691,6 @@ describe("typed predicate before non-dose alternative", () => {
   });
   it.each(["directed", "instructed"])("preserves an ordinary terminal condition adverb after %s", verb => {
     const source = "Take 1 tablet daily unless " + verb + " otherwise, call clinic";
-    const guard = parseMedicationGuard(source);
     const parsed = parseBatch(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))])
@@ -8945,7 +8933,6 @@ describe("fronted and state guards with advice alternatives", () => {
     ...["มิฉะนั้น: พบแพทย์", "มิฉะนั้น, พบแพทย์"].map(tail =>
       ({ source: "ถ้าชีพจร < 60, รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน " + tail, name: "ชีพจร", advice: "พบแพทย์" }))
   ])("keeps the fronted predicate with its sole administration: $source", fixture => {
-    const guard = parseMedicationGuard(fixture.source);
     const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -8977,7 +8964,6 @@ describe("fronted and state guards with advice alternatives", () => {
     [" otherwise, call clinic", " otherwise: call clinic"].map(tail => ({ state, tail }))))(
     "keeps an explicit state separate from its alternative: $state$tail", fixture => {
       const source = "Take 1 tablet at 08:00 daily for 2 days only if " + fixture.state + fixture.tail;
-      const guard = parseMedicationGuard(source);
       const parsed = parseBatch(source), saved = JSON.stringify(parsed);
       for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
         JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -9013,7 +8999,6 @@ describe("complete coordinated no-dose advice alternatives", () => {
       ({ source: "Take 1 tablet at 08:00 daily for 2 days if pulse < 60 " + tail,
         name: "pulse", advice: "call clinic" }))
   ])("retains the complete coordinated advice after withholding: $source", fixture => {
-    const guard = parseMedicationGuard(fixture.source);
     const parsed = parseBatch(fixture.source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {

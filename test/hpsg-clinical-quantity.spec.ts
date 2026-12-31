@@ -4,7 +4,7 @@ import { getDoseQuantityUnit } from "../src/maps";
 import { getMedicationLexerLocalePack, registerMedicationLexerLocalePack } from "../src/lexer/locale";
 import { unifySynsem } from "../src/hpsg/unification";
 import { describe, expect, it } from "vitest";
-import { parseClauseSign, parseClauseState, tokenize } from "../src/parser";
+import { parseClauseSign, tokenize } from "../src/parser";
 import { canonicalFromFhir, canonicalToFhir, getAnchoredCourseDuration, parserStateFromFhir, parseTimingAdministrationDuration, TIMING_ADMINISTRATION_DURATION_EXTENSION_URL } from "../src/fhir";
 import {
   calculateTotalUnits, evaluateMedicationCondition, importCanonicalCourse, projectCanonicalCourse,
@@ -52,7 +52,6 @@ describe("HPSG clinical quantity grammar", () => {
     ["1 – 2x/day", 1, "d"]
   ] as const)("keeps compact cadence %s separate from the authored dose", (cadence, low, periodUnit) => {
     const source = "Take 1 tablet " + cadence;
-    const token = lexInput(source).find(item => item.sourceStart === source.indexOf(cadence))!;
     const parsed = parsePublicSig(source);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -376,8 +375,6 @@ describe("HPSG clinical quantity grammar", () => {
         denominator: { value: 1, code: "h" }
       });
     }
-
-    const sign = parseClauseSign(source);
     const durationSource = `${lead} ${duration}`;
   });
 
@@ -821,8 +818,6 @@ describe("additive dose quantities and conditional measurement ownership", () =>
     ["Take two and a half tablets every morning", 2.5],
     ["Take 2 and three quarters tablets every morning", 2.75]
   ])("forms one typed additive quantity daughter for %s", (source, expected) => {
-    const sign = parseClauseSign(source);
-    const state = parseClauseState(source);
     const parsed = parsePublicSig(source);
     expect(parsed.items).toHaveLength(1);
     expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({
@@ -866,8 +861,6 @@ describe("prenominal supplemental dose quantities", () => {
     ["take extra one tablet", 1, false]
   ] as const)("keeps the supplemental modifier inside one typed dose: %s",
     (source, expectedDose, hasBedtime) => {
-      const sign = parseClauseSign(source);
-      const state = parseClauseState(source);
       const parsed = parsePublicSig(source);
       expect(parsed.meta.leftoverText).toBeUndefined();
       expect(parsed.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({
@@ -881,8 +874,6 @@ describe("prenominal supplemental dose quantities", () => {
 
   it("does not turn an ordinary modified object into a medication dose", () => {
     const source = "an extra cleaning tissue";
-    const sign = parseClauseSign(source);
-    const state = parseClauseState(source);
     const parsed = parsePublicSig(source);
     expect(parsed.fhir[0]?.doseAndRate?.[0]?.doseQuantity).toBeUndefined();
     expect(parsed.input).toBe(source);
@@ -3643,7 +3634,6 @@ describe("round63 local timing and quantity ownership", () => {
     ["Take 1 tablet at 8 AM in the morning and at bedtime every day", [EventTiming["Before Sleep"]], ["08:00", "22:00"]],
     ["Take 1 tablet at 8 AM and in the morning and at bedtime every day", [EventTiming.Morning, EventTiming["Before Sleep"]], ["08:00", "09:00", "22:00"]]
   ] as const)("keeps only independently authored positions: %s", (source, events, clocks) => {
-    const selected = parseClauseSign(source)?.synsem.head.schedule;
     for (const [timing, frequency] of [
       ["at bedtime and at 22:00 every day", 2], ["at bedtime and at 22:00 once daily", 1],
       ["with dinner and at 22:00 daily", 2], ["with dinner and at 22:00 every day", 2],
@@ -3651,7 +3641,6 @@ describe("round63 local timing and quantity ownership", () => {
       ["with dinner or at 22:00 daily", 1]
     ] as const) {
       const text = "Take 1 tablet " + timing;
-      const typed = parseClauseSign(text)?.synsem.head.schedule;
     }
     const parsed = parsePublicSig(source);
     expect(parsed.meta.canonical.clauses[0].schedule?.when).toEqual(events);
@@ -8167,7 +8156,6 @@ describe("weighted daily-total denominator classification", () => {
       ] });
     expect(clinical?.projectedDose).toBeUndefined();
     expect(parsed.meta.canonical.clauses[0].dose).toBeUndefined();
-    const written = canonicalToFhir(parseClauseState(source).primaryClause).doseAndRate?.[0];
     for (const input of views(parsed)) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.amounts?.[0].quantity).toBeUndefined();

@@ -775,7 +775,6 @@ describe("Boolean guard follow-up clause boundaries", () => {
     "Take 1 tab BID only if SBP > 160, otherwise skip and recheck tomorrow",
     "Take 1 tab BID only if SBP > 160; otherwise do not take; contact clinic"
   ])("keeps the positive administration separate from no-dose and follow-up clauses: %s", input => {
-    const guard = parseMedicationGuard(input);
     const parsed = parseSig(input);
     expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
     expect(parsed.fhir[0].timing?.repeat?.frequency).toBe(2);
