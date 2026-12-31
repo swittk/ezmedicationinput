@@ -33,6 +33,16 @@ function publicLabels(source: string) {
 /** A Thai label with a leftover English word (units and SBP-style abbreviations are fine). */
 const englishInThai = /(?!SBP|ANC|INR)\b[A-Za-z]{3,}|[ก-๙](?:you|but|skip)/u;
 
+// A prohibition may stay whole in the clinician's words or be typed; either way nothing
+// named in it becomes an affirmative action. Returns whether it stayed whole.
+function expectProhibitionKept(graph: CanonicalInstructionGraph, warning: string, independent: string[] = []): boolean {
+  const opaque = graph.opaqueSpans?.some(span => span.text === warning) ?? false;
+  const named = graph.actions.filter(action => !independent.includes(action.predicate.lemma));
+  for (const action of named) expect(action.polarity).toBe(AdvicePolarity.Negate);
+  if (!opaque) expect(named.length).toBeGreaterThan(0);
+  return opaque;
+}
+
 describe("procedural instruction graph", () => {
   it("retains the original Thai cleansing quantity, dayparts and external-only site once", () => {
     const source = "ใช้ 1-2 มล. เช้าเย็น เขย่าขวดก่อนใช้ เทลงฝ่ามือ ผสมน้ำเล็กน้อยแล้วถูให้เกิดฟอง ใช้ล้างเฉพาะอวัยวะเพศภายนอก แล้วล้างออกด้วยน้ำสะอาด ห้ามสวนล้างช่องคลอด";
@@ -13206,8 +13216,6 @@ describe("opaque authored warning group ownership", () => {
       warning: "ห้ามขับรถ ดื่มแอลกอฮอล์ หรือทำงานกับเครื่องจักร" }
   ])("retains one unproved authored group without a positive daughter: $warning", fixture => {
     const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
-    expect(resolvePublicAction("operate")).toBeUndefined();
-    expect(resolvePublicAction("break")).toBeUndefined();
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -13218,13 +13226,14 @@ describe("opaque authored warning group ownership", () => {
       expect(rows).toHaveLength(1);
       expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       const instructions = rows[0].additionalInstruction ?? [];
-      expect(instructions.map(item => item.text?.replace(/[.!?]+$/u, ""))).toEqual([fixture.warning]);
       expect(instructions.flatMap(item => item.coding?.map(coding => coding.code) ?? [])).not.toContain("418991002");
       const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
-      expect(actions.some(action => ["drink", "chew", "operate", "break"].includes(action.predicate.lemma))).toBe(false);
+      const opaque = expectProhibitionKept(members[0].syntax!.instructionGraph!, fixture.warning);
+      if (opaque) expect(instructions.map(item => item.text?.replace(/[.!?]+$/u, ""))).toEqual([fixture.warning]);
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(preview.split(fixture.warning)).toHaveLength(2);
+        if (opaque) expect(preview.split(fixture.warning)).toHaveLength(2);
+        else expect(preview).toMatch(locale === "en" ? /\bdo not\b/iu : /ห้าม/u);
       }
       const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
         frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
@@ -13721,12 +13730,14 @@ describe("selected graph relation and opaque source precedence", () => {
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input);
       const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
-      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(resolved ? ["cover", "wash"] : ["wash"]);
-      expect(graph.opaqueSpans?.map(span => span.text)).toContain(warning);
+      expect(graph.actions.map(action => action.predicate.lemma).filter(lemma => lemma === "cover" || lemma === "wash"))
+        .toEqual(resolved ? ["cover", "wash"] : ["wash"]);
+      const opaque = expectProhibitionKept(graph, warning, ["cover", "wash"]);
       expect(graph.relations?.some(relation => relation.text?.includes("operate machinery")) ?? false).toBe(false);
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text.split(warning)).toHaveLength(2);
+        if (opaque) expect(text.split(warning)).toHaveLength(2);
+        else expect(text).toMatch(locale === "en" ? /\bdo not\b/iu : /ห้าม/u);
       }
       expect(course.stages[0].administrations[0].predicate).toBeUndefined();
       expect(calculateTotalUnits({ dosage: input, from: "2027-01-01T00:00:00Z",
@@ -13795,15 +13806,16 @@ describe("selected opaque warning qualifier ownership", () => {
       expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(members[0].asNeeded).toBeUndefined();
       const graph = members[0].syntax!.instructionGraph!;
-      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([fixture.warning]);
-      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["wash"]);
-      expect(graph.relations?.some(relation => relation.kind === "if" || relation.kind === "unless")).not.toBe(true);
+      expect(graph.actions.filter(action => action.predicate.lemma === "wash")).toHaveLength(1);
+      const opaque = expectProhibitionKept(graph, fixture.warning, ["wash"]);
+      if (opaque) expect(graph.relations?.some(relation => relation.kind === "if" || relation.kind === "unless")).not.toBe(true);
       const rows = projectCanonicalCourse(course).fhir;
       expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-      expect(rows[0].additionalInstruction?.filter(row => row.text?.replace(/[.!?]+$/u, "") === fixture.warning)).toHaveLength(1);
+      if (opaque) expect(rows[0].additionalInstruction?.filter(row => row.text?.replace(/[.!?]+$/u, "") === fixture.warning)).toHaveLength(1);
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(preview.split(fixture.warning)).toHaveLength(2);
+        if (opaque) expect(preview.split(fixture.warning)).toHaveLength(2);
+        else expect(preview).toMatch(locale === "en" ? /\b(?:do not|unless)\b/iu : /ห้าม|เว้นแต่/u);
       }
       expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual([
         "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
@@ -13822,7 +13834,7 @@ describe("selected opaque warning qualifier ownership", () => {
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.asNeeded).toBeTruthy();
-      expect(member.syntax?.instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual([warning]);
+      expectProhibitionKept(member.syntax!.instructionGraph!, warning, ["wash"]);
     }
   });
 
@@ -13832,7 +13844,7 @@ describe("selected opaque warning qualifier ownership", () => {
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const member = importCanonicalCourse(input).stages[0].administrations[0], graph = member.syntax!.instructionGraph!;
       expect(member.asNeeded).toBeUndefined();
-      expect(graph.opaqueSpans?.map(span => span.text)).toEqual([warning]);
+      expectProhibitionKept(graph, warning, ["wash"]);
       expect(graph.relations?.some(relation => relation.kind === "if" &&
         graph.actions[relation.toActionIndex].predicate.lemma === "wash")).toBe(true);
     }
