@@ -3945,7 +3945,7 @@ describe("A measured prohibition owns its local cadence", () => {
     expect(permission.fhir[0].timing).toBeUndefined();
     for (const dosage of [warning.meta.canonical.course!, fresh(warning.fhir), fresh(warning.fhirNext)]) {
       expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(7);
-      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toContain("as needed for pain");
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/เมื่อ(?:มีอาการ)?ปวด/u);
     }
   });
 });
