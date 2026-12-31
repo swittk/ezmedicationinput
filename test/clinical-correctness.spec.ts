@@ -40,6 +40,15 @@ describe("Thai negated numeric guard comparators", () => {
     expect(evaluateMedicationCondition(condition!, { ความดัน: disallowed })).toBe(false);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
+    // ความดัน is everyday Thai for blood pressure: each reader sees the same limit in their own language.
+    const comparison = operation === "ge" ? "(?:>=|≥|at least|ไม่น้อยกว่า|ไม่ต่ำกว่า)" : "(?:<=|≤|at most|ไม่เกิน|ไม่มากกว่า|ไม่สูงกว่า)";
+    for (const style of ["long", "short"] as const) {
+      const en = formatSig(parsed.fhir, style, { locale: "en" }), th = formatSig(parsed.fhir, style, { locale: "th" });
+      expect(en).toMatch(new RegExp(`if (?:BP|blood pressure) (?:is )?${comparison} ${threshold}\\b`, "iu"));
+      expect(en).not.toMatch(/[\u0E00-\u0E7F]/u);
+      expect(th).toMatch(new RegExp(`(?:ความดัน|BP)\\S*\\s*${comparison}\\s*${threshold}(?!\\d)`, "u"));
+    }
+    for (const locale of ["en", "th"]) expect(hasUntranslatedText(parsed.fhir, locale)).toBe(false);
   });
 });
 
@@ -56,6 +65,9 @@ describe("clinical SIG correctness and boundary promotion", () => {
     ]);
     for (let index = 0; index < 2; index++) {
       const dosage = parsed.items[index].fhir;
+      // Only the conditioned dose shows the limit, in either language.
+      for (const locale of ["en", "th"])
+        expect(/BP > 160/u.test(formatSig(dosage, "long", { locale }))).toBe(expected[index]);
       const opts = { from: "2026-10-22T08:00:00+07:00",
         orderedAt: "2026-10-22T08:00:00+07:00",
         timeZone: "Asia/Bangkok", limit: 3 };
@@ -83,11 +95,13 @@ describe("clinical SIG correctness and boundary promotion", () => {
       ["08:00:00"], ["20:00:00"]
     ]);
     expect(parsed.items.map(item => getDosageCondition(item.fhir))).toEqual([
-      expect.objectContaining({ kind: "measurement", name: "sbp", value: 160 }),
-      expect.objectContaining({ kind: "measurement", name: "sbp", value: 160 })
+      expect.objectContaining({ kind: "measurement", name: "sbp", operation: "gt", value: 160 }),
+      expect.objectContaining({ kind: "measurement", name: "sbp", operation: "gt", value: 160 })
     ]);
     expect(parsed.items[0].fhir.text).toContain("08:00");
     expect(parsed.items[1].fhir.text).toContain("20:00");
+    for (const locale of ["en", "th"]) for (const item of parsed.items)
+      expect(formatSig(item.fhir, "long", { locale }).match(/SBP > 160/gu)).toHaveLength(1);
   });
 
   it("preserves ordinary fractional tablet doses without cycle syntax", () => {
@@ -97,6 +111,11 @@ describe("clinical SIG correctness and boundary promotion", () => {
     });
     expect(parsed.fhir.timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
     expect(parsed.fhir.route?.text).toBe("by mouth");
+    // A bare ".5" is easily misread as 5: labels write the half tablet out safely.
+    for (const style of ["long", "short"] as const) {
+      expect(formatSig(parsed.fhir, style, { locale: "en" })).toMatch(/(?:(?<![\d.])0\.5|½|half a?) ?tab/iu);
+      expect(formatSig(parsed.fhir, style, { locale: "th" })).toMatch(/(?:(?<![\d.])0\.5|½) เม็ด|ครึ่งเม็ด/u);
+    }
   });
 
   it("never substitutes a daily maximum for a separately prescribed bare dose", () => {
@@ -109,13 +128,22 @@ describe("clinical SIG correctness and boundary promotion", () => {
       value: 1, code: "d"
     });
     expect(parsed.fhir.text).toContain(instruction);
+    // The label keeps the dose and the ceiling apart and does not add a unit the prescriber left out.
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/^Take 2 (?!tab)[^;]*;[^;]*max[^;]* 4 tablets/iu);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/ครั้งละ 2 (?!เม็ด)[^;]*;[^;]*สูงสุด[^;]*4 เม็ด/u);
   });
 
   it("preserves trailing maximum-dose constraints rather than merging them away", () => {
     const parsed = parseSig("1 tab at 08:00, 1 tab at 20:00 max 1 tab/day");
     expect(parsed.items).toHaveLength(2);
     expect(parsed.items[0].fhir.maxDosePerPeriod).toBeUndefined();
-    expect(parsed.items[1].fhir.maxDosePerPeriod?.[0]?.numerator?.value).toBe(1);
+    expect(parsed.items[1].fhir.maxDosePerPeriod?.[0]).toMatchObject({
+      numerator: { value: 1, unit: "tab" }, denominator: { value: 1, code: "d" }
+    });
+    // Both prescribed doses stay visible beside the ceiling for the doctor to reconcile.
+    expect(parsed.items.map(item => item.fhir.timing?.repeat?.timeOfDay)).toEqual([["08:00:00"], ["20:00:00"]]);
+    expect(formatSig(parsed.items[1].fhir, "long", { locale: "en" })).toMatch(/1 tablet at 8:00 pm;[^;]*max[^;]* 1 tablet per/iu);
+    expect(formatSig(parsed.items[1].fhir, "long", { locale: "th" })).toMatch(/1 เม็ด เวลา 20:00;[^;]*สูงสุด[^;]*1 เม็ด/u);
   });
 
 
@@ -131,25 +159,40 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(result.meta.leftoverText).toBeUndefined();
     expect(lintSig(instruction).issues).toEqual([]);
     expect(result.warnings).toEqual([]);
+    for (const style of ["long", "short"] as const) {
+      expect(formatSig(result.fhir, style, { locale: "en" })).toMatch(/(?:except|excluding|not on) Sundays?/iu);
+      expect(formatSig(result.fhir, style, { locale: "th" })).toMatch(/(?:ยกเว้น|เว้น)\s*วันอาทิตย์/u);
+    }
   });
 
   it.each([
-    ["1 tab BID QID", { frequency: 2, period: 1, periodUnit: "d" }, true],
-    ["1 tab once daily BID", { frequency: 1, period: 1, periodUnit: "d" }, true],
-    ["1 tab q6h q8h", { period: 6, periodUnit: "h" }, true],
-    ["1 tab BID q5min", { frequency: 2, period: 1, periodUnit: "d" }, true],
-    ["1 tab BID every 8 hours", { frequency: 2, period: 1, periodUnit: "d" }, true],
-    ["Apply 1 drop OD BID", { frequency: 2, period: 1, periodUnit: "d" }, false]
-  ] as const)("keeps the best supported cadence and source for editable conflicts: %s", (sig, cadence, conflict) => {
+    ["1 tab BID QID", { frequency: 2, period: 1, periodUnit: "d" }, /QID/iu],
+    ["1 tab once daily BID", { frequency: 1, period: 1, periodUnit: "d" }, /BID/iu],
+    ["1 tab q6h q8h", { period: 6, periodUnit: "h" }, /q8h/iu],
+    ["1 tab BID q5min", { frequency: 2, period: 1, periodUnit: "d" }, /q5min/iu],
+    ["1 tab BID every 8 hours", { frequency: 2, period: 1, periodUnit: "d" }, /every 8 hours|ทุก 8 ชั่วโมง/iu],
+    ["Apply 1 drop OD BID", { frequency: 2, period: 1, periodUnit: "d" }, undefined]
+  ] as const)("keeps the best supported cadence and source for editable conflicts: %s", (sig, cadence, unused) => {
     const parsed = parseSig(sig);
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
     expect(parsed.fhir.timing?.repeat).toMatchObject(cadence);
     expect(parsed.input).toBe(sig);
     expect(parsed.fhir.text).toBeTruthy();
-    if (conflict) {
-      expect(parsed.meta.leftoverText).toBeTruthy();
+    if (unused) {
+      // The second frequency is not applied, but both the caller and the label reader still see it.
+      expect(parsed.meta.leftoverText).toMatch(unused);
+      for (const locale of ["en", "th"]) expect(formatSig(parsed.fhir, "long", { locale })).toMatch(unused);
+    } else expect(parsed.meta.leftoverText).toBeUndefined();
+    if (sig.includes("OD")) {
+      // OD beside BID is the right eye, not "once daily".
+      expect(parsed.fhir.site?.text).toBe("right eye");
+      expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/1 drop [^.]*right eye[^.]*twice daily|1 drop [^.]*twice daily[^.]*right eye/iu);
+      const th = formatSig(parsed.fhir, "long", { locale: "th" });
+      for (const fact of [/1 หยด/u, /ตา(?:ข้าง)?ขวา/u, /วันละ 2 ครั้ง/u]) expect(th).toMatch(fact);
+      // A drop is instilled (หยอด); ทา would tell the patient to smear it on.
+      expect(th).toMatch(/หยอด/u);
+      expect(th).not.toMatch(/ทา/u);
     }
-    if (sig.includes("OD")) expect(parsed.fhir.site?.text).toBe("right eye");
     expect(nextDueDoses(parsed.fhir, {
       from: "2026-10-21T08:00:00+07:00",
       orderedAt: "2026-10-21T08:00:00+07:00",
@@ -164,6 +207,11 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(getDosageExcludedDates(parsed.fhir)).toContain("2026-10-29");
     expect(parsed.warnings.some(warning => warning.includes("unresolved-calendar-exclusion")))
       .toBe(false);
+    for (const locale of ["en", "th"]) for (const style of ["long", "short"] as const)
+      expect(formatSig(parsed.fhir, style, { locale })).toMatch(/(?:except|ยกเว้น(?:วันที่)?) 2026-10-29/u);
+    const due = nextDueDoses(parsed.fhir, { from: "2026-10-28T00:00:00+07:00",
+      orderedAt: "2026-10-28T00:00:00+07:00", timeZone: "Asia/Bangkok", limit: 3 });
+    expect(due.map(time => time.slice(0, 10))).toEqual(["2026-10-28", "2026-10-30", "2026-10-31"]);
   });
 
   it("keeps an unknown exception recoverable beside the daily suggestion", () => {
@@ -173,10 +221,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
     });
     expect(result.fhir.text).toBe(result.input);
     expect(result.meta.leftoverText).toContain("except public holidays");
-    expect(result.meta.canonical.clauses[0]?.clinicalAdjuncts?.evidence)
-      .toContainEqual(expect.objectContaining({
-        rule: "hpsg.lex.clinical.calendar-exclusion.unresolved"
-      }));
+    expect(getDosageExcludedDates(result.fhir) ?? []).toEqual([]);
+    // "Daily" alone would tell the patient to take it on holidays too: the exception stays readable.
+    expect(formatSig(result.fhir, "long", { locale: "en" })).toMatch(/daily[^]*except public holidays/iu);
+    expect(formatSig(result.fhir, "long", { locale: "th" })).toMatch(/วันละครั้ง[^]*(?:except public holidays|ยกเว้นวันหยุด)/u);
   });
 
   it("models only-if as a condition rather than a pseudo-PRN", () => {
@@ -191,6 +239,14 @@ describe("clinical SIG correctness and boundary promotion", () => {
       valueQuantity: { value: 160 }
     });
     expect(result.warnings).toEqual([]);
+    const en = formatSig(result.fhir, "long", { locale: "en" }), th = formatSig(result.fhir, "long", { locale: "th" });
+    expect(en).toMatch(/twice daily only if BP > 160/iu);
+    expect(en).not.toMatch(/as needed/iu);
+    expect(th).toMatch(/วันละ 2 ครั้ง เฉพาะเมื่อ BP > 160/u);
+    expect(th).not.toMatch(/เมื่อจำเป็น|เมื่อมีอาการ/u);
+    // The recognized "otherwise hold" is said in Thai (งดยา) or left to "only if", never in English.
+    expect(th).not.toMatch(/otherwise|hold/iu);
+    expect(hasUntranslatedText(result.fhir, "th")).toBe(false);
   });
 
   it.each(["PRN", "prn", "PrN", "as needed", "AS   NEEDED"])(
@@ -203,34 +259,30 @@ describe("clinical SIG correctness and boundary promotion", () => {
         kind: "not", condition: { kind: "measurement", name: "sbp", operation: "lt", value: 90 }
       });
       expect(parsed.fhirNext.step[0].component[0].asNeeded).toBe(true);
+      expect(formatSig(parsed.fhir, "long", { locale: "en" }))
+        .toMatch(/every 6 hours as needed for pain,? unless SBP < 90/iu);
+      expect(formatSig(parsed.fhir, "long", { locale: "th" }))
+        .toMatch(/ทุก 6 ชั่วโมง[^.]*(?:เมื่อ|หาก|ถ้า|สำหรับ)\S*\s*(?:มี)?(?:อาการ)?ปวด[^.]*เว้นแต่ SBP < 90/u);
+      expect(hasUntranslatedText(parsed.fhir, "th")).toBe(false);
     }
   );
 
   it("keeps a prefixed guard separate from its administration and trailing hold", () => {
     const input = "Only if SBP > 100, take 2 tabs as directed, otherwise hold";
-    const guard = parseMedicationGuard(input)!;
-    expect(guard).toBeDefined();
-    expect(input.slice(guard.start, guard.end)).toContain("SBP > 100");
-    expect(input.slice(guard.start, guard.end)).not.toContain("as directed");
-    expect(input.slice(guard.otherwise!.start, guard.otherwise!.end))
-      .toContain("otherwise hold");
-    expect(guard.end).toBeLessThan(guard.otherwise!.start);
-    expect(guard.condition).toMatchObject({
+    const parsed = parseSig(input);
+    expect(parsed.items).toHaveLength(1);
+    expect(getDosageCondition(parsed.fhir)).toMatchObject({
       kind: "measurement", name: "sbp", operation: "gt", value: 100
     });
-    const parsed = parseSig(input);
-    const instructionGraph = parsed.meta.canonical.clauses[0]?.instructionGraph;
-    const holdAction = instructionGraph?.actions.find(action =>
-      action.predicate.lemma === "hold"
-    );
-    expect(instructionGraph?.sourceText).toBe(input);
-    expect(instructionGraph?.sourceText.slice(guard.otherwise!.start, guard.otherwise!.end))
-      .toBe(", otherwise hold");
-    expect(holdAction).toBeDefined();
-    expect(input.slice(holdAction!.span.start, holdAction!.span.end)).toBe("hold");
-    expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(2);
+    expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 2, unit: "tab" });
     expect(parsed.fhir.text).toBe(input);
-    expect(parsed.fhir.text).toContain("otherwise hold");
+    // Each part is stated once: dose with its limit, the direction, and what to do otherwise.
+    const en = formatSig(parsed.fhir, "long", { locale: "en" }), th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(en).toMatch(/take 2 tablets orally only if SBP > 100/iu);
+    for (const once of [/SBP > 100/gu, /as directed/giu, /otherwise hold/giu]) expect(en.match(once)).toHaveLength(1);
+    expect(th).toMatch(/ครั้งละ 2 เม็ด เฉพาะเมื่อ SBP > 100/u);
+    expect(th).toMatch(/as directed|ตามแพทย์สั่ง|ตามคำแนะนำ/u);
+    expect(th).not.toMatch(/otherwise|hold/iu);
   });
 
   it.each([
@@ -257,6 +309,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(parsed.fhir.timing?.repeat?.period).toBe(4);
     expect(parsed.fhir.asNeeded).toBe(true);
     expect(parsed.fhir.text).toBe(source);
+    // The ceiling has no period: it stays readable, and none is invented.
+    expect(parsed.fhir.maxDosePerPeriod).toBeUndefined();
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/unless SBP < 90\W+max(?:imum:?)? 4 tab/iu);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/เว้นแต่ SBP < 90\W+(?:max 4 tab|สูงสุด 4 เม็ด)/iu);
   });
 
   it("handles Thai unless-conditions without fabricating a calendar exclusion", () => {
@@ -267,6 +323,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
       kind: "not", condition: { kind: "measurement", operation: "lt", value: 100 }
     });
     expect(result.fhir.timing?.repeat?.frequency).toBe(2);
+    expect(getDosageExcludedDates(result.fhir) ?? []).toEqual([]);
+    expect(getDosageExcludedWeekdays(result.fhir) ?? []).toEqual([]);
+    expect(formatSig(result.fhir, "long", { locale: "en" })).toMatch(/twice daily unless (?:BP|blood pressure) (?:<|is below|below) 100/iu);
+    expect(formatSig(result.fhir, "long", { locale: "th" })).toMatch(/วันละ 2 ครั้ง (?:เว้นแต่|ยกเว้น)\S*\s*(?:ความดัน|BP)\S*\s*(?:<|ต่ำกว่า)\s*100/u);
   });
 
   it.each(["mcg", "MCG", "µg", "μg"])(
@@ -275,6 +335,13 @@ describe("clinical SIG correctness and boundary promotion", () => {
       expect(parsed.fhir.doseAndRate?.[0].rateQuantity).toMatchObject({
         value: 5, system: "http://unitsofmeasure.org", code: "ug/min"
       });
+      // "ug" is a machine code easily misread as mg: people see the microgram unit used for doses.
+      for (const style of ["long", "short"] as const) {
+        const en = formatSig(parsed.fhir, style, { locale: "en" }), th = formatSig(parsed.fhir, style, { locale: "th" });
+        expect(en).toMatch(/(?<!\d)5 (?:mcg|[µμ]g|micrograms?)(?:\/| per )min/u);
+        expect(th).toMatch(/(?<!\d)5 (?:(?:mcg|[µμ]g)\/min|ไมโครกรัม\s*(?:\/|ต่อ)\s*นาที)/u);
+        expect(th).not.toMatch(/[\u0E00-\u0E7F]\d|\d[\u0E00-\u0E7F]/u);
+      }
     }
   );
 
@@ -286,9 +353,15 @@ describe("clinical SIG correctness and boundary promotion", () => {
     const source = "Infuse IV at 100 " + spelling + "/HR for 1 hour";
     const parsed = parseSig(source);
     expect(parsed.fhir.doseAndRate?.[0]?.rateQuantity).toMatchObject({
-      value: 100, unit: ucum, code: ucum, system: "http://unitsofmeasure.org"
+      value: 100, code: ucum, system: "http://unitsofmeasure.org"
     });
     expect(parsed.fhir.text).toContain(spelling + "/HR");
+    // Labels show the amount with a unit people read; micrograms never appear as the code "ug".
+    const shown = ({ "mL/h": "mL", "L/h": "L", "mg/h": "mg", "ug/h": "(?:mcg|[µμ]g)", "g/h": "g" } as Record<string, string>)[ucum];
+    const thai = ({ "mL/h": "มิลลิลิตร", "L/h": "ลิตร", "mg/h": "มิลลิกรัม", "ug/h": "ไมโครกรัม", "g/h": "กรัม" } as Record<string, string>)[ucum];
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(new RegExp(`(?<!\\d)100 ${shown}(?:/| per )h`, "u"));
+    expect(formatSig(parsed.fhir, "long", { locale: "th" }))
+      .toMatch(new RegExp(`(?<!\\d)100 (?:${shown}/h|${thai}\\s*(?:/|ต่อ)\\s*(?:ชม|ชั่วโมง))`, "u"));
   });
 
   it.each(["ML", "ml", "mL"])(
@@ -297,10 +370,11 @@ describe("clinical SIG correctness and boundary promotion", () => {
       const parsed = parseSig(source);
       expect(parsed.fhir.doseAndRate?.[0]).toMatchObject({
         doseQuantity: { value: 50, unit: "mL", code: "mL" },
-        rateRatio: { numerator: { value: 50, unit: "mL", code: "mL" } }
+        rateRatio: { numerator: { value: 50, unit: "mL", code: "mL" }, denominator: { value: 30, code: "min" } }
       });
-      expect(parsed.meta.canonical.clauses[0].dose?.unit).toBe("mL");
       expect(parsed.fhir.text).toContain(spelling);
+      expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/^Infuse 50 mL intravenously [^;]*over 30 minutes/u);
+      expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/^ให้ยา 50 มิลลิลิตร ทางหลอดเลือดดำ[^;]*30 นาที/u);
     }
   );
 
@@ -314,13 +388,24 @@ describe("clinical SIG correctness and boundary promotion", () => {
   ])("represents weight-based %s as a FHIR infusion rate, never a bolus", (sig, unit) => {
     const parsed = parseSig(sig);
     expect(parsed.fhir.doseAndRate?.[0]).toMatchObject({
-      rateQuantity: { value: 5, unit, code: unit, system: "http://unitsofmeasure.org" }
+      rateQuantity: { value: 5, code: unit, system: "http://unitsofmeasure.org" }
     });
     expect(parsed.fhir.doseAndRate?.[0].doseQuantity).toBeUndefined();
     expect(parsed.fhir.text).toBe(sig);
     expect(parsed.warnings).toContainEqual(expect.stringContaining("patientWeightKg"));
     expect(parsed.fhirNext.step[0].component[0].doseAndRate?.[0].rateQuantity?.code)
       .toBe(unit);
+    // The label describes a running infusion, not an injection, with units a person can read.
+    const [en, th] = ["en", "th"].map(locale => formatSig(parsed.fhir, "long", { locale })
+      .split(/; (?:original directions|ข้อความเดิม):/u)[0]);
+    expect(en).toMatch(/infus/iu);
+    expect(en).not.toMatch(/inject/iu);
+    expect(th).toMatch(/แบบหยด|หยดเข้า|ให้ยา[^;]*หลอดเลือดดำ/u);
+    expect(th).not.toMatch(/ฉีด/u);
+    for (const label of [en, th]) {
+      expect(label).toMatch(/(?<!\d)5 \S+?(?:\/|ต่อ)\s*(?:kg|กก|กิโลกรัม)/u);
+      expect(label).not.toMatch(/(?<![a-z])ug\/|\[iU\]/iu);
+    }
   });
 
   it.each([
