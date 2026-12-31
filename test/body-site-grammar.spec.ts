@@ -300,11 +300,6 @@ describe("Thai site-anchor lexical ambiguity", () => {
     const source = "ทาครีมที่แขนวันละ 2 ครั้ง";
     const tokens = tokenize(source);
     const index = tokens.findIndex(token => token.lower === "ที่");
-    const context: HpsgClauseContext = {
-      state: new ParserState(source, tokens), tokens, limit: tokens.length,
-      dateSpans: [], clinicalCache: {}, deps: {} as HpsgClauseContext["deps"]
-    };
-    const signs = siteLexicalRule().match(context, index);
     const dosage = parseSig(source).fhir;
     expect(dosage.site?.coding?.[0]?.code).toBe("53120007");
     expect(getBodySiteText("302538001")).toBe("entire upper arm");
