@@ -25,6 +25,8 @@ const doseRow = (graph?: CanonicalInstructionGraph): FhirDosage => ({
   doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
   ...(graph ? { extension: [buildInstructionGraphExtension(graph)!] } : {})
 });
+/** Thai needs a visible boundary next to digits and Latin letters. */
+const gluedThai = /[\u0E00-\u0E7F][0-9A-Za-z]|[0-9A-Za-z][\u0E00-\u0E7F]/u;
 function independentViews(input: FhirDosage[] | FhirR6DosageInstruction) {
   const native = importCanonicalCourse(input);
   const projected = projectCanonicalCourse(native);
@@ -544,10 +546,9 @@ describe("FULL621331 shared quantity and warning coordination", () => {
     const original = JSON.stringify(fixture.input);
     for (const { value } of independentViews(fixture.input)) {
       const before = JSON.stringify(value), course = importCanonicalCourse(value);
-      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
-      expect(graph?.sourceText).toBe(fixture.graph.sourceText);
-      expect(graph?.actions.map(action => ({ span: action.span, args: action.args })))
-        .toEqual(fixture.graph.actions.map(action => ({ span: action.span, args: action.args })));
+      const { fhir, fhirNext } = projectCanonicalCourse(course);
+      for (const row of [fhir[0], fhirNext.step![0].component![0]])
+        expect(row.extension).toEqual(fixture.input[0].extension);
       expect(nextDueDoses(value, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: "d" }))
         .toThrow("The prescribed quantity per administration is missing or contains alternative doses. Select the applicable dose before calculating supply.");
@@ -558,22 +559,30 @@ describe("FULL621331 shared quantity and warning coordination", () => {
           expect(text.match(/(?<![\d.])2\s*(?:g(?:rams?)?(?![a-z])|กรัม)/giu) ?? [])
             .toHaveLength(fixture.kind === "independent" ? 1 : 0);
           expect(text).toContain(locale === "en" ? "cream" : "ครีม");
-          expect(text).toContain(locale === "en" ? "left knee" : "เข่าซ้าย");
+          // The product, its amount and where it goes read as one direction with separated words.
+          expect(text).toMatch(locale === "en" ? /cream to (?:the )?left knee/iu : /(?:บริเวณ|ที่)\s*เข่าซ้าย/u);
+          expect(text).not.toMatch(gluedThai);
+          expect(hasUntranslatedText(value, locale)).toBe(false);
           if (fixture.kind === "independent") {
             expect(text).toMatch(locale === "en"
               ? /\bApply\s+1\s*(?:g(?:rams?)?)(?![a-z])/iu : /ทา\s*1\s*(?:g(?![a-z])|กรัม)/iu);
             expect(text).toMatch(locale === "en"
               ? /(?:2\s*g(?:rams?)?\s+cream|cream\s+2\s*g(?:rams?)?)(?![a-z])/iu
               : /(?:2\s*(?:g(?![a-z])|กรัม)\s*ครีม|ครีม\s*2\s*(?:g(?![a-z])|กรัม))/iu);
+            // Two bare amounts in a row would leave the dose unclear: 1 g is taken from the 2 g.
+            expect(text).toMatch(locale === "en" ? /1\s*g(?:rams?)? from /iu : /1\s*(?:g|กรัม)\s*จาก/iu);
           }
         } else {
-          expect(text).toContain(locale === "en" ? "your doctor" : "แพทย์ของคุณ");
+          expect(text).toMatch(locale === "en" ? /^Call your doctor/u : /^โทรหา\s*แพทย์ของคุณ/u);
           expect(text).toContain(locale === "en" ? "urgent care" : "ห้องฉุกเฉิน");
+          expect(hasUntranslatedText(value, locale)).toBe(false);
           if (fixture.kind === "disjunction") expect(text).toMatch(locale === "en"
             ? /doctor\s+or\s+go\s+to urgent care/iu : /แพทย์ของคุณ\s*หรือ\s*ไป\s*ห้องฉุกเฉิน/u);
           else {
             expect(text).not.toMatch(locale === "en" ? /\bor\b/iu : /หรือ/u);
-            expect(text).toMatch(locale === "en" ? /doctor\.\s+Go/iu : /แพทย์ของคุณ\.\s*ไป/u);
+            // Both actions are required; "and" and two sentences say the same.
+            expect(text).toMatch(locale === "en" ? /doctor(?:\.|,? and)\s+go to urgent care/iu
+              : /แพทย์ของคุณ(?:\.|\s*และ)\s*ไป\s*ห้องฉุกเฉิน/u);
           }
         }
       }
@@ -1563,13 +1572,20 @@ describe("FULL622223 complete authored instruction ownership", () => {
           expect(hasUntranslatedText(input, "th"), form).toBe(false);
         }
       } else {
-        expect(member.amounts?.[0].role, form).toEqual(fixture.row.doseAndRate![0].type);
-        if (fixture.value === undefined) {
+        // The exchanged dose keeps its role, unit and any value, and gains none.
+        const { fhir, fhirNext } = projectCanonicalCourse(course);
+        for (const row of [fhir[0], fhirNext.step![0].component![0]])
+          expect(row.doseAndRate, form).toEqual(fixture.row.doseAndRate);
+        const missing = fixture.value === undefined;
+        for (const locale of ["en", "th"]) expect(hasUntranslatedText(input, locale), form + locale).toBe(false);
+        if (missing) {
           expect(en, form).toContain((fixture.role === "ordered" ? "Ordered" : "Calculated") + " dose: unspecified mg");
-          expect(member.amounts?.[0].quantity?.value, form).toBeUndefined();
+          expect(th, form).toMatch(fixture.role === "ordered" ? /ขนาดยาที่สั่ง[^;.]*ไม่ระบุ/u : /ขนาดยาที่คำนวณ[^;.]*ไม่ระบุ/u);
+          for (const label of [en, th]) expect(label, form).not.toMatch(/\d\s*(?:mg|มก)/u);
         } else {
           expect(en, form).toContain("Use " + fixture.value + " mg");
           expect(en, form).not.toContain("Ordered dose:");
+          expect(th, form).toMatch(new RegExp("ใช้[^.]*(?<![\\d.])" + fixture.value + "\\s*(?:mg|มก|มิลลิกรัม)", "u"));
         }
       }
       expect(input, form).toStrictEqual(before);
@@ -5552,64 +5568,68 @@ describe("FULL624627 Review complete Time measurement and condition siblings", (
     for (const input of views(fixture)) {
       const before = structuredClone(input), course = review624627.importCanonicalCourse(input as Parameters<typeof review624627.importCanonicalCourse>[0]);
       const courseBefore = structuredClone(course), member = course.stages[0].administrations[0];
-      const graph = member.syntax?.instructionGraph;
       const text = (locale: string, style: "short" | "long" = "long") =>
         review624627.formatSig(input as Parameters<typeof review624627.formatSig>[0], style, { locale, realizationMode: "normalized" });
       if (fixture.case === "clock") {
-        const time = graph!.actions.find(action => action.predicate.lemma === "call")!.args.find(argument => argument.role === review624627.AdviceArgumentRole.Time)!;
-        expect(time).toMatchObject({ relation: "before", normalized: fixture.graph.actions[0].args[1].normalized, quantity: { value: 15, unit: "min" } });
-        expect(time.sourceExtensions).toContainEqual({ url: "urn:clinic:review624627-note", valueString: "retain this source annotation" });
+        // The exchanged instruction keeps the time, its 15 minutes, both wordings and every annotation.
+        const { fhir, fhirNext } = review624627.projectCanonicalCourse(course);
+        for (const row of [fhir[0], fhirNext.step![0].component![0]])
+          expect(row.extension).toEqual([review624627.buildInstructionGraphExtension(fresh(fixture.graph))]);
         const en = text("en"), th = text("th");
+        expect(en).toContain("Call the clinic");
+        expect(th).toMatch(/โทร\S*\s*คลินิก/u);
+        expect(th).not.toMatch(gluedThai);
         expect(en.toLowerCase()).toContain(fixture.expectedEn);
         expect(en.match(/\b15\s+minutes\b/giu)).toHaveLength(1);
         expect(th.match(/15\s*นาที/gu)).toHaveLength(1);
         expect(th).toContain("เฉพาะวันที่ฟอกไต");
       } else if (fixture.case === "measurement") {
-        const condition = graph!.relations![0].condition!;
-        expect(condition).toMatchObject({ measurement: fixture.expectedMeasurement });
-        expect(condition.sourceExtensions).toContainEqual({ url: "urn:clinic:review624627-note", valueString: "retain this source annotation" });
-        for (const locale of ["en", "th"]) {
-          const value = text(locale);
-          expect(value).toMatch(/(?<!\d)90\s*mmHg\b/iu);
-          if (fixture.id === "measurement-rendered") {
-            const complete = "SBP < 90 mmHg (SBP below 90 mmHg)";
-            expect(value).toContain(complete);
-            expect(value.split(complete)).toHaveLength(2);
-          } else expect(value.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
-        }
-        if (fixture.id !== "measurement-rendered") expect(text("th")).toContain("ความดันตัวบนต่ำกว่า 90 mmHg");
-      } else if (fixture.case === "plain" || fixture.case === "persistence") {
-        const condition = graph!.relations![0].condition!;
-        expect(condition).toMatchObject({ text: "dizziness", ...(fixture.case === "persistence" ? { aspect: "persists" } : {}) });
+        // The exchanged warning keeps the comparison, both wordings and every annotation.
+        const { fhir, fhirNext } = review624627.projectCanonicalCourse(course);
+        for (const row of [fhir[0], fhirNext.step![0].component![0]])
+          expect(row.extension).toEqual([review624627.buildInstructionGraphExtension(fresh(fixture.graph))]);
         const en = text("en"), th = text("th");
-        expect(en).toMatch(/do not drive/iu); expect(th).toContain("ห้ามขับรถ");
-        expect(en).toContain("dizziness"); expect(th).toContain("เวียนศีรษะ");
+        // One prohibition, one condition, one threshold; the qualitative label may stand beside it once.
+        for (const once of [/do not take/giu, /\bif\b/giu, /(?<!\d)90 mmHg\b/gu, /(?<!\d)90(?!\d)/gu])
+          expect(en.match(once)).toHaveLength(1);
+        for (const once of [/ห้ามรับประทาน/gu, /ถ้า/gu, /(?<!\d)90 mmHg\b/gu, /(?<!\d)90(?!\d)/gu])
+          expect(th.match(once)).toHaveLength(1);
+        expect((en.match(/low blood pressure/giu) ?? []).length).toBeLessThan(2);
+        expect(en).toMatch(/(?:SBP|systolic(?: blood pressure)?)\s*(?:below|<|less than|under)\s*90/iu);
+        expect(th).toMatch(/ความดัน[^.]*(?:ต่ำกว่า|น้อยกว่า|<)\s*90/u);
+        expect(th).not.toMatch(/\b(?:if|low|below|blood|pressure)\b/iu);
+      } else if (fixture.case === "plain" || fixture.case === "persistence") {
+        const { fhir, fhirNext } = review624627.projectCanonicalCourse(course);
+        for (const row of [fhir[0], fhirNext.step![0].component![0]])
+          expect(row.extension).toEqual([review624627.buildInstructionGraphExtension(fresh(fixture.graph))]);
+        const en = text("en"), th = text("th");
+        // One prohibition and one condition, although the symptom arrives both inline and typed.
+        for (const once of [/do not drive/giu, /\bif\b/giu, /dizziness/giu]) expect(en.match(once)).toHaveLength(1);
+        for (const once of [/ห้ามขับรถ/gu, /ถ้า/gu, /เวียนศีรษะ/gu]) expect(th.match(once)).toHaveLength(1);
+        expect(th).not.toMatch(/[A-Za-z]/u);
         expect(en.match(/\bpersists\b/gu) ?? []).toHaveLength(fixture.case === "persistence" ? 1 : 0);
         expect(th.match(/ยัง/gu) ?? []).toHaveLength(fixture.case === "persistence" ? 1 : 0);
       } else if (fixture.case === "condition-time") {
-        const relation = graph!.relations![0];
-        expect(relation.text).toBe(fixture.authored);
-        expect(relation.sourceExtensions).toContainEqual({ url: "urn:clinic:review624627-note", valueString: "retain this source annotation" });
+        const { fhir, fhirNext } = review624627.projectCanonicalCourse(course);
+        for (const row of [fhir[0], fhirNext.step![0].component![0]])
+          expect(row.extension).toEqual([review624627.buildInstructionGraphExtension(fresh(fixture.graph))]);
         const en = text("en"), th = text("th");
-        expect(en).toMatch(/contact the clinic/iu); expect(th).toContain("ติดต่อ");
-        if (!fixture.registered) {
-          expect(en).toContain(fixture.authored);
-          expect(th).toContain(fixture.authored);
-          expect(review624627.hasUntranslatedText(input as Parameters<typeof review624627.hasUntranslatedText>[0], "th")).toBe(true);
-        }
-        if (fixture.timed) {
-          expect(relation.conditionTiming).toMatchObject({ relation: "after", normalized: "CM" });
-          expect(en.toLowerCase().match(/after breakfast/gu)).toHaveLength(1);
-          if (fixture.contained) {
-            expect(th.match(/after breakfast/gu)).toHaveLength(1);
-            expect(th).not.toContain("หลังอาหารเช้า");
-          } else {
-            expect(th.match(/หลังอาหารเช้า/gu)).toHaveLength(1);
-          }
-        } else {
-          expect(relation.conditionTiming).toBeUndefined();
-          expect(en.toLowerCase()).not.toContain("breakfast"); expect(th).not.toContain("อาหารเช้า");
-        }
+        for (const once of [/\bif\b/giu, /contact the clinic/giu]) expect(en.match(once)).toHaveLength(1);
+        expect(en).toContain(fixture.authored);
+        expect(th).toMatch(/ติดต่อ\s*คลินิก/u);
+        expect(th).not.toMatch(gluedThai);
+        // Free text without Thai stays whole and is reported; a coded symptom with Thai leaves no English.
+        expect(review624627.hasUntranslatedText(input as Parameters<typeof review624627.hasUntranslatedText>[0], "th"))
+          .toBe(!fixture.registered);
+        if (fixture.registered) {
+          expect(th).toMatch(/ถ้า[^.]*เวียนศีรษะ/u);
+          expect(th).not.toMatch(/[A-Za-z]/u);
+        } else expect(th).toContain(fixture.authored);
+        // The condition's time is stated once, or not at all when none was given.
+        const times = fixture.timed ? 1 : 0;
+        expect(en.match(/after breakfast/giu) ?? []).toHaveLength(times);
+        expect(en.match(/breakfast/giu) ?? []).toHaveLength(times);
+        expect(th.match(/หลังอาหารเช้า|after breakfast/giu) ?? []).toHaveLength(times);
       } else if (fixture.case === "patch") {
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "patch" });
         expect(member.schedule?.recurrence).toBeUndefined();
