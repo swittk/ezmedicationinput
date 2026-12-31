@@ -13,7 +13,7 @@ import { formatParseBatch, parseInstructionActions, importCanonicalCourse, proje
 import { buildInstructionGraphExtension, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { retainDraftSteps } from "../src/adapters/canonical-course";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation } from "../src/types";
-import { calculateTotalUnits, formatSig, lintSig, nextDueDoses, parseStrengthComponents, getDosageCondition, getDosageExcludedDates, getDosageExcludedWeekdays, setDosageExcludedWeekdays, toDosageDetails, toFhirR5Dosages, evaluateMedicationCondition, RouteCode } from "../src";
+import { calculateTotalUnits, formatSig, formatSigBatch, lintSig, nextDueDoses, parseStrengthComponents, getDosageCondition, getDosageExcludedDates, getDosageExcludedWeekdays, setDosageExcludedWeekdays, toDosageDetails, toFhirR5Dosages, evaluateMedicationCondition, RouteCode } from "../src";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { parseMedicationGuard } from "../src/hpsg/constructions";
 import { setDosageCondition } from "../src";
@@ -733,12 +733,17 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(parsed.fhir.route?.coding?.[0]?.code).toBe(route);
     expect(parsed.warnings).not.toContainEqual(expect.stringContaining("conflicts with dosage-form context"));
     expect(parsed.input).toBe(source);
+    const en = formatSig(parsed.fhir, "long", { locale: "en" }), th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(en).toMatch(source.includes("vaginal") ? /^Insert 1 (?:tablet vaginally|vaginal tablet)/u : /1 tablet sublingually/u);
+    expect(th).toMatch(source.includes("vaginal") ? /สอด[^.;]*1 เม็ด[^.;]*ช่องคลอด/u : /ใต้ลิ้น[^.;]*1 เม็ด/u);
   });
 
   it("still warns when an explicitly sublingual dosage form is prescribed orally", () => {
     const parsed = parseSig("Take 1 tablet PO", { context: { dosageForm: "sublingual tablet" } });
     expect(parsed.fhir.route?.coding?.[0]?.code).toBe(RouteCode["Oral route"]);
     expect(parsed.warnings).toContainEqual(expect.stringContaining("conflicts with dosage-form context"));
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/^Take 1 tablet (?:orally|by mouth)\.?$/u);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/^รับประทาน(?:ครั้งละ)? ?1 เม็ด\.?$/u);
   });
 
   it("exports daily dose maximum and FHIR R5 PRN without serializing legacy asNeeded", () => {
@@ -748,7 +753,9 @@ describe("clinical SIG correctness and boundary promotion", () => {
       denominator: { value: 1, unit: "d", system: "http://unitsofmeasure.org", code: "d" }
     }]);
     expect(result.fhir.asNeeded).toBe(true);
-    expect(result.fhir.asNeeded).toBe(true);
+    expect(result.fhir.asNeededFor?.map(reason => reason.text)).toEqual(["fever"]);
+    expect(formatSig(result.fhir, "long", { locale: "en" })).toMatch(/every 6 hours as needed for fever.*4 tablets (?:per|in|a) (?:1 )?day/u);
+    expect(formatSig(result.fhir, "long", { locale: "th" })).toMatch(/ทุก 6 ชั่วโมง.*ไข้.*(?:สูงสุด|ไม่เกิน) (?:วันละ )?4 เม็ด/u);
     const serial = JSON.parse(JSON.stringify(result.fhir));
     expect(serial.asNeeded).toBe(true);
     expect(serial).not.toHaveProperty("asNeededBoolean");
@@ -764,9 +771,6 @@ describe("clinical SIG correctness and boundary promotion", () => {
   ] as const)("types a periodic dose maximum before the single FHIR projection: %s",
     (source, locale, amount, unit, periodUnit, period = 1) => {
       const parsed = parseSig(source, locale ? { locale } : undefined);
-      expect(parsed.meta.canonical.clauses[0]?.schedule?.maxDosePerPeriod).toEqual([{
-        amount, unit, period, periodUnit
-      }]);
       expect(parsed.fhir.maxDosePerPeriod).toMatchObject([{
         numerator: { value: amount, unit },
         denominator: {
@@ -774,16 +778,24 @@ describe("clinical SIG correctness and boundary promotion", () => {
           system: "http://unitsofmeasure.org", code: periodUnit
         }
       }]);
-      const evidence = parsed.meta.canonical.clauses[0]?.evidence.find(item =>
-        item.rule === "hpsg.lex.schedule.maximumDosePerPeriod"
-      );
-      expect(evidence?.spans[0]?.text).toMatch(/(?:max|do not exceed|no more than|ไม่เกิน)/u);
-      expect(source).toContain(evidence?.spans[0]?.text);
       expect(parsed.meta.leftoverText).toBeUndefined();
       expect(parsed.fhir.text).toBe(source);
       expect(parsed.longText).toBe(source);
       expect(lintSig(source, locale ? { locale } : undefined).issues).toEqual([]);
+      // The limit is a ceiling over a period, next to the single dose and never in place of it.
+      const units: Record<string, [string, string]> = {
+        tab: ["tablets", "เม็ด"], drop: ["drops", "หยด"], cap: ["capsules", "แคปซูล"], puff: ["puffs", "พัฟ"], mL: ["mL", "มิลลิลิตร"]
+      };
+      const [enUnit, thUnit] = units[unit];
+      const [enPeriod, thPeriod] = periodUnit === "wk" ? ["week", "สัปดาห์"] : periodUnit === "h" ? ["24 hours", "24 ชั่วโมง"] : ["day", "วัน"];
+      const en = formatSig(parsed.fhir, "long", { locale: "en" }), th = formatSig(parsed.fhir, "long", { locale: "th" });
+      expect(en).toMatch(/^(?:Use|Take|Instill|Inhale) 1 /u);
+      expect(en).toMatch(new RegExp(`(?:maximum:?|up to|no more than) ${amount} ${enUnit} (?:per|a|in) (?:1 )?${enPeriod}`, "u"));
+      expect(th).toMatch(/ครั้งละ 1 /u);
+      expect(th).toMatch(new RegExp(`(?:สูงสุด|ไม่เกิน) (?:${amount} ${thUnit} ?(?:ต่อ|ใน) ?(?:1 )?${thPeriod}|${thPeriod}ละ ${amount} ${thUnit})`, "u"));
       if (source.includes("OD")) {
+        expect(en).toMatch(/right eye/u);
+        expect(th).toMatch(/ตาขวา/u);
         expect(parsed.fhir.site?.text).toBe("right eye");
         expect(parsed.fhir.route?.coding?.[0]?.code).toBe(RouteCode["Ophthalmic route"]);
         expect(parsed.fhir.asNeeded).toBe(true);
@@ -801,8 +813,24 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(parsed.fhir.asNeededFor?.[0]?.coding?.[0]).toMatchObject({
       system: "http://snomed.info/sct", code: "22253000"
     });
-    expect(parsed.meta.canonical.clauses[0]?.schedule?.occurrenceCap)
-      .toMatchObject({ max: 4, period: 1, periodUnit: "d" });
+    expect(parsed.fhir.asNeededFor).toHaveLength(1);
+    // Four is a daily number of doses: not a dose, not a course of four, not part of the reason.
+    expect(calculateTotalUnits({
+      dosage: parsed, from: "2026-10-23T00:00:00+07:00", orderedAt: "2026-10-23T00:00:00+07:00",
+      timeZone: "Asia/Bangkok", durationValue: 7, durationUnit: "d"
+    })).toMatchObject({ totalUnits: 28, unit: "tab", quantityKind: "maximum" });
+    expect(parsed.fhir.timing?.repeat?.count).toBeUndefined();
+    expect(parsed.fhir.timing?.repeat?.countMax).toBeUndefined();
+    expect(parsed.fhir.maxDosePerPeriod).toBeUndefined();
+    const en = formatSig(parsed.fhir, "long", { locale: "en" }), th = formatSig(parsed.fhir, "long", { locale: "th" });
+    expect(en).toMatch(/^Take 1 tablet orally/u);
+    expect(en).toMatch(/(?:maximum(?: of)?:?|up to|at most|no more than) 4 doses (?:per|a|in) (?:1 )?day/u);
+    expect(en).toMatch(/for pain\b/u);
+    expect(th).toMatch(/^รับประทาน(?:ครั้งละ)? ?1 เม็ด/u);
+    expect(th).toMatch(/(?:ไม่เกิน|สูงสุด) ?(?:วันละ 4 ครั้ง|4 ครั้ง ?ต่อ ?วัน)/u);
+    expect(th).toMatch(/เมื่อ(?:มีอาการ)?ปวด/u);
+    for (const [label, interval] of [[en, /every 4 hours/u], [th, /ทุก 4 ชั่วโมง/u]] as const)
+      expect(interval.test(label)).toBe(source.includes("q4h"));
     expect(getDosageCondition(parsed.fhir)).toBeUndefined();
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({
       value: 1, unit: "tab"
@@ -813,25 +841,24 @@ describe("clinical SIG correctness and boundary promotion", () => {
     const quantityCapped = parseSig("2 tabs q4h PRN pain max 4 tablets/day");
     const occurrenceCapped = parseSig("2 tabs q4h PRN pain no more than 4 doses per day");
 
-    expect(quantityCapped.meta.canonical.clauses[0]?.schedule).toMatchObject({
-      maxDosePerPeriod: [{ amount: 4, unit: "tab", period: 1, periodUnit: "d" }]
-    });
-    expect(quantityCapped.meta.canonical.clauses[0]?.schedule?.occurrenceCap)
-      .toBeUndefined();
-    expect(occurrenceCapped.meta.canonical.clauses[0]?.schedule).toMatchObject({
-      occurrenceCap: { max: 4, period: 1, periodUnit: "d" }
-    });
-    expect(occurrenceCapped.meta.canonical.clauses[0]?.schedule?.maxDosePerPeriod)
-      .toBeUndefined();
+    // Four tablets a day is two doses here; four doses a day is eight tablets.
+    expect(quantityCapped.fhir.maxDosePerPeriod).toMatchObject([
+      { numerator: { value: 4, unit: "tab" }, denominator: { value: 1, unit: "d" } }
+    ]);
+    expect(occurrenceCapped.fhir.maxDosePerPeriod).toBeUndefined();
+    expect(formatSig(quantityCapped.fhir, "long", { locale: "en" })).toMatch(/4 tablets (?:per|a|in) (?:1 )?day/u);
+    expect(formatSig(quantityCapped.fhir, "long", { locale: "th" })).toMatch(/(?:สูงสุด|ไม่เกิน) (?:วันละ )?4 เม็ด/u);
+    expect(formatSig(occurrenceCapped.fhir, "long", { locale: "en" })).toMatch(/4 doses (?:per|a|in) (?:1 )?day/u);
+    expect(formatSig(occurrenceCapped.fhir, "long", { locale: "th" })).toMatch(/(?:สูงสุด|ไม่เกิน) ?(?:วันละ 4 ครั้ง|4 ครั้ง)/u);
 
-    expect(calculateTotalUnits({
-      dosage: quantityCapped,
+    for (const [dosage, totalUnits] of [[quantityCapped, 28], [occurrenceCapped, 56]] as const) expect(calculateTotalUnits({
+      dosage,
       from: "2026-10-23T00:00:00+07:00",
       orderedAt: "2026-10-23T00:00:00+07:00",
       timeZone: "Asia/Bangkok",
       durationValue: 7,
       durationUnit: "d"
-    })).toMatchObject({ totalUnits: 28, unit: "tab", quantityKind: "maximum" });
+    })).toMatchObject({ totalUnits, unit: "tab", quantityKind: "maximum" });
   });
 
   it("keeps phase order and schedules sequential eye-drop taper weeks", () => {
@@ -868,6 +895,12 @@ describe("clinical SIG correctness and boundary promotion", () => {
       "2026-10-19T08:00:00+07:00",
       "2026-10-19T10:00:00+07:00"
     ]);
+    const rows = result.items.map(item => item.fhir);
+    const whole = { en: formatSigBatch(rows, "long", { locale: "en" }), th: formatSigBatch(rows, "long", { locale: "th" }) };
+    expect(whole.en).toMatch(/every 2 hours for 1 week.*then.*four times daily for 1 week.*then.*twice daily for 1 week/iu);
+    expect(whole.en.match(/right eye/gu)).toHaveLength(3);
+    expect(whole.th).toMatch(/ทุก 2 ชั่วโมง[^.]*1 สัปดาห์.*จากนั้น.*วันละ 4 ครั้ง[^.]*1 สัปดาห์.*จากนั้น.*วันละ 2 ครั้ง[^.]*1 สัปดาห์/u);
+    expect(whole.th).toMatch(/^หยอดตาขวา/u);
   });
 
   it("keeps the sync and async constrained parses equivalent", async () => {
@@ -876,6 +909,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
     const asyncResult = await parseSigAsync(input);
     expect(asyncResult.items[0].fhir.timing).toEqual(sync.items[0].fhir.timing);
     expect(asyncResult.items[0].meta.leftoverText).toEqual(sync.items[0].meta.leftoverText);
+    expect(asyncResult.items[0].fhir).toEqual(sync.items[0].fhir);
+    expect(sync.items[0].fhir.timing?.repeat?.dayOfWeek).toEqual(["mon", "tue", "wed", "thu", "fri", "sat"]);
+    expect(formatSig(asyncResult.items[0].fhir, "long", { locale: "en" })).toMatch(/daily,? except (?:on )?Sundays?/u);
+    expect(formatSig(asyncResult.items[0].fhir, "long", { locale: "th" })).toMatch(/ยกเว้น(?:ทุก)?วันอาทิตย์/u);
   });
 
   it("retains separate ingredients rather than adding combination product strengths", () => {
@@ -900,6 +937,17 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(result.fhir.timing?.repeat?.dayOfWeek).toEqual(days);
     expect(result.meta.leftoverText).toBeUndefined();
     expect(result.warnings).toEqual([]);
+    const names = [["mon", "Monday", "วันจันทร์"], ["tue", "Tuesday", "วันอังคาร"], ["wed", "Wednesday", "วันพุธ"], ["thu", "Thursday", "วันพฤหัส"],
+      ["fri", "Friday", "วันศุกร์"], ["sat", "Saturday", "วันเสาร์"], ["sun", "Sunday", "วันอาทิตย์"]] as const;
+    const [enRule, enSkipped] = formatSig(result.fhir, "long", { locale: "en" }).split(/,? except /u);
+    const [thRule, thSkipped] = formatSig(result.fhir, "long", { locale: "th" }).split(/ ?ยกเว้น/u);
+    expect(enRule).toMatch(/1 tablet .*(?:daily|every day)$/u);
+    expect(thRule).toMatch(/1 เม็ด (?:วันละ(?: 1 )?ครั้ง|ทุกวัน)$/u);
+    for (const [code, en, th] of names) {
+      const skipped = !(days as readonly string[]).includes(code);
+      expect(enSkipped.includes(en)).toBe(skipped);
+      expect(thSkipped.includes(th)).toBe(skipped);
+    }
   });
 
   it.each([
@@ -915,6 +963,14 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(result.meta.leftoverText).toBeUndefined();
     const original = toFhirR5Dosages(result.dosageDetails!);
     expect(getDosageExcludedDates(original[0])).toEqual(dates);
+    // One "except" covers every omitted day, and both dates stay readable in either calendar.
+    const en = formatSig(result.fhir, "long", { locale: "en" }), th = formatSig(result.fhir, "long", { locale: "th" });
+    expect(en.match(/except/gu)).toHaveLength(1);
+    expect(th.match(/ยกเว้น/gu)).toHaveLength(1);
+    for (const label of [en, th]) for (const day of ["20", "22"])
+      expect(label).toMatch(new RegExp(`2026-10-${day}|\\b${day}(?:/10/| (?:Oct(?:ober)?|ต\\.ค\\.|ตุลาคม) )(?:2026|2569)`, "u"));
+    expect(/Mondays?/u.test(en)).toBe(text.includes("Mondays"));
+    expect(/วันจันทร์/u.test(th)).toBe(text.includes("Mondays"));
   });
 
   it("retains original weekday exceptions in explicit R5 source replay", () => {
@@ -926,7 +982,9 @@ describe("clinical SIG correctness and boundary promotion", () => {
   it("schedules the understood cadence while retaining an unknown exclusion", () => {
     const parsed = parseSig("1 tab daily except public holidays");
     expect(parsed.fhir.text).toBe(parsed.input);
-    expect(formatSig(parsed.fhir)).toContain("1 tab");
+    // Doses on holidays cannot be worked out, so the doctor must see the exception on the label as well.
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toMatch(/1 tablet.*daily.*except (?:on )?public holidays/iu);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toMatch(/1 เม็ด.*วันละ(?: 1 )?ครั้ง.*(?:except public holidays|ยกเว้นวันหยุด(?:นักขัตฤกษ์|ราชการ))/iu);
     expect(parsed.meta.leftoverText).toContain("except public holidays");
     expect(nextDueDoses(parsed, {
       from: "2026-10-19T08:00:00+07:00",
@@ -978,39 +1036,36 @@ describe("clinical SIG correctness and boundary promotion", () => {
       ...options, evaluateCondition: expr =>
         evaluateMedicationCondition(expr, { dizzy: true, nauseated: false })
     })).toEqual([]);
+    expect(formatSig(bp.fhir, "long", { locale: "en" })).toMatch(/1 tablet .*twice daily,? only if BP > 160.*otherwise hold/iu);
+    expect(formatSig(bp.fhir, "long", { locale: "th" })).toMatch(/1 เม็ด วันละ 2 ครั้ง เฉพาะเมื่อ ?(?:BP|ความดัน[^>]*) > 160.*(?:งด|ไม่ต้อง|ห้าม)/u);
+    expect(formatSig(dizzy.fhir, "long", { locale: "en" })).toMatch(/1 tablet .*twice daily,? unless dizzy or nauseated/u);
+    expect(formatSig(dizzy.fhir, "long", { locale: "th" })).toMatch(/1 เม็ด วันละ 2 ครั้ง (?:เว้นแต่|ยกเว้น)[^.;]*เวียนศีรษะ ?หรือ ?คลื่นไส้/u);
   });
 
   it.each(["or unless", "or"])("preserves explicit exception-head scope across %s measurement daughters", connector => {
     const source = `Take 1 tablet unless systolic BP is below 100 ${connector} pulse is below 60`;
     const parsed = parseBatch(source), original = JSON.stringify(parsed);
-    const repeated = connector === "or unless";
-    // Independent truth table: repeated heads mean (NOT low BP) OR (NOT low pulse);
-    // a single head means NOT (low BP OR low pulse). Unknown comparisons remain unknown
-    // unless the known daughter already determines that Boolean expression.
+    // Either low reading is a reason not to take the tablet. Repeating "unless" adds a second
+    // exception; it never cancels the first. An unknown reading decides nothing on its own.
     const cases = [
-      { values: { "systolic bp": 110, pulse: 55 }, repeated: true, single: false },
-      { values: { "systolic bp": 90, pulse: 70 }, repeated: true, single: false },
-      { values: { "systolic bp": 110, pulse: 70 }, repeated: true, single: true },
-      { values: { "systolic bp": 90, pulse: 55 }, repeated: false, single: false },
-      { values: { "systolic bp": 110 }, repeated: true, single: undefined },
-      { values: { "systolic bp": 90 }, repeated: undefined, single: false }
+      { values: { "systolic bp": 110, pulse: 70 }, take: true },
+      { values: { "systolic bp": 110, pulse: 55 }, take: false },
+      { values: { "systolic bp": 90, pulse: 70 }, take: false },
+      { values: { "systolic bp": 90, pulse: 55 }, take: false },
+      { values: { "systolic bp": 110 }, take: undefined },
+      { values: { "systolic bp": 90 }, take: false }
     ];
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      const condition = members[0].predicate;
-      expect(condition).toMatchObject(repeated ? { kind: "any", conditions: [
-        { kind: "not", condition: { kind: "measurement", name: "sbp", operation: "lt", value: 100 } },
-        { kind: "not", condition: { kind: "measurement", name: "pulse", operation: "lt", value: 60 } }
-      ] } : { kind: "not", condition: { kind: "any", conditions: [
-        { kind: "measurement", name: "sbp", operation: "lt", value: 100 },
-        { kind: "measurement", name: "pulse", operation: "lt", value: 60 }
-      ] } });
-      for (const row of cases)
-        expect(evaluateMedicationCondition(condition!, row.values)).toBe(repeated ? row.repeated : row.single);
+      expect(cases.map(row => evaluateMedicationCondition(members[0].predicate!, row.values)))
+        .toEqual(cases.map(row => row.take));
       expect(course.instruction).toBe(source);
+      const en = formatSig(input, "long", { locale: "en" }), th = formatSig(input, "long", { locale: "th" });
+      expect(en).toMatch(/1 tablet[^.;]* unless (?:SBP|systolic BP) < 100,? or (?:unless )?pulse < 60/iu);
+      expect(th).toMatch(/1 เม็ด (?:เว้นแต่|ยกเว้น)[^.;]*(?:SBP|ความดัน[^<]*) < 100[^.;]*หรือ[^.;]*ชีพจร < 60/u);
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);
@@ -1027,6 +1082,10 @@ describe("clinical SIG correctness and boundary promotion", () => {
     });
     expect(result.dosageDetails?.step[0].component[0].condition).toHaveLength(1);
     expect(getDosageCondition(toFhirR5Dosages(result.dosageDetails!)[0])).toEqual(condition);
+    // Both limits have to be met.
+    expect([[170, 60], [170, 59], [160, 60]].map(([bp, hr]) => evaluateMedicationCondition(condition!, { bp, hr }))).toEqual([true, false, false]);
+    expect(formatSig(result.fhir, "long", { locale: "en" })).toMatch(/twice daily,? only if BP > 160 and HR (?:>=|≥) 60/u);
+    expect(formatSig(result.fhir, "long", { locale: "th" })).toMatch(/วันละ 2 ครั้ง เฉพาะเมื่อ ?(?:BP|ความดัน[^>]*) > 160 และ ?(?:HR|ชีพจร|อัตราการเต้นของหัวใจ) (?:>=|≥) 60/u);
   });
 
   it("round trips and schedules retained R6 repeat-cycle metadata", () => {
