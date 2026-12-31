@@ -52,7 +52,7 @@ import {
 } from "../timing-summary";
 import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
 import { inferMedicationLocale } from "../locale-detection";
-import { compoundWordingTranslation, isActivityOffset, measurementConditionWordingCovered, opaqueSourceLocale, opaqueWording, retainedCompoundWording } from "../instruction-graph";
+import { compoundWordingTranslation, measurementConditionWordingCovered, opaqueSourceLocale, opaqueWording, retainedCompoundWording, sameActivityReading } from "../instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, CanonicalInstructionGraph, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
@@ -1044,8 +1044,7 @@ function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?
       ((!left.text || sameClockAlternatives(left.clockAlternatives, suppliedClockWindows(left.text))) &&
        (!right.text || sameClockAlternatives(right.clockAlternatives, suppliedClockWindows(right.text))))) &&
     sameArgumentQuantity(left.quantity, right.quantity, state, comparisonPath(state, path, "quantity")) &&
-    // "30 minutes before dialysis" is not "before dialysis for 30 minutes".
-    isActivityOffset(left) === isActivityOffset(right) &&
+    sameActivityReading(left, right) &&
     (left.conceptId || left.coding?.code || left.quantity || left.clockAlternatives?.length ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
 }
 

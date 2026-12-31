@@ -908,6 +908,17 @@ describe("structured labels", () => {
         expect(areDosagesEquivalent(left, right)).toBe(false);
       }
       expect(areDosagesEquivalent(lasting, JSON.parse(JSON.stringify(lasting)))).toBe(true);
+      // A unit the library cannot read, or a missing one, settles neither meaning.
+      for (const [order, other] of [[offset, lasting], [lasting, offset]]) for (const unit of ['{"url":"unit","valueString":"นาที"}', ""]) {
+        const saved = JSON.stringify(order), known = '{"url":"unit","valueString":"min"}';
+        expect(saved).toContain("," + known);
+        const unclear = JSON.parse(saved.replace("," + known, unit && "," + unit));
+        expect(compareDosages(order, unclear).status).toBe("indeterminate");
+        expect(compareDosages(unclear, order).status).toBe("indeterminate");
+        // The marker itself still separates them.
+        expect(compareDosages(unclear, other).status).toBe("different");
+        expect(compareDosages(other, unclear).status).toBe("different");
+      }
       // The marker adds nothing when the concept alone already reads as a duration.
       for (const [name, code] of [["medication break", "medication-break"], ["exercise", "clinic-exercise"]]) {
         const [marked, bare] = orders(name, code, relation);

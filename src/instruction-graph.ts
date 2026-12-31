@@ -3961,11 +3961,22 @@ export function instructionConditionRetainsAuthoredQualifier(
 /** A registered measured nominal, such as a seven-day medication break,
  * owns its elapsed duration. An unregistered provider concept keeps that
  * reading too, because only its measured valence attaches the quantity. */
-export function isActivityOffset(arg: AdviceArgument): boolean {
-  if (arg.measuredActivity || !hasDirectedActivityDuration(arg)) return false;
-  if (!arg.conceptId) return true;
+function isMeasuredActivity(arg: AdviceArgument): boolean {
+  if (arg.measuredActivity) return true;
+  if (!arg.conceptId) return false;
   const definition = getMedicationInstructionConcept(arg.conceptId);
-  return !!definition && !definition.measuredActivity;
+  return !definition || !!definition.measuredActivity;
+}
+
+function isActivityOffset(arg: AdviceArgument): boolean {
+  return hasDirectedActivityDuration(arg) && !isMeasuredActivity(arg);
+}
+
+/** "30 minutes before dialysis" is not "before dialysis for 30 minutes".
+ * An unknown unit alone is no evidence that the two orders differ. */
+export function sameActivityReading(left: AdviceArgument, right: AdviceArgument): boolean {
+  return !hasDirectedActivityDuration(left) && !hasDirectedActivityDuration(right) ||
+    isMeasuredActivity(left) === isMeasuredActivity(right);
 }
 
 /** An unknown value leaves only the activity and its relation to display. */
