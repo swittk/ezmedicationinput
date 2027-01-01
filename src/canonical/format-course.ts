@@ -25,7 +25,8 @@ import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingC
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
 import { AdviceForce, EventTiming } from "../types";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
-import { instructionGraphAdviceAssociation } from "../instruction-graph";
+import { AdviceArgumentRole } from "../types";
+import { instructionGraphAdviceAssociation, realizeInstructionAction } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit, genericTreatmentStartLabel, wordingIncludesLabel } from "../maps";
@@ -1901,6 +1902,15 @@ function formatCanonicalBaseNative(
   }
   if (style !== "long" && !authoredQualifiers)
     rendered = composeNativePrimaryDirections(rendered, authoredPrimary, a.predicate, words, primaryDirections, clause, env.locale);
+  // A compact course must not close up an authored, timed stop between its parts.
+  const graph = style === "short" ? displayClause.instructionGraph : undefined;
+  if (graph && !graph.relations?.length) {
+    const stops = graph.actions.filter(action => action.predicate.semanticClass === "stop" &&
+      action.args.some(argument => argument.role === AdviceArgumentRole.Duration));
+    if (stops.length) rendered = [rendered,
+      ...stops.map(action => realizeInstructionAction(action, env.locale, graph)
+        .replace(/^[A-Z](?=[a-z])/u, initial => initial.toLowerCase()))].join("; ");
+  }
   // The clause's calendar view needs a complete civil date. Partial FHIR
   // dateTimes (for example YYYY-MM) remain useful authored information; show
   // their original values instead of inventing a missing month/day or hiding

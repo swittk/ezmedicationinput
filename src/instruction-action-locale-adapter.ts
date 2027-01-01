@@ -1960,7 +1960,9 @@ function renderEnglish(
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const head = c.theme && c.activity ? `${c.label} ${c.theme}` : c.label;
       const target = c.activity ?? c.substance ?? c.result;
-      if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
+      // "Lie down immediately" keeps its adverb; it has no activity to carry it.
+      if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${
+        c.time && c.frame.args.some(argument => argument.conceptId === "immediacy") ? ` ${c.time}` : ""}`;
       if (c.frame.relation) {
         const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
         return `${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation} ${target}`;
@@ -2146,7 +2148,9 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
       const head = c.activity ? c.label + thaiAsciiSeparated(c.theme) : c.label;
       const target = c.activity ?? c.substance ?? c.result;
-      if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
+      // "Lie down immediately" keeps its adverb; it has no activity to carry it.
+      if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${
+        c.time && c.frame.args.some(argument => argument.conceptId === "immediacy") ? ` ${c.time}` : ""}`;
       if (c.frame.relation) {
         const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
         return relationHasSemanticClass(c.frame.relation, "interval")
