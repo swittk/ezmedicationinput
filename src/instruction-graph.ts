@@ -5792,7 +5792,7 @@ interface ClauseInstructionContext {
 /** Internal clause preview uses the same selected node walk as the public graph
  * realizer. No receipt or source ownership is stored on the clinical values. */
 /** An uncoded "with X" row whose X the printed action names with the same words. */
-function statedByAction(instruction: CanonicalAdditionalInstructionExpr, action: AdviceFrame): boolean {
+function statedByAction(instruction: CanonicalAdditionalInstructionExpr, action: AdviceFrame, locale: string): boolean {
   const frame = instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
   if (!frame || instruction.coding?.code || frame.args.length !== 1 || frame.modality !== undefined ||
       frame.polarity !== action.polarity || !relationHasSemanticClass(frame.relation, "accompaniment")) return false;
@@ -5801,6 +5801,9 @@ function statedByAction(instruction: CanonicalAdditionalInstructionExpr, action:
   const row = wording(instruction.text), stated = wording(frame.sourceText);
   const lead = row.endsWith(stated) ? row.slice(0, row.length - stated.length).trim() : row;
   if (lead && lead !== frame.predicate.lemma) return false;
+  // A supplied translation can say more than its source. The generated one cannot.
+  const translated = localizedValue(instruction.i18n, locale);
+  if (translated && wording(translated) !== wording(realizeInstructionAction({ ...frame, sourceText: "" }, locale))) return false;
   const [named] = frame.args;
   return Boolean(named.conceptId) && action.args.some(argument => argument.conceptId === named.conceptId &&
     argument.relation === frame.relation && argument.text === named.text);
@@ -5837,7 +5840,7 @@ export function realizeClauseInstructions(
   }
   // "Inhale 2 puffs with spacer" has already named the spacer.
   const printed = options.omitRenderedAction;
-  const stated = printed && instructions.filter(instruction => statedByAction(instruction, printed));
+  const stated = printed && instructions.filter(instruction => statedByAction(instruction, printed, locale));
   if (stated?.length) alreadyRendered = alreadyRendered.concat(stated);
   const source = clause.instructionGraph.sourceText.toLowerCase();
   const context: ClauseInstructionContext = {
