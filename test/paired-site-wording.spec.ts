@@ -212,4 +212,84 @@ describe("paired-site wording", () => {
       }
     }
   });
+
+  it.each([
+    ["both knees only", "Apply", "pump", RouteCode["Topical route"],
+      "ทาเฉพาะบริเวณเข่าข้างละ 1 ปั๊ม วันละ 2 ครั้ง.", "ทาเฉพาะบริเวณเข่าทั้งสองข้าง ข้างละ 1 ปั๊ม วันละ 2 ครั้ง."],
+    ["both elbows only", "Apply", "pump", RouteCode["Topical route"],
+      "ทาเฉพาะบริเวณข้อศอกข้างละ 1 ปั๊ม วันละ 2 ครั้ง.", "ทาเฉพาะบริเวณข้อศอกทั้งสองข้าง ข้างละ 1 ปั๊ม วันละ 2 ครั้ง."],
+    ["both eyes only", "Instill", "drop", RouteCode["Ophthalmic route"],
+      "หยอดเฉพาะตาข้างละ 1 หยด วันละ 2 ครั้ง.", "หยอดเฉพาะตาทั้งสองข้าง ข้างละ 1 หยด วันละ 2 ครั้ง."],
+    ["both nostrils only", "Spray", "spray", RouteCode["Nasal route"],
+      "พ่นเข้าเฉพาะรูจมูกข้างละ 1 ครั้ง วันละ 2 ครั้ง.", "พ่นเข้าเฉพาะรูจมูกทั้งสองข้าง ข้างละ 1 ครั้ง วันละ 2 ครั้ง."]
+  ] as const)("keeps the focus, dose and supply for %s", (site, method, unit, route, each, both) => {
+    for (const input of pairedWireInputs(site, method, unit, route, "per-target")) {
+      expect(calculateTotalUnits({ dosage: input, ...supplyWindow }).totalUnits).toBe(8);
+      for (const [pairedSiteWording, expected] of [["each", each], ["both", both]] as const) {
+        expect(formatSig(input, "long", { locale: "th", pairedSiteWording })).toBe(expected);
+        for (const locale of ["en", "th"] as const) for (const sitePlacement of [undefined, "trailing"] as const) {
+          const label = formatSig(input, "long", { locale, pairedSiteWording, sitePlacement });
+          expect(label).toMatch(locale === "en" ? /\bonly\b/u : /เฉพาะ/u);
+          const reparsed = importCanonicalCourse(parseSig(label, { locale }).fhir);
+          expect(reparsed.stages[0].administrations[0]).toMatchObject({
+            target: { text: site }, targetCount: 2, doseAllocation: "per-target",
+            amounts: [{ quantity: { value: 1, unit } }], schedule: { recurrence: repeat }
+          });
+          expect(calculateTotalUnits({ dosage: reparsed, ...supplyWindow }).totalUnits).toBe(8);
+        }
+      }
+    }
+    for (const input of pairedWireInputs(site, method, unit, route, "total")) {
+      expect(calculateTotalUnits({ dosage: input, ...supplyWindow }).totalUnits).toBe(4);
+      for (const pairedSiteWording of ["each", "both"] as const) {
+        const label = formatSig(input, "long", { locale: "th", pairedSiteWording });
+        expect(label).toContain("เท่านั้น");
+        expect(label).not.toContain("ข้างละ");
+      }
+    }
+  });
+
+  it.each([
+    ["ทาบริเวณเข่าทั้งสองข้างเท่านั้น ข้างละ 1 ปั๊ม วันละ 2 ครั้ง", "both knees only", "pump"],
+    ["ทาเข่าทั้งสองข้างเท่านั้น ข้างละ 1 ปั๊ม วันละ 2 ครั้ง", "both knees only", "pump"],
+    ["ทาเฉพาะที่ข้อศอกทั้งสองข้าง ข้างละ 1 ปั๊ม วันละ 2 ครั้ง", "both elbows only", "pump"],
+    ["หยอดตาทั้งสองข้างเท่านั้น ข้างละ 1 หยด วันละ 2 ครั้ง", "both eyes only", "drop"],
+    ["พ่นเข้ารูจมูกทั้งสองข้างเท่านั้น ข้างละ 1 ครั้ง วันละ 2 ครั้ง", "both nostrils only", "spray"],
+    ["พ่นจมูกทั้งสองข้าง ข้างละ 1 ครั้ง วันละ 2 ครั้ง", "both nostrils", "spray"]
+  ])("reads the per-side dose in %s", (sig, site, unit) => {
+    const course = importCanonicalCourse(parseSig(sig, { locale: "th" }).fhir);
+    expect(course.stages[0].administrations[0]).toMatchObject({
+      target: { text: site }, targetCount: 2, doseAllocation: "per-target",
+      amounts: [{ quantity: { value: 1, unit } }], schedule: { recurrence: repeat }
+    });
+    expect(calculateTotalUnits({ dosage: course, ...supplyWindow }).totalUnits).toBe(8);
+  });
+
+  it("states a rich action's dose once whether or not a native course gives the site count", () => {
+    const span = { start: 0, end: 1 };
+    for (const graphSite of [true, false]) for (const allocation of ["per-target", "total"] as const) {
+      const graph = buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", primaryAdministrationSpan: span,
+        actions: [{ force: AdviceForce.Instruction, span, sourceText: "",
+          predicate: { lemma: "apply", semanticClass: "administration" },
+          args: [{ role: AdviceArgumentRole.Amount, text: "1 pump", quantity: { value: 1, unit: "pump" } },
+            { role: AdviceArgumentRole.Manner, text: "gently", normalized: "gently", i18n: { th: "เบาๆ" } },
+            ...(graphSite ? [{ role: AdviceArgumentRole.Site, text: "both knees", normalized: "both knees" }] : [])] }] })!;
+      const [r5] = pairedWireInputs("both knees", "Apply", "pump", RouteCode["Topical route"], allocation);
+      const counted = importCanonicalCourse({ ...r5, extension: [graph] });
+      const uncounted = structuredClone(counted);
+      delete uncounted.stages[0].administrations[0].targetCount;
+      const perSide = allocation === "per-target";
+      for (const course of [counted, uncounted]) {
+        expect(calculateTotalUnits({ dosage: course, ...supplyWindow }).totalUnits).toBe(perSide ? 8 : 4);
+        expect(formatCanonicalCourse(course, "long", { locale: "th", pairedSiteWording: "both" })).toBe(perSide
+          ? "ทาเบาๆ วันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง ข้างละ 1 ปั๊ม."
+          : "ทา 1 ปั๊มเบาๆ วันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง.");
+        expect(formatCanonicalCourse(course, "long", { locale: "th", pairedSiteWording: "each" })).toBe(perSide
+          ? "ทาเบาๆ วันละ 2 ครั้ง บริเวณเข่าข้างละ 1 ปั๊ม."
+          : "ทา 1 ปั๊มเบาๆ วันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง.");
+        expect(formatCanonicalCourse(course, "long", { locale: "en", pairedSiteWording: "both" })).toBe(perSide
+          ? "Apply 1 pump each gently twice daily to both knees." : "Apply 1 pump gently twice daily to both knees.");
+      }
+    }
+  });
 });

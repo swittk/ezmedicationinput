@@ -10,7 +10,8 @@ import {
   SiteCodeSuggestionsResult
 } from "./types";
 import { objectEntries, objectFromEntries } from "./utils/object";
-import { baseLanguageTag } from "./localization";
+import { baseLanguageTag, localizedValue } from "./localization";
+import { inferMedicationLocale } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, selectedSiteModifierText, siteTranslationWording } from "./instruction-action-locale-adapter";
 import { lexInput } from "./lexer/lex";
 import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
@@ -314,10 +315,14 @@ function applySiteDefinition(
   if (modifiers?.length && internal.siteLookupRequest?.text &&
       !modifiers.every(modifier => selectedWords?.has(modifier))) {
     const remainingModifiers = modifiers.filter(modifier => !selectedWords?.has(modifier));
-    const focusedText = selectedText && composeBodySiteNominalModifiers(selectedText, remainingModifiers);
     // Without the optional wording capability, retain both the selected anatomy
     // and its already recognized modifiers as authored words.
     const authored = internal.siteLookupRequest.text;
+    // Anatomy named only through its translations still has one English nominal
+    // for a focus that was written in another language.
+    const focusHead = selectedText ??
+      (inferMedicationLocale(authored) !== "en" ? localizedValue(definition.i18n, "en") : undefined);
+    const focusedText = focusHead && composeBodySiteNominalModifiers(focusHead, remainingModifiers);
     if (focusedText) internal.siteText = resolveBodySitePhrase(focusedText)?.displayText ?? focusedText;
     else if (!selectedText || normalizeBodySiteKey(selectedText) === internal.siteLookupRequest.canonical)
       internal.siteText = authored;

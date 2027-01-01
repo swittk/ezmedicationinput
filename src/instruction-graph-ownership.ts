@@ -50,6 +50,7 @@ import {
 } from "./types";
 import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite, suppliedClockWindows } from "./instruction-action-parser";
 import { resolveBodySitePhrase } from "./body-site-grammar";
+import { getBodySiteAdministrationTargetCount } from "./body-site-target";
 import { instructionConceptDefinitionForWording, localizedInstructionConceptText } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(
@@ -560,11 +561,12 @@ function scheduleCoversTimeLead(arg: AdviceArgument, schedule: CanonicalSigClaus
 
 const KNOWN_EVENT_TIMINGS = new Set<string>(objectValues(EventTiming));
 
-/** Counted or qualified sites use the canonical site's complete dose scope. */
+/** Counted or qualified sites use the canonical site's complete dose scope.
+ * A registered pair states its count even when a native course omits it. */
 export function canonicalSiteOwnsPrimaryPhrase(clause: CanonicalSigClause): boolean {
   const site = clause.site;
-  return Boolean(site?.spatialRelation || site?.restrictions?.length ||
-    site?.administrationTargetCount !== undefined && site.administrationTargetCount > 1);
+  return Boolean(site && (site.spatialRelation || site.restrictions?.length ||
+    (site.administrationTargetCount ?? getBodySiteAdministrationTargetCount(site) ?? 1) > 1));
 }
 
 /** The canonical course owns only the complete matching duration quantity. */

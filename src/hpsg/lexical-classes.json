@@ -2781,6 +2781,42 @@
         }
       }
     },
+    "pump": {
+      "locales": {
+        "en": {
+          "one": "pump",
+          "other": "pumps"
+        },
+        "th": {
+          "one": "ปั๊ม",
+          "other": "ปั๊ม"
+        }
+      }
+    },
+    "capful": {
+      "locales": {
+        "en": {
+          "one": "capful",
+          "other": "capfuls"
+        },
+        "th": {
+          "one": "ฝา",
+          "other": "ฝา"
+        }
+      }
+    },
+    "scoop": {
+      "locales": {
+        "en": {
+          "one": "scoop",
+          "other": "scoops"
+        },
+        "th": {
+          "one": "ช้อนตวง",
+          "other": "ช้อนตวง"
+        }
+      }
+    },
     "mg": {
       "locales": {
         "en": {

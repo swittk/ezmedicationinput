@@ -83,7 +83,7 @@ import {
   SITE_ANCHORS,
   SITE_FILLERS
 } from "../lexical-classes";
-import { ellipticalSideAt } from "./site-rules";
+import { countedSiteUnitBefore, ellipticalSideAt } from "./site-rules";
 import {
   cloneMethodCoding,
   isMedicationAdministrationMethod,
@@ -1265,14 +1265,7 @@ export function perTargetCountDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
       !countToken || context.state.consumed.has(valueToken.index) || context.state.consumed.has(countToken.index) ||
       normalizeTokenLower(countToken) !== "times"
     ) return [];
-    const siteToken = context.tokens[start - 1];
-    if (!siteToken) return [];
-    const site = resolveBodySiteLexeme(siteToken.original, context.options?.siteCodeMap, {
-      bodySiteContext: context.options?.context?.bodySiteContext
-    });
-    const definition = site?.definition;
-    if (!definition?.perTargetText && !definition?.perTargetI18n) return [];
-    const unit = definition.routeHint ? DEFAULT_UNIT_BY_ROUTE[definition.routeHint] : undefined;
+    const unit = countedSiteUnitBefore(context, start);
     if (!unit) return [];
     return [lexicalSign({
       type: "dose-sign",

@@ -89,6 +89,7 @@ import type {
   TotalUnitsResult,
 } from "../types";
 import { arrayIncludes } from "../utils/array";
+import { getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { convertValue, convertQuantityValue, sameConvertedQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
 import { getDoseQuantityUnit } from "../maps";
@@ -351,7 +352,12 @@ function getAdministrationTargetMultiplier(
   dosage: CanonicalAdministration,
   context: MedicationContext | undefined
 ): number {
-  if (dosage.doseAllocation === "total" || dosage.targetCount === undefined || dosage.targetCount === 1) return 1;
+  if (dosage.doseAllocation === "total") return 1;
+  // A native course can state a per-site dose and leave a registered pair's
+  // count to its site, as the printed directions already do.
+  const targetCount = dosage.targetCount ?? (dosage.doseAllocation === "per-target"
+    ? getBodySiteAdministrationTargetCount(dosage.target) : undefined);
+  if (targetCount === undefined || targetCount === 1) return 1;
   const amount = dosage.amounts?.[0];
   const high = amount?.range?.high;
   const doseUnit = getDoseQuantityUnit(amount?.quantity ??
@@ -359,7 +365,7 @@ function getAdministrationTargetMultiplier(
   if (!doseUnitSupportsPerTargetMultiplication(doseUnit, context)) {
     return 1;
   }
-  return dosage.targetCount ?? 1;
+  return targetCount;
 }
 function isDateAlignedToPeriodCycle(
   candidateDay: Date,

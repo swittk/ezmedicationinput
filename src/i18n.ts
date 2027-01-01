@@ -72,7 +72,7 @@ import {
   ACTION_COORDINATION_CONNECTOR_I18N,
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
   EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, resolveEventTimingExpression,
-  BODY_SITE_ATTRIBUTIVE_MODIFIERS, THAI_ORAL_ROUTE_PHRASE,
+  BODY_SITE_ATTRIBUTIVE_MODIFIERS, BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, THAI_ORAL_ROUTE_PHRASE,
 } from "./hpsg/lexical-classes";
 import { realizeCodedCondition,
   instructionGraphPrimaryAdministrationModality,
@@ -1403,13 +1403,16 @@ function formatDoseThaiQuantity(dose: CanonicalDoseExpr | undefined, perTarget =
   return undefined;
 }
 
+const THAI_SITE_FOCUS = "เฉพาะ";
+const THAI_PER_SIDE = "ข้างละ";
+
 function perTargetSiteThai(clause: CanonicalSigClause): string | undefined {
   if (!doseUnitUsesTargetScope(clause.dose?.unitIdentity ?? clause.dose?.unit, clause.dose?.allocation)) return undefined;
   const text = clause.site?.text?.trim() || clause.site?.coding?.display?.trim();
   if (!text) return undefined;
   const resolved = resolveBodySitePhrase(text);
   const perTarget = resolved?.definition?.perTargetI18n?.th;
-  return perTarget && resolved?.nominalModifiers?.some(modifier => modifier === "only") ? `เฉพาะ${perTarget}` : perTarget;
+  return perTarget && resolved?.nominalModifiers?.some(modifier => modifier === "only") ? THAI_SITE_FOCUS + perTarget : perTarget;
 }
 
 function formatUnitThai(unit: string, _value: number, style: "short" | "long"): string {
@@ -2013,6 +2016,11 @@ function formatSiteThai(
   if (!translated) {
     return undefined;
   }
+  // ข้างละ distributes the pair written directly before it, so the focus
+  // leads the pair here exactly as it does in the per-side wording.
+  const focus = BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N.only.th;
+  if (pairedScope && focus && resolvedSite?.nominalModifiers?.some(modifier => modifier === "only") &&
+      translated.endsWith(focus)) translated = THAI_SITE_FOCUS + translated.slice(0, -focus.length).trim();
   if (placement && !perTarget) {
     const codingTranslation = localizedValue(clause.site?.coding?.i18n, wordingLocale);
     const bareAnatomy = Boolean(codingTranslation && codingBaseTranslation &&
@@ -2065,6 +2073,9 @@ function formatSiteThai(
   if (translatedSite.startsWith(preposition)) {
     return translatedSite;
   }
+  // "เฉพาะบริเวณเข่า", not "บริเวณเฉพาะเข่า".
+  if (preposition !== "ที่" && translatedSite.startsWith(THAI_SITE_FOCUS))
+    return THAI_SITE_FOCUS + preposition + translatedSite.slice(THAI_SITE_FOCUS.length);
   const separator = /^[\u0E00-\u0E7F]/.test(translatedSite) ? "" : " ";
   return `${preposition}${separator}${translatedSite}`.trim();
 }
@@ -2845,8 +2856,9 @@ function formatLongThai(
     : sitePart;
   // Keep the registered each-site phrase immediately before its quantity.
   // A count written as ครั้ง is a nasal dose in this construction.
-  const pairedSiteAndDose = pairedDoseScope && placedSitePart && dosePart
-    ? `${placedSitePart} ${pairedDoseScope} ${dosePart}` : undefined;
+  const pairedSiteAndDose = placedSitePart && dosePart && (pairedDoseScope ||
+      distributedPerTarget && explicitDosePart && placedSitePart.endsWith(THAI_PER_SIDE))
+    ? [placedSitePart, pairedDoseScope, dosePart].filter(Boolean).join(" ") : undefined;
   if (siteFirst && placedSitePart) {
     segments.push(pairedSiteAndDose ?? placedSitePart);
   }
@@ -2917,7 +2929,9 @@ function formatLongThai(
         independentTiming: temporalQualifiers
           ? [...temporalQualifiers.values(), timingText].filter(Boolean).join(" ") : timingText,
         clock: clockPart, asNeeded: asNeeded,
-        site: pairedSiteAndDose ?? sitePart,
+        // The detailed action keeps its own unit word: an unscheduled "1 ครั้ง" reads as "once".
+        site: pairedSiteAndDose && !pairedDoseScope
+          ? `${placedSitePart} ${formatDoseThaiQuantity(clause.dose)}` : pairedSiteAndDose ?? sitePart,
         coversSingleEvent: richPrimaryCoversSingleEvent
       })
     : [];

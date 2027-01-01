@@ -351,6 +351,7 @@ for (const daySurface of Object.keys(DAY_OF_WEEK_TOKENS)) {
 
 registerKnownThaiTerms(Object.keys(THAI_LEXEME_ALIASES));
 const distributive = "ข้างละ";
+const SITE_LOCATIVES = new Set(["บริเวณ", "ที่"]);
 registerKnownThaiTerms([distributive]);
 registerKnownThaiTerms(Object.keys(DEFAULT_BODY_SITE_SNOMED));
 registerKnownThaiTerms(Object.keys(DEFAULT_SYMPTOM_DEFINITIONS));
@@ -1424,6 +1425,15 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       continue;
     }
 
+    // "เฉพาะบริเวณเข่า" restricts the named anatomy, as "เฉพาะเข่า" does.
+    if (prepared[cursor].lower === "เฉพาะ" && SITE_LOCATIVES.has(prepared[cursor + 1]?.lower) && prepared[cursor + 2]) {
+      const site = knownDomainCompoundAt(prepared, cursor + 2, input)?.token ?? prepared[cursor + 2];
+      if (DEFAULT_BODY_SITE_SNOMED[site.original]) {
+        normalized.push(mergeSourceSpan(prepared, cursor, cursor + 1, input, "only"));
+        cursor += 2;
+        continue;
+      }
+    }
     const token = prepared[cursor];
     const phraseCandidates = token.kind === LexKind.Word
       ? LOCALE_PHRASES_BY_FIRST_WORD.get(token.lower) : undefined;

@@ -1,7 +1,8 @@
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { monthlyOrdinalWeekdayParts, eventOffsetQuantityAt, durationNominalAt } from "./timing-rules";
-import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
+import { doseLexicalRule, explicitDoseLexicalEnd, perTargetCountDoseRule } from "./core-rules";
 import {
+  DEFAULT_UNIT_BY_ROUTE,
   DEFAULT_BODY_SITE_SNOMED,
   BODY_SITE_LATERALITIES,
   DEFAULT_ROUTE_SYNONYMS,
@@ -758,7 +759,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     ) {
       return signs;
     }
-    const phraseTokens: Token[] = [token];
+    let phraseTokens: Token[] = [token];
     const displayTokens: Token[] = SITE_SELF_DISPLAY_ANCHORS.has(lower) ? [token] : [];
     const modifierNominal = context.tokens[complementStart] &&
         isBodySiteNominalModifier(normalizeTokenLower(context.tokens[complementStart]))
@@ -790,6 +791,18 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         }
       }
       if (BODY_SITE_POSTPOSITIVE_MODIFIERS.has(candidateLower) && isMedicationGuardMarker(context, cursor)) break;
+      // A per-side marker belongs to the dose after it, even when a focus
+      // word ("เท่านั้น") stands between it and the pair.
+      if (candidate.siteMarker?.kind === "distributive" && displayTokens.length) {
+        const governed = perTargetSiteTokens(context, phraseTokens, cursor,
+          resolveBodySiteTokenNominal(displayTokens, context.options?.siteCodeMap, {
+            bodySiteContext: context.options?.context?.bodySiteContext, allowTerminalModifierInheritance: true
+          })?.definition);
+        if (governed !== phraseTokens) {
+          phraseTokens = governed;
+          break;
+        }
+      }
       if (
         temporalRelationStarts(context, cursor) ||
         coordinationLeadsToSchedule(context, cursor) ||
@@ -1069,18 +1082,48 @@ function siteMarkerEnd(context: HpsgClauseContext, start: number, sourceEnd: num
   if (next !== start && context.tokens[next - 1].sourceEnd === sourceEnd) return next;
 }
 
+/** The route's own counted unit for a per-side count ("รูจมูกข้างละ 1 ครั้ง").
+ * A focus word and the side markers can stand between anatomy and count. An
+ * unpaired organ needs the per-side marker to reach its paired openings. */
+export function countedSiteUnitBefore(context: HpsgClauseContext, start: number): string | undefined {
+  for (let index = start - 1; index >= 0 && index >= start - 7; index--) {
+    let next = index + 1, distributive = false;
+    while (next < start) {
+      const token = context.tokens[next], marker = token.siteMarker;
+      const end = marker ? siteMarkerEnd(context, next, marker.sourceEnd)
+        : BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(token)) ? next + 1 : undefined;
+      if (end === undefined) break;
+      distributive ||= marker?.kind === "distributive";
+      next = end;
+    }
+    if (next !== start) continue;
+    const definition = resolveBodySiteLexeme(context.tokens[index].original, context.options?.siteCodeMap, {
+      bodySiteContext: context.options?.context?.bodySiteContext
+    })?.definition;
+    if (definition?.perTargetText || definition?.perTargetI18n || distributive && definition?.pairedOpeningCode)
+      return definition.routeHint ? DEFAULT_UNIT_BY_ROUTE[definition.routeHint] : undefined;
+  }
+  return undefined;
+}
+
+/** The end of the amount a per-side marker distributes. */
+function perSideDoseEnd(context: HpsgClauseContext, start: number): number | undefined {
+  return explicitDoseLexicalEnd(context.tokens, start, context.options, context.limit) ??
+    perTargetCountDoseRule().match(context, start)[0]?.span.end;
+}
+
 /** A distributive following a paired body site licenses a quantity
  * per target. The anatomy and its terminology request end before the
  * marker. An unpaired site or an absent dose cannot discharge it. */
 function perTargetSiteTokens(context: HpsgClauseContext, tokens: Token[], start: number, definition?: BodySiteDefinition): Token[] {
-  if (!definition?.administrationTargetCount || definition.administrationTargetCount < 2 ||
-      !(definition.perTargetText || definition.perTargetI18n)) return tokens;
+  if ((registeredTargetCount(definition) ?? 1) < 2 ||
+      !(definition?.perTargetText || definition?.perTargetI18n)) return tokens;
   if (start >= context.limit) return tokens;
   const marker = context.tokens[start].siteMarker;
   if (marker?.kind !== "distributive") return tokens;
   const next = siteMarkerEnd(context, start, marker.sourceEnd);
   if (next === undefined || next >= context.limit ||
-      explicitDoseLexicalEnd(context.tokens, next, context.options, context.limit) === undefined) return tokens;
+      perSideDoseEnd(context, next) === undefined) return tokens;
   const suffix = tokensAvailable(context, start, next - start);
   return suffix ? tokens.concat(suffix) : tokens;
 }
@@ -1107,7 +1150,7 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   }
   const leading = tokensAvailable(context, head.span.end, start - head.span.end);
   if (!leading || start >= context.limit) return;
-  const end = explicitDoseLexicalEnd(context.tokens, start, context.options, context.limit);
+  const end = perSideDoseEnd(context, start);
   if (end === undefined) return;
   let tokens: Token[] = [], suffix = "";
   if (!leading.length) {
@@ -1128,6 +1171,7 @@ function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): Hps
   const exact = (sign: HpsgSign) => sign.span.end === end && sign.synsem.head.dose?.unit;
   let amounts = context.clinicalCache.quantityLookahead?.get(start)?.filter(exact);
   if (!amounts?.length) amounts = doseLexicalRule().match(context, start).filter(exact);
+  if (!amounts.length) amounts = perTargetCountDoseRule().match(context, start).filter(exact);
   if (amounts.length !== 1) return;
   // A measured total on the organ does not enter two openings.
   if (openingCode && !doseUnitUsesTargetScope(amounts[0].synsem.head.dose?.unit)) return;
@@ -1256,10 +1300,10 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       ).replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
       const resolved = modifierNominal?.start === start && modifierNominal.end === start + span
         ? modifierNominal.site
-        : resolveBodySiteLexeme(sourceText, context.options?.siteCodeMap, {
+        : resolveBodySiteTokenNominal(tokens, context.options?.siteCodeMap, {
             bodySiteContext: context.options?.context?.bodySiteContext,
             allowTerminalModifierInheritance: selectedSiteEnd !== undefined
-          });
+          }, sourceText);
       if (!resolved?.coding && !resolved?.definition) {
         continue;
       }
@@ -1268,7 +1312,7 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       const scope = resolved.definition?.pairedDoseScopeI18n?.th;
       if (scope && trimmedRange && sourceText.endsWith(" " + scope)) {
         const head = sourceText.slice(0, -scope.length).trim();
-        if ((resolveBodySiteLexeme(head, context.options?.siteCodeMap)?.definition?.administrationTargetCount ?? 0) >= 2) {
+        if ((registeredTargetCount(resolveBodySiteLexeme(head, context.options?.siteCodeMap)?.definition) ?? 1) >= 2) {
           sourceText = head;
           trimmedRange = { start: trimmedRange.start, end: trimmedRange.start + head.length };
         }
