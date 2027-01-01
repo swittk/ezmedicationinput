@@ -1283,10 +1283,7 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
     const cueMatch = lexicon.startCue?.exec(context.state.input.slice(lead.sourceStart));
     const cue = cueMatch?.index === 0 && cueMatch[0].length
       ? { start: lead.sourceStart, end: lead.sourceStart + cueMatch[0].length } : undefined;
-    const lower = normalizeTokenLower(lead);
-    // "Not on Monday" and "but not on Monday" omit the day just as "except Monday" does.
-    if (!cue && !CALENDAR_EXCLUSION_TOKENS.has(lower) && !((lower === "not" || lower === "but") &&
-        calendarExclusionPattern(lexicon).exec(context.state.input.slice(lead.sourceStart))?.index === 0)) return [];
+    if (!cue && !CALENDAR_EXCLUSION_TOKENS.has(normalizeTokenLower(lead))) return [];
     const clauseBoundary = context.tokens.find((token, index) => {
       if (token.index >= context.limit || token.sourceStart <= lead.sourceStart ||
           (token.kind !== LexKind.Punctuation && token.kind !== LexKind.Separator) ||

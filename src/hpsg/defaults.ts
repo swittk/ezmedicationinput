@@ -54,29 +54,12 @@ const TABLET_ALTERNATE_ROUTES = new Set<RouteCode>([
   RouteCode["Per vagina"]
 ]);
 
-const HELD_IN_MOUTH_ROUTES = new Set<RouteCode>([RouteCode["Sublingual route"], RouteCode["Buccal route"]]);
-
-/** "Under the tongue" and "between cheek and gum" hold the medicine where it
- * dissolves. A verb or tablet form may not add that it is swallowed. */
-function siteHoldsMedicineInMouth(state: ParserState): boolean {
-  return (state.siteSpatialRelation?.targetText ?? "").split(" and ").some(target => {
-    const hint = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(target)]?.routeHint;
-    return hint !== undefined && HELD_IN_MOUTH_ROUTES.has(hint);
-  });
-}
-
 function applyRouteDefault(
   state: ParserState,
   context: MedicationContext | undefined,
   deps: HpsgDefaultConstraintDeps
 ): void {
-  const inferredRoute = inferRouteFromContext(context);
-  const heldInMouth = (state.routeCode === RouteCode["Oral route"] || inferredRoute === RouteCode["Oral route"]) &&
-    siteHoldsMedicineInMouth(state);
-  if (heldInMouth && state.routeCode === RouteCode["Oral route"] &&
-      !state.primaryClause.evidence.some(item => item.rule === "hpsg.lex.route"))
-    state.primaryClause.route = undefined;
-  const contextRoute = heldInMouth && inferredRoute === RouteCode["Oral route"] ? undefined : inferredRoute;
+  const contextRoute = inferRouteFromContext(context);
   if (state.routeCode !== undefined) {
     // Routes such as topical vs intravitreal or oral vs sublingual are not
     // interchangeable. Do not invent broad route-family equivalences.

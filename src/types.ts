@@ -1600,8 +1600,6 @@ export interface MedicationInstructionActionDefinition {
   i18n?: Record<string, string>;
   /** Unambiguous parser-safe labels used only for semantic round-trip realization. */
   roundtripI18n?: Record<string, string>;
-  /** Labels for a registered alias that says more than the action's own label. */
-  aliasI18n?: Record<string, Record<string, string>>;
   /** Surface forms that should resolve to this action. */
   aliases?: string[];
   /** Already registered action forms licensed as a subordinate Activity after coordination. */
@@ -1700,18 +1698,12 @@ export interface MedicationInstructionActionInput
 export interface MedicationInstructionConceptDefinition {
   /** An instruction-owned Object retains its own temporal complements. */
   localInstructionObject?: true;
-  /** A time phrase complete without a preposition: "initially", "as a loading dose". */
-  adverbial?: true;
-  /** Also a clinical finding: an event only where a time relation governs it. */
-  finding?: true;
   code: string;
   role: AdviceArgumentRole;
   /** The registered activity can itself close an instruction predicate. */
   conditionEvent?: true;
   /** An authored following duration measures this selected activity. */
   measuredActivity?: true;
-  /** English keeps the authored name ("BP", "heart rate") instead of the display. */
-  authoredWording?: true;
   /** A complete unqualified nominal refers to the administration's selected site. */
   administrationSiteReference?: true;
   /** A registered compound noun may entail a second independently typed
@@ -2088,10 +2080,6 @@ export interface CanonicalActivityTimingExpr {
     i18n?: Record<string, string>;
     coding?: FhirCoding;
   };
-  /** Joined by "and": a dose besides the rest of the schedule, not its time. */
-  additional?: true;
-  /** "after each bowel movement": a dose for every occurrence of the activity. */
-  everyOccurrence?: true;
   /** Exact offset from the activity in minutes. */
   offset?: number;
   /** Minimum offset from the activity in minutes. */

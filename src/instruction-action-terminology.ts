@@ -1,7 +1,6 @@
 import source from "./instruction-action-terminology.json";
 import type { LexToken } from "./lexer/token-types";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedConfig } from "./localization";
-import { cloneStructuredValue } from "./stable-structure";
 import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { isMedicationDosageFormConcept } from "./instruction-concept-terminology";
@@ -102,7 +101,13 @@ export interface MedicationInstructionActionCodeSystem {
   }>;
 }
 
-type ActionSource = MedicationInstructionActionDefinition;
+type ActionSource = MedicationInstructionActionDefinition & { aliasI18n?: Record<string, Record<string, string>> };
+
+const ALIAS_LABELS = new Map((source.actions as ActionSource[]).filter(row => row.aliasI18n).map(row => [row.code, row.aliasI18n!] as const));
+
+export function stockAliasLabels(definition: MedicationInstructionActionDefinition) {
+  return DEFAULT_BY_CODE.get(definition.code) === definition ? ALIAS_LABELS.get(definition.code) : undefined;
+}
 
 const DEFAULT_ACTIONS = (source.actions as ActionSource[]).map(normalizeDefinition);
 const DEFAULT_SEQUENCE_BY_ALIAS = new Map<string, MedicationInstructionActionDefinition>();
@@ -444,7 +449,6 @@ function normalizeDefinition(sourceDefinition: ActionSource): MedicationInstruct
     display: sourceDefinition.display,
     i18n: sourceDefinition.i18n ? { ...sourceDefinition.i18n } : undefined,
     roundtripI18n: sourceDefinition.roundtripI18n ? { ...sourceDefinition.roundtripI18n } : undefined,
-    aliasI18n: sourceDefinition.aliasI18n ? cloneStructuredValue(sourceDefinition.aliasI18n) : undefined,
     aliases: sourceDefinition.aliases ? [...sourceDefinition.aliases] : undefined,
     activityAliases: sourceDefinition.activityAliases?.map(normalizeActionSurface),
     dualUseActivityAliases: sourceDefinition.dualUseActivityAliases?.map(normalizeActionSurface),
@@ -503,7 +507,6 @@ function normalizeCustomDefinition(
     display: input.display?.trim() || surface.trim() || code,
     i18n: input.i18n ? { ...input.i18n } : undefined,
     roundtripI18n: input.roundtripI18n ? { ...input.roundtripI18n } : undefined,
-    aliasI18n: input.aliasI18n ? cloneStructuredValue(input.aliasI18n) : undefined,
     aliases: Array.from(new Set([surface, ...(input.aliases ?? [])])),
     activityAliases: input.activityAliases?.map(normalizeActionSurface),
     dualUseActivityAliases: input.dualUseActivityAliases?.map(normalizeActionSurface),

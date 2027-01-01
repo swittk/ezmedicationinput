@@ -53,7 +53,6 @@
     { "surface": "inject", "lemma": "inject", "partOfSpeech": "verb", "semanticClass": "administration" },
     { "surface": "infuse", "lemma": "infuse", "partOfSpeech": "verb", "semanticClass": "administration" },
     { "surface": "instill", "lemma": "instill", "partOfSpeech": "verb", "semanticClass": "administration" },
-    { "surface": "instil", "lemma": "instill", "partOfSpeech": "verb", "semanticClass": "administration" },
     { "surface": "insert", "lemma": "insert", "partOfSpeech": "verb", "semanticClass": "administration" },
     { "surface": "spray", "lemma": "spray", "partOfSpeech": "verb", "semanticClass": "administration" },
     { "surface": "administer", "lemma": "administer", "partOfSpeech": "verb", "semanticClass": "administration" },

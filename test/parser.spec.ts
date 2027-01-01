@@ -5431,8 +5431,7 @@ describe("topical product forms and workflow", () => {
 
     const bowel = parseSig("apply after each bowel movement");
     for (const input of [bowel.fhir, toFhirR5Dosages(bowel.fhirNext)[0]]) {
-      expect(fromFhirDosage(input).meta.canonical.clauses[0].schedule?.activityTiming)
-        .toMatchObject([{ relation: "after", everyOccurrence: true, activity: { text: "bowel movement" } }]);
+      expect(input.patientInstruction).toBe("after each bowel movement");
     }
     expect(bowel.longText).toContain("after each bowel movement");
   });

@@ -372,14 +372,6 @@
       "aliases": ["each use", "every use", "การใช้แต่ละครั้ง"]
     },
     {
-      "code": "dressing",
-      "role": "material",
-      "coding": { "system": "http://snomed.info/sct", "code": "333453004", "display": "Medical dressing (physical object)" },
-      "display": "dressing",
-      "i18n": { "th": "ผ้าปิดแผล" },
-      "aliases": ["dressing", "dressings", "wound dressing", "ผ้าปิดแผล"]
-    },
-    {
       "code": "syringe",
       "role": "object",
       "coding": { "system": "http://snomed.info/sct", "code": "61968008", "display": "Syringe" },
@@ -403,13 +395,6 @@
       "display": "food",
       "i18n": { "th": "อาหาร" },
       "aliases": ["food", "foods", "meal", "meals", "อาหาร"]
-    },
-    {
-      "code": "orange-juice",
-      "role": "substance",
-      "display": "orange juice",
-      "i18n": { "th": "น้ำส้ม" },
-      "aliases": ["orange juice", "น้ำส้ม"]
     },
     {
       "code": "drink-product",
@@ -797,169 +782,6 @@
           "display": "Clean"
         }
       ]
-    },
-    {
-      "code": "wound_cleaning",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "wound_cleaning", "display": "wound cleaning", "i18n": {"th": "ทำความสะอาดแผล"}},
-      "role": "activity",
-      "display": "wound cleaning",
-      "i18n": {
-        "th": "ทำความสะอาดแผล"
-      },
-      "aliases": ["wound cleaning", "wound cleansing"],
-      "localeAliases": {
-        "th": ["การทำความสะอาดแผล", "ทำความสะอาดแผล"]
-      }
-    },
-    {
-      "code": "dressing_change",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "dressing_change", "display": "dressing change", "i18n": {"th": "การเปลี่ยนผ้าปิดแผล"}},
-      "role": "activity",
-      "display": "dressing change",
-      "i18n": {
-        "th": "การเปลี่ยนผ้าปิดแผล"
-      },
-      "aliases": ["dressing change", "dressing changes", "changing the dressing"],
-      "localeAliases": {
-        "th": ["การเปลี่ยนผ้าปิดแผล", "เปลี่ยนผ้าปิดแผล"]
-      }
-    },
-    {
-      "code": "bowel_movement",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "bowel_movement", "display": "bowel movement", "i18n": {"th": "ถ่ายอุจจาระ"}},
-      "role": "activity",
-      "display": "bowel movement",
-      "i18n": {
-        "th": "ถ่ายอุจจาระ"
-      },
-      "aliases": ["bowel movement", "bowel movements", "bowel motion"],
-      "localeAliases": {
-        "th": ["ถ่ายอุจจาระ", "การถ่ายอุจจาระ", "ขับถ่าย"]
-      }
-    },
-    {
-      "code": "dose_at_start",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "dose_at_start", "display": "initially", "i18n": {"th": "ในช่วงแรก"}},
-      "role": "time",
-      "display": "initially",
-      "adverbial": true,
-      "i18n": { "th": "ในช่วงแรก" },
-      "aliases": ["initially", "at first", "to start", "to start with", "to begin", "to begin with"],
-      "localeAliases": { "th": ["ในช่วงแรก", "ช่วงแรก"] }
-    },
-    {
-      "code": "initial_dose",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "initial_dose", "display": "as the first dose", "i18n": {"th": "สำหรับครั้งแรก"}},
-      "role": "time",
-      "display": "as the first dose",
-      "adverbial": true,
-      "i18n": { "th": "สำหรับครั้งแรก" },
-      "aliases": ["as the first dose", "as an initial dose", "as the initial dose", "as a starting dose", "as the starting dose", "as a first dose", "for the first dose", "for the initial dose"],
-      "localeAliases": { "th": ["สำหรับครั้งแรก"] }
-    },
-    {
-      "code": "loading_dose",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "loading_dose", "display": "as a loading dose", "i18n": {"th": "เป็นขนาดยาเริ่มต้น"}},
-      "role": "time",
-      "display": "as a loading dose",
-      "adverbial": true,
-      "i18n": { "th": "เป็นขนาดยาเริ่มต้น" },
-      "aliases": ["as a loading dose", "as the loading dose", "as loading dose"],
-      "localeAliases": { "th": ["เป็นขนาดยาเริ่มต้น"] }
-    },
-    {
-      "code": "feeding",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "feeding", "display": "feeding", "i18n": {"th": "ให้นม"}},
-      "role": "activity",
-      "display": "feeding",
-      "i18n": { "th": "ให้นม" },
-      "aliases": ["feeding", "feedings", "feed", "feeds"],
-      "localeAliases": { "th": ["ให้นม", "การให้นม"] }
-    },
-    {
-      "code": "breastfeeding_session",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "breastfeeding_session", "display": "breastfeeding", "i18n": {"th": "ให้นมบุตร"}},
-      "role": "activity",
-      "display": "breastfeeding",
-      "i18n": { "th": "ให้นมบุตร" },
-      "aliases": ["breastfeeding", "nursing"],
-      "localeAliases": { "th": ["ให้นมบุตร", "การให้นมบุตร"] }
-    },
-    {
-      "code": "diaper_change",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "diaper_change", "display": "diaper change", "i18n": {"th": "เปลี่ยนผ้าอ้อม"}},
-      "role": "activity",
-      "display": "diaper change",
-      "i18n": { "th": "เปลี่ยนผ้าอ้อม" },
-      "aliases": ["diaper change", "diaper changes", "nappy change", "nappy changes", "changing the diaper", "changing diaper"],
-      "localeAliases": { "th": ["เปลี่ยนผ้าอ้อม", "การเปลี่ยนผ้าอ้อม"] }
-    },
-    {
-      "code": "vomiting_episode",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "vomiting_episode", "display": "vomiting", "i18n": {"th": "อาเจียน"}},
-      "role": "activity",
-      "display": "vomiting",
-      "finding": true,
-      "i18n": { "th": "อาเจียน" },
-      "aliases": ["vomiting"],
-      "localeAliases": { "th": ["อาเจียน", "การอาเจียน"] }
-    },
-    {
-      "code": "dental_procedure",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "dental_procedure", "display": "dental procedure", "i18n": {"th": "ทำหัตถการทางทันตกรรม"}},
-      "role": "activity",
-      "display": "dental procedure",
-      "i18n": { "th": "ทำหัตถการทางทันตกรรม" },
-      "aliases": ["dental procedure", "dental procedures", "dental work", "dental treatment"],
-      "localeAliases": { "th": ["ทำหัตถการทางทันตกรรม"] }
-    },
-    {
-      "code": "dental_visit",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "dental_visit", "display": "dental visit", "i18n": {"th": "พบทันตแพทย์"}},
-      "role": "activity",
-      "display": "dental visit",
-      "i18n": { "th": "พบทันตแพทย์" },
-      "aliases": ["dental visit", "dental visits", "dental appointment", "dental appointments"],
-      "localeAliases": { "th": ["พบทันตแพทย์"] }
-    },
-    {
-      "code": "cotton_swab",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "cotton_swab", "display": "cotton swab", "i18n": {"th": "ก้านสำลี"}},
-      "role": "material",
-      "display": "cotton swab",
-      "i18n": { "th": "ก้านสำลี" },
-      "aliases": ["cotton swab", "cotton swabs", "cotton bud", "cotton buds", "ก้านสำลี"]
-    },
-    {
-      "code": "cotton_ball",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "cotton_ball", "display": "cotton ball", "i18n": {"th": "สำลี"}},
-      "role": "material",
-      "display": "cotton ball",
-      "i18n": { "th": "สำลี" },
-      "aliases": ["cotton ball", "cotton balls", "cotton pad", "cotton pads", "cotton wool", "สำลี"]
-    },
-    {
-      "code": "tooth_brushing",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "tooth_brushing", "display": "brushing teeth", "i18n": {"th": "แปรงฟัน"}},
-      "role": "activity",
-      "display": "brushing teeth",
-      "i18n": { "th": "แปรงฟัน" },
-      "aliases": ["brushing teeth", "brushing your teeth", "brushing the teeth"],
-      "localeAliases": { "th": ["แปรงฟัน", "การแปรงฟัน"] }
-    },
-    {
-      "code": "loose_stool",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "loose_stool", "display": "loose stool", "i18n": {"th": "ถ่ายเหลว"}},
-      "role": "activity",
-      "display": "loose stool",
-      "finding": true,
-      "i18n": {
-        "th": "ถ่ายเหลว"
-      },
-      "aliases": ["loose stool", "loose stools", "loose bowel movement", "loose motion", "watery stool", "unformed stool"],
-      "localeAliases": {
-        "th": ["ถ่ายเหลว", "การถ่ายเหลว"]
-      }
     },
     {
       "code": "washing",

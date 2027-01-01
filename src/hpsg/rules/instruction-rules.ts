@@ -1,26 +1,20 @@
-import { registeredNominalLabel } from "../../locale-realization";
-import { EventTiming } from "../../types";
-import { parseClockAt } from "../lexical-classes";
+import { INFUSION_DURATION_LEADS } from "../lexical-classes";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { qualifiedNeedAt, timedPurposeEnd } from "./prn-rules";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventListSeparator } from "../../event-timing-expression";
 import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
-import { parseInstructionActions } from "../../instruction-action-parser";
-import { registeredInstructionActionLocaleAdapters } from "../../instruction-action-locale-adapter";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { parseAdditionalInstructions, resolveRegisteredAdditionalInstruction, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
-import { prnAt } from "./prn-rules";
-import { startingDosePhraseAt, medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
   getAdviceRelationRealizations,
   resolveActionRelationSurface,
   resolveAdviceRelationSurface,
   relationHasGrammarFeature,
-  localizeAdviceRelation,
   relationHasSemanticClass
 } from "../../relation-terminology";
 import { composeLocalizedRecords } from "../../localization";
@@ -28,7 +22,6 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { translateFindingPredicate } from "../../condition-predicate";
 import { getProceduralActionProgram, selectedPreparationAmount, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
@@ -41,7 +34,6 @@ import {
   AdviceFrame,
   AdvicePolarity,
   AdviceRelation,
-  RouteCode,
   CanonicalAdditionalInstructionExpr,
   FhirPeriodUnit
 } from "../../types";
@@ -51,17 +43,13 @@ import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   coordinationConnectorKind,
-  ACTION_SEQUENCE_MARKERS, AS_NEEDED_LEAD_PHRASES,
-  ACTION_DISCOURSE_CONNECTORS,
-  MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
-  INFUSION_DURATION_LEADS,
+  ACTION_SEQUENCE_MARKERS,
   ACTIVITY_DAY_ADJUNCTS,
   DOSE_NUMBER_WORDS,
-  EVENT_ARTICLE_TOKENS, EVENT_DISTRIBUTIVE_DETERMINERS,
+  EVENT_ARTICLE_TOKENS,
   EVENT_PREPOSITIONS,
   EVERY_INTERVAL_TOKENS_DATA,
   FREE_TEXT_DIRECTIVE_STARTS,
-  CAUTION_LEADS, CAUTION_WORDING, STORAGE_LEADS, TIMING_COMMENT_HEADS,
   CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
   PRODUCT_METHOD_REALIZATIONS,
   TIMED_COUNSEL_OBJECTS,
@@ -102,7 +90,7 @@ import {
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
-import { explicitDoseLexicalEnd, productLexicalRule, routeLexicalRule } from "./core-rules";
+import { productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
@@ -121,8 +109,7 @@ function startsEventTimingPhrase(context: HpsgClauseContext, index: number): boo
   const second = context.tokens[index + 1];
   const secondLower = second ? normalizeTokenLower(second) : "";
   if (EVENT_TIMING_TOKENS[secondLower]) return true;
-  if (!EVENT_ARTICLE_TOKENS.has(secondLower) &&
-      !(EVENT_DISTRIBUTIVE_DETERMINERS.has(secondLower) && MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(lead)))) return false;
+  if (!EVENT_ARTICLE_TOKENS.has(secondLower)) return false;
   const third = context.tokens[index + 2];
   return Boolean(third && EVENT_TIMING_TOKENS[normalizeTokenLower(third)]);
 }
@@ -663,7 +650,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
             spans: [{ ...selectedNominal.span, text: selectedNominal.sourceText }] }]
         }] } : qualifiedNominal && range
-          ? { instructions: providerNominal ? [providerNominal] : parseInstructionCandidates(text, range, unsaidAdviceVerb(context, bodyStart)) }
+          ? { instructions: providerNominal ? [providerNominal] : parseInstructionCandidates(text, range) }
           : { patientInstruction: { text } },
         cont: { clauseKind: "administration" }
       },
@@ -684,237 +671,6 @@ function isInstructionSeparator(context: HpsgClauseContext, index: number): bool
   const token = context.tokens[index];
   return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()) &&
     !isNegatedEventListSeparator(context.tokens, index, context.state.consumed, context.options, context.state.input));
-}
-
-const NEGATED_TIMING_LEADS: ReadonlySet<string> = new Set(["not", "ไม่ใช่"]);
-const NEGATED_TIMING_RULES = [eventTimingPhraseRule(), timingLexicalRule()];
-
-/** An unknown opening word, or an activity such as exercise, in its own sentence
- * with no dose, method, form or product to administer. A remark such as
- * "Preferably at bedtime" still times the medicine. After a comma, only a visit
- * due "in 2 weeks" proves that the words are about something else. */
-function isUnrelatedSentence(context: HpsgClauseContext, start: number, comma = false): boolean {
-  const head = context.tokens[start], lower = head ? normalizeTokenLower(head) : "";
-  if (!head || head.kind !== LexKind.Word || head.annotations || TIMING_COMMENT_HEADS.has(lower) || /ly$|\d/u.test(lower) ||
-      resolveActionRelationSurface(lower) || ACTION_DISCOURSE_CONNECTORS.has(lower.replace(/:$/u, "")) ||
-      // A limit ("maximum 8 tablets in 24 hours") belongs to the medicine.
-      MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower) || maximumCountLeadAt(context, start) ||
-      FREE_TEXT_DIRECTIVE_STARTS.has(lower) || INSTRUCTION_START_WORDS.has(lower) ||
-      isExplicitPrnClauseLead(context.tokens, start, context.state.consumed) || normalizeUnit(lower, context.options) ||
-      resolveMedicationInstructionAction(lower, context.options) ||
-      getProceduralFrames(context).some(frame => frame.span.start === head.sourceStart)) return false;
-  // The point in "tab." or "08:00 น." closes an abbreviation, not a sentence.
-  const abbreviated = context.tokens[start - 1]?.original === "." ? context.tokens[start - 2] : undefined;
-  if (abbreviated && abbreviated.sourceEnd === context.tokens[start - 1].sourceStart &&
-      (abbreviated.original === "น" || normalizeUnit(normalizeTokenLower(abbreviated), context.options))) return false;
-  const concept = resolveMedicationInstructionConcept(lower, context.options);
-  if (concept ? concept.role !== AdviceArgumentRole.Activity : head.canonical && head.canonical !== head.lower) return false;
-  let hasDose = false, due = false;
-  for (let index = start; index < context.limit; index++) {
-    const token = context.tokens[index];
-    if (!token || context.state.consumed.has(token.index)) return false;
-    if (index > start && isInstructionSeparator(context, index)) {
-      // "Amid dizziness, skip this dose": the opening words qualify that action.
-      const next = token.original === "," ? context.tokens[index + 1] : undefined;
-      if (next && resolveMedicationInstructionAction(normalizeTokenLower(next), context.options)) return false;
-      break;
-    }
-    if (isMedicationAdministrationMethod(normalizeTokenLower(token), context.options)) return false;
-    hasDose ||= explicitDoseLexicalEnd(context.tokens, index, context.options, context.limit) !== undefined;
-    due ||= index > start && resolveActionRelationSurface(normalizeTokenLower(token)) === AdviceRelation.In &&
-      Boolean(durationNominalAt(context.tokens, index + 1, context.limit));
-  }
-  // A new medicine name followed by its own quantified dose is not
-  // an ellipsis for the previous medication. Keep its complete sentence.
-  return due || !comma && (!hasDose || explicitDoseLexicalEnd(context.tokens, start + 1,
-    context.options, context.limit) !== undefined);
-}
-
-/** "..., not at bedtime" or "not with food": a time at which the medicine is not
- * taken. Read on its own, the event after NOT would become another dose. */
-function negatedTimingAt(context: HpsgClauseContext, start: number): { lead: number; end: number } | undefined {
-  let lead = start;
-  while (lead < context.limit && isInstructionSeparator(context, lead)) lead++;
-  if (ACTION_DISCOURSE_CONNECTORS.has(normalizeTokenLower(context.tokens[lead] ?? context.tokens[start]))) lead++;
-  const negation = context.tokens[lead];
-  if (!negation || lead + 1 >= context.limit || !NEGATED_TIMING_LEADS.has(negation.original.toLowerCase()) ||
-      context.state.consumed.has(negation.index)) return undefined;
-  // A directive ("do not ...", "if not ...") already governs its own negation.
-  const governor = lead === start ? context.tokens[start - 1] : undefined;
-  if (governor && (FREE_TEXT_DIRECTIVE_STARTS.has(normalizeTokenLower(governor)) ||
-      resolveActionRelationSurface(normalizeTokenLower(governor)))) return undefined;
-  const eventEnd = (index: number): number => NEGATED_TIMING_RULES.reduce((end, rule) =>
-    rule.match(context, index).reduce((longest, sign) => {
-      const schedule = sign.synsem.head.schedule;
-      return schedule && (schedule.when?.length || schedule.timeOfDay?.length || schedule.dayOfWeek?.length) &&
-        schedule.frequency === undefined ? Math.max(longest, index + sign.tokens.length) : longest;
-    }, end), -1);
-  let end = eventEnd(lead + 1);
-  if (end < 0) return undefined;
-  while (end + 1 < context.limit && coordinationConnectorKind(normalizeTokenLower(context.tokens[end])) !== "unknown") {
-    const next = eventEnd(end + 1);
-    if (next < 0) break;
-    end = next;
-  }
-  return { lead, end };
-}
-
-export function negatedTimingRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.instruction.negatedTiming", (context, start) => {
-    const negated = negatedTimingAt(context, start);
-    if (!negated) return [];
-    const tokens = context.tokens.slice(start, negated.end);
-    const body = rangeFromTokens(context.tokens.slice(negated.lead + 1, negated.end))!;
-    // Complete the ellipsis with the verb the order already uses.
-    const verb = context.tokens.slice(0, start).filter(token =>
-      isMedicationAdministrationMethod(normalizeTokenLower(token), context.options)).pop();
-    const phrase = context.state.input.slice(body.start, body.end);
-    const thai = /[\u0E00-\u0E7F]/u.test(context.tokens[negated.lead].original);
-    const text = thai ? `ห้าม${verb?.original ?? "ใช้ยา"}${phrase}`
-      : `Do not ${verb ? verb.original.toLowerCase() : "take"} ${phrase}`;
-    const frames = parseInstructionActions(text, 0, context.options);
-    const i18n: Record<string, string> = {};
-    if (frames.length === 1) for (const { locale } of registeredInstructionActionLocaleAdapters())
-      i18n[locale] = realizeInstructionAction(frames[0], locale);
-    return [lexicalSign({
-      type: "instruction-sign",
-      rule: "hpsg.lex.instruction.negatedTiming",
-      lexicalCategory: "instruction",
-      tokens,
-      synsem: { head: {}, valence: { instructions: [{ text, i18n, evidence: [{ rule: "hpsg.lex.instruction.negatedTiming",
-        lexicalCategory: "instruction", spans: [{ ...body, text: phrase }] }] }] }, cont: { clauseKind: "administration" } },
-      score: 30 + tokens.length
-    })];
-  });
-}
-
-/** "2 capsules initially, then …" says which dose this is. It is neither a
- * reason to take the medicine nor a place to put it. */
-export function startingDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.instruction.startingDose", (context, start) => {
-    const word = (index: number) => index < context.limit ? context.tokens[index]?.original.toLowerCase() : undefined;
-    const closes = (index: number) => word(index) === undefined || /^[,;.]$/u.test(word(index)!) ||
-      ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[index]));
-    const from = context.tokens[start].sourceStart;
-    const phrase = startingDosePhraseAt(context.state.input, from);
-    if (!phrase) return [];
-    let end = start + 1;
-    while (end < context.limit && context.tokens[end - 1].sourceEnd < phrase.end) end++;
-    if (context.tokens[end - 1].sourceEnd !== phrase.end) return [];
-    const fronted = start === 0 && word(end) !== undefined;
-    if (!fronted && !closes(end)) return [];
-    const tokens = tokensAvailable(context, start, end + (fronted && word(end) === "," ? 1 : 0) - start);
-    if (!tokens) return [];
-    const range = rangeFromTokens(context.tokens.slice(start, end))!;
-    const coding = medicationInstructionConceptCodings(phrase.concept)[0];
-    return [lexicalSign({
-      type: "instruction-sign", rule: "hpsg.lex.instruction.startingDose", lexicalCategory: "instruction", tokens,
-      synsem: { head: {}, valence: { instructions: [{ text: phrase.concept.display, i18n: { ...phrase.concept.i18n }, coding,
-        evidence: [{ rule: "hpsg.lex.instruction.startingDose", lexicalCategory: "instruction",
-          spans: [{ ...range, text: context.state.input.slice(range.start, range.end) }] }] }] },
-        cont: { clauseKind: "administration" } },
-      score: 40 + tokens.length
-    })];
-  });
-}
-
-/** A caution or storage sentence starting here, whose occasion ("when driving",
- * "with alcohol", "at night") belongs to the warning and not to the medicine. */
-function cautionSentenceAt(context: HpsgClauseContext, start: number): { end: number; body?: number } | undefined {
-  const word = (index: number) => context.tokens[index]?.original.toLowerCase();
-  const gapBefore = (index: number) => context.state.input.slice(context.tokens[index - 1].sourceEnd, context.tokens[index].sourceStart);
-  const leads = (parts: readonly string[]) => parts.every((part, index) => word(start + index) === part);
-  const caution = CAUTION_LEADS.find(leads), lead = caution ?? (start ? undefined : STORAGE_LEADS.find(leads));
-  // Thai needs no punctuation between two sentences.
-  if (!lead || start && !isInstructionSeparator(context, start - 1) && !/[([-]/u.test(gapBefore(start)) &&
-      !/[\u0E00-\u0E7F]/u.test(lead[0])) return undefined;
-  let end = start + lead.length;
-  for (; end < context.limit; end++) {
-    const text = context.tokens[end].original, next = word(end + 1);
-    if (/^[.;]$/u.test(text) || /[)\]]/u.test(gapBefore(end)) || text === "," && next && (FREE_TEXT_DIRECTIVE_STARTS.has(next) ||
-        resolveMedicationInstructionAction(next, context.options))) break;
-  }
-  // A coded storage statement keeps its registered wording.
-  if (!caution) {
-    const range = rangeFromTokens(context.tokens.slice(start, end))!;
-    if (parseInstructionCandidates(context.state.input.slice(range.start, range.end), range).some(item => item.coding?.code)) return undefined;
-  }
-  return { end, body: caution ? start + lead.length : undefined };
-}
-
-/** The caution in each other language, once its whole occasion is known there. */
-function translatedCaution(context: HpsgClauseContext, body: number, end: number): Record<string, string> | undefined {
-  const source = inferMedicationLocale(context.state.input.slice(context.tokens[body - 1].sourceStart, context.tokens[end - 1].sourceEnd), "en");
-  const relation = body < end ? resolveActionRelationSurface(normalizeTokenLower(context.tokens[body])) : undefined;
-  const occasion = body + 1 < end
-    ? context.state.input.slice(context.tokens[body + 1].sourceStart, context.tokens[end - 1].sourceEnd) : "";
-  if (relation === AdviceRelation.On && occasion) {
-    const clock = parseClockAt(context.tokens, body + 1);
-    if (clock && body + 1 + clock.tokens.length === end)
-      return { th: CAUTION_WORDING.th + " เวลา " + clock.value.replace(/:00$/u, "") };
-    const event = EVENT_TIMING_TOKENS[occasion.toLowerCase()];
-    if (event === EventTiming.Night) return { th: CAUTION_WORDING.th + "ตอนกลางคืน" };
-  }
-  if (body < end && (!occasion || !relation || !relationHasGrammarFeature(relation, "conditionScope"))) return undefined;
-  const i18n: Record<string, string> = {};
-  for (const locale in CAUTION_WORDING) {
-    if (locale === source) continue;
-    const when = occasion && translateFindingPredicate(occasion, source, locale);
-    if (occasion && !when) continue;
-    i18n[locale] = joinLocalizedTokens(locale, [CAUTION_WORDING[locale],
-      relation && localizeAdviceRelation(relation, locale, "conditional"), when || undefined]);
-  }
-  if (source !== "en" && i18n.en) i18n[source] = context.state.input.slice(
-    context.tokens[body - 1].sourceStart, context.tokens[end - 1].sourceEnd);
-  return i18n;
-}
-
-export function cautionRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.instruction.caution", (context, start) => {
-    let lead = start;
-    while (lead < context.limit && isInstructionSeparator(context, lead)) lead++;
-    const caution = cautionSentenceAt(context, lead);
-    if (!caution) return [];
-    const end = caution.end;
-    const range = rangeFromTokens(context.tokens.slice(lead, end))!;
-    const source = context.state.input.slice(range.start, range.end);
-    const en = registeredNominalLabel(source, "en"), th = registeredNominalLabel(source, "th");
-    // Only an action that covers the whole sentence can stand for it.
-    const frames = parseInstructionActions(source, range.start, context.options).filter(frame =>
-      frame.span.start === range.start && frame.span.end === range.end);
-    return [lexicalSign({
-      type: "instruction-sign", rule: "hpsg.lex.instruction.caution", lexicalCategory: "instruction",
-      tokens: context.tokens.slice(start, end),
-      synsem: { head: {}, valence: { instructions: [{ text: source.charAt(0).toUpperCase() + source.slice(1), ...(frames.length === 1 ? { frames } : {}),
-          i18n: en && th ? { en, th } : caution.body === undefined ? undefined : translatedCaution(context, caution.body, end), evidence: [{ rule: "hpsg.lex.instruction.caution",
-            lexicalCategory: "instruction", spans: [{ ...range, text: source }] }] }] },
-        cont: { clauseKind: "administration" } },
-      score: 30 + end - start
-    })];
-  });
-}
-
-/** Every token of the separate unrelated sentences in this clause. No dosing rule
- * starts inside them; the instruction rule keeps each one whole at its separator. */
-export function unrelatedSentenceTokens(context: HpsgClauseContext): Set<number> | undefined {
-  let owned: Set<number> | undefined;
-  for (let index = 0; index < context.limit; index++) {
-    const caution = cautionSentenceAt(context, index)?.end;
-    if (caution !== undefined) {
-      if (index && isInstructionSeparator(context, index - 1)) (owned ??= new Set()).add(index);
-      for (; index < caution - 1; index++) (owned ??= new Set()).add(index + 1);
-      continue;
-    }
-    const negated = NEGATED_TIMING_LEADS.has(context.tokens[index].original.toLowerCase())
-      ? negatedTimingAt(context, index) : undefined;
-    if (negated) for (; index < negated.end - 1; index++) (owned ??= new Set()).add(index + 1);
-  }
-  for (let index = 1; index < context.limit; index++) {
-    const separator = context.tokens[index - 1].original;
-    if (!/^[.;,]$/u.test(separator) || !isUnrelatedSentence(context, index, separator === ",")) continue;
-    for (; index < context.limit && !isInstructionSeparator(context, index); index++) (owned ??= new Set()).add(index);
-  }
-  return owned;
 }
 
 /** A still-unowned lexical body after a medication amount remains source,
@@ -1106,48 +862,14 @@ function parseTypedConceptInstruction(
   };
 }
 
-/** "Apply with gloves" leaves the advice's verb unsaid. Gloves, applicators and
- * spacers are used, not taken, unless the order itself is swallowed. */
-function unsaidAdviceVerb(context: HpsgClauseContext, bodyStart: number): "take" | "use" {
-  for (let index = bodyStart - 1; index >= 0; index--) {
-    const token = context.tokens[index];
-    const lower = token && normalizeTokenLower(token);
-    if (!lower || !isMedicationAdministrationMethod(lower, context.options)) continue;
-    const action = resolveMedicationInstructionAction(lower, context.options);
-    return !action || action.semanticClass === "ingest" || action.verbRouteHint === RouteCode["Oral route"] ? "take" : "use";
-  }
-  return "take";
-}
-
-/** In "to face, neck, and arms" the last words name another place to treat. */
-function continuesSiteList(context: HpsgClauseContext, bodyTokens: readonly Token[], end: number): boolean {
-  const isSite = (start: number, limit: number) => limit > start && Boolean(resolveBodySiteLexeme(
-    joinTokenText(context.tokens.slice(start, limit)), context.options?.siteCodeMap)?.definition);
-  const isConnector = (index: number) => {
-    const token = context.tokens[index];
-    return Boolean(token) && (token.original === "," || coordinationConnectorKind(normalizeTokenLower(token)) !== "unknown");
-  };
-  let start = end - bodyTokens.length;
-  if (start < 1 || context.tokens[start] !== bodyTokens[0]) return false;
-  const connected = isConnector(start) || isConnector(start - 1);
-  let member = isConnector(start) ? start + 1 : start;
-  for (let index = member; index <= end; index++) if (index === end || isConnector(index)) {
-    if (!isSite(member, index)) return false;
-    member = index + 1;
-  }
-  while (start > 0 && isConnector(start - 1)) start--;
-  return connected && [1, 2, 3].some(size => size <= start && isSite(start - size, start));
-}
-
 function parseInstructionCandidates(
   text: string,
-  range: { start: number; end: number },
-  unsaidVerb: (typeof INSTRUCTION_PREDICATES)[number] = "take"
+  range: { start: number; end: number }
 ): CanonicalAdditionalInstructionExpr[] {
   let best: CanonicalAdditionalInstructionExpr[] = [];
   let bestScore = -1;
   let hasFrames = false;
-  for (const predicate of [unsaidVerb, ...INSTRUCTION_PREDICATES.filter(item => item !== unsaidVerb)]) {
+  for (const predicate of INSTRUCTION_PREDICATES) {
     const parsed = parseAdditionalInstructions(text, range, {
       defaultPredicate: predicate,
       defaultForce: AdviceForce.Instruction,
@@ -1376,7 +1098,7 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   if (actionEventRelationAt(context, start)) return undefined;
   const nominal = activityEventNominalAt(context, start + 1);
   if (!nominal) return undefined;
-  const { start: activityStart, activity, hasEventPhase, end: activityEnd, everyOccurrence } = nominal;
+  const { start: activityStart, activity, hasEventPhase, end: activityEnd } = nominal;
   const tokens = tokensAvailable(context, start, activityEnd - start);
   if (!tokens) return undefined;
   const eventText = context.state.input.slice(
@@ -1403,7 +1125,7 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   let precedingAction: AdviceFrame | undefined;
   for (const frame of frames) {
     const definition = frameActionDefinition(frame, context.options);
-    if (!definition || definition.procedural && !definition.primaryAdministrationHead && !definition.definesDose) continue;
+    if (!definition || definition.procedural && !definition.primaryAdministrationHead) continue;
     const gap = frame.span.end <= range.start ? context.state.input.slice(frame.span.end, range.start)
       : frame.span.start >= range.end ? context.state.input.slice(range.end, frame.span.start) : "";
     if (/[.!?;]/u.test(gap)) continue;
@@ -1440,8 +1162,7 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
     synsem: {
       head: { schedule: { sourceRanges: [range], activityTiming: [{
         relation,
-        activity: temporalActivity,
-        ...(everyOccurrence ? { everyOccurrence: true as const } : {})
+        activity: temporalActivity
       }] } },
       valence: {},
       cont: { clauseKind: "administration" }
@@ -1450,15 +1171,7 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   });
 }
 
-/** "twice daily and after bathing" adds a dose; "twice daily after bathing" times both. */
-function administrationWindowInstructionAt(context: HpsgClauseContext, start: number) {
-  const sign = localAdministrationWindowAt(context, start);
-  const added = sign?.synsem.head.schedule?.activityTiming?.[0], joined = context.tokens[start - 1];
-  if (added && start > 1 && coordinationConnectorKind(normalizeTokenLower(joined)) === "conjunction") added.additional = true;
-  return sign;
-}
-
-function localAdministrationWindowAt(
+function administrationWindowInstructionAt(
   context: HpsgClauseContext,
   start: number
 ) {
@@ -1539,44 +1252,6 @@ function timedCounselObject(context: HpsgClauseContext, frame: AdviceFrame, obje
   return span?.start === token.sourceStart && span.end === token.sourceEnd && span.end <= time.span.start;
 }
 
-/** "with food and water": the meal times the dose, and the drink joined to it
- * shares its "with" as the ordinary accompaniment advice. */
-export function mealDrinkRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.instruction.mealDrink", (context, start) => {
-    const joined = context.tokens[start], meal = context.tokens[start - 1];
-    if (start < 2 || coordinationConnectorKind(normalizeTokenLower(joined)) !== "conjunction" ||
-        EVENT_TIMING_TOKENS[normalizeTokenLower(meal)] === undefined) return [];
-    const governor = [context.tokens[start - 2], context.tokens[start - 3]].find(token => token &&
-      resolveAdviceRelationSurface(normalizeTokenLower(token)) === AdviceRelation.With);
-    if (!governor) return [];
-    for (let length = Math.min(6, context.limit - start - 1); length > 0; length--) {
-      const noun = tokensAvailable(context, start + 1, length);
-      if (!noun) continue;
-      const range = rangeFromTokens(noun)!, source = context.state.input.slice(range.start, range.end);
-      // The second conjunct can state its own WITH, including before a quantity.
-      const own = resolveAdviceRelationSurface(normalizeTokenLower(noun[0])) === AdviceRelation.With;
-      const lead = own ? "" : governor.original + (/^[a-z0-9]/iu.test(source) ? " " : "");
-      const [advice, ...others] = parseInstructionCandidates(lead + source, range);
-      const frame = advice?.frames?.length === 1 ? advice.frames[0] : undefined, drink = frame?.args[0];
-      if (others.length || !frame || frame.args.length !== 1 || drink?.role !== AdviceArgumentRole.Substance || !drink.conceptId ||
-          !resolveMedicationInstructionConcept(source, context.options) && noun.some((token, index) => EVENT_TIMING_TOKENS[normalizeTokenLower(token)] !== undefined ||
-            resolveMedicationInstructionAction(normalizeTokenLower(token)) !== undefined ||
-            index === length - 1 && !resolveMedicationInstructionConcept(normalizeTokenLower(token)))) continue;
-      return [lexicalSign({
-        type: "instruction-sign", rule: "hpsg.lex.instruction.mealDrink", lexicalCategory: "instruction",
-        tokens: [joined, ...noun],
-        synsem: {
-          head: {},
-          valence: { instructions: [{ ...advice, frames: [{ ...frame, args: [{ ...drink, span: undefined }], span: range, sourceText: source }] }] },
-          cont: { clauseKind: "administration" }
-        },
-        score: 24 + noun.length * 2
-      })];
-    }
-    return [];
-  });
-}
-
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.instruction", (context, start) => {
     const first = context.tokens[start];
@@ -1634,10 +1309,6 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const firstBodyToken = context.tokens[cursor];
     const firstBodyLower = firstBodyToken ? normalizeTokenLower(firstBodyToken) : "";
-    // "As needed for pain, fever" is when to take it, never separate advice.
-    if (cursor + 1 < context.limit &&
-        AS_NEEDED_LEAD_PHRASES.has(`${firstBodyLower} ${normalizeTokenLower(context.tokens[cursor + 1])}`) &&
-        prnAt(context, cursor).some(sign => (sign.synsem.valence.prn?.reasons?.length ?? 0) > 1)) return [];
     const bodyRelation = resolveActionRelationSurface(firstBodyLower);
     const directPurpose = bodyRelation === AdviceRelation.For && hasPrecedingMedicationAmount(context, cursor) &&
       !ROUTE_COMPLEMENT_RULE.match(context, cursor).length ? timedPurposeEnd(context, cursor) : undefined;
@@ -1817,10 +1488,6 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!firstBodyAction && !selectedFrame && qualifiedNeedAt(context, cursor)) return [];
     const unresolvedSeparatedBody = (consumed.length > 0 || unresolvedTail) && !firstBodyAction &&
       !selectedFrame && (!bodyRelation || unresolvedCircumstance) && !isScheduleLead(context, cursor);
-    // A separate sentence about something else ("Ask Mary on Monday") keeps its
-    // own time, count and condition; none of them belongs to the medicine.
-    const unrelatedSentence = unresolvedSeparatedBody && consumed.length > 0 &&
-      isUnrelatedSentence(context, cursor, consumed.every(token => token.original === ","));
     const guard = medicationGuardForContext(context);
     const alternativeDoseStart = guard?.alternativeDoseStart;
     const noDoseAlternative = guard?.otherwise && firstBodyToken &&
@@ -1853,11 +1520,6 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const token = context.tokens[cursor];
       if (!token || context.state.consumed.has(token.index)) {
         break;
-      }
-      if (unrelatedSentence) {
-        if (bodyTokens.length && isInstructionSeparator(context, cursor)) break;
-        bodyTokens.push(token);
-        continue;
       }
       const purpose = cursor === bodyStart ? directPurpose :
         unresolvedSeparatedBody && resolveActionRelationSurface(normalizeTokenLower(token)) === AdviceRelation.For
@@ -1987,16 +1649,6 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!bodyTokens.length) {
       return [];
     }
-    if (continuesSiteList(context, bodyTokens, cursor)) return [];
-    // "Use insulin glargine at bedtime" gives a dose its time; the words between
-    // are what is used, not advice beside a second administration.
-    if (!consumed.length && bodyTokens.length > 1 && isScheduleLead(context, cursor) &&
-        isMedicationAdministrationMethod(firstBodyLower, context.options) && context.tokens[start - 1] === undefined &&
-        bodyTokens.every(token => token.kind === LexKind.Word) &&
-        getProceduralFrames(context).some(frame => frame.span.start === bodyTokens[0].sourceStart && !frame.modality &&
-          frame.polarity !== AdvicePolarity.Negate && !frameActionDefinition(frame, context.options)?.procedural &&
-          frame.args[0]?.role === AdviceArgumentRole.Object && !frame.args[0].conceptId && !frame.args[0].coding?.code))
-      return [];
     const range = rangeFromTokens(bodyTokens);
     const text = range
       ? context.state.input.slice(range.start, range.end).replace(/\s+/g, " ").trim()
@@ -2043,7 +1695,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A complete schedule was admitted above; this remaining fragment keeps
     // its source so the following procedural action can own it.
     const adviceInstructions = boundedTemporalNominal || relativeActivity ? [{ text }] : completeInstructions ?? (selectedInstruction
-      ? [selectedInstruction] : providerNominal ? [providerNominal] : parseInstructionCandidates(text, range, unsaidAdviceVerb(context, bodyStart)));
+      ? [selectedInstruction] : providerNominal ? [providerNominal] : parseInstructionCandidates(text, range));
     const hasCodedAdvice = adviceInstructions.some((instruction) => Boolean(instruction.coding?.code));
     const typedInstruction = boundedTemporalNominal || relativeActivity || hasCodedAdvice || selectedInstruction
       ? undefined

@@ -325,12 +325,7 @@
       ],
       "canonical": "when",
       "requiresKnownReason": true
-    },
-    { "parts": ["only", "for"], "canonical": "for", "requiresKnownReason": true },
-    { "parts": ["เฉพาะ", "เวลา"], "canonical": "when", "requiresKnownReason": true },
-    { "parts": ["เฉพาะ", "ตอน"], "canonical": "when", "requiresKnownReason": true },
-    { "parts": ["เวลา"], "canonical": "when", "requiresKnownReason": true },
-    { "parts": ["ตอน"], "canonical": "when", "requiresKnownReason": true }
+    }
   ],
   "prnReasonMultiwordLeadIns": [
     "due to"
@@ -356,7 +351,6 @@
     "onto"
   ],
   "prnPredicateReasonNormalizations": {
-    "constipated": "constipation",
     "dizzy": "dizziness",
     "drowsy": "drowsiness",
     "feverish": "fever",
@@ -1034,11 +1028,6 @@
     "maximum"
   ],
   "maximumCountLeadSequences": [
-    ["not", "to", "exceed"],
-    ["nte"],
-    ["mdd"],
-    ["limit", "to"],
-    ["limit"],
     [
       "at",
       "most"
@@ -1124,7 +1113,6 @@
   ],
   "supplementalDoseModifiers": ["additional", "extra"],
   "supplementalDoseDeterminers": ["another"],
-  "doseOrdinalModifiers": ["second", "third", "fourth", "fifth"],
   "postQuantityOnlyModifiers": ["more"],
   "occurrenceCountModifiers": [
     "additional",
@@ -1464,7 +1452,7 @@
   ],
   "calendarWeekdayPrefix": "วัน",
   "calendarDayListConnectors": "\\b(?:and|or|on|the|every|each)\\b|(?:และ|หรือ|วัน|ทุก)|[\\s,\\/&+]+",
-  "calendarExclusionCue": "\\b(?:except|excluding)\\b|\\b(?:but\\s+)?not\\s+on(?=\\s+(?:mon|tue|wed|thu|fri|sat|sun|week(?:day|end)))|ยกเว้น(?!\\s*กรณี)|เว้น(?=\\s*วัน\\s*(?:พฤหัสบดี|อาทิตย์|จันทร์|อังคาร|พฤหัส|ศุกร์|เสาร์|จัน|อัง|พุธ|ศุก|เสา|อาท|พฤ|อา|จ|อ|พ|ศ|ส))",
+  "calendarExclusionCue": "\\b(?:except|excluding)\\b|ยกเว้น(?!\\s*กรณี)|เว้น(?=\\s*วัน\\s*(?:พฤหัสบดี|อาทิตย์|จันทร์|อังคาร|พฤหัส|ศุกร์|เสาร์|จัน|อัง|พุธ|ศุก|เสา|อาท|พฤ|อา|จ|อ|พ|ศ|ส))",
   "calendarExclusionWeekdayCue": "เว้น",
   "calendarExclusionDayHeads": [
     "day",
@@ -1567,14 +1555,6 @@
         "th": "ใช้ยาจนกว่ารอยแดงจะดีขึ้น"
       }
     }
-  ],
-  "openEndedCourseStateChanges": [
-    { "label": { "en": "resolves", "th": "หาย" },
-      "predicates": ["resolve", "resolves", "resolved", "is resolved", "clear", "clears", "clears up", "clear up", "is clear", "cleared", "subside", "subsides", "stop", "stops", "stopped", "gone", "is gone", "are gone", "goes away", "go away", "disappear", "disappears", "heal", "heals", "healed", "is healed", "หาย", "หายไป", "หายดี"] },
-    { "label": { "en": "improves", "th": "ดีขึ้น" },
-      "predicates": ["improve", "improves", "improved", "is improved", "is better", "are better", "better", "gets better", "get better", "ดีขึ้น", "ทุเลา"] },
-    { "label": { "en": "worsens", "th": "แย่ลง" },
-      "predicates": ["worsen", "worsens", "worse", "is worse", "are worse", "gets worse", "get worse", "แย่ลง", "เป็นมากขึ้น"] }
   ],
   "frequencyTimesWords": [
     "time",
@@ -2025,13 +2005,6 @@
   "asNeededLeadPhrases": [
     "as needed",
     "when needed",
-    "if needed",
-    "if required",
-    "if necessary",
-    "when required",
-    "when necessary",
-    "as required",
-    "as necessary",
     "use when",
     "use if"
   ],
@@ -2071,7 +2044,6 @@
     "apply",
     "take",
     "instill",
-    "instil",
     "inject",
     "insert",
     "spray",
@@ -2160,17 +2132,6 @@
     "should",
     "must"
   ],
-  "storageLeads": [["store"], ["keep", "refrigerated"], ["เก็บ"]],
-  "cautionWording": { "en": "Use caution", "th": "ใช้ความระมัดระวัง" },
-  "cautionLeads": [
-    ["use", "caution"], ["exercise", "caution"], ["take", "caution"], ["use", "care"], ["take", "care"],
-    ["be", "careful"], ["be", "cautious"], ["caution"], ["ระวัง"], ["ระมัดระวัง"], ["ใช้ความระมัดระวัง"]
-  ],
-  "timingCommentHeads": [
-    "preferably", "ideally", "usually", "normally", "generally", "best", "better", "always", "only", "also", "mostly", "regularly",
-    "start", "starting", "begin", "beginning", "count", "counting", "นับ", "else", "then", "and", "or", "total", "course", "duration", "dose", "dosage", "frequency", "timing", "time", "schedule",
-    "ควร", "แนะนำ", "เริ่ม", "แล้ว", "และ", "หรือ", "รวม"
-  ],
   "freeTextDirectiveStarts": [
     "as",
     "avoid",
@@ -2237,27 +2198,6 @@
     }
   ],
   "administrationWindowInstructions": [
-    {
-      "parts": [
-        "between",
-        "meals"
-      ],
-      "text": "between meals",
-      "i18n": {
-        "th": "ระหว่างมื้ออาหาร"
-      }
-    },
-    {
-      "parts": [
-        "in",
-        "between",
-        "meals"
-      ],
-      "text": "between meals",
-      "i18n": {
-        "th": "ระหว่างมื้ออาหาร"
-      }
-    },
     {
       "parts": [
         "while",
@@ -3256,12 +3196,6 @@
     "starting",
     "in",
     "ใน"
-  ],
-  "treatmentDayLeads": [
-    "on"
-  ],
-  "treatmentDayFrequencyLeads": [
-    "daily", "od", "qd", "bid", "tid", "qid", "po", "orally"
   ],
   "treatmentPeriodBoundLeads": [
     "for",

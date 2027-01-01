@@ -1,11 +1,10 @@
 import { hasCompoundDoseUnitHead, quantityTokenAvailable } from "../quantity-lexicon";
 import lexicalClasses from "../lexical-classes.json";
-import { durationNominalAt, additionalOccurrenceAt, timingLexicalRule, timeOfDayRule, isScheduleLead, cadenceNominalEnd, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
+import { additionalOccurrenceAt, timingLexicalRule, timeOfDayRule, isScheduleLead, cadenceNominalEnd, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
   EVENT_TIMING_TOKENS,
-  DEFAULT_UNIT_BY_ROUTE,
   normalizeBodySiteKey,
   ROUTE_TEXT
 } from "../../maps";
@@ -40,7 +39,6 @@ import {
   COMPOUND_DOSE_UNITS,
   CONNECTORS,
   COORDINATED_NOUN_METHOD_VERBS,
-  COUNT_CONNECTOR_WORDS_DATA,
   SUPPLEMENTAL_DOSE_MODIFIERS, POST_QUANTITY_MODIFIERS,
   DOSE_COMPARATOR_PREFIXES,
   DOSE_COMPARATOR_SYMBOLS,
@@ -64,7 +62,6 @@ import {
   POSITIVE_DIRECTIVE_MARKERS,
   MEDICATION_OBJECT_FILLERS,
   SUPPLEMENTAL_DOSE_DETERMINERS,
-  DOSE_ORDINAL_MODIFIERS,
   PHASE_ADJUSTMENT_LEAD_SEQUENCES,
   PHASE_ADDITION_LEAD_SEQUENCES,
   MILLION_DOSE_MULTIPLIER_TOKENS,
@@ -360,28 +357,6 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         : verbRouteHint
           ? { code: verbRouteHint, text: ROUTE_TEXT[verbRouteHint] }
           : getRouteMeaning(token);
-    // An infusion medium introduced by IN is neither a nasal route nor the
-    // active medication dose. Keep its whole measured phrase with the method.
-    if (methodDefinition.administrationDurationIntroducers && methodDefinition.administrationDurationIntroducers.indexOf("in") >= 0) {
-      const prep = start + tokens.length + (following && MEDICATION_OBJECT_FILLERS.has(normalizeTokenLower(following)) ? 1 : 0);
-      if (context.tokens[prep]?.lower === "in") {
-        const medium = medicationAmountAt(context, prep + 1);
-        if (medium?.unit && /^(?:ml|l)$/iu.test(medium.unit)) {
-          let end = medium.end;
-          const material = context.tokens[end];
-          if (material && resolveMedicationInstructionConcept(material.original, context.options)?.role === "substance") end++;
-          const phrase = tokensAvailable(context, start, end - start);
-          if (phrase) return [lexicalSign({
-            type: "method-sign", rule: "hpsg.lex.method.inCarrier", tokens: phrase,
-            synsem: {
-              head: { method: { verb, headClass, coding: cloneMethodCoding(methodDefinition.administrationMethod) } },
-              valence: { patientInstruction: { text: context.state.input.slice(context.tokens[prep].sourceStart,
-                phrase[phrase.length - 1].sourceEnd) } }, cont: { clauseKind: "administration" }
-            }, score: 55
-          })];
-        }
-      }
-    }
     const sign = lexicalSign({
       type: "method-sign",
       rule: "hpsg.lex.method",
@@ -465,12 +440,6 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
   if (span !== 1) return false;
   const token = context.tokens[start];
   if (!token || !SITE_ANCHORS.has(normalizeTokenLower(token))) return false;
-  // A determiner needs a nominal complement: "in the other eye" is a
-  // preposition even when the nominal is not a coded site.
-  const complement = start + 1 < context.limit ? normalizeTokenLower(context.tokens[start + 1]) : "";
-  // A capitalized "IN" inside lowercase text remains the authored route code.
-  const codedRoute = token.original === "IN" && context.tokens[start + 1]?.original !== complement.toUpperCase();
-  if (!codedRoute && /^(?:the|your|a|an|other|unaffected)$/u.test(complement)) return true;
   // "in the right" governs a side; it is never the intranasal abbreviation.
   let side = start + 1;
   while (side < context.limit && SITE_FILLERS.has(normalizeTokenLower(context.tokens[side]))) side++;
@@ -717,14 +686,7 @@ export function fillerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const next = context.tokens[start + 1];
     const externalProductModifier = PRODUCT_EXTERNAL_MODIFIERS.has(lower) && next &&
       Boolean(productRouteHint(normalizeTokenLower(next)));
-    // A restrictor that closes a complete direction ("at night only", "for 5
-    // days only"), or opens its duration, adds no other fact to it.
-    const nextLower = next && normalizeTokenLower(next);
-    const closingRestrictor = lower === "only" && start > 0 && (!nextLower || start + 1 >= context.limit ||
-      isPunctuation(nextLower) || Boolean(durationNominalAt(context.tokens, start + 1, context.limit)));
-    // "your medication" names no more than "the medication".
-    const possessed = lower === "your" && nextLower !== undefined && MEDICATION_OBJECT_FILLERS.has(nextLower);
-    if (!MEDICATION_OBJECT_FILLERS.has(lower) && !externalProductModifier && !closingRestrictor && !possessed) {
+    if (!MEDICATION_OBJECT_FILLERS.has(lower) && !externalProductModifier) {
       return [];
     }
     return [
@@ -1006,9 +968,8 @@ function quantityHasSupplementalPrefix(tokens: readonly Token[], start: number):
   return Boolean(modifier && SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(modifier)));
 }
 
-/** "An extra tablet", "another puff" or "a second dose": one counted unit.
- * The ordinal says which one it is; it is never a fraction or a duration. */
-export function impliedSingleDoseAt(
+/** A supplemental article immediately followed by a discrete unit denotes one. */
+function impliedSingleDoseAt(
   tokens: readonly Token[], start: number, options: ParseOptions | undefined, limit: number
 ): { unit: string; end: number } | undefined {
   const first = tokens[start];
@@ -1017,8 +978,7 @@ export function impliedSingleDoseAt(
   const modifier = tokens[start + 1] && normalizeTokenLower(tokens[start + 1]);
   const unitStart = SUPPLEMENTAL_DOSE_DETERMINERS.has(lead) ? start + 1
     : DOSE_FRACTION_ARTICLES.has(lead) && modifier &&
-      (SUPPLEMENTAL_DOSE_MODIFIERS.has(modifier) || DOSE_ORDINAL_MODIFIERS.has(modifier)) ? start + 2 : undefined;
-  // "A third OF a tablet" is a fraction: only a unit right after the modifier is counted.
+      SUPPLEMENTAL_DOSE_MODIFIERS.has(modifier) ? start + 2 : undefined;
   if (unitStart === undefined || unitStart >= limit || tokens[unitStart].kind === LexKind.Number ||
       DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(tokens[unitStart]))) return undefined;
   const unit = directDoseUnitAfter({ tokens, options, limit }, unitStart);
@@ -1177,9 +1137,7 @@ function explicitScalarDoseLexicalEnd(
     cursor = doseUnitIndexAfter({ tokens, options, limit }, cursor) ?? cursor;
   const strengthEnd = attributiveStrengthAfter({ tokens, options, limit }, cursor);
   if (strengthEnd < limit && tokens[strengthEnd].productStrength === "attributive") cursor = strengthEnd + 1;
-  // "... and two at night": a spelled count at an event is a dose head, like a digit.
-  return directDoseUnitAfter({ tokens, options, limit }, cursor)?.end ??
-    (numerator && token.kind !== LexKind.Number && countsAtEvent({ tokens: tokens as Token[], limit }, start) ? start + 1 : undefined);
+  return directDoseUnitAfter({ tokens, options, limit }, cursor)?.end;
 }
 
 /**
@@ -1364,21 +1322,6 @@ function comparativeDoseAt(
   });
 }
 
-/** "Days 1, 8 and 15" or "days 2-5" number the treatment days. A count before
- * the word ("3 days") makes it a length instead, and a written unit a dose. */
-function isTreatmentDayNumber(context: HpsgClauseContext, start: number): boolean {
-  const numeric = (token: Token | undefined) =>
-    token?.kind === LexKind.Number || token?.kind === LexKind.NumberRange;
-  if (!numeric(context.tokens[start])) return false;
-  if (context.tokens[start - 1]?.original === "ที่" &&
-      /^(?:วัน|ครั้ง)$/u.test(context.tokens[start - 2]?.original ?? "")) return true;
-  let cursor = start - 1;
-  while (numeric(context.tokens[cursor]) || /^(?:,|and|&|to|-)$/u.test(context.tokens[cursor]?.lower ?? "")) cursor--;
-  if (!/^days?$/u.test(context.tokens[cursor]?.lower ?? "") || numeric(context.tokens[cursor - 1])) return false;
-  const next = context.tokens[start + 1];
-  return !next || !normalizeUnit(normalizeTokenLower(next), context.options);
-}
-
 export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.dose", (context, start) => {
     const tokens = tokensAvailable(context, start, 1);
@@ -1388,6 +1331,9 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
         context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return [];
+    // The ordinal before a clock isn't a quantity of medication.
+    if (context.tokens[start - 1]?.original === "ที่" &&
+        /^(?:วัน|ครั้ง)$/u.test(context.tokens[start - 2]?.original ?? "")) return [];
     // An explicit total governs the whole following quantity, including ranges.
     if (token.lower === "total" && context.tokens[start + 1]?.lower === "of" ||
         token.original === "รวม" && context.tokens[start + 1]?.original === "ครั้งละ") {
@@ -1409,7 +1355,6 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (supplementalDose) return additionalOccurrenceAt(context, start) !== undefined ? [] : [supplementalDose];
     if (quantityHasSupplementalPrefix(context.tokens, start)) return [];
     const lower = normalizeTokenLower(token);
-    if (isTreatmentDayNumber(context, start)) return [];
     if (isClockDoseContext(context, start, lower)) {
       return [];
     }
@@ -1425,7 +1370,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     // Avoid even constructing a comparator lexical candidate unless the
     // first token can license one. Ordinary numeric dose signs stay cheap.
-    if (DOSE_COMPARATOR_PREFIXES.has(lower) || lower === "max" || lower === "maximum" ||
+    if (DOSE_COMPARATOR_PREFIXES.has(lower) ||
         DOSE_COMPARATOR_SYMBOLS[lower] || /^[~≈<>≥≤]/u.test(lower)) {
       const comparativeDose = comparativeDoseAt(context, start, lower);
       if (comparativeDose) return [comparativeDose];
@@ -1469,7 +1414,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: 11
       })];
     }
-    // "May take a second tablet" and "do not take another dose" keep that noun
+    // "May take another tablet" and "do not take another dose" keep that noun
     // in their own instruction; neither one directs an administration here.
     const implied = getProceduralFrames(context).some(frame =>
       (frame.modality !== undefined || frame.polarity === AdvicePolarity.Negate) &&
@@ -1697,11 +1642,6 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (numerator !== undefined && token.kind !== LexKind.Number) {
       const unit = unitAfter(context, start + 1);
-      if (!unit && countsAtEvent(context, start)) return [lexicalSign({
-        type: "dose-sign", rule: "hpsg.lex.dose.cardinalAtEvent",
-        tokens: [token], synsem: { head: { dose: { value: numerator } },
-          valence: {}, cont: { clauseKind: "administration" } }, score: 4
-      })];
       if (!unit) {
         const modifier = context.tokens[start + 1];
         const modifierLower = modifier && !context.state.consumed.has(modifier.index)
@@ -1716,9 +1656,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           for (let length = 1; length <= 4 && start + 2 + length <= context.limit; length++) {
             const siteTokens = tokensAvailable(context, start + 2, length);
             if (!siteTokens) break;
-            // "The other eye" names a registered site relative to the last one.
-            const named = joinTokenText(siteTokens).replace(/^(?:the\s+)?(?:other|unaffected)\s+/iu, "");
-            const site = resolveBodySiteLexeme(named, context.options?.siteCodeMap, {
+            const site = resolveBodySiteLexeme(joinTokenText(siteTokens), context.options?.siteCodeMap, {
               bodySiteContext: context.options?.context?.bodySiteContext
             });
             if (!site?.coding && !site?.definition) continue;
@@ -1853,18 +1791,6 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       })
     ];
   });
-}
-
-/** "Two at night": a cardinal before a daily event counts the dose, with the
- * unit carried from the clause it abbreviates. No unit is invented. */
-function countsAtEvent(context: Parameters<typeof quantityTokenAvailable>[0], start: number): boolean {
-  let cursor = start + 1;
-  const word = () => quantityTokenAvailable(context, cursor)
-    ? normalizeTokenLower(context.tokens[cursor]) : "";
-  if (!/^(?:at|in)$/u.test(word())) return false;
-  cursor++;
-  if (word() === "the") cursor++;
-  return EVENT_TIMING_TOKENS[word()] !== undefined || /^(?:night|noon|morning|evening|bedtime|afternoon)$/u.test(word());
 }
 
 /** Only a complete clock list can carry its governor across a connector.

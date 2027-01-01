@@ -209,10 +209,7 @@ const hasContinuationDoseUnit = (f: BoundaryFacts): boolean =>
   // "1 tab qam and 2 qhs": a conjoined bare amount with its own time or
   // anatomy elides the same unit.
   f.site.kind === 'coordination' && f.connectorKind === 'conjunction' && !f.right.method &&
-    f.right.clause.dose?.value !== undefined &&
-    // "2 in the morning and 1 at night": two bare counts, each at its own event.
-    Boolean(f.left.clause.dose?.unit || f.left.clause.dose?.value !== undefined &&
-      f.left.clause.schedule?.when?.length && f.right.clause.schedule?.when?.length) &&
+    f.right.clause.dose?.value !== undefined && Boolean(f.left.clause.dose?.unit) &&
     (!f.right.clause.dose.unit || f.right.clause.dose.unit === f.left.clause.dose!.unit) &&
     // Calendar days and clock-range members are not amounts.
     !f.rightOpensClock && f.rightOpensNumber &&
@@ -695,7 +692,8 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('connector.sequence', f => f.site.kind === 'sequence'),
     constraint('left.open-ended-timed-dose', f => {
       const schedule = f.left.clause.schedule;
-      return f.left.hasDose && f.left.hasSchedule && !f.left.prn && !!schedule &&
+      return f.left.hasDose && f.left.hasTargets && hasSameDayAnchor(f.left.clause) &&
+        f.left.clause.dose?.unit === f.right.clause.dose?.unit && !f.left.prn && !!schedule &&
         schedule.duration === undefined && schedule.count === undefined && schedule.countMax === undefined &&
         schedule.boundsEnd === undefined;
     }),
@@ -725,8 +723,7 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('left.complete', f => f.left.complete),
     constraint('right.complete', f => f.right.complete),
     constraint('left.explicit-quantity', f => f.left.hasDose || Boolean(f.left.clause.clinicalQuantity)),
-    constraint('right.phase-quantity', f => Boolean(f.right.clause.clinicalQuantity ||
-      f.left.clause.schedule?.duration && f.right.hasDose && f.right.clause.dose?.unit && !f.right.hasSchedule)),
+    constraint('right.dimensionalQuantity', f => Boolean(f.right.clause.clinicalQuantity)),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
   ] },
   { id: 'regimen.window-interval-origin', priority: 786, relation: 'coordination',

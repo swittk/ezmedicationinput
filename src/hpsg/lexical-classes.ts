@@ -379,9 +379,8 @@ export const COUNT_CONNECTOR_WORDS_DATA = setOf(source.countConnectorWords);
 export const SUPPLEMENTAL_DOSE_MODIFIERS = new Set(
   source.supplementalDoseModifiers.filter(word => COUNT_CONNECTOR_WORDS_DATA.has(word))
 );
-/** "Another tablet" and "a second tablet" each name exactly one unit. */
+/** A determiner such as "another" supplies a single count before a discrete unit. */
 export const SUPPLEMENTAL_DOSE_DETERMINERS = setOf(source.supplementalDoseDeterminers);
-export const DOSE_ORDINAL_MODIFIERS = setOf(source.doseOrdinalModifiers);
 // MORE follows a count. Before a number it can introduce a comparison
 // such as "more than 30 minutes", which has its own typed boundary.
 export const POST_QUANTITY_MODIFIERS = new Set([...SUPPLEMENTAL_DOSE_MODIFIERS, ...source.postQuantityOnlyModifiers]);
@@ -407,10 +406,6 @@ export const FREQUENCY_SIMPLE_WORDS_DATA = numberRecord(source.frequencySimpleWo
 export const FREQUENCY_NUMBER_WORDS_DATA = numberRecord(source.frequencyNumberWords);
 /** Coded course-end events remain advisory until an actual bound is known. */
 export const OPEN_ENDED_COURSE_END_CONDITIONS = source.openEndedCourseEndConditions;
-/** How a symptom can change to end a course, with one label per language. */
-export const OPEN_ENDED_COURSE_STATE_CHANGES = new Map<string, { en: string; th: string }>();
-for (const change of source.openEndedCourseStateChanges)
-  for (const predicate of change.predicates) OPEN_ENDED_COURSE_STATE_CHANGES.set(predicate, change.label);
 export const OPEN_ENDED_COURSE_END_LEADS = setOf(source.openEndedCourseEndLeads);
 /** Nominal quantifiers and event membership for typed medication-dose references. */
 export const DOSE_TARGET_NOMINAL_MODIFIERS = setOf(source.doseTargetNominalModifiers);
@@ -593,11 +588,6 @@ export function eventTimingExpressionAt(tokens: readonly LexToken[], start: numb
     const token = tokens[start + offset];
     if (!token || consumed?.has(token.index)) break;
     parts.push(normalizeTokenLower(token));
-  }
-  const governor = tokens[start - 1];
-  if (EVENT_DISTRIBUTIVE_DETERMINERS.has(parts[0]) && governor && MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(governor))) {
-    const event = resolveEventTimingExpression(parts, 1);
-    return event && { timing: event.timing, length: event.length + 1 };
   }
   return resolveEventTimingExpression(parts);
 }
@@ -816,8 +806,6 @@ export const NEXT_DAY_PREPOSITIONS = setOf(source.nextDayPrepositions);
 export const NEXT_DAY_START_LEADS = setOf(source.nextDayStartLeads);
 /** Typed derivation identity shared by lexical timing and phase composition. */
 export const NEXT_DAY_SCHEDULE_RULE = "hpsg.lex.schedule.nextDay";
-/** One named day of treatment: "on day 1", "on the first day". */
-export const TREATMENT_DAY_RULE = "hpsg.lex.schedule.treatmentDay";
 export const NEXT_DAY_ONSET_RULE = "hpsg.lex.schedule.nextDay.onset";
 export const PAIRED_REPEATED_DURATION_RULE = "hpsg.lex.schedule.duration.pairedRepeated";
 export function isNextDayScheduleRule(rule: string): boolean {
@@ -872,13 +860,6 @@ export const INSTRUCTION_DURATION_APPROXIMATION_LEADS = setOf(
 export const INSTRUCTION_QUANTITY_UNIT_LABELS = instructionQuantityUnitLabelMap(
   source.instructionQuantityUnitLabels as Record<string, InstructionQuantityUnitLabel>
 );
-/** "Use caution when driving": a warning to the patient, never a use of the medicine. */
-export const CAUTION_LEADS: readonly (readonly string[])[] = source.cautionLeads;
-/** "Store in the refrigerator" says where the medicine is kept, not where it is used. */
-export const STORAGE_LEADS: readonly (readonly string[])[] = source.storageLeads;
-export const CAUTION_WORDING: Readonly<Record<string, string>> = source.cautionWording;
-/** Words that open a remark about the dosing itself: "Preferably at bedtime". */
-export const TIMING_COMMENT_HEADS = setOf(source.timingCommentHeads);
 export const FREE_TEXT_DIRECTIVE_STARTS = new Set([
   ...source.freeTextDirectiveStarts,
   ...getAdviceRelationCanonicalSetByGrammarFeature("freeTextDirectiveStart")
@@ -1188,16 +1169,6 @@ export function doseComparatorPrefixAt(
       prefixLength = candidate.words.length;
     }
   }
-  // "Maximum 2 tablets every 4-6 hours" caps each dose: a variable interval
-  // leaves no single period, so this is "at most" rather than a period maximum.
-  if (!comparator && (lower === "max" || lower === "maximum")) {
-    const value = start + (tokens[start + 1]?.lower === "of" ? 2 : 1);
-    if (value + 3 < limit && tokens[value].kind === LexKind.Number &&
-        tokens[value + 2].lower === "every" && tokens[value + 3].kind === LexKind.NumberRange) {
-      comparator = "<=";
-      prefixLength = value - start;
-    }
-  }
   if (!comparator) return undefined;
   let numericIndex = start + prefixLength;
   // A dotted approximation is one lexical qualifier (e.g. "approx. 5 mg").
@@ -1223,7 +1194,7 @@ export function doseComparatorNumberAt(
   tokens: readonly LexToken[], start: number, limit: number, lower: string, allowMillion = true
 ): { comparator: "<" | "<=" | ">" | ">=" | "~";
   value: number; numericIndex: number; rawUnit?: string } | undefined {
-  if (!DOSE_COMPARATOR_PREFIXES.has(lower) && lower !== "max" && lower !== "maximum" &&
+  if (!DOSE_COMPARATOR_PREFIXES.has(lower) &&
       !DOSE_COMPARATOR_SYMBOLS[lower] && !/^[~≈<>≥≤]/u.test(lower)) return undefined;
   const glued = lower.match(/^(~|≈|>=|≥|<=|≤|>|<)((?:\d+\/\d+|\d+(?:\.\d+)?|\.\d+))([a-zμµ]+(?:\/(?:\d*\.\d+[a-z]*|[a-z0-9]+))*)?$/u);
   if (glued) {

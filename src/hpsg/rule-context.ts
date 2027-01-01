@@ -381,16 +381,6 @@ export function activityConceptAt(
  * Shared with opaque-source admission so a declared event does not lose its owner. */
 export function activityEventNominalAt(context: QuantityLexicalContext, start: number) {
   if (quantityTokenAvailable(context, start) && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start]))) start++;
-  // "after a bowel movement": an indefinite article belongs to a registered event only.
-  else if (quantityTokenAvailable(context, start) && /^an?$/u.test(normalizeTokenLower(context.tokens[start])) &&
-      activityConceptAt(context, start + 1)) start++;
-  // "after each bowel movement" names every occurrence of a registered event.
-  // "Each subsequent" one is every one still to come.
-  const determined = quantityTokenAvailable(context, start) && /^(?:each|every)$/u.test(normalizeTokenLower(context.tokens[start]))
-    ? start + (quantityTokenAvailable(context, start + 1) &&
-      /^(?:subsequent|additional|further)$/u.test(context.tokens[start + 1].original.toLowerCase()) ? 2 : 1) : start;
-  const distributed = determined > start && activityConceptAt(context, determined) !== undefined;
-  if (distributed) start = determined;
   let activity = activityConceptAt(context, start);
   let nounStart = start, hasEventPhase = false;
   // A complete registered activity keeps lexical precedence. Otherwise a
@@ -419,11 +409,7 @@ export function activityEventNominalAt(context: QuantityLexicalContext, start: n
   }
   // A prefixed phase names a timing anchor. A following verb instead
   // closes a clause whose complete wording belongs to the instruction.
-  const repeated = activity && !hasEventPhase && quantityTokenAvailable(context, end) &&
-    context.tokens[end].original === "ทุกครั้ง";
-  if (repeated) end++;
-  return { start, activity, hasEventPhase, phaseNominal: nounStart > start && end === nounEnd, end,
-    everyOccurrence: distributed || repeated };
+  return { start, activity, hasEventPhase, phaseNominal: nounStart > start && end === nounEnd, end };
 }
 
 
@@ -634,20 +620,6 @@ export function maximumDosePeriodAt(
 
 }
 
-/** The unit of "one per dose" when every amount already written says so. */
-function singleUnitDoseBefore(context: QuantityLexicalContext, end: number): string | undefined {
-  let unit: string | undefined;
-  for (let index = 0; index + 1 < end; index++) {
-    const token = context.tokens[index];
-    if (token.kind !== LexKind.Number && token.kind !== LexKind.NumberRange) continue;
-    const written = normalizeUnit(normalizeTokenLower(context.tokens[index + 1]), context.options);
-    if (!written || mapIntervalUnit(normalizeTokenLower(context.tokens[index + 1]))) continue;
-    if (token.value !== 1 || unit && unit !== written) return undefined;
-    unit = written;
-  }
-  return unit;
-}
-
 /** Shared lexical constituent: a dose limit owns both its amount and period. */
 export function maximumDosePerPeriodAt(
   context: QuantityLexicalContext, start: number, maximumHead = maximumCountLeadAt(context, start)
@@ -684,18 +656,6 @@ export function maximumDosePerPeriodAt(
   const amount = attached?.value ?? number?.value;
   const unitIndex = attached ? cursor : number ? doseUnitIndexAfter(context, number.numericIndex + 1) : undefined;
   const unitToken = unitIndex === undefined ? undefined : context.tokens[unitIndex];
-  // "1 tab q4h, max 4/day": with one unit per dose, four doses and four units
-  // are the same ceiling. Larger or variable doses leave the count as written.
-  // "MDD" (maximum daily dose) names its own window.
-  const daily = matched.some(token => token.lower === "mdd")
-    ? { tokens: [] as Token[], period: 1, periodUnit: FhirPeriodUnit.Day } : undefined;
-  if (number && number.value > 0 && (daily || maximumDosePeriodAt(context, number.numericIndex + 1))) {
-    const carried = singleUnitDoseBefore(context, headStart);
-    const window = carried ? maximumDosePeriodAt(context, number.numericIndex + 1) ?? daily : undefined;
-    const counted = window && maximumTokensAvailable(context, cursor, number.numericIndex + 1 - cursor);
-    if (carried && window && counted) return { tokens: [...matched, ...counted, ...window.tokens],
-      amount: number.value, unit: carried, period: window, headStart, comparative, rateDenominator: false };
-  }
   if (amount === undefined || !Number.isFinite(amount) || amount <= 0 ||
       unitIndex === undefined || !unitToken) return undefined;
   const unitSurface = attached?.rawUnit ?? normalizeTokenLower(unitToken);
@@ -718,19 +678,7 @@ export function maximumDosePerPeriodAt(
   matched.push(...quantityTokens);
   cursor = unitEnd;
 
-  // "Max 4 tabs every day": after an overt maximum head, "every" names the
-  // window. A comparative ("no more than ... every day") keeps its cadence.
-  const distributed = !comparative && /^(?:every|each)$/u.test(context.tokens[cursor]?.lower ?? "") &&
-    maximumTokensAvailable(context, cursor, 2);
-  const distributedUnit = distributed ? mapIntervalUnit(normalizeTokenLower(distributed[1])) : undefined;
-  const window = distributed && !distributedUnit ? clinicalDurationAt(context, cursor + 1) : undefined;
-  const period: MaximumDosePeriod | undefined = periodFirst ?? compact?.period ?? maximumDosePeriodAt(context, cursor) ??
-    (matched.some(token => token.lower === "mdd")
-      ? { tokens: [], period: 1, periodUnit: FhirPeriodUnit.Day } : undefined) ??
-    (distributed && distributedUnit ? { tokens: distributed, period: 1, periodUnit: distributedUnit } :
-      window && window.value > 0 && !window.comparator && !DAYPART_INTERVAL_TOKENS.has(window.unitSurface!)
-        ? { tokens: context.tokens.slice(cursor, window.end), period: window.value, periodUnit: window.unit,
-          numericWindow: true } : undefined);
+  const period: MaximumDosePeriod | undefined = periodFirst ?? compact?.period ?? maximumDosePeriodAt(context, cursor);
   if (!period) return undefined;
   // A comparative quantity followed by a bare cadence is an administered dose
   // ("at most 2 tablets daily"). A preceding medication amount makes that

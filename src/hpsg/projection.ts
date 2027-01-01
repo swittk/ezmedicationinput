@@ -707,7 +707,8 @@ export function projectHpsgSignToState(
     if (token.lower === "each")
       return token.sourceStart >= site.range.start && token.sourceEnd <= site.range.end ||
         next?.lower === "to" && tokens[index + 2]?.sourceStart === site.range.start;
-    if (token.lower !== "per" || !next || !site.coding?.code || sign.tokens.indexOf(token) < 0) return false;
+    if (token.lower !== "per" || !next || !site.coding?.code || token.sourceStart >= site.range.start ||
+        sign.tokens.indexOf(token) < 0) return false;
     const anatomy = resolveBodySiteLexeme(next.original)?.definition;
     return registeredBilateralBodySiteDefinition(anatomy?.coding)?.coding?.code === site.coding.code;
   })) amount.allocation = "per-target";

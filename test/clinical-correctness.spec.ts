@@ -12042,28 +12042,6 @@ describe("quantity and condition ownership in patient directions", () => {
     expect(formatSig(order.fhirNext, "long", { locale: "th" })).toContain("1 เม็ด");
   });
 
-  it("keeps a following quantity without adding an unstated frequency", () => {
-    const order = parseBatch("Take 1 tablet daily for 7 days, then 2 tablets");
-    expect(order.fhir.map(row => row.doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 2]);
-    expect(order.fhir[1].timing?.repeat?.frequency).toBeUndefined();
-    expect(formatSig(order.fhirNext, "long", { locale: "th" })).toContain("จากนั้นรับประทานครั้งละ 2 เม็ด");
-  });
-
-  it("separates active amount from IV vehicle and infusion time", () => {
-    const order = parseBatch("20 mg IV in 500 mL saline over 4 h");
-    const amount = order.fhir[0].doseAndRate?.[0];
-    expect(amount?.doseQuantity).toMatchObject({ value: 20, unit: "mg" });
-    expect(amount?.rateRatio?.numerator).toMatchObject({ value: 500, unit: "mL" });
-    expect(amount?.rateRatio?.denominator?.value).toBe(4);
-    expect(formatSig(order.fhirNext, "long", { locale: "en" })).toContain("intravenously");
-  });
-
-  it("keeps the weight denominator of a bolus", () => {
-    const order = parseBatch("5 mcg/kg per bolus IV");
-    expect(order.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 5, code: "ug/kg" });
-    expect(order.fhir[0].doseAndRate?.[0].rateQuantity).toBeUndefined();
-  });
-
   it.each([["SBP < 100", "SBP < 100"], ["diarrhea", "ท้องเสีย"]])("holds for %s only", (guard, th) => {
     const order = parseBatch("Take 1 tablet daily. Hold for " + guard);
     for (const dosage of [order.fhir, order.fhirNext]) {

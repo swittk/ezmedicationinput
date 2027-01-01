@@ -1747,8 +1747,8 @@ function formatEventOffsetQuantityThai(minutes: number, maximum?: number): strin
 function formatActivityTimingThai(activities: NonNullable<CanonicalScheduleExpr["activityTiming"]>, wordingLocale: string): string[] {
   const result: string[] = [];
   for (const timing of activities) {
-    const activity = localizedInstructionConceptText(timing.activity, wordingLocale) + (timing.everyOccurrence ? "ทุกครั้ง" : "");
-    const relation = (timing.additional ? "และ" : "") + (timing.relation === "before" ? "ก่อน" : "หลัง");
+    const activity = localizedInstructionConceptText(timing.activity, wordingLocale);
+    const relation = timing.relation === "before" ? "ก่อน" : "หลัง";
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
       result.push(thaiText`${relation}${activity} ${formatEventOffsetQuantityThai(timing.offsetMin, timing.offsetMax)}`);
       continue;

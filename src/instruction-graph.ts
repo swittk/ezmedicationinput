@@ -86,7 +86,8 @@ import {
   medicationInstructionActionCodings,
   normalizeActionSurface,
   resolveMedicationInstructionAction,
-  resolveMedicationInstructionActionForMethod
+  resolveMedicationInstructionActionForMethod,
+  stockAliasLabels,
 } from "./instruction-action-terminology";
 import {
   AdviceArgument,
@@ -296,46 +297,6 @@ function codedAdviceOwningManner(
 function statesCaution(frame: AdviceFrame): boolean {
   return frame.force === AdviceForce.Caution || frame.args[0]?.role === AdviceArgumentRole.Object &&
     frame.args[0].text.trim().toLowerCase() === "caution";
-}
-
-// Constructor form preserves the Unicode pattern within the ES2015 syntax target.
-const MEDICINE_NAME = new RegExp("^\\p{L}[\\p{L}\\p{M}\\d-]*(?:\\s+[\\p{L}\\p{M}\\d-]+){0,3}$", "u");
-const NOT_NAMED = new Set(["it", "them", "this", "that", "one", "or", "each", "every", "once", "twice", "times", "if", "when", "then", "not", "no",
-  "only", "before", "after", "with", "without", "until", "for", "at", "in", "on", "early", "late", "alone", "whole", "regularly", "caution", "care"]);
-
-/** "Take metformin daily", "1 tablet of metformin": the unread words are what is
- * given. They stay the dose verb's object, as written, instead of trailing as a
- * remark of their own. */
-function keepUnreadObject(frame: AdviceFrame, clause: CanonicalSigClause, options?: ParseOptions): boolean {
-  const object = frame.args[0];
-  if (frame.polarity === AdvicePolarity.Negate || !clause.method || object?.role !== AdviceArgumentRole.Object ||
-      object.relation || object.conceptId || object.coding?.code || object.quantity ||
-      !definitionCanRepresentPrimaryAdministration(frameActionDefinition(frame, options)) ||
-      !frameOverlapsPrimaryMethod(frame, clause)) return false;
-  const rest = frame.args.slice(1), amount = rest.find(arg => arg.role === AdviceArgumentRole.Amount);
-  if (Boolean(clause.dose) !== Boolean(amount) || rest.some(arg => arg !== amount &&
-      arg.role !== AdviceArgumentRole.Time && arg.role !== AdviceArgumentRole.Duration)) return false;
-  // After an amount only "of" marks a name; a bare word there stays separate advice.
-  // "Take metformin 500 mg" puts the name first instead.
-  const tail = amount && object.text.length > amount.text.length &&
-    object.text.slice(-amount.text.length - 1).toLowerCase() === " " + amount.text.toLowerCase();
-  const lead = !amount || tail ? 0 : object.text.toLowerCase().indexOf(amount.text.toLowerCase() + " of ") === 0 ? amount.text.length : -1;
-  const text = lead < 0 ? "" : object.text.slice(lead, tail ? -amount!.text.length : undefined).trim().replace(/^\s*(?:of\s+)?(?:(?:your|the)\s+)?/iu, "");
-  if (!MEDICINE_NAME.test(text) || /^(?:ขนาด|ตาม)/u.test(text) || text.split(/\s+/u).some(word => NOT_NAMED.has(word.toLowerCase()))) return false;
-  const at = text ? frame.sourceText.toLowerCase().indexOf(text.toLowerCase()) : -1;
-  if (at <= 0) return false;
-  const start = frame.span.start + at;
-  const advice = clause.additionalInstructions?.find(item => !item.coding?.code && !item.frames?.length &&
-    item.text?.trim().toLowerCase() === text.toLowerCase());
-  if (!advice && !clause.leftovers.some(unread => unread.start <= start && start < unread.end)) return false;
-  if (advice) clause.additionalInstructions = clause.additionalInstructions!.filter(item => item !== advice);
-  const named = { ...object, text, normalized: text };
-  // The schedule already states these times; only the name is new.
-  const timed = rest.filter(arg => arg !== amount), covered = timed.length &&
-    primaryActionCoveredByCanonicalClause({ ...frame, args: timed }, [frame], clause, frame, frame);
-  frame.args = [...(amount ? [amount] : []), named, ...(covered ? [] : timed)];
-  if (covered) delete frame.relation;
-  return true;
 }
 
 function frameIsPrimaryAdministrationWithExtraMeaning(
@@ -1837,7 +1798,6 @@ export function buildInstructionGraph(
       pushOpaqueSpan(opaqueSpans, span);
     }
   }
-  let namedFrames: Set<number> | undefined;
   for (const frame of fullInputFrames) {
     // A provisional head inside the nominal can extend beyond it by
     // borrowing a following weekday or accompaniment.
@@ -1845,10 +1805,8 @@ export function buildInstructionGraph(
     if (semanticOwnershipRanges?.some((range) =>
       range.start <= frame.span.start && frame.span.end <= range.end
     )) continue;
-    const named = keepUnreadObject(frame, clause, options);
-    if (named) (namedFrames ??= new Set()).add(frame.span.start);
     if (
-      named || frameIsProcedural(frame, options) ||
+      frameIsProcedural(frame, options) ||
       frameIsSecondaryAdministration(frame, clause, options, primaryAdministrationSpan) ||
       frameIsPrimaryAdministrationWithExtraMeaning(frame, clause, options) ||
       ownsTemporalEdge(frame)
@@ -1907,7 +1865,7 @@ export function buildInstructionGraph(
       primaryActionCoveredByCanonicalClause(actions[index], actions, clause)
     );
     if (
-      !ownsTemporalEdge(actions[index]) && !namedFrames?.has(actions[index].span.start) && (
+      !ownsTemporalEdge(actions[index]) && (
         redundantCanonicalAdministration ||
         actionContainedInCanonicalSite(actions[index], clause) ||
         // A procedural step remains part of a multi-action workflow even
@@ -2615,14 +2573,16 @@ function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
 function authoredAliasLabel(
   frame: AdviceFrame, locale: string, definition: ActionDefinition | undefined
 ): string | undefined {
-  if (!definition?.aliasI18n || frame.polarity === AdvicePolarity.Negate) return undefined;
+  if (!definition || frame.polarity === AdvicePolarity.Negate) return undefined;
+  const labels = stockAliasLabels(definition);
+  if (!labels) return undefined;
   const source = frame.sourceText.trim().toLowerCase();
   // The longest authored alias is the head. Thai writes its complement without a space.
   let head = "";
   for (const alias of definition.aliases ?? [])
     if (alias.length > head.length && source.indexOf(alias) === 0 &&
         (source.length === alias.length || source[alias.length] === " " || /[\u0E00-\u0E7F]$/u.test(alias))) head = alias;
-  return head && definition.aliasI18n[head] ? localizedValue(definition.aliasI18n[head], locale) : undefined;
+  return head && labels[head] ? localizedValue(labels[head], locale) : undefined;
 }
 
 function actionLabel(

@@ -4,7 +4,6 @@ import type { CanonicalSourceSpan } from "./types";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "./medication-condition";
 import { elapsedDurationInUnit, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
-import { codingSystemWithSnomedDefault } from "./snomed";
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -21,7 +20,7 @@ import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning
 import { normalizeUnit } from "./unit-lexicon";
 import { measuredClockShiftSeconds } from "./timing-summary";
 import { productRouteHint } from "./hpsg/rules/product-route";
-import { explicitDoseLexicalEnd, impliedSingleDoseAt, actionRouteEnd } from "./hpsg/rules/core-rules";
+import { explicitDoseLexicalEnd, actionRouteEnd } from "./hpsg/rules/core-rules";
 import { type QuantityLexicalContext, quantityTokenAvailable, hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import {
   additionalOccurrenceAt, markedOccurrenceAt, cadenceNominalEnd, courseStartNominalAt,
@@ -557,8 +556,6 @@ function internalArgument(
   selectedRole?: AdviceArgumentRole
 ): AdviceArgument | undefined {
   const definition = resolveMedicationInstructionConcept(canonical, options, selectedRole);
-  // "May cause vomiting" names a finding. Only "after vomiting" makes it an event.
-  if (definition?.finding && selectedRole !== AdviceArgumentRole.Activity) return undefined;
   return definition && argumentFromConceptDefinition(definition, sourceText);
 }
 
@@ -1233,13 +1230,7 @@ export function coordinatedTypedArgumentFromParts(
     daughter?.role === first.role && Boolean(daughter.conceptId || daughter.coding?.code)
   )) return undefined;
   const i18n = composeLocalizedRecords(
-    daughters.map(daughter => {
-      if (daughter?.role !== AdviceArgumentRole.Site || daughter.i18n?.th) return daughter?.i18n;
-      // A list is translated whole. One member without its own label uses the body-site wording.
-      const label = getInstructionActionLocaleAdapter("th").bodySiteTranslation?.(daughter.text,
-        codingSystemWithSnomedDefault(daughter.coding) === SNOMED_SYSTEM ? daughter.coding?.code : undefined);
-      return label && /[\u0E00-\u0E7F]/u.test(label) ? { ...daughter.i18n, th: label } : daughter.i18n;
-    }),
+    daughters.map((daughter) => daughter?.i18n),
     (values, locale) => {
       let result = values[0];
       for (let index = 1; index < values.length; index += 1) {
@@ -1255,8 +1246,6 @@ export function coordinatedTypedArgumentFromParts(
     }
   );
   const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
-  // Each member resolved, so an English list reads best exactly as it was written.
-  if (first.role === AdviceArgumentRole.Site && i18n?.en && /^[a-z ,]+$/iu.test(text)) i18n.en = text.toLowerCase();
   const codedNominals = first.role === AdviceArgumentRole.Object &&
     daughters.every(daughter => daughter?.coding?.code && daughter.conceptId === daughter.coding.code) ||
     first.role === AdviceArgumentRole.Substance &&
@@ -1609,8 +1598,6 @@ function durationArgumentAt(
   // ranges before any legacy scalar fallback can claim their first endpoint.
   const measured = clinicalDurationAt({ tokens: parts, limit: endExclusive }, cursor, true,
     shortProcedure ? shortProcedureDurationUnit : undefined);
-  // "A second dose" numbers the dose; it does not last one second.
-  if (measured && impliedSingleDoseAt(parts, cursor, undefined, parts.length)) return undefined;
   if (measured) {
     const range = measured.range;
     const mixedUnits = range && range.low?.unit !== range.high?.unit;
@@ -2042,8 +2029,7 @@ function selectDeterminedAdviceObject(c: ActionArgumentParseContext, object: Adv
   const { parts, input, offset, options, actionIndex, argumentStart } = c;
   const actionHead = sourceFor(parts, actionIndex, argumentStart, input);
   let language = getInstructionActionLocaleAdapter(inferMedicationLocale(object.text));
-  let qualifier: ReturnType<NonNullable<typeof language.qualifiedObjectNominal>> =
-    language.countedObjectNominal?.(object.text) ?? language.qualifiedObjectNominal?.(object.text, actionHead);
+  let qualifier = language.qualifiedObjectNominal?.(object.text, actionHead);
   if (!qualifier && options?.locale) {
     const configured = getInstructionActionLocaleAdapter(options.locale);
     if (configured !== language) {
@@ -2315,16 +2301,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       span: rangeFor(parts, argumentStart, objectEnd, offset)
     };
   }
-  // "The second tablet" and "another dose" keep which one is meant in every locale.
-  const numbered = object && !object.conceptId &&
-    getInstructionActionLocaleAdapter(inferMedicationLocale(object.text)).countedObjectNominal?.(object.text);
-  if (object?.role === AdviceArgumentRole.Object && c.definition.semanticClass === "medical_advice")
+  if (c.definition.semanticClass === "medical_advice" && object?.role === AdviceArgumentRole.Object)
     object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd);
-  else if (object && numbered) {
-    // The noun stays this action's own words; only its label is localized.
-    const labels = selectDeterminedAdviceObject(c, { ...object }, argumentStart, objectEnd).i18n;
-    if (labels) object = { ...object, i18n: labels };
-  }
   if (!finalManner && object?.role === AdviceArgumentRole.Object && !object.conceptId &&
       c.definition.methodBoundMannerConcepts?.length) {
     const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
@@ -2913,36 +2891,6 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       role: AdviceArgumentRole.Time, relation: c.relation, quantity: duration.quantity,
       text: sourceFor(parts, durationIndex, segmentEnd, input), span: rangeFor(parts, durationIndex, segmentEnd, offset)
     }) };
-  }
-  // "Hold metformin 2 days before surgery" says when the hold begins. It is
-  // not a hold for two days.
-  if (c.definition.argumentParserConfig?.medicationConditionEffect && duration?.quantity && !duration.relation &&
-      duration.span && durationIndex !== undefined && !c.conditionalTail &&
-      (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
-      partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === relIndex &&
-      relIndex + 1 < segmentEnd && c.relationTargetEnd === segmentEnd) {
-    const event = eventTimingExpressionAt(parts, relIndex + 1);
-    const target: AdviceArgument | undefined = event
-      ? relIndex + 1 + event.length === segmentEnd ? {
-        role: AdviceArgumentRole.Time, text: sourceFor(parts, durationIndex, segmentEnd, input),
-        normalized: event.timing, span: rangeFor(parts, durationIndex, segmentEnd, offset)
-      } : undefined
-      : knownTemporalActivity(parts, relIndex + 1, segmentEnd, input, options) ??
-        argumentFromParts(parts, relIndex + 1, segmentEnd, input, AdviceArgumentRole.Activity, options);
-    if (event ? target : target?.role === AdviceArgumentRole.Activity) {
-      const object = durationIndex > argumentStart
-        ? argumentFromParts(parts, argumentStart, durationIndex, input, AdviceArgumentRole.Object, options) : undefined;
-      if (object) {
-        const words = parts.slice(argumentStart, durationIndex).map(key);
-        const slot: MedicationDoseSlotEventSelection = {};
-        if (medicationDoseSlotNominalEnd(words, options, true, slot) === words.length)
-          object.i18n = selectedDoseSlotObjectLabels(slot, object.text);
-      }
-      return { ownsFrameRelation: true, tailRelationIndex: -1, args: parsedArgs(object, {
-        ...target!, relation: c.relation, quantity: duration.quantity,
-        span: event ? target!.span : rangeFor(parts, relIndex + 1, segmentEnd, offset)
-      }) };
-    }
   }
   // A complete event followed by its ungoverned duration is one measured
   // target Time. An explicit For-duration and a quantity-first nominal retain
@@ -3792,11 +3740,6 @@ function selectedMeasuredNominal(
   return nominal;
 }
 
-const RELATED_EVENTS: ReadonlySet<EventTiming> = new Set([
-  EventTiming["Before Sleep"],
-  EventTiming["Before Meal"], EventTiming["Before Breakfast"], EventTiming["Before Lunch"], EventTiming["Before Dinner"],
-  EventTiming["After Meal"], EventTiming["After Breakfast"], EventTiming["After Lunch"], EventTiming["After Dinner"]
-]);
 const LOCATIVE_RELATION_CLASS = ["locative"] as const;
 const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, options, relIndex, relation } = c;
@@ -4232,17 +4175,9 @@ function buildActionFrame(
   }
   // Unit meaning can depend on the full typed action context (a measured
   // topical line and its destination), while its numeric head stays local.
-  let amount = definition.acceptsAmount
+  const amount = definition.acceptsAmount
     ? parseQuantityArgument(parts, argumentStart, semanticEnd, input, offset, options, amountEnd)
     : undefined;
-  // "Take another tablet" directs one tablet. A prohibition or permission
-  // keeps the noun, which says which tablet it is about.
-  if (!amount && definition.acceptsAmount && polarity !== AdvicePolarity.Negate && !prefixed?.modality) {
-    const implied = impliedSingleDoseAt(parts, argumentStart, options, amountEnd);
-    if (implied) amount = { role: AdviceArgumentRole.Amount,
-      text: sourceFor(parts, argumentStart, implied.end, input), normalized: implied.unit,
-      quantity: { value: 1, unit: implied.unit }, span: rangeFor(parts, argumentStart, implied.end, offset) };
-  }
 
   const argumentParser = ACTION_ARGUMENT_PARSERS[definition.argumentParser ?? "default"] ??
     DEFAULT_ACTION_ARGUMENT_PARSER;
@@ -5498,26 +5433,12 @@ function actionTailIsRegimenModifier(
   }
   if (definition?.argumentParser === "object-time") return false;
   if (!actionHasLocalRelationBefore(parts, actionStart, index)) return true;
-  // "Between meals", "between cheek and gum" name when or where. How often
-  // the medicine is taken stays with the medicine.
-  if (!negatedAction && (definitionCanRepresentPrimaryAdministration(definition) || definition?.definesDose) && !EVENT_TIMING_TOKENS[token] &&
-      !ACTION_COORDINATION_CONNECTORS.has(key(previous)) && !INSTRUCTION_NOMINAL_ARTICLES.has(key(previous)))
-    for (let cursor = index - 2; cursor > actionStart; cursor--) {
-      const relation = actionArgumentRelation(key(parts[cursor]));
-      if (relationHasSemanticClass(relation, "interval")) return true;
-      if (relation) break;
-    }
   // A completed typed WITH-material constituent cannot consume a following
   // regimen cadence. This is the same argument unifier used to build the
   // action; a mere preceding preposition without a typed complement does
   // not license this boundary.
   for (let cursor = index - 1; cursor > actionStart; cursor -= 1) {
     const relation = actionArgumentRelation(key(parts[cursor]));
-    // "hs", "ac" and "pc" state their own before or after. They cannot name
-    // what accompanies the action, so the material before them is complete.
-    if (!negatedAction && cursor + 1 < index && RELATED_EVENTS.has(EVENT_TIMING_TOKENS[token]) &&
-        relationHasGrammarFeature(relation, "accompanimentComplement") &&
-        !INSTRUCTION_NOMINAL_ARTICLES.has(key(previous))) return true;
     // A selected Time nominal owns its complete registered phrase, including
     // a head such as "each" that can independently start a regimen cadence.
     // Check the nearest relation before releasing an earlier material daughter.
@@ -6266,13 +6187,6 @@ function hasPositiveAmount(frame: AdviceFrame): boolean {
   return frame.polarity !== AdvicePolarity.Negate && hasMeasuredAmount(frame);
 }
 
-const CARE_STEP_CLASSES: ReadonlySet<string> = new Set(["replace", "cleanse"]);
-
-/** Changing a dressing or cleaning a wound: care beside the medicine, never a way to give it. */
-export function isCareStep(frame: AdviceFrame, definition: ActionDefinition | undefined): boolean {
-  return CARE_STEP_CLASSES.has(frame.predicate.semanticClass ?? "") && Boolean(definition) && !definition!.administrationMethod;
-}
-
 /** A separate observation, contact or repeat object owns its cadence. Bare repeat,
  * a medication amount and a recipient change retain the administration reading. */
 function attachProcedureCadence(
@@ -6289,13 +6203,8 @@ function attachProcedureCadence(
   const communication = frame.predicate.semanticClass === "communicate" || frame.predicate.semanticClass === "follow-up";
   if (frame.polarity !== AdvicePolarity.Negate && !communication) {
     const object = frame.args[0];
-    // Care of a wound or its dressing owns its own recurrence once the sentence
-    // closes there; "clean daily and apply ..." still times the medicine.
-    const care = CARE_STEP_CLASSES.has(frame.predicate.semanticClass ?? "");
-    if (object.relation || object.quantity || care && (object.conceptId === "patch" ||
-          !object.conceptId && frame.predicate.semanticClass !== "replace" ||
-          stop < parts.length && !/^[.;]$/u.test(parts[stop].original)) ||
-        !care && object.role !== AdviceArgumentRole.Activity && object.role !== AdviceArgumentRole.Object) return end;
+    if (object.relation || object.quantity ||
+        object.role !== AdviceArgumentRole.Activity && object.role !== AdviceArgumentRole.Object) return end;
     if (object.role === AdviceArgumentRole.Object) {
       if (isMedicationDosageFormConcept(object.conceptId) || !actionHasIndependentComplement(frame) ||
           medicationCourseTargetFromParts(parts, argumentStart, end, sourceText, baseOffset, options)) return end;
@@ -6880,7 +6789,6 @@ export function parseInstructionActionProgram(
               startingMatch.definition.argumentParser === "site") &&
               (coordinationConnectorKind(currentKey) === "conjunction" || currentKey === ",")) &&
             explicitDoseLexicalEnd(parts, index + 1, options) !== undefined &&
-            !(temporalLink && givenDoseEnd(parts, index + 1, options) !== undefined) &&
             (temporalLink ? !durationArgumentAt(parts, index + 1, parts.length, sourceText, 0) :
               index > argumentStart && codingFromSite(sourceText.slice(
                 parts[argumentStart].sourceStart, parts[index].sourceStart).trim(), options))) {
@@ -7120,7 +7028,7 @@ export function parseInstructionActionProgram(
             frame.predicate.semanticClass === "communicate" && !hasMeasuredAmount(frame) &&
             !definitionCanRepresentPrimaryAdministration(startingMatch?.definition) ||
             frame.args.length === 1 && (frame.predicate.semanticClass === "repeat" ||
-            isCareStep(frame, startingMatch?.definition) ||
+
             frame.predicate.semanticClass === "measure" || frame.predicate.semanticClass === "observe"))) {
         end = attachProcedureCadence(frame, parts, argumentStart, end, sourceText, baseOffset, options);
       }

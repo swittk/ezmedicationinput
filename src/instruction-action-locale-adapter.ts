@@ -363,7 +363,7 @@ export function localizedTemporalInstruction(
     return { text: suppliedText, placement: "independent" };
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
   const time = selectedWording ?? localizedValue(argument.i18n, locale);
-  const text = time && (concept.adverbial || isGovernedTemporalInstructionText(time, concept, locale) ? time
+  const text = time && (isGovernedTemporalInstructionText(time, concept, locale) ? time
     : getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale));
   return text ? { text, placement: "inline" } : undefined;
 }
@@ -2754,7 +2754,6 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       // A direct object can be retained by name without assuming it is medication.
       if (frame.predicate.semanticClass === "withhold-administration" && !argument.relation &&
           !argument.conceptId && frame.args.length === 1 && mealQualifiedObject(source)) return false;
-      if (source.toLowerCase() === "caution") return frame.args.length > 1;
       // So does the order that gives it: "รับประทาน metformin วันละครั้ง".
       if (frame.predicate.semanticClass === "administration" && !argument.relation &&
           /^(?!(?:it|them|this|that|one|as|care)\b)[A-Za-z][\w-]*(?:\s[\w-]+){0,3}$/iu.test(source)) return false;

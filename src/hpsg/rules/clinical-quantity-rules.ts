@@ -325,10 +325,8 @@ function activeDoseInCarrierOverTime(
   // carrier. Compact >=20mg owns its unit in the same source token.
   const productShift = possibleProduct && available(context, start + 2 + unitShift) &&
     MEDICATION_OBJECT_FILLERS.has(normalizeTokenLower(possibleProduct)) ? 1 : 0;
-  const bridge = start + 2 + unitShift + productShift;
-  const activeRoute = context.tokens[bridge + 1]?.lower === "in" ? intravenousRouteAt(context, bridge) : undefined;
-  const carrierStart = (activeRoute?.end ?? bridge) + 1;
-  const inToken = context.tokens[carrierStart - 1];
+  const inToken = context.tokens[start + 2 + unitShift + productShift];
+  const carrierStart = start + 3 + unitShift + productShift;
   const carrierValueToken = context.tokens[carrierStart];
   if (!activeUnit || !inToken || !carrierValueToken ||
       normalizeTokenLower(inToken) !== "in") return undefined;
@@ -355,7 +353,7 @@ function activeDoseInCarrierOverTime(
   const activeDose = massTerm(value, normalizeUnit(activeUnit, context.options) ?? activeUnit);
   const carrier = volumeOrMassTerm(carrierNumber, normalizeUnit(carrierUnit, context.options) ?? carrierUnit);
   if (!activeDose || !carrier || carrier.dimension !== "volume" ||
-      !activeRoute && !administrationCue(context, phraseStart)) return undefined;
+      !administrationCue(context, phraseStart)) return undefined;
   if (qualifiedCarrier) carrier.comparator = qualifiedCarrier.comparator;
 
   // The carrier-volume constituent may have a nominal daughter between its
@@ -433,7 +431,7 @@ function activeDoseInCarrierOverTime(
       start: overToken.sourceStart, end: context.tokens[durationEnd - 1].sourceEnd
     }] },
     undefined,
-    markedRoute?.route ?? activeRoute?.route
+    markedRoute?.route
   );
 }
 
@@ -542,7 +540,7 @@ function weightQuantity(
     dimension: "patient-mass"
   };
   const suffix = parts[2];
-  const perDose = suffix === "dose" || suffix === "bolus";
+  const perDose = suffix === "dose";
   // Compound denominator morphology (e.g. /24h or /30min) is independent of
   // the medication, route, and placement of a division complement.
   const denominator = suffix ? clinicalTimeDenominator(suffix, doseQuantityPeriodUnit) : undefined;

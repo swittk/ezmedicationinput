@@ -165,16 +165,6 @@ reviews:
     # FHIR production code within the single pass authorized in #6088.
     - "!test/review-fresh-graph-wording.spec.ts"
     - "!test/selected-course-ownership.spec.ts"
-    # Owner6088 test exclusions, for the same 100-path limit. These changed
-    # suites stay in complete local runs; every production source is selected.
-    - "!test/clinical-review-followthrough.spec.ts"
-    - "!test/named-cycle-constraints.spec.ts"
-    - "!test/pill-count.spec.ts"
-    - "!test/real-world-fuzz-2026-oracles.json"
-    - "!test/review-full621954-root.spec.ts"
-    - "!test/review-time-vehicle-weekday-621331.spec.ts"
-    - "!test/reviewed-temporal-boundaries.spec.ts"
-    - "!test/stable-structure.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |

@@ -2,7 +2,7 @@ import { medicationInstructionActionTypedWithholdingTarget } from "../instructio
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
-import { parseInstructionActionProgram, isCareStep, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective, type InstructionActionProgram } from "../instruction-action-parser";
+import { parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective, type InstructionActionProgram } from "../instruction-action-parser";
 import {
   isSupplementalHydrationInstruction, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
 } from "../instruction-graph";
@@ -963,14 +963,6 @@ export function sourceRangeAttachmentClass(
       (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Result) &&
       arg.span && arg.span.start <= start && end <= arg.span.end)) return "procedure";
   const definition = frameActionDefinition(enclosing, context.options);
-  // "Clean the wound daily" is care, not a dose: its own recurrence, and the
-  // place when no medicine follows, stay with that step.
-  if (isCareStep(enclosing, definition) && enclosing.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span &&
-        cadenceNominalEnd({ tokens: context.tokens, options: context.options },
-          context.tokens.findIndex(token => token.sourceStart === arg.span!.start)) !== undefined) &&
-      (enclosing.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start <= start && end <= arg.span.end) ||
-        !frames.some(other => other.span.start > enclosing!.span.start &&
-          definitionCanRepresentPrimaryAdministration(frameActionDefinition(other, context.options))))) return "procedure";
   // A selected Immediate daughter of an auxiliary procedure stays local even
   // when that procedure also has a Site. It cannot make the standing dose STAT.
   if (definition?.procedural && !definition.definesDose && !definition.primaryAdministrationHead &&
@@ -1077,9 +1069,6 @@ export function sourceRangeAttachmentClass(
         return nominal.role !== AdviceArgumentRole.Free || !nominal.conceptId;
       })) return "procedure";
   if (definition?.adviceClauseHead) return "procedure";
-  // Places to avoid are never where the medicine goes, however many are listed.
-  if (definition?.semanticClass === "avoidance" &&
-      enclosing.args.some(arg => arg.role === AdviceArgumentRole.Site)) return "procedure";
   if (definition?.semanticClass === "administration_pattern") return "administration";
   const supplementalHydration = isSupplementalHydrationInstruction(enclosing, true) &&
     (!frameHasQuantifiedAmount(enclosing) || hasAdministrationBefore(context, frames, enclosing.span.start));

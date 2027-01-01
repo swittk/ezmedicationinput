@@ -6,8 +6,6 @@ import { appendCycleDays, medicationConditionLexicalFeatures, namedCycleTreatmen
 import { compoundAdviceNominalSpanLimit, resolveCompoundAdviceNominalEndingAt, resolveRegisteredAdditionalInstruction } from "../../advice";
 import { coordinatedTypedArgumentFromParts, definitionCanRepresentPrimaryAdministration } from "../../instruction-action-parser";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
-import { readDefaultSymptomDefinition } from "../../symptom-terminology";
-import { localizedValue } from "../../localization";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
 import { frameActionDefinition, realizeInstructionAction } from "../../instruction-graph";
@@ -53,12 +51,9 @@ import {
 import {
   ACTION_COORDINATION_CONNECTORS,
   coordinationConnectorKind,
-  BODY_SITE_PARTITIVE_CONNECTORS,
-  TREATMENT_DAY_RULE,
   ACTION_SEQUENCE_MARKERS,
   OPEN_ENDED_MARKERS,
   OPEN_ENDED_COURSE_END_CONDITIONS,
-  OPEN_ENDED_COURSE_STATE_CHANGES,
   OPEN_ENDED_COURSE_END_LEADS,
   ALTERNATE_EVENT_CADENCES,
   CLOCK_LEAD_TOKENS,
@@ -82,7 +77,7 @@ import {
   NEXT_DAY_ONSET_RULE,
   compactDurationParts,
   compactFrequencyParts, compactIntervalParts,
-  EVENT_ARTICLE_TOKENS, EVENT_DISTRIBUTIVE_DETERMINERS,
+  EVENT_ARTICLE_TOKENS,
   INSTRUCTION_NOMINAL_ARTICLES,
   EVENT_OFFSET_ARTICLES,
   EVENT_OFFSET_FRACTIONS,
@@ -544,28 +539,9 @@ interface CadenceNominal {
 /** Shared interval daughter. Only the caller that selects it builds a sign. */
 function separatedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
   const lead = context.tokens[start];
-  if (!lead || !quantityTokenAvailable(context, start) || !quantityTokenAvailable(context, start + 1)) return undefined;
+  if (!lead || !EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(lead)) ||
+      !quantityTokenAvailable(context, start) || !quantityTokenAvailable(context, start + 1)) return undefined;
   const quantity = context.tokens[start + 1];
-  // "Once a day on alternate days": the daily frequency describes the dosing day.
-  if (/^(?:od|qd|daily)$/u.test(normalizeTokenLower(lead))) {
-    const on = normalizeTokenLower(quantity) === "on" ? 1 : 0;
-    const word = (offset: number) => quantityTokenAvailable(context, start + on + offset)
-      ? normalizeTokenLower(context.tokens[start + on + offset]) : "";
-    const length = word(1) === "alternate" ? 2 :
-      EVERY_INTERVAL_TOKENS.has(word(1)) && ALTERNATE_INTERVAL_QUANTITIES.has(word(2)) ? 3 : 0;
-    if (!length || mapIntervalUnit(word(length)) !== FhirPeriodUnit.Day) return undefined;
-    return { end: start + on + length + 1, rule: "hpsg.lex.schedule.everyOtherInterval", score: 24,
-      schedule: { frequency: 1, period: 2, periodUnit: FhirPeriodUnit.Day } };
-  }
-  // "(on) alternate days" is every other day.
-  if (normalizeTokenLower(lead) === "alternate") {
-    const alternated = mapIntervalUnit(normalizeTokenLower(quantity));
-    return alternated === FhirPeriodUnit.Day || alternated === FhirPeriodUnit.Week ? {
-      end: start + 2, rule: "hpsg.lex.schedule.everyOtherInterval", score: 13,
-      schedule: buildPeriodScheduleFeature(2, alternated, DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(quantity)))
-    } : undefined;
-  }
-  if (!EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(lead))) return undefined;
   const quantityLower = normalizeTokenLower(quantity);
   const directUnit = mapIntervalUnit(quantityLower);
   if (directUnit) {
@@ -1159,16 +1135,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
           return { end: cursor, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0 };
         cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [when] };
         break;
-      } else if (!sawCue && surface === "hourly") {
-        // "4 hourly" is the clinical "every 4 hours", not four doses an hour.
-        return {
-          end: cursor + 1, rule: "hpsg.lex.schedule.separatedInterval", score,
-          schedule: { period: value, ...(valueMax === undefined ? {} : { periodMax: valueMax }),
-            periodUnit: FhirPeriodUnit.Hour }
-        };
       } else if (sawCue || mapFrequencyAdverb(surface)) {
-        // A bare cardinal before a unit measures it ("four hours before");
-        // only a times cue or an adverb such as "daily" makes it a count.
         cadence = singleUnitCadence(surface);
       }
       if (cadence) cursor += 1;
@@ -1636,10 +1603,7 @@ function mealTimingForRelation(
 /** The same relation-selected event owns bare, immediate, and quantified
  * timing constituents. Sleep and wake keep their established lexical aliases. */
 export function relatedEventTimingExpression(parts: readonly string[], relation: "before" | "after" | "with") {
-  if (!EVENT_DISTRIBUTIVE_DETERMINERS.has(parts[0]))
-    return eventTimingForRelation(resolveEventTimingExpression(parts), parts[0], relation);
-  const event = eventTimingForRelation(resolveEventTimingExpression(parts, 1), undefined, relation);
-  return event && { timing: event.timing, length: event.length + 1 };
+  return eventTimingForRelation(resolveEventTimingExpression(parts), parts[0], relation);
 }
 
 function eventTimingForRelation(
@@ -2665,8 +2629,7 @@ export function semanticActivityWindowAt(
     // The whole event phase owns its source beyond a shorter stock activity.
     if (!nominal?.hasEventPhase || nominal.end <= start + definition.parts.length) {
       const tokens = context.tokens.slice(start, start + definition.parts.length);
-      return { definition, tokens, relation: definition.relation, activity: undefined,
-        everyOccurrence: false };
+      return { definition, tokens, relation: definition.relation, activity: undefined };
     }
   }
   if (!includeRegisteredActivity || !quantityTokenAvailable(context, start)) return undefined;
@@ -2675,7 +2638,7 @@ export function semanticActivityWindowAt(
   nominal ??= activityEventNominalAt(context, start + 1);
   if (!nominal?.activity && !nominal?.phaseNominal) return undefined;
   const tokens = tokensAvailable(context, start, nominal.end - start);
-  return tokens ? { definition: undefined, tokens, relation, everyOccurrence: nominal.everyOccurrence,
+  return tokens ? { definition: undefined, tokens, relation,
     activity: nominal.hasEventPhase ? undefined : nominal.activity,
     phaseStart: nominal.phaseNominal ? nominal.start : undefined } : undefined;
 }
@@ -2750,7 +2713,6 @@ function measuredActivityOffsetSign(
   const activityTiming = {
     relation: window.relation,
     activity: { text: activity.display, i18n: activity.i18n, coding: activity.coding },
-    ...(window.everyOccurrence ? { everyOccurrence: true as const } : {}),
     ...(bound === "minimum" ? { offsetMin: minutes } : bound === "maximum" ? { offsetMax: minutes } : { offset: minutes })
   };
   return lexicalSign({
@@ -3059,32 +3021,6 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
-/** "Between breakfast and lunch" bounds when a dose may be taken. It is not a
- * dose at each of the two events. */
-function eventWindowSign(context: HpsgClauseContext, start: number, head: string): HpsgSign | undefined {
-  const connector = RANGE_HEAD_CONNECTORS.get(head);
-  const opening = connector && eventTimingNominalAt(context, start + 1);
-  if (!connector || !opening) return undefined;
-  const at = start + 1 + opening.event.length;
-  const link = quantityTokenAvailable(context, at) ? context.tokens[at] : undefined;
-  const closing = link && normalizeTokenLower(link) === connector ? eventTimingNominalAt(context, at + 1) : undefined;
-  if (!closing || closing.event.timing === opening.event.timing) return undefined;
-  const tokens = tokensAvailable(context, start, at + 1 + closing.event.length - start);
-  if (!tokens || sourceRangeAttachmentClass(context, tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd) === "procedure")
-    return undefined;
-  return lexicalSign({
-    type: "schedule-sign",
-    rule: "hpsg.lex.schedule.eventPhrase.window",
-    tokens,
-    synsem: {
-      head: { schedule: { eventWindow: { start: opening.event.timing, end: closing.event.timing } } },
-      valence: {},
-      cont: { clauseKind: "administration" }
-    },
-    score: 30 + tokens.length
-  });
-}
-
 export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.eventPhrase", (context, start) => {
     const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -3092,8 +3028,6 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
-    const window = eventWindowSign(context, start, firstLower);
-    if (window) return [window];
     const qualified = qualifiedEventAdviceAt(context, start);
     if (qualified) {
       // The selected unmeasured relation contributes one branch beside the
@@ -3277,61 +3211,6 @@ for (const prefix of CALENDAR_MONTH_DAY_FRAMES.prefixes) {
   CALENDAR_MONTH_DAY_PREFIXES_BY_FIRST.set(prefix[0], bucket);
 }
 
-/** "On the 1st and 15th of each month", "on the first day of the month": an
- * ordinal names the date. A word ordinal needs "day"; "first Monday" is not a date. */
-function ordinalMonthDaysAt(context: HpsgClauseContext, start: number): { days: number[]; end: number } | undefined {
-  const word = (index: number) => index < context.limit ? context.tokens[index]?.original.toLowerCase() : undefined;
-  let cursor = start;
-  if (/^(?:on|for|from|during)$/u.test(word(cursor) ?? "")) cursor++;
-  if (word(cursor) === "the") cursor++;
-  if (cursor === start) return undefined;
-  const days: number[] = [];
-  let through: number | undefined;
-  const addThrough = (from: number, to: number) => {
-    for (let day = from; day <= to; day++) if (days.indexOf(day) < 0) days.push(day);
-  };
-  const count = word(cursor) === "first" && word(cursor + 2) === "days"
-    ? context.tokens[cursor + 1].value ?? FREQUENCY_NUMBER_WORDS[word(cursor + 1)!] : undefined;
-  if (count !== undefined) {
-    if (!Number.isInteger(count) || count < 1 || count > 31) return undefined;
-    addThrough(1, count);
-    cursor += 3;
-  } else for (;;) {
-    const written = /^(\d{1,2})(?:st|nd|rd|th)$/u.exec(word(cursor) ?? "");
-    const day = written ? Number(written[1]) : word(cursor + 1) === "day" ? ORDINAL_WEEK_STAGE_VALUES[word(cursor) ?? ""] : undefined;
-    if (!day || day > 31) return undefined;
-    if (through !== undefined && day <= through) return undefined;
-    addThrough(through ?? day, day);
-    through = undefined;
-    cursor += word(cursor + 1) === "day" ? 2 : 1;
-    let next = cursor;
-    if (/^(?:to|through|until|-|–)$/u.test(word(cursor) ?? "")) {
-      through = day;
-      cursor += word(cursor + 1) === "the" ? 2 : 1;
-      continue;
-    }
-    while (/^(?:,|&|and)$/u.test(word(next) ?? "")) next++;
-    if (next === cursor) break;
-    cursor = word(next) === "the" ? next + 1 : next;
-  }
-  const of = word(cursor) === "of" ? 1 : 0;
-  if (!/^(?:each|every|the)$/u.test(word(cursor + of) ?? "") || !of && word(cursor) === "the" ||
-      word(cursor + of + 1) !== "month") return undefined;
-  return { days: days.sort((a, b) => a - b), end: cursor + of + 2 };
-}
-
-function monthDaysSign(members: Token[], days: number[]): HpsgSign {
-  return lexicalSign({
-    type: "schedule-sign", rule: "hpsg.lex.schedule.monthlyDayOfMonth", tokens: members,
-    synsem: { head: { schedule: {
-      dayOfMonth: days,
-      sourceRanges: [{ start: members[0].sourceStart, end: members[members.length - 1].sourceEnd }]
-    } }, valence: {}, cont: { clauseKind: "administration" } },
-    scheduleFields: ["dayOfMonth"],
-    score: 48 + members.length
-  });
-}
-
 /** A calendar-month day range is a recurrence selector, never a dose range.
  * Both the headed day noun and its explicit monthly complement must be present,
  * so ordinary “1–14 tablets”, duration ranges and menstrual cycle offsets
@@ -3342,9 +3221,6 @@ export function monthlyDayOfMonthLexicalRule(): HpsgLexicalRule<HpsgClauseContex
   return lexicalRule("hpsg.lex.schedule.monthlyDayOfMonth", (context, start) => {
     const firstToken = context.tokens[start];
     if (!firstToken) return [];
-    const dated = ordinalMonthDaysAt(context, start);
-    const datedTokens = dated && tokensAvailable(context, start, dated.end - start);
-    if (datedTokens) return [monthDaysSign(datedTokens, dated!.days)];
     const normalizedFirst = normalizeTokenLower(firstToken);
     const canonicalPrefixes = CALENDAR_MONTH_DAY_PREFIXES_BY_FIRST.get(normalizedFirst);
     const surfacePrefixes = normalizedFirst !== firstToken.lower
@@ -3409,7 +3285,17 @@ export function monthlyDayOfMonthLexicalRule(): HpsgLexicalRule<HpsgClauseContex
         if (!matches(suffix, cursor)) continue;
         const members = tokensAvailable(context, start, cursor + suffix.length - start);
         if (!members) continue;
-        return [monthDaysSign(members, days)];
+        const startOffset = members[0].sourceStart;
+        const endOffset = members[members.length - 1].sourceEnd;
+        return [lexicalSign({
+          type: "schedule-sign", rule: "hpsg.lex.schedule.monthlyDayOfMonth", tokens: members,
+          synsem: { head: { schedule: {
+            dayOfMonth: days,
+            sourceRanges: [{ start: startOffset, end: endOffset }]
+          } }, valence: {}, cont: { clauseKind: "administration" } },
+          scheduleFields: ["dayOfMonth"],
+          score: 48 + members.length
+        })];
       }
     }
     return [];
@@ -3616,16 +3502,6 @@ function fixedIntervalMinutes(value: number, unit: FhirPeriodUnit): number | und
   return Math.round(value * factor * 1_000_000) / 1_000_000;
 }
 
-function isMaximumWindowLead(context: HpsgClauseContext, start: number): boolean {
-  for (let index = start - 2; index >= 0 && index >= start - 6; index--) {
-    const lead = maximumCountLeadAt(context, index);
-    if (!lead) continue;
-    const value = maximumCountValueIndex(context, lead);
-    return value < start && start - value <= 2 && context.tokens[value].value !== undefined;
-  }
-  return false;
-}
-
 /** A relation plus a fixed interval denotes a delayed administration, not
  * the length of treatment. The lexical sign owns the complete constituent so
  * generic connector, site and bare-duration analyses cannot split it apart. */
@@ -3646,8 +3522,6 @@ function relativeAdministrationIntervalSign(
     : undefined;
   const hasLeadingRelation = relation === AdviceRelation.After || relation === AdviceRelation.In;
   if (hasStartLead && !hasLeadingRelation) return undefined;
-  // "no more than 8 in 24 hours": the period is the ceiling's window, not a delay.
-  if (relation === AdviceRelation.In && isMaximumWindowLead(context, start)) return undefined;
   const durationStart = relationStart + (hasLeadingRelation ? 1 : 0);
   const duration = recognized ?? clinicalDurationAt(context, durationStart, true);
   // A qualified or ranged interval does not assert an exact administration instant.
@@ -3672,10 +3546,7 @@ function relativeAdministrationIntervalSign(
   )) return undefined;
   const tokens = tokensAvailable(context, start, duration.end - start + (hasOriginTail ? 2 : hasLeadingRelation ? 0 : 1));
   if (!tokens) return undefined;
-  const wholeDays = hasStartLead && minutes && minutes % 1440 === 0;
-  const schedule: HpsgScheduleFeature = wholeDays
-    ? { treatmentStartOffsetDays: minutes / 1440, phaseStartReference: "treatment-day-start" }
-    : { administrationOffsetMinutes: minutes,
+  const schedule: HpsgScheduleFeature = { administrationOffsetMinutes: minutes,
     relativeAdministrationInterval: { value: duration.value, unit: duration.unit },
     ...(treatmentOrigin ? { treatmentStartOffsetDays: 0 } : {}) };
   return lexicalSign({
@@ -3718,60 +3589,21 @@ function precedingLeadingRelativeAdministrationInterval(
 const TREATMENT_PERIOD_LEAD_TOKENS = new Set([
   ...lexicalClasses.treatmentPeriodRestrictors,
   ...lexicalClasses.treatmentPeriodBoundLeads,
-  ...lexicalClasses.treatmentPeriodStartLeads,
-  ...lexicalClasses.treatmentDayLeads
+  ...lexicalClasses.treatmentPeriodStartLeads
 ]);
-/** "On day 8 of each month" and "on days 1, 8 and 15" select calendar or
- * cycle days; only a complete single day or day range is a treatment phase. */
-function treatmentDayEndsAt(tokens: readonly Token[], index: number): boolean {
-  const text = (at: number) => tokens[at] ? normalizeTokenLower(tokens[at]) : "";
-  const joins = (at: number) => /^[,&/-]$/u.test(text(at)) || coordinationConnectorKind(text(at)) !== "unknown" || RANGE_CONNECTORS.has(text(at));
-  if (!tokens[index]) return true;
-  if (BODY_SITE_PARTITIVE_CONNECTORS.has(text(index))) return false;
-  let member = index;
-  while (tokens[member] && joins(member)) member++;
-  if (member === index) return true;
-  const named = member;
-  if (lexicalClasses.treatmentDayLeads.indexOf(text(member)) >= 0) member++;
-  if (mapIntervalUnit(text(member)) === "d") member++;
-  const day = tokens[member];
-  if (!day || day.kind !== LexKind.Number && day.kind !== LexKind.NumberRange) return true;
-  const after = tokens[member + 1];
-
-  // "Day 1 and day 8" lists days. "Day 1, 1 tablet" and "day 1, day 2 take
-  // one tablet" start another dose, because more than a separator follows.
-  return member === named ? Boolean(after && normalizeUnit(text(member + 1)))
-    : Boolean(after && !joins(member + 1) && !/^[.;]$/u.test(text(member + 1)));
-}
-/** A day name right after a dose unit or a daily frequency, not followed by a
- * counted unit: "every day 1 tablet" and "5 days 1 tablet" are not day names. */
-function bareTreatmentDayAt(tokens: readonly Token[], start: number): boolean {
-  const previous = tokens[start - 1], day = tokens[start + 1];
-  if (!previous || !day || day.kind !== LexKind.Number && day.kind !== LexKind.NumberRange ||
-      mapIntervalUnit(normalizeTokenLower(tokens[start])) !== "d") return false;
-  const lead = normalizeTokenLower(previous), after = tokens[start + 2] && normalizeTokenLower(tokens[start + 2]);
-  return Boolean(normalizeUnit(lead) || lexicalClasses.treatmentDayFrequencyLeads.indexOf(lead) >= 0) &&
-    !(after && (normalizeUnit(after) || mapIntervalUnit(after)));
-}
 function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number):
-  { tokenEnd: number; offsetDays: number; unit: FhirPeriodUnit.Week | FhirPeriodUnit.Day; bounded: boolean; length?: number; namedDay?: boolean } | undefined {
+  { tokenEnd: number; offsetDays: number; unit: FhirPeriodUnit.Week | FhirPeriodUnit.Day; bounded: boolean } | undefined {
   // Cheap gate before creating any per-candidate grammar closures; normal
   // medication doses have no treatment-relative week/day introducer.
   const first = tokens[start];
-  if (!first || !TREATMENT_PERIOD_LEAD_TOKENS.has(normalizeTokenLower(first)) && !bareTreatmentDayAt(tokens, start)) return undefined;
+  if (!first || !TREATMENT_PERIOD_LEAD_TOKENS.has(normalizeTokenLower(first))) return undefined;
   let cursor = start;
   const text = (index: number) => tokens[index] ? normalizeTokenLower(tokens[index]) : "";
   if (lexicalClasses.treatmentPeriodRestrictors.indexOf(text(cursor)) >= 0) cursor++;
   const bounded = lexicalClasses.treatmentPeriodBoundLeads.indexOf(text(cursor)) >= 0;
   const starts = lexicalClasses.treatmentPeriodStartLeads.indexOf(text(cursor)) >= 0;
-  // "2 tabs day 1" and "1 tab daily days 2-5" leave out "on".
-  const bareDay = !bounded && !starts && bareTreatmentDayAt(tokens, cursor);
-  const onDay = bareDay || lexicalClasses.treatmentDayLeads.indexOf(text(cursor)) >= 0;
-  if (!bounded && !starts && !onDay) return undefined;
-  // "On day 1 AND on day 8": neither day of a list is the only one.
-  if (onDay && start > 2 && tokens[start - 2].kind === LexKind.Number && mapIntervalUnit(text(start - 3)) === "d" &&
-      (/^[,&/]$/u.test(text(start - 1)) || coordinationConnectorKind(text(start - 1)) !== "unknown")) return undefined;
-  if (!bareDay) cursor++;
+  if (!bounded && !starts) return undefined;
+  cursor++;
   if (lexicalClasses.treatmentPeriodArticles.indexOf(text(cursor)) >= 0) cursor++;
   let unit = mapIntervalUnit(text(cursor));
   let ordinalToken: Token | undefined;
@@ -3783,16 +3615,6 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
     if (tokens[cursor] && ORDINAL_WEEK_STAGE_FILLERS.has(text(cursor))) cursor++;
     ordinalToken = tokens[cursor];
     tokenEnd = cursor + 1;
-    if (unit === "d" && (onDay || bounded) && ordinalToken) {
-      const range = ordinalToken.kind === LexKind.NumberRange
-        ? { low: ordinalToken.low, high: ordinalToken.high, end: tokenEnd }
-        : ordinalToken.kind === LexKind.Number && tokens[cursor + 2]?.kind === LexKind.Number &&
-            (text(cursor + 1) === "-" || RANGE_CONNECTORS.has(text(cursor + 1)))
-        ? { low: ordinalToken.value, high: tokens[cursor + 2].value, end: cursor + 3 } : undefined;
-      if (range) return range.low !== undefined && range.high !== undefined && Number.isInteger(range.low) &&
-          Number.isInteger(range.high) && range.low >= 1 && range.high > range.low && treatmentDayEndsAt(tokens, range.end)
-        ? { tokenEnd: range.end, offsetDays: range.low - 1, unit, bounded: true, length: range.high - range.low + 1, namedDay: onDay } : undefined;
-    }
   } else {
     ordinalToken = tokens[cursor];
     unit = mapIntervalUnit(text(cursor + 1));
@@ -3808,9 +3630,8 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
   const ordinal = ordinalToken.kind === LexKind.Number ? ordinalToken.value :
     ORDINAL_WEEK_STAGE_VALUES[normalizeTokenLower(ordinalToken)];
   if (!ordinal || !Number.isInteger(ordinal) || ordinal < 1) return undefined;
-  if (onDay && (unit !== "d" || !treatmentDayEndsAt(tokens, tokenEnd))) return undefined;
   return { tokenEnd, offsetDays: (ordinal - 1) * (unit === "wk" ? 7 : 1),
-    unit, bounded: bounded || onDay, namedDay: onDay };
+    unit, bounded };
 }
 
 /** Does a source lead license a new treatment-relative phase onset? No
@@ -3848,11 +3669,11 @@ function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number):
   const members = tokensAvailable(context, start, header.tokenEnd - start);
   if (!members) return undefined;
   return lexicalSign({
-    type: "schedule-sign", rule: header.namedDay ? TREATMENT_DAY_RULE : "hpsg.lex.schedule.treatmentRelativePeriod", tokens: members,
+    type: "schedule-sign", rule: "hpsg.lex.schedule.treatmentRelativePeriod", tokens: members,
     synsem: { head: { schedule: {
       treatmentStartOffsetDays: header.offsetDays,
       phaseStartReference: "treatment-day-start",
-      ...(header.bounded ? { duration: header.length ?? 1, durationUnit: header.unit } : {})
+      ...(header.bounded ? { duration: 1, durationUnit: header.unit } : {})
     } }, valence: {}, cont: { clauseKind: "administration" } },
     score: 52 + members.length
   });
@@ -3923,13 +3744,6 @@ export function durationNominalAt(
     continuation.end, continuation.value, continuation.unit,
     "hpsg.lex.schedule.duration.continuation", 18 + continuation.end - start
   );
-  // British course shorthand: "for 5/7" days, "x 1/52" weeks, "for 1/12" months.
-  // It needs the course head and a closed tail, so a fractional dose stays one.
-  const shorthand = (headed || marked) && tokens[start + 1]?.sourceText?.match(/^([1-9][0-9]?)\/(7|52|12)$/u);
-  if (shorthand && /^(?:then|[,;.)])?$/u.test(tokens[start + 2] ? normalizeTokenLower(tokens[start + 2]) : ""))
-    return make(start + 2, Number(shorthand[1]), shorthand[2] === "7" ? FhirPeriodUnit.Day :
-      shorthand[2] === "52" ? FhirPeriodUnit.Week : FhirPeriodUnit.Month,
-      "hpsg.lex.schedule.duration.fractionShorthand", 22);
   let cursor = start + (headed || marked ? 1 : 0);
   const article = tokens[cursor];
   const hasArticle = Boolean(article && EVENT_OFFSET_ARTICLES.has(normalizeTokenLower(article)));
@@ -3950,16 +3764,6 @@ export function durationNominalAt(
       "hpsg.lex.schedule.duration.indefiniteQuantity", 21);
   }
   if (headed && tokens[cursor] && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(tokens[cursor]))) cursor += 1;
-  // "For the first 2 days" counts the opening days of the course; the ordinal
-  // never turns that span into a reason for use.
-  const ordinal = tokens[cursor];
-  const counted = tokens[cursor + 1];
-  if (headed && ordinal && normalizeTokenLower(ordinal) === "first" && counted &&
-      tokens[cursor + 2] && courseDurationUnit(normalizeTokenLower(tokens[cursor + 2])) &&
-      (counted.kind === LexKind.Number || FREQUENCY_NUMBER_WORDS[normalizeTokenLower(counted)] !== undefined)) cursor += 1;
-  // "For a total of 5 days" states the whole length of the course.
-  if (headed && tokens[cursor + 2] && normalizeTokenLower(tokens[cursor]) === "total" &&
-      normalizeTokenLower(tokens[cursor + 1]) === "of") cursor += 2;
   const following = headed ? followingCourseDurationHeaderAt(tokens, start) : undefined;
   if (following?.implicitSingle) {
     const unit = tokens[following.valueIndex];
@@ -4012,10 +3816,6 @@ export function durationNominalAt(
   // A repeated-unit range is one duration nominal. Its existing selecting
   // construction still decides course versus administration scope.
   const end = cursor + 1;
-  // "3 days a week" counts days in each week. It is not a 3-day course.
-  if (!headed && !marked && unit === FhirPeriodUnit.Day && end + 1 < limit &&
-      /^(?:a|per|each)$/u.test(normalizeTokenLower(tokens[end])) &&
-      mapIntervalUnit(normalizeTokenLower(tokens[end + 1])) === FhirPeriodUnit.Week) return undefined;
   const rangeConnector = tokens[end];
   if (unit && value !== undefined && !range && end < limit && rangeConnector &&
       RANGE_CONNECTORS.has(normalizeTokenLower(rangeConnector))) {
@@ -4036,18 +3836,6 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const lower = normalizeTokenLower(token);
     const signs: HpsgSign[] = [];
-    // "3 days a week" stays readable as written: the days are not chosen.
-    const perWeek = context.tokens[start + 3];
-    if (token.kind === LexKind.Number && perWeek && quantityTokenAvailable(context, start + 3) &&
-        mapIntervalUnit(normalizeTokenLower(context.tokens[start + 1])) === FhirPeriodUnit.Day &&
-        /^(?:a|per|each)$/u.test(normalizeTokenLower(context.tokens[start + 2])) &&
-        mapIntervalUnit(normalizeTokenLower(perWeek)) === FhirPeriodUnit.Week &&
-        !DURATION_LEAD_TOKENS.has(normalizeTokenLower(context.tokens[start - 1] ?? token)) &&
-        // A separated phrase already stays as its own wording.
-        !/[,;.]/u.test(context.state.input.slice(context.tokens[start - 1]?.sourceEnd ?? 0, token.sourceStart)) &&
-        !/^[,;.]$/u.test(context.tokens[start - 1]?.original ?? ""))
-      return [authoredEventOffset(context, context.tokens.slice(start, start + 4),
-        "hpsg.lex.instruction.daysPerWeek", true)];
     const nextDay = nextDayScheduleSign(context, start);
     if (nextDay) return [nextDay];
     const relativePeriod = treatmentRelativePeriodSign(context, start);
@@ -4523,10 +4311,8 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   if (MEAL_RELATION_BY_TOKEN.has(lower)) {
     const next = context.tokens[index + 1];
     const nextLower = next ? normalizeTokenLower(next) : "";
-    const parts = eventExpressionPartsAt(context, index + 1).parts;
     return (
-      resolveEventTimingExpression(parts) !== undefined ||
-      relatedEventTimingExpression(parts, MEAL_RELATION_BY_TOKEN.get(lower)!) !== undefined ||
+      resolveEventTimingExpression(eventExpressionPartsAt(context, index + 1).parts) !== undefined ||
       FOOD_EVENT_ALIASES.has(nextLower) ||
       SLEEP_EVENT_ALIASES.has(nextLower) ||
       WAKE_EVENT_ALIASES.has(nextLower)
@@ -4690,55 +4476,6 @@ function codedCourseStartCondition(context: HpsgClauseContext, start: number): H
 
 /** The existing end-nominal selector is shared with action endpoint admission.
  * Recognizing a clock prefix does not take it from its complete coded ending. */
-const UNSTATED_SYMPTOM_CHANGES: Readonly<Record<string, string>> = {
-  clear: "clear", cleared: "cleared", healed: "healed", resolved: "resolved", better: "better", improved: "improved", worse: "worse",
-  "จะหาย": "resolved", "หาย": "resolved", "จะหายดี": "resolved", "จะดีขึ้น": "better", "ดีขึ้น": "better", "จะแย่ลง": "worse"
-};
-
-/** "Until the rash clears" and "จนกว่าผื่นจะหาย" name a symptom and how it changes.
- * Neither supplies a date, so the end stays an instruction. */
-function symptomStateChangeAt(context: QuantityLexicalContext, start: number):
-  { definition: typeof OPEN_ENDED_COURSE_END_CONDITIONS[number]; length: number } | undefined {
-  const limit = Math.min(context.limit ?? context.tokens.length, start + 8);
-  const words = (from: number, to: number): string => {
-    let text = "";
-    for (let index = from; index < to; index++)
-      text += (index > from && context.tokens[index - 1].sourceEnd !== context.tokens[index].sourceStart ? " " : "") +
-        context.tokens[index].original.toLowerCase();
-    return text;
-  };
-  // "Until healed" leaves the symptom unsaid. "Until gone" is about the medicine.
-  const bare = UNSTATED_SYMPTOM_CHANGES[words(start, start + 1)] ? start + 1
-    : UNSTATED_SYMPTOM_CHANGES[words(start, limit)] ? limit : undefined;
-  if (bare !== undefined && (bare >= (context.limit ?? context.tokens.length) || context.tokens[bare]?.kind !== "WORD")) {
-    const word = UNSTATED_SYMPTOM_CHANGES[words(start, bare)];
-    const display = "Until " + word, change = OPEN_ENDED_COURSE_STATE_CHANGES.get(word)!;
-    return { length: bare - start, definition: { kind: "state-change", subjects: [], predicates: [], code: null, display,
-      i18n: { en: display, th: "ใช้ยาจนกว่าจะ" + change.th } } as unknown as typeof OPEN_ENDED_COURSE_END_CONDITIONS[number] };
-  }
-  for (let end = limit; end > start + 1; end--) for (let split = start + 1; split < end; split++) {
-    const change = OPEN_ENDED_COURSE_STATE_CHANGES.get(words(split, end).replace(/^จะ\s*/u, ""));
-    if (!change) continue;
-    const name = words(start, split);
-    const general = /^(?:symptoms?|อาการ)$/u.test(name);
-    const symptom = general ? undefined : readDefaultSymptomDefinition(name) ??
-      (name.startsWith("อาการ") ? readDefaultSymptomDefinition(name.slice("อาการ".length)) : undefined);
-    if (!general && !symptom) continue;
-    const english = general ? "symptoms" : symptom!.text!.toLowerCase();
-    const label = localizedValue(symptom?.i18n, "th");
-    // "มีผื่น" shows a noun. A bare predicate such as "ปวด" needs its noun head.
-    const thai = general ? "อาการ" : !label ? undefined
-      : label.startsWith("อาการ") || localizedValue(symptom!.conditionI18n, "th") === "มี" + label ? label : "อาการ" + label;
-    // Keep an authored English verb: "hives resolve", "a rash resolves".
-    const verb = words(split, end);
-    const display = "Until " + english + " " + (/^[a-z\s]+$/u.test(verb) ? verb : general ? change.en.slice(0, -1) : change.en);
-    return { length: end - start, definition: { kind: "state-change", subjects: [], predicates: [], code: null, display,
-      i18n: { en: display, ...(thai ? { th: "ใช้ยาจนกว่า" + thai + "จะ" + change.th } : {}) } } as unknown as
-        typeof OPEN_ENDED_COURSE_END_CONDITIONS[number] };
-  }
-  return undefined;
-}
-
 export function courseEndNominalAt(context: QuantityLexicalContext, start: number) {
   const lead = context.tokens[start];
   if (!lead || !RELATIVE_TIME_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
@@ -4766,10 +4503,6 @@ export function courseEndNominalAt(context: QuantityLexicalContext, start: numbe
         : candidate.kind === 'state-change' && candidate.subjects?.indexOf(left) !== -1 &&
           candidate.predicates?.indexOf(right) !== -1);
       if (matches) { definition = candidate; nominalLength = atomic ? 1 : 2; break; }
-    }
-    if (!definition) {
-      const change = symptomStateChangeAt(context, next);
-      if (change) { definition = change.definition; nominalLength = change.length; }
     }
   }
   return { clock, next, relativeDay, nominalLength, definition };
@@ -5216,14 +4949,10 @@ export function recognizeCycles(
     const countMatch = cycle.repeatCount.exec(input.slice(end));
     const count = countMatch?.[1];
     if (countMatch) end += countMatch[0].length;
-    // A list of treatment days stays together even without a calendar anchor.
-    // A single ordinary day reference still requires a cycle or anchor.
-    if (!periodValue && !countMatch && !lead && !namedLead && !namedTail) {
-      if (!/\d\s*(?:,|and)\s*\d/iu.test(list)) continue;
-      // The final number may introduce the next dose ("days 1–3, 20 mg").
-      const after = tokens.find(token => token.sourceStart >= end);
-      if (after && normalizeUnit(normalizeTokenLower(after), options)) continue;
-    }
+    // A named cycle head licenses its complete day-ordinal constituent even
+    // when the calendar anchor is still unknown. Ordinary unqualified day
+    // references require the existing cycle length, count or anchor daughter.
+    if (!periodValue && !countMatch && !lead && !namedLead && !namedTail) continue;
     const sourceText = input.slice(match.index, end);
     pattern.lastIndex = Math.max(pattern.lastIndex, end);
     const days: number[] = [];

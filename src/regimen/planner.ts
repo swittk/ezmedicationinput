@@ -46,7 +46,7 @@ import { frameActionDefinition, isMedicationAdministrationAdvice, instructionGra
 import { primaryDoseAmountOwner, amountSharesMeasuredAccompaniment } from '../instruction-graph-ownership';
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate,
   isRepeatedAdministrationAction, resolveMedicationInstructionActionForMethod, actionPhraseSpan } from '../instruction-action-terminology';
-import { isFirstAdministrationReference, startingDosePhraseAt } from '../instruction-concept-terminology';
+import { isFirstAdministrationReference } from '../instruction-concept-terminology';
 import { relationHasGrammarFeature, resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
 import { grammaticalProposals, hasFrontedPrnDose, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset, hasContinuingRelativePhase } from './grammar';
@@ -198,17 +198,6 @@ function possibleAdditiveDoseSeam(tokens: Token[], site: BoundarySite): boolean 
   return plainClinicalNumberAt({ tokens }, site.tokenIndex - 1)?.mixed === true;
 }
 
-function dayListEnd(tokens: Token[], start: number, options: ParseOptions | undefined): number | undefined {
-  const numeric = (token: Token | undefined) =>
-    token?.kind === LexKind.Number || token?.kind === LexKind.NumberRange;
-  if (!/^days?$/u.test(tokens[start]?.lower ?? "") || numeric(tokens[start - 1]) || !numeric(tokens[start + 1]))
-    return undefined;
-  let end = start + 2;
-  while (/^(?:,|and|&)$/u.test(tokens[end]?.lower ?? "") && numeric(tokens[end + 1]) &&
-      !(tokens[end + 2] && normalizeUnit(lexeme(tokens[end + 2]), options))) end += 2;
-  return end > start + 2 ? end : undefined;
-}
-
 /** Lexical seams are candidates, never decisions. Owned structures can veto every seam kind. */
 function candidateSites(input: string, tokens: Token[], options: ParseOptions | undefined, clockEnds: ReadonlyMap<number, number> | undefined): BoundarySite[] {
   const sites: BoundarySite[] = [];
@@ -216,9 +205,6 @@ function candidateSites(input: string, tokens: Token[], options: ParseOptions | 
   let previousClockEnd: number | undefined;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
-    // "Days 1, 8 and 15" is one list of treatment days, not separate doses.
-    const dayList = dayListEnd(tokens, i, options);
-    if (dayList !== undefined) { i = dayList - 1; continue; }
     // The existing maximum constituent owns its qualifier, amount and period.
     // Its internal numerals cannot introduce independent administrations.
     const maximumHead = maximumCountLeadAt(maximumContext, i);
@@ -474,7 +460,6 @@ class EvidenceContext {
   probe(start: number, end: number, inheritedAdministration?: true, inheritedSite?: CanonicalSiteExpr): ProbeSummary {
     while (start < end && /\s/u.test(this.input[start])) start++;
     while (end > start && /[\s,;]/u.test(this.input[end - 1])) end--;
-    if (this.isSequentialOnceDaily(start, end)) inheritedAdministration = true;
     const sourceKey = `${start}:${end}`;
     const key = sourceKey + (inheritedAdministration ? ":administration" : "") +
       (inheritedSite ? inheritedSiteKey(inheritedSite) : "");
@@ -585,8 +570,7 @@ class EvidenceContext {
       }
     }
     const sourceKey = start + ":" + end;
-    const inheritedAdministration = this.inheritedAdministrationRanges?.has(sourceKey) ||
-      this.isSequentialOnceDaily(start, end) ? true : undefined;
+    const inheritedAdministration = this.inheritedAdministrationRanges?.has(sourceKey) ? true : undefined;
     let inheritedSite = this.inheritedSiteRanges?.get(sourceKey);
     if (!inheritedSite && this.inheritedSiteRanges) {
       // A selected daughter probe may end before terminal punctuation that the
@@ -613,12 +597,6 @@ class EvidenceContext {
       return parseClauseState(text, this.options, this.customSiteHints, program, rawTokens, inheritedAdministration, inheritedSite);
     }
     return undefined;
-  }
-
-  /** "…, then od [for a week]" tapers to once daily; it does not move to the right eye. */
-  private isSequentialOnceDaily(start: number, end: number): boolean {
-    return /\bthen\s*$/iu.test(this.input.slice(0, start)) &&
-      /^od(?=\s*(?:$|[.,;]|for\b|then\b))/iu.test(this.input.slice(start, end));
   }
 
   private fullSourceTokens(start: number, end: number): LexToken[] | undefined {
@@ -1155,33 +1133,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     if (administrationConnectors.has(site.start)) continue;
     if (clinicalGuards?.some(guard => guard.start < site.start && site.end < guard.end)) continue;
     const windowStart = clauseBoundarySites[index - 1]?.end ?? 0;
-    let windowEnd = clauseBoundarySites[index + 1]?.start ?? input.length;
+    const windowEnd = clauseBoundarySites[index + 1]?.start ?? input.length;
     if (!hasSiteCoordinationCue(tokens, windowStart, windowEnd, customSiteHints)) continue;
     metrics.siteCoordinationProbes++;
-    let summary = evidence.probe(windowStart, windowEnd);
-    let coordination = summary.siteCoordinations.find(candidate =>
+    const summary = evidence.probe(windowStart, windowEnd);
+    const coordination = summary.siteCoordinations.find(candidate =>
       candidate.start < site.start && candidate.end > site.end
     );
     if (!coordination || coordination.start >= site.start || coordination.end <= site.end) continue;
-    // "Face, neck, and arms" is one list. A later member has no governor of its
-    // own, so it is only recognized together with the members before it.
-    for (let next = index + 1; coordination.end === windowEnd && next < clauseBoundarySites.length; next++) {
-      let last = clauseBoundarySites[next];
-      if (last.kind !== 'coordination' && last.kind !== 'comma') break;
-      // A serial comma and its "and" are one connector.
-      const joined = clauseBoundarySites[next + 1];
-      if (last.kind === 'comma' && joined?.kind === 'coordination' && !input.slice(last.end, joined.start).trim()) {
-        last = joined;
-        next++;
-      }
-      const listEnd = clauseBoundarySites[next + 1]?.start ?? input.length;
-      const extended = evidence.probe(windowStart, listEnd);
-      const list = extended.siteCoordinations.find(candidate =>
-        candidate.start === coordination!.start && candidate.end > last.end);
-      if (!list) break;
-      summary = extended; coordination = list; windowEnd = listEnd;
-      administrationConnectors.add(clauseBoundarySites[next].start);
-    }
     // Two complete site-specific doses own their own targets. A Site list
     // composed across them would apply the last amount to both recipients.
     if (summary.hasDose && coordination.end < windowEnd && coordination.start > windowStart) {
@@ -1266,12 +1225,6 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       }
     }
   }
-  // "Initially, take 2 tablets": the comma ends an adverb, not a direction.
-  const opening = tokens[0] && startingDosePhraseAt(input, tokens[0].sourceStart);
-  const comma = opening && tokens.find(token => token.sourceStart >= opening.end);
-  if (comma?.original === ",") claims.push({ id: `starting-dose:${tokens[0].sourceStart}:${comma.sourceEnd}`,
-    kind: 'fronted-conditional-clause', start: tokens[0].sourceStart, end: comma.sourceEnd,
-    producer: 'lexical.starting-dose', resolved: true, policy: 'no-external-split' });
   claims.sort((a, b) => a.start - b.start || b.end - a.end || a.id.localeCompare(b.id));
   const owners = new OwnershipIndex(experiment.ownership === false ? [] : claims);
   // A fronted Time belongs to the following predicate. Only offer a
@@ -1935,9 +1888,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           inheritedAdministration, explicitRightUnit: rightUnit,
           get rightOpensNumber() {
             const kind = tokens[site.rightIndex]?.kind;
-            return kind === LexKind.Number || kind === LexKind.NumberRange ||
-              DOSE_NUMBER_WORDS.has(lexeme(tokens[site.rightIndex])) &&
-              explicitDoseLexicalEnd(tokens, site.rightIndex, options) !== undefined;
+            return kind === LexKind.Number || kind === LexKind.NumberRange;
           },
           get rightOpensClock() {
             return parseClockToken(tokens[site.rightIndex], tokens[site.rightIndex + 1])?.tokens.length === 2;

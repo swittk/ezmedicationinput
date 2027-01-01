@@ -9,7 +9,7 @@ import {
 } from "../medication-condition";
 import { lexInput } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
-import { absentFindingDefinition, persistenceQualifierText, resolveSymptomDefinition } from "../symptom-terminology";
+import { persistenceQualifierText, resolveSymptomDefinition } from "../symptom-terminology";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
@@ -730,10 +730,7 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
             }
           }
         }
-        // "Pregnant" is a registered condition, not a symptom. Its guard and its
-        // instruction must name the same finding.
-        const selected = value.instruction?.condition;
-        const coding = definition?.coding ?? (!wording && selected?.text === predicate.text ? selected.coding : undefined);
+        const coding = definition?.coding;
         if (coding?.system && coding.code) {
           // The exact selected finding owns identity; retain the authored aspect and wording.
           if (wording?.aspect) wording = { ...wording, coding, codings: [coding] };
@@ -884,7 +881,7 @@ const MEDICATION_GUARD_HEAD: HpsgPhraseRule<GuardConstituentContext> = {
       left.synsem.cont.guard?.intervalEligibility || context.withholdingConsequent ? context : undefined);
     if (marker === "if" && !predicate.licensesBareIf && !guardHasMeasurement(positive) &&
         !context.withholdingConsequent) return undefined;
-    // Explicit coordinated guard heads may already have scoped each exception.
+    // Explicit coordinated guard heads have already scoped each exception.
     const condition: MedicationCondition = marker === "unless" && predicate.marker !== "unless"
       ? { kind: "not", condition: positive } : positive;
     const result = guardMother(left, right, "medication-guard-phrase", {
@@ -1021,8 +1018,7 @@ function guardPredicateConstituent(
       }
     }
     const text = context.source.slice(from, to);
-    // "no relief in 2 hours" is one finding, not the denial of "relief in 2 hours".
-    const prefixLength = absentFindingDefinition(text) ? undefined : conditionNegationPrefixLength(text, context.lexicon);
+    const prefixLength = conditionNegationPrefixLength(text, context.lexicon);
     if (prefixLength !== undefined) {
       const negatorTokens = tokenRange(from, from + prefixLength);
       const complement = atom(from + prefixLength, to);

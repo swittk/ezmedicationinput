@@ -38,25 +38,6 @@
       { "en": ["urinating", "passing urine"], "th": ["ปัสสาวะ"] }
     ]
   },
-  "absentFindings": [
-    { "en": ["no relief", "not relieved", "no pain relief"], "th": ["อาการไม่ทุเลา", "ไม่ทุเลา", "ไม่บรรเทา"] },
-    { "en": ["no improvement", "not improved", "not improving", "not better", "no better"], "th": ["อาการไม่ดีขึ้น", "ไม่ดีขึ้น"] },
-    { "en": ["no bowel movement", "no bowel movements", "no BM", "no bowel motion"], "th": ["ไม่ถ่ายอุจจาระ", "ไม่ถ่าย", "ไม่ขับถ่าย"] },
-    { "en": ["no response", "not responding"], "th": ["ไม่ตอบสนองต่อยา"] }
-  ],
-  "elapsedTimes": {
-    "leads": [
-      { "en": ["in", "within"], "th": ["ใน", "ภายใน"] },
-      { "en": ["after"], "th": ["หลังผ่านไป", "หลัง"] },
-      { "en": ["for"], "th": ["นาน", "มา", "เป็นเวลา", ""] }
-    ],
-    "units": [
-      { "en": ["minute", "minutes", "min", "mins"], "th": ["นาที"] },
-      { "en": ["hour", "hours", "hr", "hrs", "h"], "th": ["ชั่วโมง", "ชม", "ชม."] },
-      { "en": ["day", "days", "d"], "th": ["วัน"] },
-      { "en": ["week", "weeks", "wk", "wks"], "th": ["สัปดาห์", "อาทิตย์"] }
-    ]
-  },
   "uncodedSymptoms": [
     { "names": ["redness", "skin redness", "รอยแดง"], "definition": { "text": "redness", "i18n": { "th": "มีรอยแดง" } } },
     { "names": ["dry cough", "ไอแห้ง"], "definition": { "text": "dry cough", "i18n": { "th": "ไอแห้ง" } } },

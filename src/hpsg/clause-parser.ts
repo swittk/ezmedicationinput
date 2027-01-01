@@ -30,7 +30,7 @@ import {
 } from "./rules/timing-rules";
 import { prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
 import {
-  instructionLexicalRule, mealDrinkRule, cautionRule, negatedTimingRule, startingDoseRule, unrelatedSentenceTokens,
+  instructionLexicalRule,
   proceduralActionLexicalRule,
   standaloneProhibitionCadence,
   workflowLexicalRule
@@ -213,10 +213,6 @@ const LEXICAL_RULES = [
   prnLexicalRule(),
   PROCEDURAL_RULE,
   workflowLexicalRule(),
-  negatedTimingRule(),
-  startingDoseRule(),
-  mealDrinkRule(),
-  cautionRule(),
   instructionLexicalRule(),
   siteLexicalRule(),
   bareSiteLexicalRule(),
@@ -263,17 +259,6 @@ function withConfiguredRouteOwnership(
 }
 
 function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext> {
-  const grammar = buildAdministrationGrammar(context);
-  const unrelated = unrelatedSentenceTokens(context);
-  return !unrelated ? grammar : {
-    ...grammar,
-    lexicalRules: grammar.lexicalRules.map(rule => ({
-      ...rule, match: (context, start) => unrelated.has(start) ? [] : rule.match(context, start)
-    }))
-  };
-}
-
-function buildAdministrationGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext> {
   // Only install clinical-adjunct constructions when lexical surface cues
   // occur. Ordinary BID/eye/route SIGs pay no extra sign/chart cost.
   const source = context.state.input;

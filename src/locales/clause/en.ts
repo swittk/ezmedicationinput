@@ -599,28 +599,25 @@ function formatEventOffsetQuantityEnglish(minutes: number, maximum?: number): st
 function formatActivityTimingEnglish(activities: NonNullable<CanonicalScheduleExpr["activityTiming"]>, locale = "en"): string[] {
   const result: string[] = [];
   for (const timing of activities) {
-    const named = localizedInstructionConceptText(timing.activity, locale);
-    const gerund = timing.everyOccurrence && /ing$/u.test(named ?? "");
-    const activity = timing.everyOccurrence && !gerund ? `each ${named}` : named;
-    const relation = `${gerund ? "every time " : ""}${timing.relation}`;
-    const and = timing.additional ? "and " : "";
+    const activity = localizedInstructionConceptText(timing.activity, locale);
+    const relation = timing.relation;
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
-      result.push(`${and}${formatEventOffsetQuantityEnglish(timing.offsetMin, timing.offsetMax)} ${relation} ${activity}`);
+      result.push(`${formatEventOffsetQuantityEnglish(timing.offsetMin, timing.offsetMax)} ${relation} ${activity}`);
       continue;
     }
     const value = timing.offsetMin ?? timing.offsetMax ?? timing.offset;
     if (value === undefined) {
-      result.push(`${and}${relation} ${activity}`);
+      result.push(`${relation} ${activity}`);
       continue;
     }
     if (value === 0 && timing.offset !== undefined) {
-      result.push(`${and}immediately ${relation} ${activity}`);
+      result.push(`immediately ${relation} ${activity}`);
       continue;
     }
     const quantity = formatEventOffsetQuantityEnglish(value);
     const qualifier = timing.offsetMin !== undefined ? "at least "
       : timing.offsetMax !== undefined ? "at most " : "";
-    result.push(`${and}${qualifier}${quantity} ${relation} ${activity}`);
+    result.push(`${qualifier}${quantity} ${relation} ${activity}`);
   }
   return result;
 }
