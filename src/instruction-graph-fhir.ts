@@ -187,10 +187,10 @@ export function readClockTarget(entry: FhirR6Extension): AdviceClockLimit | unde
   // in both versions. It does not decode an R6 valueQuantity as R5.
   const parts = entry.extension as FhirExtension[] | undefined;
   if (!parts?.length || parts.length > 2) return;
-  const limit = parseClockLimit(parts[0]);
+  const measured = parts.length === 2 ? parts.find(part => part.url === "quantity") : undefined;
+  const limit = parseClockLimit(parts[0] === measured ? parts[1] : parts[0]);
   if (!limit || parts.length === 1) return limit;
-  if (parts[1].url !== "quantity") return;
-  const quantity = parseArgumentQuantity(parts[1]);
+  const quantity = measured && parseArgumentQuantity(measured);
   if (quantity) return { ...limit, quantity };
 }
 

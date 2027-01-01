@@ -1251,7 +1251,7 @@ export function perTargetCountDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
     // "Both nostrils only 2 times daily" counts administrations, not sprays per side.
     // A per-side marker or a separate "วันละ ..." cadence leaves this count to the dose.
     const cadence = context.tokens[start + 2]?.original, side = context.tokens[start - 1]?.original;
-    if (!side?.endsWith("ข้างละ") && !cadence?.startsWith("วันละ") &&
+    if ((!side?.endsWith("ข้างละ") || cadence?.startsWith("ต่อ") || cadence === "/") && !cadence?.startsWith("วันละ") &&
         countFrequencyNominalAt(context, start)?.schedule?.period !== undefined) return [];
     const unit = countedSiteUnitBefore(context, start);
     if (!unit) return [];

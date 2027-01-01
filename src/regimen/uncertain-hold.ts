@@ -193,8 +193,8 @@ function holdMember(
   const all = [...(recurrence.clocks ?? []), ...(recurrence.anchors ?? [])], chosen = clocks.length + events.length;
   if (!chosen) return [member];
   if (chosen === all.length) return [held];
-  // A shared dose count cannot be divided between the two parts.
-  if (recurrence.count !== undefined || recurrence.countMax !== undefined || recurrence.sharedCount || recurrence.occurrenceCap ||
+  // A shared dose count or authored maximum cannot be divided between the two parts.
+  if (member.limits?.length || recurrence.count !== undefined || recurrence.countMax !== undefined || recurrence.sharedCount || recurrence.occurrenceCap ||
       recurrence.frequency !== undefined && (recurrence.frequency !== all.length || recurrence.frequencyMax !== undefined)) return undefined;
   const part = (source: CanonicalAdministration, keep: boolean): CanonicalAdministration => {
     const times = recurrence.clocks?.filter(clock => arrayIncludes(clocks, clock) === keep);

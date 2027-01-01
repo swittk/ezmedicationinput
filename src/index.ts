@@ -2050,8 +2050,10 @@ function buildParseResult(
   const wordedMember = retainsSourceText && !useOriginalText
     ? administrationFromClause(clause, undefined, sequence, state.relativePhaseStart) : undefined;
   // The caller's whole-clause formatter is applied once, to the finished default below.
-  const memberOptions = wordedMember && options?.i18n
-    ? { ...options, i18n: { ...options.i18n, formatShort: undefined, formatLong: undefined } } : options;
+  const defaultOnly = (style: "short" | "long") => hasClauseFormatOverride(localization, style)
+    ? (context: { defaultText: string }) => context.defaultText : undefined;
+  const memberOptions = wordedMember && (options?.i18n || defaultOnly("short") || defaultOnly("long"))
+    ? { ...options, i18n: { ...options?.i18n, formatShort: defaultOnly("short"), formatLong: defaultOnly("long") } } : options;
   let shortText = useOriginalText
     ? clause.rawText
     : wordedMember

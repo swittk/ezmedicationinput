@@ -1679,7 +1679,7 @@ export function independentTimingDisplay(
     ? retainedTimingDisplay(source, locale, repeat) : { text: source, retained: true } : undefined;
 }
 
-interface DelayedMember { delayMinutes?: number; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
+interface DelayedMember { delayMinutes?: number; phaseOrigin?: unknown; phaseStart?: unknown; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
 
 /** "Right eye at 08:00, wait 5 minutes, then left eye" gives both members one
  * standing time. The wait separates them; it does not move the clock each day. */
@@ -1695,7 +1695,8 @@ export function memberDelayOptions<T extends FormatOptions | undefined>(
     // A coded "QD" and a plain daily row can use different clinic times.
     if (elapsed >= 0 && elapsed < delay && equalStructuredValues(other.schedule?.recurrence, recurrence) &&
         equalStructuredValues(other.schedule?.code, member.schedule?.code) &&
-        equalStructuredValues(other.schedule?.explicitEvents, member.schedule?.explicitEvents))
+        equalStructuredValues(other.schedule?.explicitEvents, member.schedule?.explicitEvents) &&
+        equalStructuredValues(other.phaseOrigin, member.phaseOrigin) && equalStructuredValues(other.phaseStart, member.phaseStart))
       previous = Math.max(previous ?? 0, elapsed);
   }
   return previous === undefined ? options : { ...options, delayAfterDose: delay - previous } as T;

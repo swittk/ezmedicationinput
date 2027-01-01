@@ -1573,6 +1573,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       event: materials && timing.event?.startsWith("with ") && [...materials.values()].every(text => text.startsWith("with "))
         ? joinWithAnd([timing.event, ...Array.from(materials.values(), text => text.slice("with ".length))])
         : materials ? [timing.event, ...materials.values()].filter(Boolean).join(" ") : timing.event,
+      material: materials && [...materials.values()].join(" "),
       eventWindow: eventWindowPart,
       clockWindow: schedule.clockWindow ? describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING) : undefined,
       activities: schedule.activityTiming?.length ? formatActivityTimingEnglish(activityTimingForDisplay(clause, wordingLocale), wordingLocale) : [],

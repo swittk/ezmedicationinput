@@ -6853,6 +6853,9 @@ function guardDecidedChoices(
     const [first, second] = group;
     if (first.choice!.nested || second.choice!.nested ||
         first.choice!.branchId === second.choice!.branchId) continue;
+    // The side that is never given cannot complete its own count, so a counted phase needs a chosen branch.
+    if (finiteCompletionCount(first.schedule?.recurrence) !== undefined ||
+        finiteCompletionCount(second.schedule?.recurrence) !== undefined) continue;
     const a = first.predicate, b = second.predicate;
     if (!a || !b) continue;
     const guard = b.kind === "not" && equalStructuredValues(b.condition, a) ? a

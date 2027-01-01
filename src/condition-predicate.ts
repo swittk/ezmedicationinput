@@ -161,8 +161,10 @@ export function translateFindingPredicate(body: string, sourceLocale: string, ta
   const last = terms[terms.length - 1];
   // "Blurred or double vision": the closing noun heads every modifier before it.
   const tail = text.slice(last.start, last.end);
-  const course = getInstructionActionLocaleAdapter(sourceLocale).parseConditionCourse?.(tail);
-  const nominal = course?.body ?? tail.replace(/\s+(?:occurs?|develops?|begins?)$/iu, "");
+  // "Nausea or dizziness worsens after breakfast": the time follows the shared predicate.
+  const untimed = closingEventTime(tail, targetLocale)?.body ?? tail;
+  const course = getInstructionActionLocaleAdapter(sourceLocale).parseConditionCourse?.(untimed);
+  const nominal = course?.body ?? untimed.replace(/\s+(?:occurs?|develops?|begins?)$/iu, "");
   const head = /\s(\S+)$/u.exec(nominal)?.[1];
   // "Fever or rash develops": the closing predicate also belongs to each bare finding before it.
   const adapter = getInstructionActionLocaleAdapter(sourceLocale);
@@ -171,8 +173,8 @@ export function translateFindingPredicate(body: string, sourceLocale: string, ta
     return persistence.persists ? persistence.body : adapter.parseConditionWorsening?.(term) ??
       adapter.parseConditionCourse?.(term)?.body ?? term;
   };
-  const subject = own(tail), shared = tail.startsWith(subject) ? tail.slice(subject.length) : "";
-  if (subject !== tail && !shared) return undefined;
+  const subject = own(untimed), shared = subject !== untimed && tail.startsWith(subject) ? tail.slice(subject.length) : "";
+  if (subject !== untimed && !shared) return undefined;
   for (let index = 0; index < terms.length; index++) {
     if (index % 2) { if (terms[index].operator !== operator) return undefined; continue; }
     const term = text.slice(terms[index].start, terms[index].end);

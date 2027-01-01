@@ -630,7 +630,8 @@ export function activityTimingForDisplay(clause: CanonicalSigClause, locale: str
       if (!activityNamesTimedEvent(arg, frame, timing, graph.sourceLocale)) continue;
       const supplied = localizedInstructionConceptText(timing.activity, locale);
       const own = localizedInstructionConceptText(arg, locale);
-      if (!own || own === supplied) return timing;
+      // "The morning dialysis session" already says more than the instruction's "dialysis".
+      if (!own || own === supplied || supplied && completedName(own, supplied)) return timing;
       const written = graph.sourceLocale !== undefined && baseLanguageTag(locale) === baseLanguageTag(graph.sourceLocale);
       const name = written || !supplied ? own : completedName(supplied, own);
       if (name === undefined) return timing;

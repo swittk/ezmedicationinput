@@ -4469,8 +4469,10 @@ function buildActionFrame(
     // A visit or a test is one occasion: "follow up 2 weeks" says when it is due.
     const occasion = definition.semanticClass === "follow-up" && governor !== AdviceRelation.For ||
       governor === AdviceRelation.In && (definition.semanticClass === "medical_advice" || definition.semanticClass === "communicate");
+    const visitDelay = governor === AdviceRelation.After && (definition.semanticClass === "follow-up" ||
+      definition.semanticClass === "medical_advice" || definition.semanticClass === "communicate");
     if (start !== undefined && end !== undefined && (governor === AdviceRelation.After || occasion) &&
-        (occasion && governor === AdviceRelation.In || end >= semanticEnd || elapsedArgumentEndsAt(parts, end, options))) {
+        (visitDelay || occasion && governor === AdviceRelation.In || end >= semanticEnd || elapsedArgumentEndsAt(parts, end, options))) {
       args[waitIndex] = { ...wait, relation: governor === AdviceRelation.After ? governor : AdviceRelation.In };
       // "อีก 2 สัปดาห์" is "in another 2 weeks"; its modifier is not an object.
       if (occasion && SUPPLEMENTAL_DOSE_MODIFIERS.has(key(parts[start - 1]))) {

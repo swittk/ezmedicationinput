@@ -711,6 +711,8 @@ export function timingEventPreviewSchedule(
 export interface LongAdministrationTimingParts {
   frequency?: string;
   event?: string;
+  /** Liquid taken with the dose, also part of `event`, for an action that already names the event. */
+  material?: string;
   eventWindow?: string;
   clockWindow?: string;
   activities: string[];
@@ -754,6 +756,7 @@ export function appendLongAdministrationTiming(
   // A joined frequency already includes the event, qualifier and clock.
   // Restore the latter two only when the action displaced that event.
   else if (richTiming?.coversSingleEvent) {
+    if (timing.material) parts.push(timing.material);
     if (richTiming.independentTiming) parts.push(richTiming.independentTiming);
     if (richTiming.clock) parts.push(richTiming.clock);
   }

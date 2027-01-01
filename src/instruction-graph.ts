@@ -4544,7 +4544,7 @@ function localizeConditionRelationText(
   // Wording already present keeps its place; only the unstated bounds follow.
   const separate = timing && !sourceOwnsTiming
     ? inWording ? { ...timing, text: "", i18n: undefined } : timing : undefined;
-  if (!compound && selectedInlineBody === undefined && sourceLanguage !== targetLanguage && text) {
+  if (!translated && selectedInlineBody === undefined && sourceLanguage !== targetLanguage && text) {
     const composed = translatedConditionEdge(relation, sourceLocale, targetLocale);
     if (composed) return composed;
   }
@@ -5801,6 +5801,8 @@ function statedByAction(instruction: CanonicalAdditionalInstructionExpr, action:
   const row = wording(instruction.text), stated = wording(frame.sourceText);
   const lead = row.endsWith(stated) ? row.slice(0, row.length - stated.length).trim() : row;
   if (lead && lead !== frame.predicate.lemma) return false;
+  // "Rinse with water" is its own step beside "gargle with water".
+  if (frame.predicate.lemma !== action.predicate.lemma && frame.predicate.semanticClass !== "administration") return false;
   // A supplied translation can say more than its source. The generated one cannot.
   const translated = localizedValue(instruction.i18n, locale);
   if (translated && wording(translated) !== wording(realizeInstructionAction({ ...frame, sourceText: "" }, locale))) return false;

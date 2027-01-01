@@ -2871,6 +2871,7 @@ function formatLongThai(
     event: materials && timing.event?.startsWith("พร้อม") && [...materials.values()].every(text => text.startsWith("พร้อม"))
       ? [timing.event, ...Array.from(materials.values(), text => text.slice("พร้อม".length))].join("และ")
       : materials ? [timing.event, ...materials.values()].filter(Boolean).join(" ") : timing.event,
+    material: materials && [...materials.values()].join(" "),
     eventWindow: eventWindowPart,
     clockWindow: describeClockWindow(schedule, THAI_CLAUSE_TIMING),
     activities: schedule.activityTiming?.length ? formatActivityTimingThai(activityTimingForDisplay(clause, conditionLocale), conditionLocale) : [],
