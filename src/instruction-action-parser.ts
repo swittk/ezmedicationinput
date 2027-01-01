@@ -7009,6 +7009,16 @@ export function parseInstructionActionProgram(
     }
     const args = boundAdviceMaterialReferenceArguments(frame, frames, options?.locale);
     if (args) frame.args = args;
+    // "may repeat in 2 hours, max 2 in 24 hours": the repeat object keeps the
+    // limit's window, so no label prints the count without its period.
+    const object = frame.predicate.semanticClass === "repeat"
+      ? frame.args.find(arg => arg.role === AdviceArgumentRole.Object) : undefined;
+    if (object?.span && /\d/u.test(sourceText.slice(object.span.end - baseOffset, frame.span.end - baseOffset))) {
+      const text = trimSemanticText(sourceText.slice(object.span.start - baseOffset, frame.span.end - baseOffset));
+      frame.args = frame.args.map(arg => arg !== object ? arg : { ...arg, text,
+        ...(arg.normalized !== undefined ? { normalized: text.toLowerCase() } : {}),
+        span: { start: object.span!.start, end: frame.span.end } });
+    }
   }
   return { frames, opaqueSpans, interleavedCadences, relativeClocks };
 }

@@ -10019,3 +10019,14 @@ describe("unread dose ceiling window", () => {
     expect(result.longText).toContain("24 hours");
   });
 });
+
+describe("repeat limit window", () => {
+  it.each([
+    "may repeat in 2 hours, max 2 in 24 hours",
+    "1 tab prn migraine, may repeat in 2 hours, max 2 tabs in 24 hours"
+  ])("keeps the window on the label of %s", (sig) => {
+    const result = parsePublicSig(sig);
+    expect(result.longText).toContain("in 24 hours");
+    expect(result.fhir[0].additionalInstruction?.[0]?.text).toContain("in 24 hours");
+  });
+});
