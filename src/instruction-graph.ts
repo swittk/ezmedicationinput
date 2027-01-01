@@ -78,7 +78,7 @@ import {
   MEAL_TIMING_BY_RELATION,
   EVENT_ARTICLE_TOKENS
 } from "./hpsg/lexical-classes";
-import { isAuthoredMeasuredTime, localizedInstructionConceptText, resolveMedicationInstructionConcept, getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, localizedInstructionConceptText, resolveMedicationInstructionConcept, getMedicationInstructionConcept, instructionConceptDefinitionForWording, lowerWords } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
@@ -2220,7 +2220,10 @@ function translatedQuantity(
 }
 
 function argumentTextFallback(arg: AdviceArgument): string {
-  return arg.normalized || arg.text || arg.coding?.display || "";
+  const text = arg.text?.trim();
+  // A lower-cased copy of the source would lose a lab name's capitals.
+  return arg.normalized && text && arg.normalized === text.toLowerCase() ? lowerWords(text)
+    : arg.normalized || arg.text || arg.coding?.display || "";
 }
 
 function unspecifiedClockBound(url: string, locale: string, words?: CourseLanguage): string | undefined {
@@ -2449,7 +2452,7 @@ function genericMedicationWording(arg: AdviceArgument, supplied: string | undefi
   if (supplied !== undefined && supplied !== localizedValue(product?.i18n, locale) && supplied !== product?.display) return undefined;
   const language = baseLanguageTag(locale);
   return language === "th" ? "ยา" : language !== "en" ? undefined
-    : /^ยา/u.test(arg.text) ? "the medication" : arg.text.trim().toLowerCase();
+    : /^ยา/u.test(arg.text) ? "the medication" : lowerWords(arg.text.trim());
 }
 
 export function translatedArgumentConcept(arg: AdviceArgument, locale: string): string {
@@ -2494,9 +2497,12 @@ function authoredAliasLabel(
 ): string | undefined {
   if (!definition?.aliasI18n || frame.polarity === AdvicePolarity.Negate) return undefined;
   const source = frame.sourceText.trim().toLowerCase();
-  for (const alias in definition.aliasI18n)
-    if (source === alias || source.startsWith(alias + " ")) return localizedValue(definition.aliasI18n[alias], locale);
-  return undefined;
+  // The longest authored alias is the head. Thai writes its complement without a space.
+  let head = "";
+  for (const alias of definition.aliases ?? [])
+    if (alias.length > head.length && source.indexOf(alias) === 0 &&
+        (source.length === alias.length || source[alias.length] === " " || /[\u0E00-\u0E7F]$/u.test(alias))) head = alias;
+  return head && definition.aliasI18n[head] ? localizedValue(definition.aliasI18n[head], locale) : undefined;
 }
 
 function actionLabel(

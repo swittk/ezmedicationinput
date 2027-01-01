@@ -1911,7 +1911,7 @@
   "provisionalTimingSequences": [
     ["unconfirmed", "timing", "requiring", "review", "before", "use"],
     ["unconfirmed", "timing"],
-    ["at", "ยัง", "ไม่", "ยืนยัน", "กรุณา", "ตรวจ", "สอบ", "before", "use"],
+    ["at", "ยัง", "ไม่", "ยืนยัน", "กรุณา", "check", "สอบ", "before", "use"],
     ["at", "ยัง", "ไม่", "ยืนยัน"]
   ],
   "eventOffsetMinimumLeadSequences": [
@@ -2152,6 +2152,11 @@
   "positiveDirectiveMarkers": [
     "should",
     "must"
+  ],
+  "timingCommentHeads": [
+    "preferably", "ideally", "usually", "normally", "generally", "best", "better", "always", "only", "also", "mostly", "regularly",
+    "start", "starting", "begin", "beginning", "then", "and", "or", "total", "course", "duration", "dose", "dosage", "frequency", "timing", "time", "schedule",
+    "ควร", "แนะนำ", "เริ่ม", "แล้ว", "และ", "หรือ", "รวม"
   ],
   "freeTextDirectiveStarts": [
     "as",

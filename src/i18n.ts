@@ -1,3 +1,4 @@
+import { lexInput } from "./lexer/lex";
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { describeFrequency as describeFrequencyEnglish, formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, stockClinicFrequencyDisplay, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
 import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySitePlacement, bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
@@ -69,7 +70,7 @@ import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
-  EVERY_INTERVAL_TOKENS_DATA, compactIntervalParts, mapIntervalUnit, resolveEventTimingExpression,
+  EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, compactIntervalParts, mapIntervalUnit, resolveEventTimingExpression,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS, THAI_ORAL_ROUTE_PHRASE,
 } from "./hpsg/lexical-classes";
 import { realizeCodedCondition,
@@ -1509,8 +1510,28 @@ function nativeCadenceAdjunct(daily: string, labels: Readonly<Record<string, str
   };
 }
 
-const englishCadence = nativeCadenceAdjunct("daily", EN_FREQUENCY_CODE_TEXT);
+const englishDailyCadence = nativeCadenceAdjunct("daily", EN_FREQUENCY_CODE_TEXT);
 const thaiDailyCadence = nativeCadenceAdjunct("ทุกวัน", TH_FREQUENCY_CODE_TEXT);
+
+/** "Every 3 months", "ทุก 3 เดือน", "every week" or "weekly" as one complete interval. */
+function completeInterval(text: string): CanonicalScheduleExpr | undefined {
+  const parts = lexInput(text).map(token => token.canonical ?? token.lower);
+  const adverb = parts.length === 1 ? FREQUENCY_ADVERB_UNITS_DATA.get(parts[0]) : undefined;
+  if (adverb) return { period: 1, periodUnit: mapIntervalUnit(adverb) };
+  const compact = parts.length === 1 ? compactIntervalParts(parts[0]) : undefined;
+  if (!compact && (!EVERY_INTERVAL_TOKENS_DATA.has(parts[0]) || parts.length !== 3 && parts.length !== 2)) return undefined;
+  const unit = mapIntervalUnit(compact?.unitSurface ?? parts[parts.length - 1]);
+  const period = compact ? compact.period : parts.length === 2 ? 1 : classifyLexKind(parts[1]).value;
+  if (!unit || !period || period <= 0 || !Number.isFinite(period) ||
+      compact?.periodMax !== undefined && (!Number.isFinite(compact.periodMax) || compact.periodMax < period)) return undefined;
+  return { period, periodMax: compact?.periodMax, periodUnit: unit };
+}
+
+/** English wording is kept as written; a Thai interval is translated. */
+function englishCadence(text: string): string | undefined {
+  const interval = /[\u0E00-\u0E7F]/u.test(text) ? completeInterval(text) : undefined;
+  return englishDailyCadence(text) ?? (interval && describeFrequencyEnglish(interval, ENGLISH_COURSE));
+}
 
 /** A site warning has a selected Time but no executable schedule. Translate
  * only a complete registered event or interval, never a qualified prefix. */
@@ -1518,20 +1539,14 @@ function thaiCadence(text: string): string | undefined {
   const daily = thaiDailyCadence(text);
   if (daily) return daily;
   const parts = text.trim().toLowerCase().split(/\s+/u);
-  const compact = parts.length === 1 ? compactIntervalParts(parts[0]) : undefined;
-  if (!compact) {
-    if (!EVERY_INTERVAL_TOKENS_DATA.has(parts[0])) return undefined;
+  if (EVERY_INTERVAL_TOKENS_DATA.has(parts[0])) {
     const event = resolveEventTimingExpression(parts, 1);
     if (event && event.length + 1 === parts.length && WHEN_TEXT_THAI[event.timing] &&
         inferDailyOccurrenceCount({ when: [event.timing] }, { includeTimesPerDaySummary: true }) === 1)
       return "ทุกวัน " + WHEN_TEXT_THAI[event.timing];
-    if (parts.length !== 3) return undefined;
   }
-  const unit = mapIntervalUnit(compact?.unitSurface ?? parts[2]);
-  const period = compact ? compact.period : classifyLexKind(parts[1]).value;
-  if (!unit || !period || period <= 0 || !Number.isFinite(period) ||
-      compact?.periodMax !== undefined && (!Number.isFinite(compact.periodMax) || compact.periodMax < period)) return undefined;
-  return describeFrequencyThai({ period, periodMax: compact?.periodMax, periodUnit: unit }, THAI_COURSE);
+  const interval = completeInterval(text);
+  return interval && describeFrequencyThai(interval, THAI_COURSE);
 }
 registerInstructionActionLocaleAdapter({ ...getInstructionActionLocaleAdapter("en"), cadenceAdjunct: englishCadence });
 registerInstructionActionLocaleAdapter({ ...getInstructionActionLocaleAdapter("th"), cadenceAdjunct: thaiCadence });

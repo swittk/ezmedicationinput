@@ -99,7 +99,7 @@ import {
   INSTRUCTION_NOMINAL_ARTICLES,
   MEASUREMENT_INSTRUMENT_LEADS,
   MEDICATION_OBJECT_FILLERS,
-  MEDICATION_OBJECT_MODIFIERS, OBSERVATION_LEADS, OBSERVATION_HEADS, OBSERVATION_MODIFIERS,
+  MEDICATION_OBJECT_MODIFIERS, SUPPLEMENTAL_DOSE_MODIFIERS, OBSERVATION_LEADS, OBSERVATION_HEADS, OBSERVATION_MODIFIERS,
   INSTRUCTION_DURATION_UNITS,
   OCCURRENCE_COUNT_MODIFIERS,
   PRN_LEADS,
@@ -4440,15 +4440,38 @@ function buildActionFrame(
 
   // "After 8 hours" is when the action happens, never how long it lasts. The
   // measure keeps that governor, and its untyped copy is not a second time.
+  if (definition.semanticClass === "medical_advice" && !args.some(arg => arg.role === AdviceArgumentRole.Duration)) {
+    // "See your doctor in 2 weeks": this head has no duration valence of its own.
+    for (let index = argumentStart; index + 1 < semanticEnd; index++) {
+      const visit = actionArgumentRelation(key(parts[index])) === AdviceRelation.In
+        ? durationArgumentAt(parts, index + 1, parts.length, input, offset) : undefined;
+      if (!visit?.span) continue;
+      const lead = offset + parts[index].sourceStart;
+      for (let at = args.length - 1; at >= 0; at--)
+        if (args[at].span && args[at].span!.end > lead || visit.text.indexOf(args[at].text) >= 0) args.splice(at, 1);
+      args.push(visit);
+      break;
+    }
+  }
   const waitIndex = args.findIndex(arg => arg.role === AdviceArgumentRole.Duration && arg.span && !arg.relation);
   if (waitIndex >= 0) {
     const wait = args[waitIndex];
     const start = partIndexForAbsoluteSourceStart(parts, wait.span!.start, offset);
     const end = partIndexAfterAbsoluteSourceEnd(parts, wait.span!.end, offset);
-    if (start !== undefined && start > argumentStart - 1 && end !== undefined && parts[start - 1] &&
-        actionArgumentRelation(key(parts[start - 1])) === AdviceRelation.After &&
+    const governor = start !== undefined && start > argumentStart - 1 && parts[start - 1]
+      ? actionArgumentRelation(key(parts[start - 1])) : undefined;
+    // A visit or a test is one occasion: "follow up 2 weeks" says when it is due.
+    const occasion = definition.semanticClass === "follow-up" && governor !== AdviceRelation.For ||
+      governor === AdviceRelation.In && (definition.semanticClass === "medical_advice" || definition.semanticClass === "communicate");
+    if (start !== undefined && end !== undefined && (governor === AdviceRelation.After || occasion) &&
         (end >= semanticEnd || elapsedArgumentEndsAt(parts, end, options))) {
-      args[waitIndex] = { ...wait, relation: AdviceRelation.After };
+      args[waitIndex] = { ...wait, relation: governor === AdviceRelation.After ? governor : AdviceRelation.In };
+      // "อีก 2 สัปดาห์" is "in another 2 weeks"; its modifier is not an object.
+      if (occasion && SUPPLEMENTAL_DOSE_MODIFIERS.has(key(parts[start - 1]))) {
+        const modifier = parts[start - 1].original.trim();
+        for (let index = args.length - 1; index >= 0; index--)
+          if (index !== waitIndex && args[index].text.trim() === modifier) args.splice(index, 1);
+      }
       for (let index = args.length - 1; index >= 0; index--) {
         const copy = args[index];
         if (index !== waitIndex && !copy.conceptId && !copy.quantity && copy.text && wait.text.indexOf(copy.text) === 0 &&
@@ -6149,7 +6172,7 @@ function attachProcedureCadence(
   if (cadenceStart === undefined) return end;
   const stop = cadenceNominalEnd({ tokens: parts, options }, cadenceStart);
   if (stop === undefined) return end;
-  const communication = frame.predicate.semanticClass === "communicate";
+  const communication = frame.predicate.semanticClass === "communicate" || frame.predicate.semanticClass === "follow-up";
   if (frame.polarity !== AdvicePolarity.Negate && !communication) {
     const object = frame.args[0];
     if (object.relation || object.quantity ||
@@ -6641,7 +6664,7 @@ export function parseInstructionActionProgram(
       if (index > argumentStart && !scopedWithout && !activeWithout &&
           (startingMatch?.definition.semanticClass === "repeat" ||
            startingMatch?.definition.semanticClass === "measure" ||
-           startingMatch?.definition.semanticClass === "observe") &&
+           startingMatch?.definition.semanticClass === "observe" || startingMatch?.definition.semanticClass === "follow-up") &&
           DURATION_LEAD_TOKENS.has(key(parts[index])) && (!negative || frames.some(hasPositiveAmount))) {
         const duration = durationNominalAt(parts, index);
         if (duration && cadenceNominalEnd({ tokens: parts, options }, index + duration.tokens.length) !== undefined) {
@@ -6967,7 +6990,8 @@ export function parseInstructionActionProgram(
             frame.predicate.semanticClass === "administration" && frame.args.some(arg => arg.role === AdviceArgumentRole.Site) ||
             startingMatch && definitionCanRepresentPrimaryAdministration(startingMatch.definition) &&
             medicationInstructionActionTypedWithholdingTarget(startingMatch.definition, frame.args, true) === true
-          : frame.predicate.semanticClass === "communicate" && !hasMeasuredAmount(frame) &&
+          : frame.predicate.semanticClass === "follow-up" && frame.args.length < 2 ||
+            frame.predicate.semanticClass === "communicate" && !hasMeasuredAmount(frame) &&
             !definitionCanRepresentPrimaryAdministration(startingMatch?.definition) ||
             frame.args.length === 1 && (frame.predicate.semanticClass === "repeat" ||
             frame.predicate.semanticClass === "measure" || frame.predicate.semanticClass === "observe"))) {

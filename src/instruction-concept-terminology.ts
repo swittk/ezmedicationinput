@@ -53,6 +53,7 @@ interface ConceptSource {
   role: AdviceArgumentRole;
   conditionEvent?: true;
   measuredActivity?: true;
+  authoredWording?: true;
   administrationSiteReference?: true;
   impliedArgument?: MedicationInstructionConceptDefinition["impliedArgument"];
   display: string;
@@ -208,6 +209,7 @@ function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstruc
     localInstructionObject: sourceDefinition.localInstructionObject,
     conditionEvent: sourceDefinition.conditionEvent,
     measuredActivity: sourceDefinition.measuredActivity,
+    authoredWording: sourceDefinition.authoredWording,
     administrationSiteReference: sourceDefinition.administrationSiteReference,
     impliedArgument: sourceDefinition.impliedArgument ? { ...sourceDefinition.impliedArgument } : undefined,
     display: sourceDefinition.display,
@@ -269,6 +271,11 @@ export function resolveMedicationInstructionConcept(
   return (selectedRole && definitions?.find(definition => definition.role === selectedRole)) || definitions?.[0];
 }
 
+/** Lab and vital-sign names ("INR", "BP") keep their capitals beside ordinary words. */
+export function lowerWords(value: string): string {
+  return value.replace(/[^\s/,-]+/gu, word => /^[A-Z][A-Z0-9]{1,4}$/u.test(word) ? word : word.toLowerCase());
+}
+
 export function argumentFromConceptDefinition(
   definition: MedicationInstructionConceptDefinition,
   sourceText: string
@@ -284,7 +291,8 @@ export function argumentFromConceptDefinition(
     ...(definition.components?.length ? { components: cloneMedicationInstructionConceptComponents(definition.components) } : {}),
     coding: codings[0],
     codings,
-    i18n: { en: definition.display, ...(definition.i18n ?? {}) }
+    i18n: { en: definition.authoredWording && /^[\x20-\x7E]+$/.test(sourceText.trim())
+      ? lowerWords(sourceText.trim()) : definition.display, ...(definition.i18n ?? {}) }
   };
 }
 

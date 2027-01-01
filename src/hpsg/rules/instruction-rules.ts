@@ -49,6 +49,7 @@ import {
   EVENT_PREPOSITIONS,
   EVERY_INTERVAL_TOKENS_DATA,
   FREE_TEXT_DIRECTIVE_STARTS,
+  TIMING_COMMENT_HEADS,
   CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
   PRODUCT_METHOD_REALIZATIONS,
   TIMED_COUNSEL_OBJECTS,
@@ -89,7 +90,7 @@ import {
 import { HpsgLexicalRule, type HpsgSign, lexicalSign } from "../signature";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { cadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, qualifiedEventAdviceAt, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
-import { productLexicalRule, routeLexicalRule } from "./core-rules";
+import { explicitDoseLexicalEnd, productLexicalRule, routeLexicalRule } from "./core-rules";
 
 const PRODUCT_COMPLEMENT_RULE = productLexicalRule(true);
 const ROUTE_COMPLEMENT_RULE = routeLexicalRule();
@@ -671,6 +672,49 @@ function isInstructionSeparator(context: HpsgClauseContext, index: number): bool
   const token = context.tokens[index];
   return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()) &&
     !isNegatedEventListSeparator(context.tokens, index, context.state.consumed, context.options, context.state.input));
+}
+
+/** An unknown opening word, or an activity such as exercise, in its own sentence
+ * with no dose, method, form or product to administer. A remark such as
+ * "Preferably at bedtime" still times the medicine. After a comma, only a visit
+ * due "in 2 weeks" proves that the words are about something else. */
+function isUnrelatedSentence(context: HpsgClauseContext, start: number, comma = false): boolean {
+  const head = context.tokens[start], lower = head ? normalizeTokenLower(head) : "";
+  if (!head || head.kind !== LexKind.Word || head.annotations || TIMING_COMMENT_HEADS.has(lower) || /ly$/u.test(lower) ||
+      FREE_TEXT_DIRECTIVE_STARTS.has(lower) || INSTRUCTION_START_WORDS.has(lower) ||
+      isExplicitPrnClauseLead(context.tokens, start, context.state.consumed) || normalizeUnit(lower, context.options) ||
+      resolveMedicationInstructionAction(lower, context.options) ||
+      getProceduralFrames(context).some(frame => frame.span.start === head.sourceStart)) return false;
+  const concept = resolveMedicationInstructionConcept(lower, context.options);
+  if (concept ? concept.role !== AdviceArgumentRole.Activity : head.canonical && head.canonical !== head.lower) return false;
+  let hasDose = false, due = false;
+  for (let index = start; index < context.limit; index++) {
+    const token = context.tokens[index];
+    if (!token || context.state.consumed.has(token.index)) return false;
+    if (index > start && isInstructionSeparator(context, index)) {
+      // "Amid dizziness, skip this dose": the opening words qualify that action.
+      const next = token.original === "," ? context.tokens[index + 1] : undefined;
+      if (next && resolveMedicationInstructionAction(normalizeTokenLower(next), context.options)) return false;
+      break;
+    }
+    if (isMedicationAdministrationMethod(normalizeTokenLower(token), context.options)) return false;
+    hasDose ||= explicitDoseLexicalEnd(context.tokens, index, context.options, context.limit) !== undefined;
+    due ||= index > start && resolveActionRelationSurface(normalizeTokenLower(token)) === AdviceRelation.In &&
+      Boolean(durationNominalAt(context.tokens, index + 1, context.limit));
+  }
+  return due || !comma && !hasDose;
+}
+
+/** Every token of the separate unrelated sentences in this clause. No dosing rule
+ * starts inside them; the instruction rule keeps each one whole at its separator. */
+export function unrelatedSentenceTokens(context: HpsgClauseContext): Set<number> | undefined {
+  let owned: Set<number> | undefined;
+  for (let index = 1; index < context.limit; index++) {
+    const separator = context.tokens[index - 1].original;
+    if (!/^[.;,]$/u.test(separator) || !isUnrelatedSentence(context, index, separator === ",")) continue;
+    for (; index < context.limit && !isInstructionSeparator(context, index); index++) (owned ??= new Set()).add(index);
+  }
+  return owned;
 }
 
 /** A still-unowned lexical body after a medication amount remains source,
@@ -1488,6 +1532,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!firstBodyAction && !selectedFrame && qualifiedNeedAt(context, cursor)) return [];
     const unresolvedSeparatedBody = (consumed.length > 0 || unresolvedTail) && !firstBodyAction &&
       !selectedFrame && (!bodyRelation || unresolvedCircumstance) && !isScheduleLead(context, cursor);
+    // A separate sentence about something else ("Ask Mary on Monday") keeps its
+    // own time, count and condition; none of them belongs to the medicine.
+    const unrelatedSentence = unresolvedSeparatedBody && consumed.length > 0 &&
+      isUnrelatedSentence(context, cursor, consumed.every(token => token.original === ","));
     const guard = medicationGuardForContext(context);
     const alternativeDoseStart = guard?.alternativeDoseStart;
     const noDoseAlternative = guard?.otherwise && firstBodyToken &&
@@ -1520,6 +1568,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const token = context.tokens[cursor];
       if (!token || context.state.consumed.has(token.index)) {
         break;
+      }
+      if (unrelatedSentence) {
+        if (bodyTokens.length && isInstructionSeparator(context, cursor)) break;
+        bodyTokens.push(token);
+        continue;
       }
       const purpose = cursor === bodyStart ? directPurpose :
         unresolvedSeparatedBody && resolveActionRelationSurface(normalizeTokenLower(token)) === AdviceRelation.For

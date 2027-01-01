@@ -756,11 +756,85 @@
       "i18n": {
         "th": "สังเกตอาการ"
       },
+      "aliasI18n": { "monitor": { "en": "Monitor", "th": "ติดตาม" } },
       "aliases": [
         "observe",
         "monitor",
         "สังเกตอาการ"
       ],
+      "procedural": true,
+      "argumentParser": "object-duration",
+      "realizer": "object-duration"
+    },
+    {
+      "code": "follow-up",
+      "semanticClass": "follow-up",
+      "display": "Follow up",
+      "i18n": { "th": "มาตรวจติดตาม" },
+      "aliases": ["follow up", "follow-up", "followup", "f/u", "นัดติดตาม", "มาตรวจติดตาม", "ติดตามอาการ",
+        "return to clinic", "return to the clinic", "return to hospital", "return to the hospital", "return for follow up", "return for follow-up", "rtc", "review", "come back", "กลับมาตรวจ", "มาตรวจ",
+        "appointment", "next appointment", "นัดครั้งต่อไป", "นัดครั้งถัดไป"],
+      "aliasI18n": {
+        "return to clinic": { "en": "Return to clinic", "th": "กลับมาที่คลินิก" },
+        "return to the clinic": { "en": "Return to the clinic", "th": "กลับมาที่คลินิก" },
+        "rtc": { "en": "Return to clinic", "th": "กลับมาที่คลินิก" },
+        "return to hospital": { "en": "Return to hospital", "th": "กลับมาที่โรงพยาบาล" },
+        "return to the hospital": { "en": "Return to the hospital", "th": "กลับมาที่โรงพยาบาล" },
+        "review": { "en": "Review", "th": "มาตรวจติดตาม" },
+        "come back": { "en": "Come back", "th": "กลับมาตรวจ" },
+        "กลับมาตรวจ": { "en": "Return for a check-up", "th": "กลับมาตรวจ" },
+        "มาตรวจ": { "en": "Come for a check-up", "th": "มาตรวจ" },
+        "appointment": { "en": "Appointment", "th": "นัด" },
+        "next appointment": { "en": "Next appointment", "th": "นัดครั้งต่อไป" },
+        "นัดครั้งต่อไป": { "en": "Next appointment", "th": "นัดครั้งต่อไป" },
+        "นัดครั้งถัดไป": { "en": "Next appointment", "th": "นัดครั้งถัดไป" }
+      },
+      "directiveOnlyAliases": ["follow up", "follow-up", "followup", "f/u", "นัดติดตาม", "มาตรวจติดตาม", "ติดตามอาการ", "return to clinic", "return to the clinic", "return to hospital", "return to the hospital", "return for follow up", "return for follow-up", "rtc", "review", "come back", "กลับมาตรวจ", "มาตรวจ", "appointment", "next appointment", "นัดครั้งต่อไป", "นัดครั้งถัดไป"],
+      "procedural": true,
+      "argumentParser": "object-duration",
+      "realizer": "object-duration"
+    },
+    {
+      "code": "check",
+      "semanticClass": "follow-up",
+      "display": "Check",
+      "i18n": { "th": "ตรวจ" },
+      "aliases": ["check", "recheck", "re-check", "retest", "blood test", "lab test", "lab tests", "labs", "lab", "ตรวจ", "ตรวจซ้ำ", "เจาะเลือด", "ตรวจเลือด"],
+      "aliasI18n": {
+        "recheck": { "en": "Recheck", "th": "ตรวจซ้ำ" },
+        "re-check": { "en": "Recheck", "th": "ตรวจซ้ำ" },
+        "ตรวจซ้ำ": { "en": "Recheck", "th": "ตรวจซ้ำ" },
+        "retest": { "en": "Retest", "th": "ตรวจซ้ำ" },
+        "blood test": { "en": "Blood test", "th": "ตรวจเลือด" },
+        "ตรวจเลือด": { "en": "Blood test", "th": "ตรวจเลือด" },
+        "เจาะเลือด": { "en": "Blood test", "th": "เจาะเลือด" },
+        "lab test": { "en": "Lab test", "th": "ตรวจทางห้องปฏิบัติการ" },
+        "lab tests": { "en": "Lab tests", "th": "ตรวจทางห้องปฏิบัติการ" },
+        "labs": { "en": "Labs", "th": "ตรวจทางห้องปฏิบัติการ" },
+        "lab": { "en": "Lab", "th": "ตรวจทางห้องปฏิบัติการ" }
+      },
+      "directiveOnlyAliases": ["check", "recheck", "re-check", "retest", "blood test", "lab test", "lab tests", "labs", "lab", "ตรวจ", "ตรวจซ้ำ", "เจาะเลือด", "ตรวจเลือด"],
+      "procedural": true,
+      "argumentParser": "object-duration",
+      "realizer": "object-duration"
+    },
+    {
+      "code": "refill",
+      "semanticClass": "follow-up",
+      "display": "Refill",
+      "i18n": { "th": "รับยาต่อ" },
+      "aliases": ["refill", "รับยาต่อ", "เติมยา"],
+      "directiveOnlyAliases": ["refill", "รับยาต่อ", "เติมยา"],
+      "procedural": true,
+      "argumentParser": "object-duration",
+      "realizer": "object-duration"
+    },
+    {
+      "code": "pause",
+      "semanticClass": "pause",
+      "display": "Pause",
+      "i18n": { "th": "หยุดใช้ยาชั่วคราว" },
+      "aliases": ["pause", "หยุดยาชั่วคราว", "หยุดใช้ยาชั่วคราว"],
       "procedural": true,
       "argumentParser": "object-duration",
       "realizer": "object-duration"
@@ -1973,7 +2047,7 @@
       "display": "Withhold administration",
       "i18n": { "th": "งดยา" },
       "aliases": [
-        "omit", "skip", "withhold", "งดยา", "งดให้ยา", "ไม่ต้องให้ยา"
+        "omit", "skip", "withhold", "suspend", "งดยา", "พักยา", "งดให้ยา", "ไม่ต้องให้ยา"
       ],
       "procedural": true,
       "argumentParser": "object-duration",
@@ -2226,7 +2300,11 @@
       "i18n": {
         "th": "ปรึกษาแพทย์"
       },
+      "aliasI18n": {
+        "check with": { "en": "Check with", "th": "ปรึกษา" }
+      },
       "aliases": [
+        "check with", "see your doctor", "see the doctor", "see doctor", "see your physician",
         "consult",
         "consult a doctor",
         "consult doctor",
@@ -2238,7 +2316,8 @@
         "มาพบแพทย์",
         "see a doctor"
       ],
-      "procedural": true,
+      "procedural": true
+,
       "safetyScopeTarget": true
     },
     {

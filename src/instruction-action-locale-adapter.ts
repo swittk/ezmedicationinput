@@ -1635,6 +1635,9 @@ export function realizeDurationArgument(
 ): string | undefined {
   if (!input.duration) return undefined;
   const relation = input.frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.relation;
+  // A visit due "in 2 weeks" is that far from now, not inside a two-week span.
+  if (relation === AdviceRelation.In && baseLanguageTag(input.locale) === "th" &&
+      localizeAdviceRelation(relation, input.locale, "duration") === "ใน") return "ในอีก " + input.duration;
   if (relation && (relation !== AdviceRelation.For || elapsedPrefix === undefined))
     return joinLocalizedTokens(input.locale, [
       localizeAdviceRelation(relation, input.locale, "duration") ?? relation, input.duration
@@ -1656,6 +1659,13 @@ function durationNeedsGovernor(input: Pick<InstructionActionRealizationInput, "f
     args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.relation !== undefined) &&
     (!beforeEventOnly || args.some(argument => argument.role !== AdviceArgumentRole.Duration &&
       (argument.relation === AdviceRelation.After || argument.relation === AdviceRelation.Before)));
+}
+
+/** "Check blood pressure every 6 hours for 3 days" keeps the order it was written in. */
+function cadencePrecedesDuration(input: Pick<InstructionActionRealizationInput, "frame">): boolean {
+  const { args, predicate } = input.frame;
+  const time = args.find(arg => arg.role === AdviceArgumentRole.Time), duration = args.find(arg => arg.role === AdviceArgumentRole.Duration);
+  return predicate.semanticClass === "follow-up" && Boolean(time?.span && duration?.span && time.span.start < duration.span.start);
 }
 
 /** The same typed complements feed either locale's word order. */
@@ -1885,10 +1895,13 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
     const anchor = localizedValue(selected.i18n, locale);
     return anchor ? time + " " + anchor : selected.text || time;
   }
+  // A translated cadence ("every 3 months") is complete without "at".
+  if (!relation && selected && !selected.normalized && time !== selected.text &&
+      EVERY_INTERVAL_TOKENS_DATA.has(time.split(" ")[0].toLowerCase())) return time;
   if (!relation && selected && !selected.normalized && time === selected.text) {
     const context = suppliedTimeContext(time, locale);
     const lead = context.limit && normalizeTokenLower(context.tokens[0]);
-    if (lead && (suppliedCadenceQualifier(context.tokens, 0, context.limit, lead) ||
+    if (lead && (EVERY_INTERVAL_TOKENS_DATA.has(lead) || suppliedCadenceQualifier(context.tokens, 0, context.limit, lead) ||
         context.limit === 1 && (compactIntervalParts(lead) || compactFrequencyParts(lead)))) return time;
     const boundary = time.search(/\s/u);
     const governor = boundary > 0 ? resolveActionRelationSurface(time.slice(0, boundary).toLowerCase()) : undefined;
@@ -2019,7 +2032,9 @@ function renderEnglish(
     case "object-duration": {
       const object = c.site ? siteRelationObject(c) : c.theme;
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${renderEnglishAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
+      const duration = c.duration ? ` ${realizeDurationArgument(c, "for ")}` : "";
+      return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${renderEnglishAccompaniment(c)}${
+        cadencePrecedesDuration(c) ? `${time ? ` ${time}` : ""}${duration}` : `${duration}${time ? ` ${time}` : ""}`}`;
     }
     case "object-time": {
       const object = c.theme ?? c.site;
@@ -2213,7 +2228,9 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "object-duration": {
       const object = c.site ? siteRelationObject(c) : c.theme;
       const time = realizeTimeArgument(c);
-      return thaiText`${c.label}${object}${c.manner}${renderThaiAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time}`;
+      const duration = c.duration ? ` ${realizeDurationArgument(c, cadencePrecedesDuration(c) ? "เป็นเวลา " : "")}` : "";
+      return cadencePrecedesDuration(c) ? thaiText`${c.label}${object}${c.manner}${renderThaiAccompaniment(c)}${time}${duration}`
+        : thaiText`${c.label}${object}${c.manner}${renderThaiAccompaniment(c)}${duration}${time}`;
     }
     case "object-time": {
       const object = c.theme ?? c.site;

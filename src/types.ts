@@ -1704,6 +1704,8 @@ export interface MedicationInstructionConceptDefinition {
   conditionEvent?: true;
   /** An authored following duration measures this selected activity. */
   measuredActivity?: true;
+  /** English keeps the authored name ("BP", "heart rate") instead of the display. */
+  authoredWording?: true;
   /** A complete unqualified nominal refers to the administration's selected site. */
   administrationSiteReference?: true;
   /** A registered compound noun may entail a second independently typed
