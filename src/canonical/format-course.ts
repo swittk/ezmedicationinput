@@ -19,17 +19,17 @@ import type {
 } from "./course";
 import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 import { findAdditionalInstructionDefinitionByCoding } from "../advice";
-import { codingSystemWithSnomedDefault } from "../snomed";
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
 import { clauseForAdministration, compactDoseRange, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
-import { AdviceForce, EventTiming } from "../types";
+import { AdviceForce, EventTiming, type SNOMEDCTRouteCodes } from "../types";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole } from "../types";
 import { instructionGraphAdviceAssociation, realizeInstructionAction, realizeInstructionGraph } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
-import { getDoseQuantityUnit, genericTreatmentStartLabel, wordingIncludesLabel } from "../maps";
+import { getDoseQuantityUnit, genericTreatmentStartLabel, wordingIncludesLabel, ROUTE_BY_SNOMED, stockRouteLabel } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
 import { getMedicationLexerLocalePack } from "../lexer/locale";
@@ -1228,7 +1228,7 @@ function retainsUnverifiedMemberText(
   source: CanonicalAdministration, graph: CanonicalSigClause["instructionGraph"], text: string | undefined
 ): boolean {
   return source.provenance?.sourceTextVerified === false && source.provenance.sourceTextAgreed !== true &&
-    !(graph?.coverage?.complete && graph.sourceText === text);
+    !(graph?.coverage?.complete && graph.sourceText === text) && !textRestatesRate(source, text);
 }
 
 /** The audit uses the same source-agreement evidence as the preview. */
@@ -1267,6 +1267,25 @@ function administrationRetainsOpaqueAdvice(
   return graph.opaqueSpans.every(span => span.start >= primaryEnd &&
     administration.additionalInstructions?.some(instruction => instruction.text === span.text));
 }
+/** A bare "5 mg/kg/week IV" says only what its typed rate and route already say.
+ * This reads the current facts, so an edited rate still keeps its original words.
+ * Authored infusion directions ("Infuse 5 mL/hour") without a duration stay visible. */
+function textRestatesRate(administration: CanonicalAdministration, text: string | undefined): boolean {
+  const amount = administration.amounts?.length === 1 ? administration.amounts[0] : undefined, rate = amount?.rate;
+  if (!text || !rate?.unit || rate.value === undefined || getQuantityComparator(rate) || amount!.quantity || amount!.range ||
+      amount!.expression) return false;
+  const stated = /^(\d+(?:\.\d+)?)\s*([^\s\d/]+(?:\s*(?:\/|\bper\b)\s*[a-z]+)+)(?:\s+(\S.*?))?\.?$/iu.exec(text.trim());
+  if (!stated || Number(stated[1]) !== rate.value) return false;
+  const unit = (value: string) => value.toLowerCase().replace(/[\u00b5\u03bc]/gu, "u").split(/\s*(?:\/|\bper\b)\s*/u)
+    .map(term => getQuantityDurationUnit({ unit: term }) ?? (normalizeUnit(term) ?? term).toLowerCase())
+    .map(term => term === "ug" ? "mcg" : /^(?:\[iu\]|iu|u|units?)$/u.test(term) ? "unit" : term).join("/");
+  if (unit(stated[2]) !== unit(rate.unit)) return false;
+  return !stated[3] || Boolean(administration.route?.coding?.some(coding => {
+    const route = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
+      ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
+    return route !== undefined && stockRouteLabel(route, stated[3]);
+  }));
+}
 /** Current amount owners and a graph with retained source content can own their
  * wording; a head or ancillary advice cannot supply a missing dose. */
 export function administrationOwnsSourceDirections(
@@ -1286,6 +1305,7 @@ export function administrationOwnsSourceDirections(
     recurrence?.occurrenceDurationRange?.low?.value !== undefined ||
     recurrence?.occurrenceDurationRange?.high?.value !== undefined;
   if (administrationHasAmountFacts(administration, rateHasDuration)) return true;
+  if (textRestatesRate(administration, sourceText)) return true;
   // A just-compiled doseless member can own its source without a graph.
   // An undurationed rate still requires its authored infusion directions.
   if (sourceText !== undefined && sourceText === administration.text &&

@@ -1,11 +1,12 @@
 import source from "./symptom-terminology.json";
-import { INSTRUCTION_QUANTITY_UNIT_LABELS, mapIntervalUnit, resolveEventTimingExpression } from "./hpsg/lexical-classes";
+import { AS_NEEDED_LEAD_PHRASES, INSTRUCTION_QUANTITY_UNIT_LABELS, mapIntervalUnit, resolveEventTimingExpression } from "./hpsg/lexical-classes";
 import { getInstructionActionLocaleAdapter, realizeTimeArgument } from "./instruction-action-locale-adapter";
 import { joinLocalizedTokens, localizedTimeArgument, registeredDayLabel } from "./locale-realization";
+import { resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { inferMedicationLocale } from "./locale-detection";
 import { baseLanguageTag, localizedConfig, localizedValue } from "./localization";
 import { conditionSourceLexemes, medicationConditionLexicalFeatures } from "./medication-condition";
-import { getAdviceRelationSurfaceForms } from "./relation-terminology";
+import { getAdviceRelationSurfaceForms, localizeAdviceRelation } from "./relation-terminology";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { normalizeSymptomKey, resolveSymptomDefinition } from "./symptom-terminology";
@@ -146,10 +147,15 @@ export function translateFindingPredicate(body: string, sourceLocale: string, ta
   // A mixed "and"/"or" sentence does not state its own grouping.
   if (!operator || !join || terms.length % 2 === 0) return undefined;
   const parts: string[] = [];
+  const last = terms[terms.length - 1];
+  // "Blurred or double vision": the closing noun heads every modifier before it.
+  const head = /\s(\S+)$/u.exec(text.slice(last.start, last.end))?.[1];
   for (let index = 0; index < terms.length; index++) {
     if (index % 2) { if (terms[index].operator !== operator) return undefined; continue; }
+    const term = text.slice(terms[index].start, terms[index].end);
     const part = terms[index].operator ? undefined
-      : translateOnePredicate(text.slice(terms[index].start, terms[index].end), sourceLocale, targetLocale, selected);
+      : translateOnePredicate(term, sourceLocale, targetLocale, selected) ??
+        (head && index < terms.length - 1 ? translateOnePredicate(term + " " + head, sourceLocale, targetLocale, selected) : undefined);
     if (!part) return undefined;
     parts.push(part);
   }
@@ -180,4 +186,15 @@ export function composedReasonWording(reason: CanonicalPrnReasonExpr, locale: st
   if (!text || codingSystemWithSnomedDefault(reason.coding) === SNOMED_SYSTEM &&
       parseSnomedFindingSitePostcoordinationCode(reason.coding?.code)) return undefined;
   return translateFindingPredicate(text, inferMedicationLocale(text, "en"), locale);
+}
+
+/** "As needed for pain" limiting another action: its need and its finding.
+ * An unknown reason leaves the authored words alone. */
+export function translatedNeed(text: string, locale: string): string | undefined {
+  const match = /^(\S+\s+\S+)(?:\s+for\s+(.+))?$/iu.exec(text.trim());
+  if (!match || !AS_NEEDED_LEAD_PHRASES.has(match[1].toLowerCase().replace(/\s+/gu, " "))) return undefined;
+  const body = match[2] ? translateFindingPredicate(match[2], "en", locale)
+    : localizedValue(resolveMedicationInstructionConcept("needed")?.i18n, locale);
+  const lead = localizeAdviceRelation(AdviceRelation.When, locale);
+  return body && lead ? getInstructionActionLocaleAdapter(locale).joinConditionLead(lead, body) : undefined;
 }

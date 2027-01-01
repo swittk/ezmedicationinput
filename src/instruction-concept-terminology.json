@@ -1094,6 +1094,24 @@
       }
     },
     {
+      "code": "vigorously",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "vigorously", "display": "Vigorously", "i18n": {"th": "แรงๆ"}},
+      "role": "manner",
+      "display": "vigorously",
+      "i18n": {
+        "th": "แรงๆ"
+      },
+      "aliases": [
+        "vigorously"
+      ],
+      "localeAliases": {
+        "th": [
+          "แรงๆ",
+          "แรง ๆ"
+        ]
+      }
+    },
+    {
       "code": "thoroughly",
       "coding": {"system": "http://snomed.info/sct", "code": "769407000", "display": "Thoroughly"},
       "role": "manner",

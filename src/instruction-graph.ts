@@ -1,5 +1,5 @@
 import type { FhirCoding } from "./types";
-import { closingEventTime, occurringFinding, translateFindingPredicate, type SelectedFindingWording } from "./condition-predicate";
+import { closingEventTime, occurringFinding, translateFindingPredicate, translatedNeed, type SelectedFindingWording } from "./condition-predicate";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { equalStructuredValues } from "./stable-structure";
 import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
@@ -1799,6 +1799,12 @@ export function buildInstructionGraph(
       actions.splice(index, 1);
       continue;
     }
+    // "Except dialysis days" names the excluded days; it directs nothing itself.
+    if (clause.clinicalAdjuncts?.evidence?.some(item => /^hpsg\.lex\.(?:clinical\.calendar-exclusion|condition\.registeredActivityDay)/u.test(item.rule) &&
+        item.spans.some(range => range.start < span.start && span.end <= range.end))) {
+      actions.splice(index, 1);
+      continue;
+    }
     const definition = frameActionDefinition(actions[index], options);
     const participatesInProcedureSequence = Boolean(
       definition?.procedural &&
@@ -2381,6 +2387,12 @@ export function translatedArgument(
   }
   const direct = localizedValue(arg.i18n, locale);
   if (direct) return genericMedicationWording(arg, direct, locale) ?? direct;
+  // "Do not take 1 tablet twice daily", "... as needed for pain": a limit on the
+  // prohibited dose has the same wording as the ordinary cadence or need.
+  const qualifier = medicationSourceLocale(arg.text ?? "", sourceLocale) !== baseLanguageTag(locale)
+    ? arg.role === AdviceArgumentRole.Time ? communicationCadence(arg, locale)
+      : arg.role === AdviceArgumentRole.Free && !arg.relation ? translatedNeed(arg.text, locale) : undefined : undefined;
+  if (qualifier) return qualifier;
   if (arg.role === AdviceArgumentRole.Time && arg.normalized && timeRelation === AdviceRelation.On) {
     const weekday = localizedWeekdayArgument(arg.normalized, locale, day => day);
     const body = weekday ? adviceRelationBody(arg.text, AdviceRelation.On) : undefined;
@@ -4356,6 +4368,8 @@ function localizeConditionRelationText(
   selectedInlineBodyCoversTiming = true,
   preposed = false
 ): string | { authored: string } | undefined {
+  // "งดน้ำ if glucose below 70": a condition can be written in another language than its direction.
+  if (relation.text?.trim()) sourceLocale = medicationSourceLocale(relation.text, sourceLocale);
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   // Prefer the complete node wording when the edge names just its prefix.
   // Independently qualified edge text remains authoritative.
@@ -5591,6 +5605,14 @@ function administrationConnectors(graph: CanonicalInstructionGraph, start: numbe
     !graph.sourceText.slice(connector.end, end).trim()) ?? [];
 }
 
+/** The closing words of an action that state the same condition as its edge. */
+function sourceConditionTail(text: string, relation: CanonicalInstructionRelation | undefined): string | undefined {
+  const condition = relation?.text?.trim();
+  if (!condition || text.length <= condition.length) return undefined;
+  const tail = text.slice(-condition.length);
+  return tail.toLowerCase() === condition.toLowerCase() && /\s$/u.test(text.slice(0, -condition.length)) ? tail : undefined;
+}
+
 function administrationCoordinationSeparator(
   graph: CanonicalInstructionGraph, start: number, end: number,
   locale: string, adapter: InstructionActionLocaleAdapter
@@ -6270,7 +6292,8 @@ function realizeInstructionGraphInternal(
           sourceCoversAction(frame, sourceLocale)))) representedActions.add(actionIndex);
       const previousAction = nodes[nodes.length - 1];
       if (previousAction?.understood && previousAction.actionIndex !== undefined &&
-          !previousAction.warning && !isInstructionGraphDisplayWarning(frame) && frame.force !== AdviceForce.Caution &&
+          (frame.polaritySource === "shared" ||
+            !previousAction.warning && !isInstructionGraphDisplayWarning(frame) && frame.force !== AdviceForce.Caution) &&
           !graph.relations?.some(relation => relation.fromActionIndex === previousAction.actionIndex &&
             relation.toActionIndex === actionIndex)) {
         const left = graph.actions[previousAction.actionIndex];
@@ -6371,6 +6394,10 @@ function realizeInstructionGraphInternal(
     }
     if (!relation.span) {
       if (targetNode) {
+        // An action worded from its source can already end with this condition.
+        // The typed condition says it with its limits, so the source tail gives way.
+        const own = targetNode.sourceReplayed ? sourceConditionTail(targetNode.text, relation) : undefined;
+        if (own) targetNode.text = targetNode.text.slice(0, -own.length).trim();
         targetNode.text += localeAdapter.postposedCondition(condition.text, targetNode.text);
         coveredConditions?.add(relation);
       }

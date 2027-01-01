@@ -8,6 +8,7 @@
       { "names": ["asleep"], "text": "asleep", "i18n": { "th": "หลับอยู่" }, "conditionI18n": { "en": "asleep" } },
       { "names": ["affected", "you are affected"], "text": "affected", "i18n": { "th": "มีอาการ" }, "conditionI18n": { "en": "affected" } },
       { "names": ["instructed", "directed", "you are instructed", "instructed by your doctor"], "text": "instructed", "i18n": { "th": "แพทย์สั่ง" }, "conditionI18n": { "en": "instructed" } },
+      { "names": ["instructed otherwise", "otherwise instructed", "directed otherwise", "otherwise directed", "told otherwise"], "text": "instructed otherwise", "i18n": { "th": "แพทย์สั่งเป็นอย่างอื่น" }, "conditionI18n": { "en": "instructed otherwise" } },
       { "names": ["taken with alcohol", "used with alcohol"], "text": "taken with alcohol", "i18n": { "th": "ใช้ร่วมกับแอลกอฮอล์" }, "conditionI18n": { "en": "taken with alcohol" } }
     ],
     "circumstances": [

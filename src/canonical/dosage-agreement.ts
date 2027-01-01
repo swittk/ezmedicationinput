@@ -39,7 +39,7 @@ import { getBodySiteText } from "../body-site-lookup";
 import type { BodySiteQualifierFeatures } from "../body-site-grammar";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
-import { measurementComparisonSuffix, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
+import { realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
 import { resolveCourseLanguage } from "../i18n";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, TREATMENT_START_SYSTEM, genericTreatmentStartLabel, getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
@@ -564,7 +564,7 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         // independent wording, including the posture of the observation.
         // Alternate complete operator wording states the same typed comparison.
         const qualified = (condition: typeof a) => retainedMedicationMeasurementWording(condition,
-          realizeMedicationMeasurement(condition), condition.name + measurementComparisonSuffix(condition)) !== undefined;
+          realizeMedicationMeasurement(condition)) !== undefined;
         return !qualified(a) && !qualified(b) || !!state && uncertain(state, path, a, b, "uncompared-modifier");
       }
       case "state": {

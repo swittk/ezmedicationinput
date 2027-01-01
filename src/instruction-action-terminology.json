@@ -569,6 +569,16 @@
         "allow tablet to dissolve",
         "allow the tablet to dissolve"
       ],
+      "aliasI18n": {
+        "let dissolve": { "en": "Let it dissolve", "th": "ปล่อยให้ละลาย" },
+        "let it dissolve": { "en": "Let it dissolve", "th": "ปล่อยให้ละลาย" },
+        "let tablet dissolve": { "en": "Let the tablet dissolve", "th": "ปล่อยให้เม็ดยาละลาย" },
+        "let the tablet dissolve": { "en": "Let the tablet dissolve", "th": "ปล่อยให้เม็ดยาละลาย" },
+        "allow to dissolve": { "en": "Allow it to dissolve", "th": "ปล่อยให้ละลาย" },
+        "allow it to dissolve": { "en": "Allow it to dissolve", "th": "ปล่อยให้ละลาย" },
+        "allow tablet to dissolve": { "en": "Allow the tablet to dissolve", "th": "ปล่อยให้เม็ดยาละลาย" },
+        "allow the tablet to dissolve": { "en": "Allow the tablet to dissolve", "th": "ปล่อยให้เม็ดยาละลาย" }
+      },
       "procedural": true,
       "acceptsAmount": true,
       "definesDose": true,

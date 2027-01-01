@@ -38,6 +38,18 @@
     }
   },
   "medicationDoseSlotNominals": {
+    "CM": {
+      "en": "the breakfast dose",
+      "th": "ยามื้อเช้า"
+    },
+    "CD": {
+      "en": "the lunch dose",
+      "th": "ยามื้อกลางวัน"
+    },
+    "CV": {
+      "en": "the dinner dose",
+      "th": "ยามื้อเย็น"
+    },
     "MORN": {
       "en": "the morning dose",
       "th": "ยามื้อเช้า"
@@ -65,6 +77,7 @@
     { "en": ["clean tissue", "a clean tissue", "clean tissues"], "th": ["กระดาษทิชชูสะอาด"] },
     { "en": ["dosing syringe", "a dosing syringe", "oral dosing syringe", "an oral dosing syringe", "oral syringe", "an oral syringe"], "th": ["กระบอกตวงยา"] },
     { "en": ["dropper tip", "the dropper tip", "tip of the dropper"], "th": ["ปลายหลอดหยด"] },
+    { "en": ["tip", "the tip"], "th": ["ปลายหลอดยา"] },
     { "en": ["excess", "the excess", "excess medication", "excess medicine"], "th": ["ยาส่วนเกิน"] },
     { "en": ["instillation"], "th": ["การหยอดยา"] },
     { "en": ["wound cleaning", "cleaning the wound"], "th": ["ทำความสะอาดแผล"] },
@@ -75,6 +88,8 @@
     { "en": ["a full glass of water", "full glass of water"], "th": ["น้ำเต็มแก้ว"] },
     { "en": ["soap and water"], "th": ["สบู่และน้ำ"] },
     { "en": ["orange juice"], "th": ["น้ำส้ม"] },
+    { "en": ["apple juice"], "th": ["น้ำแอปเปิล"] },
+    { "en": ["juice", "fruit juice"], "th": ["น้ำผลไม้"] },
     { "en": ["slowly"], "th": ["ช้าๆ"] },
     { "en": ["surgery", "the surgery"], "th": ["ผ่าตัด"] },
     { "en": ["the procedure", "a procedure", "procedure"], "th": ["ทำหัตถการ"] },

@@ -5,7 +5,7 @@ import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical
 import { boundaryContextCoding, boundaryEventWording, codedEventDescription, sourceOnlyAdministrationText, courseTimeUnitWording, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { formatNativeCanonicalClause, measureUnitTranslation, registeredMethodManner, methodDisplayWording, methodTextWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
-import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, selectedInstructionTranslation, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, measurementComparisonSuffix, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
+import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, selectedInstructionTranslation, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { bodySitePlacement, qualifiedBodySiteDisplay, resolveBodySiteSpatialTargetText, resolveBodySiteTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -25,7 +25,7 @@ import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "
 import { prnReasonCodingCoversText, requestedPrnReasonTranslation, selectedPrnReasonTranslation, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
-import { composedReasonWording, composedStateWording, translatedConditionTime } from "./condition-predicate";
+import { composedReasonWording, composedStateWording, translatedConditionTime, translatedNeed } from "./condition-predicate";
 import { communicationCadence, hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit, registeredUnitSymbol } from "./unit-lexicon";
 import { englishDoseUnitPlural } from "./locales/clause/en";
@@ -445,8 +445,7 @@ function untranslatedCondition(
       }
       if (!checkRetainedWording) return false;
       const comparison = realizeMedicationMeasurement(condition, resolveCourseLanguage(locale));
-      const retained = retainedMedicationMeasurementWording(condition, comparison,
-        condition.name + measurementComparisonSuffix(condition));
+      const retained = retainedMedicationMeasurementWording(condition, comparison);
       if (!retained) return false;
       const retainedLocale = inferMedicationLocale(retained);
       return !(retainedLocale && !compatibleLocale(retainedLocale, "en") && compatibleLocale(retainedLocale, locale));
@@ -488,7 +487,7 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
     if (supplied && selectedConditionCoversMeasurementSource(condition) &&
         getInstructionActionLocaleAdapter(locale).renderConditionMeasurement) return false;
     const comparison = realizeMedicationMeasurement(condition.measurement, resolveCourseLanguage(locale));
-    return retainedMedicationMeasurementWording(condition.measurement, comparison, condition.normalized) !== undefined;
+    return retainedMedicationMeasurementWording(condition.measurement, comparison) !== undefined;
   }
   if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale)) return false;
   if (condition.quantity) return untranslatedArgument(condition, locale, sourceLocale);
@@ -514,7 +513,8 @@ function untranslatedFrame(
   if (!suppliedTranslation(locale, undefined, predicate.i18n) &&
       (!definition || !registeredTranslation(locale, definition.i18n))) return true;
   for (const argument of frame.args) {
-    if (predicate.semanticClass === "communicate" && communicationCadence(argument, locale)) continue;
+    if (communicationCadence(argument, locale) ||
+        argument.role === "free" && !argument.relation && translatedNeed(argument.text, locale)) continue;
     if (untranslatedArgument(argument, locale, undefined,
         argument.role === "time" ? argument.relation ?? inheritedFrameTimeRelation(frame) : argument.relation)) return true;
   }

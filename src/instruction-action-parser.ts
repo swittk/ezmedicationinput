@@ -2410,12 +2410,29 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   }
   return { args, semanticEnd };
 };
+/** "Swish vigorously for 1 minute": an adverb ends the head, before any relation or measure. */
+function mannerBeforeComplements(c: ActionArgumentParseContext): { start: number; argument: AdviceArgument } | undefined {
+  const measured = c.duration?.span
+    ? partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset) ?? c.segmentEnd : c.segmentEnd;
+  const end = Math.min(measured, c.relIndex >= 0 ? c.relIndex : c.segmentEnd);
+  return end > c.argumentStart
+    ? terminalMannerArgument(c.parts, c.argumentStart, end, c.input, c.offset, c.options) : undefined;
+}
 const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
-  const { parts, argumentStart, segmentEnd, input, options, relIndex } = c;
-  const args = parsedArgs(argumentFromParts(parts, argumentStart,
-    relIndex >= 0 ? relIndex : segmentEnd, input, AdviceArgumentRole.Container, options));
+  const { parts, argumentStart, segmentEnd, input, options, relIndex, duration } = c;
+  const measured = duration?.span && duration.quantity
+    ? partIndexForAbsoluteSourceStart(parts, duration.span.start, c.offset) : undefined;
+  // "For 10 seconds" measures the action itself; it is no activity of its own.
+  const elapsed = measured !== undefined && (relIndex < 0 ||
+    (relationHasGrammarFeature(c.relation, "durationComplement") ||
+      relationHasGrammarFeature(c.relation, "includeDuration")) && measured <= relIndex + 1);
+  const manner = mannerBeforeComplements(c);
+  const headEnd = manner?.start ?? Math.min(relIndex >= 0 ? relIndex : segmentEnd, elapsed ? measured! : segmentEnd);
+  const args = parsedArgs(headEnd > argumentStart
+    ? argumentFromParts(parts, argumentStart, headEnd, input, AdviceArgumentRole.Container, options) : undefined,
+  manner?.argument, elapsed ? duration : undefined);
   let semanticEnd: number | undefined;
-  if (relIndex >= 0) {
+  if (relIndex >= 0 && !elapsed) {
     let activityEnd = c.relationTargetEnd;
     for (let index = relIndex + 1; index < activityEnd; index += 1) {
       const current = key(parts[index]);
@@ -2716,7 +2733,8 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     temporalTarget.relation = c.relation;
     temporalTarget.span = rangeFor(c.parts, c.relIndex + 1, c.relationTargetEnd, c.offset);
   }
-  return { args: parsedArgs(c.amount, c.duration, c.accompaniment, temporalTarget, ...(c.relationTimes ?? [])) };
+  const manner = mannerBeforeComplements(c);
+  return { args: parsedArgs(c.amount, manner?.argument, c.duration, c.accompaniment, temporalTarget, ...(c.relationTimes ?? [])) };
 };
 const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, duration } = c;

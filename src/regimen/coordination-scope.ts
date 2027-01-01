@@ -20,7 +20,7 @@ import { ParserState } from '../parser-state';
 import { hasEventScheduleAnchor, hasRecurringSchedule, administrationTargetProjections, unexpandedAdministrationTargets, projectAdministrationTargetClauses, selectedAdministrationTargetIndex } from '../hpsg/projection';
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit } from '../types';
 import { inferDailyOccurrenceCount, isSingleDailyClockAnchor, isSpecificMealTimingEvent } from '../timing-summary';
-import { clockHourInRange, MEAL_TIMING_BY_RELATION, positionQualifiesClock } from '../hpsg/lexical-classes';
+import { ACTION_DISCOURSE_CONNECTORS, clockHourInRange, MEAL_TIMING_BY_RELATION, positionQualifiesClock } from '../hpsg/lexical-classes';
 import { resolveEventTimingExpression } from '../event-timing-expression';
 import { EVENT_TIMING_TOKENS } from '../maps';
 import { ordinalWeekStageHeaderAt } from '../hpsg/rules/timing-rules';
@@ -2381,7 +2381,10 @@ function bindConditionTargets(
         }
       }
       const graph = donor.primaryClause.instructionGraph;
-      if (!graph?.coverage?.complete) {
+      // A lone "but" joins the two directions; it is no wording left to keep.
+      const understood = graph && (graph.coverage?.complete || graph.opaqueSpans?.length &&
+        graph.opaqueSpans.every(span => ACTION_DISCOURSE_CONNECTORS.has(span.text.trim().toLowerCase())));
+      if (!graph || !understood) {
         donor.primaryClause.patientInstruction = donor.primaryClause.patientInstruction ?? donor.input;
       } else if (predicate && donor.primaryClause.patientInstruction === undefined) {
         // Complete action coverage does not resolve its clinical qualifier.

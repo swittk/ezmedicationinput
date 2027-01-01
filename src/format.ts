@@ -19,7 +19,7 @@ import { getMedicationInstructionAction, resolveMedicationInstructionAction, res
 import { flattenLocaleAliases, localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept, instructionConceptDefinitionForWording, normalizeConceptSurface, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { appendCycleDays, medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "./medication-condition";
-import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
+import { canonicalSiteOwnsPrimaryPhrase, realizeInstructionAction, type InstructionGraphPrimaryCondition } from "./instruction-graph";
 import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-graph-ownership";
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
@@ -1246,6 +1246,24 @@ function authoredEventWindow(
   return undefined;
 }
 
+/** "Take 2 tablets, then 1 tablet a week later": a compact label names the
+ * first dose only, so a later administration with its own amount follows it. */
+function laterStatedDoses(
+  clause: CanonicalSigClause, locale: string, options?: Parameters<typeof primaryDoseAmountOwner>[2]
+): string | undefined {
+  const graph = clause.instructionGraph, primary = graph?.primaryAdministrationSpan;
+  if (!graph || !primary || !clause.dose ||
+      graph.relations?.some(relation => relation.fromActionIndex === undefined)) return undefined;
+  const owner = primaryDoseAmountOwner(graph, clause, options)?.action;
+  const later = graph.actions.filter(action => action !== owner && action.span.start >= primary.end &&
+    action.predicate.semanticClass === "administration" && action.polarity !== AdvicePolarity.Negate && !action.modality &&
+    action.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity));
+  return later.length ? later.map(action => {
+    const text = realizeInstructionAction(action, locale, graph);
+    return text.charAt(0).toLowerCase() + text.slice(1);
+  }).join("; ") : undefined;
+}
+
 export function formatNativeCanonicalClause(
   clause: CanonicalSigClause,
   style: "short" | "long",
@@ -1301,6 +1319,9 @@ export function formatNativeCanonicalClause(
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections,
       // An action adapter can be registered without a matching clause pack.
       localization?.locale ?? options?.locale, timingNote);
+  const laterDoses = style === "short" ? laterStatedDoses(clause, localization?.locale ?? options?.locale ?? "en",
+    options?.instructionActionMap ? { instructionActionMap: options.instructionActionMap } : undefined) : undefined;
+  if (laterDoses) return rendered.replace(/\.\s*$/u, "") + "; " + laterDoses;
   const authoredTiming = !schedule?.timingTextIsLiteral &&
     authoredCountTimingText(schedule?.timingText ?? schedule?.timingCode, schedule);
   return authoredTiming
