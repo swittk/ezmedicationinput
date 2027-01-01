@@ -539,9 +539,26 @@ interface CadenceNominal {
 /** Shared interval daughter. Only the caller that selects it builds a sign. */
 function separatedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
   const lead = context.tokens[start];
-  if (!lead || !EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(lead)) ||
-      !quantityTokenAvailable(context, start) || !quantityTokenAvailable(context, start + 1)) return undefined;
+  if (!lead || !quantityTokenAvailable(context, start) || !quantityTokenAvailable(context, start + 1)) return undefined;
   const quantity = context.tokens[start + 1];
+  // "Once a day on alternate days": the daily frequency describes the dosing day.
+  if (/^(?:od|qd|daily)$/u.test(normalizeTokenLower(lead))) {
+    const on = normalizeTokenLower(quantity) === "on" ? 1 : 0;
+    if (!quantityTokenAvailable(context, start + on + 2) ||
+        normalizeTokenLower(context.tokens[start + on + 1]) !== "alternate" ||
+        mapIntervalUnit(normalizeTokenLower(context.tokens[start + on + 2])) !== FhirPeriodUnit.Day) return undefined;
+    return { end: start + on + 3, rule: "hpsg.lex.schedule.everyOtherInterval", score: 24,
+      schedule: { frequency: 1, period: 2, periodUnit: FhirPeriodUnit.Day } };
+  }
+  // "(on) alternate days" is every other day.
+  if (normalizeTokenLower(lead) === "alternate") {
+    const alternated = mapIntervalUnit(normalizeTokenLower(quantity));
+    return alternated === FhirPeriodUnit.Day || alternated === FhirPeriodUnit.Week ? {
+      end: start + 2, rule: "hpsg.lex.schedule.everyOtherInterval", score: 13,
+      schedule: buildPeriodScheduleFeature(2, alternated, DAYPART_INTERVAL_TOKENS.get(normalizeTokenLower(quantity)))
+    } : undefined;
+  }
+  if (!EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(lead))) return undefined;
   const quantityLower = normalizeTokenLower(quantity);
   const directUnit = mapIntervalUnit(quantityLower);
   if (directUnit) {

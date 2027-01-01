@@ -9947,3 +9947,12 @@ describe("a daily ceiling written without a unit", () => {
     expect(parsePublicSig(input).fhir[0].maxDosePerPeriod).toBeUndefined();
   });
 });
+
+describe("alternate days", () => {
+  it.each(["1 tab alternate days", "1 tab on alternate days", "1 tab alternate day", "1 tab od on alternate days"])(
+    "is every other day in %s", input => {
+      const result = parsePublicSig(input);
+      expect(result.fhir[0].timing?.repeat).toMatchObject({ period: 2, periodUnit: "d" });
+      expect(result.meta.leftoverText).toBeFalsy();
+    });
+});
