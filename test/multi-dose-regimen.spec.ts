@@ -868,7 +868,7 @@ describe("contextual phase wording ownership", () => {
       }
     } });
     expect(calls).toEqual(["Use 1 tablet.", "Use 2 tablets."]);
-    expect(callback).toBe("treatment start: Clinic FIRST exactly! then After the previous phase: eGFR-guided SECOND exactly!");
+    expect(callback).toBe("From treatment start: Clinic FIRST exactly! then After the previous phase: eGFR-guided SECOND exactly!");
     expect(formatSig(course, "long", { realizationMode: "normalized", separator: " | " }))
       .toBe("treatment start: Use 1 tablet. | After the previous phase: Use 2 tablets.");
     expect(formatSig(course, "long", { realizationMode: "normalized",

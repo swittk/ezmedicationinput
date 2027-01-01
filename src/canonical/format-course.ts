@@ -2117,7 +2117,12 @@ function formatStageScope(
       courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart, boundaryLocale) ??
       boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale);
     if (point) {
-      timing = timingRequiresReview ? words.reviewTiming(point) : point;
+      // The first phase opening at treatment start is no offset: say "From
+      // treatment start", or nothing when the next phase states where it begins.
+      const atOrigin = index === 0 && point === (cycleStart ?? words.treatmentStart);
+      timing = timingRequiresReview ? words.reviewTiming(point)
+        : !atOrigin ? point
+        : oneOrCourse.stages[index + 1].start ? "" : words.from?.(point) ?? point;
       if (openingPoint) openingPoint = point;
     }
   }

@@ -127,6 +127,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
   relativeTimeLimit: (point, comparator) => ({
     "<": "earlier than ", "<=": "no later than ", ">": "later than ", ">=": "no earlier than "
   }[comparator]) + point,
+  from: (point) => `From ${point}`,
   calendarWindow: (start, end) =>
     start && end ? `From ${start} until ${end}` : start ? `From ${start} onward` : end ? `Until ${end}` : "",
   calendarEvents: (events) => "Scheduled events: " + events.join(", "),

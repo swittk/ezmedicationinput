@@ -116,6 +116,7 @@ export const THAI_COURSE: CourseLanguage = {
   relativeTimeLimit: (point, comparator) => ({
     "<": "ก่อนจุดเวลา ", "<=": "ไม่ช้ากว่าจุดเวลา ", ">": "หลังจุดเวลา ", ">=": "ไม่เร็วกว่าจุดเวลา "
   }[comparator]) + point,
+  from: (point) => `ตั้งแต่${point}`,
   calendarWindow: (start, end) =>
     start && end
       ? `ตั้งแต่${start}จนถึง${end}`

@@ -256,6 +256,8 @@ export interface CourseLanguage {
   /** Optional relative NEXT wording; authored absolute bounds stay authoritative. */
   dayRange(first: number, last: number, context?: "next-day"): string;
   fromDay(first: number): string;
+  /** "From treatment start", without a claim about where the window ends. */
+  from?(point: string): string;
   throughDay(last: number): string;
   noDoseDays(first: number, last: number): string;
   noDoseWindow(start: string, end: string): string;
