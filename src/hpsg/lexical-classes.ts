@@ -816,6 +816,8 @@ export const NEXT_DAY_PREPOSITIONS = setOf(source.nextDayPrepositions);
 export const NEXT_DAY_START_LEADS = setOf(source.nextDayStartLeads);
 /** Typed derivation identity shared by lexical timing and phase composition. */
 export const NEXT_DAY_SCHEDULE_RULE = "hpsg.lex.schedule.nextDay";
+/** One named day of treatment: "on day 1", "on the first day". */
+export const TREATMENT_DAY_RULE = "hpsg.lex.schedule.treatmentDay";
 export const NEXT_DAY_ONSET_RULE = "hpsg.lex.schedule.nextDay.onset";
 export const PAIRED_REPEATED_DURATION_RULE = "hpsg.lex.schedule.duration.pairedRepeated";
 export function isNextDayScheduleRule(rule: string): boolean {

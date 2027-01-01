@@ -53,6 +53,8 @@ import {
 import {
   ACTION_COORDINATION_CONNECTORS,
   coordinationConnectorKind,
+  BODY_SITE_PARTITIVE_CONNECTORS,
+  TREATMENT_DAY_RULE,
   ACTION_SEQUENCE_MARKERS,
   OPEN_ENDED_MARKERS,
   OPEN_ENDED_COURSE_END_CONDITIONS,
@@ -3663,21 +3665,60 @@ function precedingLeadingRelativeAdministrationInterval(
 const TREATMENT_PERIOD_LEAD_TOKENS = new Set([
   ...lexicalClasses.treatmentPeriodRestrictors,
   ...lexicalClasses.treatmentPeriodBoundLeads,
-  ...lexicalClasses.treatmentPeriodStartLeads
+  ...lexicalClasses.treatmentPeriodStartLeads,
+  ...lexicalClasses.treatmentDayLeads
 ]);
+/** "On day 8 of each month" and "on days 1, 8 and 15" select calendar or
+ * cycle days; only a complete single day or day range is a treatment phase. */
+function treatmentDayEndsAt(tokens: readonly Token[], index: number): boolean {
+  const text = (at: number) => tokens[at] ? normalizeTokenLower(tokens[at]) : "";
+  const joins = (at: number) => /^[,&/-]$/u.test(text(at)) || coordinationConnectorKind(text(at)) !== "unknown" || RANGE_CONNECTORS.has(text(at));
+  if (!tokens[index]) return true;
+  if (BODY_SITE_PARTITIVE_CONNECTORS.has(text(index))) return false;
+  let member = index;
+  while (tokens[member] && joins(member)) member++;
+  if (member === index) return true;
+  const named = member;
+  if (lexicalClasses.treatmentDayLeads.indexOf(text(member)) >= 0) member++;
+  if (mapIntervalUnit(text(member)) === "d") member++;
+  const day = tokens[member];
+  if (!day || day.kind !== LexKind.Number && day.kind !== LexKind.NumberRange) return true;
+  const after = tokens[member + 1];
+
+  // "Day 1 and day 8" lists days. "Day 1, 1 tablet" and "day 1, day 2 take
+  // one tablet" start another dose, because more than a separator follows.
+  return member === named ? Boolean(after && normalizeUnit(text(member + 1)))
+    : Boolean(after && !joins(member + 1) && !/^[.;]$/u.test(text(member + 1)));
+}
+/** A day name right after a dose unit or a daily frequency, not followed by a
+ * counted unit: "every day 1 tablet" and "5 days 1 tablet" are not day names. */
+function bareTreatmentDayAt(tokens: readonly Token[], start: number): boolean {
+  const previous = tokens[start - 1], day = tokens[start + 1];
+  if (!previous || !day || day.kind !== LexKind.Number && day.kind !== LexKind.NumberRange ||
+      mapIntervalUnit(normalizeTokenLower(tokens[start])) !== "d") return false;
+  const lead = normalizeTokenLower(previous), after = tokens[start + 2] && normalizeTokenLower(tokens[start + 2]);
+  return Boolean(normalizeUnit(lead) || lexicalClasses.treatmentDayFrequencyLeads.indexOf(lead) >= 0) &&
+    !(after && (normalizeUnit(after) || mapIntervalUnit(after)));
+}
 function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number):
-  { tokenEnd: number; offsetDays: number; unit: FhirPeriodUnit.Week | FhirPeriodUnit.Day; bounded: boolean } | undefined {
+  { tokenEnd: number; offsetDays: number; unit: FhirPeriodUnit.Week | FhirPeriodUnit.Day; bounded: boolean; length?: number; namedDay?: boolean } | undefined {
   // Cheap gate before creating any per-candidate grammar closures; normal
   // medication doses have no treatment-relative week/day introducer.
   const first = tokens[start];
-  if (!first || !TREATMENT_PERIOD_LEAD_TOKENS.has(normalizeTokenLower(first))) return undefined;
+  if (!first || !TREATMENT_PERIOD_LEAD_TOKENS.has(normalizeTokenLower(first)) && !bareTreatmentDayAt(tokens, start)) return undefined;
   let cursor = start;
   const text = (index: number) => tokens[index] ? normalizeTokenLower(tokens[index]) : "";
   if (lexicalClasses.treatmentPeriodRestrictors.indexOf(text(cursor)) >= 0) cursor++;
   const bounded = lexicalClasses.treatmentPeriodBoundLeads.indexOf(text(cursor)) >= 0;
   const starts = lexicalClasses.treatmentPeriodStartLeads.indexOf(text(cursor)) >= 0;
-  if (!bounded && !starts) return undefined;
-  cursor++;
+  // "2 tabs day 1" and "1 tab daily days 2-5" leave out "on".
+  const bareDay = !bounded && !starts && bareTreatmentDayAt(tokens, cursor);
+  const onDay = bareDay || lexicalClasses.treatmentDayLeads.indexOf(text(cursor)) >= 0;
+  if (!bounded && !starts && !onDay) return undefined;
+  // "On day 1 AND on day 8": neither day of a list is the only one.
+  if (onDay && start > 2 && tokens[start - 2].kind === LexKind.Number && mapIntervalUnit(text(start - 3)) === "d" &&
+      (/^[,&/]$/u.test(text(start - 1)) || coordinationConnectorKind(text(start - 1)) !== "unknown")) return undefined;
+  if (!bareDay) cursor++;
   if (lexicalClasses.treatmentPeriodArticles.indexOf(text(cursor)) >= 0) cursor++;
   let unit = mapIntervalUnit(text(cursor));
   let ordinalToken: Token | undefined;
@@ -3689,6 +3730,16 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
     if (tokens[cursor] && ORDINAL_WEEK_STAGE_FILLERS.has(text(cursor))) cursor++;
     ordinalToken = tokens[cursor];
     tokenEnd = cursor + 1;
+    if (unit === "d" && (onDay || bounded) && ordinalToken) {
+      const range = ordinalToken.kind === LexKind.NumberRange
+        ? { low: ordinalToken.low, high: ordinalToken.high, end: tokenEnd }
+        : ordinalToken.kind === LexKind.Number && tokens[cursor + 2]?.kind === LexKind.Number &&
+            (text(cursor + 1) === "-" || RANGE_CONNECTORS.has(text(cursor + 1)))
+        ? { low: ordinalToken.value, high: tokens[cursor + 2].value, end: cursor + 3 } : undefined;
+      if (range) return range.low !== undefined && range.high !== undefined && Number.isInteger(range.low) &&
+          Number.isInteger(range.high) && range.low >= 1 && range.high > range.low && treatmentDayEndsAt(tokens, range.end)
+        ? { tokenEnd: range.end, offsetDays: range.low - 1, unit, bounded: true, length: range.high - range.low + 1, namedDay: onDay } : undefined;
+    }
   } else {
     ordinalToken = tokens[cursor];
     unit = mapIntervalUnit(text(cursor + 1));
@@ -3704,8 +3755,9 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
   const ordinal = ordinalToken.kind === LexKind.Number ? ordinalToken.value :
     ORDINAL_WEEK_STAGE_VALUES[normalizeTokenLower(ordinalToken)];
   if (!ordinal || !Number.isInteger(ordinal) || ordinal < 1) return undefined;
+  if (onDay && (unit !== "d" || !treatmentDayEndsAt(tokens, tokenEnd))) return undefined;
   return { tokenEnd, offsetDays: (ordinal - 1) * (unit === "wk" ? 7 : 1),
-    unit, bounded };
+    unit, bounded: bounded || onDay, namedDay: onDay };
 }
 
 /** Does a source lead license a new treatment-relative phase onset? No
@@ -3743,11 +3795,11 @@ function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number):
   const members = tokensAvailable(context, start, header.tokenEnd - start);
   if (!members) return undefined;
   return lexicalSign({
-    type: "schedule-sign", rule: "hpsg.lex.schedule.treatmentRelativePeriod", tokens: members,
+    type: "schedule-sign", rule: header.namedDay ? TREATMENT_DAY_RULE : "hpsg.lex.schedule.treatmentRelativePeriod", tokens: members,
     synsem: { head: { schedule: {
       treatmentStartOffsetDays: header.offsetDays,
       phaseStartReference: "treatment-day-start",
-      ...(header.bounded ? { duration: 1, durationUnit: header.unit } : {})
+      ...(header.bounded ? { duration: header.length ?? 1, durationUnit: header.unit } : {})
     } }, valence: {}, cont: { clauseKind: "administration" } },
     score: 52 + members.length
   });

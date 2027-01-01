@@ -3167,6 +3167,12 @@
     "in",
     "ใน"
   ],
+  "treatmentDayLeads": [
+    "on"
+  ],
+  "treatmentDayFrequencyLeads": [
+    "daily", "od", "qd", "bid", "tid", "qid", "po", "orally"
+  ],
   "treatmentPeriodBoundLeads": [
     "for",
     "during"

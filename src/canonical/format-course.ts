@@ -270,7 +270,8 @@ function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
       if (!plain(start)) return false;
       if (start.anchor === "previous-phase-end"
         ? index === 0 || start.displacement !== undefined
-        : start.anchor !== "treatment-start" && !(index === 0 && start.anchor === "treatment-day-start") ||
+        : start.anchor !== "treatment-start" && !(start.anchor === "treatment-day-start" &&
+            course.stages[0].start?.anchor === "treatment-day-start") ||
           elapsed === undefined || exactCourseDays(start.displacement) !== elapsed) return false;
     }
     let length: number | undefined;
@@ -2460,7 +2461,7 @@ function rateUnit(measure: (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement 
   // Compound UCUM codes are not reading text: "ug" is easily misread as "mg".
   // A lone unit symbol is kept as the clinician wrote it.
   return unit && unit === measure?.code && unit.indexOf("/") >= 0
-    ? unit.replace(/(^|\/)ug(?=\/|$)/u, "$1mcg").replace("[iU]", "units") : unit;
+    ? unit.replace(/(^|\/)ug(?=\/|$)/u, "$1mcg").replace("[iU]", "units").replace(/\/d$/u, "/day").replace(/\/wk$/u, "/week") : unit;
 }
 
 /** A running rate into a vein is an infusion, not an injection. */

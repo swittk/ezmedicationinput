@@ -2,7 +2,7 @@ import { isPreviousPhaseAnchor } from "../canonical/course";
 import { choiceAnchorCount } from "../timing-summary";
 import { normalizeClock } from "../execution/calendar";
 import { eventAlternativeScheduleProjections, remainingDosePositions, sharePartitionedAdministrationAllowance } from "./coordination-scope";
-import { NEXT_DAY_SCHEDULE_RULE, DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
+import { NEXT_DAY_SCHEDULE_RULE, TREATMENT_DAY_RULE, DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
 import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay, localTerminalPostAdministrationAction, hasContinuingRelativePhase } from "./grammar";
 import { applyAdministrationDurationSemantics } from "../hpsg/defaults";
 import { boundNextDayPositions, hasRecurringSchedule as hasIndependentRecurrence, selectedAdministrationTargetIndex } from "../hpsg/projection";
@@ -299,6 +299,30 @@ function hasPhaseRecurrence(schedule: CanonicalSigClause['schedule']): boolean {
   ));
 }
 
+/** "On day 1" or "on days 2-5" holds those days of doses. A dose alone is given
+ * once on each; after one day a cadence longer than a day ("on day 1, then every 3 days") only starts there. */
+function applyNamedTreatmentDay(clause: CanonicalSigClause, schedule: NonNullable<CanonicalSigClause['schedule']>): void {
+  const longer = schedule.duration === 1 && schedule.periodUnit !== undefined && schedule.period !== undefined && (
+    schedule.periodUnit === FhirPeriodUnit.Day ? schedule.period > 1 :
+      schedule.periodUnit === FhirPeriodUnit.Hour ? schedule.period > 24 :
+      schedule.periodUnit === FhirPeriodUnit.Week || schedule.periodUnit === FhirPeriodUnit.Month || schedule.periodUnit === FhirPeriodUnit.Year);
+  if (longer) {
+    delete schedule.duration;
+    delete schedule.durationUnit;
+    return;
+  }
+  if (clause.prn?.enabled || schedule.count !== undefined || schedule.countMax !== undefined || schedule.sharedCount ||
+      hasPhaseRecurrence(schedule) || schedule.periodUnit !== undefined || schedule.activityTiming?.length ||
+      schedule.clockWindow || schedule.eventWindow || schedule.calendarEvents?.length || schedule.occurrenceCap ||
+      schedule.administrationOffsetMinutes !== undefined) return;
+  schedule.frequency = 1;
+  schedule.period = 1;
+  schedule.periodUnit = FhirPeriodUnit.Day;
+  clause.evidence.push({ rule: "hpsg.regimen.named-treatment-day", spans: [],
+    scheduleFields: ["frequency", "period", "periodUnit"],
+    note: "A dose placed on named treatment days is given once on each unless a recurrence is independently stated." });
+}
+
 /** Consume the HPSG pause only at the end of its administration program. */
 function terminalTreatmentPauseDays(clause: CanonicalSigClause): number | undefined {
   const pause = clause.clinicalAdjuncts?.treatmentPause;
@@ -508,6 +532,8 @@ export function scopeSequentialPhaseSemantics(
         scheduleFields: ["count"],
         note: "The relative interval locates one administration unless a recurrence is independently stated." });
     }
+    if (schedule?.durationUnit === FhirPeriodUnit.Day && schedule.durationMax === undefined &&
+        clause.dose && schedule.evidence?.some(item => item.rule === TREATMENT_DAY_RULE)) applyNamedTreatmentDay(clause, schedule);
   }
   // Materializing a standalone delayed dose or calendar window above
   // never requires a predecessor. Only actual edges inherit phase facts.
