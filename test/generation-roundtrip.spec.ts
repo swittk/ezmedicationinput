@@ -693,12 +693,12 @@ describe("round49 endpoint units and normalized conditions", () => {
       const long = formatSig(dosage, "long", options);
       expect(long).toContain(dose);
       expect(long).toMatch(new RegExp(condition + "(?![0-9]|[.][0-9])", "u"));
-      expect(long).toBe(dose + " " + condition + (locale === "en" ? ". Otherwise hold." : ". otherwise hold."));
+      expect(long).toBe(dose + " " + condition + (locale === "en" ? ". Otherwise hold." : ". มิฉะนั้น งดยา."));
       const imported = fromFhirDosage(dosage, options);
       expect(imported.shortText).toBe(short);
       expect(imported.longText).toContain(dose);
       expect(imported.longText).toMatch(new RegExp(condition + "(?![0-9]|[.][0-9])", "u"));
-      expect(imported.longText).toBe(dose + " " + condition + (locale === "en" ? ". Otherwise hold." : ". otherwise hold."));
+      expect(imported.longText).toBe(dose + " " + condition + (locale === "en" ? ". Otherwise hold." : ". มิฉะนั้น งดยา."));
       expect(dosage.text).toBe(source);
     }
     // A requested language owns wording even when the source is verified.
@@ -707,7 +707,7 @@ describe("round49 endpoint units and normalized conditions", () => {
       expect(formatSig(savedRow, "short", target)).toBe(short);
       const rendered = formatSig(savedRow, "long", target);
       expect(rendered).toContain(condition);
-      expect(rendered).toMatch(/otherwise hold/i);
+      expect(rendered).toContain(locale === "en" ? "Otherwise hold." : "มิฉะนั้น งดยา.");
       expect(fromFhirDosage(savedRow, target).longText).toBe(rendered);
       expect(formatSig(savedRow, "long", { realizationMode: "roundtrip" })).toBe(source);
     }

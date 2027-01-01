@@ -325,7 +325,7 @@ function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClau
   // in English or read "hold" as holding something physically.
   clause.additionalInstructions?.forEach((instruction, index, all) => {
     if (!instruction.i18n && !instruction.coding?.code && BARE_WITHHOLD_ALTERNATIVE.test(instruction.text?.trim() ?? ""))
-      all[index] = { ...instruction, i18n: { th: "มิฉะนั้น ให้งดยา" },
+      all[index] = { ...instruction, i18n: { th: "มิฉะนั้น งดยา" },
         evidence: instruction.evidence ?? [{ rule: "parser.withholding-alternative", lexicalCategory: "instruction",
           spans: [] }] };
   });

@@ -4781,7 +4781,7 @@ describe("round49 primary administration condition placement", () => {
     locale === "en"
       ? "Take 1 tablet orally twice daily only if BP > " + value + ". Otherwise hold."
       : (mode === "normalized" ? "รับประทานครั้งละ" : "รับประทาน") +
-        " 1 เม็ด วันละ 2 ครั้ง เฉพาะเมื่อ BP > " + value + ". otherwise hold.";
+        " 1 เม็ด วันละ 2 ครั้ง เฉพาะเมื่อ BP > " + value + ". มิฉะนั้น งดยา.";
 
   it.each([
     ["en", "normalized"], ["en", "roundtrip"], ["th", "normalized"], ["th", "roundtrip"],
@@ -4838,7 +4838,7 @@ describe("round49 primary administration condition placement", () => {
     expect(text.split(guard)).toHaveLength(mode === "literal" ? 1 : 2);
     // Custom wording is authoritative; the complete default keeps the condition
     // on the dose before the independent hold.
-    if (mode !== "literal") expect(text).toMatch(/Otherwise hold/iu);
+    if (mode !== "literal") expect(text).toContain(locale === "en" ? "Otherwise hold." : "มิฉะนั้น งดยา.");
     expect(text).toBe(expected);
     expect(defaults).toEqual([defaultText]);
     expect(formatCanonicalCourse(native, "short", options)).toBe(
