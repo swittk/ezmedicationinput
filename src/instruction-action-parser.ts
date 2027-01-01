@@ -1,3 +1,4 @@
+import { treatmentRelativePeriodStartAt } from "./hpsg/rules/timing-rules";
 import type { CanonicalSourceSpan } from "./types";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "./medication-condition";
@@ -7009,6 +7010,21 @@ export function parseInstructionActionProgram(
     }
     const args = boundAdviceMaterialReferenceArguments(frame, frames, options?.locale);
     if (args) frame.args = args;
+    // "at 22:00 only from the second week": the schedule owns the phase onset,
+    // so the clock argument ends at the clock and the onset is not repeated.
+    if (frame.args.some(arg => arg.role === AdviceArgumentRole.Time))
+      for (let index = 1; index < parts.length; index++) {
+        const onset = treatmentRelativePeriodStartAt(parts, index);
+        if (!onset) continue;
+        const tail = sourceText.slice(parts[index].sourceStart, parts[onset.tokenEnd - 1].sourceEnd).toLowerCase();
+        frame.args = frame.args.map(arg => {
+          if (arg.role !== AdviceArgumentRole.Time || !arg.text?.toLowerCase().endsWith(tail)) return arg;
+          const text = trimSemanticText(arg.text.slice(0, arg.text.length - tail.length));
+          return text ? { ...arg, text, ...(arg.normalized !== undefined ? { normalized: text.toLowerCase() } : {}),
+            ...(arg.span ? { span: { start: arg.span.start, end: arg.span.start + text.length } } : {}) } : arg;
+        });
+        break;
+      }
     // "may repeat in 2 hours, max 2 in 24 hours": the repeat object keeps the
     // limit's window, so no label prints the count without its period.
     const object = frame.predicate.semanticClass === "repeat"
