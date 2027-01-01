@@ -1,6 +1,6 @@
 import { hasCompoundDoseUnitHead, quantityTokenAvailable } from "../quantity-lexicon";
 import lexicalClasses from "../lexical-classes.json";
-import { additionalOccurrenceAt, timingLexicalRule, timeOfDayRule, isScheduleLead, cadenceNominalEnd, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
+import { durationNominalAt, additionalOccurrenceAt, timingLexicalRule, timeOfDayRule, isScheduleLead, cadenceNominalEnd, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -695,7 +695,12 @@ export function fillerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const next = context.tokens[start + 1];
     const externalProductModifier = PRODUCT_EXTERNAL_MODIFIERS.has(lower) && next &&
       Boolean(productRouteHint(normalizeTokenLower(next)));
-    if (!MEDICATION_OBJECT_FILLERS.has(lower) && !externalProductModifier) {
+    // A restrictor that closes a complete direction ("at night only", "for 5
+    // days only"), or opens its duration, adds no other fact to it.
+    const nextLower = next && normalizeTokenLower(next);
+    const closingRestrictor = lower === "only" && start > 0 && (!nextLower || start + 1 >= context.limit ||
+      isPunctuation(nextLower) || Boolean(durationNominalAt(context.tokens, start + 1, context.limit)));
+    if (!MEDICATION_OBJECT_FILLERS.has(lower) && !externalProductModifier && !closingRestrictor) {
       return [];
     }
     return [

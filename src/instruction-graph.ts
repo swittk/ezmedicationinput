@@ -61,7 +61,8 @@ import {
   relationHasGrammarFeature,
   relationHasSemanticClass,
   resolveActionRelationSurface,
-  resolveActionRelationSurfaceByGrammarFeature
+  resolveActionRelationSurfaceByGrammarFeature,
+  restrictedConditionRelation
 } from "./relation-terminology";
 import {
   ACTION_DIRECTIVE_PREFIXES,
@@ -519,10 +520,12 @@ function attachDoseToNearestAction(
 
 export function relationFromSourceText(text: string): AdviceRelation | undefined {
   let relation: AdviceRelation | undefined;
-  for (const token of lexInput(text)) {
-    const candidate = key(token);
+  const tokens = lexInput(text);
+  for (let index = 0; index < tokens.length; index++) {
+    const candidate = key(tokens[index]);
     if (!candidate || /^[,;:.()\-\s]+$/u.test(candidate) || ACTION_COORDINATION_CONNECTORS.has(candidate)) continue;
     const selected = resolveActionRelationSurfaceByGrammarFeature(candidate, "detectInActionGap") ??
+      restrictedConditionRelation(candidate, tokens[index + 1] && key(tokens[index + 1])) ??
       (ACTION_SEQUENCE_MARKERS.has(candidate)
         ? getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") : undefined);
     // A cue inside opaque prose does not introduce a qualifier. A leading

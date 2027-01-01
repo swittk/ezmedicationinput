@@ -305,6 +305,13 @@ export function resolveActionRelationSurfaceCandidates(surface: string): readonl
 const actionRelationPreferences=new Map<string,{
   first:AdviceRelation;byClass:ReadonlyMap<string,AdviceRelation>
 }>();
+/** "Only" and a following condition word are one relation: "only if", "only when". */
+export function restrictedConditionRelation(lead: string, following: string | undefined): AdviceRelation | undefined {
+  if (!following) return undefined;
+  const relation = resolveActionRelationSurface(lead + " " + following);
+  return relation === AdviceRelation.OnlyIf ? relation : undefined;
+}
+
 export function resolveActionRelationSurface(
   surface:string,preferredSemanticClasses?:readonly string[]
 ):AdviceRelation|undefined {

@@ -148,7 +148,7 @@ function uncertainHold(graph: CanonicalInstructionGraph, index: number): Uncerta
   const guards = graph.relations?.filter(relation => relation.toActionIndex === index && relation.fromActionIndex === undefined) ?? [];
   if (!guards.length) return { options, optional };
   if (guards.length > 1 || guards[0].conditionTiming || !guards[0].condition ||
-      guards[0].kind !== AdviceRelation.If && guards[0].kind !== AdviceRelation.When) return undefined;
+      guards[0].kind !== AdviceRelation.If && guards[0].kind !== AdviceRelation.OnlyIf && guards[0].kind !== AdviceRelation.When) return undefined;
   const condition = conditionPredicate(guards[0].condition);
   return condition && { options, optional, condition };
 }

@@ -1192,6 +1192,8 @@ export enum AdviceRelation {
   To = "to",
   If = "if",
   EvenIf = "even-if",
+  /** The action applies under this condition and no other: "stop only if ...". */
+  OnlyIf = "only-if",
   Unless = "unless",
   When = "when",
   While = "while"

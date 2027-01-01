@@ -636,6 +636,19 @@
       }
     },
     {
+      "relation": "only-if",
+      "actionSurfaces": ["only if", "only when", "only-if", "เฉพาะเมื่อ", "เฉพาะถ้า"],
+      "adviceSurfaces": [],
+      "realization": { "en": "only if", "th": "เฉพาะเมื่อ" },
+      "semanticClass": "conditional",
+      "grammar": {
+        "conditionScope": true,
+        "conditionalTail": true,
+        "detectInActionGap": true,
+        "conditionalInstructionExclusive": true
+      }
+    },
+    {
       "relation": "even-if",
       "actionSurfaces": [
         "even if",

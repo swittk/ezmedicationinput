@@ -57,6 +57,7 @@ import {
   relationHasGrammarFeature,
   getAdviceRelationCanonicalSetByGrammarFeature,
   relationHasSemanticClass,
+  restrictedConditionRelation,
   resolveActionRelationSurface,
   resolveAdviceRelationSurface,
   resolveActionRelationSurfaceByGrammarFeature
@@ -104,6 +105,7 @@ import {
   OCCURRENCE_COUNT_MODIFIERS,
   PRN_LEADS,
   PRN_STANDALONE_REASON_LEADS,
+  PRN_CONTEXTUAL_REASON_LEADS,
   MEAL_RELATION_BY_TOKEN,
   RANGE_CONNECTORS,
   doseRangeNumberAt,
@@ -1279,6 +1281,14 @@ function actionArgumentRelation(
   return relationHasSemanticClass(advice, "accompaniment") ? advice : undefined;
 }
 
+/** The relation introduced at this token, with "only" belonging to the condition after it. */
+function actionRelationAt(
+  parts: Lexeme[], index: number, preferredSemanticClasses?: readonly string[]
+): AdviceRelation | undefined {
+  return actionArgumentRelation(key(parts[index]), preferredSemanticClasses) ??
+    restrictedConditionRelation(key(parts[index]), key(parts[index + 1]));
+}
+
 /** A participle introducing a tool immediately after a measured amount
  * fills the same material slot as With. Other uses stay activities. */
 function measuredInstrumentAt(
@@ -1324,7 +1334,7 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
     const quantity = DOSE_COMPARATOR_PREFIXES.has(lower)
       ? doseComparatorNumberAt(parts, index, endExclusive, lower) : undefined;
     if (quantity) { index = quantity.numericIndex; continue; }
-    const relation = actionArgumentRelation(lower) ?? (definition && index + 1 < endExclusive
+    const relation = actionRelationAt(parts, index) ?? (definition && index + 1 < endExclusive
       ? measuredInstrumentAt(parts, index, definition, options, start) : undefined);
     // A bounded temporal relation requires its selected duration. Its
     // unquantified spatial homograph remains with the anatomical nominal.
@@ -4036,7 +4046,7 @@ function buildActionFrame(
   const relIndex = relationIndex(parts, argumentStart, argumentLimit, options, false,
     definition, selectedDoseSlot);
   const rawRelation = relIndex >= 0
-    ? actionArgumentRelation(key(parts[relIndex]), definition.preferredRelationSemanticClasses) ??
+    ? actionRelationAt(parts, relIndex, definition.preferredRelationSemanticClasses) ??
       measuredInstrumentAt(parts, relIndex, definition, options, argumentStart)
     : undefined;
   const conditionalTail = relationHasGrammarFeature(rawRelation, "conditionalTail");
@@ -4060,10 +4070,7 @@ function buildActionFrame(
     }
   }
   const nextRelation = nextRelationIndex >= 0
-    ? actionArgumentRelation(
-        key(parts[nextRelationIndex]),
-        definition.preferredRelationSemanticClasses
-      )
+    ? actionRelationAt(parts, nextRelationIndex, definition.preferredRelationSemanticClasses)
     : undefined;
   const relationTargetEnd = nextRelationIndex >= 0 ? nextRelationIndex : argumentLimit;
   // A condition starts its own daughter after any number of complements.
@@ -4072,7 +4079,7 @@ function buildActionFrame(
   for (let index = relIndex; index >= 0;
       index = index === relIndex ? nextRelationIndex : relationIndex(parts, index + 1, argumentLimit, options)) {
     const candidate = index === relIndex ? rawRelation : index === nextRelationIndex ? nextRelation
-      : actionArgumentRelation(key(parts[index]), definition.preferredRelationSemanticClasses);
+      : actionRelationAt(parts, index, definition.preferredRelationSemanticClasses);
     if (relationHasGrammarFeature(candidate, "conditionalTail")) {
       semanticEnd = index;
       break;
@@ -5135,6 +5142,25 @@ function bareMealEndsClause(parts: Lexeme[], index: number): boolean {
   return !next || isPunctuation(next) || next === "if" || next === "when" || next === "unless";
 }
 
+/** "1 tablet for pain" names why the dose is taken. The symptom is not
+ * something the patient takes, so it cannot become the action's object. */
+function administrationReasonAt(parts: Lexeme[], index: number, options?: ParseOptions): boolean {
+  let reasonStart = key(parts[index]) === AdviceRelation.For ? index + 1 : undefined;
+  for (const lead of PRN_CONTEXTUAL_REASON_LEADS)
+    if (lead.requiresKnownReason && lead.parts.every((part, offset) =>
+      parts[index + offset]?.original.trim().toLowerCase() === part)) {
+      reasonStart = index + lead.parts.length;
+      break;
+    }
+  if (reasonStart === undefined) return false;
+  let reason = "";
+  for (let end = reasonStart; end < parts.length && end < reasonStart + 5; end++) {
+    reason += (reason ? " " : "") + parts[end].original;
+    if (resolveSymptomDefinition(reason, options?.prnReasonMap)) return true;
+  }
+  return false;
+}
+
 function actionTailIsRegimenModifier(
   parts: Lexeme[],
   actionStart: number,
@@ -5244,6 +5270,8 @@ function actionTailIsRegimenModifier(
       maximumDosePerPeriodAt({ tokens: parts, options }, index))) return true;
   if (PRN_LEADS.has(token) || governedComplement && isExplicitPrnClauseLead(parts, index) ||
       regimenTail && PRN_STANDALONE_REASON_LEADS.has(token) ||
+      !regimenTail && !negatedAction && definitionCanRepresentPrimaryAdministration(definition) &&
+        administrationReasonAt(parts, index, options) ||
       actionTailStartsPhrase(parts, index, AS_NEEDED_LEAD_PHRASES)) {
     return true;
   }

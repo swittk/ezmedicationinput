@@ -112,6 +112,7 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "แปะ": "apply_patch",
   "ตื่น": "awake",
   "เฉพาะ": "only",
+  "เท่านั้น": "only",
   "เริ่ม": "start",
   "จำเป็น": "needed",
   "ออกกำลังกาย": "exercise",

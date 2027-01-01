@@ -27,6 +27,13 @@
   },
   "symptoms": [
     {
+      "names": ["มีอาการ", "มี อาการ"],
+      "definition": {
+        "text": "symptoms",
+        "i18n": { "th": "มีอาการ" }
+      }
+    },
+    {
       "names": [
         "pain",
         "ache",

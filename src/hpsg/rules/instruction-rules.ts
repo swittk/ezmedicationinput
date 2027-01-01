@@ -3,6 +3,8 @@ import { qualifiedNeedAt, timedPurposeEnd } from "./prn-rules";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead, isNegatedEventListSeparator } from "../../event-timing-expression";
 import { actionMatchAt, frameActionDefinition, isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, realizeInstructionAction } from "../../instruction-graph";
+import { parseInstructionActions } from "../../instruction-action-parser";
+import { registeredInstructionActionLocaleAdapters } from "../../instruction-action-locale-adapter";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { parseAdditionalInstructions, resolveRegisteredAdditionalInstruction, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
@@ -43,6 +45,7 @@ import {
   ACTION_COORDINATION_CONNECTOR_I18N,
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
+  ACTION_DISCOURSE_CONNECTORS,
   ACTIVITY_DAY_ADJUNCTS,
   DOSE_NUMBER_WORDS,
   EVENT_ARTICLE_TOKENS, EVENT_DISTRIBUTIVE_DETERMINERS,
@@ -674,6 +677,9 @@ function isInstructionSeparator(context: HpsgClauseContext, index: number): bool
     !isNegatedEventListSeparator(context.tokens, index, context.state.consumed, context.options, context.state.input));
 }
 
+const NEGATED_TIMING_LEADS: ReadonlySet<string> = new Set(["not", "ไม่ใช่"]);
+const NEGATED_TIMING_RULES = [eventTimingPhraseRule(), timingLexicalRule()];
+
 /** An unknown opening word, or an activity such as exercise, in its own sentence
  * with no dose, method, form or product to administer. A remark such as
  * "Preferably at bedtime" still times the medicine. After a comma, only a visit
@@ -705,10 +711,72 @@ function isUnrelatedSentence(context: HpsgClauseContext, start: number, comma = 
   return due || !comma && !hasDose;
 }
 
+/** "..., not at bedtime" or "not with food": a time at which the medicine is not
+ * taken. Read on its own, the event after NOT would become another dose. */
+function negatedTimingAt(context: HpsgClauseContext, start: number): { lead: number; end: number } | undefined {
+  let lead = start;
+  while (lead < context.limit && isInstructionSeparator(context, lead)) lead++;
+  if (ACTION_DISCOURSE_CONNECTORS.has(normalizeTokenLower(context.tokens[lead] ?? context.tokens[start]))) lead++;
+  const negation = context.tokens[lead];
+  if (!negation || lead + 1 >= context.limit || !NEGATED_TIMING_LEADS.has(negation.original.toLowerCase()) ||
+      context.state.consumed.has(negation.index)) return undefined;
+  // A directive ("do not ...", "if not ...") already governs its own negation.
+  const governor = lead === start ? context.tokens[start - 1] : undefined;
+  if (governor && (FREE_TEXT_DIRECTIVE_STARTS.has(normalizeTokenLower(governor)) ||
+      resolveActionRelationSurface(normalizeTokenLower(governor)))) return undefined;
+  const eventEnd = (index: number): number => NEGATED_TIMING_RULES.reduce((end, rule) =>
+    rule.match(context, index).reduce((longest, sign) => {
+      const schedule = sign.synsem.head.schedule;
+      return schedule && (schedule.when?.length || schedule.timeOfDay?.length || schedule.dayOfWeek?.length) &&
+        schedule.frequency === undefined ? Math.max(longest, index + sign.tokens.length) : longest;
+    }, end), -1);
+  let end = eventEnd(lead + 1);
+  if (end < 0) return undefined;
+  while (end + 1 < context.limit && coordinationConnectorKind(normalizeTokenLower(context.tokens[end])) !== "unknown") {
+    const next = eventEnd(end + 1);
+    if (next < 0) break;
+    end = next;
+  }
+  return { lead, end };
+}
+
+export function negatedTimingRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.lex.instruction.negatedTiming", (context, start) => {
+    const negated = negatedTimingAt(context, start);
+    if (!negated) return [];
+    const tokens = context.tokens.slice(start, negated.end);
+    const body = rangeFromTokens(context.tokens.slice(negated.lead + 1, negated.end))!;
+    // Complete the ellipsis with the verb the order already uses.
+    const verb = context.tokens.slice(0, start).filter(token =>
+      isMedicationAdministrationMethod(normalizeTokenLower(token), context.options)).pop();
+    const phrase = context.state.input.slice(body.start, body.end);
+    const thai = /[\u0E00-\u0E7F]/u.test(context.tokens[negated.lead].original);
+    const text = thai ? `ห้าม${verb?.original ?? "ใช้ยา"}${phrase}`
+      : `Do not ${verb ? verb.original.toLowerCase() : "take"} ${phrase}`;
+    const frames = parseInstructionActions(text, 0, context.options);
+    const i18n: Record<string, string> = {};
+    if (frames.length === 1) for (const { locale } of registeredInstructionActionLocaleAdapters())
+      i18n[locale] = realizeInstructionAction(frames[0], locale);
+    return [lexicalSign({
+      type: "instruction-sign",
+      rule: "hpsg.lex.instruction.negatedTiming",
+      lexicalCategory: "instruction",
+      tokens,
+      synsem: { head: {}, valence: { instructions: [{ text, i18n }] }, cont: { clauseKind: "administration" } },
+      score: 30 + tokens.length
+    })];
+  });
+}
+
 /** Every token of the separate unrelated sentences in this clause. No dosing rule
  * starts inside them; the instruction rule keeps each one whole at its separator. */
 export function unrelatedSentenceTokens(context: HpsgClauseContext): Set<number> | undefined {
   let owned: Set<number> | undefined;
+  for (let index = 0; index < context.limit; index++) {
+    const negated = NEGATED_TIMING_LEADS.has(context.tokens[index].original.toLowerCase())
+      ? negatedTimingAt(context, index) : undefined;
+    if (negated) for (; index < negated.end - 1; index++) (owned ??= new Set()).add(index + 1);
+  }
   for (let index = 1; index < context.limit; index++) {
     const separator = context.tokens[index - 1].original;
     if (!/^[.;,]$/u.test(separator) || !isUnrelatedSentence(context, index, separator === ",")) continue;

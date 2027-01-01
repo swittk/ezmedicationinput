@@ -21,7 +21,8 @@ import { closedInstructionPredicate, sharedNegativeActionGroupStart, guardHasMea
 import {
   relationHasGrammarFeature,
   relationHasSemanticClass,
-  resolveActionRelationSurface
+  resolveActionRelationSurface,
+  restrictedConditionRelation
 } from "../../relation-terminology";
 import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreAlternatives, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
@@ -885,6 +886,8 @@ function withholdingAdjunct(
     if (!guardSelected) {
       const cached = selectedGuard ?? medicationGuardForContext(context);
       applicable = cached?.start === range.start ? cached : undefined;
+      // For a hold, "only if" adds nothing to "if": both name when to omit the dose.
+      if (scope.relation === AdviceRelation.OnlyIf && !applicable?.alternative) applicable = undefined;
       guardSelected = true;
     }
     // An explicit ELSE branch does not invert the earlier permission guard.
@@ -911,7 +914,8 @@ function withholdingAdjunct(
   const guard = applicable && (range.end >= applicable.end ||
       !context.state.input.slice(range.end, applicable.end).trim()) ? applicable
     : parseMedicationGuard(context.state.input, context.tokens, true, context.options,
-      { relation: scope.relation, start: range.start, markerEnd, end: range.end });
+      { relation: scope.relation === AdviceRelation.OnlyIf ? AdviceRelation.If : scope.relation,
+        start: range.start, markerEnd, end: range.end });
   if (!guard) return undefined;
   for (const frame of selectedFrames)
     refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
@@ -1277,7 +1281,10 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
     const cueMatch = lexicon.startCue?.exec(context.state.input.slice(lead.sourceStart));
     const cue = cueMatch?.index === 0 && cueMatch[0].length
       ? { start: lead.sourceStart, end: lead.sourceStart + cueMatch[0].length } : undefined;
-    if (!cue && !CALENDAR_EXCLUSION_TOKENS.has(normalizeTokenLower(lead))) return [];
+    const lower = normalizeTokenLower(lead);
+    // "Not on Monday" and "but not on Monday" omit the day just as "except Monday" does.
+    if (!cue && !CALENDAR_EXCLUSION_TOKENS.has(lower) && !((lower === "not" || lower === "but") &&
+        calendarExclusionPattern(lexicon).exec(context.state.input.slice(lead.sourceStart))?.index === 0)) return [];
     const clauseBoundary = context.tokens.find((token, index) => {
       if (token.index >= context.limit || token.sourceStart <= lead.sourceStart ||
           (token.kind !== LexKind.Punctuation && token.kind !== LexKind.Separator) ||
@@ -1521,7 +1528,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const lexicalConditional = (lexicon.circumstantialCue?.test(lower) || lexicon.tokenCue.test(lower))
       ? medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon) : undefined;
     const relation = lexicalConditional?.start === 0 && lexicalConditional.circumstantial
-      ? AdviceRelation.If : resolveActionRelationSurface(normalizeTokenLower(lead));
+      ? AdviceRelation.If : resolveActionRelationSurface(lower) ?? restrictedConditionRelation(lower,
+        context.tokens[start + 1] && normalizeTokenLower(context.tokens[start + 1]));
     if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return [];
     const selectedOwner = conditionalAdviceOwnerAt(context, start);
     if (!selectedOwner && (hasSelectedProcedurePrn(context, start) ||
@@ -1534,7 +1542,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const concession = relationHasSemanticClass(relation, "concessive");
     let guard = concession ? undefined : medicationGuardForContext(context);
     const markerEnd = lexicalConditional?.start === 0
-      ? lead.sourceStart + lexicalConditional.end : lead.sourceEnd;
+      ? lead.sourceStart + lexicalConditional.end
+      : relation === AdviceRelation.OnlyIf ? context.tokens[start + 1].sourceEnd : lead.sourceEnd;
     if (!concession && (!guard || lead.sourceStart < guard.start || lead.sourceStart >= guard.markerEnd)) {
       // The registered conditional lead uses the same predicate/consequent
       // composition as other clinical guards, with or without an activity.

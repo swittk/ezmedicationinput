@@ -325,7 +325,12 @@
       ],
       "canonical": "when",
       "requiresKnownReason": true
-    }
+    },
+    { "parts": ["only", "for"], "canonical": "for", "requiresKnownReason": true },
+    { "parts": ["เฉพาะ", "เวลา"], "canonical": "when", "requiresKnownReason": true },
+    { "parts": ["เฉพาะ", "ตอน"], "canonical": "when", "requiresKnownReason": true },
+    { "parts": ["เวลา"], "canonical": "when", "requiresKnownReason": true },
+    { "parts": ["ตอน"], "canonical": "when", "requiresKnownReason": true }
   ],
   "prnReasonMultiwordLeadIns": [
     "due to"
@@ -1458,7 +1463,7 @@
   ],
   "calendarWeekdayPrefix": "วัน",
   "calendarDayListConnectors": "\\b(?:and|or|on|the|every|each)\\b|(?:และ|หรือ|วัน|ทุก)|[\\s,\\/&+]+",
-  "calendarExclusionCue": "\\b(?:except|excluding)\\b|ยกเว้น(?!\\s*กรณี)|เว้น(?=\\s*วัน\\s*(?:พฤหัสบดี|อาทิตย์|จันทร์|อังคาร|พฤหัส|ศุกร์|เสาร์|จัน|อัง|พุธ|ศุก|เสา|อาท|พฤ|อา|จ|อ|พ|ศ|ส))",
+  "calendarExclusionCue": "\\b(?:except|excluding)\\b|\\b(?:but\\s+)?not\\s+on(?=\\s+(?:mon|tue|wed|thu|fri|sat|sun|week(?:day|end)))|ยกเว้น(?!\\s*กรณี)|เว้น(?=\\s*วัน\\s*(?:พฤหัสบดี|อาทิตย์|จันทร์|อังคาร|พฤหัส|ศุกร์|เสาร์|จัน|อัง|พุธ|ศุก|เสา|อาท|พฤ|อา|จ|อ|พ|ศ|ส))",
   "calendarExclusionWeekdayCue": "เว้น",
   "calendarExclusionDayHeads": [
     "day",
@@ -3441,7 +3446,7 @@
     ]
   },
   "medicationConditionLexicon": {
-    "guardLead": "\\bonly\\s+(?:if|during|when)\\b|\\bunless\\b|เฉพาะ(?:เมื่อ|หาก|ช่วงที่|ในช่วงที่|วันที่(?=\\s*มี))|เว้นแต่|ยกเว้น\\s*กรณี(?:ที่)?",
+    "guardLead": "\\bonly\\s+(?:if|during|when)\\b(?!\\s+(?:needed|necessary|required)\\b)|\\bunless\\b|เฉพาะ(?:เมื่อ(?!จำเป็น)|หาก|ถ้า|ช่วงที่|ในช่วงที่|วันที่(?=\\s*มี))|เว้นแต่|ยกเว้น\\s*กรณี(?:ที่)?",
     "otherwiseHold": "(?:[,;]\\s*|\\s+)\\b(?:otherwise|else)(?:\\s*[:,]\\s*|\\s+)(?:hold|do\\s+not\\s+take|skip)\\b(?=\\s*(?:$|[.,;!?])|\\s+(?:and|then)\\b)|(?:มิฉะนั้น|ไม่เช่นนั้น)(?:\\s*[:,])?\\s*(?:งด|หยุด|ไม่ต้อง)(?:ยา|กิน|รับประทาน)?(?=\\s*(?:$|[.,;!?]|และ|แล้ว|จากนั้น))",
     "contextDayGuard": "\\bif\\s+(?=(?:(?:it\\s+is\\s+)?(?:an?|the)\\s+)?(?!(?:[\\p{L}-]+\\s+)?(?:every|each)\\s+days?\\b)(?:[\\p{L}-]+\\s+){1,2}days?\\b\\s*(?:[,;.!?]|$))|(?:หาก|ถ้า|เมื่อ)\\s*(?=(?:เป็น)?วัน[^\\d,;.!?]+(?:[,;.!?]|$))",
     "contextDayNominal": "^(?:(?:(?:it\\s+is\\s+)?(?:an?|the)\\s+)?(?!(?:[\\p{L}-]+\\s+)?(?:every|each)\\s+days?\\b)(?:[\\p{L}-]+\\s+){1,2}days?|(?:เป็น)?วัน[^\\d,;.!?]+)$",

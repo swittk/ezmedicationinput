@@ -911,8 +911,17 @@ export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
+/** "PRN", "as needed" or "when needed", before any indication. */
+function startsNeedModifier(context: HpsgClauseContext, start: number): boolean {
+  if (!quantityTokenAvailable(context, start)) return false;
+  const lead = normalizeTokenLower(context.tokens[start]);
+  if (PRN_LEADS.has(lead)) return true;
+  const next = quantityTokenAvailable(context, start + 1) ? normalizeTokenLower(context.tokens[start + 1]) : "";
+  return !PRN_STANDALONE_REASON_LEADS.has(next) && AS_NEEDED_LEAD_PHRASES.has(lead + " " + next);
+}
+
 function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.prn", (context, start) => {
+  const rule = lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
     if (!lead) {
       return [];
@@ -922,6 +931,12 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     // guard merely because a later, separate occurrence cap contains a
     // numerical maximum ("when pain, no more than 3 doses daily").
     const contextualLead = matchContextualPrnReasonLead(context, start);
+    // "Only as needed" and "only for pain" state the same permission.
+    if (normalizeTokenLower(lead) === "only" && (startsNeedModifier(context, start + 1) ||
+        quantityTokenAvailable(context, start + 1) &&
+          normalizeTokenLower(context.tokens[start + 1]) === AdviceRelation.For))
+      return rule.match(context, start + 1).map(sign => ({ ...sign, tokens: [lead, ...sign.tokens],
+        span: { ...sign.span, start: lead.index }, consumedTokenIndices: [lead.index, ...sign.consumedTokenIndices] }));
     if (isMedicationGuardMarker(context, start) &&
         !hasSymptomOnsetPrnAt(context, start)) return [];
     const leadLower = contextualLead?.canonical ?? normalizeTokenLower(lead);
@@ -1038,6 +1053,13 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
         cursor += 2;
         continue;
       }
+      // "PRN only for fever": the restrictor precedes the indication's own lead-in.
+      if (lower === "only" && next && !context.state.consumed.has(next.index) &&
+          PRN_REASON_LEAD_INS.has(normalizeTokenLower(next))) {
+        tokens.push(leadIn);
+        cursor += 1;
+        continue;
+      }
       if (PRN_REASON_LEAD_INS.has(lower)) {
         // A consumed conditional marker owns the same predicate as a standalone lead.
         hasConditionalReasonLead = hasConditionalReasonLead || PRN_STANDALONE_REASON_LEADS.has(lower);
@@ -1092,6 +1114,12 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
               !(DOSE_TARGET_DAYPART_CLOCK_RANGES.has(position) && next.kind === LexKind.Word &&
                 !PRN_REASON_COORDINATORS.has(normalizeTokenLower(next)))) break;
         }
+      }
+      // "PRN only" and "for pain only": a closing restrictor is not an indication.
+      if (normalizeTokenLower(candidate) === "only" &&
+          (cursor + 1 >= context.limit || isPunctuation(normalizeTokenLower(context.tokens[cursor + 1])))) {
+        tokens.push(candidate);
+        break;
       }
       if (
         hasConditionalReasonLead &&
@@ -1167,6 +1195,7 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       })
     ];
   });
+  return rule;
 }
 
 const PRN_LEXICAL_RULE = createPrnLexicalRule();

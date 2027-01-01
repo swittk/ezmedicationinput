@@ -82,6 +82,7 @@ import { realizeCodedCondition,
   translatedProhibitionList,
   instructionGraphPreparationOwnsDose,
   instructionGraphRoundTripPrimaryAction,
+  parseInstructionActions,
   realizeInstructionAction,
   realizeClauseInstructions,
   attachInstructionGraphPrimaryConditions,
@@ -3066,6 +3067,18 @@ function realizeAdviceFramesThai(frames: AdviceFrame[]): string | undefined {
   return realizeAdviceFramesText(localizedFrames ?? frames, "th");
 }
 
+/** Imported advice that names a time ("Do not take at bedtime") reads like the
+ * same sentence in an order. The result is used only when it is entirely Thai. */
+function timedInstructionThai(text: string): string | undefined {
+  const source = text.trim().replace(/[.!]+$/u, "");
+  const frames = parseInstructionActions(source);
+  const frame = frames[0];
+  if (frames.length !== 1 || frame.span.start !== 0 || frame.span.end !== source.length ||
+      !frame.args.some(arg => arg.role === AdviceArgumentRole.Time)) return undefined;
+  const realized = realizeInstructionAction(frame, "th");
+  return /[A-Za-z]/u.test(realized) ? undefined : realized;
+}
+
 function reconstructAdditionalInstructionThai(text: string): string | undefined {
   const parsed = parseAdditionalInstructions(text, { start: 0, end: text.length }, {
     defaultPredicate: "take",
@@ -3100,6 +3113,7 @@ function formatAdditionalInstructionThai(
     (instruction.frames?.length ? realizeAdviceFramesThai(instruction.frames) : undefined) ??
     (instruction.text ? THAI_ADMINISTRATION_WINDOW_TRANSLATIONS.get(instruction.text.toLowerCase().trim()) : undefined) ??
     (instruction.text ? translateCoordinatedActivityWindowThai(instruction.text) : undefined) ??
+    (instruction.text ? timedInstructionThai(instruction.text) : undefined) ??
     (instruction.text ? reconstructAdditionalInstructionThai(instruction.text) : undefined) ??
     (instruction.text ? translatedProhibitionList(instruction.text, locale) : undefined) ??
     instruction.text ?? instruction.coding?.display;
