@@ -41,13 +41,18 @@ describe("doses on named treatment days", () => {
 
   it.each([
     ["Inject 1 mL on day 1, day 8 and day 15", /Day 1, day 8 and day 15/u],
-    ["Take 1 tablet on day 1 and on day 8", /day 1 and on day 8/iu],
-    ["Take 1 tablet on days 1, 8 and 15", /Days 1.*8 and 15/u]
+    ["Take 1 tablet on day 1 and on day 8", /day 1 and on day 8/iu]
   ])("does not reduce a list of days to one of them: %s", (source, stated) => {
     for (const input of views(source)) {
       expect(label(input, "en")).not.toMatch(/only/u);
       expect(label(input, "en")).toMatch(stated);
     }
+  });
+
+  it("keeps all three days without inventing a cycle start", () => {
+    const [course, r5, r6] = views("Take 1 tablet on days 1, 8 and 15");
+    for (const input of [course, r5]) expect(label(input, "en")).toBe("Take 1 tablet orally. On days 1, 8 and 15.");
+    expect(label(r6, "en")).toBe("Take 1 tablet orally; Unresolved cycle timing (cycle days 1, 8, 15).");
   });
 
   it("does not read a day count or a monthly date as a treatment day", () => {

@@ -427,6 +427,7 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
   },
   realize({ frame, predicate, realizerProfile, argText, modalityText, relationText, typedText }) {
     if (typedText !== undefined) return typedText;
+    if (relationText === "with" && argText === "drink") argText = "a drink";
     if (frame.polarity === AdvicePolarity.Negate) {
       const prefix = frame.modality === AdviceModality.Need ? "Need not"
         : frame.modality === AdviceModality.Must ? "Must not" : "Do not";

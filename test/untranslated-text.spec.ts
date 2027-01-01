@@ -496,7 +496,13 @@ describe("hasUntranslatedText", () => {
         for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
       });
 
-    it.each(["% BSA", "tsp"])("keeps lexical meaning beyond the physical code: %s", unit => {
+    it.each([["tsp", "ช้อนชา"], ["tbsp", "ช้อนโต๊ะ"]])("translates %s without changing the amount", (unit, label) => {
+      for (const dosage of unitViews(quantitySource({ doseQuantity: { value: 1, unit } }))) {
+        expect(formatSig("items" in dosage ? dosage.fhirNext : dosage, "long", { locale: "th" })).toContain("1 " + label);
+        expect(hasUntranslatedText(dosage, "th")).toBe(false);
+      }
+    });
+    it.each(["% BSA"])("keeps lexical meaning beyond the physical code: %s", unit => {
       const source = quantitySource({ doseQuantity: { value: 1, unit } });
       for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
       source.step![0].component![0].doseAndRate![0].doseQuantity!._unit =
@@ -902,7 +908,7 @@ describe("selected rendering and translation obligations", () => {
   });
 
   it.each([
-    ["Infuse 25 mL/h IV", "Infuse 25 mL/h IV"],
+    ["Infuse 25 mL/h IV", ""],
     ["Infuse 25 mL/h IV for 2 hours", ""],
     ["Infuse 20 mg in 500 mL normal saline over 4 hours", "normal saline"],
     ["Infuse 20 mg in 500 mL over 4 hours", ""]

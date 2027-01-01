@@ -9,6 +9,7 @@
       { "names": ["symptoms", "symptom"], "text": "symptoms", "i18n": { "th": "อาการ" }, "conditionI18n": { "th": "มีอาการ" } },
       { "names": ["awake"], "text": "awake", "i18n": { "th": "ตื่นอยู่" }, "conditionI18n": { "en": "awake" } },
       { "names": ["still awake", "not asleep", "not asleep yet", "not yet asleep", "ยังไม่หลับ"], "text": "still awake", "i18n": { "th": "ยังตื่นอยู่" }, "conditionI18n": { "en": "still awake" } },
+      { "names": ["fasting", "อดอาหาร"], "licensesBareIf": true, "text": "fasting", "i18n": { "th": "อดอาหาร" }, "conditionI18n": { "en": "fasting" } },
       { "names": ["pregnant"], "text": "pregnant", "i18n": { "th": "ตั้งครรภ์" }, "conditionI18n": { "en": "pregnant" } },
       { "names": ["breastfeeding", "breast feeding", "breast-feeding"], "text": "breastfeeding", "i18n": { "th": "ให้นมบุตร" }, "conditionI18n": { "en": "breastfeeding" } },
       { "names": ["elderly"], "text": "elderly", "i18n": { "th": "เป็นผู้สูงอายุ" }, "conditionI18n": { "en": "elderly" } },

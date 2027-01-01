@@ -98,7 +98,7 @@ export const THAI_COURSE: CourseLanguage = {
   maxLifetimeLabel: "สูงสุดตลอดชีวิต: ",
   maxPeriodLabel: "สูงสุด ",
   limitPeriod: (value, period, style) =>
-    style === "short" ? value + " / " + period : value + "ต่อ " + period,
+    style === "short" ? value + " / " + period : value + (/[A-Za-z]$/u.test(value) ? " ต่อ " : "ต่อ ") + period,
   maxDosageLabel: "สูงสุดตลอดคำสั่งการใช้ยานี้: ",
   courseLimitsLabel: "ตลอดแผนการใช้ยานี้: ",
   stageLimitsLabel: "ในขั้นตอนนี้: ",

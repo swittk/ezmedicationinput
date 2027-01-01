@@ -160,7 +160,10 @@ export function translateFindingPredicate(body: string, sourceLocale: string, ta
   const parts: string[] = [];
   const last = terms[terms.length - 1];
   // "Blurred or double vision": the closing noun heads every modifier before it.
-  const head = /\s(\S+)$/u.exec(text.slice(last.start, last.end))?.[1];
+  const tail = text.slice(last.start, last.end);
+  const course = getInstructionActionLocaleAdapter(sourceLocale).parseConditionCourse?.(tail);
+  const nominal = course?.body ?? tail.replace(/\s+(?:occurs?|develops?|begins?)$/iu, "");
+  const head = /\s(\S+)$/u.exec(nominal)?.[1];
   for (let index = 0; index < terms.length; index++) {
     if (index % 2) { if (terms[index].operator !== operator) return undefined; continue; }
     const term = text.slice(terms[index].start, terms[index].end);

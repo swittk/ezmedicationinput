@@ -1263,7 +1263,7 @@ describe("round36 live predicate and explicit amountless primary controls", () =
         expect(text).toMatch(locale === "en" ? /to the skin where skin is itchy/u : /ผิวหนัง.*skin is itchy/u);
         expect(text).toMatch(locale === "en" ? /1 g/u : /1 (?:g|กรัม)/u);
         expect(text).toContain(locale === "en" ? "once daily" : "วันละครั้ง");
-        expect(text, JSON.stringify({ locale, realizationMode, text })).toContain(locale === "en" ? "maximum: 2 g per 1 day" : "สูงสุด 2 gต่อ 1 วัน");
+        expect(text, JSON.stringify({ locale, realizationMode, text })).toContain(locale === "en" ? "maximum: 2 g per 1 day" : "สูงสุด 2 g ต่อ 1 วัน");
       }
     expect(sourced.text).toBe(source);
     expect(restriction.extension!.find(item => item.url === "sourceText")!.valueString).toBe("where skin is itchy");
@@ -1331,17 +1331,17 @@ describe("round37 action participant and method ownership", () => {
     const recovered = parseInstructionGraphExtension([buildInstructionGraphExtension(graph)!])!;
     for (const candidate of [graph, recovered]) for (const locale of ["en", "th"]) {
       const text = realizeInstructionGraph(candidate, locale)!;
-      expect(text).toContain(complete ? locale === "en" ? "2 g of powder" : "powder 2 g"
+      expect(text).toContain(complete ? locale === "en" ? "2 g of powder" : "ผงยา 2 g"
         : "up to the prescribed amount of powder");
       expect(text).toContain(locale === "en" ? "water" : "น้ำ");
-      if (complete) expect(text).toContain("powder");
+      if (complete) expect(text.match(/2 g/gu)).toHaveLength(1);
     }
     const row = { extension: [buildInstructionGraphExtension(graph)!] };
     let saved = toDosageDetails([row]);
     for (let save = 0; save < 3; save++) {
       for (const input of [row, saved, toFhirR5Dosages(saved)]) for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain(complete ? locale === "en" ? "2 g of powder" : "powder 2 g"
+        expect(text).toContain(complete ? locale === "en" ? "2 g of powder" : "ผงยา 2 g"
         : "up to the prescribed amount of powder");
         expect(text).toContain(locale === "en" ? "water" : "น้ำ");
       }
@@ -1473,7 +1473,7 @@ describe("round38 live dose and action participant ownership", () => {
       expect(english).toContain(measuredWater ? "with 100 mL water" : "with water");
       expect(english.match(/2 g/gu)).toHaveLength(1);
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(thai).toContain("powder 2 g");
+      expect(thai).toContain("ผงยา 2 g");
       expect(thai).toContain(measuredWater ? "กับน้ำ 100 มิลลิลิตร" : "กับน้ำ");
       expect(thai.match(/2 g/gu)).toHaveLength(1);
     }
@@ -1900,9 +1900,9 @@ describe("round41 supported graph and clinical preview facts", () => {
   it.each([
     ["Mix 5 mL with 100 mL water", "Mix 5 mL with 100 mL water.", "ผสม 5 มิลลิลิตรกับน้ำ 100 มิลลิลิตร."],
     ["Mix 5 mL syrup with 100 mL water", "Mix 5 mL of syrup with 100 mL water.", undefined],
-    ["Mix the powder with 100 mL", "Mix the powder with 100 mL.", undefined],
+    ["Mix the powder with 100 mL", "Mix the powder with 100 mL.", "ผสมผงยากับ 100 มิลลิลิตร."],
     ["Mix tablet with 100 mL", "Mix tablet with 100 mL.", "ผสมยาเม็ดกับ 100 มิลลิลิตร."],
-    ["Mix powder with 100 mL water", "Mix powder with 100 mL water.", undefined]
+    ["Mix powder with 100 mL water", "Mix powder with 100 mL water.", "ผสมผงยากับน้ำ 100 มิลลิลิตร."]
   ])("renders quantity-only themes without inventing an ingredient noun: %s", (source, english, thai) => {
     const parsed = parsePublicSig(source!);
     for (const input of [parsed.fhir, parsed.fhirNext, JSON.parse(JSON.stringify(parsed.fhir))]) {
@@ -2214,8 +2214,8 @@ it("round42: keeps BEFORE in a public imported rich patch preview", () => {
 
 
 it.each([
-  ["Mix 5 mL with 100 mL water at 08:00", "Mix 5 mL with 100 mL water at 08:00:00"],
-  ["Dissolve 2 tablets in water at 08:00", "Dissolve 2 tablets in water at 08:00:00"]
+  ["Mix 5 mL with 100 mL water at 08:00", "Mix 5 mL with 100 mL water at 08:00"],
+  ["Dissolve 2 tablets in water at 08:00", "Dissolve 2 tablets in water at 08:00"]
 ])("round42: preserves a recognized clock after the material complement: %s", (source, expected) => {
   const frame = parseInstructionActions(source)[0];
   expect(frame.args).toContainEqual(expect.objectContaining({
@@ -2227,8 +2227,8 @@ it.each([
   for (const input of [row, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
     const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
     const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-    expect(en).toMatch(/water at 08:00:00\.$/u);
-    expect(th).toMatch(/น้ำ(?: 100 มิลลิลิตร)? เวลา 08:00:00\.$/u);
+    expect(en).toMatch(/water at 08:00\.$/u);
+    expect(th).toMatch(/น้ำ(?: 100 มิลลิลิตร)? เวลา 08:00\.$/u);
     expect(en.match(/08:00/gu)).toHaveLength(1);
     expect(th.match(/08:00/gu)).toHaveLength(1);
     if (source.startsWith("Mix")) {
@@ -2266,7 +2266,7 @@ describe("round43 dilution clock ownership", () => {
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text.match(/08:00/gu)).toHaveLength(1);
-        expect(text).toMatch(locale === "en" ? / at 08:00:00\.$/u : / เวลา 08:00:00\.$/u);
+        expect(text).toMatch(locale === "en" ? / at 08:00\.$/u : / เวลา 08:00\.$/u);
         if (withSaline) {
           expect(text).toContain(locale === "en" ? "saline" : "น้ำเกลือ");
           expect(text.indexOf("08:00")).toBeGreaterThan(text.indexOf(locale === "en" ? "saline" : "น้ำเกลือ"));
@@ -2369,9 +2369,9 @@ describe("round46 authored concept metadata and terminal action clocks", () => {
     const before = JSON.stringify(parsed.fhirNext);
     for (const input of [parsed.fhir, parsed.fhirNext, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)))]) {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Dilute 1 mL at 08:00:00.");
+        .toBe("Dilute 1 mL at 08:00.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("เจือจาง 1 มิลลิลิตร เวลา 08:00:00.");
+        .toBe("เจือจาง 1 มิลลิลิตร เวลา 08:00.");
     }
     expect(JSON.stringify(parsed.fhirNext)).toBe(before);
   });
@@ -2469,7 +2469,7 @@ describe("round44 existing temporal ownership", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text).toContain(locale === "en" ? "1 tablet" : "1 เม็ด");
         if (directional) {
-          expect(text).toContain(locale === "en" ? "before 08:00:00" : "ก่อน08:00:00");
+          expect(text).toContain(locale === "en" ? "before 08:00" : "ก่อน08:00");
           expect(text).toMatch(locale === "en" ? /\bat\s+0?8:00\s*am\b/u : /เวลา\s*0?8:00/u);
           expect(text.match(/0?8:00(?::00)?/gu)).toHaveLength(2);
         } else expect(text.match(/0?8:00(?::00)?/gu)).toHaveLength(1);
@@ -3954,11 +3954,11 @@ describe("review cbb current preview ownership", () => {
     } },
     { code: "15054000", unit: "clinic tablets", expected: {
       en: { short: "2 clinic tablets / 1 day", long: "2 clinic tablets per 1 day" },
-      th: { short: "2 clinic tablets / 1 วัน", long: "2 clinic tabletsต่อ 1 วัน" }
+      th: { short: "2 clinic tablets / 1 วัน", long: "2 clinic tablets ต่อ 1 วัน" }
     } },
     { code: "clinic-unit", unit: undefined, expected: {
       en: { short: "2 clinic-unit / 1 day", long: "2 clinic-unit per 1 day" },
-      th: { short: "2 clinic-unit / 1 วัน", long: "2 clinic-unitต่อ 1 วัน" }
+      th: { short: "2 clinic-unit / 1 วัน", long: "2 clinic-unit ต่อ 1 วัน" }
     } }
   ])("realizes the current limit unit $code without rewriting its supplied Quantity", ({ code, unit, expected }) => {
     const quantity = { value: 2, system: "http://standardterms.edqm.eu", code, ...(unit ? { unit } : {}), extension: [note] };

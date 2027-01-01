@@ -1100,7 +1100,8 @@ export function countedSiteUnitBefore(context: HpsgClauseContext, start: number)
     const definition = resolveBodySiteLexeme(context.tokens[index].original, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
     })?.definition;
-    if (definition?.perTargetText || definition?.perTargetI18n || distributive && definition?.pairedOpeningCode)
+    if (definition?.perTargetText || definition?.perTargetI18n || definition?.pairedOpeningCode &&
+        (distributive || context.tokens[start + 1]?.original === "ครั้ง" && start + 2 === context.limit))
       return definition.routeHint ? DEFAULT_UNIT_BY_ROUTE[definition.routeHint] : undefined;
   }
   return undefined;
@@ -1206,7 +1207,9 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
-    // The inherited anatomy's side may lead or close the elliptical member.
+    // A direct object of chewing denotes chewing gum. A locative
+    // such as "on the gum" retains the anatomical meaning.
+    if (firstLower === "gum" && context.tokens[start - 1]?.lower === "chew") return [];
     if (context.inheritedSite && ellipticalSideAt(context, start) === 'side') {
       const definition = inheritedLateralSite(context, first);
       if (definition) {

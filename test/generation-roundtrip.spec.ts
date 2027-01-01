@@ -5099,7 +5099,7 @@ describe("round45 public interop preservation", () => {
         expect(text).not.toContain(locale === "en" ? "below" : "ใต้หู");
         expect(text).toContain("1 g");
         expect(text).toContain(locale === "en" ? "8:00 am" : "08:00");
-        expect(text).toContain(locale === "en" ? "maximum: 2 g per 1 day" : "สูงสุด 2 gต่อ 1 วัน");
+        expect(text).toContain(locale === "en" ? "maximum: 2 g per 1 day" : "สูงสุด 2 g ต่อ 1 วัน");
         expect(text).toContain(source.text!);
       }
     }

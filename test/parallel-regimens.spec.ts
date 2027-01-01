@@ -1845,10 +1845,13 @@ describe("round36 execution admission and actual-clock ownership", () => {
     expect(nextDueDoses(singleTarget, { ...options, limit: 2 })).toEqual([
       "2026-01-01T08:00:00+00:00", "2026-01-01T20:00:00+00:00",
     ]);
-    // Metric quantities already describe the total and must not multiply by target count.
-    const metric: CanonicalAdministration = { ...member, targetCount: 2,
+    // A total allows both minima. Explicit per-eye milligrams consume twice as much.
+    const metric: CanonicalAdministration = { ...member, targetCount: 2, doseAllocation: "total",
       amounts: [{ range: { low: { value: 1, unit: "mg" }, high: { value: 2, unit: "mg" } } }],
       limits: periodCap(3, 24, "mg") };
+    expect(nextDueDoses({ ...metric, doseAllocation: "per-target" }, { ...options, limit: 2 })).toEqual([
+      "2026-01-01T08:00:00+00:00", "2026-01-02T08:00:00+00:00",
+    ]);
     expect(nextDueDoses(metric, { ...options, limit: 2 })).toEqual([
       "2026-01-01T08:00:00+00:00", "2026-01-01T20:00:00+00:00",
     ]);

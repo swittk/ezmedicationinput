@@ -13,6 +13,16 @@ const supply = (input: never, days: number, extra = {}) =>
   calculateTotalUnits({ ...query, ...extra, dosage: input, durationValue: days, durationUnit: "d" as never }).totalUnits;
 
 describe("a hold that does not say which dose", () => {
+  it("limits a conditional choice of held doses to its named day", () => {
+    for (const input of views("Take 1 tablet at 08:00 and 20:00 for 3 days; hold 08:00 or 20:00 on Monday if dizzy")) {
+      const dizzy = { evaluateCondition: () => true }, well = { evaluateCondition: () => false };
+      expect(due(input, 10, dizzy)).toEqual(["05T08:00", "05T20:00", "06T08:00", "06T20:00"]);
+      expect(due(input, 10, well)).toEqual(["04T08:00", "04T20:00", "05T08:00", "05T20:00", "06T08:00", "06T20:00"]);
+      expect(supply(input as never, 3, dizzy)).toBe(5);
+      expect(supply(input as never, 3, well)).toBe(6);
+    }
+  });
+
   it.each([
     ["Take 1 tablet at 08:00 and 20:00 for 3 days; hold 08:00 or 20:00 on Monday",
       ["05T08:00", "05T20:00", "06T08:00", "06T20:00"], 5],

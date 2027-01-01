@@ -725,7 +725,8 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('left.complete', f => f.left.complete),
     constraint('right.complete', f => f.right.complete),
     constraint('left.explicit-quantity', f => f.left.hasDose || Boolean(f.left.clause.clinicalQuantity)),
-    constraint('right.dimensionalQuantity', f => Boolean(f.right.clause.clinicalQuantity)),
+    constraint('right.phase-quantity', f => Boolean(f.right.clause.clinicalQuantity ||
+      f.left.clause.schedule?.duration && f.right.hasDose && f.right.clause.dose?.unit && !f.right.hasSchedule)),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
   ] },
   { id: 'regimen.window-interval-origin', priority: 786, relation: 'coordination',

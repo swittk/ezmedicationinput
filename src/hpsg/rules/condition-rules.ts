@@ -1529,7 +1529,10 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const lower = normalizeTokenLower(lead);
     const lexicalConditional = (lexicon.circumstantialCue?.test(lower) || lexicon.tokenCue.test(lower))
       ? medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon) : undefined;
-    const relation = lexicalConditional?.start === 0 && lexicalConditional.circumstantial
+    const holdReason = lower === AdviceRelation.For && start > 0 &&
+      getProceduralFrames(context).some(frame => frame.span.end === context.tokens[start - 1].sourceEnd &&
+        withholdsMedicationAdministration(context, frame));
+    const relation = holdReason || lexicalConditional?.start === 0 && lexicalConditional.circumstantial
       ? AdviceRelation.If : resolveActionRelationSurface(lower) ?? restrictedConditionRelation(lower,
         context.tokens[start + 1] && normalizeTokenLower(context.tokens[start + 1]));
     if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return [];

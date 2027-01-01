@@ -360,6 +360,28 @@ export function methodLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         : verbRouteHint
           ? { code: verbRouteHint, text: ROUTE_TEXT[verbRouteHint] }
           : getRouteMeaning(token);
+    // An infusion medium introduced by IN is neither a nasal route nor the
+    // active medication dose. Keep its whole measured phrase with the method.
+    if (methodDefinition.administrationDurationIntroducers && methodDefinition.administrationDurationIntroducers.indexOf("in") >= 0) {
+      const prep = start + tokens.length + (following && MEDICATION_OBJECT_FILLERS.has(normalizeTokenLower(following)) ? 1 : 0);
+      if (context.tokens[prep]?.lower === "in") {
+        const medium = medicationAmountAt(context, prep + 1);
+        if (medium?.unit && /^(?:ml|l)$/iu.test(medium.unit)) {
+          let end = medium.end;
+          const material = context.tokens[end];
+          if (material && resolveMedicationInstructionConcept(material.original, context.options)?.role === "substance") end++;
+          const phrase = tokensAvailable(context, start, end - start);
+          if (phrase) return [lexicalSign({
+            type: "method-sign", rule: "hpsg.lex.method.inCarrier", tokens: phrase,
+            synsem: {
+              head: { method: { verb, headClass, coding: cloneMethodCoding(methodDefinition.administrationMethod) } },
+              valence: { patientInstruction: { text: context.state.input.slice(context.tokens[prep].sourceStart,
+                phrase[phrase.length - 1].sourceEnd) } }, cont: { clauseKind: "administration" }
+            }, score: 55
+          })];
+        }
+      }
+    }
     const sign = lexicalSign({
       type: "method-sign",
       rule: "hpsg.lex.method",
@@ -1348,6 +1370,8 @@ function isTreatmentDayNumber(context: HpsgClauseContext, start: number): boolea
   const numeric = (token: Token | undefined) =>
     token?.kind === LexKind.Number || token?.kind === LexKind.NumberRange;
   if (!numeric(context.tokens[start])) return false;
+  if (context.tokens[start - 1]?.original === "ที่" &&
+      /^(?:วัน|ครั้ง)$/u.test(context.tokens[start - 2]?.original ?? "")) return true;
   let cursor = start - 1;
   while (numeric(context.tokens[cursor]) || /^(?:,|and|&|to|-)$/u.test(context.tokens[cursor]?.lower ?? "")) cursor--;
   if (!/^days?$/u.test(context.tokens[cursor]?.lower ?? "") || numeric(context.tokens[cursor - 1])) return false;
@@ -1364,6 +1388,23 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
         context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return [];
+    // An explicit total governs the whole following quantity, including ranges.
+    if (token.lower === "total" && context.tokens[start + 1]?.lower === "of" ||
+        token.original === "รวม" && context.tokens[start + 1]?.original === "ครั้งละ") {
+      const prefix = tokensAvailable(context, start, 2);
+      const amount = context.tokens[start + 2];
+      // A divided regimen total is owned by the period-quantity construction.
+      if (prefix && amount?.kind === LexKind.Number && !context.clinicalCache.quantityTokenIndices?.has(amount.index) &&
+          !context.tokens.slice(start + 3, context.limit).some(t => t.lower === "divided"))
+        return doseLexicalRule().match(context, start + 2).filter(sign => sign.synsem.head.dose?.unit).map(sign => {
+          const dose = sign.synsem.head.dose;
+          return lexicalSign({
+            type: "dose-sign", rule: "hpsg.lex.dose.total", tokens: [...prefix, ...sign.tokens],
+            synsem: { ...sign.synsem, head: { dose: { ...dose, allocation: "total" } } },
+            score: sign.score + 10
+          });
+        });
+    }
     const supplementalDose = supplementalDoseAfter(context, start);
     if (supplementalDose) return additionalOccurrenceAt(context, start) !== undefined ? [] : [supplementalDose];
     if (quantityHasSupplementalPrefix(context.tokens, start)) return [];

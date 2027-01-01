@@ -1,3 +1,4 @@
+import { registeredNominalLabel } from "./locale-realization";
 import { treatmentRelativePeriodStartAt } from "./hpsg/rules/timing-rules";
 import type { CanonicalSourceSpan } from "./types";
 import { parseMedicationDateListAt } from "./date-interpretation";
@@ -381,7 +382,12 @@ export function actionMatchAt(
           : resolveMedicationInstructionAction(candidate);
       const joined = length === 1 && lexical?.supportVerb && current
         ? resolveCompoundMedicationMethod(current, next, options, productComplement) : undefined;
-      const definition = joined ?? lexical;
+      // Add selects preparation when a measured ingredient has a second measured medium.
+      const ingredientEnd = lexical?.code === "add" && !selected
+        ? explicitDoseLexicalEnd(parts, index + length, options, endExclusive) : undefined;
+      const prepared = ingredientEnd !== undefined && key(parts[ingredientEnd]) === "to" &&
+        explicitDoseLexicalEnd(parts, ingredientEnd + 1, options, endExclusive) !== undefined;
+      const definition = joined ?? (prepared ? resolveMedicationInstructionAction("mix", options) : lexical);
       const headLength = joined ? 2 : length;
       if (definition) {
         // The final word of a configured meal can also be an action.
@@ -2497,7 +2503,9 @@ const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const measured = duration?.span && duration.quantity
     ? partIndexForAbsoluteSourceStart(parts, duration.span.start, c.offset) : undefined;
   // "For 10 seconds" measures the action itself; it is no activity of its own.
-  const elapsed = measured !== undefined && (relIndex < 0 ||
+  const measuredComplement = measured === relIndex + 1 &&
+    (c.relation === AdviceRelation.After || c.relation === AdviceRelation.Before);
+  const elapsed = !measuredComplement && measured !== undefined && (relIndex < 0 ||
     (relationHasGrammarFeature(c.relation, "durationComplement") ||
       relationHasGrammarFeature(c.relation, "includeDuration")) && measured <= relIndex + 1);
   const manner = mannerBeforeComplements(c);
@@ -2512,6 +2520,18 @@ const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       const current = key(parts[index]);
       if (ACTION_COORDINATION_CONNECTORS.has(current) && index > relIndex + 1) {
         activityEnd = index; semanticEnd = index; break;
+      }
+    }
+    if (duration?.quantity && duration.span && measuredComplement) {
+      const after = partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, c.offset);
+      if (after !== undefined && after + 1 < activityEnd && key(parts[after]) === "of") {
+        const activity = argumentFromParts(parts, after + 1, activityEnd, input, AdviceArgumentRole.Activity, options);
+        if (activity) {
+          args.push({ ...activity, role: AdviceArgumentRole.Activity, measuredActivity: true,
+            quantity: duration.quantity, relation: c.relation,
+            span: rangeFor(parts, relIndex + 1, activityEnd, c.offset) });
+          return { args, semanticEnd };
+        }
       }
     }
     const target = argumentFromParts(parts, relIndex + 1, activityEnd, input,
@@ -2912,6 +2932,12 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (event ? target : target?.role === AdviceArgumentRole.Activity) {
       const object = durationIndex > argumentStart
         ? argumentFromParts(parts, argumentStart, durationIndex, input, AdviceArgumentRole.Object, options) : undefined;
+      if (object) {
+        const words = parts.slice(argumentStart, durationIndex).map(key);
+        const slot: MedicationDoseSlotEventSelection = {};
+        if (medicationDoseSlotNominalEnd(words, options, true, slot) === words.length)
+          object.i18n = selectedDoseSlotObjectLabels(slot, object.text);
+      }
       return { ownsFrameRelation: true, tailRelationIndex: -1, args: parsedArgs(object, {
         ...target!, relation: c.relation, quantity: duration.quantity,
         span: event ? target!.span : rangeFor(parts, relIndex + 1, segmentEnd, offset)
@@ -4542,6 +4568,19 @@ function buildActionFrame(
       args.some(arg => arg.quantity && arg.span?.end === lexicalSpan.end)) {
     span.end = lexicalSpan.end;
   }
+  // A comma-separated continuation of a warning remains a coordinated
+  // complement. The registered compound action still owns its coded meaning.
+  if (polarity === AdvicePolarity.Negate && args[0]?.role === AdviceArgumentRole.Object &&
+      parts[argumentStart]?.original === "," && !args[0].conceptId && !args[0].relation &&
+      actionArgumentRelation(key(parts[argumentStart + 1])) === undefined &&
+      coordinationConnectorKind(key(parts[argumentStart + 1])) === "unknown" &&
+      args[0].text && registeredNominalLabel("or " + args[0].text, "en")) {
+    const object = args[0];
+    args[0] = { ...object, text: "or " + object.text };
+  }
+  if (definition.code === "chew" && args[0]?.conceptId === "gum" && !frameRelation &&
+      !args[0].relation && key(parts[argumentStart]) === "gum")
+    args[0] = { role: AdviceArgumentRole.Object, text: args[0].text, i18n: { en: "gum", th: "หมากฝรั่ง" } };
   // Optional procedural actions retain their lexical warning force. A
   // licensed affirmative administration takes the action's own force instead.
   const prefixForce = prefixed?.force === AdviceForce.Warning &&
@@ -5214,6 +5253,7 @@ function actionTailIsRegimenModifier(
 ): boolean {
   const token = key(parts[index]);
   if (!token || distributiveEventAt(parts, index)) return false;
+  if (definition?.semanticClass === "retain" && index > argumentStart && key(parts[index - 1]) === "your") return false;
   // A registered course opening belongs to the regimen, outside any
   // preceding event complement of the administration or adjustment.
   if (index > argumentStart && NEXT_DAY_START_LEADS.has(token) && !negatedAction && !governedComplement &&
@@ -5306,6 +5346,7 @@ function actionTailIsRegimenModifier(
   // maximum constituents for the independently authored regimen tail.
   if (regimenTail && (DURATION_LEAD_TOKENS.has(token) && durationNominalAt(parts, index) ||
       maximumDosePerPeriodAt({ tokens: parts, options }, index))) return true;
+  if (negatedAction && index === argumentStart && isExplicitPrnClauseLead(parts, index)) return false;
   if (PRN_LEADS.has(token) || governedComplement && isExplicitPrnClauseLead(parts, index) ||
       regimenTail && PRN_STANDALONE_REASON_LEADS.has(token) ||
       !regimenTail && !negatedAction && definitionCanRepresentPrimaryAdministration(definition) &&
@@ -6558,6 +6599,13 @@ export function parseInstructionActionProgram(
         break;
       }
       const currentKey = key(parts.slice(index, index + 1)[0]);
+      if (index === argumentStart && currentKey === AdviceRelation.For &&
+          startingMatch?.definition.argumentParserConfig?.medicationConditionEffect === "withhold" &&
+          (administrationReasonAt(parts, index, options) ||
+            parts.slice(index + 1, index + 5).some(p => /^(?:[<>≤≥=]|below|above|under|over)/iu.test(key(p))))) {
+        end = index;
+        break;
+      }
       if (index > argumentStart && isMedicationWithholdingHeadCandidate(startingMatch?.definition, negative) &&
           actionArgumentRelation(currentKey) === AdviceRelation.For) {
         const context = { tokens: parts, options, limit: end };

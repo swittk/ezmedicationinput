@@ -67,7 +67,7 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
 function confirmedDoses(input: CanonicalScheduleInput, options: NextDueDoseOptions) {
   const held = withholdUncertainDoses(executionCourse(input));
   return { held, ...boundedVisits(held?.course ?? input, held && options.evaluateCondition
-    ? { ...options, evaluateCondition: holdEvaluator(held.guards, options.evaluateCondition) } : options) };
+    ? { ...options, evaluateCondition: holdEvaluator(held.guards, options.evaluateCondition, options.timeZone ?? options.config?.timeZone) } : options) };
 }
 
 export function nextDueDoses(
@@ -106,6 +106,6 @@ export function calculateTotalUnits(options: TotalUnitsOptions | CanonicalSupply
   if (!outcomes) return total;
   const evaluate = guarded.options.evaluateCondition;
   const totals = outcomes.map(outcome => executeSupply({ ...guarded.options, dosage: outcome.course,
-    ...(evaluate ? { evaluateCondition: holdEvaluator(outcome.guards, evaluate) } : {}) }));
+    ...(evaluate ? { evaluateCondition: holdEvaluator(outcome.guards, evaluate, options.timeZone) } : {}) }));
   return totals.reduce((most, next) => next.totalUnits > most.totalUnits ? next : most);
 }

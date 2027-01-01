@@ -2468,7 +2468,8 @@ export function translatedArgument(
   }
   const looseQuantity = (arg.text ?? arg.normalized ?? "").trim().match(/^([0-9]+(?:\.[0-9]+)?)\s+(.+)$/u);
   if (looseQuantity) {
-    const unit = normalizeUnit(looseQuantity[2]);
+    const unit = normalizeUnit(looseQuantity[2]) ?? (arg.relation === AdviceRelation.In
+      ? getQuantityDurationUnit({ unit: looseQuantity[2] }) : undefined);
     if (unit) return translatedQuantity({ value: Number(looseQuantity[1]), unit }, locale);
     // "Press 2 times" counts the step itself.
     if (/^(?:ครั้ง|times?)$/iu.test(looseQuantity[2])) {
@@ -2509,7 +2510,7 @@ export function translatedArgument(
     const translated = getInstructionActionLocaleAdapter(locale).bodySiteTranslation?.(
       arg.text || arg.normalized || "",
       codingSystemWithSnomedDefault(arg.coding) === SNOMED_SYSTEM ? arg.coding?.code : undefined);
-    if (translated) return translated;
+    if (translated) return translated === arg.text ? registeredNominalLabel(arg.text, locale) ?? translated : translated;
   }
   // Directional governors keep their relation while the locale owns the weekday label.
   if (arg.role === AdviceArgumentRole.Time && arg.normalized && timeRelation &&
@@ -2561,6 +2562,10 @@ export function translatedArgumentConcept(arg: AdviceArgument, locale: string): 
   const medication = genericMedicationWording(arg, supplied, locale);
   if (medication !== undefined) return medication;
   if (supplied !== undefined) return supplied;
+  if (arg.normalized && arg.role === AdviceArgumentRole.Theme && arg.quantity?.value !== undefined) {
+    const label = registeredNominalLabel(arg.normalized, locale);
+    if (label) return label;
+  }
   if (arg.normalized && (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance)) {
     const concept = instructionConceptDefinitionForWording(arg.normalized, arg.coding);
     return localizedValue(concept?.i18n, locale) ?? registeredNominalLabel(arg.normalized, locale) ?? argumentTextFallback(arg);
@@ -2910,13 +2915,9 @@ function realizeAction(
   const registeredWording = useAdviceWording && hasRegisteredAdviceWording(locale);
   const advice = useAdviceWording ? getAdviceLocaleAdapter(locale) : getDefaultAdviceLocaleAdapter(locale);
   const customSite = registeredWording && hasRegisteredAdviceWording(locale, "siteArgument");
-  // "At 8am and at 10am" names spoken clocks; seconds were never part of them.
-  const spokenClock = /^[0-9]{1,2}(?::[0-9]{2})?\s*[ap]m$/iu;
-  const spokenClocks = frame.args.filter(arg => arg.role === AdviceArgumentRole.Time && spokenClock.test(arg.text) &&
-    (arg.relation ?? frame.relation ?? AdviceRelation.On) === AdviceRelation.On).length > 1;
   const argumentText = (arg: AdviceArgument, relation = arg.relation): string => {
     const label = translatedArgument(arg, locale, relation, clause?.additionalInstructions, sourceLocale);
-    const text = arg.role === AdviceArgumentRole.Time && spokenClock.test(arg.text) && (spokenClocks || frame.predicate.semanticClass === "prepare") ? label.replace(/^([0-9]{2}:[0-9]{2}):00$/u, "$1") : label;
+    const text = arg.role === AdviceArgumentRole.Time && !/:\d\d:\d\d/u.test(arg.text) ? label.replace(/^([0-9]{2}:[0-9]{2}):00$/u, "$1") : label;
     return customSite && arg.role === AdviceArgumentRole.Site ? advice.siteArgument(text) : text;
   };
   // Never discard inherited prohibition or modality: its governing words may
@@ -3213,6 +3214,8 @@ function realizeAction(
   // Independent typed event adjuncts compose AFTER their head action's
   // material/site valence. Never infer a temporal relation from display text.
   let complete = localCadence ? joinLocalizedTokens(locale, [realized, localCadence]) : realized;
+  if (negated && frame.args.some(arg => arg.role === AdviceArgumentRole.Condition && arg.conceptId === "needed"))
+    complete = joinLocalizedTokens(locale, [complete, translatedNeed("as needed", locale) ?? "as needed"]);
   if (negated && input.time && !input.timeWasRendered) {
     const strippedTime = warningCoversTimeLabel && timeArg ? { ...timeArg, text: "", i18n: undefined } : undefined;
     const timeInput = strippedTime
@@ -3436,7 +3439,9 @@ export function realizeRichPrimaryWithCanonicalDose(
 }
 
 function conditionRelationBody(text: string, kind: AdviceRelation): string | undefined {
-  return relationHasGrammarFeature(kind, "conditionScope") ? adviceRelationBody(text, kind) : undefined;
+  if (!relationHasGrammarFeature(kind, "conditionScope")) return undefined;
+  // A FOR complement selected as a condition by a withholding head.
+  return adviceRelationBody(text, kind === AdviceRelation.If && /^for\s/iu.test(text) ? AdviceRelation.For : kind);
 }
 
 const ADVICE_RELATION_WORD_END = new RegExp("[\\p{L}\\p{N}]$", "u");
@@ -4201,8 +4206,13 @@ export function coordinatedVerbLabel(text: string, locale: string): string | und
   if (object === undefined) return undefined;
   const key = thai ?? match[2].toLowerCase();
   const connector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[key], locale) ?? (thai && key);
-  const verb = connector && verbLabel(match[3], locale);
-  return verb ? joinLocalizedTokens(locale, [object, connector, verb]) : undefined;
+  if (!connector) return undefined;
+  const tail = match[3].split(/\s+/u);
+  const verb = verbLabel(match[3], locale);
+  if (verb) return joinLocalizedTokens(locale, [object, connector, verb]);
+  const head = tail.length > 1 && verbLabel(tail[0], locale);
+  const target = head && registeredSubstanceWording(tail.slice(1).join(" "), locale);
+  return head && target ? joinLocalizedTokens(locale, [object, connector, head, target]) : undefined;
 }
 
 const PROHIBITION_LEADS: ReadonlyArray<{ lead: RegExp; en: string; th: string }> = [
@@ -4249,7 +4259,7 @@ function translatedSiteContactWarning(text: string, locale: string): string | un
       const connector = /^(?:,\s*)?(and|or)$/iu.exec(part)?.[1].toLowerCase();
       if (connector || part === ",") { body += connector === "or" ? "หรือ" : connector ? "และ" : ", "; continue; }
       const place = part.replace(/^(?:the|your)\s+/iu, "");
-      const label = place && getInstructionActionLocaleAdapter(locale).bodySiteTranslation?.(place);
+      const label = place && (registeredNominalLabel(place, locale) ?? getInstructionActionLocaleAdapter(locale).bodySiteTranslation?.(place));
       if (!label || /[a-z]/iu.test(label)) return undefined;
       body += label;
     }
@@ -4511,6 +4521,9 @@ function localizeConditionRelationText(
 ): string | { authored: string } | undefined {
   // "งดน้ำ if glucose below 70": a condition can be written in another language than its direction.
   if (relation.text?.trim()) sourceLocale = medicationSourceLocale(relation.text, sourceLocale);
+  if (relation.kind === AdviceRelation.If && /^for\s/iu.test(relation.text ?? "") &&
+      baseLanguageTag(targetLocale) === "en" && selectedInlineBody === undefined)
+    return { authored: trimSemanticText(relation.text!) };
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   // Prefer the complete node wording when the edge names just its prefix.
   // Independently qualified edge text remains authoritative.
@@ -6931,7 +6944,7 @@ function composeInstructionNodes(
           output += sequence ? localeAdapter.sequenceSeparator(node.sharedGuardContinuation) : sentence ? ". " : "; ";
           const text = sentence && presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "")
-            : sentence && node.actionIndex === undefined && node.conditionTargetActionIndex === undefined &&
+            : sentence && node.actionIndex === undefined &&
                 node.rowIndex === undefined
               ? getDefaultAdviceLocaleAdapter(locale).finalize(node.text) : node.text;
           output += localeAdapter.continuationText(text, sentence ? false : node.understood);

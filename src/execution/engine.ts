@@ -362,7 +362,7 @@ function getAdministrationTargetMultiplier(
   const high = amount?.range?.high;
   const doseUnit = getDoseQuantityUnit(amount?.quantity ??
     (high?.value !== undefined && Number.isFinite(high.value) && high.value > 0 ? high : amount?.range?.low), false);
-  if (!doseUnitSupportsPerTargetMultiplication(doseUnit, context)) {
+  if (dosage.doseAllocation !== "per-target" && !doseUnitSupportsPerTargetMultiplication(doseUnit, context)) {
     return 1;
   }
   return targetCount;

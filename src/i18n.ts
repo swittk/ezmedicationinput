@@ -1,7 +1,7 @@
 import { lexInput } from "./lexer/lex";
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { describeFrequency as describeFrequencyEnglish, formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, stockClinicFrequencyDisplay, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
-import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySitePlacement, bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
+import { needsTotalQualifier, bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySitePlacement, bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { lookupBodySite, getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
@@ -509,6 +509,8 @@ export function resolveSigTranslation(
 }
 
 const THAI_DOSE_UNIT_LABELS: NonNullable<SigLocalization["doseUnitLabels"]> = {
+  tsp: { short: "ช้อนชา", long: "ช้อนชา" },
+  tbsp: { short: "ช้อนโต๊ะ", long: "ช้อนโต๊ะ" },
   tab: { short: "เม็ด", long: "เม็ด" },
   tablet: { short: "เม็ด", long: "เม็ด" },
   cap: { short: "แคปซูล", long: "แคปซูล" },
@@ -2758,9 +2760,10 @@ function formatLongThai(
   const perTargetSite = perTargetSiteThai(clause);
   const distributedPerTarget = options?.realizationMode !== "roundtrip" && Boolean(perTargetSite);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
-  const explicitDosePart = preparationSuppliesDose ? undefined : distributedPerTarget || methodLocaleConfig?.directDose
+  const amount = preparationSuppliesDose ? undefined : distributedPerTarget || methodLocaleConfig?.directDose
     ? formatDoseThaiQuantity(clause.dose, true)
     : formatDoseThaiLong(clause.dose);
+  const explicitDosePart = amount && needsTotalQualifier(clause) ? "รวม" + amount : amount;
   const explicitPair = Boolean(explicitDosePart) && distributedPerTarget && usesExplicitPairedSiteWording(options);
   const siteWording: ThaiRenderedSiteMeaning | undefined =
     explicitPair || clause.prn?.enabled && options?.realizationMode !== "roundtrip" ? {} : undefined;

@@ -3290,7 +3290,7 @@ function ordinalMonthDaysAt(context: HpsgClauseContext, start: number): { days: 
   const addThrough = (from: number, to: number) => {
     for (let day = from; day <= to; day++) if (days.indexOf(day) < 0) days.push(day);
   };
-  const count = word(cursor) === "first" && word(cursor + 2) === "days" 
+  const count = word(cursor) === "first" && word(cursor + 2) === "days"
     ? context.tokens[cursor + 1].value ?? FREQUENCY_NUMBER_WORDS[word(cursor + 1)!] : undefined;
   if (count !== undefined) {
     if (!Number.isInteger(count) || count < 1 || count > 31) return undefined;
@@ -3672,7 +3672,10 @@ function relativeAdministrationIntervalSign(
   )) return undefined;
   const tokens = tokensAvailable(context, start, duration.end - start + (hasOriginTail ? 2 : hasLeadingRelation ? 0 : 1));
   if (!tokens) return undefined;
-  const schedule: HpsgScheduleFeature = { administrationOffsetMinutes: minutes,
+  const wholeDays = hasStartLead && minutes && minutes % 1440 === 0;
+  const schedule: HpsgScheduleFeature = wholeDays
+    ? { treatmentStartOffsetDays: minutes / 1440, phaseStartReference: "treatment-day-start" }
+    : { administrationOffsetMinutes: minutes,
     relativeAdministrationInterval: { value: duration.value, unit: duration.unit },
     ...(treatmentOrigin ? { treatmentStartOffsetDays: 0 } : {}) };
   return lexicalSign({
@@ -5213,10 +5216,14 @@ export function recognizeCycles(
     const countMatch = cycle.repeatCount.exec(input.slice(end));
     const count = countMatch?.[1];
     if (countMatch) end += countMatch[0].length;
-    // A named cycle head licenses its complete day-ordinal constituent even
-    // when the calendar anchor is still unknown. Ordinary unqualified day
-    // references require the existing cycle length, count or anchor daughter.
-    if (!periodValue && !countMatch && !lead && !namedLead && !namedTail) continue;
+    // A list of treatment days stays together even without a calendar anchor.
+    // A single ordinary day reference still requires a cycle or anchor.
+    if (!periodValue && !countMatch && !lead && !namedLead && !namedTail) {
+      if (!/\d\s*(?:,|and)\s*\d/iu.test(list)) continue;
+      // The final number may introduce the next dose ("days 1–3, 20 mg").
+      const after = tokens.find(token => token.sourceStart >= end);
+      if (after && normalizeUnit(normalizeTokenLower(after), options)) continue;
+    }
     const sourceText = input.slice(match.index, end);
     pattern.lastIndex = Math.max(pattern.lastIndex, end);
     const days: number[] = [];

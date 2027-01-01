@@ -1,3 +1,4 @@
+import { getLocalWeekday } from "../execution/calendar";
 import { isNextDoseReference } from "../locale-realization";
 /** "Hold 08:00 or 20:00", "skip the 8 PM dose or call the clinic": the order
  * does not say which dose is withheld. A dose that might be the held one is
@@ -171,18 +172,18 @@ function selectPositions(recurrence: CanonicalRecurrence, target: HoldTarget): S
   return { clocks, events };
 }
 
-type HoldGuards = Map<MedicationCondition, { base?: MedicationCondition; condition: MedicationCondition }>;
+type HoldGuards = Map<MedicationCondition, { base?: MedicationCondition; condition: MedicationCondition; days: FhirDayOfWeek[] }>;
 
 /** Apply one named option to one administration. Undefined means it cannot be applied faithfully. */
 function holdMember(
   member: CanonicalAdministration, target: HoldTarget, condition: MedicationCondition | undefined, guards: HoldGuards
 ): CanonicalAdministration[] | undefined {
   const recurrence = member.schedule?.recurrence;
-  if (!recurrence || Boolean(target.days.length) === Boolean(condition)) return undefined;
+  if (!recurrence || !target.days.length && !condition) return undefined;
   const held: CanonicalAdministration = { ...member };
   if (condition) {
     held.predicate = { kind: "not", condition };
-    guards.set(held.predicate, { base: member.predicate, condition });
+    guards.set(held.predicate, { base: member.predicate, condition, days: target.days });
   } else {
     held.excludedWeekdays = [...new Set([...(member.excludedWeekdays ?? []), ...target.days])];
   }
@@ -300,12 +301,14 @@ function applyHolds(course: CanonicalCourse, choose: (hold: UncertainHold) => re
 
 /** A held position asks the caller about the stated condition itself. */
 export function holdEvaluator(
-  guards: HoldGuards, evaluate: NonNullable<NextDueDoseOptions["evaluateCondition"]>
+  guards: HoldGuards, evaluate: NonNullable<NextDueDoseOptions["evaluateCondition"]>, timeZone = "UTC"
 ): NonNullable<NextDueDoseOptions["evaluateCondition"]> {
   return function allowed(condition, at): boolean | undefined {
     const guard = guards.get(condition);
     if (!guard) return evaluate(condition, at);
-    return (!guard.base || allowed(guard.base, at) === true) && evaluate(guard.condition, at) !== true;
+    if (guard.base && allowed(guard.base, at) !== true) return false;
+    if (guard.days.length && !arrayIncludes(guard.days, getLocalWeekday(new Date(at), timeZone))) return true;
+    return evaluate(guard.condition, at) !== true;
   };
 }
 

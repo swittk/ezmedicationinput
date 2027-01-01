@@ -77,7 +77,11 @@ describe("places to keep the medicine away from", () => {
     expect(thai(source)).not.toMatch(/(?:ห้าม|หลีกเลี่ยง)(?:การ)?ล้างมือ/u);
   });
 
-  it.each(["Avoid contact with your doctor", "Avoid contact with eyes and mucous membranes"])(
+  it("keeps both anatomical targets of a contact warning", () => {
+    expect(thai("Apply 1 g cream BID. Avoid contact with eyes and mucous membranes"))
+      .toContain("หลีกเลี่ยงไม่ให้ยาสัมผัสตาและเยื่อบุ");
+  });
+  it.each(["Avoid contact with your doctor", "Avoid contact with eyes and the sample vial"])(
     "keeps a warning it cannot word completely: %s", warning => {
       expect(thai("Apply 1 g cream BID. " + warning)).toContain(warning);
     });

@@ -1976,7 +1976,7 @@ function renderEnglish(
           ? " " + (primaryAmount ?? coextensiveAmount ?? themeAmount) : "";
       const amountText = substanceAmount ? substanceAmount +
         (substance ? amountArg?.conceptId && !substanceArg?.quantity ? " of " : " " : "") : "";
-      const materialRelation = vehicleRelation &&
+      const materialRelation = vehicleRelation === AdviceRelation.To ? "with" : vehicleRelation &&
         (relationHasSemanticClass(vehicleRelation, "accompaniment") ||
           relationHasSemanticClass(vehicleRelation, "locative"))
         ? localizeAdviceRelation(vehicleRelation, c.locale) ?? vehicleRelation
@@ -2180,7 +2180,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const materialRelation = vehicleRelation === AdviceRelation.Without
         ? "โดยไม่ใช้"
         : vehicleRelation && relationHasSemanticClass(vehicleRelation, "locative")
-          ? vehicleRelation === AdviceRelation.Into ? "ลงใน"
+          ? vehicleRelation === AdviceRelation.To ? "กับ" : vehicleRelation === AdviceRelation.Into ? "ลงใน"
             : localizeAdviceRelation(vehicleRelation, c.locale) ?? vehicleRelation
           : themeText ? "กับ" : vehicleRelation === AdviceRelation.With ? "ด้วย" : "";
       const substanceText = substance || substanceAmount
@@ -2812,6 +2812,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
         return { ...realized, theme: undefined };
     }
     const action = realized.definition?.code;
+    if (action === "keep" && realized.theme?.startsWith("ให้ห่าง")) return { ...realized, label: "เก็บ" };
+    if (action === "hold" && realized.label === "กลั้น" && realized.frame.args.length === 1 &&
+        realized.frame.args[0].role === AdviceArgumentRole.Duration &&
+        /^(?:d|wk|mo|a)$/u.test(realized.frame.args[0].quantity?.unit ?? "")) return { ...realized, label: "งดยา" };
     if (action === "hold" && realized.label === "กลั้น" && !realized.frame.args.some(argument =>
       argument.role !== AdviceArgumentRole.Time && argument.role !== AdviceArgumentRole.Condition &&
       argument.role !== AdviceArgumentRole.Activity)) return { ...realized, label: "งดยา" };

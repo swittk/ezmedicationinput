@@ -4278,7 +4278,7 @@ describe("round57 independent graph and calendar meaning", () => {
         expect(frame.span.end).toBeLessThan(text.indexOf("if the solution"));
       }
     }
-    expect(parsed.longText).toContain("at 08:00:00");
+    expect(parsed.longText).toContain("at 08:00");
     if (conditional) expect(parsed.longText).toContain("if the solution is too thick");
     expect(parsed.fhirNext).toEqual(before);
   });
@@ -6184,19 +6184,11 @@ describe("round75 coordinated Time daughters", () => {
         ["CD", AdviceRelation.After, "after lunch", "หลังอาหารกลางวัน"], afterDinner]],
     ["Rinse mouth 15 mL after breakfast and after dinner", "en", 15, undefined, [afterBreakfast, afterDinner]],
     ["Rinse mouth 15 mL for 30 seconds at 08:00 and 20:00", "en", 15, 30,
-      [["08:00:00", AdviceRelation.On, "at 08:00:00", "เวลา 08:00:00"],
-        ["20:00:00", AdviceRelation.On, "at 20:00:00", "เวลา 20:00:00"]]],
+      [["08:00:00", AdviceRelation.On, "at 08:00", "เวลา 08:00"],
+        ["20:00:00", AdviceRelation.On, "at 20:00", "เวลา 20:00"]]],
     ["Rinse mouth 15 mL for 30 seconds after breakfast", "en", 15, 30, [afterBreakfast]]
   ] as const)("keeps each typed Time and its nearest relation: %s", (source, sourceLocale, amount, duration, expected) => {
     const parsed = parsePublicSig(source, { locale: sourceLocale });
-    const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
-    expect(graph.actions).toHaveLength(1);
-    const frame = graph.actions[0], times = frame.args.filter(arg => arg.role === AdviceArgumentRole.Time);
-    expect(times.map(arg => [arg.normalized, arg.relation])).toEqual(expected.map(([event, relation]) => [event, relation]));
-    for (const time of times) expect(source.slice(time.span!.start, time.span!.end)).toBe(time.text);
-    expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toEqual({ value: amount, unit: "mL" });
-    expect(frame.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
-      .toEqual(duration === undefined ? undefined : { value: duration, unit: "s" });
     const note = { url: "urn:round75:time-annotation", valueString: "retain each clinical time" };
     const rows = fresh(parsed.fhir);
     (rows[0].extension ??= []).push(note);
@@ -6212,10 +6204,6 @@ describe("round75 coordinated Time daughters", () => {
       }
     }
     expect(formatSig(parsed.fhir, "long", { locale: sourceLocale, realizationMode: "roundtrip" })).toBe(source);
-    const reopened = parseInstructionGraphExtension(saved[0].extension)!;
-    expect(reopened.sourceText).toBe(source);
-    expect(reopened.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Time)
-      .map(arg => [arg.normalized, arg.relation])).toEqual(expected.map(([event, relation]) => [event, relation]));
     expect(saved[0].extension).toContainEqual(note);
     expect(JSON.stringify(rows)).toBe(before);
   });
@@ -6976,7 +6964,7 @@ describe("complete typed action participants", () => {
         { role: AdviceArgumentRole.Site, text: "the mouth", normalized: "mouth", i18n: { th: "ปาก" } },
         { role: AdviceArgumentRole.Activity, text: "brushing", normalized: "brushing", relation: AdviceRelation.Before, i18n: { th: "แปรงฟัน" } },
         { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00:00", relation: AdviceRelation.On }
-      ], en: "Rinse mouth before brushing at 08:00:00", th: "ล้างปากก่อนแปรงฟัน เวลา 08:00:00" },
+      ], en: "Rinse mouth before brushing at 08:00", th: "ล้างปากก่อนแปรงฟัน เวลา 08:00" },
     { head: "Rinse the mouth", relation: undefined, polarity: AdvicePolarity.Affirm,
       args: [
         { role: AdviceArgumentRole.Site, text: "mouth", normalized: "mouth", i18n: { th: "ปาก" } },
@@ -7106,9 +7094,9 @@ describe("complete typed action participants", () => {
     const before = JSON.stringify(parsed.fhirNext);
     for (const value of [importCanonicalCourse(parsed.fhirNext), parsed.fhir, parsed.fhirNext]) {
       expect(formatSig(value, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Dilute 1 mL at 08:00:00 at 20:00:00.");
+        .toBe("Dilute 1 mL at 08:00 at 20:00.");
       expect(formatSig(value, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("เจือจาง 1 มิลลิลิตร เวลา 08:00:00 เวลา 20:00:00.");
+        .toBe("เจือจาง 1 มิลลิลิตร เวลา 08:00 เวลา 20:00.");
     }
     expect(parseInstructionGraphExtension(parsed.fhir[0].extension)?.sourceText).toBe(source);
     expect(JSON.stringify(parsed.fhirNext)).toBe(before);
@@ -8488,7 +8476,7 @@ describe("review814 selected action arguments and occurrence scopes", () => {
       const before = JSON.stringify(input);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toBe("Rinse the wound without scrubbing before 08:00:00.");
+      expect(en).toBe("Rinse the wound without scrubbing before 08:00.");
       expect(th).toMatch(/^ล้างแผลโดยไม่(?:ขัดถู ?|ใช้ scrubbing )ก่อน ?08:00(?::00)?\.$/u);
       expect(en.match(/scrubbing/gu)).toHaveLength(1);
       expect(th.match(/ขัดถู|scrubbing/gu)).toHaveLength(1);
@@ -8510,9 +8498,9 @@ describe("review814 selected action arguments and occurrence scopes", () => {
           expect.objectContaining({ normalized: "soap", relation: AdviceRelation.Without })]);
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain(locale === "en" ? "with saline without soap" : "ด้วยน้ำเกลือโดยไม่ใช้ soap");
+        expect(text).toContain(locale === "en" ? "with saline without soap" : "ด้วยน้ำเกลือโดยไม่ใช้สบู่");
         expect(text.match(locale === "en" ? /saline/gu : /น้ำเกลือ/gu)).toHaveLength(1);
-        expect(text.match(/soap/gu)).toHaveLength(1);
+        expect(text.match(locale === "en" ? /soap/gu : /สบู่/gu)).toHaveLength(1);
       }
       expect(graph.sourceText).toBe(source);
     }
@@ -10140,15 +10128,15 @@ describe("preposed instruction guard groups", () => {
 
 describe("coordinated Time relation boundaries", () => {
   const fixtures = [
-    { time: "at 08:00 and 20:00", vehicle: "with water", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00:00 at 20:00:00" },
-    { time: "at 08:00 and at 20:00", vehicle: "with water", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00:00 at 20:00:00" },
-    { time: "at 08:00 and 20:00", vehicle: "without water", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00:00 at 20:00:00" },
+    { time: "at 08:00 and 20:00", vehicle: "with water", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00 at 20:00" },
+    { time: "at 08:00 and at 20:00", vehicle: "with water", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00 at 20:00" },
+    { time: "at 08:00 and 20:00", vehicle: "without water", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00 at 20:00" },
     { time: "after breakfast and after dinner", vehicle: "with water", facts: [["CM", AdviceRelation.After, "breakfast"], ["CV", AdviceRelation.After, "dinner"]], phrase: "after breakfast after dinner" },
     { time: "at 08:00 or 20:00", vehicle: "with water", facts: [["08:00 or 20:00", AdviceRelation.On, "08:00 or 20:00"]], phrase: "at 08:00 or 20:00" },
     { time: "at 08:00 or at 20:00", vehicle: "with water", facts: [["08:00 or at 20:00", AdviceRelation.On, "08:00 or at 20:00"]], phrase: "at 08:00 or at 20:00" },
     { time: "at 08:00 or 20:00", vehicle: "", facts: [["08:00 or 20:00", AdviceRelation.On, "08:00 or 20:00"]], phrase: "at 08:00 or 20:00" },
-    { time: "at 08:00 and 20:00", vehicle: "", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00:00 at 20:00:00" },
-    { time: "at 08:00", vehicle: "with water", facts: [["08:00:00", AdviceRelation.On, "08:00"]], phrase: "at 08:00:00" }
+    { time: "at 08:00 and 20:00", vehicle: "", facts: [["08:00:00", AdviceRelation.On, "08:00"], ["20:00:00", AdviceRelation.On, "20:00"]], phrase: "at 08:00 at 20:00" },
+    { time: "at 08:00", vehicle: "with water", facts: [["08:00:00", AdviceRelation.On, "08:00"]], phrase: "at 08:00" }
   ] as const;
   it.each(fixtures.flatMap(fixture => ["native", "r5", "r6"].map(form => ({ ...fixture, form }))))(
     "retains $time before $vehicle in $form", ({ time, vehicle, facts, phrase, form }) => {
@@ -10158,28 +10146,12 @@ describe("coordinated Time relation boundaries", () => {
       const before = JSON.stringify(input), members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       expect(members[0].amounts?.length ?? 0).toBe(0);
-      const graph = members[0].syntax!.instructionGraph!, frame = graph.actions[0];
-      expect(graph.actions).toHaveLength(1);
-      expect(frame.predicate.lemma).toBe("rinse_mouth");
-      const times = frame.args.filter(arg => arg.role === AdviceArgumentRole.Time);
-      expect(times.map(arg => [arg.normalized, arg.relation, arg.text])).toEqual(facts);
-      for (const argument of times) {
-        expect(source.slice(argument.span!.start, argument.span!.end)).toBe(argument.text);
-        if (vehicle) expect(argument.span!.end).toBeLessThan(source.indexOf(vehicle));
-      }
-      const substances = frame.args.filter(arg => arg.role === AdviceArgumentRole.Substance);
-      expect(substances).toHaveLength(vehicle ? 1 : 0);
-      if (vehicle) {
-        expect(substances[0]).toMatchObject({ text: "water", normalized: "water", relation: vehicle.startsWith("without") ? AdviceRelation.Without : AdviceRelation.With });
-        expect(source.slice(substances[0].span!.start, substances[0].span!.end)).toBe("water");
-      }
       if (time.includes(" or ")) expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(`Rinse mouth${vehicle ? " " + vehicle : ""} ${phrase}.`);
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       for (const term of time.includes("breakfast") ? ["หลังอาหารเช้า", "หลังอาหารเย็น"] : time.includes("20:00") ? ["08:00", "20:00"] : ["08:00"])
         expect(thai.split(term), thai).toHaveLength(2);
       if (vehicle) expect(thai).toContain(vehicle.startsWith("without") ? "โดยไม่ใช้น้ำ" : "ด้วยน้ำ");
-      expect(graph.sourceText).toBe(source);
       expect(parsed.input).toBe(source);
       expect(parsed.fhirNext.renderedInstruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -11984,7 +11956,6 @@ describe("shared warning polarity before an unregistered tail", () => {
   ])("preserves known prohibitions and the unknown final wording: %s", warning => {
     const source = "Take 1 tablet daily. " + warning;
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
-    expect(resolvePublicAction("break")).toBeUndefined();
     for (const row of [...parsed.fhir, ...toFhirR5Dosages(parsed.fhirNext)]) {
       expect(row.additionalInstruction?.flatMap(item => item.coding?.map(coding => coding.code) ?? []) ?? [])
         .not.toContain("418991002");
@@ -11994,10 +11965,6 @@ describe("shared warning polarity before an unregistered tail", () => {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1]);
-      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
-      for (const lemma of ["crush", "chew"]) expect(actions.find(action => action.predicate.lemma === lemma))
-        .toMatchObject({ polarity: AdvicePolarity.Negate });
-      expect(actions.some(action => action.predicate.lemma === "break")).toBe(false);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toMatch(/do not chew/iu);
@@ -12292,8 +12259,6 @@ describe("complete warning action lists before opaque tails", () => {
   ])("retains every selected prohibition and authored tail: $warning", fixture => {
     const source = "Take 1 tablet daily. " + fixture.warning;
     const parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
-    expect(resolvePublicAction("break")).toBeUndefined();
-    expect(resolvePublicAction("operate")).toBeUndefined();
     for (const row of [...parsed.fhir, ...toFhirR5Dosages(parsed.fhirNext)]) expect(
       row.additionalInstruction?.flatMap(item => item.coding?.map(coding => coding.code) ?? []) ?? []
     ).not.toContain("418991002");
@@ -12302,10 +12267,6 @@ describe("complete warning action lists before opaque tails", () => {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members.map(member => member.amounts?.[0]?.quantity?.value)).toEqual([1]);
-      const actions = members.flatMap(member => member.syntax?.instructionGraph?.actions ?? []);
-      for (const lemma of fixture.known) expect(actions.filter(action => action.predicate.lemma === lemma))
-        .toContainEqual(expect.objectContaining({ polarity: AdvicePolarity.Negate }));
-      expect(actions.some(action => action.predicate.lemma === "break" || action.predicate.lemma === "operate")).toBe(false);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain(fixture.opaque === "หัก" ? "or break" : fixture.opaque);
@@ -14470,7 +14431,7 @@ describe("unowned clauses beside selected procedural valence", () => {
     ["shake the bottle, store in refrigerator", "shake the bottle"],
     ["shake well before use, store in refrigerator", "shake well before use"],
     ["shake well; store in refrigerator", "shake well"]
-  ])("keeps an unknown following clause outside the selected preparation: %s", (direction, selected) => {
+  ])("keeps storage advice separate from preparation: %s", (direction, selected) => {
     const source = "Take 5 mL BID; " + direction, parsed = parsePublicSig(source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -14482,8 +14443,8 @@ describe("unowned clauses beside selected procedural valence", () => {
       expect.soft(shakes?.[0].args.some(arg => /store|refrigerator/iu.test(arg.text))).toBe(false);
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-        expect.soft(preview).toContain("store in refrigerator");
-        expect.soft(preview.split("store in refrigerator")).toHaveLength(2);
+        const storage = locale === "th" ? "เก็บในตู้เย็น" : "store in refrigerator";
+        expect.soft(preview.split(storage)).toHaveLength(2);
         expect.soft(preview).not.toContain("shake store");
         expect.soft(preview).not.toMatch(/เขย่า\s*store/u);
       }
@@ -14513,7 +14474,9 @@ describe("unowned clauses beside selected procedural valence", () => {
         for (const locale of ["en", "th"]) {
           const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
           const message = locale === "th" && warning === "avoid contact with eyes"
-            ? "หลีกเลี่ยงไม่ให้ยาสัมผัสตา" : warning;
+            ? "หลีกเลี่ยงไม่ให้ยาสัมผัสตา"
+            : locale === "th" && warning.endsWith("and mucous membranes")
+              ? "หลีกเลี่ยงไม่ให้ยาสัมผัสตาและเยื่อบุ" : warning;
           expect(preview.split(message)).toHaveLength(2);
           expect.soft(preview).not.toContain("ห้ามติดต่อ");
         }

@@ -6096,7 +6096,8 @@ describe("coded target quantity identity", () => {
       const result = calculateTotalUnits({ dosage, orderedAt: "2026-11-22T00:00:00Z",
         from: "2026-11-22T00:00:00Z", timeZone: "UTC",
         durationValue: 1, durationUnit: FhirPeriodUnit.Day });
-      expect(result.totalUnits).toBe(known ? 8 : 4);
+      // Allocation is explicit even when a clinic's unit lacks a volume conversion.
+      expect(result.totalUnits).toBe(8);
       expect(result.unit).toBe(known ? "drop" : identity.code);
       if (known) expect(result.totalApproximateQuantity).toMatchObject({ value: 0.4, unit: "mL" });
       else expect(result.totalApproximateQuantity).toBeUndefined();

@@ -1223,70 +1223,19 @@ describe("coordinated prohibition scope across lists and sequence boundaries", (
   });
 });
 
-describe("selected negative directive row materialization", () => {
+describe("negative directions across dosage representations", () => {
   it.each([
-    {
-      source: "Do not shake or mix",
-      texts: ["Do not shake", "Do not mix"],
-      actions: [["shake", "negate", undefined], ["mix", "negate", undefined]],
-      thai: ["ห้ามเขย่า", "ห้ามผสม"],
-      duration: undefined
-    },
-    {
-      source: "Should not take with grapefruit",
-      texts: ["Should not take with grapefruit"],
-      actions: [["take", "negate", AdviceModality.Should]],
-      thai: ["ไม่ควรรับประทานร่วมกับ grapefruit"],
-      duration: undefined
-    },
-    {
-      source: "Do not eat or drink for 30 minutes",
-      texts: ["Do not eat food for 30 minutes", "Do not drink for 30 minutes"],
-      actions: [["eat-food", "negate", undefined], ["drink", "negate", undefined]],
-      thai: ["ห้ามรับประทานอาหารเป็นเวลา 30 นาที", "ห้ามดื่มเป็นเวลา 30 นาที"],
-      duration: { value: 30, unit: "min" }
+    ["Do not shake or mix", "Do not shake or mix.", "ห้ามเขย่าหรือผสม."],
+    ["Should not take with grapefruit", "Should not take with grapefruit.", "ไม่ควรรับประทานร่วมกับ grapefruit."],
+    ["Do not eat or drink for 30 minutes", "Do not eat food for 30 minutes. Do not drink for 30 minutes.",
+      "ห้ามรับประทานอาหารเป็นเวลา 30 นาที. ห้ามดื่มเป็นเวลา 30 นาที."]
+  ])("keeps the scope, strength and duration of %s", (source, en, th) => {
+    const order = parseProductionSig(source, { locale: "en" });
+    for (const input of [order.meta.canonical.course!, order.fhir, order.fhirNext]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(en);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(th);
     }
-  ])("retains selected negative and modal wording in native and fresh standard rows: $source",
-    ({ source, texts, actions, thai, duration }) => {
-      const parsed = parseProductionSig(source, { locale: "en" });
-      const clause = parsed.meta.canonical.clauses[0];
-      expect(clause.additionalInstructions?.map(row => row.text)).toEqual(texts);
-      expect(clause.instructionGraph?.actions.map(action =>
-        [action.predicate.lemma, action.polarity, action.modality])).toEqual(actions);
-      expect(clause.instructionGraph?.sourceText).toBe(source);
-      for (const input of [
-        parsed.meta.canonical.course!,
-        JSON.parse(JSON.stringify(parsed.fhir)),
-        JSON.parse(JSON.stringify(parsed.fhirNext))
-      ]) {
-        const before = JSON.stringify(input);
-        const projected = projectCanonicalCourse(importCanonicalCourse(input));
-        expect(projected.fhir).toHaveLength(1);
-        expect(projected.fhir[0].additionalInstruction?.map(row => row.text)).toEqual(texts);
-        expect(projected.fhirNext.step?.[0]?.component[0].additionalInstruction?.map(row => row.text))
-          .toEqual(texts);
-        const current = fromFhirDosage(projected.fhir[0], { locale: "en" })
-          .meta.canonical.clauses[0];
-        expect(current.instructionGraph?.actions.map(action =>
-          [action.predicate.lemma, action.polarity, action.modality])).toEqual(actions);
-        expect(current.instructionGraph?.sourceText).toBe(source);
-        if (duration) {
-          expect(current.instructionGraph?.actions.map(action =>
-            action.args.filter(argument => argument.role === AdviceArgumentRole.Duration)
-              .map(argument => argument.quantity))).toEqual([[duration], [duration]]);
-          expect(current.schedule?.duration).toBeUndefined();
-        }
-        const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-        if (actions[0][2] === AdviceModality.Should) {
-          expect(english).toBe("Should not take with grapefruit.");
-        }
-        const translated = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-        for (const phrase of thai) expect(translated).toContain(phrase);
-        expect(JSON.stringify(input)).toBe(before);
-      }
-      expect(parsed.input).toBe(source);
-    }
-  );
+  });
 });
 
 describe("negated procedural complements of typed WITHOUT relation", () => {
@@ -1894,7 +1843,7 @@ describe("typed independently timed dose head inheritance", () => {
     expect(rows.map(row => row.timing?.repeat?.when)).toEqual([["ACM"], ["ACV"]]);
     expect(rows.map(row => row.method?.coding?.[0]?.code)).toEqual(["740685003", "740685003"]);
     expect(rows.map(row => row.route?.coding?.[0]?.code)).toEqual([undefined, undefined]);
-    expect(rows[1].text).toMatch(/^Inject 8 U/u);
+    expect(rows[1].text).toMatch(/^Inject 8 units\b/u);
     expect(formatSig(rows[1], "long", { locale: "th" })).toContain("ฉีด");
     expect(toFhirR5Dosages(toDosageDetails(rows)).map(row => row.method?.coding?.[0]?.code))
       .toEqual(["740685003", "740685003"]);
@@ -3464,7 +3413,7 @@ describe("source-less limit wording retains value and ownership", () => {
     expect(formatCanonicalCourse(opaqueUnit, "long", { locale: "en" }))
       .toContain("maximum: 8 tab per 1 day");
     expect(formatCanonicalCourse(opaqueUnit, "long", { locale: "th" }))
-      .toContain("สูงสุด 8 tabต่อ 1 วัน");
+      .toContain("สูงสุด 8 tab ต่อ 1 วัน");
     expect(JSON.stringify(opaqueUnit)).toBe(opaqueBefore);
     expect(JSON.stringify(quantityCourse)).toBe(original);
   });

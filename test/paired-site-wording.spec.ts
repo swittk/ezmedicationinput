@@ -65,7 +65,7 @@ describe("paired-site wording", () => {
     ] as const).map(([site, thai, siteCode]) => ({
       sig: `Apply 1 pump to each of the ${site} twice daily`, method: "Apply", site: `both ${site}`,
       unit: "pump", siteCode, route: RouteCode["Topical route"],
-      eachEn: `Apply 1 pump twice daily to each of the ${site}.`,
+      eachEn: `Apply 1 pump twice daily to each ${site.slice(0, -1)}.`,
       bothEn: `Apply 1 pump each to both ${site} twice daily.`,
       eachTh: `ทาบริเวณ${thai}ข้างละ 1 ปั๊ม วันละ 2 ครั้ง.`,
       bothTh: `ทาบริเวณ${thai}ทั้งสองข้าง ข้างละ 1 ปั๊ม วันละ 2 ครั้ง.`
@@ -119,9 +119,9 @@ describe("paired-site wording", () => {
       for (const input of pairedWireInputs("both eyes", "Instill", "drop", RouteCode["Ophthalmic route"], allocation)) {
         expect(importCanonicalCourse(input).stages[0].administrations[0].doseAllocation).toBe("total");
         expect(formatSig(input, "long", { locale: "en", pairedSiteWording: "both" }))
-          .toBe("Instill 1 drop twice daily in both eyes.");
+          .toBe("Instill a total of 1 drop twice daily in both eyes.");
         expect(formatSig(input, "long", { locale: "th", pairedSiteWording: "both" }))
-          .toBe("หยอดตาทั้งสองข้าง ครั้งละ 1 หยด วันละ 2 ครั้ง.");
+          .toBe("หยอดตาทั้งสองข้าง รวมครั้งละ 1 หยด วันละ 2 ครั้ง.");
         expect(calculateTotalUnits({ dosage: input, ...supplyWindow }).totalUnits).toBe(4);
       }
     }
@@ -130,6 +130,22 @@ describe("paired-site wording", () => {
       .toBe("Instill 1 drop twice daily in the right eye.");
     expect(formatSig(unilateral, "long", { locale: "th", pairedSiteWording: "both" }))
       .toBe("หยอดตาขวา ครั้งละ 1 หยด วันละ 2 ครั้ง.");
+  });
+
+  it.each([
+    ["Apply 1 g per knee to both knees twice daily", 8],
+    ["ทาเข่าข้างละ 1 กรัม วันละ 2 ครั้ง", 8],
+    ["Apply 1 g to both knees twice daily", 4],
+    ["Apply a total of 1 pump twice daily to both knees", 4]
+  ] as const)("preserves the two-day quantity in both languages for %s", (source, expected) => {
+    const order = parseSig(source);
+    for (const dosage of [order.fhir, order.fhirNext]) {
+      expect(calculateTotalUnits({ dosage, ...supplyWindow }).totalUnits).toBe(expected);
+      for (const locale of ["en", "th"]) for (const pairedSiteWording of ["both", "each"] as const) {
+        const label = formatSig(dosage, "long", { locale, pairedSiteWording, realizationMode: "normalized" });
+        expect(calculateTotalUnits({ dosage: parseSig(label, { locale }).fhirNext, ...supplyWindow }).totalUnits).toBe(expected);
+      }
+    }
   });
 
   it("reparses a bilateral metric total in both modes", () => {

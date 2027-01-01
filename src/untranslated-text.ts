@@ -823,7 +823,9 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (patient?.trim() && !patientTranslated && !represented && !printedAsFragment) return true;
 
   for (const leftover of syntax?.leftovers ?? [])
-    if (leftover.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(leftover.text)) return true;
+    if (leftover.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(leftover.text) &&
+        !graph?.relations?.some(edge => edge.condition && edge.span?.start === leftover.start &&
+          edge.span.end === leftover.end && edge.text === leftover.text)) return true;
 
   const reasons = syntax?.prn?.reasons;
   const rawReasons = a.provenance?.data.asNeededFor as Wording[] | undefined;

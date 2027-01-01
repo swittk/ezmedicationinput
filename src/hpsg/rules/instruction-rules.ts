@@ -1,3 +1,6 @@
+import { registeredNominalLabel } from "../../locale-realization";
+import { EventTiming } from "../../types";
+import { parseClockAt } from "../lexical-classes";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { qualifiedNeedAt, timedPurposeEnd } from "./prn-rules";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
@@ -693,7 +696,7 @@ const NEGATED_TIMING_RULES = [eventTimingPhraseRule(), timingLexicalRule()];
 function isUnrelatedSentence(context: HpsgClauseContext, start: number, comma = false): boolean {
   const head = context.tokens[start], lower = head ? normalizeTokenLower(head) : "";
   if (!head || head.kind !== LexKind.Word || head.annotations || TIMING_COMMENT_HEADS.has(lower) || /ly$|\d/u.test(lower) ||
-      resolveActionRelationSurface(lower) || ACTION_DISCOURSE_CONNECTORS.has(lower) ||
+      resolveActionRelationSurface(lower) || ACTION_DISCOURSE_CONNECTORS.has(lower.replace(/:$/u, "")) ||
       // A limit ("maximum 8 tablets in 24 hours") belongs to the medicine.
       MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower) || maximumCountLeadAt(context, start) ||
       FREE_TEXT_DIRECTIVE_STARTS.has(lower) || INSTRUCTION_START_WORDS.has(lower) ||
@@ -721,7 +724,10 @@ function isUnrelatedSentence(context: HpsgClauseContext, start: number, comma = 
     due ||= index > start && resolveActionRelationSurface(normalizeTokenLower(token)) === AdviceRelation.In &&
       Boolean(durationNominalAt(context.tokens, index + 1, context.limit));
   }
-  return due || !comma && !hasDose;
+  // A new medicine name followed by its own quantified dose is not
+  // an ellipsis for the previous medication. Keep its complete sentence.
+  return due || !comma && (!hasDose || explicitDoseLexicalEnd(context.tokens, start + 1,
+    context.options, context.limit) !== undefined);
 }
 
 /** "..., not at bedtime" or "not with food": a time at which the medicine is not
@@ -842,6 +848,13 @@ function translatedCaution(context: HpsgClauseContext, body: number, end: number
   const relation = body < end ? resolveActionRelationSurface(normalizeTokenLower(context.tokens[body])) : undefined;
   const occasion = body + 1 < end
     ? context.state.input.slice(context.tokens[body + 1].sourceStart, context.tokens[end - 1].sourceEnd) : "";
+  if (relation === AdviceRelation.On && occasion) {
+    const clock = parseClockAt(context.tokens, body + 1);
+    if (clock && body + 1 + clock.tokens.length === end)
+      return { th: CAUTION_WORDING.th + " เวลา " + clock.value.replace(/:00$/u, "") };
+    const event = EVENT_TIMING_TOKENS[occasion.toLowerCase()];
+    if (event === EventTiming.Night) return { th: CAUTION_WORDING.th + "ตอนกลางคืน" };
+  }
   if (body < end && (!occasion || !relation || !relationHasGrammarFeature(relation, "conditionScope"))) return undefined;
   const i18n: Record<string, string> = {};
   for (const locale in CAUTION_WORDING) {
@@ -865,6 +878,7 @@ export function cautionRule(): HpsgLexicalRule<HpsgClauseContext> {
     const end = caution.end;
     const range = rangeFromTokens(context.tokens.slice(lead, end))!;
     const source = context.state.input.slice(range.start, range.end);
+    const en = registeredNominalLabel(source, "en"), th = registeredNominalLabel(source, "th");
     // Only an action that covers the whole sentence can stand for it.
     const frames = parseInstructionActions(source, range.start, context.options).filter(frame =>
       frame.span.start === range.start && frame.span.end === range.end);
@@ -872,7 +886,7 @@ export function cautionRule(): HpsgLexicalRule<HpsgClauseContext> {
       type: "instruction-sign", rule: "hpsg.lex.instruction.caution", lexicalCategory: "instruction",
       tokens: context.tokens.slice(start, end),
       synsem: { head: {}, valence: { instructions: [{ text: source.charAt(0).toUpperCase() + source.slice(1), ...(frames.length === 1 ? { frames } : {}),
-          i18n: caution.body === undefined ? undefined : translatedCaution(context, caution.body, end), evidence: [{ rule: "hpsg.lex.instruction.caution",
+          i18n: en && th ? { en, th } : caution.body === undefined ? undefined : translatedCaution(context, caution.body, end), evidence: [{ rule: "hpsg.lex.instruction.caution",
             lexicalCategory: "instruction", spans: [{ ...range, text: source }] }] }] },
         cont: { clauseKind: "administration" } },
       score: 30 + end - start
@@ -1543,7 +1557,7 @@ export function mealDrinkRule(): HpsgLexicalRule<HpsgClauseContext> {
       const [advice, ...others] = parseInstructionCandidates(lead + source, range);
       const frame = advice?.frames?.length === 1 ? advice.frames[0] : undefined, drink = frame?.args[0];
       if (others.length || !frame || frame.args.length !== 1 || drink?.role !== AdviceArgumentRole.Substance || !drink.conceptId ||
-          noun.some((token, index) => EVENT_TIMING_TOKENS[normalizeTokenLower(token)] !== undefined ||
+          !resolveMedicationInstructionConcept(source, context.options) && noun.some((token, index) => EVENT_TIMING_TOKENS[normalizeTokenLower(token)] !== undefined ||
             resolveMedicationInstructionAction(normalizeTokenLower(token)) !== undefined ||
             index === length - 1 && !resolveMedicationInstructionConcept(normalizeTokenLower(token)))) continue;
       return [lexicalSign({

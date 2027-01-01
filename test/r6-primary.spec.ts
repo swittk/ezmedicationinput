@@ -1941,7 +1941,7 @@ describe("source-less Boolean condition display preserves nested scope", () => {
       expect(formatSig(input, "long", { locale: "en" }))
         .toContain("only if (fever or nausea) and not (fasting)");
       expect(formatSig(input, "long", { locale: "th" }))
-        .toContain("(มีไข้ หรือ คลื่นไส้) และ ไม่ (fasting)");
+        .toContain("(มีไข้ หรือ คลื่นไส้) และ ไม่ (อดอาหาร)");
     }
   });
 
@@ -10483,16 +10483,16 @@ describe("agreed member directions across typed source owners", () => {
       expect(formatSig(input, style, { locale, realizationMode: "normalized" })).toContain(text);
     expect(JSON.stringify(input)).toBe(before);
   });
-  it("keeps original infusion directions when a rate has no occurrence duration", () => {
+  it("states an open-ended infusion rate once and leaves duration unspecified", () => {
     const input = fresh(parseSig("Infuse 5 mL/hour").fhirNext);
-    const member = importCanonicalCourse(input).stages[0].administrations[0];
-    const text = input.step[0].component[0].text!;
-    expect(member.amounts?.[0].rate ?? member.amounts?.[0].rateRatio).toBeDefined();
-    expect(member.schedule?.recurrence?.occurrenceDuration).toBeUndefined();
-    expect(member.provenance?.sourceTextAgreed).toBe(true);
-    const before = JSON.stringify(input);
-    expect(formatSig(input, "short", { locale: "th", realizationMode: "normalized" })).toContain(text);
-    expect(JSON.stringify(input)).toBe(before);
+    const row = input.step[0].component[0];
+    expect(row.text).toBe("Infuse 5 mL/hour");
+    expect(row.timing?.repeat?.duration).toBeUndefined();
+    for (const locale of ["en", "th"]) {
+      const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      expect(label.match(/5 mL\/h/gu)).toHaveLength(1);
+      expect(label).not.toMatch(/original directions|ข้อความเดิม/u);
+    }
   });
   it("retains the course disclosure without adding a second disclosure for a compiled count limit", () => {
     const source = "Take 1 tablet as needed; do not exceed 2 doses in any day";

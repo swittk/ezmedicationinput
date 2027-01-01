@@ -1240,6 +1240,10 @@ export function soleAdviceWording(a: CanonicalAdministration, localization?: Sig
   if (a.additionalInstructions?.length !== 1 || a.patientInstruction || a.provenance?.data._text ||
       a.limits?.length || a.safety || a.choice) return undefined;
   const row = a.additionalInstructions[0];
+  const translations = a.syntax?.additionalInstructions?.[0]?.i18n;
+  if (row.text && translations && a.text && !hasClauseFormatOverride(localization, "short") &&
+      !hasClauseFormatOverride(localization, "long") && Object.keys(translations).some(locale =>
+        translations[locale] === a.text || translations[locale] + "." === a.text)) return a.text;
   if (!row.text || row.coding?.length !== 1 || (a.text !== row.text && a.text !== row.text + ".")) return undefined;
   if (hasClauseFormatOverride(localization, "short") || hasClauseFormatOverride(localization, "long")) return undefined;
   const coding = row.coding[0], system = codingSystemWithSnomedDefault(coding);
@@ -1305,12 +1309,15 @@ function administrationRetainsOpaqueAdvice(
 }
 /** A bare "5 mg/kg/week IV" says only what its typed rate and route already say.
  * This reads the current facts, so an edited rate still keeps its original words.
- * Authored infusion directions ("Infuse 5 mL/hour") without a duration stay visible. */
+ * A leading method is covered only when it agrees with the selected administration. */
 function textRestatesRate(administration: CanonicalAdministration, text: string | undefined): boolean {
   const amount = administration.amounts?.length === 1 ? administration.amounts[0] : undefined, rate = amount?.rate;
   if (!text || !rate?.unit || rate.value === undefined || getQuantityComparator(rate) || amount!.quantity || amount!.range ||
       amount!.expression) return false;
-  const stated = /^(\d+(?:\.\d+)?)\s*([^\s\d/]+(?:\s*(?:\/|\bper\b)\s*[a-z]+)+)(?:\s+(\S.*?))?\.?$/iu.exec(text.trim());
+  const method = administration.method?.text?.trim();
+  const body = method && text.slice(0, method.length).toLowerCase() === method.toLowerCase() &&
+    /^\s/u.test(text.slice(method.length)) ? text.slice(method.length).trim() : text.trim();
+  const stated = /^(\d+(?:\.\d+)?)\s*([^\s\d/]+(?:\s*(?:\/|\bper\b)\s*[a-z]+)+)(?:\s+(\S.*?))?\.?$/iu.exec(body);
   if (!stated || Number(stated[1]) !== rate.value) return false;
   const unit = (value: string) => value.toLowerCase().replace(/[\u00b5\u03bc]/gu, "u").split(/\s*(?:\/|\bper\b)\s*/u)
     .map(term => getQuantityDurationUnit({ unit: term }) ?? (normalizeUnit(term) ?? term).toLowerCase())
@@ -1343,7 +1350,7 @@ export function administrationOwnsSourceDirections(
   if (administrationHasAmountFacts(administration, rateHasDuration)) return true;
   if (textRestatesRate(administration, sourceText)) return true;
   // A just-compiled doseless member can own its source without a graph.
-  // An undurationed rate still requires its authored infusion directions.
+  // A rate with additional qualifiers still requires its authored directions.
   if (sourceText !== undefined && sourceText === administration.text &&
       administration.provenance?.sourceTextAgreed === true &&
       (!graph || graph.coverage?.complete === true || administrationRetainsOpaqueAdvice(administration, graph)) &&

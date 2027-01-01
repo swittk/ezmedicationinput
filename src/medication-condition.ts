@@ -1,6 +1,7 @@
 import { admitsMeasurement, getAdviceLocaleAdapter, numericGuardMatch } from "./advice-locale-adapter";
 import { MedicationCondition, type FhirDayOfWeek } from "./types";
 import type { HpsgGuardExpression, HpsgGuardFeature } from "./hpsg/signature";
+import symptoms from "./symptom-terminology.json";
 import lexicalSource from "./hpsg/lexical-classes.json";
 import { isSentenceBoundaryChar } from "./lexer/surface";
 
@@ -211,6 +212,11 @@ export function* namedCycleTreatmentMaxima(
 /** Lexical boundary spellings shared with the typed guard phrase. No result
  * from these recognizers is itself a medication condition or administration. */
 
+// Patient states can restrict use even without "only". Symptom indications
+// still license implicit as-needed use.
+const BARE_IF_STATES = new Set(symptoms.conditionQualifiers.states.reduce<string[]>((all, term) =>
+  term.licensesBareIf ? all.concat(term.names) : all, []));
+
 /** Recognize one predicate atom. Incomplete comparisons remain unsatisfied
  * head requirements, not measurements with a guessed variable name. */
 export function medicationConditionAtomLexeme(input: string, lexicon = medicationConditionLexicalFeatures()): HpsgGuardFeature {
@@ -243,7 +249,8 @@ export function medicationConditionAtomLexeme(input: string, lexicon = medicatio
       !lexicon.approvalPredicate.test(state)
     ? { kind: "state", name: state.replace(/\s+/gu, " ").toLowerCase(), expected: true, text }
     : { kind: "text", text };
-  return { expression: { kind: "predicate", value: predicate } };
+  return { expression: { kind: "predicate", value: predicate },
+    ...(predicate.kind === "state" && BARE_IF_STATES.has(predicate.name) ? { licensesBareIf: true as const } : {}) };
 }
 
 /** Recognize a predicate negator, not the beginning of a comparison idiom.

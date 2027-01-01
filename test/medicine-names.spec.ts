@@ -11,8 +11,8 @@ describe("medicine names inside the dosing sentence", () => {
     ["Take metformin once daily", "Take metformin orally once daily.", "รับประทาน metformin วันละครั้ง."],
     ["Take 1 tablet of metformin daily", "Take metformin 1 tablet orally once daily.", undefined],
     ["Take metformin 500 mg twice daily", "Take metformin 500 mg orally twice daily.", "รับประทาน metformin 500 มิลลิกรัม วันละ 2 ครั้ง."],
-    ["Inject insulin 10 units daily", "Inject insulin 10 U once daily.", "ฉีดอินซูลิน 10 ยูนิต วันละครั้ง."],
-    ["Use insulin 10 units daily. Rotate sites", "Use insulin 10 U once daily. Rotate sites.", undefined],
+    ["Inject insulin 10 units daily", "Inject insulin 10 units once daily.", "ฉีดอินซูลิน 10 ยูนิต วันละครั้ง."],
+    ["Use insulin 10 units daily. Rotate sites", "Use insulin 10 units once daily. Rotate sites.", undefined],
     ["Take your medication daily", "Take the medication orally once daily.", undefined]
   ])("keeps the medicine with its dose: %s", (source, en, th) => {
     const text = both(source);
@@ -34,6 +34,8 @@ describe("medicine names inside the dosing sentence", () => {
 
 describe("a drink joined to the meal", () => {
   it.each([
+    ["Take 1 tablet with breakfast and orange juice", "Take 1 tablet orally with breakfast. Take with orange juice.", "รับประทานพร้อมน้ำส้ม"],
+    ["Take 1 tablet with food and drink", "Take 1 tablet orally with meals. Take with a drink.", "รับประทานพร้อมเครื่องดื่ม"],
     ["Take 1 tablet with food and water", "Take 1 tablet orally with meals. Take with water.", "รับประทานพร้อมน้ำ"],
     ["Take 1 tablet with food and water twice daily", "Take 1 tablet orally twice daily with meals. Take with water.", "รับประทานพร้อมน้ำ"],
     ["Take 1 tablet with food and a full glass of water daily", "Take 1 tablet orally once daily with meals. Take with a full glass of water.", "รับประทานพร้อมน้ำเต็มแก้ว"],

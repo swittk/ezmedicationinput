@@ -26,7 +26,7 @@ import { localizedInstructionConceptText } from "../../instruction-concept-termi
 import { describesPatientState } from "../../condition-predicate";
 import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, opaqueSpansKeepSourceWording, unstatedAdministrationGuard, unstatedRouteDisplay, statedRouteText, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
+import { needsTotalQualifier, bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
@@ -246,6 +246,7 @@ function resolveMethodVerb(clause: CanonicalSigClause, grammar: RouteGrammar,
 }
 
 function pluralize(unit: string, value: number): string {
+  if (unit === "U") return Math.abs(value) === 1 ? "unit" : "units";
   if (Math.abs(value) === 1) {
     switch (unit) {
       case "tab":
@@ -1434,7 +1435,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     clause.method ? resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n) : locale);
   const verb = applyEnglishAdministrationModality(baseVerb, clause);
   const preparationSuppliesDose = !!clause.instructionGraph && instructionGraphPreparationOwnsDose(clause, options);
-  const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
+  const amount = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
+  const explicitDosePart = amount && needsTotalQualifier(clause) ? "a total of " + amount : amount;
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
   const { inline: temporalQualifiers, independent: independentTemporalInstructions, materials } = options?.realizationMode === "roundtrip"
     ? {} as Partial<ReturnType<typeof administrationAdvice>> : administrationAdvice(clause, hasCanonicalAdministration, adviceLocale);

@@ -742,7 +742,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: {
         coding: { code: "181195007", display: "Entire nose" },
         pairedOpeningCode: "1797002",
-        i18n: { th: "จมูก" },
+        i18n: { en: "nose", th: "จมูก" },
         routeHint: RouteCode["Nasal route"]
       }
     },
@@ -908,7 +908,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "368149001", display: "Right elbow" }, i18n: { en: "right elbow", th: "ข้อศอกขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both elbows", "bilateral elbows", "each of the elbows", "each of elbows", "ข้อศอกทั้งสองข้าง", "ข้อศอกข้างละ"],
+      names: ["both elbows", "bilateral elbows", "each elbow", "each of the elbows", "each of elbows", "ข้อศอกทั้งสองข้าง", "ข้อศอกข้างละ"],
       definition: {
         coding: {
           system: SNOMED_SYSTEM,
@@ -918,7 +918,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
           display: "Both elbows"
         },
         text: "both elbows",
-        perTargetText: "each of the elbows",
+        perTargetText: "each elbow",
         perTargetI18n: { th: "ข้อศอกข้างละ" },
         pairedDoseScopeI18n: { en: "each", th: "ข้างละ" },
         i18n: { th: "ข้อศอกทั้งสองข้าง" },
@@ -1030,11 +1030,11 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "6757004", display: "Right knee" }, i18n: { en: "right knee", th: "เข่าขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both knees", "bilateral knees", "each of the knees", "each of knees", "เข่าทั้งสองข้าง", "เข่าข้างละ"],
+      names: ["both knees", "bilateral knees", "each knee", "each of the knees", "each of knees", "เข่าทั้งสองข้าง", "เข่าข้างละ"],
       definition: {
         coding: { code: "36701003", display: "Both knees" },
         text: "both knees",
-        perTargetText: "each of the knees",
+        perTargetText: "each knee",
         i18n: { th: "เข่าทั้งสองข้าง" },
         perTargetI18n: { th: "เข่าข้างละ" },
         pairedDoseScopeI18n: { en: "each", th: "ข้างละ" },
@@ -1066,11 +1066,11 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "6685009", display: "Structure of right ankle" }, i18n: { en: "right ankle", th: "ข้อเท้าขวา" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both ankles", "bilateral ankles", "each of the ankles", "each of ankles", "ข้อเท้าทั้งสองข้าง", "ข้อเท้าข้างละ"],
+      names: ["both ankles", "bilateral ankles", "each ankle", "each of the ankles", "each of ankles", "ข้อเท้าทั้งสองข้าง", "ข้อเท้าข้างละ"],
       definition: {
         coding: { code: "69948000", display: "Both ankles" },
         text: "both ankles",
-        perTargetText: "each of the ankles",
+        perTargetText: "each ankle",
         i18n: { th: "ข้อเท้าทั้งสองข้าง" },
         perTargetI18n: { th: "ข้อเท้าข้างละ" },
         pairedDoseScopeI18n: { en: "each", th: "ข้างละ" },
@@ -1593,11 +1593,11 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: { coding: { code: "73056007", display: "Right breast" }, routeHint: RouteCode["Topical route"] }
     },
     {
-      names: ["both breasts", "bilateral breasts", "each of the breasts", "each of breasts", "เต้านมทั้งสองข้าง", "เต้านมข้างละ"],
+      names: ["both breasts", "bilateral breasts", "each breast", "each of the breasts", "each of breasts", "เต้านมทั้งสองข้าง", "เต้านมข้างละ"],
       definition: {
         coding: { code: "63762007", display: "Both breasts" },
         text: "both breasts",
-        perTargetText: "each of the breasts",
+        perTargetText: "each breast",
         i18n: { th: "เต้านมทั้งสองข้าง" },
         perTargetI18n: { th: "เต้านมข้างละ" },
         pairedDoseScopeI18n: { en: "each", th: "ข้างละ" },

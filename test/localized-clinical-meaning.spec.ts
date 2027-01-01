@@ -2541,12 +2541,12 @@ describe("independent finding-site and administration-target scope", () => {
     { site: "both soles", thai: "ฝ่าเท้าทั้งสองข้าง", unit: "pump", allocation: "per-target", scope: true, total: 4 },
     { site: "both eyes", thai: "ตาข้างละ", each: "each eye", unit: "drop", allocation: "per-target", scope: false, total: 4 },
     { site: "both ears", thai: "หูข้างละ", each: "each ear", unit: "drop", allocation: "per-target", scope: false, total: 4 },
-    { site: "both knees", thai: "เข่าข้างละ", each: "each of the knees", unit: "pump", allocation: "per-target", scope: false, total: 4 },
+    { site: "both knees", thai: "เข่าข้างละ", each: "each knee", unit: "pump", allocation: "per-target", scope: false, total: 4 },
     { site: "both knees", thai: "เข่าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
-    { site: "both ankles", thai: "ข้อเท้าข้างละ", each: "each of the ankles", unit: "pump", allocation: "per-target", scope: false, total: 4 },
+    { site: "both ankles", thai: "ข้อเท้าข้างละ", each: "each ankle", unit: "pump", allocation: "per-target", scope: false, total: 4 },
     { site: "both ankles", thai: "ข้อเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
-    { site: "both breasts", thai: "เต้านมข้างละ", each: "each of the breasts", unit: "pump", allocation: "per-target", scope: false, total: 4 },
-    { site: "both elbows", thai: "ข้อศอกข้างละ", each: "each of the elbows", unit: "pump", allocation: "per-target", scope: false, total: 4 },
+    { site: "both breasts", thai: "เต้านมข้างละ", each: "each breast", unit: "pump", allocation: "per-target", scope: false, total: 4 },
+    { site: "both elbows", thai: "ข้อศอกข้างละ", each: "each elbow", unit: "pump", allocation: "per-target", scope: false, total: 4 },
     { site: "both heels", thai: "ส้นเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
     { site: "both soles", thai: "ฝ่าเท้าทั้งสองข้าง", unit: "g", scope: false, total: 2 },
     { site: "both nostrils", thai: "รูจมูกข้างละ", unit: "pump", allocation: "per-target", scope: false, total: 4 }
@@ -2612,9 +2612,9 @@ describe("independent finding-site and administration-target scope", () => {
 
 
   it.each([
-    { source: "Apply 1 pump to both knees daily", thai: "เข่าข้างละ", each: "each of the knees", scope: false, total: 4 },
+    { source: "Apply 1 pump to both knees daily", thai: "เข่าข้างละ", each: "each knee", scope: false, total: 4 },
     { source: "Apply 1 g to both knees daily", thai: "เข่าทั้งสองข้าง", scope: false, total: 2 },
-    { source: "Apply 1 pump to both elbows daily", thai: "ข้อศอกข้างละ", each: "each of the elbows", scope: false, total: 4 },
+    { source: "Apply 1 pump to both elbows daily", thai: "ข้อศอกข้างละ", each: "each elbow", scope: false, total: 4 },
     { source: "Apply 1 pump to both heels daily", thai: "ส้นเท้าทั้งสองข้าง", scope: true, total: 4 },
     { source: "Apply 1 g to both heels daily", thai: "ส้นเท้าทั้งสองข้าง", scope: false, total: 2 }
   ])("keeps parsed target scope through native and fresh wire previews: $source", fixture => {
@@ -3453,7 +3453,7 @@ describe("S41 complete Thai laterality wording", () => {
       for (const style of ["short", "long"] as const) {
         const en = normalized(input, "en", style), th = normalized(input, "th", style);
         const registeredPerTarget = site === "both knees" && perTarget;
-        expect(en).toContain(registeredPerTarget ? "each of the knees" : site);
+        expect(en).toContain(registeredPerTarget ? "each knee" : site);
         expect(th).toContain(registeredPerTarget ? "เข่าข้างละ" : thai);
         expect(th.split("ทั้งสองข้าง")).toHaveLength(!registeredPerTarget && site.startsWith("both ") ? 2 : 1);
       }
@@ -3604,7 +3604,7 @@ describe("selected Thai nominal modifier ownership", () => {
   it.each([
     ["thigh", "แต่ละต้นขา"], ["arm", "แต่ละแขน"],
     ["shoulder", "แต่ละไหล่"], ["cheek", "แต่ละแก้ม"],
-    ["knee", "แต่ละเข่า"], ["buttock", "แต่ละสะโพก"]
+    ["knee", "เข่าข้างละ"], ["buttock", "แต่ละสะโพก"]
   ])("retains the per-site nominal for each %s in native and fresh wire input", (site, thai) => {
     const parsed = parseSig("Apply 1 pump to each " + site + " daily");
     const before = JSON.stringify(parsed);
@@ -3614,10 +3614,10 @@ describe("selected Thai nominal modifier ownership", () => {
         expect(normalized(input, "en", style)).toContain("each " + site);
         const th = normalized(input, "th", style);
         expect(th).toContain(thai);
-        expect(th.split("แต่ละ")).toHaveLength(2);
+        expect(th.split(thai)).toHaveLength(2);
       }
       const projected = projectCanonicalCourse(importCanonicalCourse(input));
-      expect(projected.fhir[0].site?.text).toBe("each " + site);
+      expect(projected.fhir[0].site?.text).toBe(site === "knee" ? "both knees" : "each " + site);
       expect(projected.fhir[0].doseAndRate![0].doseQuantity).toMatchObject({ value: 1 });
       expect(JSON.stringify(input)).toBe(original);
     }
@@ -3904,7 +3904,7 @@ describe("opaque nominal wording cannot donate a dosing event", () => {
   it.each([
     "รับประทาน 1 เม็ด วันละ 1 ครั้ง; เก็บในตู้เย็น",
     "รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง; เก็บในตู้เย็น"
-  ])("keeps the complete detached unknown clause: %s", source => {
+  ])("keeps the complete detached storage instruction: %s", source => {
     const parsed = parseSig(source), saved = JSON.stringify(parsed);
     const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
       frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
@@ -3917,8 +3917,8 @@ describe("opaque nominal wording cannot donate a dosing event", () => {
       expect.soft(members[0].schedule?.recurrence?.anchors).toBeUndefined();
       for (const locale of ["en", "th"]) {
         const preview = normalized(input, locale);
-        expect.soft(preview).toContain("เก็บในตู้เย็น");
-        expect.soft(preview.split("เก็บในตู้เย็น")).toHaveLength(2);
+        expect.soft(preview).toContain(locale === "en" ? "Store in the refrigerator" : "เก็บในตู้เย็น");
+        expect.soft(preview.split(locale === "en" ? "Store in the refrigerator" : "เก็บในตู้เย็น")).toHaveLength(2);
         expect.soft(preview).not.toContain("in the evening");
         expect.soft(preview).not.toContain("ตอนเย็น");
       }
@@ -3954,8 +3954,9 @@ describe("opaque nominal wording cannot donate a dosing event", () => {
       expect.soft(members[0].schedule?.recurrence?.anchors).toBeUndefined();
       for (const locale of ["en", "th"]) {
         const preview = normalized(input, locale);
-        expect.soft(preview).toContain(fixture.body);
-        expect.soft(preview.split(fixture.body)).toHaveLength(2);
+        const storage = fixture.body === "เก็บในตู้เย็น" && locale === "en" ? "Store in the refrigerator" : fixture.body;
+        expect.soft(preview).toContain(storage);
+        expect.soft(preview.split(storage)).toHaveLength(2);
         expect.soft(preview).not.toContain("in the evening");
         expect.soft(preview).not.toContain("ตอนเย็น");
       }
@@ -3977,8 +3978,8 @@ describe("opaque nominal wording cannot donate a dosing event", () => {
       expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(member.schedule?.recurrence?.anchors).toEqual([EventTiming.Evening]);
       for (const locale of ["en", "th"]) {
-        expect(normalized(input, locale)).toContain("เก็บในตู้เย็น");
-        expect(normalized(input, locale).split("เก็บในตู้เย็น")).toHaveLength(2);
+        expect(normalized(input, locale)).toContain(locale === "en" ? "Store in the refrigerator" : "เก็บในตู้เย็น");
+        expect(normalized(input, locale).split(locale === "en" ? "Store in the refrigerator" : "เก็บในตู้เย็น")).toHaveLength(2);
       }
       expect(normalized(input, "th")).toContain("ตอนเย็น");
       expect(JSON.stringify(input)).toBe(before);
@@ -4127,8 +4128,9 @@ describe("registered clinical adjuncts beside an opaque instruction body", () =>
       } else expect(member.limits).toBeUndefined();
       for (const locale of ["en", "th"]) {
         const preview = normalized(input, locale).toLowerCase();
-        expect(preview).toContain(fixture.body);
-        expect(preview.split(fixture.body)).toHaveLength(2);
+        const storage = locale === "th" ? "เก็บในตู้เย็น" : fixture.source.startsWith("Take") ? "store in refrigerator" : "store in the refrigerator";
+        expect(preview).toContain(storage);
+        expect(preview.split(storage)).toHaveLength(2);
         if (fixture.prn) expect.soft(preview).toContain(locale === "en" ? "as needed" :
           fixture.source.startsWith("Take") ? "เมื่อปวด" : "เมื่อมีอาการ");
       }
@@ -4194,8 +4196,8 @@ describe("registered clinical adjuncts beside an opaque instruction body", () =>
         .toMatchObject({ totalUnits: 7, unit: "tab" });
       for (const locale of ["en", "th"]) {
         const preview = normalized(input, locale);
-        expect(preview).toContain("เก็บในตู้เย็น");
-        expect(preview.split("เก็บในตู้เย็น")).toHaveLength(2);
+        expect(preview).toContain(locale === "en" ? "Store in the refrigerator" : "เก็บในตู้เย็น");
+        expect(preview.split(locale === "en" ? "Store in the refrigerator" : "เก็บในตู้เย็น")).toHaveLength(2);
         expect.soft(preview).toContain(locale === "en" ? fixture.english : fixture.tail);
       }
       expect(course.instruction).toBe(source);
@@ -4322,8 +4324,8 @@ describe("complete clinical timing after opaque numeric and joined nominals", ()
         .toMatchObject({ totalUnits: fixture.quantity, unit: "tab" });
       for (const locale of ["en", "th"]) {
         const preview = normalized(input, locale);
-        expect(preview).toContain("เก็บในตู้เย็น");
-        expect(preview.split("เก็บในตู้เย็น")).toHaveLength(2);
+        expect(preview).toContain(locale === "en" ? "Store in the refrigerator" : "เก็บในตู้เย็น");
+        expect(preview.split(locale === "en" ? "Store in the refrigerator" : "เก็บในตู้เย็น")).toHaveLength(2);
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -4540,7 +4542,7 @@ describe("review691 retained activity, boundary, and location facts", () => {
       const admin = importCanonicalCourse(input).stages[0].administrations[0];
       expect(admin.targetCount).toBe(2);
       expect(admin.doseAllocation).toBe(allocation ?? "total");
-      expect(normalized(input).includes("each of the elbows")).toBe(allocation === "per-target");
+      expect(normalized(input).includes("each elbow")).toBe(allocation === "per-target");
       expect(normalized(input, "th").includes("ข้อศอกข้างละ")).toBe(allocation === "per-target");
       if (allocation === "per-target") {
         for (const locale of ["en", "th"]) {

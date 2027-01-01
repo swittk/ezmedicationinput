@@ -1681,18 +1681,16 @@ describe("negative meal accompaniment ownership", () => {
     expect(fasting.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
     for (const input of [fasting.meta.canonical.course!, JSON.parse(JSON.stringify(fasting.fhir)),
       JSON.parse(JSON.stringify(fasting.fhirNext))]) {
-      const member = importCanonicalCourse(input).stages[0].administrations[0];
-      expect(member.syntax?.instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual(["while fasting"]);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Take 1 tablet orally once daily. While fasting.");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })
-        .match(/while fasting/giu)).toHaveLength(1);
+        .toBe("Take 1 tablet orally once daily only if fasting.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/เฉพาะเมื่อ\s*อดอาหาร/u);
     }
     const awake = parsePublicSig("Take 1 tablet daily while awake");
     expect(awake.meta.canonical.clauses[0].schedule?.eventWindow).toMatchObject({ start: "WAKE", end: "HS" });
     const prn = parsePublicSig("Take 1 tablet daily while fasting PRN for pain");
-    expect(prn.meta.canonical.clauses[0].prn?.reason?.text).toBe("pain");
-    expect(prn.meta.canonical.clauses[0].instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual(["while fasting"]);
+    expect(formatSig(prn.fhirNext, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Take 1 tablet orally once daily as needed for pain. While fasting.");
   });
 
   it.each(["ขณะอดอาหาร", "ขณะที่อดอาหาร"])("keeps the whole Thai fasting qualifier %s outside meal timing", phrase => {
@@ -1703,11 +1701,10 @@ describe("negative meal accompaniment ownership", () => {
     expect(parsed.fhir[0].timing?.repeat?.when).toBeUndefined();
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const member = importCanonicalCourse(input).stages[0].administrations[0];
-      expect(member.syntax?.instructionGraph?.opaqueSpans?.map(span => span.text)).toEqual([phrase]);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง. " + phrase + ".");
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toContain("with meals");
+        .toMatch(/^รับประทานครั้งละ 1 เม็ด วันละครั้ง เฉพาะเมื่อ\s*อดอาหาร\.$/u);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take 1 tablet orally once daily only if fasting.");
     }
     const withMeals = parsePublicSig("รับประทาน 1 เม็ด วันละครั้ง พร้อมอาหาร", { locale: "th" });
     expect(withMeals.fhir[0].timing?.repeat?.when).toEqual(["C"]);

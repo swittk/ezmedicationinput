@@ -1524,7 +1524,9 @@ export function formatSigBatch(
     text.push(value);
     if(completeSentences&&!/[.!?。]$/.test(trimmed))completeSentences=false;
   }
-  // Keep each row's wording intact, including custom fragments and punctuation.
+  if (style === "short" && options?.separator === undefined && hasCondition &&
+      !hasClauseFormatOverride(resolveSigLocalization(options?.locale, options?.i18n), style))
+    for (let i = 0; i + 1 < text.length; i++) text[i] = text[i].replace(/\.$/u, "");
   return text.join(completeSentences ? " " : separator);
 }
 

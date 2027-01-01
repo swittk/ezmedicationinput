@@ -405,6 +405,13 @@
       "aliases": ["food", "foods", "meal", "meals", "อาหาร"]
     },
     {
+      "code": "orange-juice",
+      "role": "substance",
+      "display": "orange juice",
+      "i18n": { "th": "น้ำส้ม" },
+      "aliases": ["orange juice", "น้ำส้ม"]
+    },
+    {
       "code": "drink-product",
       "coding": {"system": "http://snomed.info/sct", "code": "226465004", "display": "Drinks"},
       "role": "substance",
@@ -1440,6 +1447,13 @@
         "ละลายหมด",
         "ละลายจนหมด"
       ]
+    },
+    {
+      "code": "fasting",
+      "role": "activity",
+      "display": "fasting",
+      "i18n": { "th": "อดอาหาร" },
+      "aliases": ["fasting", "อดอาหาร"]
     },
     {
       "code": "dialysis-procedure",

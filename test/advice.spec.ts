@@ -3192,7 +3192,7 @@ describe("registered meal alternatives retain selected administration wording", 
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(en).toMatch(/^Choose one: /u);
-        expect(en).toContain("Inject 4 U");
+        expect(en).toContain("Inject 4 units");
         expect(en).toContain("With or after food.");
         expect(en).not.toContain("Take");
         expect(th).toMatch(/^เลือกอย่างใดอย่างหนึ่ง: /u);

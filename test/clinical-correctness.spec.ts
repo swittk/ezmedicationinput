@@ -2252,7 +2252,7 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
     expect((parsed.meta.leftoverText ?? "") + " " + parsed.longText).toContain("same time");
     for (const view of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Inject 10 U subcutaneously once daily at the same time. Rotate sites.");
+        .toBe("Inject 10 units subcutaneously once daily at the same time. Rotate sites.");
       expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
         .toBe("ฉีดครั้งละ 10 ยูนิต เข้าใต้ผิวหนัง วันละครั้ง เวลาเดิม. สลับตำแหน่ง.");
     }
@@ -3960,7 +3960,7 @@ describe("round52 live site and partial-direction previews", () => {
       expect(preview).toMatch(locale === "en" ? /^Apply 1 g(?=\s)/u : /^ทาครั้งละ 1 g(?=\s)/u);
       expect(preview).toMatch(locale === "en"
         ? /(?:^|;\s*)maximum: 2 g per 1 day(?:$|[.;])/u
-        : /(?:^|;\s*)สูงสุด 2 gต่อ 1 วัน(?:$|[.;])/u);
+        : /(?:^|;\s*)สูงสุด 2 g ต่อ 1 วัน(?:$|[.;])/u);
     }
     expect(toDosageDetails(rows).step?.[0].component?.[0].site?.concept).toEqual(expectedSite);
     expect(r6).toEqual(expected);
@@ -9281,11 +9281,11 @@ describe("fronted constituents retain their administration boundaries", () => {
   });
 
   it.each([
-    { source: "If fasting, take 1 tablet at 08:00 daily for 2 days otherwise, call clinic", prn: true },
-    { source: "If fasting, take 1 tablet at 08:00 daily for 2 days otherwise: call clinic", prn: true },
+    { source: "If fasting, take 1 tablet at 08:00 daily for 2 days otherwise, call clinic", prn: false },
+    { source: "If fasting, take 1 tablet at 08:00 daily for 2 days otherwise: call clinic", prn: false },
     { source: "If pain persists, take 1 tablet at 08:00 daily for 2 days otherwise, call clinic", prn: true },
     { source: "ถ้าปวด, รับประทาน 1 เม็ด เวลา 08:00 น. วันละ 1 ครั้ง นาน 2 วัน มิฉะนั้น, พบแพทย์", prn: true },
-    { source: "If fasting, take 1 tablet at 08:00 daily for 2 days; otherwise, call clinic", prn: true },
+    { source: "If fasting, take 1 tablet at 08:00 daily for 2 days; otherwise, call clinic", prn: false },
     { source: "Only if fasting, take 1 tablet at 08:00 daily for 2 days otherwise, call clinic", prn: false }
   ])("keeps a fronted adjunct and later procedural alternative in one medication: $source", fixture => {
     const parsed = parseBatch(fixture.source), original = JSON.stringify(parsed);
@@ -12033,5 +12033,59 @@ describe("directional bedtime withholding target ownership", () => {
       expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+describe("quantity and condition ownership in patient directions", () => {
+  it.each(["วันที่", "ครั้งที่"])("does not replace the tablet count with %s", ordinal => {
+    const order = parseBatch("กิน 1 เม็ด " + ordinal + " 3 เวลา 08:00");
+    expect(order.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
+    expect(formatSig(order.fhirNext, "long", { locale: "th" })).toContain("1 เม็ด");
+  });
+
+  it("keeps a following quantity without adding an unstated frequency", () => {
+    const order = parseBatch("Take 1 tablet daily for 7 days, then 2 tablets");
+    expect(order.fhir.map(row => row.doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 2]);
+    expect(order.fhir[1].timing?.repeat?.frequency).toBeUndefined();
+    expect(formatSig(order.fhirNext, "long", { locale: "th" })).toContain("จากนั้นรับประทานครั้งละ 2 เม็ด");
+  });
+
+  it("separates active amount from IV vehicle and infusion time", () => {
+    const order = parseBatch("20 mg IV in 500 mL saline over 4 h");
+    const amount = order.fhir[0].doseAndRate?.[0];
+    expect(amount?.doseQuantity).toMatchObject({ value: 20, unit: "mg" });
+    expect(amount?.rateRatio?.numerator).toMatchObject({ value: 500, unit: "mL" });
+    expect(amount?.rateRatio?.denominator?.value).toBe(4);
+    expect(formatSig(order.fhirNext, "long", { locale: "en" })).toContain("intravenously");
+  });
+
+  it("keeps the weight denominator of a bolus", () => {
+    const order = parseBatch("5 mcg/kg per bolus IV");
+    expect(order.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 5, code: "ug/kg" });
+    expect(order.fhir[0].doseAndRate?.[0].rateQuantity).toBeUndefined();
+  });
+
+  it.each([["SBP < 100", "SBP < 100"], ["diarrhea", "ท้องเสีย"]])("holds for %s only", (guard, th) => {
+    const order = parseBatch("Take 1 tablet daily. Hold for " + guard);
+    for (const dosage of [order.fhir, order.fhirNext]) {
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("unless " + guard);
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toContain("เว้นแต่ " + th);
+    }
+  });
+
+  it("distinguishes a fasting restriction from symptom relief", () => {
+    const fasting = parseBatch("Take 1 tablet if fasting"), pain = parseBatch("Take 1 tablet if pain");
+    for (const dosage of [fasting.fhir, fasting.fhirNext]) {
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toBe("Take 1 tablet orally only if fasting.");
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/เฉพาะเมื่อ\s*อดอาหาร/u);
+    }
+    expect(formatSig(pain.fhirNext, "long", { locale: "en", realizationMode: "normalized" })).toContain("as needed for pain");
+  });
+
+  it("does not turn a prohibition into permission to use as needed", () => {
+    const order = parseBatch("Do not use as needed");
+    expect(order.fhir[0].asNeededBoolean).not.toBe(true);
+    expect(formatSig(order.fhirNext, "long", { locale: "en" })).toBe("Do not use as needed.");
+    expect(formatSig(order.fhirNext, "long", { locale: "th" })).toBe("ห้ามใช้เมื่อจำเป็น.");
   });
 });

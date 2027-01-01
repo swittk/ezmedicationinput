@@ -1,3 +1,4 @@
+import type { CanonicalSigClause } from "./types";
 import { getDoseUnitKind } from "./unit-lexicon";
 import { coordinationConnectorKind, BODY_SITE_ATTRIBUTIVE_LATERALITY, BODY_SITE_PARTITIVE_CONNECTORS, BODY_SITE_SINGULAR_SELECTORS, DOSE_NUMBER_WORDS, directivesStartingWith } from "./hpsg/lexical-classes";
 import { AdvicePolarity } from "./types";
@@ -143,9 +144,15 @@ export function registeredTargetCount(definition: BodySiteDefinition | undefined
 export function doseUnitUsesTargetScope(
   unit: string | undefined, allocation?: CanonicalDoseExpr["allocation"]
 ): boolean {
-  if (allocation === "total") return false;
+  if (allocation !== undefined) return allocation === "per-target";
   const kind = getDoseUnitKind(unit);
   return kind !== undefined && kind !== "metric" && kind !== "biologic_unit";
+}
+
+/** Mark totals that would otherwise read as a separate amount for every site. */
+export function needsTotalQualifier(clause: CanonicalSigClause): boolean {
+  return clause.dose?.allocation === "total" && doseUnitUsesTargetScope(clause.dose.unitIdentity ?? clause.dose.unit) &&
+    (getBodySiteAdministrationTargetCount(clause.site) ?? 1) > 1;
 }
 
 /** Resolve the existing discrete/metric policy only for a typed dose/site
