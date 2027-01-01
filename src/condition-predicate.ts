@@ -35,6 +35,8 @@ const TIMED_TAIL = /^(?:$|\s+(?:after|before|at|within|in|for|on|\d))/iu;
  * nominal its verb, before any Time; a stated verb stays as authored. */
 export function occurringFinding(body: string): string | undefined {
   const text = body.trim();
+  // "if no relief" already states the whole event.
+  if (/^(?:no|not)\s/iu.test(text)) return undefined;
   const nominal = /^(.+?)(?=$|\s+(?:on|upon|while|when|after|before|at|during|within|in|for|\d))/iu.exec(text)?.[1];
   const key = nominal?.toLowerCase();
   // A verbal noun ("vomiting", "itching") already reads as the event.

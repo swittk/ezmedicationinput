@@ -381,6 +381,9 @@ export function activityConceptAt(
  * Shared with opaque-source admission so a declared event does not lose its owner. */
 export function activityEventNominalAt(context: QuantityLexicalContext, start: number) {
   if (quantityTokenAvailable(context, start) && EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start]))) start++;
+  // "after a bowel movement": an indefinite article belongs to a registered event only.
+  else if (quantityTokenAvailable(context, start) && /^an?$/u.test(normalizeTokenLower(context.tokens[start])) &&
+      activityConceptAt(context, start + 1)) start++;
   let activity = activityConceptAt(context, start);
   let nounStart = start, hasEventPhase = false;
   // A complete registered activity keeps lexical precedence. Otherwise a

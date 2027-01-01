@@ -1292,7 +1292,15 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   });
 }
 
-function administrationWindowInstructionAt(
+/** "twice daily and after bathing" adds a dose; "twice daily after bathing" times both. */
+function administrationWindowInstructionAt(context: HpsgClauseContext, start: number) {
+  const sign = localAdministrationWindowAt(context, start);
+  const added = sign?.synsem.head.schedule?.activityTiming?.[0], joined = context.tokens[start - 1];
+  if (added && start > 1 && coordinationConnectorKind(normalizeTokenLower(joined)) === "conjunction") added.additional = true;
+  return sign;
+}
+
+function localAdministrationWindowAt(
   context: HpsgClauseContext,
   start: number
 ) {

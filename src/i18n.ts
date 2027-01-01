@@ -89,7 +89,7 @@ import { realizeCodedCondition,
   unstatedAdministrationGuard, unstatedRouteDisplay,
   type InstructionGraphPrimaryCondition
 } from "./instruction-graph";
-import { primaryDoseAmountOwner } from "./instruction-graph-ownership";
+import { activityTimingForDisplay, primaryDoseAmountOwner } from "./instruction-graph-ownership";
 import {
   AdviceArgumentRole,
   type AdviceFrame,
@@ -1709,7 +1709,7 @@ function formatActivityTimingThai(activities: NonNullable<CanonicalScheduleExpr[
   const result: string[] = [];
   for (const timing of activities) {
     const activity = localizedInstructionConceptText(timing.activity, wordingLocale);
-    const relation = timing.relation === "before" ? "ก่อน" : "หลัง";
+    const relation = (timing.additional ? "และ" : "") + (timing.relation === "before" ? "ก่อน" : "หลัง");
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
       result.push(thaiText`${relation}${activity} ${formatEventOffsetQuantityThai(timing.offsetMin, timing.offsetMax)}`);
       continue;
@@ -2563,7 +2563,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (events.length) {
     parts.push(events.join(" "));
   }
-  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingThai(schedule.activityTiming, requestedLocale));
+  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingThai(activityTimingForDisplay(clause, requestedLocale), requestedLocale));
   const eventWindow = describeEventWindowThai(schedule, words);
   if (eventWindow) parts.push(eventWindow);
   if (schedule.timeOfDay?.length) {
@@ -2807,7 +2807,7 @@ function formatLongThai(
   const timingParts = {
     frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
     clockWindow: describeClockWindow(schedule, THAI_CLAUSE_TIMING),
-    activities: schedule.activityTiming?.length ? formatActivityTimingThai(schedule.activityTiming, conditionLocale) : [],
+    activities: schedule.activityTiming?.length ? formatActivityTimingThai(activityTimingForDisplay(clause, conditionLocale), conditionLocale) : [],
     calendarEvents: calendarEventPart,
     dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
     count: countPart, administrationDuration: administrationDurationPart,

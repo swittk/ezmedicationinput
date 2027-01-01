@@ -784,6 +784,45 @@
       ]
     },
     {
+      "code": "wound_cleaning",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "wound_cleaning", "display": "wound cleaning", "i18n": {"th": "ทำความสะอาดแผล"}},
+      "role": "activity",
+      "display": "wound cleaning",
+      "i18n": {
+        "th": "ทำความสะอาดแผล"
+      },
+      "aliases": ["wound cleaning", "wound cleansing"],
+      "localeAliases": {
+        "th": ["การทำความสะอาดแผล", "ทำความสะอาดแผล"]
+      }
+    },
+    {
+      "code": "dressing_change",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "dressing_change", "display": "dressing change", "i18n": {"th": "การเปลี่ยนผ้าปิดแผล"}},
+      "role": "activity",
+      "display": "dressing change",
+      "i18n": {
+        "th": "การเปลี่ยนผ้าปิดแผล"
+      },
+      "aliases": ["dressing change", "dressing changes", "changing the dressing"],
+      "localeAliases": {
+        "th": ["การเปลี่ยนผ้าปิดแผล", "เปลี่ยนผ้าปิดแผล"]
+      }
+    },
+    {
+      "code": "bowel_movement",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "bowel_movement", "display": "bowel movement", "i18n": {"th": "ถ่ายอุจจาระ"}},
+      "role": "activity",
+      "display": "bowel movement",
+      "i18n": {
+        "th": "ถ่ายอุจจาระ"
+      },
+      "aliases": ["bowel movement", "bowel movements", "bowel motion"],
+      "localeAliases": {
+        "th": ["ถ่ายอุจจาระ", "การถ่ายอุจจาระ", "ขับถ่าย"]
+      }
+    },
+    {
       "code": "washing",
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "washing", "display": "washing", "i18n": {"th": "การล้าง"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C65077", "display": "Wash"}],

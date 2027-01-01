@@ -356,6 +356,7 @@
     "onto"
   ],
   "prnPredicateReasonNormalizations": {
+    "constipated": "constipation",
     "dizzy": "dizziness",
     "drowsy": "drowsiness",
     "feverish": "fever",

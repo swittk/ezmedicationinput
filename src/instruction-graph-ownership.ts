@@ -13,6 +13,7 @@ import {
 } from "./advice";
 import { EVENT_TIMING_TOKENS } from "./maps";
 import { resolveEventTimingExpression } from "./event-timing-expression";
+import { baseLanguageTag } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import {
   getInstructionActionLocaleAdapter,
@@ -590,6 +591,55 @@ function sameRegisteredActivity(arg: AdviceArgument, activity: { text: string; c
   return true;
 }
 
+type TimedActivity = NonNullable<NonNullable<CanonicalSigClause["schedule"]>["activityTiming"]>[number];
+
+/** One coded activity under one relation is one event, whatever names were
+ * supplied for it. An opaque or differently coded activity stays separate. */
+function activityNamesTimedEvent(arg: AdviceArgument, frame: AdviceFrame, timing: TimedActivity, sourceLocale?: string): boolean {
+  const coding = timing.activity.coding;
+  return arg.role === AdviceArgumentRole.Activity && Boolean(arg.coding?.code) && !arg.quantity &&
+    timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
+    timing.relation === (arg.relation ?? frame.relation) &&
+    coding?.code === arg.coding?.code && coding?.system === arg.coding?.system && coding?.version === arg.coding?.version &&
+    (timing.activity.text.trim() === arg.text.trim() ||
+      sourceLocale !== undefined &&
+        localizedInstructionConceptText(timing.activity, sourceLocale)?.trim() === arg.text.trim() ||
+      sameRegisteredActivity(arg, timing.activity));
+}
+
+/** The fuller of two names for one event, or nothing when the supplied name is
+ * already complete or simply different. Thai may nominalize only one of them. */
+function completedName(supplied: string, own: string): string | undefined {
+  const head = supplied.replace(/^การ/u, ""), at = own.indexOf(head);
+  return at < 0 || head.length === own.length ? undefined
+    : at ? own : supplied + own.slice(head.length);
+}
+
+/** Schedule activities with the name to show. The instruction's own words name
+ * its event in its language, and complete a supplied name that omits part of it. */
+export function activityTimingForDisplay(clause: CanonicalSigClause, locale: string): TimedActivity[] {
+  const graph = clause.instructionGraph, schedule = clause.schedule;
+  let timings = schedule?.activityTiming ?? [];
+  // "and" joins this event to other timing; alone it would join nothing.
+  if (timings[0]?.additional && !(schedule!.timingCode || schedule!.frequency !== undefined || schedule!.period !== undefined ||
+      schedule!.when?.length || schedule!.timeOfDay?.length || schedule!.dayOfWeek?.length))
+    timings = [{ ...timings[0], additional: undefined }, ...timings.slice(1)];
+  if (!graph?.actions.length) return timings;
+  return timings.map(timing => {
+    for (const frame of graph.actions) for (const arg of frame.args) {
+      if (!activityNamesTimedEvent(arg, frame, timing, graph.sourceLocale)) continue;
+      const supplied = localizedInstructionConceptText(timing.activity, locale);
+      const own = localizedInstructionConceptText(arg, locale);
+      if (!own || own === supplied) return timing;
+      const written = graph.sourceLocale !== undefined && baseLanguageTag(locale) === baseLanguageTag(graph.sourceLocale);
+      const name = written || !supplied ? own : completedName(supplied, own);
+      if (name === undefined) return timing;
+      return { ...timing, activity: { ...timing.activity, i18n: { ...timing.activity.i18n, [locale]: name } } };
+    }
+    return timing;
+  });
+}
+
 /** Apply the selected primary's live schedule/site in one display-only pass.
  * A source graph clock is independent unless the wire source established
  * structured clock ownership. Source arguments and other actions stay intact. */
@@ -618,22 +668,12 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   for (const arg of frame.args) {
     // Preserve the first explicitly governed daughter selected by defaultActionArguments.
     if (!frameRelationOwner && arg.relation && arg.relation === frame.relation) frameRelationOwner = arg;
-    // The current schedule can own the identical registered activity phrase.
-    // Require complete text, relation, coding and selected locale wording;
-    // an independent or opaque activity keeps its original graph realization.
-    if (arg.role === AdviceArgumentRole.Activity && arg.coding?.code && !arg.quantity &&
+    // The current schedule can own the same registered activity event; an
+    // independent or opaque activity keeps its original graph realization.
+    if (arg.role === AdviceArgumentRole.Activity &&
         !activityDurations.some(duration => durationIsActivityOffset(duration, arg.relation ?? frame.relation)) &&
         schedule?.activityTiming?.some(timing =>
-          timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
-          timing.relation === (arg.relation ?? frame.relation) &&
-          (timing.activity.text.trim() === arg.text.trim() ||
-            clause.instructionGraph?.sourceLocale !== undefined &&
-              localizedInstructionConceptText(timing.activity, clause.instructionGraph.sourceLocale)?.trim() === arg.text.trim() ||
-            sameRegisteredActivity(arg, timing.activity)) &&
-          timing.activity.coding?.code === arg.coding?.code &&
-          timing.activity.coding?.system === arg.coding?.system && timing.activity.coding?.version === arg.coding?.version &&
-          Object.keys({ ...arg.coding?.i18n, ...arg.i18n }).every(locale =>
-            localizedInstructionConceptText(arg, locale) === localizedInstructionConceptText(timing.activity, locale)))) {
+          activityNamesTimedEvent(arg, frame, timing, clause.instructionGraph?.sourceLocale))) {
       changed = true;
       if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;
       if (arg === frameRelationOwner) removedFrameRelationOwner = true;

@@ -30,7 +30,7 @@ import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, showMethodInDosePreview, methodDisplayWording, methodTextWording, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, defaultWeeklyDayChoice, sharesWeeklyPositions, alternativeClockTimes, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
-import { injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
+import { activityTimingForDisplay, injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
   [RouteCode["Oral route"]]: "PO",
@@ -599,23 +599,24 @@ function formatActivityTimingEnglish(activities: NonNullable<CanonicalScheduleEx
   for (const timing of activities) {
     const activity = localizedInstructionConceptText(timing.activity, locale);
     const relation = timing.relation;
+    const and = timing.additional ? "and " : "";
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
-      result.push(`${formatEventOffsetQuantityEnglish(timing.offsetMin, timing.offsetMax)} ${relation} ${activity}`);
+      result.push(`${and}${formatEventOffsetQuantityEnglish(timing.offsetMin, timing.offsetMax)} ${relation} ${activity}`);
       continue;
     }
     const value = timing.offsetMin ?? timing.offsetMax ?? timing.offset;
     if (value === undefined) {
-      result.push(`${relation} ${activity}`);
+      result.push(`${and}${relation} ${activity}`);
       continue;
     }
     if (value === 0 && timing.offset !== undefined) {
-      result.push(`immediately ${relation} ${activity}`);
+      result.push(`${and}immediately ${relation} ${activity}`);
       continue;
     }
     const quantity = formatEventOffsetQuantityEnglish(value);
     const qualifier = timing.offsetMin !== undefined ? "at least "
       : timing.offsetMax !== undefined ? "at most " : "";
-    result.push(`${qualifier}${quantity} ${relation} ${activity}`);
+    result.push(`${and}${qualifier}${quantity} ${relation} ${activity}`);
   }
   return result;
 }
@@ -1184,7 +1185,7 @@ function realizeTriggeredPrnReasonEnglish(
 /** A reason is a symptom ("for pain") or a stated event ("if symptoms worsen"). */
 function reasonLead(text: string): string {
   return /^(?!.*\b(?:that|which)\b).+\s(?:worsens?|persists?|recurs?|returns?|occurs?|continues?|develops?|gets? worse|(?:do|does) not improve)$/iu
-    .test(text) ? "if " : "for ";
+    .test(text) || /^(?:no|not|you) /iu.test(text) ? "if " : "for ";
 }
 
 export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, resolvedMethod?: SigLongContext["resolvedMethod"], locale = "en", administrationTimingNote?: string): string {
@@ -1300,7 +1301,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
     parts.push(eventSchedule.offset !== undefined || eventSchedule.offsetMin !== undefined || eventSchedule.offsetMax !== undefined
       ? collectWhenPhrases(eventSchedule).join(" ") : eventSchedule.when.join(" "));
   }
-  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingEnglish(schedule.activityTiming, locale));
+  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingEnglish(activityTimingForDisplay(clause, locale), locale));
   const eventWindow = describeEventWindowEnglish(schedule, words);
   if (eventWindow) parts.push(eventWindow);
   if (schedule.dayOfMonth?.length) {
@@ -1557,7 +1558,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const timingParts: LongAdministrationTimingParts = {
       frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
       clockWindow: schedule.clockWindow ? describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING) : undefined,
-      activities: schedule.activityTiming?.length ? formatActivityTimingEnglish(schedule.activityTiming, wordingLocale) : [],
+      activities: schedule.activityTiming?.length ? formatActivityTimingEnglish(activityTimingForDisplay(clause, wordingLocale), wordingLocale) : [],
       calendarEvents: calendarEventPart,
       dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
       count: countPart, administrationDuration: administrationDurationPart,

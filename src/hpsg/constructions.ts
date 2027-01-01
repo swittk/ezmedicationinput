@@ -9,7 +9,7 @@ import {
 } from "../medication-condition";
 import { lexInput } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
-import { persistenceQualifierText, resolveSymptomDefinition } from "../symptom-terminology";
+import { absentFindingDefinition, persistenceQualifierText, resolveSymptomDefinition } from "../symptom-terminology";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
@@ -1018,7 +1018,8 @@ function guardPredicateConstituent(
       }
     }
     const text = context.source.slice(from, to);
-    const prefixLength = conditionNegationPrefixLength(text, context.lexicon);
+    // "no relief in 2 hours" is one finding, not the denial of "relief in 2 hours".
+    const prefixLength = absentFindingDefinition(text) ? undefined : conditionNegationPrefixLength(text, context.lexicon);
     if (prefixLength !== undefined) {
       const negatorTokens = tokenRange(from, from + prefixLength);
       const complement = atom(from + prefixLength, to);

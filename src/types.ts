@@ -2084,6 +2084,8 @@ export interface CanonicalActivityTimingExpr {
     i18n?: Record<string, string>;
     coding?: FhirCoding;
   };
+  /** Joined by "and": a dose besides the rest of the schedule, not its time. */
+  additional?: true;
   /** Exact offset from the activity in minutes. */
   offset?: number;
   /** Minimum offset from the activity in minutes. */

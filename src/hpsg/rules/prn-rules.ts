@@ -10,6 +10,7 @@ import { conditionNegationPrefixLength, medicationConditionLexicalFeatures } fro
 import {
   normalizeSymptomKey,
   isUncodedSymptom,
+  absentFindingDefinition,
   resolveSymptomDefinition,
   matchPrnReasonSelection,
   buildCombinedPrnReasonCanonical
@@ -922,6 +923,19 @@ function startsNeedModifier(context: HpsgClauseContext, start: number): boolean 
   return !PRN_STANDALONE_REASON_LEADS.has(next) && AS_NEEDED_LEAD_PHRASES.has(lead + " " + next);
 }
 
+/** Tokens of a registered absent finding and the time it was awaited:
+ * "no relief in 2 hours", "ไม่ถ่ายอุจจาระ 2 วัน". */
+function absentFindingAt(context: HpsgClauseContext, start: number): Token[] | undefined {
+  let found: Token[] | undefined;
+  for (let length = 1; length <= 7; length++) {
+    const tokens = tokensAvailable(context, start, length);
+    if (!tokens) break;
+    const range = rangeFromTokens(tokens)!;
+    if (absentFindingDefinition(context.state.input.slice(range.start, range.end))) found = tokens;
+  }
+  return found;
+}
+
 function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<HpsgClauseContext> {
   const rule = lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -1007,7 +1021,7 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       // leave it unread rather than inventing an as-needed reason.
       if (leadLower === "for" && qualifiedTimeSpanAt(context, start + 1)) return [];
       if (!nextLower || next?.kind === LexKind.Number || next?.kind === LexKind.NumberRange ||
-          prnReasonBoundary(nextLower, context)) {
+          prnReasonBoundary(nextLower, context) && !absentFindingAt(context, start + 1)) {
         return [];
       }
       cursor = start + 1;
@@ -1073,6 +1087,13 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     }
 
     const reasonTokens: Token[] = [];
+    const absent = closedNeed ? undefined : absentFindingAt(context, cursor);
+    if (absent) {
+      tokens.push(...absent);
+      reasonTokens.push(...absent);
+      cursor += absent.length;
+      closedNeed = true;
+    }
     for (; !closedNeed && cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {

@@ -4374,8 +4374,7 @@ function localizeConditionRelationText(
   sourceLocale: string,
   targetLocale: string,
   selectedInlineBody?: string,
-  selectedInlineBodyCoversTiming = true,
-  preposed = false
+  selectedInlineBodyCoversTiming = true
 ): string | { authored: string } | undefined {
   // "งดน้ำ if glucose below 70": a condition can be written in another language than its direction.
   if (relation.text?.trim()) sourceLocale = medicationSourceLocale(relation.text, sourceLocale);
@@ -5118,7 +5117,11 @@ function instructionGraphCondition(
     target.polarity !== AdvicePolarity.Negate && allFindingsHaveWording(relation.condition, targetLocale) &&
     inferMedicationLocale(relation.text ?? "", "en") === "en" ? "en" : sourceLocale;
   let localized = localizeConditionRelationText(relation, wordingSource, targetLocale,
-    selectedInlineBody, selectedInlineBodyCoversTiming, preposed);
+    selectedInlineBody, selectedInlineBodyCoversTiming);
+  const persistence = relation.conditionTiming, adapter = getInstructionActionLocaleAdapter(targetLocale);
+  if (preposed && typeof localized === "string" && persistence?.relation === AdviceRelation.After && adapter.frontedPersistence)
+    localized = adapter.frontedPersistence(localized, localizeAdviceRelation(relation.kind, targetLocale) ?? "",
+      realizeConditionTiming(persistence, targetLocale) ?? "") ?? localized;
   let nominal: string | undefined;
   if (typeof localized === "string" && baseLanguageTag(targetLocale) === "en" && relation.condition &&
       !("operator" in relation.condition) && !relation.condition.measurement && !relation.condition.aspect) {

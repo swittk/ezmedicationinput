@@ -118,6 +118,9 @@ export interface InstructionActionLocaleAdapter {
   applyPositiveModality(text: string, frame: AdviceFrame, modalityText?: string): string;
   parseConditionPersistence(body: string): { body: string; persists: boolean };
   renderConditionBody(base: string, conditionForm: string | undefined, persists: boolean): string;
+  /** A leading condition on what still persists after an event, where the plain
+   * order would let the event be read with the action that follows. */
+  frontedPersistence?(text: string, lead: string, timing: string): string | undefined;
   /** False suppresses authored source already covered by the selected condition translation. */
   renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>,
     normalized?: string, preserveAuthoredWording?: boolean): string;
@@ -2882,6 +2885,11 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const body = conditionForm ?? base;
     return persists ? thaiText`ยัง${body}` : body;
   },
+  frontedPersistence(text, lead, timing) {
+    const head = lead + "ยัง";
+    return text.startsWith(head) && text.endsWith(timing) && text.length > head.length + timing.length
+      ? thaiText`${lead}${timing}แล้ว${text.slice(lead.length, -timing.length).trim()}` : undefined;
+  },
   renderConditionMeasurement(condition, normalized, preserveAuthoredWording = true) {
     return realizeMedicationMeasurement(condition, THAI_COURSE, preserveAuthoredWording, normalized);
   },
@@ -2931,7 +2939,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   conditionalContinuation(text, imperative, precedingText) {
     const continuation = thaiText`${imperative && !text.trim().startsWith("ให้") ? "ให้" : ""}${text}`;
     const tail = precedingText?.trim();
-    return tail && !/[\u0E00-\u0E7F]$/u.test(tail) ? " " + continuation
+    return tail && (!/[\u0E00-\u0E7F]$/u.test(tail) || /^\S*แล้วยัง/u.test(tail)) ? " " + continuation
       : joinThaiConstituents(tail ?? "", continuation).slice(tail?.length ?? 0);
   },
   postposedCondition(text, precedingText) {

@@ -156,6 +156,27 @@ export function isUncodedSymptom(surface: string): boolean {
   return UNCODED_SYMPTOM_KEYS.has(normalizeSymptomKey(surface));
 }
 
+type Wording = { en: string[]; th: string[] };
+const wordingMatching = (entries: readonly Wording[], text: string): Wording | undefined =>
+  entries.find(entry => [...entry.en, ...entry.th].some(name => normalizeSymptomKey(name) === text));
+const ELAPSED = new RegExp("^(.*?)\\s*(" + source.elapsedTimes.leads.map(lead => [...lead.en.map(word => "\\b" + word), ...lead.th].filter(Boolean).join("|"))
+  .join("|") + ")?\\s*(\\d+(?:\\.\\d+)?(?:\\s*-\\s*\\d+(?:\\.\\d+)?)?)\\s*([^\\d\\s]+)$", "iu");
+
+/** What has not happened ("no relief", "ไม่ถ่ายอุจจาระ"), with the time it was
+ * awaited. That time belongs to the finding, never to the medicine's schedule. */
+export function absentFindingDefinition(surface: string): SymptomDefinition | undefined {
+  const text = surface.trim(), whole = wordingMatching(source.absentFindings, normalizeSymptomKey(text));
+  if (whole) return { text: whole.en[0], i18n: { th: whole.th[0] } };
+  const elapsed = ELAPSED.exec(text), finding = elapsed && wordingMatching(source.absentFindings, normalizeSymptomKey(elapsed[1]));
+  if (!finding) return undefined;
+  const unit = wordingMatching(source.elapsedTimes.units, elapsed![4].toLowerCase());
+  const lead = wordingMatching(source.elapsedTimes.leads, (elapsed![2] ?? "").toLowerCase());
+  if (!unit || !lead) return undefined;
+  const count = elapsed![3];
+  return { text: `${finding.en[0]} ${lead.en[0]} ${count} ${unit.en[count === "1" ? 0 : 1]}`,
+    i18n: { th: `${finding.th[0]}${lead.th[0]} ${count} ${unit.th[0]}` } };
+}
+
 export function resolveSymptomDefinition(
   surface: string,
   ...customMaps: Array<Record<string, SymptomDefinition> | undefined>
@@ -165,7 +186,7 @@ export function resolveSymptomDefinition(
     if (custom) return custom;
   }
   const definition = readDefaultSymptomDefinition(surface);
-  return definition ? cloneDefinition(definition) : undefined;
+  return definition ? cloneDefinition(definition) : absentFindingDefinition(surface);
 }
 
 /** Internal immutable stock read view; public lookup APIs still return their copies. */
