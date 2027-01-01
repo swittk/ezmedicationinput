@@ -9949,7 +9949,8 @@ describe("a daily ceiling written without a unit", () => {
 });
 
 describe("alternate days", () => {
-  it.each(["1 tab alternate days", "1 tab on alternate days", "1 tab alternate day", "1 tab od on alternate days"])(
+  it.each(["1 tab alternate days", "1 tab on alternate days", "1 tab alternate day", "1 tab od on alternate days",
+    "1 tab daily every other day"])(
     "is every other day in %s", input => {
       const result = parsePublicSig(input);
       expect(result.fhir[0].timing?.repeat).toMatchObject({ period: 2, periodUnit: "d" });

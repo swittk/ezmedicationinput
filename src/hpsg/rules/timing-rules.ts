@@ -544,10 +544,12 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
   // "Once a day on alternate days": the daily frequency describes the dosing day.
   if (/^(?:od|qd|daily)$/u.test(normalizeTokenLower(lead))) {
     const on = normalizeTokenLower(quantity) === "on" ? 1 : 0;
-    if (!quantityTokenAvailable(context, start + on + 2) ||
-        normalizeTokenLower(context.tokens[start + on + 1]) !== "alternate" ||
-        mapIntervalUnit(normalizeTokenLower(context.tokens[start + on + 2])) !== FhirPeriodUnit.Day) return undefined;
-    return { end: start + on + 3, rule: "hpsg.lex.schedule.everyOtherInterval", score: 24,
+    const word = (offset: number) => quantityTokenAvailable(context, start + on + offset)
+      ? normalizeTokenLower(context.tokens[start + on + offset]) : "";
+    const length = word(1) === "alternate" ? 2 :
+      EVERY_INTERVAL_TOKENS.has(word(1)) && ALTERNATE_INTERVAL_QUANTITIES.has(word(2)) ? 3 : 0;
+    if (!length || mapIntervalUnit(word(length)) !== FhirPeriodUnit.Day) return undefined;
+    return { end: start + on + length + 1, rule: "hpsg.lex.schedule.everyOtherInterval", score: 24,
       schedule: { frequency: 1, period: 2, periodUnit: FhirPeriodUnit.Day } };
   }
   // "(on) alternate days" is every other day.
