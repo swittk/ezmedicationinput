@@ -184,6 +184,12 @@ function stopsOrWithholds(lemma: string): boolean {
   return action?.semanticClass === "stop" || !!action?.argumentParserConfig?.medicationConditionEffect;
 }
 
+/** "Hold warfarin 3 days before surgery" with no surgery argument still needs its authored words. */
+function argumentsReachSourceEnd(frame: AdviceFrame): boolean {
+  const ends = frame.args.map(argument => argument.span?.end ?? -1);
+  return !frame.sourceText || Math.max(...ends) < 0 || frame.span.end - Math.max(...ends) <= 1;
+}
+
 /** A physical hold lasts seconds or minutes, or names a registered object such as the breath or a bottle. */
 function withholdsNamedMedicine(frame: AdviceFrame): boolean {
   let medicine = false;
@@ -2750,7 +2756,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       const source = (argument.text ?? argument.normalized ?? "").trim();
       if (!source || !/[A-Za-z]/u.test(source) || inferMedicationLocale(source, "en") === "th") return false;
       // Thai directions name a medicine in its own script: "หยุดใช้ aspirin".
-      if (/^[A-Za-z][\w-]*$/u.test(source) && frame.args.length > 1 && stopsOrWithholds(frame.predicate.lemma)) return false;
+      if (/^[A-Za-z][\w-]*$/u.test(source) && frame.args.length > 1 && stopsOrWithholds(frame.predicate.lemma) &&
+          argumentsReachSourceEnd(frame)) return false;
       // A direct object can be retained by name without assuming it is medication.
       if (frame.predicate.semanticClass === "withhold-administration" && !argument.relation &&
           !argument.conceptId && frame.args.length === 1 && mealQualifiedObject(source)) return false;

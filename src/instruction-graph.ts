@@ -2165,9 +2165,10 @@ export function unstatedRouteDisplay(clause: CanonicalSigClause): string | undef
 
 /** The route wording to print. "Swish and spit" restates steps the label already gives. */
 export function statedRouteText(clause: CanonicalSigClause): string | undefined {
-  const text = clause.route?.text;
-  return text && /^swish and (?:spit|swallow), oromucosal$/iu.test(text) &&
-    clause.instructionGraph?.actions.some(action => action.predicate.lemma === "swish") ? undefined : text;
+  const text = clause.route?.text, second = /^swish and (spit|swallow), oromucosal$/iu.exec(text ?? "")?.[1].toLowerCase();
+  // Both steps must be stated: "Swish for 30 seconds" alone does not say to spit.
+  return second && ["swish", second].every(lemma => clause.instructionGraph?.actions.some(action =>
+    action.predicate.lemma === lemma)) ? undefined : text;
 }
 
 /** Select complete administration techniques from the already-composed clause

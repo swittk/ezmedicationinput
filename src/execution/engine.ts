@@ -11561,7 +11561,10 @@ function calculateTotalUnitsSingle(
         unevaluatedMaximumDose = true;
       } else {
         const actual = perTarget * getAdministrationTargetMultiplier(dosage, context);
-        if (actual > limit.value + 1e-9 || limitOperator === "<" &&
+        const doseOperator = getQuantityComparator(dose);
+        // "At most 2" still allows one tablet; the limit cannot be applied exactly.
+        if (actual > limit.value && (doseOperator === "<=" || doseOperator === "<")) unevaluatedMaximumDose = true;
+        else if (actual > limit.value + 1e-9 || limitOperator === "<" &&
             actual >= limit.value - 1e-9 && getQuantityComparator(dose) !== "<") {
           if (rateRequiresMoreThanMaximum(sourceDosage, options, strength, limit))
             throw new MedicationQuantityCalculationError("dose-exceeds-maximum",

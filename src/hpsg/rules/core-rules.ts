@@ -1,6 +1,6 @@
 import { hasCompoundDoseUnitHead, quantityTokenAvailable } from "../quantity-lexicon";
 import lexicalClasses from "../lexical-classes.json";
-import { additionalOccurrenceAt, timingLexicalRule, timeOfDayRule, isScheduleLead, cadenceNominalEnd, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
+import { additionalOccurrenceAt, countFrequencyNominalAt, timingLexicalRule, timeOfDayRule, isScheduleLead, cadenceNominalEnd, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -1157,7 +1157,10 @@ export function explicitDoseLexicalEnd(
   limit = tokens.length
 ): number | undefined {
   const implied = impliedSingleDoseAt(tokens, start, options, limit);
-  if (implied) return implied.end;
+  // "May take another tablet" is one instruction: no boundary separates the
+  // verb from its own noun. "Then another tablet" still starts a new dose.
+  if (implied) return start > 0 && resolveMedicationInstructionAction(normalizeTokenLower(tokens[start - 1]), options)
+    ? undefined : implied.end;
   const prefix = supplementalDosePrefixAt(tokens, start, limit);
   if (prefix) return explicitScalarDoseLexicalEnd(tokens, prefix.quantityStart, options, limit);
   if (quantityHasSupplementalPrefix(tokens, start)) return undefined;
@@ -1245,6 +1248,11 @@ export function perTargetCountDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
       !countToken || context.state.consumed.has(valueToken.index) || context.state.consumed.has(countToken.index) ||
       normalizeTokenLower(countToken) !== "times"
     ) return [];
+    // "Both nostrils only 2 times daily" counts administrations, not sprays per side.
+    // A per-side marker or a separate "วันละ ..." cadence leaves this count to the dose.
+    const cadence = context.tokens[start + 2]?.original, side = context.tokens[start - 1]?.original;
+    if (!side?.endsWith("ข้างละ") && !cadence?.startsWith("วันละ") &&
+        countFrequencyNominalAt(context, start)?.schedule?.period !== undefined) return [];
     const unit = countedSiteUnitBefore(context, start);
     if (!unit) return [];
     return [lexicalSign({

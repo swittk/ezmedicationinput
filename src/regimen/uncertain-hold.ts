@@ -237,7 +237,11 @@ export function boundedHold(member: CanonicalAdministration) {
       arg.quantity?.unit === "d" ? arg.quantity.value : undefined;
     if (!(arg.role === AdviceArgumentRole.Object && isNextDoseReference(arg.text)) &&
         !(days && days > 0 && Number.isInteger(days))) continue;
-    const condition = conditionPredicate(edge.condition);
+    const finding = conditionPredicate(edge.condition), timing = edge.conditionTiming;
+    // "Pain after exercise" is asked as written, not as any pain.
+    const stated = timing?.relation && finding?.kind === "state" && finding.expected
+      ? `${finding.text ?? finding.name} ${timing.relation} ${timing.text}` : undefined;
+    const condition: MedicationCondition | undefined = stated ? { kind: "state", name: stated, text: stated, expected: true } : finding;
     if (condition) return { guard: { kind: "not" as const, condition }, days };
   }
 }

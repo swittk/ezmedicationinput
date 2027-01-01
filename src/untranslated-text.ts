@@ -702,11 +702,11 @@ function untranslatedPrnReason(
   const i18n = requested !== undefined ? reason.i18n : getPrnReasonTextFallbackI18n(reason, locale) ?? reason.i18n;
   if (!reason.text?.trim() && !reason.coding?.display?.trim() &&
       !localizedValue(i18n, locale) && missingCompanionWording(raw?._text, locale)) return true;
-  if (!selected && !localizedValue(i18n, locale) && baseLanguageTag(locale) === "th" &&
-      !raw?._text && composedReasonWording(reason, locale)) return false;
+  const composed = !selected && !localizedValue(i18n, locale) && baseLanguageTag(locale) === "th" &&
+    !raw?._text && composedReasonWording(reason, locale);
   // A companion can replace a missing or generic scalar. When it does,
   // only the imported translations cover the selected qualification.
-  if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
+  if (!composed && untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
       _text: !reason.text || raw?.text === reason.text ? raw?._text : undefined }, locale, "prn", i18n, sourceLocale)) return true;
   const spatial = reason.spatialRelation;
   if (!spatial) return false;

@@ -4454,7 +4454,7 @@ function buildActionFrame(
       if (!visit?.span) continue;
       const lead = offset + parts[index].sourceStart;
       for (let at = args.length - 1; at >= 0; at--)
-        if (args[at].span && args[at].span!.end > lead || visit.text.indexOf(args[at].text) >= 0) args.splice(at, 1);
+        if (args[at].span && args[at].span!.end > lead && args[at].span!.start < visit.span.end || visit.text.indexOf(args[at].text) >= 0) args.splice(at, 1);
       args.push(visit);
       break;
     }
@@ -4470,7 +4470,7 @@ function buildActionFrame(
     const occasion = definition.semanticClass === "follow-up" && governor !== AdviceRelation.For ||
       governor === AdviceRelation.In && (definition.semanticClass === "medical_advice" || definition.semanticClass === "communicate");
     if (start !== undefined && end !== undefined && (governor === AdviceRelation.After || occasion) &&
-        (end >= semanticEnd || elapsedArgumentEndsAt(parts, end, options))) {
+        (occasion && governor === AdviceRelation.In || end >= semanticEnd || elapsedArgumentEndsAt(parts, end, options))) {
       args[waitIndex] = { ...wait, relation: governor === AdviceRelation.After ? governor : AdviceRelation.In };
       // "อีก 2 สัปดาห์" is "in another 2 weeks"; its modifier is not an object.
       if (occasion && SUPPLEMENTAL_DOSE_MODIFIERS.has(key(parts[start - 1]))) {

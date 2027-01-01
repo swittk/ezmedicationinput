@@ -697,6 +697,9 @@ export const CONSTRUCTIONS: readonly Construction[] = [
         schedule.duration === undefined && schedule.count === undefined && schedule.countMax === undefined &&
         schedule.boundsEnd === undefined;
     }),
+    // "Wait 5-10 minutes" names no single delay, so the second dose has no exact time.
+    constraint('left.no-unresolved-wait', f => terminalAdministrationDelay(f.left.clause) !== undefined ||
+      localTerminalPostAdministrationAction(f.left.clause)?.predicate.semanticClass !== "wait"),
     constraint('right.untimed-target-dose', f => f.right.hasDose && f.right.hasTargets &&
       !f.right.hasSchedule && !f.right.prn && !f.rightAfterFirstAdministration),
     constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets)),

@@ -30,13 +30,21 @@ function executionCourse(input: CanonicalScheduleInput): CanonicalCourse {
  * Supply, due visits and detailed visits all use the same admission rule. */
 function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInput, options: T) {
   const evaluate = options.evaluateCondition;
-  if (!evaluate) return { input, options };
   const course = executionCourse(input);
   const tests = new Map<NonNullable<CanonicalAdministration["predicate"]>, (at: string) => boolean>();
   const origins = new Map<CanonicalAdministration, CanonicalAdministration>();
   const stages = course.stages.map(stage => {
     const holds = stage.administrations.map(boundedHold).filter(h => h !== undefined);
     if (!holds.length) return stage;
+    // Without answers every visit stays a candidate; the guard only marks it as conditional.
+    if (!evaluate) return { ...stage, administrations: stage.administrations.map(member => {
+      const hold = boundedHold(member);
+      if (!hold) return member;
+      const copy = { ...member, predicate: member.predicate
+        ? { kind: "all" as const, conditions: [member.predicate, hold.guard] } : hold.guard };
+      origins.set(copy, member);
+      return copy;
+    }) };
     const order = new Date(options.orderedAt ?? options.from);
     const zone = options.timeZone ?? options.config?.timeZone ?? "UTC";
     const next = holds.some(h => !h.days) ? executeDetailed({ ...course, stages: [stage] },
@@ -58,6 +66,7 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
       return copy;
     }) };
   });
+  if (!evaluate) return origins.size ? { input: { ...course, stages }, origins, options } : { input, options };
   if (!tests.size) return { input, options };
   return { input: { ...course, stages }, origins, options: { ...options,
     evaluateCondition: (condition, at) => tests.get(condition)?.(at) ?? evaluate(condition, at) } as T };

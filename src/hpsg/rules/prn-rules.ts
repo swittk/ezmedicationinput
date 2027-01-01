@@ -205,7 +205,9 @@ function normalizeLocatedReasonHead(text: string): string | undefined {
 function isLocatedReasonHead(context: HpsgClauseContext, text: string): boolean {
   const canonical = normalizeLocatedReasonHead(text);
   // "มีอาการ" opens a fuller complaint ("มีอาการปวด..."); alone it locates nothing.
-  return Boolean(canonical && !isUncodedSymptom(canonical) && (
+  // A finding the caller coded keeps its place; an uncoded stock head does not.
+  return Boolean(canonical && (!isUncodedSymptom(canonical) || resolveSymptomDefinition(
+    canonical, context.options?.prnReasonMap, context.options?.symptomMap)?.coding?.code) && (
     resolveSymptomDefinition(
       canonical,
       context.options?.prnReasonMap,
