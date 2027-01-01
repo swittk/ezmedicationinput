@@ -2049,15 +2049,18 @@ function buildParseResult(
   const useOriginalText = retainsSourceText && !wordsAnotherLanguage;
   const wordedMember = retainsSourceText && !useOriginalText
     ? administrationFromClause(clause, undefined, sequence, state.relativePhaseStart) : undefined;
+  // The caller's whole-clause formatter is applied once, to the finished default below.
+  const memberOptions = wordedMember && options?.i18n
+    ? { ...options, i18n: { ...options.i18n, formatShort: undefined, formatLong: undefined } } : options;
   let shortText = useOriginalText
     ? clause.rawText
     : wordedMember
-      ? formatNativeAdministration(wordedMember, "short", options)
+      ? formatNativeAdministration(wordedMember, "short", memberOptions)
       : formatNativeCanonicalClause(clause, "short", localization, options);
   let longText = useOriginalText
     ? clause.rawText
     : wordedMember
-      ? formatNativeAdministration(wordedMember, "long", options)
+      ? formatNativeAdministration(wordedMember, "long", memberOptions)
       : formatNativeCanonicalClause(clause, "long", localization, options);
   // Source replay can already display a local guard. A regenerated short
   // preview must realize the resolved condition even when its source span remains.

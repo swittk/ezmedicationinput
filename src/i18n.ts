@@ -2427,12 +2427,12 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
     reasonTranslation !== selectedDefinition?.i18n?.th?.trim() &&
     reasonTranslation !== selectedDefinition?.conditionI18n?.th?.trim()
     ? reasonTranslation : undefined;
-  let text = sourceIsThai ? independentTranslation ?? sourceText : translated ?? sourceText;
   const findingSite = system === SNOMED_SYSTEM
     ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
   const predicate = !sourceIsThai && !translated ? composedReasonWording(reason, locale) : undefined;
-  if (predicate) return predicate;
-  const wording = resolveLocatedPrnWording(reason, text);
+  let text = predicate ?? (sourceIsThai ? independentTranslation ?? sourceText : translated ?? sourceText);
+  // A composed predicate is complete wording, but a separate location still follows it.
+  const wording = predicate ? undefined : resolveLocatedPrnWording(reason, text);
   let composedWording = false;
   if (wording?.symptom && !sourceIsThai && !translated) {
     const head = wording.symptom.conditionI18n?.th ?? wording.symptom.i18n?.th;
@@ -2447,7 +2447,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
   if (wording?.coversSpatialRelation) return text;
   const authoredQualifier = sourceText && !resolveSymptomDefinition(sourceText) &&
     !wording?.symptom;
-  if (coding?.code && system !== undefined && !composedWording) {
+  if (coding?.code && system !== undefined && !composedWording && !predicate) {
     const definition = selectedDefinition ?? findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(system, coding.code);
     if (sourceIsThai) {
       const normalizeSurface = (value: string | undefined) =>

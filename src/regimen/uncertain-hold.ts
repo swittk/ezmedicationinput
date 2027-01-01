@@ -294,7 +294,11 @@ function applyHolds(course: CanonicalCourse, choose: (hold: UncertainHold) => re
       }
       if (next && next !== members) { members = next; changed = true; }
     }
-    return members === stage.administrations ? stage : { ...stage, administrations: members };
+    if (members === stage.administrations) return stage;
+    // Dividing one row moves the rows after it; each keeps its supplied position.
+    for (const member of members) if (!origins.has(member))
+      origins.set(member, { administration: member, administrationIndex: stage.administrations.indexOf(member) });
+    return { ...stage, administrations: members };
   });
   return changed ? { course: { ...course, stages }, origins, guards } : undefined;
 }
@@ -308,7 +312,9 @@ export function holdEvaluator(
     if (!guard) return evaluate(condition, at);
     if (guard.base && allowed(guard.base, at) !== true) return false;
     if (guard.days.length && !arrayIncludes(guard.days, getLocalWeekday(new Date(at), timeZone))) return true;
-    return evaluate(guard.condition, at) !== true;
+    // An unknown answer stays unknown: it does not confirm the dose.
+    const held = evaluate(guard.condition, at);
+    return held === undefined ? undefined : !held;
   };
 }
 
