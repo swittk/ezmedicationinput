@@ -700,7 +700,9 @@ export function fillerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const nextLower = next && normalizeTokenLower(next);
     const closingRestrictor = lower === "only" && start > 0 && (!nextLower || start + 1 >= context.limit ||
       isPunctuation(nextLower) || Boolean(durationNominalAt(context.tokens, start + 1, context.limit)));
-    if (!MEDICATION_OBJECT_FILLERS.has(lower) && !externalProductModifier && !closingRestrictor) {
+    // "your medication" names no more than "the medication".
+    const possessed = lower === "your" && nextLower !== undefined && MEDICATION_OBJECT_FILLERS.has(nextLower);
+    if (!MEDICATION_OBJECT_FILLERS.has(lower) && !externalProductModifier && !closingRestrictor && !possessed) {
       return [];
     }
     return [

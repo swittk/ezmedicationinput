@@ -30,7 +30,7 @@ import {
 } from "./rules/timing-rules";
 import { prnLexicalRule, symptomAdjustmentLexicalRule, symptomOnsetPrnRule } from "./rules/prn-rules";
 import {
-  instructionLexicalRule, negatedTimingRule, unrelatedSentenceTokens,
+  instructionLexicalRule, mealDrinkRule, negatedTimingRule, unrelatedSentenceTokens,
   proceduralActionLexicalRule,
   standaloneProhibitionCadence,
   workflowLexicalRule
@@ -214,6 +214,7 @@ const LEXICAL_RULES = [
   PROCEDURAL_RULE,
   workflowLexicalRule(),
   negatedTimingRule(),
+  mealDrinkRule(),
   instructionLexicalRule(),
   siteLexicalRule(),
   bareSiteLexicalRule(),

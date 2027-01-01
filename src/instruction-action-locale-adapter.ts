@@ -2721,6 +2721,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       if (!source || !/[A-Za-z]/u.test(source) || inferMedicationLocale(source, "en") === "th") return false;
       // Thai directions name a medicine in its own script: "หยุดใช้ aspirin".
       if (/^[A-Za-z][\w-]*$/u.test(source) && frame.args.length > 1 && stopsOrWithholds(frame.predicate.lemma)) return false;
+      // So does the order that gives it: "รับประทาน metformin วันละครั้ง".
+      if (frame.predicate.semanticClass === "administration" && !argument.relation &&
+          /^(?!(?:it|them|this|that|one|as)\b)[A-Za-z][\w-]*(?:\s[\w-]+){0,3}$/iu.test(source)) return false;
       return translateArgument(argument, locale) === (argument.normalized ?? argument.text);
     });
   },

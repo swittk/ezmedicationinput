@@ -597,7 +597,9 @@ type TimedActivity = NonNullable<NonNullable<CanonicalSigClause["schedule"]>["ac
  * supplied for it. An opaque or differently coded activity stays separate. */
 function activityNamesTimedEvent(arg: AdviceArgument, frame: AdviceFrame, timing: TimedActivity, sourceLocale?: string): boolean {
   const coding = timing.activity.coding;
-  return arg.role === AdviceArgumentRole.Activity && Boolean(arg.coding?.code) && !arg.quantity &&
+  // Without a code only the very same words name the same event.
+  if (!arg.coding?.code && !coding?.code && arg.text.trim().toLowerCase() !== timing.activity.text.trim().toLowerCase()) return false;
+  return arg.role === AdviceArgumentRole.Activity && !arg.quantity &&
     timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
     timing.relation === (arg.relation ?? frame.relation) &&
     coding?.code === arg.coding?.code && coding?.system === arg.coding?.system && coding?.version === arg.coding?.version &&

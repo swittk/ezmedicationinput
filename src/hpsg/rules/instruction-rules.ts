@@ -1381,6 +1381,42 @@ function timedCounselObject(context: HpsgClauseContext, frame: AdviceFrame, obje
   return span?.start === token.sourceStart && span.end === token.sourceEnd && span.end <= time.span.start;
 }
 
+/** "with food and water": the meal times the dose, and the drink joined to it
+ * shares its "with" as the ordinary accompaniment advice. */
+export function mealDrinkRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.lex.instruction.mealDrink", (context, start) => {
+    const joined = context.tokens[start], meal = context.tokens[start - 1];
+    if (start < 2 || coordinationConnectorKind(normalizeTokenLower(joined)) !== "conjunction" ||
+        EVENT_TIMING_TOKENS[normalizeTokenLower(meal)] === undefined) return [];
+    const governor = [context.tokens[start - 2], context.tokens[start - 3]].find(token => token &&
+      resolveAdviceRelationSurface(normalizeTokenLower(token)) === AdviceRelation.With);
+    if (!governor) return [];
+    for (let length = Math.min(6, context.limit - start - 1); length > 0; length--) {
+      const noun = tokensAvailable(context, start + 1, length);
+      if (!noun) continue;
+      const range = rangeFromTokens(noun)!, source = context.state.input.slice(range.start, range.end);
+      const lead = governor.original + (/^[a-z]/iu.test(source) ? " " : "");
+      const [advice, ...others] = parseInstructionCandidates(lead + source, range);
+      const frame = advice?.frames?.length === 1 ? advice.frames[0] : undefined, drink = frame?.args[0];
+      if (others.length || !frame || frame.args.length !== 1 || drink?.role !== AdviceArgumentRole.Substance || !drink.conceptId ||
+          noun.some((token, index) => EVENT_TIMING_TOKENS[normalizeTokenLower(token)] !== undefined ||
+            resolveMedicationInstructionAction(normalizeTokenLower(token)) !== undefined ||
+            index === length - 1 && !resolveMedicationInstructionConcept(normalizeTokenLower(token)))) continue;
+      return [lexicalSign({
+        type: "instruction-sign", rule: "hpsg.lex.instruction.mealDrink", lexicalCategory: "instruction",
+        tokens: [joined, ...noun],
+        synsem: {
+          head: {},
+          valence: { instructions: [{ ...advice, frames: [{ ...frame, args: [{ ...drink, span: undefined }], span: range, sourceText: source }] }] },
+          cont: { clauseKind: "administration" }
+        },
+        score: 24 + noun.length * 2
+      })];
+    }
+    return [];
+  });
+}
+
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.instruction", (context, start) => {
     const first = context.tokens[start];
@@ -1787,6 +1823,15 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!bodyTokens.length) {
       return [];
     }
+    // "Use insulin glargine at bedtime" gives a dose its time; the words between
+    // are what is used, not advice beside a second administration.
+    if (!consumed.length && bodyTokens.length > 1 && isScheduleLead(context, cursor) &&
+        isMedicationAdministrationMethod(firstBodyLower, context.options) && context.tokens[start - 1] === undefined &&
+        bodyTokens.every(token => token.kind === LexKind.Word) &&
+        getProceduralFrames(context).some(frame => frame.span.start === bodyTokens[0].sourceStart && !frame.modality &&
+          frame.polarity !== AdvicePolarity.Negate && !frameActionDefinition(frame, context.options)?.procedural &&
+          frame.args[0]?.role === AdviceArgumentRole.Object && !frame.args[0].conceptId && !frame.args[0].coding?.code))
+      return [];
     const range = rangeFromTokens(bodyTokens);
     const text = range
       ? context.state.input.slice(range.start, range.end).replace(/\s+/g, " ").trim()
