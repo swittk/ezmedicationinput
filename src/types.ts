@@ -1700,6 +1700,10 @@ export interface MedicationInstructionActionInput
 export interface MedicationInstructionConceptDefinition {
   /** An instruction-owned Object retains its own temporal complements. */
   localInstructionObject?: true;
+  /** A time phrase complete without a preposition: "initially", "as a loading dose". */
+  adverbial?: true;
+  /** Also a clinical finding: an event only where a time relation governs it. */
+  finding?: true;
   code: string;
   role: AdviceArgumentRole;
   /** The registered activity can itself close an instruction predicate. */
@@ -2086,6 +2090,8 @@ export interface CanonicalActivityTimingExpr {
   };
   /** Joined by "and": a dose besides the rest of the schedule, not its time. */
   additional?: true;
+  /** "after each bowel movement": a dose for every occurrence of the activity. */
+  everyOccurrence?: true;
   /** Exact offset from the activity in minutes. */
   offset?: number;
   /** Minimum offset from the activity in minutes. */

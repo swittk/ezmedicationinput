@@ -597,6 +597,10 @@ type TimedActivity = NonNullable<NonNullable<CanonicalSigClause["schedule"]>["ac
  * supplied for it. An opaque or differently coded activity stays separate. */
 function activityNamesTimedEvent(arg: AdviceArgument, frame: AdviceFrame, timing: TimedActivity, sourceLocale?: string): boolean {
   const coding = timing.activity.coding;
+  if (timing.everyOccurrence) {
+    const event = arg.text.trim().replace(/^(?:each|every)\s+|ทุกครั้ง$/giu, "");
+    arg = { ...arg, text: event, i18n: undefined };
+  }
   // Without a code only the very same words name the same event.
   if (!arg.coding?.code && !coding?.code && arg.text.trim().toLowerCase() !== timing.activity.text.trim().toLowerCase()) return false;
   return arg.role === AdviceArgumentRole.Activity && !arg.quantity &&
@@ -628,6 +632,7 @@ export function activityTimingForDisplay(clause: CanonicalSigClause, locale: str
     timings = [{ ...timings[0], additional: undefined }, ...timings.slice(1)];
   if (!graph?.actions.length) return timings;
   return timings.map(timing => {
+    if (timing.everyOccurrence) return timing;
     for (const frame of graph.actions) for (const arg of frame.args) {
       if (!activityNamesTimedEvent(arg, frame, timing, graph.sourceLocale)) continue;
       const supplied = localizedInstructionConceptText(timing.activity, locale);

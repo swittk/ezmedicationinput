@@ -10,7 +10,8 @@ import { EVENT_TIMING_TOKENS } from "../../maps";
 import { parseAdditionalInstructions, resolveRegisteredAdditionalInstruction, realizeAdviceFramesText, composedCodedAdviceActions, resolveCompoundAdviceNominalAt } from "../../advice";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
-import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { prnAt } from "./prn-rules";
+import { startingDosePhraseAt, medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import {
   getAdviceRelationRealizations,
   resolveActionRelationSurface,
@@ -47,7 +48,7 @@ import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   coordinationConnectorKind,
-  ACTION_SEQUENCE_MARKERS,
+  ACTION_SEQUENCE_MARKERS, AS_NEEDED_LEAD_PHRASES,
   ACTION_DISCOURSE_CONNECTORS,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
   INFUSION_DURATION_LEADS,
@@ -781,6 +782,36 @@ export function negatedTimingRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
+/** "2 capsules initially, then …" says which dose this is. It is neither a
+ * reason to take the medicine nor a place to put it. */
+export function startingDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.lex.instruction.startingDose", (context, start) => {
+    const word = (index: number) => index < context.limit ? context.tokens[index]?.original.toLowerCase() : undefined;
+    const closes = (index: number) => word(index) === undefined || /^[,;.]$/u.test(word(index)!) ||
+      ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[index]));
+    const from = context.tokens[start].sourceStart;
+    const phrase = startingDosePhraseAt(context.state.input, from);
+    if (!phrase) return [];
+    let end = start + 1;
+    while (end < context.limit && context.tokens[end - 1].sourceEnd < phrase.end) end++;
+    if (context.tokens[end - 1].sourceEnd !== phrase.end) return [];
+    const fronted = start === 0 && word(end) !== undefined;
+    if (!fronted && !closes(end)) return [];
+    const tokens = tokensAvailable(context, start, end + (fronted && word(end) === "," ? 1 : 0) - start);
+    if (!tokens) return [];
+    const range = rangeFromTokens(context.tokens.slice(start, end))!;
+    const coding = medicationInstructionConceptCodings(phrase.concept)[0];
+    return [lexicalSign({
+      type: "instruction-sign", rule: "hpsg.lex.instruction.startingDose", lexicalCategory: "instruction", tokens,
+      synsem: { head: {}, valence: { instructions: [{ text: phrase.concept.display, i18n: { ...phrase.concept.i18n }, coding,
+        evidence: [{ rule: "hpsg.lex.instruction.startingDose", lexicalCategory: "instruction",
+          spans: [{ ...range, text: context.state.input.slice(range.start, range.end) }] }] }] },
+        cont: { clauseKind: "administration" } },
+      score: 40 + tokens.length
+    })];
+  });
+}
+
 /** A caution or storage sentence starting here, whose occasion ("when driving",
  * "with alcohol", "at night") belongs to the warning and not to the medicine. */
 function cautionSentenceAt(context: HpsgClauseContext, start: number): { end: number; body?: number } | undefined {
@@ -1331,7 +1362,7 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   if (actionEventRelationAt(context, start)) return undefined;
   const nominal = activityEventNominalAt(context, start + 1);
   if (!nominal) return undefined;
-  const { start: activityStart, activity, hasEventPhase, end: activityEnd } = nominal;
+  const { start: activityStart, activity, hasEventPhase, end: activityEnd, everyOccurrence } = nominal;
   const tokens = tokensAvailable(context, start, activityEnd - start);
   if (!tokens) return undefined;
   const eventText = context.state.input.slice(
@@ -1358,7 +1389,7 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
   let precedingAction: AdviceFrame | undefined;
   for (const frame of frames) {
     const definition = frameActionDefinition(frame, context.options);
-    if (!definition || definition.procedural && !definition.primaryAdministrationHead) continue;
+    if (!definition || definition.procedural && !definition.primaryAdministrationHead && !definition.definesDose) continue;
     const gap = frame.span.end <= range.start ? context.state.input.slice(frame.span.end, range.start)
       : frame.span.start >= range.end ? context.state.input.slice(range.end, frame.span.start) : "";
     if (/[.!?;]/u.test(gap)) continue;
@@ -1395,7 +1426,8 @@ function registeredActivityTimingAt(context: HpsgClauseContext, start: number) {
     synsem: {
       head: { schedule: { sourceRanges: [range], activityTiming: [{
         relation,
-        activity: temporalActivity
+        activity: temporalActivity,
+        ...(everyOccurrence ? { everyOccurrence: true as const } : {})
       }] } },
       valence: {},
       cont: { clauseKind: "administration" }
@@ -1586,6 +1618,10 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const firstBodyToken = context.tokens[cursor];
     const firstBodyLower = firstBodyToken ? normalizeTokenLower(firstBodyToken) : "";
+    // "As needed for pain, fever" is when to take it, never separate advice.
+    if (cursor + 1 < context.limit &&
+        AS_NEEDED_LEAD_PHRASES.has(`${firstBodyLower} ${normalizeTokenLower(context.tokens[cursor + 1])}`) &&
+        prnAt(context, cursor).some(sign => (sign.synsem.valence.prn?.reasons?.length ?? 0) > 1)) return [];
     const bodyRelation = resolveActionRelationSurface(firstBodyLower);
     const directPurpose = bodyRelation === AdviceRelation.For && hasPrecedingMedicationAmount(context, cursor) &&
       !ROUTE_COMPLEMENT_RULE.match(context, cursor).length ? timedPurposeEnd(context, cursor) : undefined;

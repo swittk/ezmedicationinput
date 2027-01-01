@@ -384,6 +384,13 @@ export function activityEventNominalAt(context: QuantityLexicalContext, start: n
   // "after a bowel movement": an indefinite article belongs to a registered event only.
   else if (quantityTokenAvailable(context, start) && /^an?$/u.test(normalizeTokenLower(context.tokens[start])) &&
       activityConceptAt(context, start + 1)) start++;
+  // "after each bowel movement" names every occurrence of a registered event.
+  // "Each subsequent" one is every one still to come.
+  const determined = quantityTokenAvailable(context, start) && /^(?:each|every)$/u.test(normalizeTokenLower(context.tokens[start]))
+    ? start + (quantityTokenAvailable(context, start + 1) &&
+      /^(?:subsequent|additional|further)$/u.test(context.tokens[start + 1].original.toLowerCase()) ? 2 : 1) : start;
+  const distributed = determined > start && activityConceptAt(context, determined) !== undefined;
+  if (distributed) start = determined;
   let activity = activityConceptAt(context, start);
   let nounStart = start, hasEventPhase = false;
   // A complete registered activity keeps lexical precedence. Otherwise a
@@ -412,7 +419,11 @@ export function activityEventNominalAt(context: QuantityLexicalContext, start: n
   }
   // A prefixed phase names a timing anchor. A following verb instead
   // closes a clause whose complete wording belongs to the instruction.
-  return { start, activity, hasEventPhase, phaseNominal: nounStart > start && end === nounEnd, end };
+  const repeated = activity && !hasEventPhase && quantityTokenAvailable(context, end) &&
+    context.tokens[end].original === "ทุกครั้ง";
+  if (repeated) end++;
+  return { start, activity, hasEventPhase, phaseNominal: nounStart > start && end === nounEnd, end,
+    everyOccurrence: distributed || repeated };
 }
 
 

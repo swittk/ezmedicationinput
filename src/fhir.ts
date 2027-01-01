@@ -1135,6 +1135,7 @@ function buildActivityTimingExtension(
       }
     },
     item.additional ? { url: "additional", valueBoolean: true } : undefined,
+    item.everyOccurrence ? { url: "everyOccurrence", valueBoolean: true } : undefined,
     activityTimingOffsetChild("offset", item.offset),
     activityTimingOffsetChild("offsetMin", item.offsetMin),
     activityTimingOffsetChild("offsetMax", item.offsetMax)
@@ -1307,6 +1308,7 @@ export function parseActivityTimingExtensions(repeat: FhirR6TimingRepeat | undef
         coding: coding ? { ...coding } as FhirCoding : undefined
       },
       ...(child("additional")?.valueBoolean ? { additional: true as const } : {}),
+      ...(child("everyOccurrence")?.valueBoolean ? { everyOccurrence: true as const } : {}),
       offset: activityTimingQuantityMinutes(child("offset")),
       offsetMin: activityTimingQuantityMinutes(child("offsetMin")),
       offsetMax: activityTimingQuantityMinutes(child("offsetMax"))

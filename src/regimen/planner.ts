@@ -46,7 +46,7 @@ import { frameActionDefinition, isMedicationAdministrationAdvice, instructionGra
 import { primaryDoseAmountOwner, amountSharesMeasuredAccompaniment } from '../instruction-graph-ownership';
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, isMedicationWithholdingHeadCandidate,
   isRepeatedAdministrationAction, resolveMedicationInstructionActionForMethod, actionPhraseSpan } from '../instruction-action-terminology';
-import { isFirstAdministrationReference } from '../instruction-concept-terminology';
+import { isFirstAdministrationReference, startingDosePhraseAt } from '../instruction-concept-terminology';
 import { relationHasGrammarFeature, resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
 import { grammaticalProposals, hasFrontedPrnDose, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset, hasContinuingRelativePhase } from './grammar';
@@ -1266,6 +1266,12 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       }
     }
   }
+  // "Initially, take 2 tablets": the comma ends an adverb, not a direction.
+  const opening = tokens[0] && startingDosePhraseAt(input, tokens[0].sourceStart);
+  const comma = opening && tokens.find(token => token.sourceStart >= opening.end);
+  if (comma?.original === ",") claims.push({ id: `starting-dose:${tokens[0].sourceStart}:${comma.sourceEnd}`,
+    kind: 'fronted-conditional-clause', start: tokens[0].sourceStart, end: comma.sourceEnd,
+    producer: 'lexical.starting-dose', resolved: true, policy: 'no-external-split' });
   claims.sort((a, b) => a.start - b.start || b.end - a.end || a.id.localeCompare(b.id));
   const owners = new OwnershipIndex(experiment.ownership === false ? [] : claims);
   // A fronted Time belongs to the following predicate. Only offer a

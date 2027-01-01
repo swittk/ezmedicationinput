@@ -2665,7 +2665,8 @@ export function semanticActivityWindowAt(
     // The whole event phase owns its source beyond a shorter stock activity.
     if (!nominal?.hasEventPhase || nominal.end <= start + definition.parts.length) {
       const tokens = context.tokens.slice(start, start + definition.parts.length);
-      return { definition, tokens, relation: definition.relation, activity: undefined };
+      return { definition, tokens, relation: definition.relation, activity: undefined,
+        everyOccurrence: false };
     }
   }
   if (!includeRegisteredActivity || !quantityTokenAvailable(context, start)) return undefined;
@@ -2674,7 +2675,7 @@ export function semanticActivityWindowAt(
   nominal ??= activityEventNominalAt(context, start + 1);
   if (!nominal?.activity && !nominal?.phaseNominal) return undefined;
   const tokens = tokensAvailable(context, start, nominal.end - start);
-  return tokens ? { definition: undefined, tokens, relation,
+  return tokens ? { definition: undefined, tokens, relation, everyOccurrence: nominal.everyOccurrence,
     activity: nominal.hasEventPhase ? undefined : nominal.activity,
     phaseStart: nominal.phaseNominal ? nominal.start : undefined } : undefined;
 }
@@ -2749,6 +2750,7 @@ function measuredActivityOffsetSign(
   const activityTiming = {
     relation: window.relation,
     activity: { text: activity.display, i18n: activity.i18n, coding: activity.coding },
+    ...(window.everyOccurrence ? { everyOccurrence: true as const } : {}),
     ...(bound === "minimum" ? { offsetMin: minutes } : bound === "maximum" ? { offsetMax: minutes } : { offset: minutes })
   };
   return lexicalSign({
@@ -3275,6 +3277,61 @@ for (const prefix of CALENDAR_MONTH_DAY_FRAMES.prefixes) {
   CALENDAR_MONTH_DAY_PREFIXES_BY_FIRST.set(prefix[0], bucket);
 }
 
+/** "On the 1st and 15th of each month", "on the first day of the month": an
+ * ordinal names the date. A word ordinal needs "day"; "first Monday" is not a date. */
+function ordinalMonthDaysAt(context: HpsgClauseContext, start: number): { days: number[]; end: number } | undefined {
+  const word = (index: number) => index < context.limit ? context.tokens[index]?.original.toLowerCase() : undefined;
+  let cursor = start;
+  if (/^(?:on|for|from|during)$/u.test(word(cursor) ?? "")) cursor++;
+  if (word(cursor) === "the") cursor++;
+  if (cursor === start) return undefined;
+  const days: number[] = [];
+  let through: number | undefined;
+  const addThrough = (from: number, to: number) => {
+    for (let day = from; day <= to; day++) if (days.indexOf(day) < 0) days.push(day);
+  };
+  const count = word(cursor) === "first" && word(cursor + 2) === "days" 
+    ? context.tokens[cursor + 1].value ?? FREQUENCY_NUMBER_WORDS[word(cursor + 1)!] : undefined;
+  if (count !== undefined) {
+    if (!Number.isInteger(count) || count < 1 || count > 31) return undefined;
+    addThrough(1, count);
+    cursor += 3;
+  } else for (;;) {
+    const written = /^(\d{1,2})(?:st|nd|rd|th)$/u.exec(word(cursor) ?? "");
+    const day = written ? Number(written[1]) : word(cursor + 1) === "day" ? ORDINAL_WEEK_STAGE_VALUES[word(cursor) ?? ""] : undefined;
+    if (!day || day > 31) return undefined;
+    if (through !== undefined && day <= through) return undefined;
+    addThrough(through ?? day, day);
+    through = undefined;
+    cursor += word(cursor + 1) === "day" ? 2 : 1;
+    let next = cursor;
+    if (/^(?:to|through|until|-|–)$/u.test(word(cursor) ?? "")) {
+      through = day;
+      cursor += word(cursor + 1) === "the" ? 2 : 1;
+      continue;
+    }
+    while (/^(?:,|&|and)$/u.test(word(next) ?? "")) next++;
+    if (next === cursor) break;
+    cursor = word(next) === "the" ? next + 1 : next;
+  }
+  const of = word(cursor) === "of" ? 1 : 0;
+  if (!/^(?:each|every|the)$/u.test(word(cursor + of) ?? "") || !of && word(cursor) === "the" ||
+      word(cursor + of + 1) !== "month") return undefined;
+  return { days: days.sort((a, b) => a - b), end: cursor + of + 2 };
+}
+
+function monthDaysSign(members: Token[], days: number[]): HpsgSign {
+  return lexicalSign({
+    type: "schedule-sign", rule: "hpsg.lex.schedule.monthlyDayOfMonth", tokens: members,
+    synsem: { head: { schedule: {
+      dayOfMonth: days,
+      sourceRanges: [{ start: members[0].sourceStart, end: members[members.length - 1].sourceEnd }]
+    } }, valence: {}, cont: { clauseKind: "administration" } },
+    scheduleFields: ["dayOfMonth"],
+    score: 48 + members.length
+  });
+}
+
 /** A calendar-month day range is a recurrence selector, never a dose range.
  * Both the headed day noun and its explicit monthly complement must be present,
  * so ordinary “1–14 tablets”, duration ranges and menstrual cycle offsets
@@ -3285,6 +3342,9 @@ export function monthlyDayOfMonthLexicalRule(): HpsgLexicalRule<HpsgClauseContex
   return lexicalRule("hpsg.lex.schedule.monthlyDayOfMonth", (context, start) => {
     const firstToken = context.tokens[start];
     if (!firstToken) return [];
+    const dated = ordinalMonthDaysAt(context, start);
+    const datedTokens = dated && tokensAvailable(context, start, dated.end - start);
+    if (datedTokens) return [monthDaysSign(datedTokens, dated!.days)];
     const normalizedFirst = normalizeTokenLower(firstToken);
     const canonicalPrefixes = CALENDAR_MONTH_DAY_PREFIXES_BY_FIRST.get(normalizedFirst);
     const surfacePrefixes = normalizedFirst !== firstToken.lower
@@ -3349,17 +3409,7 @@ export function monthlyDayOfMonthLexicalRule(): HpsgLexicalRule<HpsgClauseContex
         if (!matches(suffix, cursor)) continue;
         const members = tokensAvailable(context, start, cursor + suffix.length - start);
         if (!members) continue;
-        const startOffset = members[0].sourceStart;
-        const endOffset = members[members.length - 1].sourceEnd;
-        return [lexicalSign({
-          type: "schedule-sign", rule: "hpsg.lex.schedule.monthlyDayOfMonth", tokens: members,
-          synsem: { head: { schedule: {
-            dayOfMonth: days,
-            sourceRanges: [{ start: startOffset, end: endOffset }]
-          } }, valence: {}, cont: { clauseKind: "administration" } },
-          scheduleFields: ["dayOfMonth"],
-          score: 48 + members.length
-        })];
+        return [monthDaysSign(members, days)];
       }
     }
     return [];

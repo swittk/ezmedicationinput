@@ -598,8 +598,10 @@ function formatEventOffsetQuantityEnglish(minutes: number, maximum?: number): st
 function formatActivityTimingEnglish(activities: NonNullable<CanonicalScheduleExpr["activityTiming"]>, locale = "en"): string[] {
   const result: string[] = [];
   for (const timing of activities) {
-    const activity = localizedInstructionConceptText(timing.activity, locale);
-    const relation = timing.relation;
+    const named = localizedInstructionConceptText(timing.activity, locale);
+    const gerund = timing.everyOccurrence && /ing$/u.test(named ?? "");
+    const activity = timing.everyOccurrence && !gerund ? `each ${named}` : named;
+    const relation = `${gerund ? "every time " : ""}${timing.relation}`;
     const and = timing.additional ? "and " : "";
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
       result.push(`${and}${formatEventOffsetQuantityEnglish(timing.offsetMin, timing.offsetMax)} ${relation} ${activity}`);
@@ -1580,8 +1582,11 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (routePart) {
       segments.push(routePart);
     }
+    // "After each bowel movement around the anus" would place the event, not the dose.
+    const siteBeforeEvent = !asNeededPart && Boolean(sitePart && timingParts.activities?.length) && !directSiteObject && !renderedSite?.pairedScope;
+    if (siteBeforeEvent && sitePart) segments.push(sitePart);
     appendLongAdministrationTiming(segments, timingParts);
-    const trailingSite = Boolean(sitePart) && !directSiteObject && !renderedSite?.pairedScope;
+    const trailingSite = Boolean(sitePart) && !siteBeforeEvent && !directSiteObject && !renderedSite?.pairedScope;
     const siteBeforeReason = Boolean(asNeededPart) && !siteCompletesReason && (roundTrip || trailingSite);
     if (siteBeforeReason && sitePart) {
       segments.push(sitePart);

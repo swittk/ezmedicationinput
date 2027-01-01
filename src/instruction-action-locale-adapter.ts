@@ -359,7 +359,7 @@ export function localizedTemporalInstruction(
     return { text: suppliedText, placement: "independent" };
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
   const time = selectedWording ?? localizedValue(argument.i18n, locale);
-  const text = time && (isGovernedTemporalInstructionText(time, concept, locale) ? time
+  const text = time && (concept.adverbial || isGovernedTemporalInstructionText(time, concept, locale) ? time
     : getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale));
   return text ? { text, placement: "inline" } : undefined;
 }
@@ -2820,6 +2820,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
         return { ...realized, label: "งด" };
       if (realized.theme === "ขนาดยา") return { ...realized, theme: "ยา" };
     }
+    // Food and drink are left out (งด); sunlight is kept away from.
+    if (action === "avoid" && realized.label === "งด" && /^(?:แสง|การตากแดด)/u.test(realized.theme ?? ""))
+      return { ...realized, label: "หลีกเลี่ยง" };
     if (action === "close" && realized.theme && realized.label.endsWith(realized.theme))
       return { ...realized, theme: undefined, selectedObject: undefined };
     if (action === "touch" && realized.theme && realized.site)

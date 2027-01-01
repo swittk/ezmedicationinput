@@ -156,6 +156,15 @@ export function isUncodedSymptom(surface: string): boolean {
   return UNCODED_SYMPTOM_KEYS.has(normalizeSymptomKey(surface));
 }
 
+const STATE_PHRASES: ReadonlySet<string> = new Set(source.conditionQualifiers.states.reduce<string[]>((names, state) =>
+  names.concat(state.names.map(normalizeSymptomKey).filter(name => /\s|^ยังไม่/u.test(name) && !/instructed|directed|told/u.test(name))),
+  source.conditionQualifiers.statePhrases));
+
+/** "not eating", "able to swallow": several words that state one condition of the patient. */
+export function isPatientStatePhrase(surface: string): boolean {
+  return STATE_PHRASES.has(normalizeSymptomKey(surface));
+}
+
 type Wording = { en: string[]; th: string[] };
 const wordingMatching = (entries: readonly Wording[], text: string): Wording | undefined =>
   entries.find(entry => [...entry.en, ...entry.th].some(name => normalizeSymptomKey(name) === text));

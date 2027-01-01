@@ -730,7 +730,10 @@ function guardPredicateValue(value: HpsgGuardExpression, eligibility?: GuardCons
             }
           }
         }
-        const coding = definition?.coding;
+        // "Pregnant" is a registered condition, not a symptom. Its guard and its
+        // instruction must name the same finding.
+        const selected = value.instruction?.condition;
+        const coding = definition?.coding ?? (!wording && selected?.text === predicate.text ? selected.coding : undefined);
         if (coding?.system && coding.code) {
           // The exact selected finding owns identity; retain the authored aspect and wording.
           if (wording?.aspect) wording = { ...wording, coding, codings: [coding] };

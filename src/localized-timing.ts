@@ -288,13 +288,21 @@ export function appendLocalizedClockAndQualifiers(
       return;
     }
   }
+  // "initially" qualifies the whole timing, so it follows the events it names.
+  let closing: string | undefined;
   if (qualifiers) for (const [instruction, phrase] of qualifiers) {
     const position = temporalInstructionPosition(instruction);
     // The qualified event already states this bare inline position.
-    if (!position || !hasImmediateEventQualification(schedule, position)) events.push(phrase);
+    if (getMedicationInstructionConcept(instruction.coding?.code ?? "", instruction.coding?.system)?.adverbial)
+      closing = closing ? `${closing} ${phrase}` : phrase;
+    else if (!position || !hasImmediateEventQualification(schedule, position)) events.push(phrase);
   }
   if (timingText) events.push(timingText);
   if (clock) events.push(clock);
+  if (closing) {
+    const last = events.pop();
+    events.push(last ? `${last} ${closing}` : closing);
+  }
 }
 
 export function combineLocalizedFrequencyAndEvents(

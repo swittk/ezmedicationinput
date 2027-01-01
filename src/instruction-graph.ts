@@ -1104,6 +1104,31 @@ function reconcileOpaqueWithSemanticCoverage(
       if (trimmed) pushOpaqueSpan(result, trimmed);
     }
   }
+  return joinAdjoiningOpaqueSpans(input, result, instructions);
+}
+
+/** "until gone" left unread is one phrase, even when its two words were set
+ * aside by different readers. A free-text row that quoted only part follows it. */
+function joinAdjoiningOpaqueSpans(
+  input: string, spans: CanonicalSourceSpan[], instructions: readonly CanonicalAdditionalInstructionExpr[] | undefined
+): CanonicalSourceSpan[] {
+  if (spans.length < 2) return spans;
+  const ordered = spans.slice().sort((left, right) => left.start - right.start || left.end - right.end);
+  const result: CanonicalSourceSpan[] = [];
+  const isConnector = (span: CanonicalSourceSpan) => ACTION_DISCOURSE_CONNECTORS.has(span.text.trim().toLowerCase());
+  for (const span of ordered) {
+    const previous = result[result.length - 1];
+    const gap = previous && previous.end <= span.start ? input.slice(previous.end, span.start) : undefined;
+    if (gap === undefined || !/^[ \t]+$/u.test(gap) || isConnector(previous) || isConnector(span)) { result.push(span); continue; }
+    const joined = { start: previous.start, end: span.end, text: input.slice(previous.start, span.end) };
+    for (const row of instructions ?? []) {
+      if (row.coding?.code || row.frames?.length || row.text !== previous.text && row.text !== span.text) continue;
+      row.text = joined.text;
+      row.evidence = row.evidence?.map(item => ({ ...item, spans: [{ ...joined }] }));
+      break;
+    }
+    result[result.length - 1] = joined;
+  }
   return result;
 }
 
@@ -2546,6 +2571,7 @@ export function translatedArgumentConcept(arg: AdviceArgument, locale: string): 
     if (label !== undefined) return label;
   }
   const nominal = registeredNominalLabel(arg.text, locale) ?? coordinatedVerbLabel(arg.text, locale) ??
+    coordinatedNominalLabel(arg.text, locale) ??
     (arg.role === AdviceArgumentRole.Object && baseLanguageTag(locale) !== "en" ? placedBodySiteWording(arg.text, locale) : undefined);
   if (nominal !== undefined) return nominal;
   return argumentTextFallback(arg);
@@ -3539,7 +3565,9 @@ function canonicalWithholdingOccurrence(
   const frame = graph.actions[actionIndex];
   if (frame.modality !== undefined) return undefined;
   const prohibitedAdministration = isProhibitedMedicationAdministration(frame);
-  if (prohibitedAdministration && clause.method && !actionMatchesCanonicalMethod(frame, clause)) return undefined;
+  // "Do not use" forbids the dose whatever its verb.
+  if (prohibitedAdministration && clause.method && frame.predicate.lemma !== "use" &&
+      !actionMatchesCanonicalMethod(frame, clause)) return undefined;
   if (!prohibitedAdministration && (frame.polarity === AdvicePolarity.Negate ||
       frame.predicate.semanticClass !== "withhold-administration")) return undefined;
   const incoming: CanonicalInstructionRelation[] = [];
@@ -4133,6 +4161,26 @@ function registeredVerbList(text: string, locale: string): string | undefined {
   const both = /\band\b|และ/iu.test(text) && !/\bn?or\b|หรือ/iu.test(text);
   const thai = baseLanguageTag(locale) === "th";
   return verbs.length ? verbs.join(", ") + (thai ? both ? "และ" : "หรือ" : both ? " and " : " or ") + last : last;
+}
+
+/** "milk, antacids and iron" reads in Thai once every member has its own wording. */
+function coordinatedNominalLabel(text: string, locale: string): string | undefined {
+  if (baseLanguageTag(locale) !== "th") return undefined;
+  const parts = text.trim().split(/\s*(,\s*(?:and|or)\s|,|\s(?:and|or)\s)\s*/iu);
+  if (parts.length < 3) return undefined;
+  let label = "";
+  for (let index = 0; index < parts.length; index++) {
+    if (index % 2) {
+      const connector = /(and|or)/iu.exec(parts[index])?.[1].toLowerCase();
+      label += connector === "or" ? " หรือ" : connector ? " และ" : ", ";
+      continue;
+    }
+    const member = registeredNominalLabel(parts[index], locale) ??
+      localizedValue(resolveMedicationInstructionConcept(parts[index])?.i18n, locale);
+    if (!member) return undefined;
+    label += member;
+  }
+  return label;
 }
 
 /** "chew it, or break it": the parser can keep the second verb in the first

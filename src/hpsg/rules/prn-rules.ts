@@ -10,7 +10,7 @@ import { conditionNegationPrefixLength, medicationConditionLexicalFeatures } fro
 import {
   normalizeSymptomKey,
   isUncodedSymptom,
-  absentFindingDefinition,
+  absentFindingDefinition, isPatientStatePhrase,
   resolveSymptomDefinition,
   matchPrnReasonSelection,
   buildCombinedPrnReasonCanonical
@@ -582,6 +582,22 @@ function parseLocatedPrnAtom(
   return createPrnReasonRequest(context, cleanDirectText, tokens);
 }
 
+/** "PRN nausea vomiting" leaves out the "or". Every word must belong to a
+ * registered reason, so an unknown phrase is never cut up. */
+function adjoiningReasons(context: HpsgClauseContext, tokens: Token[]): Token[][] | undefined {
+  if (tokens.length < 2 || tokens.length > 8 || isKnownPrnReasonText(context, joinTokenText(tokens))) return undefined;
+  // An "itching rash" is one complaint.
+  if (/^(?:itching|burning|bleeding|weeping)$/iu.test(tokens[0].original) ||
+      tokens.some(token => !/^[a-z-]+$/iu.test(token.original))) return undefined;
+  for (let length = tokens.length - 1; length > 0; length--) {
+    const first = tokens.slice(0, length), rest = tokens.slice(length);
+    if (!isKnownPrnReasonText(context, joinTokenText(first))) continue;
+    const others = isKnownPrnReasonText(context, joinTokenText(rest)) ? [rest] : adjoiningReasons(context, rest);
+    if (others) return [first, ...others];
+  }
+  return undefined;
+}
+
 function parsePrnReasonAtoms(
   context: HpsgClauseContext,
   reasonTokens: Token[],
@@ -602,7 +618,8 @@ function parsePrnReasonAtoms(
 
   const atoms: ParsedPrnReasonAtom[] = [];
   let previousLocatedHead: ParsedPrnReasonAtom["locatedHead"];
-  for (const part of splitPrnReasonParts(reasonTokens)) {
+  for (const part of splitPrnReasonParts(reasonTokens).reduce<Token[][]>((parts, item) =>
+    parts.concat(adjoiningReasons(context, item) ?? [item]), [])) {
     const atom = parseLocatedPrnAtom(context, part, previousLocatedHead, options);
     if (!atom) {
       continue;
@@ -931,7 +948,9 @@ function absentFindingAt(context: HpsgClauseContext, start: number): Token[] | u
     const tokens = tokensAvailable(context, start, length);
     if (!tokens) break;
     const range = rangeFromTokens(tokens)!;
-    if (absentFindingDefinition(context.state.input.slice(range.start, range.end))) found = tokens;
+    const phrase = context.state.input.slice(range.start, range.end), next = context.tokens[start + length];
+    if (absentFindingDefinition(phrase) || isPatientStatePhrase(phrase) && (start + length >= context.limit ||
+        /^[,;.]$/u.test(next.original) || prnReasonBoundary(normalizeTokenLower(next), context))) found = tokens;
   }
   return found;
 }

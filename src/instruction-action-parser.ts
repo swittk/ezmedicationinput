@@ -45,7 +45,7 @@ import {
   isPunctuation,
   plainClinicalNumberAt
 } from "./hpsg/rule-context";
-import { resolveSymptomDefinition } from "./symptom-terminology";
+import { isPatientStatePhrase, resolveSymptomDefinition } from "./symptom-terminology";
 import { isMedicationAdministrationMethod, resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, medicationSourceLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
@@ -290,6 +290,13 @@ function actionCandidateIsPerPeriodGrammar(parts: Lexeme[], index: number): bool
 export function isInstructionConditionActivity(
   parts: Lexeme[], index: number, definition: ActionDefinition, surface: string
 ): boolean {
+  // "if not eating", "if able to swallow": the verb ends a named condition.
+  for (let first = index, text = parts[index].original; first > 0 && first > index - 5; ) {
+    if (relationHasGrammarFeature(resolveActionRelationSurface(key(parts[first - 1])), "conditionalTail") &&
+        isPatientStatePhrase(text)) return true;
+    first--;
+    text = parts[first].original + (parts[first].sourceEnd === parts[first + 1].sourceStart ? "" : " ") + text;
+  }
   if (!isMedicationInstructionActivityOnlyAlias(definition, surface) ||
       actionDirectiveLicenseAt(parts, index)) return false;
   for (let cursor = index - 1; cursor >= 0; cursor--) {
@@ -417,6 +424,14 @@ export function actionMatchAt(
               nominal?.role === AdviceArgumentRole.Site ||
               resolveSymptomDefinition(phrase, options?.prnReasonMap, options?.symptomMap)) continue;
         }
+        // "after every dressing change", "with a cotton swab": the noun's own head is not a direction.
+        if (!joined && previous && !definition.primaryAdministrationHead && index > 1 &&
+            /^(?:activity|material|object)$/u.test(
+              resolveMedicationInstructionConcept(`${key(previous)} ${key(current)}`, options)?.role ?? "") &&
+            (/^(?:each|every|the|an?|clean|new|sterile)$/u.test(key(parts[index - 2])) ||
+              resolveActionRelationSurface(key(parts[index - 2])))) continue;
+        // "with clean hands": the word describes the hands.
+        if (governingRelation === AdviceRelation.With && !joined) continue;
         if (governingRelation && !(includeGovernedProcedure && definition.procedural &&
             relationHasGrammarFeature(governingRelation, "activityFallback"))) {
           const argument = parts[index + headLength];
@@ -536,6 +551,8 @@ function internalArgument(
   selectedRole?: AdviceArgumentRole
 ): AdviceArgument | undefined {
   const definition = resolveMedicationInstructionConcept(canonical, options, selectedRole);
+  // "May cause vomiting" names a finding. Only "after vomiting" makes it an event.
+  if (definition?.finding && selectedRole !== AdviceArgumentRole.Activity) return undefined;
   return definition && argumentFromConceptDefinition(definition, sourceText);
 }
 
@@ -827,6 +844,19 @@ function argumentFromParts(
     // A terminology entry's typed role is stronger evidence than a
     // constructional fallback. The fallback is only for opaque/free text.
     return direct;
+  }
+  // "after each bowel movement": the determiner counts a registered event.
+  if (/^(?:each|every)$/u.test(key(parts[nominalStart])) && nominalStart + 1 < endExclusive) {
+    const event = argumentFromParts(parts, nominalStart + 1, endExclusive, input, undefined, options, AdviceArgumentRole.Activity);
+    if (event?.role === AdviceArgumentRole.Activity && event.coding?.code)
+      return { ...event, text, i18n: { en: text, ...composeLocalizedRecords([event.i18n],
+        ([name], locale) => locale === "th" ? `${name}ทุกครั้ง` : undefined) } };
+  }
+  if (parts[endExclusive - 1].original === "ทุกครั้ง" && start + 1 < endExclusive) {
+    const event = argumentFromParts(parts, start, endExclusive - 1, input, undefined, options, AdviceArgumentRole.Activity);
+    if (event?.role === AdviceArgumentRole.Activity && event.coding?.code)
+      return { ...event, text, i18n: { ...composeLocalizedRecords([event.i18n ?? event.coding.i18n],
+        ([name], locale) => locale === "th" ? undefined : `each ${name}`), th: text } };
   }
   let resolvedSite = codingFromSite(text, options);
   if (!resolvedSite && isBodySiteNominalModifier(key(parts[start]))) {

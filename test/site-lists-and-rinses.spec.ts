@@ -90,7 +90,7 @@ describe("words that fit what the order says", () => {
     ["Use as directed", "ใช้ตามแพทย์สั่ง."],
     ["Inject 10 units daily as directed by your doctor", "ฉีดครั้งละ 10 ยูนิต วันละครั้ง. ตามแพทย์สั่ง."],
     ["Take 1 tablet twice daily until finished", "รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง. จนกว่ายาจะหมด."],
-    ["Take 1 tablet after each bowel movement", "รับประทานครั้งละ 1 เม็ด. หลังถ่ายอุจจาระทุกครั้ง."]
+    ["Take 1 tablet after each bowel movement", "รับประทานครั้งละ 1 เม็ด หลังถ่ายอุจจาระทุกครั้ง."]
   ])("%s", (source, thai) => {
     for (const label of labels(source, "th")) expect(label).toBe(thai);
   });

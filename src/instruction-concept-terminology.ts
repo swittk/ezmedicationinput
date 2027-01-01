@@ -49,6 +49,8 @@ export interface MedicationInstructionConceptCodeSystem {
 
 interface ConceptSource {
   localInstructionObject?: true;
+  adverbial?: true;
+  finding?: true;
   code: string;
   role: AdviceArgumentRole;
   conditionEvent?: true;
@@ -207,6 +209,8 @@ function normalizeDefinition(sourceDefinition: ConceptSource): MedicationInstruc
     code: sourceDefinition.code,
     role: sourceDefinition.role,
     localInstructionObject: sourceDefinition.localInstructionObject,
+    adverbial: sourceDefinition.adverbial,
+    finding: sourceDefinition.finding,
     conditionEvent: sourceDefinition.conditionEvent,
     measuredActivity: sourceDefinition.measuredActivity,
     authoredWording: sourceDefinition.authoredWording,
@@ -232,6 +236,8 @@ function normalizeCustomDefinition(
     code: input.code?.trim() || normalizedSurface.replace(/\s+/g, "-"),
     role: input.role ?? AdviceArgumentRole.Free,
     localInstructionObject: input.localInstructionObject,
+    adverbial: input.adverbial,
+    finding: input.finding,
     conditionEvent: input.conditionEvent,
     measuredActivity: input.measuredActivity,
     administrationSiteReference: input.administrationSiteReference,
@@ -403,4 +409,18 @@ export function localizedInstructionConceptText(
   if (stock?.display && stock.i18n && (!text || normalizeConceptSurface(stock.display) === normalizeConceptSurface(text)))
     return localizedValue(stock.i18n, locale) ?? stock.display;
   return localizedValue(definition?.i18n, locale) ?? definition?.display ?? registeredNominalLabel(text, locale) ?? text;
+}
+
+const STARTING_DOSE_PHRASES: { concept: NonNullable<ReturnType<typeof getMedicationInstructionConcept>>; text: string }[] = [];
+for (const code of ["dose_at_start", "initial_dose", "loading_dose"]) {
+  const concept = getMedicationInstructionConcept(code)!;
+  for (const text of [...concept.aliases ?? [], ...concept.localeAliases?.th ?? []]) STARTING_DOSE_PHRASES.push({ concept, text });
+}
+STARTING_DOSE_PHRASES.sort((left, right) => right.text.length - left.text.length);
+
+/** "initially", "as a loading dose": which dose of a course the words at this position name. */
+export function startingDosePhraseAt(source: string, start: number) {
+  for (const { concept, text } of STARTING_DOSE_PHRASES)
+    if (source.slice(start, start + text.length).toLowerCase() === text) return { concept, end: start + text.length };
+  return undefined;
 }
