@@ -255,6 +255,40 @@ function qualifiedRelativeTimePoint(quantity: CanonicalMeasure, words: CourseLan
 }
 /** Clinical validity is determined here. The language realizes either a
  * known repetition or an uninterpreted source-qualified interval. */
+/** Explicit stage bounds can merely repeat what "for 7 days, then ..." already
+ * says: the first stage opens at treatment start, each stated end is the sum
+ * of its members' own lengths, and each later stage opens at that end. */
+function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
+  let elapsed: number | undefined = 0;
+  const plain = (boundary: CanonicalBoundary): boolean => !boundary.displacementRange &&
+    !boundary.description && !boundary.contextCode &&
+    !boundary.contextReference && !boundary.contextDefinition && !boundary.contextPath;
+  return course.stages.every((stage, index) => {
+    if (!stage.administrations.length || stage.count !== undefined || stage.countUnresolved) return false;
+    const { start, end } = stage;
+    if (start) {
+      if (!plain(start)) return false;
+      if (start.anchor === "previous-phase-end"
+        ? index === 0 || start.displacement !== undefined
+        : start.anchor !== "treatment-start" && !(index === 0 && start.anchor === "treatment-day-start") ||
+          elapsed === undefined || exactCourseDays(start.displacement) !== elapsed) return false;
+    }
+    let length: number | undefined;
+    for (const [position, member] of stage.administrations.entries()) {
+      if (member.phaseStart || member.phaseEnd || member.phasePredecessors?.length || member.choice ||
+          member.delayMinutes !== undefined) return false;
+      const repeat = (member.schedule ?? member.provisionalSchedule)?.recurrence;
+      if (repeat?.calendarWindow) return false;
+      const own = repeat?.courseLengthRange ? undefined : exactCourseDays(repeat?.courseLength);
+      if (position === 0) length = own;
+      else if (own !== length) return false;
+    }
+    elapsed = elapsed === undefined || length === undefined ? undefined : elapsed + length;
+    if (elapsed === undefined && (end || index + 1 < course.stages.length)) return false;
+    return !end || plain(end) && end.anchor === "treatment-start" && exactCourseDays(end.displacement) === elapsed;
+  });
+}
+
 function hasMemberPhaseBoundary(
   member: CanonicalAdministration,
   includeOrigin = Boolean(member.phaseOrigin?.value)
@@ -2733,7 +2767,10 @@ function formatCourseStages(
     (oneOrCourse.stages.length > 1 || oneOrCourse.stages.some(stage => stage.administrations.length > 1)) &&
     !groups.size
     ? [] as Array<NonNullable<ReturnType<typeof sharedInstructionDisplayView>>> : undefined;
-  const { windows, activeWindows, hasTimedStages, gapAnchor, mixedGapOrigins } = previewCourseWindows(oneOrCourse, groups);
+  const previewed = previewCourseWindows(oneOrCourse, groups);
+  const { windows, activeWindows, gapAnchor, mixedGapOrigins } = previewed;
+  const hasTimedStages = previewed.hasTimedStages &&
+    (customFormatter || options?.separator !== undefined || !stageBoundsRestateSequence(oneOrCourse));
   // Keep a finite appointment sequence in one sentence. An open "from ...
   // onward" heading loses both the preceding count and the day boundary
   // when a generated label is read as a new instruction.
