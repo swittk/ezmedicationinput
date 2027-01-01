@@ -339,7 +339,15 @@
       "role": "time",
       "display": "each dose",
       "i18n": { "th": "การให้ยาแต่ละครั้ง" },
-      "aliases": ["each dose", "every dose", "การให้ยาแต่ละครั้ง", "การใช้ยาแต่ละครั้ง"]
+      "aliases": ["each dose", "every dose", "การให้ยาแต่ละครั้ง", "การใช้ยาแต่ละครั้ง", "ใช้ยาแต่ละครั้ง", "ใช้ยาทุกครั้ง"]
+    },
+    {
+      "code": "dose-given",
+      "coding": {"system": "http://snomed.info/sct", "code": "18629005", "display": "Administration of medication", "i18n": {"th": "การให้ยา"}},
+      "role": "time",
+      "display": "administration of the dose",
+      "i18n": { "en": "the dose", "th": "การใช้ยา" },
+      "aliases": []
     },
     {
       "code": "each-injection",

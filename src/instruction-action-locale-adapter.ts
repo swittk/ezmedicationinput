@@ -1641,6 +1641,16 @@ export function realizeDurationArgument(
   return elapsedPrefix + input.duration;
 }
 
+/** "For 30 minutes after the dose" lasts that long; without "for" it would
+ * start then. Waiting means the same either way and keeps its short form. */
+function durationNeedsGovernor(input: Pick<InstructionActionRealizationInput, "frame">, beforeEventOnly = false): boolean {
+  const { args, predicate } = input.frame;
+  return predicate.semanticClass !== "wait" &&
+    args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.relation !== undefined) &&
+    (!beforeEventOnly || args.some(argument => argument.role !== AdviceArgumentRole.Duration &&
+      (argument.relation === AdviceRelation.After || argument.relation === AdviceRelation.Before)));
+}
+
 /** The same typed complements feed either locale's word order. */
 function relationDurationContent(c: InstructionActionRealizationInput) {
   const object = c.theme ? joinLocalizedTokens(c.locale, [c.amount, c.theme]) : c.amount ?? c.site;
@@ -2042,8 +2052,10 @@ function renderEnglish(
       const head = c.theme && c.activity ? `${c.label} ${c.theme}` : c.label;
       const target = c.activity ?? c.substance ?? c.result;
       // "Lie down immediately" keeps its adverb; it has no activity to carry it.
-      if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${
-        c.time && c.frame.args.some(argument => argument.conceptId === "immediacy") ? ` ${c.time}` : ""}`;
+      if (!target) {
+        const time = realizeTimeArgument(c);
+        return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, durationNeedsGovernor(c) ? undefined : "")}` : ""}${time ? ` ${time}` : ""}`;
+      }
       if (c.frame.relation) {
         const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
         return `${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation} ${target}`;
@@ -2234,8 +2246,11 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const head = c.activity ? thaiText`${c.label}${c.theme}` : c.label;
       const target = c.activity ?? c.substance ?? c.result;
       // "Lie down immediately" keeps its adverb; it has no activity to carry it.
-      if (!target) return thaiText`${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${
-        c.time && c.frame.args.some(argument => argument.conceptId === "immediacy") ? ` ${c.time}` : ""}`;
+      if (!target) {
+        const time = realizeTimeArgument(c);
+        return thaiText`${c.label}${c.duration ? ` ${realizeDurationArgument(c, durationNeedsGovernor(c, true) ? undefined : "")}` : ""}${
+          time && !c.timeRelation ? ` ${time}` : time}`;
+      }
       if (c.frame.relation) {
         const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
         return relationHasSemanticClass(c.frame.relation, "interval")

@@ -961,11 +961,34 @@ function knownMealState(
     trimSemanticText(sourceFor(parts, start, end, input)));
 }
 
+/** An article with a bare dose noun: "a dose", "the dose". A count stays an amount. */
+function givenDoseEnd(parts: Lexeme[], start: number, options?: ParseOptions): number | undefined {
+  let head = start;
+  while (parts[head] && (EVENT_ARTICLE_TOKENS.has(key(parts[head])) || INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[head])))) head++;
+  return head > start && parts[head] &&
+    resolveMedicationInstructionConcept(key(parts[head]), options)?.code === "medication-dose" ? head + 1 : undefined;
+}
+
+/** "After a dose" names when the medicine was given, never an amount to take. */
+function givenDoseArgument(
+  parts: Lexeme[], start: number, endExclusive: number, input: string, offset: number,
+  relation: AdviceRelation | undefined, options?: ParseOptions
+): AdviceArgument | undefined {
+  if (relation !== AdviceRelation.After && relation !== AdviceRelation.Before) return undefined;
+  const bounds = semanticArgumentBounds(parts, start, endExclusive);
+  if (bounds.start >= bounds.endExclusive || givenDoseEnd(parts, bounds.start, options) !== bounds.endExclusive) return undefined;
+  const given = internalArgument("administration of the dose",
+    trimSemanticText(sourceFor(parts, bounds.start, bounds.endExclusive, input)), options);
+  return given && { ...given, relation, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
+}
+
 function timeArgumentsFromParts(
   parts: Lexeme[], start: number, endExclusive: number, input: string,
   offset: number, relation: AdviceRelation | undefined, singleEnd = endExclusive, options?: ParseOptions,
   nominalComplement = false, complete = false
 ): AdviceArgument[] | undefined {
+  const given = givenDoseArgument(parts, start, endExclusive, input, offset, relation, options);
+  if (given) return [given];
   // Two coordinated governors can share one complete registered event.
   if (relationHasGrammarFeature(relation, "activityFallback") &&
       coordinationConnectorKind(key(parts[start])) === "conjunction") {
@@ -3833,6 +3856,10 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       break;
     }
   }
+  if (!activity && activityStart !== undefined && activityStart === c.relIndex + 1) {
+    activity = givenDoseArgument(c.parts, activityStart, c.segmentEnd, c.input, c.offset, c.relation, c.options);
+    if (activity) activity = { ...activity, relation: undefined };
+  }
   if (!activity && activityStart !== undefined && activityStart < c.segmentEnd) {
     if (activityStart === c.relIndex + 1 && c.relationTargetEnd < c.segmentEnd &&
         relationHasGrammarFeature(actionArgumentRelation(key(c.parts[c.relationTargetEnd])), "activityFallback")) {
@@ -6685,6 +6712,7 @@ export function parseInstructionActionProgram(
               startingMatch.definition.argumentParser === "site") &&
               (coordinationConnectorKind(currentKey) === "conjunction" || currentKey === ",")) &&
             explicitDoseLexicalEnd(parts, index + 1, options) !== undefined &&
+            !(temporalLink && givenDoseEnd(parts, index + 1, options) !== undefined) &&
             (temporalLink ? !durationArgumentAt(parts, index + 1, parts.length, sourceText, 0) :
               index > argumentStart && codingFromSite(sourceText.slice(
                 parts[argumentStart].sourceStart, parts[index].sourceStart).trim(), options))) {
