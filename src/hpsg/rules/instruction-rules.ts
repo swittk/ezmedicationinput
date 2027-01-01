@@ -46,6 +46,8 @@ import {
   coordinationConnectorKind,
   ACTION_SEQUENCE_MARKERS,
   ACTION_DISCOURSE_CONNECTORS,
+  MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
+  INFUSION_DURATION_LEADS,
   ACTIVITY_DAY_ADJUNCTS,
   DOSE_NUMBER_WORDS,
   EVENT_ARTICLE_TOKENS, EVENT_DISTRIBUTIVE_DETERMINERS,
@@ -686,11 +688,18 @@ const NEGATED_TIMING_RULES = [eventTimingPhraseRule(), timingLexicalRule()];
  * due "in 2 weeks" proves that the words are about something else. */
 function isUnrelatedSentence(context: HpsgClauseContext, start: number, comma = false): boolean {
   const head = context.tokens[start], lower = head ? normalizeTokenLower(head) : "";
-  if (!head || head.kind !== LexKind.Word || head.annotations || TIMING_COMMENT_HEADS.has(lower) || /ly$/u.test(lower) ||
+  if (!head || head.kind !== LexKind.Word || head.annotations || TIMING_COMMENT_HEADS.has(lower) || /ly$|\d/u.test(lower) ||
+      resolveActionRelationSurface(lower) || ACTION_DISCOURSE_CONNECTORS.has(lower) ||
+      // A limit ("maximum 8 tablets in 24 hours") belongs to the medicine.
+      MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower) || maximumCountLeadAt(context, start) ||
       FREE_TEXT_DIRECTIVE_STARTS.has(lower) || INSTRUCTION_START_WORDS.has(lower) ||
       isExplicitPrnClauseLead(context.tokens, start, context.state.consumed) || normalizeUnit(lower, context.options) ||
       resolveMedicationInstructionAction(lower, context.options) ||
       getProceduralFrames(context).some(frame => frame.span.start === head.sourceStart)) return false;
+  // The point in "tab." or "08:00 น." closes an abbreviation, not a sentence.
+  const abbreviated = context.tokens[start - 1]?.original === "." ? context.tokens[start - 2] : undefined;
+  if (abbreviated && abbreviated.sourceEnd === context.tokens[start - 1].sourceStart &&
+      (abbreviated.original === "น" || normalizeUnit(normalizeTokenLower(abbreviated), context.options))) return false;
   const concept = resolveMedicationInstructionConcept(lower, context.options);
   if (concept ? concept.role !== AdviceArgumentRole.Activity : head.canonical && head.canonical !== head.lower) return false;
   let hasDose = false, due = false;
@@ -1697,7 +1706,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // a separate cadence or clock still ends this opaque nominal.
       const temporalBoundMember = boundedTemporalNominal &&
         (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
-      const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor);
+      // "over four hours" is one span; its spelled number starts no cadence.
+      const spelledSpan = unresolvedSeparatedBody && cursor > bodyStart && cursor + 1 < context.limit &&
+        INFUSION_DURATION_LEADS.get(normalizeTokenLower(context.tokens[cursor - 1]))?.unheaded === true &&
+        mapIntervalUnit(normalizeTokenLower(context.tokens[cursor + 1])) !== undefined;
+      const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && !spelledSpan && isScheduleLead(context, cursor);
       // A licensed detached directive or complete nominal owns its local
       // FOR-duration. An arbitrary unknown modifier beside the administration
       // does not establish that ownership and leaves the typed course intact.

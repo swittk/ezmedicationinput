@@ -6651,6 +6651,9 @@ function composeInstructionNodes(
     }
     const presentSentence = node.actionIndex !== undefined && node.rowIndex === undefined
       ? preview?.presentGraphAction : undefined;
+    // An English "but" joins nothing at the start of its own sentence.
+    if (!previous && !node.understood && nodeIndex + 1 < nodes.length && baseLanguageTag(locale) === "en" &&
+        normalizedInstructionSurface(graph.sourceText.slice(node.start, node.end)) === "but") continue;
     if (!previous) output = firstInstructionNodeText(node, preview);
     else {
       const conditional = !previous.understood && node.understood && node.actionIndex !== undefined &&

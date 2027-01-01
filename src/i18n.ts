@@ -3074,6 +3074,8 @@ function timedInstructionThai(text: string): string | undefined {
   const frames = parseInstructionActions(source);
   const frame = frames[0];
   if (frames.length !== 1 || frame.span.start !== 0 || frame.span.end !== source.length ||
+      // A fronted time ("On Mondays, do not ...") keeps the complete supplied warning.
+      resolveActionRelationSurface(source.split(/\s/u)[0].toLowerCase()) ||
       !frame.args.some(arg => arg.role === AdviceArgumentRole.Time)) return undefined;
   const realized = realizeInstructionAction(frame, "th");
   return /[A-Za-z]/u.test(realized) ? undefined : realized;

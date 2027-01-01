@@ -25,14 +25,10 @@
       { "en": ["urinating", "passing urine"], "th": ["ปัสสาวะ"] }
     ]
   },
+  "uncodedSymptoms": [
+    { "names": ["มีอาการ", "มี อาการ"], "definition": { "text": "symptoms", "i18n": { "th": "มีอาการ" } } }
+  ],
   "symptoms": [
-    {
-      "names": ["มีอาการ", "มี อาการ"],
-      "definition": {
-        "text": "symptoms",
-        "i18n": { "th": "มีอาการ" }
-      }
-    },
     {
       "names": [
         "pain",

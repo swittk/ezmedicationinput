@@ -65,4 +65,32 @@ describe("a separate sentence does not change the dosing", () => {
     for (const input of views("Take 1 tablet daily. Preferably at bedtime"))
       expect(label(input, "en")).toContain("once daily at bedtime");
   });
+
+  it.each([
+    ["Take 1 tablet every 6 hours, maximum 8 tablets in 24 hours", "8 tablets"],
+    ["Take 1 tab. within 30 minutes after meals BID", "30 minutes after meals"]
+  ])("does not mistake a limit or an abbreviation's point for advice: %s", (source, expected) => {
+    for (const input of views(source)) expect(label(input, "en")).toContain(expected);
+    expect(parseSig(source).meta.canonical.clauses[0].additionalInstructions ?? []).toEqual([]);
+  });
+
+  it("drops a leading English but, and keeps the hold", () => {
+    for (const input of views("Take 1 tablet daily, but hold on fasting days."))
+      expect(label(input, "en")).toBe("Take 1 tablet orally once daily. Hold on fasting days.");
+  });
+
+  it.each([
+    ["Press 10 seconds", "Press for 10 seconds.", "กด 10 วินาที."],
+    ["กด 10 วินาที", "Press for 10 seconds.", "กด 10 วินาที."]
+  ])("reads a bare time after press: %s", (source, en, th) => {
+    for (const input of views(source)) {
+      expect(label(input, "en")).toBe(en);
+      expect(label(input, "th")).toBe(th);
+    }
+  });
+
+  it("keeps an unread remark and its time in one piece", () => {
+    for (const input of views("Take 20 mg drug in 500 mL water over four hours"))
+      expect(label(input, "en")).toBe("Take 20 mg orally. Drug in 500 mL water over four hours.");
+  });
 });

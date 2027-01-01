@@ -2160,7 +2160,7 @@
   ],
   "timingCommentHeads": [
     "preferably", "ideally", "usually", "normally", "generally", "best", "better", "always", "only", "also", "mostly", "regularly",
-    "start", "starting", "begin", "beginning", "then", "and", "or", "total", "course", "duration", "dose", "dosage", "frequency", "timing", "time", "schedule",
+    "start", "starting", "begin", "beginning", "count", "counting", "นับ", "else", "then", "and", "or", "total", "course", "duration", "dose", "dosage", "frequency", "timing", "time", "schedule",
     "ควร", "แนะนำ", "เริ่ม", "แล้ว", "และ", "หรือ", "รวม"
   ],
   "freeTextDirectiveStarts": [

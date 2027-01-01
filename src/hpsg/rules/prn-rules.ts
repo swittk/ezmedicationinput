@@ -9,6 +9,7 @@ import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-s
 import { conditionNegationPrefixLength, medicationConditionLexicalFeatures } from "../../medication-condition";
 import {
   normalizeSymptomKey,
+  isUncodedSymptom,
   resolveSymptomDefinition,
   matchPrnReasonSelection,
   buildCombinedPrnReasonCanonical
@@ -219,7 +220,8 @@ function normalizeLocatedReasonHead(text: string): string | undefined {
 
 function isLocatedReasonHead(context: HpsgClauseContext, text: string): boolean {
   const canonical = normalizeLocatedReasonHead(text);
-  return Boolean(canonical && (
+  // "มีอาการ" opens a fuller complaint ("มีอาการปวด..."); alone it locates nothing.
+  return Boolean(canonical && !isUncodedSymptom(canonical) && (
     resolveSymptomDefinition(
       canonical,
       context.options?.prnReasonMap,
@@ -1117,6 +1119,7 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       }
       // "PRN only" and "for pain only": a closing restrictor is not an indication.
       if (normalizeTokenLower(candidate) === "only" &&
+          (!reasonTokens.length || isKnownPrnReasonText(context, joinTokenText(reasonTokens))) &&
           (cursor + 1 >= context.limit || isPunctuation(normalizeTokenLower(context.tokens[cursor + 1])))) {
         tokens.push(candidate);
         break;
