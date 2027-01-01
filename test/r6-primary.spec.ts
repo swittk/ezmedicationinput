@@ -7981,10 +7981,11 @@ describe("current coded identity and typed FHIR annotation boundaries", () => {
     }];
     const before = fresh(input), native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
     for (const value of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
-      const result = calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: "d" });
-      expect(result.totalUnits).toBe(4);
-      if (ceiling === 3) expect(result.explanation ?? "").not.toContain("unevaluable maximum-dose");
-      else expect(result.explanation).toContain("unevaluable maximum-dose");
+      const supply = () => calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: "d" });
+      if (ceiling === 3) {
+        expect(supply().totalUnits).toBe(4);
+        expect(supply().explanation ?? "").not.toContain("unevaluable maximum-dose");
+      } else expect(supply).toThrow(/maximum/i);
       expect(importCanonicalCourse(value).stages[0].administrations[0].amounts?.[0].quantity?.value).toBe(2);
     }
     expect(input).toEqual(before);

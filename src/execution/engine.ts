@@ -2954,11 +2954,9 @@ function executableQuantityCaps(
     const max = asQuantity ? doseCapacity * dose.value
       : maximumOperator === "<" ? Math.ceil(doseCapacity - 1e-9) - 1
       : Math.floor(doseCapacity + 1e-9);
-    // A stated ceiling below the authored dose is contradictory. Preserve
-    // the clinician's editable schedule rather than turning a suggestion
-    // conflict into a universal zero-dose veto; supply will retain the
-    // unevaluable limit as a maximum instead.
-    if (asQuantity ? max <= 0 : max < 1) continue;
+    // A ceiling below one authored dose admits no administration: nothing is
+    // due and supply refuses. The authored dose and schedule stay editable.
+    if (asQuantity ? max <= 0 : max < 0) continue;
     const cap: ExecutableQuantityCap = { max, period, periodUnit: periodUnit as DurationUnit };
     if (asQuantity && maximumOperator === "<") cap.strict = true;
     caps.push(cap);
@@ -11552,7 +11550,8 @@ function calculateTotalUnitsSingle(
           if (rateRequiresMoreThanMaximum(sourceDosage, options, strength, limit))
             throw new MedicationQuantityCalculationError("dose-exceeds-maximum",
               "The stated rate and duration require more than the stated maximum for one administration. Correct the rate, duration or maximum; all are retained.");
-          unevaluatedMaximumDose = true;
+          throw new MedicationQuantityCalculationError("dose-exceeds-maximum",
+            "The stated dose is above the stated maximum for one administration. Correct the dose or maximum; both are retained.");
         }
       }
     }
@@ -11564,6 +11563,9 @@ function calculateTotalUnitsSingle(
     for (const limit of dosage.limits ?? []) if (limit.scope === "period") suppliedPeriodLimits++;
     if (quantityCaps.length < suppliedPeriodLimits)
       unevaluatedMaximumDose = true;
+    if (!rangePlan && quantityCaps.some(cap => cap.max < 1))
+      throw new MedicationQuantityCalculationError("dose-exceeds-maximum",
+        "One stated dose is above the stated maximum for its period. Correct the dose or maximum; both are retained.");
   }
   const hasSafetyPolicy = Boolean(dosage.safety);
   const unresolvedOneTimeActivity = Boolean(

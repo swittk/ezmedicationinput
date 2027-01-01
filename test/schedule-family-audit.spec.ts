@@ -1618,7 +1618,7 @@ describe("Parkinson wake, clock, meal and finite-phase execution", () => {
     }
   });
 
-  it("keeps the schedule visible when a period maximum conflicts, and labels supply as best-effort", () => {
+  it("reports a conflict instead of forcing doses when a period maximum is below one dose", () => {
     const valid = parseSig("2 tablets BID").fhir[0];
     const capped = {
       ...valid,
@@ -1629,9 +1629,8 @@ describe("Parkinson wake, clock, meal and finite-phase execution", () => {
     };
     const opts = { from: begin, orderedAt: begin, timeZone: "Asia/Bangkok", limit: 10 };
     for (const dosage of [capped, [capped]]) {
-      expect(nextDueDoses(dosage, opts)).toHaveLength(10);
-      expect(calculateTotalUnits({ ...base, dosage, durationValue: 3 }))
-        .toMatchObject({ totalUnits: 12, quantityKind: "maximum" });
+      expect(nextDueDoses(dosage, opts)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...base, dosage, durationValue: 3 })).toThrow(/maximum/i);
     }
     const acceptable = {
       ...capped,

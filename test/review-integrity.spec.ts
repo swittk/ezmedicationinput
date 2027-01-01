@@ -935,11 +935,7 @@ describe("external review: FHIR R5/R6 and medication correctness", () => {
       maxDosePerAdministration: { value: 1, unit: "tab" }
     };
     for (const candidate of [excessive, toDosageDetails([excessive])]) {
-      expect(calculateTotalUnits({ ...supply, dosage: candidate })).toMatchObject({
-        unit: "tab",
-        quantityKind: "maximum",
-        explanation: expect.stringContaining("unevaluable maximum-dose constraint")
-      });
+      expect(() => calculateTotalUnits({ ...supply, dosage: candidate })).toThrow(/maximum/i);
     }
     const lifetime: FhirDosage = {
       ...dosage, maxDosePerLifetime: { value: 10, unit: "tab" }

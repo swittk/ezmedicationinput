@@ -3080,10 +3080,8 @@ describe("November 17 review: typed course ownership without inferred exact boun
         multiple: false,
         administration: { value: 0.5, unit: "tab" },
       });
-      const calculated = calculateTotalUnits({ ...options, dosage: variant });
-      expect(calculated.totalUnits).toBe(3);
-      expect(calculated.quantityKind).toBe("maximum");
-      expect(calculated.explanation).toContain("could not be applied");
+      // The stated dose is above the tightest ceiling: nothing is eligible to supply.
+      expect(() => calculateTotalUnits({ ...options, dosage: variant })).toThrow(/maximum/i);
     }
   });
 });
@@ -4636,20 +4634,13 @@ describe("November 18 overlapping-course maximum supply and rate dose caps", () 
     })).toMatchObject({ totalUnits: 3, unit: "tab", quantityKind: "maximum" });
   });
 
-  it("retains a contradictory 5 mL/day cap without making the 10 mL infusion unschedulable", () => {
+  it("retains a contradictory 5 mL/day cap and does not schedule the over-cap 10 mL infusion", () => {
     const course = stage([{ rate: { value: 10, unit: "mL/h" } }], 5);
-    const scheduled = nextDueDoses(course, { ...o, limit: 4 });
-    expect(scheduled).toEqual([
-      "2026-01-01T00:00:00+00:00",
-      "2026-01-02T00:00:00+00:00",
-      "2026-01-02T00:00:00+00:00",
-      "2026-01-03T00:00:00+00:00",
-    ]);
-    const supply = calculateTotalUnits({
+    // One 10 mL infusion exceeds the 5 mL/day ceiling: nothing is due or supplied.
+    expect(nextDueDoses(course, { ...o, limit: 4 })).toEqual([]);
+    expect(calculateTotalUnits({
       ...o, dosage: course, durationValue: 3, durationUnit: FhirPeriodUnit.Day
-    });
-    expect(supply).toMatchObject({ totalUnits: 50, unit: "mL", quantityKind: "maximum" });
-    expect(supply.explanation).toContain("unevaluable maximum-dose constraint");
+    })).toMatchObject({ totalUnits: 0 });
     expect(course.stages[0].administrations[0].amounts[0].rate).toEqual({
       value: 10, unit: "mL/h"
     });
@@ -4804,14 +4795,13 @@ describe("November 18 review: dose ranges own upper-bound rolling-cap quantity",
     expect(course.stages[0].administrations[0].amounts[0].range.high.value).toBe(2);
   });
 
-  it("keeps a cap below the range's lower endpoint recoverable and explicitly unevaluated", () => {
+  it("supplies nothing when a cap is below the range's lower endpoint, and keeps the range", () => {
     const course = rangedCourse(0.5);
     const supply = calculateTotalUnits({
       ...options, dosage: course, durationValue: 2,
       durationUnit: FhirPeriodUnit.Day,
     });
-    expect(supply).toMatchObject({ totalUnits: 12, unit: "tab", quantityKind: "maximum" });
-    expect(supply.explanation).toContain("unevaluable maximum-dose constraint");
+    expect(supply).toMatchObject({ totalUnits: 0 });
     expect(course.stages[0].administrations[0].amounts[0].range.low.value).toBe(1);
   });
 });
