@@ -1318,6 +1318,19 @@ function comparativeDoseAt(
   });
 }
 
+/** "Days 1, 8 and 15" or "days 2-5" number the treatment days. A count before
+ * the word ("3 days") makes it a length instead, and a written unit a dose. */
+function isTreatmentDayNumber(context: HpsgClauseContext, start: number): boolean {
+  const numeric = (token: Token | undefined) =>
+    token?.kind === LexKind.Number || token?.kind === LexKind.NumberRange;
+  if (!numeric(context.tokens[start])) return false;
+  let cursor = start - 1;
+  while (numeric(context.tokens[cursor]) || /^(?:,|and|&|to|-)$/u.test(context.tokens[cursor]?.lower ?? "")) cursor--;
+  if (!/^days?$/u.test(context.tokens[cursor]?.lower ?? "") || numeric(context.tokens[cursor - 1])) return false;
+  const next = context.tokens[start + 1];
+  return !next || !normalizeUnit(normalizeTokenLower(next), context.options);
+}
+
 export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.dose", (context, start) => {
     const tokens = tokensAvailable(context, start, 1);
@@ -1331,6 +1344,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (supplementalDose) return additionalOccurrenceAt(context, start) !== undefined ? [] : [supplementalDose];
     if (quantityHasSupplementalPrefix(context.tokens, start)) return [];
     const lower = normalizeTokenLower(token);
+    if (isTreatmentDayNumber(context, start)) return [];
     if (isClockDoseContext(context, start, lower)) {
       return [];
     }
@@ -1489,8 +1503,6 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // A known time unit owns the range even when its following activity is
       // opaque. It cannot supply an omitted-unit medication amount.
       if (!unit && following && mapIntervalUnit(normalizeTokenLower(following))) return [];
-      // "Days 2-5" numbers the treatment days; without a unit it is no amount.
-      if (!unit && /^days?$/u.test(context.tokens[start - 1]?.lower ?? "")) return [];
       const separated = context.tokens[start].kind !== LexKind.NumberRange;
       // A separated range needs its medication unit to distinguish it from
       // another numeric constituent; compact ranges already own their bounds.

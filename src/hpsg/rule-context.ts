@@ -672,9 +672,12 @@ export function maximumDosePerPeriodAt(
   const unitToken = unitIndex === undefined ? undefined : context.tokens[unitIndex];
   // "1 tab q4h, max 4/day": with one unit per dose, four doses and four units
   // are the same ceiling. Larger or variable doses leave the count as written.
-  if (number && number.value > 0 && maximumDosePeriodAt(context, number.numericIndex + 1)) {
+  // "MDD" (maximum daily dose) names its own window.
+  const daily = matched.some(token => token.lower === "mdd")
+    ? { tokens: [] as Token[], period: 1, periodUnit: FhirPeriodUnit.Day } : undefined;
+  if (number && number.value > 0 && (daily || maximumDosePeriodAt(context, number.numericIndex + 1))) {
     const carried = singleUnitDoseBefore(context, headStart);
-    const window = carried && maximumDosePeriodAt(context, number.numericIndex + 1);
+    const window = carried ? maximumDosePeriodAt(context, number.numericIndex + 1) ?? daily : undefined;
     const counted = window && maximumTokensAvailable(context, cursor, number.numericIndex + 1 - cursor);
     if (carried && window && counted) return { tokens: [...matched, ...counted, ...window.tokens],
       amount: number.value, unit: carried, period: window, headStart, comparative, rateDenominator: false };
@@ -708,6 +711,8 @@ export function maximumDosePerPeriodAt(
   const distributedUnit = distributed ? mapIntervalUnit(normalizeTokenLower(distributed[1])) : undefined;
   const window = distributed && !distributedUnit ? clinicalDurationAt(context, cursor + 1) : undefined;
   const period: MaximumDosePeriod | undefined = periodFirst ?? compact?.period ?? maximumDosePeriodAt(context, cursor) ??
+    (matched.some(token => token.lower === "mdd")
+      ? { tokens: [], period: 1, periodUnit: FhirPeriodUnit.Day } : undefined) ??
     (distributed && distributedUnit ? { tokens: distributed, period: 1, periodUnit: distributedUnit } :
       window && window.value > 0 && !window.comparator && !DAYPART_INTERVAL_TOKENS.has(window.unitSurface!)
         ? { tokens: context.tokens.slice(cursor, window.end), period: window.value, periodUnit: window.unit,

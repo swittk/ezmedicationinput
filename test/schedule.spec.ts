@@ -9973,3 +9973,19 @@ describe("further ceiling and day-number phrasing", () => {
     expect(dosage.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
   });
 });
+
+describe("treatment day lists and maximum-daily-dose wording", () => {
+  it.each(["1 tab daily on days 1, 8, 15", "1 tab daily on days 1 and 8"])(
+    "adds no dose for the listed days in %s", input => {
+      const result = parsePublicSig(input);
+      expect(result.fhir).toHaveLength(1);
+      expect(result.fhir[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    });
+
+  it.each([
+    ["1 tab q4h MDD 6", 6], ["1 tab q4h prn pain, mdd 4", 4], ["1 tab q4h, limit 6 per day", 6]
+  ])("keeps the daily ceiling in %s", (input, ceiling) => {
+    expect(parsePublicSig(input).fhir[0].maxDosePerPeriod).toMatchObject([
+      { numerator: { value: ceiling, unit: "tab" }, denominator: { value: 1, code: "d" } }]);
+  });
+});

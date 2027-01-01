@@ -198,6 +198,17 @@ function possibleAdditiveDoseSeam(tokens: Token[], site: BoundarySite): boolean 
   return plainClinicalNumberAt({ tokens }, site.tokenIndex - 1)?.mixed === true;
 }
 
+function dayListEnd(tokens: Token[], start: number, options: ParseOptions | undefined): number | undefined {
+  const numeric = (token: Token | undefined) =>
+    token?.kind === LexKind.Number || token?.kind === LexKind.NumberRange;
+  if (!/^days?$/u.test(tokens[start]?.lower ?? "") || numeric(tokens[start - 1]) || !numeric(tokens[start + 1]))
+    return undefined;
+  let end = start + 2;
+  while (/^(?:,|and|&)$/u.test(tokens[end]?.lower ?? "") && numeric(tokens[end + 1]) &&
+      !(tokens[end + 2] && normalizeUnit(lexeme(tokens[end + 2]), options))) end += 2;
+  return end > start + 2 ? end : undefined;
+}
+
 /** Lexical seams are candidates, never decisions. Owned structures can veto every seam kind. */
 function candidateSites(input: string, tokens: Token[], options: ParseOptions | undefined, clockEnds: ReadonlyMap<number, number> | undefined): BoundarySite[] {
   const sites: BoundarySite[] = [];
@@ -205,6 +216,9 @@ function candidateSites(input: string, tokens: Token[], options: ParseOptions | 
   let previousClockEnd: number | undefined;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
+    // "Days 1, 8 and 15" is one list of treatment days, not separate doses.
+    const dayList = dayListEnd(tokens, i, options);
+    if (dayList !== undefined) { i = dayList - 1; continue; }
     // The existing maximum constituent owns its qualifier, amount and period.
     // Its internal numerals cannot introduce independent administrations.
     const maximumHead = maximumCountLeadAt(maximumContext, i);
