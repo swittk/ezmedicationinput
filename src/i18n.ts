@@ -2796,7 +2796,8 @@ function formatLongThai(
   const amount = preparationSuppliesDose ? undefined : distributedPerTarget || methodLocaleConfig?.directDose
     ? formatDoseThaiQuantity(clause.dose, true)
     : formatDoseThaiLong(clause.dose);
-  const explicitDosePart = amount && needsTotalQualifier(clause) ? "รวม" + amount : amount;
+  const totalDosePart = amount && needsTotalQualifier(clause) ? "รวม" + amount : undefined;
+  const explicitDosePart = totalDosePart ?? amount;
   const explicitPair = Boolean(explicitDosePart) && distributedPerTarget && usesExplicitPairedSiteWording(options);
   const siteWording: ThaiRenderedSiteMeaning | undefined =
     explicitPair || clause.prn?.enabled && options?.realizationMode !== "roundtrip" ? {} : undefined;
@@ -2928,7 +2929,8 @@ function formatLongThai(
   const stopPhrases: string[] | undefined = richPrimaryPreparations ? [] : undefined;
   const richPrimaryGraphText = richPrimaryGraphAction
     ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options,
-        richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases, pairedSiteAndDose && "")
+        richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases,
+        totalDosePart ?? (pairedSiteAndDose && ""))
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const prnCanAttachToVerb = segments.length === 0;

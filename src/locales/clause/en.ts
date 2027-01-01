@@ -1439,7 +1439,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const verb = applyEnglishAdministrationModality(baseVerb, clause);
   const preparationSuppliesDose = !!clause.instructionGraph && instructionGraphPreparationOwnsDose(clause, options);
   const amount = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
-  const explicitDosePart = amount && needsTotalQualifier(clause) ? "a total of " + amount : amount;
+  const totalDosePart = amount && needsTotalQualifier(clause) ? "a total of " + amount : undefined;
+  const explicitDosePart = totalDosePart ?? amount;
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
   const { inline: temporalQualifiers, independent: independentTemporalInstructions, materials } = options?.realizationMode === "roundtrip"
     ? {} as Partial<ReturnType<typeof administrationAdvice>> : administrationAdvice(clause, hasCanonicalAdministration, adviceLocale);
@@ -1496,7 +1497,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const richPrimaryGraphText = richPrimaryGraphAction
       ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options,
           richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases,
-          renderedSite?.pairedScope && `${explicitDosePart} ${renderedSite.pairedScope}`)
+          totalDosePart ?? (renderedSite?.pairedScope && `${explicitDosePart} ${renderedSite.pairedScope}`))
       : undefined;
     const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
     const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;

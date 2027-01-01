@@ -202,9 +202,9 @@ describe("paired-site wording", () => {
 
   it.each([
     ["both knees", "Apply", "pump", RouteCode["Topical route"], "Apply 1 pump each gently twice daily to both knees.",
-      "Apply 1 pump gently twice daily to both knees.", "ทาเบาๆ วันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง ข้างละ 1 ปั๊ม."],
+      "Apply a total of 1 pump gently twice daily to both knees.", "ทาเบาๆ วันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง ข้างละ 1 ปั๊ม."],
     ["both nostrils", "Spray", "spray", RouteCode["Nasal route"], "Spray 1 spray each gently twice daily into both nostrils.",
-      "Spray 1 spray gently twice daily into both nostrils.", "พ่นเบาๆ วันละ 2 ครั้ง เข้ารูจมูกทั้งสองข้าง ข้างละ 1 ครั้ง."]
+      "Spray a total of 1 spray gently twice daily into both nostrils.", "พ่นเบาๆ วันละ 2 ครั้ง เข้ารูจมูกทั้งสองข้าง ข้างละ 1 ครั้ง."]
   ] as const)("keeps the dose for each of %s beside an instruction's manner", (site, method, unit, route, each, total, thai) => {
     const span = { start: 0, end: 1 };
     const graph = buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", primaryAdministrationSpan: span,
@@ -299,12 +299,12 @@ describe("paired-site wording", () => {
         expect(calculateTotalUnits({ dosage: course, ...supplyWindow }).totalUnits).toBe(perSide ? 8 : 4);
         expect(formatCanonicalCourse(course, "long", { locale: "th", pairedSiteWording: "both" })).toBe(perSide
           ? "ทาเบาๆ วันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง ข้างละ 1 ปั๊ม."
-          : "ทา 1 ปั๊มเบาๆ วันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง.");
+          : "ทารวมครั้งละ 1 ปั๊มเบาๆ วันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง.");
         expect(formatCanonicalCourse(course, "long", { locale: "th", pairedSiteWording: "each" })).toBe(perSide
           ? "ทาเบาๆ วันละ 2 ครั้ง บริเวณเข่าข้างละ 1 ปั๊ม."
-          : "ทา 1 ปั๊มเบาๆ วันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง.");
+          : "ทารวมครั้งละ 1 ปั๊มเบาๆ วันละ 2 ครั้ง บริเวณเข่าทั้งสองข้าง.");
         expect(formatCanonicalCourse(course, "long", { locale: "en", pairedSiteWording: "both" })).toBe(perSide
-          ? "Apply 1 pump each gently twice daily to both knees." : "Apply 1 pump gently twice daily to both knees.");
+          ? "Apply 1 pump each gently twice daily to both knees." : "Apply a total of 1 pump gently twice daily to both knees.");
       }
     }
   });

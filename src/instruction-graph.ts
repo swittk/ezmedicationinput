@@ -2701,14 +2701,15 @@ const DEFAULT_ACTION_REALIZER = (
   const mannerFollowsTime = c.selectedTime?.quantity && c.selectedTime.span && c.selectedManner?.span &&
     c.selectedManner.span.start >= c.selectedTime.span.end;
   let text = appendLocale(c.label, object);
-  text = appendQuantity(text, amount);
+  const appendAmount = amountArg?.i18n && !amountArg.quantity ? appendLocale : appendQuantity;
+  text = appendAmount(text, amount);
   if (!mannerFollowsTime) text = appendLocale(text, c.manner);
 
   if (locativeRelation && c.site) {
     // Rebuild only when the selected object is the site itself. A separate
     // medication Theme/Object keeps its quantity and name before the site.
     if (objectArg?.role === AdviceArgumentRole.Site) {
-      text = appendQuantity(c.label, amount);
+      text = appendAmount(c.label, amount);
       if (!mannerFollowsTime) text = appendLocale(text, c.manner);
     }
     text = appendLocale(text, joinLocalizedTokens(c.locale, [locativeRelation, c.site]));
@@ -3391,7 +3392,7 @@ export function realizeRichPrimaryWithCanonicalDose(
   }
   const dose = clause.dose;
   if (pairedDose !== undefined) {
-    // One amount is stated for each site, so the source's own copy gives way.
+    // The localized total or per-site wording replaces the action’s unqualified amount.
     const args = frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount);
     if (pairedDose) args.unshift({ role: AdviceArgumentRole.Amount, text: pairedDose, i18n: { [locale]: pairedDose } });
     return realizeAction({ ...frame, sourceText: "", args }, locale, clause.instructionGraph?.sourceLocale, false,
