@@ -2167,8 +2167,10 @@ export function unstatedRouteDisplay(clause: CanonicalSigClause): string | undef
 export function statedRouteText(clause: CanonicalSigClause): string | undefined {
   const text = clause.route?.text, second = /^swish and (spit|swallow), oromucosal$/iu.exec(text ?? "")?.[1].toLowerCase();
   // Both steps must be stated: "Swish for 30 seconds" alone does not say to spit.
+  // Swallowing a separate tablet is not swallowing the rinse.
   return second && ["swish", second].every(lemma => clause.instructionGraph?.actions.some(action =>
-    action.predicate.lemma === lemma)) ? undefined : text;
+    action.predicate.lemma === lemma && !action.args.some(arg =>
+      arg.conceptId === "medication-tablet" || arg.conceptId === "medication-capsule"))) ? undefined : text;
 }
 
 /** Select complete administration techniques from the already-composed clause

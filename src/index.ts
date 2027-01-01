@@ -1517,7 +1517,7 @@ export function formatSigBatch(
   const text:string[]=[];
   let completeSentences=style==="long"&&options?.separator===undefined;
   const delayed=dosages.map(dosage=>({delayMinutes:dosage.modifierExtension?.length?getAdministrationOffsetMinutes(dosage):undefined,
-    schedule:{recurrence:dosage.timing?.repeat}}));
+    schedule:{recurrence:dosage.timing?.repeat,code:dosage.timing?.code}}));
   for(let index=0;index<dosages.length;index++){
     const value=formatSig(dosages[index],style,memberDelayOptions(delayed,delayed[index],options)),trimmed=value.trim();
     if(!trimmed)continue;
