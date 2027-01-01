@@ -4699,6 +4699,10 @@ function localizeConditionRelationText(
       if (concept || action) body = localizedValue(concept?.i18n, targetLocale) ??
         localizedValue(action?.i18n, targetLocale) ??
         concept?.display ?? action?.display;
+      // A source-only comparison is display evidence. Localize its connector
+      // without installing another predicate or changing the supplied measure.
+      else if (!relation.condition && rawBody !== text && sourceLanguage !== targetLanguage &&
+          medicationConditionLexicalFeatures(sourceLocale).measurement.test(rawBody)) body = rawBody;
     }
   }
   const extra = separate ? realizeConditionTiming(separate, targetLocale) : undefined;

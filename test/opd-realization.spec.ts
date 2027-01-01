@@ -3462,14 +3462,16 @@ describe("round55: current clinical facts and independent graph meaning", () => 
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         if (variant === "negative state") {
           expect(text.match(locale === "en" ? /nausea/giu : /คลื่นไส้/gu)).toHaveLength(1);
-          expect(text).toContain(locale === "en" ? "only if you do not have nausea" : "เฉพาะเมื่อไม่คลื่นไส้");
+          expect(text).toBe(locale === "en" ? "Swallow 1 tablet only if you do not have nausea."
+            : "กลืนครั้งละ 1 เม็ด เฉพาะเมื่อไม่คลื่นไส้.");
           expect(text).not.toMatch(locale === "en" ? /only if\s+nausea/iu : /เฉพาะเมื่อ\s*คลื่นไส้/u);
         } else {
           expect(text.match(/140/gu)).toHaveLength(1);
           // One OR arm does not subsume the independently required graph condition.
           expect(text.match(/160/gu) ?? []).toHaveLength(variant === "any" || variant === "opposite unless" ? 1 : 0);
           if (variant === "opposite unless") {
-            expect(text).toMatch(/(?:unless|เว้นแต่)\s*systolic BP > 160/iu);
+            expect(text).toMatch(locale === "en" ? /^Unless systolic BP > 160, swallow 1 tablet/u
+              : /^เว้นแต่ systolic BP > 160 ให้กลืนครั้งละ 1 เม็ด/u);
             expect(text).toMatch(locale === "en" ? /only if\s+systolic BP > 140/u : /เฉพาะเมื่อ\s*systolic BP > 140/u);
           } else if (variant === "not") {
             expect(text).toContain(locale === "en" ? "unless" : "เว้นแต่");

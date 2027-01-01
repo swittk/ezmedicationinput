@@ -2624,7 +2624,7 @@ describe("round 53: saved graph and calendar realization ownership", () => {
           const threshold = mode === "current-threshold" ? "140" : "160";
           expect(text).toContain(locale === "en"
             ? `Take 1 tablet orally once daily ${mode === "current-threshold" ? "only if" : "if"} SBP > ${threshold}.`
-            : `รับประทานครั้งละ 1 เม็ด วันละครั้ง ${mode === "current-threshold" ? "เฉพาะเมื่อ" : "if"} SBP > ${threshold}.`);
+            : `รับประทานครั้งละ 1 เม็ด วันละครั้ง ${mode === "current-threshold" ? "เฉพาะเมื่อ" : "ถ้า"} SBP > ${threshold}.`);
           expect(text).toContain(locale === "en" ? "Call clinic if dizzy." : "ติดต่อคลินิกถ้าเวียนศีรษะ.");
         }
         const exported = toFhirR5Dosages(input);
