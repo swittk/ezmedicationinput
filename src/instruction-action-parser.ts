@@ -20,7 +20,7 @@ import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning
 import { normalizeUnit } from "./unit-lexicon";
 import { measuredClockShiftSeconds } from "./timing-summary";
 import { productRouteHint } from "./hpsg/rules/product-route";
-import { explicitDoseLexicalEnd, actionRouteEnd } from "./hpsg/rules/core-rules";
+import { explicitDoseLexicalEnd, impliedSingleDoseAt, actionRouteEnd } from "./hpsg/rules/core-rules";
 import { type QuantityLexicalContext, quantityTokenAvailable, hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import {
   additionalOccurrenceAt, markedOccurrenceAt, cadenceNominalEnd, courseStartNominalAt,
@@ -1563,6 +1563,8 @@ function durationArgumentAt(
   // ranges before any legacy scalar fallback can claim their first endpoint.
   const measured = clinicalDurationAt({ tokens: parts, limit: endExclusive }, cursor, true,
     shortProcedure ? shortProcedureDurationUnit : undefined);
+  // "A second dose" numbers the dose; it does not last one second.
+  if (measured && impliedSingleDoseAt(parts, cursor, undefined, parts.length)) return undefined;
   if (measured) {
     const range = measured.range;
     const mixedUnits = range && range.low?.unit !== range.high?.unit;
@@ -1994,7 +1996,8 @@ function selectDeterminedAdviceObject(c: ActionArgumentParseContext, object: Adv
   const { parts, input, offset, options, actionIndex, argumentStart } = c;
   const actionHead = sourceFor(parts, actionIndex, argumentStart, input);
   let language = getInstructionActionLocaleAdapter(inferMedicationLocale(object.text));
-  let qualifier = language.qualifiedObjectNominal?.(object.text, actionHead);
+  let qualifier: ReturnType<NonNullable<typeof language.qualifiedObjectNominal>> =
+    language.countedObjectNominal?.(object.text) ?? language.qualifiedObjectNominal?.(object.text, actionHead);
   if (!qualifier && options?.locale) {
     const configured = getInstructionActionLocaleAdapter(options.locale);
     if (configured !== language) {
@@ -2266,8 +2269,16 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       span: rangeFor(parts, argumentStart, objectEnd, offset)
     };
   }
-  if (c.definition.semanticClass === "medical_advice" && object?.role === AdviceArgumentRole.Object)
+  // "The second tablet" and "another dose" keep which one is meant in every locale.
+  const numbered = object && !object.conceptId &&
+    getInstructionActionLocaleAdapter(inferMedicationLocale(object.text)).countedObjectNominal?.(object.text);
+  if (object?.role === AdviceArgumentRole.Object && c.definition.semanticClass === "medical_advice")
     object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd);
+  else if (object && numbered) {
+    // The noun stays this action's own words; only its label is localized.
+    const labels = selectDeterminedAdviceObject(c, { ...object }, argumentStart, objectEnd).i18n;
+    if (labels) object = { ...object, i18n: labels };
+  }
   if (!finalManner && object?.role === AdviceArgumentRole.Object && !object.conceptId &&
       c.definition.methodBoundMannerConcepts?.length) {
     const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
@@ -4150,9 +4161,17 @@ function buildActionFrame(
   }
   // Unit meaning can depend on the full typed action context (a measured
   // topical line and its destination), while its numeric head stays local.
-  const amount = definition.acceptsAmount
+  let amount = definition.acceptsAmount
     ? parseQuantityArgument(parts, argumentStart, semanticEnd, input, offset, options, amountEnd)
     : undefined;
+  // "Take another tablet" directs one tablet. A prohibition or permission
+  // keeps the noun, which says which tablet it is about.
+  if (!amount && definition.acceptsAmount && polarity !== AdvicePolarity.Negate && !prefixed?.modality) {
+    const implied = impliedSingleDoseAt(parts, argumentStart, options, amountEnd);
+    if (implied) amount = { role: AdviceArgumentRole.Amount,
+      text: sourceFor(parts, argumentStart, implied.end, input), normalized: implied.unit,
+      quantity: { value: 1, unit: implied.unit }, span: rangeFor(parts, argumentStart, implied.end, offset) };
+  }
 
   const argumentParser = ACTION_ARGUMENT_PARSERS[definition.argumentParser ?? "default"] ??
     DEFAULT_ACTION_ARGUMENT_PARSER;

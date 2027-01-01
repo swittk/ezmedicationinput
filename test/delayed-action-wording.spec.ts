@@ -34,7 +34,7 @@ describe("an action after some time is not an action lasting that time", () => {
 describe("a dose can be the moment an instruction refers to", () => {
   it.each(["a", "the"])("does not invent an amount from 'after %s dose'", article => {
     const source = `Do not eat for 2 hours after ${article} dose`;
-    expect(parseSig(source).fhir.doseAndRate).toBeUndefined();
+    expect(parseSig(source).items[0].fhir.doseAndRate).toBeUndefined();
     expect(label(source, "en")).toMatch(/do not eat for 2 hours after (?:a|the) dose/iu);
     expect(label(source, "th")).toMatch(/2 ชั่วโมง ?หลัง[^.]*ยา/u);
   });
@@ -60,5 +60,31 @@ describe("a later phase is stated once and in order", () => {
     const source = "Take 1 tablet in the morning for 1 week then add an evening dose";
     expect(courseLabel(source, "en")).toMatch(/1 tablet orally in the evening\.$/iu);
     expect(courseLabel(source, "th")).not.toMatch(/[A-Za-z]/u);
+  });
+});
+
+describe("an extra or numbered dose is one dose, never a fraction or a second of time", () => {
+  it.each(["an extra", "an additional", "another", "a second", "a third"])("takes one tablet from 'take %s tablet'", lead => {
+    expect(parseSig(`Take ${lead} tablet at noon`).items[0].fhir.doseAndRate?.[0]?.doseQuantity?.value).toBe(1);
+  });
+
+  it.each(["a third of a tablet", "one third tablet"])("still reads %s as a fraction", amount => {
+    expect(parseSig(`Take ${amount} daily`).items[0].fhir.doseAndRate?.[0]?.doseQuantity?.value).toBeCloseTo(1 / 3, 4);
+  });
+
+  it("keeps the repeat dose of a migraine direction permitted, later and numbered", () => {
+    const source = "Take 1 tablet at onset of migraine, may take a second tablet after 2 hours";
+    expect(label(source, "en")).toMatch(/may take a second tablet after 2 hours/iu);
+    expect(label(source, "th")).toMatch(/อาจรับประทาน[^.]*ที่สอง ?หลัง 2 ชั่วโมง/u);
+    expect(label(source, "th")).not.toMatch(/[A-Za-z]/u);
+  });
+
+  it.each([
+    ["Do not take a second dose within 4 hours", /ที่สองภายใน 4 ชั่วโมง/u],
+    ["Do not take an extra tablet", /ห้ามรับประทานยาเม็ดเพิ่ม/u]
+  ])("%s", (source, thai) => {
+    expect(parseSig(source).items[0].fhir.doseAndRate).toBeUndefined();
+    expect(label(source, "th")).toMatch(thai);
+    expect(label(source, "th")).not.toMatch(/วินาที|[A-Za-z]/u);
   });
 });

@@ -379,6 +379,9 @@ export const COUNT_CONNECTOR_WORDS_DATA = setOf(source.countConnectorWords);
 export const SUPPLEMENTAL_DOSE_MODIFIERS = new Set(
   source.supplementalDoseModifiers.filter(word => COUNT_CONNECTOR_WORDS_DATA.has(word))
 );
+/** "Another tablet" and "a second tablet" each name exactly one unit. */
+export const SUPPLEMENTAL_DOSE_DETERMINERS = setOf(source.supplementalDoseDeterminers);
+export const DOSE_ORDINAL_MODIFIERS = setOf(source.doseOrdinalModifiers);
 // MORE follows a count. Before a number it can introduce a comparison
 // such as "more than 30 minutes", which has its own typed boundary.
 export const POST_QUANTITY_MODIFIERS = new Set([...SUPPLEMENTAL_DOSE_MODIFIERS, ...source.postQuantityOnlyModifiers]);

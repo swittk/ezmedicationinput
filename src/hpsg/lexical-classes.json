@@ -1117,6 +1117,8 @@
     }
   ],
   "supplementalDoseModifiers": ["additional", "extra"],
+  "supplementalDoseDeterminers": ["another"],
+  "doseOrdinalModifiers": ["second", "third", "fourth", "fifth"],
   "postQuantityOnlyModifiers": ["more"],
   "occurrenceCountModifiers": [
     "additional",

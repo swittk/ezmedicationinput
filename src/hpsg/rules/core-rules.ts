@@ -15,7 +15,7 @@ import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type ParseOptions } from "../../types";
-import { normalizeUnit } from "../../unit-lexicon";
+import { isDiscreteUnit, normalizeUnit } from "../../unit-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { isInstructionConditionActivity } from "../../instruction-action-parser";
@@ -63,6 +63,8 @@ import {
   METHOD_NOUN_LEFT_CONTEXT,
   POSITIVE_DIRECTIVE_MARKERS,
   MEDICATION_OBJECT_FILLERS,
+  SUPPLEMENTAL_DOSE_DETERMINERS,
+  DOSE_ORDINAL_MODIFIERS,
   PHASE_ADJUSTMENT_LEAD_SEQUENCES,
   PHASE_ADDITION_LEAD_SEQUENCES,
   MILLION_DOSE_MULTIPLIER_TOKENS,
@@ -975,6 +977,26 @@ function quantityHasSupplementalPrefix(tokens: readonly Token[], start: number):
   return Boolean(modifier && SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(modifier)));
 }
 
+/** "An extra tablet", "another puff" or "a second dose": one counted unit.
+ * The ordinal says which one it is; it is never a fraction or a duration. */
+export function impliedSingleDoseAt(
+  tokens: readonly Token[], start: number, options: ParseOptions | undefined, limit: number
+): { unit: string; end: number } | undefined {
+  const first = tokens[start];
+  if (!first || start >= limit) return undefined;
+  const lead = normalizeTokenLower(first);
+  const modifier = tokens[start + 1] && normalizeTokenLower(tokens[start + 1]);
+  const unitStart = SUPPLEMENTAL_DOSE_DETERMINERS.has(lead) ? start + 1
+    : DOSE_FRACTION_ARTICLES.has(lead) && modifier &&
+      (SUPPLEMENTAL_DOSE_MODIFIERS.has(modifier) || DOSE_ORDINAL_MODIFIERS.has(modifier)) ? start + 2 : undefined;
+  // "A third OF a tablet" is a fraction: only a unit right after the modifier is counted.
+  if (unitStart === undefined || unitStart >= limit || tokens[unitStart].kind === LexKind.Number ||
+      DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(tokens[unitStart]))) return undefined;
+  const unit = directDoseUnitAfter({ tokens, options, limit }, unitStart);
+  if (!unit || !isDiscreteUnit(unit.unit) && unit.unit !== "dose" && unit.unit !== "drop") return undefined;
+  return unit;
+}
+
 function supplementalDoseAfter(
   context: HpsgClauseContext,
   start: number
@@ -1147,6 +1169,8 @@ export function explicitDoseLexicalEnd(
   options?: ParseOptions,
   limit = tokens.length
 ): number | undefined {
+  const implied = impliedSingleDoseAt(tokens, start, options, limit);
+  if (implied) return implied.end;
   const prefix = supplementalDosePrefixAt(tokens, start, limit);
   if (prefix) return explicitScalarDoseLexicalEnd(tokens, prefix.quantityStart, options, limit);
   if (quantityHasSupplementalPrefix(tokens, start)) return undefined;
@@ -1404,6 +1428,18 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: 11
       })];
     }
+    // "May take a second tablet" and "do not take another dose" keep that noun
+    // in their own instruction; neither one directs an administration here.
+    const implied = getProceduralFrames(context).some(frame =>
+      (frame.modality !== undefined || frame.polarity === AdvicePolarity.Negate) &&
+      frame.span.start <= token.sourceStart && token.sourceEnd <= frame.span.end) ? undefined
+      : impliedSingleDoseAt(context.tokens, start, context.options, context.limit);
+    const impliedTokens = implied && tokensAvailable(context, start, implied.end - start);
+    if (implied && impliedTokens) return [lexicalSign({
+      type: "dose-sign", rule: "hpsg.lex.dose.supplementalQuantity", tokens: impliedTokens,
+      synsem: { head: { dose: { value: 1, unit: implied.unit } }, valence: {}, cont: { clauseKind: "administration" } },
+      score: 14 + impliedTokens.length
+    })];
     const percentBodyAreaDose = percentBodyAreaDoseAfter(context, start, lower);
     if (percentBodyAreaDose) {
       return percentBodyAreaDose;

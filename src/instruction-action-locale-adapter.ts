@@ -88,7 +88,12 @@ export interface BodySiteRestrictionRealizationInput {
   symptomTranslation?: string;
 }
 
-type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive";
+type InstructionObjectOrdinal = "first" | "second" | "third" | "fourth" | "fifth";
+type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive" |
+  "additional" | InstructionObjectOrdinal;
+const THAI_OBJECT_ORDINALS: Record<InstructionObjectOrdinal, string> = {
+  first: "แรก", second: "ที่สอง", third: "ที่สาม", fourth: "ที่สี่", fifth: "ที่ห้า"
+};
 
 export type ConditionCourseChange = "occurs" | "begins" | "returns" | "improves" | "not-improves";
 
@@ -103,6 +108,8 @@ export interface InstructionActionLocaleAdapter {
   qualifiedObjectNominal?(source: string, actionHead: string): {
     head: string; determiner: InstructionObjectDeterminer; incorporatedHeadLength?: number;
   } | undefined;
+  /** Select which one of several is meant: "another dose", "the second tablet". */
+  countedObjectNominal?(source: string): { head: string; determiner: InstructionObjectDeterminer } | undefined;
   realizeObjectDeterminer?(head: string, determiner: InstructionObjectDeterminer): string;
   /** License a direction qualifier as a separate complement of the action. */
   directionQualifier?(source: string): "bare" | "attributed" | undefined;
@@ -2395,6 +2402,12 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     if (/^as\s+directed\s+by\s+\S/iu.test(source)) return "attributed";
     if (/^as\s+directed$/iu.test(source)) return "bare";
   },
+  countedObjectNominal(source) {
+    const additional = /^(?:another|(?:an?|the|any)\s+(?:extra|additional|further))\s+(.+)$/iu.exec(source);
+    if (additional) return { head: additional[1], determiner: "additional" };
+    const ordinal = /^(?:an?|the|your)\s+(first|second|third|fourth|fifth)\s+(.+)$/iu.exec(source);
+    return ordinal ? { head: ordinal[2], determiner: ordinal[1].toLowerCase() as InstructionObjectOrdinal } : undefined;
+  },
   qualifiedObjectNominal(source) {
     const match = /^(your|the|an?|that)\s+(.+)$/iu.exec(source);
     if (!match) return undefined;
@@ -2406,6 +2419,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     if (determiner === "restrictive") return `only ${head}`;
     // A site-reference label may already carry its default definite article.
     if (determiner === "distal") return `that ${head.replace(/^(?:the|an?)\s+/iu, "")}`;
+    if (determiner === "additional") return `an additional ${head}`;
+    if (determiner in THAI_OBJECT_ORDINALS) return `the ${determiner} ${head}`;
     const word = determiner === "addressee" ? "your" : determiner === "definite" ? "the" : "a";
     return `${word} ${head}`;
   },
@@ -2710,6 +2725,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   },
   realizeObjectDeterminer(head, determiner) {
     if (determiner === "restrictive") return `เฉพาะ${head}`;
+    // A numbered or extra dose is a time the medicine is given, not its strength.
+    if (determiner === "additional") return `${head === "ขนาดยา" ? "ยา" : head}เพิ่มอีก`;
+    const ordinal = THAI_OBJECT_ORDINALS[determiner as InstructionObjectOrdinal];
+    if (ordinal) return `${head === "ขนาดยา" ? "ยาครั้ง" : head}${ordinal}`;
     return determiner === "distal" ? `${head}นั้น` : determiner === "addressee" ? `${head}ของคุณ` : head;
   },
   selectLexicalRealization(input: InstructionActionRealizationInput & { perTargetSite?: string }) {
