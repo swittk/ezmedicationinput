@@ -5070,7 +5070,7 @@ describe("topical product forms and workflow", () => {
       }
     };
     expect(formatSig(rangedDuration, "short", { locale: "en" })).toContain("over30-60min");
-    expect(formatSig(rangedDuration, "short", { locale: "th" })).toContain("นาน30-60นาที");
+    expect(formatSig(rangedDuration, "short", { locale: "th" })).toContain("นาน 30-60 นาที");
 
     const bounded = parseSig("infuse 1 g IV q8h for 5 days");
     expect(bounded.fhir.timing?.repeat?.duration).toBeUndefined();
@@ -5952,7 +5952,7 @@ describe("round76 typed action complements in normalized previews", () => {
       relation: AdviceRelation.In, en: ["Repeat in the other eye"], th: ["Repeat in the other eye"] },
     { source: "Shake suspension well before each dose; discard after 14 days.", action: "shake", role: AdviceArgumentRole.Time,
       relation: AdviceRelation.Before, en: ["Shake suspension well before each dose", "discard after 14 days"],
-      th: ["เขย่าsuspension wellก่อนการให้ยาแต่ละครั้ง", "ทิ้งหลัง 14 วัน"] },
+      th: ["เขย่า suspension well ก่อนการให้ยาแต่ละครั้ง", "ทิ้งหลัง 14 วัน"] },
   ])("retains the owned complements of $action across native and saved wire views", fixture => {
     const parsed = parsePublicSig(fixture.source);
     const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
@@ -6196,7 +6196,7 @@ describe("round77 independent advice and selected Time ownership", () => {
       for (const locale of ["en", "th"] as const) {
         const text = current(formatSig(input, "long", { locale, realizationMode: "normalized" }), locale);
         expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
-        expect(text).toContain((locale === "en" ? "after " : "หลัง") + "breakfast or dinner");
+        expect(text).toContain((locale === "en" ? "after " : "หลัง ") + "breakfast or dinner");
         expect(text).toContain(locale === "en" ? "15 mL" : "15 มิลลิลิตร");
       }
       expect(importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.sourceText).toBe(source);

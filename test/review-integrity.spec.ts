@@ -7581,7 +7581,7 @@ describe("finite source allowance previews across phase cuts", () => {
       expect(originals.map(member => member.schedule?.recurrence?.countMax)).toEqual([countMax, countMax]);
       for (const style of ["long", "short"] as const) {
         const text = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
-        expect(text).toContain(`a total of ${count ?? "up to " + countMax} administration`);
+        expect(text).toContain(`A total of ${count ?? "up to " + countMax} administration`);
         expect(text.match(/a total of/giu)).toHaveLength(1);
         expect(text.match(/\(1\)/g)).toHaveLength(3);
         expect(text).not.toMatch(/drop once(?! daily)\b|drop x1\b|drop 3 times\b/);

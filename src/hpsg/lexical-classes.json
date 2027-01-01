@@ -2812,6 +2812,18 @@
         }
       }
     },
+    "packet": {
+      "locales": {
+        "en": {
+          "one": "packet",
+          "other": "packets"
+        },
+        "th": {
+          "one": "ซอง",
+          "other": "ซอง"
+        }
+      }
+    },
     "sachet": {
       "locales": {
         "en": {
@@ -2894,8 +2906,13 @@
     "or"
   ],
   "actionDiscourseConnectors": [
-    "but"
+    "but",
+    "otherwise"
   ],
+  "actionDiscourseConnectorI18n": {
+    "but": { "th": "แต่" },
+    "otherwise": { "th": "มิฉะนั้นให้" }
+  },
   "actionCoordinationConnectorI18n": {
     "and": {
       "th": "และ"

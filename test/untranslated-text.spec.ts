@@ -140,11 +140,11 @@ describe("hasUntranslatedText", () => {
     expect(hasUntranslatedText({ ...tablet(), additionalInstruction: [row] }, "en-GB")).toBe(false);
   });
 
-  it.each(["mysterious buzzing", "Pain while resting"])("detects the complete PRN reason: %s", text => {
+  it.each(["mysterious buzzing", "Pain while buzzing"])("detects the complete PRN reason: %s", text => {
     const reason = { text, coding: [{ ...pain, i18n: { th: "ปวด" } }] };
     for (const input of wireInputs({ ...tablet(), asNeeded: true, asNeededFor: [reason] }))
       expect(hasUntranslatedText(input, "th")).toBe(true);
-    const label = text === "Pain while resting" ? "ปวดขณะพัก" : "เสียงหึ่งโดยไม่ทราบสาเหตุ";
+    const label = text === "Pain while buzzing" ? "ปวดขณะมีเสียงหึ่ง" : "เสียงหึ่งโดยไม่ทราบสาเหตุ";
     const translated = { ...reason, _text: withPrimitiveTranslation(undefined, "th", label) };
     for (const input of wireInputs({ ...tablet(), asNeeded: true, asNeededFor: [translated] })) {
       expect(hasUntranslatedText(input, "th")).toBe(false);
@@ -356,7 +356,7 @@ describe("hasUntranslatedText", () => {
       const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(preview).toContain(body);
       expect(preview.match(/while standing/g)).toHaveLength(1);
-      expect(hasUntranslatedText(input, "th")).toBe(true);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
     }
   });
 
@@ -402,11 +402,13 @@ describe("hasUntranslatedText", () => {
 
   it("detects an untranslated measurement name without rejecting registered abbreviations", () => {
     for (const input of inputs("Call your doctor if temperature is over 38 C or rash or itching persists")) {
-      expect(hasUntranslatedText(input, "th")).toBe(true);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(hasUntranslatedText(input, "en")).toBe(false);
     }
     for (const input of inputs("Take 1 tablet by mouth daily, hold if SBP is below 100"))
       expect(hasUntranslatedText(input, "th")).toBe(false);
+    for (const input of inputs("Call your doctor if peak flow is below 300 or rash"))
+      expect(hasUntranslatedText(input, "th")).toBe(true);
   });
 
   it.each(["course", "step", "component"] as const)("checks the %s safety action and its translation", owner => {
@@ -665,7 +667,7 @@ describe("hasUntranslatedText", () => {
 
     it.each(["en", "th"])("preserves the public measurement-name string fallback in %s", locale => {
       const name: string = resolveSigLocalization(locale)!.course!.measurementName("temperature");
-      expect(name.trim()).toBe("temperature");
+      expect(name.trim()).toBe(locale === "en" ? "temperature" : "อุณหภูมิ");
     });
 
     it.each([
@@ -1130,9 +1132,9 @@ describe("authored headers and safety wording coverage", () => {
 
 describe("selected state route and PRN wording audit", () => {
   it.each([
-    { name: "คันช่องคลอด", locale: "en", coded: false, uncovered: true, text: "คันช่องคลอด" },
+    { name: "คันช่องคลอด", locale: "en", coded: false, uncovered: false, text: "vaginal itching" },
     { name: "คันช่องคลอด", locale: "th", coded: false, uncovered: false, text: "คันช่องคลอด" },
-    { name: "vaginal itching", locale: "th", coded: false, uncovered: true, text: "vaginal itching" },
+    { name: "vaginal itching", locale: "th", coded: false, uncovered: false, text: "คันช่องคลอด" },
     { name: "vaginal itching", locale: "en", coded: false, uncovered: false, text: "vaginal itching" },
     { name: "คันช่องคลอด", locale: "en", coded: true, uncovered: false, text: "vaginal itching" }
   ])("audits the actual state label: $name / $locale / coded=$coded", fixture => {
@@ -4676,7 +4678,7 @@ describe("Shared timing and selected wording on independent orders", () => {
         "Take 3 tablets orally at 8:00 pm on Monday; (1) Take 3 tablets orally 30 minutes before dinner on Monday; " +
         "(2) Take 3 tablets orally 1 hour after dinner on Monday."
       ]);
-      expect(th.split("ตั้งแต่7 วันหลังเริ่มการรักษาเป็นต้นไป: ").slice(1)).toEqual([
+      expect(th.split("ตั้งแต่ 7 วันหลังเริ่มการรักษาเป็นต้นไป: ").slice(1)).toEqual([
         "รับประทานครั้งละ 3 เม็ด เวลา 20:00 ในวันจันทร์; (1) รับประทานครั้งละ 3 เม็ด ก่อนอาหารเย็น 30 นาที ในวันจันทร์; " +
         "(2) รับประทานครั้งละ 3 เม็ด หลังอาหารเย็น 1 ชั่วโมง ในวันจันทร์."
       ]);

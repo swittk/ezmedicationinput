@@ -2846,6 +2846,12 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     ? argumentFromParts(parts, argumentStart, objectEnd, input,
       c.definition.argumentParser === "bare-duration" ? undefined : AdviceArgumentRole.Object, options)
     : undefined;
+  if (!selectedDoseSlot && object && unresolvedObjectArgument(object) &&
+      c.definition.argumentParserConfig?.medicationConditionEffect) {
+    // A governed Time ("on dialysis days") already closed this same dose nominal.
+    const words = parts.slice(argumentStart, objectEnd).map(key), slot: MedicationDoseSlotEventSelection = {};
+    if (medicationDoseSlotNominalEnd(words, options, true, slot) === words.length) selectedDoseSlot = slot;
+  }
   if (object && unresolvedObjectArgument(object) && selectedDoseSlot?.timing) {
     // The existing nominal walk proved the whole single slot. Preserve its
     // registered labels here; exact configured objects and opaque qualifiers
@@ -4217,8 +4223,12 @@ function buildActionFrame(
       conceptId: BARE_MEAL_CONCEPTS.get(args[0].normalized as EventTiming) ?? meal.conceptId };
   }
   // Likewise "skip meals" withholds the meals, not a dose taken with food.
-  if (definition.semanticClass === "withhold-administration" && !args[0]?.relation &&
+  if ((definition.semanticClass === "withhold-administration" || definition.semanticClass === "miss") && !args[0]?.relation &&
       (args[0]?.conceptId === "food" || args[0]?.conceptId === "meal")) args[0].role = AdviceArgumentRole.Object;
+  if (definition.semanticClass === "miss" && args[0]?.role === AdviceArgumentRole.Object && !args[0].conceptId) {
+    const meal = BARE_MEAL_CONCEPTS.get(EVENT_TIMING_TOKENS[args[0].text.trim().toLowerCase()] as EventTiming);
+    if (meal) args[0].conceptId = meal;
+  }
   const coordinatedActivities = relationTimes && relationTimes.length > 1 &&
     relationTimes.every(arg => arg.role === AdviceArgumentRole.Activity && arg.relation) &&
     relationTimes.some(arg => arg.relation !== relationTimes[0].relation);

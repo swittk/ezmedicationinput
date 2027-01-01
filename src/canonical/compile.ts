@@ -26,7 +26,7 @@ import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
 import { selectPreferredSiteCoding } from "../body-site-spatial";
 import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
 import type { RouteCode } from "../types";
-import { getQuantityDurationUnit } from "../unit-lexicon";
+import { getQuantityDurationUnit, normalizeUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
 import { siteReferenceWording, firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
@@ -685,6 +685,8 @@ function doseRangeLabelsDiffer(range: CanonicalRange, locale?: string): boolean 
   const highUnit = high.unit || getDoseQuantityUnit(high);
   const lowTranslation = getPrimitiveTranslation((low as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, locale);
   const highTranslation = getPrimitiveTranslation((high as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, locale);
+  if (!lowTranslation?.trim() && !highTranslation?.trim())
+    return lowUnit !== highUnit && (normalizeUnit(lowUnit ?? "") ?? lowUnit) !== (normalizeUnit(highUnit ?? "") ?? highUnit);
   return (lowTranslation?.trim() ? lowTranslation : lowUnit) !==
     (highTranslation?.trim() ? highTranslation : highUnit);
 }

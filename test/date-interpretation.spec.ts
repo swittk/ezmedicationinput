@@ -2344,7 +2344,7 @@ it("keeps an independently supplied OR condition beside its authored administrat
     expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
       .toBe("Swallow 1 tablet whole only if SBP > 160 or dizziness.");
     expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-      .toBe("กลืน 1 เม็ดทั้งเม็ด เฉพาะเมื่อ SBP > 160 หรือ dizziness.");
+      .toBe("กลืน 1 เม็ดทั้งเม็ด เฉพาะเมื่อ SBP > 160 หรือ เวียนศีรษะ.");
     const clause = importCanonicalCourse(input).stages[0].administrations[0];
     expect(clause.predicate).toMatchObject({ kind: "any", conditions: [
       { kind: "measurement", name: "SBP", operation: "gt", value: 160 }, { kind: "state", name: "dizziness", expected: true }

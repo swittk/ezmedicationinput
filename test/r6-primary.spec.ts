@@ -1669,8 +1669,8 @@ describe("source-less R6 treatment-relative step display", () => {
     for (const input of [course, toDosageDetails(toFhirR5Dosages(course))]) {
       expect(formatSig(input, "long", { locale: "en" })).toContain("From treatment start until 7 days after treatment start");
       expect(formatSig(input, "long", { locale: "en" })).toContain("From 7 days after treatment start until 14 days after treatment start");
-      expect(formatSig(input, "long", { locale: "th" })).toContain("ตั้งแต่เริ่มการรักษาจนถึง7 วันหลังเริ่มการรักษา");
-      expect(formatSig(input, "long", { locale: "th" })).toContain("ตั้งแต่7 วันหลังเริ่มการรักษาจนถึง14 วันหลังเริ่มการรักษา");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("ตั้งแต่เริ่มการรักษา จนถึง 7 วันหลังเริ่มการรักษา");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("ตั้งแต่ 7 วันหลังเริ่มการรักษา จนถึง 14 วันหลังเริ่มการรักษา");
     }
     expect(formatSigBatch(toFhirR5Dosages(course), "long", { locale: "en" }))
       .toContain("From 7 days after treatment start until 14 days after treatment start");
@@ -1688,8 +1688,8 @@ describe("source-less R6 treatment-relative step display", () => {
       const th = formatSig(input, "long", { locale: "th" });
       expect(en).toContain("No doses from 7 days after treatment start until 14 days after treatment start");
       expect(en).toContain("From 14 days after treatment start until 21 days after treatment start");
-      expect(th).toContain("งดยาตั้งแต่7 วันหลังเริ่มการรักษาจนถึง14 วันหลังเริ่มการรักษา");
-      expect(th).toContain("ตั้งแต่14 วันหลังเริ่มการรักษาจนถึง21 วันหลังเริ่มการรักษา");
+      expect(th).toContain("งดยาตั้งแต่ 7 วันหลังเริ่มการรักษา จนถึง 14 วันหลังเริ่มการรักษา");
+      expect(th).toContain("ตั้งแต่ 14 วันหลังเริ่มการรักษา จนถึง 21 วันหลังเริ่มการรักษา");
     }
     expect(formatSigBatch(toFhirR5Dosages(course), "long", { locale: "en" }))
       .toContain("No doses from 7 days after treatment start until 14 days after treatment start");
@@ -1745,7 +1745,7 @@ describe("source-less repeating and overlapping treatment windows", () => {
       expect(en).not.toContain("after treatment start");
       expect(th).toContain("ทุก 14 วัน");
       expect(th).toContain("จากจุดเริ่มต้นของแต่ละรอบ");
-      expect(th).toContain("งดยาตั้งแต่7 วันหลังจุดเริ่มต้นของแต่ละรอบจนถึง14 วันหลังจุดเริ่มต้นของแต่ละรอบ");
+      expect(th).toContain("งดยาตั้งแต่ 7 วันหลังจุดเริ่มต้นของแต่ละรอบ จนถึง 14 วันหลังจุดเริ่มต้นของแต่ละรอบ");
       expect(th).not.toContain("หลังเริ่มการรักษา");
       const options = {
         timeZone: "Asia/Bangkok", orderedAt: "2026-11-02T00:00:00+07:00", limit: 4
@@ -1928,7 +1928,7 @@ describe("source-less Boolean condition display preserves nested scope", () => {
     ] };
     for (const input of variants(condition)) {
       expect(formatSig(input, "long", { locale: "en" })).toContain("only if not (fever) or nausea");
-      expect(formatSig(input, "long", { locale: "th" })).toContain("ไม่ (fever) หรือ nausea");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("ไม่ (มีไข้) หรือ คลื่นไส้");
     }
   });
 
@@ -1941,7 +1941,7 @@ describe("source-less Boolean condition display preserves nested scope", () => {
       expect(formatSig(input, "long", { locale: "en" }))
         .toContain("only if (fever or nausea) and not (fasting)");
       expect(formatSig(input, "long", { locale: "th" }))
-        .toContain("(fever หรือ nausea) และ ไม่ (fasting)");
+        .toContain("(มีไข้ หรือ คลื่นไส้) และ ไม่ (fasting)");
     }
   });
 
@@ -2017,9 +2017,9 @@ describe("cached parse-batch formatting retains course-wide semantics", () => {
       const batch = fromFhir(input, { locale });
       for (const style of ["short", "long"] as const) {
         const text = formatParseBatch(batch, style);
-        expect(text).toContain(locale === "th" ? "ตั้งแต่เริ่มการรักษาจนถึง7 วันหลังเริ่มการรักษา" : "From treatment start until 7 days after treatment start");
-        expect(text).toContain(locale === "th" ? "ตั้งแต่14 วันหลังเริ่มการรักษาจนถึง21 วันหลังเริ่มการรักษา" : "From 14 days after treatment start until 21 days after treatment start");
-        expect(text).toContain(locale === "th" ? "งดยาตั้งแต่7 วันหลังเริ่มการรักษาจนถึง14 วันหลังเริ่มการรักษา" : "No doses from 7 days after treatment start until 14 days after treatment start");
+        expect(text).toContain(locale === "th" ? "ตั้งแต่เริ่มการรักษา จนถึง 7 วันหลังเริ่มการรักษา" : "From treatment start until 7 days after treatment start");
+        expect(text).toContain(locale === "th" ? "ตั้งแต่ 14 วันหลังเริ่มการรักษา จนถึง 21 วันหลังเริ่มการรักษา" : "From 14 days after treatment start until 21 days after treatment start");
+        expect(text).toContain(locale === "th" ? "งดยาตั้งแต่ 7 วันหลังเริ่มการรักษา จนถึง 14 วันหลังเริ่มการรักษา" : "No doses from 7 days after treatment start until 14 days after treatment start");
         expect(text).toContain("2");
         expect(formatParseBatch(batch, style, " | ")).toBe(text);
       }
@@ -4568,7 +4568,7 @@ describe("round 28 phase-window and offset previews", () => {
       expect(formatSig(input, "long", { locale: "en" }))
         .toContain("From 2 days after treatment start onward: Use 2 tablets");
       expect(formatSig(input, "long", { locale: "th" }))
-        .toContain("ตั้งแต่2 วันหลังเริ่มการรักษาเป็นต้นไป");
+        .toContain("ตั้งแต่ 2 วันหลังเริ่มการรักษาเป็นต้นไป");
       expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 5,
         durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(8);
       expect(JSON.stringify(input)).toBe(original);
@@ -4597,7 +4597,7 @@ describe("round 28 phase-window and offset previews", () => {
       expect(en).toContain("No doses from 2 days after treatment start until 4 days after treatment start");
       expect(en).not.toMatch(/No doses on days|Days 1–2/);
       expect(formatSig(input, "long", { locale: "th" }))
-        .toContain("งดยาตั้งแต่2 วันหลังเริ่มการรักษาจนถึง4 วันหลังเริ่มการรักษา");
+        .toContain("งดยาตั้งแต่ 2 วันหลังเริ่มการรักษา จนถึง 4 วันหลังเริ่มการรักษา");
       expect(nextDueDoses(input, options)).toEqual([
         "2026-11-22T08:00:00+07:00", "2026-11-23T08:00:00+07:00",
         "2026-11-26T08:00:00+07:00", "2026-11-27T08:00:00+07:00"
@@ -4635,7 +4635,7 @@ describe("round 28 phase-window and offset previews", () => {
     for (const input of [batch.fhirNext, ...batch.fhir]) {
       for (const locale of ["en", "th"]) {
         const short = formatSig(input, "short", { locale, realizationMode: "normalized" });
-        expect(short).toContain(operator + (locale === "en" ? "2h" : "2ชั่วโมง"));
+        expect(short).toContain(operator + (locale === "en" ? "2h" : "2 ชั่วโมง"));
         const long = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(long).toContain(locale === "th"
           ? (qualifier === "at most" ? "ไม่เกิน " : qualifier === "at least" ? "อย่างน้อย " : "ประมาณ ") + "2"
@@ -6989,7 +6989,7 @@ describe("conditional warning ownership on fresh projections", () => {
         expect(th).toContain("1 เม็ด เวลา 08:00");
         expect(th).toContain("1 เม็ด เวลา 20:00");
         expect(th).toContain(condition === "If dizzy" ? "ถ้าเวียนศีรษะห้ามรับประทาน" :
-          "ถ้าSBP < 90 ห้ามรับประทาน");
+          "ถ้า SBP < 90 ห้ามรับประทาน");
       }
       for (const clause of parsed.meta.canonical!.clauses!) {
         expect(canonicalToFhir(clause).additionalInstruction?.map(instruction => instruction.text))
@@ -9536,8 +9536,8 @@ describe("dated first-stage opening with a relative end", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en.startsWith(mode === "dated" ? "Until 12 hours after treatment start:"
         : "From treatment start until 12 hours after treatment start:")).toBe(true);
-      expect(th.startsWith(mode === "dated" ? "จนถึง12 ชั่วโมงหลังเริ่มการรักษา:"
-        : "ตั้งแต่เริ่มการรักษาจนถึง12 ชั่วโมงหลังเริ่มการรักษา:")).toBe(true);
+      expect(th.startsWith(mode === "dated" ? "จนถึง 12 ชั่วโมงหลังเริ่มการรักษา:"
+        : "ตั้งแต่เริ่มการรักษา จนถึง 12 ชั่วโมงหลังเริ่มการรักษา:")).toBe(true);
       if (mode !== "undated") {
         expect(en).toContain("starting 2027-01-01T12:00:00Z");
         expect(th).toContain("ตั้งแต่วันที่ 1/1/2570 เวลา 12:00:00Z");
@@ -9651,7 +9651,7 @@ describe("registered condition wording in R6 projection", () => {
       expect(projected.text).toBe("WIRE_UNLESS [sbp] > 160 BOTH [hr] < 90.");
       expect(getDosageCondition({ condition: [projected] })).toEqual({ kind: "not", condition: predicate });
       expect(conditionToR6(nested(["fever", "itching", "rash"]), { locale: "th", text: englishSource }).text)
-        .toBe("WIRE_IF NEG (fever) EITHER (itching BOTH NEG rash).");
+        .toBe("WIRE_IF NEG (มีไข้) EITHER (คัน BOTH NEG มีผื่น).");
       const parsed = parseSig(thaiSource, { locale: "th" }), parsedSaved = JSON.stringify(parsed);
       expect(parsed.fhirNext.step[0].component[0].condition![0].text).toBe("WIRE_IF [sbp] > 160 BOTH [hr] < 90.");
       const row = JSON.parse(JSON.stringify(parsed.fhir[0]));

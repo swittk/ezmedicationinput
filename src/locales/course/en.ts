@@ -27,6 +27,7 @@ const UNITS: Readonly<Record<string, readonly [string, string]>> = {
 const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
   pulse: "pulse", ชีพจร: "pulse", temperature: "temperature",
+  ความดัน: "blood pressure", ความดันโลหิต: "blood pressure", bg: "BG",
 };
 export const ENGLISH_COURSE: CourseLanguage = {
   cycleScheduleWarning: reason => `Unresolved schedule: cycle day offsets cannot execute (${reason}); confirm or correct the cycle while retaining the prescribed dose.`,

@@ -409,7 +409,7 @@ describe("registered progressive state and preparation restrictions", () => {
         i18n: { en: "the morning dose", th: "ยามื้อเช้า" }
       }]);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe("Double the morning dose.");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe("เพิ่มเป็นสองเท่ายามื้อเช้า.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe("เพิ่มยามื้อเช้าเป็นสองเท่า.");
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -970,7 +970,7 @@ describe("FULL621209 selected Time and complement preservation", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic " + (expectedEn ?? (complete ? en : "15 minutes before " + en)) + (en.endsWith(".") ? "" : "."));
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก" + (expectedTh ?? (complete ? th : "15 นาทีก่อน" + th)) + ".");
+        .toBe("โทรติดต่อคลินิก " + (expectedTh ?? (complete ? th : "15 นาทีก่อน" + th)) + ".");
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
@@ -1144,7 +1144,7 @@ describe("FULL621260 negative measured Time ownership", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toBe(kind === "measured" ? "Do not reinsert the ring 15 minutes before 08:00."
         : kind === "unmeasured" ? "Do not reinsert the ring before 08:00." : "Do not reinsert the ring before exercise.");
-      expect(th).toBe(kind === "measured" ? "ห้ามใส่กลับวงแหวน15 นาทีก่อน08:00."
+      expect(th).toBe(kind === "measured" ? "ห้ามใส่กลับวงแหวน 15 นาทีก่อน08:00."
         : kind === "unmeasured" ? "ห้ามใส่กลับวงแหวนก่อน08:00." : "ห้ามใส่กลับวงแหวนก่อนออกกำลังกาย.");
       expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 })).toEqual([]);
       expect(input).toEqual(before);
@@ -1872,7 +1872,7 @@ describe("631776 independent graph meaning and registered action components", ()
         expect(member.syntax?.instructionGraph?.relations?.[0]?.conditionTiming).toMatchObject(timing);
         expect(member.schedule).toBeUndefined();
         expect(formatSig(input, "long", { locale: "en" }))
-          .toMatch(/\bif dizziness (?:at )?0?8:00(?::00)?(?: am)?(?:[.;]|$)/iu);
+          .toMatch(/\bif dizziness occurs (?:at )?0?8:00(?::00)?(?: am)?(?:[.;]|$)/iu);
       }
     }
   });
@@ -2112,8 +2112,8 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
         expect(preview(input, "en")).toMatch(/^Gargle 10 mL for 30 seconds twice daily unless pain\b/iu);
         const th = preview(input, "th");
         expect(th).toMatch(twiceDailyGargle);
-        expect(th).toMatch(/เว้นแต่[^.]*pain/iu);
-        expect(hasUntranslatedText(input, "th")).toBe(true);
+        expect(th).toMatch(/เว้นแต่[^.]*ปวด/u);
+        expect(hasUntranslatedText(input, "th")).toBe(false);
         for (const pain of [false, true]) {
           const options = { ...query, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
             evaluateMedicationCondition(condition, { pain }) };
@@ -2378,8 +2378,8 @@ describe("complete typed conditions across fresh projections", () => {
   it("distinguishes the observation name from an additional posture qualifier", () => {
     for (const text of [name, "dizziness while standing"]) for (const input of conditionCourseViews(course({ ...state, text, finding: dizziness }))) {
       expect(preview(input, "th")).toContain("เวียนศีรษะ");
-      if (text !== name) expect(preview(input, "th")).toContain(text);
-      expect(hasUntranslatedText(input, "th")).toBe(text !== name);
+      if (text !== name) expect(preview(input, "th")).toContain("เวียนศีรษะขณะยืน");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
     }
   });
 
@@ -2518,7 +2518,8 @@ describe("complete typed conditions across fresh projections", () => {
         expect(evaluateMedicationCondition(condition, { rash: true, [name]: false })).toBe(false);
         expect(evaluateMedicationCondition(condition, { rash: false, [name]: true })).toBe(true);
         expect(preview(input, "en")).toContain(name);
-        expect(hasUntranslatedText(input, "th")).toBe(true);
+        expect(preview(input, "th")).toContain(name.includes("develop") ? "เริ่มมีผื่น" : "มีผื่น");
+        expect(hasUntranslatedText(input, "th")).toBe(false);
       }
     }
   });
@@ -2617,7 +2618,7 @@ describe("FULL621511 shared typed medication guard qualifiers", () => {
     { body: "a rash or itching persists", keys: ["a rash persists", "itching persists"], aspects: ["persists", "persists"], thai: "ยังมีผื่น หรือ ยังคัน" },
     { body: "rash or itching persists", keys: ["rash persists", "itching persists"], aspects: ["persists", "persists"], thai: "ยังมีผื่น หรือ ยังคัน" },
     { body: "rash or itching worsens", keys: ["rash worsens", "itching worsens"], aspects: ["worsens", "worsens"], thai: "ผื่นมากขึ้น หรือ คันมากขึ้น" },
-    { body: "rash develops or itching persists", keys: ["rash develops", "itching persists"], aspects: [undefined, "persists"], thai: "rash develops หรือ ยังคัน" },
+    { body: "rash develops or itching persists", keys: ["rash develops", "itching persists"], aspects: [undefined, "persists"], thai: "เริ่มมีผื่น หรือ ยังคัน" },
     { body: "rash or itching", keys: ["rash", "itching"], aspects: [undefined, undefined], thai: "มีผื่น หรือ คัน" }
   ])("retains qualifier scope in the shared guard for $body", ({ body, keys, aspects, thai }) => {
     const source = "Take 1 tablet daily only when " + body;
@@ -4525,7 +4526,7 @@ describe("C37 selected clinical identity and source wording", () => {
         // The independent edge retains its authored text and Coding. The
         // right-eye translation cannot label the distinct left-eye finding.
         expect(en).toContain("If eye pain");
-        expect(th).toContain("ถ้าeye pain");
+        expect(th).toContain("ถ้าปวดตา");
         expect(en.match(/eye pain/g)).toHaveLength(2);
       }
       expect(en.match(/right eye pain/g)).toHaveLength(1);

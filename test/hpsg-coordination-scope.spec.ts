@@ -2006,11 +2006,11 @@ describe("condition and successor timing ownership", () => {
 
   it.each([
     { suffix: "call the clinic if you have vomited no more than once in 24 hours.",
-      condition: "if you have vomited no more than once in 24 hours", th: "ถ้าyou have vomited no more than once in 24 hours", kind: "if" },
+      condition: "if you have vomited no more than once in 24 hours", th: "ถ้า you have vomited no more than once in 24 hours", kind: "if" },
     { suffix: "when you have vomited no more than once in 24 hours, call the clinic.",
-      condition: "when you have vomited no more than once in 24 hours", th: "เมื่อyou have vomited no more than once in 24 hours", kind: "when" },
+      condition: "when you have vomited no more than once in 24 hours", th: "เมื่อ you have vomited no more than once in 24 hours", kind: "when" },
     { suffix: "call the clinic if you have taken no more than 1 tablet in 24 hours.",
-      condition: "if you have taken no more than 1 tablet in 24 hours", th: "ถ้าyou have taken no more than 1 tablet in 24 hours", kind: "if" }
+      condition: "if you have taken no more than 1 tablet in 24 hours", th: "ถ้า you have taken no more than 1 tablet in 24 hours", kind: "if" }
   ])("keeps counseling history out of the medication ceiling: $suffix", ({ suffix, condition, th, kind }) => {
     const source = "When SBP > 160, take 1 tablet every 6 hours for 2 days, maximum 2 tablets/day; " + suffix;
     const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
@@ -2320,7 +2320,7 @@ describe("condition and successor timing ownership", () => {
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d",
         evaluateCondition: () => false }).totalUnits).toBe(0);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิกถ้าSBP > 160. รับประทานครั้งละ 1 เม็ด ทุก 6 ชั่วโมง เป็นเวลา 2 วัน ไม่เกิน 2 ครั้งต่อวัน เฉพาะเมื่อ SBP > 160.");
+        .toBe("โทรติดต่อคลินิกถ้า SBP > 160. รับประทานครั้งละ 1 เม็ด ทุก 6 ชั่วโมง เป็นเวลา 2 วัน ไม่เกิน 2 ครั้งต่อวัน เฉพาะเมื่อ SBP > 160.");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic if SBP > 160. Take 1 tablet orally every 6 hours for 2 days maximum 2 doses per day only if SBP > 160.");
       expect(input).toEqual(saved);
@@ -3828,7 +3828,7 @@ describe("advice-owned continuation and procedural conditions", () => {
       expect(en).not.toMatch(/from day 2|as needed|no doses on/i);
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(th).toContain("1");
-      expect(th).toContain("affected");
+      expect(th).toContain("ถ้ามีอาการ");
       expect(th.match(/ขับรถ/gu)).toHaveLength(1);
       expect(JSON.stringify(input)).toBe(original);
     }
@@ -3896,7 +3896,7 @@ describe("advice-owned continuation and procedural conditions", () => {
       expect(en.match(/if instructed/gi)).toHaveLength(1);
       expect(en).not.toContain("as needed");
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(th.match(/instructed/g)).toHaveLength(1);
+      expect(th.match(/ถ้าแพทย์สั่ง/g)).toHaveLength(1);
       expect(JSON.stringify(input)).toBe(original);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
@@ -3923,7 +3923,7 @@ describe("advice-owned continuation and procedural conditions", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).toMatch(/may cover with (?:an )?occlusive dressing if instructed/i);
       expect(en.match(/if instructed/gi)).toHaveLength(1);
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).match(/instructed/g)).toHaveLength(1);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).match(/ถ้าแพทย์สั่ง/g)).toHaveLength(1);
       for (const row of projectCanonicalCourse(importCanonicalCourse(input)).fhir) {
         expect(row.additionalInstruction?.map(instruction => instruction.text)).toContain("may cover with occlusive dressing if instructed");
         expect(row.additionalInstruction?.some(instruction => instruction.coding?.some(coding => coding.code === "OCD"))).not.toBe(true);
@@ -4301,7 +4301,7 @@ describe("current guard and postfix action ownership", () => {
       expect(en.toLowerCase().match(/call/gu)).toHaveLength(1);
       expect(en.toLowerCase()).not.toContain("do not call");
       expect(th).toContain("เวียนศีรษะ");
-      expect(th).toContain("ถ้าsymptoms persist");
+      expect(th).toContain("ถ้ายังมีอาการ");
       expect(th).not.toContain("ห้ามติดต่อ");
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -6655,7 +6655,7 @@ describe("qualifiers within one withholding dose nominal", () => {
           role: AdviceArgumentRole.Time, relation, text: "breakfast"
         }));
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-          .toContain("ห้ามรับประทานขนาดยาที่ให้" + thaiTime);
+          .toContain("ห้ามรับประทานขนาดยา" + thaiTime);
       } else if (!matches) expect(warning?.args.some(arg => arg.role === AdviceArgumentRole.Time)).toBe(false);
       for (const dizzy of [true, false]) {
         const withheld = matches && dizzy;

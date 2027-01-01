@@ -77,3 +77,26 @@ export function joinLocalizedList(parts: readonly string[], conjunction: string)
   for (let index = 1; index < parts.length - 1; index++) text += ", " + parts[index];
   return text + " " + conjunction + " " + parts[parts.length - 1];
 }
+
+const THAI_TAIL = /[\u0E00-\u0E7F]$/u;
+const THAI_HEAD = /^[\u0E00-\u0E7F]/u;
+const LATIN_TAIL = /[0-9A-Za-z]$/;
+const LATIN_HEAD = /^[0-9A-Za-z]/;
+
+/** Thai constituents adjoin directly; a numeric or Latin constituent keeps a
+ * word boundary. Only the join is inspected, never a constituent's own text. */
+export function joinThaiConstituents(left: string, right: string): string {
+  if (!left || !right) return left + right;
+  const boundary = LATIN_HEAD.test(right) ? THAI_TAIL.test(left) || LATIN_TAIL.test(left)
+    : THAI_HEAD.test(right) && LATIN_TAIL.test(left);
+  // ก่อน/หลัง directly governing a clock stay one written unit.
+  return left + (boundary && !(/^[0-9]{1,2}:[0-9]{2}/.test(right) && /(?:ก่อน|หลัง)$/u.test(left)) ? " " : "") + right;
+}
+
+/** Template tag: join every substituted constituent at its Thai boundary. */
+export function thaiText(strings: TemplateStringsArray, ...values: Array<string | undefined>): string {
+  let text = strings[0];
+  for (let index = 0; index < values.length; index++)
+    text = joinThaiConstituents(joinThaiConstituents(text, values[index] ?? ""), strings[index + 1]);
+  return text;
+}

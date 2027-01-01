@@ -8021,7 +8021,7 @@ describe("focused review shared million dose range", () => {
   it("uses the Thai short duration label while keeping the English compact unit", () => {
     const parsed = parsePublicSig("Infuse 50 mL over 30 minutes");
     const course = parsed.meta.canonical.course!;
-    expect(formatSig(course, "short", { locale: "th" })).toContain("นาน30นาที");
+    expect(formatSig(course, "short", { locale: "th" })).toContain("นาน 30 นาที");
     expect(formatSig(course, "short", { locale: "en" })).toContain("over30min");
     expect(parsed.meta.canonical.clauses[0].schedule)
       .toMatchObject({ administrationDuration: 30, administrationDurationUnit: "min" });

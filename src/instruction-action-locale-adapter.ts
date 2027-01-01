@@ -24,10 +24,11 @@ import {
   resolveActionRelationSurfaceByGrammarFeature, resolveActionRelationSurface, resolveEventOffsetRelationSurface
 } from "./relation-terminology";
 import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
+import { joinThaiConstituents, thaiText } from "./utils/text";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { isCompleteMeasurementComparison, isMeasurementName, medicationConditionLexicalFeatures } from "./medication-condition";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { joinLocalizedTokens, localizedTimeArgument, localeRealizationProfile, thaiNegatedModalityPrefix } from "./locale-realization";
+import { joinMeasuredNominal, joinLocalizedTokens, localizedTimeArgument, localeRealizationProfile, thaiNegatedModalityPrefix } from "./locale-realization";
 import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
 import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
@@ -89,6 +90,8 @@ export interface BodySiteRestrictionRealizationInput {
 
 type InstructionObjectDeterminer = "definite" | "indefinite" | "addressee" | "distal" | "restrictive";
 
+export type ConditionCourseChange = "occurs" | "begins" | "returns" | "improves" | "not-improves";
+
 export interface InstructionActionLocaleAdapter {
   locale: string;
   /** Wording that states a maximum covers all targets together. */
@@ -112,6 +115,12 @@ export interface InstructionActionLocaleAdapter {
   renderConditionMeasurement?(condition: Extract<MedicationCondition, { kind: "measurement" }>,
     normalized?: string, preserveAuthoredWording?: boolean): string;
   parseConditionWorsening?(body: string): string | undefined;
+  /** A finding that starts, comes back or changes, apart from its noun. */
+  parseConditionCourse?(body: string): { body: string; change: ConditionCourseChange } | undefined;
+  renderConditionCourse?(base: string, conditionForm: string | undefined, change: ConditionCourseChange): string;
+  /** "dizziness while standing": the finding and the activity it accompanies. */
+  parseConditionCircumstance?(body: string): { body: string; circumstance: string } | undefined;
+  renderConditionCircumstance?(body: string, circumstance: string): string;
   renderConditionWorsening?(body: string): string;
   /** Selected symptom subject and its resolution, without assigning a composite code. */
   parseConditionResolution?(body: string): { subject: string; nominalSubject?: string; wording?: string } | undefined;
@@ -544,7 +553,7 @@ function accompanimentContent(
     if (material && firstMaterial && c.material !== undefined) text = c.material;
     else {
       const content = instructionCompanionContent(c, arg);
-      text = joinLocalizedTokens(c.locale, [content.amount, content.text]);
+      text = joinMeasuredNominal(c.locale, content.amount, content.text, arg.quantity?.unit);
     }
     if (material) firstMaterial = false;
     contents.push({ text, relation });
@@ -575,8 +584,7 @@ function renderThaiAccompaniment(c: InstructionActionRealizationInput, includeMa
   let text = "";
   for (const content of accompanimentContent(c, includeMaterials)) {
     if (!content.text) continue;
-    const label = thaiAccompanimentRelation(content.relation, c.locale);
-    text += label + (includeMaterials ? thaiAsciiSeparated(content.text) : content.text);
+    text = thaiText`${text}${thaiAccompanimentRelation(content.relation, c.locale)}${content.text}`;
   }
   return text;
 }
@@ -1806,6 +1814,7 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
   if (weekday) return joinLocalizedTokens("en", [
     localizeAdviceRelation(AdviceRelation.On, "en", "temporal"), weekday
   ]);
+  if (relation === AdviceRelation.On && /\sdays?$/iu.test(time)) return "on " + time;
   const lower = time.toLowerCase();
   return lower === "immediately" || lower === "immediate" ? "immediately"
     : lower === "night" ? "at night"
@@ -1986,14 +1995,9 @@ export const TH_POSITIVE_MODALITY_PREFIX: Partial<Record<AdviceModality, string>
   [AdviceModality.Should]: "ควร", [AdviceModality.Must]: "ต้อง", [AdviceModality.Need]: "จำเป็นต้อง"
 };
 
-function thaiAsciiSeparated(value: string | undefined): string {
-  return value && /^[0-9A-Za-z]/u.test(value) ? ` ${value}` : value ?? "";
-}
-
 function renderThaiRelationDuration(c: InstructionActionRealizationInput): string {
   const { object, target, relation, objectRelation, time } = relationDurationContent(c);
-  return `${c.label}${objectRelation ?? ""}${thaiAsciiSeparated(object)}${renderThaiAccompaniment(c)}` +
-    `${thaiAsciiSeparated(c.manner)}${target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ?? ""}`;
+  return thaiText`${c.label}${objectRelation}${object}${renderThaiAccompaniment(c)}${c.manner}${target && relation}${target}${time}`;
 }
 
 function thaiTimeHead(time: string): string | undefined {
@@ -2011,12 +2015,14 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
   if (selected?.conceptId === "usual-regimen-time") return "ตามเวลาปกติ";
   if (!relation && selected?.conceptId === "after-first-administration" && (selected.quantity?.value !== undefined || selected.quantity?.range)) {
     const anchor = localizedValue(selected.i18n, locale);
-    return anchor ? anchor + thaiAsciiSeparated(time) : selected.text || time;
+    return anchor ? thaiText`${anchor}${time}` : selected.text || time;
   }
   const authoredWeekday = selected && (relation === undefined || relation === AdviceRelation.On) && localizedValue(selected.i18n, locale) === undefined
     ? localizedWeekdayArgument(selected.text, "th") : undefined;
   if (authoredWeekday && RECURRING_ENGLISH_WEEKDAYS.has(selected!.text.trim().toLowerCase()))
     return `ทุก${authoredWeekday}`;
+  // "on dialysis days": the day nominal needs its own locative.
+  if (relation === AdviceRelation.On && /^วันที่[ก-๙]/u.test(time)) return "ใน" + time;
   const weekday = localizedWeekdayArgument(time, "th");
   if (weekday) return joinLocalizedTokens("th", [
     localizeAdviceRelation(AdviceRelation.On, "th", "temporal"), weekday
@@ -2036,10 +2042,10 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
         ? localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation
         : "ก่อน";
       const time = realizeTimeArgument(c);
-      return `${c.label}${container ?? ""}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${c.activity ? `${relation}${c.activity}` : ""}${time ?? ""}`;
+      return thaiText`${c.label}${container}${realizeDurationArgument(c, "เป็นเวลา ")}${c.activity && relation}${c.activity}${time}`;
     }
     case "theme-destination-amount":
-      return `${c.label}${c.theme ?? ""}${c.destination ? `ลง${c.destination}` : ""}${c.amount ? ` ${c.amount}` : ""}`;
+      return thaiText`${c.label}${c.theme}${c.destination ? thaiText`ลง${c.destination}` : ""}${c.amount ? ` ${c.amount}` : ""}`;
     case "mix-substance": {
       const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
         coextensiveAmount, primaryAmount, substanceAmount } = mixArgumentContent(c);
@@ -2052,7 +2058,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
           ? localizeAdviceRelation(vehicleRelation, c.locale) ?? vehicleRelation
           : themeText ? "กับ" : vehicleRelation === AdviceRelation.With ? "ด้วย" : "";
       const substanceText = substance || substanceAmount
-        ? `${materialRelation}${substance ?? ""}${substanceAmount ? (substance ? amountSeparator : "") + substanceAmount : ""}` : "";
+        ? thaiText`${materialRelation}${substance}${substanceAmount ? (substance ? amountSeparator : "") + substanceAmount : ""}` : "";
       const time = realizeTimeArgument(c);
       let companionsText = "";
       if (additionalCompanions) for (const arg of additionalCompanions) {
@@ -2060,63 +2066,63 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
         const relation = arg.relation === AdviceRelation.Without ? "โดยไม่ใช้"
           : relationHasSemanticClass(arg.relation, "locative")
             ? localizeAdviceRelation(arg.relation!, c.locale) ?? arg.relation : "กับ";
-        if (amount || text) companionsText += `${relation}${text ?? ""}${text && amount ? " " : ""}${amount ?? ""}`;
+        if (amount || text) companionsText += thaiText`${relation}${text}${text && amount ? " " : ""}${amount}`;
       }
-      return `${c.label}${themeText}${substanceText}${companionsText}${time ?? ""}`;
+      return thaiText`${c.label}${themeText}${substanceText}${companionsText}${time}`;
     }
     case "site-relation": {
       const object = siteRelationObject(c);
-      const amount = thaiAsciiSeparated(c.amount);
+      const amount = c.amount;
       const activity = siteRelationActivity(c);
       const relationTarget = c.time ?? activity;
       const manner = c.manner ?? "";
       const substance = renderThaiAccompaniment(c);
       const elapsed = c.duration ? realizeDurationArgument(c, "เป็นเวลา ") : "";
-      const result = c.result ? `ให้${c.result}` : "";
+      const result = c.result ? thaiText`ให้${c.result}` : "";
       if (relationTarget) {
         const target = object && (!c.site || !suppressSite(c)) ? object : "";
         if (c.time) {
           const timePhrase = realizeTimeArgument(c);
-          return `${c.label}${amount}${target}${manner}${elapsed}${substance}${result}${timePhrase}${activity ?? ""}`;
+          return thaiText`${c.label}${amount}${target}${manner}${elapsed}${substance}${result}${timePhrase}${activity}`;
         }
-        return `${c.label}${amount}${target}${manner}${elapsed}${substance}${result}${activity}`;
+        return thaiText`${c.label}${amount}${target}${manner}${elapsed}${substance}${result}${activity}`;
       }
-      if (object) return `${c.label}${amount}${object}${manner}${elapsed}${substance}${result}`;
-      return `${c.label}${amount}${manner}${elapsed}${substance}${result}`;
+      if (object) return thaiText`${c.label}${amount}${object}${manner}${elapsed}${substance}${result}`;
+      return thaiText`${c.label}${amount}${manner}${elapsed}${substance}${result}`;
     }
     case "object-amount-material": {
       const object = siteRelationObject(c);
       const time = realizeTimeArgument(c);
       const duration = c.duration ? ` ${realizeDurationArgument(c, "")}` : "";
-      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${renderThaiAccompaniment(c, true)}${duration}${time ?? ""}`;
+      return thaiText`${c.label}${object}${c.amount ? ` ${c.amount}` : ""}${renderThaiAccompaniment(c, true)}${duration}${time}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
       const time = realizeTimeArgument(c);
       const fallback = medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.fallbackObject ?? "";
-      return `${c.label}${object ?? fallback}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time ?? ""}`;
+      return thaiText`${c.label}${object ?? fallback}${c.amount ? ` ${c.amount}` : ""}${c.material ? ` ${c.material}` : ""}${time}`;
     }
     case "amount-duration": {
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
-      const base = `${c.label}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "นาน ")}` : ""}${renderThaiAccompaniment(c)}`;
-      const body = relation && relationTarget ? `${base}${relation}${relationTarget}` : base;
+      const base = thaiText`${c.label}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "นาน ")}` : ""}${renderThaiAccompaniment(c)}`;
+      const body = relation && relationTarget ? thaiText`${base}${relation}${relationTarget}` : base;
       const time = realizeTimeArgument(c);
-      return time ? `${body}${time}` : body;
+      return time ? thaiText`${body}${time}` : body;
     }
     case "object-duration": {
       const object = c.site ? siteRelationObject(c) : c.theme;
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ?? ""}${c.manner ?? ""}${renderThaiAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
+      return thaiText`${c.label}${object}${c.manner}${renderThaiAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time}`;
     }
     case "object-time": {
       const object = c.theme ?? c.site;
       const time = realizeTimeArgument(c);
       const amount = c.amount ? " " + c.amount : "";
-      const site = c.theme && c.site ? "บริเวณ" + c.site : "";
-      return c.label + (object ?? "") + (c.manner ?? "") + amount + site +
-        (c.duration ? " " + realizeDurationArgument(c, "") + thaiAsciiSeparated(time) : time ?? "");
+      const site = c.theme && c.site ? thaiText`บริเวณ${c.site}` : "";
+      const duration = c.duration ? " " + realizeDurationArgument(c, "") : "";
+      return thaiText`${c.label}${object}${c.manner}${amount}${site}${duration}${time}`;
     }
     case "separable-object-relation": {
       const object = c.theme ?? c.site;
@@ -2124,16 +2130,15 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
         /[\u0E00-\u0E7F]/u.test(candidate.lead + candidate.particle));
       if (!alias) return renderThaiRelationDuration(c);
       const { target, relation, time } = relationDurationContent(c);
-      return `${alias.lead}${object ?? ""}${alias.particle}` +
-        `${target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ?? ""}`;
+      return thaiText`${alias.lead}${object}${alias.particle}${target && thaiText`${relation}${target}`}${time}`;
     }
     case "relation-duration": return renderThaiRelationDuration(c);
     case "leave-duration": {
       const durationArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Duration);
       const time = realizeTimeArgument(c);
-      const lead = `${c.label}${time ?? ""}`;
-      if (durationArg?.conceptId === "overnight" && c.duration) return lead + c.duration;
-      return `${lead}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
+      const lead = thaiText`${c.label}${time}`;
+      if (durationArg?.conceptId === "overnight" && c.duration) return thaiText`${lead}${c.duration}`;
+      return thaiText`${lead}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
     }
     case "duration": {
       const object = c.theme ?? (suppressSite(c) ? undefined : c.site);
@@ -2142,27 +2147,27 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const qualifier = !c.theme && object &&
         medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.suppressSiteConcepts?.length;
       const time = realizeTimeArgument(c);
-      return `${c.label}${qualifier ? ` (${object})` : thaiAsciiSeparated(object)}${thaiAsciiSeparated(c.manner)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
+      return thaiText`${c.label}${qualifier ? ` (${object})` : object}${c.manner}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time}`;
     }
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
-      const head = c.activity ? c.label + thaiAsciiSeparated(c.theme) : c.label;
+      const head = c.activity ? thaiText`${c.label}${c.theme}` : c.label;
       const target = c.activity ?? c.substance ?? c.result;
       // "Lie down immediately" keeps its adverb; it has no activity to carry it.
-      if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${
+      if (!target) return thaiText`${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${
         c.time && c.frame.args.some(argument => argument.conceptId === "immediacy") ? ` ${c.time}` : ""}`;
       if (c.frame.relation) {
         const relation = localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation;
         return relationHasSemanticClass(c.frame.relation, "interval")
-          ? `${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation}${target}`
-          : `${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${relation}${target}`;
+          ? thaiText`${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation}${target}`
+          : thaiText`${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${relation}${target}`;
       }
-      return `${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
+      return thaiText`${head}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
     }
     case "activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
-      const head = c.activity ? c.label + thaiAsciiSeparated(c.theme) : c.label;
-      const base = suppressActivity(c) || !c.activity ? head : `${head}${c.activity}`;
+      const head = c.activity ? thaiText`${c.label}${c.theme}` : c.label;
+      const base = suppressActivity(c) || !c.activity ? head : thaiText`${head}${c.activity}`;
       return c.duration ? `${base}${realizeDurationArgument(c, "เป็นเวลา ")}` : base;
     }
     default: return undefined;
@@ -2236,6 +2241,15 @@ function featureDisplayText(features: BodySiteFeatureStructure): string {
 }
 
 const EN_CONDITION_PERSISTENCE = /^(.+?)\s+(?:persists?|continues?|remains?)$/iu;
+const EN_CONDITION_COURSES: ReadonlyArray<[ConditionCourseChange, RegExp]> = [
+  ["not-improves", /^(.+?)\s+(?:does|do)\s+not\s+(?:improve|get\s+better)$/iu],
+  ["improves", /^(.+?)\s+(?:improves?|gets?\s+better)$/iu],
+  ["returns", /^(.+?)\s+(?:returns?|recurs?|comes?\s+back)$/iu],
+  ["begins", /^(.+?)\s+(?:develops?|begins?|starts?|appears?)$/iu],
+  ["begins", /^(?:(?:the\s+)?patient|you)\s+develops?\s+(?:an?\s+)?(.+)$/iu],
+  ["occurs", /^(.+?)\s+(?:occurs?|happens?|is\s+present)$/iu],
+  ["occurs", /^(?:(?:the\s+)?patient|you)\s+(?:feels?|have|has|gets?|are|is|experiences?)\s+(?:an?\s+)?(.+)$/iu]
+];
 const EN_PERSISTENT_READING = new RegExp(
   "^(.+?)\\s+(?:stays?|remains?)\\s+(" + lexicalClasses.medicationConditionLexicon.operator +
     "\\s*[+-]?(?:\\d|\\.\\d).*)$", "iu"
@@ -2401,6 +2415,24 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return body.match(/^(.+?)\s+(?:worsens?|gets? worse)$/iu)?.[1].trim();
   },
   renderConditionWorsening(body) { return `${body} worsens`; },
+  parseConditionCourse(body) {
+    for (const [change, pattern] of EN_CONDITION_COURSES) {
+      const match = pattern.exec(body);
+      if (match) return { body: match[1].trim(), change };
+    }
+    return undefined;
+  },
+  renderConditionCourse(base, conditionForm, change) {
+    if (change === "occurs") return this.renderConditionBody(base, conditionForm, false);
+    const subject = lowerInitial(base), plural = /s$/u.test(subject) && !/(?:is|ss)$/u.test(subject);
+    return subject + " " + (change === "not-improves" ? plural ? "do not improve" : "does not improve"
+      : { begins: "develop", returns: "return", improves: "improve" }[change] + (plural ? "" : "s"));
+  },
+  parseConditionCircumstance(body) {
+    const match = /^(.+?)\s+(?:while|when|on|upon|during)\s+(.+)$/iu.exec(body);
+    return match ? { body: match[1], circumstance: match[2] } : undefined;
+  },
+  renderConditionCircumstance(body, circumstance) { return `${body} while ${circumstance}`; },
   parseConditionResolution(body) {
     const match = body.trim().match(/^(.+?)\s+(resolves?|subsides?)$/iu);
     if (!match) return undefined;
@@ -2617,9 +2649,25 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       if (nominals.length === 1 && NON_MEDICATION_WITHHELD.has(nominals[0].conceptId ?? ""))
         return { ...realized, label: "งด" };
       // A qualified dose ("the morning dose") keeps its own wording.
-      if (nominals.length === 1 && !nominals[0].quantity && realized.theme === "ขนาดยาที่ให้")
+      if (nominals.length === 1 && !nominals[0].quantity && realized.theme === "ขนาดยา")
         return { ...realized, theme: undefined };
     }
+    const action = realized.definition?.code;
+    if (action === "hold" && realized.label === "กลั้น" && !realized.frame.args.some(argument =>
+      argument.role !== AdviceArgumentRole.Time && argument.role !== AdviceArgumentRole.Condition &&
+      argument.role !== AdviceArgumentRole.Activity)) return { ...realized, label: "งดยา" };
+    if (action === "double" && realized.theme && realized.label === "เพิ่มเป็นสองเท่า")
+      return { ...realized, label: thaiText`เพิ่ม${realized.theme}เป็นสองเท่า`, theme: undefined, selectedObject: undefined };
+    if (action === "miss" && realized.label === "ขาด") {
+      // Missing a meal is going without food; missing a dose is going without medicine.
+      if (realized.frame.args.some(argument => NON_MEDICATION_WITHHELD.has(argument.conceptId ?? "")))
+        return { ...realized, label: "งด" };
+      if (realized.theme === "ขนาดยา") return { ...realized, theme: "ยา" };
+    }
+    if (action === "close" && realized.theme && realized.label.endsWith(realized.theme))
+      return { ...realized, theme: undefined, selectedObject: undefined };
+    if (action === "touch" && realized.theme && realized.site)
+      return { ...realized, label: thaiText`ให้${realized.theme}สัมผัส${realized.site}`, theme: undefined, site: undefined, selectedObject: undefined };
     if (realized.frame.predicate.semanticClass !== "avoidance" || !realized.site) return realized;
     return {
       ...realized,
@@ -2634,44 +2682,44 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     const prefix = c.modalityText
       ? c.frame.modality === AdviceModality.Must ? c.modalityText + "ไม่" : "ไม่" + c.modalityText
       : thaiNegatedModalityPrefix(c.frame);
-    if (completeAction) return prefix + completeAction;
+    if (completeAction) return thaiText`${prefix}${completeAction}`;
     const objectRelation = object ? instructionFrameSiteRelation(c.frame) : undefined;
     if (objectRelation && relationHasGrammarFeature(objectRelation, "negatedObjectAttachment")) {
       const relation = localizeAdviceRelation(objectRelation, c.locale) ?? objectRelation;
       const attachment = negatedAttachmentArguments(c);
-      object = `${attachment.theme ?? ""}${relation}${attachment.target}`;
+      object = thaiText`${attachment.theme}${relation}${attachment.target}`;
     }
-    const head = `${prefix}${c.label}${object ?? ""}${thaiAsciiSeparated(c.manner)}`;
+    const head = thaiText`${prefix}${c.label}${object}${c.manner}`;
     if (relationTarget && c.frame.relation === AdviceRelation.Without) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "โดยไม่";
-      return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${relation}${relationTarget}`;
+      return thaiText`${head}${realizeDurationArgument(c, "เป็นเวลา ")}${relation}${relationTarget}`;
     }
     const temporalRelation = c.activity ? c.selectedActivity?.relation ?? c.frame.relation
       : c.time ? c.timeRelation : c.frame.relation;
     if (relationTarget && relationHasGrammarFeature(temporalRelation, "negatedRelationTarget")) {
       if (!c.activity) {
         const time = c.selectedTime?.quantity ? realizeTimeArgument(c) : retainedRelativeTime(c);
-        if (time) return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${time}`;
+        if (time) return thaiText`${head}${realizeDurationArgument(c, "เป็นเวลา ")}${time}`;
       }
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(temporalRelation, c.locale) ?? temporalRelation;
       const localTime = c.activity ? realizeTimeArgument(c) ?? "" : "";
-      return `${head}${realizeDurationArgument(c, "เป็นเวลา ") ?? ""}${localTime}${relation}${relationTarget}`;
+      return thaiText`${head}${realizeDurationArgument(c, "เป็นเวลา ")}${localTime}${relation}${relationTarget}`;
     }
     if (c.time && c.stockDailyCadence) {
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
       return head + c.time + (c.duration ? " " + realizeDurationArgument(c, "เป็นเวลา ") : "");
     }
-    if (c.duration) return `${head}${realizeDurationArgument(c, "เป็นเวลา ")}`;
+    if (c.duration) return thaiText`${head}${realizeDurationArgument(c, "เป็นเวลา ")}`;
     const fallback = object === undefined ? c.activity ?? realizeTimeArgument(c) : undefined;
-    return `${head}${fallback ?? ""}`;
+    return thaiText`${head}${fallback}`;
   },
   applyPositiveModality(text, frame, modalityText) {
     if (!frame.modality) return text;
     const prefix = modalityText ?? TH_POSITIVE_MODALITY_PREFIX[frame.modality];
     if (!prefix || text.trim().toLowerCase().startsWith(prefix.trim().toLowerCase())) return text;
-    return `${prefix}${text}`;
+    return thaiText`${prefix}${text}`;
   },
   parseConditionPersistence(body) {
     return /^ยัง/u.test(body)
@@ -2680,7 +2728,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   },
   renderConditionBody(base, conditionForm, persists) {
     const body = conditionForm ?? base;
-    return persists ? `ยัง${body}` : body;
+    return persists ? thaiText`ยัง${body}` : body;
   },
   renderConditionMeasurement(condition, normalized, preserveAuthoredWording = true) {
     return realizeMedicationMeasurement(condition, THAI_COURSE, preserveAuthoredWording, normalized);
@@ -2688,7 +2736,23 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   parseConditionWorsening(body) {
     return body.match(/^(.+?)(?:มากขึ้น|แย่ลง)$/u)?.[1].trim();
   },
-  renderConditionWorsening(body) { return body + "มากขึ้น"; },
+  renderConditionWorsening(body) { return thaiText`${body}มากขึ้น`; },
+  parseConditionCourse(body) {
+    const improved = /^(?:อาการ)?(.+?)(ไม่)?ดีขึ้น$/u.exec(body);
+    if (improved) return { body: improved[1].trim(), change: improved[2] ? "not-improves" : "improves" };
+    const lead = /^(เริ่ม|กลับมา)\s*(.+)$/u.exec(body);
+    return lead ? { body: lead[2], change: lead[1] === "เริ่ม" ? "begins" : "returns" } : undefined;
+  },
+  renderConditionCourse(base, conditionForm, change) {
+    const form = conditionForm ?? base;
+    return change === "occurs" ? form : change === "begins" ? thaiText`เริ่ม${form}` : change === "returns" ? thaiText`กลับมา${form}`
+      : thaiText`${base.startsWith("อาการ") ? "" : "อาการ"}${base}${change === "improves" ? "ดีขึ้น" : "ไม่ดีขึ้น"}`;
+  },
+  parseConditionCircumstance(body) {
+    const match = /^(.+?)\s*(?:ขณะ|เวลา|ตอน)\s*(.+)$/u.exec(body);
+    return match ? { body: match[1], circumstance: match[2] } : undefined;
+  },
+  renderConditionCircumstance(body, circumstance) { return thaiText`${body}ขณะ${circumstance}`; },
   parseConditionResolution(body) {
     const match = body.trim().match(/^(.+?)(?:จะ)?หาย$/u);
     if (!match) return undefined;
@@ -2711,16 +2775,18 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return operator === "not" ? "ไม่ (" + operands[0] + ")"
       : operands.join(operator === "all" ? " และ " : " หรือ ");
   },
-  joinConditionLead(lead, body) { return `${lead}${body}`.trim(); },
+  joinConditionLead(lead, body) { return thaiText`${lead}${body}`.trim(); },
   conditionalContinuation(text, imperative, precedingText) {
-    const continuation = `${imperative && !text.trim().startsWith("ให้") ? "ให้" : ""}${text}`;
-    return precedingText && !/[\u0E00-\u0E7F]$/u.test(precedingText.trim()) ? " " + continuation : continuation;
+    const continuation = thaiText`${imperative && !text.trim().startsWith("ให้") ? "ให้" : ""}${text}`;
+    const tail = precedingText?.trim();
+    return tail && !/[\u0E00-\u0E7F]$/u.test(tail) ? " " + continuation
+      : joinThaiConstituents(tail ?? "", continuation).slice(tail?.length ?? 0);
   },
   postposedCondition(text, precedingText) {
-    // The realized action head owns joining even when its tail is a clock or
-    // opaque material; a Latin fallback action still needs a word boundary.
+    // A Latin fallback action, clock or opaque material at the tail still
+    // needs a word boundary before the Thai condition.
     return inferMedicationLocale(text.charAt(0), "en") === "th" &&
-      (precedingText === undefined || inferMedicationLocale(precedingText.charAt(0), "en") === "th")
+      (precedingText === undefined || /[\u0E00-\u0E7F]$/u.test(precedingText))
       ? text : ` ${text}`;
   },
   sequenceSeparator() { return " จากนั้น"; },

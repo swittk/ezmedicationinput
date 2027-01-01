@@ -60,7 +60,7 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic " + (complete ? en : "15 minutes before " + en) + ".");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก" + (complete ? th : "15 นาทีก่อน" + th) + ".");
+        .toBe("โทรติดต่อคลินิก " + (complete ? th : "15 นาทีก่อน" + th) + ".");
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
@@ -87,7 +87,7 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
               relation: AdviceRelation.Before, normalized: "08:00", quantity: { value: 15, unit: "min" }
             });
             expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
-              .toBe((locale === "en" ? "Call the clinic " : "โทรติดต่อคลินิก") + expected + ".");
+              .toBe((locale === "en" ? "Call the clinic " : mode === "accepted" ? "โทรติดต่อคลินิก" : "โทรติดต่อคลินิก ") + expected + ".");
             expect(nextDueDoses(input, query)).toEqual([]);
             expect(input).toStrictEqual(before);
           }
@@ -314,8 +314,8 @@ describe("FULL623425 selected timing ownership", () => {
         expect(th).toMatch(/ถ้าเวียนศีรษะ\s*หลังอาหารเช้า\s*ให้โทรติดต่อคลินิก/u);
         expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
       } else {
-        expect(th).toMatch(/If dizziness after breakfast\s*ให้โทรติดต่อคลินิก/iu);
-        expect(th.match(/breakfast/gu)).toHaveLength(1);
+        expect(th).toMatch(/ถ้าเวียนศีรษะหลังอาหารเช้า\s*ให้โทรติดต่อคลินิก/iu);
+        expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
       }
       expect(nextDueDoses(input, { ...query, limit: 2, eventClock: { CM: "08:00" },
         frequencyDefaults: { byFrequency: { "freq:1/d": ["11:00"] } }
@@ -4430,7 +4430,7 @@ it("keeps a pump warning outside a guarded loading rate with an unspecified volu
       expect(text.slice(text.indexOf(label), end)).toContain(locale === "en" ? "unspecified mL" : "ไม่ระบุค่า mL");
       expect(end).toBeGreaterThan(0);
       expect(text.indexOf(advice)).toBeGreaterThan(end);
-      expect(text.slice(text.indexOf(label), end)).toContain(locale === "en" ? "only if fever" : "เฉพาะเมื่อ fever");
+      expect(text.slice(text.indexOf(label), end)).toContain(locale === "en" ? "only if fever" : "เฉพาะเมื่อ มีไข้");
       expect(text.slice(end + 1)).toMatch(/(?:^|[.;]\s*)Call the nurse if the pump stops(?=[.;]|$)/u);
     }
   }

@@ -3,6 +3,7 @@ import meaningVocabulary from "./lexer/meaning-terminology.json";
 import lexicalSource from "./hpsg/lexical-classes.json";
 import type { MedicationConditionLexicalFeatures } from "./medication-condition";
 import { baseLanguageTag } from "./localization";
+import { thaiText } from "./utils/text";
 import {
   type FhirDayOfWeek,
   AdviceFrame,
@@ -476,10 +477,7 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
   realize({ frame, predicate, realizerProfile, argText, modalityText, relationText, typedText }) {
     if (typedText !== undefined) return typedText;
     if (frame.polarity === AdvicePolarity.Negate) {
-      let text = `${thaiNegatedModalityPrefix(frame)}${predicate}`;
-      if (relationText) text += ` ${relationText}`;
-      if (argText) text += ` ${argText}`;
-      return text;
+      return thaiText`${thaiNegatedModalityPrefix(frame)}${predicate}${relationText}${argText}`;
     }
     if (realizerProfile === "effect") {
       const effectiveModality = modalityText ?? "อาจ";
@@ -489,10 +487,7 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
       const head = modalityText ? `${modalityText}${predicate}` : predicate;
       return argText ? `${head}${argText}` : head;
     }
-    let text = modalityText ? `${modalityText} ${predicate}` : predicate;
-    if (relationText) text += ` ${relationText}`;
-    if (argText) text += ` ${argText}`;
-    return text;
+    return thaiText`${modalityText}${predicate}${relationText}${argText}`;
   },
   finalize(text) { return text; }
 };

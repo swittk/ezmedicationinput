@@ -1,6 +1,29 @@
 {
   "system": "http://snomed.info/sct",
-  "conditionQualifiers": { "persists": "Persistence (finding)" },
+  "conditionQualifiers": {
+    "persists": "Persistence (finding)",
+    "states": [
+      { "names": ["symptoms", "symptom"], "text": "symptoms", "i18n": { "th": "อาการ" }, "conditionI18n": { "th": "มีอาการ" } },
+      { "names": ["awake"], "text": "awake", "i18n": { "th": "ตื่นอยู่" }, "conditionI18n": { "en": "awake" } },
+      { "names": ["asleep"], "text": "asleep", "i18n": { "th": "หลับอยู่" }, "conditionI18n": { "en": "asleep" } },
+      { "names": ["affected", "you are affected"], "text": "affected", "i18n": { "th": "มีอาการ" }, "conditionI18n": { "en": "affected" } },
+      { "names": ["instructed", "directed", "you are instructed", "instructed by your doctor"], "text": "instructed", "i18n": { "th": "แพทย์สั่ง" }, "conditionI18n": { "en": "instructed" } },
+      { "names": ["taken with alcohol", "used with alcohol"], "text": "taken with alcohol", "i18n": { "th": "ใช้ร่วมกับแอลกอฮอล์" }, "conditionI18n": { "en": "taken with alcohol" } }
+    ],
+    "circumstances": [
+      { "en": ["standing", "standing up"], "th": ["ยืน", "ลุกยืน"] },
+      { "en": ["sitting", "sitting up"], "th": ["นั่ง"] },
+      { "en": ["lying down", "lying flat"], "th": ["นอนราบ"] },
+      { "en": ["walking"], "th": ["เดิน"] },
+      { "en": ["resting", "at rest"], "th": ["พัก"] },
+      { "en": ["exercising", "exercise"], "th": ["ออกกำลังกาย"] },
+      { "en": ["driving"], "th": ["ขับรถ"] },
+      { "en": ["breathing"], "th": ["หายใจ"] },
+      { "en": ["swallowing"], "th": ["กลืน"] },
+      { "en": ["eating"], "th": ["รับประทานอาหาร", "กินอาหาร"] },
+      { "en": ["urinating", "passing urine"], "th": ["ปัสสาวะ"] }
+    ]
+  },
   "symptoms": [
     {
       "names": [

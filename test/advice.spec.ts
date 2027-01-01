@@ -421,7 +421,7 @@ describe("detached Continue complement ownership", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain("Continue taking medication for 5 days");
-      expect(th).toContain("กินต่อเนื่อง5 วัน");
+      expect(th).toContain("กินต่อเนื่อง 5 วัน");
       if (instruction.includes("after breakfast")) {
         expect(en).toContain("after breakfast");
         expect(th).toContain("หลังอาหารเช้า");
@@ -464,7 +464,7 @@ describe("detached Continue complement ownership", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain("Continue taking medication for 5 days");
-      expect(th).toContain("กินต่อเนื่อง5 วัน");
+      expect(th).toContain("กินต่อเนื่อง 5 วัน");
       if (fixture.meal) {
         expect(member.schedule?.recurrence?.anchors ?? []).toEqual([]);
         expect(action?.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.MealState,
@@ -696,7 +696,7 @@ describe("detached Continue complement ownership", () => {
           span: { start: source.indexOf(fixture.duration!), end: source.indexOf(fixture.duration!) + fixture.duration!.length } }));
         const head = fixture.kind === "modal" ? "May continue" : "Continue";
         expect(en).toContain(`${head} taking medication for ${fixture.enDuration}`);
-        expect(th).toContain(`กินต่อเนื่อง${fixture.thDuration}`);
+        expect(th).toContain(`กินต่อเนื่อง ${fixture.thDuration}`);
         if (fixture.kind === "modal") {
           expect(action?.modality).toBe(AdviceModality.May);
           expect(th).toContain("อาจกินต่อเนื่อง");
@@ -750,7 +750,7 @@ describe("detached Continue complement ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe(`Take 2 tablets orally once daily${fixture.modal ? "" : " for 5 days"}. ${fixture.modal ? "May continue" : "Continue"} taking medication for 5 days with ${fixture.companion}.`);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe(`รับประทานครั้งละ 2 เม็ด วันละครั้ง${fixture.modal ? "" : " เป็นเวลา 5 วัน"}. ${fixture.modal ? "อาจ" : ""}กินต่อเนื่อง5 วันร่วมกับ${fixture.measured ? "200 มิลลิลิตร" : ""}น้ำ.`);
+        .toBe(`รับประทานครั้งละ 2 เม็ด วันละครั้ง${fixture.modal ? "" : " เป็นเวลา 5 วัน"}. ${fixture.modal ? "อาจ" : ""}กินต่อเนื่อง 5 วันร่วมกับน้ำ${fixture.measured ? " 200 มิลลิลิตร" : ""}.`);
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -894,7 +894,7 @@ describe("reviewed current amount coverage after object reconciliation", () => {
     for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input), output = projectCanonicalCourse(course);
       expect(course.stages[0].administrations[0].amounts![0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      const en = "Swallow amoxicillin 1 tablet whole.", th = "กลืนamoxicillin 1 เม็ดทั้งเม็ด.";
+      const en = "Swallow amoxicillin 1 tablet whole.", th = "กลืน amoxicillin 1 เม็ดทั้งเม็ด.";
       const retainsIndependentHeader = input !== native && !Array.isArray(input);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe(retainsIndependentHeader ? "Current: " + en + "; original directions: " + source : en);
@@ -1099,8 +1099,8 @@ describe("generated warning preview coverage", () => {
       const thCurrent = th.split("; ข้อความเดิม:")[0];
       expect(enCurrent).toContain("If affected, do not drive or operate machinery " + tail);
       expect(thCurrent).toContain(extra === "duration"
-        ? "If affected ห้ามขับรถor operate machineryเป็นเวลา 2 ชั่วโมง"
-        : "If affected ห้ามขับรถor operate machinery or use other equipment");
+        ? "ถ้ามีอาการห้ามขับรถหรือทำงานกับเครื่องจักรเป็นเวลา 2 ชั่วโมง"
+        : "ถ้ามีอาการห้ามขับรถหรือทำงานกับเครื่องจักร or use other equipment");
       expect(en).toContain("; original directions: " + source);
       expect(th).toContain("; ข้อความเดิม: " + source);
       expect(th.match(/เครื่องจักร\s*หากมีอาการ/gu)).toHaveLength(1);
@@ -1557,11 +1557,11 @@ describe("conditional advice localization ownership", () => {
   };
   it.each([
     { advice: "If it causes nausea, you may take it with food.",
-      condition: "ถ้าit causes nausea", action: "อาจรับประทานitพร้อมอาหาร" },
+      condition: "ถ้า it causes nausea", action: "อาจรับประทาน it พร้อมอาหาร" },
     { advice: "If nausea occurs, you may take it with food.",
-      condition: "ถ้าnausea occurs", action: "อาจรับประทานitพร้อมอาหาร" },
+      condition: "ถ้าคลื่นไส้", action: "อาจรับประทาน it พร้อมอาหาร" },
     { advice: "If nauseated, take it with food.",
-      condition: "ถ้าnauseated", action: "ให้take it with food" }
+      condition: "ถ้า nauseated", action: "ให้ take it with food" }
   ])("keeps unknown text under its localized condition and action: $advice", ({ advice, condition, action }) => {
     const source = "Take 1 tablet daily at 09:00. " + advice;
     const course = importCanonicalCourse(parsePublicSig(source));
@@ -1575,7 +1575,7 @@ describe("conditional advice localization ownership", () => {
       expect(preview).toMatch(expected);
       expect(preview.split("; ข้อความเดิม:")[0].split(expected)).toHaveLength(2);
       if (advice === "If nausea occurs, you may take it with food.") {
-        expect(preview).toContain("nausea occurs");
+        expect(preview).toContain("ถ้าคลื่นไส้");
         expect(hasUntranslatedText(input, "th")).toBe(true);
       }
       const current = importCanonicalCourse(input);
@@ -1601,7 +1601,7 @@ describe("conditional advice localization ownership", () => {
       expect(current.stages.map(stage => stage.administrations[0].amounts![0].quantity!.value)).toEqual([1, 2]);
       expect(current.stages.every(stage => stage.administrations[0].predicate === undefined)).toBe(true);
       const preview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      const expected = "ถ้าit causes nausea อาจรับประทานitพร้อมอาหาร";
+      const expected = "ถ้า it causes nausea อาจรับประทาน it พร้อมอาหาร";
       expect(preview.split(expected)).toHaveLength(2);
       expect(preview.indexOf(expected) > preview.indexOf("จากนั้น")).toBe(after);
       expect(nextDueDoses(input, { ...query, limit: 8 })).toEqual([
@@ -2845,7 +2845,7 @@ describe("FULL f2 complete adjunct ownership", () => {
       expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "you feel dizzy" } });
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-        expect(text).toContain("sit down"); expect(text).toContain("you feel dizzy");
+        expect(text).toContain("sit down"); expect(text).toContain(locale === "en" ? "you feel dizzy" : "เวียนศีรษะ");
       }
       expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);
     }

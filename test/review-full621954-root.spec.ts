@@ -86,7 +86,7 @@ describe("FULL621954 root independent clinical ownership", () => {
         if (tail.includes("if")) {
           expect(en.split(/then call/iu)[0]).not.toMatch(/\bbleeding\b/iu);
           expect(en).toMatch(/[.;]\s*then call your doctor if bleeding continues[.]?$/iu);
-          expect(th).toMatch(/จากนั้นโทรติดต่อแพทย์ของคุณถ้าbleeding continues[.]?$/u);
+          expect(th).toMatch(/จากนั้นโทรติดต่อแพทย์ของคุณถ้า bleeding continues[.]?$/u);
         } else {
           expect(en).toMatch(/[.;]\s*then call your doctor[.]?$/iu);
           expect(th).toMatch(/จากนั้นโทรติดต่อแพทย์ของคุณ[.]?$/u);
@@ -177,7 +177,7 @@ describe("FULL622223 root condition and complete symptom ownership", () => {
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
           .toMatchObject({ totalUnits: 40, unit: "mL" });
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-          .toMatch(/if sore throat,?\s+(?:then,?\s+)?call your doctor/iu);
+          .toMatch(/if sore throat(?: occurs,?|, then,)\s+call your doctor/iu);
         expect(course.instruction).toBe(source);
         expect(input).toStrictEqual(saved);
       }
@@ -1626,8 +1626,8 @@ describe("FULL623425 root complete state wording", () => {
     });
     expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("rash develops");
     expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-      .toContain("rash develops หรือ ยังคัน");
-    expect(Q901.hasUntranslatedText(input, "th")).toBe(true);
+      .toContain("เริ่มมีผื่น หรือ ยังคัน");
+    expect(Q901.hasUntranslatedText(input, "th")).toBe(false);
     for (const [onset, persistence] of [[false, false], [true, false], [false, true], [true, true]]) {
       const state = { rash: true, "rash develops": onset, "itching persists": persistence };
       const options = {

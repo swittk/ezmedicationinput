@@ -1238,7 +1238,7 @@ describe("selected negative directive row materialization", () => {
       source: "Should not take with grapefruit",
       texts: ["Should not take with grapefruit"],
       actions: [["take", "negate", AdviceModality.Should]],
-      thai: ["ไม่ควรรับประทานร่วมกับgrapefruit"],
+      thai: ["ไม่ควรรับประทานร่วมกับ grapefruit"],
       duration: undefined
     },
     {
@@ -1868,7 +1868,7 @@ describe("source-ordered course-end counseling", () => {
       const action = text.search(/stop|หยุด/iu);
       expect(adjunct).toBeGreaterThanOrEqual(0);
       expect(action).toBeGreaterThan(adjunct);
-      expect(text.match(/rash returns/giu)).toHaveLength(1);
+      expect(text.match(/กลับมามีผื่น/gu)).toHaveLength(1);
       expect(text.match(/stop|หยุด/giu)).toHaveLength(1);
     }
   });
@@ -4241,7 +4241,7 @@ describe("round35 partial authored directions and sequential previews", () => {
     const before = JSON.stringify(raw);
     for (const text of [formatSig(raw, "long", options), fromFhir(raw, options).longText]) {
       expect(text.match(/onward/gu)).toHaveLength(1);
-      expect(text).toMatch(/^treatment start: [^.]*2 tablets once daily[^.]*\./u);
+      expect(text).toMatch(/^Use 2 tablets once daily[^.]*\./u);
       expect(text).toMatch(/From 7 days after treatment start onward: [^.]*1 tablet once daily/u);
       expect(text.slice(0, text.indexOf("From 7 days"))).not.toContain("onward");
       expect(text).not.toContain("until 7 days");
@@ -4302,7 +4302,7 @@ describe("round37 upper-only timing and stage origins", () => {
         for (const style of ["short", "long"] as const) {
           const text = formatSig(input, style, { ...options, locale });
           const span = minimum === undefined ? "<=30" : minimum === 15 ? "15-30" : "30";
-          if (style === "short") expect(text).toContain((locale === "en" ? "over" : "นาน") + span + (locale === "en" ? "min" : "นาที"));
+          if (style === "short") expect(text).toContain((locale === "en" ? "over" : "นาน ") + span + (locale === "en" ? "min" : " นาที"));
           else if (minimum === undefined) expect(text).toContain(locale === "en" ? "over up to 30 minutes" : "ไม่เกิน 30 นาที");
           else expect(text).toContain(locale === "en" ? (minimum === 15 ? "over 15 to 30 minutes" : "over 30 minutes")
             : (minimum === 15 ? "15 ถึง 30 นาที" : "30 นาที"));
@@ -4337,7 +4337,7 @@ describe("round37 upper-only timing and stage origins", () => {
       for (const input of [saved, toFhirR5Dosages(saved)]) for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { ...options, locale });
         expect(text).toContain(locale === "en" ? "After the previous phase; Until 14 days after treatment start"
-          : "หลังขั้นตอนก่อนหน้า; จนถึง14 วันหลังเริ่มการรักษา");
+          : "หลังขั้นตอนก่อนหน้า; จนถึง 14 วันหลังเริ่มการรักษา");
         expect(text).toMatch(locale === "en" ? /After the previous phase[^.]*1 tablet once daily/u
           : /หลังขั้นตอนก่อนหน้า[^.]*1 เม็ด วันละครั้ง/u);
         expect(text).toContain(locale === "en" ? "2 tablets once daily for 1 week" : "2 เม็ด วันละครั้ง เป็นเวลา 1 สัปดาห์");
@@ -4359,7 +4359,7 @@ describe("round37 upper-only timing and stage origins", () => {
         else {
           expect(text).not.toContain(locale === "en" ? "Timing requires review" : "ต้องตรวจสอบช่วงเวลา");
           expect(text).toContain(locale === "en" ? "1 day after the start of the first treatment day" : "1 วันหลังต้นวันแรกของการรักษา");
-          expect(text).toContain(locale === "en" ? "until 1 day after treatment start" : "จนถึง1 วันหลังเริ่มการรักษา");
+          expect(text).toContain(locale === "en" ? "until 1 day after treatment start" : "จนถึง 1 วันหลังเริ่มการรักษา");
         }
       }
       saved = toDosageDetails(JSON.parse(JSON.stringify(toFhirR5Dosages(saved))));
@@ -4902,14 +4902,14 @@ describe("course locale boundary", () => {
       "Take 1 tablet only if not awake and (SBP > 100 or HR < 90)."
     );
     expect(appendMedicationConditionText("รับประทาน 1 เม็ด.", guard, { locale: "th" })).toBe(
-      "รับประทาน 1 เม็ด เฉพาะเมื่อ ไม่ awake และ (SBP > 100 หรือ HR < 90)."
+      "รับประทาน 1 เม็ด เฉพาะเมื่อ ไม่ ตื่นอยู่ และ (SBP > 100 หรือ HR < 90)."
     );
     const outerUnless = { kind: "not" as const, condition: guard };
     expect(appendMedicationConditionText("Take 1 tablet.", outerUnless, { locale: "en" })).toBe(
       "Take 1 tablet unless not awake and (SBP > 100 or HR < 90)."
     );
     expect(appendMedicationConditionText("รับประทาน 1 เม็ด.", outerUnless, { locale: "th" })).toBe(
-      "รับประทาน 1 เม็ด เว้นแต่ ไม่ awake และ (SBP > 100 หรือ HR < 90)."
+      "รับประทาน 1 เม็ด เว้นแต่ ไม่ ตื่นอยู่ และ (SBP > 100 หรือ HR < 90)."
     );
   });
   it("adds a third language through the same registration including clauses, stages, rates and conditions", () => {

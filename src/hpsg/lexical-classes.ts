@@ -741,6 +741,7 @@ export const ACTION_COORDINATION_CONNECTORS = setOf([
 ]);
 /** Closed-class contrast that connects two instructions, not a new action. */
 export const ACTION_DISCOURSE_CONNECTORS = setOf(source.actionDiscourseConnectors);
+export const ACTION_DISCOURSE_CONNECTOR_I18N: Readonly<Record<string, Record<string, string>>> = source.actionDiscourseConnectorI18n;
 /** Compositional phrasal sequencers; single-token THEN remains the relation lexicon's authority. */
 export const TRAILING_PHASE_RELATION_ADVERBS = setOf(source.trailingPhaseRelationAdverbs);
 export const REGIMEN_SEQUENCE_CONNECTOR_PHRASES: readonly (readonly string[])[] =

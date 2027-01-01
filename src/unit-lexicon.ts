@@ -199,6 +199,14 @@ export function getDoseUnitKind(unit: string | undefined): DoseUnitKind | undefi
   return getDoseUnitTerminologyEntry(unit)?.kind;
 }
 
+/** The registered symbol for a measuring unit authored in another script
+ * ("หน่วยปลายนิ้ว" is FTU). A counted dose form is a word and stays as written. */
+export function registeredUnitSymbol(unit: string | undefined): string | undefined {
+  if (!unit || /[a-z%]/iu.test(unit)) return undefined;
+  const kind = getDoseUnitKind(unit);
+  return kind && kind !== "counted_presentation" ? normalizeUnit(unit) : undefined;
+}
+
 export function getDoseUnitApproximation(
   unit: string | undefined,
   context?: MedicationContext | null

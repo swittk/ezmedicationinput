@@ -4079,7 +4079,7 @@ it("round39: keeps civil and elapsed member origins distinct through public proj
     expect(en).toContain("From 4 days after treatment start onward: Instill 1 drop at 10:00 pm");
     const th = formatSig(dosage, "long", { locale: "th" });
     expect(th).toContain("ตั้งแต่วันที่ 5 เป็นต้นไป: หยอดตาขวา ครั้งละ 2 หยด เวลา 08:00");
-    expect(th).toContain("ตั้งแต่4 วันหลังเริ่มการรักษาเป็นต้นไป: หยอดตาขวา ครั้งละ 1 หยด เวลา 22:00");
+    expect(th).toContain("ตั้งแต่ 4 วันหลังเริ่มการรักษาเป็นต้นไป: หยอดตาขวา ครั้งละ 1 หยด เวลา 22:00");
   }
 });
 

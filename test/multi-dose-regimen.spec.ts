@@ -1241,7 +1241,7 @@ describe("typed conditional dosage alternatives", () => {
         const preview = formatCanonicalCourse(course, "long", { locale, realizationMode: "normalized" });
         expect(preview).toBe(locale === "en"
           ? "From treatment start until 2 days after treatment start: Choose one: Take 2 tablets orally once daily for 2 days only if SBP > 160 or Take 1 tablet orally once daily for 2 days unless SBP > 160."
-          : "ตั้งแต่เริ่มการรักษาจนถึง2 วันหลังเริ่มการรักษา: เลือกอย่างใดอย่างหนึ่ง: รับประทานครั้งละ 2 เม็ด วันละครั้ง เป็นเวลา 2 วัน เฉพาะเมื่อ SBP > 160 หรือ รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 2 วัน เว้นแต่ SBP > 160.");
+          : "ตั้งแต่เริ่มการรักษา จนถึง 2 วันหลังเริ่มการรักษา: เลือกอย่างใดอย่างหนึ่ง: รับประทานครั้งละ 2 เม็ด วันละครั้ง เป็นเวลา 2 วัน เฉพาะเมื่อ SBP > 160 หรือ รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 2 วัน เว้นแต่ SBP > 160.");
       }
       expect(dosage).toEqual(before);
     }
@@ -2225,8 +2225,8 @@ describe("round 44: course-wide choice and timing ownership", () => {
       "From 7 days after treatment start until 14 days after treatment start: (2) Use 3 tablets once daily at 8:00 am; (1) Use 1 tablet once daily at 8:00 am."
     ] : [
       "เลือกอย่างใดอย่างหนึ่ง: (1) หรือ (2).",
-      "ตั้งแต่เริ่มการรักษาจนถึง7 วันหลังเริ่มการรักษา: (1) ใช้ครั้งละ 2 เม็ด วันละครั้ง เวลา 08:00; (2) ใช้ครั้งละ 4 เม็ด วันละครั้ง เวลา 08:00.",
-      "ตั้งแต่7 วันหลังเริ่มการรักษาจนถึง14 วันหลังเริ่มการรักษา: (2) ใช้ครั้งละ 3 เม็ด วันละครั้ง เวลา 08:00; (1) ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00."
+      "ตั้งแต่เริ่มการรักษา จนถึง 7 วันหลังเริ่มการรักษา: (1) ใช้ครั้งละ 2 เม็ด วันละครั้ง เวลา 08:00; (2) ใช้ครั้งละ 4 เม็ด วันละครั้ง เวลา 08:00.",
+      "ตั้งแต่ 7 วันหลังเริ่มการรักษา จนถึง 14 วันหลังเริ่มการรักษา: (2) ใช้ครั้งละ 3 เม็ด วันละครั้ง เวลา 08:00; (1) ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00."
     ];
     for (const input of views(course)) {
       const before = JSON.stringify(input);
@@ -2242,7 +2242,7 @@ describe("round 44: course-wide choice and timing ownership", () => {
       { end: boundary(8), administrations: [member(3)] }
     ] };
     const pause = locale === "en" ? "No doses from treatment start until 4 days after treatment start."
-      : "งดยาตั้งแต่เริ่มการรักษาจนถึง4 วันหลังเริ่มการรักษา.";
+      : "งดยาตั้งแต่เริ่มการรักษา จนถึง 4 วันหลังเริ่มการรักษา.";
     for (const input of views(course)) {
       const before = JSON.stringify(input);
       const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
@@ -2250,7 +2250,7 @@ describe("round 44: course-wide choice and timing ownership", () => {
       expect(preview.split(locale === "en" ? "No doses" : "งดยา")).toHaveLength(2);
       expect(preview).toContain(locale === "en"
         ? "After the previous phase; Until 8 days after treatment start: Use 3 tablets"
-        : "หลังขั้นตอนก่อนหน้า; จนถึง8 วันหลังเริ่มการรักษา: ใช้ครั้งละ 3 เม็ด");
+        : "หลังขั้นตอนก่อนหน้า; จนถึง 8 วันหลังเริ่มการรักษา: ใช้ครั้งละ 3 เม็ด");
       const options = { orderedAt: "2026-01-01T00:00:00Z", from: "2026-01-03T00:00:00Z", timeZone: "UTC", limit: 2 };
       expect(nextDueDoses(input, { ...options, alternativeChoices: { taper: "A" } })).toEqual([
         "2026-01-03T08:00:00+00:00", "2026-01-04T08:00:00+00:00"
@@ -2350,9 +2350,9 @@ describe("round47 public preview timing and resolver ownership", () => {
       : "1 day – 1 day after treatment start: Use 2 tablets once daily at 8:00 am. "
         + "From 7 days after treatment start onward: Use 1 tablet once daily at 8:00 am.";
     const thai = final
-      ? "ตั้งแต่1 วัน – 1 วันหลังเริ่มการรักษาเป็นต้นไป: ใช้ครั้งละ 2 เม็ด วันละครั้ง เวลา 08:00."
+      ? "ตั้งแต่ 1 วัน – 1 วันหลังเริ่มการรักษาเป็นต้นไป: ใช้ครั้งละ 2 เม็ด วันละครั้ง เวลา 08:00."
       : "1 วัน – 1 วันหลังเริ่มการรักษา: ใช้ครั้งละ 2 เม็ด วันละครั้ง เวลา 08:00. "
-        + "ตั้งแต่7 วันหลังเริ่มการรักษาเป็นต้นไป: ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00.";
+        + "ตั้งแต่ 7 วันหลังเริ่มการรักษาเป็นต้นไป: ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00.";
     for (const input of [raw, rows, cold]) {
       const before = JSON.stringify(input);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(english);
@@ -2414,7 +2414,7 @@ describe("round48 saved sequence and locale ownership", () => {
         const text = formatSig(input, style, { locale, realizationMode: "normalized" });
         expect(text.includes(words.afterPreviousPhase + "; ")).toBe(!explicit);
         expect(text).toContain(locale === "en" ? "7 days – 7 days" : "7 วัน – 7 วัน");
-        if (explicit) expect(text).toContain(locale === "en" ? "From 2 days" : "ตั้งแต่2 วัน");
+        if (explicit) expect(text).toContain(locale === "en" ? "From 2 days" : "ตั้งแต่ 2 วัน");
       }
       expect(toDosageDetails(toFhirR5Dosages(input)).step[1].end?.offsetRange).toEqual(range);
       expect(JSON.stringify(input)).toBe(before);
@@ -2583,7 +2583,7 @@ describe("round 53: saved graph and calendar realization ownership", () => {
         expect(english).toContain("No doses from 2 days after treatment start until 4 days after treatment start.");
         expect(english.match(/No doses/gu)).toHaveLength(1);
         const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-        expect(thai).toContain("งดยาตั้งแต่2 วันหลังเริ่มการรักษาจนถึง4 วันหลังเริ่มการรักษา.");
+        expect(thai).toContain("งดยาตั้งแต่ 2 วันหลังเริ่มการรักษา จนถึง 4 วันหลังเริ่มการรักษา.");
         expect(thai.match(/งดยา/gu)).toHaveLength(1);
         expect(JSON.stringify(input)).toBe(saved);
       }

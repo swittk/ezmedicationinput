@@ -533,7 +533,7 @@ describe("complete qualitative material and adjunct ownership", () => {
         else expect(th.split("เล็กน้อย")).toHaveLength(2);
         expect(en).toContain(materialSource);
         if (materialSource === "sterile water") expect(th).toContain("sterile water");
-        if (hasPacket) { expect(en).toContain("1 packet"); expect(th).toContain("1 packet"); }
+        if (hasPacket) { expect(en).toContain("1 packet"); expect(th).toContain("1 ซอง"); }
         if (hasClock) {
           expect(en).toContain("08:00");
           if (!retainsOpaqueCupSource) expect(th).toContain("08:00");

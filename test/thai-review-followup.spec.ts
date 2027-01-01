@@ -427,7 +427,7 @@ describe("round78 scoped additional-instruction translations", () => {
     { source: "Do not apply the patch if skin irritation occurs",
       en: "Do not apply patch if skin irritation occurs", th: "ห้ามแปะแผ่นแปะ if skin irritation occurs" },
     { source: "หากมีอาการระคายเคือง ห้ามตัดแผ่นแปะ",
-      en: "If irritation, do not cut patch", th: "หากมีอาการระคายเคือง ห้ามตัดแผ่นแปะ" }
+      en: "If irritation occurs, do not cut patch", th: "หากมีอาการระคายเคือง ห้ามตัดแผ่นแปะ" }
   ])("keeps the complete condition and negation: $source", fixture => {
     const parsed = parsePublicSig(fixture.source, { locale: "th" });
     expect(parsed.meta.canonical.clauses).toHaveLength(1);
@@ -595,16 +595,16 @@ describe("review814 quantified patch wording across conditional orders", () => {
   it.each([
     { source: "If skin irritation occurs, do not apply more than 1 patch before 08:00",
       value: 1, comparator: ">" as const, relation: AdviceRelation.Before, condition: "If skin irritation occurs,",
-      thai: "ถ้าskin irritation occurs ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00." },
+      thai: "ถ้า skin irritation occurs ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00." },
     { source: "Do not apply more than 1 patch before 08:00 if skin irritation occurs",
       value: 1, comparator: ">" as const, relation: AdviceRelation.Before, condition: "if skin irritation occurs",
-      thai: "ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00ถ้าskin irritation occurs." },
+      thai: "ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00 ถ้า skin irritation occurs." },
     { source: "If dizzy, do not apply 2 patches at 08:00",
       value: 2, comparator: undefined, relation: AdviceRelation.On, condition: "If dizzy,",
       thai: "ถ้าเวียนศีรษะห้ามแปะ 2 แผ่นแปะ เวลา 08:00:00." },
     { source: "Do not apply 2 patches at 08:00 if dizzy",
       value: 2, comparator: undefined, relation: AdviceRelation.On, condition: "if dizzy",
-      thai: "ห้ามแปะ 2 แผ่นแปะ เวลา 08:00:00ถ้าเวียนศีรษะ." }
+      thai: "ห้ามแปะ 2 แผ่นแปะ เวลา 08:00:00 ถ้าเวียนศีรษะ." }
   ])("keeps the selected patch amount, clock and condition in $source", fixture => {
     const parsed = parsePublicSig(fixture.source), before = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
@@ -1694,7 +1694,7 @@ describe("Paired Until and modifier ownership", () => {
         expect.soft(result?.coding).toBeUndefined();
         expect.soft(result?.span && graph.sourceText.slice(result.span.start, result.span.end)).toBe(endpoint);
         expect.soft(en).toContain("until " + endpoint);
-        expect.soft(th).toContain("จนกว่า" + endpoint);
+        expect.soft(th).toContain((id.endsWith("-th") ? "จนกว่า" : "จนกว่า ") + endpoint);
         if (id.endsWith("-th")) {
           const site = action.args.find(argument => argument.role === AdviceArgumentRole.Site);
           expect.soft(site).toMatchObject({ conceptId: "area", text: "บริเวณนั้น",
@@ -1841,7 +1841,7 @@ describe("Distal Site with selected postposed Immediate", () => {
         expect.soft(cover.args.find(argument => argument.role === AdviceArgumentRole.Result))
           .toMatchObject({ text: endpoint, relation: AdviceRelation.Until });
         expect.soft(en).toContain("Do not cover that area until " + endpoint);
-        expect.soft(th).toContain("ห้ามปิดคลุมบริเวณนั้นจนกว่า" + endpoint);
+        expect.soft(th).toContain((source.startsWith("Apply") ? "ห้ามปิดคลุมบริเวณนั้นจนกว่า " : "ห้ามปิดคลุมบริเวณนั้นจนกว่า") + endpoint);
       } else {
         expect.soft(time).toMatchObject({ conceptId: "immediacy", coding: { code: "88694003" } });
         expect.soft(time?.span && graph.sourceText.slice(time.span.start, time.span.end))

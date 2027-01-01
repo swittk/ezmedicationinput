@@ -1311,7 +1311,7 @@ describe("round37 action participant and method ownership", () => {
         expect(text).toContain("folic acid");
         if (relation) {
           expect(text).toContain(locale === "en" ? "Take 2 tablets with" : "รับประทาน 2 เม็ดร่วมกับ");
-          expect(text).toContain(locale === "en" ? "with 1 tablet folic acid" : "ร่วมกับ1 เม็ดfolic acid");
+          expect(text).toContain(locale === "en" ? "with 1 tablet folic acid" : "ร่วมกับ 1 เม็ด folic acid");
         } else expect(text).not.toMatch(/1 (?:tablets?|เม็ด)(?![\p{L}\p{N}])/u);
       }
       saved = toDosageDetails(JSON.parse(JSON.stringify(toFhirR5Dosages(saved))));
@@ -1769,7 +1769,7 @@ describe("round39 independent graph arguments and current conditions", () => {
         if (locale === "en") expect(text).toMatch(postposed
           ? /^Swallow 1 tablet[^.!?]* if able to swallow\.$/u
           : /^If able to swallow, swallow 1 tablet/u);
-        expect(text).toContain(locale === "en" ? "200 mL water" : "200 มิลลิลิตรน้ำ");
+        expect(text).toContain(locale === "en" ? "200 mL water" : "น้ำ 200 มิลลิลิตร");
       }
     expect(JSON.stringify(row)).toBe(original);
   });
@@ -1779,7 +1779,7 @@ describe("round39 independent graph arguments and current conditions", () => {
     ["Mix the tablet with 100 mL water", "Mix tablet with 100 mL water", "ผสมยาเม็ดกับน้ำ 100 มิลลิลิตร"],
     ["Mix the tablet with milk", "Mix tablet with milk", "ผสมยาเม็ดกับนม"],
     ["Mix with the tablet", "Mix with tablet", "ผสมด้วยยาเม็ด"],
-    ["Dissolve 1 tablet in water", "Dissolve 1 tablet in water", "ละลาย1 เม็ดในน้ำ"]
+    ["Dissolve 1 tablet in water", "Dissolve 1 tablet in water", "ละลาย 1 เม็ดในน้ำ"]
   ])("keeps the head object and its companion distinct: %s", (source, english, thai) => {
     const parsed = parsePublicSig(source);
     const original = JSON.stringify(parsed.fhirNext);
@@ -1898,10 +1898,10 @@ describe("round41 supported graph and clinical preview facts", () => {
   });
 
   it.each([
-    ["Mix 5 mL with 100 mL water", "Mix 5 mL with 100 mL water.", "ผสม5 มิลลิลิตรกับน้ำ 100 มิลลิลิตร."],
+    ["Mix 5 mL with 100 mL water", "Mix 5 mL with 100 mL water.", "ผสม 5 มิลลิลิตรกับน้ำ 100 มิลลิลิตร."],
     ["Mix 5 mL syrup with 100 mL water", "Mix 5 mL of syrup with 100 mL water.", undefined],
     ["Mix the powder with 100 mL", "Mix the powder with 100 mL.", undefined],
-    ["Mix tablet with 100 mL", "Mix tablet with 100 mL.", "ผสมยาเม็ดกับ100 มิลลิลิตร."],
+    ["Mix tablet with 100 mL", "Mix tablet with 100 mL.", "ผสมยาเม็ดกับ 100 มิลลิลิตร."],
     ["Mix powder with 100 mL water", "Mix powder with 100 mL water.", undefined]
   ])("renders quantity-only themes without inventing an ingredient noun: %s", (source, english, thai) => {
     const parsed = parsePublicSig(source!);
@@ -2153,7 +2153,7 @@ describe("round42 graph participant and preparation ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Swallow tablet with applesauce.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("กลืนยาเม็ดร่วมกับapplesauce.");
+        .toBe("กลืนยาเม็ดร่วมกับ applesauce.");
     }
     expect(JSON.stringify(row)).toBe(before);
   });
@@ -2233,7 +2233,7 @@ it.each([
     expect(th.match(/08:00/gu)).toHaveLength(1);
     if (source.startsWith("Mix")) {
       expect(en).toContain("Mix 5 mL with 100 mL water");
-      expect(th).toContain("ผสม5 มิลลิลิตรกับน้ำ 100 มิลลิลิตร");
+      expect(th).toContain("ผสม 5 มิลลิลิตรกับน้ำ 100 มิลลิลิตร");
     }
     if (source.startsWith("Dissolve")) {
       expect(en).toContain("2 tablets");
@@ -2268,8 +2268,8 @@ describe("round43 dilution clock ownership", () => {
         expect(text.match(/08:00/gu)).toHaveLength(1);
         expect(text).toMatch(locale === "en" ? / at 08:00:00\.$/u : / เวลา 08:00:00\.$/u);
         if (withSaline) {
-          expect(text).toContain("saline");
-          expect(text.indexOf("08:00")).toBeGreaterThan(text.indexOf("saline"));
+          expect(text).toContain(locale === "en" ? "saline" : "น้ำเกลือ");
+          expect(text.indexOf("08:00")).toBeGreaterThan(text.indexOf(locale === "en" ? "saline" : "น้ำเกลือ"));
         }
         expect(text).toContain(locale === "en" ? "1 mL" : "1 มิลลิลิตร");
         if (withVolume) expect(text).toContain(locale === "en" ? "10 mL" : "10 มิลลิลิตร");
@@ -2803,7 +2803,7 @@ describe("round47 public saved graph conditions and partial quantities", () => {
           }
         ]
       },
-      "expected": {"en": "Mix tablet with 100 mL.", "th": "ผสมยาเม็ดกับ100 มิลลิลิตร."}
+      "expected": {"en": "Mix tablet with 100 mL.", "th": "ผสมยาเม็ดกับ 100 มิลลิลิตร."}
     },
     {
       "side": "companion",
@@ -2868,7 +2868,7 @@ describe("round47 public saved graph conditions and partial quantities", () => {
           }
         ]
       },
-      "expected": {"en": "Mix tablet with mL.", "th": "ผสมยาเม็ดกับmL."}
+      "expected": {"en": "Mix tablet with mL.", "th": "ผสมยาเม็ดกับ mL."}
     },
     {
       "side": "theme",
@@ -2934,7 +2934,7 @@ describe("round47 public saved graph conditions and partial quantities", () => {
           }
         ]
       },
-      "expected": {"en": "Mix 5 mL with water.", "th": "ผสม5 มิลลิลิตรกับน้ำ."}
+      "expected": {"en": "Mix 5 mL with water.", "th": "ผสม 5 มิลลิลิตรกับน้ำ."}
     },
     {
       "side": "theme",
@@ -2998,7 +2998,7 @@ describe("round47 public saved graph conditions and partial quantities", () => {
           }
         ]
       },
-      "expected": {"en": "Mix mL with water.", "th": "ผสมmLกับน้ำ."}
+      "expected": {"en": "Mix mL with water.", "th": "ผสม mL กับน้ำ."}
     }
   ];
 
@@ -3040,7 +3040,7 @@ describe("round48 saved preparation quantities", () => {
         expect(formatSig(input, "long", { locale: "en", realizationMode }))
           .toBe("Mix 2 tablets with " + (measured ? "100 mL water." : "water."));
         expect(formatSig(input, "long", { locale: "th", realizationMode }))
-          .toBe("ผสม2 เม็ดกับน้ำ" + (measured ? " 100 มิลลิลิตร." : "."));
+          .toBe("ผสม 2 เม็ดกับน้ำ" + (measured ? " 100 มิลลิลิตร." : "."));
       }
     }
     expect(JSON.stringify(row)).toBe(before);
@@ -3068,7 +3068,7 @@ describe("round48 saved preparation quantities", () => {
 
 describe("round 49 saved instruction ownership", () => {
   // Complete saved inputs are frozen independently of the current parser.
-  const mixing: { source: string; wire: FhirDosage[]; thai: string }[] = JSON.parse("[{\"source\":\"Mix with a household spoon\",\"wire\":[{\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph\",\"extension\":[{\"url\":\"sourceText\",\"valueString\":\"Mix with a household spoon\"},{\"url\":\"sourceLocale\",\"valueCode\":\"en\"},{\"url\":\"action\",\"extension\":[{\"url\":\"sequenceIndex\",\"valueInteger\":0},{\"url\":\"force\",\"valueCode\":\"sequence\"},{\"url\":\"relationCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421463005\",\"display\":\"With - dosing instruction fragment\"}},{\"url\":\"predicateLemma\",\"valueString\":\"mix\"},{\"url\":\"predicateDisplay\",\"valueString\":\"Mix\"},{\"url\":\"semanticClass\",\"valueString\":\"prepare\"},{\"url\":\"predicateTranslation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ผสม\"}]},{\"url\":\"predicateRealizer\",\"valueCode\":\"mix-substance\"},{\"url\":\"predicateCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421826007\",\"display\":\"Mix\"}},{\"url\":\"spanStart\",\"valueInteger\":0},{\"url\":\"spanEnd\",\"valueInteger\":26},{\"url\":\"sourceText\",\"valueString\":\"Mix with a household spoon\"},{\"url\":\"argument\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"material\"},{\"url\":\"text\",\"valueString\":\"a household spoon\"},{\"url\":\"normalized\",\"valueString\":\"a household spoon\"},{\"url\":\"spanStart\",\"valueInteger\":9},{\"url\":\"spanEnd\",\"valueInteger\":26}]}]},{\"url\":\"coverage\",\"extension\":[{\"url\":\"understoodCharacters\",\"valueInteger\":26},{\"url\":\"opaqueCharacters\",\"valueInteger\":0},{\"url\":\"ratio\",\"valueDecimal\":1},{\"url\":\"complete\",\"valueBoolean\":true}]}]},{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-rendered-instruction\",\"extension\":[{\"url\":\"instruction\",\"valueString\":\"Mix with a household spoon\"},{\"url\":\"row\",\"extension\":[{\"url\":\"projectionFingerprint\",\"valueString\":\"755ab910a97fa391\"},{\"url\":\"textFingerprint\",\"valueString\":\"637eec5945f4701d\"}]}]}],\"text\":\"Mix with a household spoon.\",\"patientInstruction\":\"Mix with a household spoon\"}],\"thai\":\"ผสมด้วยa household spoon.\"},{\"source\":\"Mix with household spoon\",\"wire\":[{\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph\",\"extension\":[{\"url\":\"sourceText\",\"valueString\":\"Mix with household spoon\"},{\"url\":\"sourceLocale\",\"valueCode\":\"en\"},{\"url\":\"action\",\"extension\":[{\"url\":\"sequenceIndex\",\"valueInteger\":0},{\"url\":\"force\",\"valueCode\":\"sequence\"},{\"url\":\"relationCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421463005\",\"display\":\"With - dosing instruction fragment\"}},{\"url\":\"predicateLemma\",\"valueString\":\"mix\"},{\"url\":\"predicateDisplay\",\"valueString\":\"Mix\"},{\"url\":\"semanticClass\",\"valueString\":\"prepare\"},{\"url\":\"predicateTranslation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ผสม\"}]},{\"url\":\"predicateRealizer\",\"valueCode\":\"mix-substance\"},{\"url\":\"predicateCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421826007\",\"display\":\"Mix\"}},{\"url\":\"spanStart\",\"valueInteger\":0},{\"url\":\"spanEnd\",\"valueInteger\":24},{\"url\":\"sourceText\",\"valueString\":\"Mix with household spoon\"},{\"url\":\"argument\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"object\"},{\"url\":\"text\",\"valueString\":\"household spoon\"},{\"url\":\"normalized\",\"valueString\":\"household spoon\"},{\"url\":\"conceptId\",\"valueString\":\"household-spoon\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"303514007\",\"display\":\"Spoon\"}},{\"url\":\"argumentCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"303514007\",\"display\":\"Spoon\"}},{\"url\":\"spanStart\",\"valueInteger\":9},{\"url\":\"spanEnd\",\"valueInteger\":24},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"en\"},{\"url\":\"text\",\"valueString\":\"household spoon\"}]},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ช้อนกินข้าว\"}]}]}]},{\"url\":\"coverage\",\"extension\":[{\"url\":\"understoodCharacters\",\"valueInteger\":24},{\"url\":\"opaqueCharacters\",\"valueInteger\":0},{\"url\":\"ratio\",\"valueDecimal\":1},{\"url\":\"complete\",\"valueBoolean\":true}]}]},{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-rendered-instruction\",\"extension\":[{\"url\":\"instruction\",\"valueString\":\"Mix with household spoon\"},{\"url\":\"row\",\"extension\":[{\"url\":\"projectionFingerprint\",\"valueString\":\"804ea8f8c2800b4f\"},{\"url\":\"textFingerprint\",\"valueString\":\"6c1690c82d30fb50\"}]}]}],\"text\":\"Mix with household spoon.\",\"patientInstruction\":\"Mix with household spoon\"}],\"thai\":\"ผสมด้วยช้อนกินข้าว.\"},{\"source\":\"Mix with bottle\",\"wire\":[{\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph\",\"extension\":[{\"url\":\"sourceText\",\"valueString\":\"Mix with bottle\"},{\"url\":\"sourceLocale\",\"valueCode\":\"en\"},{\"url\":\"action\",\"extension\":[{\"url\":\"sequenceIndex\",\"valueInteger\":0},{\"url\":\"force\",\"valueCode\":\"sequence\"},{\"url\":\"relationCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421463005\",\"display\":\"With - dosing instruction fragment\"}},{\"url\":\"predicateLemma\",\"valueString\":\"mix\"},{\"url\":\"predicateDisplay\",\"valueString\":\"Mix\"},{\"url\":\"semanticClass\",\"valueString\":\"prepare\"},{\"url\":\"predicateTranslation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ผสม\"}]},{\"url\":\"predicateRealizer\",\"valueCode\":\"mix-substance\"},{\"url\":\"predicateCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421826007\",\"display\":\"Mix\"}},{\"url\":\"spanStart\",\"valueInteger\":0},{\"url\":\"spanEnd\",\"valueInteger\":15},{\"url\":\"sourceText\",\"valueString\":\"Mix with bottle\"},{\"url\":\"argument\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"container\"},{\"url\":\"text\",\"valueString\":\"bottle\"},{\"url\":\"normalized\",\"valueString\":\"bottle\"},{\"url\":\"conceptId\",\"valueString\":\"bottle\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"68276009\",\"display\":\"Bottle\"}},{\"url\":\"argumentCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"68276009\",\"display\":\"Bottle\"}},{\"url\":\"argumentCoding\",\"valueCoding\":{\"system\":\"http://standardterms.edqm.eu\",\"code\":\"30008000\",\"display\":\"Bottle\"}},{\"url\":\"spanStart\",\"valueInteger\":9},{\"url\":\"spanEnd\",\"valueInteger\":15},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"en\"},{\"url\":\"text\",\"valueString\":\"bottle\"}]},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ขวด\"}]}]}]},{\"url\":\"coverage\",\"extension\":[{\"url\":\"understoodCharacters\",\"valueInteger\":15},{\"url\":\"opaqueCharacters\",\"valueInteger\":0},{\"url\":\"ratio\",\"valueDecimal\":1},{\"url\":\"complete\",\"valueBoolean\":true}]}]},{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-rendered-instruction\",\"extension\":[{\"url\":\"instruction\",\"valueString\":\"Mix with bottle\"},{\"url\":\"row\",\"extension\":[{\"url\":\"projectionFingerprint\",\"valueString\":\"adfd6b811a8bf2d1\"},{\"url\":\"textFingerprint\",\"valueString\":\"45c8fff0ebd7df19\"}]}]}],\"text\":\"Mix with bottle.\",\"patientInstruction\":\"Mix with bottle\"}],\"thai\":\"ผสมด้วยขวด.\"}]");
+  const mixing: { source: string; wire: FhirDosage[]; thai: string }[] = JSON.parse("[{\"source\":\"Mix with a household spoon\",\"wire\":[{\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph\",\"extension\":[{\"url\":\"sourceText\",\"valueString\":\"Mix with a household spoon\"},{\"url\":\"sourceLocale\",\"valueCode\":\"en\"},{\"url\":\"action\",\"extension\":[{\"url\":\"sequenceIndex\",\"valueInteger\":0},{\"url\":\"force\",\"valueCode\":\"sequence\"},{\"url\":\"relationCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421463005\",\"display\":\"With - dosing instruction fragment\"}},{\"url\":\"predicateLemma\",\"valueString\":\"mix\"},{\"url\":\"predicateDisplay\",\"valueString\":\"Mix\"},{\"url\":\"semanticClass\",\"valueString\":\"prepare\"},{\"url\":\"predicateTranslation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ผสม\"}]},{\"url\":\"predicateRealizer\",\"valueCode\":\"mix-substance\"},{\"url\":\"predicateCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421826007\",\"display\":\"Mix\"}},{\"url\":\"spanStart\",\"valueInteger\":0},{\"url\":\"spanEnd\",\"valueInteger\":26},{\"url\":\"sourceText\",\"valueString\":\"Mix with a household spoon\"},{\"url\":\"argument\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"material\"},{\"url\":\"text\",\"valueString\":\"a household spoon\"},{\"url\":\"normalized\",\"valueString\":\"a household spoon\"},{\"url\":\"spanStart\",\"valueInteger\":9},{\"url\":\"spanEnd\",\"valueInteger\":26}]}]},{\"url\":\"coverage\",\"extension\":[{\"url\":\"understoodCharacters\",\"valueInteger\":26},{\"url\":\"opaqueCharacters\",\"valueInteger\":0},{\"url\":\"ratio\",\"valueDecimal\":1},{\"url\":\"complete\",\"valueBoolean\":true}]}]},{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-rendered-instruction\",\"extension\":[{\"url\":\"instruction\",\"valueString\":\"Mix with a household spoon\"},{\"url\":\"row\",\"extension\":[{\"url\":\"projectionFingerprint\",\"valueString\":\"755ab910a97fa391\"},{\"url\":\"textFingerprint\",\"valueString\":\"637eec5945f4701d\"}]}]}],\"text\":\"Mix with a household spoon.\",\"patientInstruction\":\"Mix with a household spoon\"}],\"thai\":\"ผสมด้วย a household spoon.\"},{\"source\":\"Mix with household spoon\",\"wire\":[{\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph\",\"extension\":[{\"url\":\"sourceText\",\"valueString\":\"Mix with household spoon\"},{\"url\":\"sourceLocale\",\"valueCode\":\"en\"},{\"url\":\"action\",\"extension\":[{\"url\":\"sequenceIndex\",\"valueInteger\":0},{\"url\":\"force\",\"valueCode\":\"sequence\"},{\"url\":\"relationCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421463005\",\"display\":\"With - dosing instruction fragment\"}},{\"url\":\"predicateLemma\",\"valueString\":\"mix\"},{\"url\":\"predicateDisplay\",\"valueString\":\"Mix\"},{\"url\":\"semanticClass\",\"valueString\":\"prepare\"},{\"url\":\"predicateTranslation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ผสม\"}]},{\"url\":\"predicateRealizer\",\"valueCode\":\"mix-substance\"},{\"url\":\"predicateCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421826007\",\"display\":\"Mix\"}},{\"url\":\"spanStart\",\"valueInteger\":0},{\"url\":\"spanEnd\",\"valueInteger\":24},{\"url\":\"sourceText\",\"valueString\":\"Mix with household spoon\"},{\"url\":\"argument\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"object\"},{\"url\":\"text\",\"valueString\":\"household spoon\"},{\"url\":\"normalized\",\"valueString\":\"household spoon\"},{\"url\":\"conceptId\",\"valueString\":\"household-spoon\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"303514007\",\"display\":\"Spoon\"}},{\"url\":\"argumentCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"303514007\",\"display\":\"Spoon\"}},{\"url\":\"spanStart\",\"valueInteger\":9},{\"url\":\"spanEnd\",\"valueInteger\":24},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"en\"},{\"url\":\"text\",\"valueString\":\"household spoon\"}]},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ช้อนกินข้าว\"}]}]}]},{\"url\":\"coverage\",\"extension\":[{\"url\":\"understoodCharacters\",\"valueInteger\":24},{\"url\":\"opaqueCharacters\",\"valueInteger\":0},{\"url\":\"ratio\",\"valueDecimal\":1},{\"url\":\"complete\",\"valueBoolean\":true}]}]},{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-rendered-instruction\",\"extension\":[{\"url\":\"instruction\",\"valueString\":\"Mix with household spoon\"},{\"url\":\"row\",\"extension\":[{\"url\":\"projectionFingerprint\",\"valueString\":\"804ea8f8c2800b4f\"},{\"url\":\"textFingerprint\",\"valueString\":\"6c1690c82d30fb50\"}]}]}],\"text\":\"Mix with household spoon.\",\"patientInstruction\":\"Mix with household spoon\"}],\"thai\":\"ผสมด้วยช้อนกินข้าว.\"},{\"source\":\"Mix with bottle\",\"wire\":[{\"extension\":[{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph\",\"extension\":[{\"url\":\"sourceText\",\"valueString\":\"Mix with bottle\"},{\"url\":\"sourceLocale\",\"valueCode\":\"en\"},{\"url\":\"action\",\"extension\":[{\"url\":\"sequenceIndex\",\"valueInteger\":0},{\"url\":\"force\",\"valueCode\":\"sequence\"},{\"url\":\"relationCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421463005\",\"display\":\"With - dosing instruction fragment\"}},{\"url\":\"predicateLemma\",\"valueString\":\"mix\"},{\"url\":\"predicateDisplay\",\"valueString\":\"Mix\"},{\"url\":\"semanticClass\",\"valueString\":\"prepare\"},{\"url\":\"predicateTranslation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ผสม\"}]},{\"url\":\"predicateRealizer\",\"valueCode\":\"mix-substance\"},{\"url\":\"predicateCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"421826007\",\"display\":\"Mix\"}},{\"url\":\"spanStart\",\"valueInteger\":0},{\"url\":\"spanEnd\",\"valueInteger\":15},{\"url\":\"sourceText\",\"valueString\":\"Mix with bottle\"},{\"url\":\"argument\",\"extension\":[{\"url\":\"role\",\"valueCode\":\"container\"},{\"url\":\"text\",\"valueString\":\"bottle\"},{\"url\":\"normalized\",\"valueString\":\"bottle\"},{\"url\":\"conceptId\",\"valueString\":\"bottle\"},{\"url\":\"coding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"68276009\",\"display\":\"Bottle\"}},{\"url\":\"argumentCoding\",\"valueCoding\":{\"system\":\"http://snomed.info/sct\",\"code\":\"68276009\",\"display\":\"Bottle\"}},{\"url\":\"argumentCoding\",\"valueCoding\":{\"system\":\"http://standardterms.edqm.eu\",\"code\":\"30008000\",\"display\":\"Bottle\"}},{\"url\":\"spanStart\",\"valueInteger\":9},{\"url\":\"spanEnd\",\"valueInteger\":15},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"en\"},{\"url\":\"text\",\"valueString\":\"bottle\"}]},{\"url\":\"translation\",\"extension\":[{\"url\":\"locale\",\"valueCode\":\"th\"},{\"url\":\"text\",\"valueString\":\"ขวด\"}]}]}]},{\"url\":\"coverage\",\"extension\":[{\"url\":\"understoodCharacters\",\"valueInteger\":15},{\"url\":\"opaqueCharacters\",\"valueInteger\":0},{\"url\":\"ratio\",\"valueDecimal\":1},{\"url\":\"complete\",\"valueBoolean\":true}]}]},{\"url\":\"urn:ezmedicationinput:StructureDefinition:medication-rendered-instruction\",\"extension\":[{\"url\":\"instruction\",\"valueString\":\"Mix with bottle\"},{\"url\":\"row\",\"extension\":[{\"url\":\"projectionFingerprint\",\"valueString\":\"adfd6b811a8bf2d1\"},{\"url\":\"textFingerprint\",\"valueString\":\"45c8fff0ebd7df19\"}]}]}],\"text\":\"Mix with bottle.\",\"patientInstruction\":\"Mix with bottle\"}],\"thai\":\"ผสมด้วยขวด.\"}]");
   it.each(mixing)("retains the vehicle relation in saved $source", ({ source, wire, thai }) => {
     const original = JSON.stringify(wire), r6 = toDosageDetails(wire);
     for (const input of [wire, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
@@ -3461,9 +3461,9 @@ describe("round55: current clinical facts and independent graph meaning", () => 
       for (const input of views(row)) for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         if (variant === "negative state") {
-          expect(text.match(/nausea/giu)).toHaveLength(1);
-          expect(text).toContain(locale === "en" ? "only if not nausea" : "เฉพาะเมื่อ ไม่ nausea");
-          expect(text).not.toMatch(locale === "en" ? /only if\s+nausea/iu : /เฉพาะเมื่อ\s*nausea/u);
+          expect(text.match(locale === "en" ? /nausea/giu : /คลื่นไส้/gu)).toHaveLength(1);
+          expect(text).toContain(locale === "en" ? "only if not nausea" : "เฉพาะเมื่อ ไม่ คลื่นไส้");
+          expect(text).not.toMatch(locale === "en" ? /only if\s+nausea/iu : /เฉพาะเมื่อ\s*คลื่นไส้/u);
         } else {
           expect(text.match(/140/gu)).toHaveLength(1);
           // One OR arm does not subsume the independently required graph condition.
@@ -3477,7 +3477,7 @@ describe("round55: current clinical facts and independent graph meaning", () => 
           } else if (variant === "all" || variant === "any") {
             const conjunction = locale === "en" ? (variant === "all" ? "and" : "or")
               : (variant === "all" ? "และ" : "หรือ");
-            expect(text).toMatch(new RegExp("systolic BP > 140\\s+" + conjunction + "\\s+awake", "u"));
+            expect(text).toMatch(new RegExp("systolic BP > 140\\s+" + conjunction + "\\s+" + (locale === "en" ? "awake" : "ตื่นอยู่"), "u"));
           }
         }
       }
@@ -3811,8 +3811,8 @@ describe("current anatomical labels and guarded infusion amounts", () => {
             expect(text.indexOf("SBP > 160")).toBeLessThan(text.indexOf("Otherwise hold"));
             if (duration) expect(text).toContain(locale === "en" ? "2 hours" : "2 ชั่วโมง");
             else expect(text).not.toContain(locale === "en" ? "2 hours" : "2 ชั่วโมง");
-          } else if (duration) expect(text).toContain(locale === "en" ? "2h" : "2ชั่วโมง");
-          else expect(text).not.toContain(locale === "en" ? "2h" : "2ชั่วโมง");
+          } else if (duration) expect(text).toContain(locale === "en" ? "2h" : "2 ชั่วโมง");
+          else expect(text).not.toContain(locale === "en" ? "2h" : "2 ชั่วโมง");
           expect(text.match(/20 mL\/h/gu)).toHaveLength(1);
         }
         let calls = 0;
@@ -4026,7 +4026,7 @@ describe("review cbb current preview ownership", () => {
       expect(en).not.toContain("Take without food");
       expect(th).toContain("taken without food");
       expect(en.split("; original directions:")[0]).toContain("May cause dizziness if taken without food");
-      expect(th.split("; ข้อความเดิม:")[0]).toContain("อาจทำให้เกิดเวียนศีรษะถ้าtaken without food");
+      expect(th.split("; ข้อความเดิม:")[0]).toContain("อาจทำให้เกิดเวียนศีรษะถ้า taken without food");
       expect(th.match(/taken without food/gu)).toHaveLength(1);
       expect(projectCanonicalCourse(course).fhirNext.renderedInstruction).toBe(source);
       expect(course.instruction).toBe(source);

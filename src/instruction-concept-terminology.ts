@@ -1,6 +1,7 @@
 import { getPrimitiveTranslation } from "./fhir-translations";
 import source from "./instruction-concept-terminology.json";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedValue } from "./localization";
+import { registeredNominalLabel } from "./locale-realization";
 import { cloneStructuredValue } from "./stable-structure";
 import {
   AdviceArgument,
@@ -393,5 +394,5 @@ export function localizedInstructionConceptText(
   const stock = definition?.coding;
   if (stock?.display && stock.i18n && (!text || normalizeConceptSurface(stock.display) === normalizeConceptSurface(text)))
     return localizedValue(stock.i18n, locale) ?? stock.display;
-  return localizedValue(definition?.i18n, locale) ?? definition?.display ?? text;
+  return localizedValue(definition?.i18n, locale) ?? definition?.display ?? registeredNominalLabel(text, locale) ?? text;
 }

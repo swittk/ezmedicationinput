@@ -25,10 +25,11 @@ import { equalStructuredValues } from "./stable-structure";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { getMedicationInstructionAction, medicationInstructionActionCodings, resolveMedicationInstructionAction } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, isMedicationDosageFormConcept, medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
-import { composeLocalizedRecords, localizedValue } from "./localization";
+import { baseLanguageTag, composeLocalizedRecords, localizedConfig, localizedValue } from "./localization";
 import { getAdviceLocaleAdapter, matchAdviceSiteCoordination } from "./advice-locale-adapter";
-import { joinLocalizedTokens } from "./locale-realization";
-import { ACTION_COORDINATION_CONNECTOR_I18N, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_NOMINAL_ARTICLES } from "./hpsg/lexical-classes";
+import { joinLocalizedTokens, joinMeasuredNominal, registeredNominalLabel } from "./locale-realization";
+import { normalizeUnit } from "./unit-lexicon";
+import { ACTION_COORDINATION_CONNECTOR_I18N, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_NOMINAL_ARTICLES, INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import {
   ACTION_SEQUENCE_MARKERS,
   localizeAdviceRelation,
@@ -2544,6 +2545,21 @@ function shouldAllowFallbackText(sourceText: string, allowFreeTextFallback: bool
   return Boolean(allowFreeTextFallback && cleanFreeText(sourceText));
 }
 
+/** Translate a substance phrase only when every word is known: a whole concept
+ * or registered nominal, with or without a measured amount ("120 mL of warm water"). */
+export function registeredSubstanceWording(text: string, locale: string): string | undefined {
+  if (baseLanguageTag(inferMedicationLocale(text, "en")) === baseLanguageTag(locale)) return undefined;
+  const measured = /^(\d+(?:\.\d+)?)\s*([^\d\s]+)\s+(?:of\s+)?(.+)$/iu.exec(text.trim());
+  const unit = measured && normalizeUnit(measured[2]);
+  const nominal = (unit ? measured![3] : text.trim()).replace(/^the\s+/iu, "");
+  const label = localizedValue(resolveMedicationInstructionConcept(nominal)?.i18n, locale) ??
+    registeredNominalLabel(nominal, locale);
+  if (!label || !unit) return label;
+  const units = localizedConfig(INSTRUCTION_QUANTITY_UNIT_LABELS.get(unit)?.locales, locale);
+  return units && joinMeasuredNominal(locale,
+    `${measured![1]} ${Number(measured![1]) === 1 ? units.one : units.other}`, label, unit);
+}
+
 function localizedAdviceArgumentText(arg: AdviceArgument, locale: string): string | undefined {
   const localized = localizedValue(arg.i18n, locale);
   if (localized) return localized;
@@ -2551,7 +2567,7 @@ function localizedAdviceArgumentText(arg: AdviceArgument, locale: string): strin
   const siteText = localizedValue(site?.definition?.i18n, locale) ??
     localizedValue(site?.coding?.i18n, locale);
   if (siteText) return getAdviceLocaleAdapter(locale).siteArgument(siteText);
-  return cleanFreeText(arg.text);
+  return registeredSubstanceWording(arg.text, locale) ?? cleanFreeText(arg.text);
 }
 
 function joinAdviceArgumentTexts(args: AdviceArgument[], locale = "en"): string | undefined {

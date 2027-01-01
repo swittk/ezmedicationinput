@@ -6334,7 +6334,7 @@ describe("FULL6290763737 independent actions and condition fields", () => {
         translation("dizziness " + label)), group("conditionTiming", ...clock("08:00", "08:00", source)))],
       (preview, graph) => {
         expect(graph.relations![0].conditionTiming).toMatchObject({ text: source, i18n: { en: "08:00" } });
-        expect(preview).toContain("Call the clinic if dizziness " + expected + ".");
+        expect(preview).toContain("Call the clinic if dizziness occurs " + expected + ".");
         expect(preview.match(/15 minutes before 08:00/gu)).toHaveLength(1);
         expect(preview.split("on dialysis days")).toHaveLength(source === full ? 2 : 1);
       });

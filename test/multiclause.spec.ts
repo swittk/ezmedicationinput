@@ -888,7 +888,7 @@ describe("round 23: material and relational complement have independent owners",
         .toContain("saline with water");
       const thai = formatSig(wire, "long", { locale: "th", realizationMode: "normalized" });
       expect(thai).toContain("น้ำเกลือ");
-      expect(thai).toContain("พร้อมน้ำ");
+      expect(thai).toContain("ด้วยน้ำ");
     }
     expect(JSON.stringify(action)).toBe(source);
     expect(parsed.input).toBe(input);
@@ -1211,7 +1211,7 @@ describe("round 24: current facts and independent source wording", () => {
       const text = formatSig(dosage, "long", { locale, realizationMode: "roundtrip" });
       expect(text).toContain(locale === "en" ? "2 tablets" : "2 เม็ด");
       expect(text).toContain("amoxicillin");
-      expect(text).toContain(locale === "en" ? "1 tablet saline" : "saline 1 เม็ด");
+      expect(text).toContain(locale === "en" ? "1 tablet saline" : "น้ำเกลือ 1 เม็ด");
       expect(text.match(locale === "en" ? /1 tablet\b/g : /1 เม็ด/g)).toHaveLength(1);
     }
     expect(JSON.stringify(dosage)).toBe(saved);
@@ -1599,7 +1599,7 @@ describe("round 26: known timing and quantity stay attached to their clinical ow
       const text = formatSig(wire, "long", { locale, realizationMode: "normalized" });
       const displacement = locale === "en"
         ? Math.abs(value) + " days " + (value < 0 ? "before " : "after ") + "follow-up visit"
-        : Math.abs(value) + " วัน" + (value < 0 ? "ก่อน" : "หลัง") + "follow-up visit";
+        : Math.abs(value) + " วัน" + (value < 0 ? "ก่อน " : "หลัง ") + "follow-up visit";
       expect(text).toContain(displacement);
       expect(text).not.toMatch(/\b\d{1,2}:\d{2}\b/u);
       expect(text).toContain(locale === "en" ? "requires review" : "ต้องตรวจสอบ");
@@ -1617,7 +1617,7 @@ describe("round 26: known timing and quantity stay attached to their clinical ow
     const text = formatSig(wire, "long", { realizationMode: "normalized" });
     expect(text).toContain("2 days – 3 days after follow-up visit");
     const thai = formatSig(wire, "long", { locale: "th", realizationMode: "normalized" });
-    expect(thai).toContain("2 วัน – 3 วันหลังfollow-up visit");
+    expect(thai).toContain("2 วัน – 3 วันหลัง follow-up visit");
     expect(thai).toContain("ต้องตรวจสอบช่วงเวลา");
     expect(thai).not.toMatch(/2026|วันที่ 1/u);
     expect(wire.step![0].start).toEqual({ contextCode: { text: "follow-up visit" },
@@ -5482,11 +5482,11 @@ it.each([
       expect(text).toContain(locale === "en" ? "1 tablet once daily" : "1 เม็ด วันละครั้ง");
       if (fixture.review) {
         expect(text).toContain(locale === "en" ? "Timing requires review: from treatment start" : "ต้องตรวจสอบช่วงเวลา: from treatment start");
-        expect(text).not.toContain(locale === "en" ? "From treatment start until" : "ตั้งแต่เริ่มการรักษาจนถึง");
+        expect(text).not.toContain(locale === "en" ? "From treatment start until" : "ตั้งแต่เริ่มการรักษา จนถึง");
       } else {
         expect(text).not.toContain(locale === "en" ? "requires review" : "ต้องตรวจสอบ");
         expect(text).toContain(fixture.name === "zero"
-          ? locale === "en" ? "From treatment start until" : "ตั้งแต่เริ่มการรักษาจนถึง"
+          ? locale === "en" ? "From treatment start until" : "ตั้งแต่เริ่มการรักษา จนถึง"
           : locale === "en" ? "2 days – 2 days" : "2 วัน – 2 วัน");
       }
     }

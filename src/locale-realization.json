@@ -23,6 +23,8 @@
       "resultFormationPrefix": "ให้เกิด",
       "materialPrefix": "",
       "amountMaterialDestinationTemplate": "{label}{material} {amount}{destination}",
+      "vehiclePrefix": "ด้วย",
+      "finalVolumePrefix": "ให้ได้",
       "negatedModalityDefault": "ห้าม",
       "negatedModalityPrefixes": {
         "may": "อาจไม่",
@@ -40,11 +42,45 @@
       "en": "the morning dose",
       "th": "ยามื้อเช้า"
     },
+    "AFT": {
+      "en": "the afternoon dose",
+      "th": "ยามื้อบ่าย"
+    },
+    "EVE": {
+      "en": "the evening dose",
+      "th": "ยามื้อเย็น"
+    },
     "HS": {
       "en": "the bedtime dose",
       "th": "ยามื้อก่อนนอน"
     }
   },
+  "dayNominals": [
+    { "en": ["dialysis days", "dialysis day"], "th": ["วันที่ฟอกไต"] },
+    { "en": ["fasting days", "fasting day"], "th": ["วันที่อดอาหาร"] }
+  ],
+  "nominalLabels": [
+    { "en": ["your eyes"], "th": ["ตา"] },
+    { "en": ["clean tissue", "a clean tissue", "clean tissues"], "th": ["กระดาษทิชชูสะอาด"] },
+    { "en": ["dosing syringe", "a dosing syringe", "oral dosing syringe", "an oral dosing syringe", "oral syringe", "an oral syringe"], "th": ["กระบอกตวงยา"] },
+    { "en": ["dropper tip", "the dropper tip", "tip of the dropper"], "th": ["ปลายหลอดหยด"] },
+    { "en": ["excess", "the excess", "excess medication", "excess medicine"], "th": ["ยาส่วนเกิน"] },
+    { "en": ["instillation"], "th": ["การหยอดยา"] },
+    { "en": ["wound cleaning", "cleaning the wound"], "th": ["ทำความสะอาดแผล"] },
+    { "en": ["next dose", "the next dose", "your next dose"], "th": ["ขนาดยาครั้งถัดไป"] },
+    { "en": ["number of drops", "the number of drops"], "th": ["จำนวนหยด"] },
+    { "en": ["warm water", "lukewarm water"], "th": ["น้ำอุ่น"] },
+    { "en": ["saline", "normal saline", "saline solution"], "th": ["น้ำเกลือ"] },
+    { "en": ["rinse solution"], "th": ["น้ำยาสำหรับล้าง"] },
+    { "en": ["gargle solution"], "th": ["น้ำยากลั้วคอ"] },
+    { "en": ["break"], "th": ["หัก"] },
+    { "en": ["split"], "th": ["แบ่ง"] },
+    { "en": ["operate machinery", "use machinery"], "th": ["ทำงานกับเครื่องจักร"] },
+    { "en": ["avoid direct sunlight"], "th": ["หลีกเลี่ยงแสงแดดโดยตรง"] },
+    { "en": ["which site"], "th": ["ตำแหน่ง"] },
+    { "en": ["not both"], "th": ["อย่างใดอย่างหนึ่งเท่านั้น"] },
+    { "en": ["or operate machinery", "or use machinery"], "th": ["หรือทำงานกับเครื่องจักร"] }
+  ],
   "timeArguments": {
     "CM": {
       "en": "breakfast",

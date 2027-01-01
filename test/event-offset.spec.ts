@@ -1478,7 +1478,7 @@ describe("registered Activity articles retain complete temporal ownership", () =
         .toEqual(importCanonicalCourse(controls[index]).stages[0].administrations[0].schedule?.recurrence?.activityTiming);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe(formatSig(controls[index], "long", { locale: "en", realizationMode: "normalized" }));
-      const thaiActivity = activity === "dialysis" ? "การฟอกไต" : activity;
+      const thaiActivity = activity === "dialysis" ? "การฟอกไต" : " " + activity;
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toBe(`รับประทานครั้งละ 1 เม็ด ก่อน${thaiActivity}.`);
       expect(formatSig(controls[index], "long", { locale: "th", realizationMode: "normalized" }))
@@ -2006,10 +2006,10 @@ describe("procedure-relative Stop directions", () => {
     .map(date => date + "T09:00:00+00:00");
 
   it.each([
-    { source: "stop 3 days before surgery", anchor: "surgery" },
+    { source: "stop 3 days before surgery", anchor: "surgery", thai: " surgery" },
     { source: "หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด" },
     { source: "หยุดใช้ 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด" },
-    { source: "Take 1 tablet daily; stop 3 days before the clinic procedure", anchor: "the clinic procedure", standing: true },
+    { source: "Take 1 tablet daily; stop 3 days before the clinic procedure", anchor: "the clinic procedure", thai: " the clinic procedure", standing: true },
     { source: "รับประทาน 1 เม็ด วันละ 1 ครั้ง หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด", standing: true },
     { source: "Take 1 tablet daily; stop 3 days before dialysis", anchor: "dialysis", thai: "การฟอกไต", known: true, standing: true },
     { source: "Take 1 tablet daily; stop 3 days after dialysis", anchor: "dialysis", thai: "การฟอกไต", known: true, standing: true, after: true }

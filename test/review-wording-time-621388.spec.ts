@@ -190,7 +190,7 @@ describe("FULL621511 supplied complete Time and qualified anchor ownership", () 
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic " + (complete ? en : "15 minutes before " + en) + ".");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก" + (complete ? th : "15 นาทีก่อน" + th) + ".");
+        .toBe("โทรติดต่อคลินิก" + (complete ? (/^\d/u.test(th) ? " " : "") + th : " 15 นาทีก่อน" + th) + ".");
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
@@ -228,7 +228,7 @@ describe("shared qualified event displacement", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic " + (complete ? en : "15 minutes before " + en) + ".");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก" + (complete ? th : "15 นาทีก่อน" + th) + ".");
+        .toBe("โทรติดต่อคลินิก" + (complete ? (/^\d/u.test(th) ? " " : "") + th : " 15 นาทีก่อน" + th) + ".");
       expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);
     }
@@ -363,7 +363,7 @@ describe("FULL621755 complete measured Time labels", () => {
         expect(th).toMatch(/^โทรติดต่อคลินิก 10(?:-|–| ถึง )15\s*นาที\s*ก่อน\s*breakfast at home\.$/u);
       } else {
         expect(en).toBe("Call the clinic " + item.expectedEn + ".");
-        expect(th).toBe("โทรติดต่อคลินิก" + item.expectedTh + ".");
+        expect(th).toBe("โทรติดต่อคลินิก " + item.expectedTh + ".");
       }
       expect(en.match(/\b15\b/gu) ?? []).toHaveLength(item.id === "explicit-dot-clock-seconds" ? 0 : 1);
       expect(th.match(/\b15\b/gu) ?? []).toHaveLength(item.id === "explicit-dot-clock-seconds" ? 0 : 1);
@@ -398,7 +398,7 @@ describe("FULL621755 source-backed mixed-unit Time", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic " + text + ".");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก" + text + ".");
+        .toBe("โทรติดต่อคลินิก " + text + ".");
       expect(hasUntranslatedText(input, "th")).toBe(true);
       expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);

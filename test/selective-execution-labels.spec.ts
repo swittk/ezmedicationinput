@@ -925,13 +925,13 @@ describe("structured labels", () => {
     };
     for (const relation of [Rel.Before, Rel.After]) for (const conceptId of ["exercise", undefined]) {
       const thai = relation === Rel.Before ? "ก่อน" : "หลัง";
-      expect(label(conceptId, relation, "en")).toContain(`if pain 30 minutes ${relation} exercise.`);
+      expect(label(conceptId, relation, "en")).toContain(`if pain occurs 30 minutes ${relation} exercise.`);
       expect(label(conceptId, relation, "th")).toContain(`30 นาที${thai}ออกกำลังกาย`);
-      expect(label(conceptId, relation, "en", true)).toContain(`if pain ${relation} exercise for 30 minutes.`);
+      expect(label(conceptId, relation, "en", true)).toContain(`if pain occurs ${relation} exercise for 30 minutes.`);
       expect(label(conceptId, relation, "th", true)).toContain(`${thai}ออกกำลังกาย 30 นาที`);
       // An unknown amount leaves the relation and names the activity once.
       for (const measured of [undefined, true] as const) {
-        expect(label(conceptId, relation, "en", measured, { unit: "min" })).toContain(`if pain ${relation} exercise.`);
+        expect(label(conceptId, relation, "en", measured, { unit: "min" })).toContain(`if pain occurs ${relation} exercise.`);
         const text = label(conceptId, relation, "th", measured, { unit: "min" });
         expect(text).toContain(`${thai}ออกกำลังกาย`);
         expect(text).not.toMatch(/exercise|นาที/);

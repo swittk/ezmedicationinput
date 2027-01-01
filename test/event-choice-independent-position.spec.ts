@@ -2115,7 +2115,7 @@ describe("nested choice membership owns inherited stage starts", () => {
     const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
     expect(en).not.toContain("From 3 days after treatment start");
     expect(en).toContain("6 days after treatment start");
-    expect(th).not.toContain("ตั้งแต่3 วันหลังเริ่มการรักษา");
+    expect(th).not.toMatch(/ตั้งแต่\s*3 วันหลังเริ่มการรักษา/u);
     expect(th).toContain("6 วันหลังเริ่มการรักษา");
   });
 

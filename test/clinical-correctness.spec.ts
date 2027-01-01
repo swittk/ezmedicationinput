@@ -4159,10 +4159,10 @@ describe("round79 current clinical preview ownership", () => {
         expect(text.includes(predecessor)).toBe(!explicit);
         if (!explicit) expect(text).toContain(locale === "en"
           ? "After the previous phase; Timing requires review: Until follow-up: Use 2 mg once daily."
-          : "หลังขั้นตอนก่อนหน้า; ต้องตรวจสอบช่วงเวลา: จนถึงfollow-up: ใช้ครั้งละ 2 มิลลิกรัม วันละครั้ง.");
+          : "หลังขั้นตอนก่อนหน้า; ต้องตรวจสอบช่วงเวลา: จนถึง follow-up: ใช้ครั้งละ 2 มิลลิกรัม วันละครั้ง.");
         else expect(text).toContain(locale === "en"
           ? "From 2 days after treatment start until follow-up: Use 2 mg once daily."
-          : "ตั้งแต่2 วันหลังเริ่มการรักษาจนถึงfollow-up: ใช้ครั้งละ 2 มิลลิกรัม วันละครั้ง.");
+          : "ตั้งแต่ 2 วันหลังเริ่มการรักษา จนถึง follow-up: ใช้ครั้งละ 2 มิลลิกรัม วันละครั้ง.");
       }
     }
     expect(raw).toEqual(before);
@@ -8019,13 +8019,13 @@ describe("typed wording hooks retain selected warning scope", () => {
   const cases = [
     { tail: "do not drive if dizzy", count: 1, pieces: ["ห้ามขับรถ", "ถ้าเวียนศีรษะ"] },
     { tail: "do not drink for 30 minutes unless instructed otherwise", count: 1,
-      pieces: ["ห้ามดื่ม", "30 นาที", "เว้นแต่instructed otherwise"] },
+      pieces: ["ห้ามดื่ม", "30 นาที", "เว้นแต่ instructed otherwise"] },
     { tail: "do not eat for 30 minutes after taking", count: 1,
       pieces: ["ห้ามรับประทานอาหาร", "30 นาที", "หลังการรับประทานยา"] },
     { tail: "should not eat or drink for 30 minutes", count: 2,
       pieces: ["ไม่ควรรับประทานอาหาร", "ไม่ควรดื่ม", "30 นาที"] },
     { tail: "do not eat or drink for 30 minutes unless instructed otherwise", count: 2,
-      pieces: ["ห้ามรับประทานอาหาร", "ห้ามดื่ม", "30 นาที", "เว้นแต่instructed otherwise"] }
+      pieces: ["ห้ามรับประทานอาหาร", "ห้ามดื่ม", "30 นาที", "เว้นแต่ instructed otherwise"] }
   ];
   it.each(cases)("preserves typed temporal and conditional meaning with a hook: $tail", ({ tail, count, pieces }) => {
     const parsed = parseBatch("Take 1 tablet daily; " + tail);
@@ -8137,7 +8137,7 @@ describe("selected finite treatment-pause duration order", () => {
       const rows = parsed.items.map(item => item.fhir);
       for (const locale of ["en", "th"] as const) {
         const label = formatSigBatch(rows, "long", { locale });
-        expect(label).not.toMatch(/stop for 7 days after 7 days|[ก-๙]7 days|7 วันหลัง7/u);
+        expect(label).not.toMatch(/stop for 7 days after 7 days|[ก-๙]\s*7 days|7 วันหลัง\s*7/u);
         // An authored pause or instruction between the courses is not dropped from the short label.
         expect(formatSigBatch(rows, "short", { locale })).toMatch(/stop|breath|หยุด|หายใจ/u);
       }
@@ -8368,7 +8368,7 @@ describe("measured preparatory accompaniments beside an independent dose", () =>
         for (const locale of ["en", "th"]) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(text.match(/15/gu)).toHaveLength(1);
-          expect(text).toContain(nominal === "water" && locale === "th" ? "น้ำ" : nominal);
+          expect(text).toContain(locale === "en" ? nominal : nominal === "water" ? "น้ำ" : "น้ำเกลือ");
         }
         expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual(due);
         expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
@@ -9137,7 +9137,7 @@ describe("unresolved prohibited groups retain their source scope", () => {
       expect(graph.actions.find(action => action.predicate.lemma === "wash")?.polarity).not.toBe(AdvicePolarity.Negate);
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        if (opaque) expect(preview.toLowerCase().split(warning)).toHaveLength(2);
+        if (opaque && (locale === "en" || /\d/u.test(warning))) expect(preview.toLowerCase().split(warning)).toHaveLength(2);
         else expect(preview).toMatch(locale === "en" ? /\b(?:do|must) not\b/iu : /ห้าม/u);
         expect(preview).not.toContain("Chew the medication");
         expect(preview).not.toContain("Suck or chew before swallowing");
@@ -9722,7 +9722,7 @@ describe("negated medication withholding and independent follow-up", () => {
       }
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).not.toMatch(/do not call clinic/iu); expect(th).not.toContain("ห้ามติดต่อclinic");
+      expect(en).not.toMatch(/do not call clinic/iu); expect(th).not.toMatch(/ห้ามติดต่อ\s*clinic/u);
       if (!fixture.call) {
         expect(en.split("consult a doctor")).toHaveLength(2); expect(en).not.toContain("do not consult a doctor");
         expect(th.split("ปรึกษาแพทย์")).toHaveLength(2); expect(th).not.toContain("ห้ามปรึกษาแพทย์");
@@ -11712,11 +11712,11 @@ describe("registered procedural condition families", () => {
       JSON.parse(JSON.stringify(parsed.fhirNext))];
   };
   it.each([
-    ["vomiting occurs", ["Vomiting"], [], "vomiting occurs", ["vomiting occurs"], []],
+    ["vomiting occurs", ["Vomiting"], [], "ถ้าอาเจียน", ["vomiting occurs"], ["vomiting"]],
     ["nausea persists or vomiting occurs", ["Nausea", "Vomiting"], ["คลื่นไส้"],
-      "vomiting occurs", ["nausea persists", "vomiting occurs"], ["nausea"]],
+      "หรือ อาเจียน", ["nausea persists", "vomiting occurs"], ["nausea", "vomiting"]],
     ["abdominal pain or dizziness occurs", ["Abdominal pain", "Dizziness"], ["ปวดท้อง"],
-      "dizziness occurs", ["abdominal pain", "dizziness occurs"], ["abdominal pain"]]
+      "หรือ เวียนศีรษะ", ["abdominal pain", "dizziness occurs"], ["abdominal pain", "dizziness"]]
   ])("retains known onset predicates and their coordination: %s", (body, names, thai, onset, authoredLeaves, translatedSources) => {
     const source = "1 tab po daily; call your doctor if " + body;
     for (const input of inputs(source)) {
@@ -11727,11 +11727,11 @@ describe("registered procedural condition families", () => {
       expect(leaves(edge?.condition).every(leaf => Boolean(leaf.coding?.code))).toBe(true);
       const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       for (const term of thai) expect(text).toContain(term);
-      // A registered finding identifies the leaf; it does not translate onset.
+      // "occurs" states presence, which the Thai finding predicate already carries.
       expect(leaves(edge?.condition).map(leaf => leaf.text)).toEqual(authoredLeaves);
       expect(text.split(onset)).toHaveLength(2);
       for (const term of translatedSources) expect(text).not.toContain(term);
-      expect(hasUntranslatedText(input, "th")).toBe(true);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(member.predicate).toBeUndefined();
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(course.instruction).toBe(source);

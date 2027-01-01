@@ -2,6 +2,7 @@
  * interval/count/condition semantics; this is a facet of SigLocalization. */
 import type { CourseLanguage } from "../../localization";
 import { joinLocalizedList } from "../../utils/text";
+import { thaiText } from "../../utils/text";
 
 export const THAI_DAY_NAMES: Record<string, string> = {
   mon: "วันจันทร์",
@@ -24,7 +25,9 @@ const UNITS: Readonly<Record<string, string>> = {
 };
 const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
-  pulse: "ชีพจร", ชีพจร: "ชีพจร",
+  pulse: "ชีพจร", ชีพจร: "ชีพจร", temperature: "อุณหภูมิ",
+  "blood pressure": "ความดันโลหิต", ความดัน: "ความดัน", ความดันโลหิต: "ความดันโลหิต", glucose: "ระดับน้ำตาล",
+  "blood glucose": "ระดับน้ำตาลในเลือด", "blood sugar": "ระดับน้ำตาลในเลือด", bg: "ระดับน้ำตาลในเลือด",
 };
 export const THAI_COURSE: CourseLanguage = {
   cycleScheduleWarning: reason => `ตารางเวลายังไม่ชัดเจน: ไม่สามารถคำนวณวันในรอบ (${reason}) โปรดยืนยันหรือแก้ไขรอบโดยคงขนาดยาที่สั่งไว้`,
@@ -34,7 +37,7 @@ export const THAI_COURSE: CourseLanguage = {
     events: "ตารางเวลายังไม่ชัดเจน (frequency-clock-count-conflict) มีเหตุการณ์ในแต่ละวันมากกว่าจำนวนครั้งที่กำหนด โปรดยืนยันเหตุการณ์หรือจำนวนครั้งต่อวันก่อนคำนวณ",
   })[kind],
   conditionFindingName: (fallback, translations) => translations?.th ?? fallback,
-  cycleDayOneDefinition: event => `นับ${event}เป็นวันที่ 1`,
+  cycleDayOneDefinition: event => thaiText`นับ${event}เป็นวันที่ 1`,
   namedCycleTiming: (cycle, days, startDay, maximum) => {
     const clauses: string[] = [];
     if (startDay !== undefined) clauses.push(`เริ่มวันที่ ${startDay} ของ${cycle}`);
@@ -93,14 +96,14 @@ export const THAI_COURSE: CourseLanguage = {
   courseLimitsLabel: "ตลอดแผนการใช้ยานี้: ",
   stageLimitsLabel: "ในขั้นตอนนี้: ",
   ifLimitExceeded: (action) => "หากเกินขีดจำกัด: " + action,
-  eventWindow: (start, end) => `ระหว่าง${start.replace(/^พร้อม/u, "")}ถึง${end.replace(/^พร้อม/u, "")}`,
+  eventWindow: (start, end) => thaiText`ระหว่าง${start.replace(/^พร้อม/u, "")}ถึง${end.replace(/^พร้อม/u, "")}`,
   weekdayName: (day) => THAI_DAY_NAMES[day] ?? day,
   measurementName: (name) => MEASUREMENT_NAMES[name] ?? name,
   lookupMeasurementName: (name) => MEASUREMENT_NAMES[name],
   joinList: (items) => joinLocalizedList(items,"และ"),
   timeUnitLabels: UNITS,
   timeUnit: (unit) => UNITS[unit],
-  expression: (kind, detail) => `unevaluated ${kind} expression${detail ? ": " + detail : ""}`,
+  expression: (kind, detail) => (kind === "dose" ? "ยังคำนวณขนาดยาไม่ได้" : "ยังคำนวณค่าไม่ได้ (" + kind + ")") + (detail ? ": " + detail : ""),
   upTo: (value) => "ไม่เกิน " + value,
   administrations: (frequency, period) => `ให้ยา ${frequency} ครั้ง${period ? "ต่อช่วง " + period : ""}`,
   dosingPeriod: (period) => `ช่วงเวลาการให้ยา ${period}`,
@@ -111,19 +114,19 @@ export const THAI_COURSE: CourseLanguage = {
   afterPreviousPhase: "หลังขั้นตอนก่อนหน้า",
   nextDayAfterPreviousPhase: "วันถัดจากวันสุดท้ายของขั้นตอนก่อนหน้า",
   previousPhaseEnd: "สิ้นสุดขั้นตอนก่อนหน้า",
-  afterTreatmentStart: (offset) => `${offset}หลังเริ่มการรักษา`,
-  relativeEvent: (offset, event, before) => `${offset}${before ? "ก่อน" : "หลัง"}${event ?? "เหตุการณ์"}`,
+  afterTreatmentStart: (offset) => thaiText`${offset}หลังเริ่มการรักษา`,
+  relativeEvent: (offset, event, before) => thaiText`${offset}${before ? "ก่อน" : "หลัง"}${event ?? "เหตุการณ์"}`,
   relativeTimeLimit: (point, comparator) => ({
     "<": "ก่อนจุดเวลา ", "<=": "ไม่ช้ากว่าจุดเวลา ", ">": "หลังจุดเวลา ", ">=": "ไม่เร็วกว่าจุดเวลา "
   }[comparator]) + point,
-  from: (point) => `ตั้งแต่${point}`,
+  from: (point) => thaiText`ตั้งแต่${point}`,
   calendarWindow: (start, end) =>
     start && end
-      ? `ตั้งแต่${start}จนถึง${end}`
+      ? thaiText`ตั้งแต่${start} จนถึง${end}`
       : start
-      ? `ตั้งแต่${start}เป็นต้นไป`
+      ? thaiText`ตั้งแต่${start}เป็นต้นไป`
       : end
-      ? `จนถึง${end}`
+      ? thaiText`จนถึง${end}`
       : "",
   calendarEvents: (events) => "วันที่กำหนด: " + events.join(" และ "),
   reviewTiming: (source, boundary) => boundary === "end"
@@ -135,7 +138,7 @@ export const THAI_COURSE: CourseLanguage = {
   fromDay: (first) => `ตั้งแต่วันที่ ${first} เป็นต้นไป`,
   throughDay: (last) => `ถึงวันที่ ${last}`,
   noDoseDays: (first, last) => `งดยาในวันที่ ${first}–${last}.`,
-  noDoseWindow: (start, end) => `งดยาตั้งแต่${start}จนถึง${end}.`,
+  noDoseWindow: (start, end) => thaiText`งดยาตั้งแต่${start} จนถึง${end}.`,
   unresolvedPhaseCount: "ยังไม่ระบุจำนวนครั้งที่ทำซ้ำระยะนี้",
   phaseCount: (count) => `ทำขั้นตอนนี้ทั้งหมด ${count} ครั้ง`,
   repeatCount: (count) => `จำนวน ${count} รอบ`,

@@ -452,7 +452,7 @@ describe("source-less multi-administration treatment course realization", () => 
       for (const period of ["from treatment start until 7 days after treatment start", "from 7 days after treatment start until 14 days after treatment start", "from 14 days after treatment start until 21 days after treatment start"]) {
         expect(en.toLowerCase()).toContain(period);
       }
-      for (const period of ["ตั้งแต่เริ่มการรักษาจนถึง7 วันหลังเริ่มการรักษา", "ตั้งแต่7 วันหลังเริ่มการรักษาจนถึง14 วันหลังเริ่มการรักษา", "ตั้งแต่14 วันหลังเริ่มการรักษาจนถึง21 วันหลังเริ่มการรักษา"]) {
+      for (const period of ["ตั้งแต่เริ่มการรักษา จนถึง 7 วันหลังเริ่มการรักษา", "ตั้งแต่ 7 วันหลังเริ่มการรักษา จนถึง 14 วันหลังเริ่มการรักษา", "ตั้งแต่ 14 วันหลังเริ่มการรักษา จนถึง 21 วันหลังเริ่มการรักษา"]) {
         expect(th).toContain(period);
       }
       expect(en).toContain("0.5 tablet");
@@ -472,9 +472,9 @@ describe("source-less multi-administration treatment course realization", () => 
         "From 7 days after treatment start until 14 days after treatment start",
         "From 14 days after treatment start until 21 days after treatment start"
       ] : [
-        "ตั้งแต่เริ่มการรักษาจนถึง7 วันหลังเริ่มการรักษา",
-        "ตั้งแต่7 วันหลังเริ่มการรักษาจนถึง14 วันหลังเริ่มการรักษา",
-        "ตั้งแต่14 วันหลังเริ่มการรักษาจนถึง21 วันหลังเริ่มการรักษา"
+        "ตั้งแต่เริ่มการรักษา จนถึง 7 วันหลังเริ่มการรักษา",
+        "ตั้งแต่ 7 วันหลังเริ่มการรักษา จนถึง 14 วันหลังเริ่มการรักษา",
+        "ตั้งแต่ 14 วันหลังเริ่มการรักษา จนถึง 21 วันหลังเริ่มการรักษา"
       ];
       const administrations = locale === "en" ? [
         ["Use 0.5 tablets at 7:00 am", "Use 1 tablet at 12:00 pm", "Use 0.5 tablets at 7:00 pm"],
@@ -541,9 +541,9 @@ describe("source-less multi-administration treatment course realization", () => 
       expect(en.toLowerCase()).toContain("from treatment start until 7 days after treatment start");
       expect(en.toLowerCase()).toContain("no doses from 7 days after treatment start until 14 days after treatment start");
       expect(en.toLowerCase()).toContain("from 14 days after treatment start until 21 days after treatment start");
-      expect(th).toContain("ตั้งแต่เริ่มการรักษาจนถึง7 วันหลังเริ่มการรักษา");
-      expect(th).toContain("งดยาตั้งแต่7 วันหลังเริ่มการรักษาจนถึง14 วันหลังเริ่มการรักษา");
-      expect(th).toContain("ตั้งแต่14 วันหลังเริ่มการรักษาจนถึง21 วันหลังเริ่มการรักษา");
+      expect(th).toContain("ตั้งแต่เริ่มการรักษา จนถึง 7 วันหลังเริ่มการรักษา");
+      expect(th).toContain("งดยาตั้งแต่ 7 วันหลังเริ่มการรักษา จนถึง 14 วันหลังเริ่มการรักษา");
+      expect(th).toContain("ตั้งแต่ 14 วันหลังเริ่มการรักษา จนถึง 21 วันหลังเริ่มการรักษา");
     }
     expect(formatSigBatch(rows, "long", { locale: "en" }).toLowerCase())
       .toContain("no doses from 7 days after treatment start until 14 days after treatment start");

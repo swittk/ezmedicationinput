@@ -2226,6 +2226,7 @@
       "semanticComponents": [{"role":"situation","coding":{"system":"http://snomed.info/sct","code":"1269470004","display":"Missed dose"}}],
       "semanticClass": "miss",
       "display": "Miss",
+      "i18n": { "th": "ขาด" },
       "aliases": ["miss"],
       "procedural": true,
       "argumentParser": "object-duration",

@@ -1,4 +1,5 @@
 import type { FhirCoding } from "./types";
+import { closingEventTime, occurringFinding, translateFindingPredicate, type SelectedFindingWording } from "./condition-predicate";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { equalStructuredValues } from "./stable-structure";
 import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
@@ -15,7 +16,8 @@ import {
   adviceCodingNeedsComposedScope,
   composedAdviceCodingDefinition,
   isStockAdditionalInstructionWording,
-  realizeAdviceFramesText
+  realizeAdviceFramesText,
+  registeredSubstanceWording
 } from "./advice";
 import { stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles } from "./body-site-grammar";
@@ -26,7 +28,7 @@ import { codingSystemWithSnomedDefault } from "./snomed";
 import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, PRODUCT_FORM_HINTS, wordingIncludesLabel } from "./maps";
-import { resolveSymptomDefinition } from "./symptom-terminology";
+import { readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, normalizeLocaleTag, quantityComparatorText, type CourseLanguage } from "./localization";
 import { hasCustomLocaleDetector, inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
@@ -51,7 +53,7 @@ import {
   InstructionActionRealizationInput,
   type InstructionActionLocaleAdapter
 } from "./instruction-action-locale-adapter";
-import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
+import { registeredNominalLabel, joinMeasuredNominal, joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
 import {
   getUniqueAdviceRelationByGrammarFeature,
   getAdviceRelationSurfaceForms,
@@ -66,6 +68,7 @@ import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ACTION_DISCOURSE_CONNECTORS,
+  ACTION_DISCOURSE_CONNECTOR_I18N,
   coordinationConnectorKind, connectorCoversGap,
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_TOKENS,
@@ -2103,6 +2106,13 @@ function techniqueRecipientMatches(arg: AdviceArgument, site: CanonicalSigClause
     equalStructuredValues(recipient.restrictions ?? [], site.restrictions ?? target.restrictions ?? []);
 }
 
+/** Route detail that the instruction does not already state as its own action. */
+export function unstatedRouteDisplay(clause: CanonicalSigClause): string | undefined {
+  const display = clause.route?.codingDisplay;
+  const technique = display && instructionGraphAdministrationTechnique(clause)?.route?.coding;
+  return technique && technique.some(coding => coding.display === display) ? undefined : display;
+}
+
 /** Select complete administration techniques from the already-composed clause
  * and action program. Interchange only projects these selected codings. */
 export function instructionGraphAdministrationTechnique(
@@ -2184,7 +2194,8 @@ function translatedQuantity(
     ? quantity.range.low === undefined && quantity.range.high === 1 ||
       quantity.range.high === undefined && quantity.range.low === 1
     : quantity.value === 1;
-  const labels = quantity.unit ? INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit) : undefined;
+  const labels = quantity.unit ? INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit) ??
+    (baseLanguageTag(locale) === "en" ? undefined : INSTRUCTION_QUANTITY_UNIT_LABELS.get(normalizeUnit(quantity.unit) ?? "")) : undefined;
   const localizedLabels = labels ? localizedConfig(labels.locales, locale, "en") : undefined;
   // A supplied unit translation precedes the stock table and the raw unit.
   const unit = getPrimitiveTranslation(quantity.fieldMetadata?.unit?._valueString, locale) ?? (localizedLabels
@@ -2344,7 +2355,8 @@ export function translatedArgument(
       const repeatsUnit = nominal === arg.quantity.unit ||
         Boolean(nominalUnit && nominalUnit === normalizeUnit(arg.quantity.unit ?? ""));
       return entity && nominal && !repeatsUnit
-        ? joinLocalizedTokens(locale, [amount, translatedArgumentConcept(arg, locale)])
+        ? arg.relation ? joinMeasuredNominal(locale, amount, translatedArgumentConcept(arg, locale), arg.quantity.unit)
+          : joinLocalizedTokens(locale, [amount, translatedArgumentConcept(arg, locale)])
         : amount;
     }
     return arg.text || arg.normalized || "";
@@ -2407,8 +2419,16 @@ export function translatedArgumentConcept(arg: AdviceArgument, locale: string): 
   if (supplied !== undefined) return supplied;
   if (arg.normalized && (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance)) {
     const concept = instructionConceptDefinitionForWording(arg.normalized, arg.coding);
-    return localizedValue(concept?.i18n, locale) ?? argumentTextFallback(arg);
+    return localizedValue(concept?.i18n, locale) ?? registeredNominalLabel(arg.normalized, locale) ?? argumentTextFallback(arg);
   }
+  if (!arg.coding && arg.role === AdviceArgumentRole.Object && baseLanguageTag(locale) !== "en") {
+    // A named effect or bare meal keeps only its identity in the graph.
+    const named = arg.conceptId ? getMedicationInstructionConcept(arg.conceptId === "meal" ? "food" : arg.conceptId) : undefined;
+    const label = localizedValue(named?.i18n ?? readDefaultSymptomDefinition(arg.text)?.i18n, locale);
+    if (label !== undefined) return label;
+  }
+  const nominal = registeredNominalLabel(arg.text, locale) ?? coordinatedVerbLabel(arg.text, locale);
+  if (nominal !== undefined) return nominal;
   return argumentTextFallback(arg);
 }
 
@@ -2469,7 +2489,9 @@ function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgu
     return undefined;
   const target = translatedArgument(arg, c.locale);
   if (!target) return undefined;
-  const localized = localizeAdviceRelation(relation, c.locale, "complement") ?? relation;
+  // A tool or material is what the action is done with, not its companion.
+  const localized = arg.role === AdviceArgumentRole.Material && relation === AdviceRelation.With && baseLanguageTag(c.locale) === "th"
+    ? "ด้วย" : localizeAdviceRelation(relation, c.locale, "complement") ?? relation;
   return joinLocalizedTokens(c.locale, [localized, target]);
 }
 
@@ -2491,8 +2513,7 @@ const DEFAULT_ACTION_REALIZER = (
     : objectArg.role === AdviceArgumentRole.Material ? c.material : c.theme;
   const amount = c.amount;
   const profile = localeRealizationProfile(c.locale);
-  const appendLocale = (base: string, value: string | undefined): string =>
-    value ? `${base}${base ? profile.tokenSeparator : ""}${value}` : base;
+  const appendLocale = (base: string, value: string | undefined): string => joinLocalizedTokens(c.locale, [base, value]);
   const appendQuantity = (base: string, value: string | undefined): string =>
     value ? `${base}${base ? profile.quantitySeparator : ""}${value}` : base;
   const appendDuration = (base: string, value: string | undefined): string => {
@@ -2647,9 +2668,13 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
     if (targetArgument === materialArgument) materialArgument = nextMaterialArgument;
   }
   const relationTarget = targetArgument ? translatedArgument(targetArgument, c.locale) : undefined;
+  // "to 10 mL" names the volume to reach, not a place.
+  const complementLead = (relation: AdviceRelation, text: string) =>
+    (relation === AdviceRelation.With ? profile.vehiclePrefix
+      : relation === AdviceRelation.To && /^\d/u.test(text) ? profile.finalVolumePrefix : undefined) ??
+    localizeAdviceRelation(relation, c.locale) ?? relation;
   const relation = relationTarget && c.frame.relation
-    ? localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation
-    : undefined;
+    ? complementLead(c.frame.relation, relationTarget) : undefined;
   const destinations: string[] = [];
   if (relation && relationTarget) destinations.push(
     joinLocalizedTokens(c.locale, [relation, relationTarget]));
@@ -2660,9 +2685,7 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
         relationHasSemanticClass(relation, "temporal") ||
         relationHasGrammarFeature(relation, "conditionalTail")) continue;
     const text = translatedArgument(arg, c.locale);
-    if (text) destinations.push(joinLocalizedTokens(c.locale, [
-      localizeAdviceRelation(relation, c.locale) ?? relation, text
-    ]));
+    if (text) destinations.push(joinLocalizedTokens(c.locale, [complementLead(relation, text), text]));
   }
   const destination = joinLocalizedTokens(c.locale, destinations);
   // Explicitly related arguments were rendered as complements above. Only
@@ -3338,6 +3361,21 @@ function isProhibitedMedicationAdministration(frame: AdviceFrame): boolean {
   return Boolean(definition?.primaryAdministrationHead || definition?.definesDose && definition.administrationMethod);
 }
 
+/** An authored "hold the dose on <days>" already states its own day guard.
+ * The administration sentence then carries only guards no action states. */
+export function unstatedAdministrationGuard(clause: CanonicalSigClause): MedicationCondition | undefined {
+  const guard = clause.clinicalAdjuncts?.condition;
+  if (guard?.kind !== "not" || guard.condition.kind !== "text") return guard;
+  const day = normalizedInstructionSurface(guard.condition.text);
+  const graph = clause.instructionGraph;
+  return graph?.actions.some((action, index) => action.polarity !== AdvicePolarity.Negate && !action.modality &&
+      action.predicate.semanticClass === "withhold-administration" &&
+      !graph.relations?.some(relation => relation.toActionIndex === index || relation.fromActionIndex === index) &&
+      action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
+        normalizedInstructionSurface(arg.text) === day))
+    ? undefined : guard;
+}
+
 /** A selected implicit medication-withholding action can be expressed by the
  * current administration guard. Keep the graph and advice intact; only this
  * exact action and its incoming condition occurrences share realization.
@@ -3919,11 +3957,67 @@ export function opaqueWording(graph: CanonicalInstructionGraph, span: CanonicalS
   return { value: span.text, element, locale: normalizeLocaleTag(getPrimitiveLanguage(element)) ?? opaqueSourceLocale(graph, supplied) };
 }
 
+/** Registered wording of a verb named without its own action frame. */
+function verbLabel(verb: string, locale: string): string | undefined {
+  const definition = resolveMedicationInstructionAction(verb);
+  return (baseLanguageTag(locale) === "en" ? definition?.display.toLowerCase() : localizedValue(definition?.i18n, locale)) ??
+    registeredNominalLabel(verb, locale);
+}
+
+/** "chew it, or break it": the parser can keep the second verb in the first
+ * one's object. Word it only when the object and the verb are both registered. */
+export function coordinatedVerbLabel(text: string, locale: string): string | undefined {
+  const match = /^(?:(.+?)\s*,?\s+)?(or|and)\s+(.+?)(?:\s+it)?$/iu.exec(text.trim()) ??
+    /^()(หรือ|และ)\s*(.+)$/u.exec(text.trim());
+  const thai = match?.[2] === "หรือ" ? "or" : match?.[2] === "และ" ? "and" : undefined;
+  if (!match || !thai && baseLanguageTag(locale) === "en") return undefined;
+  // Thai leaves out the repeated pronoun.
+  const object = match[1] && match[1].toLowerCase() !== "it" ? registeredSubstanceWording(match[1], locale) : "";
+  if (object === undefined) return undefined;
+  const key = thai ?? match[2].toLowerCase();
+  const connector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[key], locale) ?? (thai && key);
+  const verb = connector && verbLabel(match[3], locale);
+  return verb ? joinLocalizedTokens(locale, [object, connector, verb]) : undefined;
+}
+
+const PROHIBITION_LEADS: ReadonlyArray<{ lead: RegExp; en: string; th: string }> = [
+  { lead: /^(?:do\s+not|don['’]t)\s+|^(?:ห้าม|อย่า)\s*/iu, en: "Do not", th: "ห้าม" },
+  { lead: /^must\s+not\s+/iu, en: "Must not", th: "ห้าม" },
+  { lead: /^never\s+/iu, en: "Never", th: "ห้าม" },
+  { lead: /^should\s+not\s+|^ไม่ควร\s*/iu, en: "Should not", th: "ไม่ควร" }
+];
+const PROHIBITION_COORDINATOR = /\s*,\s*(?:n?or\s+|and\s+|หรือ|และ)?|\s+(?:n?or|and)\s+|\s*(?:หรือ|และ)\s*/iu;
+
+/** An unparsed list of prohibited verbs ("do not break or chew") is complete
+ * only when every verb has registered wording. It remains unparsed in the graph. */
+function translatedProhibitionList(text: string, locale: string): string | undefined {
+  const source = text.trim().replace(/[.!?]+$/u, "");
+  const thai = baseLanguageTag(locale) === "th";
+  if (!thai && baseLanguageTag(locale) !== "en") return undefined;
+  for (const words of PROHIBITION_LEADS) {
+    const lead = words.lead.exec(source)?.[0];
+    if (!lead) continue;
+    const verbs: string[] = [];
+    for (const verb of source.slice(lead.length).split(PROHIBITION_COORDINATOR)) {
+      const wording = verbLabel(verb, locale);
+      if (!wording) return undefined;
+      verbs.push(wording);
+    }
+    const last = verbs.pop();
+    const listed = verbs.length ? verbs.join(", ") + (thai ? "หรือ" : " or ") + last : last;
+    return thai ? words.th + listed : words.en + " " + listed;
+  }
+  return undefined;
+}
+
 /** Wording for a source fragment in its span's language. Only the intact span owns its translations. */
 function opaqueWordingTranslation(span: CanonicalSourceSpan, fragment: CanonicalSourceSpan, locale: string,
   graph: CanonicalInstructionGraph): string | undefined {
   const wording = opaqueWording(graph, span);
-  return primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim() || undefined;
+  const supplied = primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim();
+  if (supplied) return supplied;
+  if (baseLanguageTag(wording.locale ?? inferMedicationLocale(fragment.text, "en")) === baseLanguageTag(locale)) return undefined;
+  return registeredNominalLabel(fragment.text, locale) ?? translatedProhibitionList(fragment.text, locale);
 }
 
 /** Whether a label in this locale shows every unparsed span exactly as authored. */
@@ -4083,6 +4177,67 @@ export function selectedCompoundConditionWording(relation: CanonicalInstructionR
   return body && (node === body || extendsInstructionWording(node, body)) ? node : undefined;
 }
 
+/** The edge's own predicate, apart from a separately owned closing Time. */
+function conditionEdgePredicate(relation: CanonicalInstructionRelation): string | undefined {
+  const text = relation.text ?? "", timing = relation.conditionTiming, span = relation.span;
+  if (!timing) return conditionRelationBody(text, relation.kind);
+  const label = timing.text?.trim();
+  const start = timing.span && span && timing.span.end === span.end && span.end - span.start === text.length
+    ? timing.span.start - span.start
+    : label && text.toLowerCase().endsWith(label.toLowerCase()) && !timing.quantity ? text.length - label.length : undefined;
+  if (start === undefined) {
+    // An edge that never states its separate Time is the complete predicate.
+    const body = conditionRelationBody(text, relation.kind);
+    return body && label && !text.toLowerCase().includes(label.toLowerCase()) && !closingEventTime(body, "en") ? body : undefined;
+  }
+  let prefix = text.slice(0, start).trim();
+  // The Time can begin at its anchor, after the word that governs it.
+  if (timing.relation) for (const surface of getAdviceRelationSurfaceForms(timing.relation)) {
+    const lead = surface.trim();
+    if (!lead || !prefix.toLowerCase().endsWith(lead.toLowerCase())) continue;
+    prefix = prefix.slice(0, -lead.length).trim();
+    break;
+  }
+  return conditionRelationBody(prefix, relation.kind);
+}
+
+function everyFindingHasWording(condition: CanonicalInstructionCondition, locale: string): boolean {
+  if ("operator" in condition) return condition.operands.every(operand => everyFindingHasWording(operand, locale));
+  return conditionHasRequestedWording(condition, locale);
+}
+
+/** Target wording of each finding the condition has already selected. */
+function selectedFindingWordings(condition: CanonicalInstructionCondition | undefined, sourceLocale: string, locale: string): SelectedFindingWording[] {
+  if (!condition) return [];
+  if ("operator" in condition) {
+    const findings: SelectedFindingWording[] = [];
+    for (const operand of condition.operands) findings.push(...selectedFindingWordings(operand, sourceLocale, locale));
+    return findings;
+  }
+  return [{ text: conditionPredicateBody(condition, condition.text, sourceLocale), label: localizedValue(condition.i18n, locale) ?? conditionDisplayTranslation(condition, locale) }];
+}
+
+/** A composed translation of the complete authored predicate, qualifier
+ * included, when the selected findings alone would drop or retain wording. */
+export function translatedConditionEdge(
+  relation: CanonicalInstructionRelation, sourceLocale: string, targetLocale: string
+): string | undefined {
+  const condition = relation.condition;
+  if (condition && (instructionConditionHasMeasurement(condition) ||
+      !instructionConditionRetainsAuthoredQualifier(relation, sourceLocale) &&
+      everyFindingHasWording(condition, targetLocale))) return undefined;
+  // A longer parent wording carries a qualifier that the edge text lacks.
+  const predicate = selectedCompoundConditionWording(relation) ?? conditionEdgePredicate(relation);
+  // An aspect selected beyond the authored words has to come from the typed findings.
+  if (!predicate || condition && instructionConditionHasAspect(condition) &&
+      !conditionGuardCoverage(condition, predicate, sourceLocale, false, true).aspects) return undefined;
+  const body = translateFindingPredicate(predicate, sourceLocale, targetLocale, selectedFindingWordings(condition, sourceLocale, targetLocale));
+  if (!body) return undefined;
+  const timing = relation.conditionTiming && realizeConditionTiming(relation.conditionTiming, targetLocale);
+  return getInstructionActionLocaleAdapter(targetLocale).joinConditionLead(
+    localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, joinLocalizedTokens(targetLocale, [body, timing]));
+}
+
 function localizeConditionRelationText(
   relation: CanonicalInstructionRelation,
   sourceLocale: string,
@@ -4135,6 +4290,10 @@ function localizeConditionRelationText(
   // Wording already present keeps its place; only the unstated bounds follow.
   const separate = timing && !sourceOwnsTiming
     ? inWording ? { ...timing, text: "", i18n: undefined } : timing : undefined;
+  if (!compound && selectedInlineBody === undefined && sourceLanguage !== targetLanguage && text) {
+    const composed = translatedConditionEdge(relation, sourceLocale, targetLocale);
+    if (composed) return composed;
+  }
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
@@ -4196,7 +4355,7 @@ function localizeConditionRelationText(
         // A leading guard shares its sentence with the following action.
         // A trailing guard can end the complete authored instruction.
         if (measured) return joinLocalizedTokens(targetLocale, [
-          preposed || /[.!?]$/u.test(retained) ? retained : retained + ".", "(" + measured + ")"
+          retained.replace(/[.!?]$/u, ""), "(" + measured + ")"
         ]);
       }
     }
@@ -4269,6 +4428,8 @@ export interface InstructionGraphPrimaryCondition {
   position: "pre" | "post";
   start: number;
   imperative: boolean;
+  /** The same guard before its bare English finding was given a verb. */
+  nominal?: string;
   /** Present only when this condition retains untranslated source wording. */
   sourceLocale?: string;
 }
@@ -4445,6 +4606,17 @@ function inlineInstructionConditionGroups(
   return groups.length ? groups : undefined;
 }
 
+/** The authored connector and every named finding can still be worded in the
+ * requested language; that selects no Boolean operator for the graph. */
+function translatedInlineGroup(
+  group: InlineInstructionConditionGroup, sourceLocale: string, targetLocale: string
+): string | undefined {
+  if (!group.authoredBody) return undefined;
+  const findings: SelectedFindingWording[] = [];
+  for (const argument of group.arguments) findings.push(...selectedFindingWordings(argument, sourceLocale, targetLocale));
+  return translateFindingPredicate(group.authoredBody, sourceLocale, targetLocale, findings);
+}
+
 /** An authored connector without a selected Boolean tree keeps source wording. */
 export function instructionFrameRetainsAuthoredCondition(
   frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
@@ -4455,7 +4627,8 @@ export function instructionFrameRetainsAuthoredCondition(
   return Boolean(unresolved && (!targetLocale ||
       realizeAction(frame, targetLocale, sourceLanguage) === unresolved)) ||
     (inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText, sourceLocale)
-      ?.some(group => group.authoredBody !== undefined) ?? false);
+      ?.some(group => group.authoredBody !== undefined &&
+        !(targetLocale && translatedInlineGroup(group, sourceLanguage, targetLocale))) ?? false);
 }
 
 /** A negated action's inline condition uses the same condition realizer as edges.
@@ -4467,10 +4640,16 @@ function inlineInstructionConditions(
   const groups = inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText, sourceLocale);
   if (!groups) return undefined;
   const conditions: InstructionGraphPrimaryCondition[] = [];
-  for (const { kind, arguments: group, authoredBody } of groups) {
+  for (const inlineGroup of groups) {
+    const { kind, arguments: group } = inlineGroup;
+    const translatedGroup = translatedInlineGroup(inlineGroup, sourceLocale, targetLocale);
+    const authoredBody = translatedGroup ? undefined : inlineGroup.authoredBody;
     let wordingLocale = sourceLocale;
     let body = authoredBody;
-    if (authoredBody) wordingLocale = targetLocale;
+    if (translatedGroup) {
+      body = translatedGroup;
+      wordingLocale = targetLocale;
+    } else if (authoredBody) wordingLocale = targetLocale;
     else {
       // Use a supplied translation or a coded finding even when the
       // argument has no free text. Never manufacture a label for an
@@ -4574,15 +4753,18 @@ function coveredConditionSupplement(
   if (codedRow !== undefined) {
     // A translated action can keep the source span while broadening its
     // trigger. Compare the actual guard, never a word anywhere in the action.
-    const guard = instructionGraphCondition(relation, target, sourceLocale, targetLocale)?.text;
+    const condition = instructionGraphCondition(relation, target, sourceLocale, targetLocale), guard = condition?.text;
     if (!guard) return null;
-    const row = codedRow.trim().toLowerCase(), expected = guard.trim().toLowerCase();
+    const row = codedRow.trim().toLowerCase();
     const first = row.slice(0, medicationGuardClauseBoundary(row)).trim();
     const separator = localeRealizationProfile(targetLocale).tokenSeparator;
-    if (first === expected ||
-        !separator && row.startsWith(expected) && /\s/u.test(row[expected.length] ?? "") ||
-        directGuardTail(row, expected, separator)?.text === expected)
-      return undefined;
+    for (const wording of [guard, condition.nominal]) {
+      const expected = wording?.trim().toLowerCase();
+      if (expected && (first === expected ||
+          !separator && row.startsWith(expected) && /\s/u.test(row[expected.length] ?? "") ||
+          directGuardTail(row, expected, separator)?.text === expected))
+        return undefined;
+    }
     if (!timing && selected && "operator" in selected) {
       // A translated row may join its operands without spaces. Check the
       // relation and the individual findings on the emitted clause.
@@ -4802,8 +4984,18 @@ function instructionGraphCondition(
   const wordingSource = sourceLocale === "th" && targetLocale === "th" && relation.condition &&
     target.polarity !== AdvicePolarity.Negate && allFindingsHaveWording(relation.condition, targetLocale) &&
     inferMedicationLocale(relation.text ?? "", "en") === "en" ? "en" : sourceLocale;
-  const localized = localizeConditionRelationText(relation, wordingSource, targetLocale,
+  let localized = localizeConditionRelationText(relation, wordingSource, targetLocale,
     selectedInlineBody, selectedInlineBodyCoversTiming, preposed);
+  let nominal: string | undefined;
+  if (typeof localized === "string" && baseLanguageTag(targetLocale) === "en" && relation.condition &&
+      !("operator" in relation.condition) && !relation.condition.measurement && !relation.condition.aspect) {
+    const body = conditionRelationBody(localized, relation.kind);
+    const clause = body && occurringFinding(body);
+    if (clause && localized.endsWith(body)) {
+      nominal = localized;
+      localized = localized.slice(0, -body.length) + clause;
+    }
+  }
   const text = typeof localized === "string" ? localized : localized?.authored;
   if (!text) return undefined;
   const result: InstructionGraphPrimaryCondition = {
@@ -4811,6 +5003,7 @@ function instructionGraphCondition(
     start: relation.span?.start ?? target.span.end,
     imperative: !target.modality && target.polarity !== AdvicePolarity.Negate
   };
+  if (nominal) result.nominal = nominal;
   if (typeof localized !== "string") result.sourceLocale = sourceLocale;
   return result;
 }
@@ -6114,9 +6307,11 @@ function realizeInstructionGraphInternal(
       if (!inRequestedPosition(opaque.start, opaque.end)) continue;
       for (const fragment of opaqueFragments(graph, opaque, directRanges ?? [])) {
         const translation = opaqueWordingTranslation(opaque, fragment, locale, graph);
-        const text = translation ?? fragment.text.trim();
+        const connector = translation === undefined
+          ? localizedValue(ACTION_DISCOURSE_CONNECTOR_I18N[normalizedInstructionSurface(fragment.text)], locale) : undefined;
+        const text = translation ?? connector ?? fragment.text.trim();
         if (!text) continue;
-        if (translation === undefined) options?.sourceOpaque?.push(fragment);
+        if (translation === undefined && connector === undefined) options?.sourceOpaque?.push(fragment);
         coveredRanges?.push(fragment);
         nodes.push({ start: fragment.start, end: fragment.end, text, understood: false });
       }
@@ -6294,9 +6489,9 @@ function composeInstructionNodes(
         ? selectedCoordinationBetween(graph, left.span.end, right.span.start) ??
           coordinationConnectorKind(graph.sourceText.slice(left.span.end, right.span.start)) : undefined;
       const coordinated = connector === "disjunction" ||
-        // Positive cautions can share a lead. Separate prohibitions
-        // retain their own condition on each negative action.
-        connector === "conjunction" && left.force === AdviceForce.Caution && right.force === AdviceForce.Caution &&
+        // Positive actions joined by "and" share one lead. Separate
+        // prohibitions retain their own condition on each negative action.
+        connector === "conjunction" &&
           left.polarity !== AdvicePolarity.Negate && right.polarity !== AdvicePolarity.Negate;
       if ((!edge || edge.kind === AdviceRelation.Then) &&
           sameInstructionConditionScope(previous.emittedGuard, node.conditionRelation, coordinated)) {
@@ -6316,7 +6511,7 @@ function composeInstructionNodes(
         (previous.understood ? node.conditionTargetActionIndex === previous.actionIndex
           : previous.postposedCondition && node.conditionTargetActionIndex === previous.conditionTargetActionIndex);
       const discourseConnector = !previous.understood && node.understood &&
-        ACTION_DISCOURSE_CONNECTORS.has(normalizedInstructionSurface(previous.text)) &&
+        ACTION_DISCOURSE_CONNECTORS.has(normalizedInstructionSurface(graph.sourceText.slice(previous.start, previous.end))) &&
         !graph.sourceText.slice(previous.end, node.start).trim();
       if (conditional) {
         node.emittedGuard = previous.conditionRelation;
@@ -6328,7 +6523,7 @@ function composeInstructionNodes(
       } else if (postposedConditional) {
         output += localeAdapter.postposedCondition(node.text, previous.text);
         node.postposedCondition = true;
-      } else if (discourseConnector) output += " " + localeAdapter.continuationText(node.text, true);
+      } else if (discourseConnector) output += (baseLanguageTag(locale) === "th" ? "" : " ") + localeAdapter.continuationText(node.text, true);
       else {
         // A preposed condition is emitted with its target action; an explicit
         // sequence edge still joins the preceding action to that target.

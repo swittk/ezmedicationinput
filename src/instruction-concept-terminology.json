@@ -111,11 +111,11 @@
     },
     {
       "code": "medication-dose",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "medication-dose", "display": "medication dose", "i18n": {"th": "ขนาดยาที่ให้"}},
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "medication-dose", "display": "medication dose", "i18n": {"th": "ขนาดยา"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C25488", "display": "Dose"}],
       "role": "object",
       "display": "medication dose",
-      "i18n": { "th": "ขนาดยาที่ให้" },
+      "i18n": { "th": "ขนาดยา" },
       "aliases": [
         "dose", "doses", "dosage", "drug dose", "medication dose",
         "ขนาดยา", "ยามื้อนี้"

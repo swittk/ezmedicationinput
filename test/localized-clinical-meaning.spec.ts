@@ -3302,7 +3302,8 @@ describe("selected procedural ownership before fallback", () => {
       for (const locale of ["en", "th"] as const) {
         const text = normalized(input, locale).toLowerCase();
         for (const action of fixture[locale]) expect(text.split(action)).toHaveLength(2);
-        if (locale === "en") expect(text.split("if " + fixture.condition)).toHaveLength(3);
+        // One fronted condition governs both actions in "wash hands and cover the wound".
+        if (locale === "en") expect(text.split("if " + fixture.condition)).toHaveLength(fixture.condition === "irritated" ? 2 : 3);
         else {
           expect(text).not.toContain("and do not");
           expect(text).not.toContain("hands and cover");

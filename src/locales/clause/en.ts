@@ -5,7 +5,7 @@ import { ROUTE_TEXT, splitBodySiteLaterality } from "../../maps";
 import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "../../symptom-terminology";
 import { inferMedicationLocale } from "../../locale-detection";
 import { getBodySiteText } from "../../body-site-lookup";
-import { normalizeUnit } from "../../unit-lexicon";
+import { normalizeUnit, registeredUnitSymbol } from "../../unit-lexicon";
 import { parseSnomedFindingSitePostcoordinationCode } from "../../snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../../snomed";
 import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
@@ -23,7 +23,7 @@ import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selecte
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { localizedInstructionConceptText } from "../../instruction-concept-terminology";
-import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, opaqueSpansKeepSourceWording, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
+import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, opaqueSpansKeepSourceWording, unstatedAdministrationGuard, unstatedRouteDisplay, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
@@ -470,10 +470,16 @@ function describeStandaloneOccurrenceCount(schedule: CanonicalScheduleExpr | und
   }
 }
 
+function withEnglishUnit(dose: CanonicalDoseExpr): CanonicalDoseExpr {
+  const unit = registeredUnitSymbol(dose.unit);
+  return unit ? { ...dose, unit } : dose;
+}
+
 function formatDoseShort(dose: CanonicalDoseExpr | undefined): string | undefined {
   if (!dose) {
     return undefined;
   }
+  dose = withEnglishUnit(dose);
   if (dose.range) {
     if (dose.range.low !== undefined && dose.range.high !== undefined) {
       const base = `${stripTrailingZero(dose.range.low)}-${stripTrailingZero(dose.range.high)}`;
@@ -511,6 +517,7 @@ function formatDoseLong(dose: CanonicalDoseExpr | undefined): string | undefined
   if (!dose) {
     return undefined;
   }
+  dose = withEnglishUnit(dose);
   if (dose.range) {
     if (dose.range.low !== undefined && dose.range.high !== undefined) {
       if (dose.unit) {
@@ -1385,13 +1392,13 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n ||
       clause.instructionGraph?.opaqueSpans?.length
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : locale;
-  const condition = clause.clinicalAdjuncts?.condition;
+  const condition = unstatedAdministrationGuard(clause);
   const conditionLocale = condition
     ? resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n) : adviceLocale;
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
   const schedule = scheduleOf(clause);
-  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, true, clause.route?.codingDisplay);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, true, unstatedRouteDisplay(clause));
   const grammar = resolveRouteGrammar(clause, routeDisplay?.code);
   const baseVerb = resolveMethodVerb(clause, grammar, resolvedMethod,
     clause.method ? resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n) : locale);
