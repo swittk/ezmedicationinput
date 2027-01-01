@@ -5480,7 +5480,9 @@ function scheduleTreatmentRelativeCourse(
           localOptions.priorDoseTimes = rollingPriorTimes(rollingUsage, key, options.priorDoseTimes);
         if (member.countEligibilityStart) localOptions.countEligibilityStart = member.countEligibilityStart;
         if (collect && original.conditionAllocationUnresolved && measuredPositionDose(original.conditionTarget)) {
-          localOptions.hold = quota.hold = selectiveHold(execution, localOptions, timeZone,
+          // A delayed visit's nominal date is not the date that an exclusion names.
+          const unguarded = { ...execution, excludedDates: undefined, excludedWeekdays: undefined };
+          localOptions.hold = quota.hold = selectiveHold(unguarded, localOptions, timeZone,
             dateEligibility(getDosageExcludedDates(original), new Set(getDosageExcludedWeekdays(original)), timeZone));
         }
         if ((deferred || shared) && collect) {

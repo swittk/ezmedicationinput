@@ -75,6 +75,23 @@ describe("selecting an existing administration without splitting its dose", () =
       expect(supply(dosage, "08:30", undefined, 12)).toBe(1);
   });
 
+  it("finds a delayed neighbor whose undelayed date is excluded", () => {
+    const recurrence = { frequency: 1, period: 4, periodUnit: Period.Hour, sharedCount: { groupId: "G", count: 2 } };
+    for (const excluded of [{ excludedWeekdays: [Day.Sunday] }, { excludedDates: ["2027-01-03"] }]) {
+      const course = views(recurrence, { when: [Event.Night], condition: pulse })[0];
+      Object.assign(course.stages[0].administrations[0], { delayMinutes: 240 }, excluded);
+      const { fhir, fhirNext } = projectCanonicalCourse(course);
+      for (const dosage of [course, ...[fhir, fhirNext].map(wire => importCanonicalCourse(JSON.parse(JSON.stringify(wire))))]) {
+        // Monday 00:00 and 04:00 are both eligible night visits.
+        const query = { ...week, orderedAt: "2027-01-03T00:00:00Z", from: "2027-01-04T04:00:00Z", priorCount: 0,
+          limit: 1, durationValue: 1, durationUnit: Period.Hour, evaluateCondition: () => false };
+        const unresolved = expect.objectContaining({ code: "condition-allocation-unresolved" });
+        expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(unresolved);
+        expect(() => nextDueDoses(dosage, query)).toThrowError(unresolved);
+      }
+    }
+  });
+
   it("stops weekly evaluation once the requested visit is admitted", () => {
     const recurrence = { frequency: 1, period: 1, periodUnit: Period.Week,
       dayOfWeek: [Day.Monday, Day.Thursday], clocks: ["08:00:00"] };
@@ -176,7 +193,8 @@ describe("selecting an existing administration without splitting its dose", () =
     for (const [frequency, left] of [[1, 0], [2, 7]])
       for (const dosage of views({ frequency, period: 1, periodUnit: Period.Day }, morning)) {
         const held = { ...query, evaluateCondition: () => false };
-        expect(nextDueDoses(dosage, held).filter(t => t < "2027-01-11")).toHaveLength(left);
+        expect(nextDueDoses(dosage, held).filter(t => t < "2027-01-11").map(t => t.slice(8, 16)))
+          .toEqual(Array.from({ length: left }, (_, day) => `${String(day + 4).padStart(2, "0")}T20:00`));
         expect(calculateTotalUnits({ dosage, ...held }).totalUnits).toBe(left);
         expect(calculateTotalUnits({ dosage, ...query, evaluateCondition: () => true }).totalUnits).toBe(7 * frequency);
         expect(() => calculateTotalUnits({ dosage, ...query, evaluateCondition: () => undefined }))

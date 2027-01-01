@@ -584,7 +584,7 @@ describe("next-day selected event option counts", () => {
         const english = locale === "en";
         // Projected rows may append the unverified source. It cannot
         // supply a missing administration in the live preview.
-        const text = (english ? preview.split("; original directions:")[0] : preview)
+        const text = (english ? preview.split(/[;.] original directions:/iu)[0] : preview)
           .replace(english ? /^Current: /u : /^ปัจจุบัน: /u, "");
         expect(text).toMatch(english ? /^On the next day \(day 2 only\):/u : /^ในวันถัดไป \(เฉพาะวันที่ 2\):/u);
         const [bedtime, choices] = text.split(english ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ");
