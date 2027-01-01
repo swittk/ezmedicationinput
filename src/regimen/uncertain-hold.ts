@@ -333,10 +333,11 @@ export function uncertainHoldOutcomes(course: CanonicalCourse): AppliedHolds[] |
   const holds: UncertainHold[] = [];
   for (const stage of course.stages) holds.push(...stageHolds(stage));
   // Another action can replace the hold, so every dose may still be needed.
-  if (!holds.length || holds.some(hold => hold.optional)) return undefined;
-  const outcomes: AppliedHolds[] = [], most = Math.max(...holds.map(hold => hold.options.length));
-  for (let option = 0; option < most; option++) {
-    const applied = applyHolds(course, hold => [hold.options[Math.min(option, hold.options.length - 1)]]);
+  // Separate holds are chosen separately; supply then covers the whole order.
+  if (holds.length !== 1 || holds[0].optional) return undefined;
+  const outcomes: AppliedHolds[] = [];
+  for (let option = 0; option < holds[0].options.length; option++) {
+    const applied = applyHolds(course, hold => [hold.options[option]]);
     if (!applied) return undefined;
     outcomes.push(applied);
   }
