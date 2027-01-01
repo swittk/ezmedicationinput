@@ -1992,6 +1992,13 @@
   "asNeededLeadPhrases": [
     "as needed",
     "when needed",
+    "if needed",
+    "if required",
+    "if necessary",
+    "when required",
+    "when necessary",
+    "as required",
+    "as necessary",
     "use when",
     "use if"
   ],

@@ -10030,3 +10030,22 @@ describe("repeat limit window", () => {
     expect(result.fhir[0].additionalInstruction?.[0]?.text).toContain("in 24 hours");
   });
 });
+
+describe("bare need phrases", () => {
+  it.each([
+    "1 tab if needed",
+    "1 tab if required",
+    "1 tab if necessary",
+    "1 tab when required",
+    "1 tab as required"
+  ])("reads %s as as-needed without inventing a reason", (sig) => {
+    const result = parsePublicSig(sig);
+    expect(result.longText).toBe("Use 1 tablet as needed.");
+    expect(result.fhir[0].asNeeded).toBe(true);
+    expect(result.fhir[0].asNeededFor).toBeUndefined();
+  });
+
+  it("keeps the reason that follows the need phrase", () => {
+    expect(parsePublicSig("1 tab if needed for pain").longText).toBe("Use 1 tablet as needed for pain.");
+  });
+});
