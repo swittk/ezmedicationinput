@@ -872,6 +872,11 @@ export const INSTRUCTION_DURATION_APPROXIMATION_LEADS = setOf(
 export const INSTRUCTION_QUANTITY_UNIT_LABELS = instructionQuantityUnitLabelMap(
   source.instructionQuantityUnitLabels as Record<string, InstructionQuantityUnitLabel>
 );
+/** "Use caution when driving": a warning to the patient, never a use of the medicine. */
+export const CAUTION_LEADS: readonly (readonly string[])[] = source.cautionLeads;
+/** "Store in the refrigerator" says where the medicine is kept, not where it is used. */
+export const STORAGE_LEADS: readonly (readonly string[])[] = source.storageLeads;
+export const CAUTION_WORDING: Readonly<Record<string, string>> = source.cautionWording;
 /** Words that open a remark about the dosing itself: "Preferably at bedtime". */
 export const TIMING_COMMENT_HEADS = setOf(source.timingCommentHeads);
 export const FREE_TEXT_DIRECTIVE_STARTS = new Set([

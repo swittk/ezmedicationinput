@@ -87,6 +87,8 @@
     { "en": ["a glass of water", "one glass of water", "1 glass of water"], "th": ["น้ำ 1 แก้ว"] },
     { "en": ["a full glass of water", "full glass of water"], "th": ["น้ำเต็มแก้ว"] },
     { "en": ["soap and water"], "th": ["สบู่และน้ำ"] },
+    { "en": ["insulin"], "th": ["อินซูลิน"] },
+    { "en": ["caution"], "th": ["ความระมัดระวัง"] },
     { "en": ["orange juice"], "th": ["น้ำส้ม"] },
     { "en": ["apple juice"], "th": ["น้ำแอปเปิล"] },
     { "en": ["juice", "fruit juice"], "th": ["น้ำผลไม้"] },

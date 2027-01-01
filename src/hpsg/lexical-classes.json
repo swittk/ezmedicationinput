@@ -2160,6 +2160,12 @@
     "should",
     "must"
   ],
+  "storageLeads": [["store"], ["keep", "refrigerated"], ["เก็บ"]],
+  "cautionWording": { "en": "Use caution", "th": "ใช้ความระมัดระวัง" },
+  "cautionLeads": [
+    ["use", "caution"], ["exercise", "caution"], ["take", "caution"], ["use", "care"], ["take", "care"],
+    ["be", "careful"], ["be", "cautious"], ["caution"], ["ระวัง"], ["ระมัดระวัง"], ["ใช้ความระมัดระวัง"]
+  ],
   "timingCommentHeads": [
     "preferably", "ideally", "usually", "normally", "generally", "best", "better", "always", "only", "also", "mostly", "regularly",
     "start", "starting", "begin", "beginning", "count", "counting", "นับ", "else", "then", "and", "or", "total", "course", "duration", "dose", "dosage", "frequency", "timing", "time", "schedule",
@@ -2772,6 +2778,42 @@
         "th": {
           "one": "พัฟ",
           "other": "พัฟ"
+        }
+      }
+    },
+    "mg": {
+      "locales": {
+        "en": {
+          "one": "mg",
+          "other": "mg"
+        },
+        "th": {
+          "one": "มิลลิกรัม",
+          "other": "มิลลิกรัม"
+        }
+      }
+    },
+    "mcg": {
+      "locales": {
+        "en": {
+          "one": "mcg",
+          "other": "mcg"
+        },
+        "th": {
+          "one": "ไมโครกรัม",
+          "other": "ไมโครกรัม"
+        }
+      }
+    },
+    "U": {
+      "locales": {
+        "en": {
+          "one": "U",
+          "other": "U"
+        },
+        "th": {
+          "one": "ยูนิต",
+          "other": "ยูนิต"
         }
       }
     },

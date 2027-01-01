@@ -120,6 +120,9 @@ function translateOnePredicate(body: string, sourceLocale: string, targetLocale:
   const predicate = worsening ?? course?.body ?? persistence.body;
   let finding = findingForms(predicate, sourceLocale, targetLocale, selected), circumstance: string | undefined;
   if (!finding) {
+    // "When driving" names only what the patient is doing.
+    const activity = localizedValue(CIRCUMSTANCES.get(normalizeSymptomKey(body)), targetLocale);
+    if (activity) return activity;
     const qualified = source.parseConditionCircumstance?.(predicate);
     circumstance = qualified && localizedValue(CIRCUMSTANCES.get(normalizeSymptomKey(qualified.circumstance)), targetLocale);
     finding = circumstance ? findingForms(qualified!.body, sourceLocale, targetLocale, selected) : undefined;

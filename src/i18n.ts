@@ -70,7 +70,7 @@ import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
-  EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, compactIntervalParts, mapIntervalUnit, resolveEventTimingExpression,
+  EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, compactIntervalParts, mapIntervalUnit, mapPeriodUnitLabel, resolveEventTimingExpression,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS, THAI_ORAL_ROUTE_PHRASE,
 } from "./hpsg/lexical-classes";
 import { realizeCodedCondition,
@@ -1518,7 +1518,7 @@ const thaiDailyCadence = nativeCadenceAdjunct("ทุกวัน", TH_FREQUENCY
 function completeInterval(text: string): CanonicalScheduleExpr | undefined {
   const parts = lexInput(text).map(token => token.canonical ?? token.lower);
   const adverb = parts.length === 1 ? FREQUENCY_ADVERB_UNITS_DATA.get(parts[0]) : undefined;
-  if (adverb) return { period: 1, periodUnit: mapIntervalUnit(adverb) };
+  if (adverb) return { period: 1, periodUnit: mapPeriodUnitLabel(adverb) };
   const compact = parts.length === 1 ? compactIntervalParts(parts[0]) : undefined;
   if (!compact && (!EVERY_INTERVAL_TOKENS_DATA.has(parts[0]) || parts.length !== 3 && parts.length !== 2)) return undefined;
   const unit = mapIntervalUnit(compact?.unitSurface ?? parts[parts.length - 1]);
@@ -2459,7 +2459,7 @@ function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], locale: 
       if (!text && ordinaryLead !== undefined && reason.triggerPhase === "onset")
         return `${ordinaryLead}จำเป็น (โปรดทบทวนเหตุผลเมื่อเริ่มอาการ)`;
       return text && ordinaryLead !== undefined
-        ? `${reason.triggerPhase === "onset" ? "เมื่อเริ่ม" : ordinaryLead}${text}` : text;
+        ? thaiText`${reason.triggerPhase === "onset" ? "เมื่อเริ่ม" : ordinaryLead}${text}` : text;
     })
     .filter((reason): reason is string => Boolean(reason));
   return phrases.length ? phrases.join("หรือ") : undefined;
@@ -2488,7 +2488,7 @@ function formatAsNeededThai(
   // administration material, make the PRN clause explicit ("... ใช้เมื่อปวด").
   // If the administration verb itself is immediately followed by the condition,
   // omit the redundant ใช้ ("ทาเมื่อคัน", "ใช้เมื่อปวด").
-  return reason ? `${lead}${reason}` : `${lead}จำเป็น`;
+  return reason ? thaiText`${lead}${reason}` : `${lead}จำเป็น`;
 }
 
 /** Whole-minute clocks keep their compact form; supplied nonzero seconds

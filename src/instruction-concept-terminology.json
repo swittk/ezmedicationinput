@@ -372,6 +372,14 @@
       "aliases": ["each use", "every use", "การใช้แต่ละครั้ง"]
     },
     {
+      "code": "dressing",
+      "role": "material",
+      "coding": { "system": "http://snomed.info/sct", "code": "333453004", "display": "Medical dressing (physical object)" },
+      "display": "dressing",
+      "i18n": { "th": "ผ้าปิดแผล" },
+      "aliases": ["dressing", "dressings", "wound dressing", "ผ้าปิดแผล"]
+    },
+    {
       "code": "syringe",
       "role": "object",
       "coding": { "system": "http://snomed.info/sct", "code": "61968008", "display": "Syringe" },

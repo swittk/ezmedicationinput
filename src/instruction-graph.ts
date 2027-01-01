@@ -291,10 +291,16 @@ function codedAdviceOwningManner(
   return undefined;
 }
 
+/** "Use caution" warns; it is never the next step after a dose. */
+function statesCaution(frame: AdviceFrame): boolean {
+  return frame.force === AdviceForce.Caution || frame.args[0]?.role === AdviceArgumentRole.Object &&
+    frame.args[0].text.trim().toLowerCase() === "caution";
+}
+
 // Constructor form preserves the Unicode pattern within the ES2015 syntax target.
 const MEDICINE_NAME = new RegExp("^\\p{L}[\\p{L}\\p{M}\\d-]*(?:\\s+[\\p{L}\\p{M}\\d-]+){0,3}$", "u");
 const NOT_NAMED = new Set(["it", "them", "this", "that", "one", "or", "each", "every", "once", "twice", "times", "if", "when", "then", "not", "no",
-  "only", "before", "after", "with", "without", "until", "for", "at", "in", "on", "early", "late", "alone", "whole", "regularly"]);
+  "only", "before", "after", "with", "without", "until", "for", "at", "in", "on", "early", "late", "alone", "whole", "regularly", "caution", "care"]);
 
 /** "Take metformin daily", "1 tablet of metformin": the unread words are what is
  * given. They stay the dose verb's object, as written, instead of trailing as a
@@ -309,9 +315,12 @@ function keepUnreadObject(frame: AdviceFrame, clause: CanonicalSigClause, option
   if (Boolean(clause.dose) !== Boolean(amount) || rest.some(arg => arg !== amount &&
       arg.role !== AdviceArgumentRole.Time && arg.role !== AdviceArgumentRole.Duration)) return false;
   // After an amount only "of" marks a name; a bare word there stays separate advice.
-  const lead = !amount ? 0 : object.text.toLowerCase().indexOf(amount.text.toLowerCase() + " of ") === 0 ? amount.text.length : -1;
-  const text = lead < 0 ? "" : object.text.slice(lead).replace(/^\s*(?:of\s+)?(?:(?:your|the)\s+)?/iu, "");
-  if (!MEDICINE_NAME.test(text) || text.split(/\s+/u).some(word => NOT_NAMED.has(word.toLowerCase()))) return false;
+  // "Take metformin 500 mg" puts the name first instead.
+  const tail = amount && object.text.length > amount.text.length &&
+    object.text.slice(-amount.text.length - 1).toLowerCase() === " " + amount.text.toLowerCase();
+  const lead = !amount || tail ? 0 : object.text.toLowerCase().indexOf(amount.text.toLowerCase() + " of ") === 0 ? amount.text.length : -1;
+  const text = lead < 0 ? "" : object.text.slice(lead, tail ? -amount!.text.length : undefined).trim().replace(/^\s*(?:of\s+)?(?:(?:your|the)\s+)?/iu, "");
+  if (!MEDICINE_NAME.test(text) || /^(?:ขนาด|ตาม)/u.test(text) || text.split(/\s+/u).some(word => NOT_NAMED.has(word.toLowerCase()))) return false;
   const at = text ? frame.sourceText.toLowerCase().indexOf(text.toLowerCase()) : -1;
   if (at <= 0) return false;
   const start = frame.span.start + at;
@@ -668,19 +677,22 @@ function buildInstructionRelations(
       if (
         !explicitRelation &&
         (current.predicate.semanticClass === "prepare" && definitionCanRepresentPrimaryAdministration(frameActionDefinition(previous)) ||
-          current.force === AdviceForce.Warning || current.force === AdviceForce.Caution ||
-          previous.force === AdviceForce.Warning || previous.force === AdviceForce.Caution)
+          current.force === AdviceForce.Warning || statesCaution(current) ||
+          previous.force === AdviceForce.Warning || statesCaution(previous))
       ) continue;
       const directEventLink = explicitRelation && relationHasSemanticClass(explicitRelation, "temporal") &&
         resolveActionRelationSurface(trimmed.replace(/^[,;:.()\-\s]+|[,;:.()\-\s]+$/gu, "")) === explicitRelation;
       if (explicitRelation && relationHasGrammarFeature(explicitRelation, "conditionScope") &&
           !directEventLink) {
         const conditionTargetsCurrent = /^[,;:.()\-]/.test(trimmed);
+        // The unread words of this gap state the same condition once, without its comma.
+        const unread = conditionTargetsCurrent ? undefined : opaqueSpans.find(span => start <= span.start && span.end <= end &&
+          /^[\s,]*$/u.test(input.slice(start, span.start) + input.slice(span.end, end)));
         relations.push({
           kind: explicitRelation,
           toActionIndex: conditionTargetsCurrent ? index : index - 1,
-          text: trimmed || undefined,
-          span: end > start ? { start, end } : undefined
+          text: unread?.text ?? (trimmed || undefined),
+          span: unread ? { start: unread.start, end: unread.end } : end > start ? { start, end } : undefined
         });
         continue;
       }
@@ -1039,7 +1051,9 @@ function procedureGapAfterPrimary(
   const action = actions.find(frame => frame.span.start <= primary.start && primary.end <= frame.span.end);
   const definition = action && frameActionDefinition(action, options);
   if (!action || !definition?.definesDose) return undefined;
-  let ownsProcedureGap = definition.argumentParser === "amount-duration";
+  // "Use insulin 10 units daily. Rotate sites": the schedule already states "daily".
+  let ownsProcedureGap = definition.argumentParser === "amount-duration" ||
+    action.args.some(arg => arg.role === AdviceArgumentRole.Object) && action.args.some(arg => arg.role === AdviceArgumentRole.Amount);
   let reference: AdviceFrame | undefined;
   if (program?.interleavedCadences) for (const [frame, cadence] of program.interleavedCadences) {
     if (!selectedAdviceFrameMatchesGraph(frame, action)) continue;
@@ -2392,7 +2406,10 @@ export function translatedArgument(
   // a fabricated valueless "at most mg" quantity.
   if (arg.quantity) {
     if (hasKnownAmount(arg.quantity)) {
-      const amount = translatedQuantity(arg.quantity, locale);
+      // A strength written with a medicine's name ("20 mg estradiol") reads as on its box.
+      const strength = arg.role === AdviceArgumentRole.Object && !arg.conceptId && arg.quantity.value !== undefined &&
+        !arg.quantity.comparator && /^(?:mg|mcg|U)$/u.test(arg.quantity.unit ?? "");
+      const amount = strength ? `${arg.quantity.value} ${arg.quantity.unit}` : translatedQuantity(arg.quantity, locale);
       if (arg.role === AdviceArgumentRole.Activity && getQuantityDurationUnit(arg.quantity)) {
         if (isActivityOffset(arg)) return realizeActivityOffset(arg, amount, locale) ?? amount;
         // The marker makes this the activity's own duration, so keep its name.
@@ -6348,7 +6365,7 @@ function realizeInstructionGraphInternal(
       const previousAction = nodes[nodes.length - 1];
       if (previousAction?.understood && previousAction.actionIndex !== undefined &&
           (frame.polaritySource === "shared" ||
-            !previousAction.warning && !isInstructionGraphDisplayWarning(frame) && frame.force !== AdviceForce.Caution) &&
+            !previousAction.warning && !isInstructionGraphDisplayWarning(frame) && !statesCaution(frame)) &&
           !graph.relations?.some(relation => relation.fromActionIndex === previousAction.actionIndex &&
             relation.toActionIndex === actionIndex)) {
         const left = graph.actions[previousAction.actionIndex];
@@ -6376,7 +6393,7 @@ function realizeInstructionGraphInternal(
         completeAction: !direct || binding?.completeRow ||
           frame.polarity === AdvicePolarity.Negate && spanlessMemberRepresented,
         rowIndex: direct ? binding?.rowIndex : undefined,
-        warning: isInstructionGraphDisplayWarning(frame) || frame.force === AdviceForce.Caution
+        warning: isInstructionGraphDisplayWarning(frame) || statesCaution(frame)
       });
     }
   }
@@ -6833,7 +6850,7 @@ function composeInstructionNodes(
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
           firstPostAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(primary.end, firstPost.start)) &&
           (!(firstPostAction.predicate.semanticClass === "prepare" || firstPostAction.modality ||
-            isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
+            isInstructionGraphDisplayWarning(firstPostAction) || statesCaution(firstPostAction)) ||
             administrationConnectors(graph, primary.end, firstPost.start).some(connector =>
               relationHasSemanticClass(relationFromSourceText(connector.text), "sequence")) ||
             relationHasSemanticClass(relationFromSourceText(graph.sourceText.slice(primary.end, firstPost.start)), "sequence")));

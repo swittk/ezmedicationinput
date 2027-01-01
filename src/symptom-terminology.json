@@ -19,6 +19,7 @@
       { "en": ["resting", "at rest"], "th": ["พัก"] },
       { "en": ["exercising", "exercise"], "th": ["ออกกำลังกาย"] },
       { "en": ["driving"], "th": ["ขับรถ"] },
+      { "en": ["operating machinery", "operating machines", "using machinery", "using machines"], "th": ["ทำงานกับเครื่องจักร", "ใช้เครื่องจักร"] },
       { "en": ["breathing"], "th": ["หายใจ"] },
       { "en": ["swallowing"], "th": ["กลืน"] },
       { "en": ["eating"], "th": ["รับประทานอาหาร", "กินอาหาร"] },

@@ -16,6 +16,7 @@ import {
   resolveActionRelationSurface,
   resolveAdviceRelationSurface,
   relationHasGrammarFeature,
+  localizeAdviceRelation,
   relationHasSemanticClass
 } from "../../relation-terminology";
 import { composeLocalizedRecords } from "../../localization";
@@ -23,6 +24,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
+import { translateFindingPredicate } from "../../condition-predicate";
 import { getProceduralActionProgram, selectedPreparationAmount, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
@@ -54,7 +56,7 @@ import {
   EVENT_PREPOSITIONS,
   EVERY_INTERVAL_TOKENS_DATA,
   FREE_TEXT_DIRECTIVE_STARTS,
-  TIMING_COMMENT_HEADS,
+  CAUTION_LEADS, CAUTION_WORDING, STORAGE_LEADS, TIMING_COMMENT_HEADS,
   CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
   PRODUCT_METHOD_REALIZATIONS,
   TIMED_COUNSEL_OBJECTS,
@@ -771,8 +773,77 @@ export function negatedTimingRule(): HpsgLexicalRule<HpsgClauseContext> {
       rule: "hpsg.lex.instruction.negatedTiming",
       lexicalCategory: "instruction",
       tokens,
-      synsem: { head: {}, valence: { instructions: [{ text, i18n }] }, cont: { clauseKind: "administration" } },
+      synsem: { head: {}, valence: { instructions: [{ text, i18n, evidence: [{ rule: "hpsg.lex.instruction.negatedTiming",
+        lexicalCategory: "instruction", spans: [{ ...body, text: phrase }] }] }] }, cont: { clauseKind: "administration" } },
       score: 30 + tokens.length
+    })];
+  });
+}
+
+/** A caution or storage sentence starting here, whose occasion ("when driving",
+ * "with alcohol", "at night") belongs to the warning and not to the medicine. */
+function cautionSentenceAt(context: HpsgClauseContext, start: number): { end: number; body?: number } | undefined {
+  const word = (index: number) => context.tokens[index]?.original.toLowerCase();
+  const gapBefore = (index: number) => context.state.input.slice(context.tokens[index - 1].sourceEnd, context.tokens[index].sourceStart);
+  const leads = (parts: readonly string[]) => parts.every((part, index) => word(start + index) === part);
+  const caution = CAUTION_LEADS.find(leads), lead = caution ?? (start ? undefined : STORAGE_LEADS.find(leads));
+  // Thai needs no punctuation between two sentences.
+  if (!lead || start && !isInstructionSeparator(context, start - 1) && !/[([-]/u.test(gapBefore(start)) &&
+      !/[\u0E00-\u0E7F]/u.test(lead[0])) return undefined;
+  let end = start + lead.length;
+  for (; end < context.limit; end++) {
+    const text = context.tokens[end].original, next = word(end + 1);
+    if (/^[.;]$/u.test(text) || /[)\]]/u.test(gapBefore(end)) || text === "," && next && (FREE_TEXT_DIRECTIVE_STARTS.has(next) ||
+        resolveMedicationInstructionAction(next, context.options))) break;
+  }
+  // A coded storage statement keeps its registered wording.
+  if (!caution) {
+    const range = rangeFromTokens(context.tokens.slice(start, end))!;
+    if (parseInstructionCandidates(context.state.input.slice(range.start, range.end), range).some(item => item.coding?.code)) return undefined;
+  }
+  return { end, body: caution ? start + lead.length : undefined };
+}
+
+/** The caution in each other language, once its whole occasion is known there. */
+function translatedCaution(context: HpsgClauseContext, body: number, end: number): Record<string, string> | undefined {
+  const source = inferMedicationLocale(context.state.input.slice(context.tokens[body - 1].sourceStart, context.tokens[end - 1].sourceEnd), "en");
+  const relation = body < end ? resolveActionRelationSurface(normalizeTokenLower(context.tokens[body])) : undefined;
+  const occasion = body + 1 < end
+    ? context.state.input.slice(context.tokens[body + 1].sourceStart, context.tokens[end - 1].sourceEnd) : "";
+  if (body < end && (!occasion || !relation || !relationHasGrammarFeature(relation, "conditionScope"))) return undefined;
+  const i18n: Record<string, string> = {};
+  for (const locale in CAUTION_WORDING) {
+    if (locale === source) continue;
+    const when = occasion && translateFindingPredicate(occasion, source, locale);
+    if (occasion && !when) continue;
+    i18n[locale] = joinLocalizedTokens(locale, [CAUTION_WORDING[locale],
+      relation && localizeAdviceRelation(relation, locale, "conditional"), when || undefined]);
+  }
+  if (source !== "en" && i18n.en) i18n[source] = context.state.input.slice(
+    context.tokens[body - 1].sourceStart, context.tokens[end - 1].sourceEnd);
+  return i18n;
+}
+
+export function cautionRule(): HpsgLexicalRule<HpsgClauseContext> {
+  return lexicalRule("hpsg.lex.instruction.caution", (context, start) => {
+    let lead = start;
+    while (lead < context.limit && isInstructionSeparator(context, lead)) lead++;
+    const caution = cautionSentenceAt(context, lead);
+    if (!caution) return [];
+    const end = caution.end;
+    const range = rangeFromTokens(context.tokens.slice(lead, end))!;
+    const source = context.state.input.slice(range.start, range.end);
+    // Only an action that covers the whole sentence can stand for it.
+    const frames = parseInstructionActions(source, range.start, context.options).filter(frame =>
+      frame.span.start === range.start && frame.span.end === range.end);
+    return [lexicalSign({
+      type: "instruction-sign", rule: "hpsg.lex.instruction.caution", lexicalCategory: "instruction",
+      tokens: context.tokens.slice(start, end),
+      synsem: { head: {}, valence: { instructions: [{ text: source.charAt(0).toUpperCase() + source.slice(1), ...(frames.length === 1 ? { frames } : {}),
+          i18n: caution.body === undefined ? undefined : translatedCaution(context, caution.body, end), evidence: [{ rule: "hpsg.lex.instruction.caution",
+            lexicalCategory: "instruction", spans: [{ ...range, text: source }] }] }] },
+        cont: { clauseKind: "administration" } },
+      score: 30 + end - start
     })];
   });
 }
@@ -782,6 +853,12 @@ export function negatedTimingRule(): HpsgLexicalRule<HpsgClauseContext> {
 export function unrelatedSentenceTokens(context: HpsgClauseContext): Set<number> | undefined {
   let owned: Set<number> | undefined;
   for (let index = 0; index < context.limit; index++) {
+    const caution = cautionSentenceAt(context, index)?.end;
+    if (caution !== undefined) {
+      if (index && isInstructionSeparator(context, index - 1)) (owned ??= new Set()).add(index);
+      for (; index < caution - 1; index++) (owned ??= new Set()).add(index + 1);
+      continue;
+    }
     const negated = NEGATED_TIMING_LEADS.has(context.tokens[index].original.toLowerCase())
       ? negatedTimingAt(context, index) : undefined;
     if (negated) for (; index < negated.end - 1; index++) (owned ??= new Set()).add(index + 1);

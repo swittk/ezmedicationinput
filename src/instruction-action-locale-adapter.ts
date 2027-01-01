@@ -1900,7 +1900,9 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
   }
   // A translated cadence ("every 3 months") is complete without "at".
   if (!relation && selected && !selected.normalized && time !== selected.text &&
-      EVERY_INTERVAL_TOKENS_DATA.has(time.split(" ")[0].toLowerCase())) return time;
+      (EVERY_INTERVAL_TOKENS_DATA.has(time.split(" ")[0].toLowerCase()) || FREQUENCY_ADVERB_UNITS_DATA.has(time.toLowerCase()) ||
+        /^(?:once|twice|[\d.]+ times)\b/iu.test(time))) return time;
+  if (!relation && selected?.conceptId === "each-administration") return time;
   if (!relation && selected && !selected.normalized && time === selected.text) {
     const context = suppliedTimeContext(time, locale);
     const lead = context.limit && normalizeTokenLower(context.tokens[0]);
@@ -2721,9 +2723,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       if (!source || !/[A-Za-z]/u.test(source) || inferMedicationLocale(source, "en") === "th") return false;
       // Thai directions name a medicine in its own script: "หยุดใช้ aspirin".
       if (/^[A-Za-z][\w-]*$/u.test(source) && frame.args.length > 1 && stopsOrWithholds(frame.predicate.lemma)) return false;
+      if (source.toLowerCase() === "caution") return frame.args.length > 1;
       // So does the order that gives it: "รับประทาน metformin วันละครั้ง".
       if (frame.predicate.semanticClass === "administration" && !argument.relation &&
-          /^(?!(?:it|them|this|that|one|as)\b)[A-Za-z][\w-]*(?:\s[\w-]+){0,3}$/iu.test(source)) return false;
+          /^(?!(?:it|them|this|that|one|as|care)\b)[A-Za-z][\w-]*(?:\s[\w-]+){0,3}$/iu.test(source)) return false;
       return translateArgument(argument, locale) === (argument.normalized ?? argument.text);
     });
   },

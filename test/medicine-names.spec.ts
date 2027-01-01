@@ -10,6 +10,9 @@ describe("medicine names inside the dosing sentence", () => {
   it.each([
     ["Take metformin once daily", "Take metformin orally once daily.", "รับประทาน metformin วันละครั้ง."],
     ["Take 1 tablet of metformin daily", "Take metformin 1 tablet orally once daily.", undefined],
+    ["Take metformin 500 mg twice daily", "Take metformin 500 mg orally twice daily.", "รับประทาน metformin 500 มิลลิกรัม วันละ 2 ครั้ง."],
+    ["Inject insulin 10 units daily", "Inject insulin 10 U once daily.", "ฉีดอินซูลิน 10 ยูนิต วันละครั้ง."],
+    ["Use insulin 10 units daily. Rotate sites", "Use insulin 10 U once daily. Rotate sites.", undefined],
     ["Take your medication daily", "Take the medication orally once daily.", undefined]
   ])("keeps the medicine with its dose: %s", (source, en, th) => {
     const text = both(source);

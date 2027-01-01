@@ -3266,6 +3266,14 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         time = { start: bounds.start, argument: { ...c.duration, role: AdviceArgumentRole.Time, relation: c.relation } };
     }
   }
+  // "Rotate sites every 3 days": the closing recurrence is when, not what.
+  if (!c.definition.administrationMethod && c.relIndex < c.argumentStart)
+    for (let start = c.argumentStart + 1; start < c.segmentEnd; start++)
+      if ((!time || start < time.start) && cadenceNominalEnd({ tokens: c.parts, options: c.options }, start) === c.segmentEnd) {
+        const span = rangeFor(c.parts, start, c.segmentEnd, c.offset);
+        time = { start, argument: { role: AdviceArgumentRole.Time, span, text: c.input.slice(span.start - c.offset, span.end - c.offset) } };
+        break;
+      }
   // The Duration parser has already attached the governor. Split only a
   // complete terminal span, never a relative Time or part of a longer Object.
   const terminalDuration = !time && c.relIndex >= c.argumentStart && c.relation === AdviceRelation.For &&
@@ -6187,6 +6195,13 @@ function hasPositiveAmount(frame: AdviceFrame): boolean {
   return frame.polarity !== AdvicePolarity.Negate && hasMeasuredAmount(frame);
 }
 
+const CARE_STEP_CLASSES: ReadonlySet<string> = new Set(["replace", "cleanse"]);
+
+/** Changing a dressing or cleaning a wound: care beside the medicine, never a way to give it. */
+export function isCareStep(frame: AdviceFrame, definition: ActionDefinition | undefined): boolean {
+  return CARE_STEP_CLASSES.has(frame.predicate.semanticClass ?? "") && Boolean(definition) && !definition!.administrationMethod;
+}
+
 /** A separate observation, contact or repeat object owns its cadence. Bare repeat,
  * a medication amount and a recipient change retain the administration reading. */
 function attachProcedureCadence(
@@ -6203,8 +6218,13 @@ function attachProcedureCadence(
   const communication = frame.predicate.semanticClass === "communicate" || frame.predicate.semanticClass === "follow-up";
   if (frame.polarity !== AdvicePolarity.Negate && !communication) {
     const object = frame.args[0];
-    if (object.relation || object.quantity ||
-        object.role !== AdviceArgumentRole.Activity && object.role !== AdviceArgumentRole.Object) return end;
+    // Care of a wound or its dressing owns its own recurrence once the sentence
+    // closes there; "clean daily and apply ..." still times the medicine.
+    const care = CARE_STEP_CLASSES.has(frame.predicate.semanticClass ?? "");
+    if (object.relation || object.quantity || care && (object.conceptId === "patch" ||
+          !object.conceptId && frame.predicate.semanticClass !== "replace" ||
+          stop < parts.length && !/^[.;]$/u.test(parts[stop].original)) ||
+        !care && object.role !== AdviceArgumentRole.Activity && object.role !== AdviceArgumentRole.Object) return end;
     if (object.role === AdviceArgumentRole.Object) {
       if (isMedicationDosageFormConcept(object.conceptId) || !actionHasIndependentComplement(frame) ||
           medicationCourseTargetFromParts(parts, argumentStart, end, sourceText, baseOffset, options)) return end;
@@ -7022,6 +7042,7 @@ export function parseInstructionActionProgram(
             frame.predicate.semanticClass === "communicate" && !hasMeasuredAmount(frame) &&
             !definitionCanRepresentPrimaryAdministration(startingMatch?.definition) ||
             frame.args.length === 1 && (frame.predicate.semanticClass === "repeat" ||
+            isCareStep(frame, startingMatch?.definition) ||
             frame.predicate.semanticClass === "measure" || frame.predicate.semanticClass === "observe"))) {
         end = attachProcedureCadence(frame, parts, argumentStart, end, sourceText, baseOffset, options);
       }

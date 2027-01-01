@@ -1265,7 +1265,7 @@
     {
       "code": "replace",
       "coding": {"system": "http://snomed.info/sct", "code": "282089006", "display": "Replacement - action"},
-      "semanticClass": "manipulate",
+      "semanticClass": "replace",
       "display": "Replace",
       "i18n": {
         "th": "เปลี่ยน"
