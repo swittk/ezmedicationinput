@@ -43,6 +43,22 @@
     "only",
     "the"
   ],
+  "doseTargetFillers": [
+    "at",
+    "dose",
+    "doses",
+    "every",
+    "medication",
+    "medicine",
+    "on",
+    "ทุก",
+    "น",
+    "น.",
+    ".",
+    "ยา",
+    "เวลา",
+    "ใน"
+  ],
   "doseTargetSlotHeads": [
     "มื้อ"
   ],

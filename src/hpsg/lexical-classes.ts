@@ -411,6 +411,8 @@ for (const change of source.openEndedCourseStateChanges)
 export const OPEN_ENDED_COURSE_END_LEADS = setOf(source.openEndedCourseEndLeads);
 /** Nominal quantifiers and event membership for typed medication-dose references. */
 export const DOSE_TARGET_NOMINAL_MODIFIERS = setOf(source.doseTargetNominalModifiers);
+/** Words of a dose-time reference that select nothing by themselves. */
+export const DOSE_TARGET_FILLERS = setOf(source.doseTargetFillers);
 export const DOSE_TARGET_SLOT_HEADS = setOf(source.doseTargetSlotHeads);
 export const DOSE_TARGET_QUANTIFIERS = new Map<string, "all" | "both">(
   Object.keys(source.doseTargetQuantifiers).map(key => [key,

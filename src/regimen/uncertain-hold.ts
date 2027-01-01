@@ -1,0 +1,307 @@
+/** "Hold 08:00 or 20:00", "skip the 8 PM dose or call the clinic": the order
+ * does not say which dose is withheld. A dose that might be the held one is
+ * not confirmed as due, while supply still covers every dose that can be given.
+ * The selected action already keeps the choice in the course and on both wire
+ * formats, so each option is applied here as the ordinary definite hold. */
+import { AdviceArgumentRole, AdvicePolarity, AdviceRelation } from "../types";
+import { EventTiming } from "../types";
+import type { CanonicalInstructionCondition, CanonicalInstructionGraph, FhirDayOfWeek, MedicationCondition, NextDueDoseOptions } from "../types";
+import type { AdviceFrame, FhirExtension } from "../types";
+import type { CanonicalAdministration, CanonicalCourse, CanonicalRecurrence, CanonicalStage } from "../canonical/course";
+import { parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
+import { lexInput } from "../lexer/lex";
+import { getDayOfWeekMeaning } from "../lexer/meaning";
+import { clockHourInRange, coordinationConnectorKind, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS,
+  DOSE_TARGET_FILLERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, LIST_SEPARATORS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION,
+  normalizeTokenLower, parseClockAt, resolveEventTimingExpression } from "../hpsg/lexical-classes";
+import { DAY_OF_WEEK_TOKENS, EVENT_TIMING_TOKENS } from "../maps";
+import { equalStructuredValues } from "../stable-structure";
+import { arrayIncludes } from "../utils/array";
+
+const HOLD_LEMMA = "hold", WITHHOLD_CLASS = "withhold-administration";
+const BEDTIME = EventTiming["Before Sleep"];
+const DISJUNCTION_CUE = /(?:^|[\s\d])or\s|หรือ|\//iu;
+
+interface HoldTarget { clocks: string[]; events: EventTiming[]; days: FhirDayOfWeek[] }
+/** One uncertain hold: every option it names, and whether another action may replace it. */
+interface UncertainHold { options: HoldTarget[]; optional: boolean; condition?: MedicationCondition }
+
+/** An event name; Thai compounds such as "อาหารเช้า" are joined back from their words. */
+function eventAt(words: readonly string[], surfaces: readonly string[], start: number): { timing: EventTiming; length: number } | undefined {
+  for (let length = Math.min(3, surfaces.length - start); length > 1; length--) {
+    const timing = EVENT_TIMING_TOKENS[surfaces.slice(start, start + length).join("")];
+    if (timing) return { timing, length };
+  }
+  return resolveEventTimingExpression(words, start);
+}
+
+/** A named dose: "bedtime", "ก่อนนอน" or "before breakfast". */
+function namedEvent(words: readonly string[], surfaces: readonly string[], start: number): { timing: EventTiming; length: number } | undefined {
+  const direct = eventAt(words, surfaces, start);
+  if (direct) return direct;
+  const relation = MEAL_RELATION_BY_TOKEN.get(words[start]), event = relation && eventAt(words, surfaces, start + 1);
+  if (!event) return undefined;
+  const timing = relation === "before" && event.timing === BEDTIME ? BEDTIME : MEAL_TIMING_BY_RELATION.get(relation!)?.get(event.timing);
+  return timing && { timing, length: event.length + 1 };
+}
+
+/** "08:00 or 20:00 on Monday": a day or a dose written once belongs to every option. */
+function shareSingleMention(options: HoldTarget[]): void {
+  const day = options.filter(option => option.days.length), slot = options.filter(option => option.clocks.length || option.events.length);
+  if (day.length === 1 && slot.length === options.length)
+    for (const option of options) option.days = day[0].days.slice();
+  else if (slot.length === 1 && day.length === options.length)
+    for (const option of options) { option.clocks = slot[0].clocks.slice(); option.events = slot[0].events.slice(); }
+}
+
+/** Read a complete list of clocks, weekdays or named doses, split at each "or". */
+function readTargets(text: string): HoldTarget[] | undefined {
+  const tokens = lexInput(text), words = tokens.map(normalizeTokenLower);
+  const surfaces = tokens.map(token => token.lower);
+  const options: HoldTarget[] = [{ clocks: [], events: [], days: [] }];
+  for (let index = 0; index < tokens.length;) {
+    const current = options[options.length - 1], word = words[index];
+    const connector = coordinationConnectorKind(word);
+    if (connector === "disjunction") {
+      if (!current.clocks.length && !current.events.length && !current.days.length) return undefined;
+      options.push({ clocks: [], events: [], days: [] });
+      index++;
+      continue;
+    }
+    const clock = parseClockAt(tokens, index);
+    if (clock) {
+      current.clocks.push(clock.value);
+      index += clock.tokens.length;
+      continue;
+    }
+    const day = DAY_OF_WEEK_TOKENS[word], days = day ? [day] : getDayOfWeekMeaning(tokens[index]);
+    if (days?.length) {
+      current.days.push(...days);
+      index++;
+      continue;
+    }
+    const event = namedEvent(words, surfaces, index);
+    if (event) {
+      current.events.push(event.timing);
+      index += event.length;
+      continue;
+    }
+    // Any other word may qualify the target, so the hold stays for review.
+    if (connector !== "conjunction" && !LIST_SEPARATORS.has(word) && !DOSE_TARGET_FILLERS.has(word) &&
+        !DOSE_TARGET_NOMINAL_MODIFIERS.has(word) && !DOSE_TARGET_SLOT_HEADS.has(word)) return undefined;
+    index++;
+  }
+  if (options.length > 1) shareSingleMention(options);
+  return options;
+}
+
+/** The typed predicate of an "if" or "when" edge. */
+function conditionPredicate(value: CanonicalInstructionCondition): MedicationCondition | undefined {
+  if ("operator" in value) {
+    if (value.operator === "not") {
+      const condition = conditionPredicate(value.operands[0]);
+      return condition && { kind: "not", condition };
+    }
+    const conditions = value.operands.map(conditionPredicate);
+    return conditions.every(Boolean) && conditions.length
+      ? { kind: value.operator, conditions: conditions as MedicationCondition[] } : undefined;
+  }
+  if (value.measurement) return value.measurement;
+  const text = value.text?.trim();
+  return !text || value.quantity ? undefined
+    : { kind: "state", name: text, expected: true, text, ...(value.coding?.code && value.coding.system
+      ? { finding: { ...value.coding, system: value.coding.system, code: value.coding.code } } : {}) };
+}
+
+/** Another action offered instead of this hold: "skip it or call the clinic". */
+function hasAlternativeAction(graph: CanonicalInstructionGraph, index: number): boolean {
+  return [index - 1, index].some(left => {
+    const first = graph.actions[left], second = graph.actions[left + 1];
+    return Boolean(first && second && second.span.start >= first.span.end &&
+      coordinationConnectorKind(graph.sourceText.slice(first.span.end, second.span.start)) === "disjunction");
+  });
+}
+
+function isHold(frame: AdviceFrame): boolean {
+  return frame.polarity !== AdvicePolarity.Negate && !frame.modality &&
+    (frame.predicate.semanticClass === WITHHOLD_CLASS ||
+      // "Hold 08:00 or 20:00" names only dose times, so nothing is physically held.
+      frame.predicate.lemma === HOLD_LEMMA);
+}
+
+function uncertainHold(graph: CanonicalInstructionGraph, index: number): UncertainHold | undefined {
+  const frame = graph.actions[index];
+  if (!isHold(frame)) return undefined;
+  let options: HoldTarget[] = [{ clocks: [], events: [], days: [] }];
+  for (const argument of frame.args) {
+    if (argument.quantity || argument.role !== AdviceArgumentRole.Time && argument.role !== AdviceArgumentRole.Object &&
+        argument.role !== AdviceArgumentRole.Theme) return undefined;
+    const targets = readTargets(argument.text);
+    if (!targets) return undefined;
+    const combined: HoldTarget[] = [];
+    for (const left of options) for (const right of targets) combined.push({ clocks: [...left.clocks, ...right.clocks],
+      events: [...left.events, ...right.events], days: [...left.days, ...right.days] });
+    options = combined;
+  }
+  const optional = hasAlternativeAction(graph, index);
+  if (options.length < 2 && !optional) return undefined;
+  const guards = graph.relations?.filter(relation => relation.toActionIndex === index && relation.fromActionIndex === undefined) ?? [];
+  if (!guards.length) return { options, optional };
+  if (guards.length > 1 || guards[0].conditionTiming || !guards[0].condition ||
+      guards[0].kind !== AdviceRelation.If && guards[0].kind !== AdviceRelation.When) return undefined;
+  const condition = conditionPredicate(guards[0].condition);
+  return condition && { options, optional, condition };
+}
+
+interface Selected { clocks: string[]; events: EventTiming[] }
+
+/** The member's own positions named by this target. */
+function selectPositions(recurrence: CanonicalRecurrence, target: HoldTarget): Selected {
+  const clocks = (recurrence.clocks ?? []).filter(clock => arrayIncludes(target.clocks, clock));
+  const events: EventTiming[] = [];
+  for (const event of target.events) {
+    const members = DOSE_TARGET_EVENT_MEMBERS.get(event) ?? [event];
+    for (const anchor of recurrence.anchors ?? [])
+      if (arrayIncludes(members, anchor as EventTiming) && !arrayIncludes(events, anchor as EventTiming)) events.push(anchor as EventTiming);
+    const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
+    const within = range ? (recurrence.clocks ?? []).filter(clock => clockHourInRange(Number(clock.slice(0, 2)), range)) : [];
+    if (within.length === 1 && !arrayIncludes(clocks, within[0])) clocks.push(within[0]);
+  }
+  return { clocks, events };
+}
+
+type HoldGuards = Map<MedicationCondition, { base?: MedicationCondition; condition: MedicationCondition }>;
+
+/** Apply one named option to one administration. Undefined means it cannot be applied faithfully. */
+function holdMember(
+  member: CanonicalAdministration, target: HoldTarget, condition: MedicationCondition | undefined, guards: HoldGuards
+): CanonicalAdministration[] | undefined {
+  const recurrence = member.schedule?.recurrence;
+  if (!recurrence || Boolean(target.days.length) === Boolean(condition)) return undefined;
+  const held: CanonicalAdministration = { ...member };
+  if (condition) {
+    held.predicate = { kind: "not", condition };
+    guards.set(held.predicate, { base: member.predicate, condition });
+  } else {
+    held.excludedWeekdays = [...new Set([...(member.excludedWeekdays ?? []), ...target.days])];
+  }
+  if (!target.clocks.length && !target.events.length) return [held];
+  const { clocks, events } = selectPositions(recurrence, target);
+  const all = [...(recurrence.clocks ?? []), ...(recurrence.anchors ?? [])], chosen = clocks.length + events.length;
+  if (!chosen) return [member];
+  if (chosen === all.length) return [held];
+  // A shared dose count cannot be divided between the two parts.
+  if (recurrence.count !== undefined || recurrence.countMax !== undefined || recurrence.sharedCount || recurrence.occurrenceCap ||
+      recurrence.frequency !== undefined && (recurrence.frequency !== all.length || recurrence.frequencyMax !== undefined)) return undefined;
+  const part = (source: CanonicalAdministration, keep: boolean): CanonicalAdministration => {
+    const times = recurrence.clocks?.filter(clock => arrayIncludes(clocks, clock) === keep);
+    const anchors = recurrence.anchors?.filter(anchor => arrayIncludes(events, anchor as EventTiming) === keep);
+    const schedule = { ...member.schedule!, recurrence: { ...recurrence,
+      clocks: times?.length ? times : undefined, anchors: anchors?.length ? anchors : undefined,
+      ...(recurrence.frequency !== undefined ? { frequency: (times?.length ?? 0) + (anchors?.length ?? 0) } : {}) } };
+    // "BID" names the original pair, not either part.
+    if (recurrence.frequency !== undefined) delete schedule.code;
+    return { ...source, schedule };
+  };
+  return [part(member, false), part(held, true)];
+}
+
+/** A saved row keeps its graph undecoded. Only a hold beside an "or" is worth decoding. */
+function memberGraph(member: CanonicalAdministration): CanonicalInstructionGraph | undefined {
+  if (member.syntax) return member.syntax.instructionGraph;
+  const extensions = (member.provenance?.data as { extension?: FhirExtension[] } | undefined)?.extension;
+  const graph = extensions?.find(entry => entry.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL);
+  if (!graph?.extension?.some(field => field.url === "sourceText" && DISJUNCTION_CUE.test(field.valueString ?? "")) ||
+      !graph.extension.some(field => field.url === "action" && field.extension?.some(part =>
+        part.url === "predicateLemma" && part.valueString === HOLD_LEMMA ||
+        part.url === "semanticClass" && part.valueString === WITHHOLD_CLASS))) return undefined;
+  return parseInstructionGraphExtension(extensions);
+}
+
+/** Holds written in this stage, once each even when several rows repeat them. */
+function stageHolds(stage: CanonicalStage): Array<UncertainHold & { owner: CanonicalAdministration }> {
+  const holds: Array<UncertainHold & { owner: CanonicalAdministration }> = [];
+  for (const owner of stage.administrations) {
+    const graph = memberGraph(owner);
+    if (graph) for (let index = 0; index < graph.actions.length; index++) {
+      const hold = uncertainHold(graph, index);
+      if (hold && !holds.some(other => equalStructuredValues(other.options, hold.options) &&
+          equalStructuredValues(other.condition, hold.condition))) holds.push({ ...hold, owner });
+    }
+  }
+  return holds;
+}
+
+interface AppliedHolds {
+  course: CanonicalCourse;
+  /** Each divided part and the administration it came from. */
+  origins: Map<CanonicalAdministration, { administration: CanonicalAdministration; administrationIndex: number }>;
+  guards: HoldGuards;
+}
+
+/** Apply the chosen options of every uncertain hold, or nothing when a named dose is missing. */
+function applyHolds(course: CanonicalCourse, choose: (hold: UncertainHold) => readonly HoldTarget[]): AppliedHolds | undefined {
+  const origins: AppliedHolds["origins"] = new Map(), guards: HoldGuards = new Map();
+  let changed = false;
+  const stages = course.stages.map(stage => {
+    let members = stage.administrations;
+    for (const hold of stageHolds(stage)) {
+      const named = (target: HoldTarget) => target.clocks.length + target.events.length > 0;
+      // Every named dose must exist; otherwise the reference is unresolved, not a hold.
+      if (hold.options.some(target => named(target) && !stage.administrations.some(member => {
+        const recurrence = member.schedule?.recurrence, found = recurrence && selectPositions(recurrence, target);
+        return found && found.clocks.length + found.events.length > 0;
+      }))) continue;
+      let next: CanonicalAdministration[] | undefined = members;
+      for (const target of choose(hold)) {
+        const result: CanonicalAdministration[] = [];
+        for (const member of next!) {
+          const source = origins.get(member)?.administration ?? member;
+          const parts = named(target) || source === hold.owner ? holdMember(member, target, hold.condition, guards) : [member];
+          if (!parts) { next = undefined; break; }
+          for (const part of parts) {
+            if (part !== member) origins.set(part, { administration: source,
+              administrationIndex: stage.administrations.indexOf(source) });
+            result.push(part);
+          }
+        }
+        if (!next) break;
+        next = result;
+      }
+      if (next && next !== members) { members = next; changed = true; }
+    }
+    return members === stage.administrations ? stage : { ...stage, administrations: members };
+  });
+  return changed ? { course: { ...course, stages }, origins, guards } : undefined;
+}
+
+/** A held position asks the caller about the stated condition itself. */
+export function holdEvaluator(
+  guards: HoldGuards, evaluate: NonNullable<NextDueDoseOptions["evaluateCondition"]>
+): NonNullable<NextDueDoseOptions["evaluateCondition"]> {
+  return function allowed(condition, at): boolean | undefined {
+    const guard = guards.get(condition);
+    if (!guard) return evaluate(condition, at);
+    return (!guard.base || allowed(guard.base, at) === true) && evaluate(guard.condition, at) !== true;
+  };
+}
+
+/** Withhold every dose that might be the held one. */
+export function withholdUncertainDoses(course: CanonicalCourse): AppliedHolds | undefined {
+  return applyHolds(course, hold => hold.options);
+}
+
+/** Each way the order can be followed, one option at a time. */
+export function uncertainHoldOutcomes(course: CanonicalCourse): AppliedHolds[] | undefined {
+  const holds: UncertainHold[] = [];
+  for (const stage of course.stages) holds.push(...stageHolds(stage));
+  // Another action can replace the hold, so every dose may still be needed.
+  if (!holds.length || holds.some(hold => hold.optional)) return undefined;
+  const outcomes: AppliedHolds[] = [], most = Math.max(...holds.map(hold => hold.options.length));
+  for (let option = 0; option < most; option++) {
+    const applied = applyHolds(course, hold => [hold.options[Math.min(option, hold.options.length - 1)]]);
+    if (!applied) return undefined;
+    outcomes.push(applied);
+  }
+  return outcomes;
+}

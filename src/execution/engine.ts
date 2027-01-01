@@ -181,7 +181,7 @@ class ChronologicalQueue<T extends Pick<ChronologicalEvent, "at" | "serial">> {
 
 /** A canonical stage array already owns order; only the compatibility array
  * input needs grouping. No retained wire metadata is read by these helpers. */
-function courseFromCanonicalRows(rows: readonly CanonicalAdministration[]): CanonicalCourse {
+export function courseFromCanonicalRows(rows: readonly CanonicalAdministration[]): CanonicalCourse {
   const groups = new Map<number, CanonicalAdministration[]>();
   for (const row of rows) {
     const sequence = row.stageOrdinal ?? 1;
