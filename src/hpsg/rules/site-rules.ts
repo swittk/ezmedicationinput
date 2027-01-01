@@ -1228,8 +1228,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       const originalText = joinTokenText(tokens);
       const isProbe = originalText.includes("{") || originalText.includes("}");
       const rawRange = rangeFromTokens(tokens);
-      const trimmedRange = trimBraceRange(context.state.input, rawRange);
-      const sourceText = (
+      let trimmedRange = trimBraceRange(context.state.input, rawRange);
+      let sourceText = (
         trimmedRange
           ? context.state.input.slice(trimmedRange.start, trimmedRange.end)
           : originalText
@@ -1242,6 +1242,16 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
           });
       if (!resolved?.coding && !resolved?.definition) {
         continue;
+      }
+      // "ข้างละ" after an already paired nominal marks the dose, so the
+      // anatomy's own wording ends before it.
+      const scope = resolved.definition?.pairedDoseScopeI18n?.th;
+      if (scope && trimmedRange && sourceText.endsWith(" " + scope)) {
+        const head = sourceText.slice(0, -scope.length).trim();
+        if ((resolveBodySiteLexeme(head, context.options?.siteCodeMap)?.definition?.administrationTargetCount ?? 0) >= 2) {
+          sourceText = head;
+          trimmedRange = { start: trimmedRange.start, end: trimmedRange.start + head.length };
+        }
       }
       // A grammatical article belongs to the containing phrase, not the bare
       // anatomical span. Exact configured article-bearing phrases still own it.

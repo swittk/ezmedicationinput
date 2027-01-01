@@ -6144,10 +6144,9 @@ describe("round66 source meaning and authored metadata", () => {
     const r6 = courseToR6(native);
     for (const input of [native, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
       const text = formatSig(input, "long", options);
-      expect(text).toContain("except 2026-12-25");
-      expect(text).toContain("except Sunday");
-      expect(text.indexOf("except 2026-12-25")).toBeLessThan(text.indexOf("If the limit is exceeded: Call the clinic"));
-      expect(text.indexOf("except Sunday")).toBeLessThan(text.indexOf("If the limit is exceeded: Call the clinic"));
+      // One "except" covers the weekday and the date.
+      expect(text).toContain("except Sunday and 2026-12-25");
+      expect(text.indexOf("except Sunday and 2026-12-25")).toBeLessThan(text.indexOf("If the limit is exceeded: Call the clinic"));
     }
     expect(formatSig(source, "long", options)).toContain("If the limit is exceeded: Call the clinic");
   });

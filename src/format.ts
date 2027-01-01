@@ -843,7 +843,8 @@ export function appendClinicalCalendarText(
   text: string, dates: readonly string[] | undefined,
   weekdays: readonly FhirDayOfWeek[] | undefined, words: CourseLanguage
 ): string {
-  if (dates?.length) {
+  // One "except" covers weekdays and dates together.
+  if (dates?.length && !weekdays?.length) {
     const trimmed = text.trim().replace(/[.!?]+$/u, "");
     text = (trimmed ? trimmed + " " : "") + words.exceptDates + " " + dates.join(words.allSeparator) + ".";
   }
@@ -854,6 +855,7 @@ export function appendClinicalCalendarText(
       labels.push(words.weekdayName(day));
     }
     const trimmed = text.trim().replace(/[.!?]+$/u, "");
+    if (dates?.length) labels.push(...dates);
     text = (trimmed ? trimmed + " " : "") + words.exceptWeekdays + words.joinList(labels) + ".";
   }
   return text;
