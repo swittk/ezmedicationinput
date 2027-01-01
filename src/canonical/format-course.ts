@@ -26,7 +26,7 @@ import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } f
 import { AdviceForce, EventTiming } from "../types";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole } from "../types";
-import { instructionGraphAdviceAssociation, realizeInstructionAction } from "../instruction-graph";
+import { instructionGraphAdviceAssociation, realizeInstructionAction, realizeInstructionGraph } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit, genericTreatmentStartLabel, wordingIncludesLabel } from "../maps";
@@ -1217,6 +1217,11 @@ function memberDirectionTranslation(member: CanonicalAdministration, locale?: st
   return source && getPrimitiveTranslation(source, locale);
 }
 
+function graphSaysExactly(graph: CanonicalSigClause["instructionGraph"], text: string): boolean {
+  const bare = (value: string) => value.trim().replace(/[.!?。]+$/u, "");
+  return !!graph?.actions.length && bare(realizeInstructionGraph(graph, "en") ?? "") === bare(text);
+}
+
 /** Unverified narrative remains visible unless it already belongs to the
  * complete selected graph or an agreed source projection. */
 function retainsUnverifiedMemberText(
@@ -1766,7 +1771,9 @@ function formatCanonicalBaseNative(
     hasPrimaryQualifiers && selectedText?.trim() && !administrationHasAmountFacts(a) &&
     !canonicalClauseHasAdministrationSemantics(clause) && !clause.instructionGraph?.actions.length;
   const sourceOwnsPrimary = !headerOwnsDirections && !authoredQualifiers && selectedText?.trim() &&
-    !administrationOwnsSourceDirections(source, clause.instructionGraph, a.text);
+    !administrationOwnsSourceDirections(source, clause.instructionGraph, a.text) &&
+    // Saved wording that is just the graph said aloud is printed by the graph.
+    !graphSaysExactly(clause.instructionGraph, selectedText);
   const partialAuthoredDirections = !headerOwnsDirections && !authoredQualifiers && selectedText?.trim() &&
     (sourceOwnsPrimary || retainsUnverifiedMemberText(source, clause.instructionGraph, a.text));
   if ((authoredQualifiers || partialAuthoredDirections) && authored && authored.text === a.text) authored.rendered = true;
@@ -2284,7 +2291,9 @@ export function formatCanonicalCourse(
       if (oneOrCourse.safety)
         rendered = appendDoseLimits(rendered, oneOrCourse.safety.limits, style, environment, "course", courseAction, customFormatter);
       if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
-      return headerDirections ? words.withAuthoredDirections(rendered, headerDirections) : rendered;
+      // A header that the member already says word for word is not repeated.
+      return headerDirections && headerDirections !== rendered
+        ? words.withAuthoredDirections(rendered, headerDirections) : rendered;
     }
   }
   return formatCourseStages(oneOrCourse, style, options, compiled, authored, courseAction,
