@@ -1199,9 +1199,14 @@ describe("composition F7 coordinated warnings and clause replay", () => {
     const parsed = parseSig(source);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = structuredClone(input), en = normalized(input), th = normalized(input, "th");
-      expect(en).toMatch(/do not crush/i); expect(en).toMatch(/do not chew/i);
+      if (source.endsWith("crush or chew")) {
+        expect(en).toContain("Do not crush or chew.");
+        expect(th).toContain("ห้ามบดหรือเคี้ยว.");
+      } else {
+        expect(en).toMatch(/do not crush/i); expect(en).toMatch(/do not chew/i);
+        expect(th).toContain("ห้ามบด"); expect(th).toContain("ห้ามเคี้ยว");
+      }
       expect(en).not.toMatch(/then/i);
-      expect(th).toContain("ห้ามบด"); expect(th).toContain("ห้ามเคี้ยว");
       expect(th).not.toContain("จากนั้น");
       expect(input).toEqual(before);
     }

@@ -56,8 +56,8 @@ describe("a material ends before the dosing schedule", () => {
 describe("liquid taken with the dose", () => {
   it("words the amount and the liquid in Thai and keeps an unknown liquid as written", () => {
     const warm = parseSig("Take 1 tablet with 120 mL of warm water BID").fhir;
-    expect(label(warm, "en")).toBe("Take 1 tablet orally twice daily. Take with 120 mL of warm water.");
-    expect(label(warm, "th")).toBe("รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง. รับประทานพร้อมน้ำอุ่น 120 มิลลิลิตร.");
+    expect(label(warm, "en")).toBe("Take 1 tablet orally twice daily with 120 mL of warm water.");
+    expect(label(warm, "th")).toBe("รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง พร้อมน้ำอุ่น 120 มิลลิลิตร.");
     expect(hasUntranslatedText(warm, "th")).toBe(false);
     const unknown = parseSig("Take 1 tablet with cool tamarind tea").fhir;
     expect(label(unknown, "th")).toContain("รับประทานพร้อม cool tamarind tea");

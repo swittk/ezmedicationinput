@@ -26,10 +26,11 @@ import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } f
 import { AdviceForce, EventTiming, type SNOMEDCTRouteCodes } from "../types";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole } from "../types";
-import { instructionGraphAdviceAssociation, realizeInstructionAction, realizeInstructionGraph } from "../instruction-graph";
+import { canonicalWithholdingOccurrence, instructionGraphAdviceAssociation, realizeInstructionAction, realizeInstructionGraph } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
-import { getDoseQuantityUnit, genericTreatmentStartLabel, wordingIncludesLabel, ROUTE_BY_SNOMED, stockRouteLabel } from "../maps";
+import { ADMINISTRATION_WINDOW_INSTRUCTIONS } from "../hpsg/lexical-classes";
+import { WORD_FREQUENCIES, getDoseQuantityUnit, genericTreatmentStartLabel, wordingIncludesLabel, ROUTE_BY_SNOMED, stockRouteLabel } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
 import { getMedicationLexerLocalePack } from "../lexer/locale";
@@ -1479,6 +1480,36 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   return text ? words.amountRoleLabel(kind, undefined, text) : ordinary;
 }
 
+/** A carrier can contain a trailing warning that belongs to an earlier
+ * dose. Share its display only when the one action is completely accounted
+ * for. Keep standalone rows, independent advice and edited qualifiers intact. */
+function warningAlreadyShown(clause: CanonicalSigClause, members: readonly CanonicalAdministration[],
+  carrier: CanonicalAdministration, source: string): boolean {
+  const graph = clause.instructionGraph;
+  if (graph?.actions.length !== 1 || !graph.coverage?.complete || graph.opaqueSpans?.length ||
+      graph.primaryOwnership?.administrationActionIndex !== undefined || graph.primaryOwnership?.dose) return false;
+  const action = graph.actions[0];
+  if (graph.relations?.some(edge => edge.targetBindingComplete)) {
+    if (clause.additionalInstructions?.length || clause.patientInstructionI18n ||
+        clause.patientInstruction && !graph.sourceText?.includes(clause.patientInstruction)) return false;
+    return members.some(member => member !== carrier && member.predicate &&
+      canonicalWithholdingOccurrence(graph, 0, { ...clause, clinicalAdjuncts: { condition: member.predicate } }));
+  }
+  if (graph.relations?.length || action.force !== AdviceForce.Warning || !action.sourceText || clause.patientInstruction ||
+      clause.additionalInstructions?.some(row => row.text !== action.sourceText || row.i18n || row.coding)) return false;
+  const start = source.indexOf(action.sourceText);
+  if (start < 0 || source.lastIndexOf(action.sourceText) !== start || !graph.sourceText ||
+      !source.endsWith(graph.sourceText) || start !== source.length - graph.sourceText.length + action.span.start) return false;
+  for (const previous of members) {
+    if (previous === carrier) break;
+    const prior = previous.syntax?.instructionGraph;
+    if (prior?.sourceText !== source || prior.relations?.length) continue;
+    if (prior.actions.some(frame => frame.span.start === start && equalStructuredValues(frame,
+        { ...action, span: frame.span, sequenceIndex: frame.sequenceIndex }))) return true;
+  }
+  return false;
+}
+
 /** Compare a selected warning occurrence in the full course's source coordinates.
  * The detached view uses the same span rebasing as inherited regimen instructions.
  * Only exact typed/wording equality can share display; clinical ownership stays intact. */
@@ -1568,9 +1599,22 @@ export function hasTimingDisplayEvidence(
 
 /** Wording beside a timing code is independent of the executable cadence.
  * Retain an otherwise untranslated qualification even on a stock scalar. */
+function retainedTimingDisplay(text: string, locale: string, repeat?: CanonicalRecurrence) {
+  // The repeat already supplies cadence. Translate only a complete known
+  // frequency + waking window, keeping any other qualification verbatim.
+  if (/^th(?:-|$)/iu.test(locale)) for (const window of ADMINISTRATION_WINDOW_INSTRUCTIONS) {
+    if (!window.eventWindow || !window.i18n?.th || !text.toLowerCase().endsWith(" " + window.text)) continue;
+    const cadence = WORD_FREQUENCIES[text.slice(0, -window.text.length - 1).toLowerCase()];
+    if (cadence && repeat?.frequency === cadence.frequency && repeat.period === 1 &&
+        repeat.periodUnit === cadence.periodUnit) return { text: window.i18n.th };
+  }
+  return { text, retained: true };
+}
+
 export function independentTimingDisplay(
   coding: FhirCoding | undefined, locale: string,
-  concept: { text?: string; _text?: FhirR6PrimitiveElement; coding?: readonly FhirCoding[] }
+  concept: { text?: string; _text?: FhirR6PrimitiveElement; coding?: readonly FhirCoding[] },
+  repeat?: CanonicalRecurrence
 ): { text: string; retained?: boolean; scalarDisplay?: FhirCoding; scalarText?: boolean } | undefined {
   // Whole-concept translations do not require a Coding. A repeat still
   // supplies cadence, the literal wording can restrict it independently.
@@ -1582,7 +1626,7 @@ export function independentTimingDisplay(
       if (selected) return { text: selected };
       if (coding?.display?.trim() || concept.coding?.some(item => item.display?.trim())) return undefined;
       const retained = !shorthand && firstTranslationContent(concept._text);
-      return retained ? { text: retained, retained: true } : undefined;
+      return retained ? retainedTimingDisplay(retained, locale, repeat) : undefined;
     }
   }
   if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text || (concept.coding?.length ?? 0) > 1))
@@ -1622,7 +1666,10 @@ export function independentTimingDisplay(
     source ??= firstTranslationContent(other._display, independent);
   }
   if (scalar?.display) return { text: scalar.display.trim(), scalarDisplay: scalar };
-  return source ? { text: source, retained: true } : undefined;
+  // Independent Coding displays can be clinic-specific, even next to a
+  // stock code. Only the whole-concept wording can qualify this repeat.
+  return source ? concept._text && firstTranslationContent(concept._text, independent) === source
+    ? retainedTimingDisplay(source, locale, repeat) : { text: source, retained: true } : undefined;
 }
 
 interface DelayedMember { delayMinutes?: number; schedule?: { recurrence?: unknown } }
@@ -1873,7 +1920,7 @@ function formatCanonicalBaseNative(
     const coding = supplied || displayTiming.timingTextIsLiteral
       ? preferredTimingCoding(sourceTiming) as FhirCoding | undefined : undefined;
     const label = supplied
-      ? independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", sourceTiming.code) : undefined;
+      ? independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", sourceTiming.code, sourceTiming.recurrence) : undefined;
     if (label)
       displayClause = { ...displayClause, [displayTimingKey]: { ...displayTiming, timingText: label.text, timingTextIsLiteral: true } };
     else if (style === "long" && coding?.code === EventTiming["Before Sleep"] &&
@@ -1901,7 +1948,7 @@ function formatCanonicalBaseNative(
     } };
   }
   if (sharedInstructions?.alreadyRendered)
-    displayClause = { ...displayClause, instructionGraph: undefined, additionalInstructions: undefined };
+    displayClause = { ...displayClause, instructionGraph: undefined, additionalInstructions: undefined, patientInstruction: undefined };
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? selectedText : undefined;
   let ranges: string[] | undefined;
@@ -2908,8 +2955,11 @@ function formatCourseStages(
           }
           const instructionView = sharedInstructions && administrationHasAmountFacts(component)
             ? sharedInstructionDisplayView(clause, oneOrCourse.instruction!) : undefined;
-          const instructionDisplay = instructionView ? {
-            alreadyRendered: sharedInstructions!.some(previous => equalStructuredValues(previous, instructionView)),
+          const covered = style === "long" && !customFormatter && !groups.size && step.administrations.length > 1 &&
+            options?.realizationMode !== "roundtrip" && warningAlreadyShown(clause, step.administrations, component,
+              oneOrCourse.instruction ?? step.administrations[0].syntax?.instructionGraph?.sourceText ?? "");
+          const instructionDisplay = instructionView || covered ? {
+            alreadyRendered: !!covered || sharedInstructions!.some(previous => equalStructuredValues(previous, instructionView)),
             rendered: false
           } : undefined;
           if (sourceAllowance && sharedLabel !== undefined && !customFormatter && display.schedule?.recurrence) {

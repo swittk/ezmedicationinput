@@ -5554,13 +5554,13 @@ describe("whole-clause polarity during instruction fragment recovery", () => {
   const thaiAdministration = "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ";
   it.each([
     { source: "Take 1 tablet daily, do not crush or chew.", verbs: ["crush", "chew"], negative: true,
-      en: administration + "Do not crush. Do not chew.", th: thaiAdministration + "ห้ามบด. ห้ามเคี้ยว." },
+      en: administration + "Do not crush or chew.", th: thaiAdministration + "ห้ามบดหรือเคี้ยว." },
     { source: "Take 1 tablet daily, do not chew or crush.", verbs: ["chew", "crush"], negative: true,
-      en: administration + "Do not chew. Do not crush.", th: thaiAdministration + "ห้ามเคี้ยว. ห้ามบด." },
+      en: administration + "Do not chew or crush.", th: thaiAdministration + "ห้ามเคี้ยวหรือบด." },
     { source: "Take 1 tablet daily. Do not crush or chew.", verbs: ["crush", "chew"], negative: true,
-      en: administration + "Do not crush. Do not chew.", th: thaiAdministration + "ห้ามบด. ห้ามเคี้ยว." },
+      en: administration + "Do not crush or chew.", th: thaiAdministration + "ห้ามบดหรือเคี้ยว." },
     { source: "Take 1 tablet daily; do not crush or chew.", verbs: ["crush", "chew"], negative: true,
-      en: administration + "Do not crush. Do not chew.", th: thaiAdministration + "ห้ามบด. ห้ามเคี้ยว." },
+      en: administration + "Do not crush or chew.", th: thaiAdministration + "ห้ามบดหรือเคี้ยว." },
     { source: "Take 1 tablet daily, do not crush.", verbs: ["crush"], negative: true,
       en: administration + "Do not crush.", th: thaiAdministration + "ห้ามบด." },
     { source: "Crush the tablet.", verbs: ["crush"], negative: false, en: "Crush tablet.", th: "บดยาเม็ด." },

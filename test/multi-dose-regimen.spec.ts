@@ -2038,8 +2038,8 @@ describe("cycle eligibility stays visible on structured-only import", () => {
     const before = JSON.stringify(standalone);
     for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
       const text = formatSig(standalone, style, { locale });
-      expect(text).toContain("on cycle days 16-25 for 3 cycles");
-      expect(text.split("cycle days")).toHaveLength(2);
+      expect(text).toContain(locale === "th" ? "ยังระบุเวลาในรอบไม่ได้ (วันที่ในรอบ 16-25; 3 รอบ)" : "on cycle days 16-25 for 3 cycles");
+      expect(text.split("16-25")).toHaveLength(2);
     }
     expect(formatSig(row, "long", { locale: "en" }).toLowerCase().split("cycle days")).toHaveLength(2);
     expect(JSON.stringify(standalone)).toBe(before);
@@ -2364,7 +2364,7 @@ describe("round47 public preview timing and resolver ownership", () => {
 
   it.each([
     { name: "code-only", period: undefined, short: "1 tab QAM" },
-    { name: "daily", period: 1, short: "1 tab QAM MORN" },
+    { name: "daily", period: 1, short: "1 tab QAM" },
     { name: "every two days", period: 2, short: "1 tab Q2D MORN" }
   ])("renders the live $name morning cadence without changing the source code", ({ period, short }) => {
     const timing: FhirDosage["timing"] = {
@@ -5119,7 +5119,7 @@ describe("selected withholding occurrence realization", () => {
         args: [{ role: AdviceArgumentRole.Time, relation: AdviceRelation.Until, normalized: "mon" }]
       }]);
       expect.soft(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Hold until Monday");
-      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/งดยา.*จน(?:ถึง|กว่า).*วันจันทร์/u);
+      expect.soft(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/งดการให้ยาจนกว่าวันจันทร์/u);
       expect.soft(JSON.stringify(input)).toBe(before);
     }
   });

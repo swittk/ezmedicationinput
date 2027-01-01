@@ -1,3 +1,4 @@
+import { isNextDoseReference } from "../locale-realization";
 /** "Hold 08:00 or 20:00", "skip the 8 PM dose or call the clinic": the order
  * does not say which dose is withheld. A dose that might be the held one is
  * not confirmed as due, while supply still covers every dose that can be given.
@@ -207,15 +208,37 @@ function holdMember(
 }
 
 /** A saved row keeps its graph undecoded. Only a hold beside an "or" is worth decoding. */
-function memberGraph(member: CanonicalAdministration): CanonicalInstructionGraph | undefined {
+function memberGraph(member: CanonicalAdministration, bounded = false): CanonicalInstructionGraph | undefined {
   if (member.syntax) return member.syntax.instructionGraph;
   const extensions = (member.provenance?.data as { extension?: FhirExtension[] } | undefined)?.extension;
   const graph = extensions?.find(entry => entry.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL);
+  if (bounded) return graph && parseInstructionGraphExtension(extensions);
   if (!graph?.extension?.some(field => field.url === "sourceText" && DISJUNCTION_CUE.test(field.valueString ?? "")) ||
       !graph.extension.some(field => field.url === "action" && field.extension?.some(part =>
         part.url === "predicateLemma" && part.valueString === HOLD_LEMMA ||
         part.url === "semanticClass" && part.valueString === WITHHOLD_CLASS))) return undefined;
   return parseInstructionGraphExtension(extensions);
+}
+
+/** A bounded prohibition is an exception at a visit, never a standing
+ * predicate on whichever member happened to carry its text. */
+export function boundedHold(member: CanonicalAdministration) {
+  const graph = memberGraph(member, true);
+  if (!graph) return;
+  for (const edge of graph.relations ?? []) {
+    if (!edge.condition || edge.kind !== AdviceRelation.If || edge.fromActionIndex !== undefined) continue;
+    const frame = graph.actions[edge.toActionIndex];
+    if (!frame || frame.args.length !== 1 || frame.modality ||
+        !(frame.predicate.semanticClass === "administration" && frame.polarity === AdvicePolarity.Negate ||
+          frame.predicate.semanticClass === WITHHOLD_CLASS && frame.polarity !== AdvicePolarity.Negate)) continue;
+    const arg = frame.args[0];
+    const days = arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For &&
+      arg.quantity?.unit === "d" ? arg.quantity.value : undefined;
+    if (!(arg.role === AdviceArgumentRole.Object && isNextDoseReference(arg.text)) &&
+        !(days && days > 0 && Number.isInteger(days))) continue;
+    const condition = conditionPredicate(edge.condition);
+    if (condition) return { guard: { kind: "not" as const, condition }, days };
+  }
 }
 
 /** Holds written in this stage, once each even when several rows repeat them. */

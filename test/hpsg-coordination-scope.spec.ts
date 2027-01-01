@@ -7246,7 +7246,10 @@ describe("inherited warning relation presence", () => {
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
       for (const word of fixture.words) expect(english.split(word).length - 1).toBe(1);
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect((thai.match(/ห้าม/gu) ?? []).length).toBe(2);
+      if (fixture.words.includes("crush")) {
+        expect(english.split("do not crush or chew")).toHaveLength(2);
+        expect(thai.split("ห้ามบดหรือเคี้ยว")).toHaveLength(2);
+      } else expect((thai.match(/ห้าม/gu) ?? []).length).toBe(2);
       expect(JSON.stringify(input)).toBe(saved);
     }
     expect(JSON.stringify(parsed)).toBe(before);

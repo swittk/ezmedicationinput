@@ -1,3 +1,4 @@
+import { DOSE_NUMBER_WORDS } from "./hpsg/lexical-classes";
 import type { FhirCoding } from "./types";
 import { closingEventTime, occurringFinding, translateFindingPredicate, translatedNeed, type SelectedFindingWording } from "./condition-predicate";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
@@ -2915,7 +2916,7 @@ function realizeAction(
     (arg.relation ?? frame.relation ?? AdviceRelation.On) === AdviceRelation.On).length > 1;
   const argumentText = (arg: AdviceArgument, relation = arg.relation): string => {
     const label = translatedArgument(arg, locale, relation, clause?.additionalInstructions, sourceLocale);
-    const text = spokenClocks && spokenClock.test(arg.text) ? label.replace(/^([0-9]{2}:[0-9]{2}):00$/u, "$1") : label;
+    const text = arg.role === AdviceArgumentRole.Time && spokenClock.test(arg.text) && (spokenClocks || frame.predicate.semanticClass === "prepare") ? label.replace(/^([0-9]{2}:[0-9]{2}):00$/u, "$1") : label;
     return customSite && arg.role === AdviceArgumentRole.Site ? advice.siteArgument(text) : text;
   };
   // Never discard inherited prohibition or modality: its governing words may
@@ -3556,7 +3557,7 @@ export function unstatedAdministrationGuard(clause: CanonicalSigClause): Medicat
  * current administration guard. Keep the graph and advice intact; only this
  * exact action and its incoming condition occurrences share realization.
  * Explicit targets and unrecognized qualifiers remain independently rendered. */
-function canonicalWithholdingOccurrence(
+export function canonicalWithholdingOccurrence(
   graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause
 ): CanonicalInstructionRelation[] | undefined {
   const clinical = clause.clinicalAdjuncts;
@@ -3565,11 +3566,13 @@ function canonicalWithholdingOccurrence(
   const frame = graph.actions[actionIndex];
   if (frame.modality !== undefined) return undefined;
   const prohibitedAdministration = isProhibitedMedicationAdministration(frame);
+  const withholding = frame.predicate.semanticClass === "withhold-administration" ||
+    frame.predicate.semanticClass === "avoidance" && frame.args[0]?.conceptId === "medication-dose";
   // "Do not use" forbids the dose whatever its verb.
   if (prohibitedAdministration && clause.method && frame.predicate.lemma !== "use" &&
       !actionMatchesCanonicalMethod(frame, clause)) return undefined;
   if (!prohibitedAdministration && (frame.polarity === AdvicePolarity.Negate ||
-      frame.predicate.semanticClass !== "withhold-administration")) return undefined;
+      !withholding)) return undefined;
   const incoming: CanonicalInstructionRelation[] = [];
   for (const relation of graph.relations ?? []) {
     // An independently ordered/dependent action still owns that relationship.
@@ -3581,7 +3584,7 @@ function canonicalWithholdingOccurrence(
   // The source condition grammar identifies a medication nominal, but the
   // regimen binder must prove the whole nominal, not just its matched subset.
   // That action-scoped proof follows the incoming condition through wire.
-  const selectedMedicationTarget = frame.predicate.semanticClass === "withhold-administration" &&
+  const selectedMedicationTarget = withholding &&
     frame.args.length === 1 && !frame.args[0].relation &&
     (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme);
   if ((!frame.args.length || selectedMedicationTarget) &&
@@ -4256,6 +4259,16 @@ function translatedSiteContactWarning(text: string, locale: string): string | un
 }
 
 /** Wording for a source fragment in its span's language. Only the intact span owns its translations. */
+export function translatedVehicleDuration(text: string, locale: string): string | undefined {
+  if (baseLanguageTag(locale) !== "th") return;
+  const vehicle = /^(?:drug|medicine|medication) in (.+) over (\w+) (hours?|minutes?)$/iu.exec(text.trim());
+  if (!vehicle) return;
+  const liquid = registeredSubstanceWording(vehicle[1], locale);
+  const duration = DOSE_NUMBER_WORDS.get(vehicle[2].toLowerCase()) ?? Number(vehicle[2]);
+  if (liquid && Number.isFinite(duration) && duration > 0)
+    return "ยาใน" + liquid + " ใช้เวลา " + duration + (/hour/iu.test(vehicle[3]) ? " ชั่วโมง" : " นาที");
+}
+
 function opaqueWordingTranslation(span: CanonicalSourceSpan, fragment: CanonicalSourceSpan, locale: string,
   graph: CanonicalInstructionGraph): string | undefined {
   const wording = opaqueWording(graph, span);
@@ -4265,7 +4278,7 @@ function opaqueWordingTranslation(span: CanonicalSourceSpan, fragment: Canonical
     primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim();
   if (supplied) return supplied;
   if (baseLanguageTag(wording.locale ?? inferMedicationLocale(fragment.text, "en")) === baseLanguageTag(locale)) return undefined;
-  return registeredNominalLabel(fragment.text, locale) ?? translatedProhibitionList(fragment.text, locale) ??
+  return registeredNominalLabel(fragment.text, locale) ?? translatedVehicleDuration(fragment.text, locale) ?? translatedProhibitionList(fragment.text, locale) ??
     translatedSiteContactWarning(fragment.text, locale);
 }
 
@@ -6731,6 +6744,35 @@ function composeInstructionNodes(
     let node = nodes[nodeIndex];
     const ownerIndex = node.actionIndex ?? node.conditionTargetActionIndex;
     const owner = ownerIndex === undefined ? undefined : graph.actions[ownerIndex];
+    // Bare verbs sharing one negation form one list. Each signed action
+    // stays on the wire. A qualifier, new directive or relation ends the list.
+    if (node.actionIndex !== undefined && owner?.polarity === AdvicePolarity.Negate &&
+        !owner.args.length && !owner.polaritySource && !graph.relations?.length && !graph.opaqueSpans?.length) {
+      const thai = baseLanguageTag(locale) === "th";
+      const head = (thai ? /^ห้าม/u : /^(?:do|must) not /iu).exec(node.text)?.[0];
+      if (head && (thai || baseLanguageTag(locale) === "en")) {
+        const verbs = [node.text.slice(head.length)];
+        let last = node, end = nodeIndex;
+        while (end + 1 < nodes.length) {
+          const next = nodes[end + 1];
+          if (next.actionIndex !== last.actionIndex! + 1) break;
+          const action = graph.actions[next.actionIndex];
+          if (action.polarity !== AdvicePolarity.Negate || action.polaritySource !== "shared" ||
+              action.modality !== owner.modality || action.args.length ||
+              !next.text.toLowerCase().startsWith(head.toLowerCase()) ||
+              !/^\s*,?\s*(?:or|nor|หรือ)?\s*$/iu.test(graph.sourceText.slice(last.end, next.start))) break;
+          verbs.push(next.text.slice(head.length));
+          last = nodes[++end];
+        }
+        // Do not turn the first part of a qualified list into a separate choice.
+        if (verbs.length > 1 && graph.actions[last.actionIndex! + 1]?.polaritySource !== "shared") {
+          nodeIndex = end;
+          const join = thai ? "หรือ" : verbs.length > 2 ? ", or " : " or ";
+          const tail = verbs.pop();
+          node = { ...node, end: last.end, text: head + verbs.join(", ") + join + tail };
+        }
+      }
+    }
     if (node.conditionTargetActionIndex !== undefined && owner && node.end <= owner.span.start &&
         nodes[nodeIndex + 1]?.conditionTargetActionIndex === ownerIndex &&
         nodes[nodeIndex + 1].end <= owner.span.start) {

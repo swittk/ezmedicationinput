@@ -1076,6 +1076,19 @@ function uncoveredNamedCycleSource(
   return undefined;
 }
 
+function simpleCycleOrdinal(cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>): boolean {
+  if (cycle.cycleConcept || cycle.dayOneEvent || !cycle.days.length || cycle.anchor) return false;
+  const lexicon = medicationConditionLexicalFeatures("en").calendar.cycle;
+  const source = cycle.sourceText.trim();
+  const match = new RegExp("^(?:" + lexicon.frame + ")", "iu").exec(source);
+  if (!match || match[3] || cycle.periodDays) return false;
+  const tail = source.slice(match[0].length), count = lexicon.repeatCount.exec(tail);
+  const days: number[] = [];
+  return (!tail || count?.[0] === tail && Number(count[1]) === cycle.cycles) &&
+    !appendCycleDays(days, match[2], lexicon.dayPart && new RegExp(lexicon.dayPart, "giu")) &&
+    days.length === cycle.days.length && days.every((day, i) => day === cycle.days[i]);
+}
+
 /** Keep the complete source qualifier separate from the translated day-one
  * definition; the audit uses precisely the qualifier selected for rendering. */
 export function selectedCycleQualifierWording(
@@ -1084,7 +1097,8 @@ export function selectedCycleQualifierWording(
   named?: ReturnType<typeof getMedicationInstructionConcept>
 ): { text: string; retainedText?: string } {
   const namedTiming = named && words.namedCycleTiming;
-  const sourceQualifier = sourceProjectionVerified === false ? "" : cycle.sourceText.trim();
+  const sourceQualifier = sourceProjectionVerified === false || locale.startsWith("th") && simpleCycleOrdinal(cycle)
+    ? "" : cycle.sourceText.trim();
   let qualifier = "";
   if (namedTiming || !sourceQualifier) {
     let days = "";
@@ -1203,7 +1217,7 @@ function formatCycleConstraint(
   const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
   // Current typed cycle fields own display after a source disagreement.
   // An instruction removed below cannot already realize the retained qualifier.
-  const dropCycle = (namedTiming || clause.sourceProjectionVerified === false) && retainedQualifier;
+  const dropCycle = (namedTiming || clause.sourceProjectionVerified === false || wordingLocale.startsWith("th") && simpleCycleOrdinal(cycle)) && retainedQualifier;
   const dropDefinition = dayOneText && dayOneSource;
   const alreadyRealized = style === "long" && sourceQualifier &&
     clause.additionalInstructions?.some(instruction => {

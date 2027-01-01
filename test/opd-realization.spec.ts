@@ -3367,7 +3367,7 @@ describe("round55: current clinical facts and independent graph meaning", () => 
       for (const locale of ["en", "th"]) for (const realizationMode of ["normalized", "roundtrip"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode });
         expect(text.match(locale === "en" ? /if the solution is too thick/gu
-          : /ถ้า\s*the solution is too thick/gu)).toHaveLength(1);
+          : /ถ้าสารละลายข้นเกินไป/gu)).toHaveLength(1);
         if (locale === "en") {
           if (realizationMode === "roundtrip") expect([source, source + "."]).toContain(text);
           else expect(text).toBe(source + ".");

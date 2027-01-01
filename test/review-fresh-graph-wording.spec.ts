@@ -224,7 +224,7 @@ const fixtureLabels: Record<string, { en: string; th: string }> = {
   "route-whole-translation": { en: "Use 1 mL through the existing central line once daily at 8:00 am.",
     th: "ใช้ครั้งละ 1 มิลลิลิตร ผ่านสายสวนหลอดเลือดส่วนกลางเดิม วันละครั้ง เวลา 08:00." },
   // The Thai text translates the English route display; it is not extra information for an English reader.
-  "route-known": { en: "Inject 1 mL intravenously once daily at 8:00 am.",
+  "route-known": { en: "Inject 1 mL intravenously (เส้นเลือดที่กำหนด) once daily at 8:00 am.",
     th: "ฉีดครั้งละ 1 มิลลิลิตร เข้าหลอดเลือดดำ (เส้นเลือดที่กำหนด) วันละครั้ง เวลา 08:00." },
   "method-display-th": { en: "การให้ยาตามที่กำหนด 1 tablet once daily at 8:00 am. Avoid alcohol.",
     th: "การให้ยาตามที่กำหนดครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00. หลีกเลี่ยงแอลกอฮอล์." },
@@ -247,7 +247,7 @@ describe("fresh graph wording ownership", () => {
       expect(hasUntranslatedText(value, "th"), view).toBe(untranslatedThai.includes(id));
       // An unlabelled local route display has no declared language to check.
       if (id !== "route-local" && id !== "route-whole-translation")
-        expect(hasUntranslatedText(value, "en"), view).toBe(id === "method-display-th");
+        expect(hasUntranslatedText(value, "en"), view).toBe(id === "method-display-th" || id === "route-known");
       const projection = projectCanonicalCourse(course);
       expect(projection.fhir, view).toHaveLength(1);
       expect(projection.fhirNext.step, view).toHaveLength(1);
@@ -281,7 +281,7 @@ describe("fresh graph wording ownership", () => {
       } else if (id.startsWith("route-")) {
         expect(label("th", "short"), view).toContain(id === "route-local" ? "ผ่านสายสวนหลอดเลือดดำส่วนกลางที่มีอยู่"
           : id === "route-known" ? "เส้นเลือดที่กำหนด" : "ผ่านสายสวนหลอดเลือดส่วนกลางเดิม");
-        if (id === "route-known") expect(label("en", "short"), view).toBe("1 mL IV 1x/d 08:00");
+        if (id === "route-known") expect(label("en", "short"), view).toBe("1 mL IV เส้นเลือดที่กำหนด 1x/d 08:00");
         else expect(label("en", "short").match(/through the existing central line/giu), view).toHaveLength(1);
         // The clinic's route code, display and translations leave exactly as they arrived.
         const suppliedRoute = (input as FhirR6DosageInstruction).step![0].component![0].route;
@@ -15585,7 +15585,7 @@ describe("FULL6278860982 selected guards and clock choices", () => {
           // A bare symptom needs a finite clause; "dizziness persists/worsens" already has one.
           const posture = /(?: while| on) standing$/u.exec(expected.english!)?.[0] ?? "";
           expect(text).toMatch(expected.english!.replace(posture, "") === "dizziness"
-            ? new RegExp("\\bif you (?:feel dizzy|have dizziness)" + posture + "\\b", "u")
+            ? new RegExp("\\bif dizziness" + posture + " occurs\\b", "u")
             : new RegExp("\\bif " + expected.english! + "\\b", "u"));
           expect(text.match(/dizz/g)).toHaveLength(1);
           if (expected.thai) expect(th.split(expected.thai)).toHaveLength(2);

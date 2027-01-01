@@ -4065,9 +4065,9 @@ describe("FULL626347 selected provider and sequence ownership", () => {
           expect(member.schedule?.recurrence).toMatchObject({ period: 4, periodUnit: "h", eventWindow: { start: "WAKE", end: "HS" } });
           expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
           expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-            .toBe("Take 1 tablet orally every 4 hours between waking and bedtime. While awake.");
+            .toBe("Take 1 tablet orally every 4 hours while awake.");
           expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-            .toBe("รับประทานครั้งละ 1 เม็ด ทุก 4 ชั่วโมง ระหว่างตื่นนอนถึงก่อนนอน. ขณะตื่น.");
+            .toBe("รับประทานครั้งละ 1 เม็ด ทุก 4 ชั่วโมง ขณะตื่น.");
           const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
             timeZone: "UTC", limit: 4, eventClock: { WAKE: "07:00", HS: "22:00" } };
           const expected = ["07", "11", "15", "19"].map(hour => "2027-01-01T" + hour + ":00:00+00:00");

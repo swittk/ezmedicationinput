@@ -145,7 +145,7 @@ export function projectCanonicalCourse(course: CanonicalCourse, options?: ParseO
 import {
   toFhirR5Dosages as toFhirR5DosagesInternal, toEzDosages,
   assertCurrentR6DosageInstruction,
-  withDosageEditProvenance, isRenderedInstructionMarker,
+  withDosageEditProvenance,
   dosageMatchesSavedProjection, markFreshDoseSource, getFreshDoseSource,
   dosageNarrativeEvidence,
   getDosageSourceOwnership,
@@ -1500,12 +1500,12 @@ export function formatSigBatch(
   // Only the complete course can distinguish the same warning occurrence
   // from independently authored warnings. Standalone defaults remain complete.
   if(hasCondition && style==="long" && dosages.length>1 && options?.realizationMode!=="roundtrip" &&
-      dosages[0].extension?.some(isRenderedInstructionMarker) &&
-      dosages[0].extension?.some(e=>e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) &&
+      dosages.some(row=>row.extension?.some(e=>e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)) &&
       !hasClauseFormatOverride(resolveSigLocalization(options?.locale,options?.i18n),style)) {
     const course=previewCourse(dosages);
-    if(course.provenance?.sourceTextAgreed && course.stages[0]?.administrations.some(member=>
-        member.predicate && member.syntax?.instructionGraph?.relations?.some(relation=>relation.targetBindingComplete)))
+    if(course.stages[0]?.administrations.some(member=>
+        (course.provenance?.sourceTextAgreed || !member.predicate) &&
+        member.syntax?.instructionGraph?.relations?.some(relation=>relation.targetBindingComplete)))
       return formatCanonicalCourse(course,style,options);
   }
   // After group classification a single row needs neither a separator nor

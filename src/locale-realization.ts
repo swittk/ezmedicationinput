@@ -95,6 +95,12 @@ export function registeredNominalLabel(text: string | undefined, locale: string)
     NOMINAL_LABELS.get(key.replace(/^(?:an?|the) /u, "")), locale);
 }
 
+/** All registered translations of this nominal select one opportunity. */
+export function isNextDoseReference(text: string): boolean {
+  const nominal = NOMINAL_LABELS.get(text.trim().toLowerCase());
+  return !!nominal && nominal.th === NOMINAL_LABELS.get("next dose")?.th;
+}
+
 /** As above, for a nominal that names days ("on dialysis days"). */
 export function registeredDayLabel(text: string | undefined, locale: string): string | undefined {
   return localizedValue(DAY_NOMINALS.get(text?.trim().toLowerCase() ?? ""), locale);

@@ -13,7 +13,8 @@ import { inputToCanonical } from "./adapters/canonical-course";
 import { courseFromCanonicalRows, nextDueDoses as executeDue, nextDueDosesDetailed as executeDetailed,
   calculateTotalUnits as executeSupply,
   MedicationQuantityCalculationError } from "./execution/engine";
-import { holdEvaluator, uncertainHoldOutcomes, withholdUncertainDoses } from "./regimen/uncertain-hold";
+import { addCalendarDaysAtClock, getTimeParts } from "./execution/calendar";
+import { boundedHold, holdEvaluator, uncertainHoldOutcomes, withholdUncertainDoses } from "./regimen/uncertain-hold";
 export { MedicationQuantityCalculationError };
 
 type ScheduleInput = FhirDosage | readonly FhirDosage[] | FhirR6DosageInstructionInput |
@@ -25,11 +26,48 @@ function executionCourse(input: CanonicalScheduleInput): CanonicalCourse {
   return "stages" in input ? input as CanonicalCourse
     : { kind: "course", stages: [{ administrations: [input as CanonicalAdministration] }] };
 }
+/** Resolve "next" against the ordered course, before applying the guard.
+ * Supply, due visits and detailed visits all use the same admission rule. */
+function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInput, options: T) {
+  const evaluate = options.evaluateCondition;
+  if (!evaluate) return { input, options };
+  const course = executionCourse(input);
+  const tests = new Map<NonNullable<CanonicalAdministration["predicate"]>, (at: string) => boolean>();
+  const origins = new Map<CanonicalAdministration, CanonicalAdministration>();
+  const stages = course.stages.map(stage => {
+    const holds = stage.administrations.map(boundedHold).filter(h => h !== undefined);
+    if (!holds.length) return stage;
+    const order = new Date(options.orderedAt ?? options.from);
+    const zone = options.timeZone ?? options.config?.timeZone ?? "UTC";
+    const next = holds.some(h => !h.days) ? executeDetailed({ ...course, stages: [stage] },
+      { ...options, from: order, limit: 1 })[0] : undefined;
+    const ranges = holds.map(({ guard, days }) => {
+      const end = days && addCalendarDaysAtClock(order, days, zone, getTimeParts(order, zone));
+      return { guard, end: end ? +end : days && +order + days * 86400000 };
+    });
+    return { ...stage, administrations: stage.administrations.map((member, index) => {
+      const guards = ranges.filter(h => h.end || next?.source?.administrationIndex === index);
+      if (!guards.length) return member;
+      const conditions = guards.map(h => h.guard);
+      const predicate = { kind: "all" as const, conditions: member.predicate ? [member.predicate, ...conditions] : conditions };
+      tests.set(predicate, at => (!member.predicate || evaluate(member.predicate, at) === true) &&
+        guards.every(h => (h.end ? Date.parse(at) >= h.end || Date.parse(at) < +order : at !== next?.time) ||
+          evaluate(h.guard, at) === true));
+      const copy = { ...member, predicate };
+      origins.set(copy, member);
+      return copy;
+    }) };
+  });
+  if (!tests.size) return { input, options };
+  return { input: { ...course, stages }, origins, options: { ...options,
+    evaluateCondition: (condition, at) => tests.get(condition)?.(at) ?? evaluate(condition, at) } as T };
+}
+
 /** Doses that might be the withheld one are left out of the confirmed schedule. */
 function confirmedDoses(input: CanonicalScheduleInput, options: NextDueDoseOptions) {
   const held = withholdUncertainDoses(executionCourse(input));
-  return { held, input: held?.course ?? input, options: held && options.evaluateCondition
-    ? { ...options, evaluateCondition: holdEvaluator(held.guards, options.evaluateCondition) } : options };
+  return { held, ...boundedVisits(held?.course ?? input, held && options.evaluateCondition
+    ? { ...options, evaluateCondition: holdEvaluator(held.guards, options.evaluateCondition) } : options) };
 }
 
 export function nextDueDoses(
@@ -48,10 +86,12 @@ export function nextDueDosesDetailed(input: ScheduleInput, options: NextDueDoseO
   const { held, ...confirmed } = confirmedDoses(inputToCanonical(input, options.alternativeChoices), options);
   const doses = executeDetailed(confirmed.input, confirmed.options);
   // Report the administration as the caller supplied it, not the divided part.
-  return held ? doses.map(dose => {
-    const origin = held.origins.get(dose.administration as CanonicalAdministration);
-    return origin ? { ...dose, administration: origin.administration as DueDose["administration"],
-      source: dose.source && { ...dose.source, administrationIndex: origin.administrationIndex } } : dose;
+  return held || confirmed.origins ? doses.map(dose => {
+    const original = confirmed.origins?.get(dose.administration as CanonicalAdministration);
+    const origin = held?.origins.get(original ?? dose.administration as CanonicalAdministration);
+    if (origin) return { ...dose, administration: origin.administration as DueDose["administration"],
+      source: dose.source && { ...dose.source, administrationIndex: origin.administrationIndex } };
+    return original ? { ...dose, administration: original as DueDose["administration"] } : dose;
   }) : doses;
 }
 export function calculateTotalUnits(options: TotalUnitsOptions | CanonicalSupplyOptions): TotalUnitsResult {
@@ -59,11 +99,13 @@ export function calculateTotalUnits(options: TotalUnitsOptions | CanonicalSupply
     throw new MedicationQuantityCalculationError("missing-regimen",
       "A medication dosage or complete treatment course is required for supply calculation.");
   const dosage = inputToCanonical(options.dosage, options.alternativeChoices);
-  const total = executeSupply({ ...options, dosage });
+  const guarded = boundedVisits(dosage, options);
+  const total = executeSupply({ ...guarded.options, dosage: guarded.input });
   // One of the named doses is withheld. Supply the most any of those outcomes needs.
-  const outcomes = options.timeZone ? uncertainHoldOutcomes(executionCourse(dosage)) : undefined;
+  const outcomes = options.timeZone ? uncertainHoldOutcomes(executionCourse(guarded.input)) : undefined;
   if (!outcomes) return total;
-  const totals = outcomes.map(outcome => executeSupply({ ...options, dosage: outcome.course,
-    ...(options.evaluateCondition ? { evaluateCondition: holdEvaluator(outcome.guards, options.evaluateCondition) } : {}) }));
+  const evaluate = guarded.options.evaluateCondition;
+  const totals = outcomes.map(outcome => executeSupply({ ...guarded.options, dosage: outcome.course,
+    ...(evaluate ? { evaluateCondition: holdEvaluator(outcome.guards, evaluate) } : {}) }));
   return totals.reduce((most, next) => next.totalUnits > most.totalUnits ? next : most);
 }

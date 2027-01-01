@@ -1,3 +1,4 @@
+import { isNextDoseReference } from "../../locale-realization";
 import { hasPrecedingMedicationAmount } from "../quantity-lexicon";
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
@@ -594,7 +595,8 @@ function withholdingDoseTarget(
   }> = [];
   const siteArguments: AdviceFrame["args"] = [];
   for (const argument of frame.args) {
-    if (argument.role === AdviceArgumentRole.Duration) {
+    if (argument.role === AdviceArgumentRole.Duration ||
+        argument.role === AdviceArgumentRole.Object && isNextDoseReference(argument.text)) {
       target.durationBounded = true;
       continue;
     }
@@ -1553,8 +1555,13 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const countedAntecedent = selectedOwner ? countedAdviceAntecedentAt(context, start) : undefined;
     if (countedAntecedent !== undefined) guard = undefined;
     const postfixOwner = selectedOwner && selectedOwner.span.end <= lead.sourceStart ? selectedOwner : undefined;
+    // In "avoid X unless ..., do Y", the immediately preceding directive
+    // owns the exception. The comma begins a new, independent directive.
+    const trailingException = relation === AdviceRelation.Unless && frames.some(frame =>
+      frame.span.end <= lead.sourceStart && !context.state.input.slice(frame.span.end, lead.sourceStart).trim() &&
+      isScopeTarget(context, frame));
     let nextIndex = -1;
-    for (let index = 0; !postfixOwner && index < frames.length; index++) {
+    for (let index = 0; !postfixOwner && !trailingException && index < frames.length; index++) {
       const frame = frames[index];
       if (guard?.alternative && frame.span.start >= guard.alternative.start) break;
       if (frame.span.start < lead.sourceEnd || selectedOwner && frame.span.start < selectedOwner.span.start) continue;

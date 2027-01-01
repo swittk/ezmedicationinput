@@ -1358,8 +1358,7 @@ describe("parseSig core scenarios", () => {
       })
     ]);
     expect(result.meta.leftoverText).toBeUndefined();
-    expect(result.longText.toLowerCase()).toContain("do not crush");
-    expect(result.longText.toLowerCase()).toContain("do not chew");
+    expect(result.longText.toLowerCase()).toContain("do not crush or chew.");
     expect(result.longText.toLowerCase()).not.toContain("swallow whole");
   });
 
@@ -5431,7 +5430,11 @@ describe("topical product forms and workflow", () => {
     expect(dressing.fhir.patientInstruction).toBe("with each dressing change");
 
     const bowel = parseSig("apply after each bowel movement");
-    expect(bowel.fhir.patientInstruction).toBe("after each bowel movement");
+    for (const input of [bowel.fhir, toFhirR5Dosages(bowel.fhirNext)[0]]) {
+      expect(fromFhirDosage(input).meta.canonical.clauses[0].schedule?.activityTiming)
+        .toMatchObject([{ relation: "after", everyOccurrence: true, activity: { text: "bowel movement" } }]);
+    }
+    expect(bowel.longText).toContain("after each bowel movement");
   });
 
   it("does not force suppository or pessary units onto creams", () => {

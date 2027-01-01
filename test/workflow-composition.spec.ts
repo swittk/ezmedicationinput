@@ -820,7 +820,7 @@ describe("032 selected temporal references and procedure PRN", () => {
       locale: "en", procedure: "Rinse mouth 15 mL for 30 seconds twice daily", lemma: "rinse_mouth", amount: 15,
       duration: "for 30 seconds", link: "before", kind: AdviceRelation.Before,
       reference: "inhaling 2 puffs", verb: "inhale", quantity: { value: 2, unit: "puff" },
-      connector: ", then ", sequel: "spit", sequelLemma: "spit", renderedProcedure: "rinse mouth 15 ml", renderedSequel: "spit out"
+      connector: ", then ", sequel: "spit", sequelLemma: "spit", renderedProcedure: "rinse mouth with 15 ml", renderedSequel: "spit out"
     },
     {
       locale: "th", procedure: "กลั้วปาก 10 มล. วันละ 2 ครั้ง นาน 30 วินาที", lemma: "swish", amount: 10,
@@ -840,7 +840,7 @@ describe("032 selected temporal references and procedure PRN", () => {
       duration: "for 30 seconds", link: "after", kind: AdviceRelation.After,
       reference: "taking 1 tablet every 8 hours", verb: "take", quantity: { value: 1, unit: "tab" }, timing: "every 8 hours",
       connector: ", then ", sequel: "seek medical advice", sequelLemma: "consult",
-      renderedProcedure: "rinse mouth 15 ml", renderedSequel: "consult a doctor"
+      renderedProcedure: "rinse mouth with 15 ml", renderedSequel: "consult a doctor"
     },
     {
       locale: "th", procedure: "กลั้วปาก 10 มล. วันละ 2 ครั้ง นาน 30 วินาที", lemma: "swish", amount: 10,

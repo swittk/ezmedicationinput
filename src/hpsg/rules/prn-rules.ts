@@ -6,7 +6,7 @@ import {
   normalizeBodySiteKey
 } from "../../maps";
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { conditionNegationPrefixLength, medicationConditionLexicalFeatures } from "../../medication-condition";
+import { conditionNegationPrefixLength, medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "../../medication-condition";
 import {
   normalizeSymptomKey,
   isUncodedSymptom,
@@ -1183,6 +1183,13 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       .replace(/\s+/g, " ")
       .trim();
     const reasonText = rawReasonText.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+    // A second measured guard may have no consequent. It cannot give
+    // an earlier dose a new, implicit PRN indication.
+    if (hasConditionalReasonLead && !modifierEnd && reasonTokens.length &&
+        medicationConditionLexicalFeatures(context.options?.locale).tokenCue.test(lead.original)) {
+      const atom = medicationConditionAtomLexeme(reasonText, medicationConditionLexicalFeatures(context.options?.locale)).expression;
+      if (atom?.kind === "predicate" && atom.value.kind === "measurement") return [];
+    }
     const range = rangeFromTokens(reasonTokens);
     const reasonAtoms = parsePrnReasonAtoms(context, reasonTokens, {
       predicative: hasConditionalReasonLead

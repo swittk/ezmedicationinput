@@ -41,7 +41,7 @@ describe("medicine held in the mouth", () => {
   });
 
   it("ends the site before a following instruction to let it dissolve", () => {
-    expect(label("Place 1 tablet under the tongue and let it dissolve", "en")).toBe("Place 1 tablet under the tongue. Dissolve.");
+    expect(label("Place 1 tablet under the tongue and let it dissolve", "en")).toBe("Place 1 tablet under the tongue. Let it dissolve.");
   });
 });
 

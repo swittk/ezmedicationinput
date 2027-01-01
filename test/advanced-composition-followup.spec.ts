@@ -1192,10 +1192,8 @@ describe("coordinated prohibition scope across lists and sequence boundaries", (
     expect(codes).not.toContain("418991002");
     const en=formatSig(parsed.fhir,"long",{locale:"en"});
     const th=formatSig(parsed.fhir,"long",{locale:"th"});
-    expect(en).toMatch(/do not chew/i);
-    expect(en).toMatch(/do not swallow/i);
-    expect(th).toMatch(/ห้ามเคี้ยว/);
-    expect(th).toMatch(/ห้ามกลืน/);
+    expect(en).toContain("Do not crush, chew, or swallow");
+    expect(th).toContain("ห้ามบด, เคี้ยวหรือกลืน");
   });
 
   it.each([
@@ -2344,13 +2342,14 @@ describe("independent release oracles for newly observed realistic clinical erro
   it("keeps a clock-anchored delayed dose as a component offset, not an R6 course start", () => {
     const input = "Take 1 tablet daily at 08:00 then another tablet 2 hours later";
     const parsed = parseProductionSig(input);
-    expect(parsed.items[0]?.meta.canonical.clauses[0]?.schedule?.administrationOffsetMinutes)
-      .toBe(120);
-    expect(parsed.items[0]?.fhir.timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
-    expect(parsed.fhirNext.step[0]?.start).toBeUndefined();
-    expect(getAdministrationOffsetMinutes(parsed.fhirNext.step[0]?.component[0])).toBe(120);
-    expect(getAdministrationOffsetMinutes(parsed.fhir[0])).toBe(120);
-    expect(getAdministrationOffsetMinutes(toDosageDetails(parsed.fhir).step[0]?.component[0])).toBe(120);
+    expect(parsed.fhir.map(row => row.doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 1]);
+    expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00"]);
+    expect(parsed.fhir.map(row => getAdministrationOffsetMinutes(row))).toEqual([undefined, 120]);
+    for (const wire of [parsed.fhirNext, toDosageDetails(parsed.fhir)]) {
+      expect(wire.step[0].start).toBeUndefined();
+      expect(wire.step.flatMap(step => step.component.map(row => getAdministrationOffsetMinutes(row))))
+        .toEqual([undefined, 120]);
+    }
     expect(parsed.fhirNext.renderedInstruction).toBe(input);
   });
 

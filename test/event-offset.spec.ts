@@ -1607,8 +1607,7 @@ describe("selected measured follow-up qualifiers remain local", () => {
           .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
       }
       if (fixture.opaqueQualifier) {
-        // Unknown wording remains complete source, including the selected Time.
-        expect(th).toContain("Take 1 tablet 7 days after the first dose as directed");
+        expect(th).toMatch(/รับประทานตามแพทย์สั่ง 1 เม็ดหลังครั้งแรก 7 วัน/u);
         expect(en.match(/as directed/gu)).toHaveLength(1);
       } else expect(th).toContain("หลังครั้งแรก");
       expect(course.instruction).toBe(fixture.source);

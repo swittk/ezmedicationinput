@@ -673,7 +673,7 @@ describe("ordered preparation complements", () => {
       expect(en).toContain("in a cup");
       expect(en).toContain(measured ? "10 mL sterile water" : "a small amount of water");
       if (packet) expect(en.match(/1 packet/gu)).toHaveLength(1);
-      if (clock) expect(en.match(/08:00:00/gu)).toHaveLength(1);
+      if (clock) expect(en.match(/08:00(?!:)/gu)).toHaveLength(1);
       // The unregistered location retains the existing complete-source Thai fallback.
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(source);
       expect(course.instruction).toBe(source);

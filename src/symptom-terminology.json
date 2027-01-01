@@ -4,6 +4,8 @@
     "statePhrases": ["able to swallow", "unable to swallow", "not able to swallow"],
     "persists": "Persistence (finding)",
     "states": [
+      { "names": ["skin irritation occurs", "skin irritation"], "text": "skin irritation occurs", "i18n": { "th": "เกิดการระคายเคืองผิวหนัง" }, "conditionI18n": { "en": "skin irritation occurs" } },
+      { "names": ["the solution is too thick", "solution is too thick"], "text": "the solution is too thick", "i18n": { "th": "สารละลายข้นเกินไป" }, "conditionI18n": { "en": "the solution is too thick" } },
       { "names": ["symptoms", "symptom"], "text": "symptoms", "i18n": { "th": "อาการ" }, "conditionI18n": { "th": "มีอาการ" } },
       { "names": ["awake"], "text": "awake", "i18n": { "th": "ตื่นอยู่" }, "conditionI18n": { "en": "awake" } },
       { "names": ["still awake", "not asleep", "not asleep yet", "not yet asleep", "ยังไม่หลับ"], "text": "still awake", "i18n": { "th": "ยังตื่นอยู่" }, "conditionI18n": { "en": "still awake" } },
@@ -17,7 +19,7 @@
       { "names": ["asleep"], "text": "asleep", "i18n": { "th": "หลับอยู่" }, "conditionI18n": { "en": "asleep" } },
       { "names": ["affected", "you are affected"], "text": "affected", "i18n": { "th": "มีอาการ" }, "conditionI18n": { "en": "affected" } },
       { "names": ["instructed", "directed", "you are instructed", "instructed by your doctor"], "text": "instructed", "i18n": { "th": "แพทย์สั่ง" }, "conditionI18n": { "en": "instructed" } },
-      { "names": ["instructed otherwise", "otherwise instructed", "directed otherwise", "otherwise directed", "told otherwise"], "text": "instructed otherwise", "i18n": { "th": "แพทย์สั่งเป็นอย่างอื่น" }, "conditionI18n": { "en": "instructed otherwise" } },
+      { "names": ["instructed otherwise", "otherwise instructed", "directed otherwise", "otherwise directed", "told otherwise", "advised otherwise"], "text": "instructed otherwise", "i18n": { "th": "แพทย์สั่งเป็นอย่างอื่น" }, "conditionI18n": { "en": "instructed otherwise" } },
       { "names": ["taken with alcohol", "used with alcohol"], "text": "taken with alcohol", "i18n": { "th": "ใช้ร่วมกับแอลกอฮอล์" }, "conditionI18n": { "en": "taken with alcohol" } }
     ],
     "circumstances": [
@@ -383,6 +385,7 @@
     {
       "names": [
         "nausea",
+        "nauseated",
         "queasiness",
         "queasy"
       ],

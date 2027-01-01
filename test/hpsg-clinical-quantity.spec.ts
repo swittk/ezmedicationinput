@@ -9413,7 +9413,7 @@ describe("FULL621331 lexical denominator and compact seconds", () => {
       expect(JSON.stringify(parsed)).toBe(saved);
     });
 
-  it("retains every-day as cadence rather than a period denominator", () => {
+  it("keeps a Thai daily maximum separate from scheduled doses", () => {
     const source = "ไม่เกิน 4 เม็ด ทุกวัน", parsed = parsePublicSig(source, { locale: "th" });
     for (const input of views(parsed)) {
       const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];

@@ -895,7 +895,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (timing) {
     const coding = (preferredPreviewTimingCoding({ code: timing }) ??
       timing.coding?.find(item => item.display?.trim())) as FhirCoding | undefined;
-    const selected = independentTimingDisplay(coding, locale, timing);
+    const selected = independentTimingDisplay(coding, locale, timing, knownTiming?.recurrence);
     if (selected?.retained) return true;
     // A stock translation is not a translation of the qualified scalar
     // that the formatter retained instead.

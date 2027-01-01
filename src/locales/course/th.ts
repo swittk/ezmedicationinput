@@ -54,6 +54,11 @@ export const THAI_COURSE: CourseLanguage = {
     ];
     return "ยังระบุเวลาในรอบไม่ได้" + (details.length ? " (" + details.join("; ") + ")" : "");
   },
+  negateConditionFinding(name, words) {
+    if (words.conditionFindingName === THAI_COURSE.conditionFindingName &&
+        words.notPrefix === THAI_COURSE.notPrefix && name.startsWith("มี")) return "ไม่" + name;
+    return undefined;
+  },
   notPrefix: "ไม่ ",
   allSeparator: " และ ",
   anySeparator: " หรือ ",

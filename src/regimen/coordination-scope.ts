@@ -2032,7 +2032,8 @@ function markCompleteConditionTargetBinding(clause: CanonicalSigClause): void {
     if (!span || !relationHasGrammarFeature(relation.kind, 'conditionScope') ||
         !clinical.localRanges?.some(range => range.start <= span.start && span.end <= range.end)) continue;
     const frame = graph!.actions[relation.toActionIndex];
-    if (frame?.predicate.semanticClass === 'withhold-administration')
+    if (frame?.predicate.semanticClass === 'withhold-administration' ||
+        frame?.predicate.semanticClass === 'avoidance' && frame.args[0]?.conceptId === 'medication-dose')
       relation.targetBindingComplete = true;
     // A completely bound negative administration may realize its selected
     // reference. Keep the authored uncoded identity; no global product alias

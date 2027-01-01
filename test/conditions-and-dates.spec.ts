@@ -79,6 +79,6 @@ it("still codes a finding that a medicine may cause", () => {
 });
 
 it.each([
-  ["Rinse mouth 15 mL twice daily after brushing teeth", "Rinse mouth 15 mL twice daily after brushing teeth.", "บ้วนปาก 15 มิลลิลิตร วันละ 2 ครั้ง หลังแปรงฟัน."],
+  ["Rinse mouth 15 mL twice daily after brushing teeth", "Rinse mouth with 15 mL twice daily after brushing teeth.", "บ้วนปาก 15 มิลลิลิตร วันละ 2 ครั้ง หลังแปรงฟัน."],
   ["Gargle 15 mL twice daily after brushing teeth", "Gargle 15 mL twice daily after brushing teeth.", "กลั้วคอครั้งละ 15 มิลลิลิตร วันละ 2 ครั้ง หลังแปรงฟัน."]
 ])("keeps the event with the rinse: %s", expectLabels);

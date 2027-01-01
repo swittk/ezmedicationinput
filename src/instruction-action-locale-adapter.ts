@@ -13,7 +13,7 @@ import { pushTextToken } from "./lexer/lex";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
 import { listMedicationSurfaceSegmenters } from "./lexer/surface-segmenter";
 import { LexKind, SurfaceTokenKind, type LexToken } from "./lexer/token-types";
-import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, routeCodeFromCodings } from "./maps";
+import { EVENT_TIMING_TOKENS, BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, routeCodeFromCodings } from "./maps";
 import {
   getAdviceRelationDefinition,
   getBodySiteRelationRealization,
@@ -2029,7 +2029,8 @@ function renderEnglish(
       const relationTarget = c.activity;
       const relation = relationHasGrammarFeature(c.frame.relation, "activityFallback")
         ? localizeAdviceRelation(c.frame.relation, c.locale) : undefined;
-      const base = `${c.label}${c.manner ? ` ${c.manner}` : ""}${c.amount ? ` ${c.amount}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${renderEnglishAccompaniment(c)}`;
+      const amount = c.amount ? (c.frame.predicate.lemma === "rinse_mouth" ? " with " : " ") + c.amount : "";
+      const base = `${c.label}${c.manner ? ` ${c.manner}` : ""}${amount}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${renderEnglishAccompaniment(c)}`;
       const body = relation && relationTarget ? `${base} ${relation} ${relationTarget}` : base;
       const time = realizeTimeArgument(c);
       return time ? `${body} ${time}` : body;
@@ -2112,6 +2113,11 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
 }
 
 const MEAL_TIMES = new Set<string>([EventTiming.Meal, EventTiming.Breakfast, EventTiming.Lunch, EventTiming.Dinner]);
+function mealQualifiedObject(source: string): boolean {
+  const first = /^([a-z]+)\s+[a-z]/iu.exec(source)?.[1].toLowerCase();
+  return !!first && MEAL_TIMES.has(EVENT_TIMING_TOKENS[first]);
+}
+
 function thaiTimeHead(time: string): string | undefined {
   return time === "กลางคืน" ? "ตอนกลางคืน"
     : time === "นอน" || time === "bedtime" ? "ก่อนนอน" : undefined;
@@ -2166,6 +2172,8 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "mix-substance": {
       const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
         coextensiveAmount, primaryAmount, substanceAmount } = mixArgumentContent(c);
+      if (!substance && !themeAmount && !primaryAmount && !c.time && c.frame.args.length === 1 &&
+          /^as (?:one|a single) rate$/iu.test(theme ?? "")) return "รวมเป็นอัตราเดียว";
       const themeText = theme ? (coextensiveAmount ??
         `${theme}${themeAmount ? ` ${themeAmount}` : ""}${primaryAmount ? ` ${primaryAmount}` : ""}`) : primaryAmount ?? coextensiveAmount ?? themeAmount ?? "";
       const amountSeparator = substanceArg?.quantity ? " " : amountArg?.conceptId ? "" : " ";
@@ -2272,12 +2280,12 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     }
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
-      const head = c.activity ? thaiText`${c.label}${c.theme}` : c.label;
+      const head = thaiText`${c.label}${c.theme}`;
       const target = c.activity ?? c.substance ?? c.result;
       // "Lie down immediately" keeps its adverb; it has no activity to carry it.
       if (!target) {
         const time = realizeTimeArgument(c);
-        return thaiText`${c.label}${c.duration ? ` ${realizeDurationArgument(c, durationNeedsGovernor(c, true) ? undefined : "")}` : ""}${
+        return thaiText`${head}${c.duration ? ` ${realizeDurationArgument(c, durationNeedsGovernor(c, true) ? undefined : "")}` : ""}${
           time && !c.timeRelation ? ` ${time}` : time}`;
       }
       if (c.frame.relation) {
@@ -2290,7 +2298,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     }
     case "activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
-      const head = c.activity ? thaiText`${c.label}${c.theme}` : c.label;
+      const head = thaiText`${c.label}${c.theme}`;
       const base = suppressActivity(c) || !c.activity ? head : thaiText`${head}${c.activity}`;
       return c.duration ? `${base}${realizeDurationArgument(c, "เป็นเวลา ")}` : base;
     }
@@ -2723,6 +2731,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       if (!source || !/[A-Za-z]/u.test(source) || inferMedicationLocale(source, "en") === "th") return false;
       // Thai directions name a medicine in its own script: "หยุดใช้ aspirin".
       if (/^[A-Za-z][\w-]*$/u.test(source) && frame.args.length > 1 && stopsOrWithholds(frame.predicate.lemma)) return false;
+      // A direct object can be retained by name without assuming it is medication.
+      if (frame.predicate.semanticClass === "withhold-administration" && !argument.relation &&
+          !argument.conceptId && frame.args.length === 1 && mealQualifiedObject(source)) return false;
       if (source.toLowerCase() === "caution") return frame.args.length > 1;
       // So does the order that gives it: "รับประทาน metformin วันละครั้ง".
       if (frame.predicate.semanticClass === "administration" && !argument.relation &&
@@ -2793,7 +2804,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       const nominals = realized.frame.args.filter(argument => argument.role === AdviceArgumentRole.Object ||
         argument.role === AdviceArgumentRole.Theme);
       // A withheld meal or food is not medication: "งดอาหารเช้า".
-      if (nominals.length === 1 && NON_MEDICATION_WITHHELD.has(nominals[0].conceptId ?? ""))
+      if (nominals.length === 1 && (NON_MEDICATION_WITHHELD.has(nominals[0].conceptId ?? "") ||
+          !nominals[0].conceptId && !nominals[0].quantity && mealQualifiedObject(nominals[0].text)))
         return { ...realized, label: "งด" };
       // A qualified dose ("the morning dose") keeps its own wording.
       if (nominals.length === 1 && !nominals[0].quantity && realized.theme === "ขนาดยา")
@@ -2806,6 +2818,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     // Withholding a named medicine is งด. กลั้น belongs to the breath.
     if (action === "hold" && realized.label === "กลั้น" && withholdsNamedMedicine(realized.frame))
       return { ...realized, label: "งด" };
+    if (action === "stop" && realized.theme && realized.activity && !realized.selectedActivity?.relation &&
+        !realized.selectedActivity?.quantity && realized.activity.startsWith("การ")) {
+      return { ...realized, label: "หยุด", theme: thaiText`${realized.activity}ด้วย${realized.theme}`, activity: undefined };
+    }
     if (action === "stop" && realized.label === "หยุดใช้" && realized.theme?.startsWith("การ")) {
       // An activity is stopped, not used: "หยุดดื่ม", "หยุดการรักษา".
       const activity = realized.frame.args.find(argument => argument.role === AdviceArgumentRole.Object);

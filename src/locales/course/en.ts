@@ -42,6 +42,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
     // with its provider. Only the stock finite predicate takes do-support.
     if (words.conditionFindingName !== ENGLISH_COURSE.conditionFindingName ||
         words.notPrefix !== ENGLISH_COURSE.notPrefix) return undefined;
+    if (name === "rash") return "you do not have a rash";
     const lead = "you have ";
     return name.startsWith(lead) ? "you do not have " + name.slice(lead.length) : undefined;
   },

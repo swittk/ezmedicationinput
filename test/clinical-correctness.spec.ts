@@ -540,7 +540,7 @@ describe("clinical SIG correctness and boundary promotion", () => {
     expect(result.fhir.timing).toBeUndefined();
     for (const locale of ["en", "th"] as const) {
       const label = formatSig(result.fhir, "long", { locale });
-      expect(label.replace(/;[^;]*: 10 mg\/kg\/day$/u, "")).toMatch(/10 mg\/kg(?:\/d(?:ay)?\b| per day| ต่อวัน|\/วัน)/u);
+      expect(label.match(/10 mg\/kg\/day/gu)).toHaveLength(1);
       expect(label).not.toMatch(/once daily|every day|วันละครั้ง|ครั้งละ/u);
     }
     // As for every other weight-based amount, the doctor is told that the patient's weight is needed.
@@ -2607,7 +2607,7 @@ describe("object and prohibition coordination cannot invent positive drinking co
     );
     expect(parsed.longText).toMatch(/swish vigorously/iu);
     expect(parsed.longText).toMatch(/do not swallow/iu);
-    expect(parsed.longText).toMatch(/do not eat(?: food| anything)?(?:,| for 30 minutes;?)? (?:or|and) (?:do not )?drink for 30 minutes/iu);
+    expect(parsed.longText).toContain("Do not eat food for 30 minutes. Do not drink for 30 minutes.");
     expect(parsed.longText).not.toMatch(/oromucosal/iu);
     const th = formatSig(parsed.fhir, "long", { locale: "th" });
     expect(th).toMatch(/ห้ามกลืน.*(?:ห้าม|งด)[^.]*อาหาร.*ดื่ม.*30 นาที/u);
@@ -4226,7 +4226,8 @@ describe("round79 current clinical preview ownership", () => {
           expect(short).not.toContain("BED");
           expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
             .toContain(locale === "en" ? "morning" : "เช้า");
-        } else expect(short).toContain("BED");
+        } else if (when && locale === "th") expect(short).toBe("5 มก. ก่อนนอน");
+        else expect(short).toContain("BED");
       }
     }
     expect(toDosageDetails(fresh(toFhirR5Dosages(raw))).step[0].component[0].timing?.code).toEqual(code);
@@ -8019,13 +8020,13 @@ describe("typed wording hooks retain selected warning scope", () => {
   const cases = [
     { tail: "do not drive if dizzy", count: 1, pieces: ["ห้ามขับรถ", "ถ้าเวียนศีรษะ"] },
     { tail: "do not drink for 30 minutes unless instructed otherwise", count: 1,
-      pieces: ["ห้ามดื่ม", "30 นาที", "เว้นแต่ instructed otherwise"] },
+      pieces: ["ห้ามดื่ม", "30 นาที", "เว้นแต่แพทย์สั่งเป็นอย่างอื่น"] },
     { tail: "do not eat for 30 minutes after taking", count: 1,
       pieces: ["ห้ามรับประทานอาหาร", "30 นาที", "หลังการรับประทานยา"] },
     { tail: "should not eat or drink for 30 minutes", count: 2,
       pieces: ["ไม่ควรรับประทานอาหาร", "ไม่ควรดื่ม", "30 นาที"] },
     { tail: "do not eat or drink for 30 minutes unless instructed otherwise", count: 2,
-      pieces: ["ห้ามรับประทานอาหาร", "ห้ามดื่ม", "30 นาที", "เว้นแต่ instructed otherwise"] }
+      pieces: ["ห้ามรับประทานอาหาร", "ห้ามดื่ม", "30 นาที", "เว้นแต่แพทย์สั่งเป็นอย่างอื่น"] }
   ];
   it.each(cases)("preserves typed temporal and conditional meaning with a hook: $tail", ({ tail, count, pieces }) => {
     const parsed = parseBatch("Take 1 tablet daily; " + tail);
@@ -8159,8 +8160,12 @@ describe("registered guard alternative clause boundaries", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en.toLowerCase()).toContain("unless " + predicate);
+      if (source.endsWith("do not drive")) {
+        expect(en).toContain("Avoid alcohol unless instructed otherwise; do not drive.");
+        expect(th).toContain("งดแอลกอฮอล์เว้นแต่แพทย์สั่งเป็นอย่างอื่น; ห้ามขับรถ.");
+      }
       expect(en).not.toMatch(/(?:^|[.;])\s*otherwise\b/iu);
-      expect(th).toContain(predicate);
+      expect(th).toMatch(/เว้นแต่\s*แพทย์สั่งเป็นอย่างอื่น/u);
       expect(importCanonicalCourse(input).instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }

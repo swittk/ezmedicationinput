@@ -1305,14 +1305,14 @@ describe("dimensioned infusion carrier noun phrase composition", () => {
     expect(parsed.items[0].fhir.timing?.repeat?.duration).toBe(4);
     expect(parsed.items[0].fhir.timing?.repeat?.frequency).toBeUndefined();
     expect(parsed.items[0].fhir.text).toBe(input);
-    expect(parsed.items[0].fhir.additionalInstruction?.some(value =>
-      /pause|hold/iu.test(value.text ?? ""))).toBe(true);
+    expect(formatSig(parsed.fhirNext, "long", { locale: "en", realizationMode: "normalized" }))
+      .toMatch(/pause only if SBP (?:falls below|<) ?90/iu);
     expect(formatSig(parsed.items[0].fhir, "long", { locale: "en" })).toMatch(/pause only if SBP (?:falls below|<) ?90/iu);
     const thai = formatSig(parsed.items[0].fhir, "long", { locale: "th" });
     expect(thai).not.toMatch(/pause|only|falls below/u);
     // The conditional pause itself must survive, not merely lose its English.
     expect(thai).toMatch(/(?:หยุด[^;]{0,20}ชั่วคราว|พักการ)/u);
-    expect(thai).toMatch(/SBP[^;]*(?:ต่ำกว่า|น้อยกว่า)\s*90/u);
+    expect(thai).toMatch(/เฉพาะเมื่อ SBP < 90/u);
     expect(thai).toMatch(/(?:ถ้า|หาก|เมื่อ|กรณี)/u);
   });
 });

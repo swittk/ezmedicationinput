@@ -1,4 +1,6 @@
 import { CanonicalAdditionalInstructionExpr, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit } from "./types";
+import { appendCycleDays, medicationConditionLexicalFeatures } from "./medication-condition";
+import { registeredSubstanceWording } from "./advice";
 import { EVENT_TIMING_TOKENS } from "./maps";
 import { positionQualifiesClock } from "./hpsg/lexical-classes";
 import { localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -233,20 +235,32 @@ function separateClockAdvice(schedule: CanonicalScheduleExpr, instruction: Canon
     !isSingleDailyClockAnchor(EventTiming["Before Sleep"], clocks[0]);
 }
 
-/** Coded timing advice a label folds into its administration timing, or words on its own.
- * Every other row stays with the ordinary instructions. */
-export function temporalAdvice(clause: CanonicalSigClause, hasAdministration: boolean, locale: string) {
+/** Keep materials separate from events so a liquid is never coordinated with a clock. */
+export function administrationAdvice(clause: CanonicalSigClause, hasAdministration: boolean, locale: string) {
   const schedule = clause.schedule ?? clause.provisionalSchedule ?? {};
+  let materials: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   let inline: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   let independent: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   for (const instruction of clause.additionalInstructions ?? []) {
+    // A governed liquid belongs to the same administration, including
+    // after projection to wire where the lexical frame is no longer present.
+    if (hasAdministration && !instruction.coding && !instruction.i18n &&
+        clause.method?.text?.toLowerCase() === "take") {
+      const material = /^take with (\d+(?:\.\d+)?\s*[^\d\s]+\s+.+)$/iu.exec(instruction.text ?? "")?.[1];
+      const thai = material && /^th(?:-|$)/iu.test(locale) && registeredSubstanceWording(material, locale);
+      const phrase = thai ? "พร้อม" + thai : material && /^en(?:-|$)/iu.test(locale) ? "with " + material : undefined;
+      if (phrase) {
+        (materials ??= new Map()).set(instruction, phrase);
+        continue;
+      }
+    }
     const temporal = localizedTemporalInstruction(instruction, locale);
     if (!temporal) continue;
     if (temporal.placement === "independent" || separateClockAdvice(schedule, instruction))
       (independent ??= new Map()).set(instruction, temporal.text);
     else if (hasAdministration) (inline ??= new Map()).set(instruction, temporal.text);
   }
-  return { inline, independent };
+  return { inline, independent, materials };
 }
 
 /** Only an inline qualifier and one explicit clock describe the same selected
@@ -336,4 +350,27 @@ export function combineLocalizedFrequencyAndEvents(
   }
 
   return { frequency, event: grammar.joinList(events) };
+}
+
+/** Retain the calendar expansion as the authority. A cycle summary is safe
+ * only if every event, including the last one, agrees with its source. */
+export function calendarCycleSummary(events: NonNullable<CanonicalScheduleExpr["calendarEvents"]>) {
+  const source = events[0]?.sourceText;
+  if (!source || events.length < 2 || !source.includes("cycle")) return;
+  const lexicon = medicationConditionLexicalFeatures("en").calendar.cycle;
+  const match = new RegExp("^(?:" + lexicon.frame + ")", "iu").exec(source);
+  if (!match?.[3]) return;
+  const tail = source.slice(match[0].length), lead = lexicon.startLead.exec(tail);
+  if (!lead) return;
+  const anchor = tail.slice(lead[0].length, lead[0].length + 10);
+  const rest = tail.slice(lead[0].length + 10), repeat = lexicon.repeatCount.exec(rest);
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(anchor) || repeat?.[0] !== rest) return;
+  const days: number[] = [], period = Number(match[3]), count = Number(repeat[1]);
+  if (appendCycleDays(days, match[2], lexicon.dayPart && new RegExp(lexicon.dayPart, "giu")) ||
+      !days.length || days.length * count !== events.length || days[0] < 1 || days[days.length - 1] > period ||
+      days.some((day, i) => day !== days[0] + i)) return;
+  const start = Date.parse(anchor);
+  if (!events.every((event, i) => !event.fhirDateTime && event.sourceText === source &&
+      Date.parse(event.isoDate) === start + (Math.floor(i / days.length) * period + days[i % days.length] - 1) * 86400000)) return;
+  return { range: days.length === 1 ? String(days[0]) : days[0] + "-" + days[days.length - 1], period, count, anchor };
 }

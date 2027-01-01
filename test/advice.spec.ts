@@ -155,9 +155,6 @@ describe("additional instruction rule inventory", () => {
 });
 
 
-describe("alcohol advice action and polarity proof", () => {
-});
-
 
 describe("independent sentence advice ownership", () => {
   it.each([".", ";", "!", "?"])("keeps unknown advice independent after %s", punctuation => {
@@ -183,12 +180,6 @@ describe("independent sentence advice ownership", () => {
 });
 
 
-describe("complete drowsiness composite meaning", () => {
-});
-
-
-describe("drowsiness composite certainty ownership", () => {
-});
 
 
 describe("selected advice evidence and supporting occurrences", () => {
@@ -1561,7 +1552,7 @@ describe("conditional advice localization ownership", () => {
     { advice: "If nausea occurs, you may take it with food.",
       condition: "ถ้าคลื่นไส้", action: "อาจรับประทาน it พร้อมอาหาร" },
     { advice: "If nauseated, take it with food.",
-      condition: "ถ้า nauseated", action: "ให้ take it with food" }
+      condition: "ถ้าคลื่นไส้", action: "ให้ take it with food" }
   ])("keeps unknown text under its localized condition and action: $advice", ({ advice, condition, action }) => {
     const source = "Take 1 tablet daily at 09:00. " + advice;
     const course = importCanonicalCourse(parsePublicSig(source));
@@ -1634,9 +1625,6 @@ describe("conditional advice localization ownership", () => {
   });
 });
 
-
-describe("review semantic mixed-language site coordination", () => {
-});
 
 
 describe("review65 comparison and scoped warning fidelity", () => {
@@ -2041,9 +2029,6 @@ describe("selected next-day persistence wording", () => {
   });
 });
 
-
-describe("empty-stomach instruction polarity and action ownership", () => {
-});
 
 describe("coordinated instruction source coordinates", () => {
   it.each([" ", "  ", "\t", " \t  "])("retains authored offsets across %j whitespace", whitespace => {
@@ -3026,8 +3011,9 @@ describe("fresh compound withholding relation wording coverage", () => {
       }
       for (const locale of ["en", "th"]) {
         const text = formatSig(view, "long", { locale, realizationMode: "normalized" });
-        if (!completeSource) expect(text).toContain(qualified
-          ? "If dizzy when standing or nauseated" : "If dizzy or nauseated");
+        if (!completeSource) expect(text).toContain(locale === "th"
+          ? (qualified ? "ถ้าเวียนศีรษะขณะยืน หรือ คลื่นไส้" : "ถ้าเวียนศีรษะ หรือ คลื่นไส้")
+          : (qualified ? "If dizzy when standing or nauseated" : "If dizzy or nauseated"));
         else {
           expect(text).not.toContain("If dizzy or nauseated");
           expect(text).not.toMatch(/Withhold administration|งดการให้ยา/);

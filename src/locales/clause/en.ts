@@ -12,7 +12,7 @@ import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
 import { canonicalClauseHasAdministrationSemantics } from "../../ir";
-import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, appendLocalizedClockAndQualifiers, temporalAdvice, type LocalizedTimingGrammar } from "../../localized-timing";
+import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, appendLocalizedClockAndQualifiers, calendarCycleSummary, administrationAdvice, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, resolveSigWordingLocale, type SigLongContext, type SigDoseScope } from "../../i18n";
 import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
@@ -1070,6 +1070,9 @@ function describeCalendarBoundsEnglish(
 function describeCalendarEventsEnglish(
   events: NonNullable<CanonicalScheduleExpr["calendarEvents"]>
 ): string | undefined {
+  const cycle = calendarCycleSummary(events);
+  if (cycle) return "on days " + cycle.range + " of each " + cycle.period + "-day cycle, starting " +
+    cycle.anchor + " for " + cycle.count + (cycle.count === 1 ? " cycle" : " cycles");
   const parts: string[] = [];
   for (const event of events) {
     const formatted = event.fhirDateTime ?? formatIsoCalendarDateEnglish(event.isoDate);
@@ -1293,7 +1296,7 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   const eventSchedule = codeEmitted && !hasEventOffset ? schedule : timingEventPreviewSchedule(schedule)!;
   // A day-part code and its own event say the same thing. One of them is enough.
   const dayPart = parts.length > 1 ? parts[parts.length - 1].toLowerCase() : "";
-  const sameDayPart = !hasEventOffset && eventSchedule.when?.length === 1 && /^(?:am|pm|bed)$/u.test(dayPart) &&
+  const sameDayPart = !hasEventOffset && eventSchedule.when?.length === 1 && /^(?:q?am|q?pm|bed|qhs)$/u.test(dayPart) &&
     (TIMING_ABBREVIATIONS[dayPart]?.when?.[0] ?? EVENT_TIMING_TOKENS[dayPart]) === eventSchedule.when[0];
   // The code already carries a stated daily cadence, so it stays in that case.
   const codeNamesEvent = sameDayPart && (dayPart === "bed" || schedule.period !== undefined);
@@ -1433,10 +1436,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const preparationSuppliesDose = !!clause.instructionGraph && instructionGraphPreparationOwnsDose(clause, options);
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
-  const { inline: temporalQualifiers, independent: independentTemporalInstructions } = options?.realizationMode === "roundtrip"
-    ? {} as Partial<ReturnType<typeof temporalAdvice>> : temporalAdvice(clause, hasCanonicalAdministration, adviceLocale);
+  const { inline: temporalQualifiers, independent: independentTemporalInstructions, materials } = options?.realizationMode === "roundtrip"
+    ? {} as Partial<ReturnType<typeof administrationAdvice>> : administrationAdvice(clause, hasCanonicalAdministration, adviceLocale);
   if (options?.realizationMode !== "roundtrip") for (const instruction of clause.additionalInstructions ?? []) {
-    if (temporalQualifiers?.has(instruction) || independentTemporalInstructions?.has(instruction)) continue;
+    if (materials?.has(instruction) || temporalQualifiers?.has(instruction) || independentTemporalInstructions?.has(instruction)) continue;
     if (!hasCanonicalAdministration || explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
     const system = codingSystemWithSnomedDefault(instruction.coding);
     const definition = system !== undefined
@@ -1561,7 +1564,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     }
 
     const timingParts: LongAdministrationTimingParts = {
-      frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
+      frequency: timing.frequency, event: materials ? [timing.event, ...materials.values()].filter(Boolean).join(" ") : timing.event,
+      eventWindow: eventWindowPart,
       clockWindow: schedule.clockWindow ? describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING) : undefined,
       activities: schedule.activityTiming?.length ? formatActivityTimingEnglish(activityTimingForDisplay(clause, wordingLocale), wordingLocale) : [],
       calendarEvents: calendarEventPart,
@@ -1641,7 +1645,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       return independent === undefined ? formatAdditionalInstruction(instruction, baseVerb, adviceLocale)
         : formatPatientInstructionSentence(independent, false);
     },
-      temporalQualifiers ? [...(integratedThinLayer ? [integratedThinLayer] : []), ...temporalQualifiers.keys()]
+      temporalQualifiers || materials ? [...(integratedThinLayer ? [integratedThinLayer] : []),
+        ...(temporalQualifiers?.keys() ?? []), ...(materials?.keys() ?? [])]
         : integratedThinLayer ? [integratedThinLayer] : undefined);
     const preGraphInstruction = instructionPreview.pre;
     const postGraphInstruction = instructionPreview.post;

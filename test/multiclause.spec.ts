@@ -1091,7 +1091,7 @@ describe("round 23: authored PRN wording retains its onset context", () => {
     clause.prn = { enabled: true, reason, reasons: [reason] };
     const before = JSON.stringify(reason);
     const rendered = formatCanonicalClause(clause, "long", resolveSigLocalization("th"));
-    expect(rendered).toContain("เมื่อเริ่ม" + (owner === "reason" ? custom : reason.text));
+    expect(rendered).toContain("เมื่อเริ่ม" + (owner === "reason" ? custom : " " + reason.text));
     if (owner === "coding") expect(rendered).not.toContain(custom);
     expect(JSON.stringify(reason)).toBe(before);
   });

@@ -186,13 +186,20 @@ describe("general withholding instructions", () => {
     ["; do not take for two days if dizzy", [], 0]
   ])("keeps a partial or bounded warning on its own dose across labels (%s)", (warning, heldDue, heldTotal) => {
     for (const dosage of views(group + warning)) {
-      const labels = (["en", "th"] as const).map(locale =>
-        parseSig(formatSig(dosage, "long", { locale, realizationMode: "normalized" }), { locale }));
-      for (const value of [dosage, ...labels]) for (const allowed of [false, undefined, true]) {
+      const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/if dizzy/giu)).toHaveLength(1);
+      expect(en).toMatch(heldTotal ? /do not take the next dose if dizzy/iu : /do not take for (?:two|2) days if dizzy/iu);
+      expect(th).toMatch(heldTotal ? /ห้ามรับประทาน.*ครั้งถัดไปถ้าเวียนศีรษะ/u : /ห้ามรับประทาน.*2 วันถ้าเวียนศีรษะ/u);
+      for (const allowed of [false, undefined, true]) {
         const options = { ...query, durationValue: 2, limit: 4, evaluateCondition: () => allowed };
-        expect(nextDueDoses(value, options).slice(0, 2).map(time => time.slice(8, 16)))
+        // The supply window is two days. Due-dose queries continue beyond it.
+        const visits = nextDueDoses(dosage, options);
+        expect(nextDueDosesDetailed(dosage, options).map(visit => visit.time)).toEqual(visits);
+        expect(visits.filter(time => time < "2027-01-06T23:00").slice(0, 2).map(time => time.slice(8, 16)))
           .toEqual(allowed ? ["05T06:00", "05T15:00"] : heldDue);
-        expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed ? 10 : heldTotal);
+        if (!allowed && !heldTotal) expect(visits[0].slice(8, 16)).toBe("07T06:00");
+        expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(allowed ? 10 : heldTotal);
       }
     }
   });

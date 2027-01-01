@@ -434,7 +434,7 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["ทำความ", "สะอาด"], canonical: "clean" },
   { parts: ["ทุก", "สัปดาห์"], canonical: "weekly" },
   { parts: ["ทุก", "เดือน"], canonical: "monthly" },
-  { parts: ["ทุก", "วัน"], canonical: "daily" },
+  { parts: ["ทุก", "วัน"], canonical: "daily", unitDenominator: true },
   // Keep the distributive ละ with ต่อ + period, not as an orphan count token.
   { parts: ["ต่อ", "สัปดาห์", "ละ"], canonical: "weekly", unitDenominator: true },
   { parts: ["ต่อ", "เดือน", "ละ"], canonical: "monthly", unitDenominator: true },

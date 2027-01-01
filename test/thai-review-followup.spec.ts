@@ -50,7 +50,7 @@ describe("Thai formatter human-review follow-up", () => {
     const parsed = parseSig("หยอดตาทั้งสองข้าง 1 หยด วันละ 2 ครั้ง เช้าเย็น", { locale: "th" });
     expect(parsed.longText).toBe("หยอดตาข้างละ 1 หยด วันละ 2 ครั้ง ตอนเช้า และ ตอนเย็น.");
     expect(formatSig(parsed.fhir, "long", { locale: "th", sitePlacement: "trailing" }))
-      .toBe("หยอด 1 หยด วันละ 2 ครั้ง ตอนเช้า และ ตอนเย็น ที่ตาข้างละ.");
+      .toBe("หยอดวันละ 2 ครั้ง ตอนเช้า และ ตอนเย็น ที่ตาข้างละ 1 หยด.");
   });
 
   it("preserves sequence across canonical eye administration and accepts an optional close-eye duration", () => {
@@ -423,9 +423,9 @@ describe("round34 qualified Thai fractions", () => {
 describe("round78 scoped additional-instruction translations", () => {
   it.each([
     { source: "If skin irritation occurs, do not apply the patch",
-      en: "If skin irritation occurs, do not apply patch", th: "If skin irritation occurs ห้ามแปะแผ่นแปะ" },
+      en: "If skin irritation occurs, do not apply patch", th: "ถ้าเกิดการระคายเคืองผิวหนัง ห้ามแปะแผ่นแปะ" },
     { source: "Do not apply the patch if skin irritation occurs",
-      en: "Do not apply patch if skin irritation occurs", th: "ห้ามแปะแผ่นแปะ if skin irritation occurs" },
+      en: "Do not apply patch if skin irritation occurs", th: "ห้ามแปะแผ่นแปะถ้าเกิดการระคายเคืองผิวหนัง" },
     { source: "หากมีอาการระคายเคือง ห้ามตัดแผ่นแปะ",
       en: "If irritation occurs, do not cut patch", th: "หากมีอาการระคายเคือง ห้ามตัดแผ่นแปะ" }
   ])("keeps the complete condition and negation: $source", fixture => {
@@ -454,7 +454,7 @@ describe("round78 scoped additional-instruction translations", () => {
       toFhirR5Dosages(persist(parsed.fhirNext))[0].additionalInstruction!]) {
       expect(instructions).toHaveLength(2);
       expect(getPrimitiveTranslation(instructions[0]._text, "en")).toBe("If skin irritation occurs, do not apply patch");
-      expect(getPrimitiveTranslation(instructions[0]._text, "th")).toBe("If skin irritation occurs ห้ามแปะแผ่นแปะ");
+      expect(getPrimitiveTranslation(instructions[0]._text, "th")).toBe("ถ้าเกิดการระคายเคืองผิวหนัง ห้ามแปะแผ่นแปะ");
       expect(instructions[1].text).toBe("do not lie down immediately");
       expect(getPrimitiveTranslation(instructions[1]._text, "en")).toBe("Do not lie down immediately");
       expect(getPrimitiveTranslation(instructions[1]._text, "th")).toBe("ห้ามนอนราบทันที");
@@ -595,10 +595,10 @@ describe("review814 quantified patch wording across conditional orders", () => {
   it.each([
     { source: "If skin irritation occurs, do not apply more than 1 patch before 08:00",
       value: 1, comparator: ">" as const, relation: AdviceRelation.Before, condition: "If skin irritation occurs,",
-      thai: "ถ้า skin irritation occurs ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00." },
+      thai: "ถ้าเกิดการระคายเคืองผิวหนังห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00." },
     { source: "Do not apply more than 1 patch before 08:00 if skin irritation occurs",
       value: 1, comparator: ">" as const, relation: AdviceRelation.Before, condition: "if skin irritation occurs",
-      thai: "ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00 ถ้า skin irritation occurs." },
+      thai: "ห้ามแปะ มากกว่า 1 แผ่นแปะก่อน08:00:00 ถ้าเกิดการระคายเคืองผิวหนัง." },
     { source: "If dizzy, do not apply 2 patches at 08:00",
       value: 2, comparator: undefined, relation: AdviceRelation.On, condition: "If dizzy,",
       thai: "ถ้าเวียนศีรษะห้ามแปะ 2 แผ่นแปะ เวลา 08:00:00." },
@@ -1303,10 +1303,15 @@ describe("Thai selected action directive ownership", () => {
           const governed = actions.filter(action => action.predicate.lemma === lemma);
           expect(governed).toHaveLength(1);
           expect(governed[0].polarity).toBe("negate");
-          expect(en).toContain(`Do not ${lemma}`);
+          if (id !== "crush-known-control") expect(en).toContain("Do not " + lemma);
         }
-        expect(th).toContain("ห้ามบด");
-        expect(th).toContain("ห้ามเคี้ยว");
+        if (id === "crush-known-control") {
+          expect(en).toContain("Do not crush or chew.");
+          expect(th).toContain("ห้ามบดหรือเคี้ยว.");
+        } else {
+          expect(th).toContain("ห้ามบด");
+          expect(th).toContain("ห้ามเคี้ยว");
+        }
       } else {
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
         if (id !== "sublingual-en-control")
@@ -2078,8 +2083,7 @@ describe("English input with a Thai label", () => {
     ["Stop if rash.", "หยุดใช้ถ้ามีผื่น."],
     ["Stop if dizzy or nausea.", "หยุดใช้ถ้าเวียนศีรษะ หรือ คลื่นไส้."],
     ["Consult doctor if rash.", "ปรึกษาแพทย์ถ้ามีผื่น."],
-    // A negated order without Thai wording stays one authored sentence.
-    ["Do not stop if rash.", "Do not stop if rash."],
+    ["Do not stop if rash.", "ห้ามหยุดใช้ถ้ามีผื่น."],
   ])("words the coded finding in %s", (input, label) => {
     expect(parseSig(input, { locale: "th" }).longText).toBe(label);
   });
@@ -2087,6 +2091,6 @@ describe("English input with a Thai label", () => {
 
 describe("bare prohibitions from English input with a Thai label", () => {
   it("words every coordinated action in Thai", () => {
-    expect(parseSig("do not crush or chew", { locale: "th" }).longText).toBe("ห้ามบด. ห้ามเคี้ยว.");
+    expect(parseSig("do not crush or chew", { locale: "th" }).longText).toBe("ห้ามบดหรือเคี้ยว.");
   });
 });

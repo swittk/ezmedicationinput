@@ -333,7 +333,7 @@ export function administrationFromClause(
     administration.provenance = {
       format: "syntax", data: {},
       sourceTextAgreed: nativeDefaultText || unresolvedLimits !== undefined ||
-        clause.instructionGraph?.coverage?.complete === true
+        clause.instructionGraph?.coverage?.complete === true && text === clause.instructionGraph.sourceText
     };
   const carrier = clause.clinicalQuantity?.carrierVolume;
   if (carrier) {

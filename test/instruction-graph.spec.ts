@@ -1477,10 +1477,16 @@ describe("selected bilingual conditional safety actions", () => {
       });
       expect(members[1].predicate).toBeUndefined();
       const graph = members[1].syntax!.instructionGraph!;
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toMatch(/(?:hold|withhold|avoid) the morning dose/iu);
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toMatch(/งด(?:การให้ยา)?ยามื้อเช้า/u);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (hasContact) {
+        expect(en).toMatch(/(?:hold|withhold|avoid) the morning dose/iu);
+        expect(th).toMatch(/งด(?:การให้ยา)?ยามื้อเช้า/u);
+      } else {
+        expect(en).toContain("in the morning unless SBP < 90");
+        expect(th).toContain("ตอนเช้า เว้นแต่ SBP < 90");
+        for (const label of [en, th]) expect(label.match(/90/gu)).toHaveLength(1);
+      }
       expect(graph.actions).toHaveLength(hasContact ? 2 : 1);
       if (hasContact) {
         expect(graph.actions[1].predicate.lemma).toBe("contact");
@@ -2730,7 +2736,7 @@ describe("qualified composite technique ownership", () => {
       expect(formatSig(input, "long", { locale: "en", instructionTextMode: "normalized" })).toBe(english);
       const thai = formatSig(input, "long", { locale: "th", instructionTextMode: "normalized" });
       if (modality) expect(thai).toBe("กลั้วปาก 10 มิลลิลิตร จากนั้นอาจบ้วนทิ้ง.");
-      else expect(thai.match(/ถ้า\s*nauseated/gu)).toHaveLength(1);
+      else expect(thai.match(/ถ้าคลื่นไส้/gu)).toHaveLength(1);
       const projected = projectCanonicalCourse(importCanonicalCourse(input));
       expect(projected.fhirNext.renderedInstruction).toBe(source);
       for (const row of [projected.fhir[0], toFhirR5Dosages(projected.fhirNext)[0]]) {
@@ -4940,6 +4946,7 @@ describe("round62 review: instruction argument ownership", () => {
     const options = { locale: "th", realizationMode: "normalized" as const };
     for (const parseOptions of [undefined, options]) {
       const parsed = parsePublicSig(source, parseOptions), before = fresh(parsed.fhir);
+      if (timing === "daily") expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       const primary = parsed.meta.canonical.clauses[0].instructionGraph!.actions[0];
       expect(primary.args).toContainEqual(expect.objectContaining({
         role: AdviceArgumentRole.Amount, quantity: { value: 1, unit: "tab" },
@@ -4970,7 +4977,11 @@ describe("round62 review: instruction argument ownership", () => {
       for (const text of previews) {
         expect(text.match(/\b1 tablet\b/gu)).toHaveLength(1);
         expect(text).toContain("slowly");
-        expect(text).toContain(timing === "daily" ? (parseOptions ? "once daily" : "daily") : "10:00");
+        expect(text).toContain("with water");
+        if (timing === "daily") {
+          expect(text.match(/\bdaily\b/gu)).toHaveLength(1);
+          expect(text).not.toMatch(/twice|[2-9] times/u);
+        } else expect(text).toContain("10:00");
       }
       expect(parsed.fhir).toEqual(before);
     }
@@ -5926,7 +5937,7 @@ describe("round73 registered Time beside an oral procedure duration", () => {
     const before = JSON.stringify(parsed.fhir), r6 = toDosageDetails(parsed.fhir);
     for (const input of [JSON.parse(before), JSON.parse(JSON.stringify(r6)), JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Rinse mouth 15 mL for 30 seconds" + (timed ? " at bedtime." : "."));
+        .toBe("Rinse mouth with 15 mL for 30 seconds" + (timed ? " at bedtime." : "."));
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toBe("บ้วนปาก 15 มิลลิลิตร นาน 30 วินาที" + (timed ? "ก่อนนอน." : "."));
     }
@@ -6121,7 +6132,7 @@ describe("round74 event daughters beside an oral procedure duration", () => {
       for (const text of [formatCanonicalCourse(native, "long", options),
         ...[rows, fresh(parsed.fhirNext), r6, saved].map(input => formatSig(input, "long", options))]) {
         expect(text).toBe(locale === "en"
-          ? "Rinse mouth 15 mL for 30 seconds " + english + "."
+          ? "Rinse mouth with 15 mL for 30 seconds " + english + "."
           : "บ้วนปาก 15 มิลลิลิตร นาน 30 วินาที" + thai + ".");
       }
     }
@@ -6663,7 +6674,7 @@ describe("independent primary graph rendering owners", () => {
     expect(parsed.meta.canonical.clauses[0].dose).toEqual({ value: 10, unit: "mL" });
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Rinse mouth 10 mL for 1 minute.");
+        .toBe("Rinse mouth with 10 mL for 1 minute.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toBe("บ้วนปาก 10 มิลลิลิตร นาน 1 นาที.");
     }
@@ -8268,7 +8279,7 @@ describe("dotted quantity unit continuation", () => {
         expect.objectContaining({ role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" } })
       ]));
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(english).toContain(`Rinse mouth ${value} mL for 30 seconds`);
+      expect(english).toContain(`Rinse mouth with ${value} mL for 30 seconds`);
       expect(english.match(/30 seconds/gu)).toHaveLength(1);
       expect(english.match(/spit out/gu)).toHaveLength(1);
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
@@ -8499,8 +8510,8 @@ describe("review814 selected action arguments and occurrence scopes", () => {
           expect.objectContaining({ normalized: "soap", relation: AdviceRelation.Without })]);
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain(locale === "en" ? "with saline without soap" : "ด้วย saline โดยไม่ใช้ soap");
-        expect(text.match(/saline/gu)).toHaveLength(1);
+        expect(text).toContain(locale === "en" ? "with saline without soap" : "ด้วยน้ำเกลือโดยไม่ใช้ soap");
+        expect(text.match(locale === "en" ? /saline/gu : /น้ำเกลือ/gu)).toHaveLength(1);
         expect(text.match(/soap/gu)).toHaveLength(1);
       }
       expect(graph.sourceText).toBe(source);
@@ -11959,8 +11970,7 @@ describe("coded directive occurrence ownership", () => {
     expect(instruction?.coding).toBeUndefined();
     expect(instruction?.frames?.map(frame => [frame.predicate.lemma, frame.polarity]))
       .toEqual([["crush", AdvicePolarity.Negate], ["chew", AdvicePolarity.Negate]]);
-    expect(uncoded.longText).toContain("Do not crush");
-    expect(uncoded.longText).toContain("Do not chew");
+    expect(uncoded.longText).toContain("Do not crush or chew.");
   });
 });
 
@@ -12714,7 +12724,7 @@ describe("typographic compact negative directive ownership", () => {
     }
   });
 
-  it("retains the exact complete prohibition with an unregistered coordinated tail", () => {
+  it("keeps both actions under the same mandatory prohibition", () => {
     for (const prefix of ["mustn't", "mustn’t"]) {
       const source = "Take 1 tablet daily; " + prefix + " crush or split";
       const parsed = parsePublicSig(source);
@@ -12723,12 +12733,14 @@ describe("typographic compact negative directive ownership", () => {
         const course = importCanonicalCourse(input);
         const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
           member.syntax?.instructionGraph?.actions ?? []));
-        expect(actions.some(action => action.predicate.lemma === "split")).toBe(false);
-        for (const crush of actions.filter(action => action.predicate.lemma === "crush"))
-          expect(crush).toMatchObject({ polarity: AdvicePolarity.Negate, modality: AdviceModality.Must });
-        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-        expect(en).toMatch(/must(?: not|n['’]t)/iu);
-        expect(en).toContain("split");
+        for (const verb of ["crush", "split"]) {
+          const selected = actions.filter(action => action.predicate.lemma === verb);
+          expect(selected).toMatchObject([{ polarity: AdvicePolarity.Negate, modality: AdviceModality.Must }]);
+        }
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toContain("Must not crush or split.");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("ห้ามบดหรือแบ่ง.");
         expect(course.instruction).toBe(source);
       }
     }
@@ -13225,7 +13237,11 @@ describe("cross-locale emitted action coverage", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text.match(swallow) ?? []).toHaveLength(1);
         expect(text.match(crush) ?? []).toHaveLength(fixture.crush ? 1 : 0);
-        expect(text.match(chew) ?? []).toHaveLength(fixture.chew ? 1 : 0);
+        if (fixture.chew && fixture.crush) {
+          const list = locale === "en" ? "Do not crush or chew" : "ห้ามบดหรือเคี้ยว";
+          expect(text.split(list)).toHaveLength(2);
+          expect(text.match(locale === "en" ? /\bchew\b/giu : /เคี้ยว/gu)).toHaveLength(1);
+        } else expect(text.match(chew) ?? []).toHaveLength(fixture.chew ? 1 : 0);
       }
       for (const row of [projection.fhir[0], projection.fhirNext.step![0].component[0]]) {
         const composite = row.additionalInstruction?.flatMap(instruction => instruction.coding ?? [])
@@ -14445,9 +14461,6 @@ describe("selected quantified preparation nominal ownership", () => {
 });
 
 
-describe("governed Activity source boundaries", () => {
-});
-
 describe("unowned clauses beside selected procedural valence", () => {
   const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
   const timing = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
@@ -14499,8 +14512,9 @@ describe("unowned clauses beside selected procedural valence", () => {
         expect.soft(actions.some(action => action.predicate.codings?.some(coding => coding.code === "420942008"))).toBe(false);
         for (const locale of ["en", "th"]) {
           const preview = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-          expect.soft(preview).toContain(warning);
-          expect.soft(preview.split(warning)).toHaveLength(2);
+          const message = locale === "th" && warning === "avoid contact with eyes"
+            ? "หลีกเลี่ยงไม่ให้ยาสัมผัสตา" : warning;
+          expect(preview.split(message)).toHaveLength(2);
           expect.soft(preview).not.toContain("ห้ามติดต่อ");
         }
         expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
@@ -14813,7 +14827,10 @@ describe("opaque and Without constituent boundaries retain independent meaning",
       expect(action).toBeDefined(); expect(action?.polarity).not.toBe(AdvicePolarity.Negate);
       for (const locale of ["en", "th"]) {
         const label = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-        if (opaque && locale === "th") expect(label).toMatch(/ห้ามหัก|หลีกเลี่ยงแสงแดดโดยตรง|avoid contact with eyes/u);
+        if (opaque && locale === "th") {
+          if (fixture.warning === "avoid contact with eyes") expect(label).toContain("หลีกเลี่ยงไม่ให้ยาสัมผัสตา; ล้างมือ");
+          else expect(label).toMatch(/ห้ามหัก|หลีกเลี่ยงแสงแดดโดยตรง/u);
+        }
         else if (opaque) expect(label.split(fixture.warning.toLowerCase())).toHaveLength(2);
         else expect(label).toMatch(locale === "en" ? /\b(?:do not|avoid)\b/u : /ห้าม|หลีกเลี่ยง|อย่า/u);
       }

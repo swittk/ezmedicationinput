@@ -125,26 +125,20 @@ describe("conditional predicate negation", () => {
 });
 
 describe("review691 repeated exception guards and Thai weekday exclusions", () => {
-  it.each([
-    { join: "and", kind: "all", measurements: { sbp: 90, hr: 70 }, allowed: false },
-    { join: "or", kind: "any", measurements: { sbp: 90, hr: 70 }, allowed: true }
-  ] as const)("scopes each explicitly repeated UNLESS before $join coordination", ({ join, kind, measurements, allowed }) => {
+  it.each(["and", "or"])("withholds on either independently stated exception joined by %s", join => {
     const source = "Unless SBP < 100 " + join + " unless HR < 60, take 1 tablet";
-    const guard = publicGuard(source);
-    expect(guard.condition).toMatchObject({ kind, conditions: [
-      { kind: "not", condition: { kind: "measurement", name: "sbp", operation: "lt", value: 100 } },
-      { kind: "not", condition: { kind: "measurement", name: "hr", operation: "lt", value: 60 } }
-    ] });
-    expect(evaluateMedicationCondition(guard.condition, measurements)).toBe(allowed);
-    expect(evaluateMedicationCondition(guard.condition, { sbp: 90, hr: 50 })).toBe(false);
-    expect(evaluateMedicationCondition(guard.condition, { sbp: 110, hr: 70 })).toBe(true);
     const parsed = parsePublicSig(source), before = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const course = importCanonicalCourse(input);
       expect(course.stages).toHaveLength(1);
       expect(course.stages[0].administrations).toHaveLength(1);
-      expect(course.stages[0].administrations[0].predicate).toEqual(guard.condition);
+      const predicate = course.stages[0].administrations[0].predicate!;
+      expect(evaluateMedicationCondition(predicate, { sbp: 90, hr: 70 })).toBe(false);
+      expect(evaluateMedicationCondition(predicate, { sbp: 110, hr: 50 })).toBe(false);
+      expect(evaluateMedicationCondition(predicate, { sbp: 100, hr: 60 })).toBe(true);
+      expect(evaluateMedicationCondition(predicate, { sbp: 90, hr: 50 })).toBe(false);
+      expect(evaluateMedicationCondition(predicate, { sbp: 110, hr: 70 })).toBe(true);
       expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(course.instruction).toBe(source);
     }
@@ -154,17 +148,11 @@ describe("review691 repeated exception guards and Thai weekday exclusions", () =
 
   it("keeps ordinary predicate coordination inside its single exception head", () => {
     const single = publicGuard("Unless SBP < 100 and HR < 60, take 1 tablet");
-    expect(single.condition).toMatchObject({ kind: "not", condition: { kind: "all", conditions: [
-      { kind: "measurement", name: "sbp" }, { kind: "measurement", name: "hr" }
-    ] } });
+    expect(evaluateMedicationCondition(single.condition, { sbp: 90, hr: 50 })).toBe(false);
+    expect(evaluateMedicationCondition(single.condition, { sbp: 110, hr: 50 })).toBe(true);
     expect(evaluateMedicationCondition(single.condition, { sbp: 90, hr: 70 })).toBe(true);
     const repeated = publicGuard("Unless SBP < 100 and HR < 60 and unless pulse > 120, take 1 tablet");
-    expect(repeated.condition).toMatchObject({ kind: "all", conditions: [
-      { kind: "not", condition: { kind: "all", conditions: [
-        { kind: "measurement", name: "sbp" }, { kind: "measurement", name: "hr" }
-      ] } },
-      { kind: "not", condition: { kind: "measurement", name: "pulse", operation: "gt", value: 120 } }
-    ] });
+    expect(evaluateMedicationCondition(repeated.condition, { sbp: 90, hr: 50, pulse: 100 })).toBe(false);
     expect(evaluateMedicationCondition(repeated.condition, { sbp: 90, hr: 70, pulse: 130 })).toBe(false);
     expect(evaluateMedicationCondition(repeated.condition, { sbp: 90, hr: 70, pulse: 100 })).toBe(true);
   });

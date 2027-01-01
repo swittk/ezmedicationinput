@@ -5235,7 +5235,7 @@ function actionTailIsRegimenModifier(
       BARE_MEAL_NOMINALS.has(EVENT_TIMING_TOKENS[token]) &&
       parts.slice(argumentStart, index).every(part => INSTRUCTION_NOMINAL_ARTICLES.has(key(part)) ||
         BARE_MEAL_NOMINALS.has(EVENT_TIMING_TOKENS[key(part)])) &&
-      bareMealEndsClause(parts, index)) return false;
+      (bareMealEndsClause(parts, index) || !medicationDoseSlotNominalEnd(parts.slice(argumentStart).map(key), options))) return false;
   // A quantified ocular target belongs to its withholding nominal only
   // beside an already explicit ocular dose and independent cadence. Retain
   // the complete source for the Site grammar; standalone OD stays ambiguous.
