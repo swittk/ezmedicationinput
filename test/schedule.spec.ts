@@ -10007,3 +10007,15 @@ describe("sequential bare od", () => {
     expect(result.fhir.map((dosage) => dosage.site?.text)).toEqual(["left eye", "right eye"]);
   });
 });
+
+describe("unread dose ceiling window", () => {
+  it.each([
+    "1-2 tabs q4h prn pain no more than 8 in 24 hours",
+    "2 tabs q4h, maximum 8 in 24 hours",
+    "no more than 8 in 24 hours"
+  ])("does not turn the window of %s into a delayed start", (sig) => {
+    const result = parsePublicSig(sig);
+    expect(result.longText).not.toContain("later");
+    expect(result.longText).toContain("24 hours");
+  });
+});

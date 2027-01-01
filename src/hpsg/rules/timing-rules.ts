@@ -3530,6 +3530,16 @@ function fixedIntervalMinutes(value: number, unit: FhirPeriodUnit): number | und
   return Math.round(value * factor * 1_000_000) / 1_000_000;
 }
 
+function isMaximumWindowLead(context: HpsgClauseContext, start: number): boolean {
+  for (let index = start - 2; index >= 0 && index >= start - 6; index--) {
+    const lead = maximumCountLeadAt(context, index);
+    if (!lead) continue;
+    const value = maximumCountValueIndex(context, lead);
+    return value < start && start - value <= 2 && context.tokens[value].value !== undefined;
+  }
+  return false;
+}
+
 /** A relation plus a fixed interval denotes a delayed administration, not
  * the length of treatment. The lexical sign owns the complete constituent so
  * generic connector, site and bare-duration analyses cannot split it apart. */
@@ -3550,6 +3560,8 @@ function relativeAdministrationIntervalSign(
     : undefined;
   const hasLeadingRelation = relation === AdviceRelation.After || relation === AdviceRelation.In;
   if (hasStartLead && !hasLeadingRelation) return undefined;
+  // "no more than 8 in 24 hours": the period is the ceiling's window, not a delay.
+  if (relation === AdviceRelation.In && isMaximumWindowLead(context, start)) return undefined;
   const durationStart = relationStart + (hasLeadingRelation ? 1 : 0);
   const duration = recognized ?? clinicalDurationAt(context, durationStart, true);
   // A qualified or ranged interval does not assert an exact administration instant.
