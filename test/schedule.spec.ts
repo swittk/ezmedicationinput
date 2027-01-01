@@ -9957,3 +9957,19 @@ describe("alternate days", () => {
       expect(result.meta.leftoverText).toBeFalsy();
     });
 });
+
+describe("further ceiling and day-number phrasing", () => {
+  it.each([
+    ["1 tab tid, not to exceed 3 per day", 3], ["1-2 tabs po q6h prn pain, NTE 8 tabs/day", 8],
+    ["1 tab q6h prn, not to exceed 4 tabs daily", 4]
+  ])("keeps the daily ceiling in %s", (input, ceiling) => {
+    expect(parsePublicSig(input).fhir[0].maxDosePerPeriod).toMatchObject([
+      { numerator: { value: ceiling, unit: "tab" }, denominator: { value: 1, code: "d" } }]);
+  });
+
+  it("does not read treatment day numbers as a dose range", () => {
+    const dosage = parsePublicSig("1 tab daily days 2-5").fhir[0];
+    expect(dosage.doseAndRate?.[0]?.doseRange).toBeUndefined();
+    expect(dosage.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+  });
+});

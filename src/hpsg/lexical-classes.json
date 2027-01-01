@@ -1012,6 +1012,8 @@
     "maximum"
   ],
   "maximumCountLeadSequences": [
+    ["not", "to", "exceed"],
+    ["nte"],
     [
       "at",
       "most"
