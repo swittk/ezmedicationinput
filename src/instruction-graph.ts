@@ -4150,7 +4150,11 @@ function localizeConditionRelationText(
       const spanStart = sourceOwnsTiming && timing?.span && relation.span &&
         timing.span.end === relation.span.end && relation.span.end - relation.span.start === text.length
         ? timing.span.start - relation.span.start : undefined;
-      const prefix = text.slice(0, suffix?.start ?? spanStart).trim();
+      let prefix = text.slice(0, suffix?.start ?? spanStart).trim();
+      // A Time span may start at its anchor, after the relation word that governs it.
+      const governor = spanStart !== undefined && timing?.relation
+        ? localizeAdviceRelation(timing.relation, bodyLocale) ?? timing.relation : undefined;
+      if (governor && prefix.toLowerCase().endsWith(" " + governor)) prefix = prefix.slice(0, -governor.length).trim();
       const body = conditionRelationBody(prefix, relation.kind) ?? prefix;
       const coverage = conditionGuardCoverage(condition, body, bodyLocale, false, true);
       if (condition.measurement) {
