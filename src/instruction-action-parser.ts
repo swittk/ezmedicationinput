@@ -4392,6 +4392,25 @@ function buildActionFrame(
     });
   }
 
+  // "After 8 hours" is when the action happens, never how long it lasts. The
+  // measure keeps that governor, and its untyped copy is not a second time.
+  const waitIndex = args.findIndex(arg => arg.role === AdviceArgumentRole.Duration && arg.span && !arg.relation);
+  if (waitIndex >= 0) {
+    const wait = args[waitIndex];
+    const start = partIndexForAbsoluteSourceStart(parts, wait.span!.start, offset);
+    const end = partIndexAfterAbsoluteSourceEnd(parts, wait.span!.end, offset);
+    if (start !== undefined && start > argumentStart - 1 && end !== undefined && parts[start - 1] &&
+        actionArgumentRelation(key(parts[start - 1])) === AdviceRelation.After &&
+        (end >= semanticEnd || elapsedArgumentEndsAt(parts, end, options))) {
+      args[waitIndex] = { ...wait, relation: AdviceRelation.After };
+      for (let index = args.length - 1; index >= 0; index--) {
+        const copy = args[index];
+        if (index !== waitIndex && !copy.conceptId && !copy.quantity && copy.text && wait.text.indexOf(copy.text) === 0 &&
+            (copy.role === AdviceArgumentRole.Time || copy.role === AdviceArgumentRole.Activity)) args.splice(index, 1);
+      }
+    }
+  }
+
   const codings = [
     ...medicationInstructionActionCodings(definition),
     ...medicationInstructionActionContextualCodings(definition, args)
