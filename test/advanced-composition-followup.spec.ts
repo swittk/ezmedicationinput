@@ -4638,9 +4638,9 @@ describe("November 18 overlapping-course maximum supply and rate dose caps", () 
     const course = stage([{ rate: { value: 10, unit: "mL/h" } }], 5);
     // One 10 mL infusion exceeds the 5 mL/day ceiling: nothing is due or supplied.
     expect(nextDueDoses(course, { ...o, limit: 4 })).toEqual([]);
-    expect(calculateTotalUnits({
+    expect(() => calculateTotalUnits({
       ...o, dosage: course, durationValue: 3, durationUnit: FhirPeriodUnit.Day
-    })).toMatchObject({ totalUnits: 0 });
+    })).toThrow(/maximum/i);
     expect(course.stages[0].administrations[0].amounts[0].rate).toEqual({
       value: 10, unit: "mL/h"
     });
@@ -4795,13 +4795,12 @@ describe("November 18 review: dose ranges own upper-bound rolling-cap quantity",
     expect(course.stages[0].administrations[0].amounts[0].range.high.value).toBe(2);
   });
 
-  it("supplies nothing when a cap is below the range's lower endpoint, and keeps the range", () => {
+  it("refuses supply when a cap is below the range's lower endpoint, and keeps the range", () => {
     const course = rangedCourse(0.5);
-    const supply = calculateTotalUnits({
+    expect(() => calculateTotalUnits({
       ...options, dosage: course, durationValue: 2,
       durationUnit: FhirPeriodUnit.Day,
-    });
-    expect(supply).toMatchObject({ totalUnits: 0 });
+    })).toThrow(/maximum/i);
     expect(course.stages[0].administrations[0].amounts[0].range.low.value).toBe(1);
   });
 });

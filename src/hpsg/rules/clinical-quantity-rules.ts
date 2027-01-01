@@ -588,7 +588,7 @@ function weightQuantity(
       ...(total ? { reviewReason: "incomplete-weight-based-dose" as const } : {}),
       requiresPatientWeight: true
     }, total ? { unit: `${scalar.unit}/kg` } : undefined, durationRangeSchedule(duration),
-      total ? undefined : WEIGHT_RATE_WARNING);
+      total ? WEIGHT_WARNING : WEIGHT_RATE_WARNING);
   }
 
   const rateTime = total ? undefined : periodUnit;
@@ -633,7 +633,7 @@ function weightQuantity(
     dailyTotal: true,
     requiresPatientWeight: true,
     reviewReason: "incomplete-weight-based-dose"
-  });
+  }, undefined, undefined, WEIGHT_WARNING);
 }
 
 /** Stock phrases and explicit registrations share the adjacent route constituent.

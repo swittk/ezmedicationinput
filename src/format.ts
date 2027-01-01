@@ -1356,7 +1356,11 @@ export function formatInternal(
 }
 
 export function stripTrailingZero(value: number): string {
-  const text = value.toString();
+  let text = value.toString();
+  // A label never prints a binary fraction: 10 mg/kg/day in 3 doses reads 3.3333.
+  // Only a floating-point artifact has this many decimals; authored precision stays.
+  if (/\.\d{12,}/u.test(text))
+    text = Number(Math.abs(value) >= 1 ? value.toFixed(3) : value.toPrecision(4)).toString();
   if (text.includes(".")) {
     return text.replace(/\.0+$/, "").replace(/0+$/, "");
   }

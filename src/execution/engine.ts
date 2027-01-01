@@ -2887,6 +2887,14 @@ function measuredRateDurationRange(
 /** A rolling quantity allowance retains its open endpoint through ranged
  * admission and the existing quantity solver. Fixed-dose counts are closed. */
 interface ExecutableQuantityCap extends CanonicalOccurrenceCapExpr { strict?: true }
+/** True when even the smallest authored dose does not fit a period ceiling. */
+function ceilingExcludesEveryDose(member: CanonicalAdministration, context?: MedicationContext): boolean {
+  const first = member.amounts?.length === 1 ? member.amounts[0] : undefined;
+  const probe = first?.range?.low && !first.quantity
+    ? { ...member, amounts: [{ ...first, range: undefined, quantity: first.range.low }] } : member;
+  return executableQuantityCaps(probe, context).some(cap => cap.max < 1);
+}
+
 function executableQuantityCaps(
   dosage: CanonicalAdministration,
   context?: MedicationContext,
@@ -13062,6 +13070,12 @@ function calculateSupply(options: CanonicalSupplyOptions): TotalUnitsResult {
   const course = Array.isArray(input) ? courseFromCanonicalRows(input)
     : "stages" in input ? input as CanonicalCourse : undefined;
   if (course) {
+    // A ceiling below every authored dose is a conflict on every supply path;
+    // a bare zero would not say why nothing can be supplied.
+    for (const stage of course.stages) for (const member of stage.administrations)
+      if (!executionChoice(member) && ceilingExcludesEveryDose(member, options.context))
+        throw new MedicationQuantityCalculationError("dose-exceeds-maximum",
+          "One stated dose is above the stated maximum for its period. Correct the dose or maximum; both are retained.");
     const single = scalarCourseAdministration(course);
     if (!single) {
       if (options.roundToMultiple && options.roundToMultiple > 0) {

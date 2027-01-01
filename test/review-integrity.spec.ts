@@ -7069,7 +7069,7 @@ it.each(["", " except Fridays"])("retains a divided daily total's authored frami
     expect(formatSig(input, "short", { realizationMode: "roundtrip" })).toBe(source);
     for (const realizationMode of ["normalized", "roundtrip"] as const) {
       const thai = formatSig(input, "long", { locale: "th", realizationMode });
-      expect(thai).toContain((10 / 3) + " mg/kg");
+      expect(thai).toMatch(/3\.3\d{0,2} mg\/kg/u);
       expect(thai).toContain("วันละ 3 ครั้ง");
       if (tail) expect(thai).toContain("ยกเว้นวันศุกร์");
       expect(thai).not.toContain("divided into");
