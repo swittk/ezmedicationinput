@@ -1804,6 +1804,7 @@
     "every",
     "upon"
   ],
+  "eventDistributiveDeterminers": ["each", "every", "all", "your"],
   "eventArticleTokens": [
     "the"
   ],

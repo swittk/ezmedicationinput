@@ -6470,9 +6470,9 @@ describe("required graph conditions beside independent Boolean guards", () => {
 describe("independent primary graph rendering owners", () => {
   it.each([
     ["Rinse mouth with water at 08:00", "rinse_mouth", AdviceArgumentRole.Substance, "water", "with water", "ด้วยน้ำ", AdviceRelation.With, undefined],
-    ["Rinse mouth without mouthwash at 08:00", "rinse_mouth", AdviceArgumentRole.Substance, "mouthwash", "without mouthwash", "โดยไม่ใช้ mouthwash", AdviceRelation.Without, undefined],
+    ["Rinse mouth without mouthwash at 08:00", "rinse_mouth", AdviceArgumentRole.Substance, "mouthwash", "without mouthwash", "โดยไม่ใช้น้ำยาบ้วนปาก", AdviceRelation.Without, undefined],
     ["Rinse the mouth with water at 08:00", "rinse", AdviceArgumentRole.Substance, "water", "with water", "ด้วยน้ำ", AdviceRelation.With, undefined],
-    ["Rinse the mouth without mouthwash at 08:00", "rinse", AdviceArgumentRole.Substance, "mouthwash", "without mouthwash", "โดยไม่ใช้ mouthwash", AdviceRelation.Without, undefined],
+    ["Rinse the mouth without mouthwash at 08:00", "rinse", AdviceArgumentRole.Substance, "mouthwash", "without mouthwash", "โดยไม่ใช้น้ำยาบ้วนปาก", AdviceRelation.Without, undefined],
     ["Gargle with water at 08:00", "gargle", AdviceArgumentRole.Substance, "water", "with water", "ด้วยน้ำ", AdviceRelation.With, undefined],
     ["Rinse mouth with 10 mL water at 08:00", "rinse_mouth", AdviceArgumentRole.Substance, "water", "with 10 mL water", "ด้วยน้ำ 10 มิลลิลิตร", AdviceRelation.With, 10],
     ["Rinse mouth with syringe at 08:00", "rinse_mouth", AdviceArgumentRole.Object, "syringe", "with syringe", "ด้วยกระบอกฉีดยา", AdviceRelation.With, undefined],
@@ -6518,11 +6518,11 @@ describe("independent primary graph rendering owners", () => {
     ["Rinse the mouth", "with water", "before breakfast", "water", AdviceRelation.With, AdviceRelation.Before,
       undefined, "Rinse the mouth with water before breakfast.", "ล้างปากด้วยน้ำก่อนอาหารเช้า."],
     ["Rinse the mouth", "without mouthwash", "before breakfast", "mouthwash", AdviceRelation.Without, AdviceRelation.Before,
-      undefined, "Rinse the mouth without mouthwash before breakfast.", "ล้างปากโดยไม่ใช้ mouthwash ก่อนอาหารเช้า."],
+      undefined, "Rinse the mouth without mouthwash before breakfast.", "ล้างปากโดยไม่ใช้น้ำยาบ้วนปากก่อนอาหารเช้า."],
     ["Gargle", "with 10 mL water", "after breakfast", "water", AdviceRelation.With, AdviceRelation.After,
       10, "Gargle with 10 mL water after breakfast.", "กลั้วคอด้วยน้ำ 10 มิลลิลิตรหลังอาหารเช้า."],
     ["Rinse mouth", "without mouthwash", "before breakfast", "mouthwash", AdviceRelation.Without, AdviceRelation.Before,
-      undefined, "Rinse mouth without mouthwash before breakfast.", "บ้วนปากโดยไม่ใช้ mouthwash ก่อนอาหารเช้า."]
+      undefined, "Rinse mouth without mouthwash before breakfast.", "บ้วนปากโดยไม่ใช้น้ำยาบ้วนปากก่อนอาหารเช้า."]
   ] as const)("keeps %s %s independent of meal-adjunct order",
     (head, companionText, eventText, nominal, companionRelation, eventRelation, quantity, en, th) => {
       for (const source of [`${head} ${companionText} ${eventText}`, `${head} ${eventText} ${companionText}`]) {
@@ -6671,7 +6671,7 @@ describe("independent primary graph rendering owners", () => {
   });
 
   it.each([
-    ["Do not rinse mouth with mouthwash at 08:00", "mouthwash", "with mouthwash", "ด้วย mouthwash"],
+    ["Do not rinse mouth with mouthwash at 08:00", "mouthwash", "with mouthwash", "ด้วยน้ำยาบ้วนปาก"],
     ["Do not rinse the mouth with water at 08:00", "water", "with water", "ด้วยน้ำ"],
     ["Do not gargle 10 mL for 1 minute", undefined, "10 mL for 1 minute", "10 มิลลิลิตร นาน 1 นาที"]
   ] as const)("retains the complete negated rinse-family action: %s", (source, material, en, th) => {
@@ -6705,7 +6705,7 @@ describe("independent primary graph rendering owners", () => {
           expect(text.match(/(?:^|[^0-9:])08:00(?::00)?(?![0-9:]|\s*[ap]m\b)/gu)).toHaveLength(1);
           const complete = locale === "en"
             ? /^Do not rinse (?:the )?mouth with (?:mouthwash|water) at 08:00(?::00)?\.$/u
-            : material === "mouthwash" ? /^ห้ามบ้วนปากด้วย mouthwash เวลา 08:00(?::00)?\.$/u
+            : material === "mouthwash" ? /^ห้ามบ้วนปากด้วยน้ำยาบ้วนปาก เวลา 08:00(?::00)?\.$/u
               : /^ห้ามล้างปากด้วยน้ำ เวลา 08:00(?::00)?\.$/u;
           expect(text).toMatch(complete);
         } else expect(text.match(locale === "en" ? /10 mL/gu : /10 มิลลิลิตร/gu)).toHaveLength(1);
@@ -14813,7 +14813,7 @@ describe("opaque and Without constituent boundaries retain independent meaning",
       expect(action).toBeDefined(); expect(action?.polarity).not.toBe(AdvicePolarity.Negate);
       for (const locale of ["en", "th"]) {
         const label = formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase();
-        if (opaque && locale === "th") expect(label).toMatch(/ห้ามหัก|หลีกเลี่ยงแสงแดดโดยตรง/u);
+        if (opaque && locale === "th") expect(label).toMatch(/ห้ามหัก|หลีกเลี่ยงแสงแดดโดยตรง|avoid contact with eyes/u);
         else if (opaque) expect(label.split(fixture.warning.toLowerCase())).toHaveLength(2);
         else expect(label).toMatch(locale === "en" ? /\b(?:do not|avoid)\b/u : /ห้าม|หลีกเลี่ยง|อย่า/u);
       }

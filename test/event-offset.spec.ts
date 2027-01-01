@@ -989,7 +989,7 @@ describe("typed adjuncts after opaque event sources", () => {
     { source: "Apply 1 drop within 30 minutes of waking in left eye", opaque: "within 30 minutes of waking", unit: "drop", site: "left eye", route: RouteCode["Ophthalmic route"] },
     { source: "Take 1 tablet within 30 minutes of waking by mouth", opaque: "within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"] },
     { source: "Take 1 tablet within 30 minutes of waking with water", opaque: "within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"], advice: "Take with water", thai: "น้ำ" },
-    { source: "Take 1 tablet within 30 minutes of waking without food", opaque: "within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"], advice: "Take without food", thai: "โดยไม่มี อาหาร" }
+    { source: "Take 1 tablet within 30 minutes of waking without food", opaque: "within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"], advice: "Take without food", thai: "โดยไม่มีอาหาร" }
   ])("retains the following selected site, route or accompaniment: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {

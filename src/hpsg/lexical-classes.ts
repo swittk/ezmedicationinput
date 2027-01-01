@@ -540,6 +540,8 @@ export const TIMING_ANAPHORA_PHRASES =
 
 export const CLOCK_LEAD_TOKENS = setOf(source.clockLeadTokens);
 export const EVENT_PREPOSITIONS = setOf(source.eventPrepositions);
+/** "after each meal": the relation selects every occurrence of the event. */
+export const EVENT_DISTRIBUTIVE_DETERMINERS = setOf(source.eventDistributiveDeterminers);
 export const EVENT_ARTICLE_TOKENS = setOf(source.eventArticleTokens);
 export const MEASUREMENT_INSTRUMENT_LEADS = setOf(source.measurementInstrumentLeads);
 export const INSTRUCTION_NOMINAL_ARTICLES = setOf(source.instructionNominalArticles);
@@ -582,6 +584,11 @@ export function eventTimingExpressionAt(tokens: readonly LexToken[], start: numb
     const token = tokens[start + offset];
     if (!token || consumed?.has(token.index)) break;
     parts.push(normalizeTokenLower(token));
+  }
+  const governor = tokens[start - 1];
+  if (EVENT_DISTRIBUTIVE_DETERMINERS.has(parts[0]) && governor && MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(governor))) {
+    const event = resolveEventTimingExpression(parts, 1);
+    return event && { timing: event.timing, length: event.length + 1 };
   }
   return resolveEventTimingExpression(parts);
 }

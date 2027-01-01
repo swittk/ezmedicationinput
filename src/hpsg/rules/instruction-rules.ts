@@ -45,7 +45,7 @@ import {
   ACTION_SEQUENCE_MARKERS,
   ACTIVITY_DAY_ADJUNCTS,
   DOSE_NUMBER_WORDS,
-  EVENT_ARTICLE_TOKENS,
+  EVENT_ARTICLE_TOKENS, EVENT_DISTRIBUTIVE_DETERMINERS,
   EVENT_PREPOSITIONS,
   EVERY_INTERVAL_TOKENS_DATA,
   FREE_TEXT_DIRECTIVE_STARTS,
@@ -108,7 +108,8 @@ function startsEventTimingPhrase(context: HpsgClauseContext, index: number): boo
   const second = context.tokens[index + 1];
   const secondLower = second ? normalizeTokenLower(second) : "";
   if (EVENT_TIMING_TOKENS[secondLower]) return true;
-  if (!EVENT_ARTICLE_TOKENS.has(secondLower)) return false;
+  if (!EVENT_ARTICLE_TOKENS.has(secondLower) &&
+      !(EVENT_DISTRIBUTIVE_DETERMINERS.has(secondLower) && MEAL_RELATION_BY_TOKEN.has(normalizeTokenLower(lead)))) return false;
   const third = context.tokens[index + 2];
   return Boolean(third && EVENT_TIMING_TOKENS[normalizeTokenLower(third)]);
 }

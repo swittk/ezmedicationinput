@@ -88,7 +88,7 @@ import {
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
   POST_QUANTITY_MODIFIERS,
   compactDurationParts,
-  EVENT_ARTICLE_TOKENS,
+  EVENT_ARTICLE_TOKENS, EVENT_DISTRIBUTIVE_DETERMINERS,
   EVENT_PREPOSITIONS,
   NEXT_DAY_START_LEADS,
   EVENT_OFFSET_ARTICLES,
@@ -594,6 +594,7 @@ function timeArgumentFromParts(
   // single-complement path retains its existing event search.
   let first = 0;
   while (EVENT_ARTICLE_TOKENS.has(canonicalParts[first])) first++;
+  if (start + first < endExclusive && distributiveEventAt(parts, start + first)) first++;
   // Exact caller nominals keep the same precedence as registered stock
   // compounds; a contained generic event cannot replace their selected role.
   const declared = options?.instructionConceptMap &&
@@ -3624,6 +3625,11 @@ function selectedMeasuredNominal(
   return nominal;
 }
 
+const RELATED_EVENTS: ReadonlySet<EventTiming> = new Set([
+  EventTiming["Before Sleep"],
+  EventTiming["Before Meal"], EventTiming["Before Breakfast"], EventTiming["Before Lunch"], EventTiming["Before Dinner"],
+  EventTiming["After Meal"], EventTiming["After Breakfast"], EventTiming["After Lunch"], EventTiming["After Dinner"]
+]);
 const LOCATIVE_RELATION_CLASS = ["locative"] as const;
 const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, options, relIndex, relation } = c;
@@ -4949,6 +4955,12 @@ const BARE_MEAL_NOMINALS: ReadonlySet<EventTiming | undefined> = new Set([
   EventTiming.Breakfast, EventTiming.Lunch, EventTiming.Dinner, EventTiming.Meal
 ]);
 
+/** "before each meal": the determiner belongs to the governed event. */
+function distributiveEventAt(parts: readonly Lexeme[], index: number): boolean {
+  return EVENT_DISTRIBUTIVE_DETERMINERS.has(key(parts[index])) && index > 0 &&
+    MEAL_RELATION_BY_TOKEN.has(key(parts[index - 1])) && eventTimingExpressionAt(parts, index) !== undefined;
+}
+
 /** "skip lunch if …" ends at the meal; "breakfast and dinner doses" does not. */
 function bareMealEndsClause(parts: Lexeme[], index: number): boolean {
   let end = index;
@@ -4971,7 +4983,7 @@ function actionTailIsRegimenModifier(
   firstAdministrationTime?: AdviceArgument
 ): boolean {
   const token = key(parts[index]);
-  if (!token) return false;
+  if (!token || distributiveEventAt(parts, index)) return false;
   // A registered course opening belongs to the regimen, outside any
   // preceding event complement of the administration or adjustment.
   if (index > argumentStart && NEXT_DAY_START_LEADS.has(token) && !negatedAction && !governedComplement &&
@@ -5219,6 +5231,11 @@ function actionTailIsRegimenModifier(
   // not license this boundary.
   for (let cursor = index - 1; cursor > actionStart; cursor -= 1) {
     const relation = actionArgumentRelation(key(parts[cursor]));
+    // "hs", "ac" and "pc" state their own before or after. They cannot name
+    // what accompanies the action, so the material before them is complete.
+    if (!negatedAction && cursor + 1 < index && RELATED_EVENTS.has(EVENT_TIMING_TOKENS[token]) &&
+        relationHasGrammarFeature(relation, "accompanimentComplement") &&
+        !INSTRUCTION_NOMINAL_ARTICLES.has(key(previous))) return true;
     // A selected Time nominal owns its complete registered phrase, including
     // a head such as "each" that can independently start a regimen cadence.
     // Check the nearest relation before releasing an earlier material daughter.
@@ -5263,6 +5280,10 @@ function actionTailIsRegimenModifier(
           argument.role === AdviceArgumentRole.MealState)) return true;
     }
     if (!relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
+    // "with 15 mL warm water BID": the authored material also ends before a
+    // complete cadence, whether or not its own words are registered.
+    if (!negatedAction && (timingAbbreviationAt(parts[index], token) ||
+        cadenceNominalEnd({ tokens: parts, options }, index) !== undefined)) return true;
     const complement = definition?.argumentParser === "site-relation"
       ? nominalAccompanimentArgument(parts, cursor + 1, index, input, 0, relation, options)
       : argumentFromParts(parts, cursor + 1, index, input, undefined, options);

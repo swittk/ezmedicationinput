@@ -71,6 +71,7 @@
     { "en": ["number of drops", "the number of drops"], "th": ["จำนวนหยด"] },
     { "en": ["warm water", "lukewarm water"], "th": ["น้ำอุ่น"] },
     { "en": ["saline", "normal saline", "saline solution"], "th": ["น้ำเกลือ"] },
+    { "en": ["mouthwash", "mouth wash", "mouthrinse"], "th": ["น้ำยาบ้วนปาก"] },
     { "en": ["rinse solution"], "th": ["น้ำยาสำหรับล้าง"] },
     { "en": ["gargle solution"], "th": ["น้ำยากลั้วคอ"] },
     { "en": ["break"], "th": ["หัก"] },

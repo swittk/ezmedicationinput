@@ -77,7 +77,7 @@ import {
   NEXT_DAY_ONSET_RULE,
   compactDurationParts,
   compactFrequencyParts, compactIntervalParts,
-  EVENT_ARTICLE_TOKENS,
+  EVENT_ARTICLE_TOKENS, EVENT_DISTRIBUTIVE_DETERMINERS,
   INSTRUCTION_NOMINAL_ARTICLES,
   EVENT_OFFSET_ARTICLES,
   EVENT_OFFSET_FRACTIONS,
@@ -1631,7 +1631,10 @@ function mealTimingForRelation(
 /** The same relation-selected event owns bare, immediate, and quantified
  * timing constituents. Sleep and wake keep their established lexical aliases. */
 export function relatedEventTimingExpression(parts: readonly string[], relation: "before" | "after" | "with") {
-  return eventTimingForRelation(resolveEventTimingExpression(parts), parts[0], relation);
+  if (!EVENT_DISTRIBUTIVE_DETERMINERS.has(parts[0]))
+    return eventTimingForRelation(resolveEventTimingExpression(parts), parts[0], relation);
+  const event = eventTimingForRelation(resolveEventTimingExpression(parts, 1), undefined, relation);
+  return event && { timing: event.timing, length: event.length + 1 };
 }
 
 function eventTimingForRelation(
@@ -4384,8 +4387,10 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
   if (MEAL_RELATION_BY_TOKEN.has(lower)) {
     const next = context.tokens[index + 1];
     const nextLower = next ? normalizeTokenLower(next) : "";
+    const parts = eventExpressionPartsAt(context, index + 1).parts;
     return (
-      resolveEventTimingExpression(eventExpressionPartsAt(context, index + 1).parts) !== undefined ||
+      resolveEventTimingExpression(parts) !== undefined ||
+      relatedEventTimingExpression(parts, MEAL_RELATION_BY_TOKEN.get(lower)!) !== undefined ||
       FOOD_EVENT_ALIASES.has(nextLower) ||
       SLEEP_EVENT_ALIASES.has(nextLower) ||
       WAKE_EVENT_ALIASES.has(nextLower)
