@@ -480,6 +480,8 @@ function shouldSuppressEyeSiteAbbreviation(
   lower: string,
   governorStart: number | undefined
 ): boolean {
+  // A later sequential phase that is only "od" repeats the administration daily.
+  if (lower === "od" && start === 0 && context.inheritedAdministration) return true;
   return EYE_SITE_ABBREVIATIONS.has(lower) && (
     hasSystemicCueBeforeSiteAbbreviation(context, start, governorStart) ||
     contextSuggestsNonOcularSite(context)

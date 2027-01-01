@@ -9989,3 +9989,21 @@ describe("treatment day lists and maximum-daily-dose wording", () => {
       { numerator: { value: ceiling, unit: "tab" }, denominator: { value: 1, code: "d" } }]);
   });
 });
+
+describe("sequential bare od", () => {
+  it.each([
+    "1 tab bid for 1 week then od",
+    "1 tab bid then od",
+    "1 tab bid for 1 week, then od"
+  ])("reads the last phase of %s as once daily", (sig) => {
+    const result = parsePublicSig(sig);
+    expect(result.fhir.map((dosage) => dosage.timing?.repeat?.frequency)).toEqual([2, 1]);
+    expect(result.fhir.map((dosage) => dosage.site?.text)).toEqual([undefined, undefined]);
+    expect(result.meta.leftoverText).toBeUndefined();
+  });
+
+  it("keeps OD as the right eye when it has its own frequency", () => {
+    const result = parsePublicSig("1 drop bid os then od bid");
+    expect(result.fhir.map((dosage) => dosage.site?.text)).toEqual(["left eye", "right eye"]);
+  });
+});

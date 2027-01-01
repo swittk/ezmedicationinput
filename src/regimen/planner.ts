@@ -474,6 +474,7 @@ class EvidenceContext {
   probe(start: number, end: number, inheritedAdministration?: true, inheritedSite?: CanonicalSiteExpr): ProbeSummary {
     while (start < end && /\s/u.test(this.input[start])) start++;
     while (end > start && /[\s,;]/u.test(this.input[end - 1])) end--;
+    if (this.isSequentialOnceDaily(start, end)) inheritedAdministration = true;
     const sourceKey = `${start}:${end}`;
     const key = sourceKey + (inheritedAdministration ? ":administration" : "") +
       (inheritedSite ? inheritedSiteKey(inheritedSite) : "");
@@ -584,7 +585,8 @@ class EvidenceContext {
       }
     }
     const sourceKey = start + ":" + end;
-    const inheritedAdministration = this.inheritedAdministrationRanges?.has(sourceKey) ? true : undefined;
+    const inheritedAdministration = this.inheritedAdministrationRanges?.has(sourceKey) ||
+      this.isSequentialOnceDaily(start, end) ? true : undefined;
     let inheritedSite = this.inheritedSiteRanges?.get(sourceKey);
     if (!inheritedSite && this.inheritedSiteRanges) {
       // A selected daughter probe may end before terminal punctuation that the
@@ -611,6 +613,12 @@ class EvidenceContext {
       return parseClauseState(text, this.options, this.customSiteHints, program, rawTokens, inheritedAdministration, inheritedSite);
     }
     return undefined;
+  }
+
+  /** "…, then od [for a week]" tapers to once daily; it does not move to the right eye. */
+  private isSequentialOnceDaily(start: number, end: number): boolean {
+    return /\bthen\s*$/iu.test(this.input.slice(0, start)) &&
+      /^od(?=\s*(?:$|[.,;]|for\b|then\b))/iu.test(this.input.slice(start, end));
   }
 
   private fullSourceTokens(start: number, end: number): LexToken[] | undefined {
