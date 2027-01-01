@@ -25,6 +25,7 @@ import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-gra
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
 import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, wholeWeekPeriod, type TimingSummaryOptions } from "./timing-summary";
+import { ADMINISTRATION_WINDOW_INSTRUCTIONS } from "./hpsg/lexical-classes";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { usesExplicitPairedSiteWording } from "./body-site-target";
@@ -1171,8 +1172,10 @@ function formatElapsedOffsetClause(
   const schedule = { ...scheduleOf(clause), administrationOffsetMinutes: undefined };
   // Elapsed displacement is relative to each resolved instant. A preview
   // has no execution date or zone with which to substitute a wall clock.
+  const wording = offset > 0 && options?.delayAfterDose && native.timing.delayAfterDose
+    ? native.timing.delayAfterDose(options.delayAfterDose) : native.timing.offset(offset);
   const baseNote = offset === 0 ? administrationTimingNote : administrationTimingNote
-    ? administrationTimingNote + "; " + native.timing.offset(offset) : native.timing.offset(offset);
+    ? administrationTimingNote + "; " + wording : wording;
   return formatNativeCanonicalClause({ ...clause,
     [clause.schedule ? "schedule" : "provisionalSchedule"]: schedule }, style, localization, options,
     authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, baseNote);
@@ -1223,6 +1226,26 @@ function formatCycleConstraint(
 }
 
 
+/** "While awake" names the whole daily window. Say it there, once, instead of
+ * printing the window's two events and then the phrase again. */
+function authoredEventWindow(
+  clause: CanonicalSigClause, window: NonNullable<CanonicalScheduleExpr["eventWindow"]>, locale: string | undefined
+): { label: string; instructions: CanonicalSigClause["additionalInstructions"] } | undefined {
+  const rows = clause.additionalInstructions;
+  if (!rows?.length) return undefined;
+  for (let index = 0; index < rows.length; index++) {
+    const text = rows[index].text?.trim().toLowerCase();
+    const definition = text && ADMINISTRATION_WINDOW_INSTRUCTIONS.find(item => item.text === text &&
+      item.eventWindow?.start === window.start && item.eventWindow.end === window.end);
+    if (!definition) continue;
+    const label = localizedValue(rows[index].i18n ?? definition.i18n, locale) ??
+      localizedValue(definition.i18n, locale) ?? definition.text;
+    const rest = rows.filter((_, other) => other !== index);
+    return { label, instructions: rest.length ? rest : undefined };
+  }
+  return undefined;
+}
+
 export function formatNativeCanonicalClause(
   clause: CanonicalSigClause,
   style: "short" | "long",
@@ -1260,7 +1283,12 @@ export function formatNativeCanonicalClause(
     return formatElapsedOffsetClause(offset, native, clause, style, localization, options, authoredPrimary,
       deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote);
   }
-  const words = resolveCourseLanguage(localization?.locale, undefined, localization);
+  let words = resolveCourseLanguage(localization?.locale, undefined, localization);
+  const window = schedule.eventWindow && authoredEventWindow(clause, schedule.eventWindow, localization?.locale ?? options?.locale);
+  if (window) {
+    clause = { ...clause, additionalInstructions: window.instructions };
+    words = { ...words, eventWindow: () => window.label };
+  }
   const longOptions = options?.realizationMode === "roundtrip" && options.sitePlacement === undefined
     ? { ...options, sitePlacement: resolvedSitePlacement(options) } : options;
   const provisionalCue = !clause.schedule && clause.provisionalSchedule ? native.timing.provisional : undefined;

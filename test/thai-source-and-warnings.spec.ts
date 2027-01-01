@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, parseSig } from "../src";
+import { formatSig, formatSigBatch, parseSig } from "../src";
 
 const thai = (source: string): string => parseSig(source, { locale: "th" }).longText;
 const sites = (source: string): Array<string | undefined> =>
@@ -107,4 +107,59 @@ describe("routes and event times said once", () => {
     const source = "Take 1 tablet before peritoneal dialysis";
     expect(parseSig(source).longText).toMatch(/before peritoneal dialysis/iu);
   });
+});
+
+describe("one fact said once", () => {
+  const label = (source: string, style: "long" | "short" = "long", locale = "en"): string =>
+    formatSig(parseSig(source).meta.canonical.course!, style, { locale });
+
+  it.each([
+    ["Take 1 tablet every 3 hours while awake", "every 3 hours while awake", "ทุก 3 ชั่วโมง ขณะตื่น"],
+    ["Take 1 tablet every 4 hours during waking hours", "every 4 hours during waking hours", "ทุก 4 ชั่วโมง ช่วงที่ตื่น"]
+  ])("names the waking window once: %s", (source, en, th) => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses[0].schedule?.eventWindow).toEqual({ start: "WAKE", end: "HS" });
+    expect(parsed.meta.canonical.clauses[0].leftovers).toEqual([]);
+    for (const style of ["long", "short"] as const)
+      expect(label(source, style).match(/wak(?:e|ing)/gu)).toHaveLength(1);
+    expect(label(source)).toContain(en);
+    expect(label(source, "long", "th")).toContain(th);
+    expect(label(source, "long", "th").match(/ตื่น/gu)).toHaveLength(1);
+  });
+
+  it("keeps hours and during as ordinary words elsewhere", () => {
+    expect(parseSig("Take 1 tablet at 08:00 and 20:00 for 48 hours").fhir[0].timing?.repeat?.timeOfDay)
+      .toEqual(["08:00:00", "20:00:00"]);
+  });
+
+  it.each([
+    ["Take half a tablet at bedtime if symptoms worsen", /as needed if symptoms worsen/u],
+    ["Take 1 tablet as needed if pain persists", /as needed if pain persists/u],
+    ["Take 1 tablet prn for pain", /as needed for pain/u]
+  ])("gives a stated event IF and a symptom FOR: %s", (source, en) => {
+    expect(label(source)).toMatch(en);
+  });
+
+  it.each(["en", "th"])("does not show a covered second dose as older directions (%s)", locale => {
+    const parsed = parseSig("Take 1 tablet BID; take half a tablet at bedtime only if symptoms persist");
+    const rows = JSON.parse(JSON.stringify(parsed.fhir));
+    expect(formatSigBatch(rows, "long", { locale })).not.toMatch(/Current:|original directions|ปัจจุบัน:|ข้อความเดิม/u);
+    expect(formatSigBatch(rows, "long", { locale })).toMatch(locale === "en" ? /only if symptoms persist/u : /เฉพาะเมื่อ/u);
+  });
+
+  it.each(["en", "th"])("words a wait between eyes as a gap, not a moving clock (%s)", locale => {
+    const parsed = parseSig("Instill 1 drop right eye at 08:00, wait 5 minutes, then 2 drops left eye");
+    for (const text of [formatSig(parsed.meta.canonical.course!, "long", { locale }),
+      formatSigBatch(JSON.parse(JSON.stringify(parsed.fhir)), "long", { locale }),
+      formatSig(JSON.parse(JSON.stringify(parsed.fhirNext)), "long", { locale })]) {
+      expect(text).toContain(locale === "en" ? "5 minutes after the previous dose" : "หลังจากครั้งก่อนหน้า 5 นาที");
+      expect(text).not.toMatch(/each time|แต่ละครั้ง/u);
+    }
+  });
+
+  it.each([["1 po am", "MORN", /\bAM\b/u], ["1 po pm", "EVE", /\bPM\b/u]])(
+    "names a day part once in the short label: %s", (source, event, code) => {
+      expect(label(source, "short")).toContain(event);
+      expect(label(source, "short")).not.toMatch(code);
+    });
 });

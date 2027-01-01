@@ -2538,8 +2538,12 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
         : base;
     parts.push(`Q${qualifier}${schedule.periodUnit.toUpperCase()}`);
   }
-  if (timingText) parts.push(timingText);
   const events = collectWhenPhrasesThai(schedule);
+  // "PM" beside its own "ตอนเย็น" says the same thing twice.
+  const ownsDayPart = (code: string | undefined) => events.length === 1 && schedule.when?.length === 1 &&
+    /^(?:am|pm)$/iu.test(code?.trim() ?? "");
+  if (!timing && previewCode && ownsDayPart(previewCode) && parts[parts.length - 1] === previewCode) parts.pop();
+  if (timingText && !ownsDayPart(timingText)) parts.push(timingText);
   if (events.length) {
     parts.push(events.join(" "));
   }

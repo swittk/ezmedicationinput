@@ -74,6 +74,10 @@ for (const definition of lexicalSource.administrationWindowInstructions) {
     RELATION_PHRASES.set(word, [{ parts: [word], canonical: word }]);
 }
 
+// "Hours" and "during" stay ordinary words everywhere else.
+RELATION_PHRASES.set("during", [{ parts: ["during", "waking", "hours"], canonical: "during-waking-hours" },
+  ...(RELATION_PHRASES.get("during") ?? [])]);
+
 /** Match registered phrases and English grammar particles at the provider
  * cursor. Particles keep their literal spelling, including authored labels;
  * selected canonical members retain precedence and source spans. */

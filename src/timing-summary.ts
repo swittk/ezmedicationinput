@@ -349,6 +349,8 @@ export interface TimingSummaryOptions extends Pick<ParseOptions, "locale" | "i18
   includeTimesPerDaySummary?: boolean;
   sitePlacement?: "natural" | "trailing";
   pairedSiteWording?: FormatOptions["pairedSiteWording"];
+  /** Minutes since an earlier dose that shares this member's standing time. */
+  delayAfterDose?: number;
   /** Collects the unparsed source text a label prints without a translation. */
   sourceOpaque?: CanonicalSourceSpan[];
 }

@@ -1178,7 +1178,13 @@ function realizeTriggeredPrnReasonEnglish(
   const text = realizeGeneratedPrnReasonEnglish(reason, localizedText, locale, continuingSite);
   if (reason.triggerPhase === "onset")
     return text ? "at onset of " + text : "as needed (onset reason needs review)";
-  return text ? "as needed for " + text : undefined;
+  return text ? "as needed " + reasonLead(text) + text : undefined;
+}
+
+/** A reason is a symptom ("for pain") or a stated event ("if symptoms worsen"). */
+function reasonLead(text: string): string {
+  return /^(?!.*\b(?:that|which)\b).+\s(?:worsens?|persists?|recurs?|returns?|occurs?|continues?|develops?|gets? worse|(?:do|does) not improve)$/iu
+    .test(text) ? "if " : "for ";
 }
 
 export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, resolvedMethod?: SigLongContext["resolvedMethod"], locale = "en", administrationTimingNote?: string): string {
@@ -1279,11 +1285,18 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   }
   const hasEventOffset = schedule.offset !== undefined || schedule.offsetMin !== undefined || schedule.offsetMax !== undefined;
   const eventSchedule = codeEmitted && !hasEventOffset ? schedule : timingEventPreviewSchedule(schedule)!;
+  // A day-part code and its own event say the same thing. One of them is enough.
+  const dayPart = parts.length > 1 ? parts[parts.length - 1].toLowerCase() : "";
+  const sameDayPart = !hasEventOffset && eventSchedule.when?.length === 1 && /^(?:am|pm|bed)$/u.test(dayPart) &&
+    (TIMING_ABBREVIATIONS[dayPart]?.when?.[0] ?? EVENT_TIMING_TOKENS[dayPart]) === eventSchedule.when[0];
+  // The code already carries a stated daily cadence, so it stays in that case.
+  const codeNamesEvent = sameDayPart && (dayPart === "bed" || schedule.period !== undefined);
+  if (sameDayPart && !codeNamesEvent) parts.pop();
   // "AM" and "MORN" name the same single event.
   const namesEvent = timingText && !hasEventOffset && eventSchedule.when?.length === 1 &&
     (EVENT_TIMING_TOKENS[timingText.trim().toLowerCase()] ?? TIMING_ABBREVIATIONS[timingText.trim().toLowerCase()]?.when?.[0]) === eventSchedule.when[0];
   if (timingText && !namesEvent && !(codeEmitted && timingText === schedule.timingCode)) parts.push(timingText);
-  if (eventSchedule.when?.length) {
+  if (eventSchedule.when?.length && !codeNamesEvent) {
     parts.push(eventSchedule.offset !== undefined || eventSchedule.offsetMin !== undefined || eventSchedule.offsetMax !== undefined
       ? collectWhenPhrases(eventSchedule).join(" ") : eventSchedule.when.join(" "));
   }
@@ -1538,7 +1551,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       // Only a reason at this same place can run on into the site. "As needed for
       // chest pain under the tongue" would move the pain.
       siteCompletesReason = !roundTrip && reason !== reasonBeside(undefined);
-      asNeededPart = hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed";
+      asNeededPart = hasOnset ? reason : reason ? `as needed ${reasonLead(reason)}${reason}` : "as needed";
     }
 
     const timingParts: LongAdministrationTimingParts = {

@@ -2236,6 +2236,17 @@
     },
     {
       "parts": [
+        "during-waking-hours"
+      ],
+      "when": "Wake",
+      "windowEnd": "Before Sleep",
+      "text": "during waking hours",
+      "i18n": {
+        "th": "ช่วงที่ตื่น"
+      }
+    },
+    {
+      "parts": [
         "while",
         "awake",
         "only"

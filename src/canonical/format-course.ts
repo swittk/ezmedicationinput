@@ -1570,6 +1570,25 @@ export function independentTimingDisplay(
   return source ? { text: source, retained: true } : undefined;
 }
 
+interface DelayedMember { delayMinutes?: number; schedule?: { recurrence?: unknown } }
+
+/** "Right eye at 08:00, wait 5 minutes, then left eye" gives both members one
+ * standing time. The wait separates them; it does not move the clock each day. */
+export function memberDelayOptions<T extends FormatOptions | undefined>(
+  members: readonly DelayedMember[], member: DelayedMember, options: T
+): T {
+  const delay = member.delayMinutes, recurrence = member.schedule?.recurrence;
+  if (!delay || delay < 0 || !recurrence) return options;
+  let previous: number | undefined;
+  for (const other of members) {
+    if (other === member) break;
+    const elapsed = other.delayMinutes ?? 0;
+    if (elapsed >= 0 && elapsed < delay && equalStructuredValues(other.schedule?.recurrence, recurrence))
+      previous = Math.max(previous ?? 0, elapsed);
+  }
+  return previous === undefined ? options : { ...options, delayAfterDose: delay - previous } as T;
+}
+
 /** Common clause preview; whole-course composition adds rich rates/expressions
  * without routing them through a more restrictive interchange version. */
 function formatCanonicalBase(
@@ -2845,7 +2864,8 @@ function formatCourseStages(
           const recognized = formatCanonicalBaseNative(
             display,
             style,
-            hasOffsets ? { ...options, includeTimesPerDaySummary: false } : options,
+            memberDelayOptions(step.administrations, component,
+              hasOffsets ? { ...options, includeTimesPerDaySummary: false } : options),
             display === component ? clause : undefined,
             environment,
             component,

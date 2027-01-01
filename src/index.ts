@@ -8,7 +8,7 @@ import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { courseFromR5, hasUneditedSingleMemberHeader } from "./adapters/r5-course";
 import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5Administration } from "./adapters/r5-course";
-import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, canReplaySource, prefersSourceInstruction,
+import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, memberDelayOptions, canReplaySource, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
   suppliedAmountRoleWording, defaultAmountRoleWording, rateRangePreview, formatDoseLimits, independentTimingDisplay, hasTimingDisplayEvidence, bareBedtimeTiming } from "./canonical/format-course";
@@ -179,7 +179,7 @@ import {
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { preferredTimingCoding } from "./timing-summary";
 import { dailyPositionConflict } from "./execution/engine";
-import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
+import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getAdministrationOffsetMinutes, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
 import { resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, formatDailyPositionConflict, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
@@ -1051,7 +1051,8 @@ function finishParsedBatch(
 
   for (let index = 0; index < outputSegments.length; index += 1) {
     const projected = buildParseResults(outputStates[index], options, phaseSequences[index],
-      !hasParallel, memberProjections[index]);
+      !hasParallel, memberProjections[index],
+      memberProjections.length > 1 || memberProjections[index].length > 1);
     projectedBatches.push(projected);
     rawResults.push(...projected);
   }
@@ -1515,8 +1516,10 @@ export function formatSigBatch(
   }
   const text:string[]=[];
   let completeSentences=style==="long"&&options?.separator===undefined;
-  for(const dosage of dosages){
-    const value=formatSig(dosage,style,options),trimmed=value.trim();
+  const delayed=dosages.map(dosage=>({delayMinutes:dosage.modifierExtension?.length?getAdministrationOffsetMinutes(dosage):undefined,
+    schedule:{recurrence:dosage.timing?.repeat}}));
+  for(let index=0;index<dosages.length;index++){
+    const value=formatSig(dosages[index],style,memberDelayOptions(delayed,delayed[index],options)),trimmed=value.trim();
     if(!trimmed)continue;
     text.push(value);
     if(completeSentences&&!/[.!?。]$/.test(trimmed))completeSentences=false;
@@ -1610,10 +1613,11 @@ export function fromFhir(
     const clause = clauseForAdministration(administration, options);
     compiled.set(administration, clause);
     const projection = r5Rows[row++];
+    const memberOptions = memberDelayOptions(stage.administrations, administration, options);
     items.push({
       fhir: projection,
-      shortText: formatNativeAdministration(administration, "short", options, compiled, undefined, stage.safety, stage.provenance),
-      longText: formatNativeAdministration(administration, "long", options, compiled, undefined, stage.safety, stage.provenance),
+      shortText: formatNativeAdministration(administration, "short", memberOptions, compiled, undefined, stage.safety, stage.provenance),
+      longText: formatNativeAdministration(administration, "long", memberOptions, compiled, undefined, stage.safety, stage.provenance),
       warnings: clause.warnings ?? [],
       meta: { consumedTokens: [],
         normalized: buildNormalizedMetaFromClause(clause, projection, options),
@@ -1964,7 +1968,8 @@ function buildParseResult(
   options?: ParseOptions,
   projection?: CanonicalMemberProjection,
   sequence?: number,
-  compileStandaloneAdministration = true
+  compileStandaloneAdministration = true,
+  severalMembers = false
 ): ParseResult {
   const canonicalClauses = projection?.clauses ?? state.clauses.slice();
   const choice = projection?.choice;
@@ -2035,18 +2040,27 @@ function buildParseResult(
     hasUnrealizedTypedConditionSource ||
     hasUnrealizedLexicalTail
   );
+  // One member of several dosage rows keeps its authored fragment. Nothing in it
+  // is unread, so it must not appear as older directions beside the current dose.
+  const coveredFragment = severalMembers && !clause.clinicalQuantity &&
+    !hasUnrealizedTypedConditionSource && !hasUnrealizedLexicalTail;
   const useOriginalText = retainsSourceText && !wordsAnotherLanguage;
+  const wordedMember = retainsSourceText && !useOriginalText
+    ? administrationFromClause(clause, undefined, sequence, state.relativePhaseStart) : undefined;
   let shortText = useOriginalText
     ? clause.rawText
-    : formatNativeCanonicalClause(clause, "short", localization, options);
+    : wordedMember
+      ? formatNativeAdministration(wordedMember, "short", options)
+      : formatNativeCanonicalClause(clause, "short", localization, options);
   let longText = useOriginalText
     ? clause.rawText
-    : retainsSourceText
-      ? formatNativeAdministration(administrationFromClause(clause, undefined, sequence, state.relativePhaseStart), "long", options)
+    : wordedMember
+      ? formatNativeAdministration(wordedMember, "long", options)
       : formatNativeCanonicalClause(clause, "long", localization, options);
   // Source replay can already display a local guard. A regenerated short
   // preview must realize the resolved condition even when its source span remains.
-  const condition = adjunct?.condition;
+  // A member worded from its native facts already states its guard and exclusions.
+  const condition = wordedMember ? undefined : adjunct?.condition;
   if (condition && !guardRenderedByInstruction && (!useOriginalText || !adjunct?.localRanges?.length)) {
     shortText = appendMedicationConditionText(shortText, condition, options);
     if (useOriginalText)
@@ -2054,7 +2068,7 @@ function buildParseResult(
   }
   // A local exclusion range owns authorship, but only source replay displays it.
   // Regenerated option previews still need the complete typed date restriction.
-  if (clause.clinicalAdjuncts && (!useOriginalText || !clause.clinicalAdjuncts.localRanges?.length)) {
+  if (!wordedMember && clause.clinicalAdjuncts && (!useOriginalText || !clause.clinicalAdjuncts.localRanges?.length)) {
     const excludedDates = clause.clinicalAdjuncts.excludedDates ?? [];
     if (excludedDates.length) {
       shortText = appendMedicationExcludedDatesText(shortText, excludedDates, options);
@@ -2063,7 +2077,7 @@ function buildParseResult(
   }
   // A local source range preserves authorship, but only source replay displays
   // its exclusion. Every regenerated short preview needs the typed qualifier.
-  const excludedWeekdays = adjunct?.excludedWeekdays;
+  const excludedWeekdays = wordedMember ? undefined : adjunct?.excludedWeekdays;
   if (excludedWeekdays?.length && (!useOriginalText || !adjunct?.localRanges?.length)) {
     shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
     if (useOriginalText && !adjunct?.excludedDates?.length)
@@ -2100,7 +2114,7 @@ function buildParseResult(
     ? administration.provenance?.sourceTextAgreed === true &&
       (administration.safety?.requiresReview === true || !administrationHasAmountFacts(administration))
     : Boolean(clause.instructionGraph?.actions.length) && !fhir.doseAndRate?.length,
-    !useOriginalText && !customLong);
+    (!useOriginalText || coveredFragment) && !customLong);
   const tokenUnderstoodByGraph = (value: { sourceStart: number; sourceEnd: number }): boolean =>
     sourceRangeUnderstoodByGraph({ start: value.sourceStart, end: value.sourceEnd });
   const consumedTokens: string[] = [];
@@ -2185,10 +2199,11 @@ function buildParseResults(
   options?: ParseOptions,
   sequence?: number,
   compileStandaloneAdministration = true,
-  projections: readonly CanonicalMemberProjection[] = projectCanonicalMembers(state)
+  projections: readonly CanonicalMemberProjection[] = projectCanonicalMembers(state),
+  severalMembers = projections.length > 1
 ): ParseResult[] {
   return projections.map(projection =>
-    buildParseResult(state, options, projection, sequence, compileStandaloneAdministration));
+    buildParseResult(state, options, projection, sequence, compileStandaloneAdministration, severalMembers));
 }
 
 function applyCarryForward(internal: ParserState, carry: SegmentCarry, options?: ParseOptions): void {

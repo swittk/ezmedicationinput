@@ -164,6 +164,7 @@ export const ENGLISH_CLAUSE_TIMING = {
   clockWindow: (start: string, end: string, inclusive: boolean) =>
     `only between ${start} and ${end}${inclusive ? "" : " (end excluded)"}`,
   offset: (minutes: number) => Math.abs(minutes) + (minutes < 0 ? " minutes earlier each time" : " minutes later each time"),
+  delayAfterDose: (minutes: number) => minutes + (minutes === 1 ? " minute" : " minutes") + " after the previous dose",
   dayShift: (days: number) => days === 1 ? "the following day" : days === -1 ? "the previous day"
     : Math.abs(days) + (days < 0 ? " days earlier" : " days later"),
   provisional: "unconfirmed timing requiring review before use"
