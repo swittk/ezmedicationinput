@@ -2875,12 +2875,12 @@ function formatCourseStages(
           const hasOffsets = repeat?.startOffset !== undefined || repeat?.endOffset !== undefined;
           let display = component;
           const origin = component.phaseOrigin, length = repeat?.courseLength;
-          if (origin && length && !component.phaseStart && !component.delayMinutes &&
+          if (!contextualSequence && origin && length && !component.phaseStart && !component.delayMinutes &&
               !repeat?.calendarWindow && !repeat?.courseLengthRange &&
-              step.end?.anchor === "treatment-start" &&
+              displayEnd?.anchor === "treatment-start" &&
               (!step.start || step.start.anchor === "treatment-start") &&
               !getQuantityComparator(origin) && !getQuantityComparator(length)) {
-            const end = treatmentStepOffsetQuantity(step.end);
+            const end = treatmentStepOffsetQuantity(displayEnd);
             const from = treatmentPosition(origin), duration = treatmentPosition(length);
             const until = end && !getQuantityComparator(end) ? treatmentPosition(end) : undefined;
             // Reuse the same conservative position arithmetic as parallel stages.
