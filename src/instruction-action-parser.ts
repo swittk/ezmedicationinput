@@ -4205,6 +4205,20 @@ function buildActionFrame(
       pushArgument(args, time);
     }
   }
+  // The meal itself is what a bare "skip breakfast" withholds, not a time.
+  if (definition.argumentParserConfig?.medicationConditionEffect === "withhold" &&
+      args[0]?.role === AdviceArgumentRole.Time && !args[0].relation &&
+      BARE_MEAL_NOMINALS.has(args[0].normalized as EventTiming) && args[0].span) {
+    const { start, end } = args[0].span;
+    const meal = argumentFromParts(parts, parts.findIndex(part => offset + part.sourceStart === start),
+      parts.findIndex(part => offset + part.sourceEnd === end) + 1, input, AdviceArgumentRole.Object, options);
+    // The meal concept is named here only: its words elsewhere are event timing.
+    if (meal) args[0] = { ...meal, span: args[0].span,
+      conceptId: BARE_MEAL_CONCEPTS.get(args[0].normalized as EventTiming) ?? meal.conceptId };
+  }
+  // Likewise "skip meals" withholds the meals, not a dose taken with food.
+  if (definition.semanticClass === "withhold-administration" && !args[0]?.relation &&
+      (args[0]?.conceptId === "food" || args[0]?.conceptId === "meal")) args[0].role = AdviceArgumentRole.Object;
   const coordinatedActivities = relationTimes && relationTimes.length > 1 &&
     relationTimes.every(arg => arg.role === AdviceArgumentRole.Activity && arg.relation) &&
     relationTimes.some(arg => arg.relation !== relationTimes[0].relation);
@@ -4917,6 +4931,22 @@ function actionHasResolvedSiteBefore(
   return false;
 }
 
+const BARE_MEAL_CONCEPTS: ReadonlyMap<EventTiming, string> = new Map([
+  [EventTiming.Breakfast, "breakfast-meal"], [EventTiming.Lunch, "lunch-meal"], [EventTiming.Dinner, "dinner-meal"]
+]);
+
+const BARE_MEAL_NOMINALS: ReadonlySet<EventTiming | undefined> = new Set([
+  EventTiming.Breakfast, EventTiming.Lunch, EventTiming.Dinner, EventTiming.Meal
+]);
+
+/** "skip lunch if …" ends at the meal; "breakfast and dinner doses" does not. */
+function bareMealEndsClause(parts: Lexeme[], index: number): boolean {
+  let end = index;
+  while (BARE_MEAL_NOMINALS.has(EVENT_TIMING_TOKENS[key(parts[end])])) end++;
+  const next = key(parts[end]);
+  return !next || isPunctuation(next) || next === "if" || next === "when" || next === "unless";
+}
+
 function actionTailIsRegimenModifier(
   parts: Lexeme[],
   actionStart: number,
@@ -4947,6 +4977,13 @@ function actionTailIsRegimenModifier(
        DOSE_TARGET_MERIDIEM_CLOCK_RANGES.has(token) ||
        (EVENT_TIMING_TOKENS[token] &&
         (medicationDoseSlotNominalEnd(parts.slice(argumentStart).map(key), options) ?? 0) > index - argumentStart))) return false;
+  // A meal named directly by a withholding head is its object ("skip
+  // breakfast"). Dosing "with breakfast" needs its own governor.
+  if (definition?.argumentParserConfig?.medicationConditionEffect === "withhold" &&
+      BARE_MEAL_NOMINALS.has(EVENT_TIMING_TOKENS[token]) &&
+      parts.slice(argumentStart, index).every(part => INSTRUCTION_NOMINAL_ARTICLES.has(key(part)) ||
+        BARE_MEAL_NOMINALS.has(EVENT_TIMING_TOKENS[key(part)])) &&
+      bareMealEndsClause(parts, index)) return false;
   // A quantified ocular target belongs to its withholding nominal only
   // beside an already explicit ocular dose and independent cadence. Retain
   // the complete source for the Site grammar; standalone OD stays ambiguous.

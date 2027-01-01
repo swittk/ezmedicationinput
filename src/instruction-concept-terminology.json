@@ -463,6 +463,38 @@
       "aliases": ["transdermal patch"]
     },
     {
+      "code": "breakfast-meal",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "breakfast-meal", "display": "breakfast meal", "i18n": {"th": "อาหารเช้า"}},
+      "role": "object",
+      "display": "breakfast meal",
+      "i18n": { "th": "อาหารเช้า" },
+      "aliases": ["breakfast meal"]
+    },
+    {
+      "code": "lunch-meal",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "lunch-meal", "display": "lunch meal", "i18n": {"th": "อาหารกลางวัน"}},
+      "role": "object",
+      "display": "lunch meal",
+      "i18n": { "th": "อาหารกลางวัน" },
+      "aliases": ["lunch meal"]
+    },
+    {
+      "code": "dinner-meal",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "dinner-meal", "display": "dinner meal", "i18n": {"th": "อาหารเย็น"}},
+      "role": "object",
+      "display": "dinner meal",
+      "i18n": { "th": "อาหารเย็น" },
+      "aliases": ["dinner meal"]
+    },
+    {
+      "code": "salt",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "salt", "display": "salt", "i18n": {"th": "เกลือ"}},
+      "role": "object",
+      "display": "salt",
+      "i18n": { "th": "เกลือ" },
+      "aliases": ["salt", "เกลือ"]
+    },
+    {
       "code": "breath",
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "breath", "display": "breath", "i18n": {"th": "หายใจ"}},
       "externalCodings": [{"system": "http://snomed.info/sct", "code": "11891009", "display": "Breath"}],

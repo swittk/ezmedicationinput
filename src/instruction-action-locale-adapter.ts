@@ -411,6 +411,7 @@ function stockObjectHead(input: InstructionActionRealizationInput, heads: Readon
 }
 
 const EN_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "Consult" };
+const NON_MEDICATION_WITHHELD: ReadonlySet<string> = new Set(["breakfast-meal", "lunch-meal", "dinner-meal", "food", "meal", "salt"]);
 const TH_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "ปรึกษา" };
 
 function suppressSite(input: InstructionActionRealizationInput): boolean {
@@ -2608,6 +2609,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       // "งดยา" already names the dose, so a generic dose object adds nothing.
       const nominals = realized.frame.args.filter(argument => argument.role === AdviceArgumentRole.Object ||
         argument.role === AdviceArgumentRole.Theme);
+      // A withheld meal or food is not medication: "งดอาหารเช้า".
+      if (nominals.length === 1 && NON_MEDICATION_WITHHELD.has(nominals[0].conceptId ?? ""))
+        return { ...realized, label: "งด" };
       // A qualified dose ("the morning dose") keeps its own wording.
       if (nominals.length === 1 && !nominals[0].quantity && realized.theme === "ขนาดยาที่ให้")
         return { ...realized, theme: undefined };
