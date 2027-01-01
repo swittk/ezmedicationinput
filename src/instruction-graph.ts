@@ -21,7 +21,7 @@ import {
 } from "./advice";
 import { stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles } from "./body-site-grammar";
-import { getBodySiteText } from "./body-site-lookup";
+import { getBodySiteText, lookupBodySite } from "./body-site-lookup";
 import { doseUnitUsesTargetScope, normalizeAdministrationTargetCount } from "./body-site-target";
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { codingSystemWithSnomedDefault } from "./snomed";
@@ -2367,7 +2367,9 @@ export function translatedArgument(
     if (unit) return translatedQuantity({ value: Number(looseQuantity[1]), unit }, locale);
   }
   if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
-    const localized = localizedTimeArgument(arg.normalized, locale);
+    const localized = timeRelation && (timeRelation === AdviceRelation.During || relationHasSemanticClass(timeRelation, "interval"))
+      ? localizedTimeArgument("between " + arg.normalized, locale) ?? localizedTimeArgument(arg.normalized, locale)
+      : localizedTimeArgument(arg.normalized, locale);
     // A numeric clock is already language-neutral. Its restriction is not.
     const qualified = qualifiedPointWording(arg, arg.text, timeRelation, instructions);
     if (qualified) {
@@ -2378,7 +2380,7 @@ export function translatedArgument(
     if (localized) return localized;
   }
   const direct = localizedValue(arg.i18n, locale);
-  if (direct) return direct;
+  if (direct) return genericMedicationWording(arg, direct, locale) ?? direct;
   if (arg.role === AdviceArgumentRole.Time && arg.normalized && timeRelation === AdviceRelation.On) {
     const weekday = localizedWeekdayArgument(arg.normalized, locale, day => day);
     const body = weekday ? adviceRelationBody(arg.text, AdviceRelation.On) : undefined;
@@ -2414,8 +2416,34 @@ export function translatedArgument(
   return translatedArgumentConcept(arg, locale);
 }
 
+/** A relation with its registered anatomy ("under the tongue"), after any
+ * measured dose ("1 tablet under the tongue"), or nothing. */
+function placedBodySiteWording(text: string, locale: string): string | undefined {
+  const measured = /^([0-9]+(?:\.[0-9]+)?)\s+(\S+)\s+(.+)$/u.exec(text.trim());
+  const unit = measured && normalizeUnit(measured[2]);
+  const placement = measured && unit ? measured[3] : text;
+  const site = resolveBodySitePhrase(placement);
+  const registered = site?.spatialRelation && (site.coding || site.definition || site.spatialRelation.targetCoding ||
+    site.spatialRelation.targetText?.split(" and ").every(part => lookupBodySite(part)));
+  const place = registered ? getInstructionActionLocaleAdapter(locale).bodySiteTranslation?.(placement) : undefined;
+  return place && measured && unit
+    ? joinLocalizedTokens(locale, [translatedQuantity({ value: Number(measured[1]), unit }, locale), place]) : place;
+}
+
+/** "The medication" shares the product concept, but a reader should still see medicine. */
+function genericMedicationWording(arg: AdviceArgument, supplied: string | undefined, locale: string): string | undefined {
+  if (arg.conceptId !== "product" || !/^(?:(?:the|this|your)\s+)?(?:medication|medicine)$|^ยา(?:นี้)?$/iu.test(arg.text?.trim() ?? "")) return undefined;
+  const product = getMedicationInstructionConcept("product");
+  if (supplied !== undefined && supplied !== localizedValue(product?.i18n, locale) && supplied !== product?.display) return undefined;
+  const language = baseLanguageTag(locale);
+  return language === "th" ? "ยา" : language !== "en" ? undefined
+    : /^ยา/u.test(arg.text) ? "the medication" : arg.text.trim().toLowerCase();
+}
+
 export function translatedArgumentConcept(arg: AdviceArgument, locale: string): string {
   const supplied = localizedValue(arg.i18n, locale);
+  const medication = genericMedicationWording(arg, supplied, locale);
+  if (medication !== undefined) return medication;
   if (supplied !== undefined) return supplied;
   if (arg.normalized && (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance)) {
     const concept = instructionConceptDefinitionForWording(arg.normalized, arg.coding);
@@ -2427,9 +2455,16 @@ export function translatedArgumentConcept(arg: AdviceArgument, locale: string): 
     const label = localizedValue(named?.i18n ?? readDefaultSymptomDefinition(arg.text)?.i18n, locale);
     if (label !== undefined) return label;
   }
-  const nominal = registeredNominalLabel(arg.text, locale) ?? coordinatedVerbLabel(arg.text, locale);
+  const nominal = registeredNominalLabel(arg.text, locale) ?? coordinatedVerbLabel(arg.text, locale) ??
+    (arg.role === AdviceArgumentRole.Object && baseLanguageTag(locale) !== "en" ? placedBodySiteWording(arg.text, locale) : undefined);
   if (nominal !== undefined) return nominal;
   return argumentTextFallback(arg);
+}
+
+/** A clock reads in every language. Other arguments need their own label. */
+function argumentReadsInLocale(argument: AdviceArgument, locale: string, relation?: AdviceRelation): boolean {
+  const wording = translatedArgument(argument, locale, argument.relation ?? relation);
+  return !/[\p{L}]/u.test(wording) || wording !== argument.text && wording !== argument.normalized;
 }
 
 /** Ask the selected provider whether this nominal complement is completely
@@ -2441,10 +2476,24 @@ function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
     sourceTextCoversFrameMeaning(frame, locale));
 }
 
+/** "Shake well" is an alias of Shake that says more than the plain verb. */
+function authoredAliasLabel(
+  frame: AdviceFrame, locale: string, definition: ActionDefinition | undefined
+): string | undefined {
+  if (!definition?.aliasI18n || frame.polarity === AdvicePolarity.Negate) return undefined;
+  const source = frame.sourceText.trim().toLowerCase();
+  for (const alias in definition.aliasI18n)
+    if (source === alias || source.startsWith(alias + " ")) return localizedValue(definition.aliasI18n[alias], locale);
+  return undefined;
+}
+
 function actionLabel(
   frame: AdviceFrame, locale: string, definition: ActionDefinition | undefined, roundtripSafe = false
 ): string {
   const selectedLabel = localizedValue(frame.predicate.i18n, locale);
+  const alias = selectedLabel === undefined || selectedLabel === localizedValue(definition?.i18n, locale)
+    ? authoredAliasLabel(frame, locale, definition) : undefined;
+  if (alias) return alias;
   // Stock roundtrip wording may refine its normal label, but cannot replace
   // a different translation already selected and retained in the frame.
   return (roundtripSafe &&
@@ -3964,6 +4013,27 @@ function verbLabel(verb: string, locale: string): string | undefined {
     registeredNominalLabel(verb, locale);
 }
 
+const VERB_COORDINATOR = /\s*,\s*(?:n?or\s+|and\s+|หรือ|และ)?|\s+(?:n?or|and)\s+|\s*(?:หรือ|และ)\s*/iu;
+
+/** Registered wording of every verb in a list, joined as a list, or nothing. */
+function registeredVerbList(text: string, locale: string): string | undefined {
+  const verbs: string[] = [];
+  for (const part of text.split(VERB_COORDINATOR)) {
+    const whole = verbLabel(part, locale);
+    if (whole) { verbs.push(whole); continue; }
+    // "split crush or chew" leaves out the commas.
+    for (const word of part.split(/\s+/u)) {
+      const wording = verbLabel(word, locale);
+      if (!wording) return undefined;
+      verbs.push(wording);
+    }
+  }
+  const last = verbs.pop();
+  const both = /\band\b|และ/iu.test(text) && !/\bn?or\b|หรือ/iu.test(text);
+  const thai = baseLanguageTag(locale) === "th";
+  return verbs.length ? verbs.join(", ") + (thai ? both ? "และ" : "หรือ" : both ? " and " : " or ") + last : last;
+}
+
 /** "chew it, or break it": the parser can keep the second verb in the first
  * one's object. Word it only when the object and the verb are both registered. */
 export function coordinatedVerbLabel(text: string, locale: string): string | undefined {
@@ -3971,6 +4041,9 @@ export function coordinatedVerbLabel(text: string, locale: string): string | und
     /^()(หรือ|และ)\s*(.+)$/u.exec(text.trim());
   const thai = match?.[2] === "หรือ" ? "or" : match?.[2] === "และ" ? "and" : undefined;
   if (!match || !thai && baseLanguageTag(locale) === "en") return undefined;
+  // Activities named side by side ("eating or drinking") are all verbs.
+  if (match[1] && text.trim().split(VERB_COORDINATOR).every(part => resolveMedicationInstructionAction(part)))
+    return registeredVerbList(text.trim(), locale);
   // Thai leaves out the repeated pronoun.
   const object = match[1] && match[1].toLowerCase() !== "it" ? registeredSubstanceWording(match[1], locale) : "";
   if (object === undefined) return undefined;
@@ -3986,25 +4059,18 @@ const PROHIBITION_LEADS: ReadonlyArray<{ lead: RegExp; en: string; th: string }>
   { lead: /^never\s+/iu, en: "Never", th: "ห้าม" },
   { lead: /^should\s+not\s+|^ไม่ควร\s*/iu, en: "Should not", th: "ไม่ควร" }
 ];
-const PROHIBITION_COORDINATOR = /\s*,\s*(?:n?or\s+|and\s+|หรือ|และ)?|\s+(?:n?or|and)\s+|\s*(?:หรือ|และ)\s*/iu;
 
 /** An unparsed list of prohibited verbs ("do not break or chew") is complete
  * only when every verb has registered wording. It remains unparsed in the graph. */
-function translatedProhibitionList(text: string, locale: string): string | undefined {
+export function translatedProhibitionList(text: string, locale: string): string | undefined {
   const source = text.trim().replace(/[.!?]+$/u, "");
   const thai = baseLanguageTag(locale) === "th";
   if (!thai && baseLanguageTag(locale) !== "en") return undefined;
   for (const words of PROHIBITION_LEADS) {
     const lead = words.lead.exec(source)?.[0];
     if (!lead) continue;
-    const verbs: string[] = [];
-    for (const verb of source.slice(lead.length).split(PROHIBITION_COORDINATOR)) {
-      const wording = verbLabel(verb, locale);
-      if (!wording) return undefined;
-      verbs.push(wording);
-    }
-    const last = verbs.pop();
-    const listed = verbs.length ? verbs.join(", ") + (thai ? "หรือ" : " or ") + last : last;
+    const listed = registeredVerbList(source.slice(lead.length), locale);
+    if (!listed) return undefined;
     return thai ? words.th + listed : words.en + " " + listed;
   }
   return undefined;
@@ -4129,6 +4195,8 @@ function activityAnchor(timing: AdviceArgument, locale: string) {
       (baseLanguageTag(locale) === "en" ? activity.display : undefined);
     if (label !== undefined) return { text: label, retained: false };
   }
+  const nominal = registeredNominalLabel(source, locale);
+  if (nominal !== undefined) return { text: nominal, retained: false };
   return { text: source, retained: Boolean(source) };
 }
 
@@ -6067,7 +6135,8 @@ function realizeInstructionGraphInternal(
       !(targetLanguage === "th" && !frame.args.length && frame.predicate.i18n?.th &&
         !graph.relations?.some(relation => relation.toActionIndex === actionIndex) &&
         inferMedicationLocale(frame.sourceText, "en") === "en") &&
-      (targetLanguage === sourceLanguage || actionLocale === sourceLocale || authoredWithholding) && sourceCoversAction(frame, sourceLocale)
+      (targetLanguage === sourceLanguage || actionLocale === sourceLocale ||
+        authoredWithholding && !frame.args.every(argument => argumentReadsInLocale(argument, locale, frame.relation))) && sourceCoversAction(frame, sourceLocale)
       ? trimSemanticText(frame.sourceText)
       : undefined;
     const bindings = rowByAction?.[actionIndex];
@@ -6541,7 +6610,7 @@ function composeInstructionNodes(
             coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
             !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part))));
         let actionConnector: string | undefined;
-        let completeSharedNegativeRow = false;
+        let completeSharedNegativeRow = false, repeatedLead = "";
         if (!explicitRelation && previous.understood && node.understood &&
             previous.actionIndex !== undefined && ownerIndex !== undefined) {
           const left = graph.actions[previous.actionIndex], right = graph.actions[ownerIndex];
@@ -6563,9 +6632,18 @@ function composeInstructionNodes(
               left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
               right.polaritySource === "shared" && previous.completeAction === true && node.completeAction === true &&
               node.rowIndex !== undefined;
+            // "Do not chew or crush" states its one prohibition once.
+            if (kind === "disjunction" && !completeSharedNegativeRow &&
+                left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate)
+              for (const words of PROHIBITION_LEADS) {
+                const lead = words.lead.exec(node.text)?.[0];
+                if (lead && previous.text.toLowerCase().startsWith(lead.toLowerCase())) repeatedLead = lead;
+              }
           }
         }
-        if (actionConnector) {
+        if (repeatedLead && actionConnector) {
+          output = joinLocalizedTokens(locale, [output, actionConnector, node.text.slice(repeatedLead.length)]);
+        } else if (actionConnector) {
           // Keep ordinary choices and shared counted antecedents on their
           // explicit connective. Complete prohibitions use a clause boundary;
           // the existing continuation provider still owns its whole return.
@@ -6580,7 +6658,8 @@ function composeInstructionNodes(
             (!explicitRelation || previous.warning && coordinated)) {
           const text = presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "") : node.text;
-          output += `. ${text}`;
+          // A warning read from the source can start in lower case.
+          output += `. ${text.charAt(0).toUpperCase()}${text.slice(1)}`;
         }
         else {
           const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence") && !coordinated;

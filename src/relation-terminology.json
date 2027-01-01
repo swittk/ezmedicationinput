@@ -228,7 +228,10 @@
         "th": "ระหว่าง"
       },
       "semanticClass": "interval",
-      "grammar": {}
+      "grammar": {
+        "timeComplement": true,
+        "negatedRelationTarget": true
+      }
     },
     {
       "relation": "then",

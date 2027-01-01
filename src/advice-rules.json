@@ -25,6 +25,7 @@
           "predicateLemmas": [
             "shake"
           ],
+          "relations": null,
           "polarity": "negate"
         }
       }

@@ -2195,6 +2195,27 @@
   "administrationWindowInstructions": [
     {
       "parts": [
+        "between",
+        "meals"
+      ],
+      "text": "between meals",
+      "i18n": {
+        "th": "ระหว่างมื้ออาหาร"
+      }
+    },
+    {
+      "parts": [
+        "in",
+        "between",
+        "meals"
+      ],
+      "text": "between meals",
+      "i18n": {
+        "th": "ระหว่างมื้ออาหาร"
+      }
+    },
+    {
+      "parts": [
         "while",
         "awake"
       ],

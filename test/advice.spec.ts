@@ -2609,7 +2609,7 @@ describe("independent meal-state advice composition", () => {
         expect(th).toContain("น้ำ");
         expect(th).toMatch(/1\s*แก้ว/);
       } else {
-        expect(th).toContain("a full glass of water");
+        expect(th).toContain("พร้อมน้ำเต็มแก้ว");
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);

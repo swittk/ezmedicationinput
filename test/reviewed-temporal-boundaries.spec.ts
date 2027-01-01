@@ -128,7 +128,7 @@ describe("selected temporal boundaries and independent clock ownership", () => {
       expect(th).toContain("30 วินาที");
       expect(th).toContain("โทรติดต่อแพทย์ของคุณ");
       expect(en).toMatch(/(?:^|[.;])\s*(?:then )?call your doctor if bleeding continues[.]?$/iu);
-      expect(th).toContain("โทรติดต่อแพทย์ของคุณถ้า bleeding continues");
+      expect(th).toContain("โทรติดต่อแพทย์ของคุณถ้ายังมีเลือดออก");
       expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
         "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
@@ -237,7 +237,7 @@ describe("selected temporal boundaries and independent clock ownership", () => {
     "applies only the targeted hold inside one shared prohibition — %s", actions => {
       const parsed = parseSig("Take 1 tablet at 8 AM and 8 PM. If dizzy, do not " + actions + ".");
       for (const input of views(parsed)) {
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/do not drive/iu);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/do not (?:take [^.;]*\bor )?drive/iu);
         const blocked = { ...query, limit: 2, evaluateCondition: () => false };
         expect(nextDueDoses(input, blocked).map(time => time.slice(8, 16))).toEqual(["01T08:00", "02T08:00"]);
         expect(calculateTotalUnits({ ...blocked, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);

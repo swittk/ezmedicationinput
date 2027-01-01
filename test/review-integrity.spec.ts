@@ -3746,7 +3746,7 @@ describe("typed meal-state locale realization", () => {
     const en = formatCanonicalClause(clause, "long", resolveSigLocalization("en"));
     const th = formatCanonicalClause(clause, "long", resolveSigLocalization("th"));
     expect(en).toContain("without food");
-    expect(th).toContain("โดยไม่มี " + (thai ?? "อาหาร"));
+    expect(th).toContain("โดยไม่มี" + (thai ?? "อาหาร"));
     expect(th).not.toContain("food");
     expect(JSON.stringify(clause)).toBe(before);
   });

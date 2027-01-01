@@ -5509,7 +5509,7 @@ describe("reviewed numeric dose and denominator ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Give 5 mg orally every 24 hours; maximum: 10 mg per 48 hours");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("ให้ครั้งละ 5 มิลลิกรัม ทุก 24 ชั่วโมง; สูงสุด 10 มิลลิกรัมต่อ 48 ชั่วโมง");
+        .toBe("ให้ครั้งละ 5 มิลลิกรัม ทางปาก ทุก 24 ชั่วโมง; สูงสุด 10 มิลลิกรัมต่อ 48 ชั่วโมง");
       expect(course.instruction).toBe(source);
       expect(member.text).toBe(source);
       expect(JSON.stringify(input)).toBe(before);

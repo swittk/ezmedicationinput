@@ -2785,6 +2785,30 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       text: sourceFor(parts, durationIndex, segmentEnd, input), span: rangeFor(parts, durationIndex, segmentEnd, offset)
     }) };
   }
+  // "Hold metformin 2 days before surgery" says when the hold begins. It is
+  // not a hold for two days.
+  if (c.definition.argumentParserConfig?.medicationConditionEffect && duration?.quantity && !duration.relation &&
+      duration.span && durationIndex !== undefined && !c.conditionalTail &&
+      (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
+      partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === relIndex &&
+      relIndex + 1 < segmentEnd && c.relationTargetEnd === segmentEnd) {
+    const event = eventTimingExpressionAt(parts, relIndex + 1);
+    const target: AdviceArgument | undefined = event
+      ? relIndex + 1 + event.length === segmentEnd ? {
+        role: AdviceArgumentRole.Time, text: sourceFor(parts, durationIndex, segmentEnd, input),
+        normalized: event.timing, span: rangeFor(parts, durationIndex, segmentEnd, offset)
+      } : undefined
+      : knownTemporalActivity(parts, relIndex + 1, segmentEnd, input, options) ??
+        argumentFromParts(parts, relIndex + 1, segmentEnd, input, AdviceArgumentRole.Activity, options);
+    if (event ? target : target?.role === AdviceArgumentRole.Activity) {
+      const object = durationIndex > argumentStart
+        ? argumentFromParts(parts, argumentStart, durationIndex, input, AdviceArgumentRole.Object, options) : undefined;
+      return { ownsFrameRelation: true, tailRelationIndex: -1, args: parsedArgs(object, {
+        ...target!, relation: c.relation, quantity: duration.quantity,
+        span: event ? target!.span : rangeFor(parts, relIndex + 1, segmentEnd, offset)
+      }) };
+    }
+  }
   // A complete event followed by its ungoverned duration is one measured
   // target Time. An explicit For-duration and a quantity-first nominal retain
   // their existing duration/nominal owners.
@@ -3824,7 +3848,23 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     duration.relation = c.relation;
     activity = undefined;
   }
-  const args = parsedArgs(measuredActivity ? undefined : duration, localTime, activity);
+  // "Stop aspirin 7 days before surgery" names what is stopped before it says when.
+  let stopped: AdviceArgument | undefined;
+  if (c.definition.semanticClass === "stop" && !localTime && !c.conditionalTail) {
+    const durationIndex = duration?.span ? partIndexForAbsoluteSourceStart(c.parts, duration.span.start, c.offset) : undefined;
+    const end = Math.min(durationIndex ?? c.segmentEnd, c.relIndex >= c.argumentStart ? c.relIndex : c.segmentEnd);
+    const verb = actionMatchAt(c.parts, c.argumentStart, c.options);
+    const afterVerb = c.argumentStart + (verb?.length ?? 0);
+    // "Stop taking aspirin" stops the medicine; "stop dialysis" or "stop drinking" stops that activity.
+    const start = verb?.definition.semanticClass === "administration" &&
+      (afterVerb < end || verb.definition.primaryAdministrationHead) ? afterVerb : c.argumentStart;
+    if (start < end && end < c.segmentEnd && !(activityStart !== undefined && activityStart < end))
+      stopped = argumentFromParts(c.parts, start, end, c.input, AdviceArgumentRole.Object, c.options);
+    // Stop already means the medicine in hand.
+    if (stopped?.conceptId === "product" && !stopped.quantity) stopped = undefined;
+    if (stopped) stopped = { ...stopped, role: stopped.role === AdviceArgumentRole.Activity ? AdviceArgumentRole.Object : stopped.role, span: rangeFor(c.parts, start, end, c.offset) };
+  }
+  const args = parsedArgs(stopped, measuredActivity ? undefined : duration, localTime, activity);
   return relationInDuration ? { args, ownsFrameRelation: true, tailRelationIndex } : { args };
 };
 const PREPOSED_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
@@ -5225,6 +5265,15 @@ function actionTailIsRegimenModifier(
   }
   if (definition?.argumentParser === "object-time") return false;
   if (!actionHasLocalRelationBefore(parts, actionStart, index)) return true;
+  // "Between meals", "between cheek and gum" name when or where. How often
+  // the medicine is taken stays with the medicine.
+  if (!negatedAction && (definitionCanRepresentPrimaryAdministration(definition) || definition?.definesDose) && !EVENT_TIMING_TOKENS[token] &&
+      !ACTION_COORDINATION_CONNECTORS.has(key(previous)) && !INSTRUCTION_NOMINAL_ARTICLES.has(key(previous)))
+    for (let cursor = index - 2; cursor > actionStart; cursor--) {
+      const relation = actionArgumentRelation(key(parts[cursor]));
+      if (relationHasSemanticClass(relation, "interval")) return true;
+      if (relation) break;
+    }
   // A completed typed WITH-material constituent cannot consume a following
   // regimen cadence. This is the same argument unifier used to build the
   // action; a mere preceding preposition without a typed complement does

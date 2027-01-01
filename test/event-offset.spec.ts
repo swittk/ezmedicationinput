@@ -2006,14 +2006,14 @@ describe("procedure-relative Stop directions", () => {
     .map(date => date + "T09:00:00+00:00");
 
   it.each([
-    { source: "stop 3 days before surgery", anchor: "surgery", thai: " surgery" },
-    { source: "หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด" },
-    { source: "หยุดใช้ 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด" },
+    { source: "stop 3 days before surgery", anchor: "surgery", thai: "ผ่าตัด" },
+    { source: "หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด", named: "surgery" },
+    { source: "หยุดใช้ 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด", named: "surgery" },
     { source: "Take 1 tablet daily; stop 3 days before the clinic procedure", anchor: "the clinic procedure", thai: " the clinic procedure", standing: true },
-    { source: "รับประทาน 1 เม็ด วันละ 1 ครั้ง หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด", standing: true },
+    { source: "รับประทาน 1 เม็ด วันละ 1 ครั้ง หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด", named: "surgery", standing: true },
     { source: "Take 1 tablet daily; stop 3 days before dialysis", anchor: "dialysis", thai: "การฟอกไต", known: true, standing: true },
     { source: "Take 1 tablet daily; stop 3 days after dialysis", anchor: "dialysis", thai: "การฟอกไต", known: true, standing: true, after: true }
-  ])("preserves the stop directive and its event anchor: $source", ({ source, anchor, thai, standing, known, after }) => {
+  ])("preserves the stop directive and its event anchor: $source", ({ source, anchor, thai, named, standing, known, after }) => {
     const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
     const relation = after ? "after" : "before";
     for (const input of [parsed.meta.canonical.course!,
@@ -2034,7 +2034,7 @@ describe("procedure-relative Stop directions", () => {
       expect(stops![0].args[1].conceptId).toBe(known ? "dialysis-procedure" : undefined);
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
       const thaiPreview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(english.split(`stop 3 days ${relation} ${anchor}`)).toHaveLength(2);
+      expect(english.split(`stop 3 days ${relation} ${named ?? anchor}`)).toHaveLength(2);
       expect(thaiPreview.split(`หยุดใช้ 3 วัน${after ? "หลัง" : "ก่อน"}${thai ?? anchor}`)).toHaveLength(2);
 
       if (standing) {

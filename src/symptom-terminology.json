@@ -962,6 +962,30 @@
     },
     {
       "names": [
+        "bleeding",
+        "bleeds",
+        "bleed"
+      ],
+      "definition": {
+        "coding": {
+          "system": "http://snomed.info/sct",
+          "code": "131148009",
+          "display": "Bleeding"
+        },
+        "text": "Bleeding",
+        "aliases": [
+          "เลือดออก"
+        ],
+        "i18n": {
+          "th": "เลือดออก"
+        },
+        "conditionI18n": {
+          "th": "มีเลือดออก"
+        }
+      }
+    },
+    {
+      "names": [
         "rash",
         "skin rash",
         "skin eruption",

@@ -3052,6 +3052,32 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
+/** "Between breakfast and lunch" bounds when a dose may be taken. It is not a
+ * dose at each of the two events. */
+function eventWindowSign(context: HpsgClauseContext, start: number, head: string): HpsgSign | undefined {
+  const connector = RANGE_HEAD_CONNECTORS.get(head);
+  const opening = connector && eventTimingNominalAt(context, start + 1);
+  if (!connector || !opening) return undefined;
+  const at = start + 1 + opening.event.length;
+  const link = quantityTokenAvailable(context, at) ? context.tokens[at] : undefined;
+  const closing = link && normalizeTokenLower(link) === connector ? eventTimingNominalAt(context, at + 1) : undefined;
+  if (!closing || closing.event.timing === opening.event.timing) return undefined;
+  const tokens = tokensAvailable(context, start, at + 1 + closing.event.length - start);
+  if (!tokens || sourceRangeAttachmentClass(context, tokens[0].sourceStart, tokens[tokens.length - 1].sourceEnd) === "procedure")
+    return undefined;
+  return lexicalSign({
+    type: "schedule-sign",
+    rule: "hpsg.lex.schedule.eventPhrase.window",
+    tokens,
+    synsem: {
+      head: { schedule: { eventWindow: { start: opening.event.timing, end: closing.event.timing } } },
+      valence: {},
+      cont: { clauseKind: "administration" }
+    },
+    score: 30 + tokens.length
+  });
+}
+
 export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.eventPhrase", (context, start) => {
     const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -3059,6 +3085,8 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
+    const window = eventWindowSign(context, start, firstLower);
+    if (window) return [window];
     const qualified = qualifiedEventAdviceAt(context, start);
     if (qualified) {
       // The selected unmeasured relation contributes one branch beside the

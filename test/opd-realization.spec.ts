@@ -1922,9 +1922,9 @@ describe("round41 supported graph and clinical preview facts", () => {
     const original = JSON.stringify(raw);
     for (const input of [row, raw, JSON.parse(JSON.stringify(toFhirR5Dosages(raw)))]) {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toContain("between after waking and bedtime");
+        .toContain("between waking and bedtime");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toContain("ระหว่างหลังตื่นนอนถึงก่อนนอน");
+        .toContain("ระหว่างตื่นนอนถึงก่อนนอน");
       for (const locale of ["en", "th"])
         expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
           .not.toMatch(/\d|\b(?:tablets?|capsules?|mL|mg|sprays?)\b|เม็ด|แคปซูล|มิลลิลิตร|มิลลิกรัม/u);

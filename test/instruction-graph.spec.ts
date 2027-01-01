@@ -4674,7 +4674,7 @@ describe("round59 graph argument fidelity and current action coverage", () => {
             : /(?:^|[^0-9.])2 เม็ด/gu)).toHaveLength(1);
           expect(rendered).not.toContain(locale === "en" ? "1 tablet" : "1 เม็ด");
           expect(rendered).not.toMatch(locale === "en" ? /[.]\s*Take[.]/u : /[.]\s*รับประทาน[.]/u);
-          if (source.includes("slowly")) expect(rendered).toContain("slowly");
+          if (source.includes("slowly")) expect(rendered).toContain(locale === "en" ? "slowly" : "ช้าๆ");
           if (conditionAt >= 0) expect(rendered.match(/SBP > 160/gu)).toHaveLength(1);
         }
       }
@@ -4956,7 +4956,7 @@ describe("round62 review: instruction argument ownership", () => {
         expect(text.match(/\b1 เม็ด/gu)).toHaveLength(1);
         expect(text).not.toContain("tablet");
         expect(text).toContain("กลืน");
-        expect(text).toContain("slowly");
+        expect(text).toContain("ช้าๆ");
         expect(text).toContain("น้ำ");
         expect(text).toContain(timing === "daily" ? "วันละครั้ง" : "10:00");
         expect(input).toEqual(original);
@@ -5051,8 +5051,8 @@ describe("round62 review: instruction argument ownership", () => {
       expect(importCanonicalCourse(value).stages[0].administrations[0].amounts![0].quantity)
         .toMatchObject({ value: 1, unit: "tab" });
       expect(text).toContain(locale === "en" ? "Swallow" : "กลืน");
-      // The owned Amount localizes independently; the uncoded manner stays verbatim.
-      expect(text).toContain(locale === "en" ? "slowly 1 tablet" : "slowly 1 เม็ด");
+      // The owned Amount localizes independently; the registered manner is worded in each language.
+      expect(text).toContain(locale === "en" ? "slowly 1 tablet" : "ช้าๆ 1 เม็ด");
       if (locale === "th") expect(text).not.toContain("tablet");
     }
     expect(saved).toEqual(before);
@@ -12388,12 +12388,12 @@ describe("multiple coded warning occurrence ownership", () => {
 
 describe("coordinated Without activities under a negated governor", () => {
   it.each([
-    { source: "Do not take 1 tablet without eating or drinking", tail: "eating or drinking" },
-    { source: "Do not take without eating or drinking", tail: "eating or drinking" },
-    { source: "Do not take without drinking or eating", tail: "drinking or eating" },
-    { source: "Do not take without chewing and swallowing", tail: "chewing and swallowing" },
-    { source: "Do not take without eating, drinking, or swallowing", tail: "eating, drinking, or swallowing" },
-    { source: "ห้ามรับประทานโดยไม่กินอาหารหรือดื่มน้ำ", tail: "กินอาหารหรือดื่มน้ำ" }
+    { source: "Do not take 1 tablet without eating or drinking", tail: "eating or drinking", thai: "รับประทานอาหารหรือดื่ม" },
+    { source: "Do not take without eating or drinking", tail: "eating or drinking", thai: "รับประทานอาหารหรือดื่ม" },
+    { source: "Do not take without drinking or eating", tail: "drinking or eating", thai: "ดื่มหรือรับประทานอาหาร" },
+    { source: "Do not take without chewing and swallowing", tail: "chewing and swallowing", thai: "เคี้ยวและกลืน" },
+    { source: "Do not take without eating, drinking, or swallowing", tail: "eating, drinking, or swallowing", thai: "รับประทานอาหาร, ดื่มหรือกลืน" },
+    { source: "ห้ามรับประทานโดยไม่กินอาหารหรือดื่มน้ำ", tail: "กินอาหารหรือดื่มน้ำ", thai: "กินอาหารหรือดื่มน้ำ" }
   ])("keeps the complete coordinated activity within its governor: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
@@ -12409,7 +12409,7 @@ describe("coordinated Without activities under a negated governor", () => {
       expect(actions[0].sourceText).toBe(fixture.source);
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(preview).toContain(fixture.tail);
+        expect(preview).toContain(locale === "en" ? fixture.tail : "โดยไม่" + fixture.thai);
         expect(preview).not.toMatch(/(?:^|[.;])\s*(?:Do not drink|Do not eat|Do not chew|Do not swallow|ห้ามดื่ม|ห้ามเคี้ยว|ห้ามกลืน)/iu);
       }
       expect(course.instruction).toBe(fixture.source);
@@ -13739,7 +13739,7 @@ describe("secondary fluid instruction occurrence ownership", () => {
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text.match(/\bdrink\b|(?<!น้ำ)ดื่ม/giu)).toHaveLength(1);
-        if (fixture.quantity) expect(text.split(fixture.quantity)).toHaveLength(2);
+        if (fixture.quantity) expect(text.split(locale === "en" ? fixture.quantity : fixture.quantity.replace("1 glass", "1 แก้ว"))).toHaveLength(2);
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);

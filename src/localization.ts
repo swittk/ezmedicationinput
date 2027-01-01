@@ -183,6 +183,9 @@ export interface CourseLanguage {
   readonly anySeparator: string;
   readonly onlyIf: string;
   readonly unless: string;
+  /** Words before a guard that only names when it holds ("only on dialysis days"). */
+  readonly onlyAtTime?: string;
+  readonly exceptAtTime?: string;
   readonly exceptDates: string;
   readonly exceptWeekdays: string;
   readonly choicePrefix: string;

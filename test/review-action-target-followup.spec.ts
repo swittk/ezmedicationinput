@@ -1600,7 +1600,7 @@ describe("FULL6293349824 administration and observation boundaries", () => {
       expect(en.match(/pain/giu)).toHaveLength(1);
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(th).toMatch(/30\s*วินาที.*เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
-      expect(th).toMatch(/(?:^|[.;,]\s*|(?:และ|แล้ว|จากนั้น)\s*)(?:กรุณา)?โทร(?:ติดต่อ|หา|ปรึกษา)?(?:แพทย์|หมอ)(?:ของคุณ)?\s*(?:ถ้า|หาก)\s*(?:bleeding continues|(?:ยังมี)?เลือด(?:ออก)?(?:ต่อเนื่อง|ไม่หยุด))(?=[.;]|$)/u);
+      expect(th).toMatch(/(?:^|[.;,]\s*|(?:และ|แล้ว|จากนั้น)\s*)(?:กรุณา)?โทร(?:ติดต่อ|หา|ปรึกษา)?(?:แพทย์|หมอ)(?:ของคุณ)?\s*(?:ถ้า|หาก)\s*(?:ยังมีเลือดออก|(?:ยังมี)?เลือด(?:ออก)?(?:ต่อเนื่อง|ไม่หยุด))(?=[.;]|$)/u);
       expect(input).toStrictEqual(before);
     }
   });

@@ -109,7 +109,7 @@ function expectRestriction(
 const CASES = [
   [
     "1 drop to od q 30 min - 2h prn pain",
-    "Instill 1 drop every 30 to 120 minutes as needed for pain in the right eye.",
+    "Instill 1 drop every 30 to 120 minutes in the right eye as needed for pain.",
     "หยอดตาขวา ครั้งละ 1 หยด ทุก 30 ถึง 120 นาที ใช้เมื่อปวด."
   ],
   [

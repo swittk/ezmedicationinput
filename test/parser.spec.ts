@@ -1492,7 +1492,7 @@ describe("parseSig core scenarios", () => {
     expect(result.fhir.asNeededFor?.[0]?.text).toBe("congestion");
     expect(result.fhir.additionalInstruction?.[0]?.text).toBe("Avoid alcoholic drinks");
     expect(result.longText).toBe(
-      "Use 1 mg as needed for congestion into the nose. Avoid alcoholic drinks."
+      "Use 1 mg into the nose as needed for congestion. Avoid alcoholic drinks."
     );
   });
 
@@ -4470,7 +4470,7 @@ describe("ocular and injection scenarios", () => {
       display: "Itching of eye"
     });
     expect(result.longText).toBe(
-      "Instill the medication at bedtime as needed for itch in both eyes."
+      "Instill the medication at bedtime in both eyes as needed for itch."
     );
   });
 
@@ -8297,7 +8297,7 @@ describe("round62 reviewed interchange ownership", () => {
           if (locale === "th") expect(preview).not.toContain("tablets");
           expect(preview).toMatch(/22:00|10:00 pm/u);
           expect(preview).not.toMatch(/20:00|8:00 pm/u);
-          expect(preview).toContain("slowly");
+          expect(preview).toContain(locale === "en" ? "slowly" : "ช้าๆ");
           expect(preview).toContain(locale === "en" ? "water" : "น้ำ");
         }
         expect(imported.fhir).toEqual(before);

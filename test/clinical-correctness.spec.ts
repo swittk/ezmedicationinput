@@ -1744,8 +1744,8 @@ describe("HPSG count cardinal semantics", () => {
       it.each([
         ["oral compact", "Take 1 tablet for 2-3 doses as needed for pain", "tab", "Take 1 tablet orally as needed for pain", "2-3 doses"],
         ["oral separated", "Take 1 tablet for 2 to 3 doses as needed for pain", "tab", "Take 1 tablet orally as needed for pain", "2 to 3 doses"],
-        ["ocular compact", "Instill 1 drop OD for 2-3 doses as needed for pain", "drop", "Instill 1 drop as needed for pain in the right eye", "2-3 doses"],
-        ["ocular low one", "Instill 1 drop OD for 1-3 doses as needed for pain", "drop", "Instill 1 drop as needed for pain in the right eye", "1-3 doses"],
+        ["ocular compact", "Instill 1 drop OD for 2-3 doses as needed for pain", "drop", "Instill 1 drop in the right eye as needed for pain", "2-3 doses"],
+        ["ocular low one", "Instill 1 drop OD for 1-3 doses as needed for pain", "drop", "Instill 1 drop in the right eye as needed for pain", "1-3 doses"],
         ["total compact", "Take 1 tablet total 2-3 doses as needed for pain", "tab", "Take 1 tablet orally as needed for pain", "2-3 doses"],
         ["total separated", "Take 1 tablet total 2 to 3 doses as needed for pain", "tab", "Take 1 tablet orally as needed for pain", "2 to 3 doses"],
         ["daily", "Take 1 tablet daily for 2-3 doses", "tab", "Take 1 tablet orally once daily", "2-3 doses"],

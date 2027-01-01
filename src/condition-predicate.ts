@@ -48,7 +48,9 @@ export function occurringFinding(body: string): string | undefined {
 
 /** A registered day nominal states when the guard holds, not a finding. */
 export function translatedConditionTime(text: string, locale: string): string | undefined {
-  const day = registeredDayLabel(text, locale);
+  // "Physiotherapy days" already names its days in English.
+  const day = registeredDayLabel(text, locale) ??
+    (baseLanguageTag(locale) === "en" && /^[a-z][a-z-]*(?: [a-z-]+)? days$/iu.test(text.trim()) ? text.trim() : undefined);
   return day && getInstructionActionLocaleAdapter(locale).directTime?.(day, undefined, AdviceRelation.On, locale);
 }
 

@@ -2509,7 +2509,9 @@ describe("independent finding-site and administration-target scope", () => {
     const saved = JSON.stringify(source);
     for (const input of views(source)) {
       expect(normalized(input, "en", "short")).toContain("PRN " + fixture.expected);
-      expect(normalized(input, "en")).toContain("as needed for " + fixture.longReason + " to the " + fixture.application);
+      expect(normalized(input, "en")).toContain(fixture.longReason !== fixture.expected
+        ? "as needed for " + fixture.longReason + " to the " + fixture.application
+        : " to the " + fixture.application + " as needed for " + fixture.longReason);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "roundtrip" }))
         .toContain("as needed for " + fixture.expected);
       const part = normalized(input, "en", "short").split("PRN ")[1];
@@ -2829,7 +2831,7 @@ describe("Thai independent finding-site and administration-target scope", () => 
         .toContain("ใช้เมื่อ" + expected);
       const long = normalized(input, "th");
       if (fixture.shared) expect(long).toContain("ใช้เมื่อปวด ที่เข่าซ้าย");
-      else expect(long).toContain("ใช้เมื่อ" + expected + " ");
+      else expect(long).toMatch(new RegExp("ใช้เมื่อ" + expected + "[ .]", "u"));
       const retained = projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0];
       expect(retained.site).toEqual(source.step[0].component[0].site);
       expect(retained.asNeededFor).toEqual([reason]);
@@ -2977,7 +2979,7 @@ describe("contextual PRN spatial facts", () => {
       }
       const saved = JSON.stringify(parsed);
       for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
-        expect(normalized(input, "en")).toContain("itch at left knee below the left knee");
+        expect(normalized(input, "en")).toContain("below the left knee as needed for itch at left knee.");
         const thai = normalized(input, "th");
         expect(thai).toContain("ใต้เข่าซ้าย");
         expect(thai).toContain("คันที่เข่าซ้าย");
@@ -3243,7 +3245,7 @@ describe("selected PRN indication extent and administration sites", () => {
       const row = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0];
       expect(row.site).toMatchObject({ text: "left knee", coding: [{ code: "82169009" }] });
       expect(row.asNeededFor?.[0]).toMatchObject({ text: "pain", coding: [{ code: "22253000" }] });
-      expect(normalized(input, "en")).toContain("as needed for pain to the left knee");
+      expect(normalized(input, "en")).toContain("to the left knee as needed for pain.");
     }
     expect(parsed.input).toBe(source);
   });

@@ -1176,7 +1176,7 @@ describe("round 24: current facts and independent source wording", () => {
     natural.timing!.repeat!.when = [EventTiming.Morning];
     const naturalText = formatSig(natural, "long", { locale: "th", realizationMode: "roundtrip" });
     expect(naturalText).toContain("เช้า");
-    expect(naturalText).toContain("slowly");
+    expect(naturalText).toContain("ช้าๆ");
     expect(naturalText).not.toMatch(/ก่อนนอน|bed|sleep/iu);
   });
 
@@ -1187,7 +1187,7 @@ describe("round 24: current facts and independent source wording", () => {
     for (const locale of ["en", "th"]) {
       const text = formatSig(dosage, "long", { locale, realizationMode: "roundtrip" });
       expect(text).toContain("10:00");
-      expect(text).toContain("slowly");
+      expect(text).toContain(locale === "en" ? "slowly" : "ช้าๆ");
       expect(text).toContain(locale === "en" ? "water" : "น้ำ");
       expect(text).not.toMatch(/08:00|8:00 am/);
     }
@@ -1410,7 +1410,7 @@ describe("round 25: typed source owners survive independent clinical edits", () 
         expect(text.match(dose)).toHaveLength(1);
         expect(text).toMatch(locale === "en" ? /Disperse 2 tablets\b/u : /กระจาย[^.;]*\s2 เม็ด/u);
         expect(text).toContain(locale === "en" ? "Disperse" : "กระจาย");
-        expect(text).toContain("slowly");
+        expect(text).toContain(locale === "en" ? "slowly" : "ช้าๆ");
       }
     }
     expect(JSON.stringify(parsed.fhir[0])).toBe(saved);
@@ -1418,7 +1418,7 @@ describe("round 25: typed source owners survive independent clinical edits", () 
 
   it.each([
     ["Disperse 2 tablets in water, then drink slowly", "ช้าๆ"],
-    ["Disperse 2 tablets in water, then swallow slowly with water", "slowly"]
+    ["Disperse 2 tablets in water, then swallow slowly with water", "ช้าๆ"]
   ])("replaces a custom preparation dose in normalized and roundtrip EN/TH: %s", (source, thaiManner) => {
     const dosage: FhirDosage = JSON.parse(JSON.stringify(parseSig(source, options).fhir[0]));
     dosage.doseAndRate![0].doseQuantity!.value = 3;

@@ -9802,10 +9802,13 @@ describe("an exception the parser cannot schedule", () => {
 });
 
 describe("saved advice without a dose", () => {
-  it.each(["do not split crush or chew", "do not split, crush, chew, or dissolve"])("shows %s once", advice => {
+  it.each([
+    ["do not split crush or chew", "ห้ามแบ่ง, บดหรือเคี้ยว"],
+    ["do not split, crush, chew, or dissolve", "ห้ามแบ่ง, บด, เคี้ยวหรือละลาย"]
+  ])("shows %s once", (advice, thai) => {
     const saved = parsePublicSig(advice).fhir[0];
     for (const locale of ["en", "th"])
-      expect(formatSig(saved, "long", { locale }).toLowerCase()).toBe(advice + ".");
+      expect(formatSig(saved, "long", { locale }).toLowerCase()).toBe((locale === "en" ? advice : thai) + ".");
   });
 });
 

@@ -21,7 +21,8 @@ describe("current primary and retained opaque advice coverage", () => {
         .toBe("Swallow whole. Do not split crush chew or dissolve.");
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(thai.match(/กลืนทั้งเม็ด/gu)).toHaveLength(1);
-      expect(thai.toLowerCase().split(opaque)).toHaveLength(2);
+      expect(thai.split("ห้ามแบ่ง, บด, เคี้ยวหรือละลาย")).toHaveLength(2);
+      expect(thai).not.toMatch(/[A-Za-z]/u);
       expect(thai).not.toContain("ข้อความเดิม");
     }
   });

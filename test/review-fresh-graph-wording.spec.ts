@@ -9924,9 +9924,10 @@ describe("FULL6252731992 Review complete timing and live measurement", () => {
         expect(en.match(/\b30\b/gu)).toHaveLength(1);
         expect(th.match(/\b30\b/gu)).toHaveLength(1);
         if (fixture.scenario === "activity-authored") {
-          expect(th).toContain("wound cleaning");
+          expect(th).toContain("30 นาทีหลังทำความสะอาดแผล");
           expect(en.match(/wound cleaning/gu)).toHaveLength(1);
-          expect(th.match(/wound cleaning/gu)).toHaveLength(1);
+          expect(th.match(/ทำความสะอาดแผล/gu)).toHaveLength(1);
+          expect(th).not.toContain("wound cleaning");
         } else {
           expect(th).toContain(expected.i18n!.th);
           expect(th.split(expected.i18n!.th)).toHaveLength(2);
@@ -16030,7 +16031,8 @@ describe("FULL6288888445 selected action and condition wording", () => {
     for (const [anchor, selected, expected, missing] of [
       ["cleaning", undefined, "การทำความสะอาด", false],
       ["cleaning", "ทำความสะอาด", "ทำความสะอาด", false],
-      ["cleaning the wound", undefined, "cleaning the wound", true]
+      ["cleaning the wound", undefined, "ทำความสะอาดแผล", false],
+      ["changing the stoma bag", undefined, "changing the stoma bag", true]
     ] as const) {
       checkGraph(guardedCall(anchor, true, selected), "th", (text, untranslated) => {
         expect(text).toContain("คลินิก");

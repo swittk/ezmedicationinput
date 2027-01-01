@@ -1518,14 +1518,18 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const durationPart = schedule.duration !== undefined || schedule.durationMax !== undefined
       ? describeDuration(schedule, words, ENGLISH_DURATION_WORDING) : undefined;
     const occurrenceCapPart = schedule.occurrenceCap ? describeOccurrenceCapEnglish(schedule) : undefined;
-    let asNeededPart: string | undefined;
+    let asNeededPart: string | undefined, siteCompletesReason = false;
     if (clause.prn?.enabled) {
       const hasOnset = clause.prn?.reasons?.length
         ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
         : clause.prn?.reason?.triggerPhase === "onset";
-      const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, wordingLocale, undefined,
-        (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
-            item, text, wordingLocale, !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined));
+      const reasonBeside = (site: typeof renderedSite) => getLocalizedCanonicalPrnReasonText(clause.prn?.reason,
+        clause.prn?.reasons, wordingLocale, undefined, (item, text) =>
+          (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(item, text, wordingLocale, site));
+      const reason = reasonBeside(!roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined);
+      // Only a reason at this same place can run on into the site. "As needed for
+      // chest pain under the tongue" would move the pain.
+      siteCompletesReason = !roundTrip && reason !== reasonBeside(undefined);
       asNeededPart = hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed";
     }
 
@@ -1552,13 +1556,15 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       segments.push(routePart);
     }
     appendLongAdministrationTiming(segments, timingParts);
-    if (roundTrip && sitePart && asNeededPart) {
+    const trailingSite = Boolean(sitePart) && !directSiteObject && !renderedSite?.pairedScope;
+    const siteBeforeReason = Boolean(asNeededPart) && !siteCompletesReason && (roundTrip || trailingSite);
+    if (siteBeforeReason && sitePart) {
       segments.push(sitePart);
     }
     if (asNeededPart) {
       segments.push(asNeededPart);
     }
-    if (sitePart && !directSiteObject && !renderedSite?.pairedScope && !(roundTrip && asNeededPart)) {
+    if (sitePart && trailingSite && !siteBeforeReason) {
       segments.push(sitePart);
     }
     body = segments.join(" ").replace(/\s+/g, " ").trim();

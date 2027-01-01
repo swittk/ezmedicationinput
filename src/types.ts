@@ -1598,6 +1598,8 @@ export interface MedicationInstructionActionDefinition {
   i18n?: Record<string, string>;
   /** Unambiguous parser-safe labels used only for semantic round-trip realization. */
   roundtripI18n?: Record<string, string>;
+  /** Labels for a registered alias that says more than the action's own label. */
+  aliasI18n?: Record<string, Record<string, string>>;
   /** Surface forms that should resolve to this action. */
   aliases?: string[];
   /** Already registered action forms licensed as a subordinate Activity after coordination. */

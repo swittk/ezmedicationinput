@@ -202,6 +202,7 @@
         "shake well",
         "เขย่า"
       ],
+      "aliasI18n": { "shake well": { "en": "Shake well", "th": "เขย่าให้เข้ากัน" } },
       "procedural": true,
       "argumentParser": "container-activity",
       "realizer": "container-activity"
@@ -559,7 +560,14 @@
       "aliases": [
         "dissolve",
         "ละลาย",
-        "let dissolve"
+        "let dissolve",
+        "let it dissolve",
+        "let tablet dissolve",
+        "let the tablet dissolve",
+        "allow to dissolve",
+        "allow it to dissolve",
+        "allow tablet to dissolve",
+        "allow the tablet to dissolve"
       ],
       "procedural": true,
       "acceptsAmount": true,

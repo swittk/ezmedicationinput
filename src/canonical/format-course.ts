@@ -1740,6 +1740,12 @@ function formatCanonicalBaseNative(
       return appendDoseLimits(advice, limits, style, env, undefined, response);
     // Saved unparsed wording can return as its own advice; show it once.
     const wording = (text: string) => text.trim().replace(/[.!?;]+$/u, "").toLowerCase();
+    const graph = clause.instructionGraph;
+    // Advice built only from that same wording is its translation.
+    const sole = !graph?.actions.length && graph?.opaqueSpans?.length === 1 &&
+      (clause.additionalInstructions?.length ?? 0) <= 1 ? graph.opaqueSpans[0].text : undefined;
+    if (advice.trim() && sole !== undefined && wording(sole) === wording(authoredText!))
+      return appendDoseLimits(advice, limits, style, env, undefined, response);
     return appendDoseLimits(wording(advice) === wording(authoredText!) ? authoredText!
       : joinGeneratedClauses([authoredText!, advice].filter(Boolean)), limits, style, env, undefined, response);
   }

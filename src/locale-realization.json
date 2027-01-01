@@ -56,8 +56,9 @@
     }
   },
   "dayNominals": [
-    { "en": ["dialysis days", "dialysis day"], "th": ["วันที่ฟอกไต"] },
-    { "en": ["fasting days", "fasting day"], "th": ["วันที่อดอาหาร"] }
+    { "en": ["dialysis days", "dialysis day"], "th": ["วันที่ฟอกไต", "วันฟอกไต"] },
+    { "en": ["hemodialysis days", "hemodialysis day"], "th": ["วันที่ฟอกเลือด", "วันฟอกเลือด"] },
+    { "en": ["fasting days", "fasting day"], "th": ["วันที่อดอาหาร", "วันอดอาหาร"] }
   ],
   "nominalLabels": [
     { "en": ["your eyes"], "th": ["ตา"] },
@@ -70,6 +71,14 @@
     { "en": ["next dose", "the next dose", "your next dose"], "th": ["ขนาดยาครั้งถัดไป"] },
     { "en": ["number of drops", "the number of drops"], "th": ["จำนวนหยด"] },
     { "en": ["warm water", "lukewarm water"], "th": ["น้ำอุ่น"] },
+    { "en": ["a glass of water", "one glass of water", "1 glass of water"], "th": ["น้ำ 1 แก้ว"] },
+    { "en": ["a full glass of water", "full glass of water"], "th": ["น้ำเต็มแก้ว"] },
+    { "en": ["soap and water"], "th": ["สบู่และน้ำ"] },
+    { "en": ["orange juice"], "th": ["น้ำส้ม"] },
+    { "en": ["slowly"], "th": ["ช้าๆ"] },
+    { "en": ["surgery", "the surgery"], "th": ["ผ่าตัด"] },
+    { "en": ["the procedure", "a procedure", "procedure"], "th": ["ทำหัตถการ"] },
+    { "en": ["a cotton swab", "cotton swab"], "th": ["ก้านสำลี"] },
     { "en": ["saline", "normal saline", "saline solution"], "th": ["น้ำเกลือ"] },
     { "en": ["mouthwash", "mouth wash", "mouthrinse"], "th": ["น้ำยาบ้วนปาก"] },
     { "en": ["rinse solution"], "th": ["น้ำยาสำหรับล้าง"] },
@@ -130,6 +139,10 @@
     "C": {
       "en": "food",
       "th": "อาหาร"
+    },
+    "between C": {
+      "en": "meals",
+      "th": "มื้ออาหาร"
     }
   }
 }

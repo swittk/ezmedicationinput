@@ -1,7 +1,7 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { describeFrequency as describeFrequencyEnglish, formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, stockClinicFrequencyDisplay, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
 import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySitePlacement, bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
-import { getBodySiteText } from "./body-site-lookup";
+import { lookupBodySite, getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { joinLocalizedList, thaiText } from "./utils/text";
@@ -33,6 +33,7 @@ import { siteTranslationWording, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREF
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { normalizeUnit } from "./unit-lexicon";
+import { joinLocalizedTokens } from "./locale-realization";
 import {
   getUniqueAdviceRelationByGrammarFeature,
   getBodySiteRelationRealization,
@@ -77,6 +78,7 @@ import { realizeCodedCondition,
   realizeRichPrimaryWithCanonicalDose,
   instructionGraphSourceConflictsWithDose,
   opaqueSpansKeepSourceWording,
+  translatedProhibitionList,
   instructionGraphPreparationOwnsDose,
   instructionGraphRoundTripPrimaryAction,
   realizeInstructionAction,
@@ -197,8 +199,12 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
 /** Compose the existing typed guard with its selected administration text. */
 export function appendClinicalConditionText(text: string, condition: MedicationCondition, words: CourseLanguage, locale = "en"): string {
   const negated = condition.kind === "not";
-  const body = medicationConditionBody(negated ? condition.condition : condition, words, locale);
+  const guard = negated ? condition.condition : condition;
   const trimmed = text.trim().replace(/[.!?]+$/u, "");
+  const day = guard.kind === "text" ? translatedConditionTime(guard.text, locale) : undefined;
+  const dayLead = negated ? words.exceptAtTime : words.onlyAtTime;
+  if (day && dayLead) return (trimmed ? trimmed + " " : "") + joinLocalizedTokens(locale, [dayLead, day]) + ".";
+  const body = medicationConditionBody(guard, words, locale);
   return (trimmed ? trimmed + " " : "") + (negated ? words.unless : words.onlyIf) + " " + body + ".";
 }
 
@@ -1127,8 +1133,11 @@ function resolveThaiMethodVerb(
   if (resolvedMethod && resolvedMethod !== getMedicationInstructionAction(resolvedMethod.code))
     return localizedValue(resolvedMethod.i18n, locale) ?? resolvedMethod.display;
   const translatedText = methodTextWording(clause.method, locale)?.text;
+  const unit = clause.dose?.unitIdentity ?? clause.dose?.unit;
   if (translatedText) {
-    return translatedText;
+    // The stock "ทา" follows the dose form: drops are หยอด and a patch is แปะ.
+    const named = clause.method?.text && resolveMedicationInstructionAction(clause.method.text.trim());
+    return selectThaiApplyLabel((named || resolvedMethod)?.code, translatedText, unit) ?? translatedText;
   }
 
   const display = methodDisplayWording(clause.method?.coding, locale);
@@ -1143,7 +1152,6 @@ function resolveThaiMethodVerb(
     ? display!.text : undefined;
   if (localizedManner) return translatedDisplay ?? retainedQualifiedDisplay ?? localizedManner;
 
-  const unit = clause.dose?.unitIdentity ?? clause.dose?.unit;
   const methodText = clause.method?.text?.trim();
   const textAction = methodText ? resolveMedicationInstructionAction(methodText) : undefined;
   const codedAction = textAction && resolveMedicationInstructionActionByMethod(clause.method?.coding);
@@ -1792,6 +1800,8 @@ function isOralRouteThai(clause: CanonicalSigClause): boolean {
   return text === "po" || text === "oral" || text.includes("mouth") || text.includes("per os");
 }
 
+const ROUTE_NEUTRAL_THAI_VERBS = new Set(["ให้", "ใช้"]);
+
 function buildRoutePhraseThai(
   clause: CanonicalSigClause,
   grammar: ThaiRouteGrammar,
@@ -2057,6 +2067,13 @@ function translateSpatialTargetThai(
     resolveBodySiteSpatialTargetText(relation, "en");
   const normalizedTarget = normalizeBodySiteKey(targetText ?? "");
   const override = THAI_SPATIAL_TARGET_TRANSLATION_OVERRIDES[normalizedTarget];
+  // "Between the cheek and gum" names two registered parts.
+  const pair = !override && !relation.targetCoding?.code && relation.relationText.toLowerCase() === "between"
+    ? normalizedTarget.split(" and ") : [];
+  if (pair.length === 2 && pair.every(part => lookupBodySite(part))) {
+    const [left, right] = pair.map(part => translateSiteThai(part, undefined));
+    if (left && right) return `${left}กับ${right}`;
+  }
   return override ?? translateSiteThai(
     targetText,
     relation.targetCoding?.code
@@ -2720,7 +2737,9 @@ function formatLongThai(
     retainedRoute
   )
     ? undefined
-    : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute, configuredRoutePhrase);
+    : buildRoutePhraseThai(clause, grammar, Boolean(sitePart), retainedRoute, configuredRoutePhrase) ??
+      // "ให้" and "ใช้" do not say that the medicine is swallowed.
+      (ROUTE_NEUTRAL_THAI_VERBS.has(baseVerb) && isOralRouteThai(clause) ? THAI_ORAL_ROUTE_PHRASE : undefined);
   const standaloneOccurrenceCount = describeStandaloneOccurrenceCountThai(schedule);
   const alternateEventCadence = options?.realizationMode !== "roundtrip"
     ? describeAlternateEventCadenceThai(schedule)
@@ -2838,11 +2857,15 @@ function formatLongThai(
     prnCanAttachToVerb || prnCanAttachToGenericObject,
     !richPrimaryGraphText ? siteWording : undefined
   );
+  // Only a reason at this same place can run on into the site.
+  const siteBeforeReason = Boolean(asNeeded) && !siteFirst && !richPrimaryGraphText && !prnCanAttachToVerb &&
+    !prnCanAttachToGenericObject && asNeeded === formatAsNeededThai(clause, conditionLocale, false);
+  if (siteBeforeReason && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
   if (asNeeded) {
     if (prnCanAttachToGenericObject) segments[0] = `${segments[0]}${asNeeded}`;
     else segments.push(asNeeded);
   }
-  if (!siteFirst && sitePart) {
+  if (!siteFirst && sitePart && !siteBeforeReason) {
     segments.push(pairedSiteAndDose ?? sitePart);
   }
   const body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
@@ -3059,6 +3082,7 @@ function formatAdditionalInstructionThai(
     (instruction.text ? THAI_ADMINISTRATION_WINDOW_TRANSLATIONS.get(instruction.text.toLowerCase().trim()) : undefined) ??
     (instruction.text ? translateCoordinatedActivityWindowThai(instruction.text) : undefined) ??
     (instruction.text ? reconstructAdditionalInstructionThai(instruction.text) : undefined) ??
+    (instruction.text ? translatedProhibitionList(instruction.text, locale) : undefined) ??
     instruction.text ?? instruction.coding?.display;
   if (!translation && !authoredWording && instruction.coding?.code) {
     const concept = system !== undefined

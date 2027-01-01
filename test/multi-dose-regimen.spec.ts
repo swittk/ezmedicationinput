@@ -2515,7 +2515,7 @@ describe("round52 independent preparation and explicit accompaniment owners", ()
       const row: FhirDosage = { method: { coding: [{
         system: "http://snomed.info/sct", code: "738991002", display: "Apply"
       }] }, extension: [buildInstructionGraphExtension(graph)!, annotation] };
-      const expected = "Apply cream to the skin" + (order === "locative-only" ? "" : " with cotton swab");
+      const expected = "Apply cream to the skin" + (order === "locative-only" ? "" : " with a cotton swab");
       expect(realizeInstructionGraph(graph, "en")).toBe(expected);
       const before = JSON.stringify(row), graphBefore = JSON.stringify(graph);
       const r6 = toDosageDetails([row]);
@@ -2525,7 +2525,7 @@ describe("round52 independent preparation and explicit accompaniment owners", ()
         const normalized = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         expect(normalized).toContain(expected);
         expect(normalized).toContain("cream to the skin");
-        if (order !== "locative-only") expect(normalized.match(/with cotton swab/gu)).toHaveLength(1);
+        if (order !== "locative-only") expect(normalized.match(/with a cotton swab/gu)).toHaveLength(1);
         else expect(normalized).not.toContain("with");
         const roundtrip = formatSig(input, "long", { locale: "en", realizationMode: "roundtrip" });
         expect(roundtrip).toContain(source);

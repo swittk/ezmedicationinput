@@ -147,6 +147,7 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "กลางวัน": "noon",
   "บ่าย": "afternoon",
   "เย็น": "evening",
+  "ค่ำ": "evening",
   "กลางคืน": "night",
   "นอน": "sleep",
   "อาหาร": "meal",
@@ -1317,6 +1318,78 @@ function completeThaiDurationRange(tokens: LexToken[], start: number): void {
 const bilateralSuffixes = BODY_SITE_LATERALITIES.find(side =>
   side.code === SNOMED_CT_BILATERAL_QUALIFIER_CODE)!.localeSuffixes.th;
 
+const MEAL_SLOT = "มื้อ";
+const isDoseUnitToken = (token: LexToken): boolean =>
+  DOSE_UNIT_CANONICALS.has((DEFAULT_UNIT_SYNONYMS[token.lower] ?? token.canonical ?? token.lower).toLowerCase());
+const DAILY_TIMES = "เวลา";
+const DAILY_TIMES_CANONICAL: Readonly<Record<string, string>> = { 2: "bid", 3: "tid", 4: "qid" };
+
+/** "วันละ 3 เวลา" and "3 มื้อ" count doses in a day, like "วันละ 3 ครั้ง".
+ * "วันที่ 3 เวลา 08:00" is a date and its clock. */
+function joinThaiDailyTimes(tokens: LexToken[], input: string): void {
+  for (let index = 1; index < tokens.length; index++) {
+    const head = tokens[index], count = tokens[index - 1], next = tokens[index + 1], lead = tokens[index - 2];
+    if (head.original !== MEAL_SLOT && head.original !== DAILY_TIMES) continue;
+    const value = count.value ?? DOSE_NUMBER_WORDS.get(count.canonical ?? count.lower);
+    if (value === undefined || !Number.isInteger(value) || value < 1 ||
+        !/^\s*$/u.test(input.slice(count.sourceEnd, head.sourceStart))) continue;
+    const daily = lead?.canonical === "daily";
+    if (!daily && next && /^[0-9๐-๙]/u.test(next.original) && !(lead && isDoseUnitToken(lead))) continue;
+    if (daily) tokens[index] = { ...head, canonical: "times" };
+    // "รับประทานอาหารให้ครบ 3 มื้อ" counts the meals themselves.
+    else if (DAILY_TIMES_CANONICAL[value] && !lead?.original.endsWith("ที่") && (head.original === DAILY_TIMES ||
+        lead && (isDoseUnitToken(lead) || lead.canonical === "meal" && /^(?:before|after|with)$/u.test(tokens[index - 3]?.canonical ?? ""))))
+      tokens.splice(--index, 2, mergeSourceSpan(tokens, index, index + 1, input, DAILY_TIMES_CANONICAL[value]));
+  }
+}
+
+const MEAL_SLOT_DAYPARTS = new Set(["morning", "noon", "evening"]);
+const MEAL_SLOT_RELATIONS = new Set(["before", "after", "with"]);
+
+/** มื้อ counts meals: "อาหารมื้อเย็น" is dinner, "หลังมื้อเช้า" is after breakfast
+ * and "ทุกมื้ออาหาร" is every meal. A dose slot ("ยามื้อเย็น") keeps its own head. */
+function joinThaiMealSlots(tokens: LexToken[], input: string): void {
+  const word = (index: number): string => tokens[index] ? tokens[index].canonical ?? tokens[index].lower : "";
+  const touches = (index: number): boolean => index > 0 && !!tokens[index] && index < tokens.length &&
+    /^\s*$/u.test(input.slice(tokens[index - 1].sourceEnd, tokens[index].sourceStart));
+  const followsDose = (index: number): boolean => touches(index) && isDoseUnitToken(tokens[index - 1]);
+  // The last meal named, while its dayparts are still being listed.
+  let listing = false;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (token.original !== MEAL_SLOT) {
+      if (word(index) === "meal") listing = true;
+      else if (!MEAL_SLOT_DAYPARTS.has(word(index)) && !ACTION_COORDINATION_CONNECTORS.has(word(index)) &&
+          !RANGE_CONNECTORS.has(word(index)) && token.original !== "," && token.original !== "/") listing = false;
+      continue;
+    }
+    const every = touches(index) && tokens[index - 1].original === "ทุก" ? 1 : 0;
+    const before = touches(index) ? word(index - 1) : "", after = touches(index + 1) ? word(index + 1) : "";
+    if (touches(index) && tokens[index - 1].original === "ระหว่าง" && (after === "meal" || !MEAL_SLOT_DAYPARTS.has(after))) {
+      // "ระหว่างมื้ออาหาร" is the time between meals, not a meal.
+      const length = after === "meal" ? 2 : 1;
+      tokens[index - 1] = { ...tokens[index - 1], canonical: "between" };
+      tokens.splice(index, length, mergeSourceSpan(tokens, index, index + length - 1, input, "meals"));
+      continue;
+    }
+    if (after === "meal") {
+      index -= every;
+      tokens.splice(index, 2 + every, mergeSourceSpan(tokens, index, index + 1 + every, input, "meal"));
+    }
+    else if (before === "meal") tokens.splice(--index, 2, mergeSourceSpan(tokens, index, index + 1, input, "meal"));
+    else if (every && touches(index - 1) && word(index - 2) === "meal" && !MEAL_SLOT_DAYPARTS.has(after)) {
+      index -= 2;
+      tokens.splice(index, 3, mergeSourceSpan(tokens, index, index + 2, input, "meal"));
+    } else if (every && !after && followsDose(index - 1)) {
+      tokens.splice(--index, 2, mergeSourceSpan(tokens, index, index + 1, input, "meal"));
+    } else if (MEAL_SLOT_RELATIONS.has(before) && MEAL_SLOT_DAYPARTS.has(after)) tokens[index] = { ...token, canonical: "meal" };
+    else if (MEAL_SLOT_DAYPARTS.has(after) && (listing || followsDose(index))) {
+      tokens.splice(index, 2, mergeSourceSpan(tokens, index, index + 1, input, after));
+    } else continue;
+    listing = true;
+  }
+}
+
 export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string, clockSuffixProbe = false): LexToken[] {
   // Only numeric dates with adjoining digits and / or - can need the
   // structural numeric-date token split. Ordinary Thai SIGs skip the date
@@ -1392,6 +1465,9 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     normalized.push(normalizedToken);
     cursor += 1;
   }
+
+  if (!clockSuffixProbe && (input.includes(MEAL_SLOT) || input.includes(DAILY_TIMES))) joinThaiDailyTimes(normalized, input);
+  if (!clockSuffixProbe && input.includes(MEAL_SLOT)) joinThaiMealSlots(normalized, input);
 
   let end = 0;
   let durationRangeStarts: number[] | undefined;

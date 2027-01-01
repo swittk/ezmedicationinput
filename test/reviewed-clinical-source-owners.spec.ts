@@ -69,8 +69,8 @@ describe("complete clinical owners after measured and selected nominals", () => 
         expect(thai).toMatch(/ห้ามกลืน\s*(?:the rinse|น้ำยาบ้วนปาก)/u);
       }
       if (!negative) expect(thai).toMatch(tail.includes("if bleeding continues call")
-        ? /ถ้า bleeding continues ให้โทรติดต่อแพทย์ของคุณ/u
-        : /โทรติดต่อแพทย์ของคุณถ้า bleeding continues/u);
+        ? /ถ้ายังมีเลือดออกให้โทรติดต่อแพทย์ของคุณ/u
+        : /โทรติดต่อแพทย์ของคุณถ้ายังมีเลือดออก/u);
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }

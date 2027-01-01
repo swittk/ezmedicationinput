@@ -66,6 +66,7 @@ import {
   PRN_LEADS,
   PRN_STANDALONE_REASON_LEADS,
   SITE_ANCHORS,
+  eventTimingExpressionAt,
   ROUTE_SITE_PREPOSITIONS,
   RANGE_HEAD_CONNECTORS,
   SITE_DISPLAY_FILLERS,
@@ -396,6 +397,8 @@ function routeHintForSite(
   const anatomy = resolveBodySiteAnatomyDefinition(canonical, customSiteMap);
   return routeHintFromAnatomy(anatomy, canonical, true);
 }
+
+const BETWEEN_RELATION = "between";
 
 function shouldUseSiteRouteHint(sourceText: string, routeHint: RouteCode | undefined): routeHint is RouteCode {
   if (!routeHint || !SITE_ROUTE_HINTS_ALLOWED_IN_GRAMMAR.has(routeHint)) {
@@ -764,7 +767,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         }, context.limit) : undefined;
     const selectedModifierEnd = modifierNominal && context.tokens[modifierNominal.end - 1].sourceEnd;
     let temporalBoundary: { phraseLength: number; displayLength: number } | undefined;
-    let retainedRouteNominal = false;
+    let retainedRouteNominal = false, betweenPartner = false;
     for (let cursor = start + 1; cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
@@ -793,6 +796,22 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
         startsMaximumCountLead(context, cursor)
       ) break;
       const selectedModifier = selectedModifierEnd !== undefined && candidate.sourceEnd <= selectedModifierEnd;
+      // "Between the cheek and the gum" is one place bounded by two parts.
+      if (lower === BETWEEN_RELATION && !betweenPartner && displayTokens.length &&
+          coordinationConnectorKind(candidateLower) === "conjunction") {
+        let partner = cursor + 1;
+        while (partner < context.limit && context.tokens[partner] &&
+          EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[partner]))) partner++;
+        const noun = context.tokens[partner];
+        if (partner < context.limit && noun && !context.state.consumed.has(noun.index) &&
+            !SITE_ANCHORS.has(normalizeTokenLower(noun)) &&
+            bareSiteLexicalRule().match(context, partner).some(sign => Boolean(sign.synsem.valence.site))) {
+          betweenPartner = true;
+          phraseTokens.push(candidate);
+          displayTokens.push(candidate);
+          continue;
+        }
+      }
       if (!selectedModifier && startsSiteCoordination(context, cursor, displayTokens)) break;
       if (candidate.kind === LexKind.Number) {
         break;
@@ -924,7 +943,8 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     if (displayTokens.length === 1 && displayTokens[0] === token && RANGE_HEAD_CONNECTORS.has(lower) &&
         !abbreviationCandidate && !inherited && !resolved?.definition && !resolved?.coding && !resolved?.siteI18n &&
         !resolved?.spatialRelation && instructionSite?.role !== AdviceArgumentRole.Site &&
-        doseRangeNumberAt(context.tokens, start, context.limit)) return signs;
+        (doseRangeNumberAt(context.tokens, start, context.limit) ||
+          eventTimingExpressionAt(context.tokens, start + 1))) return signs;
     // A configured label can differ from the registered anatomical lookup key.
     const canonical = inherited ? inherited.lookupKey ?? normalizeBodySiteKey(displayText)
       : resolved?.resolutionCanonical ?? normalizeBodySiteKey(displayText);
