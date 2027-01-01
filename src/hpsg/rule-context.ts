@@ -620,6 +620,20 @@ export function maximumDosePeriodAt(
 
 }
 
+/** The unit of "one per dose" when every amount already written says so. */
+function singleUnitDoseBefore(context: QuantityLexicalContext, end: number): string | undefined {
+  let unit: string | undefined;
+  for (let index = 0; index + 1 < end; index++) {
+    const token = context.tokens[index];
+    if (token.kind !== LexKind.Number && token.kind !== LexKind.NumberRange) continue;
+    const written = normalizeUnit(normalizeTokenLower(context.tokens[index + 1]), context.options);
+    if (!written || mapIntervalUnit(normalizeTokenLower(context.tokens[index + 1]))) continue;
+    if (token.value !== 1 || unit && unit !== written) return undefined;
+    unit = written;
+  }
+  return unit;
+}
+
 /** Shared lexical constituent: a dose limit owns both its amount and period. */
 export function maximumDosePerPeriodAt(
   context: QuantityLexicalContext, start: number, maximumHead = maximumCountLeadAt(context, start)
@@ -656,6 +670,15 @@ export function maximumDosePerPeriodAt(
   const amount = attached?.value ?? number?.value;
   const unitIndex = attached ? cursor : number ? doseUnitIndexAfter(context, number.numericIndex + 1) : undefined;
   const unitToken = unitIndex === undefined ? undefined : context.tokens[unitIndex];
+  // "1 tab q4h, max 4/day": with one unit per dose, four doses and four units
+  // are the same ceiling. Larger or variable doses leave the count as written.
+  if (number && number.value > 0 && maximumDosePeriodAt(context, number.numericIndex + 1)) {
+    const carried = singleUnitDoseBefore(context, headStart);
+    const window = carried && maximumDosePeriodAt(context, number.numericIndex + 1);
+    const counted = window && maximumTokensAvailable(context, cursor, number.numericIndex + 1 - cursor);
+    if (carried && window && counted) return { tokens: [...matched, ...counted, ...window.tokens],
+      amount: number.value, unit: carried, period: window, headStart, comparative, rateDenominator: false };
+  }
   if (amount === undefined || !Number.isFinite(amount) || amount <= 0 ||
       unitIndex === undefined || !unitToken) return undefined;
   const unitSurface = attached?.rawUnit ?? normalizeTokenLower(unitToken);

@@ -9934,3 +9934,16 @@ describe("a stated total course length", () => {
     expect(result.meta.leftoverText).toBeFalsy();
   });
 });
+
+describe("a daily ceiling written without a unit", () => {
+  it.each([
+    "1 tab q4h max 4/day", "1 tab q4h prn pain max 4 per day", "1 tab q4h max 4/day for 5 days"
+  ])("takes the unit of the single-unit dose in %s", input => {
+    expect(parsePublicSig(input).fhir[0].maxDosePerPeriod).toMatchObject([
+      { numerator: { value: 4, unit: "tab" }, denominator: { value: 1, code: "d" } }]);
+  });
+
+  it.each(["2 tabs q4h prn max 8/day", "1-2 tabs q4h prn max 8/day"])("does not choose a unit in %s", input => {
+    expect(parsePublicSig(input).fhir[0].maxDosePerPeriod).toBeUndefined();
+  });
+});
