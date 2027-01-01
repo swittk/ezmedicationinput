@@ -1,4 +1,4 @@
-import { getLocalWeekday } from "../execution/calendar";
+import { getLocalWeekday, parseClockParts } from "../execution/calendar";
 import { isNextDoseReference } from "../locale-realization";
 /** "Hold 08:00 or 20:00", "skip the 8 PM dose or call the clinic": the order
  * does not say which dose is withheld. A dose that might be the held one is
@@ -159,7 +159,8 @@ interface Selected { clocks: string[]; events: EventTiming[] }
 
 /** The member's own positions named by this target. */
 function selectPositions(recurrence: CanonicalRecurrence, target: HoldTarget): Selected {
-  const clocks = (recurrence.clocks ?? []).filter(clock => arrayIncludes(target.clocks, clock));
+  const clocks = (recurrence.clocks ?? []).filter(clock => target.clocks.some(named =>
+    equalStructuredValues(parseClockParts(named), parseClockParts(clock))));
   const events: EventTiming[] = [];
   for (const event of target.events) {
     const members = DOSE_TARGET_EVENT_MEMBERS.get(event) ?? [event];

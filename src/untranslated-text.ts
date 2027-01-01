@@ -26,7 +26,7 @@ import { prnReasonCodingCoversText, requestedPrnReasonTranslation, selectedPrnRe
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { composedReasonWording, composedStateWording, translatedConditionTime, translatedNeed } from "./condition-predicate";
-import { communicationCadence, hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
+import { reconstructAdditionalInstructionThai, communicationCadence, hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit, registeredUnitSymbol } from "./unit-lexicon";
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
@@ -416,7 +416,7 @@ function companionAdviceIsWorded(text: string | undefined, locale: string): bool
   const match = /^(\S+)\s+(\S+)\s+(.+?)[.]?$/u.exec(text?.trim() ?? "");
   return Boolean(match && resolveMedicationInstructionAction(match[1])?.i18n && baseLanguageTag(locale) === "th" &&
     relationHasSemanticClass(resolveActionRelationSurface(match[2]), "accompaniment") &&
-    registeredSubstanceWording(match[3], locale));
+    registeredSubstanceWording(match[3], locale) && reconstructAdditionalInstructionThai(text!));
 }
 
 function untranslatedCondition(

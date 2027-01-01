@@ -6931,6 +6931,8 @@ function selectedAlternativeMembership(
 const retainedChoice = Symbol("retainedChoice");
 const countedChoice = Symbol("countedChoice");
 const sharedPosition = Symbol("sharedPosition");
+/** This query's copies of predicates whose answer selects one side of a choice. */
+const decidedGuards = new WeakSet<object>();
 type CompletionPath = CanonicalChoice | typeof sharedPosition;
 type SelectedAdministration = CanonicalAdministration & {
   [retainedChoice]?: CompletionPath;
@@ -7028,6 +7030,8 @@ function selectedAlternativeCourse(
               ...(changedPredecessors ? { phasePredecessors: selectedPredecessors } : {}),
             };
             const choice = component.choice;
+            if (choice && component.predicate && !options.alternativeChoices?.[choice.groupId])
+              decidedGuards.add(resolved.predicate = { ...component.predicate });
             if (shared) resolved[countedChoice] = sharedPosition;
             else if (choice && counted) resolved[countedChoice] = choice;
             else if (choice && previous && !hasDeclaredAdministrationCompletion(component) &&
@@ -7250,7 +7254,16 @@ interface GuardedClockAdmission {
 function conditionAllowsAdministration(
   condition: CanonicalAdministration["predicate"], options: NextDueDoseOptions, at: string
 ): boolean {
-  return !condition || !options.evaluateCondition || !!options.evaluateCondition(condition, at);
+  if (!condition || !options.evaluateCondition) return true;
+  const answer = options.evaluateCondition(condition, at);
+  // Neither side of a guarded choice can be ruled out at this visit.
+  if (answer === undefined && decidedGuards.has(condition) && requiresCompleteSupplyTiming(options))
+    throw new MedicationQuantityCalculationError(
+      "alternative-choice-required",
+      "The condition that selects between these alternatives is unknown at " + at +
+        ". Supply its answer or choose one branch using alternativeChoices."
+    );
+  return !!answer;
 }
 function requiresCompleteSupplyTiming(options: NextDueDoseOptions): boolean {
   const phase = options as PhaseCountOptions;

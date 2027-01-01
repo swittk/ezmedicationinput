@@ -185,7 +185,7 @@ function stopsOrWithholds(lemma: string): boolean {
 }
 
 /** "Hold warfarin 3 days before surgery" with no surgery argument still needs its authored words. */
-function argumentsReachSourceEnd(frame: AdviceFrame): boolean {
+export function argumentsReachSourceEnd(frame: AdviceFrame): boolean {
   const ends = frame.args.map(argument => argument.span?.end ?? -1);
   return !frame.sourceText || Math.max(...ends) < 0 || frame.span.end - Math.max(...ends) <= 1;
 }

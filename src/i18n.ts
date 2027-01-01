@@ -30,7 +30,7 @@ import {
   defaultWeeklyDayChoice, sharesWeeklyPositions, alternativeClockTimes, frequencyDisplay, registeredMethodManner, showMethodInDosePreview, methodDisplayWording, methodTextWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
-import { siteTranslationWording, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement } from "./instruction-action-locale-adapter";
+import { siteTranslationWording, argumentsReachSourceEnd, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { normalizeUnit } from "./unit-lexicon";
@@ -3145,12 +3145,15 @@ function timedInstructionThai(text: string): string | undefined {
   if (frames.length !== 1 || frame.span.start !== 0 || frame.span.end !== source.length ||
       // A fronted time ("On Mondays, do not ...") keeps the complete supplied warning.
       resolveActionRelationSurface(source.split(/\s/u)[0].toLowerCase()) ||
+      // "At bedtime on dialysis days" keeps its days when the frame holds only the bedtime.
+      !argumentsReachSourceEnd(frame) ||
       !frame.args.some(arg => arg.role === AdviceArgumentRole.Time)) return undefined;
   const realized = realizeInstructionAction(frame, "th");
   return /[A-Za-z]/u.test(realized) ? undefined : realized;
 }
 
-function reconstructAdditionalInstructionThai(text: string): string | undefined {
+/** The Thai label's own rebuild of advice stored without grammar. */
+export function reconstructAdditionalInstructionThai(text: string): string | undefined {
   const parsed = parseAdditionalInstructions(text, { start: 0, end: text.length }, {
     defaultPredicate: "take",
     defaultForce: AdviceForce.Instruction,

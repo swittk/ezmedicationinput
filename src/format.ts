@@ -23,7 +23,7 @@ import { canonicalSiteOwnsPrimaryPhrase, realizeInstructionAction, type Instruct
 import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-graph-ownership";
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
-import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
+import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, AdviceRelation, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
 import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, wholeWeekPeriod, type TimingSummaryOptions } from "./timing-summary";
 import { ADMINISTRATION_WINDOW_INSTRUCTIONS } from "./hpsg/lexical-classes";
 
@@ -1273,7 +1273,9 @@ function laterStatedDoses(
   const owner = primaryDoseAmountOwner(graph, clause, options)?.action;
   const later = graph.actions.filter(action => action !== owner && action.span.start >= primary.end &&
     action.predicate.semanticClass === "administration" && action.polarity !== AdvicePolarity.Negate && !action.modality &&
-    action.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity));
+    action.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
+    // "Swish after taking 1 tablet": the tablet dates the swish and does not follow it.
+    !graph.relations?.some(relation => relation.kind === AdviceRelation.After && graph.actions[relation.toActionIndex] === action));
   return later.length ? later.map(action => {
     const text = realizeInstructionAction(action, locale, graph);
     return text.charAt(0).toLowerCase() + text.slice(1);

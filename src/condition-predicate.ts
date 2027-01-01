@@ -164,12 +164,22 @@ export function translateFindingPredicate(body: string, sourceLocale: string, ta
   const course = getInstructionActionLocaleAdapter(sourceLocale).parseConditionCourse?.(tail);
   const nominal = course?.body ?? tail.replace(/\s+(?:occurs?|develops?|begins?)$/iu, "");
   const head = /\s(\S+)$/u.exec(nominal)?.[1];
+  // "Fever or rash develops": the closing predicate also belongs to each bare finding before it.
+  const adapter = getInstructionActionLocaleAdapter(sourceLocale);
+  const own = (term: string): string => {
+    const persistence = adapter.parseConditionPersistence(term);
+    return persistence.persists ? persistence.body : adapter.parseConditionWorsening?.(term) ??
+      adapter.parseConditionCourse?.(term)?.body ?? term;
+  };
+  const subject = own(tail), shared = tail.startsWith(subject) ? tail.slice(subject.length) : "";
+  if (subject !== tail && !shared) return undefined;
   for (let index = 0; index < terms.length; index++) {
     if (index % 2) { if (terms[index].operator !== operator) return undefined; continue; }
     const term = text.slice(terms[index].start, terms[index].end);
+    const predicate = index < terms.length - 1 && own(term) === term ? shared : "";
     const part = terms[index].operator ? undefined
-      : translateOnePredicate(term, sourceLocale, targetLocale, selected) ??
-        (head && index < terms.length - 1 ? translateOnePredicate(term + " " + head, sourceLocale, targetLocale, selected) : undefined);
+      : translateOnePredicate(term + predicate, sourceLocale, targetLocale, selected) ??
+        (head && index < terms.length - 1 ? translateOnePredicate(term + " " + head + predicate, sourceLocale, targetLocale, selected) : undefined);
     if (!part) return undefined;
     parts.push(part);
   }

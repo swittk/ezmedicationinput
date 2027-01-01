@@ -278,7 +278,7 @@ function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
     let length: number | undefined;
     for (const [position, member] of stage.administrations.entries()) {
       if (member.phaseStart || member.phaseEnd || member.phasePredecessors?.length || member.choice ||
-          member.delayMinutes !== undefined) return false;
+          member.phaseOrigin?.value || member.delayMinutes !== undefined) return false;
       const repeat = (member.schedule ?? member.provisionalSchedule)?.recurrence;
       if (repeat?.calendarWindow) return false;
       const own = repeat?.courseLengthRange ? undefined : exactCourseDays(repeat?.courseLength);
@@ -1679,7 +1679,7 @@ export function independentTimingDisplay(
     ? retainedTimingDisplay(source, locale, repeat) : { text: source, retained: true } : undefined;
 }
 
-interface DelayedMember { delayMinutes?: number; schedule?: { recurrence?: unknown; code?: unknown } }
+interface DelayedMember { delayMinutes?: number; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
 
 /** "Right eye at 08:00, wait 5 minutes, then left eye" gives both members one
  * standing time. The wait separates them; it does not move the clock each day. */
@@ -1694,7 +1694,8 @@ export function memberDelayOptions<T extends FormatOptions | undefined>(
     const elapsed = other.delayMinutes ?? 0;
     // A coded "QD" and a plain daily row can use different clinic times.
     if (elapsed >= 0 && elapsed < delay && equalStructuredValues(other.schedule?.recurrence, recurrence) &&
-        equalStructuredValues(other.schedule?.code, member.schedule?.code))
+        equalStructuredValues(other.schedule?.code, member.schedule?.code) &&
+        equalStructuredValues(other.schedule?.explicitEvents, member.schedule?.explicitEvents))
       previous = Math.max(previous ?? 0, elapsed);
   }
   return previous === undefined ? options : { ...options, delayAfterDose: delay - previous } as T;

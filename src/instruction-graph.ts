@@ -5796,6 +5796,11 @@ function statedByAction(instruction: CanonicalAdditionalInstructionExpr, action:
   const frame = instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
   if (!frame || instruction.coding?.code || frame.args.length !== 1 || frame.modality !== undefined ||
       frame.polarity !== action.polarity || !relationHasSemanticClass(frame.relation, "accompaniment")) return false;
+  // "Use a spacer with a mask" says more than its "with spacer" frame.
+  const wording = (text: string | undefined) => text?.trim().replace(/[.!]+$/u, "").toLowerCase() ?? "";
+  const row = wording(instruction.text), stated = wording(frame.sourceText);
+  const lead = row.endsWith(stated) ? row.slice(0, row.length - stated.length).trim() : row;
+  if (lead && lead !== frame.predicate.lemma) return false;
   const [named] = frame.args;
   return Boolean(named.conceptId) && action.args.some(argument => argument.conceptId === named.conceptId &&
     argument.relation === frame.relation && argument.text === named.text);
