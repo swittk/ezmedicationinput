@@ -4673,7 +4673,7 @@ describe("shared administration totals in current previews", () => {
     }
     for (const locale of ["en", "th"] as const) {
       const text = formatSig(am, "long", { locale });
-      expect(text).toContain(locale === "en" ? "a total of 4 administrations" : "ให้ยา 4 ครั้งรวมทั้งชุด");
+      expect(text).toContain(locale === "en" ? "A total of 4 administrations" : "ให้ยา 4 ครั้งรวมทั้งชุด");
       expect(text).not.toMatch(/20:00|8:00 pm|12:00/u);
     }
   });
@@ -4693,7 +4693,7 @@ describe("shared administration totals in current previews", () => {
       const text = formatSig(input, "long", { locale });
       expect(text).not.toMatch(/sharing its limits|ใช้ข้อจำกัดร่วมกัน/u);
       expect(text).toContain(locale === "en" ? "maximum: 1 tablet per 1 day" : "สูงสุด 1 เม็ดต่อ 1 วัน");
-      expect(text).not.toContain("a total of");
+      expect(text).not.toMatch(/a total of/iu);
       expect(text).not.toContain("รวมทั้งชุด");
     }
   });
@@ -4724,7 +4724,7 @@ describe("shared administration totals in current previews", () => {
       let otherCalls = 0;
       const override = (context: SigFormatContext): string => {
         calls.push(context.clause.schedule?.timeOfDay?.[0] ?? "");
-        const total = locale === "en" ? "a total of 4 administrations" : "ให้ยา 4 ครั้งรวมทั้งชุด";
+        const total = locale === "en" ? "A total of 4 administrations" : "ให้ยา 4 ครั้งรวมทั้งชุด";
         expect(context.defaultText).toContain(total);
         expect(context.formatDefault("short")).toContain(total);
         expect(context.formatDefault("long")).toContain(total);

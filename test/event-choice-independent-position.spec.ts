@@ -1407,7 +1407,7 @@ describe("FULL6267172150 provider and continuation ownership", () => {
             .toMatchObject({ count: 3, sameAdministration: true });
           for (const locale of ["en", "th"]) {
             const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-            const limit = locale === "en" ? /a total of 3 administrations: (\(\d+\))/ : /ให้ยา 3 ครั้งรวมทั้งชุด: (\(\d+\))/;
+            const limit = locale === "en" ? /A total of 3 administrations: (\(\d+\))/ : /ให้ยา 3 ครั้งรวมทั้งชุด: (\(\d+\))/;
             const label = preview.match(limit)?.[1];
             expect(label).toBeDefined();
             const phases = preview.split(locale === "en" ? "then After the previous phase" : "จากนั้น หลังขั้นตอนก่อนหน้า");
@@ -2359,7 +2359,7 @@ describe("FULL621167 nested shared allowance", () => {
       for (const style of ["short", "long"] as const) {
         const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
-        expect(en.match(/a total of 3 administrations/g)).toHaveLength(1);
+        expect(en.match(/A total of 3 administrations/g)).toHaveLength(1);
         expect(th.match(/ให้ยา 3 ครั้งรวมทั้งชุด/g)).toHaveLength(1);
         expect(en).toContain(style === "short" ? "x1" : "once only");
         expect(th).toContain(style === "short" ? "x1" : "ครั้งเดียว");
@@ -2376,7 +2376,7 @@ describe("FULL621167 nested shared allowance", () => {
         expect(th).not.toContain("(1) " + thPrefix + "ก่อนอาหารเช้า");
         for (const locale of ["en", "th"]) {
           const text = formatSig(repeatInput, style, { locale, realizationMode: "normalized" });
-          expect(text.match(locale === "th" ? /ให้ยา 3 ครั้งรวมทั้งชุด/g : /a total of 3 administrations/g)).toHaveLength(1);
+          expect(text.match(locale === "th" ? /ให้ยา 3 ครั้งรวมทั้งชุด/g : /A total of 3 administrations/g)).toHaveLength(1);
           expect(text.match(/\(1\)/g)).toHaveLength(3);
           expect(text).toContain(style === "short" ? "x1" : locale === "th" ? "ครั้งเดียว" : "once only");
         }

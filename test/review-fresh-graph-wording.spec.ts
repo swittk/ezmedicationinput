@@ -5401,7 +5401,7 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
           expect(item.schedule!.recurrence!.sharedCount).toStrictEqual({ groupId: "shared-three", count: 3 });
         for (const style of ["short", "long"] as const) {
           const en = text("en", style), th = text("th", style);
-          expect(en).toContain("a total of 3 administrations");
+          expect(en).toContain("A total of 3 administrations");
           expect(th).toContain("ให้ยา 3 ครั้งรวมทั้งชุด");
           if (fixture.id === "nested-exclusive") {
             const enPlans = en.match(/\([^()]+\)/gu) ?? [];
@@ -5436,7 +5436,7 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
               expect(outer?.[2]).toMatch(alternative);
               expect(outer?.[3]).toMatch(/(?:^|\s)12:00(?: pm)?\s+(?:x1|once only|ครั้งเดียว)\.?$/u);
             }
-            expect(en.match(/a total of 3 administrations/g)).toHaveLength(1);
+            expect(en.match(/A total of 3 administrations/g)).toHaveLength(1);
             expect(th.match(/ให้ยา 3 ครั้งรวมทั้งชุด/g)).toHaveLength(1);
             expect(en.match(/\(1\)/g)).toHaveLength(5);
             expect(th.match(/\(1\)/g)).toHaveLength(5);
@@ -5663,7 +5663,7 @@ describe("FULL624627 Review complete Time measurement and condition siblings", (
           const noon = prefix + (locale === "en" && style === "long" ? "12:00 pm" : "12:00");
           expect(value).toContain((locale === "en" ? "or " : "หรือ ") + noon);
           expect(value).not.toContain("(1) " + noon);
-          expect(value).toContain(locale === "en" ? "a total of 3 administrations: (1)" : "ให้ยา 3 ครั้งรวมทั้งชุด: (1)");
+          expect(value).toContain(locale === "en" ? "A total of 3 administrations: (1)" : "ให้ยา 3 ครั้งรวมทั้งชุด: (1)");
         }
       }
       expect(input).toStrictEqual(before);

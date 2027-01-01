@@ -5526,13 +5526,13 @@ describe("review125 shared totals across selectable paths", () => {
       for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
         const text = formatSig(input, style, { locale, realizationMode: "normalized" });
         expect(text.match(/\b4\b/gu)).toHaveLength(placement === "absent" ? 2 : 1);
-        expect(text).toContain(locale === "en" ? "sharing its limits" : "ใช้ข้อจำกัดร่วมกัน");
+        expect(text).toContain(locale === "en" ? "A total of 4 administrations: " : "ให้ยา 4 ครั้งรวมทั้งชุด: ");
         expect(text).toContain(locale === "en" ? "Choose one:" : "เลือกอย่างใดอย่างหนึ่ง:");
         if (placement !== "absent") expect(text).toContain(locale === "en" && style === "long" ? "8:00 am" : "08:00");
         expect(text).toContain(locale === "en" && style === "long" ? "8:00 pm" : "20:00");
         expect(text).toContain(locale === "en" && style === "long" ? "6:00 pm" : "18:00");
-        const shared = locale === "en" ? "Schedule sharing its limits and a total of 4 administrations: "
-          : "ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน และให้ยา 4 ครั้งรวมทั้งชุด: ";
+        const shared = locale === "en" ? "A total of 4 administrations: "
+          : "ให้ยา 4 ครั้งรวมทั้งชุด: ";
         const choose = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
         const either = locale === "en" ? " or " : " หรือ ";
         const doses = locale === "en"

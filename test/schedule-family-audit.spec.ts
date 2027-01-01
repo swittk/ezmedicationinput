@@ -9709,7 +9709,7 @@ describe("reviewd548 shared timing and infusion range interactions", () => {
         .toMatchObject({ totalUnits: 3, unit: "tab" });
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(text.match(/\b3\b/g)).toHaveLength(1);
-      expect(text).toContain("sharing its limits");
+      expect(text).toContain("A total of 3 administrations: ");
     }
     for (const input of views("Take 1 tablet 30 minutes before breakfast and dinner for 3 doses")) {
       expect(nextDueDoses(input, query)).toEqual(["2026-12-01T07:30:00+00:00",
