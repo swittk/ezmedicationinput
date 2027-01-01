@@ -444,7 +444,9 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
   // A determiner needs a nominal complement: "in the other eye" is a
   // preposition even when the nominal is not a coded site.
   const complement = start + 1 < context.limit ? normalizeTokenLower(context.tokens[start + 1]) : "";
-  if (/^(?:the|your|a|an|other|unaffected)$/u.test(complement)) return true;
+  // A capitalized "IN" inside lowercase text remains the authored route code.
+  const codedRoute = token.original === "IN" && context.tokens[start + 1]?.original !== complement.toUpperCase();
+  if (!codedRoute && /^(?:the|your|a|an|other|unaffected)$/u.test(complement)) return true;
   // "in the right" governs a side; it is never the intranasal abbreviation.
   let side = start + 1;
   while (side < context.limit && SITE_FILLERS.has(normalizeTokenLower(context.tokens[side]))) side++;
