@@ -4333,7 +4333,10 @@ function buildActionFrame(
     sourceText: input.slice(span.start - offset, span.end - offset),
     sequenceIndex
   };
-  if (medicationInstructionActionTypedWithholdingTarget(definition, args) === true)
+  // "Otherwise hold", with nothing held, is the alternative to taking the dose.
+  if (medicationInstructionActionTypedWithholdingTarget(definition, args) === true ||
+      definition.code === "hold" && !args.length &&
+        /\b(?:otherwise|else)\s*[,;:]?\s*$/iu.test(input.slice(0, span.start - offset)))
     refineMedicationInstructionWithholdingSense(frame, definition);
   if (prefixed?.preposedTheme) {
     const bounds = prefixed.preposedTheme;
