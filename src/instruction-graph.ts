@@ -2179,6 +2179,13 @@ export function unstatedRouteDisplay(clause: CanonicalSigClause): string | undef
   return technique && technique.some(coding => coding.display === display) ? undefined : display;
 }
 
+/** The route wording to print. "Swish and spit" restates steps the label already gives. */
+export function statedRouteText(clause: CanonicalSigClause): string | undefined {
+  const text = clause.route?.text;
+  return text && /^swish and (?:spit|swallow), oromucosal$/iu.test(text) &&
+    clause.instructionGraph?.actions.some(action => action.predicate.lemma === "swish") ? undefined : text;
+}
+
 /** Select complete administration techniques from the already-composed clause
  * and action program. Interchange only projects these selected codings. */
 export function instructionGraphAdministrationTechnique(
@@ -2437,6 +2444,11 @@ export function translatedArgument(
   if (looseQuantity) {
     const unit = normalizeUnit(looseQuantity[2]);
     if (unit) return translatedQuantity({ value: Number(looseQuantity[1]), unit }, locale);
+    // "Press 2 times" counts the step itself.
+    if (/^(?:ครั้ง|times?)$/iu.test(looseQuantity[2])) {
+      if (baseLanguageTag(locale) === "th") return looseQuantity[1] + " ครั้ง";
+      if (baseLanguageTag(locale) === "en") return looseQuantity[1] + (Number(looseQuantity[1]) === 1 ? " time" : " times");
+    }
   }
   if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
     const localized = timeRelation && (timeRelation === AdviceRelation.During || relationHasSemanticClass(timeRelation, "interval"))
@@ -5725,6 +5737,16 @@ interface ClauseInstructionContext {
 
 /** Internal clause preview uses the same selected node walk as the public graph
  * realizer. No receipt or source ownership is stored on the clinical values. */
+/** An uncoded "with X" row whose X the printed action names with the same words. */
+function statedByAction(instruction: CanonicalAdditionalInstructionExpr, action: AdviceFrame): boolean {
+  const frame = instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
+  if (!frame || instruction.coding?.code || frame.args.length !== 1 || frame.modality !== undefined ||
+      frame.polarity !== action.polarity || !relationHasSemanticClass(frame.relation, "accompaniment")) return false;
+  const [named] = frame.args;
+  return Boolean(named.conceptId) && action.args.some(argument => argument.conceptId === named.conceptId &&
+    argument.relation === frame.relation && argument.text === named.text);
+}
+
 export function realizeClauseInstructions(
   clause: CanonicalSigClause,
   locale: string,
@@ -5754,6 +5776,10 @@ export function realizeClauseInstructions(
     return { whole: whole || undefined,
       patient: localizedValue(clause.patientInstructionI18n, locale) ?? clause.patientInstruction ?? fallbackPatient };
   }
+  // "Inhale 2 puffs with spacer" has already named the spacer.
+  const printed = options.omitRenderedAction;
+  const stated = printed && instructions.filter(instruction => statedByAction(instruction, printed));
+  if (stated?.length) alreadyRendered = alreadyRendered.concat(stated);
   const source = clause.instructionGraph.sourceText.toLowerCase();
   const context: ClauseInstructionContext = {
     clause, source, amountOwner: options.amountOwner,

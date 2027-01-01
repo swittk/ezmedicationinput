@@ -1155,14 +1155,33 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     if (administrationConnectors.has(site.start)) continue;
     if (clinicalGuards?.some(guard => guard.start < site.start && site.end < guard.end)) continue;
     const windowStart = clauseBoundarySites[index - 1]?.end ?? 0;
-    const windowEnd = clauseBoundarySites[index + 1]?.start ?? input.length;
+    let windowEnd = clauseBoundarySites[index + 1]?.start ?? input.length;
     if (!hasSiteCoordinationCue(tokens, windowStart, windowEnd, customSiteHints)) continue;
     metrics.siteCoordinationProbes++;
-    const summary = evidence.probe(windowStart, windowEnd);
-    const coordination = summary.siteCoordinations.find(candidate =>
+    let summary = evidence.probe(windowStart, windowEnd);
+    let coordination = summary.siteCoordinations.find(candidate =>
       candidate.start < site.start && candidate.end > site.end
     );
     if (!coordination || coordination.start >= site.start || coordination.end <= site.end) continue;
+    // "Face, neck, and arms" is one list. A later member has no governor of its
+    // own, so it is only recognized together with the members before it.
+    for (let next = index + 1; coordination.end === windowEnd && next < clauseBoundarySites.length; next++) {
+      let last = clauseBoundarySites[next];
+      if (last.kind !== 'coordination' && last.kind !== 'comma') break;
+      // A serial comma and its "and" are one connector.
+      const joined = clauseBoundarySites[next + 1];
+      if (last.kind === 'comma' && joined?.kind === 'coordination' && !input.slice(last.end, joined.start).trim()) {
+        last = joined;
+        next++;
+      }
+      const listEnd = clauseBoundarySites[next + 1]?.start ?? input.length;
+      const extended = evidence.probe(windowStart, listEnd);
+      const list = extended.siteCoordinations.find(candidate =>
+        candidate.start === coordination!.start && candidate.end > last.end);
+      if (!list) break;
+      summary = extended; coordination = list; windowEnd = listEnd;
+      administrationConnectors.add(clauseBoundarySites[next].start);
+    }
     // Two complete site-specific doses own their own targets. A Site list
     // composed across them would apply the last amount to both recipients.
     if (summary.hasDose && coordination.end < windowEnd && coordination.start > windowStart) {

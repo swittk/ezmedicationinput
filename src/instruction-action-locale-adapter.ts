@@ -2952,7 +2952,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     // A Latin fallback action, clock or opaque material at the tail still
     // needs a word boundary before the Thai condition.
     return inferMedicationLocale(text.charAt(0), "en") === "th" &&
-      (precedingText === undefined || /[\u0E00-\u0E7F]$/u.test(precedingText))
+      (precedingText === undefined || /[\u0E00-\u0E7F]$/u.test(precedingText) &&
+        // A measured amount closes its phrase ("กลืน 1 เม็ด ถ้า…"); a time runs on ("หลัง 2 ชั่วโมงถ้า…").
+        !/\d\s(?!(?:วินาที|นาที|ชั่วโมง|วัน|สัปดาห์|เดือน|ปี)$)[\u0E00-\u0E7F]+$/u.test(precedingText))
       ? text : ` ${text}`;
   },
   sequenceSeparator() { return " จากนั้น"; },

@@ -23,7 +23,8 @@ import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selecte
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { localizedInstructionConceptText } from "../../instruction-concept-terminology";
-import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, opaqueSpansKeepSourceWording, unstatedAdministrationGuard, unstatedRouteDisplay, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
+import { describesPatientState } from "../../condition-predicate";
+import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, opaqueSpansKeepSourceWording, unstatedAdministrationGuard, unstatedRouteDisplay, statedRouteText, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
@@ -710,7 +711,7 @@ function buildRoutePhrase(
     }
     if (!retained && grammar.routePhrase !== undefined) return phrase;
   }
-  const text = retained?.text ?? (clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]));
+  const text = retained?.text ?? (statedRouteText(clause)?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]));
   if (!text) {
     return undefined;
   }
@@ -955,7 +956,9 @@ function formatSite(
   // Compare the same complete wording form on both sides, never supplied codes.
   const sameTarget = renderedSpatialSite?.targetObjectText &&
     visibleSite === renderedSpatialSite.targetObjectText.toLowerCase();
-  if (!text || sameTarget || spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
+  // "Lower back" is a place to treat, not a relation like "behind the ear".
+  const attributivePart = resolvedSite?.features.kind === "partitive" && resolvedSite.features.attributive;
+  if (!text || sameTarget || !attributivePart && spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
     if (spatialSite) {
       // A spatial target is not the whole administration location. Its code
       // cannot discharge an independently coded finding at that anatomy.
@@ -1185,7 +1188,7 @@ function realizeTriggeredPrnReasonEnglish(
 /** A reason is a symptom ("for pain") or a stated event ("if symptoms worsen"). */
 function reasonLead(text: string): string {
   return /^(?!.*\b(?:that|which)\b).+\s(?:worsens?|persists?|recurs?|returns?|occurs?|continues?|develops?|gets? worse|(?:do|does) not improve)$/iu
-    .test(text) || /^(?:no|not|you) /iu.test(text) ? "if " : "for ";
+    .test(text) || /^(?:no|not|you|(?:un)?able to) /iu.test(text) || describesPatientState(text) ? "if " : "for ";
 }
 
 export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, resolvedMethod?: SigLongContext["resolvedMethod"], locale = "en", administrationTimingNote?: string): string {
@@ -1201,8 +1204,8 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
     parts.push(dosePart);
   }
   const routeCode = clause.route?.code;
-  const routeText = clause.route?.text || (routeCode && ROUTE_TEXT[routeCode]);
-  const routeDisplay = matchRouteDisplay(clause.route?.text, routeCode, true, clause.route?.codingDisplay,
+  const routeText = statedRouteText(clause) || (routeCode && ROUTE_TEXT[routeCode]);
+  const routeDisplay = matchRouteDisplay(statedRouteText(clause), routeCode, true, clause.route?.codingDisplay,
     routeCode && ROUTE_SHORT[routeCode]);
   if (routeDisplay?.kind) {
     if (routeDisplay.kind === "qualified" && clause.route?.codingDisplay !== undefined && routeCode)
@@ -1420,7 +1423,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
   const schedule = scheduleOf(clause);
-  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, true, unstatedRouteDisplay(clause));
+  const routeDisplay = matchRouteDisplay(statedRouteText(clause), clause.route?.code, true, unstatedRouteDisplay(clause));
   const grammar = resolveRouteGrammar(clause, routeDisplay?.code);
   const baseVerb = resolveMethodVerb(clause, grammar, resolvedMethod,
     clause.method ? resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n) : locale);

@@ -2095,8 +2095,26 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
         text: "knuckles",
         routeHint: RouteCode["Topical route"]
       }
-    }
+    },
+    ...([
+      ["trunk", "ลำตัว", "torso"], ["whole body", "ทั่วร่างกาย", "entire body"],
+      ["upper back", "หลังส่วนบน"], ["lower back", "หลังส่วนล่าง"],
+      ["shin", "หน้าแข้ง"], ["shins", "หน้าแข้ง"], ["jaw", "ขากรรไกร"]
+    ] as const).map(([text, th, ...synonyms]): BodySiteSnomedSourceEntry => ({
+      names: [text, ...synonyms, ...(text === "shins" ? [] : [th])],
+      definition: { text, i18n: { th }, routeHint: RouteCode["Topical route"] }
+    }))
   ];
+
+// "Arms, legs and trunk": a plain plural names the same structure as its singular.
+for (const [singular, plural] of [
+  ["arm", "arms"], ["upper arm", "upper arms"], ["forearm", "forearms"], ["elbow", "elbows"], ["wrist", "wrists"],
+  ["hip", "hips"], ["knee", "knees"], ["calf", "calves"], ["ankle", "ankles"]
+]) {
+  const site = DEFAULT_BODY_SITE_SNOMED_SOURCE.find(({ names }) => names[0] === singular)!.definition;
+  DEFAULT_BODY_SITE_SNOMED_SOURCE.push({ names: [plural],
+    definition: { ...site, text: plural, i18n: { en: plural, th: site.i18n!.th } } });
+}
 
 export const DEFAULT_BODY_SITE_SNOMED = objectFromEntries(
   DEFAULT_BODY_SITE_SNOMED_SOURCE.reduce<Array<[

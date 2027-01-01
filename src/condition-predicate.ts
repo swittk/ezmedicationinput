@@ -28,6 +28,12 @@ for (const names of source.conditionQualifiers.circumstances as ReadonlyArray<Re
   for (const locale in names) for (const name of names[locale]) CIRCUMSTANCES.set(normalizeSymptomKey(name), labels);
 }
 
+/** "Awake" or "sitting" describes the patient, so it follows "if", not "for". */
+export function describesPatientState(text: string): boolean {
+  const key = normalizeSymptomKey(text), state = STATES.get(key);
+  return state ? state.conditionI18n?.en === state.text : /ing(?: |$)/u.test(key) && CIRCUMSTANCES.has(key);
+}
+
 const POSTURE = /^\s+(?:on|upon|while|when|during)\s+([a-z]+(?:\s+down)?)(?=$|\s)/iu;
 const TIMED_TAIL = /^(?:$|\s+(?:after|before|at|within|in|for|on|\d))/iu;
 

@@ -37,6 +37,7 @@ import {
   AdviceFrame,
   AdvicePolarity,
   AdviceRelation,
+  RouteCode,
   CanonicalAdditionalInstructionExpr,
   FhirPeriodUnit
 } from "../../types";
@@ -658,7 +659,7 @@ export function workflowLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           evidence: [{ rule: "hpsg.lex.instruction.qualifiedNominal", lexicalCategory: "instruction",
             spans: [{ ...selectedNominal.span, text: selectedNominal.sourceText }] }]
         }] } : qualifiedNominal && range
-          ? { instructions: providerNominal ? [providerNominal] : parseInstructionCandidates(text, range) }
+          ? { instructions: providerNominal ? [providerNominal] : parseInstructionCandidates(text, range, unsaidAdviceVerb(context, bodyStart)) }
           : { patientInstruction: { text } },
         cont: { clauseKind: "administration" }
       },
@@ -1060,14 +1061,48 @@ function parseTypedConceptInstruction(
   };
 }
 
+/** "Apply with gloves" leaves the advice's verb unsaid. Gloves, applicators and
+ * spacers are used, not taken, unless the order itself is swallowed. */
+function unsaidAdviceVerb(context: HpsgClauseContext, bodyStart: number): "take" | "use" {
+  for (let index = bodyStart - 1; index >= 0; index--) {
+    const token = context.tokens[index];
+    const lower = token && normalizeTokenLower(token);
+    if (!lower || !isMedicationAdministrationMethod(lower, context.options)) continue;
+    const action = resolveMedicationInstructionAction(lower, context.options);
+    return !action || action.semanticClass === "ingest" || action.verbRouteHint === RouteCode["Oral route"] ? "take" : "use";
+  }
+  return "take";
+}
+
+/** In "to face, neck, and arms" the last words name another place to treat. */
+function continuesSiteList(context: HpsgClauseContext, bodyTokens: readonly Token[], end: number): boolean {
+  const isSite = (start: number, limit: number) => limit > start && Boolean(resolveBodySiteLexeme(
+    joinTokenText(context.tokens.slice(start, limit)), context.options?.siteCodeMap)?.definition);
+  const isConnector = (index: number) => {
+    const token = context.tokens[index];
+    return Boolean(token) && (token.original === "," || coordinationConnectorKind(normalizeTokenLower(token)) !== "unknown");
+  };
+  let start = end - bodyTokens.length;
+  if (start < 1 || context.tokens[start] !== bodyTokens[0]) return false;
+  const connected = isConnector(start) || isConnector(start - 1);
+  let member = isConnector(start) ? start + 1 : start;
+  for (let index = member; index <= end; index++) if (index === end || isConnector(index)) {
+    if (!isSite(member, index)) return false;
+    member = index + 1;
+  }
+  while (start > 0 && isConnector(start - 1)) start--;
+  return connected && [1, 2, 3].some(size => size <= start && isSite(start - size, start));
+}
+
 function parseInstructionCandidates(
   text: string,
-  range: { start: number; end: number }
+  range: { start: number; end: number },
+  unsaidVerb: (typeof INSTRUCTION_PREDICATES)[number] = "take"
 ): CanonicalAdditionalInstructionExpr[] {
   let best: CanonicalAdditionalInstructionExpr[] = [];
   let bestScore = -1;
   let hasFrames = false;
-  for (const predicate of INSTRUCTION_PREDICATES) {
+  for (const predicate of [unsaidVerb, ...INSTRUCTION_PREDICATES.filter(item => item !== unsaidVerb)]) {
     const parsed = parseAdditionalInstructions(text, range, {
       defaultPredicate: predicate,
       defaultForce: AdviceForce.Instruction,
@@ -1900,6 +1935,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!bodyTokens.length) {
       return [];
     }
+    if (continuesSiteList(context, bodyTokens, cursor)) return [];
     // "Use insulin glargine at bedtime" gives a dose its time; the words between
     // are what is used, not advice beside a second administration.
     if (!consumed.length && bodyTokens.length > 1 && isScheduleLead(context, cursor) &&
@@ -1955,7 +1991,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A complete schedule was admitted above; this remaining fragment keeps
     // its source so the following procedural action can own it.
     const adviceInstructions = boundedTemporalNominal || relativeActivity ? [{ text }] : completeInstructions ?? (selectedInstruction
-      ? [selectedInstruction] : providerNominal ? [providerNominal] : parseInstructionCandidates(text, range));
+      ? [selectedInstruction] : providerNominal ? [providerNominal] : parseInstructionCandidates(text, range, unsaidAdviceVerb(context, bodyStart)));
     const hasCodedAdvice = adviceInstructions.some((instruction) => Boolean(instruction.coding?.code));
     const typedInstruction = boundedTemporalNominal || relativeActivity || hasCodedAdvice || selectedInstruction
       ? undefined

@@ -58,6 +58,7 @@ import {
   type LocalizedTimingGrammar
 } from "./localized-timing";
 import {
+  DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_BODY_SITE_SNOMED_SOURCE,
   findPrnReasonDefinitionByCoding,
   normalizeBodySiteKey, splitBodySiteLaterality,
@@ -86,7 +87,7 @@ import { realizeCodedCondition,
   realizeInstructionAction,
   realizeClauseInstructions,
   attachInstructionGraphPrimaryConditions,
-  unstatedAdministrationGuard, unstatedRouteDisplay,
+  unstatedAdministrationGuard, unstatedRouteDisplay, statedRouteText,
   type InstructionGraphPrimaryCondition
 } from "./instruction-graph";
 import { activityTimingForDisplay, primaryDoseAmountOwner } from "./instruction-graph-ownership";
@@ -1837,7 +1838,7 @@ function buildRoutePhraseThai(
     } else if (typeof grammar.routePhrase === "string") {
       phrase = grammar.routePhrase;
     } else {
-      const text = clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]);
+      const text = statedRouteText(clause)?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]);
       const normalized = text?.toLowerCase();
       if (normalized?.startsWith("by ") || normalized?.startsWith("per ") || normalized?.startsWith("via ")) {
         return retained?.text ?? text;
@@ -2210,6 +2211,13 @@ function translateSiteThai(
       }
     }
   }
+  // "Affected areas of the face" names a registered place on another one.
+  const placeOnSite = /^(affected (?:areas?|sites?)) (?:of|on) (?:the )?(.+)$/u.exec(normalized);
+  if (placeOnSite && !code) {
+    const place = DEFAULT_BODY_SITE_SNOMED[placeOnSite[1]]?.i18n?.th, whole = DEFAULT_BODY_SITE_SNOMED[placeOnSite[2]] &&
+      translateSiteThai(placeOnSite[2], undefined, undefined, undefined, locale);
+    if (place && whole && whole !== placeOnSite[2]) return composed(`${place}บน${whole}`);
+  }
   const resolvedDefinitionTranslation = resolvedPhrase?.siteI18n?.th ?? resolvedPhrase?.definition?.i18n?.th;
   if (resolvedDefinitionTranslation) {
     return composed(applyRegisteredBodySiteNominalModifiersThai(
@@ -2511,7 +2519,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (dose) {
     parts.push(dose);
   }
-  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false, clause.route?.codingDisplay,
+  const routeDisplay = matchRouteDisplay(statedRouteText(clause), clause.route?.code, false, clause.route?.codingDisplay,
     clause.route?.code && ROUTE_SHORT[clause.route.code]);
   if (routeDisplay?.kind) {
     if (routeDisplay.kind === "qualified" && clause.route?.codingDisplay !== undefined && clause.route.code)
@@ -2525,10 +2533,10 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
       const text = clause.route.text || ROUTE_TEXT[clause.route.code];
       if (text) parts.push(text);
     }
-  } else if (clause.route?.text) {
+  } else if (statedRouteText(clause)) {
     // A recognized text-only route uses the same compact label as a coded route.
     const inferred = routeDisplay?.code;
-    parts.push(inferred && ROUTE_SHORT[inferred] || clause.route.text);
+    parts.push(inferred && ROUTE_SHORT[inferred] || clause.route!.text!);
   }
   const site = clause.site
     ? formatSiteThai(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), words, perTargetSiteThai(clause), requestedLocale)
@@ -2707,7 +2715,7 @@ function formatLongThai(
   }
   const guard = unstatedAdministrationGuard(clause);
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
-  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, false, unstatedRouteDisplay(clause));
+  const routeDisplay = matchRouteDisplay(statedRouteText(clause), clause.route?.code, false, unstatedRouteDisplay(clause));
   const grammar = resolveRouteGrammarThai(clause, routeDisplay?.code);
   const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
   const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? "");

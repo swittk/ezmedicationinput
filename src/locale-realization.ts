@@ -91,7 +91,8 @@ const NOMINAL_LABELS = nominalLabels(source.nominalLabels);
  * only: no concept, code or parse is selected from this table. */
 export function registeredNominalLabel(text: string | undefined, locale: string): string | undefined {
   const key = text?.trim().toLowerCase() ?? "";
-  return localizedValue(DAY_NOMINALS.get(key) ?? NOMINAL_LABELS.get(key), locale);
+  return localizedValue(DAY_NOMINALS.get(key) ?? NOMINAL_LABELS.get(key) ??
+    NOMINAL_LABELS.get(key.replace(/^(?:an?|the) /u, "")), locale);
 }
 
 /** As above, for a nominal that names days ("on dialysis days"). */

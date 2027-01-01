@@ -474,7 +474,7 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
     if (texts.length === 1) return texts[0];
     const last = texts[texts.length - 1].trim();
     if (texts.length === 2) return nominal ? thaiText`${texts[0]}และ${last}` : `${texts[0]} และ ${last}`;
-    return `${texts.slice(0, -1).join(", ")} และ ${last}`;
+    return `${texts.slice(0, -1).join(" ")} และ${/^[\u0E00-\u0E7F]/u.test(last) ? "" : " "}${last}`;
   },
   realize({ frame, predicate, realizerProfile, argText, modalityText, relationText, typedText }) {
     if (typedText !== undefined) return typedText;

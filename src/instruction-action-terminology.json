@@ -464,6 +464,40 @@
       }
     },
     {
+      "code": "brush_teeth",
+      "semanticClass": "cleanse",
+      "display": "Brush teeth",
+      "i18n": {
+        "th": "แปรงฟัน"
+      },
+      "aliases": [
+        "brush teeth",
+        "brush your teeth",
+        "brush the teeth",
+        "brushing teeth",
+        "brushing your teeth",
+        "แปรงฟัน"
+      ],
+      "activityAliases": [
+        "brushing teeth",
+        "brushing your teeth",
+        "แปรงฟัน"
+      ],
+      "dualUseActivityAliases": [
+        "แปรงฟัน"
+      ],
+      "procedural": true,
+      "acceptsAmount": true,
+      "definesDose": true,
+      "argumentParser": "amount-duration",
+      "argumentParserConfig": {
+        "secondaryConcepts": [
+          "small_amount"
+        ]
+      },
+      "realizer": "amount-duration"
+    },
+    {
       "code": "wash",
       "semanticClass": "cleanse",
       "display": "Wash",
@@ -1143,7 +1177,11 @@
         "บ้วน",
         "บ้วนทิ้ง"
       ],
-      "procedural": true
+      "procedural": true,
+      "acceptsAmount": true,
+      "definesDose": true,
+      "argumentParser": "amount-duration",
+      "realizer": "amount-duration"
     },
     {
       "code": "prime",

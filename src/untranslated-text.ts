@@ -341,9 +341,10 @@ function untranslatedLimitAmount(amount: CanonicalMeasure | undefined, locale: s
 function untranslatedInstructionQuantity(quantity: AdviceArgument["quantity"], locale: string): boolean {
   if (!quantity?.unit || quantity.value === undefined &&
       quantity.range?.low === undefined && quantity.range?.high === undefined) return false;
-  // The graph renderer uses exact instruction unit keys. An alias that
-  // the dose vocabulary can normalize may still be printed verbatim.
-  const labels = INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit);
+  // The graph renderer prints an alias ("milliliters") with its unit's label,
+  // except in English, where the authored alias already reads as written.
+  const labels = INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit) ??
+    (/^en\b/iu.test(locale) ? undefined : INSTRUCTION_QUANTITY_UNIT_LABELS.get(normalizeUnit(quantity.unit) ?? ""));
   if (labels && localizedConfig(labels.locales, locale) !== undefined) return false;
   if (getPrimitiveTranslation(quantity.fieldMetadata?.unit?._valueString, locale)) return false;
   return !compatibleLocale(getPrimitiveLanguage(quantity.fieldMetadata?.unit?._valueString), locale) &&
