@@ -881,7 +881,7 @@ const MEDICATION_GUARD_HEAD: HpsgPhraseRule<GuardConstituentContext> = {
       left.synsem.cont.guard?.intervalEligibility || context.withholdingConsequent ? context : undefined);
     if (marker === "if" && !predicate.licensesBareIf && !guardHasMeasurement(positive) &&
         !context.withholdingConsequent) return undefined;
-    // Explicit coordinated guard heads have already scoped each exception.
+    // Explicit coordinated guard heads may already have scoped each exception.
     const condition: MedicationCondition = marker === "unless" && predicate.marker !== "unless"
       ? { kind: "not", condition: positive } : positive;
     const result = guardMother(left, right, "medication-guard-phrase", {
@@ -971,6 +971,13 @@ function joinMixedDurationTerms<T extends { start: number; end: number; operator
       terms.splice(index - 1, 3, { ...terms[index - 1], end: terms[index + 1].end });
   }
   return terms;
+}
+
+/** A later UNLESS opening its own exception clause. */
+function startsException(context: GuardConstituentContext, term: { start: number; end: number; operator?: unknown }) {
+  if (term.operator) return undefined;
+  const lead = medicationGuardLeadLexeme(context.source.slice(term.start, term.end), true, context.lexicon);
+  return lead?.start === 0 && lead.marker === "unless" ? lead : undefined;
 }
 
 /** Bounded predicate grammar driver. AND closes before OR; actual meanings and
@@ -1134,8 +1141,12 @@ function guardPredicateConstituent(
     if (!mother) return false;
     values.push(mother); return true;
   };
-  // A repeated UNLESS begins another guard clause. Predicate coordinators
-  // inside either clause still belong to that clause's single exception.
+  // A repeated UNLESS names another exception, and any one exception withholds
+  // the dose. "And unless" negates each clause; an "or" between exceptions never
+  // cancels one, so the outer head negates them together. Coordinators inside a
+  // clause still belong to that clause's single exception.
+  const sharedException = context.marker === "unless" && terms.some((term, index) => index > 0 &&
+    terms[index - 1].operator === "any" && startsException(context, term));
   let clauses: HpsgSign[] | undefined, clauseJoins: HpsgSign[] | undefined;
   let markerStart = context.range.start, markerEnd = start;
   const closeException = (predicate: HpsgSign): HpsgSign | undefined => {
@@ -1144,26 +1155,24 @@ function guardPredicateConstituent(
     if (!guard?.expression || !markerTokens.length) return undefined;
     const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
       synsem: { head: {}, valence: {}, cont: { guard: { marker: "unless" } } }, score: 1 });
-    return guardMother(marker, predicate, "head-marker-phrase", {
+    return guardMother(marker, predicate, "head-marker-phrase", sharedException ? predicate.synsem : {
       head: {}, valence: {}, cont: { guard: { ...guard, marker: "unless",
         expression: { kind: "negation", operand: guard.expression } } }
     }, "hpsg.cx.guard.coordinated-marker", "right");
   };
   for (const term of terms) {
     if (!term.operator) {
-      const repeated = context.marker === "unless" && operators.length
-        ? medicationGuardLeadLexeme(context.source.slice(term.start, term.end), true, context.lexicon) : undefined;
-      if (repeated?.start === 0 && repeated.marker === "unless") {
+      const repeated = context.marker === "unless" && operators.length ? startsException(context, term) : undefined;
+      if (repeated) {
         const join = operators.pop()!;
         while (operators.length) if (!reduce()) return atom(start, end);
         const previous = nodes.length === 1 ? closeException(nodes.pop()!) : undefined;
         if (!previous) return atom(start, end);
         (clauses ??= []).push(previous);
         clauseJoins ??= [];
-        while (clauseJoins.length && (clauseJoins[clauseJoins.length - 1].synsem.cont.guard?.operator === "all" ||
-            join.synsem.cont.guard?.operator === "any"))
-          if (!reduce(clauses, clauseJoins)) return atom(start, end);
-        clauseJoins.push(join);
+        while (clauseJoins.length) if (!reduce(clauses, clauseJoins)) return atom(start, end);
+        clauseJoins.push(sharedException ? { ...join,
+          synsem: { ...join.synsem, cont: { ...join.synsem.cont, guard: { operator: "any" } } } } : join);
         markerStart = term.start;
         markerEnd = term.start + repeated.end;
         const sign = atom(markerEnd, term.end);
