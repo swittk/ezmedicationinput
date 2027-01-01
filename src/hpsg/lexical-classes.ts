@@ -404,6 +404,10 @@ export const FREQUENCY_SIMPLE_WORDS_DATA = numberRecord(source.frequencySimpleWo
 export const FREQUENCY_NUMBER_WORDS_DATA = numberRecord(source.frequencyNumberWords);
 /** Coded course-end events remain advisory until an actual bound is known. */
 export const OPEN_ENDED_COURSE_END_CONDITIONS = source.openEndedCourseEndConditions;
+/** How a symptom can change to end a course, with one label per language. */
+export const OPEN_ENDED_COURSE_STATE_CHANGES = new Map<string, { en: string; th: string }>();
+for (const change of source.openEndedCourseStateChanges)
+  for (const predicate of change.predicates) OPEN_ENDED_COURSE_STATE_CHANGES.set(predicate, change.label);
 export const OPEN_ENDED_COURSE_END_LEADS = setOf(source.openEndedCourseEndLeads);
 /** Nominal quantifiers and event membership for typed medication-dose references. */
 export const DOSE_TARGET_NOMINAL_MODIFIERS = setOf(source.doseTargetNominalModifiers);

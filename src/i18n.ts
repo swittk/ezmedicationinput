@@ -2571,7 +2571,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
     parts.push(`ตั้งแต่${schedule.boundsStart}`);
   }
   if (schedule.boundsEnd) {
-    parts.push(`ถึง${schedule.boundsEnd}`);
+    parts.push(joinLocalizedTokens("th", ["ถึง", schedule.boundsEnd]));
   }
   if (schedule.countMax !== undefined) {
     parts.push(schedule.count === undefined ? `x<=${stripTrailingZero(schedule.countMax)}`

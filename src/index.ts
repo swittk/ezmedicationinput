@@ -264,6 +264,8 @@ export {
   registerMedicationLocaleDetector
 } from "./locale-detection";
 export type { MedicationLocaleDetector } from "./locale-detection";
+import { medicationSourceLocale } from "./locale-detection";
+import { baseLanguageTag } from "./localization";
 export {
   getMedicationLexerLocalePack,
   listMedicationLocaleLexemes,
@@ -675,7 +677,7 @@ function buildWholeCourseResult(
       bodySitePostcoordination:options?.bodySitePostcoordination,
       includeTranslationExtensions:Boolean(options?.locale||options?.i18n)
     }, true, true, false) : undefined;
-  const projectedFhir = courseProjection?.dosages ?? toEzDosages(results.map(item => item.fhir));
+  const projectedFhir = courseProjection?.dosages ?? toEzDosages(results.map(item => item.fhir), input);
   // The same JSON-compatible structural bridge serves both public routes:
   // parser FHIR rows and callers using strict toFhirR5Dosages directly.
   const sourceAgreement = !hasClauseFormatOverride(resolveSigLocalization(options?.locale, options?.i18n), "long");
@@ -2019,7 +2021,11 @@ function buildParseResult(
         )))
     )
   );
-  const useOriginalText = clause.sourceProjectionVerified !== false && Boolean(
+  // A label requested in another language cannot replay the source. The course
+  // wording carries the guard and every limit unless source is unrealized.
+  const wordsAnotherLanguage = Boolean(options?.locale) && !hasUnrealizedTypedConditionSource && !hasUnrealizedLexicalTail &&
+    baseLanguageTag(options!.locale!) !== medicationSourceLocale(clause.rawText, options!.locale);
+  const retainsSourceText = clause.sourceProjectionVerified !== false && Boolean(
     clause.clinicalQuantity ||
     // Preserve the authored anatomy and separate per-target wording on the
     // source label. Normalized previews still render the selected allocation.
@@ -2029,12 +2035,15 @@ function buildParseResult(
     hasUnrealizedTypedConditionSource ||
     hasUnrealizedLexicalTail
   );
+  const useOriginalText = retainsSourceText && !wordsAnotherLanguage;
   let shortText = useOriginalText
     ? clause.rawText
     : formatNativeCanonicalClause(clause, "short", localization, options);
   let longText = useOriginalText
     ? clause.rawText
-    : formatNativeCanonicalClause(clause, "long", localization, options);
+    : retainsSourceText
+      ? formatNativeAdministration(administrationFromClause(clause, undefined, sequence, state.relativePhaseStart), "long", options)
+      : formatNativeCanonicalClause(clause, "long", localization, options);
   // Source replay can already display a local guard. A regenerated short
   // preview must realize the resolved condition even when its source span remains.
   const condition = adjunct?.condition;

@@ -3,6 +3,7 @@ import type { CanonicalSourceSpan } from "./types";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "./medication-condition";
 import { elapsedDurationInUnit, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
+import { codingSystemWithSnomedDefault } from "./snomed";
 import { sharedNegativeActionGroupStart, composeCoordinatedActionDirective, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -47,8 +48,8 @@ import {
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { isMedicationAdministrationMethod, resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
-import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
-import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
+import { inferMedicationLocale, medicationSourceLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
+import { pluralizeBodySiteText, getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
 import { joinLocalizedTokens, medicationDoseSlotNominalLabels } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
@@ -497,6 +498,14 @@ export function codingFromSite(text: string, options?: ParseOptions): AdviceArgu
   return argumentFromResolvedSite(resolved, text);
 }
 
+/** "Avoid eyes" stays plural; the registered label names one eye. */
+function authoredPluralSite(label: string, text: string): string | undefined {
+  const head = label.replace(/^the\s+/iu, "").toLowerCase(), authored = text.trim().toLowerCase();
+  const noun = authored.replace(/^the\s+/u, "");
+  return noun !== head && pluralizeBodySiteText(head).toLowerCase() === noun
+    ? (/^the\s/iu.test(label) ? "the " : "") + noun : undefined;
+}
+
 function argumentFromResolvedSite(
   resolved: ReturnType<typeof resolveBodySitePhrase>, text: string
 ): AdviceArgument | undefined {
@@ -511,7 +520,7 @@ function argumentFromResolvedSite(
     ...(resolved.definition?.administrationTargetCount !== undefined
       ? { administrationTargetCount: resolved.definition.administrationTargetCount } : {}),
     i18n: withMedicationSourceI18n(text, {
-      en: resolved.englishObjectText,
+      en: authoredPluralSite(resolved.englishObjectText, text) ?? resolved.englishObjectText,
       ...(resolved.definition?.i18n ?? {}),
       ...(resolved.siteI18n ?? {})
     })
@@ -606,7 +615,7 @@ function timeArgumentFromParts(
   if (relative && (governingRelation === undefined || governingRelation === relative.relation)) {
     const { duration } = relative, range = duration.range;
     const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
-    const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(text, "en");
+    const sourceLocale = medicationSourceLocale(text, options?.locale);
     // The complete constituent still owns Time when its endpoint units cannot
     // fit one advice quantity. Keep that wording without a partial scalar/event.
     if (range && range.low?.unit !== range.high?.unit)
@@ -1163,7 +1172,13 @@ export function coordinatedTypedArgumentFromParts(
     daughter?.role === first.role && Boolean(daughter.conceptId || daughter.coding?.code)
   )) return undefined;
   const i18n = composeLocalizedRecords(
-    daughters.map((daughter) => daughter?.i18n),
+    daughters.map(daughter => {
+      if (daughter?.role !== AdviceArgumentRole.Site || daughter.i18n?.th) return daughter?.i18n;
+      // A list is translated whole. One member without its own label uses the body-site wording.
+      const label = getInstructionActionLocaleAdapter("th").bodySiteTranslation?.(daughter.text,
+        codingSystemWithSnomedDefault(daughter.coding) === SNOMED_SYSTEM ? daughter.coding?.code : undefined);
+      return label && /[\u0E00-\u0E7F]/u.test(label) ? { ...daughter.i18n, th: label } : daughter.i18n;
+    }),
     (values, locale) => {
       let result = values[0];
       for (let index = 1; index < values.length; index += 1) {
@@ -1179,6 +1194,8 @@ export function coordinatedTypedArgumentFromParts(
     }
   );
   const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
+  // Each member resolved, so an English list reads best exactly as it was written.
+  if (first.role === AdviceArgumentRole.Site && i18n?.en && /^[a-z ,]+$/iu.test(text)) i18n.en = text.toLowerCase();
   const codedNominals = first.role === AdviceArgumentRole.Object &&
     daughters.every(daughter => daughter?.coding?.code && daughter.conceptId === daughter.coding.code) ||
     first.role === AdviceArgumentRole.Substance &&
@@ -4726,7 +4743,10 @@ function actionCandidateBelongsToCurrentFrame(
       }
     }
     const complement = parts.slice(cursor + 1, index + 1).map(key).join(" ");
-    if (resolveMedicationInstructionConcept(complement, options)?.role === AdviceArgumentRole.Time) {
+    const complementRole = resolveMedicationInstructionConcept(complement, options)?.role;
+    // "Peritoneal dialysis" is one activity; its last word does not begin an action.
+    if (complementRole === AdviceArgumentRole.Time ||
+        complementRole === AdviceArgumentRole.Activity && cursor + 1 < index && !directiveLicense) {
       return true;
     }
     break;

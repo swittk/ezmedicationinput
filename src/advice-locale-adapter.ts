@@ -39,7 +39,8 @@ export interface AdviceLocaleAdapter {
   siteCoordination?(text: string): { left: string; right: string; connector: string } | undefined;
   realizeModality(modality: AdviceModality | undefined): string | undefined;
   siteArgument(text: string): string;
-  joinArguments(texts: string[]): string | undefined;
+  /** `nominal` marks plain nouns sharing one verb, as opposed to timing phrases. */
+  joinArguments(texts: string[], nominal?: boolean): string | undefined;
   realize(input: AdviceLocaleRealizationInput): string;
   finalize(text: string): string;
 }
@@ -468,11 +469,12 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
   },
   realizeModality(modality) { return modality ? TH_MODALITY[modality] ?? modality : undefined; },
   siteArgument(text) { return /^บริเวณ/u.test(text) ? text : `บริเวณ${text}`; },
-  joinArguments(texts) {
+  joinArguments(texts, nominal) {
     if (!texts.length) return undefined;
     if (texts.length === 1) return texts[0];
-    if (texts.length === 2) return `${texts[0]} และ ${texts[1]}`;
-    return `${texts.slice(0, -1).join(", ")} และ ${texts[texts.length - 1]}`;
+    const last = texts[texts.length - 1].trim();
+    if (texts.length === 2) return nominal ? thaiText`${texts[0]}และ${last}` : `${texts[0]} และ ${last}`;
+    return `${texts.slice(0, -1).join(", ")} และ ${last}`;
   },
   realize({ frame, predicate, realizerProfile, argText, modalityText, relationText, typedText }) {
     if (typedText !== undefined) return typedText;

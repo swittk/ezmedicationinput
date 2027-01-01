@@ -675,13 +675,14 @@ describe("review814 current site refinement and spatial identity", () => {
 
 describe("selected anatomical laterality retains its administration count", () => {
   const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z", timeZone: "UTC" };
-  for (const value of [
+  const counts: Array<{ side: string; expected: number; codeOnly?: boolean; explicit?: number }> = [
     { side: "51440002", expected: 2 },
     { side: "24028007", expected: 1 },
     { side: "7771000", expected: 1 },
     { side: "51440002", expected: 2, codeOnly: true },
     { side: "24028007", expected: 1, codeOnly: true },
-  ]) it.each(["R5", "R6"] as const)(`retains ${value.side} with explicit count ${value.explicit} through %s`, version => {
+  ];
+  for (const value of counts) it.each(["R5", "R6"] as const)(`retains ${value.side} with explicit count ${value.explicit} through %s`, version => {
     const site = { ...(value.codeOnly ? {} : { text: "lower eyelid" }), coding: [{ system: SNOMED,
       code: `${value.codeOnly ? "1832000" : "80243003"}:272741003=${value.side}`, _code: { id: "authored-laterality" } }],
       ...(value.explicit ? { extension: [{

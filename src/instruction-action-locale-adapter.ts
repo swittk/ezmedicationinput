@@ -1832,6 +1832,9 @@ function directRelativeTimeLabel(
   return { anchor: defaultAnchor };
 }
 
+/** One or more coordinated clocks as they are spoken: "8am or at 10:30 pm". */
+const SPOKEN_CLOCKS = /^[0-9]{1,2}(?::[0-9]{2})?\s*[ap]m(?:\s+(?:or|and)\s+(?:at\s+)?[0-9]{1,2}(?::[0-9]{2})?\s*[ap]m)*$/iu;
+
 function englishDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "en"): string | undefined {
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
@@ -1863,6 +1866,7 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
     localizeAdviceRelation(AdviceRelation.On, "en", "temporal"), weekday
   ]);
   if (relation === AdviceRelation.On && /\sdays?$/iu.test(time)) return "on " + time;
+  if (relation === AdviceRelation.On && SPOKEN_CLOCKS.test(time)) return "at " + time;
   const lower = time.toLowerCase();
   return lower === "immediately" || lower === "immediate" ? "immediately"
     : lower === "night" ? "at night"
@@ -2078,6 +2082,10 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
     localizeAdviceRelation(AdviceRelation.On, "th", "temporal"), weekday
   ]);
   if (CLOCK_ARGUMENT.test(time)) return ` เวลา ${time}`;
+  if (SPOKEN_CLOCKS.test(time)) return ` เวลา ${time.replace(/\s+(or|and)\s+(?:at\s+)?/giu, (_, word: string) =>
+    word.toLowerCase() === "or" ? " หรือ เวลา " : " และ เวลา ").replace(/([0-9]{1,2})(?::([0-9]{2}))?\s*([ap])m/giu,
+    (_, hour: string, minute: string | undefined, half: string) =>
+      ("0" + (Number(hour) % 12 + (half.toLowerCase() === "p" ? 12 : 0))).slice(-2) + ":" + (minute ?? "00"))}`;
   return thaiTimeHead(time) ??
     (!relation || stockTimeArgumentHasMeaning(time, selected, locale) ? time : undefined);
 }
@@ -2232,7 +2240,7 @@ const BODY_SITE_PLURALS: Record<string, string> = {
   tooth: "teeth"
 };
 
-function pluralizeBodySiteText(text: string): string {
+export function pluralizeBodySiteText(text: string): string {
   const normalized = text.trim();
   const irregular = BODY_SITE_PLURALS[normalized];
   if (irregular) {
@@ -2517,7 +2525,11 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     const scoped = /^(?:should|must|may|might|can|could)\b/i.test(lowered) ? `you ${lowered}` : lowered;
     return `, ${scoped}`;
   },
-  postposedCondition(text) { return ` ${text}`; },
+  postposedCondition(text, precedingText) {
+    // One closing condition reads on from its clause; a second one keeps its authored lead.
+    return " " + (/\b(?:if|when|unless)\b/iu.test(precedingText ?? "") ? text
+      : text.replace(/^(?:If|When|Unless|While|Once|Until)\b/u, lead => lead.toLowerCase()));
+  },
   sequenceSeparator(sharedGuard) { return sharedGuard ? ", then " : "; then "; },
   coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? ", " : " and "; },
   continuationText(text, understood) { return understood ? lowerInitial(text) : text; }
@@ -2754,7 +2766,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     }
     const occasion = !objectRelation && !relationTarget ? thaiRelatedOccasion(c) : undefined;
     if (occasion) object = thaiText`${occasion.object}${occasion.phrase}`;
-    const head = thaiText`${prefix}${c.label}${object}${c.manner}`;
+    // Manner describes the action, not the place: "ห้ามทาบางๆ บนผิวหนัง".
+    const placeOnly = object !== undefined && objectRelation !== undefined && !c.theme;
+    const head = placeOnly && c.manner ? joinLocalizedTokens("th", [thaiText`${prefix}${c.label}${c.manner}`, object])
+      : thaiText`${prefix}${c.label}${object}${c.manner}`;
     if (relationTarget && c.frame.relation === AdviceRelation.Without) {
       if (c.timeWasRendered !== undefined && !c.activity && c.time) c.timeWasRendered = true;
       const relation = localizeAdviceRelation(AdviceRelation.Without, c.locale) ?? "โดยไม่";

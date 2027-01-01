@@ -1544,6 +1544,14 @@
       }
     }
   ],
+  "openEndedCourseStateChanges": [
+    { "label": { "en": "resolves", "th": "หาย" },
+      "predicates": ["resolve", "resolves", "resolved", "is resolved", "clear", "clears", "clears up", "clear up", "is clear", "cleared", "subside", "subsides", "stop", "stops", "stopped", "gone", "is gone", "are gone", "goes away", "go away", "disappear", "disappears", "heal", "heals", "healed", "is healed", "หาย", "หายไป", "หายดี"] },
+    { "label": { "en": "improves", "th": "ดีขึ้น" },
+      "predicates": ["improve", "improves", "improved", "is improved", "is better", "are better", "better", "gets better", "get better", "ดีขึ้น", "ทุเลา"] },
+    { "label": { "en": "worsens", "th": "แย่ลง" },
+      "predicates": ["worsen", "worsens", "worse", "is worse", "are worse", "gets worse", "get worse", "แย่ลง", "เป็นมากขึ้น"] }
+  ],
   "frequencyTimesWords": [
     "time",
     "times",

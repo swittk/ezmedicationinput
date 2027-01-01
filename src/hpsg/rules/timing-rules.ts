@@ -6,6 +6,8 @@ import { appendCycleDays, medicationConditionLexicalFeatures, namedCycleTreatmen
 import { compoundAdviceNominalSpanLimit, resolveCompoundAdviceNominalEndingAt, resolveRegisteredAdditionalInstruction } from "../../advice";
 import { coordinatedTypedArgumentFromParts, definitionCanRepresentPrimaryAdministration } from "../../instruction-action-parser";
 import { getInstructionActionLocaleAdapter } from "../../instruction-action-locale-adapter";
+import { readDefaultSymptomDefinition } from "../../symptom-terminology";
+import { localizedValue } from "../../localization";
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
 import { frameActionDefinition, realizeInstructionAction } from "../../instruction-graph";
@@ -54,6 +56,7 @@ import {
   ACTION_SEQUENCE_MARKERS,
   OPEN_ENDED_MARKERS,
   OPEN_ENDED_COURSE_END_CONDITIONS,
+  OPEN_ENDED_COURSE_STATE_CHANGES,
   OPEN_ENDED_COURSE_END_LEADS,
   ALTERNATE_EVENT_CADENCES,
   CLOCK_LEAD_TOKENS,
@@ -4582,6 +4585,55 @@ function codedCourseStartCondition(context: HpsgClauseContext, start: number): H
 
 /** The existing end-nominal selector is shared with action endpoint admission.
  * Recognizing a clock prefix does not take it from its complete coded ending. */
+const UNSTATED_SYMPTOM_CHANGES: Readonly<Record<string, string>> = {
+  clear: "clear", cleared: "cleared", healed: "healed", resolved: "resolved", better: "better", improved: "improved", worse: "worse",
+  "จะหาย": "resolved", "หาย": "resolved", "จะหายดี": "resolved", "จะดีขึ้น": "better", "ดีขึ้น": "better", "จะแย่ลง": "worse"
+};
+
+/** "Until the rash clears" and "จนกว่าผื่นจะหาย" name a symptom and how it changes.
+ * Neither supplies a date, so the end stays an instruction. */
+function symptomStateChangeAt(context: QuantityLexicalContext, start: number):
+  { definition: typeof OPEN_ENDED_COURSE_END_CONDITIONS[number]; length: number } | undefined {
+  const limit = Math.min(context.limit ?? context.tokens.length, start + 8);
+  const words = (from: number, to: number): string => {
+    let text = "";
+    for (let index = from; index < to; index++)
+      text += (index > from && context.tokens[index - 1].sourceEnd !== context.tokens[index].sourceStart ? " " : "") +
+        context.tokens[index].original.toLowerCase();
+    return text;
+  };
+  // "Until healed" leaves the symptom unsaid. "Until gone" is about the medicine.
+  const bare = UNSTATED_SYMPTOM_CHANGES[words(start, start + 1)] ? start + 1
+    : UNSTATED_SYMPTOM_CHANGES[words(start, limit)] ? limit : undefined;
+  if (bare !== undefined && (bare >= (context.limit ?? context.tokens.length) || context.tokens[bare]?.kind !== "WORD")) {
+    const word = UNSTATED_SYMPTOM_CHANGES[words(start, bare)];
+    const display = "Until " + word, change = OPEN_ENDED_COURSE_STATE_CHANGES.get(word)!;
+    return { length: bare - start, definition: { kind: "state-change", subjects: [], predicates: [], code: null, display,
+      i18n: { en: display, th: "ใช้ยาจนกว่าจะ" + change.th } } as unknown as typeof OPEN_ENDED_COURSE_END_CONDITIONS[number] };
+  }
+  for (let end = limit; end > start + 1; end--) for (let split = start + 1; split < end; split++) {
+    const change = OPEN_ENDED_COURSE_STATE_CHANGES.get(words(split, end).replace(/^จะ\s*/u, ""));
+    if (!change) continue;
+    const name = words(start, split);
+    const general = /^(?:symptoms?|อาการ)$/u.test(name);
+    const symptom = general ? undefined : readDefaultSymptomDefinition(name) ??
+      (name.startsWith("อาการ") ? readDefaultSymptomDefinition(name.slice("อาการ".length)) : undefined);
+    if (!general && !symptom) continue;
+    const english = general ? "symptoms" : symptom!.text!.toLowerCase();
+    const label = localizedValue(symptom?.i18n, "th");
+    // "มีผื่น" shows a noun. A bare predicate such as "ปวด" needs its noun head.
+    const thai = general ? "อาการ" : !label ? undefined
+      : label.startsWith("อาการ") || localizedValue(symptom!.conditionI18n, "th") === "มี" + label ? label : "อาการ" + label;
+    // Keep an authored English verb: "hives resolve", "a rash resolves".
+    const verb = words(split, end);
+    const display = "Until " + english + " " + (/^[a-z\s]+$/u.test(verb) ? verb : general ? change.en.slice(0, -1) : change.en);
+    return { length: end - start, definition: { kind: "state-change", subjects: [], predicates: [], code: null, display,
+      i18n: { en: display, ...(thai ? { th: "ใช้ยาจนกว่า" + thai + "จะ" + change.th } : {}) } } as unknown as
+        typeof OPEN_ENDED_COURSE_END_CONDITIONS[number] };
+  }
+  return undefined;
+}
+
 export function courseEndNominalAt(context: QuantityLexicalContext, start: number) {
   const lead = context.tokens[start];
   if (!lead || !RELATIVE_TIME_END_LEADS.has(normalizeTokenLower(lead))) return undefined;
@@ -4609,6 +4661,10 @@ export function courseEndNominalAt(context: QuantityLexicalContext, start: numbe
         : candidate.kind === 'state-change' && candidate.subjects?.indexOf(left) !== -1 &&
           candidate.predicates?.indexOf(right) !== -1);
       if (matches) { definition = candidate; nominalLength = atomic ? 1 : 2; break; }
+    }
+    if (!definition) {
+      const change = symptomStateChangeAt(context, next);
+      if (change) { definition = change.definition; nominalLength = change.length; }
     }
   }
   return { clock, next, relativeDay, nominalLength, definition };

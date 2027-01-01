@@ -2574,7 +2574,8 @@ function joinAdviceArgumentTexts(args: AdviceArgument[], locale = "en"): string 
   const texts = args
     .map((arg) => localizedAdviceArgumentText(arg, locale))
     .filter((text): text is string => Boolean(text));
-  return getAdviceLocaleAdapter(locale).joinArguments(texts);
+  return getAdviceLocaleAdapter(locale).joinArguments(texts, args.every(arg => arg.role !== AdviceArgumentRole.Time &&
+    arg.role !== AdviceArgumentRole.Duration && arg.role !== AdviceArgumentRole.Condition && !arg.relation));
 }
 
 function realizeSingleAdviceFrame(frame: AdviceFrame, locale = "en",

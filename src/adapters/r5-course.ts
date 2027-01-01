@@ -85,7 +85,7 @@ function retentionForAdministration(
   const originalCondition = raw?.condition ?? expandedSource?.condition;
   const conditionContext = a.predicate ? {
     locale: a.syntax?.instructionGraph?.sourceLocale,
-    text: a.text ?? row.text,
+    text: a.syntax?.rawText || (a.text ?? row.text),
     extension: row.extension ?? raw?.extension ?? expandedSource?.extension
   } : row;
   const condition =

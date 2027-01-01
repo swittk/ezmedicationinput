@@ -2150,8 +2150,10 @@
       },
       "aliases": [
         "touch",
+        "touching",
         "สัมผัส"
       ],
+      "activityAliases": ["touching"],
       "procedural": true
     },
     {

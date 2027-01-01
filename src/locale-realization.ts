@@ -52,7 +52,8 @@ export function joinLocalizedTokens(locale: string | undefined, parts: Array<str
   const separator = localizedConfig(PROFILES, locale)?.tokenSeparator ?? DEFAULT_PROFILE.tokenSeparator;
   let joined = "";
   for (const part of parts) if (part?.length)
-    joined = separator ? joined ? joined + separator + part : part : joinThaiConstituents(joined, part);
+    joined = separator ? joined ? joined + (/\s$/u.test(joined) || /^\s/u.test(part) ? "" : separator) + part : part
+      : joinThaiConstituents(joined, part);
   return joined;
 }
 

@@ -31,8 +31,8 @@ import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, PRODUCT_FORM_HINTS, wor
 import { readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, normalizeLocaleTag, quantityComparatorText, type CourseLanguage } from "./localization";
-import { hasCustomLocaleDetector, inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { getPrimitiveLanguage, getPrimitiveTranslation, primitiveWordingFor, type PrimitiveWording } from "./fhir-translations";
+import { hasCustomLocaleDetector, inferMedicationLocale, medicationSourceLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
+import { getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations, primitiveWordingFor, type PrimitiveWording } from "./fhir-translations";
 import { conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered, isCompleteMeasurementComparison } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
@@ -1594,7 +1594,7 @@ export function buildInstructionGraph(
   // Finalization extends its output list; the cached HPSG selection stays owned
   // by its source program, including when that program contains no frames.
   const opaqueSpans: CanonicalSourceSpan[] = selectedOpaqueSpans?.slice() ?? [];
-  const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(input, "en");
+  const sourceLocale = medicationSourceLocale(input, options?.locale);
   reconcileComposedAdviceCoding(clause, fullInputFrames, input, sourceLocale);
   let primaryAdministrationSpan = canonicalPrimaryAdministrationSpan(clause, fullInputFrames);
   // A source noun between the typed administration head and its matching
@@ -2790,8 +2790,13 @@ function realizeAction(
   const registeredWording = useAdviceWording && hasRegisteredAdviceWording(locale);
   const advice = useAdviceWording ? getAdviceLocaleAdapter(locale) : getDefaultAdviceLocaleAdapter(locale);
   const customSite = registeredWording && hasRegisteredAdviceWording(locale, "siteArgument");
+  // "At 8am and at 10am" names spoken clocks; seconds were never part of them.
+  const spokenClock = /^[0-9]{1,2}(?::[0-9]{2})?\s*[ap]m$/iu;
+  const spokenClocks = frame.args.filter(arg => arg.role === AdviceArgumentRole.Time && spokenClock.test(arg.text) &&
+    (arg.relation ?? frame.relation ?? AdviceRelation.On) === AdviceRelation.On).length > 1;
   const argumentText = (arg: AdviceArgument, relation = arg.relation): string => {
-    const text = translatedArgument(arg, locale, relation, clause?.additionalInstructions, sourceLocale);
+    const label = translatedArgument(arg, locale, relation, clause?.additionalInstructions, sourceLocale);
+    const text = spokenClocks && spokenClock.test(arg.text) ? label.replace(/^([0-9]{2}:[0-9]{2}):00$/u, "$1") : label;
     return customSite && arg.role === AdviceArgumentRole.Site ? advice.siteArgument(text) : text;
   };
   // Never discard inherited prohibition or modality: its governing words may
@@ -3340,7 +3345,9 @@ function adviceRelationBody(text: string, kind: AdviceRelation): string | undefi
 /** Selected withholding daughters cover only their exact authored occurrences.
  * Weekday wording must denote that complete selected calendar value. Head/relation
  * surfaces and retained connectors cover grammar, not independent directions. */
-function withholdingFrameWordingCovered(graph: CanonicalInstructionGraph, frame: AdviceFrame): boolean {
+function withholdingFrameWordingCovered(
+  graph: CanonicalInstructionGraph, frame: AdviceFrame, acceptsClocks = false
+): boolean {
   const weekdayCovered = (argument: AdviceArgument): boolean => {
     const body = (adviceRelationBody(argument.text, AdviceRelation.On) ?? "").trim();
     if (localizedWeekdayArgument(body, graph.sourceLocale, day => day) === argument.normalized) return true;
@@ -3356,7 +3363,8 @@ function withholdingFrameWordingCovered(graph: CanonicalInstructionGraph, frame:
   if (frame.span.end - frame.span.start !== frame.sourceText.length) return false;
   const covered: TextRange[] = [];
   for (const argument of frame.args) {
-    if (argument.role === AdviceArgumentRole.Time && !weekdayCovered(argument)) return false;
+    if (argument.role === AdviceArgumentRole.Time && !weekdayCovered(argument) &&
+        !(acceptsClocks && /^\d{2}:\d{2}(?::\d{2})?$/u.test(argument.normalized ?? ""))) return false;
     const local = argument.span ? undefined : instructionSourceRange(frame, argument.text);
     const span = argument.span ?? (local && {
       start: frame.span.start + local.start, end: frame.span.start + local.end
@@ -4076,14 +4084,48 @@ export function translatedProhibitionList(text: string, locale: string): string 
   return undefined;
 }
 
+const SITE_CONTACT_WARNINGS: ReadonlyArray<{ lead: RegExp; th: string }> = [
+  { lead: /^(?:avoid|prevent)\s+contact\s+with\s+/iu, th: "หลีกเลี่ยงไม่ให้ยาสัมผัส" },
+  { lead: /^(?:do\s+not|don['’]t)\s+(?:allow|let)\s+(?:it|this|(?:the\s+)?(?:cream|medicine|medication))\s+(?:to\s+)?(?:touch|contact)\s+/iu,
+    th: "ห้ามให้ยาสัมผัส" },
+  { lead: /^(?:do\s+not|don['’]t)\s+(?:get|let)\s+(?:(?:it|this|(?:the\s+)?(?:cream|medicine|medication))\s+)?(?:get\s+)?(?:in|into)\s+/iu,
+    th: "ระวังอย่าให้ยาเข้า" }
+];
+
+/** "Avoid contact with the eyes and mouth" reads in Thai once every place has
+ * registered wording. The warning remains unparsed in the graph. */
+function translatedSiteContactWarning(text: string, locale: string): string | undefined {
+  if (baseLanguageTag(locale) !== "th") return undefined;
+  const source = text.trim().replace(/[.!?]+$/u, "");
+  for (const warning of SITE_CONTACT_WARNINGS) {
+    const lead = warning.lead.exec(source)?.[0];
+    if (!lead) continue;
+    let body = "";
+    for (const part of source.slice(lead.length).split(/\s*(,\s*(?:and|or)\b|,|\b(?:and|or)\b)\s*/iu)) {
+      const connector = /^(?:,\s*)?(and|or)$/iu.exec(part)?.[1].toLowerCase();
+      if (connector || part === ",") { body += connector === "or" ? "หรือ" : connector ? "และ" : ", "; continue; }
+      const place = part.replace(/^(?:the|your)\s+/iu, "");
+      const label = place && getInstructionActionLocaleAdapter(locale).bodySiteTranslation?.(place);
+      if (!label || /[a-z]/iu.test(label)) return undefined;
+      body += label;
+    }
+    return warning.th + body;
+  }
+  return undefined;
+}
+
 /** Wording for a source fragment in its span's language. Only the intact span owns its translations. */
 function opaqueWordingTranslation(span: CanonicalSourceSpan, fragment: CanonicalSourceSpan, locale: string,
   graph: CanonicalInstructionGraph): string | undefined {
   const wording = opaqueWording(graph, span);
-  const supplied = primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim();
+  // A translation supplied for exactly this locale wins, even over text that already looks like it.
+  const exact = fragment === span ? getPrimitiveTranslations(wording.element)?.[normalizeLocaleTag(locale) ?? locale] : undefined;
+  const supplied = exact?.trim() ||
+    primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim();
   if (supplied) return supplied;
   if (baseLanguageTag(wording.locale ?? inferMedicationLocale(fragment.text, "en")) === baseLanguageTag(locale)) return undefined;
-  return registeredNominalLabel(fragment.text, locale) ?? translatedProhibitionList(fragment.text, locale);
+  return registeredNominalLabel(fragment.text, locale) ?? translatedProhibitionList(fragment.text, locale) ??
+    translatedSiteContactWarning(fragment.text, locale);
 }
 
 /** Whether a label in this locale shows every unparsed span exactly as authored. */
@@ -6136,7 +6178,8 @@ function realizeInstructionGraphInternal(
         !graph.relations?.some(relation => relation.toActionIndex === actionIndex) &&
         inferMedicationLocale(frame.sourceText, "en") === "en") &&
       (targetLanguage === sourceLanguage || actionLocale === sourceLocale ||
-        authoredWithholding && !frame.args.every(argument => argumentReadsInLocale(argument, locale, frame.relation))) && sourceCoversAction(frame, sourceLocale)
+        authoredWithholding && !withholdingFrameWordingCovered(graph, frame, true) &&
+          !frame.args.every(argument => argumentReadsInLocale(argument, locale, frame.relation))) && sourceCoversAction(frame, sourceLocale)
       ? trimSemanticText(frame.sourceText)
       : undefined;
     const bindings = rowByAction?.[actionIndex];

@@ -2221,7 +2221,8 @@ function administrationToWire(
         : a.predicate
         ? [conditionToR6(a.predicate, {
             locale: clause?.instructionGraph?.sourceLocale ?? a.syntax?.instructionGraph?.sourceLocale,
-            text: a.text ?? clause?.rawText,
+            // Authored directions name the source language; the label may be a translation.
+            text: a.syntax?.rawText || clause?.rawText || a.text,
             extension: output.extension as FhirExtension[] | undefined
           })]
         : undefined

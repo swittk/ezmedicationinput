@@ -1,7 +1,7 @@
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
 
 
-import { ROUTE_TEXT, splitBodySiteLaterality } from "../../maps";
+import { EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS, ROUTE_TEXT, splitBodySiteLaterality } from "../../maps";
 import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "../../symptom-terminology";
 import { inferMedicationLocale } from "../../locale-detection";
 import { getBodySiteText } from "../../body-site-lookup";
@@ -717,6 +717,8 @@ function buildRoutePhrase(
   if (normalized.startsWith("by ") || normalized.startsWith("per ") || normalized.startsWith("via ")) {
     return text;
   }
+  // An authored phrase such as "Through the central line" already has its preposition.
+  if (/^(?:through|into|onto|in|on|under|along)\s/u.test(normalized)) return text.charAt(0).toLowerCase() + text.slice(1);
   if (retained) return `via ${text}`;
   if (normalized === "oral") {
     return "orally";
@@ -1151,6 +1153,9 @@ function shouldSuppressRoutePhrase(
   ) {
     return true;
   }
+  // "Inhale … via inhalation" says the route twice.
+  if (clause.route?.code === RouteCode["Respiratory tract route (qualifier value)"] &&
+      resolveMedicationInstructionAction(verb)?.code === "inhale") return true;
   if (clause.route?.code !== RouteCode["Oral route"]) {
     return false;
   }
@@ -1272,9 +1277,12 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
       : stripTrailingZero(frequency!);
     parts.push(`${count}x`);
   }
-  if (timingText && !(codeEmitted && timingText === schedule.timingCode)) parts.push(timingText);
   const hasEventOffset = schedule.offset !== undefined || schedule.offsetMin !== undefined || schedule.offsetMax !== undefined;
   const eventSchedule = codeEmitted && !hasEventOffset ? schedule : timingEventPreviewSchedule(schedule)!;
+  // "AM" and "MORN" name the same single event.
+  const namesEvent = timingText && !hasEventOffset && eventSchedule.when?.length === 1 &&
+    (EVENT_TIMING_TOKENS[timingText.trim().toLowerCase()] ?? TIMING_ABBREVIATIONS[timingText.trim().toLowerCase()]?.when?.[0]) === eventSchedule.when[0];
+  if (timingText && !namesEvent && !(codeEmitted && timingText === schedule.timingCode)) parts.push(timingText);
   if (eventSchedule.when?.length) {
     parts.push(eventSchedule.offset !== undefined || eventSchedule.offsetMin !== undefined || eventSchedule.offsetMax !== undefined
       ? collectWhenPhrases(eventSchedule).join(" ") : eventSchedule.when.join(" "));

@@ -843,7 +843,10 @@ export function conditionToR6(condition: MedicationCondition, context?: {
   if (text === undefined) {
     const sourceLocale = context?.extension?.find(value => value.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)
       ?.extension?.find(value => value.url === "sourceLocale")?.valueCode;
-    const locale = context?.locale ?? sourceLocale ?? inferMedicationLocale(context?.text || conditionSourceText(condition));
+    // The label may be a translation; the retained directions show what was authored.
+    const authored = context?.extension?.find(value => value.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL)
+      ?.extension?.find(value => value.url === "instruction")?.valueString;
+    const locale = context?.locale ?? sourceLocale ?? inferMedicationLocale(authored || context?.text || conditionSourceText(condition));
     text = appendClinicalConditionText("", condition, resolveCourseLanguage(locale), locale);
   }
   return {
@@ -1290,8 +1293,9 @@ export function reconcileLiftedR5Safety(row: EzDosage): FhirR6DosageSafety | und
   return reconcileR5SafetyEdits(row.safety, projected, undefined, dose);
 }
 
-/** Lift real R6 concepts once into the familiar flat R5 dosage shape. */
-export function toEzDosages(dosages:readonly(FhirDosage|EzDosage)[]):EzDosage[] {
+/** Lift real R6 concepts once into the familiar flat R5 dosage shape.
+ * The authored directions choose the language of a generated condition label. */
+export function toEzDosages(dosages:readonly(FhirDosage|EzDosage)[],directions?:string):EzDosage[] {
   let result:EzDosage[]|undefined;
   for(let index=0;index<dosages.length;index++){
     const input=dosages[index] as EzDosage;
@@ -1310,7 +1314,7 @@ export function toEzDosages(dosages:readonly(FhirDosage|EzDosage)[]):EzDosage[] 
     const dates=needsDates?getDosageExcludedDates(input):undefined;
     if(!result)result=dosages.slice(0,index);
     const row:EzDosage=Object.assign({},input);
-    if(predicate)row.condition=[conditionToR6(predicate, input)];
+    if(predicate)row.condition=[conditionToR6(predicate, directions ? { text: directions, extension: input.extension } : input)];
     if(safety){
       // These two external editing owners and their saved baseline must not
       // share mutable quantities or Ratio annotations. Copy only lifted external

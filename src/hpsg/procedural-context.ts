@@ -1069,6 +1069,9 @@ export function sourceRangeAttachmentClass(
         return nominal.role !== AdviceArgumentRole.Free || !nominal.conceptId;
       })) return "procedure";
   if (definition?.adviceClauseHead) return "procedure";
+  // Places to avoid are never where the medicine goes, however many are listed.
+  if (definition?.semanticClass === "avoidance" &&
+      enclosing.args.some(arg => arg.role === AdviceArgumentRole.Site)) return "procedure";
   if (definition?.semanticClass === "administration_pattern") return "administration";
   const supplementalHydration = isSupplementalHydrationInstruction(enclosing, true) &&
     (!frameHasQuantifiedAmount(enclosing) || hasAdministrationBefore(context, frames, enclosing.span.start));
