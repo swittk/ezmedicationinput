@@ -7013,7 +7013,8 @@ export function parseInstructionActionProgram(
     // limit's window, so no label prints the count without its period.
     const object = frame.predicate.semanticClass === "repeat"
       ? frame.args.find(arg => arg.role === AdviceArgumentRole.Object) : undefined;
-    if (object?.span && /\d/u.test(sourceText.slice(object.span.end - baseOffset, frame.span.end - baseOffset))) {
+    // Only an unowned tail: a later amount or delay argument already keeps it.
+    if (object?.span && !frame.args.some(arg => arg.span && arg.span.end > object.span!.end) && /\d/u.test(sourceText.slice(object.span.end - baseOffset, frame.span.end - baseOffset))) {
       const text = trimSemanticText(sourceText.slice(object.span.start - baseOffset, frame.span.end - baseOffset));
       frame.args = frame.args.map(arg => arg !== object ? arg : { ...arg, text,
         ...(arg.normalized !== undefined ? { normalized: text.toLowerCase() } : {}),
