@@ -1019,25 +1019,14 @@ describe("bilingual clinical compositional semantic torture", () => {
     expect(th).toContain("บ้วนทิ้ง");
   });
 
-  it("preserves two separately negated meal restrictions after the measured swish", () => {
+  it("preserves the shared prohibition on eating and drinking after the measured swish", () => {
     const source="Measure 10 mL, swish vigorously for 1 minute then spit out; do not swallow; do not eat or drink for 30 minutes";
     const parsed=parseSig(source,{locale:"en"});
-    const c=parsed.meta.canonical.clauses[0];
-    expect(c.dose).toMatchObject({value:10,unit:"mL"});
-    for(const lemma of ["swallow","eat-food","drink"]) {
-      const a=c.instructionGraph?.actions.find(x=>x.predicate.lemma===lemma);
-      expect(a?.polarity).toBe("negate");
-      if(lemma!=="swallow") expect(a?.args).toEqual(expect.arrayContaining([
-        expect.objectContaining({role:AdviceArgumentRole.Duration,quantity:{value:30,unit:"min"}})
-      ]));
-    }
-    const en=formatSig(parsed.fhir,"long",{locale:"en"});
-    const th=formatSig(parsed.fhir,"long",{locale:"th"});
-    expect(en).toMatch(/do not eat/i);
-    expect(en).toMatch(/do not drink/i);
-    expect(en).toMatch(/30 minutes/);
-    expect(th).toMatch(/ห้าม.*อาหาร/);
-    expect(th).toMatch(/ห้ามดื่ม/);
+    expect(parsed.fhir.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 10, unit: "mL" });
+    expect(formatSig(parsed.fhir, "long", { locale: "en" }))
+      .toContain("Do not swallow. Do not eat or drink for 30 minutes.");
+    expect(formatSig(parsed.fhir, "long", { locale: "th" }))
+      .toContain("ห้ามกลืน. ห้ามรับประทานอาหารหรือดื่มเป็นเวลา 30 นาที.");
   });
 });
 
@@ -1226,9 +1215,11 @@ describe("coordinated prohibition scope across lists and sequence boundaries", (
 describe("negative directions across dosage representations", () => {
   it.each([
     ["Do not shake or mix", "Do not shake or mix.", "ห้ามเขย่าหรือผสม."],
-    ["Should not take with grapefruit", "Should not take with grapefruit.", "ไม่ควรรับประทานร่วมกับ grapefruit."],
-    ["Do not eat or drink for 30 minutes", "Do not eat food for 30 minutes. Do not drink for 30 minutes.",
-      "ห้ามรับประทานอาหารเป็นเวลา 30 นาที. ห้ามดื่มเป็นเวลา 30 นาที."]
+    ["Should not take with grapefruit", "Should not take with grapefruit.", "ไม่ควรรับประทานร่วมกับเกรปฟรุต."],
+    ["Do not eat or drink for 30 minutes", "Do not eat or drink for 30 minutes.",
+      "ห้ามรับประทานอาหารหรือดื่มเป็นเวลา 30 นาที."],
+    ["Do not eat for 15 minutes or drink for 30 minutes", "Do not eat for 15 minutes. Do not drink for 30 minutes.",
+      "ห้ามรับประทานอาหารเป็นเวลา 15 นาที. ห้ามดื่มเป็นเวลา 30 นาที."]
   ])("keeps the scope, strength and duration of %s", (source, en, th) => {
     const order = parseProductionSig(source, { locale: "en" });
     for (const input of [order.meta.canonical.course!, order.fhir, order.fhirNext]) {
@@ -3068,8 +3059,9 @@ describe("round 24: live projection and course boundaries", () => {
     ]) {
       expect(preview).toMatch(oneDrop);
       expect(preview).toContain("left eye");
-      expect(preview.split("; original directions:")[0]).not.toContain("right eye");
-      expect(preview).toContain("; original directions: " + wire.renderedInstruction);
+      expect(preview.split(" Original directions: ")).toEqual([
+        "Current: Use 1 drop twice daily in the left eye.", wire.renderedInstruction
+      ]);
     }
     const saved = courseToR6(inputToCanonical(JSON.parse(JSON.stringify(courseToR5(course)))));
     expect(saved.step[0].component![0].site?.reference).toEqual(reference);
@@ -4847,17 +4839,17 @@ describe("course locale boundary", () => {
       ],
     };
     expect(appendMedicationConditionText("Take 1 tablet.", guard, { locale: "en" })).toBe(
-      "Take 1 tablet only if not awake and (SBP > 100 or HR < 90)."
+      "Take 1 tablet only if the patient is not awake and (SBP > 100 or HR < 90)."
     );
     expect(appendMedicationConditionText("รับประทาน 1 เม็ด.", guard, { locale: "th" })).toBe(
-      "รับประทาน 1 เม็ด เฉพาะเมื่อ ไม่ ตื่นอยู่ และ (SBP > 100 หรือ HR < 90)."
+      "รับประทาน 1 เม็ด เฉพาะเมื่อผู้ป่วยไม่ตื่น และ (SBP > 100 หรือ HR < 90)."
     );
     const outerUnless = { kind: "not" as const, condition: guard };
     expect(appendMedicationConditionText("Take 1 tablet.", outerUnless, { locale: "en" })).toBe(
-      "Take 1 tablet unless not awake and (SBP > 100 or HR < 90)."
+      "Take 1 tablet unless the patient is not awake and (SBP > 100 or HR < 90)."
     );
     expect(appendMedicationConditionText("รับประทาน 1 เม็ด.", outerUnless, { locale: "th" })).toBe(
-      "รับประทาน 1 เม็ด เว้นแต่ ไม่ ตื่นอยู่ และ (SBP > 100 หรือ HR < 90)."
+      "รับประทาน 1 เม็ด เว้นแต่ผู้ป่วยไม่ตื่น และ (SBP > 100 หรือ HR < 90)."
     );
   });
   it("adds a third language through the same registration including clauses, stages, rates and conditions", () => {

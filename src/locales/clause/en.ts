@@ -873,6 +873,12 @@ function realizeGeneratedPrnReasonEnglish(
   // Exact phrase coverage never equates independently authored relations/sites.
   const textKey = normalizeLoosePhraseKey(text), siteKey = normalizeLoosePhraseKey(site);
   if (siteKey && (" " + textKey + " ").includes(" " + siteKey + " ")) return text;
+  // The same target can be underspecified in the reason. Insert the
+  // selected side once, without swallowing an independently named site.
+  const unsided = site.replace(/\bthe (?:left|right) /iu, "");
+  if (site !== unsided && textKey.endsWith(" " + normalizeLoosePhraseKey(unsided)) &&
+      text.toLowerCase().endsWith(" " + unsided.toLowerCase()))
+    return text.slice(0, -unsided.length) + site;
   return siteKey.startsWith(textKey + " ") ? site : `${text} ${site}`;
 }
 
@@ -1566,7 +1572,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     }
 
     const timingParts: LongAdministrationTimingParts = {
-      frequency: timing.frequency, event: materials ? [timing.event, ...materials.values()].filter(Boolean).join(" ") : timing.event,
+      frequency: timing.frequency,
+      event: materials && timing.event?.startsWith("with ") && [...materials.values()].every(text => text.startsWith("with "))
+        ? joinWithAnd([timing.event, ...Array.from(materials.values(), text => text.slice("with ".length))])
+        : materials ? [timing.event, ...materials.values()].filter(Boolean).join(" ") : timing.event,
       eventWindow: eventWindowPart,
       clockWindow: schedule.clockWindow ? describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING) : undefined,
       activities: schedule.activityTiming?.length ? formatActivityTimingEnglish(activityTimingForDisplay(clause, wordingLocale), wordingLocale) : [],

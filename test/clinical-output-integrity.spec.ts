@@ -246,9 +246,12 @@ describe("independent wording coverage", () => {
       expect(course.stages[0][kind]?.provenance?._text).toEqual(boundary._text);
       for (const style of ["short", "long"] as const) {
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
-        expect(th).toContain(translated);
+        expect(th.split(translated)).toHaveLength(2);
         expect(th).not.toContain(text);
-        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain(text);
+        expect(th).not.toMatch(/จนถึงจนถึง|ตั้งแต่เมื่อถึง/u);
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        expect(en.split(kind === "start" ? text : "until your next appointment")).toHaveLength(2);
+        expect(en).not.toMatch(/until until|from at/iu);
       }
       expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(JSON.stringify(input)).toBe(saved);
@@ -315,7 +318,7 @@ describe("independent wording coverage", () => {
         wording: { i18n: fixture.labels } });
       for (const style of ["short", "long"] as const) {
         const text = formatSig(input, style, { locale: "th-TH", realizationMode: "normalized" });
-        expect(text).toContain("เฉพาะเมื่อ " + fixture.expected);
+        expect(text).toContain("เฉพาะเมื่อ" + fixture.expected);
         if (fixture.name === "base and regional") expect(text).not.toContain("มีผื่นทั่วไป");
       }
       const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",

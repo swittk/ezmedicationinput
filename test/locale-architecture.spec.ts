@@ -2293,7 +2293,7 @@ describe("FULL623425 complete locale and preview owners", () => {
             expect(left).toContain(locale === "en" ? "left eye" : "ตาซ้าย");
             expect(left).not.toMatch(locale === "en" ? /\b(?:unless|if)\b/iu : /เว้นแต่|ถ้า/u);
             expect(right).toContain(locale === "en" ? "right eye" : "ตาขวา");
-            expect(right).toMatch(locale === "en" ? /\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu : /เว้นแต่\s*ปวดตา/u);
+            expect(right).toMatch(locale === "en" ? /\bunless you have eye pain\b/iu : /เว้นแต่\s*ปวดตา/u);
           }
         }
       }
@@ -4065,7 +4065,7 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
           const members = course.stages.flatMap(stage => stage.administrations);
           expect(members).toHaveLength(4);
           expect(members.map(administration => Boolean(administration.predicate))).toStrictEqual([false, false, true, true]);
-          expect(texts.en.long).toMatch(/\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu);
+          expect(texts.en.long).toMatch(/\bunless you have eye pain\b/iu);
         } else if (expected.kind === "eye-stock") {
           expect(course.stages.flatMap(stage => stage.administrations).every(administration => !administration.predicate)).toBe(true);
           expect(texts.en.long).not.toMatch(/\b(?:unless|eye pain)\b/iu);
@@ -4079,7 +4079,7 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
         for (const item of guarded) {
           expect(item.meta.canonical.clauses[0].clinicalAdjuncts!.localRanges!.length).toBeGreaterThan(0);
           expect(item.meta.canonical.clauses[0].sourceProjectionVerified).toBe(false);
-          expect(item.shortText).toMatch(/\b(?:right eye|OD)\b[^.;]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu);
+          expect(item.shortText).toMatch(/\b(?:right eye|OD)\b[^.;]*\bunless you have eye pain\b/iu);
           expect(item.shortText).toMatch(/(?<![\d.])1\s*(?:drop|gtt)\b/iu);
           const dosePhrase = item.shortText.split(/\bunless\b/iu)[0];
           expect(dosePhrase).not.toMatch(/\b(?:not|never|don['’]t|cannot|can['’]t|withhold|hold|omit|skip|no)\b/iu);

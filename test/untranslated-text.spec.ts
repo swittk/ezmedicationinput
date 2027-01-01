@@ -1311,7 +1311,7 @@ describe("FULL621116 selected wording and authored translation obligations", () 
         for (const style of ["short", "long"] as const) {
           const thai = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
           expect(thai).toContain(kind === "registered-target" ? "รอบตาซ้าย"
-            : kind === "translated-target" ? "รอบวัสดุปิดแผล" : "รอบthe dressing");
+            : kind === "translated-target" ? "รอบวัสดุปิดแผล" : "รอบ the dressing");
           expect(thai.match(/รอบ/gu)).toHaveLength(1);
         }
         expect(hasUntranslatedText(input, "th")).toBe(kind === "authored-target");
@@ -3395,7 +3395,7 @@ describe("FULL6294756902 selected directions and translation coverage", () => {
         expect(site.match(/\baround\b/giu)).toHaveLength(1);
         for (const style of ["short", "long"] as const) {
           const thaiSite = formatSig(input, style, th);
-          expect(thaiSite).toContain(translated ? "รอบวัสดุปิดแผล" : "รอบthe dressing");
+          expect(thaiSite).toContain(translated ? "รอบวัสดุปิดแผล" : "รอบ the dressing");
           expect(thaiSite.match(/รอบ/gu)).toHaveLength(1);
         }
       });

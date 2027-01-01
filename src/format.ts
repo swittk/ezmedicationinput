@@ -610,7 +610,9 @@ type TimingPreviewRecurrence = Pick<CanonicalScheduleExpr,
 export function frequencyBesideTimingLabel(
   schedule: CanonicalScheduleExpr, frequency: string | undefined, label: string | undefined, joinsWords = false
 ): string | undefined {
-  if (!frequency || !schedule.timingTextIsLiteral || !label) return frequency;
+  if (!frequency || !label || !schedule.timingTextIsLiteral &&
+      !(schedule.periodUnit === undefined && schedule.frequency !== undefined && schedule.frequencyMax === undefined))
+    return frequency;
   // A qualified label can already start with the complete generated cadence.
   // Never elide a differing frequency, range or unrelated instruction.
   const prefix = label.slice(0, frequency.length);

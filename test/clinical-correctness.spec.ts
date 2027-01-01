@@ -1013,7 +1013,7 @@ describe("clinical SIG correctness and boundary promotion", () => {
     })).toEqual([]);
     expect(formatSig(bp.fhir, "long", { locale: "en" })).toMatch(/1 tablet .*twice daily,? only if BP > 160.*otherwise hold/iu);
     expect(formatSig(bp.fhir, "long", { locale: "th" })).toMatch(/1 เม็ด วันละ 2 ครั้ง เฉพาะเมื่อ ?(?:BP|ความดัน[^>]*) > 160.*(?:งด|ไม่ต้อง|ห้าม)/u);
-    expect(formatSig(dizzy.fhir, "long", { locale: "en" })).toMatch(/1 tablet .*twice daily,? unless dizzy or nauseated/u);
+    expect(formatSig(dizzy.fhir, "long", { locale: "en" })).toMatch(/1 tablet .*twice daily,? unless you feel dizzy or you have nausea/u);
     expect(formatSig(dizzy.fhir, "long", { locale: "th" })).toMatch(/1 เม็ด วันละ 2 ครั้ง (?:เว้นแต่|ยกเว้น)[^.;]*เวียนศีรษะ ?หรือ ?คลื่นไส้/u);
   });
 
@@ -2009,19 +2009,13 @@ describe("administration and procedure event ownership", () => {
 
   it("negates both coordinated actions rather than emitting an affirmative drink command", () => {
     const parsed = parseSig("Do not eat or drink for 30 minutes");
-    const actions = parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? []);
-    const coordinated = actions.filter(action => ["eat", "eat-food", "drink"].includes(action.predicate.lemma));
-    expect(coordinated).toHaveLength(2);
-    expect(coordinated.every(action => action.polarity === AdvicePolarity.Negate)).toBe(true);
-    expect(parsed.longText.toLowerCase()).toContain("do not drink");
-    expect(formatSig(parsed.fhir, "long", { locale: "en" }).toLowerCase()).toContain("do not drink");
+    expect(parsed.longText).toBe("Do not eat or drink for 30 minutes.");
+    expect(formatSig(parsed.fhir, "long", { locale: "en" })).toBe(parsed.longText);
+    expect(formatSig(parsed.fhir, "long", { locale: "th" })).toBe("ห้ามรับประทานอาหารหรือดื่มเป็นเวลา 30 นาที.");
     expect(parsed.fhir.method?.text?.toLowerCase()).not.toBe("drink");
-    const safety = parsed.fhir.additionalInstruction?.map(value => value.text?.toLowerCase()) ?? [];
-    expect(safety.some(value => value?.startsWith("do not drink"))).toBe(true);
-    expect(safety.every(value => !value?.startsWith("drink"))).toBe(true);
-    expect(parsed.meta.canonical.clauses[0]?.additionalInstructions
-      ?.find(value => value.frames?.some(frame => frame.predicate.lemma === "drink"))
-      ?.i18n?.th).toContain("ห้าม");
+    expect(parsed.fhir.additionalInstruction?.map(value => value.text)).toEqual([
+      "Do not eat food for 30 minutes", "Do not drink for 30 minutes"
+    ]);
   });
 
   it("retains a spelled-out waiting interval as a structured procedural duration", () => {
@@ -2607,7 +2601,7 @@ describe("object and prohibition coordination cannot invent positive drinking co
     );
     expect(parsed.longText).toMatch(/swish vigorously/iu);
     expect(parsed.longText).toMatch(/do not swallow/iu);
-    expect(parsed.longText).toContain("Do not eat food for 30 minutes. Do not drink for 30 minutes.");
+    expect(parsed.longText).toContain("Do not eat or drink for 30 minutes.");
     expect(parsed.longText).not.toMatch(/oromucosal/iu);
     const th = formatSig(parsed.fhir, "long", { locale: "th" });
     expect(th).toMatch(/ห้ามกลืน.*(?:ห้าม|งด)[^.]*อาหาร.*ดื่ม.*30 นาที/u);
@@ -4481,6 +4475,7 @@ describe("independent cadence display ownership", () => {
       const raw: FhirR6DosageInstruction = { step: [{ component: [row] }] };
       for (const input of [row, raw]) {
         expect(formatSig(input, "long", { locale: "en" })).toContain("once daily");
+        if ("frequency" in repeat) expect(formatSig(input, "long", { locale: "en" })).toBe("Use 1 tablet once daily.");
         expect(formatSig(input, "long", { locale: "th" })).toContain("once daily");
         expect(formatSig(input, "long", { locale: "th" })).not.toContain("ครั้งเดียว");
         if ("frequencyMax" in repeat) {
@@ -7522,7 +7517,7 @@ describe("registered Thai medication withholding heads", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toContain("unless pulse < 60");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toContain("เว้นแต่ ชีพจร < 60");
+        .toContain("เว้นแต่ชีพจร < 60");
       expect(course.instruction).toBe(source);
       expect(projected.fhirNext.renderedInstruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -9433,6 +9428,10 @@ describe("prepared dose temporal ownership", () => {
       expect(th.match(/ทันที/gu) ?? []).toHaveLength(1);
       expect(en).not.toContain("ทันที");
       expect(th.toLowerCase()).not.toContain("immediately");
+      if (source.includes("stir well")) {
+        expect(en).toContain("Then stir well and drink immediately.");
+        expect(th).toContain("จากนั้นคนให้เข้ากัน และ ดื่มทันที.");
+      }
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);
@@ -9917,7 +9916,7 @@ describe("single-source withholding on partitioned timing", () => {
         expect(preview.split(measurement)).toHaveLength(sharedCondition ? 3 : 2);
         expect(preview).toContain(locale === "en"
           ? "at bedtime on monday and wednesday unless pulse < 60"
-          : "ก่อนนอน ในวันจันทร์ และ วันพุธ เว้นแต่ ชีพจร < 60");
+          : "ก่อนนอน ในวันจันทร์ และ วันพุธ เว้นแต่ชีพจร < 60");
         if (sharedCondition) expect(preview).toContain(locale === "en"
           ? "if pulse < 60, call the clinic" : "ถ้าชีพจร < 60 ให้โทรติดต่อคลินิก");
         if (call) expect(preview.split(clinic)).toHaveLength(2);
@@ -11633,7 +11632,7 @@ describe("registered Thai administration activity guards", () => {
         ? ["2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"]
         : ["2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"]);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("only if " + predicate);
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("เฉพาะเมื่อ " + predicate);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("เฉพาะเมื่อ" + predicate);
     }
   });
   it.each([
@@ -12068,8 +12067,8 @@ describe("quantity and condition ownership in patient directions", () => {
   it.each([["SBP < 100", "SBP < 100"], ["diarrhea", "ท้องเสีย"]])("holds for %s only", (guard, th) => {
     const order = parseBatch("Take 1 tablet daily. Hold for " + guard);
     for (const dosage of [order.fhir, order.fhirNext]) {
-      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("unless " + guard);
-      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toContain("เว้นแต่ " + th);
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain(guard === "diarrhea" ? "unless you have diarrhea" : "unless SBP < 100");
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toContain(guard === "diarrhea" ? "เว้นแต่" + th : "เว้นแต่ SBP < 100");
     }
   });
 

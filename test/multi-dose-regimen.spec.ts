@@ -357,7 +357,7 @@ describe("heterogeneous multi-dose regimens", () => {
     );
     expect(result.count).toBe(3);
     for (const item of result.items) {
-      expect(item.longText).toContain("เว้นแต่ ความดันโลหิตต่ำ");
+      expect(item.longText).toContain("เว้นแต่ความดันโลหิตต่ำ");
       expect(item.longText.split("ความดันโลหิตต่ำ")).toHaveLength(2);
       expect(getDosageCondition(item.fhir)).toMatchObject({ kind: "not", condition: { kind: "state", expected: true } });
       expect(item.fhir.additionalInstruction).toEqual([
@@ -910,7 +910,7 @@ describe("typed selected pulse measurement wording", () => {
       expect.soft(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
         .toContain("unless pulse < 60");
       expect.soft(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
-        .toContain("เว้นแต่ ชีพจร < 60");
+        .toContain("เว้นแต่ชีพจร < 60");
       expect(JSON.stringify(view)).toBe(before);
     }
   });
@@ -4917,7 +4917,7 @@ describe("shared guard and explicit onset ownership", () => {
       expect(members[0].schedule?.recurrence).toMatchObject({ anchors: ["ACM"], offset: 30 });
       expect(members[1].schedule?.recurrence).toMatchObject({ anchors: ["PCV"], offset: 15 });
       expect(formatSig(members[0], "long", { locale: "en" })).not.toContain("nauseated");
-      expect(formatSig(members[1], "long", { locale: "en" })).toContain("only if nauseated");
+      expect(formatSig(members[1], "long", { locale: "en" })).toContain("only if you have nausea");
       expect(input).toEqual(before);
     }
   });

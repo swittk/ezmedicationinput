@@ -29,6 +29,25 @@ const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   pulse: "pulse", ชีพจร: "pulse", temperature: "temperature",
   ความดัน: "blood pressure", ความดันโลหิต: "blood pressure", bg: "BG",
 };
+// Finding labels are noun phrases. Supply the missing subject and verb only
+// for stock findings, never for an observation key or a caller's sentence.
+const COUNTABLE_FINDINGS = new Set(["fever", "headache", "migraine", "sore throat", "cramp", "spasm",
+  "cough", "dry cough", "runny nose", "rash", "burning sensation", "red eye", "mouth ulcer", "panic attack",
+  "seizure", "tremor", "depressed mood"]);
+
+const FINDING_CLAUSES = new Map([
+  ["dizziness", "you feel dizzy"], ["hoarse", "you are hoarse"], ["sleepiness", "you feel sleepy"],
+  ["weight decreased", "you have lost weight"], ["sleep", "you have trouble sleeping"],
+  ["itching", "you feel itchy"], ["lesion itching", "you have itching at the lesion"],
+  ["wound itching", "you have itching at the wound"], ["scalp itching", "you have an itchy scalp"],
+  ["eye itching", "you have itchy eyes"], ["wheeze", "you are wheezing"], ["sneezing", "you are sneezing"],
+  ["blurring of visual image", "you have blurred vision"], ["diplopia", "you have double vision"],
+  ["photophobia", "you are sensitive to light"], ["epiphora", "you have watery eyes"],
+  ["blood in urine", "you have blood in your urine"], ["retention of urine", "you have urinary retention"],
+  ["bleeding from vagina", "you have vaginal bleeding"], ["loss of appetite", "you have lost your appetite"],
+  ["chill", "you have chills"], ["dysphagia", "you have difficulty swallowing"],
+]);
+
 export const ENGLISH_COURSE: CourseLanguage = {
   cycleScheduleWarning: reason => `Unresolved schedule: cycle day offsets cannot execute (${reason}); confirm or correct the cycle while retaining the prescribed dose.`,
   dailyPositionConflict: kind => ({
@@ -36,15 +55,39 @@ export const ENGLISH_COURSE: CourseLanguage = {
     mixed: "Unresolved schedule (frequency-clock-count-conflict). More independent clocks and events than prescribed daily doses. Confirm the times and events before execution.",
     events: "Unresolved schedule (frequency-clock-count-conflict). More distinct daily events than prescribed doses. Confirm the events or daily count before execution.",
   })[kind],
-  conditionFindingName: (fallback, translations, label) => translations?.en ?? label?.toLowerCase() ?? fallback,
+  conditionClause(administration, lead, body) {
+    const text = lead === "only if" ? administration.replace(/ once only$/u, " once") : administration;
+    return (text ? text + " " : "") + lead + " " + body;
+  },
+  conditionFindingName(fallback, translations, label) {
+    const supplied = translations?.en;
+    if (supplied && /^(?:you|the patient|patient)\s/iu.test(supplied)) return supplied;
+    const name = (supplied === "painful" ? label : supplied || label)?.toLowerCase();
+    if (!name) return fallback;
+    return FINDING_CLAUSES.get(name) ?? "you have " + (COUNTABLE_FINDINGS.has(name) ? "a " : "") + name;
+  },
   negateConditionFinding(name, words) {
     // Inheriting a different finding renderer or prefix leaves that wording
     // with its provider. Only the stock finite predicate takes do-support.
     if (words.conditionFindingName !== ENGLISH_COURSE.conditionFindingName ||
         words.notPrefix !== ENGLISH_COURSE.notPrefix) return undefined;
-    if (name === "rash") return "you do not have a rash";
-    const lead = "you have ";
-    return name.startsWith(lead) ? "you do not have " + name.slice(lead.length) : undefined;
+    if (name === "fasting") return "not fasting";
+    if (name === "not eating") return "you are eating";
+    if (name === "unable to eat") return "you can eat";
+    if (name === "still awake") return "you are no longer awake";
+    if (name === "symptoms") return "you have no symptoms";
+    if (name === "skin irritation occurs") return "skin irritation does not occur";
+    if (name.startsWith("you have lost ")) return name.replace("have lost", "have not lost");
+    if (name === "the solution is too thick" || name === "skin is broken" || name === "skin is infected")
+      return name.replace(" is ", " is not ");
+    if (name === "awake") return "the patient is not awake";
+    const copula = /^(you|the patient|patient) (are|is) (.+)$/iu.exec(name);
+    if (copula) return copula[1] + " " + copula[2] + " not " + copula[3];
+    const finite = /^(you|the patient|patient) (have|has|feel|feels|get|gets) (.+)$/iu.exec(name);
+    if (!finite) return undefined;
+    const verb = finite[2].toLowerCase();
+    return finite[1] + (finite[1].toLowerCase() === "you" ? " do not " : " does not ") +
+      (verb === "has" ? "have" : verb.replace(/s$/u, "")) + " " + finite[3];
   },
   cycleDayOneDefinition: event => `Count ${event} as day 1`,
   namedCycleTiming: (cycle, days, startDay, maximum) => {
@@ -94,7 +137,8 @@ export const ENGLISH_COURSE: CourseLanguage = {
   rateRangeLabel: "Rate range: ",
   carrierVolumeLabel: "Carrier volume: ",
   unspecified: "unspecified",
-  withAuthoredDirections: (current, source) => (current.startsWith("Current: ") ? current : "Current: " + current) + "; original directions: " + source,
+  withAuthoredDirections: (current, source) => (current.startsWith("Current: ") ? current : "Current: " + current) +
+    (current.endsWith(".") ? " Original directions: " : "; original directions: ") + source,
   treatmentStart: "treatment start",
   cycleStart: "each cycle start",
   incompleteInterpretation: "INCOMPLETE medication interpretation — safety restrictions require review",
@@ -132,8 +176,11 @@ export const ENGLISH_COURSE: CourseLanguage = {
     "<": "earlier than ", "<=": "no later than ", ">": "later than ", ">=": "no earlier than "
   }[comparator]) + point,
   from: (point) => `From ${point}`,
-  calendarWindow: (start, end) =>
-    start && end ? `From ${start} until ${end}` : start ? `From ${start} onward` : end ? `Until ${end}` : "",
+  calendarWindow: (start, end) => {
+    const from = start && (/^(?:from|at|on)\s/iu.test(start) ? start : "From " + start);
+    const until = end && (from ? "until " : "Until ") + end.replace(/^until\s+/iu, "");
+    return from && until ? from + " " + until : from ? from + " onward" : until || "";
+  },
   calendarEvents: (events) => "Scheduled events: " + events.join(", "),
   reviewTiming: (source, boundary) => boundary === "end"
     ? "End timing requires review" + (source ? ": " + source : "")
@@ -143,7 +190,7 @@ export const ENGLISH_COURSE: CourseLanguage = {
     : `Days ${first}–${last}`,
   fromDay: (first) => `From day ${first} onward`,
   throughDay: (last) => `Through day ${last}`,
-  noDoseDays: (first, last) => `No doses on days ${first}–${last}.`,
+  noDoseDays: (first, last) => first === last ? "No doses on day " + first + "." : `No doses on days ${first}–${last}.`,
   noDoseWindow: (start, end) => `No doses from ${start} until ${end}.`,
   unresolvedPhaseCount: "Phase repetition count is unspecified",
   phaseCount: (count) => `Perform this phase ${count} ${count === 1 ? "time" : "times"}`,

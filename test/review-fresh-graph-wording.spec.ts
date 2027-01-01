@@ -5490,7 +5490,7 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
         expect(th).toMatch(/^กลั้วคอ\s*10\s*มิลลิลิตร[^.;]*(?<![\d.,])30\s*วินาที/u);
         expect(th).toMatch(/^กลั้วคอ[^.;\n]*วันละ\s*2\s*ครั้ง/u);
         if (fixture.lead === "unless") {
-          expect(text("en")).toMatch(/^Gargle 10 mL for 30 seconds twice daily unless pain\b/iu);
+          expect(text("en")).toMatch(/^Gargle 10 mL for 30 seconds twice daily unless you have pain\b/iu);
           expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*(?<![\d.,])30\s*วินาที[^.;]*เว้นแต่[^.;]*ปวด/u);
         } else {
           expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*(?:ถ้า|หาก|เมื่อ)(?:มีอาการ|มี|รู้สึก)?\s*(?:ปวด|เจ็บ|pain)/iu);
@@ -5521,7 +5521,7 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
             /(?:(?:60\s*นาที|1\s*ชั่วโมง)\s*หลังอาหารเช้า|หลังอาหารเช้า\s*(?:60\s*นาที|1\s*ชั่วโมง))/u);
           for (const option of options) {
             expect(option).toContain(locale === "en" ? "left eye" : "ตาซ้าย");
-            expect(option).toMatch(locale === "en" ? /right eye[^.;\n]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu :
+            expect(option).toMatch(locale === "en" ? /right eye[^.;\n]*\bunless you have eye pain\b/iu :
               /ตาขวา[^.;\n]*เว้นแต่\s*ปวดตา/u);
           }
         }
@@ -15693,8 +15693,9 @@ describe("FULL6278860982 selected guards and clock choices", () => {
       expect(en.toLowerCase()).not.toContain("not you have");
       if (fixture.expected.thai) {
         const th = api.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-        const prefix = fixture.condition.kind === "not" ? "เว้นแต่ " :
-          fixture.expected.positive ? "เฉพาะเมื่อ " : "เฉพาะเมื่อ ไม่ ";
+        const prefix = fixture.condition.kind === "not" ? "เว้นแต่" :
+          fixture.expected.positive ? "เฉพาะเมื่อ" : fixture.expected.thai === "คันช่องคลอด"
+            ? "เฉพาะเมื่อไม่" : "เฉพาะเมื่อไม่มี";
         expect(th).toContain(prefix + fixture.expected.thai);
       }
       if (fixture.id === "B03-itching-negative") {

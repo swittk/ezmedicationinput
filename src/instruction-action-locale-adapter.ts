@@ -140,6 +140,10 @@ export interface InstructionActionLocaleAdapter {
   joinConditionLead(lead: string, body: string): string;
   conditionalContinuation(text: string, imperative: boolean, precedingText?: string): string;
   postposedCondition(text: string, precedingText?: string): string;
+  /** Stock heads and verb coordination for a single shared prohibition. */
+  sharedProhibition?: { head: RegExp; list(verbs: string[]): string };
+  dependentNegation?: RegExp;
+  durationRange?(low: string, high: string, source: string): string;
   sequenceSeparator(sharedGuard?: boolean): string;
   coordinatedAdviceSeparator?(moreSiblings?: boolean): string;
   continuationText(text: string, understood: boolean): string;
@@ -448,14 +452,18 @@ function oralDouble(input: InstructionActionRealizationInput): boolean {
 
 function stockObjectHead(input: InstructionActionRealizationInput, heads: Readonly<Record<string, string>>): string | undefined {
   const definition = input.definition;
-  if (!input.selectedObject || !input.theme || !definition) return undefined;
+  if (!definition) return undefined;
+  if (definition.code === "eat-food") {
+    // A food object already supplies the noun in the stock intransitive label.
+    if (!input.substance && !input.theme) return undefined;
+  } else if (!input.selectedObject || !input.theme) return undefined;
   const head = heads[definition.code];
   return head && input.label === (localizedValue(definition.i18n, input.locale) ?? definition.display) ? head : undefined;
 }
 
-const EN_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "Consult" };
+const EN_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "Consult", "eat-food": "Eat" };
 const NON_MEDICATION_WITHHELD: ReadonlySet<string> = new Set(["breakfast-meal", "lunch-meal", "dinner-meal", "food", "meal", "salt"]);
-const TH_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "ปรึกษา" };
+const TH_EXPLICIT_OBJECT_HEADS: Readonly<Record<string, string>> = { consult: "ปรึกษา", "eat-food": "รับประทาน" };
 
 function suppressSite(input: InstructionActionRealizationInput): boolean {
   const arg = input.frame.args.find((candidate) => candidate.role === AdviceArgumentRole.Site);
@@ -1989,7 +1997,8 @@ function renderEnglish(
         const spanned = arg.relation === AdviceRelation.On && arg.span && c.frame.sourceText &&
           /^(?:[0-9.–-]+|[a-z]+)\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)$/iu.test(arg.text) &&
           /\bover\s*$/iu.test(c.frame.sourceText.slice(0, arg.span.start - c.frame.span.start));
-        const relation = spanned ? "over" : localizeAdviceRelation(arg.relation!, c.locale) ?? arg.relation;
+        const relation = spanned ? "over" : substance && materialRelation === "with" &&
+          arg.relation === AdviceRelation.With ? "and" : localizeAdviceRelation(arg.relation!, c.locale) ?? arg.relation;
         if (amount || text) companionsText += ` ${relation} ${amount ?? ""}${amount && text ? " " : ""}${text ?? ""}`;
       }
       return `${c.label}${themeText}${substance || substanceAmount ? ` ${materialRelation} ${amountText}${substance ?? ""}` : ""}${companionsText}${placedOnSite(c, " ")}${time ? ` ${time}` : ""}`;
@@ -2190,6 +2199,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       if (additionalCompanions) for (const arg of additionalCompanions) {
         const { amount, text } = instructionCompanionContent(c, arg);
         const relation = arg.relation === AdviceRelation.Without ? "โดยไม่ใช้"
+          : substance && (materialRelation === "กับ" || materialRelation === "ด้วย") && arg.relation === AdviceRelation.With ? "และ"
           : relationHasSemanticClass(arg.relation, "locative")
             ? localizeAdviceRelation(arg.relation!, c.locale) ?? arg.relation : "กับ";
         if (amount || text) companionsText += thaiText`${relation}${text}${text && amount ? " " : ""}${amount}`;
@@ -2611,6 +2621,16 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     return " " + (/\b(?:if|when|unless)\b/iu.test(precedingText ?? "") ? text
       : text.replace(/^(?:If|When|Unless|While|Once|Until)\b/u, lead => lead.toLowerCase()));
   },
+  durationRange: (low, high, source) => /^between /iu.test(source)
+    ? "between " + low + " and " + high : low + " to " + high,
+  dependentNegation: /^not\s+\w+ing$/iu,
+  sharedProhibition: {
+    head: /^(?:(?:do|must|should) not|cannot) /iu,
+    list(verbs) {
+      const stems = verbs.map(verb => verb === "eat food" ? "eat" : verb);
+      return stems.slice(0, -1).join(", ") + (stems.length > 2 ? ", or " : " or ") + stems[stems.length - 1];
+    },
+  },
   sequenceSeparator(sharedGuard) { return sharedGuard ? ", then " : "; then "; },
   coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? ", " : " and "; },
   continuationText(text, understood) { return understood ? lowerInitial(text) : text; }
@@ -2979,6 +2999,12 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
         // A measured amount closes its phrase ("กลืน 1 เม็ด ถ้า…"); a time runs on ("หลัง 2 ชั่วโมงถ้า…").
         !/\d\s(?!(?:วินาที|นาที|ชั่วโมง|วัน|สัปดาห์|เดือน|ปี)$)[\u0E00-\u0E7F]+$/u.test(precedingText))
       ? text : ` ${text}`;
+  },
+  dependentNegation: /^ไม่(?!ควร|สามารถ)/u,
+  durationRange: (low, high) => low + " ถึง " + high,
+  sharedProhibition: {
+    head: /^(?:ห้าม|ไม่ควร|ไม่สามารถ)/u,
+    list: verbs => verbs.slice(0, -1).join(", ") + "หรือ" + verbs[verbs.length - 1],
   },
   sequenceSeparator() { return " จากนั้น"; },
   coordinatedAdviceSeparator(moreSiblings) { return moreSiblings ? " " : " และ"; },

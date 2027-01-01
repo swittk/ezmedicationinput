@@ -2511,7 +2511,7 @@ describe("FULL625031 selected wording and complete owner coverage", () => {
           expect(members[i].target?.text).toBe(sides[i] + " eye");
           for (const locale of ["en", "th"]) {
             const text = release625031.formatSig(single, "short", { locale, realizationMode: "normalized" });
-            const exception = locale === "en" ? /\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu : /เว้นแต่\s*ปวดตา/u;
+            const exception = locale === "en" ? /\bunless you have eye pain\b/iu : /เว้นแต่\s*ปวดตา/u;
             if (sides[i] === "right") expect(text).toMatch(exception);
             else expect(text).not.toMatch(exception);
           }
@@ -2536,7 +2536,7 @@ describe("FULL625031 selected wording and complete owner coverage", () => {
           : /\b(?:60 minutes|1 hour) after breakfast\b/iu;
         expect(parsed!.items[i].shortText).toMatch(timing);
         expect(parsed!.items[i].shortText.match(/\bbreakfast\b/giu)).toHaveLength(1);
-        const exception = /\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu;
+        const exception = /\bunless you have eye pain\b/iu;
         if (sides[i] === "right") expect(parsed!.items[i].shortText).toMatch(exception);
         else expect(parsed!.items[i].shortText).not.toMatch(exception);
       }
@@ -4125,7 +4125,7 @@ describe("FULL626347 selected provider and sequence ownership", () => {
         }
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(th.startsWith("รับประทานครั้งละ 1 เม็ด เวลา 20:00")).toBe(true);
-        expect(th).toContain("เวลา 08:00 เว้นแต่ เวียนศีรษะ");
+        expect(th).toContain("เวลา 08:00 เว้นแต่เวียนศีรษะ");
         expect(th).toMatch(/ถ้าเวียนหัว[^.;]*งด[^.;]*เวลา\s*08:00(?![\d:])/u);
         expect(course.instruction).toBe(source);
         expect(input).toStrictEqual(before);

@@ -239,6 +239,12 @@ describe("oral procedure amount and elapsed duration across cadence", () => {
         expect(durations[0].quantity).toEqual(row.mixedDuration ? undefined : {
           value: 30, unit: "s", ...(row.comparator ? { comparator: row.comparator } : {})
         });
+        if (row.mixedDuration) {
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+            .toBe("Swish 10 mL for 30 seconds to 1 minute after food twice daily; then spit out.");
+          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+            .toBe("กลั้วปาก 10 มิลลิลิตร นาน 30 วินาที ถึง 1 นาทีหลังอาหาร วันละ 2 ครั้ง จากนั้นบ้วนทิ้ง.");
+        }
         expect(durations[0].text).toBe(row.duration);
         expect(durations[0].span).toEqual({
           start: row.source.indexOf(row.duration), end: row.source.indexOf(row.duration) + row.duration.length
@@ -461,7 +467,10 @@ describe("oral procedure amount and elapsed duration across cadence", () => {
         role: AdviceArgumentRole.Duration, text: duration,
         span: { start: source.indexOf(duration), end: source.indexOf(duration) + duration.length }
       }));
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(duration);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Swish 10 mL for between 30 seconds and 1 minute twice daily.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("กลั้วปาก 10 มิลลิลิตร นาน 30 วินาที ถึง 1 นาที วันละ 2 ครั้ง.");
     }
   });
 

@@ -3462,7 +3462,7 @@ describe("round55: current clinical facts and independent graph meaning", () => 
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         if (variant === "negative state") {
           expect(text.match(locale === "en" ? /nausea/giu : /คลื่นไส้/gu)).toHaveLength(1);
-          expect(text).toContain(locale === "en" ? "only if not nausea" : "เฉพาะเมื่อ ไม่ คลื่นไส้");
+          expect(text).toContain(locale === "en" ? "only if you do not have nausea" : "เฉพาะเมื่อไม่คลื่นไส้");
           expect(text).not.toMatch(locale === "en" ? /only if\s+nausea/iu : /เฉพาะเมื่อ\s*คลื่นไส้/u);
         } else {
           expect(text.match(/140/gu)).toHaveLength(1);

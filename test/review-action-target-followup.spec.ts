@@ -1341,11 +1341,11 @@ describe("FULL625815 clock-only withholding target", () => {
           expect(text).toContain(row.source.includes("in the evening")
             ? "If dizzy, do not take it in the evening at 8 PM"
             : "If dizzy, do not take it at 8 PM");
-          expect(text).toContain("Take 1 tablet orally at 8:00 pm unless dizziness");
+          expect(text).toContain("Take 1 tablet orally at 8:00 pm unless you feel dizzy");
         } else {
           expect(text.startsWith("รับประทานครั้งละ 1 เม็ด เวลา 08:00.")).toBe(true);
           expect(text).toMatch(/ถ้าเวียนศีรษะห้ามรับประทาน[^.;]*20:00/);
-          expect(text).toContain("รับประทานครั้งละ 1 เม็ด เวลา 20:00 เว้นแต่ เวียนศีรษะ");
+          expect(text).toContain("รับประทานครั้งละ 1 เม็ด เวลา 20:00 เว้นแต่เวียนศีรษะ");
         }
       }
       expect(input).toStrictEqual(before);
@@ -2096,7 +2096,7 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
         expect(members[0].predicate).toMatchObject({
           kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" }
         });
-        expect(preview(input, "en")).toMatch(/^Gargle 10 mL for 30 seconds twice daily unless pain\b/iu);
+        expect(preview(input, "en")).toMatch(/^Gargle 10 mL for 30 seconds twice daily unless you have pain\b/iu);
         const th = preview(input, "th");
         expect(th).toMatch(twiceDailyGargle);
         expect(th).toMatch(/เว้นแต่[^.]*ปวด/u);
@@ -2636,7 +2636,7 @@ describe("FULL621511 shared typed medication guard qualifiers", () => {
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       if (aspects[0] === "persists") expect(english).toMatch(/\brash(?: persists)? or itching persists\b/iu);
       else if (aspects[0] === "worsens") expect(english).toMatch(/\brash(?: worsens)? or itching worsens\b/iu);
-      else expect(english).toContain(body);
+      else expect(english).toContain(body === "rash or itching" ? "you have a rash or you feel itchy" : body);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(thai);
       if (aspects[0]) {
         expect(predicate.conditions[0]).toMatchObject({ kind: "state", text: body.split(" or ")[0] });
@@ -4845,11 +4845,11 @@ describe("C40 known timing and complete authored clinical wording", () => {
         expect(th).toContain(text);
       } else if (mode === "distinct") {
         expect(en).toContain("Fever is absent");
-        expect(en).toMatch(/only if not .*painful/u);
+        expect(en).toContain("Current: Use 1 tablet once daily only if you do not have pain; original directions: Fever is absent");
         expect(th).toContain("ไม่");
         expect(th).toContain("ปวด");
         expect(th).toContain("Fever is absent");
-      } else if (mode === "bare") expect(en.toLowerCase()).toMatch(/(?:no pain|not pain|pain is absent)/u);
+      } else if (mode === "bare") expect(en).toContain("only if you do not have pain");
       else expect(en).toContain("Severe pain");
       expect(evaluateMedicationCondition(member.predicate!, { Pain: false })).toBe(mode !== "positive");
       expect(evaluateMedicationCondition(member.predicate!, { Pain: true })).toBe(mode === "positive");

@@ -182,6 +182,8 @@ export interface CourseLanguage {
   readonly allSeparator: string;
   readonly anySeparator: string;
   readonly onlyIf: string;
+  /** Combine a complete guard with its administration in the selected language. */
+  conditionClause?(administration: string, lead: string, body: string): string;
   readonly unless: string;
   /** Words before a guard that only names when it holds ("only on dialysis days"). */
   readonly onlyAtTime?: string;

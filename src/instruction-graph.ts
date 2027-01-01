@@ -1,4 +1,4 @@
-import { DOSE_NUMBER_WORDS } from "./hpsg/lexical-classes";
+import { clinicalDurationAt, DOSE_NUMBER_WORDS } from "./hpsg/lexical-classes";
 import type { FhirCoding } from "./types";
 import { closingEventTime, occurringFinding, translateFindingPredicate, translatedNeed, type SelectedFindingWording } from "./condition-predicate";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
@@ -2465,6 +2465,19 @@ export function translatedArgument(
         : amount;
     }
     return arg.text || arg.normalized || "";
+  }
+  // A range with different units has no single quantity unit. Localize
+  // both bounds without repeating the relation supplied by its action.
+  if (arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For && arg.text && !arg.i18n) {
+    const duration = adviceRelationBody(arg.text, arg.relation) ?? arg.text;
+    const tokens = lexInput(duration);
+    const measured = clinicalDurationAt({ tokens }, 0, true);
+    if (measured?.range && measured.end === tokens.length) {
+      const low = translatedQuantity(measured.range.low, locale);
+      const high = translatedQuantity(measured.range.high, locale);
+      return getInstructionActionLocaleAdapter(locale).durationRange?.(low, high, duration) ?? duration;
+    }
+    if (duration !== arg.text) return duration;
   }
   const looseQuantity = (arg.text ?? arg.normalized ?? "").trim().match(/^([0-9]+(?:\.[0-9]+)?)\s+(.+)$/u);
   if (looseQuantity) {
@@ -6366,6 +6379,8 @@ function realizeInstructionGraphInternal(
       options?.preferSourceText || secondarySource || authoredWithholding ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
+      !(frame.polarity === AdvicePolarity.Negate && !frame.args.length &&
+        localeAdapter.dependentNegation?.test(frame.sourceText.trim())) &&
       // A bare action with its own Thai verb has nothing to replay when the
       // Latin-script source only shares the label's requested locale.
       !(targetLanguage === "th" && !frame.args.length && frame.predicate.i18n?.th &&
@@ -6465,6 +6480,9 @@ function realizeInstructionGraphInternal(
       const previousAction = nodes[nodes.length - 1];
       if (previousAction?.understood && previousAction.actionIndex !== undefined &&
           (frame.polaritySource === "shared" ||
+            previousAction.warning && coordinationConnectorKind(normalizedInstructionSurface(
+              graph.sourceText.slice(previousAction.end, frame.span.start))) ===
+              (frame.polarity === AdvicePolarity.Negate ? "disjunction" : "conjunction") ||
             !previousAction.warning && !isInstructionGraphDisplayWarning(frame) && !statesCaution(frame)) &&
           !graph.relations?.some(relation => relation.fromActionIndex === previousAction.actionIndex &&
             relation.toActionIndex === actionIndex)) {
@@ -6757,32 +6775,43 @@ function composeInstructionNodes(
     let node = nodes[nodeIndex];
     const ownerIndex = node.actionIndex ?? node.conditionTargetActionIndex;
     const owner = ownerIndex === undefined ? undefined : graph.actions[ownerIndex];
-    // Bare verbs sharing one negation form one list. Each signed action
-    // stays on the wire. A qualifier, new directive or relation ends the list.
+    // Shared negation and a single shared duration each surface once. Independent
+    // durations, even of the same length, keep their respective action owners.
+    const duration = owner?.args.length === 1 && owner.args[0].role === AdviceArgumentRole.Duration
+      ? owner.args[0] : undefined;
     if (node.actionIndex !== undefined && owner?.polarity === AdvicePolarity.Negate &&
-        !owner.args.length && !owner.polaritySource && !graph.relations?.length && !graph.opaqueSpans?.length) {
-      const thai = baseLanguageTag(locale) === "th";
-      const head = (thai ? /^ห้าม/u : /^(?:do|must) not /iu).exec(node.text)?.[0];
-      if (head && (thai || baseLanguageTag(locale) === "en")) {
-        const verbs = [node.text.slice(head.length)];
+        (!owner.args.length || duration?.quantity && duration.span) && !owner.polaritySource &&
+        !node.conditionRelation && !node.emittedGuard) {
+      const shared = localeAdapter.sharedProhibition;
+      const head = shared?.head.exec(node.text)?.[0];
+      if (shared && head) {
+        const suffix = duration?.quantity ? realizeDurationArgument({
+          frame: owner, locale, duration: translatedQuantity(duration.quantity, locale)
+        }) : undefined;
+        const verb = (text: string) => text.slice(head.length, suffix ? -suffix.length : undefined).trim();
+        const verbs = [verb(node.text)];
         let last = node, end = nodeIndex;
         while (end + 1 < nodes.length) {
           const next = nodes[end + 1];
           if (next.actionIndex !== last.actionIndex! + 1) break;
           const action = graph.actions[next.actionIndex];
           if (action.polarity !== AdvicePolarity.Negate || action.polaritySource !== "shared" ||
-              action.modality !== owner.modality || action.args.length ||
+              action.modality !== owner.modality || next.conditionRelation || next.emittedGuard ||
+              (duration ? !suffix || !node.text.endsWith(suffix) || !next.text.endsWith(suffix) ||
+                !equalStructuredValues(duration, action.args.find(arg => arg.role === AdviceArgumentRole.Duration)) ||
+                action.args.some(arg => arg.role !== AdviceArgumentRole.Duration && arg.role !== AdviceArgumentRole.Substance)
+                : action.args.length > 0) ||
               !next.text.toLowerCase().startsWith(head.toLowerCase()) ||
-              !/^\s*,?\s*(?:or|nor|หรือ)?\s*$/iu.test(graph.sourceText.slice(last.end, next.start))) break;
-          verbs.push(next.text.slice(head.length));
+              !/^\s*,?\s*$/u.test(graph.sourceText.slice(last.end, next.start)) &&
+              coordinationConnectorKind(normalizedInstructionSurface(graph.sourceText.slice(last.end, next.start).replace(/^\s*,/u, ""))) !== "disjunction") break;
+          verbs.push(verb(next.text));
           last = nodes[++end];
         }
         // Do not turn the first part of a qualified list into a separate choice.
         if (verbs.length > 1 && graph.actions[last.actionIndex! + 1]?.polaritySource !== "shared") {
           nodeIndex = end;
-          const join = thai ? "หรือ" : verbs.length > 2 ? ", or " : " or ";
-          const tail = verbs.pop();
-          node = { ...node, end: last.end, text: head + verbs.join(", ") + join + tail };
+          node = { ...node, end: last.end,
+            text: joinLocalizedTokens(locale, [head + shared.list(verbs), suffix]) };
         }
       }
     }
@@ -6928,7 +6957,9 @@ function composeInstructionNodes(
           const moreSiblings = sameInstructionConditionScope(node.emittedGuard, nodes[nodeIndex + 1]?.conditionRelation);
           output += localeAdapter.coordinatedAdviceSeparator?.(moreSiblings) ?? "; ";
           output += localeAdapter.continuationText(node.text, true);
-        } else if (previous.understood && node.understood && node.warning &&
+        } else if (previous.understood && node.understood &&
+            (node.warning || previous.warning && owner?.polarity !== AdvicePolarity.Negate && ownerIndex !== undefined &&
+              coordinationConnectorKind(normalizedInstructionSurface(graph.sourceText.slice(previous.end, node.start))) === "conjunction") &&
             (!explicitRelation || previous.warning && coordinated)) {
           const text = presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "") : node.text;
@@ -6947,7 +6978,9 @@ function composeInstructionNodes(
             : sentence && node.actionIndex === undefined &&
                 node.rowIndex === undefined
               ? getDefaultAdviceLocaleAdapter(locale).finalize(node.text) : node.text;
-          output += localeAdapter.continuationText(text, sentence ? false : node.understood);
+          const continuation = localeAdapter.continuationText(text, sentence ? false : node.understood);
+          output = sequence
+            ? joinLocalizedTokens(locale, [output, continuation]) : output + continuation;
         }
       }
     }

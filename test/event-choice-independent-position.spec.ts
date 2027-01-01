@@ -2662,7 +2662,7 @@ function q622901Views(parsed: ReturnType<typeof parseSig>) {
 }
 function expectRightEyeException(option: string, locale: "en" | "th") {
   expect(option).toMatch(locale === "en"
-    ? /right eye[^.;\n]*\bunless\s+(?:eye pain|pain in (?:the )?eye)(?=\s*(?:[.;)]|$))/iu
+    ? /right eye[^.;\n]*\bunless you have eye pain(?=\s*(?:[.;)]|$))/iu
     : /ตาขวา[^.;\n]*เว้นแต่\s*ปวดตา(?=\s*(?:[.;)]|$))/u);
 }
 
@@ -3090,7 +3090,7 @@ describe("Guarded action choices and bounded treatment courses", () => {
           expect(en.match(/dizz/gi)).toHaveLength(1);
           const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
           expectThaiChoice(th, reversed);
-        } else expect(en).toMatch(/unless dizziness.*if dizzy, call the clinic/i);
+        } else expect(en).toMatch(/unless you feel dizzy.*if dizzy, call the clinic/i);
         expect(JSON.stringify(input)).toBe(saved);
       }
     }

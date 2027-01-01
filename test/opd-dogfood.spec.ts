@@ -1248,14 +1248,14 @@ describe("round28 live interchange authority and retained clinical identity", ()
     setDosageCondition(raw, { kind: "state", name: "dizziness", expected: true, text: "dizziness" });
     let row = persist(withDosageEditProvenance([raw], text)[0]);
     expect(formatSig(row, "short", { realizationMode: "roundtrip" })).toBe(text);
-    expect(formatSig(row)).toContain("only if dizziness");
+    expect(formatSig(row)).toContain("only if you feel dizzy");
     expect(formatSig(row)).toContain("maximum per administration: 2 tab");
     row = persist(row);
     const leaf = row.modifierExtension!.find(item => item.url === DOSAGE_CONDITION_R5_URL)!.extension![0];
     leaf.extension!.find(item => item.url === "expected")!.valueBoolean = false;
     const warm = formatSig(row);
     expect(warm).toBe(formatSig(persist(row)));
-    expect(warm).toContain("not dizziness");
+    expect(warm).toContain("only if you do not feel dizzy; maximum per administration: 2 tab");
     expect(row.text).toBe(text);
   });
 
@@ -5248,9 +5248,10 @@ describe("round74 ancillary advice and independent authored directions", () => {
       const text = formatSig(input, "long", { locale: "en", realizationMode: "roundtrip" });
       expect(text).toMatch(/2 tablets.*twice daily/iu);
       expect(text).toMatch(/shake well/iu);
-      expect(text).toContain("; original directions: " + header);
+      expect(text.split(" Original directions: ")).toEqual([
+        "Current: Use 2 tablets twice daily. Shake well.", header
+      ]);
       expect(text.split(header)).toHaveLength(2);
-      expect(text.split("; original directions:")[0]).not.toContain("1 tablet");
     }
   });
 });

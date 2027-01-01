@@ -1553,7 +1553,9 @@ export function mealDrinkRule(): HpsgLexicalRule<HpsgClauseContext> {
       const noun = tokensAvailable(context, start + 1, length);
       if (!noun) continue;
       const range = rangeFromTokens(noun)!, source = context.state.input.slice(range.start, range.end);
-      const lead = governor.original + (/^[a-z]/iu.test(source) ? " " : "");
+      // The second conjunct can state its own WITH, including before a quantity.
+      const own = resolveAdviceRelationSurface(normalizeTokenLower(noun[0])) === AdviceRelation.With;
+      const lead = own ? "" : governor.original + (/^[a-z0-9]/iu.test(source) ? " " : "");
       const [advice, ...others] = parseInstructionCandidates(lead + source, range);
       const frame = advice?.frames?.length === 1 ? advice.frames[0] : undefined, drink = frame?.args[0];
       if (others.length || !frame || frame.args.length !== 1 || drink?.role !== AdviceArgumentRole.Substance || !drink.conceptId ||

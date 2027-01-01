@@ -7353,7 +7353,7 @@ describe("selected withholding site temporal and whole-regimen targets", () => {
       expect(withholding).toBeDefined();
       expect(withholding?.predicate.i18n?.th).toBe("งดยา");
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(thai).toContain("เว้นแต่ ชีพจร < 60");
+      expect(thai).toContain("เว้นแต่ชีพจร < 60");
       expect(thai).not.toContain("กลั้น");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("unless pulse < 60");
       expect(course.instruction).toBe(source);

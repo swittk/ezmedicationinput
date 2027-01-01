@@ -2081,8 +2081,14 @@
       },
       "aliases": [
         "stir",
-        "คน"
+        "stir well",
+        "คน",
+        "คนให้เข้ากัน"
       ],
+      "aliasI18n": {
+        "stir well": { "en": "Stir well", "th": "คนให้เข้ากัน" },
+        "คนให้เข้ากัน": { "en": "Stir well", "th": "คนให้เข้ากัน" }
+      },
       "procedural": true
     },
     {

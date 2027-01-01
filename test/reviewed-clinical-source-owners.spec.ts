@@ -152,14 +152,14 @@ describe("complete clinical owners after measured and selected nominals", () => 
             const threshold = target === "1 hour" ? minutes
               : held === 60 ? "อย่างน้อย 45 นาที" : "ไม่เกิน 45 นาที";
             expect(option.replace(/\.$/u, "")).toBe(locale === "en"
-              ? "Take 1 tablet orally " + before + " before breakfast unless dizziness. If dizzy, hold medication dose " +
+              ? "Take 1 tablet orally " + before + " before breakfast unless you feel dizzy. If dizzy, hold medication dose " +
                 target + " before breakfast"
-              : "รับประทานครั้งละ 1 เม็ด ก่อนอาหารเช้า " + minutes + " เว้นแต่ เวียนศีรษะ. ถ้าเวียนศีรษะให้งดยา" +
+              : "รับประทานครั้งละ 1 เม็ด ก่อนอาหารเช้า " + minutes + " เว้นแต่เวียนศีรษะ. ถ้าเวียนศีรษะให้งดยา" +
                 (/^\d/u.test(threshold) ? " " : "") + threshold + "ก่อนอาหารเช้า");
             expect(option).toMatch(locale === "en" ? /\b(?:unless|hold|omit|skip)\b|only if\s+not/iu : /เว้นแต่|งด|ห้าม|เฉพาะเมื่อไม่/u);
             if (locale === "en") {
               const holdIfDizzy = /(?:^|[.;])\s*(?:hold|omit|skip)\b[^.;\n]*\b(?:if|when)\s+(?:you\s+(?:are|feel|have)\s+)?dizz(?:y|iness)\s*(?=[.;]|$)/iu;
-              const takeUnlessDizzy = /(?:^|[.;])\s*(?:take|use)\s+1\s+tablet\b[^.;\n]*\b(?:unless|only if\s+not)\s+dizz(?:y|iness)\s*(?=[.;]|$)/iu;
+              const takeUnlessDizzy = /(?:^|[.;])\s*(?:take|use)\s+1\s+tablet\b[^.;\n]*\bunless you feel dizzy\s*(?=[.;]|$)/iu;
               expect("Hold the dose 1 hour before breakfast if dizzy.").toMatch(holdIfDizzy);
               expect("Hold the dose 1 hour before breakfast if not dizzy.").not.toMatch(holdIfDizzy);
               expect("Do not take 1 tablet unless dizzy.").not.toMatch(takeUnlessDizzy);
@@ -253,8 +253,8 @@ describe("complete clinical owners after measured and selected nominals", () => 
           ? /\bunless\s+(?:you\s+(?:have|experience)\s+)?\(?\s*nausea\s*\)?\s*(?=[,.;]|$)/iu
           : /เว้นแต่\s*(?:มี(?:อาการ)?\s*)?\(?\s*คลื่นไส้\s*\)?\s*(?=[,.;]|$)/u;
         const nauseaAbsentAdmission = locale === "en"
-          ? /\bonly\s+if\s+(?:not\s*\(\s*dizziness\s*\)\s+and\s+)?not\s*\(\s*nausea\s*\)/iu
-          : /เฉพาะเมื่อ\s*(?:ไม่\s*\(\s*เวียนศีรษะ\s*\)\s*และ\s*)?ไม่\s*\(\s*คลื่นไส้\s*\)/u;
+          ? /\bonly if (?:you do not feel dizzy and )?you do not have nausea\b/iu
+          : /เฉพาะเมื่อ(?:ไม่เวียนศีรษะ และ )?ไม่คลื่นไส้/u;
         // Keep the administration verb and check its polarity before separating joined options.
         expect(text).not.toMatch(locale === "en"
           ? /\b(?:not|never|don['’]t|avoid)\s+(?:to\s+)?take\b/iu
@@ -270,7 +270,7 @@ describe("complete clinical owners after measured and selected nominals", () => 
         expect(admissions.filter(part => later.test(part))).toHaveLength(1);
         expect(restricted[0]).toMatch(early);
         expect(restricted[0]).toMatch(locale === "en"
-          ? /\bnot\s*\(\s*dizziness\s*\)|\bunless\s+dizzy\b/iu : /ไม่\s*\(\s*เวียนศีรษะ\s*\)|เว้นแต่\s*เวียนศีรษะ/u);
+          ? /\bonly if you do not feel dizzy and you do not have nausea\b/iu : /เฉพาะเมื่อไม่เวียนศีรษะ และ ไม่คลื่นไส้/u);
         expect(restricted[0]).not.toMatch(locale === "en"
           ? /1 hour|60 minutes|bedtime/iu : /1\s*ชั่วโมง|60\s*นาที|ก่อนนอน/u);
         expect(affirmativeShared || admissions.length === 3 && admissions.every(admission =>
@@ -297,9 +297,9 @@ describe("complete clinical owners after measured and selected nominals", () => 
         expect(evaluateMedicationCondition(member.predicate!, { dizzy: true })).toBe(false);
         expect(evaluateMedicationCondition(member.predicate!, { dizzy: false })).toBe(true);
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-          .toMatch(/30[–-]60 minutes before breakfast unless dizziness/i);
+          .toMatch(/30[–-]60 minutes before breakfast unless you feel dizzy/i);
         expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-          .toMatch(/ก่อนอาหารเช้า 30[–-]60 นาที เว้นแต่ เวียนศีรษะ/u);
+          .toMatch(/ก่อนอาหารเช้า 30[–-]60 นาที เว้นแต่เวียนศีรษะ/u);
       } else {
         expect(member.predicate).toBeUndefined();
         if (bound === "more than 30") {
@@ -3554,10 +3554,11 @@ describe("localized withholding on independently readable courses", () => {
       expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", finding: { code: finding } } });
       const th = formatSig(input, "long", { locale: "th" });
       const en = formatSig(input, "long", { locale: "en" });
-      expect(en).toContain("unless " + english);
+      const guard = english === "fever" ? "you have a fever" : english === "dizziness" ? "you feel dizzy" : english;
+      expect(en).toContain("unless " + guard);
       expect(en).toMatch(new RegExp("^Take 1 tablet orally " +
         (prn ? "after meals as needed for constipation" : frequency === 1 ? "once daily" : "twice daily") +
-        " unless " + english + "(?:[.]|$)", "iu"));
+        " unless " + guard + "(?:[.]|$)", "iu"));
       if (condition === "มีไข้") {
         expect(th).toMatch(/^(?:รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด[^.;]*?เว้นแต่\s*มีไข้|(?:ห้าม|อย่า|ไม่ให้)รับประทาน[^.;]*?(?:ถ้า|เมื่อ)มีไข้)(?:[.]|$)/u);
       } else if (condition === "rash develops") {
@@ -3565,7 +3566,7 @@ describe("localized withholding on independently readable courses", () => {
       } else expect(th).toContain("เว้นแต่");
       expect.soft(th.split(condition === "rash develops" ? "เริ่มมีผื่น" : condition)).toHaveLength(callback ? 3 : 2);
       if (condition === "เวียนศีรษะ") expect(th).toMatch(/^รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด[^.;]*เว้นแต่\s*เวียนศีรษะ/u);
-      expect.soft(en.split(english)).toHaveLength(callback ? 3 : 2);
+      expect.soft(en.split(english === "dizziness" ? "dizzy" : english)).toHaveLength(callback ? 3 : 2);
       if (callback) {
         expect(th).toContain("โทรติดต่อคลินิกถ้ามีไข้");
         expect(en).toContain("Call clinic if fever");
@@ -3628,7 +3629,7 @@ describe("localized withholding on independently supplied advice", () => {
       for (const input of [fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
         const th = formatSig(input, "long", { locale: "th" });
         expect(th).toContain("1 เม็ด วันละครั้ง");
-        expect(th).toContain("เว้นแต่ เวียนศีรษะ");
+        expect(th).toContain("เว้นแต่เวียนศีรษะ");
         expect(th).toMatch(/^รับประทาน(?:ครั้งละ)?\s*1\s*เม็ด[^.;]*เว้นแต่\s*เวียนศีรษะ/u);
       }
     } finally {

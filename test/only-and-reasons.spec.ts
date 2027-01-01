@@ -50,10 +50,10 @@ describe("only", () => {
       "รับประทานครั้งละ 1 เม็ด วันละครั้ง. โทรติดต่อแพทย์เฉพาะเมื่อมีไข้."],
     ["Take 1 tablet daily. Hold only if SBP < 90", "Take 1 tablet orally once daily unless SBP < 90.",
       "รับประทานครั้งละ 1 เม็ด วันละครั้ง เว้นแต่ SBP < 90."],
-    ["Take 1 tablet daily; hold only if dizzy", "Take 1 tablet orally once daily unless dizziness.",
-      "รับประทานครั้งละ 1 เม็ด วันละครั้ง เว้นแต่ เวียนศีรษะ."],
-    ["กิน 1 เม็ด วันละครั้ง พักยาเฉพาะถ้าเวียนศีรษะ", "Take 1 tablet orally once daily unless dizziness.",
-      "รับประทานครั้งละ 1 เม็ด วันละครั้ง เว้นแต่ เวียนศีรษะ."]
+    ["Take 1 tablet daily; hold only if dizzy", "Take 1 tablet orally once daily unless you feel dizzy.",
+      "รับประทานครั้งละ 1 เม็ด วันละครั้ง เว้นแต่เวียนศีรษะ."],
+    ["กิน 1 เม็ด วันละครั้ง พักยาเฉพาะถ้าเวียนศีรษะ", "Take 1 tablet orally once daily unless you feel dizzy.",
+      "รับประทานครั้งละ 1 เม็ด วันละครั้ง เว้นแต่เวียนศีรษะ."]
   ])("belongs to the condition after it: %s", expectLabels);
 });
 

@@ -5491,7 +5491,8 @@ describe("round67 review timing and graph preservation", () => {
       else {
         expect(text.match(locale === "en" ? /5 mL/gu : /5 มิลลิลิตร/gu)).toHaveLength(1);
         if (locale === "th") expect(text).not.toContain("5 mL");
-        if (variant === "named") expect(text).toContain(locale === "en" ? "syrup" : "น้ำเชื่อม");
+        if (variant === "named") expect(text).toBe(locale === "en"
+          ? "Mix the medication with water and 5 mL syrup." : "ผสมยากับน้ำและน้ำเชื่อม 5 มิลลิลิตร.");
       }
     }
   });
@@ -6066,20 +6067,16 @@ describe("round74 independent material and time owners", () => {
   });
 
   it("keeps a later water quantity off the medication head after WITH breakfast", () => {
-    const source = "Take with breakfast and with 200 mL water", actions = parseInstructionActions(source);
-    expect(actions).toHaveLength(1);
-    expect(actions[0].args.some(arg => arg.role === AdviceArgumentRole.Amount)).toBe(false);
-    expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Substance,
-      relation: AdviceRelation.With, normalized: "water", quantity: { value: 200, unit: "mL" } }));
-    for (const input of views(actions[0])) for (const locale of ["en", "th"]) {
-      const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-      expect(text).toContain(locale === "en" ? "with 200 mL water" : "น้ำ 200 มิลลิลิตร");
-      expect(text).toContain(locale === "en" ? "breakfast" : "อาหารเช้า");
+    const parsed = parsePublicSig("Take with breakfast and with 200 mL water");
+    expect(parsed.fhir[0].doseAndRate).toBeUndefined();
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Take the medication orally with breakfast and 200 mL water.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("รับประทานพร้อมอาหารเช้าและน้ำ 200 มิลลิลิตร.");
     }
-    expect(parsePublicSig(source).meta.canonical.clauses[0].dose).toBeUndefined();
-    const positive = parseInstructionActions("Take with breakfast 1 tablet")[0];
-    expect(positive.args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount,
-      quantity: { value: 1, unit: "tab" } }));
+    const positive = parsePublicSig("Take with breakfast 1 tablet");
+    expect(positive.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
   });
 });
 
@@ -6444,7 +6441,7 @@ describe("required graph conditions beside independent Boolean guards", () => {
     ["disjunction", { kind: "any", conditions: [sbp, pulse] }, "If SBP > 160, take 1 tablet orally only if SBP > 160 or pulse > 100."],
     ["negated disjunction", { kind: "not", condition: { kind: "any", conditions: [
       { kind: "not", condition: sbp }, { kind: "not", condition: pulse }
-    ] } }, "Take 1 tablet orally unless not (SBP > 160) or not (pulse > 100)."],
+    ] } }, "Take 1 tablet orally only if SBP > 160 and pulse > 100."],
   ] as const)("retains the separately required condition with a %s", (_name, condition, expected) => {
     const source = "Take 1 tablet if SBP > 160";
     const marker = buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en",
@@ -12062,8 +12059,9 @@ describe("negative activity complement ownership", () => {
       expect(rows.flatMap(row => row.additionalInstruction?.flatMap(item => item.coding?.map(c => c.code) ?? []) ?? []))
         .not.toContain("418991002");
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(en).toMatch(new RegExp(fixture.phrase ?? "do not " + fixture.lemma, "iu"));
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ห้าม");
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain(fixture.phrase ? "Do not eat food." : "Do not chew.");
+      expect(th).toContain(fixture.phrase ? "ห้ามรับประทานอาหาร." : "ห้ามเคี้ยว.");
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(saved);
@@ -12462,17 +12460,17 @@ describe("complete coordinated directive temporal and modal scope", () => {
       expect(administration?.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect.soft(en.match(/for 30 minutes/gu)).toHaveLength(fixture.count);
-      expect.soft(th.match(/เป็นเวลา\s*30 นาที/gu)).toHaveLength(fixture.count);
-      expect.soft(th).not.toContain("for 30 minutes");
-      const enPrefix = fixture.modality === AdviceModality.Should ? /Should not/gu
-        : fixture.modality === AdviceModality.Must ? /Must not/gu
-          : fixture.modality === AdviceModality.Can ? /Cannot/gu : /Do not/gu;
-      const thPrefix = fixture.modality === AdviceModality.Should ? /ไม่ควร/gu
-        : fixture.modality === AdviceModality.Must ? /ห้าม/gu
-          : fixture.modality === AdviceModality.Can ? /ไม่สามารถ/gu : /ห้าม/gu;
-      expect.soft(en.match(enPrefix)).toHaveLength(fixture.count);
-      expect.soft(th.match(thPrefix)).toHaveLength(fixture.count);
+      const should = fixture.modality === AdviceModality.Should;
+      const water = fixture.locale === "th" || fixture.source.startsWith("รับประทาน");
+      const enHead = should ? "Should not" : fixture.modality === AdviceModality.Must ? "Must not" : "Do not";
+      const thHead = should ? "ไม่ควร" : "ห้าม";
+      const enList = fixture.count === 3 ? "eat, drink, or lie down" : water ? "eat or drink water" : "eat or drink";
+      const thList = fixture.count === 3 ? "รับประทานอาหาร, ดื่มหรือนอนราบ" :
+        water ? "รับประทานอาหารหรือดื่มน้ำ" : "รับประทานอาหารหรือดื่ม";
+      expect(en).toBe("Take 1 tablet orally once daily. " + (fixture.modality === AdviceModality.Can
+        ? "Cannot eat food for 30 minutes. Cannot drink for 30 minutes." : enHead + " " + enList + " for 30 minutes."));
+      expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง. " + (fixture.modality === AdviceModality.Can
+        ? "ไม่สามารถรับประทานอาหารเป็นเวลา 30 นาที. ไม่สามารถดื่มเป็นเวลา 30 นาที." : thHead + thList + "เป็นเวลา 30 นาที."));
       expect(course.instruction).toBe(fixture.source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -14316,8 +14314,14 @@ describe("selected Without prefixes and opaque complements", () => {
         frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } };
       expect(nextDueDoses(input, { ...options, limit: 2 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
       expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" })).toMatchObject({ totalUnits: 2, unit: "tab" });
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toMatch(/do not drink/iu);
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("ห้ามดื่ม");
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain(source.includes("or not chewing") ? "Do not crush or chew. Drink water."
+        : "Do not crush. Do not chew. Drink water" + (source.includes("น้ำตาม") ? " afterwards." : "."));
+      expect(th).toContain(source.includes("or not chewing") ? "ห้ามบดหรือเคี้ยว. ดื่มน้ำ."
+        : "ห้ามบด. ห้ามเคี้ยว. ดื่มน้ำ" + (source.includes("น้ำตาม") ? "ตาม." : "."));
+      expect(en).not.toMatch(/do not drink/iu);
+      expect(th).not.toContain("ห้ามดื่ม");
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -15327,11 +15331,11 @@ describe("selected whole-dose warnings and clinician objects", () => {
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(thai).toContain(source.includes("capsule") ? "ห้ามกลืนยาแคปซูลทั้งแคปซูล" : "ทั้งเม็ด");
       if (polarity === "affirm" && followUp === "call") {
-        expect(english).toMatch(/(?:, and|;) call your pharmacist/u);
+        expect(english).toContain(". Call your pharmacist.");
         expect(english).not.toMatch(/then call|do not call/iu);
       }
       if (followUp === "consult") {
-        expect(english).toContain("consult your doctor");
+        expect(english).toContain(". Consult your doctor.");
         expect(english).not.toContain("doctor your doctor");
       }
     }
@@ -16414,7 +16418,7 @@ describe("selected bound medication target primary condition label wording", () 
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
         const primaryEn = en, primaryTh = th;
         expect.soft(primaryEn).toContain("unless " + fixture.en.join(" or "));
-        expect.soft(primaryTh).toContain("เว้นแต่ " + fixture.th.join(" หรือ "));
+        expect.soft(primaryTh).toContain("เว้นแต่" + fixture.th.join(" หรือ "));
         expect.soft(primaryEn).not.toMatch(/[\u0E00-\u0E7F]/u);
         expect.soft(primaryTh).not.toMatch(/rash|swelling|persists/iu);
         if (style === "long") {
@@ -16821,11 +16825,11 @@ describe("independent structured condition display agreement", () => {
       expect.soft(evaluateMedicationCondition(member.predicate!, { dizziness: false })).toBe(true);
       for (const style of ["short", "long"] as const) {
         const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
-        expect.soft(en).toMatch(/unless dizziness[.,;]/iu);
+        expect.soft(en).toMatch(/unless you feel dizzy[.,;]/iu);
         if (style === "long") expect.soft(en).toContain("Hold if dizziness persists");
-        expect.soft(en).not.toMatch(/unless dizziness persists/iu);
+        expect.soft(en).not.toMatch(/unless (?:dizziness persists|you still feel dizzy)/iu);
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
-        expect.soft(th).not.toContain("เว้นแต่ ยังเวียนศีรษะ");
+        expect.soft(th).not.toContain("เว้นแต่ยังเวียนศีรษะ");
         if (style === "long") expect.soft(th).toContain("ยังเวียนศีรษะ");
       }
       expect.soft(JSON.stringify(input)).toBe(before);

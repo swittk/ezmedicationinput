@@ -1922,13 +1922,29 @@ describe("source-less Boolean condition display preserves nested scope", () => {
     return [row, course, strict] as const;
   };
 
+  it.each([
+    ["not eating", "you are eating", "รับประทานอาหาร"],
+    ["skin is infected", "skin is not infected", "ผิวหนังไม่ติดเชื้อ"],
+    ["unable to eat", "you can eat", "รับประทานอาหารได้"],
+    ["dizziness", "you do not feel dizzy", "ไม่เวียนศีรษะ"]
+  ])("renders the absence of %s without changing eligibility", (name, en, th) => {
+    const condition: MedicationCondition = { kind: "state", name, text: name, expected: false };
+    for (const input of variants(condition)) {
+      const guard = importCanonicalCourse(input).stages[0].administrations[0].predicate!;
+      expect(evaluateMedicationCondition(guard, { [name]: false })).toBe(true);
+      expect(evaluateMedicationCondition(guard, { [name]: true })).toBe(false);
+      expect(formatSig(input, "long", { locale: "en" })).toBe("Use 1 tablet at 8:00 am only if " + en + ".");
+      expect(formatSig(input, "long", { locale: "th" })).toBe("ใช้ครั้งละ 1 เม็ด เวลา 08:00 เฉพาะเมื่อ" + th + ".");
+    }
+  });
+
   it("keeps a nested NOT inside an OR in native and strict FHIR", () => {
     const condition: MedicationCondition = { kind: "any", conditions: [
       { kind: "not", condition: state("fever") }, state("nausea")
     ] };
     for (const input of variants(condition)) {
-      expect(formatSig(input, "long", { locale: "en" })).toContain("only if not (fever) or nausea");
-      expect(formatSig(input, "long", { locale: "th" })).toContain("ไม่ (มีไข้) หรือ คลื่นไส้");
+      expect(formatSig(input, "long", { locale: "en" })).toContain("only if you do not have a fever or you have nausea");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("ไม่มีไข้ หรือ คลื่นไส้");
     }
   });
 
@@ -1939,9 +1955,9 @@ describe("source-less Boolean condition display preserves nested scope", () => {
     ] };
     for (const input of variants(condition)) {
       expect(formatSig(input, "long", { locale: "en" }))
-        .toContain("only if (fever or nausea) and not (fasting)");
+        .toContain("only if (you have a fever or you have nausea) and not fasting");
       expect(formatSig(input, "long", { locale: "th" }))
-        .toContain("(มีไข้ หรือ คลื่นไส้) และ ไม่ (อดอาหาร)");
+        .toContain("(มีไข้ หรือ คลื่นไส้) และ ไม่ได้อดอาหาร");
     }
   });
 
@@ -4905,7 +4921,7 @@ describe("round57 retained range and standalone carrier previews", () => {
       const expected = !capped ? "Call clinic for dose" : locale === "en"
         ? "Current: Across this course: maximum per administration: approximately 5 mg; original directions: Call clinic for dose"
         : "ปัจจุบัน: ตลอดแผนการใช้ยานี้: สูงสุดต่อครั้ง: ประมาณ 5 มิลลิกรัม; ข้อความเดิม: Call clinic for dose";
-      expect(result.shortText).toBe(expected.replace("approximately ", "~").replace("มิลลิกรัม", "มก."));
+      expect(result.shortText).toBe(expected.replace("approximately ", "~").replace("มิลลิกรัม;", "มก."));
       expect(result.longText).toBe(expected);
       expect(result.meta.canonical.administration).toBeUndefined();
       expect(result.meta.canonical.course?.stages).toEqual([]);
@@ -6316,7 +6332,7 @@ describe("current FHIR condition and annotation meaning", () => {
       expect(importCanonicalCourse(input).stages[0].administrations[0].predicate)
         .toMatchObject({ kind: "state", name: "nausea", expected });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toContain(expected ? "only if nausea" : "only if not nausea");
+        .toContain(expected ? "only if you have nausea" : "only if you do not have nausea");
       expect(courseToR6(importCanonicalCourse(input)).step![0].component[0].condition).toEqual([condition]);
     }
     expect(source).toEqual(before);
@@ -9613,8 +9629,8 @@ describe("registered condition wording in R6 projection", () => {
     ] }
   ] });
   it.each([
-    { predicate: nested(["ไข้", "คัน", "ผื่น"]), text: "เฉพาะเมื่อ ไม่ (ไข้) หรือ (คัน และ ไม่ ผื่น)." },
-    { predicate: nested(["fever", "itching", "rash"]), text: "only if not (fever) or (itching and not rash)." },
+    { predicate: nested(["ไข้", "คัน", "ผื่น"]), text: "เฉพาะเมื่อไม่มีไข้ หรือ (คัน และ ไม่มีผื่น)." },
+    { predicate: nested(["fever", "itching", "rash"]), text: "only if you do not have a fever or (you feel itchy and you do not have a rash)." },
     { predicate: { kind: "not", condition: { kind: "measurement", name: "sbp", operation: "gt", value: 160, text: "ความดัน SBP > 160" } } as MedicationCondition,
       text: "เว้นแต่ SBP > 160." }
   ])("keeps the complete source-free authored predicate in $text", ({ predicate: condition, text }) => {

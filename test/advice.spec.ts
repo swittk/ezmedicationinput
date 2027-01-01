@@ -888,9 +888,9 @@ describe("reviewed current amount coverage after object reconciliation", () => {
       const en = "Swallow amoxicillin 1 tablet whole.", th = "กลืน amoxicillin 1 เม็ดทั้งเม็ด.";
       const retainsIndependentHeader = input !== native && !Array.isArray(input);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe(retainsIndependentHeader ? "Current: " + en + "; original directions: " + source : en);
+        .toBe(retainsIndependentHeader ? "Current: " + en + " Original directions: " + source : en);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe(retainsIndependentHeader ? "ปัจจุบัน: " + th + "; ข้อความเดิม: " + source : th);
+        .toBe(retainsIndependentHeader ? "ปัจจุบัน: " + th + " ข้อความเดิม: " + source : th);
       expect(course.stages[0].administrations[0].syntax?.instructionGraph?.sourceText).toBe(source);
       expect(course.stages[0].administrations[0].syntax?.instructionGraph?.actions[0].args).toMatchObject(frame.args);
       expect(output.fhirNext.renderedInstruction).toBe(source);

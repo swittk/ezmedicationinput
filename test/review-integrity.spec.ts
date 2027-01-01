@@ -2881,7 +2881,7 @@ describe("independent clinical conditions and coded quantity meaning", () => {
     expect(predicate).toMatchObject({ kind: "state", name: "Nausea", expected: false });
     expect(evaluateMedicationCondition(predicate, { Nausea: false })).toBe(true);
     expect(evaluateMedicationCondition(predicate, { Nausea: true })).toBe(false);
-    expect(formatSig(input)).toContain("only if not nausea");
+    expect(formatSig(input)).toContain("only if you do not have nausea");
     expect(projectCanonicalCourse(course).fhirNext.step[0].component[0].condition)
       .toEqual(input.step[0].component[0].condition);
   });
@@ -3855,7 +3855,7 @@ describe("scoped warning ownership with a registered course provider", () => {
       expect(text.split(warning)).toHaveLength(2);
       expect(text).not.toContain(warning + " 1 tablet");
       expect(text).not.toContain("Do not take the 1 tablet morning dose");
-      expect(text).toContain("1 tablet orally at 8:00 am unless dizziness");
+      expect(text).toContain("1 tablet orally at 8:00 am unless you feel dizzy");
       const evening = text.match(/1 tablet orally at 8:00 pm[^;.]*[;.]?/u)?.[0];
       expect(evening).toBeDefined();
       expect(evening).not.toMatch(/\b(?:unless|only if)\b/u);
@@ -3886,7 +3886,7 @@ describe("scoped warning ownership with a registered course provider", () => {
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(text).toContain("If " + label);
       expect(text.match(/4 clinic administrations/gu)).toHaveLength(1);
-      expect(text).toContain("1 tablet orally at 8:00 am unless dizziness");
+      expect(text).toContain("1 tablet orally at 8:00 am unless you feel dizzy");
       const evening = text.match(/1 tablet orally at 8:00 pm[^;.]*[;.]?/u)?.[0];
       expect(evening).toBeDefined();
       expect(evening).not.toMatch(/\b(?:unless|only if)\b/u);
@@ -7275,7 +7275,7 @@ describe("review runtime preview ownership", () => {
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(text.split("do not take the 1-tablet morning dose")).toHaveLength(authoredCount + 1);
-      expect(text).toContain("1 tablet orally at 8:00 am unless dizziness");
+      expect(text).toContain("1 tablet orally at 8:00 am unless you feel dizzy");
     }
   });
   it("keeps full warning defaults for standalone members and custom callbacks", () => {

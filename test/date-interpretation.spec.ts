@@ -2342,7 +2342,7 @@ it("keeps an independently supplied OR condition beside its authored administrat
   const current = toDosageDetails([persist(row)]);
   for (const input of [[row], importCanonicalCourse([persist(row)]), persist(current), persist(toFhirR5Dosages(current))]) {
     expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-      .toBe("Swallow 1 tablet whole only if SBP > 160 or dizziness.");
+      .toBe("Swallow 1 tablet whole only if SBP > 160 or you feel dizzy.");
     expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
       .toBe("กลืน 1 เม็ดทั้งเม็ด เฉพาะเมื่อ SBP > 160 หรือ เวียนศีรษะ.");
     const clause = importCanonicalCourse(input).stages[0].administrations[0];

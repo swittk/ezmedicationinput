@@ -64,9 +64,9 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT, EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS
 } from "./maps";
-import { translateFindingPredicate, composedReasonWording, composedStateWording, stateWordingIsRetained, translatedConditionTime } from "./condition-predicate";
+import { describesPatientState, translateFindingPredicate, composedReasonWording, composedStateWording, stateWordingIsRetained, translatedConditionTime } from "./condition-predicate";
 import { getPrnReasonTextFallbackI18n, selectedPrnReasonTranslation, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
-import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
+import { findSymptomDefinitionByCoding, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
@@ -125,7 +125,8 @@ import {
   isMeasurementName, measurementUnitIdentity, medicationConditionAtomLexeme, medicationConditionLexicalFeatures
 } from "./medication-condition";
 
-function medicationConditionBody(condition: MedicationCondition, words: CourseLanguage, locale: string): string {
+function medicationConditionBody(condition: MedicationCondition, words: CourseLanguage, locale: string,
+  original?: { text?: string }): string {
   switch (condition.kind) {
     case "measurement": {
       // Live typed predicate values own the generated instruction. Preserve
@@ -155,35 +156,51 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       const finding = condition.finding;
       const wording = condition.wording;
       const retainedFinding = stateWordingIsRetained(wording);
-      const definition = (!wording || retainedFinding) && finding && words.conditionFindingName &&
+      // A literal finding can supply grammar without inventing a coding.
+      // A separate authored qualifier or a custom coding keeps its own wording.
+      const literal = !finding && !wording && (!condition.text ||
+        condition.text.trim().toLowerCase() === condition.name.trim().toLowerCase())
+        ? readDefaultSymptomDefinition(condition.name) : undefined;
+      const definition = literal || (!wording || retainedFinding) && finding && words.conditionFindingName &&
         (resolveMedicationConditionFinding(condition.name, finding) ??
-          // This nominal supplements the retained whole qualifier; it never replaces it.
           (retainedFinding ? findSymptomDefinitionByCoding(finding.system, finding.code) : undefined));
       const findingName = definition
         ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text)
         : undefined;
-      let name = wording ? realizeCodedCondition(wording, locale, words) ?? condition.name : findingName ?? condition.name;
-      // A nominal translation cannot replace a retained, unmodeled qualifier.
-      // Keep the complete source once when it already contains that nominal.
-      if (retainedFinding && findingName && !name.toLowerCase().includes(findingName.toLowerCase()))
-        name = words.withAuthoredDirections(findingName, name);
+      const state = (body: string) => condition.expected ? body :
+        words.negateConditionFinding?.(body, words) ?? joinLocalizedTokens(locale, [words.notPrefix.trim(), body]);
+      // Authored onset, severity and timing have priority over a bare finding.
+      const qualifier = !wording && !literal && definition &&
+        retainedStateQualifier(condition.name, condition.text, finding, definition, condition.expected);
       const composed = composedStateWording(condition, locale);
-      if (composed) return condition.expected ? composed : words.notPrefix + composed;
-      const qualifier = !wording && definition && retainedStateQualifier(condition.name, condition.text, finding, definition, condition.expected);
+      if (composed && (!findingName || wording || qualifier))
+        return state(composed);
+      const name = wording ? realizeCodedCondition(wording, locale, words) ?? condition.name : findingName ?? condition.name;
       if (qualifier && qualifier.coversAbsence) return qualifier.text;
-      if (qualifier) name = qualifier.text.toLowerCase().includes(name.toLowerCase())
-        ? qualifier.text : words.withAuthoredDirections(name, qualifier.text);
-      if (condition.expected) return name;
-      if (!qualifier && !wording && findingName !== undefined) {
-        const negative = words.negateConditionFinding?.(findingName, words);
-        if (negative !== undefined) return negative;
+      const authored = qualifier ? qualifier.text : retainedFinding ? name : undefined;
+      if (authored && findingName) {
+        const text = authored.toLowerCase();
+        if (text.includes(findingName.toLowerCase()) || definition && definition.text && text.includes(definition.text.toLowerCase()))
+          return state(authored);
+        // A separate original note is outside the scope of the current negation.
+        if (!original) return words.withAuthoredDirections(state(findingName), authored);
+        original.text = authored;
+        return state(findingName);
       }
-      return words.notPrefix + name;
+      return state(name);
     }
     case "text":
       return translatedConditionTime(condition.text, locale) ?? translateFindingPredicate(condition.text, "en", locale) ?? condition.text;
-    case "not":
-      return words.notPrefix + "(" + medicationConditionBody(condition.condition, words, locale) + ")";
+    case "not": {
+      const inner = condition.condition;
+      if (inner.kind === "state" && !inner.wording &&
+          (inner.finding || readDefaultSymptomDefinition(inner.name) || describesPatientState(inner.name))) {
+        if (!inner.expected) return medicationConditionBody({ ...inner, expected: true }, words, locale);
+        const positive = medicationConditionBody(inner, words, locale);
+        return words.negateConditionFinding?.(positive, words) ?? words.notPrefix + "(" + positive + ")";
+      }
+      return words.notPrefix + "(" + medicationConditionBody(inner, words, locale) + ")";
+    }
     case "all":
     case "any": {
       let result = "";
@@ -201,14 +218,27 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
 }
 /** Compose the existing typed guard with its selected administration text. */
 export function appendClinicalConditionText(text: string, condition: MedicationCondition, words: CourseLanguage, locale = "en"): string {
+  // When every alternative is already negated, express the equivalent
+  // positive requirements without changing the predicate or observation keys.
+  if (condition.kind === "not") {
+    const inner = condition.condition;
+    if (inner.kind === "not") condition = inner.condition;
+    else if ((inner.kind === "all" || inner.kind === "any") && inner.conditions.length &&
+        inner.conditions.every(term => term.kind === "not"))
+      condition = { kind: inner.kind === "any" ? "all" : "any",
+        conditions: inner.conditions.map(term => term.kind === "not" ? term.condition : term) };
+  }
   const negated = condition.kind === "not";
-  const guard = negated ? condition.condition : condition;
+  const guard = condition.kind === "not" ? condition.condition : condition;
   const trimmed = text.trim().replace(/[.!?]+$/u, "");
   const day = guard.kind === "text" ? translatedConditionTime(guard.text, locale) : undefined;
   const dayLead = negated ? words.exceptAtTime : words.onlyAtTime;
   if (day && dayLead) return (trimmed ? trimmed + " " : "") + joinLocalizedTokens(locale, [dayLead, day]) + ".";
-  const body = medicationConditionBody(guard, words, locale);
-  return (trimmed ? trimmed + " " : "") + (negated ? words.unless : words.onlyIf) + " " + body + ".";
+  const original: { text?: string } = {};
+  const body = medicationConditionBody(guard, words, locale, original);
+  const lead = negated ? words.unless : words.onlyIf;
+  const clause = words.conditionClause?.(trimmed, lead, body) ?? [trimmed, lead, body].filter(Boolean).join(" ");
+  return (original.text ? words.withAuthoredDirections(clause, original.text) : clause) + ".";
 }
 
 export interface SigFormatContext {
@@ -2139,8 +2169,8 @@ function translateSpatialSiteThai(
     return undefined;
   }
   return realization.strategy === "suffix"
-    ? `${target}${realization.surface}`
-    : `${realization.surface}${target}`;
+    ? joinLocalizedTokens(locale, [target, realization.surface])
+    : joinLocalizedTokens(locale, [realization.surface, target]);
 }
 
 function appendBodySiteQualifierThai(
@@ -2197,7 +2227,7 @@ function translateSiteThai(
     return qualified(spatial);
   }
   const composed = (value: string): string => qualified(
-    spatial && !value.includes(spatial) ? value + spatial : value);
+    spatial && !value.includes(spatial) ? joinLocalizedTokens(locale, [value, spatial]) : value);
   if (nominalLabel) return composed(nominalLabel);
   const nominal = resolvedPhrase?.nominalModifiers?.length ? resolvedPhrase.resolutionCanonical : normalized;
   const exactTranslation = THAI_SITE_DEFINITION_TRANSLATIONS[nominal] ?? THAI_SITE_TRANSLATIONS[nominal];
@@ -2460,7 +2490,10 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
       sameBodySiteSpatialRelation(reason.spatialRelation, sharedSite.spatialRelation, resolveBodySiteSpatialTargetText)) return text;
   const spatial = translateSpatialSiteThai(undefined, locale, reason.spatialRelation);
   if (spatial) {
-    return text.includes(spatial) ? text : text + spatial;
+    if (text.includes(spatial)) return text;
+    const base = spatial.replace(/(?:ซ้าย|ขวา)$/u, "");
+    if (base !== spatial && text.endsWith(base)) return text.slice(0, -base.length) + spatial;
+    return joinLocalizedTokens(locale, [text, spatial]);
   }
   if (findingSite) {
     const siteCoding = { system: SNOMED_SYSTEM, code: findingSite.siteCode };
@@ -2472,7 +2505,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
     const continuedAtFindingSite = sharedSite?.coding?.code === findingSite.siteCode &&
       (sharedSite.coding.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM;
     if (target && !includesTarget(text) && !continuedAtFindingSite)
-      return text + "ที่" + target;
+      return joinLocalizedTokens(locale, [text, text.endsWith("ที่") ? "บริเวณ" : "ที่", target]);
   }
   return text;
 }
@@ -2489,7 +2522,7 @@ function joinPrnReasonsThai(reasons: readonly CanonicalPrnReasonExpr[], locale: 
         ? thaiText`${reason.triggerPhase === "onset" ? "เมื่อเริ่ม" : ordinaryLead}${text}` : text;
     })
     .filter((reason): reason is string => Boolean(reason));
-  return phrases.length ? phrases.join("หรือ") : undefined;
+  return phrases.length ? phrases.reduce((left, right) => joinLocalizedTokens(locale, [left, "หรือ", right])) : undefined;
 }
 
 function formatAsNeededThai(
@@ -2834,7 +2867,10 @@ function formatLongThai(
   const occurrenceCapPart = describeOccurrenceCapThai(schedule);
 
   const timingParts = {
-    frequency: timing.frequency, event: materials ? [timing.event, ...materials.values()].filter(Boolean).join(" ") : timing.event,
+    frequency: timing.frequency,
+    event: materials && timing.event?.startsWith("พร้อม") && [...materials.values()].every(text => text.startsWith("พร้อม"))
+      ? [timing.event, ...Array.from(materials.values(), text => text.slice("พร้อม".length))].join("และ")
+      : materials ? [timing.event, ...materials.values()].filter(Boolean).join(" ") : timing.event,
     eventWindow: eventWindowPart,
     clockWindow: describeClockWindow(schedule, THAI_CLAUSE_TIMING),
     activities: schedule.activityTiming?.length ? formatActivityTimingThai(activityTimingForDisplay(clause, conditionLocale), conditionLocale) : [],
@@ -2987,7 +3023,7 @@ function formatLongThai(
     ? undefined
     : formatPatientInstructionSentence(graphInstruction, false);
   const graphInstructionText = rawGraphInstructionText && graphContinuesWithThen
-    ? `${sequenceSurface}${rawGraphInstructionText}`
+    ? thaiText`${sequenceSurface}${rawGraphInstructionText}`
     : rawGraphInstructionText;
   const fallbackPatientInstruction = formatPatientInstructionSentence(instructionPreview.patient);
   const trailingInstructionText = [graphInstructionText, fallbackPatientInstruction]
@@ -3032,11 +3068,11 @@ function formatLongThai(
     administrationText = attachInstructionGraphPrimaryConditions(administrationText, primaryConditions, "th", Boolean(guard));
   if (preFlowsIntoAdministration && preGraphInstruction) {
     const separator = instructionPreview.preAdministrationSeparator ?? ` ${sequenceSurface}`;
-    administrationText = `${preGraphInstruction}${separator}${administrationText}`;
+    administrationText = thaiText`${preGraphInstruction}${separator}${administrationText}`;
   }
   if (postFlowsFromAdministration && postGraphInstruction) {
     const separator = instructionPreview.postAdministrationSeparator ?? ` ${sequenceSurface}`;
-    administrationText = `${administrationText.replace(/[.!?]+$/u, "")}${separator}${postGraphInstruction}`;
+    administrationText = thaiText`${administrationText.replace(/[.!?]+$/u, "")}${separator}${postGraphInstruction}`;
   }
   const baseSentence = (deferredDirections?.current && !trailingInstructionText &&
     !(postFlowsFromAdministration && postGraphInstruction)) || /[.!?]$/u.test(administrationText)

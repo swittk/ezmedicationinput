@@ -54,7 +54,7 @@ describe("scoped menstrual events", () => {
       expect(course.stages[0].administrations).toHaveLength(1);
       expect(course.stages[0].administrations[0].amounts).toMatchObject([{ quantity: { value: 2, unit: "tab" } }]);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(en).toMatch(/Take 2 tablets orally three times daily only if heavy menstrual bleeding/i);
+      expect(en).toMatch(/Take 2 tablets orally three times daily only if you have heavy menstrual bleeding/i);
       expect(en).not.toMatch(/Take 2 tablets[.;]|[ก-๙]/iu);
       expect(en).toMatch(/stop when menstruation ends/i);
       expect(en).toContain("no more than 5 days per menstrual cycle");

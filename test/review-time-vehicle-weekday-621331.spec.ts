@@ -4430,7 +4430,7 @@ it("keeps a pump warning outside a guarded loading rate with an unspecified volu
       expect(text.slice(text.indexOf(label), end)).toContain(locale === "en" ? "unspecified mL" : "ไม่ระบุค่า mL");
       expect(end).toBeGreaterThan(0);
       expect(text.indexOf(advice)).toBeGreaterThan(end);
-      expect(text.slice(text.indexOf(label), end)).toContain(locale === "en" ? "only if fever" : "เฉพาะเมื่อ มีไข้");
+      expect(text.slice(text.indexOf(label), end)).toContain(locale === "en" ? "only if you have a fever" : "เฉพาะเมื่อมีไข้");
       expect(text.slice(end + 1)).toMatch(/(?:^|[.;]\s*)Call the nurse if the pump stops(?=[.;]|$)/u);
     }
   }

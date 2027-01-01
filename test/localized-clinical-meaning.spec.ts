@@ -613,7 +613,7 @@ describe("reviewf0fd complete clinical wording", () => {
         if (expectedReason === "severe pain") expect(text).not.toContain("severe pain at ");
         if (relationText) {
           const thai = normalized(input, "th", style);
-          expect(thai).toContain("severe painที่เข่าซ้าย");
+          expect(thai).toContain("severe pain ที่เข่าซ้าย");
           expect(thai).toContain(relationText === "below" ? "ใต้เข่าซ้าย" : "เหนือเข่าซ้าย");
         }
       }
@@ -1083,7 +1083,7 @@ describe("Thai finding-site and spatial composition", () => {
     ["ปวดด้านหลังหูซ้าย", "ปวดด้านหลังหูซ้าย"],
     ["ปวดด้านหลังหูซ้ายมาก", "ปวดด้านหลังหูซ้ายมาก"],
     ["ปวดด้านหน้าหูขวา", "ปวดด้านหน้าหูขวาด้านหลังหูซ้าย"],
-    ["sharp pain while walking", "sharp pain while walkingด้านหลังหูซ้าย"]
+    ["sharp pain while walking", "sharp pain while walking ด้านหลังหูซ้าย"]
   ])("retains the complete PRN relation once beside %s", (label, expected) => {
     const reason = { text: label, coding: [{ system: SNOMED, code: "22253000", display: "Pain" }],
       extension: [buildBodySiteSpatialRelationExtension({ relationText: "behind", targetText: "left ear" })!] };
@@ -1167,7 +1167,7 @@ describe("broader selected sites with independent spatial relations", () => {
     ["affected area", "top", "head", "to the affected area at the top of the head", "บริเวณที่มีอาการด้านบนของศีรษะ"],
     ["left ear", "behind", "left ear", "behind the left ear", "ด้านหลังหูซ้าย"],
     ["behind left ear", "behind", "left ear", "behind the left ear", "ด้านหลังหูซ้าย"],
-    ["clinician-marked area", "behind", "left ear", "to the clinician-marked area behind the left ear", "clinician-marked areaด้านหลังหูซ้าย"]
+    ["clinician-marked area", "behind", "left ear", "to the clinician-marked area behind the left ear", "clinician-marked area ด้านหลังหูซ้าย"]
   ])("retains %s beside its %s %s relation", (siteText, relationText, targetText, en, th) => {
     const site = { concept: { text: siteText, extension: [
       buildBodySiteSpatialRelationExtension({ relationText, targetText })!
@@ -3084,7 +3084,7 @@ describe("spatial target dose scope and selected namespace", () => {
       for (const style of ["short", "long"] as const) {
         const en = normalized(input, "en", style), th = normalized(input, "th", style);
         expect(en).toContain("around " + fixture.en);
-        expect(th).toContain("รอบ" + fixture.th);
+        expect(th).toContain(fixture.th === "clinician-marked area" ? "รอบ clinician-marked area" : "รอบ" + fixture.th);
         expect(en.includes("per administration target")).toBe(fixture.scope);
         expect(th.includes("แต่ละจุด")).toBe(fixture.scope);
         expect(en.includes("across " + fixture.count + " sites")).toBe(fixture.showCount);
@@ -3165,8 +3165,9 @@ describe("PRN wording retains independently selected spatial specificity", () =>
             expect(en.split("near")).toHaveLength(2);
             expect(th.split("ใกล้")).toHaveLength(2);
           } else {
-            expect(en).toContain(fixture.text);
-            expect(en).toContain("near the left eye");
+            expect(en).toContain(fixture.text.replace("near eye", "near the left eye"));
+            expect(en.split("near")).toHaveLength(2);
+            expect(th.split("ใกล้")).toHaveLength(2);
             if (fixture.text.startsWith("severe")) expect(th).toContain("severe");
           }
         }
