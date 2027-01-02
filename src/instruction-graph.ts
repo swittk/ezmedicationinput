@@ -3393,7 +3393,12 @@ export function realizeRichPrimaryWithCanonicalDose(
   const dose = clause.dose;
   if (pairedDose !== undefined) {
     // The localized total or per-site wording replaces the action’s unqualified amount.
-    const args = frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount);
+    // "ครีมรวมครั้งละ" already opens the same total; only the product stays in the object.
+    const opening = /^\D+/.exec(pairedDose)?.[0].trim();
+    const args = frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount)
+      .map(arg => opening && arg.role === AdviceArgumentRole.Object && arg.text.trim().endsWith(opening)
+        ? { ...arg, normalized: undefined, text: arg.text.trim().slice(0, -opening.length).trim() } : arg)
+      .filter(arg => arg.role !== AdviceArgumentRole.Object || arg.text);
     if (pairedDose) args.unshift({ role: AdviceArgumentRole.Amount, text: pairedDose, i18n: { [locale]: pairedDose } });
     return realizeAction({ ...frame, sourceText: "", args }, locale, clause.instructionGraph?.sourceLocale, false,
       coverage, clause, true, trailingPreparations, stopPhrases);
