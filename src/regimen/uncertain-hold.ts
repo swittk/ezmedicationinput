@@ -110,7 +110,7 @@ function conditionPredicate(value: CanonicalInstructionCondition, timing?: Advic
     return conditions.every(Boolean) && conditions.length
       ? { kind: value.operator, conditions: conditions as MedicationCondition[] } : undefined;
   }
-  const text = value.text?.trim();
+  const text = value.text?.trim() || value.measurement?.text.trim();
   if (timing && text) {
     const stated = `${text} ${statedConditionTiming(timing)}`;
     return { kind: "state", name: stated, text: stated, expected: true };
