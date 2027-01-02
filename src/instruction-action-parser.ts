@@ -2916,7 +2916,20 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // Temporal relation daughters belong to the same action. When an opaque
   // day/calendar qualifier is not executable, keep it as an editable Time
   // argument rather than rendering an unconditional withholding directive.
-  let localTime = eventFirstTime ? { ...eventFirstTime,
+  // As with Stop, an adjacent bare measure can qualify a withheld medicine's event.
+  const holdEvent = c.definition.argumentParserConfig?.medicationConditionEffect === "withhold" &&
+    duration?.quantity && !duration.relation && duration.span && !c.conditionalTail &&
+    (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
+    partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === relIndex &&
+    relIndex + 1 < c.relationTargetEnd &&
+    !timeArgumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, true, options, true)
+      ? argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Activity, options)
+      : undefined;
+  if (holdEvent && duration) {
+    duration.relation = c.relation;
+    holdEvent.span = rangeFor(parts, relIndex + 1, c.relationTargetEnd, offset);
+  }
+  let localTime = holdEvent ?? (eventFirstTime ? { ...eventFirstTime,
     text: sourceFor(parts, relIndex, c.relationTargetEnd, input),
     quantity: duration?.quantity, span: rangeFor(parts, relIndex, c.relationTargetEnd, offset) }
     : relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
@@ -2931,7 +2944,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
             relationHasGrammarFeature(c.relation, "activityFallback")
           ? knownTemporalActivity(parts, relIndex + 1, c.relationTargetEnd, input, options)
           : undefined
-      : undefined;
+      : undefined);
   if (localTime?.role === AdviceArgumentRole.Time &&
       weekdayNominalAt({ tokens: parts, options, limit: c.relationTargetEnd }, relIndex + 1)?.end === c.relationTargetEnd) {
     localTime.span = rangeFor(parts, relIndex + 1, c.relationTargetEnd, offset);

@@ -1204,7 +1204,14 @@ function guardPredicateConstituent(
   const result = clauses?.[0] ?? (nodes.length === 1 ? nodes[0] : atom(start, end));
   const guard = result?.synsem.cont.guard;
   if (!result || !guard?.expression) return result;
-  const expression = shareGuardClosingAspect(guard.expression, context.lexicon);
+  let expression = shareGuardClosingAspect(guard.expression, context.lexicon);
+  // "No A or B" excludes both bare findings. Independently qualified clauses keep their own polarity.
+  if (expression.kind === "coordination" && expression.operator === "any" &&
+      expression.parts[0]?.kind === "negation" && /^(?:no\s+|ไม่มี)/iu.test(surface)) {
+    const parts = [expression.parts[0].operand, ...expression.parts.slice(1)];
+    if (parts.every(part => part.kind === "predicate" && part.instruction?.bareNominal))
+      expression = { kind: "coordination", operator: "all", parts: parts.map(operand => ({ kind: "negation", operand })) };
+  }
   return expression === guard.expression ? result : { ...result,
     synsem: { ...result.synsem, cont: { ...result.synsem.cont, guard: { ...guard, expression } } } };
 }
