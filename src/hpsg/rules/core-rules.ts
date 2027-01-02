@@ -1361,7 +1361,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const prefix = tokensAvailable(context, start, 2);
       const amount = context.tokens[start + 2];
       // A divided regimen total is owned by the period-quantity construction.
-      if (prefix && amount?.kind === LexKind.Number && !context.clinicalCache.quantityTokenIndices?.has(amount.index) &&
+      if (prefix && (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) && !context.clinicalCache.quantityTokenIndices?.has(amount.index) &&
           !context.tokens.slice(start + 3, context.limit).some(t => t.lower === "divided"))
         return doseLexicalRule().match(context, start + 2).filter(sign => sign.synsem.head.dose?.unit).map(sign => {
           const dose = sign.synsem.head.dose;
