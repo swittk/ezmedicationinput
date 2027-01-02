@@ -93,7 +93,7 @@ import type {
 import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
-import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../hpsg/lexical-classes";
+import { DOSE_TARGET_DAYPART_CLOCK_RANGES, positionQualifiesClock } from "../hpsg/lexical-classes";
 import { getDoseQuantityUnit } from "../maps";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
@@ -1828,6 +1828,19 @@ function resolveFrequencyCadence(
           if (selected) selected.push(origin);
           else origins.set(clock, [origin]);
         }
+    }
+    // Frequency rounds choose the times. Retain named dayparts only when each
+    // has its own unambiguous round, even if the dose count ends mid-day.
+    const anchors = repeat.anchors;
+    if (anchors?.length && anchors.length === liveDailyFrequency && anchors.length === result.clocks.length) {
+      const rounds = anchors.map(code => result.clocks.filter(clock => positionQualifiesClock(code, clock)));
+      if (rounds.every(matches => matches.length === 1) &&
+          new Set(rounds.map(matches => matches[0])).size === anchors.length) {
+        anchors.forEach((code, index) => {
+          const clock = rounds[index][0];
+          origins.set(clock, [...origins.get(clock) ?? [], timingAnchorOrigin(code)]);
+        });
+      }
     }
     result.origins = origins;
   }

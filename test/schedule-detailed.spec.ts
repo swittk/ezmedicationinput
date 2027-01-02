@@ -26,6 +26,19 @@ function due(input: Parameters<typeof nextDueDoses>[0], options: NextDueDoseOpti
 }
 
 describe("detailed scheduled opportunities", () => {
+  it("identifies the last morning of a three-dose course on the clinic's daily rounds", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [member(1, {
+      frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, count: 3,
+      anchors: [EventTiming.Evening, EventTiming.Morning],
+    })] }] };
+    for (const input of views(course)) {
+      const result = due(input, { ...utc, from: at("2026-01-06", "00:00") });
+      expect(result.map(dose => [dose.time, dose.origins])).toEqual([
+        [at("2026-01-06", "08:00"), [{ kind: "anchor", code: EventTiming.Morning }]],
+      ]);
+    }
+  });
+
   it("retains the mobile and day-table dose across a saved titration, pause, and restart", () => {
     const row = (sequence: number, value: number, when: EventTiming[], start: string, end?: string): FhirDosage => ({
       sequence, doseAndRate: [{ doseQuantity: tablet(value) }],
