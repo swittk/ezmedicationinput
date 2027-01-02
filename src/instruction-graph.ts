@@ -1,4 +1,4 @@
-import { clinicalDurationAt, DOSE_NUMBER_WORDS, SUPPLEMENTAL_DOSE_DETERMINERS } from "./hpsg/lexical-classes";
+import { clinicalDurationAt, DOSE_NUMBER_WORDS, mapIntervalUnit, SUPPLEMENTAL_DOSE_DETERMINERS } from "./hpsg/lexical-classes";
 import type { FhirCoding } from "./types";
 import { closingEventTime, occurringFinding, translateFindingPredicate, translatedNeed, type SelectedFindingWording } from "./condition-predicate";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
@@ -4450,10 +4450,10 @@ export function statedConditionTiming(timing: AdviceArgument): string {
   const activity = hasDirectedActivityDuration(timing) ? realizeConditionTiming(timing, "en") : undefined;
   if (activity) return activity;
   const { quantity } = timing, amount = quantity && hasKnownAmount(quantity) ? translatedQuantity(quantity, "en") : "";
-  // A Time's own text can already state its relation and its offset.
-  const stated = timing.relation && new RegExp("\\b" + timing.relation + "\\b", "iu").test(timing.text);
-  return [stated ? /\d/u.test(timing.text.split(new RegExp("\\b" + timing.relation + "\\b", "iu"))[0]) ? "" : amount : amount,
-    stated ? "" : timing.relation, timing.text].filter(Boolean).join(" ");
+  // A Time's own text can already state its relation and its offset, in digits or in words.
+  const [lead, anchor] = timing.relation ? timing.text.split(new RegExp("\\b" + timing.relation + "\\b(.*)", "isu")) : [timing.text];
+  const offset = anchor !== undefined && lead.split(/\s+/u).some(word => /\d/u.test(word) || word && mapIntervalUnit(word.toLowerCase()));
+  return [offset ? "" : amount, anchor === undefined ? timing.relation : "", timing.text].filter(Boolean).join(" ");
 }
 
 /** A whole predicate label cannot cover an independently qualified edge. */
