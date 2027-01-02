@@ -768,6 +768,7 @@
     "twelfth": 0.08333333333333333,
     "twelfths": 0.08333333333333333
   },
+  "totalDosePrefixes": { "en": ["total", "of"], "th": ["รวม", "ครั้งละ"] },
   "doseDivisionHeads": ["divided", "divide"],
   "doseDivisionConnectors": ["in", "into"],
   "doseDivisionModifiers": ["equal", "equally"],

@@ -2037,7 +2037,7 @@ function buildParseResult(
   // "No fever or rash" stays as written: its negation may govern both findings.
   const guard = adjunct?.condition;
   const openNegation = (guard?.kind === "any" || guard?.kind === "all") && (guard.conditions[0]?.kind === "not" || guard.conditions[0]?.kind === "state" && !guard.conditions[0].finding &&
-      (OPENING_NEGATION.test(guard.conditions[0].name) || /^there\s+(?:is|are)\s+(?:no|not)\s/iu.test(guard.conditions[0].name))) &&
+      OPENING_NEGATION.test(guard.conditions[0].name)) &&
     guard.conditions.slice(1).every(value => value.kind === "state" && value.expected);
   const wordsAnotherLanguage = Boolean(options?.locale) && !openNegation && !hasUnrealizedTypedConditionSource && !hasUnrealizedLexicalTail &&
     baseLanguageTag(options!.locale!) !== medicationSourceLocale(clause.rawText, options!.locale);

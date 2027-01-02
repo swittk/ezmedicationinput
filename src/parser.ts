@@ -318,17 +318,7 @@ function cleanupClause(state: ParserState): void {
   }
 }
 
-const BARE_WITHHOLD_ALTERNATIVE = /^(?:otherwise|else)\s*[:,]?\s*(?:hold|skip|do not take)$/iu;
-
 function promoteGraphDirectivesToAdditionalInstructions(clause: CanonicalSigClause): void {
-  // "Otherwise hold" states one fixed meaning; a Thai label must not show it
-  // in English or read "hold" as holding something physically.
-  clause.additionalInstructions?.forEach((instruction, index, all) => {
-    if (!instruction.i18n && !instruction.coding?.code && BARE_WITHHOLD_ALTERNATIVE.test(instruction.text?.trim() ?? ""))
-      all[index] = { ...instruction, i18n: { th: "มิฉะนั้น งดยา" },
-        evidence: instruction.evidence ?? [{ rule: "parser.withholding-alternative", lexicalCategory: "instruction",
-          spans: [] }] };
-  });
   const graph = clause.instructionGraph;
   if (!graph) return;
   const primary = graph.primaryAdministrationSpan;

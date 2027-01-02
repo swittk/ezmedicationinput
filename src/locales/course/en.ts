@@ -77,11 +77,10 @@ export const ENGLISH_COURSE: CourseLanguage = {
     if (name === "still awake") return "you are no longer awake";
     if (name === "symptoms") return "you have no symptoms";
     if (name === "skin irritation occurs") return "skin irritation does not occur";
-    if (name.startsWith("you have lost ")) return name.replace("have lost", "have not lost");
-    if (name === "the solution is too thick" || name === "skin is broken" || name === "skin is infected")
-      return name.replace(" is ", " is not ");
+    const perfect = /^(you have|the patient has|patient has) (lost|been|had) (.+)$/iu.exec(name);
+    if (perfect) return perfect[1] + " not " + perfect[2] + " " + perfect[3];
     if (name === "awake") return "the patient is not awake";
-    const copula = /^(you|the patient|patient) (are|is) (.+)$/iu.exec(name);
+    const copula = /^(.+?) (are|is) (.+)$/iu.exec(name);
     if (copula) return copula[1] + " " + copula[2] + " not " + copula[3];
     const finite = /^(you|the patient|patient) (have|has|feel|feels|get|gets) (.+)$/iu.exec(name);
     if (!finite) return undefined;

@@ -45,7 +45,7 @@ import {
   instructionDirectivePrefixCoversSource,
   hasRelativeActivityRealization,
   realizeTimeArgument,
-  stockConditionalActionWording, stockProhibitionWording, collectiveDoseWarning, explicitlyNegatedInstruction,
+  stockConditionalActionWording, stockProhibitionWording, collectiveDoseWarning, negatedInstructionHead,
   hasSelectedActionWording, matchesNativeNegatedWording,
   conditionWordingCoversTime, extendsInstructionWording,
   qualifiedPointSource, qualifiedPointWording, selectedConditionTimeWording,
@@ -2166,12 +2166,10 @@ export function unstatedRouteDisplay(clause: CanonicalSigClause): string | undef
 
 /** The route wording to print. "Swish and spit" restates steps the label already gives. */
 export function statedRouteText(clause: CanonicalSigClause): string | undefined {
-  const text = clause.route?.text, second = /^swish and (spit|swallow), oromucosal$/iu.exec(text ?? "")?.[1].toLowerCase();
-  // Both steps must be stated: "Swish for 30 seconds" alone does not say to spit.
-  // Swallowing a separate tablet is not swallowing the rinse.
-  return second && ["swish", second].every(lemma => clause.instructionGraph?.actions.some(action =>
-    action.predicate.lemma === lemma && !action.args.some(arg =>
-      arg.conceptId === "medication-tablet" || arg.conceptId === "medication-capsule"))) ? undefined : text;
+  const text = clause.route?.text;
+  if (!text) return text;
+  const technique = instructionGraphAdministrationTechnique(clause);
+  return technique?.route?.text?.toLowerCase() === text.toLowerCase() ? undefined : text;
 }
 
 /** Select complete administration techniques from the already-composed clause
@@ -2604,18 +2602,19 @@ function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
 
 /** A prohibition that states its own negation keeps its sentence when the frame misses part of its time. */
 export function prefersAuthoredProhibition(frame: AdviceFrame): boolean {
-  return frame.polarity === AdvicePolarity.Negate && !timeQualifiersRead(frame) && explicitlyNegatedInstruction(frame.sourceText);
+  return frame.polarity === AdvicePolarity.Negate && !timeQualifiersRead(frame) && !!negatedInstructionHead(frame.sourceText);
 }
 
 /** "Shake well" is an alias of Shake that says more than the plain verb. */
 function authoredAliasLabel(
   frame: AdviceFrame, locale: string, definition: ActionDefinition | undefined
 ): string | undefined {
-  if (!definition || frame.polarity === AdvicePolarity.Negate) return undefined;
+  if (!definition) return undefined;
   const stock = stockAliasLabels(definition);
   const labels = stock?.aliasI18n;
   if (!labels) return undefined;
-  const source = frame.sourceText.trim().toLowerCase();
+  const source = (frame.polarity === AdvicePolarity.Negate
+    ? negatedInstructionHead(frame.sourceText) ?? frame.sourceText : frame.sourceText).trim().toLowerCase();
   // The longest authored alias is the head. Thai writes its complement without a space.
   let head = "";
   for (const alias of definition.aliases ?? [])
@@ -3186,7 +3185,7 @@ function realizeAction(
       const visible = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(site)];
       const collective = frame.sourceText && collectiveDoseWarning(frame.sourceText);
       if (collective && frame.polaritySource !== "shared" &&
-          explicitlyNegatedInstruction(frame.sourceText))
+          negatedInstructionHead(frame.sourceText))
         collectiveWarning = trimSemanticText(frame.sourceText);
       if (!collective && clause?.dose?.allocation !== "total" &&
           paired?.administrationTargetCount === 2 && paired.coding?.code === target.coding.code &&
@@ -3445,14 +3444,10 @@ export function realizeRichPrimaryWithCanonicalDose(
   const dose = clause.dose;
   if (pairedDose !== undefined) {
     // The localized total or per-site wording replaces the action’s unqualified amount.
-    // "ครีมรวมครั้งละ" already opens the same total; only the product stays in the object.
-    const opening = /^\D+/.exec(pairedDose)?.[0].trim();
     const measured = frame.args.find(arg => arg.role === AdviceArgumentRole.Amount);
     const args = frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount)
       .map(arg => measured && argumentContainsAmountOccurrence(arg, measured)
         ? argumentWithoutSourceAmount(arg, measured) ?? arg : arg)
-      .map(arg => opening && arg.role === AdviceArgumentRole.Object && arg.text.trim().endsWith(opening)
-        ? { ...arg, normalized: undefined, text: arg.text.trim().slice(0, -opening.length).trim() } : arg)
       .filter(arg => arg.role !== AdviceArgumentRole.Object || arg.text);
     if (pairedDose) args.unshift({ role: AdviceArgumentRole.Amount, text: pairedDose, i18n: { [locale]: pairedDose } });
     return realizeAction({ ...frame, sourceText: "", args }, locale, clause.instructionGraph?.sourceLocale, false,

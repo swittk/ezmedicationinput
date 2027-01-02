@@ -18,6 +18,8 @@ export interface LocaleRealizationProfile {
   negatedModalityPrefixes?: Partial<Record<AdviceModality, string>>;
 }
 
+export const withholdingAlternative = source.withholdingAlternative;
+
 const DEFAULT_PROFILE: LocaleRealizationProfile = {
   tokenSeparator: source.default?.tokenSeparator ?? " ",
   quantitySeparator: source.default?.quantitySeparator ?? " ",

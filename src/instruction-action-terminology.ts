@@ -104,7 +104,16 @@ export interface MedicationInstructionActionCodeSystem {
 type ActionSource = MedicationInstructionActionDefinition & {
   aliasI18n?: Record<string, Record<string, string>>;
   implicitObjectAliases?: string[];
+  directObjects?: Record<string, Record<string, string>>;
 };
+
+// A verb can select a meaning different from the anatomical one, e.g. chewing gum.
+const DIRECT_OBJECTS = new Map((source.actions as ActionSource[]).filter(row => row.directObjects)
+  .map(row => [row.code, row.directObjects!] as const));
+export function directObjectWording(action: string, noun: string) {
+  const entries = DIRECT_OBJECTS.get(action);
+  return entries && Object.prototype.hasOwnProperty.call(entries, noun) ? entries[noun] : undefined;
+}
 
 const ALIAS_LABELS = new Map((source.actions as ActionSource[]).filter(row => row.aliasI18n).map(row => [row.code, row] as const));
 

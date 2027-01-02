@@ -131,7 +131,7 @@ import {
   getMedicationInstructionConcept
 } from "./instruction-concept-terminology";
 import {
-  isMedicationInstructionActivityOnlyAlias,
+  directObjectWording, isMedicationInstructionActivityOnlyAlias,
   isMedicationWithholdingHeadCandidate,
   medicationInstructionActionTypedWithholdingTarget,
   refineMedicationInstructionWithholdingSense,
@@ -2896,8 +2896,9 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       ? argumentFromParts(parts, argumentStart, durationIndex, input, AdviceArgumentRole.Object, options) : undefined;
     if (object?.role === AdviceArgumentRole.Object)
       object = selectDeterminedAdviceObject(c, object, argumentStart, durationIndex);
+    const anchor = timeArgumentFromParts(parts, relIndex + 1, segmentEnd, input, true, options, true, c.relation);
     return { ownsFrameRelation: true, tailRelationIndex: -1, args: parsedArgs(object, {
-      role: AdviceArgumentRole.Time, relation: c.relation, quantity: duration.quantity,
+      ...anchor, role: AdviceArgumentRole.Time, relation: c.relation, quantity: duration.quantity,
       text: sourceFor(parts, durationIndex, segmentEnd, input), span: rangeFor(parts, durationIndex, segmentEnd, offset)
     }) };
   }
@@ -4214,8 +4215,11 @@ function buildActionFrame(
     separableParticleIndex: actionMatch.separableParticleIndex
   });
   const args = parsed.args;
-  // Bind the already parsed measure to its adjacent event, including any comparator.
-  if (duration?.quantity && duration.span && !duration.relation && args.indexOf(duration) < 0 &&
+  // The administration schedule owns the offset of a dose. A warning or
+  // separate procedure owns its own measured event, including any comparator.
+  if (duration?.quantity && duration.span && !duration.relation &&
+      (polarity === AdvicePolarity.Negate || !definitionCanRepresentPrimaryAdministration(definition)) &&
+      args.indexOf(duration) < 0 &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
       partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === relIndex) {
     const index = args.findIndex(arg => arg.role === AdviceArgumentRole.Time && arg.relation === relation &&
@@ -4560,9 +4564,11 @@ function buildActionFrame(
     const object = args[0];
     args[0] = { ...object, text: "or " + object.text };
   }
-  if (definition.code === "chew" && args[0]?.conceptId === "gum" && !frameRelation &&
-      !args[0].relation && key(parts[argumentStart]) === "gum")
-    args[0] = { role: AdviceArgumentRole.Object, text: args[0].text, i18n: { en: "gum", th: "หมากฝรั่ง" } };
+  if (!frameRelation && args[0]?.conceptId && !args[0].relation && !args[0].quantity &&
+      definition === getMedicationInstructionAction(definition.code)) {
+    const wording = directObjectWording(definition.code, args[0].text.toLowerCase());
+    if (wording) args[0] = { role: AdviceArgumentRole.Object, text: args[0].text, span: args[0].span, i18n: { ...wording } };
+  }
   // Optional procedural actions retain their lexical warning force. A
   // licensed affirmative administration takes the action's own force instead.
   const prefixForce = prefixed?.force === AdviceForce.Warning &&
@@ -4593,10 +4599,11 @@ function buildActionFrame(
     sourceText: input.slice(span.start - offset, span.end - offset),
     sequenceIndex
   };
-  // "Otherwise hold", with nothing held, is the alternative to taking the dose.
+  const before = definition.code === "hold" && !args.length ? input.slice(0, span.start - offset).trim() : "";
+  const alternative = before && medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input))
+    .boundaries.alternative.exec(" " + before);
   if (medicationInstructionActionTypedWithholdingTarget(definition, args) === true ||
-      definition.code === "hold" && !args.length &&
-        /\b(?:otherwise|else)\s*[,;:]?\s*$/iu.test(input.slice(0, span.start - offset)))
+      alternative && alternative.index + alternative[0].length === before.length + 1)
     refineMedicationInstructionWithholdingSense(frame, definition);
   if (prefixed?.preposedTheme) {
     const bounds = prefixed.preposedTheme;

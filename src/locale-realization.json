@@ -1,4 +1,5 @@
 {
+  "withholdingAlternative": { "th": "มิฉะนั้น งดยา" },
   "default": {
     "tokenSeparator": " ",
     "quantitySeparator": " ",
@@ -73,6 +74,7 @@
     { "en": ["fasting days", "fasting day"], "th": ["วันที่อดอาหาร", "วันอดอาหาร"] }
   ],
   "nominalLabels": [
+    { "en": ["as one rate", "as a single rate"], "th": ["เป็นอัตราเดียว"] },
     { "en": ["powder", "the powder"], "th": ["ผงยา"] },
     { "en": ["Store in the refrigerator", "Store in refrigerator"], "th": ["เก็บในตู้เย็น"] },
     { "en": ["your eyes"], "th": ["ตา"] },

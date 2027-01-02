@@ -1118,12 +1118,13 @@ export function retainedTimeArgumentWording(
       suppliedTimeAnchor(source, selected.normalized, sourceLocale) !== undefined) return undefined;
   const event = eventTimingExpressionAt(context.tokens, 0);
   if (event?.timing === selected.normalized && event.length === context.limit) return undefined;
-  if (duration && suppliedTimeDurationMatches(duration, selected.quantity) &&
-      resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) === relation) {
+  if (duration && resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) === relation) {
     const target = eventTimingExpressionAt(context.tokens, duration.end + 1);
+    const unchanged = suppliedTimeDurationMatches(duration, selected.quantity);
+    // A complete event has no extra qualifier. Keep its own words only while the measure agrees.
     if (target?.timing === selected.normalized && duration.end + 1 + target.length === context.limit)
-      return undefined;
-    if (CLOCK_ARGUMENT.test(selected.normalized) && duration.end + 1 < context.limit &&
+      return unchanged && baseLanguageTag(locale) === baseLanguageTag(sourceLocale) ? source : undefined;
+    if (unchanged && CLOCK_ARGUMENT.test(selected.normalized) && duration.end + 1 < context.limit &&
         suppliedTimeAnchor(source.slice(context.tokens[duration.end + 1].sourceStart),
           selected.normalized, sourceLocale) !== undefined) return undefined;
   }
@@ -1501,12 +1502,15 @@ export function stockConditionalActionWording(locale: string): boolean {
   return true;
 }
 
-export function explicitlyNegatedInstruction(source: string): boolean {
+/** Match the declared directive once, even for a multiword action alias. */
+export function negatedInstructionHead(source: string): string | undefined {
   const tokens = suppliedLexicalTokens(source, inferMedicationLocale(source) ?? "en", true);
   const start = tokens.length && ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[0])) ? 1 : 0;
-  return start < tokens.length && directivesStartingWith(normalizeTokenLower(tokens[start])).some(prefix =>
+  if (start >= tokens.length) return;
+  const marker = directivesStartingWith(normalizeTokenLower(tokens[start])).find(prefix =>
     prefix.polarity === AdvicePolarity.Negate && start + prefix.parts.length < tokens.length &&
     prefix.parts.every((part, index) => normalizeTokenLower(tokens[start + index]) === part));
+  if (marker) return source.slice(tokens[start + marker.parts.length].sourceStart);
 }
 
 /** A collective maximum is independent of the site's number of targets. */
@@ -2216,8 +2220,6 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "mix-substance": {
       const { theme, themeAmount, substance, substanceArg, amountArg, additionalCompanions, vehicleRelation,
         coextensiveAmount, primaryAmount, substanceAmount } = mixArgumentContent(c);
-      if (!substance && !themeAmount && !primaryAmount && !c.time && c.frame.args.length === 1 &&
-          /^as (?:one|a single) rate$/iu.test(theme ?? "")) return "รวมเป็นอัตราเดียว";
       const themeText = theme ? (coextensiveAmount ??
         `${theme}${themeAmount ? ` ${themeAmount}` : ""}${primaryAmount ? ` ${primaryAmount}` : ""}`) : primaryAmount ?? coextensiveAmount ?? themeAmount ?? "";
       const amountSeparator = substanceArg?.quantity ? " " : amountArg?.conceptId ? "" : " ";
@@ -2729,6 +2731,7 @@ export function applyBodySiteNominalModifiersThai(
 /** Stock anatomical inflection belongs to selected Site translations.
  * Keep it separate from the registered adapter's public capabilities. */
 type SiteTranslationWording = Pick<InstructionActionLocaleAdapter, "bodySiteLaterality" | "bodySiteNominalModifiers">;
+const thaiTotalDosePrefix = lexicalClasses.totalDosePrefixes.th.join("");
 const THAI_SITE_TRANSLATION_WORDING: SiteTranslationWording = {
   bodySiteNominalModifiers: applyBodySiteNominalModifiersThai,
   bodySiteLaterality(text, laterality) {
@@ -2809,6 +2812,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   governedTimeLabel(source, concept) {
     const head = concept.i18n?.th;
     return !!head && source !== head && source === thaiTimeHead(head);
+  },
+  removeAmountLinker: text => {
+    const value = text.trim();
+    return value.endsWith(thaiTotalDosePrefix) ? value.slice(0, -thaiTotalDosePrefix.length) : value;
   },
   directTime: thaiDirectTime,
   withAuthoredDirections: THAI_COURSE.withAuthoredDirections,

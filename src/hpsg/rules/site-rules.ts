@@ -19,7 +19,7 @@ import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierH
 import { codingSystemWithSnomedDefault } from "../../snomed";
 import { combineSigns } from "../unification";
 import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition, registeredTargetCount, doseUnitUsesTargetScope } from "../../body-site-target";
-import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
+import { directObjectWording, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
 import {
@@ -1185,9 +1185,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       return [];
     }
     const firstLower = normalizeTokenLower(first);
-    // A direct object of chewing denotes chewing gum. A locative
-    // such as "on the gum" retains the anatomical meaning.
-    if (firstLower === "gum" && context.tokens[start - 1]?.lower === "chew") return [];
+    const previous = context.tokens[start - 1];
+    if (previous && directObjectWording(previous.lower, firstLower)) return [];
     if (context.inheritedSite && ellipticalSideAt(context, start) === 'side') {
       const definition = inheritedLateralSite(context, first);
       if (definition) {

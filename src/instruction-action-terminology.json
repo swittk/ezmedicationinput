@@ -228,6 +228,7 @@
     },
     {
       "code": "mix",
+      "aliasI18n": { "combine": { "en": "Combine", "th": "รวม" } },
       "semanticClass": "prepare",
       "display": "Mix",
       "i18n": {
@@ -910,6 +911,7 @@
     },
     {
       "code": "chew",
+      "directObjects": { "gum": { "en": "gum", "th": "หมากฝรั่ง" } },
       "semanticClass": "manipulate",
       "acceptsAmount": true,
       "definesDose": true,

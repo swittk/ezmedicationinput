@@ -750,6 +750,18 @@ function fixedTimeQuantity(
   }, undefined, durationRangeSchedule(duration));
 }
 
+/** Only a recognized division of the same instruction owns a period total. */
+export function hasDoseDivision(context: HpsgClauseContext, start: number): boolean {
+  for (let i = start; i < context.limit; i++) {
+    const token = context.tokens[i];
+    if (token.original === ";" || token.original === ".") break;
+    if (!DOSE_DIVISION_CONNECTORS.has(token.lower) && !DOSE_DIVISION_HEADS.has(token.lower)) continue;
+    const cached = context.clinicalCache.quantityLookahead?.get(i);
+    if (cached ? cached.some(sign => sign.synsem.head.dose?.divisionCount) : dividedDoseCountSign(context, i)) return true;
+  }
+  return false;
+}
+
 /** A division complement supplies cardinality, never an administered dose. */
 function dividedDoseCountSign(context: HpsgClauseContext, start: number) {
   const first = normalizeTokenLower(context.tokens[start]);

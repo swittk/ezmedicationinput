@@ -106,7 +106,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, emptySynsem, lexicalSign } from "../signature";
-import { clinicalQuantityLexicalRule } from "./clinical-quantity-rules";
+import { clinicalQuantityLexicalRule, hasDoseDivision } from "./clinical-quantity-rules";
 import { productRouteHint } from "./product-route";
 import { baseLanguageTag } from "../../localization";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -1345,6 +1345,12 @@ function comparativeDoseAt(
   });
 }
 
+const dosePrefixes: Record<string, string[]> = lexicalClasses.totalDosePrefixes;
+const totalDosePrefixes = new Map(Object.keys(dosePrefixes).map(locale => {
+  const [lead, complement] = dosePrefixes[locale];
+  return [lead, complement] as const;
+}));
+
 export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.dose", (context, start) => {
     const tokens = tokensAvailable(context, start, 1);
@@ -1358,13 +1364,13 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (context.tokens[start - 1]?.original === "ที่" &&
         /^(?:วัน|ครั้ง)$/u.test(context.tokens[start - 2]?.original ?? "")) return [];
     // An explicit total governs the whole following quantity, including ranges.
-    if (token.lower === "total" && context.tokens[start + 1]?.lower === "of" ||
-        token.original === "รวม" && context.tokens[start + 1]?.original === "ครั้งละ") {
+    const complement = totalDosePrefixes.get(token.lower);
+    if (complement && context.tokens[start + 1]?.lower === complement) {
       const prefix = tokensAvailable(context, start, 2);
       const amount = context.tokens[start + 2];
       // A divided regimen total is owned by the period-quantity construction.
-      if (prefix && (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) && !context.clinicalCache.quantityTokenIndices?.has(amount.index) &&
-          !context.tokens.slice(start + 3, context.limit).some(t => t.lower === "divided"))
+      if (prefix && (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) &&
+          !context.clinicalCache.quantityTokenIndices?.has(amount.index) && !hasDoseDivision(context, start + 3))
         return doseLexicalRule().match(context, start + 2).filter(sign => sign.synsem.head.dose?.unit).map(sign => {
           const dose = sign.synsem.head.dose;
           return lexicalSign({
