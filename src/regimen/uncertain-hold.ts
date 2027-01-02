@@ -158,9 +158,14 @@ function uncertainHold(graph: CanonicalInstructionGraph, index: number): Uncerta
 interface Selected { clocks: string[]; events: EventTiming[] }
 
 /** The member's own positions named by this target. */
-function selectPositions(recurrence: CanonicalRecurrence, target: HoldTarget): Selected {
-  const clocks = (recurrence.clocks ?? []).filter(clock => target.clocks.some(named =>
-    equalStructuredValues(parseClockParts(named), parseClockParts(clock))));
+function selectPositions(recurrence: CanonicalRecurrence, target: HoldTarget, delayMinutes = 0): Selected {
+  // "Hold 08:00" names the visit itself, so a delayed 08:00 row is its 09:00 visit.
+  const clocks = (recurrence.clocks ?? []).filter(clock => target.clocks.some(named => {
+    const visit = parseClockParts(clock), wanted = parseClockParts(named);
+    return delayMinutes && visit && wanted
+      ? visit.hour * 60 + visit.minute + delayMinutes === wanted.hour * 60 + wanted.minute
+      : equalStructuredValues(wanted, visit);
+  }));
   const events: EventTiming[] = [];
   for (const event of target.events) {
     const members = DOSE_TARGET_EVENT_MEMBERS.get(event) ?? [event];
@@ -189,7 +194,7 @@ function holdMember(
     held.excludedWeekdays = [...new Set([...(member.excludedWeekdays ?? []), ...target.days])];
   }
   if (!target.clocks.length && !target.events.length) return [held];
-  const { clocks, events } = selectPositions(recurrence, target);
+  const { clocks, events } = selectPositions(recurrence, target, member.delayMinutes);
   const all = [...(recurrence.clocks ?? []), ...(recurrence.anchors ?? [])], chosen = clocks.length + events.length;
   if (!chosen) return [member];
   if (chosen === all.length) return [held];
@@ -278,7 +283,7 @@ function applyHolds(course: CanonicalCourse, choose: (hold: UncertainHold) => re
       const named = (target: HoldTarget) => target.clocks.length + target.events.length > 0;
       // Every named dose must exist; otherwise the reference is unresolved, not a hold.
       if (hold.options.some(target => named(target) && !stage.administrations.some(member => {
-        const recurrence = member.schedule?.recurrence, found = recurrence && selectPositions(recurrence, target);
+        const recurrence = member.schedule?.recurrence, found = recurrence && selectPositions(recurrence, target, member.delayMinutes);
         return found && found.clocks.length + found.events.length > 0;
       }))) continue;
       let next: CanonicalAdministration[] | undefined = members;

@@ -622,7 +622,7 @@ function completedName(supplied: string, own: string): string | undefined {
 /** Schedule activities with the name to show. The instruction's own words name
  * its event in its language, and complete a supplied name that omits part of it. */
 export function activityTimingForDisplay(clause: CanonicalSigClause, locale: string): TimedActivity[] {
-  const graph = clause.instructionGraph, schedule = clause.schedule;
+  const graph = clause.instructionGraph, schedule = clause.schedule ?? clause.provisionalSchedule;
   const timings = schedule?.activityTiming ?? [];
   if (!graph?.actions.length) return timings;
   return timings.map(timing => {

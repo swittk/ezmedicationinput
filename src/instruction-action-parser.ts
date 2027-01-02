@@ -1039,6 +1039,8 @@ function timeArgumentsFromParts(
     }
   }
   const members = argumentCoordinationMembers(parts, start, endExclusive);
+  // "Between breakfast and lunch" is one interval, not two dosing times.
+  if (members.length > 1 && relationHasSemanticClass(relation, "interval")) return undefined;
   // Adjacent Thai event nominals share the same selected schedule list.
   // Require complete registered daughters and contiguous source characters;
   // an unknown tail or a complete configured nominal keeps its own meaning.
@@ -2481,9 +2483,11 @@ const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const measured = duration?.span && duration.quantity
     ? partIndexForAbsoluteSourceStart(parts, duration.span.start, c.offset) : undefined;
   // "For 10 seconds" measures the action itself; it is no activity of its own.
-  const measuredComplement = measured === relIndex + 1 &&
-    (c.relation === AdviceRelation.After || c.relation === AdviceRelation.Before);
-  const elapsed = !measuredComplement && measured !== undefined && (relIndex < 0 ||
+  const ordered = c.relation === AdviceRelation.After || c.relation === AdviceRelation.Before;
+  const measuredComplement = measured === relIndex + 1 && ordered;
+  // "10 seconds before use" places the action; it does not time it.
+  const offsetMeasure = ordered && measured !== undefined && measured < relIndex;
+  const elapsed = !measuredComplement && !offsetMeasure && measured !== undefined && (relIndex < 0 ||
     (relationHasGrammarFeature(c.relation, "durationComplement") ||
       relationHasGrammarFeature(c.relation, "includeDuration")) && measured <= relIndex + 1);
   const manner = mannerBeforeComplements(c);

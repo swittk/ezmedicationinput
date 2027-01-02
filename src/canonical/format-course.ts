@@ -261,6 +261,8 @@ function qualifiedRelativeTimePoint(quantity: CanonicalMeasure, words: CourseLan
  * of its members' own lengths, and each later stage opens at that end. */
 function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
   let elapsed: number | undefined = 0;
+  // Treatment start and its day's midnight are different moments; the stated bounds must share one.
+  const origin = course.stages[0].start?.anchor === "treatment-day-start" ? "treatment-day-start" : "treatment-start";
   const plain = (boundary: CanonicalBoundary): boolean => !boundary.displacementRange &&
     !boundary.description && !boundary.contextCode &&
     !boundary.contextReference && !boundary.contextDefinition && !boundary.contextPath;
@@ -271,8 +273,7 @@ function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
       if (!plain(start)) return false;
       if (start.anchor === "previous-phase-end"
         ? index === 0 || start.displacement !== undefined
-        : start.anchor !== "treatment-start" && !(start.anchor === "treatment-day-start" &&
-            course.stages[0].start?.anchor === "treatment-day-start") ||
+        : start.anchor !== origin ||
           elapsed === undefined || exactCourseDays(start.displacement) !== elapsed) return false;
     }
     let length: number | undefined;
@@ -287,7 +288,7 @@ function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
     }
     elapsed = elapsed === undefined || length === undefined ? undefined : elapsed + length;
     if (elapsed === undefined && (end || index + 1 < course.stages.length)) return false;
-    return !end || plain(end) && end.anchor === "treatment-start" && exactCourseDays(end.displacement) === elapsed;
+    return !end || plain(end) && end.anchor === origin && exactCourseDays(end.displacement) === elapsed;
   });
 }
 
@@ -1679,7 +1680,7 @@ export function independentTimingDisplay(
     ? retainedTimingDisplay(source, locale, repeat) : { text: source, retained: true } : undefined;
 }
 
-interface DelayedMember { delayMinutes?: number; phaseOrigin?: unknown; phaseStart?: unknown; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
+interface DelayedMember { delayMinutes?: number; predicate?: unknown; phaseOrigin?: unknown; phaseStart?: unknown; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
 
 /** "Right eye at 08:00, wait 5 minutes, then left eye" gives both members one
  * standing time. The wait separates them; it does not move the clock each day. */
@@ -1692,6 +1693,8 @@ export function memberDelayOptions<T extends FormatOptions | undefined>(
   for (const other of members) {
     if (other === member) break;
     const elapsed = other.delayMinutes ?? 0;
+    // A dose its own condition can skip is not the one this dose follows.
+    if (other.predicate && !equalStructuredValues(other.predicate, member.predicate)) continue;
     // A coded "QD" and a plain daily row can use different clinic times.
     if (elapsed >= 0 && elapsed < delay && equalStructuredValues(other.schedule?.recurrence, recurrence) &&
         equalStructuredValues(other.schedule?.code, member.schedule?.code) &&

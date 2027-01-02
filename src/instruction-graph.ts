@@ -1,4 +1,4 @@
-import { clinicalDurationAt, DOSE_NUMBER_WORDS } from "./hpsg/lexical-classes";
+import { clinicalDurationAt, DOSE_NUMBER_WORDS, SUPPLEMENTAL_DOSE_DETERMINERS } from "./hpsg/lexical-classes";
 import type { FhirCoding } from "./types";
 import { closingEventTime, occurringFinding, translateFindingPredicate, translatedNeed, type SelectedFindingWording } from "./condition-predicate";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
@@ -2542,7 +2542,8 @@ export function translatedArgumentConcept(arg: AdviceArgument, locale: string): 
   }
   if (arg.normalized && (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance)) {
     const concept = instructionConceptDefinitionForWording(arg.normalized, arg.coding);
-    return localizedValue(concept?.i18n, locale) ?? registeredNominalLabel(arg.normalized, locale) ?? argumentTextFallback(arg);
+    return localizedValue(concept?.i18n, locale) ?? registeredNominalLabel(arg.normalized, locale) ??
+      registeredSubstanceWording(arg.text, locale) ?? argumentTextFallback(arg);
   }
   if (!arg.coding && arg.role === AdviceArgumentRole.Object && baseLanguageTag(locale) !== "en") {
     // A named effect or bare meal keeps only its identity in the graph.
@@ -2554,7 +2555,8 @@ export function translatedArgumentConcept(arg: AdviceArgument, locale: string): 
     coordinatedNominalLabel(arg.text, locale) ??
     (arg.role === AdviceArgumentRole.Object && baseLanguageTag(locale) !== "en" ? placedBodySiteWording(arg.text, locale) : undefined);
   if (nominal !== undefined) return nominal;
-  return argumentTextFallback(arg);
+  return (arg.role === AdviceArgumentRole.Substance ? registeredSubstanceWording(arg.text, locale) : undefined) ??
+    argumentTextFallback(arg);
 }
 
 /** A clock reads in every language. Other arguments need their own label. */
@@ -3349,6 +3351,12 @@ export function realizeRichPrimaryWithCanonicalDose(
   const sourceFrame = frame;
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
   frame = frameWithCanonicalPrimaryContext(frame, clause);
+  // "Another tablet" is the dose itself; the label states that dose.
+  const supplemental = clause.dose?.value !== undefined && frame.args.find(arg => {
+    const words = arg.role === AdviceArgumentRole.Object && !arg.quantity ? arg.text.trim().toLowerCase().split(/\s+/u) : [];
+    return words.length === 2 && SUPPLEMENTAL_DOSE_DETERMINERS.has(words[0]) && normalizeUnit(words[1]) === clause.dose!.unit;
+  });
+  if (supplemental) frame = { ...frame, sourceText: "", args: frame.args.filter(arg => arg !== supplemental) };
   const conflictingAmount = primaryAmountConflicts(sourceAmount, clause.dose,
     !clause.dose && clause.sourceProjectionVerified === false);
   // Generated realization composes an owned Amount from its typed facts,
@@ -3395,7 +3403,10 @@ export function realizeRichPrimaryWithCanonicalDose(
     // The localized total or per-site wording replaces the action’s unqualified amount.
     // "ครีมรวมครั้งละ" already opens the same total; only the product stays in the object.
     const opening = /^\D+/.exec(pairedDose)?.[0].trim();
+    const measured = frame.args.find(arg => arg.role === AdviceArgumentRole.Amount);
     const args = frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount)
+      .map(arg => measured && argumentContainsAmountOccurrence(arg, measured)
+        ? argumentWithoutSourceAmount(arg, measured) ?? arg : arg)
       .map(arg => opening && arg.role === AdviceArgumentRole.Object && arg.text.trim().endsWith(opening)
         ? { ...arg, normalized: undefined, text: arg.text.trim().slice(0, -opening.length).trim() } : arg)
       .filter(arg => arg.role !== AdviceArgumentRole.Object || arg.text);

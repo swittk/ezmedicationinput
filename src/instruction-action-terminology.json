@@ -2002,7 +2002,7 @@
       "display": "Withhold administration",
       "i18n": { "th": "งดยา" },
       "aliases": [
-        "omit", "skip", "withhold", "suspend", "งดยา", "พักยา", "งดให้ยา", "ไม่ต้องให้ยา"
+        "omit", "skip", "withhold", "งดยา", "พักยา", "งดให้ยา", "ไม่ต้องให้ยา"
       ],
       "procedural": true,
       "argumentParser": "object-duration",

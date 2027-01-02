@@ -6853,7 +6853,8 @@ function guardDecidedChoices(
     const [first, second] = group;
     if (first.choice!.nested || second.choice!.nested ||
         first.choice!.branchId === second.choice!.branchId) continue;
-    // The side that is never given cannot complete its own count, so a counted phase needs a chosen branch.
+    // The side that is never given cannot complete its own count or dates, so that phase needs a chosen branch.
+    if (first.schedule?.explicitEvents?.length || second.schedule?.explicitEvents?.length) continue;
     if (finiteCompletionCount(first.schedule?.recurrence) !== undefined ||
         finiteCompletionCount(second.schedule?.recurrence) !== undefined) continue;
     const a = first.predicate, b = second.predicate;
@@ -11579,7 +11580,8 @@ function calculateTotalUnitsSingle(
         const actual = perTarget * getAdministrationTargetMultiplier(dosage, context);
         const doseOperator = getQuantityComparator(dose);
         // "At most 2" still allows one tablet; the limit cannot be applied exactly.
-        if (actual > limit.value && (doseOperator === "<=" || doseOperator === "<")) unevaluatedMaximumDose = true;
+        if (actual > limit.value && (doseOperator === "<=" || doseOperator === "<") ||
+            limitOperator === "<" && doseOperator === "<=" && actual >= limit.value) unevaluatedMaximumDose = true;
         else if (actual > limit.value + 1e-9 || limitOperator === "<" &&
             actual >= limit.value - 1e-9 && getQuantityComparator(dose) !== "<") {
           if (rateRequiresMoreThanMaximum(sourceDosage, options, strength, limit))

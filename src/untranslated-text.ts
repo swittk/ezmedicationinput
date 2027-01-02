@@ -25,7 +25,7 @@ import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "
 import { prnReasonCodingCoversText, requestedPrnReasonTranslation, selectedPrnReasonTranslation, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
-import { composedReasonWording, composedStateWording, translatedConditionTime, translatedNeed } from "./condition-predicate";
+import { composedReasonWording, composedStateWording, translateFindingPredicate, translatedConditionTime, translatedNeed } from "./condition-predicate";
 import { reconstructAdditionalInstructionThai, communicationCadence, hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit, registeredUnitSymbol } from "./unit-lexicon";
 import { englishDoseUnitPlural } from "./locales/clause/en";
@@ -466,7 +466,8 @@ function untranslatedCondition(
         name !== normalizeLoosePhraseKey(localizedValue(wording.i18n, locale) ?? "") &&
         !(baseLanguageTag(locale) === "en" && name === normalizeLoosePhraseKey(wording.text ?? ""));
     }
-    case "text": return Boolean(condition.text.trim()) && translatedConditionTime(condition.text, locale) === undefined;
+    case "text": return Boolean(condition.text.trim()) && translatedConditionTime(condition.text, locale) === undefined &&
+      translateFindingPredicate(condition.text, "en", locale) === undefined;
   }
 }
 
