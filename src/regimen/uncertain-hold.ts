@@ -1,4 +1,5 @@
 import { getLocalWeekday, getTimeParts, namedEventClock, parseClockParts } from "../execution/calendar";
+import { signedTimingEventOffset } from "../timing-summary";
 import { isNextDoseReference } from "../locale-realization";
 /** "Hold 08:00 or 20:00", "skip the 8 PM dose or call the clinic": the order
  * does not say which dose is withheld. A dose that might be the held one is
@@ -201,7 +202,17 @@ function holdMember(
   if (!target.clocks.length && !target.events.length) return [held];
   const { clocks, events } = selectPositions(recurrence, target, member.delayMinutes);
   // Breakfast at 08:00 and the 08:00 clock are one visit, so they stay together.
-  const resolved = (anchor: string) => { const clock = namedEventClock(anchor, eventClock); return clock ? parseClockParts(clock) : undefined; };
+  // "30 minutes before breakfast" is the 07:30 visit when breakfast is at 08:00.
+  const offset = recurrence.offset ?? (recurrence.offsetMin === recurrence.offsetMax ? recurrence.offsetMin : undefined);
+  const uncertain = offset === undefined && (recurrence.offsetMin !== undefined || recurrence.offsetMax !== undefined);
+  const resolved = (anchor: string) => {
+    const clock = namedEventClock(anchor, eventClock);
+    if (!clock || uncertain) return undefined;
+    const at = parseClockParts(clock);
+    if (!offset) return at;
+    const minutes = at.hour * 60 + at.minute + signedTimingEventOffset(anchor, offset);
+    return minutes < 0 || minutes >= 1440 ? undefined : { ...at, hour: Math.floor(minutes / 60), minute: minutes % 60 };
+  };
   const visits = [...clocks.map(clock => parseClockParts(clock)), ...events.map(resolved)];
   const coincides = (at: ReturnType<typeof resolved>) => Boolean(at) && visits.some(visit => equalStructuredValues(visit, at));
   for (const clock of recurrence.clocks ?? []) if (!arrayIncludes(clocks, clock) && coincides(parseClockParts(clock))) clocks.push(clock);
@@ -218,8 +229,8 @@ function holdMember(
     const at = getTimeParts(new Date(event), timeZone);
     const states = (clock: string) => { const own = parseClockParts(clock); return own.hour === at.hour && own.minute === at.minute; };
     return clocks.some(states) || events.some(anchor => {
-      const clock = namedEventClock(anchor, eventClock), range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(anchor);
-      return clock ? states(clock) : range && clockHourInRange(at.hour, range);
+      const visit = resolved(anchor), range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(anchor);
+      return visit ? visit.hour === at.hour && visit.minute === at.minute : range && clockHourInRange(at.hour, range);
     });
   };
   const timestamps = (keep: boolean) => member.schedule?.explicitEvents?.filter(event => event.length <= 10 || named(event) === keep);

@@ -181,7 +181,7 @@ import { preferredTimingCoding } from "./timing-summary";
 import { dailyPositionConflict } from "./execution/engine";
 import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getAdministrationOffsetMinutes, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
-import { resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, formatDailyPositionConflict, type CourseLanguage } from "./i18n";
+import { OPENING_NEGATION, resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, formatDailyPositionConflict, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
 import {
   applyPrnReasonCoding,
@@ -2036,7 +2036,8 @@ function buildParseResult(
   // wording carries the guard and every limit unless source is unrealized.
   // "No fever or rash" stays as written: its negation may govern both findings.
   const guard = adjunct?.condition;
-  const openNegation = (guard?.kind === "any" || guard?.kind === "all") && guard.conditions[0]?.kind === "not" &&
+  const openNegation = (guard?.kind === "any" || guard?.kind === "all") && (guard.conditions[0]?.kind === "not" || guard.conditions[0]?.kind === "state" && !guard.conditions[0].finding &&
+      (OPENING_NEGATION.test(guard.conditions[0].name) || /^there\s+(?:is|are)\s+(?:no|not)\s/iu.test(guard.conditions[0].name))) &&
     guard.conditions.slice(1).every(value => value.kind === "state" && value.expected);
   const wordsAnotherLanguage = Boolean(options?.locale) && !openNegation && !hasUnrealizedTypedConditionSource && !hasUnrealizedLexicalTail &&
     baseLanguageTag(options!.locale!) !== medicationSourceLocale(clause.rawText, options!.locale);

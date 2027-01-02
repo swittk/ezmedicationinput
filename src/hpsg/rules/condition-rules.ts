@@ -596,7 +596,8 @@ function withholdingDoseTarget(
   const siteArguments: AdviceFrame["args"] = [];
   for (const argument of frame.args) {
     if (argument.role === AdviceArgumentRole.Duration ||
-        argument.role === AdviceArgumentRole.Object && isNextDoseReference(argument.text)) {
+        // "Hold next dose at 20:00" names its visit, so that visit keeps the condition.
+        argument.role === AdviceArgumentRole.Object && frame.args.length === 1 && isNextDoseReference(argument.text)) {
       target.durationBounded = true;
       continue;
     }

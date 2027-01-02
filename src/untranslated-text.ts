@@ -33,7 +33,7 @@ import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-su
 import { getBodySiteRelationRealization, relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "./relation-terminology";
 import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import { registeredNominalLabel } from "./locale-realization";
-import { prefersAuthoredProhibition, coordinatedVerbLabel, translatedConditionEdge, conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument, opaqueSpansCover } from "./instruction-graph";
+import { durationQualifiesUnreadTime, canonicalWithholdingOccurrence, withholdingFrameWordingCovered, prefersAuthoredProhibition, coordinatedVerbLabel, translatedConditionEdge, conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument, opaqueSpansCover } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition, CanonicalEvidence,
@@ -512,7 +512,7 @@ function untranslatedFrame(
   graph?: CanonicalInstructionGraph, actionIndex?: number
 ): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
-  if (frame.polaritySource !== "shared" && prefersAuthoredProhibition(frame)) return true;
+  if (frame.polaritySource !== "shared" && prefersAuthoredProhibition(frame) || durationQualifiesUnreadTime(frame)) return true;
   if (instructionFrameRetainsAuthoredCondition(frame, graph?.relations, actionIndex, graph?.sourceText, graph?.sourceLocale, locale)) return true;
   const predicate = frame.predicate;
   const definition = getMedicationInstructionAction(predicate.lemma);
@@ -868,7 +868,10 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     }
     for (let index = 0; index < graph.actions.length; index++) {
       const frame = graph.actions[index];
-      if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale, graph, index)) return true;
+      if (patientCovers(frame.sourceText) || !untranslatedFrame(frame, locale, sourceLocale, graph, index)) continue;
+      // The label words this hold from the dose's own condition, not from the action.
+      if (!canonicalWithholdingOccurrence(graph, index, clauseForAdministration(a, { locale })) ||
+          !withholdingFrameWordingCovered(graph, frame)) return true;
     }
     for (const relation of graph.relations ?? []) {
       // A separately supplied Time is not proved by the patient wording.

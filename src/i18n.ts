@@ -125,7 +125,7 @@ import {
   isMeasurementName, measurementUnitIdentity, medicationConditionAtomLexeme, medicationConditionLexicalFeatures
 } from "./medication-condition";
 
-const OPENING_NEGATION = /^(?:(?:you|(?:the\s+)?patient)\s+)?(?:(?:do|does)(?:\s+not|n['’]t)|(?:have|has)\s+no|(?:are|is)\s+not|no|not|without)\s|^ไม่/iu;
+export const OPENING_NEGATION = /^(?:(?:you|(?:the\s+)?patient)\s+)?(?:(?:do|does)(?:\s+not|n['’]t)|(?:have|has)\s+no|(?:are|is)\s+not|no|not|without)\s|^ไม่/iu;
 
 function medicationConditionBody(condition: MedicationCondition, words: CourseLanguage, locale: string,
   original?: { text?: string }): string {

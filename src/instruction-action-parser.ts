@@ -4444,7 +4444,8 @@ function buildActionFrame(
       (nextTemporal === AdviceRelation.Before || nextTemporal === AdviceRelation.After) &&
       partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === temporalIndex &&
       args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation === nextTemporal)) {
-    const result = args.findIndex(arg => arg.role === AdviceArgumentRole.Result &&
+    const result = args.findIndex(arg => (arg.role === AdviceArgumentRole.Result ||
+      arg.role === AdviceArgumentRole.Duration && !arg.relation) &&
       arg.span?.start === duration.span!.start && arg.span?.end === duration.span!.end);
     if (result >= 0) args[result] = { ...duration, relation: nextTemporal };
   }

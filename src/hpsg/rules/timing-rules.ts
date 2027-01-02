@@ -4709,7 +4709,7 @@ export function finiteTreatmentPauseAt(
   pause: { durationDays: number; range: { start: number; end: number } } } | undefined {
   if (frame.polarity === AdvicePolarity.Negate) return undefined;
   const definition = frameActionDefinition(frame, context.options);
-  if (definition?.semanticClass !== "stop" &&
+  if (definition?.semanticClass !== "stop" && definition?.semanticClass !== "pause" &&
       definition?.argumentParserConfig?.medicationConditionEffect !== "withhold") return undefined;
   if (isConditionalAdviceFrame(context, frame)) return undefined;
   const selected = frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Duration

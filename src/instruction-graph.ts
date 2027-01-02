@@ -36,6 +36,7 @@ import { hasCustomLocaleDetector, inferMedicationLocale, medicationSourceLocale,
 import { getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations, primitiveWordingFor, type PrimitiveWording } from "./fhir-translations";
 import { conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered, isCompleteMeasurementComparison } from "./medication-condition";
 import {
+  argumentsReachSourceEnd,
   getInstructionActionLocaleAdapter,
   instructionArgumentNeedsAuthoredDirections,
   instructionSiteRelation,
@@ -2565,9 +2566,30 @@ function argumentReadsInLocale(argument: AdviceArgument, locale: string, relatio
   return !/[\p{L}]/u.test(wording) || wording !== argument.text && wording !== argument.normalized;
 }
 
+/** "1 minute after injection", "after 30 minutes of exercise" and "after resting for 5 minutes"
+ * lose their meaning when the duration is printed apart from the event. */
+export function durationQualifiesUnreadTime(frame: AdviceFrame): boolean {
+  const duration = frame.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+  if (!frame.sourceText || !duration?.span) return false;
+  const tail = frame.sourceText.slice(duration.span.end - frame.span.start);
+  const next = /^\s+(\S+)\s+(?=\S)/u.exec(tail);
+  const relation = next && resolveActionRelationSurface(next[1].toLowerCase());
+  const event = duration.span.end + (next?.[0].length ?? 0);
+  if (!duration.relation && (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      !frame.args.some(arg => arg.relation === relation || arg.span && arg.span.start <= event && event < arg.span.end)) return true;
+  if (frame.predicate.semanticClass !== "follow-up" && frame.predicate.semanticClass !== "observe") return false;
+  if (duration.relation === AdviceRelation.After && !argumentsReachSourceEnd(frame)) return true;
+  // A short measure closes the activity it follows; "after meals for 3 days" is the course.
+  const unit = duration.quantity?.unit;
+  return duration.relation === AdviceRelation.For && (unit === "s" || unit === "min" || unit === "h") &&
+    frame.args.some(arg => (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
+      arg.relation === AdviceRelation.After && !arg.quantity && !(arg.span && arg.span.start > duration.span!.start));
+}
+
 /** Ask the selected provider whether this nominal complement is completely
  * represented. Source eligibility and grammatical force stay with the caller. */
 function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
+  if (durationQualifiesUnreadTime(frame)) return true;
   // Unresolved place names do not license the default On translation.
   if (frame.sourceText && (frame.predicate.semanticClass === "follow-up" || frame.predicate.semanticClass === "observe") &&
       frame.args.some(arg => arg.role === AdviceArgumentRole.Duration && !arg.relation ||
@@ -3485,7 +3507,7 @@ function adviceRelationBody(text: string, kind: AdviceRelation): string | undefi
 /** Selected withholding daughters cover only their exact authored occurrences.
  * Weekday wording must denote that complete selected calendar value. Head/relation
  * surfaces and retained connectors cover grammar, not independent directions. */
-function withholdingFrameWordingCovered(
+export function withholdingFrameWordingCovered(
   graph: CanonicalInstructionGraph, frame: AdviceFrame, acceptsClocks = false
 ): boolean {
   const weekdayCovered = (argument: AdviceArgument): boolean => {
