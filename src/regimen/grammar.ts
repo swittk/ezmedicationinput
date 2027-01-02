@@ -692,6 +692,9 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('connector.sequence', f => f.site.kind === 'sequence'),
     // "For up to 7 days" left unread still bounds the first dose.
     constraint('left.complete', f => f.left.complete),
+    // "Until surgery" ends the first course at an event no schedule field holds.
+    constraint('left.no-event-end', f => !f.left.clause.clinicalAdjuncts?.courseEnd &&
+      !f.left.clause.instructionGraph?.actions.some(action => action.args.some(arg => arg.relation === AdviceRelation.Until))),
     constraint('left.open-ended-timed-dose', f => {
       const schedule = f.left.clause.schedule;
       return f.left.hasDose && f.left.hasTargets && hasSameDayAnchor(f.left.clause) &&

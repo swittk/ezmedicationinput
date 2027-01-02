@@ -3194,7 +3194,8 @@ function realizeAction(
   // Independent typed event adjuncts compose AFTER their head action's
   // material/site valence. Never infer a temporal relation from display text.
   let complete = localCadence ? joinLocalizedTokens(locale, [realized, localCadence]) : realized;
-  if (negated && frame.args.some(arg => arg.role === AdviceArgumentRole.Condition && arg.conceptId === "needed"))
+  if (negated && frame.args.some(arg => arg.role === AdviceArgumentRole.Condition && arg.conceptId === "needed" &&
+      (arg.relation ?? frame.relation) !== AdviceRelation.Unless))
     complete = joinLocalizedTokens(locale, [complete, translatedNeed("as needed", locale) ?? "as needed"]);
   if (negated && input.time && !input.timeWasRendered) {
     const strippedTime = warningCoversTimeLabel && timeArg ? { ...timeArg, text: "", i18n: undefined } : undefined;
@@ -4449,8 +4450,10 @@ export function statedConditionTiming(timing: AdviceArgument): string {
   const activity = hasDirectedActivityDuration(timing) ? realizeConditionTiming(timing, "en") : undefined;
   if (activity) return activity;
   const { quantity } = timing, amount = quantity && hasKnownAmount(quantity) ? translatedQuantity(quantity, "en") : "";
-  // A Time's own text can already open with its offset.
-  return [timing.text.includes(amount) ? "" : amount, timing.relation, timing.text].filter(Boolean).join(" ");
+  // A Time's own text can already state its relation and its offset.
+  const stated = timing.relation && new RegExp("\\b" + timing.relation + "\\b", "iu").test(timing.text);
+  return [stated ? /\d/u.test(timing.text.split(new RegExp("\\b" + timing.relation + "\\b", "iu"))[0]) ? "" : amount : amount,
+    stated ? "" : timing.relation, timing.text].filter(Boolean).join(" ");
 }
 
 /** A whole predicate label cannot cover an independently qualified edge. */
@@ -6598,7 +6601,9 @@ function realizeInstructionGraphInternal(
       if (targetNode) {
         // An action worded from its source can already end with this condition.
         // The typed condition says it with its limits, so the source tail gives way.
-        const own = targetNode.sourceReplayed ? sourceConditionTail(targetNode.text, relation) : undefined;
+        // A bare "(SBP < 90 mmHg)" only adds to that tail.
+        const guard = conditionRelationBody(condition.text, relation.kind);
+        const own = targetNode.sourceReplayed && guard && guard !== trimSemanticText(condition.text) ? sourceConditionTail(targetNode.text, relation) : undefined;
         if (own) targetNode.text = targetNode.text.slice(0, -own.length).trim();
         targetNode.text += localeAdapter.postposedCondition(condition.text, targetNode.text);
         coveredConditions?.add(relation);

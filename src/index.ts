@@ -2031,7 +2031,11 @@ function buildParseResult(
   );
   // A label requested in another language cannot replay the source. The course
   // wording carries the guard and every limit unless source is unrealized.
-  const wordsAnotherLanguage = Boolean(options?.locale) && !hasUnrealizedTypedConditionSource && !hasUnrealizedLexicalTail &&
+  // "No fever or rash" stays as written: its negation may govern both findings.
+  const guard = adjunct?.condition;
+  const openNegation = (guard?.kind === "any" || guard?.kind === "all") && guard.conditions[0]?.kind === "not" &&
+    guard.conditions.slice(1).every(value => value.kind === "state" && value.expected);
+  const wordsAnotherLanguage = Boolean(options?.locale) && !openNegation && !hasUnrealizedTypedConditionSource && !hasUnrealizedLexicalTail &&
     baseLanguageTag(options!.locale!) !== medicationSourceLocale(clause.rawText, options!.locale);
   const retainsSourceText = clause.sourceProjectionVerified !== false && Boolean(
     clause.clinicalQuantity ||

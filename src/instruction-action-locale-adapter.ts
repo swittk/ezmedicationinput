@@ -2259,7 +2259,11 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "object-duration": {
       const object = c.site ? siteRelationObject(c) : c.theme;
       const time = realizeTimeArgument(c);
-      const duration = c.duration ? ` ${realizeDurationArgument(c, cadencePrecedesDuration(c) ? "เป็นเวลา " : "")}` : "";
+      // "For 30 minutes after dialysis" lasts that long; "30 minutes after" only starts there.
+      const lasting = cadencePrecedesDuration(c) || c.frame.args.some(arg =>
+        arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For) && c.frame.args.some(arg =>
+        arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After);
+      const duration = c.duration ? ` ${realizeDurationArgument(c, lasting ? "เป็นเวลา " : "")}` : "";
       return cadencePrecedesDuration(c) ? thaiText`${c.label}${object}${c.manner}${renderThaiAccompaniment(c)}${time}${duration}`
         : thaiText`${c.label}${object}${c.manner}${renderThaiAccompaniment(c)}${duration}${time}`;
     }
@@ -2757,6 +2761,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       if (argument.quantity || localizedValue(argument.i18n, locale)) return false;
       const source = (argument.text ?? argument.normalized ?? "").trim();
       if (!source || !/[A-Za-z]/u.test(source) || inferMedicationLocale(source, "en") === "th") return false;
+      // "Hold insulin 1 hour before dialysis" keeps its event when the frame does not hold it.
+      if (stopsOrWithholds(frame.predicate.lemma) && !argumentsReachSourceEnd(frame)) return true;
+      // The Thai verb attaches a patch. Nobody attaches gloves.
+      if (frame.predicate.lemma === "wear" && /\bgloves?$/iu.test(source)) return true;
       // Thai directions name a medicine in its own script: "หยุดใช้ aspirin".
       if (/^[A-Za-z][\w-]*$/u.test(source) && frame.args.length > 1 && stopsOrWithholds(frame.predicate.lemma) &&
           argumentsReachSourceEnd(frame)) return false;

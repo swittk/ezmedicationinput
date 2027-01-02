@@ -1164,11 +1164,14 @@ export function explicitDoseLexicalEnd(
   // "May take another tablet" is one instruction: no boundary separates the
   // verb from its own noun. "Then another tablet" still starts a new dose.
   if (implied) {
-    const names = (index: number) => index >= 0 &&
-      Boolean(resolveMedicationInstructionAction(normalizeTokenLower(tokens[index]), options));
-    // "Take PO another tablet": a route can stand between the two.
-    for (let index = start - 1; index >= Math.max(0, start - 6); index--)
-      if (names(index)) return index === start - 1 || actionRouteEnd(tokens, index + 1, options) === start ? undefined : implied.end;
+    // "Take PO another tablet", "take up to an extra tablet": words can stand between the two,
+    // but not another dose, a stop or a connector.
+    for (let index = start - 1; index >= Math.max(0, start - 6); index--) {
+      const word = normalizeTokenLower(tokens[index]);
+      if (resolveMedicationInstructionAction(word, options)) return undefined;
+      if (isPunctuation(word) || word === "then" || coordinationConnectorKind(word) !== "unknown" || tokens[index].kind === LexKind.Number ||
+          explicitScalarDoseLexicalEnd(tokens, index, options, start) !== undefined) break;
+    }
     return implied.end;
   }
   const prefix = supplementalDosePrefixAt(tokens, start, limit);

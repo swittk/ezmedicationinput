@@ -197,6 +197,15 @@ function holdMember(
   }
   if (!target.clocks.length && !target.events.length) return [held];
   const { clocks, events } = selectPositions(recurrence, target, member.delayMinutes);
+  // Breakfast at 08:00 and the 08:00 clock are one visit, so they stay together.
+  const resolved = (anchor: string) => { const clock = eventClock?.[anchor as EventTiming]; return clock && parseClockParts(clock); };
+  for (const anchor of (recurrence.anchors ?? []) as EventTiming[]) {
+    const at = resolved(anchor);
+    if (!at) continue;
+    const same = (recurrence.clocks ?? []).filter(clock => equalStructuredValues(parseClockParts(clock), at));
+    if (!arrayIncludes(events, anchor) && same.some(clock => arrayIncludes(clocks, clock))) events.push(anchor);
+    else if (arrayIncludes(events, anchor)) for (const clock of same) if (!arrayIncludes(clocks, clock)) clocks.push(clock);
+  }
   const all = [...(recurrence.clocks ?? []), ...(recurrence.anchors ?? [])], chosen = clocks.length + events.length;
   if (!chosen) return [member];
   if (chosen === all.length) return [held];
@@ -248,7 +257,9 @@ export function boundedHold(member: CanonicalAdministration) {
   const graph = memberGraph(member, true);
   if (!graph) return;
   for (const edge of graph.relations ?? []) {
-    if (!edge.condition || edge.kind !== AdviceRelation.If || edge.fromActionIndex !== undefined) continue;
+    // "When dizzy" and "only if dizzy" withhold the dose just as "if dizzy" does; "unless" withholds it otherwise.
+    if (!edge.condition || edge.fromActionIndex !== undefined || edge.kind !== AdviceRelation.If &&
+        edge.kind !== AdviceRelation.When && edge.kind !== AdviceRelation.OnlyIf && edge.kind !== AdviceRelation.Unless) continue;
     const frame = graph.actions[edge.toActionIndex];
     if (!frame || frame.args.length !== 1 || frame.modality ||
         !(frame.predicate.semanticClass === "administration" && frame.polarity === AdvicePolarity.Negate ||
@@ -263,7 +274,8 @@ export function boundedHold(member: CanonicalAdministration) {
     const stated = timing?.relation && finding?.kind === "state" && finding.expected
       ? `${finding.text ?? finding.name} ${statedConditionTiming(timing)}` : undefined;
     const condition: MedicationCondition | undefined = stated ? { kind: "state", name: stated, text: stated, expected: true } : finding;
-    if (condition) return { guard: { kind: "not" as const, condition }, days };
+    if (condition) return { guard: { kind: "not" as const, condition: edge.kind === AdviceRelation.Unless
+      ? { kind: "not" as const, condition } : condition }, days };
   }
 }
 

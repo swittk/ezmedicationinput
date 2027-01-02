@@ -2892,8 +2892,10 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
       partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === relIndex &&
       relIndex + 1 < segmentEnd && c.relationTargetEnd === segmentEnd) {
-    const object = durationIndex > argumentStart
+    let object = durationIndex > argumentStart
       ? argumentFromParts(parts, argumentStart, durationIndex, input, AdviceArgumentRole.Object, options) : undefined;
+    if (object?.role === AdviceArgumentRole.Object)
+      object = selectDeterminedAdviceObject(c, object, argumentStart, durationIndex);
     return { ownsFrameRelation: true, tailRelationIndex: -1, args: parsedArgs(object, {
       role: AdviceArgumentRole.Time, relation: c.relation, quantity: duration.quantity,
       text: sourceFor(parts, durationIndex, segmentEnd, input), span: rangeFor(parts, durationIndex, segmentEnd, offset)

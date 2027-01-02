@@ -127,13 +127,6 @@ import {
 
 const OPENING_NEGATION = /^(?:(?:you|(?:the\s+)?patient)\s+)?(?:(?:do|does)(?:\s+not|n['’]t)|(?:have|has)\s+no|(?:are|is)\s+not|no|not|without)\s|^ไม่/iu;
 
-/** The finding alone, without saying that the patient has it. */
-function bareFindingName(name: string, locale: string): string {
-  if (baseLanguageTag(inferMedicationLocale(name, "en")) === baseLanguageTag(locale)) return name;
-  const definition = readDefaultSymptomDefinition(name);
-  return localizedValue(definition?.i18n, locale) ?? (baseLanguageTag(locale) === "en" ? definition?.text?.toLowerCase() : undefined) ?? name;
-}
-
 function medicationConditionBody(condition: MedicationCondition, words: CourseLanguage, locale: string,
   original?: { text?: string }): string {
   switch (condition.kind) {
@@ -218,10 +211,11 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       const [first, ...rest] = condition.conditions;
       const opened = rest.length > 0 && rest.every(value => value.kind === "state" && !value.wording && !value.finding && value.expected);
       const retained = opened && first.kind === "state" && !first.wording && OPENING_NEGATION.test(first.name);
-      const negated = opened && first.kind === "not" && first.condition.kind === "state" && !first.condition.finding;
       for (const value of condition.conditions) {
-        const body = value.kind !== "state" || !retained && !negated ? medicationConditionBody(value, words, locale)
-          : retained ? value.text ?? value.name : bareFindingName(value.text ?? value.name, locale);
+        let body = value.kind !== "state" || !retained ? medicationConditionBody(value, words, locale) : value.text ?? value.name;
+        // After a negated finding, "you have pain" keeps its own verb, or the negation would read on.
+        if (first.kind === "not" && value.kind === "state" && value.expected && body === value.name && value.text?.endsWith(" " + body))
+          body = value.text;
         // Preserve Boolean grouping. Only the outer NOT licenses 'unless'.
         const grouped = (value.kind === "all" || value.kind === "any") && value.kind !== condition.kind;
         if (result) result += separator;
@@ -3166,6 +3160,11 @@ function timedInstructionThai(text: string): string | undefined {
       // "At bedtime on dialysis days" keeps its days when the frame holds only the bedtime.
       !argumentsReachSourceEnd(frame) ||
       !frame.args.some(arg => arg.role === AdviceArgumentRole.Time)) return undefined;
+  // "Less than 2 hours after meals" keeps its interval when the frame holds only the meal.
+  let unread = source;
+  for (const arg of [...frame.args].sort((a, b) => (b.span?.start ?? 0) - (a.span?.start ?? 0)))
+    if (arg.span) unread = unread.slice(0, arg.span.start) + " " + unread.slice(arg.span.end);
+  if (unread.split(/\s+/u).some(word => /\d/u.test(word) || word && mapIntervalUnit(word.toLowerCase()))) return undefined;
   const realized = realizeInstructionAction(frame, "th");
   return /[A-Za-z]/u.test(realized) ? undefined : realized;
 }

@@ -14,6 +14,7 @@ import { courseFromCanonicalRows, nextDueDoses as executeDue, nextDueDosesDetail
   calculateTotalUnits as executeSupply, resolveRepeatBoundsStart,
   MedicationQuantityCalculationError } from "./execution/engine";
 import { addCalendarDaysAtClock, getTimeParts } from "./execution/calendar";
+import { convertQuantityValue } from "./utils/units";
 import { boundedHold, holdEvaluator, standingHolds, uncertainHoldOutcomes, withholdUncertainDoses } from "./regimen/uncertain-hold";
 export { MedicationQuantityCalculationError };
 
@@ -133,5 +134,13 @@ export function calculateTotalUnits(options: TotalUnitsOptions | CanonicalSupply
   const evaluate = guarded.options.evaluateCondition;
   const totals = outcomes.map(outcome => executeSupply({ ...guarded.options, dosage: outcome.course,
     ...(evaluate ? { evaluateCondition: holdEvaluator(outcome.guards, evaluate, options.timeZone, true) } : {}) }));
-  return totals.reduce((most, next) => next.totalUnits > most.totalUnits ? next : most);
+  // "500 mg or 1 g": compare both in one unit. Amounts that cannot be compared keep the whole order.
+  let most = totals[0];
+  for (const next of totals.slice(1)) {
+    const amount = next.unit === most.unit ? next.totalUnits
+      : next.totalUnits === 0 ? 0 : convertQuantityValue(next.totalUnits, { unit: next.unit }, { unit: most.unit });
+    if (amount === null && most.totalUnits) return total;
+    if (amount === null || amount > most.totalUnits) most = next;
+  }
+  return most;
 }

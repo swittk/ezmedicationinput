@@ -6858,10 +6858,10 @@ function guardDecidedChoices(
     if (first.schedule?.explicitEvents?.length || second.schedule?.explicitEvents?.length) continue;
     if (finiteCompletionCount(first.schedule?.recurrence) !== undefined ||
         finiteCompletionCount(second.schedule?.recurrence) !== undefined) continue;
-    // A later phase starts when the given side ends, so sides of different lengths need a chosen branch too.
+    // A later phase starts when the given side ends, so sides with different ends need a chosen branch too.
     const ends = (member: CanonicalAdministration) => {
       const repeat = member.schedule?.recurrence;
-      return [repeat?.courseLength, repeat?.courseLengthRange];
+      return [repeat?.courseLength, repeat?.courseLengthRange, repeat?.calendarWindow?.end];
     };
     if (followed?.has(first) && !equalStructuredValues(ends(first), ends(second))) continue;
     const a = first.predicate, b = second.predicate;
