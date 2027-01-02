@@ -263,15 +263,16 @@ export function boundedHold(member: CanonicalAdministration) {
 
 /** Conditions that withhold a dose: "do not take if dizzy" and "unless dizzy"
  * are the same typed fact. A requirement such as "only if dizzy" is not listed,
- * and neither is an "otherwise" dose, which negates another dose's requirement. */
+ * and neither is an "otherwise" dose, which negates the requirement of another branch of its choice. */
 export function standingHolds(course: CanonicalCourse): Set<MedicationCondition> {
   const holds = new Set<MedicationCondition>();
-  for (const stage of course.stages) {
-    const parts: MedicationCondition[] = [];
-    for (const { predicate } of stage.administrations)
-      if (predicate) parts.push(...(predicate.kind === "all" ? predicate.conditions : [predicate]));
-    for (const part of parts)
-      if (part.kind === "not" && !parts.some(other => equalStructuredValues(other, part.condition))) holds.add(part);
+  const parts = ({ predicate }: CanonicalAdministration): MedicationCondition[] =>
+    predicate?.kind === "all" ? predicate.conditions : predicate ? [predicate] : [];
+  for (const { administrations } of course.stages) for (const member of administrations) {
+    const group = member.choice?.groupId;
+    const branches = group === undefined ? [] : administrations.filter(other => other !== member && other.choice?.groupId === group);
+    for (const part of parts(member))
+      if (part.kind === "not" && !branches.some(other => parts(other).some(value => equalStructuredValues(value, part.condition)))) holds.add(part);
   }
   return holds;
 }
