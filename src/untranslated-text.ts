@@ -33,7 +33,7 @@ import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-su
 import { getBodySiteRelationRealization, relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "./relation-terminology";
 import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import { registeredNominalLabel } from "./locale-realization";
-import { coordinatedVerbLabel, translatedConditionEdge, conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument, opaqueSpansCover } from "./instruction-graph";
+import { prefersAuthoredProhibition, coordinatedVerbLabel, translatedConditionEdge, conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument, opaqueSpansCover } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition, CanonicalEvidence,
@@ -512,6 +512,7 @@ function untranslatedFrame(
   graph?: CanonicalInstructionGraph, actionIndex?: number
 ): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
+  if (frame.polaritySource !== "shared" && prefersAuthoredProhibition(frame)) return true;
   if (instructionFrameRetainsAuthoredCondition(frame, graph?.relations, actionIndex, graph?.sourceText, graph?.sourceLocale, locale)) return true;
   const predicate = frame.predicate;
   const definition = getMedicationInstructionAction(predicate.lemma);

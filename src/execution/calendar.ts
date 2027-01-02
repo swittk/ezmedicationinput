@@ -4,6 +4,10 @@
 
 export const SECONDS_PER_MINUTE = 60;
 
+/** Noon names a fixed clock; any other named event needs a configured one. */
+export const namedEventClock = (event: string, eventClock?: Partial<Record<string, string>>): string | undefined =>
+  eventClock?.[event] ?? (event === "NOON" ? "12:00:00" : undefined);
+
 /** Caches expensive Intl.DateTimeFormat objects per time zone. */
 export const dateTimeFormatCache = new Map<string, Intl.DateTimeFormat>();
 

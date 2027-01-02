@@ -30,7 +30,7 @@ import {
   defaultWeeklyDayChoice, sharesWeeklyPositions, alternativeClockTimes, frequencyDisplay, registeredMethodManner, showMethodInDosePreview, methodDisplayWording, methodTextWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
-import { siteTranslationWording, argumentsReachSourceEnd, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement } from "./instruction-action-locale-adapter";
+import { siteTranslationWording, timeQualifiersRead, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, stockProhibitionWording, realizeMedicationMeasurement } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { normalizeUnit } from "./unit-lexicon";
@@ -3157,14 +3157,8 @@ function timedInstructionThai(text: string): string | undefined {
   if (frames.length !== 1 || frame.span.start !== 0 || frame.span.end !== source.length ||
       // A fronted time ("On Mondays, do not ...") keeps the complete supplied warning.
       resolveActionRelationSurface(source.split(/\s/u)[0].toLowerCase()) ||
-      // "At bedtime on dialysis days" keeps its days when the frame holds only the bedtime.
-      !argumentsReachSourceEnd(frame) ||
+      !timeQualifiersRead(frame) ||
       !frame.args.some(arg => arg.role === AdviceArgumentRole.Time)) return undefined;
-  // "Less than 2 hours after meals" keeps its interval when the frame holds only the meal.
-  let unread = source;
-  for (const arg of [...frame.args].sort((a, b) => (b.span?.start ?? 0) - (a.span?.start ?? 0)))
-    if (arg.span) unread = unread.slice(0, arg.span.start) + " " + unread.slice(arg.span.end);
-  if (unread.split(/\s+/u).some(word => /\d/u.test(word) || word && mapIntervalUnit(word.toLowerCase()))) return undefined;
   const realized = realizeInstructionAction(frame, "th");
   return /[A-Za-z]/u.test(realized) ? undefined : realized;
 }

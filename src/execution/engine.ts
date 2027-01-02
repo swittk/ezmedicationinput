@@ -29,6 +29,7 @@ import {
   toLocalClock,
   TimeParts,
   SECONDS_PER_MINUTE,
+  namedEventClock,
 } from "./calendar";
 import {
   DurationUnit,
@@ -1033,8 +1034,7 @@ function expandTiming(
   const exactOffset = resolvedEventOffsetMinutes(repeat);
   if (exactOffset === null) return [];
   const normalized: ExpandedTime[] = [];
-  // Noon names a fixed clock; other event defaults retain their frequency rules.
-  const clockValue = eventClock[code] ?? (code === TimingEvent.Noon ? "12:00:00" : undefined);
+  const clockValue = namedEventClock(code, eventClock);
   if (clockValue) {
     normalized.push({ time: normalizeClock(clockValue), dayShift: 0 });
   } else if (code === TimingEvent["Before Meal"]) {
@@ -6861,7 +6861,7 @@ function guardDecidedChoices(
     // A later phase starts when the given side ends, so sides with different ends need a chosen branch too.
     const ends = (member: CanonicalAdministration) => {
       const repeat = member.schedule?.recurrence;
-      return [repeat?.courseLength, repeat?.courseLengthRange, repeat?.calendarWindow?.end, member.phaseEnd, member.phaseOrigin];
+      return [repeat?.courseLength, repeat?.courseLengthRange, repeat?.calendarWindow, member.phaseStart, member.phaseEnd, member.phaseOrigin];
     };
     if (followed?.has(first) && !equalStructuredValues(ends(first), ends(second))) continue;
     const a = first.predicate, b = second.predicate;
@@ -7003,6 +7003,9 @@ function selectedAlternativeCourse(
   // Validate each active group across the whole course before filtering.
   const followed = new Set<CanonicalAdministration>();
   for (const step of course.stages.slice(0, -1)) for (const member of step.administrations) followed.add(member);
+  const predecessors = new Set<number>();
+  for (const member of members) for (const id of member.phasePredecessors ?? []) predecessors.add(id);
+  for (const member of members) if (member.sourceMember !== undefined && predecessors.has(member.sourceMember)) followed.add(member);
   const selected = new Set(selectedAlternativeMembers(members, options, followed));
   const retainedSourceMembers = new Set<number>();
   for (const member of selected) if (member.sourceMember !== undefined)

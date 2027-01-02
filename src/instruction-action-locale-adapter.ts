@@ -190,6 +190,21 @@ export function argumentsReachSourceEnd(frame: AdviceFrame): boolean {
   return !frame.sourceText || Math.max(...ends) < 0 || frame.span.end - Math.max(...ends) <= 1;
 }
 
+/** "At bedtime on dialysis days" and "less than 2 hours after meals" say more than a frame holding only the bedtime or the meal. */
+export function timeQualifiersRead(frame: AdviceFrame): boolean {
+  const source = frame.sourceText ?? "", spans: Array<[number, number]> = [];
+  for (const { span, text } of frame.args) {
+    // An argument without a span is found by its own words: "cover the area" ends at its site.
+    const start = span ? span.start - frame.span.start : text ? source.lastIndexOf(text) : -1;
+    if (start >= 0) spans.push([start, span ? span.end - frame.span.start : start + text.length]);
+  }
+  spans.sort((a, b) => b[0] - a[0]);
+  if (source && spans.length && source.length - Math.max(...spans.map(([, end]) => end)) > 1) return false;
+  let unread = source;
+  for (const [start, end] of spans) unread = unread.slice(0, start) + " " + unread.slice(end);
+  return !unread.split(/\s+/u).some(word => /\d/u.test(word) || word && mapIntervalUnit(word.toLowerCase()));
+}
+
 /** A physical hold lasts seconds or minutes, or names a registered object such as the breath or a bottle. */
 function withholdsNamedMedicine(frame: AdviceFrame): boolean {
   let medicine = false;

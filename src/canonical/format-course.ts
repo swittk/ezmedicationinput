@@ -261,8 +261,8 @@ function qualifiedRelativeTimePoint(quantity: CanonicalMeasure, words: CourseLan
  * of its members' own lengths, and each later stage opens at that end. */
 function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
   let elapsed: number | undefined = 0;
-  // Treatment start and its day's midnight are different moments; the stated bounds must share one.
-  const origin = course.stages[0].start?.anchor === "treatment-day-start" ? "treatment-day-start" : "treatment-start";
+  // "For 7 days, then" runs from treatment start. Bounds from its midnight can end a day earlier, so they keep their headings.
+  const origin = "treatment-start";
   const plain = (boundary: CanonicalBoundary): boolean => !boundary.displacementRange &&
     !boundary.description && !boundary.contextCode &&
     !boundary.contextReference && !boundary.contextDefinition && !boundary.contextPath;
@@ -1681,7 +1681,10 @@ export function independentTimingDisplay(
     ? retainedTimingDisplay(source, locale, repeat) : { text: source, retained: true } : undefined;
 }
 
-interface DelayedMember { delayMinutes?: number; predicate?: unknown; phaseOrigin?: unknown; phaseStart?: unknown; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
+interface DelayedMember { delayMinutes?: number; predicate?: unknown; asNeeded?: unknown; calendarPredicate?: unknown;
+  excludedWeekdays?: unknown; excludedDates?: unknown; phaseOrigin?: unknown; phaseStart?: unknown; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
+
+const SKIPPED_BY = ["predicate", "asNeeded", "calendarPredicate", "excludedWeekdays", "excludedDates"] as const;
 
 /** "Right eye at 08:00, wait 5 minutes, then left eye" gives both members one
  * standing time. The wait separates them; it does not move the clock each day. */
@@ -1694,8 +1697,8 @@ export function memberDelayOptions<T extends FormatOptions | undefined>(
   for (const other of members) {
     if (other === member) break;
     const elapsed = other.delayMinutes ?? 0;
-    // A dose its own condition can skip is not the one this dose follows.
-    if (other.predicate && !equalStructuredValues(other.predicate, member.predicate)) continue;
+    // A dose that can be skipped on its own is not the one this dose follows.
+    if (SKIPPED_BY.some(fact => other[fact] && !equalStructuredValues(other[fact], member[fact]))) continue;
     // A coded "QD" and a plain daily row can use different clinic times.
     if (elapsed >= 0 && elapsed < delay && equalStructuredValues(other.schedule?.recurrence, recurrence) &&
         equalStructuredValues(other.schedule?.code, member.schedule?.code) &&

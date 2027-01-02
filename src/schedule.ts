@@ -15,7 +15,7 @@ import { courseFromCanonicalRows, nextDueDoses as executeDue, nextDueDosesDetail
   MedicationQuantityCalculationError } from "./execution/engine";
 import { addCalendarDaysAtClock, getTimeParts } from "./execution/calendar";
 import { convertQuantityValue } from "./utils/units";
-import { boundedHold, holdEvaluator, standingHolds, uncertainHoldOutcomes, withholdUncertainDoses } from "./regimen/uncertain-hold";
+import { boundedHold, chosenMembers, holdEvaluator, standingHolds, uncertainHoldOutcomes, withholdUncertainDoses } from "./regimen/uncertain-hold";
 export { MedicationQuantityCalculationError };
 
 type ScheduleInput = FhirDosage | readonly FhirDosage[] | FhirR6DosageInstructionInput |
@@ -29,13 +29,14 @@ function executionCourse(input: CanonicalScheduleInput): CanonicalCourse {
 }
 /** Resolve "next" against the ordered course, before applying the guard.
  * Supply, due visits and detailed visits all use the same admission rule. */
-function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInput, options: T, supply = false) {
+function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInput, options: T, supplied?: () => void) {
   const evaluate = options.evaluateCondition;
   const course = executionCourse(input);
   const tests = new Map<NonNullable<CanonicalAdministration["predicate"]>, (at: string) => boolean>();
   const origins = new Map<CanonicalAdministration, CanonicalAdministration>();
   const stages = course.stages.map(stage => {
-    const holds = stage.administrations.map(boundedHold).filter(h => h !== undefined);
+    const chosen = chosenMembers(stage, options.alternativeChoices);
+    const holds = chosen.map(boundedHold).filter(h => h !== undefined);
     if (!holds.length) return stage;
     // Without answers every visit stays a candidate; the guard only marks it as conditional.
     if (!evaluate) return { ...stage, administrations: stage.administrations.map(member => {
@@ -48,7 +49,7 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
     }) };
     const zone = options.timeZone ?? options.config?.timeZone ?? "UTC";
     // A later query does not restart the hold; the authored start still places it.
-    const starts = stage.administrations.map(member => resolveRepeatBoundsStart(member.schedule?.recurrence, zone));
+    const starts = chosen.map(member => resolveRepeatBoundsStart(member.schedule?.recurrence, zone));
     const order = new Date(options.orderedAt ?? (starts.length && starts.every(start => start)
       ? Math.min(...starts.map(start => +start!)) : options.from));
     const next = holds.some(h => !h.days) ? executeDetailed({ ...course, stages: [stage] },
@@ -62,9 +63,18 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
       if (!guards.length) return member;
       const conditions = guards.map(h => h.guard);
       const predicate = { kind: "all" as const, conditions: member.predicate ? [member.predicate, ...conditions] : conditions };
-      tests.set(predicate, at => (!member.predicate || evaluate(member.predicate, at) === true) &&
-        guards.every(h => (h.end ? Date.parse(at) >= h.end || Date.parse(at) < +order : at !== next?.time) ||
-          (supply ? evaluate(h.guard, at) !== false : evaluate(h.guard, at) === true)));
+      tests.set(predicate, at => {
+        let unknown = false;
+        const allowed = (!member.predicate || evaluate(member.predicate, at) === true) &&
+          guards.every(h => {
+            if (h.end ? Date.parse(at) >= h.end || Date.parse(at) < +order : at !== next?.time) return true;
+            const answer = evaluate(h.guard, at);
+            if (answer === undefined) unknown = true;
+            return supplied ? answer !== false : answer === true;
+          });
+        if (allowed && unknown) supplied?.();
+        return allowed;
+      });
       const copy = { ...member, predicate };
       origins.set(copy, member);
       return copy;
@@ -79,7 +89,8 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
 /** Doses that might be the withheld one are left out of the confirmed schedule. */
 function confirmedDoses(input: CanonicalScheduleInput, options: NextDueDoseOptions) {
   const zone = options.timeZone ?? options.config?.timeZone;
-  const held = withholdUncertainDoses(executionCourse(input), zone, { ...options.config?.eventClock, ...options.eventClock });
+  const held = withholdUncertainDoses(executionCourse(input), zone, { ...options.config?.eventClock, ...options.eventClock },
+    options.alternativeChoices);
   return { held, ...boundedVisits(held?.course ?? input, held && options.evaluateCondition
     ? { ...options, evaluateCondition: holdEvaluator(held.guards, options.evaluateCondition, zone) } : options) };
 }
@@ -110,14 +121,24 @@ export function nextDueDosesDetailed(input: ScheduleInput, options: NextDueDoseO
   }) : doses;
 }
 /** A hold whose condition is unknown may not apply, so its doses are still supplied. */
-function supplyAnswers<T extends NextDueDoseOptions>(input: CanonicalScheduleInput, options: T): T {
+function supplyAnswers<T extends NextDueDoseOptions>(input: CanonicalScheduleInput, options: T, supplied: () => void): T {
   const evaluate = options.evaluateCondition;
   if (!evaluate) return options;
   const holds = standingHolds(executionCourse(input));
   if (!holds.size) return options;
-  const answer: typeof evaluate = (condition, at) => holds.has(condition) ? evaluate(condition, at) !== false
-    : condition.kind === "all" && condition.conditions.some(part => holds.has(part))
-      ? condition.conditions.every(part => answer(part, at) === true) : evaluate(condition, at);
+  const answer: typeof evaluate = (condition, at) => {
+    const parts = holds.has(condition) ? [condition]
+      : condition.kind === "all" && condition.conditions.some(part => holds.has(part)) ? condition.conditions : undefined;
+    if (!parts) return evaluate(condition, at);
+    let unknown = false;
+    const allowed = parts.every(part => {
+      const value = evaluate(part, at);
+      if (value === undefined && holds.has(part)) unknown = true;
+      return holds.has(part) ? value !== false : value === true;
+    });
+    if (allowed && unknown) supplied();
+    return allowed;
+  };
   return { ...options, evaluateCondition: answer };
 }
 export function calculateTotalUnits(options: TotalUnitsOptions | CanonicalSupplyOptions): TotalUnitsResult {
@@ -125,22 +146,27 @@ export function calculateTotalUnits(options: TotalUnitsOptions | CanonicalSupply
     throw new MedicationQuantityCalculationError("missing-regimen",
       "A medication dosage or complete treatment course is required for supply calculation.");
   const dosage = inputToCanonical(options.dosage, options.alternativeChoices);
-  const guarded = boundedVisits(dosage, supplyAnswers(dosage, options), true);
+  // Doses kept for an unanswered hold may not be needed, so their total is a maximum.
+  let unanswered = false;
+  const supplied = () => { unanswered = true; };
+  const kept = (result: TotalUnitsResult): TotalUnitsResult =>
+    unanswered && !result.incomplete ? { ...result, quantityKind: "maximum" } : result;
+  const guarded = boundedVisits(dosage, supplyAnswers(dosage, options, supplied), supplied);
   const total = executeSupply({ ...guarded.options, dosage: guarded.input });
   // One of the named doses is withheld. Supply the most any of those outcomes needs.
   const outcomes = options.timeZone ? uncertainHoldOutcomes(executionCourse(guarded.input), options.timeZone,
-    { ...options.config?.eventClock, ...options.eventClock }) : undefined;
-  if (!outcomes) return total;
+    { ...options.config?.eventClock, ...options.eventClock }, options.alternativeChoices) : undefined;
+  if (!outcomes) return kept(total);
   const evaluate = guarded.options.evaluateCondition;
   const totals = outcomes.map(outcome => executeSupply({ ...guarded.options, dosage: outcome.course,
-    ...(evaluate ? { evaluateCondition: holdEvaluator(outcome.guards, evaluate, options.timeZone, true) } : {}) }));
+    ...(evaluate ? { evaluateCondition: holdEvaluator(outcome.guards, evaluate, options.timeZone, supplied) } : {}) }));
   // "500 mg or 1 g": compare both in one unit. Amounts that cannot be compared keep the whole order.
   let most = totals[0];
   for (const next of totals.slice(1)) {
     const amount = next.unit === most.unit ? next.totalUnits
       : next.totalUnits === 0 ? 0 : convertQuantityValue(next.totalUnits, { unit: next.unit }, { unit: most.unit });
-    if (amount === null && most.totalUnits) return total;
+    if (amount === null && most.totalUnits) return kept(total);
     if (amount === null || amount > most.totalUnits) most = next;
   }
-  return most;
+  return kept(most);
 }

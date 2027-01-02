@@ -48,7 +48,7 @@ import {
   hasSelectedActionWording, matchesNativeNegatedWording,
   conditionWordingCoversTime, extendsInstructionWording,
   qualifiedPointSource, qualifiedPointWording, selectedConditionTimeWording,
-  realizeDurationArgument,
+  realizeDurationArgument, timeQualifiersRead,
   realizeMedicationMeasurement, measurementComparisonSuffix, usesStockMeasurementComparison,
   localizedWeekdayArgument,
   InstructionActionRealizationInput,
@@ -2577,10 +2577,22 @@ function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
         /\sat\s/iu.test(source) && !/\son\s/iu.test(source) &&
         frame.args.some(arg => arg.relation === AdviceRelation.On && !arg.quantity && !/\d/u.test(arg.text) &&
           (arg.role !== AdviceArgumentRole.Time || translatedArgument(arg, locale) === arg.text)))) return true;
+  // "Split 1 tablet in half" splits the tablet, not a "half".
+  if (source && frame.predicate.lemma === "split" && frame.args.some(arg => arg.role === AdviceArgumentRole.Amount) &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Object && arg.relation)) return true;
   const preferred = getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument);
   // A complete Time label may live outside an authored action's own span.
   return !!preferred && (!frame.args.some(arg => arg.clockAlternatives?.length || missingClockOptions(arg)) ||
     sourceTextCoversFrameMeaning(frame, locale));
+}
+
+/** A prohibition that states its own negation keeps its sentence when the frame misses part of its time. */
+export function prefersAuthoredProhibition(frame: AdviceFrame): boolean {
+  return frame.polarity === AdvicePolarity.Negate && Boolean(frame.sourceText) && explicitlyNegatedInstruction(frame.sourceText) &&
+    (frame.args.some(arg => arg.role === AdviceArgumentRole.Time && !arg.quantity) && !timeQualifiersRead(frame) ||
+      // "Until 48 hours after surgery" is one limit, held here as a length and an event.
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Result && arg.relation === AdviceRelation.Until && /\d/u.test(arg.text)) &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation !== AdviceRelation.Until));
 }
 
 /** "Shake well" is an alias of Shake that says more than the plain verb. */
@@ -2913,9 +2925,8 @@ function realizeAction(
   };
   // Never discard inherited prohibition or modality: its governing words may
   // occur outside this frame's exact source span.
-  if (frame.sourceText && !frame.modality &&
-      frame.polarity !== AdvicePolarity.Negate && frame.polaritySource !== "shared" &&
-      prefersAuthoredAction(frame, locale)) {
+  if (frame.sourceText && !frame.modality && frame.polaritySource !== "shared" &&
+      (frame.polarity !== AdvicePolarity.Negate ? prefersAuthoredAction(frame, locale) : prefersAuthoredProhibition(frame))) {
     return trimSemanticText(frame.sourceText);
   }
   // A trailing cadence is independent of the Site preposition. Resolve
@@ -3252,7 +3263,7 @@ function realizeAction(
         : isActivityOffset(adjunct) && !hasKnownAmount(adjunct.quantity!)
           ? realizeActivityOffset(adjunct, undefined, locale) : argumentText(effectiveAdjunct);
       // "Until after dialysis" keeps the limit that the frame holds beside the event's own relation.
-      const limit = (adjunct.role === AdviceArgumentRole.Time || adjunct.role === AdviceArgumentRole.Activity && realizerKey === "object-duration") &&
+      const limit = (adjunct.role === AdviceArgumentRole.Time || adjunct.role === AdviceArgumentRole.Activity) &&
         frame.relation === AdviceRelation.Until && adjunct.relation && adjunct.relation !== AdviceRelation.Until
         ? localizeAdviceRelation(AdviceRelation.Until, locale, "event") : undefined;
       const placed = adjunct === displacedAdjunct || isActivityOffset(adjunct) ? value : (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
@@ -4302,7 +4313,9 @@ function opaqueWordingTranslation(span: CanonicalSourceSpan, fragment: Canonical
     primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim();
   if (supplied) return supplied;
   if (baseLanguageTag(wording.locale ?? inferMedicationLocale(fragment.text, "en")) === baseLanguageTag(locale)) return undefined;
-  return registeredNominalLabel(fragment.text, locale) ?? translatedVehicleDuration(fragment.text, locale) ?? translatedProhibitionList(fragment.text, locale) ??
+  // A "7 day break" is a pause. Only a warning such as "do not break" concerns the tablet.
+  const nominal = /^break$/iu.test(fragment.text.trim()) ? undefined : registeredNominalLabel(fragment.text, locale);
+  return nominal ?? translatedVehicleDuration(fragment.text, locale) ?? translatedProhibitionList(fragment.text, locale) ??
     translatedSiteContactWarning(fragment.text, locale);
 }
 
@@ -4463,7 +4476,9 @@ export function statedConditionTiming(timing: AdviceArgument): string {
   if (activity) return activity;
   const { quantity } = timing, amount = quantity && hasKnownAmount(quantity) ? translatedQuantity(quantity, "en") : "";
   // A Time's own text can already state its relation and its offset, in digits or in words.
-  const [lead, anchor] = timing.relation ? timing.text.split(new RegExp("\\b" + timing.relation + "\\b(.*)", "isu")) : [timing.text];
+  const language = inferMedicationLocale(timing.text, "en"), relation = localizeAdviceRelation(timing.relation, language);
+  const [lead, anchor] = !timing.relation ? [timing.text] : language !== "en" && relation && timing.text.includes(relation)
+    ? timing.text.split(relation) : timing.text.split(new RegExp("\\b" + timing.relation + "\\b(.*)", "isu"));
   const offset = anchor !== undefined && lead.split(/\s+/u).some(word => /\d/u.test(word) || word && mapIntervalUnit(word.toLowerCase()));
   return [offset ? "" : amount, anchor === undefined ? timing.relation : "", timing.text].filter(Boolean).join(" ");
 }

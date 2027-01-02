@@ -1518,6 +1518,9 @@ export function formatSigBatch(
   let completeSentences=style==="long"&&options?.separator===undefined;
   const delayed=dosages.map(dosage=>({delayMinutes:dosage.modifierExtension?.length?getAdministrationOffsetMinutes(dosage):undefined,
     predicate:dosage.modifierExtension?.find(entry=>entry.url===DOSAGE_CONDITION_R5_URL),
+    asNeeded:dosage.asNeeded||Boolean(dosage.asNeededFor?.length),
+    excludedWeekdays:dosage.extension?.find(entry=>entry.url===DOSAGE_EXCLUDED_WEEKDAYS_R5_URL),
+    excludedDates:dosage.modifierExtension?.find(entry=>entry.url===DOSAGE_EXCLUDED_DATES_R5_URL),
     schedule:{recurrence:dosage.timing?.repeat,code:dosage.timing?.code,explicitEvents:dosage.timing?.event}}));
   for(let index=0;index<dosages.length;index++){
     const value=formatSig(dosages[index],style,memberDelayOptions(delayed,delayed[index],options)),trimmed=value.trim();
