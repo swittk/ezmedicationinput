@@ -11,6 +11,7 @@ import type { CanonicalInstructionCondition, CanonicalInstructionGraph, FhirDayO
 import type { AdviceFrame, FhirExtension } from "../types";
 import type { CanonicalAdministration, CanonicalCourse, CanonicalRecurrence, CanonicalStage } from "../canonical/course";
 import { parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
+import { statedConditionTiming } from "../instruction-graph";
 import { lexInput } from "../lexer/lex";
 import { getDayOfWeekMeaning } from "../lexer/meaning";
 import { clockHourInRange, coordinationConnectorKind, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS,
@@ -259,10 +260,8 @@ export function boundedHold(member: CanonicalAdministration) {
         !(days && days > 0 && Number.isInteger(days))) continue;
     const finding = conditionPredicate(edge.condition), timing = edge.conditionTiming;
     // "Pain after exercise" is asked as written, not as any pain.
-    const offset = timing?.quantity?.value !== undefined && !/\d/u.test(timing.text)
-      ? `${timing.quantity.value} ${timing.quantity.unit ?? ""} `.replace(/\s+/gu, " ") : "";
     const stated = timing?.relation && finding?.kind === "state" && finding.expected
-      ? `${finding.text ?? finding.name} ${offset}${timing.relation} ${timing.text}` : undefined;
+      ? `${finding.text ?? finding.name} ${statedConditionTiming(timing)}` : undefined;
     const condition: MedicationCondition | undefined = stated ? { kind: "state", name: stated, text: stated, expected: true } : finding;
     if (condition) return { guard: { kind: "not" as const, condition }, days };
   }

@@ -4443,6 +4443,16 @@ function realizeConditionTiming(timing: AdviceArgument, locale: string): string 
   });
 }
 
+/** The time of a condition as its evaluator is asked: "30 minutes after exercise"
+ * is an offset, while "after exercise for 30 minutes" measures the exercise. */
+export function statedConditionTiming(timing: AdviceArgument): string {
+  const activity = hasDirectedActivityDuration(timing) ? realizeConditionTiming(timing, "en") : undefined;
+  if (activity) return activity;
+  const { quantity } = timing, amount = quantity && hasKnownAmount(quantity) ? translatedQuantity(quantity, "en") : "";
+  // A Time's own text can already open with its offset.
+  return [timing.text.includes(amount) ? "" : amount, timing.relation, timing.text].filter(Boolean).join(" ");
+}
+
 /** A whole predicate label cannot cover an independently qualified edge. */
 export function selectedCompoundConditionWording(relation: CanonicalInstructionRelation) {
   const condition = relation.condition;
