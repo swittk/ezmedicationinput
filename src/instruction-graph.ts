@@ -4160,7 +4160,8 @@ function registeredVerbList(text: string, locale: string): string | undefined {
     if (whole) { verbs.push(whole); continue; }
     // "split crush or chew" leaves out the commas.
     for (const word of part.split(/\s+/u)) {
-      const wording = verbLabel(word, locale);
+      // A noun ("drink grapefruit juice") is no verb of the list.
+      const wording = resolveMedicationInstructionAction(word) && verbLabel(word, locale);
       if (!wording) return undefined;
       verbs.push(wording);
     }

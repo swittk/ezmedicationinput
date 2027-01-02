@@ -987,10 +987,9 @@
     },
     {
       "names": [
-        "bleeding",
-        "bleeds",
-        "bleed"
+        "bleeding"
       ],
+      "conditionAliases": ["bleeds", "bleed"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",

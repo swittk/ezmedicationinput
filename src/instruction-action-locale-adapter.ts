@@ -659,7 +659,8 @@ function negatedAttachmentArguments(c: InstructionActionRealizationInput): {
 } {
   // The shared action selector accepts Object or Theme as the primary
   // nominal. Its separate typed Site remains the attachment target.
-  if (c.theme && c.site) return { theme: c.theme, target: c.site };
+  const applied = c.theme ?? c.material;
+  if (applied && c.site) return { theme: applied, target: c.site };
   const theme = c.frame.args.find(arg => arg.role === AdviceArgumentRole.Theme);
   const target = theme && c.frame.args.find(arg =>
     arg !== theme && (arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Object)

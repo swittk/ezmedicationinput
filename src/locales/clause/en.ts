@@ -1213,8 +1213,8 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
     parts.push(dosePart);
   }
   const routeCode = clause.route?.code;
-  const routeText = statedRouteText(clause) || (routeCode && ROUTE_TEXT[routeCode]);
-  const routeDisplay = matchRouteDisplay(statedRouteText(clause), routeCode, true, clause.route?.codingDisplay,
+  const routeText = clause.route?.text || (routeCode && ROUTE_TEXT[routeCode]);
+  const routeDisplay = matchRouteDisplay(clause.route?.text, routeCode, true, clause.route?.codingDisplay,
     routeCode && ROUTE_SHORT[routeCode]);
   if (routeDisplay?.kind) {
     if (routeDisplay.kind === "qualified" && clause.route?.codingDisplay !== undefined && routeCode)

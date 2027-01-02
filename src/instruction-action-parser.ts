@@ -2884,9 +2884,10 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       }
     }
   }
-  // Communication measures immediately preceding a temporal governor
-  // describe the offset of the call, not its duration.
-  if (c.definition.semanticClass === "communicate" && duration?.quantity && !duration.relation &&
+  // Communication, check and pressure measures immediately preceding a temporal
+  // governor describe the offset of that action, not its duration.
+  if ((c.definition.semanticClass === "communicate" || c.definition.semanticClass === "follow-up" ||
+      c.definition.semanticClass === "apply_pressure") && duration?.quantity && !duration.relation &&
       duration.span && durationIndex !== undefined && !c.conditionalTail &&
       (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
       partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === relIndex &&

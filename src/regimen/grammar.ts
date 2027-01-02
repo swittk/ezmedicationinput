@@ -690,12 +690,14 @@ export const CONSTRUCTIONS: readonly Construction[] = [
   { id: 'regimen.same-occasion-target-administration', priority: 789, relation: 'coordination',
     semanticLicense: 'delayed-target', constraints: [
     constraint('connector.sequence', f => f.site.kind === 'sequence'),
+    // "For up to 7 days" left unread still bounds the first dose.
+    constraint('left.complete', f => f.left.complete),
     constraint('left.open-ended-timed-dose', f => {
       const schedule = f.left.clause.schedule;
       return f.left.hasDose && f.left.hasTargets && hasSameDayAnchor(f.left.clause) &&
         f.left.clause.dose?.unit === f.right.clause.dose?.unit && !f.left.prn && !!schedule &&
-        schedule.duration === undefined && schedule.count === undefined && schedule.countMax === undefined &&
-        schedule.boundsEnd === undefined;
+        schedule.duration === undefined && schedule.durationMax === undefined &&
+        schedule.count === undefined && schedule.countMax === undefined && schedule.boundsEnd === undefined;
     }),
     // "Wait 5-10 minutes" names no single delay, so the second dose has no exact time.
     // Nor does "wait 5 minutes, wipe away excess" once another step follows the wait.

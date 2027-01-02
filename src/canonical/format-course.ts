@@ -281,7 +281,8 @@ function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
       if (member.phaseStart || member.phaseEnd || member.phasePredecessors?.length || member.choice ||
           member.phaseOrigin?.value || member.delayMinutes !== undefined) return false;
       const repeat = (member.schedule ?? member.provisionalSchedule)?.recurrence;
-      if (repeat?.calendarWindow) return false;
+      // A dated visit does not open with its stage, so its length cannot restate the stage.
+      if (repeat?.calendarWindow || member.schedule?.explicitEvents?.length) return false;
       const own = repeat?.courseLengthRange ? undefined : exactCourseDays(repeat?.courseLength);
       if (position === 0) length = own;
       else if (own !== length) return false;

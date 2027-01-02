@@ -34,6 +34,12 @@ export function describesPatientState(text: string): boolean {
   return state ? state.conditionI18n?.en === state.text : /ing(?: |$)/u.test(key) && CIRCUMSTANCES.has(key);
 }
 
+/** As a reason, "sleeping" asks for help to sleep. As a state it means asleep,
+ * so it never borrows the wording of insomnia. */
+export function namesSleepingState(text: string): boolean {
+  return /^sleep(?:ing)?$/u.test(normalizeSymptomKey(text));
+}
+
 const POSTURE = /^\s+(?:on|upon|while|when|during)\s+([a-z]+(?:\s+down)?)(?=$|\s)/iu;
 const TIMED_TAIL = /^(?:$|\s+(?:after|before|at|within|in|for|on|\d))/iu;
 
@@ -68,6 +74,7 @@ export interface SelectedFindingWording { text: string; label: string | undefine
 
 function findingForms(text: string, sourceLocale: string, targetLocale: string, selected: readonly SelectedFindingWording[]) {
   const key = normalizeSymptomKey(text);
+  if (namesSleepingState(text)) return undefined;
   for (const finding of selected) if (finding.label && normalizeSymptomKey(finding.text) === key) return { base: finding.label };
   let definition: Pick<SymptomDefinition, "i18n" | "conditionI18n" | "text" | "coding"> | undefined =
     STATES.get(key) ?? resolveSymptomDefinition(text);
@@ -178,6 +185,8 @@ export function translateFindingPredicate(body: string, sourceLocale: string, ta
   // "You develop nausea or dizziness": the opening predicate also belongs to each bare finding after it.
   const opening = text.slice(terms[0].start, terms[0].end), begun = adapter.parseConditionCourse?.(opening);
   const onset = begun?.change === "begins" && opening.endsWith(begun.body) ? opening.slice(0, -begun.body.length) : "";
+  // A closing time may belong to every finding it follows, so the sentence stays whole.
+  if (onset && untimed !== tail) return undefined;
   for (let index = 0; index < terms.length; index++) {
     if (index % 2) { if (terms[index].operator !== operator) return undefined; continue; }
     const stated = text.slice(terms[index].start, terms[index].end);

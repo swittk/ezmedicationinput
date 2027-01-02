@@ -78,7 +78,7 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
 /** Doses that might be the withheld one are left out of the confirmed schedule. */
 function confirmedDoses(input: CanonicalScheduleInput, options: NextDueDoseOptions) {
   const zone = options.timeZone ?? options.config?.timeZone;
-  const held = withholdUncertainDoses(executionCourse(input), zone);
+  const held = withholdUncertainDoses(executionCourse(input), zone, { ...options.config?.eventClock, ...options.eventClock });
   return { held, ...boundedVisits(held?.course ?? input, held && options.evaluateCondition
     ? { ...options, evaluateCondition: holdEvaluator(held.guards, options.evaluateCondition, zone) } : options) };
 }
@@ -127,7 +127,8 @@ export function calculateTotalUnits(options: TotalUnitsOptions | CanonicalSupply
   const guarded = boundedVisits(dosage, supplyAnswers(dosage, options), true);
   const total = executeSupply({ ...guarded.options, dosage: guarded.input });
   // One of the named doses is withheld. Supply the most any of those outcomes needs.
-  const outcomes = options.timeZone ? uncertainHoldOutcomes(executionCourse(guarded.input), options.timeZone) : undefined;
+  const outcomes = options.timeZone ? uncertainHoldOutcomes(executionCourse(guarded.input), options.timeZone,
+    { ...options.config?.eventClock, ...options.eventClock }) : undefined;
   if (!outcomes) return total;
   const evaluate = guarded.options.evaluateCondition;
   const totals = outcomes.map(outcome => executeSupply({ ...guarded.options, dosage: outcome.course,

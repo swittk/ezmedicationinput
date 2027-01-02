@@ -1163,8 +1163,14 @@ export function explicitDoseLexicalEnd(
   const implied = impliedSingleDoseAt(tokens, start, options, limit);
   // "May take another tablet" is one instruction: no boundary separates the
   // verb from its own noun. "Then another tablet" still starts a new dose.
-  if (implied) return start > 0 && resolveMedicationInstructionAction(normalizeTokenLower(tokens[start - 1]), options)
-    ? undefined : implied.end;
+  if (implied) {
+    const names = (index: number) => index >= 0 &&
+      Boolean(resolveMedicationInstructionAction(normalizeTokenLower(tokens[index]), options));
+    // "Take PO another tablet": a route can stand between the two.
+    for (let index = start - 1; index >= Math.max(0, start - 6); index--)
+      if (names(index)) return index === start - 1 || actionRouteEnd(tokens, index + 1, options) === start ? undefined : implied.end;
+    return implied.end;
+  }
   const prefix = supplementalDosePrefixAt(tokens, start, limit);
   if (prefix) return explicitScalarDoseLexicalEnd(tokens, prefix.quantityStart, options, limit);
   if (quantityHasSupplementalPrefix(tokens, start)) return undefined;
@@ -1430,7 +1436,8 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // in their own instruction; neither one directs an administration here.
     const implied = getProceduralFrames(context).some(frame =>
       (frame.modality !== undefined || frame.polarity === AdvicePolarity.Negate) &&
-      frame.span.start <= token.sourceStart && token.sourceEnd <= frame.span.end) ? undefined
+      frame.span.start <= token.sourceStart && (token.sourceEnd <= frame.span.end ||
+        actionRouteEnd(context.tokens, context.tokens.findIndex(next => next.sourceStart >= frame.span.end), context.options) === start)) ? undefined
       : impliedSingleDoseAt(context.tokens, start, context.options, context.limit);
     const impliedTokens = implied && tokensAvailable(context, start, implied.end - start);
     if (implied && impliedTokens) return [lexicalSign({
