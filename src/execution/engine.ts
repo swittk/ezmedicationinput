@@ -2,8 +2,6 @@ import { equalStructuredValues } from "../stable-structure";
 import { formatDailyPositionConflict } from "../i18n";
 import { selectMedicationInstructionMethodCoding, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import type { AdviceClockLimit } from "../types";
-import { dailyClockConflict, type DailyPositionConflict, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
-  isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset, wholeWeekPeriod } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
  * calculations operate on native clinical facts, never FHIR storage markers. */
@@ -31,6 +29,7 @@ import {
   toLocalClock,
   TimeParts,
   SECONDS_PER_MINUTE,
+  namedEventClock,
 } from "./calendar";
 import {
   DurationUnit,
@@ -91,13 +90,16 @@ import type {
   TotalUnitsResult,
 } from "../types";
 import { arrayIncludes } from "../utils/array";
-import { convertValue, convertQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
+import { getBodySiteAdministrationTargetCount } from "../body-site-target";
+import { convertValue, convertQuantityValue, sameConvertedQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
-import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../hpsg/lexical-classes";
 import { getDoseQuantityUnit } from "../maps";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
-  measuredClockShiftSeconds,
+  dailyClockConflict, type DailyPositionConflict, preferredTimingCoding as executionTimingCoding,
+  timingCodeMeaning, timingPreviewDescriptor, isStandardTimingCoding as isRegisteredTimingCoding,
+  hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset, wholeWeekPeriod,
+  DOSE_TARGET_DAYPART_CLOCK_RANGES, clockHourInRange, measuredClockShiftSeconds, measuredPositionDose,
   TIMING_CODE_DAILY_FREQUENCIES,
   TIMING_CODE_HOURLY_PERIODS,
   FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
@@ -181,7 +183,7 @@ class ChronologicalQueue<T extends Pick<ChronologicalEvent, "at" | "serial">> {
 
 /** A canonical stage array already owns order; only the compatibility array
  * input needs grouping. No retained wire metadata is read by these helpers. */
-function courseFromCanonicalRows(rows: readonly CanonicalAdministration[]): CanonicalCourse {
+export function courseFromCanonicalRows(rows: readonly CanonicalAdministration[]): CanonicalCourse {
   const groups = new Map<number, CanonicalAdministration[]>();
   for (const row of rows) {
     const sequence = row.stageOrdinal ?? 1;
@@ -235,6 +237,8 @@ interface DueOwner {
 
 interface DetailedExecution {
   owners: Map<CanonicalAdministration, DueOwner>;
+  /** Only visits that actually passed a selective condition during admission. */
+  conditionalVisits?: Map<NonNullable<CanonicalAdministration["conditionTarget"]>, Set<string>>;
 }
 
 function occurrenceTime(value: Occurrence): string {
@@ -349,15 +353,20 @@ function getAdministrationTargetMultiplier(
   dosage: CanonicalAdministration,
   context: MedicationContext | undefined
 ): number {
-  if (dosage.doseAllocation === "total" || dosage.targetCount === undefined || dosage.targetCount === 1) return 1;
+  if (dosage.doseAllocation === "total") return 1;
+  // A native course can state a per-site dose and leave a registered pair's
+  // count to its site, as the printed directions already do.
+  const targetCount = dosage.targetCount ?? (dosage.doseAllocation === "per-target"
+    ? getBodySiteAdministrationTargetCount(dosage.target) : undefined);
+  if (targetCount === undefined || targetCount === 1) return 1;
   const amount = dosage.amounts?.[0];
   const high = amount?.range?.high;
   const doseUnit = getDoseQuantityUnit(amount?.quantity ??
     (high?.value !== undefined && Number.isFinite(high.value) && high.value > 0 ? high : amount?.range?.low), false);
-  if (!doseUnitSupportsPerTargetMultiplication(doseUnit, context)) {
+  if (dosage.doseAllocation !== "per-target" && !doseUnitSupportsPerTargetMultiplication(doseUnit, context)) {
     return 1;
   }
-  return dosage.targetCount ?? 1;
+  return targetCount;
 }
 function isDateAlignedToPeriodCycle(
   candidateDay: Date,
@@ -518,7 +527,7 @@ function parseBoundsDurationUnit(quantity: CanonicalMeasure | undefined): Durati
 }
 
 const CALENDAR_DATE_BOUND = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/u;
-function resolveRepeatBoundsStart(
+export function resolveRepeatBoundsStart(
   repeat: Pick<CanonicalRecurrence, "calendarWindow"> | undefined,
   timeZone: string
 ): Date | null {
@@ -1025,8 +1034,7 @@ function expandTiming(
   const exactOffset = resolvedEventOffsetMinutes(repeat);
   if (exactOffset === null) return [];
   const normalized: ExpandedTime[] = [];
-  // Noon names a fixed clock; other event defaults retain their frequency rules.
-  const clockValue = eventClock[code] ?? (code === TimingEvent.Noon ? "12:00:00" : undefined);
+  const clockValue = namedEventClock(code, eventClock);
   if (clockValue) {
     normalized.push({ time: normalizeClock(clockValue), dayShift: 0 });
   } else if (code === TimingEvent["Before Meal"]) {
@@ -1086,6 +1094,10 @@ function expandTiming(
     });
   }
   return normalized;
+}
+/** The clocks this event gives on its own day; "with meals" gives several. */
+export function eventVisitClocks(code: string, repeat: CanonicalRecurrence, config: Omit<NextDueDoseConfig, "timeZone">): string[] {
+  return expandTiming(code, config as NextDueDoseConfig, repeat).filter(entry => !entry.dayShift).map(entry => entry.time);
 }
 /** Relative meal positions also identify their underlying meal, even
  * when a written clock directly supplies the administration time. */
@@ -2885,6 +2897,14 @@ function measuredRateDurationRange(
 /** A rolling quantity allowance retains its open endpoint through ranged
  * admission and the existing quantity solver. Fixed-dose counts are closed. */
 interface ExecutableQuantityCap extends CanonicalOccurrenceCapExpr { strict?: true }
+/** True when even the smallest authored dose does not fit a period ceiling. */
+function ceilingExcludesEveryDose(member: CanonicalAdministration, context?: MedicationContext): boolean {
+  const first = member.amounts?.length === 1 ? member.amounts[0] : undefined;
+  const probe = first?.range?.low && !first.quantity
+    ? { ...member, amounts: [{ ...first, range: undefined, quantity: first.range.low }] } : member;
+  return executableQuantityCaps(probe, context).some(cap => cap.max < 1);
+}
+
 function executableQuantityCaps(
   dosage: CanonicalAdministration,
   context?: MedicationContext,
@@ -2952,11 +2972,9 @@ function executableQuantityCaps(
     const max = asQuantity ? doseCapacity * dose.value
       : maximumOperator === "<" ? Math.ceil(doseCapacity - 1e-9) - 1
       : Math.floor(doseCapacity + 1e-9);
-    // A stated ceiling below the authored dose is contradictory. Preserve
-    // the clinician's editable schedule rather than turning a suggestion
-    // conflict into a universal zero-dose veto; supply will retain the
-    // unevaluable limit as a maximum instead.
-    if (asQuantity ? max <= 0 : max < 1) continue;
+    // A ceiling below one authored dose admits no administration: nothing is
+    // due and supply refuses. The authored dose and schedule stay editable.
+    if (asQuantity ? max <= 0 : max < 0) continue;
     const cap: ExecutableQuantityCap = { max, period, periodUnit: periodUnit as DurationUnit };
     if (asQuantity && maximumOperator === "<") cap.strict = true;
     caps.push(cap);
@@ -4839,6 +4857,8 @@ interface UncommittedCycleEvent extends ChronologicalEvent {
   key: string;
   member: CanonicalAdministration;
   quota: CycleEventQuota;
+  /** Index in this member's own batch before interleaving other medications. */
+  visitIndex?: number;
   /** Source-calendar frequency allowance, shared by this period's clock opportunities. */
   calendarAllowance?: CycleCountAllowance;
   /** Actual administration history, already charged to the quantity ledger. */
@@ -4869,6 +4889,8 @@ interface SharedCycleCountAllowance extends CycleCountAllowance {
   rangeWitness?: { remaining: number; quantity: number; maximum: number; historyAfter: number; after?: number; daily?: Map<CycleCountAllowance, number> } | null;
 }
 interface CycleEventQuota extends CycleCountAllowance {
+  /** A selective hold belongs to this member, even when its count is shared. */
+  hold?: SelectiveHold;
   /** A deliberately overlapping course retains its own daily PRN allowance. */
   daily?: { day: number; remaining: number };
   /** Continuing slices and timing daughters refer to one daily owner in this cycle. */
@@ -4936,7 +4958,7 @@ function hasContinuingCap(course: CanonicalCourse, kind: "rolling" | "lifetime")
 }
 type EmitCycleOpportunity = (
   iso: string | undefined, key: string, member: CanonicalAdministration,
-  quota: CycleEventQuota, occurrence?: OccurrenceWithOrigin
+  quota: CycleEventQuota, occurrence?: OccurrenceWithOrigin, visitIndex?: number
 ) => boolean;
 function hasRollingCycleLimit(course: CanonicalCourse): boolean {
   for (const stage of course.stages)
@@ -5461,6 +5483,12 @@ function scheduleTreatmentRelativeCourse(
         } else if (rollingUsage)
           localOptions.priorDoseTimes = rollingPriorTimes(rollingUsage, key, options.priorDoseTimes);
         if (member.countEligibilityStart) localOptions.countEligibilityStart = member.countEligibilityStart;
+        if (collect && original.conditionAllocationUnresolved && measuredPositionDose(original.conditionTarget)) {
+          // A delayed visit's nominal date is not the date that an exclusion names.
+          const unguarded = { ...execution, excludedDates: undefined, excludedWeekdays: undefined };
+          localOptions.hold = quota.hold = selectiveHold(unguarded, localOptions, timeZone,
+            dateEligibility(getDosageExcludedDates(original), new Set(getDosageExcludedWeekdays(original)), timeZone));
+        }
         if ((deferred || shared) && collect) {
           // Search and cycle clipping bound the opportunities we can inspect.
           // Only this member's owned end or accepted dose can close its phase.
@@ -5491,12 +5519,22 @@ function scheduleTreatmentRelativeCourse(
           const emitNext = (after: Date) => {
             if (collect(undefined, key, original, quota)) return;
             const dated = quota.dated;
-            const next = dated ? dated.starts[dated.next++] : remainingCandidates-- > 0
-              ? scheduleDue(execution, { ...localOptions, from: after, limit: 1 }, detail)[0] : undefined;
-            if (next && (!effectiveEnd || Date.parse(occurrenceTime(next)) < effectiveEnd.getTime()))
+            // The ledger admits one visit at a time. A daypart needs the next
+            // real opportunity too, even if this visit would exhaust the count.
+            const starts = dated ? dated.starts : remainingCandidates-- > 0
+              ? scheduleDue(execution, { ...localOptions, from: after, limit: quota.hold ? 2 : 1 }, detail) : [];
+            const index = dated ? dated.next++ : 0;
+            const next = starts[index];
+            if (next && (!effectiveEnd || Date.parse(occurrenceTime(next)) < effectiveEnd.getTime())) {
+              if (quota.hold) {
+                // Lazy members offer one start per batch. Keep its predecessor
+                // until the ledger has decided whether to spend the count.
+                if (!dated) quota.hold.previous = quota.hold.visits?.[0];
+                quota.hold.visits = starts;
+              }
               collect(occurrenceTime(next), key, original, quota,
-                detail && ownOccurrence(next, dueOwner(detail, original)));
-            else if (completionEnd)
+                detail && ownOccurrence(next, dueOwner(detail, original)), index);
+            } else if (completionEnd)
               completeMember(memberCompletion(member, completionEnd));
           };
           quota.advance = (at, accepted, conditionEligible) => {
@@ -5535,16 +5573,18 @@ function scheduleTreatmentRelativeCourse(
         // A later query selects its suffix without re-spending the source count.
         const times = (!collect && !rollingUsage ? member.finiteCandidates : undefined) ??
           scheduleDue(execution, Object.assign({}, localOptions, { limit }), detail);
+        if (quota.hold) quota.hold.visits = times;
         // Register even an all-partial list so history can exhaust its quota.
         if (eventStatus) collect!(undefined, key, original, quota);
         let history = rollingUsage?.get(key), emitted = 0;
-        for (const value of times) {
+        for (let index = 0; index < times.length; index++) {
+          const value = times[index];
           const at = occurrenceTime(value);
           const instant = Date.parse(at);
           if (instant < effectiveFrom.getTime()) continue;
           if (effectiveEnd && instant >= effectiveEnd.getTime()) break;
           const occurrence = detail && ownOccurrence(value, dueOwner(detail, original));
-          if (collect) collect(at, key, original, quota, occurrence);
+          if (collect) collect(at, key, original, quota, occurrence, index);
           else {
             doses.push(occurrence ?? at);
             if (rollingUsage) {
@@ -6387,7 +6427,7 @@ function chronologicalRepeatedEvents(
   };
   let explicitQuotas: Map<CycleEventQuota, number> | undefined;
   let explicitAllowanceDelta: Map<ReturnType<typeof cycleCountAllowance>, number> | undefined;
-  const emit: EmitCycleOpportunity = (iso, key, member, quota, occurrence) => {
+  const emit: EmitCycleOpportunity = (iso, key, member, quota, occurrence, visitIndex) => {
     if (quota.explicitEventStatus && !explicitQuotas?.has(quota))
       (explicitQuotas ??= new Map()).set(quota, 0);
     const at = iso === undefined ? undefined : Date.parse(iso);
@@ -6426,6 +6466,7 @@ function chronologicalRepeatedEvents(
     if (at !== undefined && iso !== undefined && (!until || at < until.getTime())) {
       const event: UncommittedCycleEvent = { at, iso, key, member, quota, serial: serial++ };
       if (occurrence) event.occurrence = occurrence;
+      if (quota.hold) event.visitIndex = visitIndex;
       if (quota.calendarAllowances) event.calendarAllowance = quota.calendarAllowances.events.get(at);
       queue.push(event);
     }
@@ -6514,11 +6555,16 @@ function chronologicalRepeatedEvents(
       // of this phase's actual history has drained.
       const eligibleOpportunity = event.at >= from.getTime() ||
         (!event.member.asNeeded && !(event.quota.shared ?? event.quota).hasActualHistory);
-      const conditionEligible = actual || !eligibleOpportunity || !event.quota.advance ||
-        conditionAllowsAdministration(getDosageCondition(event.member), options, event.iso);
-      if (quantityEstimation && event.member.conditionAllocationUnresolved &&
-          !actual && eligibleOpportunity && conditionEligible)
-        requireResolvedConditionAllocation(event.member, options, event.iso);
+      // A selective hold is a condition too. Its rejected visits must not
+      // renew the search allowance, or an open course never stops looking.
+      let conditionEligible = true;
+      if (!actual && eligibleOpportunity) {
+        if (event.quota.advance)
+          conditionEligible = conditionAllowsAdministration(getDosageCondition(event.member), options, event.iso);
+        if (conditionEligible && event.member.conditionAllocationUnresolved)
+          conditionEligible = allocationAllowsOccurrence(event.member, options, event.iso, !!quantityEstimation,
+            event.quota.hold, detail, event.visitIndex);
+      }
       const accepted = actual || eligibleOpportunity && conditionEligible && accept(event);
       if (actual) {
         (event.quota.shared ?? event.quota).lastRecordedAt = event.at;
@@ -6787,20 +6833,75 @@ function executionChoice(dosage: CanonicalAdministration) {
   }
   return choice;
 }
+/** A guard and its stated fallback are one choice that the reading itself
+ * decides. Each member keeps its predicate, so every visit is still checked;
+ * an unknown reading leaves the choice to the clinician.
+ */
+function guardDecidedChoices(
+  members: readonly CanonicalAdministration[],
+  options: NextDueDoseOptions,
+  followed?: ReadonlySet<CanonicalAdministration>,
+  stageOf?: ReadonlyMap<CanonicalAdministration, number>
+): Set<string> | undefined {
+  const evaluate = options.evaluateCondition;
+  if (!evaluate) return undefined;
+  const groups = new Map<string, CanonicalAdministration[]>();
+  for (const member of members) {
+    const choice = executionChoice(member);
+    if (!choice) continue;
+    const group = groups.get(choice.groupId);
+    if (group) group.push(member);
+    else groups.set(choice.groupId, [member]);
+  }
+  let decided: Set<string> | undefined;
+  for (const [id, group] of groups) {
+    if (options.alternativeChoices?.[id] || group.length !== 2) continue;
+    const [first, second] = group;
+    if (first.choice!.nested || second.choice!.nested ||
+        first.choice!.branchId === second.choice!.branchId) continue;
+    // The side that is never given cannot complete its own count or dates, so that phase needs a chosen branch.
+    if (first.schedule?.explicitEvents?.length || second.schedule?.explicitEvents?.length) continue;
+    if (finiteCompletionCount(first.schedule?.recurrence) !== undefined ||
+        finiteCompletionCount(second.schedule?.recurrence) !== undefined) continue;
+    // A later phase starts when the given side ends, so sides with different ends need a chosen branch too.
+    const ends = (member: CanonicalAdministration) => {
+      const repeat = member.schedule?.recurrence;
+      return [repeat?.courseLength, repeat?.courseLengthRange, repeat?.calendarWindow, member.phaseStart, member.phaseEnd, member.phaseOrigin,
+        member.phasePredecessors, member.delayMinutes, member.anchoredLength,
+        // A branch in its own phase still takes that phase's time when it is not given.
+        stageOf?.get(member)];
+    };
+    if (followed?.has(first) && !equalStructuredValues(ends(first), ends(second))) continue;
+    const a = first.predicate, b = second.predicate;
+    if (!a || !b) continue;
+    const guard = b.kind === "not" && equalStructuredValues(b.condition, a) ? a
+      : a.kind === "not" && equalStructuredValues(a.condition, b) ? b : undefined;
+    if (!guard) continue;
+    const start = options.from ?? options.orderedAt;
+    const at = start instanceof Date ? start.toISOString() : String(start ?? "");
+    if (evaluate(guard, at) !== undefined) (decided ??= new Set()).add(id);
+  }
+  return decided;
+}
+
 /** Resolve outer groups before considering choices in their selected branches.
  * Returned members retain identity; the course owner removes resolved markers.
  */
 function selectedAlternativeMembers<T extends CanonicalAdministration>(
   members: readonly T[],
-  options: NextDueDoseOptions
+  options: NextDueDoseOptions,
+  followed?: ReadonlySet<CanonicalAdministration>,
+  stageOf?: ReadonlyMap<CanonicalAdministration, number>
 ): T[] {
   if (!members.some(hasAlternativeChoice)) return [...members];
   // A group can appear both on its own and under another selected plan.
   // Index each reachable membership, stopping at the first inactive parent.
   const groups = new Map<string, Set<string>>();
   const active: T[] = [];
+  const decided = guardDecidedChoices(members, options, followed, stageOf);
   for (const member of members) {
     let choice = executionChoice(member);
+    if (choice && decided?.has(choice.groupId)) choice = undefined;
     while (choice) {
       let branches = groups.get(choice.groupId);
       if (!branches) groups.set(choice.groupId, branches = new Set());
@@ -6851,6 +6952,8 @@ function selectedAlternativeMembership(
 const retainedChoice = Symbol("retainedChoice");
 const countedChoice = Symbol("countedChoice");
 const sharedPosition = Symbol("sharedPosition");
+/** This query's copies of predicates whose answer selects one side of a choice. */
+const decidedGuards = new WeakSet<object>();
 type CompletionPath = CanonicalChoice | typeof sharedPosition;
 type SelectedAdministration = CanonicalAdministration & {
   [retainedChoice]?: CompletionPath;
@@ -6907,7 +7010,19 @@ function selectedAlternativeCourse(
   const members: CanonicalCourse["stages"][number]["administrations"] = [];
   for (const step of course.stages) members.push(...step.administrations);
   // Validate each active group across the whole course before filtering.
-  const selected = new Set(selectedAlternativeMembers(members, options));
+  // A repeated phase is followed by its own next repetition.
+  const followed = new Set<CanonicalAdministration>(), stageOf = new Map<CanonicalAdministration, number>();
+  course.stages.forEach((step, stage) => {
+    const continues = stage < course.stages.length - 1 || (step.count ?? 1) > 1 || step.countUnresolved;
+    for (const member of step.administrations) {
+      stageOf.set(member, stage);
+      if (continues) followed.add(member);
+    }
+  });
+  const predecessors = new Set<number>();
+  for (const member of members) for (const id of member.phasePredecessors ?? []) predecessors.add(id);
+  for (const member of members) if (member.sourceMember !== undefined && predecessors.has(member.sourceMember)) followed.add(member);
+  const selected = new Set(selectedAlternativeMembers(members, options, followed, stageOf));
   const retainedSourceMembers = new Set<number>();
   for (const member of selected) if (member.sourceMember !== undefined)
     retainedSourceMembers.add(member.sourceMember);
@@ -6948,6 +7063,8 @@ function selectedAlternativeCourse(
               ...(changedPredecessors ? { phasePredecessors: selectedPredecessors } : {}),
             };
             const choice = component.choice;
+            if (choice && component.predicate && !options.alternativeChoices?.[choice.groupId])
+              decidedGuards.add(resolved.predicate = { ...component.predicate });
             if (shared) resolved[countedChoice] = sharedPosition;
             else if (choice && counted) resolved[countedChoice] = choice;
             else if (choice && previous && !hasDeclaredAdministrationCompletion(component) &&
@@ -7122,6 +7239,10 @@ type PhaseCountOptions = NextDueDoseOptions & {
   advanceInitialStageCompletion?: (initial: AcceptedStageCompletion, anchor: Date) => AcceptedStageCompletion;
   /** Resolved event source-day cadence, separate from the finite duration origin. */
   clockOrigin?: Date;
+  /** Cadence origin when no order time is known. It does not limit admission. */
+  cadenceOrigin?: Date;
+  /** The clock walker supplies its resolved slots before any selective admission. */
+  hold?: SelectiveHold;
   /** Actual structural opening, independent of the nominal cadence anchor. */
   eligibleFrom?: Date;
   /** Already-resolved exclusive actual end of the enclosing phase. */
@@ -7137,22 +7258,24 @@ type PhaseCountOptions = NextDueDoseOptions & {
   prnOpportunityFrom?: Date;
   /** Actual doses already owned by history, excluded before nominal replay admission. */
   countedActualTimes?: ReadonlySet<number>;
+  /** Exclusive query cutoff for counting. It never changes the prescription. */
+  queryEnd?: Date;
   /** Numeric supply has an explanation field for retained unevaluated caps. */
-  /** Exclusive end of the requested supply window. */
-  supplyWindowEnd?: Date;
   quantityEstimation?: true;
   /** A finite supply query needs completion only while it can affect that query.
    * This search fence never becomes an authored end or a completion point. */
   completionSearchEnd?: Date;
   /** Boundary probes need candidates, not query-level incomplete-timing diagnostics. */
   candidateOnly?: true;
+  /** These visits complete a phase, so supply cannot assume that a selective hold allowed them. */
+  provesCompletion?: true;
   /** Completion/range callers decide completeness after their own count admission. */
   explicitEventStatus?: ExplicitEventStatus;
   /** Only rounded course supply collects one remaining ceiling per contributing member. */
   roundingLimits?: Map<string, { remaining: number | undefined; unit: CanonicalMeasure | undefined }>;
 };
-/** Private admission for an already resolved scalar clock walk. The visitor
- * activates it only when no source-period frequency allowance is required. */
+/** Stop a scalar clock walk as soon as its requested doses have been
+ * admitted. A calendar allowance may already have checked the condition. */
 interface GuardedClockAdmission {
   accepts: (at: string) => boolean;
   limit: number;
@@ -7164,7 +7287,16 @@ interface GuardedClockAdmission {
 function conditionAllowsAdministration(
   condition: CanonicalAdministration["predicate"], options: NextDueDoseOptions, at: string
 ): boolean {
-  return !condition || !options.evaluateCondition || !!options.evaluateCondition(condition, at);
+  if (!condition || !options.evaluateCondition) return true;
+  const answer = options.evaluateCondition(condition, at);
+  // Neither side of a guarded choice can be ruled out at this visit.
+  if (answer === undefined && decidedGuards.has(condition) && requiresCompleteSupplyTiming(options))
+    throw new MedicationQuantityCalculationError(
+      "alternative-choice-required",
+      "The condition that selects between these alternatives is unknown at " + at +
+        ". Supply its answer or choose one branch using alternativeChoices."
+    );
+  return !!answer;
 }
 function requiresCompleteSupplyTiming(options: NextDueDoseOptions): boolean {
   const phase = options as PhaseCountOptions;
@@ -7742,16 +7874,20 @@ export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: Ne
     scalar = dueOwner(detail, administration);
     detail.owners.set(administration, scalar);
   }
-  return scheduleDue(prnExecutionInput(dosage, options?.priorDoseTimes, detail), options, detail).map(value => {
+  const doses = scheduleDue(prnExecutionInput(dosage, options?.priorDoseTimes, detail), options, detail);
+  return doses.map(value => {
     const occurrence = typeof value === "string" ? undefined : value;
     const { administration, source } = occurrence?.owner ?? scalar!;
+    const time = occurrenceTime(value);
+    const conditional = getDosageCondition(administration) ||
+      administration.conditionTarget && detail.conditionalVisits?.get(administration.conditionTarget)?.has(time);
     return {
-      time: occurrenceTime(value),
+      time,
       administration: administration as DueDose["administration"],
       source,
       origins: occurrence?.origins?.length ? occurrence.origins : undefined,
       asNeeded: !!administration.asNeeded,
-      condition: getDosageCondition(administration) ? options.evaluateCondition ? "evaluated" : "assumed" : "none",
+      condition: conditional ? options.evaluateCondition ? "evaluated" : "assumed" : "none",
     };
   });
 }
@@ -7835,7 +7971,8 @@ function scheduleDue(
       (repeatForCount.count !== undefined || repeatForCount.countMax !== undefined) &&
       !isSingleAdministrationRepeat(repeatForCount, one.schedule?.explicitEvents) &&
       (hasPeriodLimits(one) || getTimingOccurrenceCap(repeatForCount) ||
-       one.predicate || one.excludedDates?.length || one.excludedWeekdays?.length)
+       one.predicate || one.excludedDates?.length || one.excludedWeekdays?.length ||
+       one.conditionAllocationUnresolved && measuredPositionDose(one.conditionTarget))
     ? repeatOccurrenceCap(repeatForCount) : undefined;
   const acceptedCount = eligibleCount ?? constrainedCount;
   if (acceptedCount !== undefined) {
@@ -7919,11 +8056,11 @@ function scheduleDue(
   }
   if (hasUntimedSupplyCapacity(one)) return [];
   const guard = getDosageCondition(one);
-  const allocationUnresolved = requiresCompleteSupplyTiming(options) && one.conditionAllocationUnresolved;
+  const selective = one.conditionAllocationUnresolved && !!measuredPositionDose(one.conditionTarget);
+  const supply = requiresCompleteSupplyTiming(options) || !!selective &&
+    !!(options as PhaseCountOptions).quantityEstimation && !!(options as PhaseCountOptions).provesCompletion;
+  const allocationUnresolved = selective || supply && one.conditionAllocationUnresolved;
   const exclusions = getDosageExcludedDates(one);
-  // Small exclusion sets are common; avoid allocating a Set for one date.
-  // Larger lists must not perform O(doses × excludedDates) array searches.
-  const excludedDateSet = exclusions.length > 1 ? new Set(exclusions) : undefined;
   const excludedWeekdays = new Set<string>(getDosageExcludedWeekdays(one));
   if (guard || allocationUnresolved || exclusions.length || excludedWeekdays.size) {
     const limit = options?.limit ?? 10;
@@ -7937,15 +8074,7 @@ function scheduleDue(
     const timeZone = options?.timeZone ?? options?.config?.timeZone;
     if (!timeZone) throw new Error("A timeZone is required for excluded-date/weekday scheduling");
     const from = coerceDate(options.from, "from");
-    const eligibleDate = exclusions.length || excludedWeekdays.size ? (date: Date): boolean => {
-      if (excludedWeekdays.has(getLocalWeekday(date, timeZone))) return false;
-      if (exclusions.length) {
-        const { year, month, day } = getTimeParts(date, timeZone);
-        const localDate = `${pad(year, 4)}-${pad(month)}-${pad(day)}`;
-        if (excludedDateSet ? excludedDateSet.has(localDate) : exclusions[0] === localDate) return false;
-      }
-      return true;
-    } : undefined;
+    const eligibleDate = dateEligibility(exclusions, excludedWeekdays, timeZone);
     const eventStatus = (options as PhaseCountOptions).explicitEventStatus;
     const inheritedDateEligibility = (options as PhaseCountOptions).explicitEventDateEligibility;
     const explicitEventDateEligibility = eligibleDate ? {
@@ -8012,6 +8141,7 @@ function scheduleDue(
       excludedDates: undefined,
       excludedWeekdays: undefined,
     });
+    const hold = selective ? selectiveHold(unconstrained, options, timeZone, eligibleDate) : undefined;
     let candidateLimit = Math.min(10000,
       Math.max(16, Math.floor((maximumEligible ?? limit) * 2)));
     const recorded = (options as PhaseCountOptions).countedActualTimes;
@@ -8020,10 +8150,10 @@ function scheduleDue(
       // floor. Retain its accepted instants so the outer filter does not ask
       // the clinician's evaluator for a second decision on the same dose.
       let conditionEligibleTimes: Set<number> | undefined;
-      const acceptsCondition = (at: string): boolean => {
+      const acceptsCondition = (at: string, index?: number): boolean => {
         if (!conditionAllowsAdministration(guard, options, at)) return false;
-        if (allocationUnresolved) requireResolvedConditionAllocation(one, options, at);
-        return true;
+        if (!allocationUnresolved) return true;
+        return allocationAllowsOccurrence(one, options, at, supply, hold, detail, index);
       };
       const allowanceEligibility = guard && options.evaluateCondition || allocationUnresolved ? (date: Date): boolean => {
         if (eligibleDate && !eligibleDate(date) ||
@@ -8031,10 +8161,11 @@ function scheduleDue(
         (conditionEligibleTimes ??= new Set()).add(date.getTime());
         return true;
       } : eligibleDate;
-      const accepts = (at: string): boolean =>
-        !recorded?.has(Date.parse(at)) &&
-        (!eligibleDate || eligibleDate(new Date(at))) &&
-        (conditionEligibleTimes?.has(Date.parse(at)) || acceptsCondition(at));
+      const accepts = (at: string, index?: number): boolean => {
+        if (recorded?.has(Date.parse(at))) return false;
+        if (eligibleDate && !eligibleDate(new Date(at))) return false;
+        return conditionEligibleTimes?.has(Date.parse(at)) || acceptsCondition(at, index);
+      };
       const clockAdmission: GuardedClockAdmission | undefined =
         !quantityCaps.length && !occurrenceCap && !(getAdministrationOffsetMinutes(one) ?? 0)
           ? { accepts, limit: maximumEligible ?? limit, handled: false } : undefined;
@@ -8047,14 +8178,21 @@ function scheduleDue(
             requireExactPeriod, allowanceEligibility)
         } : allowanceEligibility ? { calendarEligibility: allowanceEligibility } : {}),
       };
+      if (hold) {
+        candidateOptions.hold = hold;
+        // One extra opportunity proves whether the final candidate is unique.
+        candidateOptions.limit = candidateLimit + 1;
+      }
       // This scalar has already resolved alternatives, cadence and count.
       // Other enumeration families return their ordinary candidate batch.
       const candidates = clockAdmission
         ? nextDueDosesSingle(unconstrained, candidateOptions, clockAdmission, detail)
         : scheduleDue(unconstrained, candidateOptions, detail);
       const accepted: Occurrence[] = clockAdmission?.handled ? candidates : [];
-      if (!clockAdmission?.handled) for (const at of candidates) {
-        if (!accepts(occurrenceTime(at))) continue;
+      if (hold && !clockAdmission?.handled) hold.visits = candidates;
+      if (!clockAdmission?.handled) for (let index = 0; index < candidates.length && index < candidateLimit; index++) {
+        const at = candidates[index];
+        if (!accepts(occurrenceTime(at), index)) continue;
         accepted.push(at);
         if (!quantityCaps.length && !occurrenceCap &&
             accepted.length >= (maximumEligible ?? limit)) break;
@@ -8333,6 +8471,250 @@ function unresolvedConditionAllocation(): never {
     "Resolve that allocation or verify that its condition allows the complete dose at every occurrence; " +
     "the complete dose, target and condition remain retained.");
 }
+/** One scheduler-owned view per course member. A visit index always
+ * refers to its own unfiltered batch, even while the ledger interleaves
+ * it with another medication or another cycle. */
+interface SelectiveHold {
+  /** Resolved nominal origin, independent of a later query or a delay. */
+  origin?: Date;
+  slots?: readonly (ExpandedTime | string)[];
+  visits?: readonly Occurrence[];
+  previous?: Occurrence;
+  selects(at: string, index?: number): boolean;
+}
+
+type SelectedPosition = string | { event: ExpandedTime; delayMs: number } | { startHour: number; endHour: number };
+
+/** Match the prescribed target to the scheduler's slots once per member.
+ * This never decides what kind of recurrence the member has. */
+function selectedPosition(member: CanonicalAdministration, options: NextDueDoseOptions,
+  slots: SelectiveHold["slots"], zone: string): SelectedPosition {
+  const target = member.conditionTarget!;
+  const limit = target.clockLimit;
+  const offset = resolvedEventOffsetMinutes(target);
+  const delay = getAdministrationOffsetMinutes(member) ?? 0;
+  const anchor = target.when?.[0];
+  const daypart = anchor && DOSE_TARGET_DAYPART_CLOCK_RANGES.get(anchor);
+  let clock: string | undefined;
+  if (target.timeOfDay?.length) {
+    if (target.timeOfDay.length !== 1 || limit || target.when?.length || offset !== undefined)
+      unresolvedConditionAllocation();
+    clock = normalizeClock(target.timeOfDay[0]);
+  } else if (limit) {
+    const shift = measuredClockShiftSeconds(limit.quantity, limit.relation === "before");
+    if (target.when?.length || offset !== undefined || !limit.quantity || !Number.isFinite(shift))
+      unresolvedConditionAllocation();
+    const point = applyOffset(normalizeClock(limit.time), shift / 60);
+    if (point.dayShift) unresolvedConditionAllocation();
+    clock = point.time;
+  } else if (target.when?.length !== 1 || offset === null) unresolvedConditionAllocation();
+
+  // A named slot wins over a second clock in the same part of the day.
+  // Keep the source event for elapsed offsets across a clock change.
+  // An explicit zero is the event's own time, so it cannot take a slot that
+  // the schedule moves before or after that event.
+  const ownOffset = offset === 0 ? resolvedEventOffsetMinutes(member.schedule?.recurrence ?? {}) : undefined;
+  const bareEvent = offset === undefined || offset === 0 && (ownOffset === undefined || ownOffset === 0);
+  if (slots && bareEvent && (anchor || delay || member.schedule?.recurrence?.anchors?.length)) {
+    let selected: ExpandedTime | undefined;
+    let named: ExpandedTime | undefined;
+    let ambiguous = false;
+    for (const slot of slots) {
+      const entry = typeof slot === "string" ? { time: slot, dayShift: 0 } : slot;
+      if (anchor && entry.origins?.some(origin => origin.kind === "anchor" && origin.code === anchor)) {
+        if (named && named.time !== entry.time) unresolvedConditionAllocation();
+        named = entry;
+      }
+      const time = delay ? applyOffset(entry.time, delay).time : entry.time;
+      if (anchor) {
+        // A clock change can move an elapsed visit into or out of the daypart.
+        // Let the actual visit decide, unless the slot names this event.
+        if (delay || entry.elapsedOffsetMinutes) {
+          ambiguous = true;
+          continue;
+        }
+        if (!daypart || !clockHourInRange(Number(time.slice(0, 2)), daypart)) continue;
+      } else if (time !== clock) continue;
+      if (selected && selected.time !== entry.time) ambiguous = true;
+      selected = entry;
+    }
+    if (named) selected = named;
+    else if (ambiguous) {
+      // The course may admit only one of these slots on a given day.
+      if (!anchor) unresolvedConditionAllocation();
+      selected = undefined;
+    }
+    if (selected) {
+      if (!delay && !selected.elapsedOffsetMinutes) return occurrenceClock(selected.time);
+      if (selected.elapsedOffsetMinutes && selected.dayShift) unresolvedConditionAllocation();
+      return { event: selected.dayShift ? { ...selected, dayShift: 0 } : selected, delayMs: delay * 60000 };
+    }
+  }
+  if (!anchor) return occurrenceClock(clock!);
+  if (bareEvent && daypart) return daypart;
+  const positions = expandTiming(anchor, resolveExecutionConfig(options, zone), target);
+  if (positions.length !== 1 || positions[0].dayShift) unresolvedConditionAllocation();
+  return positions[0].elapsedOffsetMinutes ? { event: positions[0], delayMs: 0 } : occurrenceClock(positions[0].time);
+}
+
+/** The clock as an occurrence writes it, with whole milliseconds. */
+function occurrenceClock(time: string): string {
+  const { milliseconds } = parseClockParts(time);
+  return time.slice(0, 8) + (milliseconds ? "." + String(1000 + milliseconds).slice(1) : "");
+}
+
+/** The dates an administration may use after its own exclusions. */
+function dateEligibility(
+  dates: readonly string[], weekdays: ReadonlySet<string>, zone: string
+): ((date: Date) => boolean) | undefined {
+  if (!dates.length && !weekdays.size) return undefined;
+  // Small exclusion sets are common; avoid allocating a Set for one date.
+  // Larger lists must not perform O(doses × excludedDates) array searches.
+  const dateSet = dates.length > 1 ? new Set(dates) : undefined;
+  return date => {
+    if (weekdays.has(getLocalWeekday(date, zone))) return false;
+    if (!dates.length) return true;
+    const { year, month, day } = getTimeParts(date, zone);
+    const localDate = `${pad(year, 4)}-${pad(month)}-${pad(day)}`;
+    return dateSet ? !dateSet.has(localDate) : dates[0] !== localDate;
+  };
+}
+
+/** Select against this scheduler's positions before evaluating a guard or
+ * spending an allowance. At a clipped edge, look only inside the affected
+ * civil daypart. The prescription and its cadence remain unchanged. */
+function selectiveHold(member: CanonicalAdministration, options: PhaseCountOptions, zone: string,
+  eligible?: (date: Date) => boolean): SelectiveHold {
+  const target = member.conditionTarget!;
+  const dates = target.excludedDates;
+  const dateSet = dates && dates.length > 1 ? new Set(dates) : undefined;
+  const weekdays: readonly string[] | undefined = target.excludedWeekdays;
+  const selectedDate = (iso: string): boolean => {
+    if (weekdays?.length && weekdays.indexOf(getLocalWeekday(new Date(iso), zone)) < 0) return false;
+    if (!dates?.length) return true;
+    const date = iso.slice(0, 10);
+    return dateSet ? dateSet.has(date) : dates[0] === date;
+  };
+  // A visit the prescription excludes is no neighbor of the selected one.
+  const inScope = (iso: string): boolean => selectedDate(iso) && (!eligible || eligible(new Date(iso)));
+  let position: SelectedPosition | undefined;
+  const hold: SelectiveHold = {
+    selects(at, index) {
+      if (!selectedDate(at)) return false;
+      position ??= selectedPosition(member, options, hold.slots, zone);
+      if (typeof position === "string") return at.slice(11, -6) === position;
+      if ("event" in position) {
+        const source = new Date(Date.parse(at) - position.delayMs);
+        return resolveExpandedTime(source, position.event, zone)?.getTime() === source.getTime();
+      }
+      const range = position;
+      const hour = Number(at.slice(11, 13));
+      if (!clockHourInRange(hour, range)) return false;
+
+      // Only adjacent opportunities on this member can make the selection
+      // ambiguous. A night belongs to its opening date across midnight.
+      const sameDaypart = (neighbor?: Occurrence): boolean => {
+        if (!neighbor) return false;
+        const other = occurrenceTime(neighbor);
+        // An interval's nominal origin can precede the phase that gives it.
+        if (options.eligibleFrom && Date.parse(other) < options.eligibleFrom.getTime()) return false;
+        if (!clockHourInRange(Number(other.slice(11, 13)), range)) return false;
+        if (range.startHour <= range.endHour) return at.slice(0, 10) === other.slice(0, 10);
+        const night = (iso: string) => Date.parse(iso.slice(0, 10)) -
+          (Number(iso.slice(11, 13)) < range.endHour ? 86400000 : 0);
+        return night(at) === night(other) && inScope(other);
+      };
+      if (index !== undefined && hold.visits) {
+        const previous = index ? hold.visits[index - 1] : hold.previous;
+        const next = hold.visits[index + 1];
+        if (sameDaypart(previous) || sameDaypart(next)) unresolvedConditionAllocation();
+        if (previous && next) return true;
+      }
+
+      // Calendar callbacks can run before a batch exists. A short supply
+      // window can also hide either neighbor. Ask the raw scheduler for at
+      // most two visits, without the query cutoff, a calendar allowance or any
+      // admission callbacks. A query start aligns the cadence but, unlike an
+      // order time, does not rule out an earlier visit.
+      const date = new Date(at);
+      const day = hour < range.startHour ? addLocalDays(date, -1, zone) : date;
+      let opening = makeZonedDateFromDay(day, zone, pad(range.startHour) + ":00:00");
+      const closingDay = range.endHour === 24 || range.endHour < range.startHour ? addLocalDays(day, 1, zone) : day;
+      let closing = makeZonedDateFromDay(closingDay, zone, pad(range.endHour % 24) + ":00:00");
+      if (!opening || !closing) return true;
+      // A night can cross into a date outside the target or excluded from
+      // the prescription. Visits there must
+      // not use up the two that this search reads.
+      if (range.startHour > range.endHour && (weekdays?.length || dates?.length || eligible)) {
+        const midnight = startOfLocalDay(closing, zone);
+        if (hour < range.endHour) {
+          if (!inScope(formatZonedIso(opening, zone))) opening = midnight;
+        } else if (!inScope(formatZonedIso(midnight, zone))) closing = midnight;
+      }
+      if (options.eligibleFrom && opening < options.eligibleFrom) opening = options.eligibleFrom;
+      const probe: PhaseCountOptions = {
+        ...options, limit: 2, from: opening, queryEnd: closing, cadenceOrigin: hold.origin,
+        orderedAt: options.orderedAt === undefined ? undefined : hold.origin ?? options.orderedAt,
+        hold: undefined, calendarEligibility: undefined,
+        deferredCalendarAllowances: { events: new Map(), periods: new Map() },
+        explicitEventStatus: undefined, candidateOnly: true, evaluateCondition: undefined
+      };
+      for (const visit of nextDueDosesSingle(member, probe))
+        if (occurrenceTime(visit) !== at && sameDaypart(visit)) unresolvedConditionAllocation();
+      return true;
+    }
+  };
+  return hold;
+}
+
+/** The scalar scheduler and the overlapping-cycle ledger admit the same
+ * positions before spending any shared allowance. */
+function allocationAllowsOccurrence(one: CanonicalAdministration, options: NextDueDoseOptions,
+  at: string, supply: boolean, hold?: SelectiveHold, detail?: DetailedExecution,
+  index?: number): boolean {
+  if (!hold) {
+    if (supply) requireResolvedConditionAllocation(one, options, at);
+    return true;
+  }
+  const target = one.conditionTarget!;
+  if (!hold.selects(at, index)) return true;
+  if (target.condition) {
+    // Detailed output follows the actual admission, including shared counts.
+    if (detail) {
+      const decisions = detail.conditionalVisits ??= new Map();
+      let visits = decisions.get(target);
+      if (!visits) decisions.set(target, visits = new Set());
+      visits.add(at);
+    }
+    if (!options.evaluateCondition && !supply) return true;
+    const allowed = options.evaluateCondition?.(target.condition, at);
+    if (allowed === true) return true;
+    if (allowed === undefined && supply) unresolvedConditionAllocation();
+  }
+  // A single known target, or an explicitly total dose, can be
+  // withheld as a whole. Never divide a quantity among unknown sites.
+  if (one.targetCount !== undefined) {
+    if (one.targetCount !== 1) unresolvedConditionAllocation();
+  } else if (one.doseAllocation === "per-target" || one.siteReference && one.doseAllocation !== "total")
+    unresolvedConditionAllocation();
+  const dose = target.dose!;
+  if (one.amounts?.length !== 1 || dose.value === undefined) unresolvedConditionAllocation();
+  const amount = one.amounts[0], quantity = amount.quantity;
+  if (!quantity || quantity.value === undefined || getQuantityComparator(quantity)) unresolvedConditionAllocation();
+  if (amount.range || amount.expression || amount.rateExpression) unresolvedConditionAllocation();
+  if (amount.rate || amount.rateRange || amount.rateRatio) unresolvedConditionAllocation();
+  const measure = dose.unitIdentity ? { unit: dose.unitIdentity } : dose;
+  if (!sameConvertedQuantityValue(convertQuantityValue(dose.value, measure, quantity), quantity.value, measure, quantity))
+    unresolvedConditionAllocation();
+  return false;
+}
+
+/** Supply normally assumes upper-bound eligibility. Do not supply a
+ * positive decision on behalf of a missing selective allowance. */
+function supplyEvaluator(dosage: CanonicalAdministration, options: Pick<NextDueDoseOptions, "evaluateCondition">) {
+  return options.evaluateCondition ?? (dosage.conditionAllocationUnresolved ? undefined : () => true);
+}
+
 /** A selective target allowance can preserve the full amount, but cannot
  * determine the affected share when that target is withheld. */
 function requireResolvedConditionAllocation(
@@ -8340,7 +8722,7 @@ function requireResolvedConditionAllocation(
   options: Pick<NextDueDoseOptions, "evaluateCondition">,
   at?: string
 ): void {
-  if (!dosage.conditionAllocationUnresolved) return;
+  if (!dosage.conditionAllocationUnresolved || measuredPositionDose(dosage.conditionTarget)) return;
   const condition = dosage.conditionTarget?.condition;
   if (!condition || !options.evaluateCondition ||
       at !== undefined && options.evaluateCondition(condition, at) !== true)
@@ -8393,6 +8775,17 @@ function nextDueDosesSingle(
   }
   dosage = prepareBestEffortTiming(dosage);
   const capContext = (options as Partial<CanonicalSupplyOptions>).context;
+  if (dosage.limits?.length && dosage.amounts?.[0] && !dosage.amounts[0].quantity) {
+    const strength = measuredStrengthRatio(capContext);
+    const ceiling = numericAdministrationLimits(dosage, strength).administration;
+    if (ceiling?.value !== undefined) try {
+      if (rateRequiresMoreThanMaximum(dosage, options as CanonicalSupplyOptions, strength,
+          ceiling as typeof ceiling & { value: number })) return [];
+    } catch (error) {
+      // An unmeasurable rate keeps its schedule; supply reports why.
+      if (!(error instanceof MedicationQuantityCalculationError)) throw error;
+    }
+  }
   const requireExactPeriod = !(options as PhaseCountOptions).quantityEstimation;
   const range = hasAuthoredQuantityRange(dosage)
       ? executableDoseRange(dosage, capContext, requireExactPeriod) : undefined;
@@ -8498,8 +8891,8 @@ function nextDueDosesSingle(
       calendarEligibility: calendarEligibility
         ? date => calendarEligibility(new Date(date.getTime() + delta)) : undefined,
       from: shifted(options.from, -delta),
-      supplyWindowEnd: (options as PhaseCountOptions).supplyWindowEnd &&
-        new Date((options as PhaseCountOptions).supplyWindowEnd!.getTime() - delta),
+      queryEnd: (options as PhaseCountOptions).queryEnd &&
+        new Date((options as PhaseCountOptions).queryEnd!.getTime() - delta),
       eligibleFrom: (options as PhaseCountOptions).eligibleFrom &&
         new Date((options as PhaseCountOptions).eligibleFrom!.getTime() - delta),
       eligibleUntil: (options as PhaseCountOptions).eligibleUntil &&
@@ -8532,28 +8925,31 @@ function nextDueDosesSingle(
   }
   const config = resolveExecutionConfig(options, timeZone);
   const timing: CanonicalTiming | undefined = dosage.schedule;
-  const clockOrigins: ResolvedClockOrigins | undefined = detail ? {} : undefined;
+  const phase = options as PhaseCountOptions;
+  // A selective hold matches the event behind a coded clock.
+  const clockOrigins: ResolvedClockOrigins | undefined = detail || phase.hold ? {} : undefined;
   const repeat = executionRecurrence(dosage, config, clockOrigins);
-  const clockOrigin = (options as PhaseCountOptions).clockOrigin;
-  const calendarEligibility = (options as PhaseCountOptions).calendarEligibility;
+  const { clockOrigin, calendarEligibility } = phase;
   const boundsPeriod = validateRepeatBoundsPeriod(repeat, timeZone);
   const boundsStart = boundsPeriod.start;
   if (boundsStart && boundsStart > from) {
     from = boundsStart;
   }
   const effectiveOrderedAt = boundsStart && (!orderedAt || boundsStart > orderedAt) ? boundsStart : orderedAt;
-  const historyOrigin = effectiveOrderedAt ?? boundsStart;
+  const historyOrigin = effectiveOrderedAt;
   const recordedPriorCount = priorCountInput === undefined && repeatOccurrenceCap(repeat ?? {}) !== undefined
     ? recordedUseInWindow(options.priorDoseTimes, historyOrigin, from)?.count : undefined;
   if (recordedPriorCount !== undefined) priorCount = recordedPriorCount;
   const needsDerivedPriorCount = priorCountInput === undefined && !dosage.asNeeded && recordedPriorCount === undefined;
-  const baseCandidate = effectiveOrderedAt ?? boundsStart ?? from;
-  const baseTime = boundsStart && boundsStart > baseCandidate ? boundsStart : baseCandidate;
+  const baseTime = effectiveOrderedAt ?? phase.cadenceOrigin ?? from;
+  // Edge lookups reuse this exact cadence, including a calendar start
+  // supplied without orderedAt. Explicit events carry their own dates.
+  if (phase.hold && !timing?.explicitEvents?.length) phase.hold.origin ??= baseTime;
   const courseEnd = earlierDate(
     timing && repeat
       ? earlierDate(resolveRepeatDurationCapEnd(dosage, baseTime, timeZone), boundsPeriod.end)
       : null,
-    (options as PhaseCountOptions).eligibleUntil ?? null
+    earlierDate(phase.eligibleUntil ?? null, phase.queryEnd ?? null)
   );
   if (timing) {
     const exactEvents = exactTimingEventOccurrences(
@@ -8682,13 +9078,14 @@ function nextDueDosesSingle(
   const whenCodes = repeat.anchors ?? [];
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
-    const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
+    const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? phase.cadenceOrigin ?? from;
     // Supply needs no clock for a daypart that cannot fall in its window.
-    const supplyEnd = (options as PhaseCountOptions).supplyWindowEnd;
+    const supplyEnd = (options as PhaseCountOptions).queryEnd;
     const needAllPositions = requiresCompleteSupplyTiming(options) &&
       !(supplyEnd && historyExcludesDaypart(repeat, config, from, supplyEnd, timeZone));
-    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, needAllPositions, !!detail,
-      clockOrigins?.derived);
+    const hold = (options as PhaseCountOptions).hold;
+    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, needAllPositions,
+      !!detail || !!hold && (!!whenCodes.length || !!clockOrigins?.derived), clockOrigins?.derived);
     const includesImmediate = arrayIncludes(whenCodes, TimingEvent.Immediate);
     if (includesImmediate) {
       const immediateOrder = orderedAt ? effectiveOrderedAt : null;
@@ -8708,6 +9105,8 @@ function nextDueDosesSingle(
       if (expanded.length === 0) {
         return results.slice(0, effectiveLimit);
       }
+      // These entries are the slots that either visitor below will actually use.
+      if (hold) hold.slots = expanded;
       if (hasDistributedClockFrequency(repeat, expanded, enforceDayFilter)) {
         return results
           .concat(
@@ -8807,6 +9206,8 @@ function nextDueDosesSingle(
       );
     }
     if (clocks.length === 0) return [];
+    const hold = (options as PhaseCountOptions).hold;
+    if (hold) hold.slots = clocks;
     // The configured clocks stay fixed while each civil day resolves its own offset.
     const clockParts = clocks.map(parseClockParts);
     let currentDay = startOfLocalDay(from, timeZone);
@@ -9729,11 +10130,12 @@ function visitClockOccurrences(
     (frequencyPeriodMonths === undefined ? wholeWeeks ?? 1 : Math.ceil(frequencyPeriodMonths * 31 / 7));
   const periodFrequency = frequency !== undefined &&
     (frequency < maximumOpportunities || countedActualTimes?.size) ? frequency : undefined;
-  if (clockAdmission && periodFrequency === undefined) {
+  if (clockAdmission) {
     clockAdmission.handled = true;
-    // The final ordinary guarded batch has this same raw-candidate and scan
-    // bound. A single walk stops earlier only after enough doses are admitted.
-    effectiveLimit = 10000;
+    // Calendar allowances already filter before emission. Keep their scan
+    // horizon, but stop after the requested number of accepted visits too.
+    // Plain clocks filter on emission and need the full raw candidate budget.
+    if (periodFrequency === undefined) effectiveLimit = 10000;
   }
   const anchorNumber = periodFrequency === undefined && !fullPeriodFrequency
     ? 0 : getLocalDayNumber(cadenceAnchor, timeZone);
@@ -10279,7 +10681,7 @@ function calculationHorizon(options: CanonicalSupplyOptions, zone: string): Date
       "invalid-horizon",
       "Dispensing duration does not produce a date after the start of the dispensing window."
     );
-  return end;
+  return minDate(end, (options as PhaseCountOptions).queryEnd ?? null);
 }
 /** Read the existing typed or standard occurrence-duration range once.
  * The upper-only allowance remains a distinct supply policy. */
@@ -10484,7 +10886,6 @@ function measureRangedSchedule(
       ...repeat,
       ...(!isSingleAdministrationRepeat(repeat ?? {}, dosage.schedule?.explicitEvents) ? { count: undefined, countMax: undefined } : {}),
       occurrenceCap: undefined,
-      calendarWindow: { ...repeat?.calendarWindow, end: new Date(end.getTime() - (getAdministrationOffsetMinutes(dosage) ?? 0) * 60000 - 1).toISOString() },
     } },
   };
   const eventStatus: ExplicitEventStatus | undefined = dosage.schedule?.explicitEvents?.length
@@ -10498,8 +10899,8 @@ function measureRangedSchedule(
     ...options, from: begin, orderedAt: origin, priorCount: undefined,
     deferredCalendarAllowances: calendarAllowances, countedActualTimes: countedActual,
     explicitEventStatus: eventStatus,
-    priorDoseTimes: undefined, limit: 10000, quantityEstimation: true, supplyWindowEnd: end,
-    evaluateCondition: options.evaluateCondition ?? (() => true),
+    priorDoseTimes: undefined, limit: 10000, quantityEstimation: true, queryEnd: end,
+    evaluateCondition: supplyEvaluator(dosage, options),
   } as PhaseCountOptions, review ? { owners: new Map() } : undefined);
   if (candidates.length === 10000 && Date.parse(occurrenceTime(candidates[9999])) < end.getTime())
     throw new MedicationQuantityCalculationError("schedule-horizon-too-dense",
@@ -10633,6 +11034,24 @@ function maximumChronologicalSupplyCourse(
     course: alteredStages ? { ...course, stages: alteredStages } : course,
     hasClockAlternative, originalOf,
   };
+}
+/** True when even the shortest permitted run of a rate exceeds the
+ * per-administration maximum, so no dose honors both. A stated quantity keeps
+ * its editable estimate; a runtime range can still fit at its floor. */
+function rateRequiresMoreThanMaximum(
+  dosage: CanonicalAdministration,
+  options: CanonicalSupplyOptions,
+  strength: ReturnType<typeof measuredStrengthRatio>,
+  limit: NonNullable<ReturnType<typeof numericAdministrationLimits>["administration"]> & { value?: number }
+): boolean {
+  const amount = dosage.amounts?.length === 1 ? dosage.amounts[0] : undefined;
+  if (!amount || amount.quantity || !(amount.rate || amount.rateRatio) ||
+      dosage.schedule?.recurrence?.occurrenceDuration === undefined) return false;
+  const least = prepareMeasuredDose(dosage, options, strength).amounts?.[0]?.quantity;
+  if (least?.value === undefined || getQuantityComparator(least)) return false;
+  const smallest = convertQuantityValue(least.value, least, limit, strength);
+  return smallest !== null && limit.value !== undefined &&
+    smallest * getAdministrationTargetMultiplier(dosage, options.context) > limit.value + 1e-9;
 }
 function prepareMeasuredDose(
   dosage: CanonicalAdministration,
@@ -11100,11 +11519,12 @@ function calculateTotalUnitsSingle(
   if (!timeZone) throw new Error("timeZone is required for calculateTotalUnits");
   const from = coerceDate(options.from, "from");
   const administrationOffset = getAdministrationOffsetMinutes(sourceDosage);
-  // Civil occurrence allowances and month/year quantity caps must see
+  // Selected positions, civil occurrence allowances and month/year caps see
   // actual dates. Keep elapsed-cap arithmetic shifted, while the existing
   // filtered enumerator owns displaced candidates for civil admission.
   const shiftedAdmission = administrationOffset !== undefined &&
-    (!!sourceDosage.excludedDates?.length || !!sourceDosage.excludedWeekdays?.length ||
+    (!!sourceDosage.conditionAllocationUnresolved && !!measuredPositionDose(sourceDosage.conditionTarget) ||
+      !!sourceDosage.excludedDates?.length || !!sourceDosage.excludedWeekdays?.length ||
       !!getTimingOccurrenceCap(sourceDosage.schedule?.recurrence) ||
       !!sourceDosage.limits?.some(limit => {
         const unit = limit.scope === "period" ? parseBoundsDurationUnit(limit.period) : undefined;
@@ -11128,6 +11548,8 @@ function calculateTotalUnitsSingle(
         delayMinutes: undefined,
       },
       from: shift(from, -delta),
+      // Duration below already represents the clipped horizon in nominal time.
+      ...((options as PhaseCountOptions).queryEnd ? { queryEnd: undefined } : {}),
       ...(eligibility ? { countEligibilityStart: shift(eligibility, -delta) } : {}),
       ...(structuralOpening ? { eligibleFrom: shift(structuralOpening, -delta) } : {}),
       durationValue: (end.getTime() - from.getTime()) / 1000,
@@ -11185,8 +11607,18 @@ function calculateTotalUnitsSingle(
         unevaluatedMaximumDose = true;
       } else {
         const actual = perTarget * getAdministrationTargetMultiplier(dosage, context);
-        if (actual > limit.value + 1e-9 || limitOperator === "<" &&
-            actual >= limit.value - 1e-9 && getQuantityComparator(dose) !== "<") unevaluatedMaximumDose = true;
+        const doseOperator = getQuantityComparator(dose);
+        // "At most 2" still allows one tablet; the limit cannot be applied exactly.
+        if (actual > limit.value && (doseOperator === "<=" || doseOperator === "<") ||
+            limitOperator === "<" && doseOperator === "<=" && actual >= limit.value) unevaluatedMaximumDose = true;
+        else if (actual > limit.value + 1e-9 || limitOperator === "<" &&
+            actual >= limit.value - 1e-9 && getQuantityComparator(dose) !== "<") {
+          if (rateRequiresMoreThanMaximum(sourceDosage, options, strength, limit))
+            throw new MedicationQuantityCalculationError("dose-exceeds-maximum",
+              "The stated rate and duration require more than the stated maximum for one administration. Correct the rate, duration or maximum; all are retained.");
+          throw new MedicationQuantityCalculationError("dose-exceeds-maximum",
+            "The stated dose is above the stated maximum for one administration. Correct the dose or maximum; both are retained.");
+        }
       }
     }
   }
@@ -11197,6 +11629,9 @@ function calculateTotalUnitsSingle(
     for (const limit of dosage.limits ?? []) if (limit.scope === "period") suppliedPeriodLimits++;
     if (quantityCaps.length < suppliedPeriodLimits)
       unevaluatedMaximumDose = true;
+    if (!rangePlan && quantityCaps.some(cap => cap.max < 1))
+      throw new MedicationQuantityCalculationError("dose-exceeds-maximum",
+        "One stated dose is above the stated maximum for its period. Correct the dose or maximum; both are retained.");
   }
   const hasSafetyPolicy = Boolean(dosage.safety);
   const unresolvedOneTimeActivity = Boolean(
@@ -11248,7 +11683,8 @@ function calculateTotalUnitsSingle(
   const baseCandidate = effectiveOrderedAt ?? nominalBoundsStart ??
     (admissionDisplacement ? new Date(countFrom.getTime() - admissionDisplacement) : countFrom);
   const baseTime = nominalBoundsStart && nominalBoundsStart > baseCandidate ? nominalBoundsStart : baseCandidate;
-  endDay = minDate(endDay, resolveRepeatDurationCapEnd(dosage, baseTime, timeZone, undefined, admissionDisplacement));
+  const durationEnd = resolveRepeatDurationCapEnd(dosage, baseTime, timeZone, undefined, admissionDisplacement);
+  endDay = minDate(endDay, durationEnd);
   endDay = minDate(endDay, boundsPeriod.end);
   const needsFilteredEnumeration =
     dosage.conditionAllocationUnresolved ||
@@ -11333,30 +11769,17 @@ function calculateTotalUnitsSingle(
     // A constrained course may exclude individual administration instants
     // (dates, conditions or quantity limits); counting the raw cadence would
     // silently inflate supply. Enumerate only within the requested window.
-    const endInclusive = new Date(endDay.getTime() - admissionDisplacement - 1).toISOString();
-    const boundedRepeat: CanonicalRecurrence = {
-      ...(repeat ?? {}),
-      calendarWindow: {
-        ...(repeat?.calendarWindow?.start ? { start: repeat.calendarWindow.start } : {}),
-        end: endInclusive,
-      },
-    };
     const concrete = maximalTiming.frequencyMaximum ? concreteSupplyCadence(dosage) : dosage;
-    const bounded: CanonicalAdministration = {
-      ...concrete,
-      schedule: { ...(concrete.schedule ?? {}), recurrence: {
-        ...boundedRepeat, frequencyMax: concrete.schedule?.recurrence?.frequencyMax } },
-    };
     const maximumCandidates = 10000;
     const review = reviewDailyPositions(repeat) && !dosage.schedule?.explicitEvents?.length;
-    const scheduled = scheduleDue(bounded, {
+    const scheduled = scheduleDue(concrete, {
       ...options,
       quantityEstimation: true,
-      supplyWindowEnd: endDay,
+      queryEnd: endDay,
       from: countFrom,
       limit: maximumCandidates,
       orderedAt: effectiveOrderedAt ?? options.orderedAt,
-      evaluateCondition: options.evaluateCondition ?? (() => true),
+      evaluateCondition: supplyEvaluator(dosage, options),
     } as PhaseCountOptions, review ? { owners: new Map() } : undefined);
     if (
       scheduled.length === maximumCandidates &&
@@ -11440,14 +11863,10 @@ function calculateTotalUnitsSingle(
     // Scheduling keeps every stated clock/code as the concrete partial plan.
     // Numeric supply can still report the prescribed upper bound without
     // mutating or deleting those anchors on the caller's FHIR object.
+    // The query only bounds counting. The course keeps its own end.
     const maximumRepeat: CanonicalRecurrence = {
       ...maximumSupplyOpportunities(maximalTiming.maximumRecurrence!, maximalTiming.frequencyMaximum),
-      calendarWindow: {
-        ...(dosage.schedule.recurrence.calendarWindow?.start
-          ? { start: dosage.schedule.recurrence.calendarWindow.start }
-          : {}),
-        end: new Date(endDay.getTime() - admissionDisplacement - 1).toISOString(),
-      },
+      calendarWindow: dosage.schedule.recurrence.calendarWindow,
     };
     const maximumDosage: CanonicalAdministration = {
       ...dosage,
@@ -11466,9 +11885,10 @@ function calculateTotalUnitsSingle(
     const upperBoundTimes = finiteAllowanceExhausted ? [] : (optionalUpperPlan(() => dueTimes(maximumDosage, {
       ...options,
       quantityEstimation: true,
+      queryEnd: endDay,
       from: countFrom,
       orderedAt: effectiveOrderedAt ?? options.orderedAt,
-      evaluateCondition: options.evaluateCondition ?? (() => true),
+      evaluateCondition: supplyEvaluator(dosage, options),
       limit: 10000,
     } as PhaseCountOptions), (options as PhaseCountOptions).shortfall) ?? []);
     const upperCount = upperBoundTimes.filter((date) => Date.parse(date) < endDay.getTime()).length;
@@ -12498,7 +12918,8 @@ function calculateCourseTotalUnits(
       const dosage = member.administration.schedule?.recurrence
         ? member.administration : prepareBestEffortTiming(member.administration);
       const nativeEnd = cycleOwnedAdministrationEnd(window, member, eventCycleEnd);
-      const end = minDate(queryEnd, nativeEnd ?? cycleDefaultEnd ?? null);
+      const memberEnd = nativeEnd ?? cycleDefaultEnd;
+      const end = minDate(queryEnd, memberEnd ?? null);
       const memberStart = cycleOwnedAdministrationStart(member, treatmentStart);
       const replayFrom = phaseReplayFrom(dosage, options, memberStart.getTime(), end.getTime());
       const begin = replayFrom && replayFrom > member.eligibleFrom ? replayFrom : member.eligibleFrom;
@@ -12544,7 +12965,8 @@ function calculateCourseTotalUnits(
           "timing-required",
           "Stage " + (index + 1) + " has no executable frequency or dosing time for one component."
         );
-      const nominalEnd = end.getTime() - (getAdministrationOffsetMinutes(dosage) ?? 0) * 60000;
+      const displacement = (getAdministrationOffsetMinutes(dosage) ?? 0) * 60000;
+      const nominalEnd = end.getTime() - displacement;
       // A delayed member may open at or after the actual query cutoff.
       // Clip that empty nominal window before constructing local bounds.
       if (nominalEnd <= member.recurrenceOrigin.getTime()) continue;
@@ -12556,14 +12978,12 @@ function calculateCourseTotalUnits(
       bounded.phasePredecessors = undefined;
       bounded.schedule = Object.assign({}, dosage.schedule);
       const boundedRepeat: CanonicalRecurrence = Object.assign({}, dosage.schedule.recurrence);
-      // The resolved plan already owns the cap. This local copy
-      // clips accounting without changing the recurrence origin.
+      // Keep the resolved phase origin and end on the prescription. The
+      // requested horizon only limits what this supply calculation counts.
       boundedRepeat.courseLength = undefined;
       boundedRepeat.courseLengthRange = undefined;
-      boundedRepeat.calendarWindow = {
-        start: member.recurrenceOrigin.toISOString(),
-        end: new Date(nominalEnd - 1).toISOString(),
-      };
+      boundedRepeat.calendarWindow = { start: member.recurrenceOrigin.toISOString() };
+      if (memberEnd) boundedRepeat.calendarWindow.end = new Date(memberEnd.getTime() - displacement - 1).toISOString();
       bounded.schedule.recurrence = boundedRepeat;
       const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex, dosage.sourceMember);
       const weighted = rangeUsage && dosage.amounts?.[0]?.range && hasUntimedSupplyCapacity(dosage);
@@ -12582,6 +13002,7 @@ function calculateCourseTotalUnits(
       memberOptions.orderedAt = member.recurrenceOrigin;
       memberOptions.clockOrigin = member.clockOrigin;
       memberOptions.eligibleFrom = member.allowanceStart;
+      memberOptions.queryEnd = end;
       memberOptions.priorCount = member.priorCount;
       memberOptions.roundToMultiple = undefined;
       if (rollingUsage && !weighted)
@@ -12707,6 +13128,12 @@ function calculateSupply(options: CanonicalSupplyOptions): TotalUnitsResult {
   const course = Array.isArray(input) ? courseFromCanonicalRows(input)
     : "stages" in input ? input as CanonicalCourse : undefined;
   if (course) {
+    // A ceiling below every authored dose is a conflict on every supply path;
+    // a bare zero would not say why nothing can be supplied.
+    for (const stage of course.stages) for (const member of stage.administrations)
+      if (!executionChoice(member) && ceilingExcludesEveryDose(member, options.context))
+        throw new MedicationQuantityCalculationError("dose-exceeds-maximum",
+          "One stated dose is above the stated maximum for its period. Correct the dose or maximum; both are retained.");
     const single = scalarCourseAdministration(course);
     if (!single) {
       if (options.roundToMultiple && options.roundToMultiple > 0) {
@@ -12868,7 +13295,7 @@ function resolveExplicitClockEntries(
   const frequency = repeat.frequency ?? 0;
   // PRN frequencies cap opportunities. A named meal does not require
   // additional invented positions just to exhaust that allowance.
-  const independent = requireComplete && !dosage.asNeeded && !derived && !repeat[upperFrequencyPlan] &&
+  const independent = requireComplete && !dosage.asNeeded && !repeat[upperFrequencyPlan] &&
     repeat.period === 1 && repeat.periodUnit === DurationUnit.Day && frequency >= positions;
   const entries = expandWhenCodes(when, config, repeat, allowFallback, capture, independent);
   for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));
@@ -13143,7 +13570,7 @@ function explicitAdministrationCompletion(
   const priorCount = count !== undefined ? used : undefined;
   const from = query && (consumed > 0 || priorCount !== undefined) && query > eligibleFrom ? query : eligibleFrom;
   const due = dueTimes(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from, orderedAt: start,
-    candidateOnly: true, explicitEventStatus: eventStatus,
+    candidateOnly: true, provesCompletion: true, explicitEventStatus: eventStatus,
     priorCount, priorDoseTimes: localAdmission ? options.priorDoseTimes : undefined,
     limit: 10000 } as PhaseCountOptions);
   // The sorted probe can include later absolute events. Only this cycle's
@@ -13216,12 +13643,13 @@ function finiteAdministrationCompletion(
   let probe = future && !isSingleAdministrationRepeat(executionRepeat ?? {}, dosage.schedule?.explicitEvents) ? {
     ...local, schedule: { ...local.schedule, recurrence: { ...executionRepeat, count: undefined, countMax: undefined } },
   } : local;
-  const searchEnd = earlierDate(endExclusive, (options as PhaseCountOptions).completionSearchEnd ?? null);
-  if (searchEnd) {
-    if (searchEnd <= eligibleFrom || future && searchEnd <= queryFrom) return undefined;
-    const nominalEnd = searchEnd.getTime() - (getAdministrationOffsetMinutes(dosage) ?? 0) * 60000;
-    // Clip candidate generation at the actual search fence, retaining the
-    // original recurrence origin, accepted history and finite allowance.
+  const phase = options as PhaseCountOptions;
+  const searchEnd = earlierDate(endExclusive, phase.completionSearchEnd ?? null);
+  if (searchEnd && (searchEnd <= eligibleFrom || future && searchEnd <= queryFrom)) return undefined;
+  if (endExclusive) {
+    const nominalEnd = endExclusive.getTime() - (getAdministrationOffsetMinutes(dosage) ?? 0) * 60000;
+    // The member's own end closes its calendar. A search fence only limits
+    // the query, so a selective hold can still see the visit after it.
     const recurrence = probe.schedule!.recurrence!;
     probe = { ...probe, schedule: { ...probe.schedule, recurrence: { ...recurrence,
       calendarWindow: { ...recurrence.calendarWindow, end: new Date(nominalEnd - 1).toISOString() }
@@ -13230,11 +13658,13 @@ function finiteAdministrationCompletion(
   const due = scheduleDue(probe, {
     ...options,
     candidateOnly: true,
+    provesCompletion: true,
     from: future && queryFrom > eligibleFrom ? queryFrom : eligibleFrom,
     eligibleFrom,
     orderedAt: start,
     clockOrigin,
     priorCount: undefined,
+    queryEnd: earlierDate(phase.queryEnd ?? null, phase.completionSearchEnd ?? null) ?? undefined,
     limit: remaining,
     // The resolved window owns this gate. A positive delay alone is not a
     // later eligibility cut and must not re-anchor a count-only administration.

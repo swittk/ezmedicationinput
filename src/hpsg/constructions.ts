@@ -9,7 +9,8 @@ import {
 } from "../medication-condition";
 import { lexInput } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
-import { persistenceQualifierText, resolveSymptomDefinition } from "../symptom-terminology";
+import { persistenceQualifierText, readDefaultSymptomDefinition, resolveSymptomDefinition } from "../symptom-terminology";
+import { isConditionState } from "../condition-predicate";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
@@ -973,6 +974,13 @@ function joinMixedDurationTerms<T extends { start: number; end: number; operator
   return terms;
 }
 
+/** A later UNLESS opening its own exception clause. */
+function startsException(context: GuardConstituentContext, term: { start: number; end: number; operator?: unknown }) {
+  if (term.operator) return undefined;
+  const lead = medicationGuardLeadLexeme(context.source.slice(term.start, term.end), true, context.lexicon);
+  return lead?.start === 0 && lead.marker === "unless" ? lead : undefined;
+}
+
 /** Bounded predicate grammar driver. AND closes before OR; actual meanings and
  * ellipsis are contributed only by the typed phrase rules above. */
 function guardPredicateConstituent(
@@ -1134,8 +1142,12 @@ function guardPredicateConstituent(
     if (!mother) return false;
     values.push(mother); return true;
   };
-  // A repeated UNLESS begins another guard clause. Predicate coordinators
-  // inside either clause still belong to that clause's single exception.
+  // A repeated UNLESS names another exception, and any one exception withholds
+  // the dose. "And unless" negates each clause; an "or" between exceptions never
+  // cancels one, so the outer head negates them together. Coordinators inside a
+  // clause still belong to that clause's single exception.
+  const sharedException = context.marker === "unless" && terms.some((term, index) => index > 0 &&
+    terms[index - 1].operator === "any" && startsException(context, term));
   let clauses: HpsgSign[] | undefined, clauseJoins: HpsgSign[] | undefined;
   let markerStart = context.range.start, markerEnd = start;
   const closeException = (predicate: HpsgSign): HpsgSign | undefined => {
@@ -1144,26 +1156,24 @@ function guardPredicateConstituent(
     if (!guard?.expression || !markerTokens.length) return undefined;
     const marker = lexicalSign({ type: "guard-marker-sign", rule: "hpsg.lex.guard.marker", tokens: markerTokens,
       synsem: { head: {}, valence: {}, cont: { guard: { marker: "unless" } } }, score: 1 });
-    return guardMother(marker, predicate, "head-marker-phrase", {
+    return guardMother(marker, predicate, "head-marker-phrase", sharedException ? predicate.synsem : {
       head: {}, valence: {}, cont: { guard: { ...guard, marker: "unless",
         expression: { kind: "negation", operand: guard.expression } } }
     }, "hpsg.cx.guard.coordinated-marker", "right");
   };
   for (const term of terms) {
     if (!term.operator) {
-      const repeated = context.marker === "unless" && operators.length
-        ? medicationGuardLeadLexeme(context.source.slice(term.start, term.end), true, context.lexicon) : undefined;
-      if (repeated?.start === 0 && repeated.marker === "unless") {
+      const repeated = context.marker === "unless" && operators.length ? startsException(context, term) : undefined;
+      if (repeated) {
         const join = operators.pop()!;
         while (operators.length) if (!reduce()) return atom(start, end);
         const previous = nodes.length === 1 ? closeException(nodes.pop()!) : undefined;
         if (!previous) return atom(start, end);
         (clauses ??= []).push(previous);
         clauseJoins ??= [];
-        while (clauseJoins.length && (clauseJoins[clauseJoins.length - 1].synsem.cont.guard?.operator === "all" ||
-            join.synsem.cont.guard?.operator === "any"))
-          if (!reduce(clauses, clauseJoins)) return atom(start, end);
-        clauseJoins.push(join);
+        while (clauseJoins.length) if (!reduce(clauses, clauseJoins)) return atom(start, end);
+        clauseJoins.push(sharedException ? { ...join,
+          synsem: { ...join.synsem, cont: { ...join.synsem.cont, guard: { operator: "any" } } } } : join);
         markerStart = term.start;
         markerEnd = term.start + repeated.end;
         const sign = atom(markerEnd, term.end);
@@ -1195,7 +1205,14 @@ function guardPredicateConstituent(
   const result = clauses?.[0] ?? (nodes.length === 1 ? nodes[0] : atom(start, end));
   const guard = result?.synsem.cont.guard;
   if (!result || !guard?.expression) return result;
-  const expression = shareGuardClosingAspect(guard.expression, context.lexicon);
+  let expression = shareGuardClosingAspect(guard.expression, context.lexicon);
+  // "No A or B" excludes both bare findings. Independently qualified clauses keep their own polarity.
+  if (expression.kind === "coordination" && expression.operator === "any" &&
+      expression.parts[0]?.kind === "negation" && context.lexicon.negationPrefix.exec(surface)?.[1]) {
+    const parts = [expression.parts[0].operand, ...expression.parts.slice(1)];
+    if (parts.every(part => part.kind === "predicate" && part.instruction?.bareNominal))
+      expression = { kind: "coordination", operator: "all", parts: parts.map(operand => ({ kind: "negation", operand })) };
+  }
   return expression === guard.expression ? result : { ...result,
     synsem: { ...result.synsem, cont: { ...result.synsem.cont, guard: { ...guard, expression } } } };
 }
@@ -1270,7 +1287,9 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
   if (definition?.role === AdviceArgumentRole.Condition || definition?.conditionEvent) {
     leaf = { ...argumentFromConceptDefinition(definition, body), role: AdviceArgumentRole.Condition };
   } else {
-    const symptom = completeSymptom ?? articleSymptom ??
+    // "Sleeping" is a PRN alias of insomnia, but as a condition it is the state itself.
+    const symptom = isConditionState(surface) && completeSymptom?.coding?.code !== undefined &&
+        completeSymptom.coding.code === readDefaultSymptomDefinition(surface)?.coding?.code ? undefined : completeSymptom ?? articleSymptom ??
       (surface !== body ? resolveSymptomDefinition(surface, options?.symptomMap) : undefined) ??
       (!persistence.persists && !worsening && normalized && normalized !== surface && normalized !== body
         ? resolveSymptomDefinition(normalized, options?.symptomMap) : undefined);

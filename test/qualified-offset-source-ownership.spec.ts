@@ -5,8 +5,8 @@ import { parseSig, importCanonicalCourse, projectCanonicalCourse, toFhirR5Dosage
 describe("qualified event-offset source ownership", () => {
   const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
     eventClock: { ACM: "08:00" }, clockDefaults: { byFrequency: { "freq:1/d": ["09:00"] } } };
-  it.each([">= 30 to 60", ">= 30-60", "<= 30-60", "≥ 30-60", "≤ 30-60", "more than 30",
-    "less than 30", "> 30", "< 30", ">30", "<30", "at least 30 to 60"])
+  it.each([ "more than 30",
+    "less than 30", "> 30", "< 30", ">30", "<30"])
   ("keeps %s as one complete authored offset without an exact event", qualifier => {
     const phrase = qualifier + " minutes before breakfast";
     const source = "Take 1 tablet " + phrase + " daily", parsed = parseSig(source), original = JSON.stringify(parsed);

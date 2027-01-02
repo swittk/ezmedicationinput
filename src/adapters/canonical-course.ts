@@ -148,7 +148,7 @@ import {
   CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, PROVISIONAL_TIMING_EXTENSION_URL, isolateProvisionalTiming, readProvisionalTiming,
 } from "../fhir";
 import {
-  getQuantityComparator,
+  SUPPLEMENTAL_DOSE_URL, isSupplementalDose, getQuantityComparator,
   simpleQuantityForR5, simpleQuantityForR6, readRetainedTimingOffsets, withRetainedTimingOffsets, canUseCoreTimingOffsets,
   quantityForR5 as generalQuantityForR5,
   quantityFromR5,
@@ -639,6 +639,7 @@ export function amountFromWire(
   r5 = false
 ): CanonicalAmount {
   return {
+    ...(isSupplementalDose(a.doseQuantity) ? { supplemental: true as const } : {}),
     quantity: r5 ? measureFromR5(a.doseQuantity as FhirQuantity) : measureFromWire(a.doseQuantity),
     range: a.doseRange ? rangeFromWire(a.doseRange, r5) : undefined,
     expression: a.doseExpression,
@@ -1764,7 +1765,10 @@ export function writeAdministrationDoseAllocation(
   if (allocation === undefined) return;
   const markers = output.modifierExtension;
   const original = markers?.find(marker => marker.url === DOSAGE_DOSE_ALLOCATION_EXTENSION_URL);
-  if (original?.valueCode === allocation || !original && allocation === "total") return;
+  // A reference alone cannot establish how the amount is allocated.
+  // Preserve an explicit total for selective holds even without a site count.
+  if (original?.valueCode === allocation || !original && allocation === "total" &&
+      !(administration.conditionTarget && administration.siteReference)) return;
   const marker = { ...original, url: DOSAGE_DOSE_ALLOCATION_EXTENSION_URL, valueCode: allocation };
   output.modifierExtension = original
     ? markers!.map(value => value === original ? marker : value)
@@ -2076,11 +2080,10 @@ function administrationToWire(
               ...(q.code ? { code: q.code } : {}),
             }
           : q;
-      assign(
-        rate,
-        "doseQuantity",
-        (target === "r5" ? simpleQuantityForR5 : simpleQuantityForR6)(code(value.quantity))
-      );
+      const doseQuantity = (target === "r5" ? simpleQuantityForR5 : simpleQuantityForR6)(code(value.quantity));
+      assign(rate, "doseQuantity", value.supplemental && doseQuantity && !isSupplementalDose(doseQuantity)
+        ? { ...doseQuantity, extension: [...doseQuantity.extension ?? [], { url: SUPPLEMENTAL_DOSE_URL, valueBoolean: true }] }
+        : doseQuantity);
       assign(
         rate,
         "doseRange",
@@ -2218,7 +2221,8 @@ function administrationToWire(
         : a.predicate
         ? [conditionToR6(a.predicate, {
             locale: clause?.instructionGraph?.sourceLocale ?? a.syntax?.instructionGraph?.sourceLocale,
-            text: a.text ?? clause?.rawText,
+            // Authored directions name the source language; the label may be a translation.
+            text: a.syntax?.rawText || clause?.rawText || a.text,
             extension: output.extension as FhirExtension[] | undefined
           })]
         : undefined

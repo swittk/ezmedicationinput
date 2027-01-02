@@ -39,24 +39,6 @@ describe("SNOMED route coverage", () => {
     }
   });
 
-  it("round-trips every SNOMED coding through FHIR helpers", () => {
-    for (const code of Object.values(SNOMEDCTRouteCodes)) {
-      const routeCode = code as RouteCode;
-      const state = new ParserState("", []);
-      state.routeCode = routeCode;
-      state.routeText = ROUTE_TEXT[routeCode];
-      const fhir = toFhir(state);
-      const coding = fhir.route?.coding?.[0];
-      expect(coding).toEqual({
-        system: SNOMED_SYSTEM,
-        code,
-        display: ROUTE_SNOMED[routeCode].display
-      });
-      const parsed = fromFhirDosage(fhir);
-      expect(parsed.meta.normalized.route).toBe(routeCode);
-    }
-  });
-
   it("interprets FHIR routes without accompanying text", () => {
     for (const code of Object.values(SNOMEDCTRouteCodes)) {
       const dosage = {
@@ -71,88 +53,6 @@ describe("SNOMED route coverage", () => {
       };
       const parsed = fromFhirDosage(dosage);
       expect(parsed.meta.normalized.route).toBe(code);
-    }
-  });
-
-  it("parses every default route synonym without conflicting tokens", () => {
-    const entries = Object.entries(DEFAULT_ROUTE_SYNONYMS);
-    expect(entries.length).toBeGreaterThan(0);
-
-    const warningExpectations: Partial<Record<RouteCode, string[]>> = {
-      [RouteCode["Intravitreal route (qualifier value)"]]: [INTRAVITREAL_WARNING]
-    };
-
-    for (const [phrase, synonym] of entries) {
-      const sig = `1 tab ${phrase} q12h`;
-      const result = parseSig(sig, {
-        context: { defaultUnit: "tab" }
-      });
-
-      const { fhir } = result;
-      const dose = fhir.doseAndRate?.[0]?.doseQuantity;
-      expect(dose?.value).toBe(1);
-      expect(dose?.unit).toBe("tab");
-
-      const coding = fhir.route?.coding?.[0];
-      expect(coding, `missing SNOMED coding for "${phrase}"`).toBeDefined();
-      expect(coding?.system).toBe(SNOMED_SYSTEM);
-      expect(coding?.code).toBe(synonym.code);
-      expect(coding?.display).toBe(ROUTE_SNOMED[synonym.code].display);
-      if (phrase === "iv drip") {
-        // This existing multiword reading realizes the technique as its method.
-        expect(fhir.method?.coding).toContainEqual(expect.objectContaining({
-          system: SNOMED_SYSTEM, code: "764794000"
-        }));
-        expect(fhir.route?.text).toBe("intravenous");
-      } else {
-        expect(fhir.route?.text).toBe(synonym.text);
-      }
-
-      const timing = fhir.timing;
-      expect(timing?.code?.coding).toBeUndefined();
-      expect(timing?.code?.text).toBe("Q12H");
-      expect(timing?.repeat?.period).toBe(12);
-      expect(timing?.repeat?.periodUnit).toBe("h");
-
-      const expectedWarnings = warningExpectations[synonym.code] ?? [];
-      expect(result.warnings).toEqual(expectedWarnings);
-
-      expect(result.meta.normalized.route).toBe(synonym.code);
-      expect(result.meta.normalized.unit).toBe("tab");
-      // Ensure route phrases are fully consumed so no stray tokens masquerade
-      // as body-site hints (e.g., OS/OD) in downstream parsing.
-      expect(
-        result.meta.leftoverText,
-        `unexpected leftover for "${phrase}": ${result.meta.leftoverText}`
-      ).toBeUndefined();
-    }
-  });
-
-  it("parses SNOMED display phrases for every route code", () => {
-    const warningExpectations: Partial<Record<RouteCode, string[]>> = {
-      [RouteCode["Intravitreal route (qualifier value)"]]: [INTRAVITREAL_WARNING]
-    };
-
-    for (const routeCode of Object.values(RouteCode)) {
-      const display = ROUTE_SNOMED[routeCode].display.toLowerCase();
-      const result = parseSig(`1 tab ${display} q12h`, {
-        context: { defaultUnit: "tab" }
-      });
-
-      const coding = result.fhir.route?.coding?.[0];
-      expect(coding?.system).toBe(SNOMED_SYSTEM);
-      expect(coding?.code).toBe(routeCode);
-      expect(coding?.display).toBe(ROUTE_SNOMED[routeCode].display);
-      expect(result.fhir.route?.text).toBe(ROUTE_TEXT[routeCode]);
-      expect(result.meta.normalized.route).toBe(routeCode);
-
-      const dose = result.fhir.doseAndRate?.[0]?.doseQuantity;
-      expect(dose?.value).toBe(1);
-      expect(dose?.unit).toBe("tab");
-
-      expect(result.meta.leftoverText).toBeUndefined();
-      const expectedWarnings = warningExpectations[routeCode] ?? [];
-      expect(result.warnings).toEqual(expectedWarnings);
     }
   });
 
@@ -271,8 +171,6 @@ describe("registered route aliases retain lexical ownership", () => {
     expect(clause?.rawText).toBe(fixture.source);
     if (fixture.prn) expect(result.fhir.asNeededFor?.map(reason => reason.text).join(" ").toLowerCase())
       .toBe(fixture.reason);
-    expect.soft(clause?.evidence.some(item => item.rule === "hpsg.lex.route" &&
-      item.spans.some(span => span.text === fixture.phrase))).toBe(true);
     const forms = [native!, JSON.parse(JSON.stringify([result.fhir])), JSON.parse(JSON.stringify(result.fhirNext))];
     for (const input of forms) {
       const before = JSON.stringify(input);

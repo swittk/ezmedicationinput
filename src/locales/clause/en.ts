@@ -1,18 +1,18 @@
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
 
 
-import { ROUTE_TEXT, splitBodySiteLaterality } from "../../maps";
+import { EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS, ROUTE_TEXT, splitBodySiteLaterality } from "../../maps";
 import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "../../symptom-terminology";
 import { inferMedicationLocale } from "../../locale-detection";
 import { getBodySiteText } from "../../body-site-lookup";
-import { normalizeUnit } from "../../unit-lexicon";
+import { normalizeUnit, registeredUnitSymbol } from "../../unit-lexicon";
 import { parseSnomedFindingSitePostcoordinationCode } from "../../snomed-postcoordination";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../../snomed";
 import { joinLocalizedList, normalizeLoosePhraseKey } from "../../utils/text";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "../../locales/course/en";
 import type { CourseLanguage } from "../../localization";
 import { canonicalClauseHasAdministrationSemantics } from "../../ir";
-import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, appendLocalizedClockAndQualifiers, temporalAdvice, type LocalizedTimingGrammar } from "../../localized-timing";
+import { collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, appendLocalizedClockAndQualifiers, calendarCycleSummary, administrationAdvice, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, resolveSigWordingLocale, type SigLongContext, type SigDoseScope } from "../../i18n";
 import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
@@ -23,14 +23,15 @@ import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selecte
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { localizedInstructionConceptText } from "../../instruction-concept-terminology";
-import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, opaqueSpansKeepSourceWording, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
+import { describesPatientState } from "../../condition-predicate";
+import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, opaqueSpansKeepSourceWording, unstatedAdministrationGuard, unstatedRouteDisplay, statedRouteText, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
+import { needsTotalQualifier, bodySiteTextWithInheritedLaterality, siteLabelKeepingSource, bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, showMethodInDosePreview, methodDisplayWording, methodTextWording, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, defaultWeeklyDayChoice, sharesWeeklyPositions, alternativeClockTimes, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
-import { injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
+import { activityTimingForDisplay, injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
   [RouteCode["Oral route"]]: "PO",
@@ -245,6 +246,7 @@ function resolveMethodVerb(clause: CanonicalSigClause, grammar: RouteGrammar,
 }
 
 function pluralize(unit: string, value: number): string {
+  if (unit === "U") return Math.abs(value) === 1 ? "unit" : "units";
   if (Math.abs(value) === 1) {
     switch (unit) {
       case "tab":
@@ -407,6 +409,7 @@ export function describeFrequency(schedule: CanonicalScheduleExpr | undefined, w
       ? frequency === 1 ? "once " : frequency === 2 ? "twice " : `${stripTrailingZero(frequency!)} times `
       : display.countPrefix === "maximum" ? `up to ${stripTrailingZero(frequencyMax!)} times ` : "";
   switch (display.mode) {
+    case "calendar-daily": return display.timingCode ? EN_TIMES_PER_DAY[1] + " (" + display.timingCode + ")" : "daily";
     case "daily": return "daily";
     case "daily-count": return EN_TIMES_PER_DAY[frequency!] ?? `${stripTrailingZero(frequency!)} times daily`;
     case "daily-range": return frequency === 1 && frequencyMax === 2 ? "one to two times daily"
@@ -469,10 +472,16 @@ function describeStandaloneOccurrenceCount(schedule: CanonicalScheduleExpr | und
   }
 }
 
+function withEnglishUnit(dose: CanonicalDoseExpr): CanonicalDoseExpr {
+  const unit = registeredUnitSymbol(dose.unit);
+  return unit ? { ...dose, unit } : dose;
+}
+
 function formatDoseShort(dose: CanonicalDoseExpr | undefined): string | undefined {
   if (!dose) {
     return undefined;
   }
+  dose = withEnglishUnit(dose);
   if (dose.range) {
     if (dose.range.low !== undefined && dose.range.high !== undefined) {
       const base = `${stripTrailingZero(dose.range.low)}-${stripTrailingZero(dose.range.high)}`;
@@ -497,7 +506,7 @@ function formatDoseShort(dose: CanonicalDoseExpr | undefined): string | undefine
     }
   }
   if (dose.value !== undefined) {
-    const amount = `${dose.comparator ?? ""}${stripTrailingZero(dose.value)}`;
+    const amount = `${dose.comparator ?? ""}${stripTrailingZero(dose.value)}${dose.supplemental ? " extra" : ""}`;
     if (dose.unit) {
       return `${amount} ${dose.unit}`;
     }
@@ -510,6 +519,7 @@ function formatDoseLong(dose: CanonicalDoseExpr | undefined): string | undefined
   if (!dose) {
     return undefined;
   }
+  dose = withEnglishUnit(dose);
   if (dose.range) {
     if (dose.range.low !== undefined && dose.range.high !== undefined) {
       if (dose.unit) {
@@ -535,7 +545,7 @@ function formatDoseLong(dose: CanonicalDoseExpr | undefined): string | undefined
   }
   if (dose.value !== undefined) {
     const english = quantityComparatorText(dose.comparator, "en");
-    const amount = `${english}${stripTrailingZero(dose.value)}`;
+    const amount = `${english}${stripTrailingZero(dose.value)}${dose.supplemental ? " extra" : ""}`;
     if (dose.unit) {
       return `${amount} ${pluralize(dose.unit, dose.value)}`;
     }
@@ -701,7 +711,7 @@ function buildRoutePhrase(
     }
     if (!retained && grammar.routePhrase !== undefined) return phrase;
   }
-  const text = retained?.text ?? (clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]));
+  const text = retained?.text ?? (statedRouteText(clause)?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]));
   if (!text) {
     return undefined;
   }
@@ -709,6 +719,8 @@ function buildRoutePhrase(
   if (normalized.startsWith("by ") || normalized.startsWith("per ") || normalized.startsWith("via ")) {
     return text;
   }
+  // An authored phrase such as "Through the central line" already has its preposition.
+  if (/^(?:through|into|onto|in|on|under|along)\s/u.test(normalized)) return text.charAt(0).toLowerCase() + text.slice(1);
   if (retained) return `via ${text}`;
   if (normalized === "oral") {
     return "orally";
@@ -741,6 +753,8 @@ interface RenderedBodySite {
   text: string;
   /** A spatial post-modifier does not repeat the administration's preposition. */
   modifierText?: string;
+  /** Keep the dose qualifier next to its amount, ahead of the site and timing. */
+  pairedScope?: string;
   /** Registered anatomy expressed by these words, not the supplied site code. */
   wordingCoding?: FhirCoding;
   /** The complete realized location, not an independent spatial modifier. */
@@ -856,6 +870,12 @@ function realizeGeneratedPrnReasonEnglish(
   // Exact phrase coverage never equates independently authored relations/sites.
   const textKey = normalizeLoosePhraseKey(text), siteKey = normalizeLoosePhraseKey(site);
   if (siteKey && (" " + textKey + " ").includes(" " + siteKey + " ")) return text;
+  // The same target can be underspecified in the reason. Insert the
+  // selected side once, without swallowing an independently named site.
+  const unsided = site.replace(/\bthe (?:left|right) /iu, "");
+  if (site !== unsided && textKey.endsWith(" " + normalizeLoosePhraseKey(unsided)) &&
+      text.toLowerCase().endsWith(" " + unsided.toLowerCase()))
+    return text.slice(0, -unsided.length) + site;
   return siteKey.startsWith(textKey + " ") ? site : `${text} ${site}`;
 }
 
@@ -942,7 +962,9 @@ function formatSite(
   // Compare the same complete wording form on both sides, never supplied codes.
   const sameTarget = renderedSpatialSite?.targetObjectText &&
     visibleSite === renderedSpatialSite.targetObjectText.toLowerCase();
-  if (!text || sameTarget || spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
+  // "Lower back" is a place to treat, not a relation like "behind the ear".
+  const attributivePart = resolvedSite?.features.kind === "partitive" && resolvedSite.features.attributive;
+  if (!text || sameTarget || !attributivePart && spatialSite && text.toLowerCase() === spatialSite.toLowerCase()) {
     if (spatialSite) {
       // A spatial target is not the whole administration location. Its code
       // cannot discharge an independently coded finding at that anatomy.
@@ -1005,11 +1027,10 @@ function formatSite(
     renderedSpatialSite?.modifierText && lower.includes(renderedSpatialSite.modifierText.toLowerCase()) ||
     spatial?.relationText && targetText && lower.includes(`${spatial.relationText} ${targetText}`.toLowerCase()));
   if (spatialSite && !spatialIncluded) noun += ` ${renderedSpatialSite?.modifierText ?? spatialSite}`;
-  if (pairedScope) noun += ` (dose ${pairedScope})`;
   const wordingCoding = resolvedSite?.features.kind === "locative" ? undefined : resolvedSite?.coding;
   const spatialRelation = !spatialSite || spatialIncluded ? resolvedSite?.spatialRelation : undefined;
   if (resolvedSite?.features.kind === "locative" || directObject)
-    return { text: appendSiteRestrictionsEnglish(clause, noun), wordingCoding, spatialRelation };
+    return { text: appendSiteRestrictionsEnglish(clause, noun), pairedScope, wordingCoding, spatialRelation };
   const preferredPreposition = resolvedSite?.preferredPreposition;
   const primarySiteRelation = instructionGraphPrimarySiteRelation(clause);
   const sourcePreposition = relationHasSemanticClass(primarySiteRelation, "locative")
@@ -1022,7 +1043,7 @@ function formatSite(
   if (!preposition) {
     preposition = "at";
   }
-  return { text: appendSiteRestrictionsEnglish(clause, `${preposition} ${noun}`.trim()), wordingCoding, spatialRelation };
+  return { text: appendSiteRestrictionsEnglish(clause, `${preposition} ${noun}`.trim()), pairedScope, wordingCoding, spatialRelation };
 }
 
 function formatIsoCalendarDateEnglish(value: string | undefined): string | undefined {
@@ -1053,6 +1074,9 @@ function describeCalendarBoundsEnglish(
 function describeCalendarEventsEnglish(
   events: NonNullable<CanonicalScheduleExpr["calendarEvents"]>
 ): string | undefined {
+  const cycle = calendarCycleSummary(events);
+  if (cycle) return (cycle.range.indexOf("-") < 0 ? "on day " : "on days ") + cycle.range + " of each " + cycle.period + "-day cycle, starting " +
+    cycle.anchor + " for " + cycle.count + (cycle.count === 1 ? " cycle" : " cycles");
   const parts: string[] = [];
   for (const event of events) {
     const formatted = event.fhirDateTime ?? formatIsoCalendarDateEnglish(event.isoDate);
@@ -1142,6 +1166,9 @@ function shouldSuppressRoutePhrase(
   ) {
     return true;
   }
+  // "Inhale … via inhalation" says the route twice.
+  if (clause.route?.code === RouteCode["Respiratory tract route (qualifier value)"] &&
+      resolveMedicationInstructionAction(verb)?.code === "inhale") return true;
   if (clause.route?.code !== RouteCode["Oral route"]) {
     return false;
   }
@@ -1164,7 +1191,13 @@ function realizeTriggeredPrnReasonEnglish(
   const text = realizeGeneratedPrnReasonEnglish(reason, localizedText, locale, continuingSite);
   if (reason.triggerPhase === "onset")
     return text ? "at onset of " + text : "as needed (onset reason needs review)";
-  return text ? "as needed for " + text : undefined;
+  return text ? "as needed " + reasonLead(text) + text : undefined;
+}
+
+/** A reason is a symptom ("for pain") or a stated event ("if symptoms worsen"). */
+function reasonLead(text: string): string {
+  return /^(?!.*\b(?:that|which)\b).+\s(?:worsens?|persists?|recurs?|returns?|occurs?|continues?|develops?|gets? worse|(?:do|does) not improve)$/iu
+    .test(text) || /^(?:no|not|you|(?:un)?able to) /iu.test(text) || describesPatientState(text) ? "if " : "for ";
 }
 
 export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, resolvedMethod?: SigLongContext["resolvedMethod"], locale = "en", administrationTimingNote?: string): string {
@@ -1263,14 +1296,24 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
       : stripTrailingZero(frequency!);
     parts.push(`${count}x`);
   }
-  if (timingText && !(codeEmitted && timingText === schedule.timingCode)) parts.push(timingText);
   const hasEventOffset = schedule.offset !== undefined || schedule.offsetMin !== undefined || schedule.offsetMax !== undefined;
   const eventSchedule = codeEmitted && !hasEventOffset ? schedule : timingEventPreviewSchedule(schedule)!;
-  if (eventSchedule.when?.length) {
+  // A day-part code and its own event say the same thing. One of them is enough.
+  const dayPart = parts.length > 1 ? parts[parts.length - 1].toLowerCase() : "";
+  const sameDayPart = !hasEventOffset && eventSchedule.when?.length === 1 && /^(?:q?am|q?pm|bed|qhs)$/u.test(dayPart) &&
+    (TIMING_ABBREVIATIONS[dayPart]?.when?.[0] ?? EVENT_TIMING_TOKENS[dayPart]) === eventSchedule.when[0];
+  // The code already carries a stated daily cadence, so it stays in that case.
+  const codeNamesEvent = sameDayPart && (dayPart === "bed" || schedule.period !== undefined);
+  if (sameDayPart && !codeNamesEvent) parts.pop();
+  // "AM" and "MORN" name the same single event.
+  const namesEvent = timingText && !hasEventOffset && eventSchedule.when?.length === 1 &&
+    (EVENT_TIMING_TOKENS[timingText.trim().toLowerCase()] ?? TIMING_ABBREVIATIONS[timingText.trim().toLowerCase()]?.when?.[0]) === eventSchedule.when[0];
+  if (timingText && !namesEvent && !(codeEmitted && timingText === schedule.timingCode)) parts.push(timingText);
+  if (eventSchedule.when?.length && !codeNamesEvent) {
     parts.push(eventSchedule.offset !== undefined || eventSchedule.offsetMin !== undefined || eventSchedule.offsetMax !== undefined
       ? collectWhenPhrases(eventSchedule).join(" ") : eventSchedule.when.join(" "));
   }
-  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingEnglish(schedule.activityTiming, locale));
+  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingEnglish(activityTimingForDisplay(clause, locale), locale));
   const eventWindow = describeEventWindowEnglish(schedule, words);
   if (eventWindow) parts.push(eventWindow);
   if (schedule.dayOfMonth?.length) {
@@ -1383,24 +1426,26 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const adviceLocale = clause.additionalInstructions?.length || clause.patientInstructionI18n ||
       clause.instructionGraph?.opaqueSpans?.length
     ? options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? requestedLocale : locale;
-  const condition = clause.clinicalAdjuncts?.condition;
+  const condition = unstatedAdministrationGuard(clause);
   const conditionLocale = condition
     ? resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n) : adviceLocale;
   const hasCanonicalAdministration = Boolean(administrationTimingNote) || canonicalClauseHasAdministrationSemantics(clause);
   const hasCalendarQualifiers = Boolean(clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length);
   const schedule = scheduleOf(clause);
-  const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, true, clause.route?.codingDisplay);
+  const routeDisplay = matchRouteDisplay(statedRouteText(clause), clause.route?.code, true, unstatedRouteDisplay(clause));
   const grammar = resolveRouteGrammar(clause, routeDisplay?.code);
   const baseVerb = resolveMethodVerb(clause, grammar, resolvedMethod,
     clause.method ? resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n) : locale);
   const verb = applyEnglishAdministrationModality(baseVerb, clause);
   const preparationSuppliesDose = !!clause.instructionGraph && instructionGraphPreparationOwnsDose(clause, options);
-  const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
+  const amount = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
+  const totalDosePart = amount && needsTotalQualifier(clause) ? "a total of " + amount : undefined;
+  const explicitDosePart = totalDosePart ?? amount;
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
-  const { inline: temporalQualifiers, independent: independentTemporalInstructions } = options?.realizationMode === "roundtrip"
-    ? {} as Partial<ReturnType<typeof temporalAdvice>> : temporalAdvice(clause, hasCanonicalAdministration, adviceLocale);
+  const { inline: temporalQualifiers, independent: independentTemporalInstructions, materials } = options?.realizationMode === "roundtrip"
+    ? {} as Partial<ReturnType<typeof administrationAdvice>> : administrationAdvice(clause, hasCanonicalAdministration, adviceLocale);
   if (options?.realizationMode !== "roundtrip") for (const instruction of clause.additionalInstructions ?? []) {
-    if (temporalQualifiers?.has(instruction) || independentTemporalInstructions?.has(instruction)) continue;
+    if (materials?.has(instruction) || temporalQualifiers?.has(instruction) || independentTemporalInstructions?.has(instruction)) continue;
     if (!hasCanonicalAdministration || explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
     const system = codingSystemWithSnomedDefault(instruction.coding);
     const definition = system !== undefined
@@ -1431,11 +1476,6 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) ?? null : undefined;
   const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && options?.realizationMode !== "roundtrip" ? [] : undefined;
   const stopPhrases: string[] | undefined = richPrimaryPreparations ? [] : undefined;
-  const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options,
-        richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases)
-    : undefined;
-  const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   let body = "";
   let timingText: string | undefined;
   let richGraphAdministrationSentence: string | undefined;
@@ -1454,6 +1494,13 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options),
       resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n)) : undefined;
     const sitePart = renderedSite?.text;
+    const richPrimaryGraphText = richPrimaryGraphAction
+      ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options,
+          richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases,
+          totalDosePart ?? (renderedSite?.pairedScope && `${explicitDosePart} ${renderedSite.pairedScope}`) ??
+          (clause.dose?.supplemental ? amount : undefined))
+      : undefined;
+    const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
     const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;
     let routePart = !retainedRoute && shouldSuppressRoutePhrase(clause, grammar, baseVerb)
       ? undefined
@@ -1508,21 +1555,30 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const durationPart = schedule.duration !== undefined || schedule.durationMax !== undefined
       ? describeDuration(schedule, words, ENGLISH_DURATION_WORDING) : undefined;
     const occurrenceCapPart = schedule.occurrenceCap ? describeOccurrenceCapEnglish(schedule) : undefined;
-    let asNeededPart: string | undefined;
+    let asNeededPart: string | undefined, siteCompletesReason = false;
     if (clause.prn?.enabled) {
       const hasOnset = clause.prn?.reasons?.length
         ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
         : clause.prn?.reason?.triggerPhase === "onset";
-      const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, wordingLocale, undefined,
-        (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
-            item, text, wordingLocale, !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined));
-      asNeededPart = hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed";
+      const reasonBeside = (site: typeof renderedSite) => getLocalizedCanonicalPrnReasonText(clause.prn?.reason,
+        clause.prn?.reasons, wordingLocale, undefined, (item, text) =>
+          (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(item, text, wordingLocale, site));
+      const reason = reasonBeside(!roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined);
+      // Only a reason at this same place can run on into the site. "As needed for
+      // chest pain under the tongue" would move the pain.
+      siteCompletesReason = !roundTrip && reason !== reasonBeside(undefined);
+      asNeededPart = hasOnset ? reason : reason ? `as needed ${reasonLead(reason)}${reason}` : "as needed";
     }
 
     const timingParts: LongAdministrationTimingParts = {
-      frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
+      frequency: timing.frequency,
+      event: materials && timing.event?.startsWith("with ") && [...materials.values()].every(text => text.startsWith("with "))
+        ? joinWithAnd([timing.event, ...Array.from(materials.values(), text => text.slice("with ".length))])
+        : materials ? [timing.event, ...materials.values()].filter(Boolean).join(" ") : timing.event,
+      material: materials && [...materials.values()].join(" "),
+      eventWindow: eventWindowPart,
       clockWindow: schedule.clockWindow ? describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING) : undefined,
-      activities: schedule.activityTiming?.length ? formatActivityTimingEnglish(schedule.activityTiming, wordingLocale) : [],
+      activities: schedule.activityTiming?.length ? formatActivityTimingEnglish(activityTimingForDisplay(clause, wordingLocale), wordingLocale) : [],
       calendarEvents: calendarEventPart,
       dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
       count: countPart, administrationDuration: administrationDurationPart,
@@ -1534,20 +1590,26 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (dosePart) {
       segments.push(dosePart);
     }
-    if (directSiteObject && sitePart) {
+    if (renderedSite?.pairedScope) segments.push(renderedSite.pairedScope);
+    if ((directSiteObject || renderedSite?.pairedScope) && sitePart) {
       segments.push(sitePart);
     }
     if (routePart) {
       segments.push(routePart);
     }
+    // "After each bowel movement around the anus" would place the event, not the dose.
+    const siteBeforeEvent = !asNeededPart && Boolean(sitePart && timingParts.activities?.length) && !directSiteObject && !renderedSite?.pairedScope;
+    if (siteBeforeEvent && sitePart) segments.push(sitePart);
     appendLongAdministrationTiming(segments, timingParts);
-    if (roundTrip && sitePart && asNeededPart) {
+    const trailingSite = Boolean(sitePart) && !siteBeforeEvent && !directSiteObject && !renderedSite?.pairedScope;
+    const siteBeforeReason = Boolean(asNeededPart) && !siteCompletesReason && (roundTrip || trailingSite);
+    if (siteBeforeReason && sitePart) {
       segments.push(sitePart);
     }
     if (asNeededPart) {
       segments.push(asNeededPart);
     }
-    if (sitePart && !directSiteObject && !(roundTrip && asNeededPart)) {
+    if (sitePart && trailingSite && !siteBeforeReason) {
       segments.push(sitePart);
     }
     body = segments.join(" ").replace(/\s+/g, " ").trim();
@@ -1594,7 +1656,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       return independent === undefined ? formatAdditionalInstruction(instruction, baseVerb, adviceLocale)
         : formatPatientInstructionSentence(independent, false);
     },
-      temporalQualifiers ? [...(integratedThinLayer ? [integratedThinLayer] : []), ...temporalQualifiers.keys()]
+      temporalQualifiers || materials ? [...(integratedThinLayer ? [integratedThinLayer] : []),
+        ...(temporalQualifiers?.keys() ?? []), ...(materials?.keys() ?? [])]
         : integratedThinLayer ? [integratedThinLayer] : undefined);
     const preGraphInstruction = instructionPreview.pre;
     const postGraphInstruction = instructionPreview.post;

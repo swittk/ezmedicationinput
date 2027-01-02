@@ -1,3 +1,4 @@
+import { isNextDoseReference } from "../../locale-realization";
 import { hasPrecedingMedicationAmount } from "../quantity-lexicon";
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
@@ -21,7 +22,8 @@ import { closedInstructionPredicate, sharedNegativeActionGroupStart, guardHasMea
 import {
   relationHasGrammarFeature,
   relationHasSemanticClass,
-  resolveActionRelationSurface
+  resolveActionRelationSurface,
+  restrictedConditionRelation
 } from "../../relation-terminology";
 import { actionArgumentSpan, getProceduralActionProgram, getProceduralFrames, sourceRangeAttachmentClass, actionEventRelationAt, conditionalAdviceOwnerAt, countedAdviceAntecedentAt, conditionalAdviceProgramAt, hasSelectedProcedurePrn, isConditionalAdviceFrame, hasConditionalAdviceBoundary, isIndependentAdviceConditionLead, instructionActionsAreAlternatives, instructionActionsAreSequenced as explicitlySequences, proceduralInstructionProgram as prefixProgram } from "../procedural-context";
 import { hasSymptomOnsetPrnAt, prnAt } from "./prn-rules";
@@ -593,7 +595,9 @@ function withholdingDoseTarget(
   }> = [];
   const siteArguments: AdviceFrame["args"] = [];
   for (const argument of frame.args) {
-    if (argument.role === AdviceArgumentRole.Duration) {
+    if (argument.role === AdviceArgumentRole.Duration ||
+        // "Hold next dose at 20:00" names its visit, so that visit keeps the condition.
+        argument.role === AdviceArgumentRole.Object && frame.args.length === 1 && isNextDoseReference(argument.text)) {
       target.durationBounded = true;
       continue;
     }
@@ -885,6 +889,8 @@ function withholdingAdjunct(
     if (!guardSelected) {
       const cached = selectedGuard ?? medicationGuardForContext(context);
       applicable = cached?.start === range.start ? cached : undefined;
+      // For a hold, "only if" adds nothing to "if": both name when to omit the dose.
+      if (scope.relation === AdviceRelation.OnlyIf && !applicable?.alternative) applicable = undefined;
       guardSelected = true;
     }
     // An explicit ELSE branch does not invert the earlier permission guard.
@@ -911,7 +917,8 @@ function withholdingAdjunct(
   const guard = applicable && (range.end >= applicable.end ||
       !context.state.input.slice(range.end, applicable.end).trim()) ? applicable
     : parseMedicationGuard(context.state.input, context.tokens, true, context.options,
-      { relation: scope.relation, start: range.start, markerEnd, end: range.end });
+      { relation: scope.relation === AdviceRelation.OnlyIf ? AdviceRelation.If : scope.relation,
+        start: range.start, markerEnd, end: range.end });
   if (!guard) return undefined;
   for (const frame of selectedFrames)
     refineMedicationInstructionWithholdingSense(frame, frameActionDefinition(frame, context.options));
@@ -1520,8 +1527,12 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const lower = normalizeTokenLower(lead);
     const lexicalConditional = (lexicon.circumstantialCue?.test(lower) || lexicon.tokenCue.test(lower))
       ? medicationGuardLeadLexeme(context.state.input.slice(lead.sourceStart), true, lexicon) : undefined;
-    const relation = lexicalConditional?.start === 0 && lexicalConditional.circumstantial
-      ? AdviceRelation.If : resolveActionRelationSurface(normalizeTokenLower(lead));
+    const holdReason = lower === AdviceRelation.For && start > 0 &&
+      getProceduralFrames(context).some(frame => frame.span.end === context.tokens[start - 1].sourceEnd &&
+        withholdsMedicationAdministration(context, frame));
+    const relation = holdReason || lexicalConditional?.start === 0 && lexicalConditional.circumstantial
+      ? AdviceRelation.If : resolveActionRelationSurface(lower) ?? restrictedConditionRelation(lower,
+        context.tokens[start + 1] && normalizeTokenLower(context.tokens[start + 1]));
     if (!relation || !relationHasGrammarFeature(relation, "conditionalTail")) return [];
     const selectedOwner = conditionalAdviceOwnerAt(context, start);
     if (!selectedOwner && (hasSelectedProcedurePrn(context, start) ||
@@ -1534,7 +1545,8 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const concession = relationHasSemanticClass(relation, "concessive");
     let guard = concession ? undefined : medicationGuardForContext(context);
     const markerEnd = lexicalConditional?.start === 0
-      ? lead.sourceStart + lexicalConditional.end : lead.sourceEnd;
+      ? lead.sourceStart + lexicalConditional.end
+      : relation === AdviceRelation.OnlyIf ? context.tokens[start + 1].sourceEnd : lead.sourceEnd;
     if (!concession && (!guard || lead.sourceStart < guard.start || lead.sourceStart >= guard.markerEnd)) {
       // The registered conditional lead uses the same predicate/consequent
       // composition as other clinical guards, with or without an activity.
@@ -1544,8 +1556,13 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const countedAntecedent = selectedOwner ? countedAdviceAntecedentAt(context, start) : undefined;
     if (countedAntecedent !== undefined) guard = undefined;
     const postfixOwner = selectedOwner && selectedOwner.span.end <= lead.sourceStart ? selectedOwner : undefined;
+    // In "avoid X unless ..., do Y", the immediately preceding directive
+    // owns the exception. The comma begins a new, independent directive.
+    const trailingException = relation === AdviceRelation.Unless && frames.some(frame =>
+      frame.span.end <= lead.sourceStart && !context.state.input.slice(frame.span.end, lead.sourceStart).trim() &&
+      isScopeTarget(context, frame));
     let nextIndex = -1;
-    for (let index = 0; !postfixOwner && index < frames.length; index++) {
+    for (let index = 0; !postfixOwner && !trailingException && index < frames.length; index++) {
       const frame = frames[index];
       if (guard?.alternative && frame.span.start >= guard.alternative.start) break;
       if (frame.span.start < lead.sourceEnd || selectedOwner && frame.span.start < selectedOwner.span.start) continue;

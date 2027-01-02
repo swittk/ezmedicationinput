@@ -6,6 +6,7 @@ import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMa
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import {
+  DOSAGE_CONDITION_R5_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, DOSAGE_EXCLUDED_DATES_R5_URL,
   setDosageCondition, setDosageExcludedDates, setDosageExcludedWeekdays, attachQualifiedR5Details,
   getDosageCondition, getDosageCalendarDayCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
   retainField, readRetainedField, DOSAGE_RECONCILIATION_SOURCE_URL, withTimingCountMinimum, withTimingDurationMinimum, withTimingPeriodMinimum
@@ -42,9 +43,9 @@ import {
 } from "./fhir-translations";
 import { formatCanonicalClause } from "./format";
 import {
-  getQuantityComparator, simpleQuantityForR5, quantityPrimitiveForR5, quantityForR5, quantityFromR5
+  SUPPLEMENTAL_DOSE_URL, isSupplementalDose, getQuantityComparator, simpleQuantityForR5, quantityPrimitiveForR5, quantityForR5, quantityFromR5
 } from "./fhir-quantity-operator";
-import { buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import { fhirClock, clockTargetExtension, readClockTarget, buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom, normalizedPrnReasonText } from "./prn";
@@ -103,7 +104,7 @@ import {
 import { objectValues } from "./utils/object";
 import { arrayIncludes } from "./utils/array";
 import { equalStructuredValues } from "./stable-structure";
-import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
+import { measuredPositionDose, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
 /** Known modifier: normal Timing fields retain recognized facts, but eligibility is unresolved. */
 export const PROVISIONAL_TIMING_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-provisional-timing";
@@ -348,9 +349,27 @@ export const CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL =
 export function buildConditionAllocationUnresolvedExtension(
   target?: CanonicalClinicalAdjuncts["conditionTarget"]
 ): FhirExtension {
-  if (!target?.site && !target?.condition)
-    return { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, valueBoolean: true };
+  const flag = { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, valueBoolean: true };
+  if (!target) return flag;
   const children: FhirExtension[] = [{ url: "allocationUnresolved", valueBoolean: true }];
+  // The selector belongs to the warning, never to the parent's Timing.
+  const dose = measuredPositionDose(target);
+  if (dose?.value !== undefined) {
+    children.push({ url: "targetDose", valueQuantity: buildFhirDoseQuantity(dose.value, dose.unit, undefined, dose.unitIdentity) });
+    if (target.clockLimit) children.push(clockTargetExtension(target.clockLimit));
+    for (const event of target.when ?? []) children.push({ url: "targetEvent", valueCode: event });
+    for (const clock of target.timeOfDay ?? []) children.push({ url: "targetClock", valueTime: fhirClock(clock) });
+    for (const key of ["offset", "offsetMin", "offsetMax"] as const) {
+      const item = activityTimingOffsetChild(key, target[key]);
+      if (item) children.push(item);
+    }
+    const scoped: FhirDosage = {};
+    if (target.excludedWeekdays?.length) setDosageExcludedWeekdays(scoped, target.excludedWeekdays);
+    if (target.excludedDates?.length) setDosageExcludedDates(scoped, target.excludedDates);
+    // Weekdays are an ordinary extension. Dates are a modifier.
+    children.push(...(scoped.extension ?? []), ...(scoped.modifierExtension ?? []));
+  } else if (target.clockLimit || target.incompleteClockWindow)
+    children.push({ url: "incompleteClockWindow", valueBoolean: true });
   if (target.site) {
     const clause = createEmptyCanonicalClause("");
     clause.site = target.site;
@@ -362,7 +381,15 @@ export function buildConditionAllocationUnresolvedExtension(
     setDosageCondition(scoped, target.condition);
     children.push(...(scoped.modifierExtension ?? []));
   }
-  return { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, extension: children };
+  if (children.length === 1) return flag;
+  // The versioned clock envelope prevents older readers from applying
+  // only the unqualified dose or condition when they cannot read the time.
+  if (dose && (target.clockLimit || target.timeOfDay?.length && target.excludedWeekdays?.length && !target.when?.length))
+    return { url: flag.url, extension: [children[0], { url: "incompleteClockWindow", valueBoolean: true },
+      { url: "clockRestriction", extension: [
+        { url: "version", valueCode: "1" }, { url: "target", extension: children.slice(1) }
+      ] }] };
+  return { url: flag.url, extension: children };
 }
 
 export function conditionAllocationTargetFromExtension(
@@ -372,10 +399,46 @@ export function conditionAllocationTargetFromExtension(
       !(marker.valueBoolean === true || marker.extension?.some(child =>
         child.url === "allocationUnresolved" && child.valueBoolean === true))) return undefined;
   const target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]> = { allocationUnresolved: true };
+  if (!marker.extension) return target;
+  const restriction = marker.extension.find(field => field.url === "clockRestriction");
+  if (restriction) {
+    const nested = restriction.extension?.find(field => field.url === "target");
+    if (!nested || extensionChild(restriction, "version")?.valueCode !== "1")
+      return { ...target, incompleteClockWindow: true };
+    marker = nested;
+  }
+  for (const field of marker.extension ?? []) {
+    if (field.url === "targetDose" && field.valueQuantity && !target.dose) {
+      const q = field.valueQuantity;
+      target.dose = { value: q.value, unit: q.unit, unitIdentity: getDoseQuantityUnit(q),
+        comparator: getQuantityComparator(q) };
+    } else if (field.url === "targetClock" && field.valueTime) {
+      (target.timeOfDay ??= []).push(field.valueTime);
+    } else if (field.url === "targetEvent" && field.valueCode &&
+        objectValues(EventTiming).indexOf(field.valueCode as EventTiming) >= 0) {
+      (target.when ??= []).push(field.valueCode as EventTiming);
+    } else if (field.url === "targetClockLimit" && !target.clockLimit) {
+      target.clockLimit = readClockTarget(field);
+      if (!target.clockLimit) target.incompleteClockWindow = true;
+    } else if (field.url === "offset" || field.url === "offsetMin" || field.url === "offsetMax") {
+      // An event offset can be negative, as in 30 minutes before a named meal.
+      const minutes = signedTimingMinutes(field);
+      if (minutes !== undefined) target[field.url] = minutes;
+      else target.incompleteClockWindow = true;
+    } else if (field.url !== "allocationUnresolved" && field.url !== "targetSite" &&
+        field.url !== DOSAGE_CONDITION_R5_URL && field.url !== DOSAGE_EXCLUDED_WEEKDAYS_R5_URL &&
+        field.url !== DOSAGE_EXCLUDED_DATES_R5_URL) target.incompleteClockWindow = true;
+  }
+  const days = getDosageExcludedWeekdays({ extension: marker.extension });
+  if (days.length) target.excludedWeekdays = days;
+  const dates = getDosageExcludedDates({ modifierExtension: marker.extension });
+  if (dates.length) target.excludedDates = dates;
   const site = marker.extension?.find(child => child.url === "targetSite")?.valueCodeableConcept;
   if (site) target.site = deserializeCanonicalContext({ site }).site;
   const condition = getDosageCondition({ modifierExtension: marker.extension });
   if (condition) target.condition = condition;
+  else if (marker.extension?.some(field => field.url === DOSAGE_CONDITION_R5_URL))
+    target.incompleteClockWindow = true;
   return target;
 }
 
@@ -1079,9 +1142,14 @@ function buildActivityTimingExtension(
 }
 
 function activityTimingQuantityMinutes(extension: NonNullable<FhirR6TimingRepeat["extension"]>[number] | undefined): number | undefined {
+  const minutes = signedTimingMinutes(extension);
+  return minutes !== undefined && minutes < 0 ? undefined : minutes;
+}
+
+function signedTimingMinutes(extension: NonNullable<FhirR6TimingRepeat["extension"]>[number] | undefined): number | undefined {
   const value = extension?.valueQuantity?.value;
   const unit = extension?.valueQuantity?.code ?? extension?.valueQuantity?.unit;
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
   const durationUnit = getQuantityDurationUnit(extension?.valueQuantity);
   if (durationUnit === FhirPeriodUnit.Second) return value / 60;
   if (!unit || durationUnit === FhirPeriodUnit.Minute) return value;
@@ -2300,11 +2368,9 @@ export function canonicalToFhir(
       ];
     }
   } else if (clause.dose?.value !== undefined) {
-    dosage.doseAndRate = [
-      {
-        doseQuantity: buildFhirDoseQuantity(clause.dose.value, clause.dose.unit, clause.dose.comparator, clause.dose.unitIdentity)
-      }
-    ];
+    const doseQuantity = buildFhirDoseQuantity(clause.dose.value, clause.dose.unit, clause.dose.comparator, clause.dose.unitIdentity);
+    if (clause.dose.supplemental) (doseQuantity.extension ??= []).push({ url: SUPPLEMENTAL_DOSE_URL, valueBoolean: true });
+    dosage.doseAndRate = [{ doseQuantity }];
   }
 
   // HPSG produces the dimensional meaning; FHIR simply lowers that typed
@@ -2654,6 +2720,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       cycleDayConstraint,
       administrationOffsetMinutes,
       timingCode,
+      timingCodeTextOnly: timingCode && !timingCoding ? true : undefined,
       timingText,
       timingTextIsLiteral,
       count: repeat.count,
@@ -2736,6 +2803,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
         firstTranslationContent(doseAndRate.doseQuantity._unit),
       unitIdentity
     };
+    if (isSupplementalDose(doseAndRate.doseQuantity)) clause.dose.supplemental = true;
     if (comparator) clause.dose.comparator = comparator;
   }
 

@@ -803,6 +803,12 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       const adjunct = selected.clause.clinicalAdjuncts;
       withholding = Boolean(adjunct?.conditionTarget && adjunct.localRanges?.some(range =>
         range.start <= guard.start - branchStart && guard.start - branchStart < range.end));
+      // "Take 1 tablet daily. Hold only if ..., otherwise take 1 tablet": the fallback
+      // replaces the standing dose, so they stay one choice instead of two doses.
+      if (withholding && guard.alternativeDoseStart !== undefined &&
+          medicationGuardLeadLexeme(input.slice(guard.start), false, guardLexicon)?.marker === "only-if" &&
+          actions.some(action => action.span.end <= frame.span.start && action.polarity !== AdvicePolarity.Negate &&
+            frameActionDefinition(action, options)?.definesDose)) withholding = false;
       if (withholding) {
         (withholdingAlternatives ??= []).push(alternative);
         const fallback = actions.find(action => action.span.start >= alternative.end);

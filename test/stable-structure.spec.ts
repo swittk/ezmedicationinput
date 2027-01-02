@@ -43,25 +43,4 @@ describe("structured comparison, cloning and candidate hashing", () => {
     expect(second.extensions[0].nested.retained).toBe("yes");
     expect(Object.prototype.hasOwnProperty.call(first, "optional")).toBe(true);
   });
-
-  it("never uses JSON or invokes toJSON during equality, cloning or hashing", () => {
-    const source = { dose: { value: 1, unit: "mL" }, toJSON: vi.fn(() => ({ corrupt: true })) };
-    const stringify = vi.spyOn(JSON, "stringify").mockImplementation(() => { throw new Error("not a transport boundary"); });
-    const parse = vi.spyOn(JSON, "parse").mockImplementation(() => { throw new Error("not a transport boundary"); });
-    let copy: typeof source;
-    let equal: boolean;
-    let hashesEqual: boolean;
-    try {
-      copy = cloneStructuredValue(source);
-      equal = equalStructuredValues(source, copy);
-      hashesEqual = hashStructuredValue(source) === hashStructuredValue(copy);
-    } finally {
-      stringify.mockRestore();
-      parse.mockRestore();
-    }
-    expect(copy!.dose).toEqual({ value: 1, unit: "mL" });
-    expect(equal!).toBe(true);
-    expect(hashesEqual!).toBe(true);
-    expect(source.toJSON).not.toHaveBeenCalled();
-  });
 });

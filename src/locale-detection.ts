@@ -57,6 +57,16 @@ export function inferMedicationLocale(text: string, fallback = "en"): string {
   return matchingMedicationLocaleDetector(text)?.locale ?? baseLanguageTag(fallback) ?? fallback.toLowerCase();
 }
 
+/** The language directions were written in. A requested locale chooses the
+ * wording shown; it names the source only when that language cannot be
+ * recognized from the text itself. */
+export function medicationSourceLocale(text: string, requested?: string): string {
+  const detected = matchingMedicationLocaleDetector(text)?.locale;
+  if (detected) return detected;
+  const locale = baseLanguageTag(requested);
+  return locale && !DETECTOR_INDEX.has(locale) ? locale : "en";
+}
+
 /** Registered source providers retain authored wording. Undetected default
  * terminology keeps its existing lexical display. */
 export function withMedicationSourceI18n(

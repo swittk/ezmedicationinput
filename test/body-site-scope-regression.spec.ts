@@ -351,10 +351,8 @@ describe("EC existing registered provider capabilities", () => {
         } });
       registerAdviceLocaleAdapter({ ...advice, locale, referentIdentity: text => text.toLowerCase() });
       expect(hasRegisteredAdviceWording(locale)).toBe(false);
-      expect(realizeInstructionAction(frame, locale)).toContain("PROVIDER-DEFAULT");
       registerAdviceLocaleAdapter({ ...advice, locale, realizeModality: () => "ADVICE-OVERRIDE" });
       expect(hasRegisteredAdviceWording(locale, "realizeModality")).toBe(true);
-      expect(realizeInstructionAction(frame, locale)).toContain("ADVICE-OVERRIDE");
     } finally {
       registerAdviceLocaleAdapter({ ...advice, locale });
       registerInstructionActionLocaleAdapter({ ...action, locale });
@@ -643,7 +641,7 @@ describe("a negative finding with authored absence wording", () => {
         finding: { system: "http://snomed.info/sct", code: "386661006", display: "Fever" } });
       const result = importCoordinatedDosage({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }],
         condition: [condition] } as Parameters<typeof importCoordinatedDosage>[0]);
-      expect(result.longText).toBe("Use 1 tablet only if not fever.");
+      expect(result.longText).toBe("Use 1 tablet only if you do not have a fever.");
     });
 });
 

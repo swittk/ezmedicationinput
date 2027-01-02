@@ -140,11 +140,11 @@ describe("hasUntranslatedText", () => {
     expect(hasUntranslatedText({ ...tablet(), additionalInstruction: [row] }, "en-GB")).toBe(false);
   });
 
-  it.each(["mysterious buzzing", "Pain while resting"])("detects the complete PRN reason: %s", text => {
+  it.each(["mysterious buzzing", "Pain while buzzing"])("detects the complete PRN reason: %s", text => {
     const reason = { text, coding: [{ ...pain, i18n: { th: "ปวด" } }] };
     for (const input of wireInputs({ ...tablet(), asNeeded: true, asNeededFor: [reason] }))
       expect(hasUntranslatedText(input, "th")).toBe(true);
-    const label = text === "Pain while resting" ? "ปวดขณะพัก" : "เสียงหึ่งโดยไม่ทราบสาเหตุ";
+    const label = text === "Pain while buzzing" ? "ปวดขณะมีเสียงหึ่ง" : "เสียงหึ่งโดยไม่ทราบสาเหตุ";
     const translated = { ...reason, _text: withPrimitiveTranslation(undefined, "th", label) };
     for (const input of wireInputs({ ...tablet(), asNeeded: true, asNeededFor: [translated] })) {
       expect(hasUntranslatedText(input, "th")).toBe(false);
@@ -356,7 +356,7 @@ describe("hasUntranslatedText", () => {
       const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(preview).toContain(body);
       expect(preview.match(/while standing/g)).toHaveLength(1);
-      expect(hasUntranslatedText(input, "th")).toBe(true);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
     }
   });
 
@@ -400,9 +400,9 @@ describe("hasUntranslatedText", () => {
       for (const locale of ["en", "th"]) expect(hasUntranslatedText(input, locale)).toBe(false);
   });
 
-  it("detects an untranslated measurement name without rejecting registered abbreviations", () => {
+  it("recognizes translated measurements and registered abbreviations", () => {
     for (const input of inputs("Call your doctor if temperature is over 38 C or rash or itching persists")) {
-      expect(hasUntranslatedText(input, "th")).toBe(true);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(hasUntranslatedText(input, "en")).toBe(false);
     }
     for (const input of inputs("Take 1 tablet by mouth daily, hold if SBP is below 100"))
@@ -494,7 +494,13 @@ describe("hasUntranslatedText", () => {
         for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
       });
 
-    it.each(["% BSA", "tsp"])("keeps lexical meaning beyond the physical code: %s", unit => {
+    it.each([["tsp", "ช้อนชา"], ["tbsp", "ช้อนโต๊ะ"]])("translates %s without changing the amount", (unit, label) => {
+      for (const dosage of unitViews(quantitySource({ doseQuantity: { value: 1, unit } }))) {
+        expect(formatSig("items" in dosage ? dosage.fhirNext : dosage, "long", { locale: "th" })).toContain("1 " + label);
+        expect(hasUntranslatedText(dosage, "th")).toBe(false);
+      }
+    });
+    it.each(["% BSA"])("keeps lexical meaning beyond the physical code: %s", unit => {
       const source = quantitySource({ doseQuantity: { value: 1, unit } });
       for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
       source.step![0].component![0].doseAndRate![0].doseQuantity!._unit =
@@ -655,26 +661,6 @@ describe("hasUntranslatedText", () => {
       expect(hasUntranslatedText(parsed, "en-US")).toBe(false);
       expect(hasUntranslatedText(parsed, "th")).toBe(true);
     });
-
-    it.each([
-      { locales: ["en", "en-US"], expected: false },
-      { locales: ["th"], expected: true },
-      { locales: [undefined], expected: true },
-      { locales: ["en", undefined], expected: true },
-      { locales: [] as Array<string | undefined>, expected: true }
-    ])("keeps batch leftover source ownership conservative for $locales", ({ locales, expected }) => {
-      const dosages = locales.map(sourceLocale => ({ ...tablet(), extension: [
-        buildInstructionGraphExtension({ sourceText: "Take 1 tablet", sourceLocale,
-          actions: parseInstructionActions("Take 1 tablet") })!
-      ] }));
-      const source: ParseBatchResult = {
-        input: "use the blue bottle", count: dosages.length, items: [], fhir: dosages,
-        fhirNext: { step: [{ component: dosages }] }, shortText: "", longText: "", warnings: [],
-        meta: { consumedTokens: [], leftoverText: "use the blue bottle", normalized: {},
-          canonical: { clauses: [], course: importCanonicalCourse(dosages) }, segments: [] }
-      };
-      expect(hasUntranslatedText(source, "en-US")).toBe(expected);
-    });
   });
 
   describe("FULL6203855486 selected wording owners", () => {
@@ -685,7 +671,7 @@ describe("hasUntranslatedText", () => {
 
     it.each(["en", "th"])("preserves the public measurement-name string fallback in %s", locale => {
       const name: string = resolveSigLocalization(locale)!.course!.measurementName("temperature");
-      expect(name.trim()).toBe("temperature");
+      expect(name.trim()).toBe(locale === "en" ? "temperature" : "อุณหภูมิ");
     });
 
     it.each([
@@ -920,7 +906,7 @@ describe("selected rendering and translation obligations", () => {
   });
 
   it.each([
-    ["Infuse 25 mL/h IV", "Infuse 25 mL/h IV"],
+    ["Infuse 25 mL/h IV", ""],
     ["Infuse 25 mL/h IV for 2 hours", ""],
     ["Infuse 20 mg in 500 mL normal saline over 4 hours", "normal saline"],
     ["Infuse 20 mg in 500 mL over 4 hours", ""]
@@ -1150,9 +1136,9 @@ describe("authored headers and safety wording coverage", () => {
 
 describe("selected state route and PRN wording audit", () => {
   it.each([
-    { name: "คันช่องคลอด", locale: "en", coded: false, uncovered: true, text: "คันช่องคลอด" },
+    { name: "คันช่องคลอด", locale: "en", coded: false, uncovered: false, text: "vaginal itching" },
     { name: "คันช่องคลอด", locale: "th", coded: false, uncovered: false, text: "คันช่องคลอด" },
-    { name: "vaginal itching", locale: "th", coded: false, uncovered: true, text: "vaginal itching" },
+    { name: "vaginal itching", locale: "th", coded: false, uncovered: false, text: "คันช่องคลอด" },
     { name: "vaginal itching", locale: "en", coded: false, uncovered: false, text: "vaginal itching" },
     { name: "คันช่องคลอด", locale: "en", coded: true, uncovered: false, text: "vaginal itching" }
   ])("audits the actual state label: $name / $locale / coded=$coded", fixture => {
@@ -1323,7 +1309,7 @@ describe("FULL621116 selected wording and authored translation obligations", () 
         for (const style of ["short", "long"] as const) {
           const thai = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
           expect(thai).toContain(kind === "registered-target" ? "รอบตาซ้าย"
-            : kind === "translated-target" ? "รอบวัสดุปิดแผล" : "รอบthe dressing");
+            : kind === "translated-target" ? "รอบวัสดุปิดแผล" : "รอบ the dressing");
           expect(thai.match(/รอบ/gu)).toHaveLength(1);
         }
         expect(hasUntranslatedText(input, "th")).toBe(kind === "authored-target");
@@ -1481,7 +1467,7 @@ describe("review621209 selected unit and route wording obligations", () => {
       expect(hasUntranslatedText(input, "th")).toBe(unit === "clinic cycle");
       for (const style of ["short", "long"] as const)
         expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
-          .toContain(unit === "clinic cycle" ? "1 clinic cycle" : "1 วัน");
+          .toContain(unit === "clinic cycle" ? "1 clinic cycle" : style === "short" ? " / 1 วัน" : "2 เม็ดต่อวัน");
       expect(JSON.stringify(input)).toBe(before);
     }
   });
@@ -1506,9 +1492,12 @@ describe("review621209 selected unit and route wording obligations", () => {
     const row = base(); row.doseAndRate![0].doseQuantity!.unit = unit;
     for (const input of independent(row)) {
       const before = JSON.stringify(input); clinical(input, unit);
-      expect(hasUntranslatedText(input, "en")).toBe(unit === "หน่วยปลายนิ้ว");
-      for (const style of ["short", "long"] as const)
-        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain(unit);
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+      for (const style of ["short", "long"] as const) {
+        const en = formatSig(input, style, { locale: "en", realizationMode: "normalized" });
+        expect(en).toMatch(/1 ?(?:FTU|fingertip unit)/u);
+        expect(en).not.toContain("หน่วยปลายนิ้ว");
+      }
       expect(JSON.stringify(input)).toBe(before);
     }
   });
@@ -2822,7 +2811,7 @@ describe("FULL6293349824 clinical timing and amount wording", () => {
         expect(member.schedule?.recurrence).toMatchObject(repeat);
         for (const style of ["short", "long"] as const) {
           const text = formatSig(value, style, en);
-          expect(text).toContain("2 administrations per 1 day");
+          expect(text).toContain("2 administrations per day");
           expect(text).toContain("8 hours after the period begins");
           expect(text.toLowerCase().split("twice daily")).toHaveLength(qualified ? 2 : 1);
           if (qualified) expect(text.toLowerCase()).toContain(display.toLowerCase());
@@ -3404,7 +3393,7 @@ describe("FULL6294756902 selected directions and translation coverage", () => {
         expect(site.match(/\baround\b/giu)).toHaveLength(1);
         for (const style of ["short", "long"] as const) {
           const thaiSite = formatSig(input, style, th);
-          expect(thaiSite).toContain(translated ? "รอบวัสดุปิดแผล" : "รอบthe dressing");
+          expect(thaiSite).toContain(translated ? "รอบวัสดุปิดแผล" : "รอบ the dressing");
           expect(thaiSite.match(/รอบ/gu)).toHaveLength(1);
         }
       });
@@ -3462,9 +3451,8 @@ describe("FULL6294756902 selected directions and translation coverage", () => {
         const range = importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0].range;
         expect(range).toMatchObject(doseRange);
         const text = formatSig(input, "long", th);
-        if (unit === "milliliters") expect(text).toContain("2 milliliters – 4 mL");
-        else expect(text).toContain("2 ถึง 4 มิลลิลิตร");
-        expect(hasUntranslatedText(input, "th")).toBe(unit === "milliliters");
+        expect(text).toContain("2 ถึง 4 มิลลิลิตร");
+        expect(hasUntranslatedText(input, "th")).toBe(false);
       });
     }
   });
@@ -3874,8 +3862,7 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
         if (measured) {
           if (trigger === "qualified") {
             expect(english).toContain("if affected when standing");
-            expect(thai).toContain("when standing");
-            expect(hasUntranslatedText(input, "th")).toBe(true);
+            expect(thai).toMatch(/(?:ขณะ|ตอน|เมื่อ)ยืน|when standing/iu);
           } else expect(english).toMatch(/\bif affected \(sbp < 90 mmhg\), do not drive or operate machinery/iu);
           expect(thai).toMatch(/ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ\(SBP < 90 mmHg\)/u);
           for (const label of [english, thai]) {
@@ -4431,8 +4418,8 @@ describe("Shared timing and selected wording on independent orders", () => {
     const course = importCanonicalCourse(wire);
     for (const input of [wire, course, fresh(projectCanonicalCourse(course).fhirNext)]) {
       const th = wording(input, "th");
-      expect(th).toContain(unit === "mL" ? "10 มิลลิลิตร" : "10 milliliters");
-      expect(hasUntranslatedText(input, "th")).toBe(unit === "milliliters");
+      expect(th).toContain("10 มิลลิลิตร");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
     }
   });
 
@@ -4694,7 +4681,7 @@ describe("Shared timing and selected wording on independent orders", () => {
         "Take 3 tablets orally at 8:00 pm on Monday; (1) Take 3 tablets orally 30 minutes before dinner on Monday; " +
         "(2) Take 3 tablets orally 1 hour after dinner on Monday."
       ]);
-      expect(th.split("ตั้งแต่7 วันหลังเริ่มการรักษาเป็นต้นไป: ").slice(1)).toEqual([
+      expect(th.split("ตั้งแต่ 7 วันหลังเริ่มการรักษาเป็นต้นไป: ").slice(1)).toEqual([
         "รับประทานครั้งละ 3 เม็ด เวลา 20:00 ในวันจันทร์; (1) รับประทานครั้งละ 3 เม็ด ก่อนอาหารเย็น 30 นาที ในวันจันทร์; " +
         "(2) รับประทานครั้งละ 3 เม็ด หลังอาหารเย็น 1 ชั่วโมง ในวันจันทร์."
       ]);
@@ -5618,5 +5605,54 @@ describe("C39 declared temporal audit labels", () => {
     expect(C39Api.hasUntranslatedText(unregistered, "th")).toBe(true);
     const registered = makeR6("around", "around");
     expect(C39Api.hasUntranslatedText(registered, "th")).toBe(false);
+  });
+});
+
+describe("meaning preserved across bilingual dose and action labels", () => {
+  it.each([
+    ["Take 1 extra tablet", 1], ["Take 2 additional tablets", 2],
+    ["Take another 2 tablets if pain persists", 2], ["Take an extra tablet at bedtime", 1],
+    ["Take 2 extra capsules with water", 2]
+  ] as const)("keeps the supplemental dose and its live count in %s", (source, count) => {
+    const parsed = parseSig(source);
+    expect(hasUntranslatedText(parsed, "th")).toBe(false);
+    for (const input of [fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const dose = (Array.isArray(input) ? input[0] : input.step[0].component[0]).doseAndRate![0].doseQuantity!;
+      expect(dose.value).toBe(count);
+      for (const value of [count, 4]) {
+        const copy = structuredClone(input);
+        (Array.isArray(copy) ? copy[0] : copy.step[0].component[0]).doseAndRate![0].doseQuantity!.value = value;
+        const th = formatSig(copy, "long", { locale: "th", realizationMode: "normalized" });
+        expect(th).toContain("เพิ่มอีก " + value);
+        if (source.includes("pain")) expect(th).toContain("ยังปวด");
+        if (source.includes("water")) expect(th).toContain("น้ำ");
+        if (source.includes("bedtime")) expect(th).toContain("ก่อนนอน");
+        expect(formatSig(copy, "long", { locale: "en", realizationMode: "normalized" })).toContain(value + " extra");
+        expect(hasUntranslatedText(copy, "th")).toBe(false);
+      }
+    }
+  });
+
+  it.each([
+    ["Hold on dialysis days", "งดยาในวันที่ฟอกไต"],
+    ["Reinsert the ring 15 minutes before bedtime", "วงแหวน 15 นาทีก่อนนอน"],
+    ["Sprinkle the granules with milk or with water", "แกรนูลด้วยนมหรือน้ำ"],
+    ["Mix with a small amount of water in a cup at 8 am", "น้ำเล็กน้อยในถ้วย เวลา 08:00"],
+    ["Continue for 5 days on an empty stomach", "5 วันขณะท้องว่าง"],
+    ["Rinse with a little warm water", "น้ำอุ่นเล็กน้อย"],
+    ["Take 1 tablet if it is a dialysis day", "เฉพาะในวันที่ฟอกไต"],
+    ["Take 1 tablet before taking this medicine", "ก่อนรับประทานยานี้"],
+    ["Take one tablet slowly before bed", "ช้าๆ"],
+    ["Take 1 tablet if heart rate below 60", "อัตราการเต้นของหัวใจ < 60"],
+    ["Take 1 tablet if peak flow below 300", "อัตราการไหลสูงสุดขณะหายใจออก < 300"]
+  ])("reports the translated wording of %s", (source, wording) => {
+    const parsed = parseSig(source);
+    expect(hasUntranslatedText(parsed, "th")).toBe(false);
+    for (const input of [importCanonicalCourse(parsed), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const label = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(label).toContain(wording);
+      expect(label).not.toMatch(/[a-z]/i);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
   });
 });

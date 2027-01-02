@@ -1,6 +1,54 @@
 {
   "system": "http://snomed.info/sct",
-  "conditionQualifiers": { "persists": "Persistence (finding)" },
+  "conditionQualifiers": {
+    "statePhrases": ["able to swallow", "unable to swallow", "not able to swallow"],
+    "persists": "Persistence (finding)",
+    "states": [
+      { "names": ["skin irritation occurs", "skin irritation"], "text": "skin irritation occurs", "i18n": { "th": "เกิดการระคายเคืองผิวหนัง" }, "conditionI18n": { "en": "skin irritation occurs" } },
+      { "names": ["the solution is too thick", "solution is too thick"], "text": "the solution is too thick", "i18n": { "th": "สารละลายข้นเกินไป" }, "conditionI18n": { "en": "the solution is too thick" } },
+      { "names": ["symptoms", "symptom"], "text": "symptoms", "i18n": { "th": "อาการ" }, "conditionI18n": { "th": "มีอาการ" } },
+      { "names": ["awake"], "text": "awake", "i18n": { "th": "ตื่นอยู่" }, "conditionI18n": { "en": "awake" } },
+      { "names": ["still awake", "not asleep", "not asleep yet", "not yet asleep", "ยังไม่หลับ"], "text": "still awake", "i18n": { "th": "ยังตื่นอยู่" }, "conditionI18n": { "en": "still awake" } },
+      { "names": ["fasting", "อดอาหาร"], "licensesBareIf": true, "text": "fasting", "i18n": { "th": "อดอาหาร" }, "conditionI18n": { "en": "fasting" } },
+      { "names": ["pregnant"], "text": "pregnant", "i18n": { "th": "ตั้งครรภ์" }, "conditionI18n": { "en": "pregnant" } },
+      { "names": ["breastfeeding", "breast feeding", "breast-feeding"], "text": "breastfeeding", "i18n": { "th": "ให้นมบุตร" }, "conditionI18n": { "en": "breastfeeding" } },
+      { "names": ["elderly"], "text": "elderly", "i18n": { "th": "เป็นผู้สูงอายุ" }, "conditionI18n": { "en": "elderly" } },
+      { "names": ["skin is broken", "the skin is broken", "broken skin"], "text": "skin is broken", "i18n": { "th": "ผิวหนังมีแผล" }, "conditionI18n": { "en": "skin is broken" } },
+      { "names": ["skin is infected", "the skin is infected"], "text": "skin is infected", "i18n": { "th": "ผิวหนังติดเชื้อ" }, "conditionI18n": { "en": "skin is infected" } },
+      { "names": ["not eating"], "text": "not eating", "i18n": { "th": "ไม่ได้รับประทานอาหาร" }, "conditionI18n": { "en": "not eating" } },
+      { "names": ["unable to eat", "not able to eat", "you cannot eat"], "text": "unable to eat", "i18n": { "th": "รับประทานอาหารไม่ได้" }, "conditionI18n": { "en": "unable to eat" } },
+      { "names": ["asleep", "sleep", "sleeping"], "text": "asleep", "i18n": { "th": "หลับอยู่" }, "conditionI18n": { "en": "asleep" } },
+      { "names": ["affected", "you are affected"], "text": "affected", "i18n": { "th": "มีอาการ" }, "conditionI18n": { "en": "affected" } },
+      { "names": ["instructed", "directed", "you are instructed", "instructed by your doctor"], "text": "instructed", "i18n": { "th": "แพทย์สั่ง" }, "conditionI18n": { "en": "instructed" } },
+      { "names": ["instructed otherwise", "otherwise instructed", "directed otherwise", "otherwise directed", "told otherwise", "advised otherwise"], "text": "instructed otherwise", "i18n": { "th": "แพทย์สั่งเป็นอย่างอื่น" }, "conditionI18n": { "en": "instructed otherwise" } },
+      { "names": ["taken with alcohol", "used with alcohol"], "text": "taken with alcohol", "i18n": { "th": "ใช้ร่วมกับแอลกอฮอล์" }, "conditionI18n": { "en": "taken with alcohol" } }
+    ],
+    "circumstances": [
+      { "en": ["standing"], "th": ["ยืน"] },
+      { "en": ["standing up"], "th": ["ลุกขึ้นยืน", "ลุกยืน"] },
+      { "en": ["sitting"], "th": ["นั่ง"] },
+      { "en": ["sitting up"], "th": ["ลุกขึ้นนั่ง"] },
+      { "en": ["lying down", "lying flat"], "th": ["นอนราบ"] },
+      { "en": ["walking"], "th": ["เดิน"] },
+      { "en": ["resting", "at rest"], "th": ["พัก"] },
+      { "en": ["exercising", "exercise"], "th": ["ออกกำลังกาย"] },
+      { "en": ["driving"], "th": ["ขับรถ"] },
+      { "en": ["operating machinery", "operating machines", "using machinery", "using machines"], "th": ["ทำงานกับเครื่องจักร", "ใช้เครื่องจักร"] },
+      { "en": ["breathing"], "th": ["หายใจ"] },
+      { "en": ["swallowing"], "th": ["กลืน"] },
+      { "en": ["eating"], "th": ["รับประทานอาหาร", "กินอาหาร"] },
+      { "en": ["urinating", "passing urine"], "th": ["ปัสสาวะ"] }
+    ]
+  },
+  "uncodedSymptoms": [
+    { "names": ["redness", "skin redness", "รอยแดง"], "definition": { "text": "redness", "i18n": { "th": "มีรอยแดง" } } },
+    { "names": ["dry cough", "ไอแห้ง"], "definition": { "text": "dry cough", "i18n": { "th": "ไอแห้ง" } } },
+    { "names": ["moderate pain"], "definition": { "text": "moderate pain", "i18n": { "th": "ปวดปานกลาง" } } },
+    { "names": ["mild pain"], "definition": { "text": "mild pain", "i18n": { "th": "ปวดเล็กน้อย" } } },
+    { "names": ["moderate to severe pain"], "definition": { "text": "moderate to severe pain", "i18n": { "th": "ปวดปานกลางถึงรุนแรง" } } },
+    { "names": ["cold symptoms"], "definition": { "text": "cold symptoms", "i18n": { "th": "มีอาการหวัด" } } },
+    { "names": ["มีอาการ", "มี อาการ"], "definition": { "text": "symptoms", "i18n": { "th": "มีอาการ" } } }
+  ],
   "symptoms": [
     {
       "names": [
@@ -324,6 +372,7 @@
         "queasiness",
         "queasy"
       ],
+      "conditionAliases": ["nauseated"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",
@@ -410,6 +459,7 @@
       "names": [
         "constipation"
       ],
+      "conditionAliases": ["constipated"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",
@@ -939,6 +989,29 @@
     },
     {
       "names": [
+        "bleeding"
+      ],
+      "conditionAliases": ["bleeds", "bleed"],
+      "definition": {
+        "coding": {
+          "system": "http://snomed.info/sct",
+          "code": "131148009",
+          "display": "Bleeding"
+        },
+        "text": "Bleeding",
+        "aliases": [
+          "เลือดออก"
+        ],
+        "i18n": {
+          "th": "เลือดออก"
+        },
+        "conditionI18n": {
+          "th": "มีเลือดออก"
+        }
+      }
+    },
+    {
+      "names": [
         "rash",
         "skin rash",
         "skin eruption",
@@ -1256,7 +1329,7 @@
           "ปวดปัสสาวะกะทันหัน"
         ],
         "i18n": {
-          "th": "ปวดปัสสาวะรีบ"
+          "th": "ปวดปัสสาวะฉับพลัน"
         }
       }
     },
@@ -1456,6 +1529,7 @@
         "sleep issues",
         "unable to sleep"
       ],
+      "conditionAliases": ["cannot sleep", "can't sleep", "you cannot sleep", "you can't sleep", "not sleeping", "no sleep"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",

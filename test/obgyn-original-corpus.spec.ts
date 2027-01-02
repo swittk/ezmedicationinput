@@ -86,7 +86,7 @@ describe("known registered clinical condition wording", () => {
     {
       source: "1 tab po daily, stop if rash develops",
       en: "Take 1 tablet orally once daily; then stop if rash develops.",
-      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง จากนั้นหยุดใช้ถ้าrash develops."
+      th: "รับประทานครั้งละ 1 เม็ด วันละครั้ง จากนั้นหยุดใช้ถ้าเริ่มมีผื่น."
     }
   ])("realizes the known condition without a mixed-language fragment: $source", ({ source, en, th }) => {
     const parsed = parseSig(source), original = JSON.stringify(parsed);
@@ -96,7 +96,7 @@ describe("known registered clinical condition wording", () => {
       expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" })).toBe(en);
       expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toBe(th);
       if (source === "1 tab po daily, stop if rash develops")
-        expect(hasUntranslatedText(view, "th")).toBe(true);
+        expect(hasUntranslatedText(view, "th")).toBe(false);
       expect(course.instruction).toBe(source);
       expect(course.stages.flatMap(stage => stage.administrations).every(row => row.predicate === undefined)).toBe(true);
       expect(JSON.stringify(view)).toBe(before);

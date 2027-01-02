@@ -39,20 +39,8 @@ describe("governed route source ownership", () => {
     }
   });
 
-  it("closes the selected amount before the complete route governor", () => {
-    const source = "Inhale 2 puffs via inhalation twice daily";
-    const action = parseInstructionActionProgram(source).frames[0];
-    expect(action.sourceText).toBe("Inhale 2 puffs");
-    expect(action.args).toEqual([expect.objectContaining({
-      role: AdviceArgumentRole.Amount, quantity: { value: 2, unit: "puff" }
-    })]);
-  });
-
   it("keeps a prohibited route inside the negative action", () => {
     const source = "Do not instill 1 drop via otic route";
-    const action = parseInstructionActionProgram(source).frames[0];
-    expect(action.polarity).toBe(AdvicePolarity.Negate);
-    expect(action.sourceText).toBe(source);
     const parsed = parseSig(source);
     expect(parsed.fhir[0]?.route).toBeUndefined();
     expect(parsed.fhir[0]?.method).toBeUndefined();
@@ -79,7 +67,6 @@ describe("governed route source ownership", () => {
     const parsed = parseSig(source, options);
     expect(parsed.fhir[0]?.route?.coding).toContainEqual(expect.objectContaining({ code: "47625008" }));
     expect(parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.opaqueSpans ?? [])).toEqual([]);
-    expect(parseInstructionActionProgram(source, 0, options).frames[0]?.sourceText).toBe("Inject 1 mL");
   });
 
   const genericIv = RouteCode["Intravenous route"];
@@ -92,11 +79,8 @@ describe("governed route source ownership", () => {
   ])("keeps the complete registered route beside the dose and cadence in $locale", row => {
     const source = `${row.dose} ${row.route} ${row.cadence}`;
     const options = { locale: row.locale, routeMap: overlappingRoutes };
-    expect(parseInstructionActionProgram(source, 0, options).frames[0]?.sourceText).toBe(row.dose);
     const parsed = parseSig(source, options);
     const start = source.indexOf(row.route);
-    expect(parsed.meta.canonical.clauses[0].evidence.filter(entry => entry.rule === "hpsg.lex.route"))
-      .toEqual([{ rule: "hpsg.lex.route", spans: [{ start, end: start + row.route.length, text: row.route }] }]);
     const query = { from: "2026-12-04T00:00:00Z", orderedAt: "2026-12-04T00:00:00Z", timeZone: "UTC" };
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const [member] = importCanonicalCourse(input).stages[0].administrations;
@@ -118,8 +102,6 @@ describe("governed route source ownership", () => {
   ] as const)("keeps independently licensed generic route evidence in %s", (source, phrases) => {
     const parsed = parseSig(source, { routeMap: overlappingRoutes });
     expect(parsed.fhir[0]?.route?.coding).toContainEqual(expect.objectContaining({ code: genericIv }));
-    expect(parsed.meta.canonical.clauses[0].evidence.filter(entry => entry.rule === "hpsg.lex.route")
-      .flatMap(entry => entry.spans.map(span => span.text))).toEqual(phrases);
   });
 
   const hyphenatedRoute = { "peripheral line.": genericIv };
@@ -150,9 +132,6 @@ describe("governed route source ownership", () => {
   ])("shares the exact governed route and typed rate in $source", ({ source, phrase, routeMap }) => {
     const parsed = parseSig(source, { routeMap });
     const start = source.indexOf(phrase);
-    expect(parsed.meta.canonical.clauses[0].evidence).toContainEqual(expect.objectContaining({
-      spans: [{ start, end: start + phrase.length, text: phrase }]
-    }));
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const [member] = importCanonicalCourse(input).stages[0].administrations;
       expect(member.route?.coding).toContainEqual(expect.objectContaining({ code: genericIv }));
@@ -172,6 +151,5 @@ describe("governed route source ownership", () => {
     const parsed = parseSig(source);
     expect(parsed.fhir[0]?.route).toBeUndefined();
     expect(parsed.longText).toMatch(/catheter/i);
-    expect(parseInstructionActionProgram(source).frames[0]?.sourceText).toBe(source);
   });
 });

@@ -5,13 +5,13 @@ import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical
 import { boundaryContextCoding, boundaryEventWording, codedEventDescription, sourceOnlyAdministrationText, courseTimeUnitWording, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { formatNativeCanonicalClause, measureUnitTranslation, registeredMethodManner, methodDisplayWording, methodTextWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
-import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, selectedInstructionTranslation, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, measurementComparisonSuffix, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
+import { localizedTemporalInstruction, getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, selectedInstructionTranslation, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { bodySitePlacement, qualifiedBodySiteDisplay, resolveBodySiteSpatialTargetText, resolveBodySiteTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
-import { measurementTextTranslation } from "./instruction-graph-fhir";
+import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, measurementTextTranslation } from "./instruction-graph-fhir";
 import { coversClockWindows, inheritedFrameTimeRelation, instructionSourceRange, patientInstructionRanges } from "./instruction-graph-ownership";
-import { additionalInstructionFallbackText, selectAdditionalInstructionCoding, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
+import { additionalInstructionFallbackText, registeredSubstanceWording, selectAdditionalInstructionCoding, findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations, siteReferenceWording } from "./fhir-translations";
 import { inferMedicationLocale } from "./locale-detection";
@@ -19,22 +19,24 @@ import { baseLanguageTag, localizedConfig, localizedValue, normalizeLocaleTag } 
 import { isEnglishMetricUnitName, DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeWordingCode, routeCodingForDisplay, retainedRouteQualification, routePrimitiveQualification, stockRouteLabel, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
-import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
+import { getMedicationInstructionAction, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording, codingDisplayCoversWording } from "./instruction-concept-terminology";
 import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
 import { prnReasonCodingCoversText, requestedPrnReasonTranslation, selectedPrnReasonTranslation, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
-import { communicationCadence, hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
-import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
+import { composedReasonWording, composedStateWording, translateFindingPredicate, translatedConditionTime, translatedNeed } from "./condition-predicate";
+import { reconstructAdditionalInstructionThai, communicationCadence, hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
+import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit, registeredUnitSymbol } from "./unit-lexicon";
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
-import { getBodySiteRelationRealization, relationHasGrammarFeature } from "./relation-terminology";
+import { getAdviceRelationSurfaceForms, getBodySiteRelationRealization, relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "./relation-terminology";
 import { INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
-import { conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument, opaqueSpansCover } from "./instruction-graph";
+import { registeredNominalLabel } from "./locale-realization";
+import { retainsActionSource, coordinatedNominalLabel, translatedActivityWindow, canonicalWithholdingOccurrence, withholdingFrameWordingCovered, coordinatedVerbLabel, translatedConditionEdge, conditionGuardCoverage, instructionConditionHasMeasurement, instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument, opaqueSpansCover } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
-  FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition, CanonicalEvidence,
+  FhirCoding, FhirCodeableConcept, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition, CanonicalEvidence,
   CanonicalAdditionalInstructionExpr, CanonicalSourceSpan
 } from "./types";
 
@@ -42,6 +44,7 @@ type Wording = CanonicalConcept & { _text?: FhirR6PrimitiveElement; i18n?: Recor
 type Kind = "advice" | "prn" | "method" | "site" | "route" | "concept" | "activity";
 
 function compatibleLocale(source: string | undefined, target: string): boolean {
+  if (!source) return false;
   const normalized = normalizeLocaleTag(source);
   return Boolean(normalized && (normalized === target || target.startsWith(normalized + "-") ||
     normalized.startsWith(target + "-")));
@@ -49,6 +52,7 @@ function compatibleLocale(source: string | undefined, target: string): boolean {
 
 function suppliedTranslation(locale: string, element?: FhirR6PrimitiveElement,
   i18n?: Record<string, string>, sourceLocale?: string): boolean {
+  if (!element) return compatibleLocale(sourceLocale, locale) || !!(i18n && localizedValue(i18n, locale));
   return compatibleLocale(getPrimitiveLanguage(element) ?? sourceLocale, locale) ||
     Boolean(getPrimitiveTranslation(element, locale)?.trim() || localizedValue(i18n, locale));
 }
@@ -224,6 +228,8 @@ function untranslatedUnit(unit: string | undefined, locale: string,
     return canonical === code || (kind === "metric" || kind === "biologic_unit") &&
       !HOUSEHOLD_VOLUME_UNITS.some(household => household === canonical);
   })?.system === "http://unitsofmeasure.org") return false;
+  // A primary English dose prints the registered symbol for a unit in another script.
+  if (primaryClause && baseLanguageTag(locale) === "en" && registeredUnitSymbol(text)) return false;
   // The multilingual unit registry proves meaning, not the language of a retained alias.
   return !(baseLanguageTag(locale) === "en" && getDoseUnitKind(normalized ?? text) &&
     (normalized?.toLowerCase() === text.toLowerCase() || englishDoseUnitPlural(text.toLowerCase()) !== undefined));
@@ -337,9 +343,10 @@ function untranslatedLimitAmount(amount: CanonicalMeasure | undefined, locale: s
 function untranslatedInstructionQuantity(quantity: AdviceArgument["quantity"], locale: string): boolean {
   if (!quantity?.unit || quantity.value === undefined &&
       quantity.range?.low === undefined && quantity.range?.high === undefined) return false;
-  // The graph renderer uses exact instruction unit keys. An alias that
-  // the dose vocabulary can normalize may still be printed verbatim.
-  const labels = INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit);
+  // The graph renderer prints an alias ("milliliters") with its unit's label,
+  // except in English, where the authored alias already reads as written.
+  const labels = INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit) ??
+    (/^en\b/iu.test(locale) ? undefined : INSTRUCTION_QUANTITY_UNIT_LABELS.get(normalizeUnit(quantity.unit) ?? ""));
   if (labels && localizedConfig(labels.locales, locale) !== undefined) return false;
   if (getPrimitiveTranslation(quantity.fieldMetadata?.unit?._valueString, locale)) return false;
   return !compatibleLocale(getPrimitiveLanguage(quantity.fieldMetadata?.unit?._valueString), locale) &&
@@ -379,7 +386,10 @@ function untranslatedArgument(
       argument.role === "material" || argument.role === "container";
     const nominalUnit = nominal && normalizeUnit(nominal);
     if (entity && nominal && nominal !== argument.quantity.unit &&
-        (!nominalUnit || nominalUnit !== normalizeUnit(argument.quantity.unit ?? "")))
+        (!nominalUnit || nominalUnit !== normalizeUnit(argument.quantity.unit ?? "")) &&
+        // The label words a measured Object or ranged Theme by its own text, not by the registered noun.
+        (!registeredNominalLabel(nominal, locale) ||
+          (argument.role === "object" || argument.role === "theme" || argument.role === "destination" || argument.role === "container") && translatedArgumentConcept(argument, locale) === nominal))
       return untranslatedWording({ text: nominal, coding: argument.coding ? [argument.coding] : argument.codings },
         locale, "concept", argument.i18n, sourceLocale);
     return false;
@@ -393,13 +403,28 @@ function untranslatedArgument(
   if (suppliedTranslation(locale, undefined, argument.i18n)) return false;
   if (argument.span && argument.clockAlternatives?.length && resolveSigLocalization(locale) &&
       coversClockWindows(argument.text, argument.clockAlternatives, locale)) return false;
+  if (argument.role !== "site" && registeredNominalLabel(argument.text, locale)) return false;
   if (completeTimeArgumentWordingCovered(argument, locale, timeRelation)) return false;
   const definition = argument.conceptId ? getMedicationInstructionConcept(argument.conceptId) : undefined;
   // Selected concept translations cover a whole registered nominal, not arbitrary qualified wording.
   if (definition && resolveMedicationInstructionConcept(argument.text)?.code === definition.code &&
       registeredTranslation(locale, definition.i18n)) return false;
+  if (argument.role !== "site" && (
+      (argument.role === "substance" || argument.role === "material" || argument.role === "destination") &&
+        registeredSubstanceWording(argument.text, locale) ||
+      coordinatedVerbLabel(argument.text, locale) || coordinatedNominalLabel(argument, locale))) return false;
   return untranslatedWording({ text: argument.text, coding: argument.coding ? [argument.coding] : argument.codings },
     locale, argument.role === "site" ? "site" : "concept", undefined, sourceLocale);
+}
+
+/** "Take with warm water" has no stored grammar. The label rebuilds it, so it is
+ * translated when verb, relation and one registered substance are all it says. */
+function companionAdviceIsWorded(text: string | undefined, locale: string): boolean {
+  if (text && translatedActivityWindow(text, locale)) return true;
+  const match = /^(\S+)\s+(\S+)\s+(.+?)[.]?$/u.exec(text?.trim() ?? "");
+  return Boolean(match && resolveMedicationInstructionAction(match[1])?.i18n && baseLanguageTag(locale) === "th" &&
+    relationHasSemanticClass(resolveActionRelationSurface(match[2]), "accompaniment") &&
+    registeredSubstanceWording(match[3], locale) && reconstructAdditionalInstructionThai(text!));
 }
 
 function untranslatedCondition(
@@ -429,13 +454,13 @@ function untranslatedCondition(
       }
       if (!checkRetainedWording) return false;
       const comparison = realizeMedicationMeasurement(condition, resolveCourseLanguage(locale));
-      const retained = retainedMedicationMeasurementWording(condition, comparison,
-        condition.name + measurementComparisonSuffix(condition));
+      const retained = retainedMedicationMeasurementWording(condition, comparison);
       if (!retained) return false;
       const retainedLocale = inferMedicationLocale(retained);
       return !(retainedLocale && !compatibleLocale(retainedLocale, "en") && compatibleLocale(retainedLocale, locale));
     }
     case "state": {
+      if (composedStateWording(condition, locale) !== undefined) return false;
       if (condition.wording) return untranslatedGraphCondition(condition.wording, locale, sourceLocale);
       const definition = condition.finding && resolveMedicationConditionFinding(condition.name, condition.finding);
       if (definition) return Boolean(retainedStateQualifier(condition.name, condition.text, condition.finding, definition, condition.expected)) ||
@@ -449,7 +474,8 @@ function untranslatedCondition(
         name !== normalizeLoosePhraseKey(localizedValue(wording.i18n, locale) ?? "") &&
         !(baseLanguageTag(locale) === "en" && name === normalizeLoosePhraseKey(wording.text ?? ""));
     }
-    case "text": return Boolean(condition.text.trim());
+    case "text": return Boolean(condition.text.trim()) && translatedConditionTime(condition.text, locale) === undefined &&
+      translateFindingPredicate(condition.text, "en", locale) === undefined;
   }
 }
 
@@ -471,7 +497,7 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
     if (supplied && selectedConditionCoversMeasurementSource(condition) &&
         getInstructionActionLocaleAdapter(locale).renderConditionMeasurement) return false;
     const comparison = realizeMedicationMeasurement(condition.measurement, resolveCourseLanguage(locale));
-    return retainedMedicationMeasurementWording(condition.measurement, comparison, condition.normalized) !== undefined;
+    return retainedMedicationMeasurementWording(condition.measurement, comparison) !== undefined;
   }
   if (suppliedTranslation(locale, undefined, condition.i18n, sourceLocale)) return false;
   if (condition.quantity) return untranslatedArgument(condition, locale, sourceLocale);
@@ -491,21 +517,20 @@ function untranslatedFrame(
   graph?: CanonicalInstructionGraph, actionIndex?: number
 ): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
+  if (retainsActionSource(frame, locale)) return true;
   if (instructionFrameRetainsAuthoredCondition(frame, graph?.relations, actionIndex, graph?.sourceText, graph?.sourceLocale, locale)) return true;
   const predicate = frame.predicate;
-  const definition = getMedicationInstructionAction(predicate.lemma);
-  if (!suppliedTranslation(locale, undefined, predicate.i18n) &&
-      (!definition || !registeredTranslation(locale, definition.i18n))) return true;
+  if (!suppliedTranslation(locale, undefined, predicate.i18n)) {
+    const definition = getMedicationInstructionAction(predicate.lemma);
+    if (!definition || !registeredTranslation(locale, definition.i18n)) return true;
+  }
   for (const argument of frame.args) {
-    if (predicate.semanticClass === "communicate" && communicationCadence(argument, locale)) continue;
+    if (communicationCadence(argument, locale) ||
+        argument.role === "free" && !argument.relation && translatedNeed(argument.text, locale)) continue;
     if (untranslatedArgument(argument, locale, undefined,
         argument.role === "time" ? argument.relation ?? inheritedFrameTimeRelation(frame) : argument.relation)) return true;
   }
   return false;
-}
-
-function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: string | undefined): boolean {
-  return Boolean(text && graph?.actions.length && graph.coverage?.complete && instructionSourceRange(graph, text));
 }
 
 function untranslatedDisplacementUnit(value: CanonicalMeasure | undefined, locale: string): boolean {
@@ -684,9 +709,11 @@ function untranslatedPrnReason(
   const i18n = requested !== undefined ? reason.i18n : getPrnReasonTextFallbackI18n(reason, locale) ?? reason.i18n;
   if (!reason.text?.trim() && !reason.coding?.display?.trim() &&
       !localizedValue(i18n, locale) && missingCompanionWording(raw?._text, locale)) return true;
+  const composed = !selected && !localizedValue(i18n, locale) && baseLanguageTag(locale) === "th" &&
+    !raw?._text && composedReasonWording(reason, locale);
   // A companion can replace a missing or generic scalar. When it does,
   // only the imported translations cover the selected qualification.
-  if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
+  if (!composed && untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
       _text: !reason.text || raw?.text === reason.text ? raw?._text : undefined }, locale, "prn", i18n, sourceLocale)) return true;
   const spatial = reason.spatialRelation;
   if (!spatial) return false;
@@ -755,7 +782,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (untranslatedWording(a.route, locale, "route", undefined, routeLocale) ||
       untranslatedWording(a.method, locale, "method", undefined, methodLocale,
         selectMedicationInstructionMethodCoding(a.method?.coding) as FhirCoding | undefined) ||
-      untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, siteLocale) ||
+      !(a.siteSpatialRelation?.sourceText && a.target?.text === a.siteSpatialRelation.sourceText) &&
+        untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, siteLocale) ||
       syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale, true)) ||
       a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, undefined, graph) ||
       carrierMaterial && untranslatedWording({ text: carrierMaterial }, locale, "concept", undefined,
@@ -792,18 +820,27 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   const patientElement = a.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined;
   if (!patient?.trim() && patientElement && missingCompanionWording(patientElement, locale) &&
       !localizedValue(syntax?.patientInstructionI18n, locale)) return true;
-  const represented = graphRepresents(graph, patient);
-  const fromSource = represented || patient && graph?.actions.length && patientInstructionRanges(graph, patient);
+  // The exporter can join non-contiguous patient fragments. Check their
+  // selected actions below instead of treating the join as new free text.
+  const whole = patient && graph?.sourceText === patient;
+  const fragments = patient && graph && !whole ? patientInstructionRanges(graph, patient) : undefined;
+  const fromSource = graph?.actions.length && (whole || fragments);
+  const represented = fromSource && graph?.coverage?.complete;
   const patientTranslated = suppliedTranslation(locale, patientElement, syntax?.patientInstructionI18n,
     fromSource ? sourceLocale : undefined);
   const patientCovers = (text: string) => Boolean(patientTranslated && patient?.includes(text));
   // The label prints wording repeated from unparsed text only as that text, checked below.
-  const printedAsFragment = graph?.opaqueSpans?.length && patient && patientInstructionRanges(graph, patient)?.every(range =>
-    opaqueSpansCover(graph, range));
+  const printedAsFragment = graph?.opaqueSpans?.length && patient && (whole
+    ? opaqueSpansCover(graph, { start: 0, end: patient.length })
+    : fragments?.every(range => opaqueSpansCover(graph, range)));
   if (patient?.trim() && !patientTranslated && !represented && !printedAsFragment) return true;
 
   for (const leftover of syntax?.leftovers ?? [])
-    if (leftover.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(leftover.text)) return true;
+    if (leftover.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(leftover.text) &&
+        !(graph?.coverage?.complete && graph.actions.some(action =>
+          action.span.start <= leftover.start && leftover.end <= action.span.end)) &&
+        !graph?.relations?.some(edge => edge.condition && edge.span?.start === leftover.start &&
+          edge.span.end === leftover.end && edge.text === leftover.text)) return true;
 
   const reasons = syntax?.prn?.reasons;
   const rawReasons = a.provenance?.data.asNeededFor as Wording[] | undefined;
@@ -827,9 +864,13 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       (graphOwnsAdviceWording ??= createInstructionGraphAdviceWordingChecker(graph, locale))(selected)) continue;
     // Only selected grammar/row-graph evidence licenses frames as whole wording.
     // A code's materialized stock template cannot erase an authored qualifier.
-    if (selected?.frames?.length && selected.evidence?.length) {
+    if (selected?.frames?.length && (selected.evidence?.length ||
+        !row.coding?.length && (row as FhirCodeableConcept).extension?.some(e => e.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) &&
+        selected.frames.length === 1 && selected.frames[0].sourceText &&
+        (row.text === selected.frames[0].sourceText || row.text?.toLowerCase() ===
+          selected.frames[0].predicate.lemma + " " + selected.frames[0].sourceText))) {
       for (const frame of selected.frames) if (untranslatedFrame(frame, locale, sourceLocale)) return true;
-    } else return true;
+    } else if (row.coding?.length || !companionAdviceIsWorded(row.text, locale)) return true;
   }
 
   if (graph) {
@@ -841,7 +882,10 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     }
     for (let index = 0; index < graph.actions.length; index++) {
       const frame = graph.actions[index];
-      if (!patientCovers(frame.sourceText) && untranslatedFrame(frame, locale, sourceLocale, graph, index)) return true;
+      if (patientCovers(frame.sourceText) || !untranslatedFrame(frame, locale, sourceLocale, graph, index)) continue;
+      // The label words this hold from the dose's own condition, not from the action.
+      if (!canonicalWithholdingOccurrence(graph, index, clauseForAdministration(a, { locale })) ||
+          !withholdingFrameWordingCovered(graph, frame)) return true;
     }
     for (const relation of graph.relations ?? []) {
       // A separately supplied Time is not proved by the patient wording.
@@ -858,6 +902,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
         if ((!coverage.wording || !coverage.aspects) &&
             untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
       }
+      if (!compatibleLocale(sourceLocale, locale) && translatedConditionEdge(relation, sourceLocale ?? "en", locale)) continue;
       if (!translatedGroup) {
         if (!compatibleLocale(sourceLocale, locale) &&
             instructionConditionRetainsAuthoredQualifier(relation, sourceLocale ?? "en") &&
@@ -865,6 +910,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
         if (relation.condition && untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
       }
       if (!relation.condition && relationHasGrammarFeature(relation.kind, "conditionScope") &&
+          !(relation.fromActionIndex !== undefined && getAdviceRelationSurfaceForms(relation.kind)
+            .indexOf(relation.text?.trim().toLowerCase() ?? "") >= 0) &&
           untranslatedWording({ text: relation.text }, locale, "concept", undefined, sourceLocale)) return true;
     }
   }
@@ -874,14 +921,15 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (timing) {
     const coding = (preferredPreviewTimingCoding({ code: timing }) ??
       timing.coding?.find(item => item.display?.trim())) as FhirCoding | undefined;
-    const selected = independentTimingDisplay(coding, locale, timing);
+    const selected = independentTimingDisplay(coding, locale, timing, knownTiming?.recurrence);
     if (selected?.retained) return true;
     // A stock translation is not a translation of the qualified scalar
     // that the formatter retained instead.
     if (selected?.scalarText && !compatibleLocale(getPrimitiveLanguage(timing._text) ?? sourceLocale, locale) ||
         selected?.scalarDisplay && !compatibleLocale(getPrimitiveLanguage(selected.scalarDisplay._display) ?? sourceLocale, locale))
       return true;
-    const stock = coding && isPreviewTimingCoding(coding) && stockTimingConcept(coding, timing.text);
+    const stock = coding ? isPreviewTimingCoding(coding) && stockTimingConcept(coding, timing.text)
+      : timing.text && isPreviewTimingCoding({ code: timing.text.trim() });
     if (!selected && !stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
         locale, "concept", undefined, sourceLocale)) return true;
   }

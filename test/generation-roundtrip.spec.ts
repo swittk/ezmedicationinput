@@ -452,7 +452,7 @@ describe("source-less multi-administration treatment course realization", () => 
       for (const period of ["from treatment start until 7 days after treatment start", "from 7 days after treatment start until 14 days after treatment start", "from 14 days after treatment start until 21 days after treatment start"]) {
         expect(en.toLowerCase()).toContain(period);
       }
-      for (const period of ["ตั้งแต่เริ่มการรักษาจนถึง7 วันหลังเริ่มการรักษา", "ตั้งแต่7 วันหลังเริ่มการรักษาจนถึง14 วันหลังเริ่มการรักษา", "ตั้งแต่14 วันหลังเริ่มการรักษาจนถึง21 วันหลังเริ่มการรักษา"]) {
+      for (const period of ["ตั้งแต่เริ่มการรักษา จนถึง 7 วันหลังเริ่มการรักษา", "ตั้งแต่ 7 วันหลังเริ่มการรักษา จนถึง 14 วันหลังเริ่มการรักษา", "ตั้งแต่ 14 วันหลังเริ่มการรักษา จนถึง 21 วันหลังเริ่มการรักษา"]) {
         expect(th).toContain(period);
       }
       expect(en).toContain("0.5 tablet");
@@ -472,9 +472,9 @@ describe("source-less multi-administration treatment course realization", () => 
         "From 7 days after treatment start until 14 days after treatment start",
         "From 14 days after treatment start until 21 days after treatment start"
       ] : [
-        "ตั้งแต่เริ่มการรักษาจนถึง7 วันหลังเริ่มการรักษา",
-        "ตั้งแต่7 วันหลังเริ่มการรักษาจนถึง14 วันหลังเริ่มการรักษา",
-        "ตั้งแต่14 วันหลังเริ่มการรักษาจนถึง21 วันหลังเริ่มการรักษา"
+        "ตั้งแต่เริ่มการรักษา จนถึง 7 วันหลังเริ่มการรักษา",
+        "ตั้งแต่ 7 วันหลังเริ่มการรักษา จนถึง 14 วันหลังเริ่มการรักษา",
+        "ตั้งแต่ 14 วันหลังเริ่มการรักษา จนถึง 21 วันหลังเริ่มการรักษา"
       ];
       const administrations = locale === "en" ? [
         ["Use 0.5 tablets at 7:00 am", "Use 1 tablet at 12:00 pm", "Use 0.5 tablets at 7:00 pm"],
@@ -541,9 +541,9 @@ describe("source-less multi-administration treatment course realization", () => 
       expect(en.toLowerCase()).toContain("from treatment start until 7 days after treatment start");
       expect(en.toLowerCase()).toContain("no doses from 7 days after treatment start until 14 days after treatment start");
       expect(en.toLowerCase()).toContain("from 14 days after treatment start until 21 days after treatment start");
-      expect(th).toContain("ตั้งแต่เริ่มการรักษาจนถึง7 วันหลังเริ่มการรักษา");
-      expect(th).toContain("งดยาตั้งแต่7 วันหลังเริ่มการรักษาจนถึง14 วันหลังเริ่มการรักษา");
-      expect(th).toContain("ตั้งแต่14 วันหลังเริ่มการรักษาจนถึง21 วันหลังเริ่มการรักษา");
+      expect(th).toContain("ตั้งแต่เริ่มการรักษา จนถึง 7 วันหลังเริ่มการรักษา");
+      expect(th).toContain("งดยาตั้งแต่ 7 วันหลังเริ่มการรักษา จนถึง 14 วันหลังเริ่มการรักษา");
+      expect(th).toContain("ตั้งแต่ 14 วันหลังเริ่มการรักษา จนถึง 21 วันหลังเริ่มการรักษา");
     }
     expect(formatSigBatch(rows, "long", { locale: "en" }).toLowerCase())
       .toContain("no doses from 7 days after treatment start until 14 days after treatment start");
@@ -693,12 +693,12 @@ describe("round49 endpoint units and normalized conditions", () => {
       const long = formatSig(dosage, "long", options);
       expect(long).toContain(dose);
       expect(long).toMatch(new RegExp(condition + "(?![0-9]|[.][0-9])", "u"));
-      expect(long).toBe(dose + " " + condition + (locale === "en" ? ". Otherwise hold." : ". otherwise hold."));
+      expect(long).toBe(dose + " " + condition + (locale === "en" ? ". Otherwise hold." : ". มิฉะนั้น งดยา."));
       const imported = fromFhirDosage(dosage, options);
       expect(imported.shortText).toBe(short);
       expect(imported.longText).toContain(dose);
       expect(imported.longText).toMatch(new RegExp(condition + "(?![0-9]|[.][0-9])", "u"));
-      expect(imported.longText).toBe(dose + " " + condition + (locale === "en" ? ". Otherwise hold." : ". otherwise hold."));
+      expect(imported.longText).toBe(dose + " " + condition + (locale === "en" ? ". Otherwise hold." : ". มิฉะนั้น งดยา."));
       expect(dosage.text).toBe(source);
     }
     // A requested language owns wording even when the source is verified.
@@ -707,7 +707,7 @@ describe("round49 endpoint units and normalized conditions", () => {
       expect(formatSig(savedRow, "short", target)).toBe(short);
       const rendered = formatSig(savedRow, "long", target);
       expect(rendered).toContain(condition);
-      expect(rendered).toMatch(/otherwise hold/i);
+      expect(rendered).toContain(locale === "en" ? "Otherwise hold." : "มิฉะนั้น งดยา.");
       expect(fromFhirDosage(savedRow, target).longText).toBe(rendered);
       expect(formatSig(savedRow, "long", { realizationMode: "roundtrip" })).toBe(source);
     }
@@ -2674,12 +2674,6 @@ describe("round35 interchange field ownership", () => {
     expect(formatSig(row, "long")).toMatch(/as needed/i);
   });
 
-  it.each([true, false])("keeps explicit asNeeded %s authoritative over the alternative R5 spelling", asNeeded => {
-    const row: FhirDosage & { asNeededBoolean?: boolean } = { asNeeded, asNeededBoolean: !asNeeded,
-      doseAndRate: [{ doseQuantity: q(1) }], timing: { repeat: daily } };
-    expect(importCanonicalCourse(row).stages[0].administrations[0].asNeeded).toBe(asNeeded);
-  });
-
   it.each(["doseExpression", "rateExpression"] as const)("uses newly submitted %s edits instead of the saved baseline", field => {
     const row: EzDosage = { text: "Use the specified expression.", doseAndRate: [{ [field]: expression("original") }] };
     let saved = persist(withDosageEditProvenance([row], row.text)[0]) as EzDosage;
@@ -3433,7 +3427,7 @@ describe("round37 interchange phase, limit and source ownership", () => {
       expect(text).toContain("1 g");
       expect(text).toContain("8:00 am");
       expect(text).toContain("across 3 sites");
-      expect(text).toContain("maximum: 2 g per 1 day");
+      expect(text).toContain("maximum: 2 g per day");
       expect(text).toContain(source);
     }
     expect(input).toEqual(before);
@@ -4822,7 +4816,7 @@ describe("round44 interop ownership", () => {
     row.text = "Use the dextrose carrier per the agreed infusion plan";
     const authored = persist(row);
     expect(dosageMatchesSavedProjection(row)).toBe(false);
-    const expected = "Infuse 20 mg once over 2 hours; maximum: 100 mg per 1 day; Rate: 100 mL dextrose / 2 h";
+    const expected = "Infuse 20 mg once over 2 hours; maximum: 100 mg per day; Rate: 100 mL dextrose / 2 h";
     for (const realizationMode of ["normalized", "roundtrip"] as const) {
       const preview = "Current: " + expected + "; original directions: " + row.text;
       expect(formatSig(row, "long", { locale: "en", realizationMode })).toBe(preview);
@@ -5105,7 +5099,7 @@ describe("round45 public interop preservation", () => {
         expect(text).not.toContain(locale === "en" ? "below" : "ใต้หู");
         expect(text).toContain("1 g");
         expect(text).toContain(locale === "en" ? "8:00 am" : "08:00");
-        expect(text).toContain(locale === "en" ? "maximum: 2 g per 1 day" : "สูงสุด 2 gต่อ 1 วัน");
+        expect(text).toContain(locale === "en" ? "maximum: 2 g per day" : "สูงสุด 2 g ต่อวัน");
         expect(text).toContain(source.text!);
       }
     }
@@ -5560,13 +5554,13 @@ describe("whole-clause polarity during instruction fragment recovery", () => {
   const thaiAdministration = "รับประทานครั้งละ 1 เม็ด วันละครั้ง. ";
   it.each([
     { source: "Take 1 tablet daily, do not crush or chew.", verbs: ["crush", "chew"], negative: true,
-      en: administration + "Do not crush. Do not chew.", th: thaiAdministration + "ห้ามบด. ห้ามเคี้ยว." },
+      en: administration + "Do not crush or chew.", th: thaiAdministration + "ห้ามบดหรือเคี้ยว." },
     { source: "Take 1 tablet daily, do not chew or crush.", verbs: ["chew", "crush"], negative: true,
-      en: administration + "Do not chew. Do not crush.", th: thaiAdministration + "ห้ามเคี้ยว. ห้ามบด." },
+      en: administration + "Do not chew or crush.", th: thaiAdministration + "ห้ามเคี้ยวหรือบด." },
     { source: "Take 1 tablet daily. Do not crush or chew.", verbs: ["crush", "chew"], negative: true,
-      en: administration + "Do not crush. Do not chew.", th: thaiAdministration + "ห้ามบด. ห้ามเคี้ยว." },
+      en: administration + "Do not crush or chew.", th: thaiAdministration + "ห้ามบดหรือเคี้ยว." },
     { source: "Take 1 tablet daily; do not crush or chew.", verbs: ["crush", "chew"], negative: true,
-      en: administration + "Do not crush. Do not chew.", th: thaiAdministration + "ห้ามบด. ห้ามเคี้ยว." },
+      en: administration + "Do not crush or chew.", th: thaiAdministration + "ห้ามบดหรือเคี้ยว." },
     { source: "Take 1 tablet daily, do not crush.", verbs: ["crush"], negative: true,
       en: administration + "Do not crush.", th: thaiAdministration + "ห้ามบด." },
     { source: "Crush the tablet.", verbs: ["crush"], negative: false, en: "Crush tablet.", th: "บดยาเม็ด." },

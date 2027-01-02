@@ -1,6 +1,7 @@
 import { getPrimitiveTranslation } from "./fhir-translations";
 import source from "./instruction-concept-terminology.json";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedValue } from "./localization";
+import { registeredNominalLabel } from "./locale-realization";
 import { cloneStructuredValue } from "./stable-structure";
 import {
   AdviceArgument,
@@ -52,6 +53,7 @@ interface ConceptSource {
   role: AdviceArgumentRole;
   conditionEvent?: true;
   measuredActivity?: true;
+  authoredWording?: true;
   administrationSiteReference?: true;
   impliedArgument?: MedicationInstructionConceptDefinition["impliedArgument"];
   display: string;
@@ -64,6 +66,7 @@ interface ConceptSource {
   components?: MedicationInstructionConceptDefinition["components"];
 }
 
+const AUTHORED_NAMES = new Set((source.concepts as ConceptSource[]).filter(row => row.authoredWording).map(row => row.code));
 const DEFAULT_CONCEPTS = (source.concepts as ConceptSource[]).map(normalizeDefinition);
 const DEFAULT_BY_CODE = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_BY_CODING = new Map<string, Map<string, MedicationInstructionConceptDefinition>>();
@@ -268,6 +271,11 @@ export function resolveMedicationInstructionConcept(
   return (selectedRole && definitions?.find(definition => definition.role === selectedRole)) || definitions?.[0];
 }
 
+/** Lab and vital-sign names ("INR", "BP") keep their capitals beside ordinary words. */
+export function lowerWords(value: string): string {
+  return value.replace(/[^\s/,-]+/gu, word => /^[A-Z][A-Z0-9]{1,4}$/u.test(word) ? word : word.toLowerCase());
+}
+
 export function argumentFromConceptDefinition(
   definition: MedicationInstructionConceptDefinition,
   sourceText: string
@@ -278,10 +286,13 @@ export function argumentFromConceptDefinition(
     text: sourceText,
     normalized: definition.display,
     conceptId: definition.code,
+    // A caller can reuse a stock code, which alone would select the stock meaning.
+    ...(definition.measuredActivity && DEFAULT_BY_CODE.get(definition.code) !== definition ? { measuredActivity: true as const } : {}),
     ...(definition.components?.length ? { components: cloneMedicationInstructionConceptComponents(definition.components) } : {}),
     coding: codings[0],
     codings,
-    i18n: { en: definition.display, ...(definition.i18n ?? {}) }
+    i18n: { en: AUTHORED_NAMES.has(definition.code) && DEFAULT_BY_CODE.get(definition.code) === definition && /^[\x20-\x7E]+$/.test(sourceText.trim())
+      ? lowerWords(sourceText.trim()) : definition.display, ...(definition.i18n ?? {}) }
   };
 }
 
@@ -391,5 +402,5 @@ export function localizedInstructionConceptText(
   const stock = definition?.coding;
   if (stock?.display && stock.i18n && (!text || normalizeConceptSurface(stock.display) === normalizeConceptSurface(text)))
     return localizedValue(stock.i18n, locale) ?? stock.display;
-  return localizedValue(definition?.i18n, locale) ?? definition?.display ?? text;
+  return localizedValue(definition?.i18n, locale) ?? definition?.display ?? registeredNominalLabel(text, locale) ?? text;
 }

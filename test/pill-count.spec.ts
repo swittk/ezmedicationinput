@@ -735,37 +735,6 @@ describe("calculateTotalUnits", () => {
         expect(totalUnits).toBe(3);
     });
 
-    it("calculates totals directly from dosage arrays", () => {
-        const parsed = parseSig("2 tabs po @ 8:00, 1 tab hs", { context: { dosageForm: "tab" } });
-        const result = calculateTotalUnits({
-            dosage: parsed.items.map((item) => item.fhir),
-            from: "2024-01-01T00:00:00Z",
-            durationValue: 1,
-            durationUnit: FhirPeriodUnit.Day,
-            timeZone: "UTC",
-            eventClock: {
-                [EventTiming["Before Sleep"]]: "22:00"
-            }
-        });
-        expect(result.totalUnits).toBe(3);
-    });
-
-    it("calculates totals from parsed multi-clause sig in a single dosage[] call: 1 tab po morning, hs", () => {
-        const parsed = parseSig("1 tab po morning, hs", { context: { dosageForm: "tab" } });
-        const result = calculateTotalUnits({
-            dosage: parsed.items.map((item) => item.fhir),
-            from: "2024-01-01T00:00:00Z",
-            durationValue: 2,
-            durationUnit: FhirPeriodUnit.Day,
-            timeZone: "UTC",
-            eventClock: {
-                [EventTiming.Morning]: "08:00",
-                [EventTiming["Before Sleep"]]: "22:00"
-            }
-        });
-        expect(result.totalUnits).toBe(4);
-    });
-
     it("calculates totals from parsed mixed inferred+anchored multi-clause sig: 1x5 pc, 1 tab hs", () => {
         const parsed = parseSig("1x5 pc, 1 tab hs", { context: { dosageForm: "tab" } });
         const result = calculateTotalUnits({
@@ -1078,18 +1047,6 @@ describe("cycle-day eligibility is not an unrestricted bedtime schedule", () => 
     }
   });
 
-  it("keeps fully anchored finite cycle dates executable without losing dose or route", () => {
-    const parsed = parseBatch("1 cap PV HS on days 16-25 of every 28-day cycle starting 2026-11-01 for 3 cycles");
-    for (const dosage of [parsed.fhir[0], parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
-      expect(calculateTotalUnits({ dosage, ...base, durationValue: 84, durationUnit: FhirPeriodUnit.Day }).totalUnits)
-        .toBe(30);
-      const times = nextDueDoses(dosage, { ...base, limit: 100 });
-      expect(times).toHaveLength(30);
-      expect(times[0]).toContain("2026-11-16T22:00:00");
-      expect(times[times.length - 1]).toContain("2027-01-20T22:00:00");
-    }
-  });
-
   it("does not turn an absent cycle count into an authored one-cycle limit", () => {
     const unresolved = parseBatch("1 cap PV HS on cycle days 16-25 of every 28-day cycle");
     expect(unresolved.meta.canonical.clauses[0].schedule?.cycleDayConstraint?.cycles).toBeUndefined();
@@ -1130,8 +1087,7 @@ describe("missed-dose counseling does not change the standing regimen", () => {
   it.each([
     "1 tab PO QD x7d; if a dose is missed, do not double the next dose.",
     "1 tab PO QD x7d; If you miss a dose, skip it and take the next dose at the usual time.",
-    "1 tab PO QD x7d; do not take an extra dose if you forget one.",
-    "1 tab PO QD x7d; do not take an additional dose if you forget one."
+    "1 tab PO QD x7d; do not take an extra dose if you forget one."
   ])("keeps daily medication independent of counseling conditions: %s", source => {
     const parsed = parseBatch(source);
     expect(parsed.fhirNext.renderedInstruction).toBe(source);

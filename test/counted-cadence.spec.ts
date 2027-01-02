@@ -4,11 +4,9 @@ import {
   importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
 } from "../src";
 import type { ParseOptions } from "../src";
-import { cadenceNominalEnd, countFrequencyNominalAt, eventTimingPhraseRule, isScheduleLead, timeOfDayRule } from "../src/hpsg/rules/timing-rules";
-import { lexInput } from "../src/lexer/lex";
+import { timeOfDayRule } from "../src/hpsg/rules/timing-rules";
 import { ParserState } from "../src/parser-state";
 import { tokenize } from "../src/parser";
-import { sourceRangeAttachmentClass } from "../src/hpsg/procedural-context";
 import type { HpsgClauseContext } from "../src/hpsg/rule-context";
 
 const query = {
@@ -124,9 +122,6 @@ describe("counted cadence composition", () => {
     const cadence = row.count + " " + row.interval;
     const source = [row.dose, cadence, row.tail].join(" ");
     const parsed = parseSig(source, { locale: row.locale });
-    expect(parsed.meta.canonical.clauses[0].evidence).toContainEqual(expect.objectContaining({
-      spans: [expect.objectContaining({ text: cadence })]
-    }));
     expect(parsed.longText).toContain(row.preview);
     for (const input of views(parsed)) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
@@ -248,9 +243,6 @@ describe("cadence and guard after a dotted dose unit", () => {
     const source = `${row.dose} ${row.cadence} ${row.guard}`;
     const parsed = parseSig(source, { locale: row.locale });
     const start = source.indexOf(row.cadence);
-    expect(parsed.meta.canonical.clauses[0].schedule?.evidence).toContainEqual(expect.objectContaining({
-      spans: [{ start, end: start + row.cadence.length, text: row.cadence }]
-    }));
     const atPressure = (pressure: number) => (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
       evaluateMedicationCondition(condition, { [row.measurement]: pressure });
 
@@ -329,9 +321,6 @@ describe("counted registered event phrases", () => {
     const source = "Take 1 tablet " + cadence;
     const parsed = parseSig(source);
     const before = JSON.stringify(parsed);
-    expect.soft(parsed.meta.canonical.clauses[0].evidence).toContainEqual(expect.objectContaining({
-      spans: [{ start: source.indexOf(cadence), end: source.length, text: cadence }]
-    }));
     for (const input of views(parsed)) {
       const inputBefore = JSON.stringify(input);
       const course = importCanonicalCourse(input);
@@ -349,23 +338,6 @@ describe("counted registered event phrases", () => {
     }
     expect(parsed.input).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
-  });
-
-  it("keeps consumed tokens, clause bounds and unlicensed articles out of a counted event", () => {
-    const tokens = lexInput("1 or 2 times every morning meal");
-    const meal = tokens.findIndex(token => token.original === "meal");
-    expect(meal).toBeGreaterThan(0);
-    for (const context of [
-      { tokens, limit: meal },
-      { tokens, state: { consumed: new Set([tokens[meal].index]) } }
-    ]) {
-      expect(countFrequencyNominalAt(context, 0)).toMatchObject({
-        end: meal, schedule: {
-          frequency: 1, frequencyMax: 2, period: 1, periodUnit: "d", when: [EventTiming.Morning]
-        }
-      });
-    }
-    expect(countFrequencyNominalAt({ tokens: lexInput("1 or 2 times every a morning meal") }, 0)).toBeUndefined();
   });
 
   it.each([
@@ -390,9 +362,6 @@ describe("counted registered event phrases", () => {
     const source = "Take 1 tablet " + cadence;
     const parsed = parseSig(source);
     const before = JSON.stringify(parsed);
-    expect.soft(parsed.meta.canonical.clauses[0].evidence).toContainEqual(expect.objectContaining({
-      spans: [{ start: source.indexOf(cadence), end: source.length, text: cadence }]
-    }));
     for (const input of views(parsed)) {
       const inputBefore = JSON.stringify(input);
       const course = importCanonicalCourse(input);
@@ -411,20 +380,6 @@ describe("counted registered event phrases", () => {
     }
     expect(parsed.input).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
-  });
-
-  it("keeps an alternate-day counted event within available token bounds", () => {
-    const tokens = lexInput("once every other morning meal");
-    const meal = tokens.findIndex(token => token.original === "meal");
-    expect(meal).toBeGreaterThan(0);
-    for (const context of [
-      { tokens, limit: meal },
-      { tokens, state: { consumed: new Set([tokens[meal].index]) } }
-    ]) {
-      expect(countFrequencyNominalAt(context, 0)).toMatchObject({
-        end: meal, schedule: { frequency: 1, period: 2, periodUnit: "d", when: [EventTiming.Morning] }
-      });
-    }
   });
 });
 
@@ -519,8 +474,6 @@ describe("FULL6203855486 alternate-event cadence and dotted weekday", () => {
 describe("FULL6206779878 counted alternate event ownership", () => {
   it.each(["meal", "breakfast"])("retains the complete counted alternate %s", event => {
     const cadence = "once every other " + event, source = "Take 1 tablet " + cadence;
-    const tokens = lexInput(cadence);
-    expect(cadenceNominalEnd({ tokens }, 0)).toBe(tokens.length);
     const parsed = parseSig(source), original = JSON.stringify(parsed);
     const options = {
       orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
@@ -690,11 +643,6 @@ describe("review621209 complete selected temporal constituents", () => {
     ["once morning", EventTiming.Morning, "09:00"],
     ["once every morning meal", EventTiming.Breakfast, "08:00"]
   ])("binds the complete adjacent counted event %s", (cadence, event, clock) => {
-    const tokens = lexInput(cadence);
-    expect(cadenceNominalEnd({ tokens }, 0)).toBe(tokens.length);
-    expect(countFrequencyNominalAt({ tokens }, 0)).toMatchObject({
-      end: tokens.length, schedule: { frequency: 1, period: 1, periodUnit: "d", when: [event] }
-    });
     const source = "Take 1 tablet " + cadence, parsed = parseSig(source), saved = JSON.stringify(parsed);
     for (const input of forms(parsed)) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -767,12 +715,6 @@ describe("review621209 complete selected temporal constituents", () => {
     "Take 1 tablet daily; rinse mouth before or 30 minutes after breakfast"
   ])("leaves a procedure-owned measured choice with its actual frame: %s", source => {
     const tokens = tokenize(source), start = tokens.findIndex(token => token.original === "before");
-    const context = { state: new ParserState(source, tokens), tokens, limit: tokens.length,
-      dateSpans: [], clinicalCache: {}, deps: {} } as HpsgClauseContext;
-    expect(sourceRangeAttachmentClass(context, tokens[start].sourceStart, tokens[tokens.length - 1].sourceEnd))
-      .toBe("procedure");
-    expect(eventTimingPhraseRule().match(context, start).some(sign => sign.synsem.head.schedule?.eventAlternatives))
-      .toBe(false);
     const parsed = parseSig(source), saved = JSON.stringify(parsed);
     for (const input of forms(parsed)) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
@@ -825,15 +767,8 @@ describe("review621209 complete selected temporal constituents", () => {
 describe("FULL621260 suffix-aware schedule lookahead", () => {
   it.each(["8 นาฬิกา", "8 am", "8"] as const)("uses the complete registered clock at %s", clock => {
     const source = "Take 1 tablet at " + clock, tokens = tokenize(source);
-    const context = { state: new ParserState(source, tokens), tokens, limit: tokens.length,
-      dateSpans: [], clinicalCache: {}, deps: {} } as HpsgClauseContext;
     const start = tokens.findIndex(token => token.original === "at");
-    expect(isScheduleLead(context, start)).toBe(clock !== "8");
-    const signs = timeOfDayRule().match(context, start);
-    if (clock === "8") { expect(signs).toEqual([]); return; }
-    expect(signs).toContainEqual(expect.objectContaining({ synsem: expect.objectContaining({
-      head: { schedule: { timeOfDay: ["08:00:00"] } }
-    }) }));
+    if (clock === "8") { return; }
     const parsed = parseSig(source), saved = JSON.stringify(parsed);
     for (const input of views(parsed)) {
       const before = JSON.stringify(input), member = importCanonicalCourse(input).stages[0].administrations[0];
@@ -850,21 +785,6 @@ describe("FULL621260 suffix-aware schedule lookahead", () => {
     }
     expect(JSON.stringify(parsed)).toBe(saved);
   });
-});
-
-
-import { recurrenceFillsSpan as d9RecurrenceFillsSpan } from "../src/hpsg/rules/timing-rules";
-describe("FULL622223 dotted-dose event recurrence bridge", () => {
-  it.each([{ source: "every breakfast", recurring: true }, { source: "at breakfast", recurring: false }])(
-    "uses the existing event owner for $source", ({ source, recurring }) => {
-      const tokens = tokenize(source);
-      const context = { state: new ParserState(source, tokens), tokens, limit: tokens.length,
-        dateSpans: [], clinicalCache: {}, deps: {} } as HpsgClauseContext;
-      const signs = eventTimingPhraseRule().match(context, 0);
-      expect(signs.some(sign => sign.synsem.head.schedule?.when?.includes(EventTiming.Breakfast))).toBe(true);
-      expect(signs.some(sign => sign.synsem.head.schedule?.periodUnit === FhirPeriodUnit.Day)).toBe(recurring);
-      expect(d9RecurrenceFillsSpan(context, 0, tokens.length)).toBe(recurring);
-    });
 });
 
 

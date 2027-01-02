@@ -63,7 +63,7 @@ export function buildRegimenGraph(
     const incoming = sameSource ? undefined : plan.relations.find(e => e.to === original);
     if (incoming?.semanticLicense === "delayed-target" && index > 0) {
       const donor = states?.[index - 1]?.primaryClause;
-      const delayMinutes = donor ? terminalAdministrationDelay(donor) : undefined;
+      const delayMinutes = donor ? terminalAdministrationDelay(donor) ?? 0 : undefined;
       if (delayMinutes !== undefined) administrationDependencies.push({ from: index - 1, to: index, delayMinutes });
     }
     if (!phases.length || incoming && (incoming.kind === 'sequence' || incoming.kind === 'independent')) {
@@ -383,7 +383,8 @@ export function scopeDelayedTargetAdministrations(
     recipient.schedule = {
       ...cloneInheritedValue(alternatives ? { ...donor.schedule, eventAlternatives: undefined } : donor.schedule,
         donorStart, recipientStart),
-      administrationOffsetMinutes: (donor.schedule.administrationOffsetMinutes ?? 0) + dependency.delayMinutes
+      administrationOffsetMinutes:
+        (donor.schedule.administrationOffsetMinutes ?? 0) + dependency.delayMinutes || undefined
     };
     // A NEXT option carries a generated allowance and civil-day fence.
     // A target with its own allowance inherits the onset and choice only.
@@ -411,7 +412,7 @@ export function scopeDelayedTargetAdministrations(
         const value = localSchedule[field];
         if (value === undefined || Array.isArray(value) && !value.length) continue;
         writable[field] = value;
-        if (field !== "timingTextIsLiteral" && field !== "openEndedStart") localFields.add(field);
+        if (field !== "timingCodeTextOnly" && field !== "timingTextIsLiteral" && field !== "openEndedStart") localFields.add(field);
       }
       if (authoredCount || localSchedule.countMax !== undefined || localSchedule.sharedCount) {
         // A local occurrence bound owns the entire group, including absent endpoints.

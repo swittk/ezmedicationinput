@@ -24,11 +24,12 @@ import { normalizeLoosePhraseKey } from "./utils/text";
 import { equalStructuredValues } from "./stable-structure";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { getMedicationInstructionAction, medicationInstructionActionCodings, resolveMedicationInstructionAction } from "./instruction-action-terminology";
-import { getMedicationInstructionConcept, isMedicationDosageFormConcept, medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
-import { composeLocalizedRecords, localizedValue } from "./localization";
+import { getMedicationInstructionConcept, isMedicationDosageFormConcept, medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { baseLanguageTag, composeLocalizedRecords, localizedConfig, localizedValue } from "./localization";
 import { getAdviceLocaleAdapter, matchAdviceSiteCoordination } from "./advice-locale-adapter";
-import { joinLocalizedTokens } from "./locale-realization";
-import { ACTION_COORDINATION_CONNECTOR_I18N, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_NOMINAL_ARTICLES } from "./hpsg/lexical-classes";
+import { joinLocalizedTokens, joinMeasuredNominal, registeredNominalLabel } from "./locale-realization";
+import { normalizeUnit } from "./unit-lexicon";
+import { ACTION_COORDINATION_CONNECTOR_I18N, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_NOMINAL_ARTICLES, INSTRUCTION_QUANTITY_UNIT_LABELS } from "./hpsg/lexical-classes";
 import {
   ACTION_SEQUENCE_MARKERS,
   localizeAdviceRelation,
@@ -2544,6 +2545,36 @@ function shouldAllowFallbackText(sourceText: string, allowFreeTextFallback: bool
   return Boolean(allowFreeTextFallback && cleanFreeText(sourceText));
 }
 
+/** Translate a substance phrase only when every word is known: a whole concept
+ * or registered nominal, with or without a measured amount ("120 mL of warm water"). */
+export function registeredSubstanceWording(text: string, locale: string): string | undefined {
+  if (baseLanguageTag(inferMedicationLocale(text, "en")) === baseLanguageTag(locale)) return undefined;
+  const measured = /^(\d+(?:\.\d+)?)\s*([^\d\s]+)\s+(?:of\s+)?(.+)$/iu.exec(text.trim());
+  const unit = measured && normalizeUnit(measured[2]);
+  const nominal = (unit ? measured![3] : text.trim()).replace(/^the\s+/iu, "");
+  const label = localizedValue(resolveMedicationInstructionConcept(nominal)?.i18n, locale) ??
+    registeredNominalLabel(nominal, locale);
+  if (!label && !measured) {
+    // An unmeasured amount and a registered substance can be worded
+    // together without assigning a numeric quantity to either.
+    const limit = medicationInstructionConceptSpanLimit(nominal.split(" ", 1)[0].toLowerCase());
+    for (let i = nominal.indexOf(" "), n = 1; i > 0 && n <= limit; i = nominal.indexOf(" ", i + 1), n++) {
+      const amount = resolveMedicationInstructionConcept(nominal.slice(0, i));
+      if (amount?.role !== AdviceArgumentRole.Amount) continue;
+      const qualifier = localizedValue(amount.i18n, locale);
+      const rest = nominal.slice(i + 1).replace(/^of /iu, "");
+      const substance = registeredNominalLabel(rest, locale) ??
+        localizedValue(resolveMedicationInstructionConcept(rest)?.i18n, locale);
+      return qualifier && substance ? joinLocalizedTokens(locale, baseLanguageTag(locale) === "th"
+        ? [substance, qualifier] : [qualifier, substance]) : undefined;
+    }
+  }
+  if (!label || !unit) return label;
+  const units = localizedConfig(INSTRUCTION_QUANTITY_UNIT_LABELS.get(unit)?.locales, locale);
+  return units && joinMeasuredNominal(locale,
+    `${measured![1]} ${Number(measured![1]) === 1 ? units.one : units.other}`, label, unit);
+}
+
 function localizedAdviceArgumentText(arg: AdviceArgument, locale: string): string | undefined {
   const localized = localizedValue(arg.i18n, locale);
   if (localized) return localized;
@@ -2551,14 +2582,15 @@ function localizedAdviceArgumentText(arg: AdviceArgument, locale: string): strin
   const siteText = localizedValue(site?.definition?.i18n, locale) ??
     localizedValue(site?.coding?.i18n, locale);
   if (siteText) return getAdviceLocaleAdapter(locale).siteArgument(siteText);
-  return cleanFreeText(arg.text);
+  return registeredSubstanceWording(arg.text, locale) ?? cleanFreeText(arg.text);
 }
 
 function joinAdviceArgumentTexts(args: AdviceArgument[], locale = "en"): string | undefined {
   const texts = args
     .map((arg) => localizedAdviceArgumentText(arg, locale))
     .filter((text): text is string => Boolean(text));
-  return getAdviceLocaleAdapter(locale).joinArguments(texts);
+  return getAdviceLocaleAdapter(locale).joinArguments(texts, args.every(arg => arg.role !== AdviceArgumentRole.Time &&
+    arg.role !== AdviceArgumentRole.Duration && arg.role !== AdviceArgumentRole.Condition && !arg.relation));
 }
 
 function realizeSingleAdviceFrame(frame: AdviceFrame, locale = "en",
@@ -2570,7 +2602,9 @@ function realizeSingleAdviceFrame(frame: AdviceFrame, locale = "en",
   // A typed meal state supplies nominal context; terminology owns the
   // locale wording before the adapter receives the resolved relation.
   const relationText = localizeAdviceRelation(frame.relation, locale,
-    frame.args.some(arg => arg.role === AdviceArgumentRole.MealState) ? "complement" : undefined);
+    frame.args.some(arg => arg.role === AdviceArgumentRole.MealState ||
+      arg.role === AdviceArgumentRole.Time && frame.relation === AdviceRelation.Without &&
+        registeredNominalLabel(arg.text, locale)) ? "complement" : undefined);
   const lexeme = findVerbLexeme(frame.predicate.lemma);
   const sharedAction = resolveMedicationInstructionAction(frame.predicate.lemma);
   const localizedPredicate = localizedValue(lexeme?.i18n, locale) ??

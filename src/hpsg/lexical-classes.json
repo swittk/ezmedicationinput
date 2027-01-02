@@ -43,6 +43,22 @@
     "only",
     "the"
   ],
+  "doseTargetFillers": [
+    "at",
+    "dose",
+    "doses",
+    "every",
+    "medication",
+    "medicine",
+    "on",
+    "ทุก",
+    "น",
+    "น.",
+    ".",
+    "ยา",
+    "เวลา",
+    "ใน"
+  ],
   "doseTargetSlotHeads": [
     "มื้อ"
   ],
@@ -752,7 +768,8 @@
     "twelfth": 0.08333333333333333,
     "twelfths": 0.08333333333333333
   },
-  "doseDivisionHeads": ["divided", "divide"],
+  "totalDosePrefixes": { "en": ["total", "of"], "th": ["รวม", "ครั้งละ"] },
+  "doseDivisionHeads": ["divided", "divide", "split"],
   "doseDivisionConnectors": ["in", "into"],
   "doseDivisionModifiers": ["equal", "equally"],
   "doseDivisionParticiples": ["divided"],
@@ -1096,6 +1113,7 @@
     }
   ],
   "supplementalDoseModifiers": ["additional", "extra"],
+  "supplementalDoseDeterminers": ["another"],
   "postQuantityOnlyModifiers": ["more"],
   "occurrenceCountModifiers": [
     "additional",
@@ -1799,6 +1817,7 @@
     "every",
     "upon"
   ],
+  "eventDistributiveDeterminers": ["each", "every", "all", "your"],
   "eventArticleTokens": [
     "the"
   ],
@@ -1879,7 +1898,7 @@
   "provisionalTimingSequences": [
     ["unconfirmed", "timing", "requiring", "review", "before", "use"],
     ["unconfirmed", "timing"],
-    ["at", "ยัง", "ไม่", "ยืนยัน", "กรุณา", "ตรวจ", "สอบ", "before", "use"],
+    ["at", "ยัง", "ไม่", "ยืนยัน", "กรุณา", "check", "สอบ", "before", "use"],
     ["at", "ยัง", "ไม่", "ยืนยัน"]
   ],
   "eventOffsetMinimumLeadSequences": [
@@ -2190,6 +2209,17 @@
       "text": "while awake",
       "i18n": {
         "th": "ขณะตื่น"
+      }
+    },
+    {
+      "parts": [
+        "during-waking-hours"
+      ],
+      "when": "Wake",
+      "windowEnd": "Before Sleep",
+      "text": "during waking hours",
+      "i18n": {
+        "th": "ช่วงที่ตื่น"
       }
     },
     {
@@ -2692,6 +2722,78 @@
         }
       }
     },
+    "pump": {
+      "locales": {
+        "en": {
+          "one": "pump",
+          "other": "pumps"
+        },
+        "th": {
+          "one": "ปั๊ม",
+          "other": "ปั๊ม"
+        }
+      }
+    },
+    "capful": {
+      "locales": {
+        "en": {
+          "one": "capful",
+          "other": "capfuls"
+        },
+        "th": {
+          "one": "ฝา",
+          "other": "ฝา"
+        }
+      }
+    },
+    "scoop": {
+      "locales": {
+        "en": {
+          "one": "scoop",
+          "other": "scoops"
+        },
+        "th": {
+          "one": "ช้อนตวง",
+          "other": "ช้อนตวง"
+        }
+      }
+    },
+    "mg": {
+      "locales": {
+        "en": {
+          "one": "mg",
+          "other": "mg"
+        },
+        "th": {
+          "one": "มิลลิกรัม",
+          "other": "มิลลิกรัม"
+        }
+      }
+    },
+    "mcg": {
+      "locales": {
+        "en": {
+          "one": "mcg",
+          "other": "mcg"
+        },
+        "th": {
+          "one": "ไมโครกรัม",
+          "other": "ไมโครกรัม"
+        }
+      }
+    },
+    "U": {
+      "locales": {
+        "en": {
+          "one": "unit",
+          "other": "units"
+        },
+        "th": {
+          "one": "ยูนิต",
+          "other": "ยูนิต"
+        }
+      }
+    },
     "mL": {
       "locales": {
         "en": {
@@ -2800,6 +2902,18 @@
         }
       }
     },
+    "packet": {
+      "locales": {
+        "en": {
+          "one": "packet",
+          "other": "packets"
+        },
+        "th": {
+          "one": "ซอง",
+          "other": "ซอง"
+        }
+      }
+    },
     "sachet": {
       "locales": {
         "en": {
@@ -2882,8 +2996,13 @@
     "or"
   ],
   "actionDiscourseConnectors": [
-    "but"
+    "but",
+    "otherwise"
   ],
+  "actionDiscourseConnectorI18n": {
+    "but": { "th": "แต่" },
+    "otherwise": { "th": "มิฉะนั้นให้" }
+  },
   "actionCoordinationConnectorI18n": {
     "and": {
       "th": "และ"
@@ -3342,13 +3461,13 @@
     ]
   },
   "medicationConditionLexicon": {
-    "guardLead": "\\bonly\\s+(?:if|during|when)\\b|\\bunless\\b|เฉพาะ(?:เมื่อ|หาก|ช่วงที่|ในช่วงที่|วันที่(?=\\s*มี))|เว้นแต่|ยกเว้น\\s*กรณี(?:ที่)?",
+    "guardLead": "\\bonly\\s+(?:(?:if|during)\\b|when\\b(?!\\s+needed\\b))|\\bunless\\b|เฉพาะ(?:เมื่อ(?!จำเป็น)|หาก|ถ้า|ช่วงที่|ในช่วงที่|วันที่(?=\\s*มี))|เว้นแต่|ยกเว้น\\s*กรณี(?:ที่)?",
     "otherwiseHold": "(?:[,;]\\s*|\\s+)\\b(?:otherwise|else)(?:\\s*[:,]\\s*|\\s+)(?:hold|do\\s+not\\s+take|skip)\\b(?=\\s*(?:$|[.,;!?])|\\s+(?:and|then)\\b)|(?:มิฉะนั้น|ไม่เช่นนั้น)(?:\\s*[:,])?\\s*(?:งด|หยุด|ไม่ต้อง)(?:ยา|กิน|รับประทาน)?(?=\\s*(?:$|[.,;!?]|และ|แล้ว|จากนั้น))",
     "contextDayGuard": "\\bif\\s+(?=(?:(?:it\\s+is\\s+)?(?:an?|the)\\s+)?(?!(?:[\\p{L}-]+\\s+)?(?:every|each)\\s+days?\\b)(?:[\\p{L}-]+\\s+){1,2}days?\\b\\s*(?:[,;.!?]|$))|(?:หาก|ถ้า|เมื่อ)\\s*(?=(?:เป็น)?วัน[^\\d,;.!?]+(?:[,;.!?]|$))",
     "contextDayNominal": "^(?:(?:(?:it\\s+is\\s+)?(?:an?|the)\\s+)?(?!(?:[\\p{L}-]+\\s+)?(?:every|each)\\s+days?\\b)(?:[\\p{L}-]+\\s+){1,2}days?|(?:เป็น)?วัน[^\\d,;.!?]+)$",
     "alternative": "(?:(?:[,;]\\s*|\\s+)\\b(?:otherwise|else)\\b|(?:มิฉะนั้น|ไม่เช่นนั้น))(?:\\s*[:,])?",
     "bareLead": "\\bif\\s+|(?:หาก|ถ้า|เมื่อ)\\s*",
-    "operator": "(?:>=|<=|≥|≤|>|<|==|=|\\b(?:not\\s+less\\s+than|not\\s+below|not\\s+under|not\\s+more\\s+than|not\\s+greater\\s+than|no\\s+greater\\s+than|not\\s+above|not\\s+over|(?:greater|more|less)\\s+than\\s+or\\s+equal\\s+to|greater\\s+than|more\\s+than|exceeds?|at\\s+least|no\\s+less\\s+than|above|over|less\\s+than|at\\s+most|below|under|no\\s+more\\s+than|equal\\s+to|equals?)\\b|ไม่น้อยกว่า|ไม่มากกว่า|ไม่สูงกว่า|(?:มากกว่า|สูงกว่า|น้อยกว่า|ต่ำกว่า)\\s*หรือ\\s*เท่ากับ|มากกว่า|สูงกว่า|ตั้งแต่|อย่างน้อย|ไม่ต่ำกว่า|ต่ำกว่า|น้อยกว่า|ไม่เกิน|เท่ากับ)",
+    "operator": "(?:>=|<=|≥|≤|>|<|==|=|\\b(?:not\\s+less\\s+than|not\\s+below|not\\s+under|not\\s+more\\s+than|not\\s+greater\\s+than|no\\s+greater\\s+than|not\\s+above|not\\s+over|(?:greater|more|less)\\s+than\\s+or\\s+equal\\s+to|greater\\s+than|more\\s+than|exceeds?|at\\s+least|no\\s+less\\s+than|(?:rises|goes)\\s+above|(?:falls|drops|goes)\\s+below|above|over|less\\s+than|at\\s+most|below|under|no\\s+more\\s+than|equal\\s+to|equals?)\\b|ไม่น้อยกว่า|ไม่มากกว่า|ไม่สูงกว่า|(?:มากกว่า|สูงกว่า|น้อยกว่า|ต่ำกว่า)\\s*หรือ\\s*เท่ากับ|มากกว่า|สูงกว่า|ตั้งแต่|อย่างน้อย|ไม่ต่ำกว่า|ต่ำกว่า|น้อยกว่า|ไม่เกิน|เท่ากับ)",
     "measurementUnit": "(?:(%|mmhg|mm\\[Hg\\]|mg/dl|mmol/l|bpm|kg|lbs?|°c|c)|มม\\.ปรอท|องศา)",
     "changeLead": "\\b(?:increases?|decreases?|rises?|falls?|gains?|drops?)\\s+by",
     "observationLead": "(?:in|over|within|during)",
@@ -3371,7 +3490,7 @@
     "measurementCopula": "\\s+(?:is|are)$",
     "stateNoise": "^(?:the|and|or|then|only|when|if)$",
     "approvalPredicate": "\\b(?:approves?|decides?|allowed|requested|instructed|told|agrees?)\\b|อนุญาต|สั่งโดย",
-    "negationPrefix": "^(?:not\\s+|no\\s+|ไม่มี|ไม่)",
+    "negationPrefix": "^(?:not\\s+|(no\\s+|ไม่มี)|ไม่)",
     "connectors": "\\s+or\\s+|\\s*หรือ\\s*|\\s+and\\s+|\\s*และ\\s*",
     "disjunction": "^(?:or|หรือ)$",
     "tokenCue": "(?:\\bonly\\b|\\bunless\\b|\\bif\\b|เฉพาะ|เว้นแต่|ยกเว้น|หาก|ถ้า|เมื่อ)",
@@ -3386,11 +3505,11 @@
       },
       {
         "operation": "gt",
-        "pattern": "^(?:>|above|over|greater than|more than|exceeds?|มากกว่า|สูงกว่า)$"
+        "pattern": "^(?:>|(?:rises |goes )?above|over|greater than|more than|exceeds?|มากกว่า|สูงกว่า)$"
       },
       {
         "operation": "lt",
-        "pattern": "^(?:<|below|under|less than|ต่ำกว่า|น้อยกว่า)$"
+        "pattern": "^(?:<|(?:falls |drops |goes )?below|under|less than|ต่ำกว่า|น้อยกว่า)$"
       }
     ],
     "sourceCue": "\\b(?:only\\s+(?:if|during|when)|unless|if)\\b|เฉพาะ(?:เมื่อ|หาก|ช่วงที่|ในช่วงที่|วันที่(?=\\s*มี))|เว้นแต่|ยกเว้น\\s*กรณี|หาก|ถ้า|เมื่อ"

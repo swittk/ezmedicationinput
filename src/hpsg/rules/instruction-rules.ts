@@ -1,3 +1,4 @@
+import { INFUSION_DURATION_LEADS } from "../lexical-classes";
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { qualifiedNeedAt, timedPurposeEnd } from "./prn-rules";
 import { bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign } from "./site-rules";
@@ -20,7 +21,7 @@ import { composeLocalizedRecords } from "../../localization";
 import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-detection";
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
-import { joinLocalizedTokens } from "../../locale-realization";
+import { joinLocalizedTokens, withholdingAlternative } from "../../locale-realization";
 import { getProceduralActionProgram, selectedPreparationAmount, isPreparedMedicationUse, preparedUseOwnsActivity, getProceduralFrames, sourceRangeAttachmentClass, followingProcedureOwnsTemporalAdjunct, actionArgumentSpan, actionEventRelationAt, isConditionalAdviceFrame, localAdministrationDurationSpan, proceduralInstructionProgram } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
@@ -1575,7 +1576,11 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // a separate cadence or clock still ends this opaque nominal.
       const temporalBoundMember = boundedTemporalNominal &&
         (cursor < boundedTemporalNominal.next || Boolean(EVENT_TIMING_TOKENS[normalizeTokenLower(token)]));
-      const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && isScheduleLead(context, cursor);
+      // "over four hours" is one span; its spelled number starts no cadence.
+      const spelledSpan = unresolvedSeparatedBody && cursor > bodyStart && cursor + 1 < context.limit &&
+        INFUSION_DURATION_LEADS.get(normalizeTokenLower(context.tokens[cursor - 1]))?.unheaded === true &&
+        mapIntervalUnit(normalizeTokenLower(context.tokens[cursor + 1])) !== undefined;
+      const scheduleLead = !unresolvedCourseBody && !temporalBoundMember && !spelledSpan && isScheduleLead(context, cursor);
       // A licensed detached directive or complete nominal owns its local
       // FOR-duration. An arbitrary unknown modifier beside the administration
       // does not establish that ownership and leaves the typed course intact.
@@ -1695,7 +1700,14 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const typedInstruction = boundedTemporalNominal || relativeActivity || hasCodedAdvice || selectedInstruction
       ? undefined
       : parseTypedConceptInstruction(text, range, predicate, context);
-    const instructions = typedInstruction ? [typedInstruction] : adviceInstructions;
+    const instructions: CanonicalAdditionalInstructionExpr[] = typedInstruction ? [typedInstruction] : adviceInstructions;
+    // A complete no-dose branch is selected by the guard grammar. A longer
+    // instruction still owns its object, qualification and wording.
+    if (noDoseAlternative && range.end === noDoseAlternative.end && instructions.length === 1 &&
+        !instructions[0].coding?.code && !instructions[0].i18n) {
+      instructions[0] = { ...instructions[0], i18n: withholdingAlternative,
+        evidence: instructions[0].evidence ?? [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction", spans: [{ ...range, text }] }] };
+    }
     if (!instructions.length) {
       return [];
     }

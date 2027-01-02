@@ -182,9 +182,9 @@ describe("explicit treatment eligibility and named-cycle caps", () => {
         details: { coding: [bleedingFinding] }, operation: "eq", valueBoolean: true
       });
       expect(getCycleDayConstraint(projected.fhir[0])).toMatchObject({ maxTreatmentDays: 5 });
-      expect(normalized(wire, "en")).toContain("only if heavy menstrual bleeding");
+      expect(normalized(wire, "en")).toContain("only if you have heavy menstrual bleeding");
       expect(normalized(wire, "en")).toContain("For no more than 5 days per menstrual cycle");
-      expect(normalized(wire, "th")).toContain("เฉพาะเมื่อ ประจำเดือนออกมาก");
+      expect(normalized(wire, "th")).toContain("เฉพาะเมื่อประจำเดือนออกมาก");
     }
   });
 

@@ -8,7 +8,7 @@ import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { courseFromR5, hasUneditedSingleMemberHeader } from "./adapters/r5-course";
 import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5Administration } from "./adapters/r5-course";
-import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, canReplaySource, prefersSourceInstruction,
+import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, memberDelayOptions, canReplaySource, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
   suppliedAmountRoleWording, defaultAmountRoleWording, rateRangePreview, formatDoseLimits, independentTimingDisplay, hasTimingDisplayEvidence, bareBedtimeTiming } from "./canonical/format-course";
@@ -145,7 +145,7 @@ export function projectCanonicalCourse(course: CanonicalCourse, options?: ParseO
 import {
   toFhirR5Dosages as toFhirR5DosagesInternal, toEzDosages,
   assertCurrentR6DosageInstruction,
-  withDosageEditProvenance, isRenderedInstructionMarker,
+  withDosageEditProvenance,
   dosageMatchesSavedProjection, markFreshDoseSource, getFreshDoseSource,
   dosageNarrativeEvidence,
   getDosageSourceOwnership,
@@ -179,9 +179,9 @@ import {
 import { formatCanonicalClause, formatNativeCanonicalClause, independentTimingText } from "./format";
 import { preferredTimingCoding } from "./timing-summary";
 import { dailyPositionConflict } from "./execution/engine";
-import { canonicalFromFhir, canonicalToFhir, createEmptyCanonicalClause, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
+import { canonicalFromFhir, canonicalToFhir, CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, createEmptyCanonicalClause, getAdministrationOffsetMinutes, getTimingSharedCount, INFUSION_CARRIER_VOLUME_EXTENSION_URL } from "./fhir";
 import { shiftCanonicalSigClauses } from "./ir";
-import { resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, formatDailyPositionConflict, type CourseLanguage } from "./i18n";
+import { OPENING_NEGATION, resolveSigLocalization, resolveSigWordingLocale, hasClauseFormatOverride, resolveCourseLanguage, formatDailyPositionConflict, type CourseLanguage } from "./i18n";
 import { ParserState } from "./parser-state";
 import {
   applyPrnReasonCoding,
@@ -264,6 +264,8 @@ export {
   registerMedicationLocaleDetector
 } from "./locale-detection";
 export type { MedicationLocaleDetector } from "./locale-detection";
+import { medicationSourceLocale } from "./locale-detection";
+import { baseLanguageTag } from "./localization";
 export {
   getMedicationLexerLocalePack,
   listMedicationLocaleLexemes,
@@ -675,7 +677,7 @@ function buildWholeCourseResult(
       bodySitePostcoordination:options?.bodySitePostcoordination,
       includeTranslationExtensions:Boolean(options?.locale||options?.i18n)
     }, true, true, false) : undefined;
-  const projectedFhir = courseProjection?.dosages ?? toEzDosages(results.map(item => item.fhir));
+  const projectedFhir = courseProjection?.dosages ?? toEzDosages(results.map(item => item.fhir), input);
   // The same JSON-compatible structural bridge serves both public routes:
   // parser FHIR rows and callers using strict toFhirR5Dosages directly.
   const sourceAgreement = !hasClauseFormatOverride(resolveSigLocalization(options?.locale, options?.i18n), "long");
@@ -1049,7 +1051,8 @@ function finishParsedBatch(
 
   for (let index = 0; index < outputSegments.length; index += 1) {
     const projected = buildParseResults(outputStates[index], options, phaseSequences[index],
-      !hasParallel, memberProjections[index]);
+      !hasParallel, memberProjections[index],
+      memberProjections.length > 1 || memberProjections[index].length > 1);
     projectedBatches.push(projected);
     rawResults.push(...projected);
   }
@@ -1497,12 +1500,12 @@ export function formatSigBatch(
   // Only the complete course can distinguish the same warning occurrence
   // from independently authored warnings. Standalone defaults remain complete.
   if(hasCondition && style==="long" && dosages.length>1 && options?.realizationMode!=="roundtrip" &&
-      dosages[0].extension?.some(isRenderedInstructionMarker) &&
-      dosages[0].extension?.some(e=>e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) &&
+      dosages.some(row=>row.extension?.some(e=>e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)) &&
       !hasClauseFormatOverride(resolveSigLocalization(options?.locale,options?.i18n),style)) {
     const course=previewCourse(dosages);
-    if(course.provenance?.sourceTextAgreed && course.stages[0]?.administrations.some(member=>
-        member.predicate && member.syntax?.instructionGraph?.relations?.some(relation=>relation.targetBindingComplete)))
+    if(course.stages[0]?.administrations.some(member=>
+        (course.provenance?.sourceTextAgreed || !member.predicate) &&
+        member.syntax?.instructionGraph?.relations?.some(relation=>relation.targetBindingComplete)))
       return formatCanonicalCourse(course,style,options);
   }
   // After group classification a single row needs neither a separator nor
@@ -1513,13 +1516,22 @@ export function formatSigBatch(
   }
   const text:string[]=[];
   let completeSentences=style==="long"&&options?.separator===undefined;
-  for(const dosage of dosages){
-    const value=formatSig(dosage,style,options),trimmed=value.trim();
+  const delayed=dosages.map(dosage=>({delayMinutes:dosage.modifierExtension?.length?getAdministrationOffsetMinutes(dosage):undefined,
+    predicate:getDosageCondition(dosage),
+    asNeeded:dosage.asNeeded||Boolean(dosage.asNeededFor?.length),asNeededFor:dosage.asNeededFor,
+    cycleDays:dosage.modifierExtension?.find(entry=>entry.url===CYCLE_DAY_ELIGIBILITY_EXTENSION_URL),
+    excludedWeekdays:dosage.extension?.find(entry=>entry.url===DOSAGE_EXCLUDED_WEEKDAYS_R5_URL),
+    excludedDates:getDosageExcludedDates(dosage),
+    schedule:{recurrence:dosage.timing?.repeat,code:dosage.timing?.code,explicitEvents:dosage.timing?.event}}));
+  for(let index=0;index<dosages.length;index++){
+    const value=formatSig(dosages[index],style,memberDelayOptions(delayed,delayed[index],options)),trimmed=value.trim();
     if(!trimmed)continue;
     text.push(value);
     if(completeSentences&&!/[.!?。]$/.test(trimmed))completeSentences=false;
   }
-  // Keep each row's wording intact, including custom fragments and punctuation.
+  if (style === "short" && options?.separator === undefined && hasCondition &&
+      !hasClauseFormatOverride(resolveSigLocalization(options?.locale, options?.i18n), style))
+    for (let i = 0; i + 1 < text.length; i++) text[i] = text[i].replace(/\.$/u, "");
   return text.join(completeSentences ? " " : separator);
 }
 
@@ -1608,10 +1620,11 @@ export function fromFhir(
     const clause = clauseForAdministration(administration, options);
     compiled.set(administration, clause);
     const projection = r5Rows[row++];
+    const memberOptions = memberDelayOptions(stage.administrations, administration, options);
     items.push({
       fhir: projection,
-      shortText: formatNativeAdministration(administration, "short", options, compiled, undefined, stage.safety, stage.provenance),
-      longText: formatNativeAdministration(administration, "long", options, compiled, undefined, stage.safety, stage.provenance),
+      shortText: formatNativeAdministration(administration, "short", memberOptions, compiled, undefined, stage.safety, stage.provenance),
+      longText: formatNativeAdministration(administration, "long", memberOptions, compiled, undefined, stage.safety, stage.provenance),
       warnings: clause.warnings ?? [],
       meta: { consumedTokens: [],
         normalized: buildNormalizedMetaFromClause(clause, projection, options),
@@ -1962,7 +1975,8 @@ function buildParseResult(
   options?: ParseOptions,
   projection?: CanonicalMemberProjection,
   sequence?: number,
-  compileStandaloneAdministration = true
+  compileStandaloneAdministration = true,
+  severalMembers = false
 ): ParseResult {
   const canonicalClauses = projection?.clauses ?? state.clauses.slice();
   const choice = projection?.choice;
@@ -2019,7 +2033,19 @@ function buildParseResult(
         )))
     )
   );
-  const useOriginalText = clause.sourceProjectionVerified !== false && Boolean(
+  // A label requested in another language cannot replay the source. The course
+  // wording carries the guard and every limit unless source is unrealized.
+  // "No fever or rash" stays as written: its negation may govern both findings.
+  const guard = adjunct?.condition;
+  const openNegation = (guard?.kind === "any" || guard?.kind === "all") && (guard.conditions[0]?.kind === "not" || guard.conditions[0]?.kind === "state" && !guard.conditions[0].finding &&
+      OPENING_NEGATION.test(guard.conditions[0].name)) &&
+    guard.conditions.slice(1).every(value => value.kind === "state" && value.expected);
+  // "Use caution when driving": a reason written straight after another instruction can belong to that instruction.
+  const sharedReason = clause.prn?.reason && clause.evidence.some(item => item.lexicalCategory === "prn" && item.spans.some(span =>
+    clause.instructionGraph?.actions.some(action => action.span.end <= span.start && !clause.rawText.slice(action.span.end, span.start).trim())));
+  const wordsAnotherLanguage = Boolean(options?.locale) && !openNegation && !sharedReason && !hasUnrealizedTypedConditionSource && !hasUnrealizedLexicalTail &&
+    baseLanguageTag(options!.locale!) !== medicationSourceLocale(clause.rawText, options!.locale);
+  const retainsSourceText = clause.sourceProjectionVerified !== false && Boolean(
     clause.clinicalQuantity ||
     // Preserve the authored anatomy and separate per-target wording on the
     // source label. Normalized previews still render the selected allocation.
@@ -2029,15 +2055,32 @@ function buildParseResult(
     hasUnrealizedTypedConditionSource ||
     hasUnrealizedLexicalTail
   );
+  // One member of several dosage rows keeps its authored fragment. Nothing in it
+  // is unread, so it must not appear as older directions beside the current dose.
+  const coveredFragment = severalMembers && !clause.clinicalQuantity &&
+    !hasUnrealizedTypedConditionSource && !hasUnrealizedLexicalTail;
+  const useOriginalText = retainsSourceText && !wordsAnotherLanguage;
+  const wordedMember = retainsSourceText && !useOriginalText
+    ? administrationFromClause(clause, undefined, sequence, state.relativePhaseStart) : undefined;
+  // The caller's whole-clause formatter is applied once, to the finished default below.
+  const defaultOnly = (style: "short" | "long") => hasClauseFormatOverride(localization, style)
+    ? (context: { defaultText: string }) => context.defaultText : undefined;
+  const memberOptions = wordedMember && (options?.i18n || defaultOnly("short") || defaultOnly("long"))
+    ? { ...options, i18n: { ...options?.i18n, formatShort: defaultOnly("short"), formatLong: defaultOnly("long") } } : options;
   let shortText = useOriginalText
     ? clause.rawText
-    : formatNativeCanonicalClause(clause, "short", localization, options);
+    : wordedMember
+      ? formatNativeAdministration(wordedMember, "short", memberOptions)
+      : formatNativeCanonicalClause(clause, "short", localization, options);
   let longText = useOriginalText
     ? clause.rawText
-    : formatNativeCanonicalClause(clause, "long", localization, options);
+    : wordedMember
+      ? formatNativeAdministration(wordedMember, "long", memberOptions)
+      : formatNativeCanonicalClause(clause, "long", localization, options);
   // Source replay can already display a local guard. A regenerated short
   // preview must realize the resolved condition even when its source span remains.
-  const condition = adjunct?.condition;
+  // A member worded from its native facts already states its guard and exclusions.
+  const condition = wordedMember ? undefined : adjunct?.condition;
   if (condition && !guardRenderedByInstruction && (!useOriginalText || !adjunct?.localRanges?.length)) {
     shortText = appendMedicationConditionText(shortText, condition, options);
     if (useOriginalText)
@@ -2045,7 +2088,7 @@ function buildParseResult(
   }
   // A local exclusion range owns authorship, but only source replay displays it.
   // Regenerated option previews still need the complete typed date restriction.
-  if (clause.clinicalAdjuncts && (!useOriginalText || !clause.clinicalAdjuncts.localRanges?.length)) {
+  if (!wordedMember && clause.clinicalAdjuncts && (!useOriginalText || !clause.clinicalAdjuncts.localRanges?.length)) {
     const excludedDates = clause.clinicalAdjuncts.excludedDates ?? [];
     if (excludedDates.length) {
       shortText = appendMedicationExcludedDatesText(shortText, excludedDates, options);
@@ -2054,7 +2097,7 @@ function buildParseResult(
   }
   // A local source range preserves authorship, but only source replay displays
   // its exclusion. Every regenerated short preview needs the typed qualifier.
-  const excludedWeekdays = adjunct?.excludedWeekdays;
+  const excludedWeekdays = wordedMember ? undefined : adjunct?.excludedWeekdays;
   if (excludedWeekdays?.length && (!useOriginalText || !adjunct?.localRanges?.length)) {
     shortText = appendMedicationExcludedWeekdaysText(shortText, excludedWeekdays, options);
     if (useOriginalText && !adjunct?.excludedDates?.length)
@@ -2091,7 +2134,7 @@ function buildParseResult(
     ? administration.provenance?.sourceTextAgreed === true &&
       (administration.safety?.requiresReview === true || !administrationHasAmountFacts(administration))
     : Boolean(clause.instructionGraph?.actions.length) && !fhir.doseAndRate?.length,
-    !useOriginalText && !customLong);
+    (!useOriginalText || coveredFragment) && !customLong);
   const tokenUnderstoodByGraph = (value: { sourceStart: number; sourceEnd: number }): boolean =>
     sourceRangeUnderstoodByGraph({ start: value.sourceStart, end: value.sourceEnd });
   const consumedTokens: string[] = [];
@@ -2176,10 +2219,11 @@ function buildParseResults(
   options?: ParseOptions,
   sequence?: number,
   compileStandaloneAdministration = true,
-  projections: readonly CanonicalMemberProjection[] = projectCanonicalMembers(state)
+  projections: readonly CanonicalMemberProjection[] = projectCanonicalMembers(state),
+  severalMembers = projections.length > 1
 ): ParseResult[] {
   return projections.map(projection =>
-    buildParseResult(state, options, projection, sequence, compileStandaloneAdministration));
+    buildParseResult(state, options, projection, sequence, compileStandaloneAdministration, severalMembers));
 }
 
 function applyCarryForward(internal: ParserState, carry: SegmentCarry, options?: ParseOptions): void {

@@ -91,10 +91,13 @@
     "name": "swallow whole no manipulation",
     "input": "swallow whole; do not split crush chew or dissolve",
     "actions": [
-      "swallow"
+      "swallow",
+      "split",
+      "crush",
+      "chew",
+      "dissolve"
     ],
-    "opaque": "do not split crush chew or dissolve",
-    "forbiddenActions": [
+    "negativeActions": [
       "split",
       "crush",
       "chew",
@@ -116,7 +119,12 @@
   },
   {
     "name": "loading then maintenance dose",
-    "input": "take 2 tabs now then 1 tab q12h for 4 doses"
+    "input": "take 2 tabs now then 1 tab q12h for 4 doses",
+    "doseSequence": [
+      2,
+      1
+    ],
+    "count": 4
   },
   {
     "name": "clean dry apply thin layer",
@@ -425,7 +433,11 @@
   },
   {
     "name": "avoid damaged injection skin",
-    "input": "do not inject into bruised tender scarred or lumpy skin"
+    "input": "do not inject into bruised tender scarred or lumpy skin",
+    "negativeActions": [
+      "inject"
+    ],
+    "forbidAllDoses": true
   },
   {
     "name": "mealtime insulin",

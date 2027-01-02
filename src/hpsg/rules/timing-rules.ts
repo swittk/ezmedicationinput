@@ -1135,8 +1135,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
           return { end: cursor, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0 };
         cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [when] };
         break;
-      } else if (sawCue || (token.kind !== LexKind.Number && token.kind !== LexKind.NumberRange) ||
-          mapFrequencyAdverb(surface)) {
+      } else if (sawCue || mapFrequencyAdverb(surface)) {
         cadence = singleUnitCadence(surface);
       }
       if (cadence) cursor += 1;
@@ -4710,7 +4709,7 @@ export function finiteTreatmentPauseAt(
   pause: { durationDays: number; range: { start: number; end: number } } } | undefined {
   if (frame.polarity === AdvicePolarity.Negate) return undefined;
   const definition = frameActionDefinition(frame, context.options);
-  if (definition?.semanticClass !== "stop" &&
+  if (definition?.semanticClass !== "stop" && definition?.semanticClass !== "pause" &&
       definition?.argumentParserConfig?.medicationConditionEffect !== "withhold") return undefined;
   if (isConditionalAdviceFrame(context, frame)) return undefined;
   const selected = frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Duration

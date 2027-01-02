@@ -112,6 +112,7 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "แปะ": "apply_patch",
   "ตื่น": "awake",
   "เฉพาะ": "only",
+  "เท่านั้น": "only",
   "เริ่ม": "start",
   "จำเป็น": "needed",
   "ออกกำลังกาย": "exercise",
@@ -150,6 +151,7 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "กลางคืน": "night",
   "นอน": "sleep",
   "อาหาร": "meal",
+  "อาหารมื้อเย็น": "dinner",
   "อดอาหาร": "fasting",
   "ขณะท้องว่าง": "empty stomach",
   "ท้องว่าง": "empty stomach",
@@ -348,6 +350,9 @@ for (const daySurface of Object.keys(DAY_OF_WEEK_TOKENS)) {
 }
 
 registerKnownThaiTerms(Object.keys(THAI_LEXEME_ALIASES));
+const distributive = "ข้างละ";
+const SITE_LOCATIVES = new Set(["บริเวณ", "ที่"]);
+registerKnownThaiTerms([distributive]);
 registerKnownThaiTerms(Object.keys(DEFAULT_BODY_SITE_SNOMED));
 registerKnownThaiTerms(Object.keys(DEFAULT_SYMPTOM_DEFINITIONS));
 registerKnownThaiTerms(Object.keys(DEFAULT_ROUTE_SYNONYMS));
@@ -429,7 +434,7 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["ทำความ", "สะอาด"], canonical: "clean" },
   { parts: ["ทุก", "สัปดาห์"], canonical: "weekly" },
   { parts: ["ทุก", "เดือน"], canonical: "monthly" },
-  { parts: ["ทุก", "วัน"], canonical: "daily" },
+  { parts: ["ทุก", "วัน"], canonical: "daily", unitDenominator: true },
   // Keep the distributive ละ with ต่อ + period, not as an orphan count token.
   { parts: ["ต่อ", "สัปดาห์", "ละ"], canonical: "weekly", unitDenominator: true },
   { parts: ["ต่อ", "เดือน", "ละ"], canonical: "monthly", unitDenominator: true },
@@ -944,7 +949,11 @@ function mergePhrase(
     input,
     phrase.canonical
   );
-  if (phrase.unitDenominator) token.unitDenominator = true;
+  if (phrase.unitDenominator) {
+    token.unitDenominator = true;
+    if (phrase.parts[0] === "ต่อ") token.countBinding = "count-before";
+    else if (phrase.parts[phrase.parts.length - 1] === "ละ") token.countBinding = "count-after";
+  }
   if (phrase.explicitFrequency) token.explicitFrequency = true;
   return token;
 }
@@ -1314,7 +1323,6 @@ function completeThaiDurationRange(tokens: LexToken[], start: number): void {
 
 const bilateralSuffixes = BODY_SITE_LATERALITIES.find(side =>
   side.code === SNOMED_CT_BILATERAL_QUALIFIER_CODE)!.localeSuffixes.th;
-const distributive = "ข้างละ";
 
 export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string, clockSuffixProbe = false): LexToken[] {
   // Only numeric dates with adjoining digits and / or - can need the
@@ -1349,6 +1357,15 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       continue;
     }
 
+    // "เฉพาะบริเวณเข่า" restricts the named anatomy, as "เฉพาะเข่า" does.
+    if (prepared[cursor].lower === "เฉพาะ" && SITE_LOCATIVES.has(prepared[cursor + 1]?.lower) && prepared[cursor + 2]) {
+      const site = knownDomainCompoundAt(prepared, cursor + 2, input)?.token ?? prepared[cursor + 2];
+      if (DEFAULT_BODY_SITE_SNOMED[site.original]) {
+        normalized.push(mergeSourceSpan(prepared, cursor, cursor + 1, input, "only"));
+        cursor += 2;
+        continue;
+      }
+    }
     const token = prepared[cursor];
     const phraseCandidates = token.kind === LexKind.Word
       ? LOCALE_PHRASES_BY_FIRST_WORD.get(token.lower) : undefined;
@@ -1396,6 +1413,18 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
   let durationRangeStarts: number[] | undefined;
   for (let index = 0; index < normalized.length; index += 1) {
     const token = normalized[index], dot = normalized[index + 1];
+    // The segmenter can split either half of a registered paired-site phrase.
+    // Join it after compound recognition so a following count gets the site's unit.
+    if (token.original === distributive && end && !clockSuffixProbe) {
+      const previous = normalized[end - 1];
+      const phrase = input.slice(previous.sourceStart, token.sourceEnd);
+      if (DEFAULT_BODY_SITE_SNOMED[phrase]?.pairedDoseScopeI18n?.th === distributive) {
+        normalized[end - 1] = mergeSourceSpan([previous, token], 0, 1, input);
+        normalized[end - 1].index = end - 1;
+        normalized[end - 1].countBinding = "per-target";
+        continue;
+      }
+    }
     if (token.lower === "ครึ่ง" && foldThaiPostunitFraction(normalized, end, token, dot, input,
         durationRangeStarts?.[durationRangeStarts.length - 1])) continue;
     if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
@@ -1419,6 +1448,8 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       }
     }
     if (token.canonical && UNIT_DENOMINATOR_LEXEMES.has(token.lower)) token.unitDenominator = true;
+    if (token.lower.endsWith(distributive) && DEFAULT_BODY_SITE_SNOMED[token.lower]?.pairedDoseScopeI18n?.th === distributive)
+      token.countBinding = "per-target";
     if (/[\u0E00-\u0E7F]/u.test(token.original)) token.compactEventCoordination = true;
     if (dot?.original === "." && token.sourceEnd === dot.sourceStart) {
       const dotted = canonicalLocaleLexeme(token.lower + ".");

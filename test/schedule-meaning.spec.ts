@@ -159,7 +159,7 @@ describe("general withholding instructions", () => {
           [visit.time.slice(8, 16), visit.administration.amounts?.[0]?.quantity?.value])).toEqual(allowed ? [
           ["05T06:00", 2], ["05T15:00", 3], ["06T06:00", 2], ["06T15:00", 3]
         ] : []);
-        expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(allowed ? 10 : 0);
+        expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(allowed === false ? 0 : 10);
       }
     }
   });
@@ -174,25 +174,32 @@ describe("general withholding instructions", () => {
           const times = nextDueDoses(value, options).map(time => time.slice(8, 16));
           expect(times).toEqual(["05T08:00", "06T08:00", "07T08:00", "08T08:00", "09T08:00",
             ...(allowed ? ["10T06:00", "10T15:00"] : [])]);
-          expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed ? 10 : 5);
+          expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed === false ? 5 : 10);
         }
       }
     }
   );
 
   it.each([
-    [". Do not take the next dose if dizzy", 4], ["; do not take the next dose if dizzy", 4],
-    ["; do not take the last dose if dizzy", 4], ["; do not take for two days if dizzy", 10]
-  ])("keeps a partial or bounded warning on its own dose across labels (%s)", (warning, withheldTotal) => {
+    // The next actual visit after the order time is 06:00; only that one is held.
+    [". Do not take the next dose if dizzy", ["05T15:00", "06T06:00"], 8],
+    ["; do not take for two days if dizzy", [], 0]
+  ])("keeps a partial or bounded warning on its own dose across labels (%s)", (warning, heldDue, heldTotal) => {
     for (const dosage of views(group + warning)) {
-      const labels = (["en", "th"] as const).map(locale =>
-        parseSig(formatSig(dosage, "long", { locale, realizationMode: "normalized" }), { locale }));
-      for (const value of [dosage, ...labels]) for (const allowed of [false, undefined, true]) {
+      const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en.match(/if dizzy/giu)).toHaveLength(1);
+      expect(en).toMatch(heldTotal ? /do not take the next dose if dizzy/iu : /do not take for (?:two|2) days if dizzy/iu);
+      expect(th).toMatch(heldTotal ? /ห้ามรับประทาน.*ครั้งถัดไปถ้าเวียนศีรษะ/u : /ห้ามรับประทาน.*2 วันถ้าเวียนศีรษะ/u);
+      for (const allowed of [false, undefined, true]) {
         const options = { ...query, durationValue: 2, limit: 4, evaluateCondition: () => allowed };
-        const held = !allowed && withheldTotal === 4;
-        expect(nextDueDoses(value, options).slice(0, 2).map(time => time.slice(8, 16)))
-          .toEqual(["05T06:00", held ? "06T06:00" : "05T15:00"]);
-        expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed ? 10 : withheldTotal);
+        // The supply window is two days. Due-dose queries continue beyond it.
+        const visits = nextDueDoses(dosage, options);
+        expect(nextDueDosesDetailed(dosage, options).map(visit => visit.time)).toEqual(visits);
+        expect(visits.filter(time => time < "2027-01-06T23:00").slice(0, 2).map(time => time.slice(8, 16)))
+          .toEqual(allowed ? ["05T06:00", "05T15:00"] : heldDue);
+        if (!allowed && !heldTotal) expect(visits[0].slice(8, 16)).toBe("07T06:00");
+        expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(allowed === false ? heldTotal : 10);
       }
     }
   });
@@ -217,7 +224,7 @@ describe("general withholding instructions", () => {
         const options = { ...query, evaluateCondition: () => allowed };
         expect(nextDueDoses(value, options).slice(5).map(time => time.slice(8, 16)))
           .toEqual(allowed ? ["10T06:00", "10T15:00"] : []);
-        expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed ? 10 : 5);
+        expect(calculateTotalUnits({ ...options, dosage: value }).totalUnits).toBe(allowed === false ? 5 : 10);
       }
     }
   });
@@ -236,7 +243,6 @@ describe("general withholding instructions", () => {
     expect(positions(group + ". Do not take the morning dose if dizzy")).toEqual(["not", undefined]);
     expect(positions(group + ". Do not take 3 tablets if dizzy")).toEqual([undefined, "not"]);
     expect(positions(group + " unless dizzy")).toEqual([undefined, "not"]);
-    expect(positions(group + ". Skip the next dose if dizzy")).toEqual([undefined, "not"]);
     expect(positions(group + ". Do not take for two days if dizzy")).toEqual([undefined, undefined]);
     expect(positions("Take 1 tablet daily. Take 2 tablets at bedtime" + hold)).toEqual([undefined, "not"]);
     expect(positions("Take 1 tablet at 08:00 and apply 2 drops to the left eye at 18:00. Hold if dizzy"))

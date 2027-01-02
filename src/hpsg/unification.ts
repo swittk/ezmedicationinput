@@ -505,6 +505,7 @@ function mergeDose(
   if (preferred) return preferred;
   const mergedClass = attachmentClass(left.attachmentClass);
   if (!sameOptionalScalar(left.value, right.value) ||
+      !sameOptionalScalar(left.allocation, right.allocation) ||
       !sameOptionalScalar(left.divisionCount, right.divisionCount)) {
     return undefined;
   }
@@ -616,6 +617,8 @@ function mergeDose(
     value,
     range,
     unit,
+    allocation: left.allocation ?? right.allocation,
+    supplemental: left.supplemental ?? right.supplemental,
     comparator: mergeOptionalScalar(left.comparator, right.comparator),
     clinicalQuantity,
     divisionCount,

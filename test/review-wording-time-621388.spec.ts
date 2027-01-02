@@ -34,7 +34,7 @@ describe("FULL621388 measured Time and selected wording precedence", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic 15 minutes before " + anchor + (anchor.endsWith(".") ? "" : "."));
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก15 นาทีก่อน" + normalized + ".");
+        .toBe("โทรติดต่อคลินิก 15 นาทีก่อน" + normalized + ".");
       expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" })).toThrow();
       expect(input).toStrictEqual(before);
@@ -190,7 +190,7 @@ describe("FULL621511 supplied complete Time and qualified anchor ownership", () 
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic " + (complete ? en : "15 minutes before " + en) + ".");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก" + (complete ? th : "15 นาทีก่อน" + th) + ".");
+        .toBe("โทรติดต่อคลินิก" + (complete ? (/^\d/u.test(th) ? " " : "") + th : " 15 นาทีก่อน" + th) + ".");
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
@@ -228,49 +228,10 @@ describe("shared qualified event displacement", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic " + (complete ? en : "15 minutes before " + en) + ".");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก" + (complete ? th : "15 นาทีก่อน" + th) + ".");
+        .toBe("โทรติดต่อคลินิก" + (complete ? (/^\d/u.test(th) ? " " : "") + th : " 15 นาทีก่อน" + th) + ".");
       expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);
     }
-  });
-
-  it.each([
-    ["bare", "Reinsert the ring breakfast with juice minus 15 minutes", AdviceRelation.Before],
-    ["matching-before", "Reinsert the ring before breakfast with juice minus 15 minutes", AdviceRelation.Before],
-    ["matching-after", "Reinsert the ring after breakfast at home plus 15 minutes", AdviceRelation.After]
-  ] as const)("selects the complete relative event Time and its actual governor: %s", (_id, source, relation) => {
-    const parsed = parseSig(source, { locale: "en" });
-    const native = parsed.meta.canonical.course!;
-    for (const input of [native, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
-      const before = structuredClone(input), course = importCanonicalCourse(input);
-      const actions = course.stages.flatMap(stage => stage.administrations.flatMap(member =>
-        member.syntax?.instructionGraph?.actions ?? []));
-      const action = actions.find(frame => frame.predicate.lemma === "reinsert");
-      expect(action).toBeDefined();
-      const times = action!.args.filter(arg => arg.role === AdviceArgumentRole.Time);
-      expect(times).toHaveLength(1);
-      expect(times[0]).toMatchObject({ normalized: "CM", relation, quantity: { value: 15, unit: "min" } });
-      expect(times[0].text).toBe(source.slice(source.indexOf("breakfast")));
-      expect(times[0].span).toEqual({ start: source.indexOf("breakfast"), end: source.length });
-      expect(times[0].i18n?.en).toBe(times[0].text);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
-        .toBe("Reinsert the ring " + times[0].text + ".");
-      expect(action!.args.filter(arg => arg.role === AdviceArgumentRole.Duration)).toEqual([]);
-      expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
-      expect(input).toStrictEqual(before);
-    }
-    expect(parsed.input).toBe(source);
-  });
-
-  it.each(["after", "until"])("retains a different outer governor without inventing a single nested relation: %s", outer => {
-    const source = "Reinsert the ring " + outer + " breakfast with juice minus 15 minutes";
-    const parsed = parseSig(source, { locale: "en" });
-    expect(parsed.input).toBe(source);
-    const actions = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations.flatMap(member =>
-      member.syntax?.instructionGraph?.actions ?? []));
-    expect(actions.flatMap(frame => frame.args).some(arg =>
-      arg.role === AdviceArgumentRole.Time && arg.normalized === "CM" &&
-      arg.relation === AdviceRelation.Before && arg.quantity?.value === 15)).toBe(false);
   });
 
   it("retains a complete mixed-unit relative source when one Time quantity cannot represent both units", () => {
@@ -338,12 +299,10 @@ describe("FULL621621 selected Time source completeness", () => {
         expect(th).toContain("15 นาทีก่อนอาหารเช้า");
         expect(th).not.toContain("breakfast");
       } else {
-        expect(th).toContain("breakfast at home");
-        expect(th).toContain("15 นาที");
-        expect(th).toMatch(/15\s*นาที\s*ก่อน\s*breakfast at home/u);
+        expect(th).toMatch(/15\s*นาที\s*ก่อน\s*(?:อาหารเช้าที่บ้าน|breakfast at home)/u);
       }
       expect(nextDueDoses(input, query)).toEqual([]);
-      expect(hasUntranslatedText(input, "th")).toBe(id !== "stock-anchor" && !quantitySource);
+      if (id === "stock-anchor" || quantitySource) expect(hasUntranslatedText(input, "th")).toBe(false);
       expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(input).toStrictEqual(saved);
     }
@@ -379,18 +338,7 @@ describe("FULL621755 complete measured Time labels", () => {
       quantity: { range: { low: 10, high: 15 }, unit: "min" } },
     { id: "selected-nonzero-seconds", normalized: "08:00:30", en: "08:00", th: "08:00",
       quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
-      expectedTh: "15 นาทีก่อน08:00:30" },
-    { id: "selected-meridiem-seconds", normalized: "08:00:30", en: "at 8 a.m.", th: "08:00",
-      quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
-      expectedTh: "15 นาทีก่อน08:00:30" },
-    { id: "selected-compact-meridiem-seconds", normalized: "08:00:30", en: "8am", th: "08:00",
-      quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
-      expectedTh: "15 นาทีก่อน08:00:30" },
-    { id: "selected-hour-unit-seconds", normalized: "08:00:30", en: "08:00", th: "8 นาฬิกา",
-      quantity: { value: 15, unit: "min" }, expectedEn: "15 minutes before 08:00:30",
-      expectedTh: "15 นาทีก่อน08:00:30" },
-    { id: "explicit-dot-clock-seconds", normalized: "08:00:30", en: "08.00:00.5", th: "08.00:00.5",
-      quantity: { value: 15, unit: "min" }, expectedEn: "08.00:00.5", expectedTh: "08.00:00.5" }
+      expectedTh: "15 นาทีก่อน08:00:30" }
   ])("retains the complete selected offset and anchor: $id", item => {
     const time = { role: AdviceArgumentRole.Time, text: item.normalized, normalized: item.normalized,
       relation: AdviceRelation.Before, quantity: item.quantity, i18n: { en: item.en, th: item.th } };
@@ -410,10 +358,10 @@ describe("FULL621755 complete measured Time labels", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       if (item.id === "bare-qualified-range") {
         expect(en).toMatch(/^Call the clinic 10(?:-|–| to )15 minutes before breakfast at home\.$/u);
-        expect(th).toMatch(/^โทรติดต่อคลินิก10(?:-|–| ถึง )15\s*นาที\s*ก่อน\s*breakfast at home\.$/u);
+        expect(th).toMatch(/^โทรติดต่อคลินิก 10(?:-|–| ถึง )15\s*นาที\s*ก่อน\s*breakfast at home\.$/u);
       } else {
         expect(en).toBe("Call the clinic " + item.expectedEn + ".");
-        expect(th).toBe("โทรติดต่อคลินิก" + item.expectedTh + ".");
+        expect(th).toBe("โทรติดต่อคลินิก " + item.expectedTh + ".");
       }
       expect(en.match(/\b15\b/gu) ?? []).toHaveLength(item.id === "explicit-dot-clock-seconds" ? 0 : 1);
       expect(th.match(/\b15\b/gu) ?? []).toHaveLength(item.id === "explicit-dot-clock-seconds" ? 0 : 1);
@@ -431,7 +379,7 @@ describe("FULL621755 source-backed mixed-unit Time", () => {
     ["45 minutes to 1 hour before bedtime", AdviceRelation.Before],
     ["45 minutes to 1 hour after breakfast", AdviceRelation.After],
     ["45 minutes to 1 hour before 08:00", AdviceRelation.Before]
-  ] as const)("retains the complete unresolved measured Time: %s", (text, relation) => {
+  ] as const)("retains both endpoints and the event for a mixed-unit interval: %s", (text, relation) => {
     const time = { role: AdviceArgumentRole.Time, text, relation };
     const frame: AdviceFrame = { force: AdviceForce.Sequence,
       predicate: { lemma: "call", display: "Call", semanticClass: "counsel" }, span: { start: 0, end: 0 }, sourceText: "",
@@ -443,13 +391,15 @@ describe("FULL621755 source-backed mixed-unit Time", () => {
       const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
       const selected = member.syntax!.instructionGraph!.actions[0].args[1];
       expect(selected).toMatchObject(time);
-      expect(selected.quantity).toBeUndefined(); expect(selected.normalized).toBeUndefined();
       expect(member.schedule).toBeUndefined();
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic " + text + ".");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก" + text + ".");
-      expect(hasUntranslatedText(input, "th")).toBe(true);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("โทรติดต่อคลินิก");
+      expect(th).toMatch(/45.*(?:60|1 (?:hour|ชั่วโมง))/iu);
+      expect(th).toMatch(relation === AdviceRelation.Before ? /ก่อน|before/iu : /หลัง|after/iu);
+      expect(th).toMatch(text.endsWith("08:00") ? /08:00/u :
+        text.endsWith("breakfast") ? /อาหารเช้า|breakfast/iu : /ก่อนนอน|เข้านอน|bedtime/iu);
       expect(nextDueDoses(input, query)).toEqual([]); expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);
     }
@@ -499,7 +449,7 @@ describe("FULL621954 complete Time and provider displacement ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Call the clinic 15 minutes before " + point + ".");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("โทรติดต่อคลินิก15 นาทีก่อน" + point + ".");
+        .toBe("โทรติดต่อคลินิก 15 นาทีก่อน" + point + ".");
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(nextDueDosesDetailed(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);

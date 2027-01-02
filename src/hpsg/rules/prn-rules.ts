@@ -6,9 +6,10 @@ import {
   normalizeBodySiteKey
 } from "../../maps";
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { conditionNegationPrefixLength, medicationConditionLexicalFeatures } from "../../medication-condition";
+import { conditionNegationPrefixLength, medicationConditionAtomLexeme, medicationConditionLexicalFeatures } from "../../medication-condition";
 import {
   normalizeSymptomKey,
+  isUncodedSymptom,
   resolveSymptomDefinition,
   matchPrnReasonSelection,
   buildCombinedPrnReasonCanonical
@@ -203,7 +204,10 @@ function normalizeLocatedReasonHead(text: string): string | undefined {
 
 function isLocatedReasonHead(context: HpsgClauseContext, text: string): boolean {
   const canonical = normalizeLocatedReasonHead(text);
-  return Boolean(canonical && (
+  // "มีอาการ" opens a fuller complaint ("มีอาการปวด..."); alone it locates nothing.
+  // A finding the caller coded keeps its place; an uncoded stock head does not.
+  return Boolean(canonical && (!isUncodedSymptom(canonical) || resolveSymptomDefinition(
+    canonical, context.options?.prnReasonMap, context.options?.symptomMap)?.coding?.code) && (
     resolveSymptomDefinition(
       canonical,
       context.options?.prnReasonMap,
@@ -1093,6 +1097,13 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       .replace(/\s+/g, " ")
       .trim();
     const reasonText = rawReasonText.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+    // A second measured guard may have no consequent. It cannot give
+    // an earlier dose a new, implicit PRN indication.
+    if (hasConditionalReasonLead && !modifierEnd && reasonTokens.length &&
+        medicationConditionLexicalFeatures(context.options?.locale).tokenCue.test(lead.original)) {
+      const atom = medicationConditionAtomLexeme(reasonText, medicationConditionLexicalFeatures(context.options?.locale)).expression;
+      if (atom?.kind === "predicate" && atom.value.kind === "measurement") return [];
+    }
     const range = rangeFromTokens(reasonTokens);
     const reasonAtoms = parsePrnReasonAtoms(context, reasonTokens, {
       predicative: hasConditionalReasonLead

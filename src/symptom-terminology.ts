@@ -113,6 +113,9 @@ export const DEFAULT_SYMPTOM_DEFINITIONS: Record<string, SymptomDefinition> = ((
       if (key) definitions[key] = entry.definition;
     }
   }
+  // A general complaint ("มีอาการ") is readable but names no codable finding.
+  for (const symptom of source.uncodedSymptoms)
+    for (const name of symptom.names) definitions[normalizeSymptomKey(name)] ??= symptom.definition;
   return definitions;
 })();
 
@@ -142,6 +145,24 @@ function resolveSymptomDefinitionFromMap(
 /** Internal stock read view; callers inspect immutable terminology and do not own it. */
 export function readDefaultSymptomDefinition(surface: string): Readonly<SymptomDefinition> | undefined {
   return DEFAULT_SYMPTOM_DEFINITIONS[normalizeSymptomKey(surface)];
+}
+
+const UNCODED_SYMPTOM_KEYS = new Set<string>();
+for (const symptom of source.uncodedSymptoms)
+  for (const name of symptom.names) UNCODED_SYMPTOM_KEYS.add(normalizeSymptomKey(name));
+
+/** A general complaint without its own finding. */
+export function isUncodedSymptom(surface: string): boolean {
+  return UNCODED_SYMPTOM_KEYS.has(normalizeSymptomKey(surface));
+}
+
+const STATE_PHRASES: ReadonlySet<string> = new Set(source.conditionQualifiers.states.reduce<string[]>((names, state) =>
+  names.concat(state.names.map(normalizeSymptomKey).filter(name => /\s|^ยังไม่/u.test(name) && !/instructed|directed|told/u.test(name))),
+  source.conditionQualifiers.statePhrases));
+
+/** "not eating", "able to swallow": several words that state one condition of the patient. */
+export function isPatientStatePhrase(surface: string): boolean {
+  return STATE_PHRASES.has(normalizeSymptomKey(surface));
 }
 
 export function resolveSymptomDefinition(

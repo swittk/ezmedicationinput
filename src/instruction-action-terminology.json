@@ -202,6 +202,7 @@
         "shake well",
         "เขย่า"
       ],
+      "aliasI18n": { "shake well": { "en": "Shake well", "th": "เขย่าให้เข้ากัน" } },
       "procedural": true,
       "argumentParser": "container-activity",
       "realizer": "container-activity"
@@ -227,6 +228,7 @@
     },
     {
       "code": "mix",
+      "aliasI18n": { "combine": { "en": "Combine", "th": "รวม" } },
       "semanticClass": "prepare",
       "display": "Mix",
       "i18n": {
@@ -561,6 +563,8 @@
         "ละลาย",
         "let dissolve"
       ],
+      "implicitObjectAliases": ["let dissolve"],
+      "aliasI18n": { "let dissolve": { "en": "Let it dissolve", "th": "ปล่อยให้ละลาย" } },
       "procedural": true,
       "acceptsAmount": true,
       "definesDose": true,
@@ -738,11 +742,41 @@
       "i18n": {
         "th": "สังเกตอาการ"
       },
+      "aliasI18n": { "monitor": { "en": "Monitor", "th": "ติดตาม" } },
       "aliases": [
         "observe",
         "monitor",
         "สังเกตอาการ"
       ],
+      "procedural": true,
+      "argumentParser": "object-duration",
+      "realizer": "object-duration"
+    },
+    {
+      "code": "check",
+      "semanticClass": "follow-up",
+      "display": "Check",
+      "i18n": { "th": "ตรวจ" },
+      "aliases": ["check", "recheck", "blood test", "lab tests", "lab", "ตรวจ", "ตรวจซ้ำ", "ตรวจเลือด"],
+      "aliasI18n": {
+        "recheck": { "en": "Recheck", "th": "ตรวจซ้ำ" },
+        "ตรวจซ้ำ": { "en": "Recheck", "th": "ตรวจซ้ำ" },
+        "blood test": { "en": "Blood test", "th": "ตรวจเลือด" },
+        "ตรวจเลือด": { "en": "Blood test", "th": "ตรวจเลือด" },
+        "lab tests": { "en": "Lab tests", "th": "ตรวจทางห้องปฏิบัติการ" },
+        "lab": { "en": "Lab", "th": "ตรวจทางห้องปฏิบัติการ" }
+      },
+      "directiveOnlyAliases": ["check", "recheck", "blood test", "lab tests", "lab", "ตรวจ", "ตรวจซ้ำ", "ตรวจเลือด"],
+      "procedural": true,
+      "argumentParser": "object-duration",
+      "realizer": "object-duration"
+    },
+    {
+      "code": "pause",
+      "semanticClass": "pause",
+      "display": "Pause",
+      "i18n": { "th": "หยุดใช้ยาชั่วคราว" },
+      "aliases": ["pause", "หยุดยาชั่วคราว", "หยุดใช้ยาชั่วคราว"],
       "procedural": true,
       "argumentParser": "object-duration",
       "realizer": "object-duration"
@@ -843,6 +877,15 @@
       "realizer": "object-amount-material"
     },
     {
+      "code": "split",
+      "semanticClass": "manipulate",
+      "display": "Split",
+      "i18n": { "th": "แบ่ง" },
+      "aliases": ["split"],
+      "procedural": true,
+      "acceptsAmount": true
+    },
+    {
       "code": "crush",
       "semanticClass": "manipulate",
       "display": "Crush",
@@ -868,6 +911,7 @@
     },
     {
       "code": "chew",
+      "directObjects": { "gum": { "en": "gum", "th": "หมากฝรั่ง" } },
       "semanticClass": "manipulate",
       "acceptsAmount": true,
       "definesDose": true,
@@ -1944,8 +1988,14 @@
       },
       "aliases": [
         "stir",
-        "คน"
+        "stir well",
+        "คน",
+        "คนให้เข้ากัน"
       ],
+      "aliasI18n": {
+        "stir well": { "en": "Stir well", "th": "คนให้เข้ากัน" },
+        "คนให้เข้ากัน": { "en": "Stir well", "th": "คนให้เข้ากัน" }
+      },
       "procedural": true
     },
     {
@@ -1953,9 +2003,9 @@
       "semanticComponents": [{"role":"operation","coding":{"system":"http://snomed.info/sct","code":"421139008","display":"Hold - dosing instruction fragment"}}],
       "semanticClass": "withhold-administration",
       "display": "Withhold administration",
-      "i18n": { "th": "งดการให้ยา" },
+      "i18n": { "th": "งดยา" },
       "aliases": [
-        "omit", "skip", "withhold", "งดยา", "งดให้ยา", "ไม่ต้องให้ยา"
+        "omit", "skip", "withhold", "งดยา", "พักยา", "งดให้ยา", "ไม่ต้องให้ยา"
       ],
       "procedural": true,
       "argumentParser": "object-duration",
@@ -2016,6 +2066,7 @@
         "กด"
       ],
       "procedural": true,
+      "argumentParser": "object-duration",
       "realizer": "object-duration"
     },
     {
@@ -2142,8 +2193,10 @@
       },
       "aliases": [
         "touch",
+        "touching",
         "สัมผัส"
       ],
+      "activityAliases": ["touching"],
       "procedural": true
     },
     {
@@ -2206,7 +2259,11 @@
       "i18n": {
         "th": "ปรึกษาแพทย์"
       },
+      "aliasI18n": {
+        "check with": { "en": "Check with", "th": "ปรึกษา" }
+      },
       "aliases": [
+        "check with", "see your doctor", "see the doctor", "see doctor", "see your physician",
         "consult",
         "consult a doctor",
         "consult doctor",
@@ -2218,7 +2275,8 @@
         "มาพบแพทย์",
         "see a doctor"
       ],
-      "procedural": true,
+      "procedural": true
+,
       "safetyScopeTarget": true
     },
     {
@@ -2226,6 +2284,7 @@
       "semanticComponents": [{"role":"situation","coding":{"system":"http://snomed.info/sct","code":"1269470004","display":"Missed dose"}}],
       "semanticClass": "miss",
       "display": "Miss",
+      "i18n": { "th": "ขาด" },
       "aliases": ["miss"],
       "procedural": true,
       "argumentParser": "object-duration",

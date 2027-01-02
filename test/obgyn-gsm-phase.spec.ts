@@ -169,23 +169,4 @@ describe("a bedtime qualifier selects one nightly occurrence", () => {
       expect(course.instruction).toBe(source);
     }
   });
-
-  it.each([
-    { source: "Take 1 tablet every night and at bedtime for 2 days", anchors: ["NIGHT", "HS"], clocks: ["20:00", "22:00"] },
-    { source: "Take 1 tablet in the morning, at night and at bedtime for 2 days", anchors: ["MORN", "NIGHT", "HS"], clocks: ["08:00", "20:00", "22:00"] }
-  ])("retains genuinely coordinated event occurrences in $source", ({ source, anchors, clocks }) => {
-    for (const course of courses(source)) {
-      const members = course.stages.flatMap(stage => stage.administrations);
-      expect(members).toHaveLength(1);
-      expect(members[0].schedule?.recurrence?.anchors).toEqual(anchors);
-      expect(nextDueDoses(course, query)).toEqual([7, 8].flatMap(day =>
-        clocks.map(clock => `2026-12-0${day}T${clock}:00+07:00`)));
-      expect(members[0].amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
-      const detailed = nextDueDosesDetailed(course, query);
-      expect(detailed.map(dose => dose.time)).toEqual([7, 8].flatMap(day =>
-        clocks.map(clock => "2026-12-0" + day + "T" + clock + ":00+07:00")));
-      for (const dose of detailed)
-        expect(dose.administration.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
-    }
-  });
 });

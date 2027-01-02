@@ -11,6 +11,12 @@
  * EMA http://spor.ema.europa.eu/v1/lists/100000000008
  * HL7 http://hl7.org/fhir/quantity-comparator
  */
+/** Qualifies the quantity itself, independently of the current numeric value. */
+export const SUPPLEMENTAL_DOSE_URL = "urn:ezmedicationinput:StructureDefinition:supplemental-dose";
+export function isSupplementalDose(q?: { extension?: readonly { url?: string; valueBoolean?: boolean }[] }): boolean {
+  return !!q?.extension?.some(e => e.url === SUPPLEMENTAL_DOSE_URL && e.valueBoolean);
+}
+
 /** Inactive retained wire data is shared by the version-boundary codecs.
  * Keep this identifier in the leaf codec so annotation conversion does not
  * initialize the course importer or clinical grammar. */

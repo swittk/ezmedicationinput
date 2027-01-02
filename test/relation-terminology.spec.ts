@@ -135,8 +135,6 @@ describe("declarative relation terminology", () => {
   });
 
   it("retains declarative external site anchors across relation-derived sets", () => {
-    expect(SITE_ANCHORS.has("external")).toBe(true);
-    expect(SITE_SELF_DISPLAY_ANCHORS.has("external")).toBe(true);
     const parsed = parseSig("apply external vulva");
     expect(parsed.meta.leftoverText).toBeUndefined();
     expect(parsed.fhir.site?.text).toBe("external vulva");

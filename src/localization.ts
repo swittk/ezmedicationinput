@@ -182,7 +182,12 @@ export interface CourseLanguage {
   readonly allSeparator: string;
   readonly anySeparator: string;
   readonly onlyIf: string;
+  /** Combine a complete guard with its administration in the selected language. */
+  conditionClause?(administration: string, lead: string, body: string): string;
   readonly unless: string;
+  /** Words before a guard that only names when it holds ("only on dialysis days"). */
+  readonly onlyAtTime?: string;
+  readonly exceptAtTime?: string;
   readonly exceptDates: string;
   readonly exceptWeekdays: string;
   readonly choicePrefix: string;
@@ -256,6 +261,8 @@ export interface CourseLanguage {
   /** Optional relative NEXT wording; authored absolute bounds stay authoritative. */
   dayRange(first: number, last: number, context?: "next-day"): string;
   fromDay(first: number): string;
+  /** "From treatment start", without a claim about where the window ends. */
+  from?(point: string): string;
   throughDay(last: number): string;
   noDoseDays(first: number, last: number): string;
   noDoseWindow(start: string, end: string): string;

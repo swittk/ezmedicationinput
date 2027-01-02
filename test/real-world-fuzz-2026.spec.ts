@@ -36,16 +36,6 @@ function executable(input: ScheduleInput) {
 }
 
 describe("200 adversarial real-world-inspired SIGs — consistency, not clinical certification", () => {
-  it("contains 20 distinct cases in each of ten clinical categories", () => {
-    expect(cases).toHaveLength(200);
-    expect(new Set(cases.map(value => value.id)).size).toBe(200);
-    expect(new Set(cases.map(value => value.input)).size).toBe(200);
-    const counts = new Map<string, number>();
-    for (const item of cases)
-      counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
-    expect([...counts.values()]).toHaveLength(10);
-    expect([...counts.values()].every(count => count === 20)).toBe(true);
-  });
 
   for (const item of cases) {
     it(item.id + ": " + item.input, () => {

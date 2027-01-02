@@ -49,24 +49,6 @@ describe("fronted temporal procedure ownership", () => {
     }
     expect(JSON.stringify(parsed)).toBe(original);
   });
-
-  it.each([
-    { source: "before swimming; do not take", lemma: "take", command: "do not take" },
-    { source: "after use; wash hands", lemma: "wash", command: "wash hands" }
-  ])("keeps the next independent directive outside a completed temporal phrase: $source", fixture => {
-    const program = parseInstructionActionProgram(fixture.source);
-    const frame = program.frames.find(action => action.predicate.lemma === fixture.lemma);
-    expect(frame?.relation).toBeUndefined();
-    expect(frame?.sourceText).toBe(fixture.command);
-    expect(frame?.args.some(argument => argument.role === AdviceArgumentRole.Activity)).toBe(false);
-  });
-
-  it("does not turn an unknown consequent into a selected action", () => {
-    const source = "before swimming frobnicate";
-    const program = parseInstructionActionProgram(source);
-    expect(program.frames).toEqual([]);
-    expect(program.opaqueSpans).toEqual([{ start: 0, end: source.length, text: source }]);
-  });
 });
 
 

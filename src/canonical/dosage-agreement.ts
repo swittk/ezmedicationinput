@@ -39,7 +39,7 @@ import { getBodySiteText } from "../body-site-lookup";
 import type { BodySiteQualifierFeatures } from "../body-site-grammar";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
-import { measurementComparisonSuffix, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
+import { realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
 import { resolveCourseLanguage } from "../i18n";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, TREATMENT_START_SYSTEM, genericTreatmentStartLabel, getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
@@ -52,7 +52,7 @@ import {
 } from "../timing-summary";
 import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
 import { inferMedicationLocale } from "../locale-detection";
-import { compoundWordingTranslation, measurementConditionWordingCovered, opaqueSourceLocale, opaqueWording, retainedCompoundWording } from "../instruction-graph";
+import { compoundWordingTranslation, measurementConditionWordingCovered, opaqueSourceLocale, opaqueWording, retainedCompoundWording, sameActivityReading } from "../instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, CanonicalInstructionGraph, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
@@ -564,7 +564,7 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         // independent wording, including the posture of the observation.
         // Alternate complete operator wording states the same typed comparison.
         const qualified = (condition: typeof a) => retainedMedicationMeasurementWording(condition,
-          realizeMedicationMeasurement(condition), condition.name + measurementComparisonSuffix(condition)) !== undefined;
+          realizeMedicationMeasurement(condition)) !== undefined;
         return !qualified(a) && !qualified(b) || !!state && uncertain(state, path, a, b, "uncompared-modifier");
       }
       case "state": {
@@ -1044,6 +1044,7 @@ function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?
       ((!left.text || sameClockAlternatives(left.clockAlternatives, suppliedClockWindows(left.text))) &&
        (!right.text || sameClockAlternatives(right.clockAlternatives, suppliedClockWindows(right.text))))) &&
     sameArgumentQuantity(left.quantity, right.quantity, state, comparisonPath(state, path, "quantity")) &&
+    sameActivityReading(left, right) &&
     (left.conceptId || left.coding?.code || left.quantity || left.clockAlternatives?.length ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
 }
 

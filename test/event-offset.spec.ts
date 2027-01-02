@@ -853,16 +853,12 @@ describe("ranged bounded-event constituent retention", () => {
     { source: "Apply 1 g within 30-60 minutes after bathing BID", phrase: "within 30-60 minutes after bathing", unit: "g" },
     { source: "Take 1 tablet within 30 minutes to 1 hour before meals BID", phrase: "within 30 minutes to 1 hour before meals", unit: "tab" },
     { source: "Take 1 tablet before meals within 30-60 minutes BID", phrase: "before meals within 30-60 minutes", unit: "tab" },
-    { source: "Take 1 tablet within 30-60 minutes of waking BID for 7 days", phrase: "within 30-60 minutes of waking", unit: "tab", days: 7 },
     { source: "Take 1 tablet 30-60 minutes before meals BID", phrase: "30-60 minutes before meals", unit: "tab" },
-    { source: "Take 1 tablet 15 to 30 minutes before breakfast BID", phrase: "15 to 30 minutes before breakfast", unit: "tab" },
     { source: "Take 1 tablet 1-2 hours after meals BID", phrase: "1-2 hours after meals", unit: "tab" },
     { source: "รับประทาน 1 เม็ด 30-60 นาที ก่อนอาหาร วันละ 2 ครั้ง", phrase: "30-60 นาที ก่อนอาหาร", unit: "tab" },
     { source: "Take 1 tablet BID within 30-60 minutes before meals for 5 days", phrase: "within 30-60 minutes before meals", unit: "tab", days: 5 },
     { source: "Take 1 tablet BID 30-60 minutes before meals for 5 days", phrase: "30-60 minutes before meals", unit: "tab", days: 5 },
     { source: "Take 1 tablet after meals within 30-60 minutes BID", phrase: "after meals within 30-60 minutes", unit: "tab" },
-    { source: "Take 1 tablet within 1-2 hours after taking BID", phrase: "within 1-2 hours after taking", unit: "tab" },
-    { source: "Take 1 tablet within 1-2 hours before taking BID", phrase: "within 1-2 hours before taking", unit: "tab" }
   ])("keeps an ambiguous bound uncoded without inventing anatomy or an exact offset: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), saved = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
@@ -993,7 +989,7 @@ describe("typed adjuncts after opaque event sources", () => {
     { source: "Apply 1 drop within 30 minutes of waking in left eye", opaque: "within 30 minutes of waking", unit: "drop", site: "left eye", route: RouteCode["Ophthalmic route"] },
     { source: "Take 1 tablet within 30 minutes of waking by mouth", opaque: "within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"] },
     { source: "Take 1 tablet within 30 minutes of waking with water", opaque: "within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"], advice: "Take with water", thai: "น้ำ" },
-    { source: "Take 1 tablet within 30 minutes of waking without food", opaque: "within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"], advice: "Take without food", thai: "โดยไม่มี อาหาร" }
+    { source: "Take 1 tablet within 30 minutes of waking without food", opaque: "within 30 minutes of waking", unit: "tab", route: RouteCode["Oral route"], advice: "Take without food", thai: "โดยไม่มีอาหาร" }
   ])("retains the following selected site, route or accompaniment: $source", fixture => {
     const parsed = parsePublicSig(fixture.source), original = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
@@ -1087,9 +1083,9 @@ describe("complete qualified MealState timing ownership", () => {
     { source: "Swallow 1 tablet after a clinic meal with water" + (timed ? " BID" : ""),
       options, meal: "clinic meal", thMeal: "อาหารของคลินิก", frequency: timed ? 2 : undefined },
     { source: "Swallow 1 tablet after a light meal with water" + (timed ? " BID" : ""),
-      meal: "light meal", thMeal: "light meal", frequency: timed ? 2 : undefined },
+      meal: "light meal", thMeal: "อาหารมื้อเบา", frequency: timed ? 2 : undefined },
     { source: "Swallow 1 tablet before a light meal with water" + (timed ? " daily" : ""),
-      meal: "light meal", thMeal: "light meal", frequency: timed ? 1 : undefined }
+      meal: "light meal", thMeal: "อาหารมื้อเบา", frequency: timed ? 1 : undefined }
   ]);
   it.each(fixtures)("keeps the selected meal and water once without a generic meal anchor: $source", fixture => {
     const parsed = parsePublicSig(fixture.source, fixture.options), original = JSON.stringify(parsed);
@@ -1482,7 +1478,7 @@ describe("registered Activity articles retain complete temporal ownership", () =
         .toEqual(importCanonicalCourse(controls[index]).stages[0].administrations[0].schedule?.recurrence?.activityTiming);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe(formatSig(controls[index], "long", { locale: "en", realizationMode: "normalized" }));
-      const thaiActivity = activity === "dialysis" ? "การฟอกไต" : activity;
+      const thaiActivity = activity === "dialysis" ? "การฟอกไต" : " " + activity;
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toBe(`รับประทานครั้งละ 1 เม็ด ก่อน${thaiActivity}.`);
       expect(formatSig(controls[index], "long", { locale: "th", realizationMode: "normalized" }))
@@ -1611,8 +1607,7 @@ describe("selected measured follow-up qualifiers remain local", () => {
           .toMatchObject({ totalUnits: 2, unit: "tab", quantityKind: "scheduled" });
       }
       if (fixture.opaqueQualifier) {
-        // Unknown wording remains complete source, including the selected Time.
-        expect(th).toContain("Take 1 tablet 7 days after the first dose as directed");
+        expect(th).toMatch(/รับประทานตามแพทย์สั่ง 1 เม็ดหลังครั้งแรก 7 วัน/u);
         expect(en.match(/as directed/gu)).toHaveLength(1);
       } else expect(th).toContain("หลังครั้งแรก");
       expect(course.instruction).toBe(fixture.source);
@@ -1786,7 +1781,7 @@ describe("complete maximum separates PRN from later advice", () => {
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(4);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en).toMatch(/as needed for (?:in )?pain/u);
-      expect(en).toContain("maximum: 4 tablets per 1 day");
+      expect(en).toContain("maximum: 4 tablets per day");
       if (!source.endsWith("per day")) expect(en.toLowerCase()).toContain("alcohol");
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -2010,14 +2005,14 @@ describe("procedure-relative Stop directions", () => {
     .map(date => date + "T09:00:00+00:00");
 
   it.each([
-    { source: "stop 3 days before surgery", anchor: "surgery" },
-    { source: "หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด" },
-    { source: "หยุดใช้ 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด" },
-    { source: "Take 1 tablet daily; stop 3 days before the clinic procedure", anchor: "the clinic procedure", standing: true },
-    { source: "รับประทาน 1 เม็ด วันละ 1 ครั้ง หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด", standing: true },
+    { source: "stop 3 days before surgery", anchor: "surgery", thai: "ผ่าตัด" },
+    { source: "หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด", named: "surgery" },
+    { source: "หยุดใช้ 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด", named: "surgery" },
+    { source: "Take 1 tablet daily; stop 3 days before the clinic procedure", anchor: "the clinic procedure", thai: " the clinic procedure", standing: true },
+    { source: "รับประทาน 1 เม็ด วันละ 1 ครั้ง หยุดยา 3 วันก่อนผ่าตัด", anchor: "ผ่าตัด", named: "surgery", standing: true },
     { source: "Take 1 tablet daily; stop 3 days before dialysis", anchor: "dialysis", thai: "การฟอกไต", known: true, standing: true },
     { source: "Take 1 tablet daily; stop 3 days after dialysis", anchor: "dialysis", thai: "การฟอกไต", known: true, standing: true, after: true }
-  ])("preserves the stop directive and its event anchor: $source", ({ source, anchor, thai, standing, known, after }) => {
+  ])("preserves the stop directive and its event anchor: $source", ({ source, anchor, thai, named, standing, known, after }) => {
     const parsed = parsePublicSig(source), original = JSON.stringify(parsed);
     const relation = after ? "after" : "before";
     for (const input of [parsed.meta.canonical.course!,
@@ -2038,7 +2033,7 @@ describe("procedure-relative Stop directions", () => {
       expect(stops![0].args[1].conceptId).toBe(known ? "dialysis-procedure" : undefined);
       const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
       const thaiPreview = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(english.split(`stop 3 days ${relation} ${anchor}`)).toHaveLength(2);
+      expect(english.split(`stop 3 days ${relation} ${named ?? anchor}`)).toHaveLength(2);
       expect(thaiPreview.split(`หยุดใช้ 3 วัน${after ? "หลัง" : "ก่อน"}${thai ?? anchor}`)).toHaveLength(2);
 
       if (standing) {

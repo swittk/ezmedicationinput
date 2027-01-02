@@ -403,6 +403,8 @@ function modifiedBodySiteDefinition(
   const words = canonical.split(/\s+/).filter(Boolean);
   let end = words.length;
   while (end > 1 && BODY_SITE_POSTPOSITIVE_MODIFIERS.has(words[end - 1])) end--;
+  // Thai may restrict the site on both sides ("เฉพาะ...เท่านั้น"): one restriction.
+  while (end < words.length && words.slice(0, end).some(word => word === words[end])) words.pop();
   for (let start = 0; start < end; start++) {
     if (start === 0 && end === words.length) continue;
     const prefix = words.slice(0, start);

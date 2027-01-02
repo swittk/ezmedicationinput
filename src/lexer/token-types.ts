@@ -37,6 +37,8 @@ export interface LexToken {
   productStrength?: "attributive" | "complement";
   /** Provider-owned period denominator, distinct from a frequency adverb with the same canonical lexeme. */
   unitDenominator?: true;
+  /** Which side of a count owns it when a site and a period meet. */
+  countBinding?: "per-target" | "count-before" | "count-after";
   /** This provider phrase states a count, even if it shares an interval's canonical form. */
   explicitFrequency?: true;
   /** Canonical meaning of an explicitly registered adjacent dotted spelling. */

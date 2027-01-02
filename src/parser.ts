@@ -446,6 +446,15 @@ function finalizeClause(
     semanticOwnershipRanges,
     proceduralProgram
   );
+  // "Add a noon dose" is the typed regimen change itself. Once the selected
+  // phrase covers it, a second procedural "add" would only repeat it in pieces.
+  const addition = clause.regimenAdjustment === "add" && !clause.leftovers.length ? clause.instructionGraph : undefined;
+  if (addition?.actions.length === 1 && !addition.relations?.length && !addition.opaqueSpans?.length &&
+      clause.evidence.some(item => item.spans.some(span =>
+        span.start <= addition.actions[0].span.start && addition.actions[0].span.end <= span.end))) {
+    clause.instructionGraph = undefined;
+    clause.patientInstruction = undefined;
+  }
   const graph = clause.instructionGraph;
   if (graph && clause.dose && !graph.primaryOwnership?.dose) {
     // Record the measured nominal selected by this native preparation/use construction.

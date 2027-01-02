@@ -17,8 +17,10 @@ interface TortureCase {
   siteCode?: string;
   method?: string;
   actions?: string[];
-  opaque?: string;
-  forbiddenActions?: string[];
+  negativeActions?: string[];
+  forbidAllDoses?: boolean;
+  doseSequence?: number[];
+  count?: number;
   forbiddenDose?: DoseTuple;
   forbiddenRoute?: string;
 }
@@ -96,15 +98,18 @@ describe("50-case real-world medication instruction torture corpus", () => {
       for (const action of value.actions ?? []) {
         expect(parsedActions, `expected action ${action}`).toContain(action);
       }
-      if (value.opaque) {
-        const opaque = result.meta.canonical.clauses.flatMap(clause =>
-          clause.instructionGraph?.opaqueSpans?.map(span => span.text) ?? []);
-        expect(opaque, "complete authored opaque instruction").toContain(value.opaque);
-        expect(result.longText.toLowerCase()).toContain(value.opaque.toLowerCase());
+      for (const action of value.negativeActions ?? []) {
+        const frames = result.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? [])
+          .filter(frame => frame.predicate.lemma === action);
+        expect(frames.length, `expected prohibited ${action}`).toBeGreaterThan(0);
+        expect(frames.every(frame => frame.polarity === "negate"), `${action} stays prohibited`).toBe(true);
       }
-      for (const action of value.forbiddenActions ?? []) {
-        expect(parsedActions, `unproved action ${action}`).not.toContain(action);
-      }
+      if (value.forbidAllDoses)
+        expect(items(result).every(item => !item.fhir.doseAndRate?.length), "no dose").toBe(true);
+      if (value.doseSequence) expect(items(result).map(item =>
+        item.fhir.doseAndRate?.[0]?.doseQuantity?.value)).toEqual(value.doseSequence);
+      if (value.count) expect(items(result).some(item => item.fhir.timing?.repeat?.count === value.count),
+        "expected administration count").toBe(true);
       if (value.forbiddenDose) expect(hasDose(result, value.forbiddenDose), "forbidden dose").toBe(false);
       if (value.forbiddenRoute) expect(field(result, "route", value.forbiddenRoute), "forbidden route").toBe(false);
     });

@@ -1,11 +1,10 @@
 import { hasCompoundDoseUnitHead, quantityTokenAvailable } from "../quantity-lexicon";
 import lexicalClasses from "../lexical-classes.json";
-import { additionalOccurrenceAt, timingLexicalRule, timeOfDayRule, isScheduleLead, cadenceNominalEnd, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
+import { additionalOccurrenceAt, countFrequencyNominalAt, timingLexicalRule, timeOfDayRule, isScheduleLead, cadenceNominalEnd, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
   EVENT_TIMING_TOKENS,
-  DEFAULT_UNIT_BY_ROUTE,
   normalizeBodySiteKey,
   ROUTE_TEXT
 } from "../../maps";
@@ -15,7 +14,7 @@ import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { resolveBodySiteLexeme } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, RouteCode, type ParseOptions } from "../../types";
-import { normalizeUnit } from "../../unit-lexicon";
+import { isDiscreteUnit, normalizeUnit } from "../../unit-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { isInstructionConditionActivity } from "../../instruction-action-parser";
@@ -29,7 +28,7 @@ import {
   weekdayComplementNominalEnd
 } from "../timing-lexicon";
 import {
-  ACTION_COORDINATION_CONNECTORS,
+  ACTION_COORDINATION_CONNECTORS, ACTION_SEQUENCE_MARKERS,
   ACTION_DIRECTIVE_PREFIXES,
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
   BODY_SITE_PARTITIVE_CONNECTORS,
@@ -40,7 +39,6 @@ import {
   COMPOUND_DOSE_UNITS,
   CONNECTORS,
   COORDINATED_NOUN_METHOD_VERBS,
-  COUNT_CONNECTOR_WORDS_DATA,
   SUPPLEMENTAL_DOSE_MODIFIERS, POST_QUANTITY_MODIFIERS,
   DOSE_COMPARATOR_PREFIXES,
   DOSE_COMPARATOR_SYMBOLS,
@@ -63,6 +61,7 @@ import {
   METHOD_NOUN_LEFT_CONTEXT,
   POSITIVE_DIRECTIVE_MARKERS,
   MEDICATION_OBJECT_FILLERS,
+  SUPPLEMENTAL_DOSE_DETERMINERS,
   PHASE_ADJUSTMENT_LEAD_SEQUENCES,
   PHASE_ADDITION_LEAD_SEQUENCES,
   MILLION_DOSE_MULTIPLIER_TOKENS,
@@ -78,10 +77,11 @@ import {
   ROUTE_BLOCKED_BY_FOLLOWING_PARTITIVE_HEADS,
   abbreviatedRouteDoseUnit, ROUTE_SITE_PREPOSITIONS,
   ROUTE_GOVERNORS,
-  SITE_ANCHORS,
-  SITE_FILLERS
+  SCHEDULE_UNIT_SEPARATOR_TOKENS, SITE_ANCHORS,
+  SITE_FILLERS,
+  EVENT_OFFSET_ARTICLES, MAXIMUM_COUNT_LEAD_SEQUENCES
 } from "../lexical-classes";
-import { ellipticalSideAt } from "./site-rules";
+import { countedSiteUnitBefore, ellipticalSideAt } from "./site-rules";
 import {
   cloneMethodCoding,
   isMedicationAdministrationMethod,
@@ -107,7 +107,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, emptySynsem, lexicalSign } from "../signature";
-import { clinicalQuantityLexicalRule } from "./clinical-quantity-rules";
+import { clinicalQuantityLexicalRule, hasDoseDivision } from "./clinical-quantity-rules";
 import { productRouteHint } from "./product-route";
 import { baseLanguageTag } from "../../localization";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -969,6 +969,28 @@ function quantityHasSupplementalPrefix(tokens: readonly Token[], start: number):
   return Boolean(modifier && SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(modifier)));
 }
 
+/** A supplemental article immediately followed by a discrete unit denotes one. */
+export function impliedSingleDoseAt(
+  tokens: readonly Token[], start: number, options: ParseOptions | undefined, limit: number
+): { unit: string; end: number } | undefined {
+  const first = tokens[start];
+  if (!first || start >= limit) return undefined;
+  const lead = normalizeTokenLower(first);
+  const modifier = tokens[start + 1] && normalizeTokenLower(tokens[start + 1]);
+  const unitStart = SUPPLEMENTAL_DOSE_DETERMINERS.has(lead) ? start + 1
+    : DOSE_FRACTION_ARTICLES.has(lead) && modifier &&
+      SUPPLEMENTAL_DOSE_MODIFIERS.has(modifier) ? start + 2 : undefined;
+  if (unitStart === undefined || unitStart >= limit || tokens[unitStart].kind === LexKind.Number ||
+      DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(tokens[unitStart]))) return undefined;
+  const unit = directDoseUnitAfter({ tokens, options, limit }, unitStart);
+  if (!unit || !isDiscreteUnit(unit.unit) && unit.unit !== "dose" && unit.unit !== "drop") return undefined;
+  // "Another tablet or two" leaves the amount to be chosen.
+  const alternative = tokens[unit.end + 1];
+  if (alternative && unit.end + 1 < limit && coordinationConnectorKind(normalizeTokenLower(tokens[unit.end])) === "disjunction" &&
+      doseNumeratorValue(alternative, normalizeTokenLower(alternative)) !== undefined) return undefined;
+  return unit;
+}
+
 function supplementalDoseAfter(
   context: HpsgClauseContext,
   start: number
@@ -1006,7 +1028,7 @@ function supplementalDoseAfter(
     rule: "hpsg.lex.dose.supplementalQuantity",
     tokens,
     synsem: {
-      head: { dose: { value, unit: unit.unit } },
+      head: { dose: { supplemental: true, value, unit: unit.unit } },
       valence: {},
       cont: { clauseKind: "administration" }
     },
@@ -1139,6 +1161,20 @@ export function explicitDoseLexicalEnd(
   options?: ParseOptions,
   limit = tokens.length
 ): number | undefined {
+  const implied = impliedSingleDoseAt(tokens, start, options, limit);
+  // "May take another tablet" is one instruction: no boundary separates the
+  // verb from its own noun. "Then another tablet" still starts a new dose.
+  if (implied) {
+    // "Take PO another tablet", "take up to an extra tablet": words can stand between the two,
+    // but not another dose, a stop or a connector.
+    for (let index = start - 1; index >= Math.max(0, start - 6); index--) {
+      const word = normalizeTokenLower(tokens[index]);
+      if (resolveMedicationInstructionAction(word, options)) return undefined;
+      if (isPunctuation(word) || ACTION_SEQUENCE_MARKERS.has(word) || coordinationConnectorKind(word) !== "unknown" || tokens[index].kind === LexKind.Number ||
+          explicitScalarDoseLexicalEnd(tokens, index, options, start) !== undefined) break;
+    }
+    return implied.end;
+  }
   const prefix = supplementalDosePrefixAt(tokens, start, limit);
   if (prefix) return explicitScalarDoseLexicalEnd(tokens, prefix.quantityStart, options, limit);
   if (quantityHasSupplementalPrefix(tokens, start)) return undefined;
@@ -1226,14 +1262,14 @@ export function perTargetCountDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
       !countToken || context.state.consumed.has(valueToken.index) || context.state.consumed.has(countToken.index) ||
       normalizeTokenLower(countToken) !== "times"
     ) return [];
-    const siteToken = context.tokens[start - 1];
-    if (!siteToken) return [];
-    const site = resolveBodySiteLexeme(siteToken.original, context.options?.siteCodeMap, {
-      bodySiteContext: context.options?.context?.bodySiteContext
-    });
-    const definition = site?.definition;
-    if (!definition?.perTargetText && !definition?.perTargetI18n) return [];
-    const unit = definition.routeHint ? DEFAULT_UNIT_BY_ROUTE[definition.routeHint] : undefined;
+    // A denominator completes a rate. A separate frequency or a distributive
+    // site leaves the count available as the dose for each target.
+    const site = context.tokens[start - 1], period = context.tokens[start + 2];
+    if (period && !period.explicitFrequency && period.countBinding !== "count-after" &&
+        (period.countBinding === "count-before" || SCHEDULE_UNIT_SEPARATOR_TOKENS.has(normalizeTokenLower(period)) ||
+          site?.siteMarker?.kind !== "distributive" && site?.countBinding !== "per-target") &&
+        countFrequencyNominalAt(context, start)?.schedule?.period !== undefined) return [];
+    const unit = countedSiteUnitBefore(context, start);
     if (!unit) return [];
     return [lexicalSign({
       type: "dose-sign",
@@ -1310,6 +1346,18 @@ function comparativeDoseAt(
   });
 }
 
+/** The declared maximum governs either an explicit total or an implied dose. */
+function followsMaximum(context: HpsgClauseContext, start: number): boolean {
+  return MAXIMUM_COUNT_LEAD_SEQUENCES.some(words => start >= words.length &&
+    words.every((word, index) => normalizeTokenLower(context.tokens[start - words.length + index]) === word));
+}
+
+const dosePrefixes: Record<string, string[]> = lexicalClasses.totalDosePrefixes;
+const totalDosePrefixes = new Map(Object.keys(dosePrefixes).map(locale => {
+  const [lead, complement] = dosePrefixes[locale];
+  return [lead, complement] as const;
+}));
+
 export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.dose", (context, start) => {
     const tokens = tokensAvailable(context, start, 1);
@@ -1319,6 +1367,28 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
         context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return [];
+    // The ordinal before a clock isn't a quantity of medication.
+    if (context.tokens[start - 1]?.original === "ที่" &&
+        /^(?:วัน|ครั้ง)$/u.test(context.tokens[start - 2]?.original ?? "")) return [];
+    // An explicit total governs the whole following quantity, including ranges.
+    const complement = totalDosePrefixes.get(token.lower);
+    if (complement && context.tokens[start + 1]?.lower === complement) {
+      const prefix = tokensAvailable(context, start, 2);
+      const amount = context.tokens[start + 2];
+      // "Maximum a total of 2 tablets" limits the dose; it does not state one.
+      const lead = EVENT_OFFSET_ARTICLES.has(context.tokens[start - 1]?.lower ?? "") ? start - 1 : start;
+      // A divided regimen total is owned by the period-quantity construction.
+      if (prefix && !followsMaximum(context, lead) && (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) &&
+          !context.clinicalCache.quantityTokenIndices?.has(amount.index) && !hasDoseDivision(context, start + 3))
+        return doseLexicalRule().match(context, start + 2).filter(sign => sign.synsem.head.dose?.unit).map(sign => {
+          const dose = sign.synsem.head.dose;
+          return lexicalSign({
+            type: "dose-sign", rule: "hpsg.lex.dose.total", tokens: [...prefix, ...sign.tokens],
+            synsem: { ...sign.synsem, head: { dose: { ...dose, allocation: "total" } } },
+            score: sign.score + 10
+          });
+        });
+    }
     const supplementalDose = supplementalDoseAfter(context, start);
     if (supplementalDose) return additionalOccurrenceAt(context, start) !== undefined ? [] : [supplementalDose];
     if (quantityHasSupplementalPrefix(context.tokens, start)) return [];
@@ -1382,6 +1452,22 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: 11
       })];
     }
+    // "May take another tablet" and "do not take another dose" keep that noun
+    // in their own instruction; neither one directs an administration here.
+    // "Up to an extra tablet" states a limit, not one exact tablet.
+    const single = impliedSingleDoseAt(context.tokens, start, context.options, context.limit);
+    const implied = single && !followsMaximum(context, start) &&
+      !getProceduralFrames(context).some(frame =>
+        (frame.modality !== undefined || frame.polarity === AdvicePolarity.Negate) &&
+        frame.span.start <= token.sourceStart && (token.sourceEnd <= frame.span.end ||
+          actionRouteEnd(context.tokens, context.tokens.findIndex(next => next.sourceStart >= frame.span.end), context.options) === start))
+      ? single : undefined;
+    const impliedTokens = implied && tokensAvailable(context, start, implied.end - start);
+    if (implied && impliedTokens) return [lexicalSign({
+      type: "dose-sign", rule: "hpsg.lex.dose.supplementalQuantity", tokens: impliedTokens,
+      synsem: { head: { dose: { supplemental: true, value: 1, unit: implied.unit } }, valence: {}, cont: { clauseKind: "administration" } },
+      score: 14 + impliedTokens.length
+    })];
     const percentBodyAreaDose = percentBodyAreaDoseAfter(context, start, lower);
     if (percentBodyAreaDose) {
       return percentBodyAreaDose;
@@ -1737,6 +1823,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           head: {
             dose: {
               value: token.value,
+              ...(supplemental ? { supplemental: true as const } : {}),
               unit: unit?.unit
             }
           },

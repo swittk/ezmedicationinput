@@ -1,4 +1,6 @@
+import { clinicalDurationAt, DOSE_NUMBER_WORDS, EVENT_DISTRIBUTIVE_DETERMINERS } from "./hpsg/lexical-classes";
 import type { FhirCoding } from "./types";
+import { closingEventTime, occurringFinding, translateFindingPredicate, translatedNeed, type SelectedFindingWording } from "./condition-predicate";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { equalStructuredValues } from "./stable-structure";
 import { getAdviceLocaleAdapter, getDefaultAdviceLocaleAdapter, hasRegisteredAdviceWording } from "./advice-locale-adapter";
@@ -15,24 +17,26 @@ import {
   adviceCodingNeedsComposedScope,
   composedAdviceCodingDefinition,
   isStockAdditionalInstructionWording,
-  realizeAdviceFramesText
+  realizeAdviceFramesText,
+  registeredSubstanceWording
 } from "./advice";
 import { stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles } from "./body-site-grammar";
-import { getBodySiteText } from "./body-site-lookup";
+import { getBodySiteText, lookupBodySite } from "./body-site-lookup";
 import { doseUnitUsesTargetScope, normalizeAdministrationTargetCount } from "./body-site-target";
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { lexInput } from "./lexer/lex";
 import { getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, PRODUCT_FORM_HINTS, wordingIncludesLabel } from "./maps";
-import { resolveSymptomDefinition } from "./symptom-terminology";
+import { readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, normalizeLocaleTag, quantityComparatorText, type CourseLanguage } from "./localization";
-import { hasCustomLocaleDetector, inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { getPrimitiveLanguage, getPrimitiveTranslation, primitiveWordingFor, type PrimitiveWording } from "./fhir-translations";
+import { hasCustomLocaleDetector, inferMedicationLocale, medicationSourceLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
+import { getPrimitiveLanguage, getPrimitiveTranslation, getPrimitiveTranslations, primitiveWordingFor, type PrimitiveWording } from "./fhir-translations";
 import { conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered, isCompleteMeasurementComparison } from "./medication-condition";
 import {
+  argumentsReachSourceEnd,
   getInstructionActionLocaleAdapter,
   instructionArgumentNeedsAuthoredDirections,
   instructionSiteRelation,
@@ -41,17 +45,17 @@ import {
   instructionDirectivePrefixCoversSource,
   hasRelativeActivityRealization,
   realizeTimeArgument,
-  stockConditionalActionWording, stockProhibitionWording, collectiveDoseWarning, explicitlyNegatedInstruction,
+  stockConditionalActionWording, stockProhibitionWording, collectiveDoseWarning, negatedInstructionHead,
   hasSelectedActionWording, matchesNativeNegatedWording,
   conditionWordingCoversTime, extendsInstructionWording,
   qualifiedPointSource, qualifiedPointWording, selectedConditionTimeWording,
-  realizeDurationArgument,
+  realizeDurationArgument, timeQualifiersRead,
   realizeMedicationMeasurement, measurementComparisonSuffix, usesStockMeasurementComparison,
   localizedWeekdayArgument,
   InstructionActionRealizationInput,
   type InstructionActionLocaleAdapter
 } from "./instruction-action-locale-adapter";
-import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
+import { registeredVerbLabel, registeredNominalLabel, joinMeasuredNominal, joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
 import {
   getUniqueAdviceRelationByGrammarFeature,
   getAdviceRelationSurfaceForms,
@@ -59,29 +63,32 @@ import {
   relationHasGrammarFeature,
   relationHasSemanticClass,
   resolveActionRelationSurface,
-  resolveActionRelationSurfaceByGrammarFeature
+  resolveActionRelationSurfaceByGrammarFeature,
+  restrictedConditionRelation
 } from "./relation-terminology";
 import {
   ACTION_DIRECTIVE_PREFIXES,
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ACTION_DISCOURSE_CONNECTORS,
+  ACTION_DISCOURSE_CONNECTOR_I18N,
   coordinationConnectorKind, connectorCoversGap,
   ACTION_SEQUENCE_MARKERS,
   ACTION_SEQUENCE_RELATION_TOKENS,
   CONNECTORS,
   DOSE_UNIT_CONNECTORS,
   INSTRUCTION_QUANTITY_UNIT_LABELS,
-  MEAL_TIMING_BY_RELATION,
+  MEAL_TIMING_BY_RELATION, resolveEventTimingExpression,
   EVENT_ARTICLE_TOKENS
 } from "./hpsg/lexical-classes";
-import { isAuthoredMeasuredTime, localizedInstructionConceptText, resolveMedicationInstructionConcept, getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
+import { isAuthoredMeasuredTime, localizedInstructionConceptText, resolveMedicationInstructionConcept, getMedicationInstructionConcept, instructionConceptDefinitionForWording, lowerWords, isMedicationDosageFormConcept } from "./instruction-concept-terminology";
 import {
   getMedicationInstructionAction,
   medicationInstructionActionCodings,
   normalizeActionSurface,
   resolveMedicationInstructionAction,
-  resolveMedicationInstructionActionForMethod
+  resolveMedicationInstructionActionForMethod,
+  stockAliasLabels,
 } from "./instruction-action-terminology";
 import {
   AdviceArgument,
@@ -287,6 +294,12 @@ function codedAdviceOwningManner(
   return undefined;
 }
 
+/** "Use caution" warns; it is never the next step after a dose. */
+function statesCaution(frame: AdviceFrame): boolean {
+  return frame.force === AdviceForce.Caution || frame.args[0]?.role === AdviceArgumentRole.Object &&
+    frame.args[0].text.trim().toLowerCase() === "caution";
+}
+
 function frameIsPrimaryAdministrationWithExtraMeaning(
   frame: AdviceFrame,
   clause: CanonicalSigClause,
@@ -296,6 +309,8 @@ function frameIsPrimaryAdministrationWithExtraMeaning(
   const definition = frameActionDefinition(frame, options);
   if (!definitionCanRepresentPrimaryAdministration(definition) ||
       !frameOverlapsPrimaryMethod(frame, clause)) return false;
+  if (clause.dose?.supplemental && frame.args.length === 1 &&
+      additionalDoseUnit(frame.args[0]) === clause.dose.unit && !frame.modality) return false;
   if (frame.modality !== undefined || actionAddsPrimaryObjectMeaning(frame, options)) return true;
   if (frame.args.some(argument => argument.relation === AdviceRelation.Until &&
       (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Result))) return true;
@@ -516,10 +531,12 @@ function attachDoseToNearestAction(
 
 export function relationFromSourceText(text: string): AdviceRelation | undefined {
   let relation: AdviceRelation | undefined;
-  for (const token of lexInput(text)) {
-    const candidate = key(token);
+  const tokens = lexInput(text);
+  for (let index = 0; index < tokens.length; index++) {
+    const candidate = key(tokens[index]);
     if (!candidate || /^[,;:.()\-\s]+$/u.test(candidate) || ACTION_COORDINATION_CONNECTORS.has(candidate)) continue;
     const selected = resolveActionRelationSurfaceByGrammarFeature(candidate, "detectInActionGap") ??
+      restrictedConditionRelation(candidate, tokens[index + 1] && key(tokens[index + 1])) ??
       (ACTION_SEQUENCE_MARKERS.has(candidate)
         ? getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation") : undefined);
     // A cue inside opaque prose does not introduce a qualifier. A leading
@@ -625,19 +642,22 @@ function buildInstructionRelations(
       if (
         !explicitRelation &&
         (current.predicate.semanticClass === "prepare" && definitionCanRepresentPrimaryAdministration(frameActionDefinition(previous)) ||
-          current.force === AdviceForce.Warning || current.force === AdviceForce.Caution ||
-          previous.force === AdviceForce.Warning || previous.force === AdviceForce.Caution)
+          current.force === AdviceForce.Warning || statesCaution(current) ||
+          previous.force === AdviceForce.Warning || statesCaution(previous))
       ) continue;
       const directEventLink = explicitRelation && relationHasSemanticClass(explicitRelation, "temporal") &&
         resolveActionRelationSurface(trimmed.replace(/^[,;:.()\-\s]+|[,;:.()\-\s]+$/gu, "")) === explicitRelation;
       if (explicitRelation && relationHasGrammarFeature(explicitRelation, "conditionScope") &&
           !directEventLink) {
         const conditionTargetsCurrent = /^[,;:.()\-]/.test(trimmed);
+        // The unread words of this gap state the same condition once, without its comma.
+        const unread = conditionTargetsCurrent ? undefined : opaqueSpans.find(span => start <= span.start && span.end <= end &&
+          /^[\s,]*$/u.test(input.slice(start, span.start) + input.slice(span.end, end)));
         relations.push({
           kind: explicitRelation,
           toActionIndex: conditionTargetsCurrent ? index : index - 1,
-          text: trimmed || undefined,
-          span: end > start ? { start, end } : undefined
+          text: unread?.text ?? (trimmed || undefined),
+          span: unread ? { start: unread.start, end: unread.end } : end > start ? { start, end } : undefined
         });
         continue;
       }
@@ -950,6 +970,15 @@ function proceduralFramesFromSpan(
     .filter((frame) => frameIsProcedural(frame, options));
 }
 
+function patientTextOutsideSchedule(input: string, range: TextRange, covered: readonly TextRange[]): string {
+  // A removed cadence can leave its separator on the next fragment.
+  // Keep one delimiter so each fragment still maps to its source.
+  return uncoveredSourceRanges(range, covered).map((part, index) => {
+    const fragment = input.slice(part.start, part.end).trim();
+    return index ? fragment.replace(/^[.,;]+\s*/u, "") : fragment;
+  }).filter(Boolean).join("; ");
+}
+
 function uncoveredSourceRanges(range: TextRange, covered: readonly TextRange[]): TextRange[] {
   let fragments: TextRange[] = [range];
   for (const span of covered) {
@@ -996,7 +1025,12 @@ function procedureGapAfterPrimary(
   const action = actions.find(frame => frame.span.start <= primary.start && primary.end <= frame.span.end);
   const definition = action && frameActionDefinition(action, options);
   if (!action || !definition?.definesDose) return undefined;
-  let ownsProcedureGap = definition.argumentParser === "amount-duration";
+  // "Use insulin 10 units daily. Rotate sites": the schedule already states "daily".
+  // A measured primary dose owns its cadence even when its noun is a
+  // preparation theme rather than an object.
+  const amount = action.args.find(arg => arg.role === AdviceArgumentRole.Amount);
+  let ownsProcedureGap = definition.argumentParser === "amount-duration" ||
+    !!amount && (!!amount.quantity || action.args.some(arg => arg.role === AdviceArgumentRole.Object));
   let reference: AdviceFrame | undefined;
   if (program?.interleavedCadences) for (const [frame, cadence] of program.interleavedCadences) {
     if (!selectedAdviceFrameMatchesGraph(frame, action)) continue;
@@ -1046,6 +1080,31 @@ function reconcileOpaqueWithSemanticCoverage(
       const trimmed = trimOpaqueSpan(input, fragment.start, fragment.end, connectors);
       if (trimmed) pushOpaqueSpan(result, trimmed);
     }
+  }
+  return joinAdjoiningOpaqueSpans(input, result, instructions);
+}
+
+/** "until gone" left unread is one phrase, even when its two words were set
+ * aside by different readers. A free-text row that quoted only part follows it. */
+function joinAdjoiningOpaqueSpans(
+  input: string, spans: CanonicalSourceSpan[], instructions: readonly CanonicalAdditionalInstructionExpr[] | undefined
+): CanonicalSourceSpan[] {
+  if (spans.length < 2) return spans;
+  const ordered = spans.slice().sort((left, right) => left.start - right.start || left.end - right.end);
+  const result: CanonicalSourceSpan[] = [];
+  const isConnector = (span: CanonicalSourceSpan) => ACTION_DISCOURSE_CONNECTORS.has(span.text.trim().toLowerCase());
+  for (const span of ordered) {
+    const previous = result[result.length - 1];
+    const gap = previous && previous.end <= span.start ? input.slice(previous.end, span.start) : undefined;
+    if (gap === undefined || !/^[ \t]+$/u.test(gap) || isConnector(previous) || isConnector(span)) { result.push(span); continue; }
+    const joined = { start: previous.start, end: span.end, text: input.slice(previous.start, span.end) };
+    for (const row of instructions ?? []) {
+      if (row.coding?.code || row.frames?.length || row.text !== previous.text && row.text !== span.text) continue;
+      row.text = joined.text;
+      row.evidence = row.evidence?.map(item => ({ ...item, spans: [{ ...joined }] }));
+      break;
+    }
+    result[result.length - 1] = joined;
   }
   return result;
 }
@@ -1517,10 +1576,20 @@ function reconcileComposedAdviceCoding(
     const retainsTypedNominal = instruction.frames?.some(provisional => {
       const argument = provisional.args.length === 1 ? provisional.args[0] : undefined;
       return argument?.conceptId && argument.normalized && provisional.polarity === semantic.polarity &&
-        provisional.modality === semantic.modality && provisional.relation === codingSemantic!.relation &&
+        provisional.modality === semantic.modality && (provisional.relation === codingSemantic!.relation ||
+          !provisional.relation && codingSemantic!.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+            arg.relation === codingSemantic!.relation && arg.span && arg.span.start >= provisional.span.end)) &&
         semantic.span.start <= provisional.span.start && provisional.span.end <= semantic.span.end &&
-        semantic.args.some(candidate => candidate.role === AdviceArgumentRole.Object &&
-          !candidate.conceptId && candidate.normalized === argument.normalized);
+        semantic.args.some(candidate => !candidate.conceptId && (
+          candidate.role === AdviceArgumentRole.Object && (candidate.normalized === argument.normalized ||
+            // The action may include its measured amount in the object.
+            // Remove only that exact occurrence when comparing a coded qualifier.
+            semantic.args.some(amount => amount.role === AdviceArgumentRole.Amount && amount.span &&
+              amount.span.end <= provisional.span.start &&
+              normalizedInstructionSurface(candidate.text) === normalizedInstructionSurface(amount.text + " " + argument.text))) ||
+          // "meals and plenty of water": the unread whole ends with this drink.
+          candidate.role === argument.role && provisional.span.end === semantic.span.end &&
+            candidate.text.slice(-provisional.sourceText.length) === provisional.sourceText));
     });
     if (retainsTypedNominal) { reconciled.push(instruction); continue; }
     reconciled.push({
@@ -1591,7 +1660,7 @@ export function buildInstructionGraph(
   // Finalization extends its output list; the cached HPSG selection stays owned
   // by its source program, including when that program contains no frames.
   const opaqueSpans: CanonicalSourceSpan[] = selectedOpaqueSpans?.slice() ?? [];
-  const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(input, "en");
+  const sourceLocale = medicationSourceLocale(input, options?.locale);
   reconcileComposedAdviceCoding(clause, fullInputFrames, input, sourceLocale);
   let primaryAdministrationSpan = canonicalPrimaryAdministrationSpan(clause, fullInputFrames);
   // A source noun between the typed administration head and its matching
@@ -1619,6 +1688,16 @@ export function buildInstructionGraph(
       }
     }
     if (!owner || !amount?.span || amount.span.start < primaryAdministrationSpan.end) return undefined;
+    // A counted determiner qualifying exactly the selected amount belongs
+    // to that dose. Keep independently named objects on the action.
+    if (amount.span.start > primaryAdministrationSpan.end && owner.args.length > 1) {
+      const object = owner.args.find(arg => arg.role === AdviceArgumentRole.Object && !arg.conceptId && !arg.relation);
+      const noun = object && getInstructionActionLocaleAdapter(sourceLocale).countedObjectNominal?.(object.text);
+      if (object && noun?.determiner === "additional" && noun.head === amount.text) {
+        clause.dose.supplemental = true;
+        owner.args.splice(owner.args.indexOf(object), 1);
+      }
+    }
     return {
       start: primaryAdministrationSpan.end,
       end: amount.span.start,
@@ -1759,6 +1838,7 @@ export function buildInstructionGraph(
       range.start <= frame.span.start && frame.span.end <= range.end
     )) continue;
     if (
+      primaryObjectGap?.owner === frame && clause.dose?.supplemental ||
       frameIsProcedural(frame, options) ||
       frameIsSecondaryAdministration(frame, clause, options, primaryAdministrationSpan) ||
       frameIsPrimaryAdministrationWithExtraMeaning(frame, clause, options) ||
@@ -1796,6 +1876,12 @@ export function buildInstructionGraph(
       actions.splice(index, 1);
       continue;
     }
+    // "Except dialysis days" names the excluded days; it directs nothing itself.
+    if (clause.clinicalAdjuncts?.evidence?.some(item => /^hpsg\.lex\.(?:clinical\.calendar-exclusion|condition\.registeredActivityDay)/u.test(item.rule) &&
+        item.spans.some(range => range.start < span.start && span.end <= range.end))) {
+      actions.splice(index, 1);
+      continue;
+    }
     const definition = frameActionDefinition(actions[index], options);
     const participatesInProcedureSequence = Boolean(
       definition?.procedural &&
@@ -1812,6 +1898,7 @@ export function buildInstructionGraph(
       primaryActionCoveredByCanonicalClause(actions[index], actions, clause)
     );
     if (
+      !(primaryObjectGap?.owner === actions[index] && clause.dose?.supplemental) &&
       !ownsTemporalEdge(actions[index]) && (
         redundantCanonicalAdministration ||
         actionContainedInCanonicalSite(actions[index], clause) ||
@@ -1874,7 +1961,12 @@ export function buildInstructionGraph(
     }
   }
   const reconciledOpaque = reconcileOpaqueWithSemanticCoverage(
-    input, opaqueSpans, actions, clause.additionalInstructions, clause.clinicalAdjuncts?.localRanges,
+    // Unresolved clinical wording was not understood, so it stays readable in
+    // saved forms instead of disappearing beside the structured suggestion.
+    input, opaqueSpans, actions, clause.additionalInstructions,
+    clause.clinicalAdjuncts?.localRanges?.filter(range => !clause.clinicalAdjuncts!.evidence?.some(item =>
+      item.clinicalKind === "unresolved" &&
+      item.spans.some(span => span.start === range.start && span.end === range.end))),
     clause.evidence, scheduleSpans);
   const connectorSpans = selectedConnectorRanges(input, clause.evidence).filter(span => opaqueTextIsMeaningful(span.text));
   const graph: CanonicalInstructionGraph = {
@@ -1966,8 +2058,7 @@ export function buildInstructionGraph(
     // Keep the authored action fragments and sequence marker here. A
     // schedule between their frames already has its own selected source.
     const exactProcedureText = betweenProcedureActions?.length
-      ? uncoveredSourceRanges({ start: firstStart, end: lastEnd }, betweenProcedureActions)
-        .map(part => input.slice(part.start, part.end).trim()).filter(Boolean).join("; ")
+      ? patientTextOutsideSchedule(input, { start: firstStart, end: lastEnd }, betweenProcedureActions)
       : input.slice(firstStart, lastEnd).trim();
     if (exactProcedureText) clause.patientInstruction = exactProcedureText;
   }
@@ -1981,8 +2072,7 @@ export function buildInstructionGraph(
     if (patientRange && cadences?.length) {
       // Reuse exact source-fragment projection: the main cadence is already
       // represented, while action, condition and any unknown wording remain.
-      clause.patientInstruction = uncoveredSourceRanges(patientRange, cadences)
-        .map(part => input.slice(part.start, part.end).trim()).filter(Boolean).join("; ");
+      clause.patientInstruction = patientTextOutsideSchedule(input, patientRange, cadences);
     }
   }
   graph.primaryOwnership = inferPrimaryOwnership(graph, clause, options);
@@ -2098,6 +2188,21 @@ function techniqueRecipientMatches(arg: AdviceArgument, site: CanonicalSigClause
     equalStructuredValues(recipient.restrictions ?? [], site.restrictions ?? target.restrictions ?? []);
 }
 
+/** Route detail that the instruction does not already state as its own action. */
+export function unstatedRouteDisplay(clause: CanonicalSigClause): string | undefined {
+  const display = clause.route?.codingDisplay;
+  const technique = display && instructionGraphAdministrationTechnique(clause)?.route?.coding;
+  return technique && technique.some(coding => coding.display === display) ? undefined : display;
+}
+
+/** The route wording to print. "Swish and spit" restates steps the label already gives. */
+export function statedRouteText(clause: CanonicalSigClause): string | undefined {
+  const text = clause.route?.text;
+  if (!text) return text;
+  const technique = instructionGraphAdministrationTechnique(clause);
+  return technique?.route?.text?.toLowerCase() === text.toLowerCase() ? undefined : text;
+}
+
 /** Select complete administration techniques from the already-composed clause
  * and action program. Interchange only projects these selected codings. */
 export function instructionGraphAdministrationTechnique(
@@ -2179,7 +2284,8 @@ function translatedQuantity(
     ? quantity.range.low === undefined && quantity.range.high === 1 ||
       quantity.range.high === undefined && quantity.range.low === 1
     : quantity.value === 1;
-  const labels = quantity.unit ? INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit) : undefined;
+  const labels = quantity.unit ? INSTRUCTION_QUANTITY_UNIT_LABELS.get(quantity.unit) ??
+    (baseLanguageTag(locale) === "en" ? undefined : INSTRUCTION_QUANTITY_UNIT_LABELS.get(normalizeUnit(quantity.unit) ?? "")) : undefined;
   const localizedLabels = labels ? localizedConfig(labels.locales, locale, "en") : undefined;
   // A supplied unit translation precedes the stock table and the raw unit.
   const unit = getPrimitiveTranslation(quantity.fieldMetadata?.unit?._valueString, locale) ?? (localizedLabels
@@ -2198,7 +2304,10 @@ function translatedQuantity(
 }
 
 function argumentTextFallback(arg: AdviceArgument): string {
-  return arg.normalized || arg.text || arg.coding?.display || "";
+  const text = arg.text?.trim();
+  // A lower-cased copy of the source would lose a lab name's capitals.
+  return arg.normalized && text && arg.normalized === text.toLowerCase() ? lowerWords(text)
+    : arg.normalized || arg.text || arg.coding?.display || "";
 }
 
 function unspecifiedClockBound(url: string, locale: string, words?: CourseLanguage): string | undefined {
@@ -2320,14 +2429,17 @@ export function translatedArgument(
   // Keep the original source argument for review instead of displaying
   // a fabricated valueless "at most mg" quantity.
   if (arg.quantity) {
-    if (arg.quantity.value !== undefined || arg.quantity.range?.low !== undefined ||
-        arg.quantity.range?.high !== undefined) {
-      const amount = translatedQuantity(arg.quantity, locale);
-      if (arg.role === AdviceArgumentRole.Activity && arg.conceptId &&
-          getQuantityDurationUnit(arg.quantity)) {
-        const profile = localeRealizationProfile(locale);
-        return translatedArgumentConcept(arg, locale) + profile.quantitySeparator +
-          (profile.durationPrefix ? profile.durationPrefix + profile.quantitySeparator : "") + amount;
+    if (hasKnownAmount(arg.quantity)) {
+      // A strength written with a medicine's name ("20 mg estradiol") reads as on its box.
+      const strength = arg.role === AdviceArgumentRole.Object && !arg.conceptId && arg.quantity.value !== undefined &&
+        !arg.quantity.comparator && /^(?:mg|mcg|U)$/u.test(arg.quantity.unit ?? "");
+      const amount = strength ? `${arg.quantity.value} ${arg.quantity.unit}` : translatedQuantity(arg.quantity, locale);
+      if (arg.role === AdviceArgumentRole.Activity && getQuantityDurationUnit(arg.quantity)) {
+        if (isActivityOffset(arg)) return realizeActivityOffset(arg, amount, locale) ?? amount;
+        // The marker makes this the activity's own duration, so keep its name.
+        const name = arg.conceptId ? translatedArgumentConcept(arg, locale)
+          : arg.measuredActivity && activityAnchor(arg, locale).text;
+        return name ? lastingActivity(name, amount, locale) : amount;
       }
       // A measured nominal keeps its entity; a bare quantity's normalized
       // unit is already part of the amount realization.
@@ -2339,18 +2451,40 @@ export function translatedArgument(
       const repeatsUnit = nominal === arg.quantity.unit ||
         Boolean(nominalUnit && nominalUnit === normalizeUnit(arg.quantity.unit ?? ""));
       return entity && nominal && !repeatsUnit
-        ? joinLocalizedTokens(locale, [amount, translatedArgumentConcept(arg, locale)])
+        ? arg.relation ? joinMeasuredNominal(locale, amount, translatedArgumentConcept(arg, locale), arg.quantity.unit)
+          : joinLocalizedTokens(locale, [amount, translatedArgumentConcept(arg, locale)])
         : amount;
     }
     return arg.text || arg.normalized || "";
   }
+  // A range with different units has no single quantity unit. Localize
+  // both bounds without repeating the relation supplied by its action.
+  if (arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For && arg.text && !arg.i18n) {
+    const duration = adviceRelationBody(arg.text, arg.relation) ?? arg.text;
+    const tokens = lexInput(duration);
+    const measured = clinicalDurationAt({ tokens }, 0, true);
+    if (measured?.range && measured.end === tokens.length) {
+      const low = translatedQuantity(measured.range.low, locale);
+      const high = translatedQuantity(measured.range.high, locale);
+      return getInstructionActionLocaleAdapter(locale).durationRange?.(low, high, duration) ?? duration;
+    }
+    if (duration !== arg.text) return duration;
+  }
   const looseQuantity = (arg.text ?? arg.normalized ?? "").trim().match(/^([0-9]+(?:\.[0-9]+)?)\s+(.+)$/u);
   if (looseQuantity) {
-    const unit = normalizeUnit(looseQuantity[2]);
+    const unit = normalizeUnit(looseQuantity[2]) ?? (arg.relation === AdviceRelation.In
+      ? getQuantityDurationUnit({ unit: looseQuantity[2] }) : undefined);
     if (unit) return translatedQuantity({ value: Number(looseQuantity[1]), unit }, locale);
+    // "Press 2 times" counts the step itself.
+    if (/^(?:ครั้ง|times?)$/iu.test(looseQuantity[2])) {
+      if (baseLanguageTag(locale) === "th") return looseQuantity[1] + " ครั้ง";
+      if (baseLanguageTag(locale) === "en") return looseQuantity[1] + (Number(looseQuantity[1]) === 1 ? " time" : " times");
+    }
   }
   if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
-    const localized = localizedTimeArgument(arg.normalized, locale);
+    const localized = timeRelation && (timeRelation === AdviceRelation.During || relationHasSemanticClass(timeRelation, "interval"))
+      ? localizedTimeArgument("between " + arg.normalized, locale) ?? localizedTimeArgument(arg.normalized, locale)
+      : localizedTimeArgument(arg.normalized, locale);
     // A numeric clock is already language-neutral. Its restriction is not.
     const qualified = qualifiedPointWording(arg, arg.text, timeRelation, instructions);
     if (qualified) {
@@ -2361,7 +2495,13 @@ export function translatedArgument(
     if (localized) return localized;
   }
   const direct = localizedValue(arg.i18n, locale);
-  if (direct) return direct;
+  if (direct) return genericMedicationWording(arg, direct, locale) ?? direct;
+  // "Do not take 1 tablet twice daily", "... as needed for pain": a limit on the
+  // prohibited dose has the same wording as the ordinary cadence or need.
+  const qualifier = medicationSourceLocale(arg.text ?? "", sourceLocale) !== baseLanguageTag(locale)
+    ? arg.role === AdviceArgumentRole.Time ? communicationCadence(arg, locale)
+      : arg.role === AdviceArgumentRole.Free && !arg.relation ? translatedNeed(arg.text, locale) : undefined : undefined;
+  if (qualifier) return qualifier;
   if (arg.role === AdviceArgumentRole.Time && arg.normalized && timeRelation === AdviceRelation.On) {
     const weekday = localizedWeekdayArgument(arg.normalized, locale, day => day);
     const body = weekday ? adviceRelationBody(arg.text, AdviceRelation.On) : undefined;
@@ -2374,7 +2514,7 @@ export function translatedArgument(
     const translated = getInstructionActionLocaleAdapter(locale).bodySiteTranslation?.(
       arg.text || arg.normalized || "",
       codingSystemWithSnomedDefault(arg.coding) === SNOMED_SYSTEM ? arg.coding?.code : undefined);
-    if (translated) return translated;
+    if (translated) return translated === arg.text ? registeredNominalLabel(arg.text, locale) ?? translated : translated;
   }
   // Directional governors keep their relation while the locale owns the weekday label.
   if (arg.role === AdviceArgumentRole.Time && arg.normalized && timeRelation &&
@@ -2397,29 +2537,149 @@ export function translatedArgument(
   return translatedArgumentConcept(arg, locale);
 }
 
+/** A relation with its registered anatomy ("under the tongue"), after any
+ * measured dose ("1 tablet under the tongue"), or nothing. */
+function placedBodySiteWording(text: string, locale: string): string | undefined {
+  const measured = /^([0-9]+(?:\.[0-9]+)?)\s+(\S+)\s+(.+)$/u.exec(text.trim());
+  const unit = measured && normalizeUnit(measured[2]);
+  const placement = measured && unit ? measured[3] : text;
+  const site = resolveBodySitePhrase(placement);
+  const registered = site?.spatialRelation && (site.coding || site.definition || site.spatialRelation.targetCoding ||
+    site.spatialRelation.targetText?.split(" and ").every(part => lookupBodySite(part)));
+  const place = registered ? getInstructionActionLocaleAdapter(locale).bodySiteTranslation?.(placement) : undefined;
+  return place && measured && unit
+    ? joinLocalizedTokens(locale, [translatedQuantity({ value: Number(measured[1]), unit }, locale), place]) : place;
+}
+
+/** "The medication" shares the product concept, but a reader should still see medicine. */
+function genericMedicationWording(arg: AdviceArgument, supplied: string | undefined, locale: string): string | undefined {
+  if (arg.conceptId !== "product" || !/^(?:(?:the|this|your)\s+)?(?:medication|medicine)$|^ยา(?:นี้)?$/iu.test(arg.text?.trim() ?? "")) return undefined;
+  const product = getMedicationInstructionConcept("product");
+  if (supplied !== undefined && supplied !== localizedValue(product?.i18n, locale) && supplied !== product?.display) return undefined;
+  const language = baseLanguageTag(locale);
+  return language === "th" ? "ยา" : language !== "en" ? undefined
+    : /^ยา/u.test(arg.text) ? "the medication" : lowerWords(arg.text.trim());
+}
+
 export function translatedArgumentConcept(arg: AdviceArgument, locale: string): string {
   const supplied = localizedValue(arg.i18n, locale);
+  const medication = genericMedicationWording(arg, supplied, locale);
+  if (medication !== undefined) return medication;
   if (supplied !== undefined) return supplied;
+  if (arg.normalized && arg.role === AdviceArgumentRole.Theme && arg.quantity?.value !== undefined) {
+    const label = registeredNominalLabel(arg.normalized, locale);
+    if (label) return label;
+  }
   if (arg.normalized && (arg.role === AdviceArgumentRole.Material || arg.role === AdviceArgumentRole.Substance)) {
     const concept = instructionConceptDefinitionForWording(arg.normalized, arg.coding);
-    return localizedValue(concept?.i18n, locale) ?? argumentTextFallback(arg);
+    return localizedValue(concept?.i18n, locale) ?? registeredNominalLabel(arg.normalized, locale) ??
+      registeredSubstanceWording(arg.text, locale) ?? argumentTextFallback(arg);
   }
-  return argumentTextFallback(arg);
+  if (!arg.coding && arg.role === AdviceArgumentRole.Object && baseLanguageTag(locale) !== "en") {
+    // A named effect or bare meal keeps only its identity in the graph.
+    const named = arg.conceptId ? getMedicationInstructionConcept(arg.conceptId === "meal" ? "food" : arg.conceptId) : undefined;
+    const label = localizedValue(named?.i18n ?? readDefaultSymptomDefinition(arg.text)?.i18n, locale);
+    if (label !== undefined) return label;
+  }
+  const nominal = registeredNominalLabel(arg.text, locale) ?? coordinatedVerbLabel(arg.text, locale) ??
+    coordinatedNominalLabel(arg, locale) ??
+    (arg.role === AdviceArgumentRole.Object && baseLanguageTag(locale) !== "en" ? placedBodySiteWording(arg.text, locale) : undefined);
+  if (nominal !== undefined) return nominal;
+  return (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Destination ||
+      arg.role === AdviceArgumentRole.Material ? registeredSubstanceWording(arg.text, locale) : undefined) ??
+    argumentTextFallback(arg);
+}
+
+/** A clock reads in every language. Other arguments need their own label. */
+function argumentReadsInLocale(argument: AdviceArgument, locale: string, relation?: AdviceRelation): boolean {
+  const wording = translatedArgument(argument, locale, argument.relation ?? relation);
+  return !/[\p{L}]/u.test(wording) || wording !== argument.text && wording !== argument.normalized;
+}
+
+/** "1 minute after injection", "after 30 minutes of exercise" and "after resting for 5 minutes"
+ * lose their meaning when the duration is printed apart from the event. */
+export function durationQualifiesUnreadTime(frame: AdviceFrame): boolean {
+  const duration = frame.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+  if (!frame.sourceText || !duration?.span) return false;
+  const tail = frame.sourceText.slice(duration.span.end - frame.span.start);
+  const next = /^\s+(\S+)\s+(?=\S)/u.exec(tail);
+  const relation = next && resolveActionRelationSurface(next[1].toLowerCase());
+  const event = duration.span.end + (next?.[0].length ?? 0);
+  if (!duration.relation && (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      !frame.args.some(arg => arg.relation === relation || arg.span && arg.span.start <= event && event < arg.span.end)) return true;
+  const observes = frame.predicate.semanticClass === "follow-up" || frame.predicate.semanticClass === "observe";
+  if (!observes && instructionActionDefinitionForRealization(frame)?.realizer !== "object-duration") return false;
+  if (observes && duration.relation === AdviceRelation.After && !argumentsReachSourceEnd(frame)) return true;
+  // "Before exercising for 30 minutes": the length can belong to the event it follows.
+  return duration.relation === AdviceRelation.For &&
+    frame.args.some(arg => (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
+      (arg.relation === AdviceRelation.After || arg.relation === AdviceRelation.Before) &&
+      !arg.quantity && !(arg.span && arg.span.start > duration.span!.start));
 }
 
 /** Ask the selected provider whether this nominal complement is completely
  * represented. Source eligibility and grammatical force stay with the caller. */
 function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
+  if (durationQualifiesUnreadTime(frame)) return true;
+  // Unresolved place names do not license the default On translation.
+  if (frame.sourceText && (frame.predicate.semanticClass === "follow-up" || frame.predicate.semanticClass === "observe") &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Duration && !arg.relation ||
+        arg.relation === AdviceRelation.On && !arg.quantity &&
+          (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Time &&
+            !arg.conceptId && !arg.i18n && translatedArgument(arg, locale) === arg.text))) return true;
   const preferred = getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument);
   // A complete Time label may live outside an authored action's own span.
   return !!preferred && (!frame.args.some(arg => arg.clockAlternatives?.length || missingClockOptions(arg)) ||
     sourceTextCoversFrameMeaning(frame, locale));
 }
 
+/** A prohibition that states its own negation keeps its sentence when the frame misses part of its time,
+ * or places an object it cannot name around an event: "do not eat 2 hours before surgery". */
+export function prefersAuthoredProhibition(frame: AdviceFrame, locale: string): boolean {
+  // A bare warning head has no authored timing to protect. A separately
+  // supplied coded cadence and its clock limits still have to be realized.
+  if (frame.args[0]?.coding && selectedProhibitionCadence(frame) &&
+      negatedInstructionHead(frame.sourceText)?.trim().toLowerCase() === frame.predicate.lemma) return false;
+  return frame.polarity === AdvicePolarity.Negate && (!timeQualifiersRead(frame) ||
+    // A condition and its timing are rendered together by the relation, outside the action.
+    frame.args.some(arg => arg.role !== AdviceArgumentRole.Condition) && !argumentsReachSourceEnd(frame) ||
+    // "Do not take aspirin on dialysis days": the composed wording holds one object, not an object and its occasion.
+    frame.args.some(arg => arg.role === AdviceArgumentRole.Object && arg.relation) &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Object && !arg.relation) ||
+    frame.predicate.semanticClass !== "administration" && !frame.args.some(arg => arg.role === AdviceArgumentRole.Duration) &&
+    frame.args.some(arg => arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) &&
+    !!getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument)) &&
+    !!negatedInstructionHead(frame.sourceText);
+}
+
+/** "Shake well" is an alias of Shake that says more than the plain verb. */
+function authoredAliasLabel(
+  frame: AdviceFrame, locale: string, definition: ActionDefinition | undefined
+): string | undefined {
+  if (!definition) return undefined;
+  const stock = stockAliasLabels(definition);
+  const labels = stock?.aliasI18n;
+  if (!labels) return undefined;
+  const source = (frame.polarity === AdvicePolarity.Negate
+    ? negatedInstructionHead(frame.sourceText) ?? frame.sourceText : frame.sourceText).trim().toLowerCase();
+  // The longest authored alias is the head. Thai writes its complement without a space.
+  let head = "";
+  for (const alias of definition.aliases ?? [])
+    if (alias.length > head.length && source.indexOf(alias) === 0 &&
+        (source.length === alias.length || source[alias.length] === " " || /[\u0E00-\u0E7F]$/u.test(alias))) head = alias;
+  // An alias with an implicit object cannot take another direct object.
+  if (stock?.implicitObjectAliases && stock.implicitObjectAliases.indexOf(head) >= 0 && frame.args.some(arg => arg.role === AdviceArgumentRole.Object ||
+      arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Amount)) return undefined;
+  return head && labels[head] ? localizedValue(labels[head], locale) : undefined;
+}
+
 function actionLabel(
   frame: AdviceFrame, locale: string, definition: ActionDefinition | undefined, roundtripSafe = false
 ): string {
   const selectedLabel = localizedValue(frame.predicate.i18n, locale);
+  const alias = selectedLabel === undefined || selectedLabel === localizedValue(definition?.i18n, locale)
+    ? authoredAliasLabel(frame, locale, definition) : undefined;
+  if (alias) return alias;
   // Stock roundtrip wording may refine its normal label, but cannot replace
   // a different translation already selected and retained in the frame.
   return (roundtripSafe &&
@@ -2437,6 +2697,8 @@ type ActionRealizationContext = InstructionActionRealizationInput & {
   stockDailyCadence?: true;
   selectedTime?: AdviceArgument;
   selectedManner?: AdviceArgument;
+  /** Arguments that the composer places after the action. */
+  temporalAdjuncts?: readonly AdviceArgument[];
 };
 
 type ActionRealizer = (context: ActionRealizationContext) => string;
@@ -2462,8 +2724,23 @@ function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgu
     return undefined;
   const target = translatedArgument(arg, c.locale);
   if (!target) return undefined;
-  const localized = localizeAdviceRelation(relation, c.locale, "complement") ?? relation;
+  if (arg.role === AdviceArgumentRole.MealState && relation === AdviceRelation.On) {
+    const lead = localeRealizationProfile(c.locale).mealStatePrefix;
+    if (lead) return joinLocalizedTokens(c.locale, [lead, target]);
+  }
+  // A tool or material is what the action is done with, not its companion.
+  const localized = arg.role === AdviceArgumentRole.Material && relation === AdviceRelation.With && baseLanguageTag(c.locale) === "th"
+    ? "ด้วย" : localizeAdviceRelation(relation, c.locale, "complement") ?? relation;
   return joinLocalizedTokens(c.locale, [localized, target]);
+}
+
+/** An explicit activity relation takes precedence. A frame relation can
+ * supply it only when no other argument already owns that relation. */
+function activityRelationFor(frame: AdviceFrame, activity: AdviceArgument | undefined,
+  selected = defaultActionArguments(frame)): AdviceRelation | undefined {
+  if (activity?.relation) return activity.relation;
+  if (selected.frameRelationOwner && selected.frameRelationOwner !== activity) return undefined;
+  return frame.relation;
 }
 
 const DEFAULT_ACTION_REALIZER = (
@@ -2475,8 +2752,7 @@ const DEFAULT_ACTION_REALIZER = (
     : objectArg.role === AdviceArgumentRole.Material ? c.material : c.theme;
   const amount = c.amount;
   const profile = localeRealizationProfile(c.locale);
-  const appendLocale = (base: string, value: string | undefined): string =>
-    value ? `${base}${base ? profile.tokenSeparator : ""}${value}` : base;
+  const appendLocale = (base: string, value: string | undefined): string => joinLocalizedTokens(c.locale, [base, value]);
   const appendQuantity = (base: string, value: string | undefined): string =>
     value ? `${base}${base ? profile.quantitySeparator : ""}${value}` : base;
   const appendDuration = (base: string, value: string | undefined): string => {
@@ -2489,8 +2765,7 @@ const DEFAULT_ACTION_REALIZER = (
     return `${base}${base ? profile.quantitySeparator : ""}${phrase}`;
   };
 
-  const selectedActivityRelation = c.selectedActivity?.relation ??
-    (selected.frameRelationOwner && selected.frameRelationOwner !== c.selectedActivity ? undefined : c.frame.relation);
+  const selectedActivityRelation = activityRelationFor(c.frame, c.selectedActivity, selected);
   const activityRelation = c.activity &&
     (relationHasGrammarFeature(selectedActivityRelation, "activityFallback") ||
       relationHasSemanticClass(selectedActivityRelation, "accompaniment"))
@@ -2515,14 +2790,15 @@ const DEFAULT_ACTION_REALIZER = (
   const mannerFollowsTime = c.selectedTime?.quantity && c.selectedTime.span && c.selectedManner?.span &&
     c.selectedManner.span.start >= c.selectedTime.span.end;
   let text = appendLocale(c.label, object);
-  text = appendQuantity(text, amount);
+  const appendAmount = amountArg?.i18n && !amountArg.quantity ? appendLocale : appendQuantity;
+  text = appendAmount(text, amount);
   if (!mannerFollowsTime) text = appendLocale(text, c.manner);
 
   if (locativeRelation && c.site) {
     // Rebuild only when the selected object is the site itself. A separate
     // medication Theme/Object keeps its quantity and name before the site.
     if (objectArg?.role === AdviceArgumentRole.Site) {
-      text = appendQuantity(c.label, amount);
+      text = appendAmount(c.label, amount);
       if (!mannerFollowsTime) text = appendLocale(text, c.manner);
     }
     text = appendLocale(text, joinLocalizedTokens(c.locale, [locativeRelation, c.site]));
@@ -2592,8 +2868,21 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   let targetArgument: AdviceArgument | undefined;
   let materialArgument: AdviceArgument | undefined, nextMaterialArgument: AdviceArgument | undefined;
   let unmarkedMaterial: AdviceArgument | undefined, unmarkedSubstance: AdviceArgument | undefined;
+  let adjunctOwnsRelation = false;
+  // A separate duration and the activity it measures are one offset.
+  const activityRelation = c.duration && c.selectedActivity && !isActivityOffset(c.selectedActivity)
+    ? activityRelationFor(c.frame, c.selectedActivity) : undefined;
+  const offsetActivity = activityRelation && durationIsActivityOffset(
+    c.frame.args.find(arg => arg.role === AdviceArgumentRole.Duration), activityRelation) ? c.selectedActivity : undefined;
   for (const arg of c.frame.args) {
     if (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration) continue;
+    // A measured Activity renders once, as a temporal adjunct that also
+    // owns the direction it shares with the frame.
+    // Any other temporal adjunct also renders once, after the preparation.
+    if (arg === offsetActivity || isActivityOffset(arg) || c.temporalAdjuncts && c.temporalAdjuncts.indexOf(arg) >= 0) {
+      adjunctOwnsRelation ||= (arg.relation ?? activityRelation) === c.frame.relation;
+      continue;
+    }
     if (arg.relation && arg.relation === c.frame.relation) {
       targetArgument ??= arg;
     } else if (!arg.relation && arg.role !== AdviceArgumentRole.Amount &&
@@ -2614,14 +2903,18 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
   }
   // A legacy frame-level relation can own only an unmarked daughter. A
   // destination already attached by TO cannot also become the WITH vehicle.
-  if (!targetArgument && c.frame.relation) {
+  if (!targetArgument && c.frame.relation && !adjunctOwnsRelation) {
     targetArgument = unmarkedSubstance;
     if (targetArgument === materialArgument) materialArgument = nextMaterialArgument;
   }
   const relationTarget = targetArgument ? translatedArgument(targetArgument, c.locale) : undefined;
+  // "to 10 mL" names the volume to reach, not a place.
+  const complementLead = (relation: AdviceRelation, text: string) =>
+    (relation === AdviceRelation.With ? profile.vehiclePrefix
+      : relation === AdviceRelation.To && /^\d/u.test(text) ? profile.finalVolumePrefix : undefined) ??
+    localizeAdviceRelation(relation, c.locale) ?? relation;
   const relation = relationTarget && c.frame.relation
-    ? localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation
-    : undefined;
+    ? complementLead(c.frame.relation, relationTarget) : undefined;
   const destinations: string[] = [];
   if (relation && relationTarget) destinations.push(
     joinLocalizedTokens(c.locale, [relation, relationTarget]));
@@ -2632,9 +2925,7 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
         relationHasSemanticClass(relation, "temporal") ||
         relationHasGrammarFeature(relation, "conditionalTail")) continue;
     const text = translatedArgument(arg, c.locale);
-    if (text) destinations.push(joinLocalizedTokens(c.locale, [
-      localizeAdviceRelation(relation, c.locale) ?? relation, text
-    ]));
+    if (text) destinations.push(joinLocalizedTokens(c.locale, [complementLead(relation, text), text]));
   }
   const destination = joinLocalizedTokens(c.locale, destinations);
   // Explicitly related arguments were rendered as complements above. Only
@@ -2651,7 +2942,10 @@ const AMOUNT_MATERIAL_DESTINATION_REALIZER: ActionRealizer = (c) => {
     material,
     destination: destination ? `${profile.tokenSeparator}${destination}` : undefined
   });
-  if (c.duration) {
+  if (offsetActivity) {
+    text = joinLocalizedTokens(c.locale, [text,
+      realizeSeparateOffset({ ...offsetActivity, relation: activityRelation }, c.duration, c.locale)]);
+  } else if (c.duration) {
     const duration = realizeDurationArgument(c, profile.durationPrefix ? profile.durationPrefix + profile.tokenSeparator : "");
     text = `${text}${text ? profile.quantitySeparator : ""}${duration}`;
   }
@@ -2679,6 +2973,11 @@ function sameTimeConstraint(left: AdviceArgument, right: AdviceArgument, inherit
     sameArgumentQuantity(left, right);
 }
 
+export function retainsActionSource(frame: AdviceFrame, locale: string): boolean {
+  return !!frame.sourceText && !frame.modality && frame.polaritySource !== "shared" &&
+    (frame.polarity === AdvicePolarity.Negate ? prefersAuthoredProhibition(frame, locale) : prefersAuthoredAction(frame, locale));
+}
+
 function realizeAction(
   frame: AdviceFrame, locale: string, sourceLocale: string | undefined, roundtripSafe = false,
   coverage?: { singleScheduledEvent: boolean }, clause?: CanonicalSigClause, useAdviceWording = true,
@@ -2688,14 +2987,13 @@ function realizeAction(
   const advice = useAdviceWording ? getAdviceLocaleAdapter(locale) : getDefaultAdviceLocaleAdapter(locale);
   const customSite = registeredWording && hasRegisteredAdviceWording(locale, "siteArgument");
   const argumentText = (arg: AdviceArgument, relation = arg.relation): string => {
-    const text = translatedArgument(arg, locale, relation, clause?.additionalInstructions, sourceLocale);
+    const label = translatedArgument(arg, locale, relation, clause?.additionalInstructions, sourceLocale);
+    const text = arg.role === AdviceArgumentRole.Time && !/:\d\d:\d\d/u.test(arg.text) ? label.replace(/^([0-9]{2}:[0-9]{2}):00$/u, "$1") : label;
     return customSite && arg.role === AdviceArgumentRole.Site ? advice.siteArgument(text) : text;
   };
   // Never discard inherited prohibition or modality: its governing words may
   // occur outside this frame's exact source span.
-  if (frame.sourceText && !frame.modality &&
-      frame.polarity !== AdvicePolarity.Negate && frame.polaritySource !== "shared" &&
-      prefersAuthoredAction(frame, locale)) {
+  if (retainsActionSource(frame, locale)) {
     return trimSemanticText(frame.sourceText);
   }
   // A trailing cadence is independent of the Site preposition. Resolve
@@ -2717,6 +3015,7 @@ function realizeAction(
     ? defaultActionArguments(frame) : undefined;
   const firstArguments: Partial<Record<AdviceArgumentRole, AdviceArgument>> = {};
   let temporalAdjuncts: AdviceArgument[] | undefined = siteCadence ? [siteCadence] : undefined;
+  let offsetActivity: AdviceArgument | undefined;
   let localCadence: string | undefined;
   let retainedMeasuredSource: string | undefined;
   const independentTemporal = !frame.relation || !relationHasSemanticClass(frame.relation, "temporal");
@@ -2729,6 +3028,13 @@ function realizeAction(
     const firstTime = firstArguments[AdviceArgumentRole.Time];
     const additionalTime = arg.role === AdviceArgumentRole.Time && firstTime !== undefined;
     const additionalActivity = arg.role === AdviceArgumentRole.Activity && firstArguments[AdviceArgumentRole.Activity] !== undefined;
+    // A measured Activity owns its timing text. Keep its relation for
+    // renderer selection so the action still names the medication.
+    if (isActivityOffset(arg)) {
+      offsetActivity ??= arg;
+      (temporalAdjuncts ??= []).push(arg);
+      continue;
+    }
     if (arg.role === AdviceArgumentRole.Time) {
       if (!localCadence && frame.predicate.semanticClass === "communicate" && !missingClockOptions(arg)) {
         localCadence = communicationCadence(arg, locale);
@@ -2743,28 +3049,53 @@ function realizeAction(
         continue;
       }
     }
-    // A temporal Result is an adjunct even when its governor also owns the
-    // frame. Physical formation Results remain with their selected valence.
-    const temporalResult = arg.role === AdviceArgumentRole.Result &&
-      relationHasSemanticClass(arg.relation, "temporal");
+    // Only these roles can become temporal adjuncts. A second point time
+    // needs no relation, but a governed time must license a complement.
+    let adjunct = false;
     const temporalRelation = arg.relation ?? (additionalTime ? inheritedTimeRelation : undefined);
-    const additionalPointTime = additionalTime && !temporalRelation;
-    if (additionalPointTime || (independentTemporal || additionalTime || additionalActivity || temporalResult || (arg.role === AdviceArgumentRole.Result || arg.role === AdviceArgumentRole.Time ||
-        arg.role === AdviceArgumentRole.Activity) && arg.relation !== frame.relation) &&
-        temporalRelation &&
-        (arg.role === AdviceArgumentRole.Activity || arg.role === AdviceArgumentRole.Time ||
-          arg.role === AdviceArgumentRole.Result) &&
-        (relationHasSemanticClass(temporalRelation, "temporal") ||
-          arg.role === AdviceArgumentRole.Time &&
-          (additionalTime || arg.relation !== undefined && arg.relation !== frame.relation) &&
-          relationHasGrammarFeature(temporalRelation, "timeComplement"))) {
+    switch (arg.role) {
+      case AdviceArgumentRole.Time:
+        if (additionalTime && !temporalRelation) adjunct = true;
+        else if (additionalTime || independentTemporal || arg.relation !== frame.relation) {
+          adjunct = relationHasSemanticClass(temporalRelation, "temporal");
+          if (!adjunct && (additionalTime || arg.relation !== frame.relation))
+            adjunct = relationHasGrammarFeature(temporalRelation, "timeComplement");
+        }
+        break;
+      case AdviceArgumentRole.Activity:
+        // "Hold insulin before dialysis": an object-and-duration action has no other place for its event.
+        if (additionalActivity || independentTemporal || arg.relation !== frame.relation || realizerKey === "object-duration")
+          adjunct = relationHasSemanticClass(temporalRelation, "temporal");
+        break;
+      case AdviceArgumentRole.Result:
+        // Physical formation results stay with their selected valence.
+        adjunct = relationHasSemanticClass(temporalRelation, "temporal");
+        break;
+    }
+    if (adjunct)
       (temporalAdjuncts ??= []).push(arg.relation || !temporalRelation ? arg : { ...arg, relation: temporalRelation });
-    } else firstArguments[arg.role] ??= arg;
+    else firstArguments[arg.role] ??= arg;
   }
   const first = (role: AdviceArgumentRole): string | undefined => {
     const arg = firstArguments[role];
     return arg ? argumentText(arg) : undefined;
   };
+  const displacement = firstArguments[AdviceArgumentRole.Duration];
+  let displacedAdjunct: AdviceArgument | undefined;
+  // Bind a separate duration to the primary activity first. Only an
+  // unclaimed displacement can qualify a later activity in the frame.
+  const primary = firstArguments[AdviceArgumentRole.Activity];
+  const primaryOwnsDuration = primary && displacement?.quantity &&
+    durationIsActivityOffset(displacement, activityRelationFor(frame, primary, defaultArguments));
+  if (temporalAdjuncts && displacement?.quantity && !primaryOwnsDuration) {
+    const index = temporalAdjuncts.findIndex(a => a.role === AdviceArgumentRole.Activity &&
+      (!a.quantity || hasDirectedActivityDuration(a) && !isActivityOffset(a)) &&
+      durationIsActivityOffset(displacement, a.relation));
+    if (index >= 0) {
+      displacedAdjunct = temporalAdjuncts[index];
+      delete firstArguments[AdviceArgumentRole.Duration];
+    }
+  }
   const label = actionLabel(frame, locale, definition, roundtripSafe);
   let amount = first(AdviceArgumentRole.Amount);
   const amountArgument = firstArguments[AdviceArgumentRole.Amount];
@@ -2880,9 +3211,10 @@ function realizeAction(
     frame, locale, label, amount, theme, container, destination, site, selectedObject: objectArg,
     modalityText: registeredWording && hasRegisteredAdviceWording(locale, "realizeModality")
       ? advice.realizeModality(frame.modality) : undefined,
-    substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity], time, selectedTime: timeArg,
+    substance, result, activity, selectedActivity: firstArguments[AdviceArgumentRole.Activity] ?? offsetActivity,
+    time, selectedTime: timeArg,
     timeRelation: timeArg ? timeArg.relation ?? inheritedTimeRelation : undefined, duration, material, manner,
-    selectedManner: firstArguments[AdviceArgumentRole.Manner],
+    selectedManner: firstArguments[AdviceArgumentRole.Manner], temporalAdjuncts,
     realizerConfig: frame.predicate.realizerConfig ?? definition?.realizerConfig,
     definition,
     timeWasRendered: coverage || frame.polarity === AdvicePolarity.Negate ? false : undefined,
@@ -2908,7 +3240,7 @@ function realizeAction(
       const visible = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(site)];
       const collective = frame.sourceText && collectiveDoseWarning(frame.sourceText);
       if (collective && frame.polaritySource !== "shared" &&
-          explicitlyNegatedInstruction(frame.sourceText))
+          negatedInstructionHead(frame.sourceText))
         collectiveWarning = trimSemanticText(frame.sourceText);
       if (!collective && clause?.dose?.allocation !== "total" &&
           paired?.administrationTargetCount === 2 && paired.coding?.code === target.coding.code &&
@@ -2952,6 +3284,9 @@ function realizeAction(
   // Independent typed event adjuncts compose AFTER their head action's
   // material/site valence. Never infer a temporal relation from display text.
   let complete = localCadence ? joinLocalizedTokens(locale, [realized, localCadence]) : realized;
+  if (negated && frame.args.some(arg => arg.role === AdviceArgumentRole.Condition && arg.conceptId === "needed" &&
+      (arg.relation ?? frame.relation) !== AdviceRelation.Unless))
+    complete = joinLocalizedTokens(locale, [complete, translatedNeed("as needed", locale) ?? "as needed"]);
   if (negated && input.time && !input.timeWasRendered) {
     const strippedTime = warningCoversTimeLabel && timeArg ? { ...timeArg, text: "", i18n: undefined } : undefined;
     const timeInput = strippedTime
@@ -2990,18 +3325,27 @@ function realizeAction(
       }
       const effectiveAdjunct = warningCoversAdjunctLabel && adjunct.role === AdviceArgumentRole.Time
         ? { ...adjunct, text: "", i18n: undefined } : adjunct;
-      const value = argumentText(effectiveAdjunct);
-      const temporalPhrase = (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
+      const value = adjunct === displacedAdjunct
+        ? realizeSeparateOffset(adjunct, translatedQuantity(displacement!.quantity!, locale) || argumentText(displacement!), locale)
+        : isActivityOffset(adjunct) && !hasKnownAmount(adjunct.quantity!)
+          ? realizeActivityOffset(adjunct, undefined, locale) : argumentText(effectiveAdjunct);
+      // "Until after dialysis" keeps the limit that the frame holds beside the event's own relation.
+      const limit = (adjunct.role === AdviceArgumentRole.Time || adjunct.role === AdviceArgumentRole.Activity) &&
+        frame.relation === AdviceRelation.Until && adjunct.relation && adjunct.relation !== AdviceRelation.Until
+        ? localizeAdviceRelation(AdviceRelation.Until, locale, "event") : undefined;
+      const placed = adjunct === displacedAdjunct || isActivityOffset(adjunct) ? value : (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
         locale, time: value, selectedTime: effectiveAdjunct, timeRelation: effectiveAdjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
-        localizeAdviceRelation(adjunct.relation!, locale) ?? adjunct.relation, value
+        localizeAdviceRelation(adjunct.relation!, locale,
+          adjunct.role === AdviceArgumentRole.Activity && realizerKey === "object-duration" ? "event" : undefined) ?? adjunct.relation, value
       ]);
+      const temporalPhrase = limit && placed ? joinLocalizedTokens(locale, [limit, placed]) : placed;
       if (!temporalPhrase) continue;
       // A primary administration's regimen and site must precede a separate
       // preparation, so its cadence cannot appear to modify that preparation.
       // This output partition leaves the typed graph and provider wording intact.
       if (trailingPreparations && !registeredWording && adjunct.role === AdviceArgumentRole.Activity &&
-          !adjunct.quantity && (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After))
+          !adjunct.quantity && adjunct !== displacedAdjunct && (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After))
         (preparationPhrases ??= []).push(temporalPhrase);
       // An Until result limits the whole administration. Let the composer
       // finish its route and regimen before placing that selected condition.
@@ -3087,6 +3431,13 @@ export function realizeInstructionAction(
     realizeAction(frame, actionLocale, sourceLocale, false, undefined, undefined, useAdviceWording), conditions, actionLocale);
 }
 
+/** A counted noun can state both the dose unit and that it is an additional dose. */
+function additionalDoseUnit(arg: AdviceArgument): string | undefined {
+  if (arg.role !== AdviceArgumentRole.Object || arg.quantity || arg.conceptId || !arg.text) return undefined;
+  const noun = getInstructionActionLocaleAdapter(inferMedicationLocale(arg.text)).countedObjectNominal?.(arg.text);
+  return noun?.determiner === "additional" ? normalizeUnit(noun.head) : undefined;
+}
+
 /** A rich source action can carry its own Manner/Time but no Amount because a
  * preceding preparatory verb supplied the original quantity. When the
  * clinician edits the canonical dose, never let that amountless rich action
@@ -3098,11 +3449,20 @@ export function realizeRichPrimaryWithCanonicalDose(
   coverage?: { singleScheduledEvent: boolean },
   amountOwner: PrimaryDoseAmountOwner | null | undefined =
     clause.instructionGraph ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) : undefined,
-  trailingPreparations?: string[], stopPhrases?: string[]
+  trailingPreparations?: string[], stopPhrases?: string[],
+  /** Complete qualified amount, or an empty string when the site phrase already states it. */
+  qualifiedDose?: string
 ): string {
   const sourceFrame = frame;
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
   frame = frameWithCanonicalPrimaryContext(frame, clause);
+  // The additional dose owns its noun only while the current quantity still agrees.
+  const supplemental = clause.dose && frame.args.find(arg => additionalDoseUnit(arg));
+  if (supplemental && clause.dose?.value === 1 && !clause.dose.comparator && !clause.dose.range &&
+      additionalDoseUnit(supplemental) === clause.dose.unit && qualifiedDose === undefined)
+    return realizeAction({ ...frame, sourceText: "" }, locale, clause.instructionGraph?.sourceLocale, false,
+      coverage, clause, true, trailingPreparations, stopPhrases);
+  if (supplemental) frame = { ...frame, sourceText: "", args: frame.args.filter(arg => arg !== supplemental) };
   const conflictingAmount = primaryAmountConflicts(sourceAmount, clause.dose,
     !clause.dose && clause.sourceProjectionVerified === false);
   // Generated realization composes an owned Amount from its typed facts,
@@ -3145,6 +3505,17 @@ export function realizeRichPrimaryWithCanonicalDose(
       codings: method.coding ? [method.coding] : undefined } };
   }
   const dose = clause.dose;
+  if (qualifiedDose !== undefined) {
+    // The localized total or per-site wording replaces the action’s unqualified amount.
+    const measured = frame.args.find(arg => arg.role === AdviceArgumentRole.Amount);
+    const args = frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount)
+      .map(arg => measured && argumentContainsAmountOccurrence(arg, measured)
+        ? argumentWithoutSourceAmount(arg, measured) ?? arg : arg)
+      .filter(arg => arg.role !== AdviceArgumentRole.Object || arg.text);
+    if (qualifiedDose) args.unshift({ role: AdviceArgumentRole.Amount, text: qualifiedDose, i18n: { [locale]: qualifiedDose } });
+    return realizeAction({ ...frame, sourceText: "", args }, locale, clause.instructionGraph?.sourceLocale, false,
+      coverage, clause, true, trailingPreparations, stopPhrases);
+  }
   if (!dose || frame.args.some(arg =>
     arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
     (dose.value === undefined && !dose.range)) return realizeAction(frame, locale, clause.instructionGraph?.sourceLocale, false, coverage, clause, true, trailingPreparations, stopPhrases);
@@ -3163,7 +3534,9 @@ export function realizeRichPrimaryWithCanonicalDose(
 }
 
 function conditionRelationBody(text: string, kind: AdviceRelation): string | undefined {
-  return relationHasGrammarFeature(kind, "conditionScope") ? adviceRelationBody(text, kind) : undefined;
+  if (!relationHasGrammarFeature(kind, "conditionScope")) return undefined;
+  // A FOR complement selected as a condition by a withholding head.
+  return adviceRelationBody(text, kind === AdviceRelation.If && /^for\s/iu.test(text) ? AdviceRelation.For : kind);
 }
 
 const ADVICE_RELATION_WORD_END = new RegExp("[\\p{L}\\p{N}]$", "u");
@@ -3192,7 +3565,9 @@ function adviceRelationBody(text: string, kind: AdviceRelation): string | undefi
 /** Selected withholding daughters cover only their exact authored occurrences.
  * Weekday wording must denote that complete selected calendar value. Head/relation
  * surfaces and retained connectors cover grammar, not independent directions. */
-function withholdingFrameWordingCovered(graph: CanonicalInstructionGraph, frame: AdviceFrame): boolean {
+export function withholdingFrameWordingCovered(
+  graph: CanonicalInstructionGraph, frame: AdviceFrame, acceptsClocks = false
+): boolean {
   const weekdayCovered = (argument: AdviceArgument): boolean => {
     const body = (adviceRelationBody(argument.text, AdviceRelation.On) ?? "").trim();
     if (localizedWeekdayArgument(body, graph.sourceLocale, day => day) === argument.normalized) return true;
@@ -3208,7 +3583,8 @@ function withholdingFrameWordingCovered(graph: CanonicalInstructionGraph, frame:
   if (frame.span.end - frame.span.start !== frame.sourceText.length) return false;
   const covered: TextRange[] = [];
   for (const argument of frame.args) {
-    if (argument.role === AdviceArgumentRole.Time && !weekdayCovered(argument)) return false;
+    if (argument.role === AdviceArgumentRole.Time && !weekdayCovered(argument) &&
+        !(acceptsClocks && /^\d{2}:\d{2}(?::\d{2})?$/u.test(argument.normalized ?? ""))) return false;
     const local = argument.span ? undefined : instructionSourceRange(frame, argument.text);
     const span = argument.span ?? (local && {
       start: frame.span.start + local.start, end: frame.span.start + local.end
@@ -3262,11 +3638,29 @@ function isProhibitedMedicationAdministration(frame: AdviceFrame): boolean {
   return Boolean(definition?.primaryAdministrationHead || definition?.definesDose && definition.administrationMethod);
 }
 
+/** An authored "hold the dose on <days>" already states its own day guard.
+ * The administration sentence then carries only guards no action states. */
+export function unstatedAdministrationGuard(clause: CanonicalSigClause): MedicationCondition | undefined {
+  const guard = clause.clinicalAdjuncts?.condition;
+  if (guard?.kind !== "not" || guard.condition.kind !== "text") return guard;
+  const day = normalizedInstructionSurface(guard.condition.text);
+  const graph = clause.instructionGraph;
+  return graph?.actions.some((action, index) => action.polarity !== AdvicePolarity.Negate && !action.modality &&
+      action.predicate.semanticClass === "withhold-administration" &&
+      !graph.relations?.some(relation => relation.toActionIndex === index || relation.fromActionIndex === index) &&
+      // "Hold insulin on dialysis days" does not say when to omit this tablet.
+      !action.args.some(arg => !arg.relation && (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
+        arg.conceptId !== "product" && arg.conceptId !== "medication-dose" && !isMedicationDosageFormConcept(arg.conceptId)) &&
+      action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
+        normalizedInstructionSurface(arg.text) === day))
+    ? undefined : guard;
+}
+
 /** A selected implicit medication-withholding action can be expressed by the
  * current administration guard. Keep the graph and advice intact; only this
  * exact action and its incoming condition occurrences share realization.
  * Explicit targets and unrecognized qualifiers remain independently rendered. */
-function canonicalWithholdingOccurrence(
+export function canonicalWithholdingOccurrence(
   graph: CanonicalInstructionGraph, actionIndex: number, clause: CanonicalSigClause
 ): CanonicalInstructionRelation[] | undefined {
   const clinical = clause.clinicalAdjuncts;
@@ -3275,9 +3669,13 @@ function canonicalWithholdingOccurrence(
   const frame = graph.actions[actionIndex];
   if (frame.modality !== undefined) return undefined;
   const prohibitedAdministration = isProhibitedMedicationAdministration(frame);
-  if (prohibitedAdministration && clause.method && !actionMatchesCanonicalMethod(frame, clause)) return undefined;
+  const withholding = frame.predicate.semanticClass === "withhold-administration" ||
+    frame.predicate.semanticClass === "avoidance" && frame.args[0]?.conceptId === "medication-dose";
+  // "Do not use" forbids the dose whatever its verb.
+  if (prohibitedAdministration && clause.method && frame.predicate.lemma !== "use" &&
+      !actionMatchesCanonicalMethod(frame, clause)) return undefined;
   if (!prohibitedAdministration && (frame.polarity === AdvicePolarity.Negate ||
-      frame.predicate.semanticClass !== "withhold-administration")) return undefined;
+      !withholding)) return undefined;
   const incoming: CanonicalInstructionRelation[] = [];
   for (const relation of graph.relations ?? []) {
     // An independently ordered/dependent action still owns that relationship.
@@ -3289,7 +3687,7 @@ function canonicalWithholdingOccurrence(
   // The source condition grammar identifies a medication nominal, but the
   // regimen binder must prove the whole nominal, not just its matched subset.
   // That action-scoped proof follows the incoming condition through wire.
-  const selectedMedicationTarget = frame.predicate.semanticClass === "withhold-administration" &&
+  const selectedMedicationTarget = withholding &&
     frame.args.length === 1 && !frame.args[0].relation &&
     (frame.args[0].role === AdviceArgumentRole.Object || frame.args[0].role === AdviceArgumentRole.Theme);
   if ((!frame.args.length || selectedMedicationTarget) &&
@@ -3753,6 +4151,13 @@ function conditionHasRequestedWording(condition: CanonicalInstructionCondition, 
 }
 
 
+function allFindingsHaveWording(condition: CanonicalInstructionCondition, locale: string): boolean {
+  if (!("operator" in condition)) return !condition.measurement && !condition.aspect &&
+    localizedValue(condition.i18n, locale) !== undefined;
+  return condition.operands.every(operand => allFindingsHaveWording(operand, locale));
+}
+
+
 /** Check each selected operand against its own part of the authored guard.
  * A qualifier on one side of OR must not be credited to the other side. */
 export function conditionGuardCoverage(
@@ -3836,11 +4241,185 @@ export function opaqueWording(graph: CanonicalInstructionGraph, span: CanonicalS
   return { value: span.text, element, locale: normalizeLocaleTag(getPrimitiveLanguage(element)) ?? opaqueSourceLocale(graph, supplied) };
 }
 
+/** Registered wording of a verb named without its own action frame. */
+function verbLabel(verb: string, locale: string): string | undefined {
+  const definition = resolveMedicationInstructionAction(verb);
+  return (baseLanguageTag(locale) === "en" ? definition?.display.toLowerCase() : localizedValue(definition?.i18n, locale)) ??
+    registeredVerbLabel(verb, locale) ?? registeredNominalLabel(verb, locale);
+}
+
+const VERB_COORDINATOR = /\s*,\s*(?:n?or\s+|and\s+|หรือ|และ)?|\s+(?:n?or|and)\s+|\s*(?:หรือ|และ)\s*/iu;
+
+/** Registered wording of every verb in a list, joined as a list, or nothing. */
+function registeredVerbList(text: string, locale: string): string | undefined {
+  const verbs: string[] = [];
+  for (const part of text.split(VERB_COORDINATOR)) {
+    const whole = verbLabel(part, locale);
+    if (whole) { verbs.push(whole); continue; }
+    // "split crush or chew" leaves out the commas.
+    for (const word of part.split(/\s+/u)) {
+      // A noun ("drink grapefruit juice") is no verb of the list.
+      const wording = resolveMedicationInstructionAction(word) && verbLabel(word, locale);
+      if (!wording) return undefined;
+      verbs.push(wording);
+    }
+  }
+  const last = verbs.pop();
+  const both = /\band\b|และ/iu.test(text) && !/\bn?or\b|หรือ/iu.test(text);
+  const thai = baseLanguageTag(locale) === "th";
+  return verbs.length ? verbs.join(", ") + (thai ? both ? "และ" : "หรือ" : both ? " and " : " or ") + last : last;
+}
+
+/** "milk, antacids and iron" reads in Thai once every member has its own wording. */
+export function coordinatedNominalLabel(arg: AdviceArgument, locale: string): string | undefined {
+  const text = arg.text;
+  if (baseLanguageTag(locale) !== "th") return undefined;
+  const parts = text.trim().split(/\s*(,\s*(?:and|or)\s|,|\s(?:and|or)\s)\s*/iu);
+  if (parts.length < 3) return undefined;
+  let label = "";
+  for (let index = 0; index < parts.length; index++) {
+    if (index % 2) {
+      const connector = /(and|or)/iu.exec(parts[index])?.[1].toLowerCase();
+      label += connector === "or" ? " หรือ" : connector ? " และ" : ", ";
+      continue;
+    }
+    let nominal = parts[index];
+    if (arg.role === AdviceArgumentRole.Time) {
+      // Only the first governor belongs to the frame. Each remaining
+      // member can have its own governor and must be worded in full.
+      const words = nominal.toLowerCase().split(/\s+/u);
+      const relation = index ? resolveActionRelationSurface(words[0]) : undefined;
+      if (relation && (relationHasSemanticClass(relation, "temporal") || relation === AdviceRelation.With ||
+          relation === AdviceRelation.On && relation === arg.relation)) {
+        const lead = localizeAdviceRelation(relation, locale, "temporal");
+        if (!lead) return undefined;
+        if (relation !== AdviceRelation.On) label += lead;
+        words.shift();
+        nominal = words.join(" ");
+      }
+      const event = resolveEventTimingExpression(words);
+      const time = event?.length === words.length ? localizedTimeArgument(event.timing, locale) :
+        /^(?:[01]?\d|2[0-3]):[0-5]\d$/u.test(nominal) ? nominal : undefined;
+      if (time) { label = joinLocalizedTokens(locale, [label, time]); continue; }
+    }
+    const member = registeredNominalLabel(nominal, locale) ??
+      localizedValue(resolveMedicationInstructionConcept(nominal)?.i18n, locale);
+    if (!member) return undefined;
+    label += member;
+  }
+  return label;
+}
+
+/** "chew it, or break it": the parser can keep the second verb in the first
+ * one's object. Word it only when the object and the verb are both registered. */
+export function coordinatedVerbLabel(text: string, locale: string): string | undefined {
+  const match = /^(?:(.+?)\s*,?\s+)?(or|and)\s+(.+?)(?:\s+it)?$/iu.exec(text.trim()) ??
+    /^()(หรือ|และ)\s*(.+)$/u.exec(text.trim());
+  const thai = match?.[2] === "หรือ" ? "or" : match?.[2] === "และ" ? "and" : undefined;
+  if (!match || !thai && baseLanguageTag(locale) === "en") return undefined;
+  // Activities named side by side ("eating or drinking") are all verbs.
+  if (match[1] && text.trim().split(VERB_COORDINATOR).every(part => resolveMedicationInstructionAction(part)))
+    return registeredVerbList(text.trim(), locale);
+  // Thai leaves out the repeated pronoun.
+  const object = match[1] && match[1].toLowerCase() !== "it" ? registeredSubstanceWording(match[1], locale) : "";
+  if (object === undefined) return undefined;
+  const key = thai ?? match[2].toLowerCase();
+  const connector = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N[key], locale) ?? (thai && key);
+  if (!connector) return undefined;
+  const tail = match[3].split(/\s+/u);
+  const verb = verbLabel(match[3], locale);
+  if (verb) return joinLocalizedTokens(locale, [object, connector, verb]);
+  const head = tail.length > 1 && verbLabel(tail[0], locale);
+  const target = head && registeredSubstanceWording(tail.slice(1).join(" "), locale);
+  return head && target ? joinLocalizedTokens(locale, [object, connector, head, target]) : undefined;
+}
+
+const PROHIBITION_LEADS: ReadonlyArray<{ lead: RegExp; en: string; th: string }> = [
+  { lead: /^(?:do\s+not|don['’]t)\s+|^(?:ห้าม|อย่า)\s*/iu, en: "Do not", th: "ห้าม" },
+  { lead: /^must\s+not\s+/iu, en: "Must not", th: "ห้าม" },
+  { lead: /^never\s+/iu, en: "Never", th: "ห้าม" },
+  { lead: /^should\s+not\s+|^ไม่ควร\s*/iu, en: "Should not", th: "ไม่ควร" }
+];
+
+/** An unparsed list of prohibited verbs ("do not break or chew") is complete
+ * only when every verb has registered wording. It remains unparsed in the graph. */
+export function translatedProhibitionList(text: string, locale: string): string | undefined {
+  const source = text.trim().replace(/[.!?]+$/u, "");
+  const thai = baseLanguageTag(locale) === "th";
+  if (!thai && baseLanguageTag(locale) !== "en") return undefined;
+  for (const words of PROHIBITION_LEADS) {
+    const lead = words.lead.exec(source)?.[0];
+    if (!lead) continue;
+    const listed = registeredVerbList(source.slice(lead.length), locale);
+    if (!listed) return undefined;
+    return thai ? words.th + listed : words.en + " " + listed;
+  }
+  return undefined;
+}
+
+const SITE_CONTACT_WARNINGS: ReadonlyArray<{ lead: RegExp; th: string }> = [
+  { lead: /^(?:avoid|prevent)\s+contact\s+with\s+/iu, th: "หลีกเลี่ยงไม่ให้ยาสัมผัส" },
+  { lead: /^(?:do\s+not|don['’]t)\s+(?:allow|let)\s+(?:it|this|(?:the\s+)?(?:cream|medicine|medication))\s+(?:to\s+)?(?:touch|contact)\s+/iu,
+    th: "ห้ามให้ยาสัมผัส" },
+  { lead: /^(?:do\s+not|don['’]t)\s+(?:get|let)\s+(?:(?:it|this|(?:the\s+)?(?:cream|medicine|medication))\s+)?(?:get\s+)?(?:in|into)\s+/iu,
+    th: "ระวังอย่าให้ยาเข้า" }
+];
+
+/** "Avoid contact with the eyes and mouth" reads in Thai once every place has
+ * registered wording. The warning remains unparsed in the graph. */
+function translatedSiteContactWarning(text: string, locale: string): string | undefined {
+  if (baseLanguageTag(locale) !== "th") return undefined;
+  const source = text.trim().replace(/[.!?]+$/u, "");
+  for (const warning of SITE_CONTACT_WARNINGS) {
+    const lead = warning.lead.exec(source)?.[0];
+    if (!lead) continue;
+    let body = "";
+    for (const part of source.slice(lead.length).split(/\s*(,\s*(?:and|or)\b|,|\b(?:and|or)\b)\s*/iu)) {
+      const connector = /^(?:,\s*)?(and|or)$/iu.exec(part)?.[1].toLowerCase();
+      if (connector || part === ",") { body += connector === "or" ? "หรือ" : connector ? "และ" : ", "; continue; }
+      const place = part.replace(/^(?:the|your)\s+/iu, "");
+      const label = place && (registeredNominalLabel(place, locale) ?? getInstructionActionLocaleAdapter(locale).bodySiteTranslation?.(place));
+      if (!label || /[a-z]/iu.test(label)) return undefined;
+      body += label;
+    }
+    return warning.th + body;
+  }
+  return undefined;
+}
+
 /** Wording for a source fragment in its span's language. Only the intact span owns its translations. */
+export function translatedVehicleDuration(text: string, locale: string): string | undefined {
+  if (baseLanguageTag(locale) !== "th") return;
+  const vehicle = /^(?:drug|medicine|medication) in (.+) over (\w+) (hours?|minutes?)$/iu.exec(text.trim());
+  if (!vehicle) return;
+  const liquid = registeredSubstanceWording(vehicle[1], locale);
+  const duration = DOSE_NUMBER_WORDS.get(vehicle[2].toLowerCase()) ?? Number(vehicle[2]);
+  if (liquid && Number.isFinite(duration) && duration > 0)
+    return "ยาใน" + liquid + " ใช้เวลา " + duration + (/hour/iu.test(vehicle[3]) ? " ชั่วโมง" : " นาที");
+}
+
+/** A time governor can be translated only with its entire registered complement. */
+export function translatedActivityWindow(text: string, locale: string): string | undefined {
+  const split = text.indexOf(" ");
+  if (split < 1) return undefined;
+  const relation = resolveActionRelationSurface(text.slice(0, split).toLowerCase());
+  if (!relation || !relationHasSemanticClass(relation, "temporal")) return undefined;
+  const label = registeredNominalLabel(text.slice(split + 1), locale);
+  const lead = label && localizeAdviceRelation(relation, locale);
+  return lead && joinLocalizedTokens(locale, [lead, label]);
+}
+
 function opaqueWordingTranslation(span: CanonicalSourceSpan, fragment: CanonicalSourceSpan, locale: string,
   graph: CanonicalInstructionGraph): string | undefined {
   const wording = opaqueWording(graph, span);
-  return primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim() || undefined;
+  // A translation supplied for exactly this locale wins, even over text that already looks like it.
+  const exact = fragment === span ? getPrimitiveTranslations(wording.element)?.[normalizeLocaleTag(locale) ?? locale] : undefined;
+  const supplied = exact?.trim() ||
+    primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim();
+  if (supplied) return supplied;
+  if (baseLanguageTag(wording.locale ?? inferMedicationLocale(fragment.text, "en")) === baseLanguageTag(locale)) return undefined;
+  return registeredNominalLabel(fragment.text, locale) ?? translatedActivityWindow(fragment.text, locale) ?? translatedVehicleDuration(fragment.text, locale) ?? translatedProhibitionList(fragment.text, locale) ??
+    translatedSiteContactWarning(fragment.text, locale);
 }
 
 /** Whether a label in this locale shows every unparsed span exactly as authored. */
@@ -3896,12 +4475,45 @@ export function instructionConditionRetainsAuthoredQualifier(
   return !selectedConditionCoversRelationSource(relation, sourceLocale);
 }
 
+/** A registered measured nominal, such as a seven-day medication break,
+ * owns its elapsed duration. An unregistered provider concept keeps that
+ * reading too, because only its measured valence attaches the quantity. */
+function isMeasuredActivity(arg: AdviceArgument): boolean {
+  if (arg.measuredActivity) return true;
+  if (!arg.conceptId) return false;
+  const definition = getMedicationInstructionConcept(arg.conceptId);
+  return !definition || !!definition.measuredActivity;
+}
+
+function isActivityOffset(arg: AdviceArgument): boolean {
+  return hasDirectedActivityDuration(arg) && !isMeasuredActivity(arg);
+}
+
+/** "30 minutes before dialysis" is not "before dialysis for 30 minutes".
+ * An unknown unit alone is no evidence that the two orders differ. */
+export function sameActivityReading(left: AdviceArgument, right: AdviceArgument): boolean {
+  return !hasDirectedActivityDuration(left) && !hasDirectedActivityDuration(right) ||
+    isMeasuredActivity(left) === isMeasuredActivity(right);
+}
+
+/** An unknown value leaves only the activity and its relation to display. */
+function hasKnownAmount(quantity: NonNullable<AdviceArgument["quantity"]>): boolean {
+  return quantity.value !== undefined || quantity.range?.low !== undefined || quantity.range?.high !== undefined;
+}
+
+function hasDirectedActivityDuration(arg: AdviceArgument): boolean {
+  return arg.role === AdviceArgumentRole.Activity && !!arg.quantity &&
+    (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) &&
+    !!getQuantityDurationUnit(arg.quantity);
+}
+
 /** The measured condition and its audit select the same complete Activity.
  * A registered head cannot translate an extra authored qualification. */
 export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: string) {
-  if (timing.role !== AdviceArgumentRole.Activity || !timing.quantity ||
-      !getQuantityDurationUnit(timing.quantity) ||
-      (timing.relation !== AdviceRelation.Before && timing.relation !== AdviceRelation.After)) return undefined;
+  return hasDirectedActivityDuration(timing) ? activityAnchor(timing, locale) : undefined;
+}
+
+function activityAnchor(timing: AdviceArgument, locale: string) {
   const stock = timing.normalized && localizedTimeArgument(timing.normalized, "en");
   const selected = localizedValue(timing.i18n, locale) ??
     (timing.normalized && (!timing.text || timing.text === timing.normalized ||
@@ -3919,22 +4531,60 @@ export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: 
       (baseLanguageTag(locale) === "en" ? activity.display : undefined);
     if (label !== undefined) return { text: label, retained: false };
   }
+  const nominal = registeredNominalLabel(source, locale);
+  if (nominal !== undefined) return { text: nominal, retained: false };
   return { text: source, retained: Boolean(source) };
 }
 
+/** The caller has established the displacement. A local unit label can remain
+ * in its amount without a registered time dimension. */
+function realizeActivityOffset(arg: AdviceArgument, amount: string | undefined, locale: string): string {
+  const anchor = activityAnchor(arg, locale);
+  return joinLocalizedTokens(locale, [
+    amount, localizeAdviceRelation(arg.relation!, locale, "temporal") ?? arg.relation, anchor.text
+  ]);
+}
+
+/** The offset comes from another argument, so a measured activity such as
+ * a two-hour infusion still states its own duration. */
+function realizeSeparateOffset(activity: AdviceArgument, amount: string | undefined, locale: string): string {
+  return activity.quantity && hasKnownAmount(activity.quantity)
+    ? joinLocalizedTokens(locale, [amount, localizeAdviceRelation(activity.relation!, locale, "temporal") ?? activity.relation,
+      translatedArgument(activity, locale)])
+    : realizeActivityOffset(activity, amount, locale);
+}
+
+function lastingActivity(activity: string, amount: string, locale: string): string {
+  const { durationPrefix, quantitySeparator } = localeRealizationProfile(locale);
+  return activity + (amount && quantitySeparator + (durationPrefix ? durationPrefix + quantitySeparator : "") + amount);
+}
+
 function realizeConditionTiming(timing: AdviceArgument, locale: string): string | undefined {
-  const anchor = measuredConditionActivityAnchor(timing, locale);
-  if (anchor && timing.quantity && timing.relation) {
-    return joinLocalizedTokens(locale, [
-      translatedQuantity(timing.quantity, locale) || translatedArgument(timing, locale),
-      localizeAdviceRelation(timing.relation, locale, "temporal") ?? timing.relation,
-      anchor.text
-    ]);
+  if (isActivityOffset(timing)) return realizeActivityOffset(
+    timing, translatedQuantity(timing.quantity!, locale), locale);
+  if (hasDirectedActivityDuration(timing)) {
+    // The activity itself lasts this long, so its duration follows its name.
+    return lastingActivity(realizeActivityOffset(timing, undefined, locale), translatedQuantity(timing.quantity!, locale), locale);
   }
   const time = translatedArgument(timing, locale);
   return realizeTimeArgument({
     locale, selectedTime: timing, timeRelation: timing.relation, time: qualifiedPointSource(timing, time, locale) ?? time
   });
+}
+
+/** The time of a condition as its evaluator is asked: "30 minutes after exercise"
+ * is an offset, while "after exercise for 30 minutes" measures the exercise. */
+export function statedConditionTiming(timing: AdviceArgument): string {
+  const activity = hasDirectedActivityDuration(timing) ? realizeConditionTiming(timing, "en") : undefined;
+  if (activity) return activity;
+  const { quantity } = timing, amount = quantity && hasKnownAmount(quantity) ? translatedQuantity(quantity, "en") : "";
+  if (!timing.relation) return [amount, timing.text].filter(Boolean).join(" ");
+  const tokens = lexInput(timing.text);
+  const measure = quantity && clinicalDurationAt({ tokens }, 0, true);
+  const marker = tokens[measure?.end ?? 0];
+  if (marker && resolveActionRelationSurface(key(marker)) === timing.relation)
+    return measure ? timing.text : [amount, timing.text].filter(Boolean).join(" ");
+  return [amount, timing.relation, timing.text].filter(Boolean).join(" ");
 }
 
 /** A whole predicate label cannot cover an independently qualified edge. */
@@ -3946,14 +4596,79 @@ export function selectedCompoundConditionWording(relation: CanonicalInstructionR
   return body && (node === body || extendsInstructionWording(node, body)) ? node : undefined;
 }
 
+/** The edge's own predicate, apart from a separately owned closing Time. */
+function conditionEdgePredicate(relation: CanonicalInstructionRelation): string | undefined {
+  const text = relation.text ?? "", timing = relation.conditionTiming, span = relation.span;
+  if (!timing) return conditionRelationBody(text, relation.kind);
+  const label = timing.text?.trim();
+  const start = timing.span && span && timing.span.end === span.end && span.end - span.start === text.length
+    ? timing.span.start - span.start
+    : label && text.toLowerCase().endsWith(label.toLowerCase()) && !timing.quantity ? text.length - label.length : undefined;
+  if (start === undefined) {
+    // An edge that never states its separate Time is the complete predicate.
+    const body = conditionRelationBody(text, relation.kind);
+    return body && label && !text.toLowerCase().includes(label.toLowerCase()) && !closingEventTime(body, "en") ? body : undefined;
+  }
+  let prefix = text.slice(0, start).trim();
+  // The Time can begin at its anchor, after the word that governs it.
+  if (timing.relation) for (const surface of getAdviceRelationSurfaceForms(timing.relation)) {
+    const lead = surface.trim();
+    if (!lead || !prefix.toLowerCase().endsWith(lead.toLowerCase())) continue;
+    prefix = prefix.slice(0, -lead.length).trim();
+    break;
+  }
+  return conditionRelationBody(prefix, relation.kind);
+}
+
+function everyFindingHasWording(condition: CanonicalInstructionCondition, locale: string): boolean {
+  if ("operator" in condition) return condition.operands.every(operand => everyFindingHasWording(operand, locale));
+  return conditionHasRequestedWording(condition, locale);
+}
+
+/** Target wording of each finding the condition has already selected. */
+function selectedFindingWordings(condition: CanonicalInstructionCondition | undefined, sourceLocale: string, locale: string): SelectedFindingWording[] {
+  if (!condition) return [];
+  if ("operator" in condition) {
+    const findings: SelectedFindingWording[] = [];
+    for (const operand of condition.operands) findings.push(...selectedFindingWordings(operand, sourceLocale, locale));
+    return findings;
+  }
+  return [{ text: conditionPredicateBody(condition, condition.text, sourceLocale), label: localizedValue(condition.i18n, locale) ?? conditionDisplayTranslation(condition, locale) }];
+}
+
+/** A composed translation of the complete authored predicate, qualifier
+ * included, when the selected findings alone would drop or retain wording. */
+export function translatedConditionEdge(
+  relation: CanonicalInstructionRelation, sourceLocale: string, targetLocale: string
+): string | undefined {
+  const condition = relation.condition;
+  if (condition && (instructionConditionHasMeasurement(condition) ||
+      !instructionConditionRetainsAuthoredQualifier(relation, sourceLocale) &&
+      everyFindingHasWording(condition, targetLocale))) return undefined;
+  // A longer parent wording carries a qualifier that the edge text lacks.
+  const predicate = selectedCompoundConditionWording(relation) ?? conditionEdgePredicate(relation);
+  // An aspect selected beyond the authored words has to come from the typed findings.
+  if (!predicate || condition && instructionConditionHasAspect(condition) &&
+      !conditionGuardCoverage(condition, predicate, sourceLocale, false, true).aspects) return undefined;
+  const body = translateFindingPredicate(predicate, sourceLocale, targetLocale, selectedFindingWordings(condition, sourceLocale, targetLocale));
+  if (!body) return undefined;
+  const timing = relation.conditionTiming && realizeConditionTiming(relation.conditionTiming, targetLocale);
+  return getInstructionActionLocaleAdapter(targetLocale).joinConditionLead(
+    localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, joinLocalizedTokens(targetLocale, [body, timing]));
+}
+
 function localizeConditionRelationText(
   relation: CanonicalInstructionRelation,
   sourceLocale: string,
   targetLocale: string,
   selectedInlineBody?: string,
-  selectedInlineBodyCoversTiming = true,
-  preposed = false
+  selectedInlineBodyCoversTiming = true
 ): string | { authored: string } | undefined {
+  // "งดน้ำ if glucose below 70": a condition can be written in another language than its direction.
+  if (relation.text?.trim()) sourceLocale = medicationSourceLocale(relation.text, sourceLocale);
+  if (relation.kind === AdviceRelation.If && /^for\s/iu.test(relation.text ?? "") &&
+      baseLanguageTag(targetLocale) === "en" && selectedInlineBody === undefined)
+    return { authored: trimSemanticText(relation.text!) };
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   // Prefer the complete node wording when the edge names just its prefix.
   // Independently qualified edge text remains authoritative.
@@ -3998,6 +4713,10 @@ function localizeConditionRelationText(
   // Wording already present keeps its place; only the unstated bounds follow.
   const separate = timing && !sourceOwnsTiming
     ? inWording ? { ...timing, text: "", i18n: undefined } : timing : undefined;
+  if (!translated && selectedInlineBody === undefined && sourceLanguage !== targetLanguage && text) {
+    const composed = translatedConditionEdge(relation, sourceLocale, targetLocale);
+    if (composed) return composed;
+  }
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
@@ -4013,7 +4732,11 @@ function localizeConditionRelationText(
       const spanStart = sourceOwnsTiming && timing?.span && relation.span &&
         timing.span.end === relation.span.end && relation.span.end - relation.span.start === text.length
         ? timing.span.start - relation.span.start : undefined;
-      const prefix = text.slice(0, suffix?.start ?? spanStart).trim();
+      let prefix = text.slice(0, suffix?.start ?? spanStart).trim();
+      // A Time span may start at its anchor, after the relation word that governs it.
+      const governor = spanStart !== undefined && timing?.relation
+        ? localizeAdviceRelation(timing.relation, bodyLocale) ?? timing.relation : undefined;
+      if (governor && prefix.toLowerCase().endsWith(" " + governor)) prefix = prefix.slice(0, -governor.length).trim();
       const body = conditionRelationBody(prefix, relation.kind) ?? prefix;
       const coverage = conditionGuardCoverage(condition, body, bodyLocale, false, true);
       if (condition.measurement) {
@@ -4055,11 +4778,21 @@ function localizeConditionRelationText(
         // A leading guard shares its sentence with the following action.
         // A trailing guard can end the complete authored instruction.
         if (measured) return joinLocalizedTokens(targetLocale, [
-          preposed || /[.!?]$/u.test(retained) ? retained : retained + ".", "(" + measured + ")"
+          retained.replace(/[.!?]$/u, ""), "(" + measured + ")"
         ]);
       }
     }
     return retained;
+  }
+  // "Pain and fever are absent": a closing predicate that stays untranslated may govern every finding before it.
+  const findings = relation.condition && "operator" in relation.condition && relation.condition.operator !== "not" &&
+    selectedInlineBody === undefined && text && sourceLanguage !== targetLanguage ? relation.condition.operands : undefined;
+  const closing = findings?.[findings.length - 1];
+  if (closing && !("operator" in closing) && !closing.coding && !closing.i18n &&
+      findings?.some(item => !("operator" in item) && localizedValue(item.i18n, targetLocale)) &&
+      realizeCodedCondition(closing, targetLocale) === closing.text) {
+    const sourceText = localizeConditionRelationText(relation, sourceLocale, sourceLocale);
+    if (sourceText) return sourceText;
   }
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale, undefined,
     sourceLanguage === targetLanguage);
@@ -4108,6 +4841,10 @@ function localizeConditionRelationText(
       if (concept || action) body = localizedValue(concept?.i18n, targetLocale) ??
         localizedValue(action?.i18n, targetLocale) ??
         concept?.display ?? action?.display;
+      // A source-only comparison is display evidence. Localize its connector
+      // without installing another predicate or changing the supplied measure.
+      else if (!relation.condition && rawBody !== text && sourceLanguage !== targetLanguage &&
+          medicationConditionLexicalFeatures(sourceLocale).measurement.test(rawBody)) body = rawBody;
     }
   }
   const extra = separate ? realizeConditionTiming(separate, targetLocale) : undefined;
@@ -4128,6 +4865,8 @@ export interface InstructionGraphPrimaryCondition {
   position: "pre" | "post";
   start: number;
   imperative: boolean;
+  /** The same guard before its bare English finding was given a verb. */
+  nominal?: string;
   /** Present only when this condition retains untranslated source wording. */
   sourceLocale?: string;
 }
@@ -4304,6 +5043,17 @@ function inlineInstructionConditionGroups(
   return groups.length ? groups : undefined;
 }
 
+/** The authored connector and every named finding can still be worded in the
+ * requested language; that selects no Boolean operator for the graph. */
+function translatedInlineGroup(
+  group: InlineInstructionConditionGroup, sourceLocale: string, targetLocale: string
+): string | undefined {
+  if (!group.authoredBody) return undefined;
+  const findings: SelectedFindingWording[] = [];
+  for (const argument of group.arguments) findings.push(...selectedFindingWordings(argument, sourceLocale, targetLocale));
+  return translateFindingPredicate(group.authoredBody, sourceLocale, targetLocale, findings);
+}
+
 /** An authored connector without a selected Boolean tree keeps source wording. */
 export function instructionFrameRetainsAuthoredCondition(
   frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
@@ -4314,7 +5064,8 @@ export function instructionFrameRetainsAuthoredCondition(
   return Boolean(unresolved && (!targetLocale ||
       realizeAction(frame, targetLocale, sourceLanguage) === unresolved)) ||
     (inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText, sourceLocale)
-      ?.some(group => group.authoredBody !== undefined) ?? false);
+      ?.some(group => group.authoredBody !== undefined &&
+        !(targetLocale && translatedInlineGroup(group, sourceLanguage, targetLocale))) ?? false);
 }
 
 /** A negated action's inline condition uses the same condition realizer as edges.
@@ -4326,10 +5077,16 @@ function inlineInstructionConditions(
   const groups = inlineInstructionConditionGroups(frame, relations, actionIndex, sourceText, sourceLocale);
   if (!groups) return undefined;
   const conditions: InstructionGraphPrimaryCondition[] = [];
-  for (const { kind, arguments: group, authoredBody } of groups) {
+  for (const inlineGroup of groups) {
+    const { kind, arguments: group } = inlineGroup;
+    const translatedGroup = translatedInlineGroup(inlineGroup, sourceLocale, targetLocale);
+    const authoredBody = translatedGroup ? undefined : inlineGroup.authoredBody;
     let wordingLocale = sourceLocale;
     let body = authoredBody;
-    if (authoredBody) wordingLocale = targetLocale;
+    if (translatedGroup) {
+      body = translatedGroup;
+      wordingLocale = targetLocale;
+    } else if (authoredBody) wordingLocale = targetLocale;
     else {
       // Use a supplied translation or a coded finding even when the
       // argument has no free text. Never manufacture a label for an
@@ -4433,15 +5190,18 @@ function coveredConditionSupplement(
   if (codedRow !== undefined) {
     // A translated action can keep the source span while broadening its
     // trigger. Compare the actual guard, never a word anywhere in the action.
-    const guard = instructionGraphCondition(relation, target, sourceLocale, targetLocale)?.text;
+    const condition = instructionGraphCondition(relation, target, sourceLocale, targetLocale), guard = condition?.text;
     if (!guard) return null;
-    const row = codedRow.trim().toLowerCase(), expected = guard.trim().toLowerCase();
+    const row = codedRow.trim().toLowerCase();
     const first = row.slice(0, medicationGuardClauseBoundary(row)).trim();
     const separator = localeRealizationProfile(targetLocale).tokenSeparator;
-    if (first === expected ||
-        !separator && row.startsWith(expected) && /\s/u.test(row[expected.length] ?? "") ||
-        directGuardTail(row, expected, separator)?.text === expected)
-      return undefined;
+    for (const wording of [guard, condition.nominal]) {
+      const expected = wording?.trim().toLowerCase();
+      if (expected && (first === expected ||
+          !separator && row.startsWith(expected) && /\s/u.test(row[expected.length] ?? "") ||
+          directGuardTail(row, expected, separator)?.text === expected))
+        return undefined;
+    }
     if (!timing && selected && "operator" in selected) {
       // A translated row may join its operands without spaces. Check the
       // relation and the individual findings on the emitted clause.
@@ -4655,8 +5415,28 @@ function instructionGraphCondition(
     }
   }
   const preposed = !!relation.span && relation.span.end <= target.span.start;
-  const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale,
-    selectedInlineBody, selectedInlineBodyCoversTiming, preposed);
+  // A requested Thai label does not turn Latin-script wording into Thai. Coded
+  // findings can then be worded in Thai. A negated action keeps the whole
+  // authored sentence rather than joining an English order to a Thai guard.
+  const wordingSource = sourceLocale === "th" && targetLocale === "th" && relation.condition &&
+    target.polarity !== AdvicePolarity.Negate && allFindingsHaveWording(relation.condition, targetLocale) &&
+    inferMedicationLocale(relation.text ?? "", "en") === "en" ? "en" : sourceLocale;
+  let localized = localizeConditionRelationText(relation, wordingSource, targetLocale,
+    selectedInlineBody, selectedInlineBodyCoversTiming);
+  const persistence = relation.conditionTiming, adapter = getInstructionActionLocaleAdapter(targetLocale);
+  if (preposed && typeof localized === "string" && persistence?.relation === AdviceRelation.After && adapter.frontedPersistence)
+    localized = adapter.frontedPersistence(localized, localizeAdviceRelation(relation.kind, targetLocale) ?? "",
+      realizeConditionTiming(persistence, targetLocale) ?? "") ?? localized;
+  let nominal: string | undefined;
+  if (typeof localized === "string" && baseLanguageTag(targetLocale) === "en" && relation.condition &&
+      !("operator" in relation.condition) && !relation.condition.measurement && !relation.condition.aspect) {
+    const body = conditionRelationBody(localized, relation.kind);
+    const clause = body && occurringFinding(body);
+    if (clause && localized.endsWith(body)) {
+      nominal = localized;
+      localized = localized.slice(0, -body.length) + clause;
+    }
+  }
   const text = typeof localized === "string" ? localized : localized?.authored;
   if (!text) return undefined;
   const result: InstructionGraphPrimaryCondition = {
@@ -4664,6 +5444,7 @@ function instructionGraphCondition(
     start: relation.span?.start ?? target.span.end,
     imperative: !target.modality && target.polarity !== AdvicePolarity.Negate
   };
+  if (nominal) result.nominal = nominal;
   if (typeof localized !== "string") result.sourceLocale = sourceLocale;
   return result;
 }
@@ -5141,6 +5922,14 @@ function administrationConnectors(graph: CanonicalInstructionGraph, start: numbe
     !graph.sourceText.slice(connector.end, end).trim()) ?? [];
 }
 
+/** The closing words of an action that state the same condition as its edge. */
+function sourceConditionTail(text: string, relation: CanonicalInstructionRelation | undefined): string | undefined {
+  const condition = relation?.text?.trim();
+  if (!condition || text.length <= condition.length) return undefined;
+  const tail = text.slice(-condition.length);
+  return tail.toLowerCase() === condition.toLowerCase() && /\s$/u.test(text.slice(0, -condition.length)) ? tail : undefined;
+}
+
 function administrationCoordinationSeparator(
   graph: CanonicalInstructionGraph, start: number, end: number,
   locale: string, adapter: InstructionActionLocaleAdapter
@@ -5181,6 +5970,27 @@ interface ClauseInstructionContext {
 
 /** Internal clause preview uses the same selected node walk as the public graph
  * realizer. No receipt or source ownership is stored on the clinical values. */
+/** An uncoded "with X" row whose X the printed action names with the same words. */
+function statedByAction(instruction: CanonicalAdditionalInstructionExpr, action: AdviceFrame, locale: string): boolean {
+  const frame = instruction.frames?.length === 1 ? instruction.frames[0] : undefined;
+  if (!frame || instruction.coding?.code || frame.args.length !== 1 || frame.modality !== undefined ||
+      frame.polarity !== action.polarity || !relationHasSemanticClass(frame.relation, "accompaniment")) return false;
+  // "Use a spacer with a mask" says more than its "with spacer" frame.
+  const wording = (text: string | undefined) => text?.trim().replace(/[.!]+$/u, "").toLowerCase() ?? "";
+  const row = wording(instruction.text), stated = wording(frame.sourceText);
+  const lead = row.endsWith(stated) ? row.slice(0, row.length - stated.length).trim() : row;
+  if (lead && lead !== frame.predicate.lemma) return false;
+  // "Rinse with water" is its own step beside "gargle with water".
+  if (frame.predicate.lemma !== action.predicate.lemma && frame.predicate.semanticClass !== "administration") return false;
+  // A supplied translation can say more than its source. The generated one cannot.
+  const translated = localizedValue(instruction.i18n, locale);
+  if (translated && wording(translated) !== wording(realizeInstructionAction({ ...frame, sourceText: "" }, locale))) return false;
+  const [named] = frame.args;
+  return Boolean(named.conceptId) && action.args.some(argument => argument.conceptId === named.conceptId &&
+    argument.relation === frame.relation && argument.text === named.text &&
+    (!named.quantity || equalStructuredValues(argument.quantity, named.quantity)));
+}
+
 export function realizeClauseInstructions(
   clause: CanonicalSigClause,
   locale: string,
@@ -5210,6 +6020,10 @@ export function realizeClauseInstructions(
     return { whole: whole || undefined,
       patient: localizedValue(clause.patientInstructionI18n, locale) ?? clause.patientInstruction ?? fallbackPatient };
   }
+  // "Inhale 2 puffs with spacer" has already named the spacer.
+  const printed = options.omitRenderedAction;
+  const stated = printed && instructions.filter(instruction => statedByAction(instruction, printed, locale));
+  if (stated?.length) alreadyRendered = alreadyRendered.concat(stated);
   const source = clause.instructionGraph.sourceText.toLowerCase();
   const context: ClauseInstructionContext = {
     clause, source, amountOwner: options.amountOwner,
@@ -5718,11 +6532,23 @@ function realizeInstructionGraphInternal(
             argument.normalized !== undefined &&
             localizedWeekdayArgument(argument.normalized, graph.sourceLocale, day => day) === argument.normalized))) &&
       !withholdingFrameWordingCovered(graph, frame);
+    // "Before each dialysis session": a determiner alone names no activity, so its words cannot be recomposed.
+    const unnamedActivity = frame.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
+      EVENT_DISTRIBUTIVE_DETERMINERS.has(argument.text.trim().toLowerCase()));
     const sourceFaithful = !registeredAdviceWording && !editedPrimary && frame.modality === undefined && (
-      options?.preferSourceText || secondarySource || authoredWithholding ||
+      options?.preferSourceText || secondarySource || authoredWithholding || unnamedActivity ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
-      (targetLanguage === sourceLanguage || actionLocale === sourceLocale || authoredWithholding) && sourceCoversAction(frame, sourceLocale)
+      !(frame.polarity === AdvicePolarity.Negate && !frame.args.length &&
+        localeAdapter.dependentNegation?.test(frame.sourceText.trim())) &&
+      // A bare action with its own Thai verb has nothing to replay when the
+      // Latin-script source only shares the label's requested locale.
+      !(targetLanguage === "th" && !frame.args.length && frame.predicate.i18n?.th &&
+        !graph.relations?.some(relation => relation.toActionIndex === actionIndex) &&
+        inferMedicationLocale(frame.sourceText, "en") === "en") &&
+      (targetLanguage === sourceLanguage || actionLocale === sourceLocale || unnamedActivity ||
+        authoredWithholding && !withholdingFrameWordingCovered(graph, frame, true) &&
+          !frame.args.every(argument => argumentReadsInLocale(argument, locale, frame.relation))) && sourceCoversAction(frame, sourceLocale)
       ? trimSemanticText(frame.sourceText)
       : undefined;
     const bindings = rowByAction?.[actionIndex];
@@ -5813,7 +6639,11 @@ function realizeInstructionGraphInternal(
           sourceCoversAction(frame, sourceLocale)))) representedActions.add(actionIndex);
       const previousAction = nodes[nodes.length - 1];
       if (previousAction?.understood && previousAction.actionIndex !== undefined &&
-          !previousAction.warning && !isInstructionGraphDisplayWarning(frame) && frame.force !== AdviceForce.Caution &&
+          (frame.polaritySource === "shared" ||
+            previousAction.warning && coordinationConnectorKind(normalizedInstructionSurface(
+              graph.sourceText.slice(previousAction.end, frame.span.start))) ===
+              (frame.polarity === AdvicePolarity.Negate ? "disjunction" : "conjunction") ||
+            !previousAction.warning && !isInstructionGraphDisplayWarning(frame) && !statesCaution(frame)) &&
           !graph.relations?.some(relation => relation.fromActionIndex === previousAction.actionIndex &&
             relation.toActionIndex === actionIndex)) {
         const left = graph.actions[previousAction.actionIndex];
@@ -5841,7 +6671,7 @@ function realizeInstructionGraphInternal(
         completeAction: !direct || binding?.completeRow ||
           frame.polarity === AdvicePolarity.Negate && spanlessMemberRepresented,
         rowIndex: direct ? binding?.rowIndex : undefined,
-        warning: isInstructionGraphDisplayWarning(frame) || frame.force === AdviceForce.Caution
+        warning: isInstructionGraphDisplayWarning(frame) || statesCaution(frame)
       });
     }
   }
@@ -5914,6 +6744,12 @@ function realizeInstructionGraphInternal(
     }
     if (!relation.span) {
       if (targetNode) {
+        // An action worded from its source can already end with this condition.
+        // The typed condition says it with its limits, so the source tail gives way.
+        // A bare "(SBP < 90 mmHg)" only adds to that tail.
+        const guard = conditionRelationBody(condition.text, relation.kind);
+        const own = targetNode.sourceReplayed && guard && guard !== trimSemanticText(condition.text) ? sourceConditionTail(targetNode.text, relation) : undefined;
+        if (own) targetNode.text = targetNode.text.slice(0, -own.length).trim();
         targetNode.text += localeAdapter.postposedCondition(condition.text, targetNode.text);
         coveredConditions?.add(relation);
       }
@@ -5962,9 +6798,11 @@ function realizeInstructionGraphInternal(
       if (!inRequestedPosition(opaque.start, opaque.end)) continue;
       for (const fragment of opaqueFragments(graph, opaque, directRanges ?? [])) {
         const translation = opaqueWordingTranslation(opaque, fragment, locale, graph);
-        const text = translation ?? fragment.text.trim();
+        const connector = translation === undefined
+          ? localizedValue(ACTION_DISCOURSE_CONNECTOR_I18N[normalizedInstructionSurface(fragment.text)], locale) : undefined;
+        const text = translation ?? connector ?? fragment.text.trim();
         if (!text) continue;
-        if (translation === undefined) options?.sourceOpaque?.push(fragment);
+        if (translation === undefined && connector === undefined) options?.sourceOpaque?.push(fragment);
         coveredRanges?.push(fragment);
         nodes.push({ start: fragment.start, end: fragment.end, text, understood: false });
       }
@@ -6099,6 +6937,46 @@ function composeInstructionNodes(
     let node = nodes[nodeIndex];
     const ownerIndex = node.actionIndex ?? node.conditionTargetActionIndex;
     const owner = ownerIndex === undefined ? undefined : graph.actions[ownerIndex];
+    // Shared negation and a single shared duration each surface once. Independent
+    // durations, even of the same length, keep their respective action owners.
+    const duration = owner?.args.length === 1 && owner.args[0].role === AdviceArgumentRole.Duration
+      ? owner.args[0] : undefined;
+    if (node.actionIndex !== undefined && owner?.polarity === AdvicePolarity.Negate &&
+        (!owner.args.length || duration?.quantity && duration.span) && !owner.polaritySource &&
+        !node.conditionRelation && !node.emittedGuard) {
+      const shared = localeAdapter.sharedProhibition;
+      const head = shared?.head.exec(node.text)?.[0];
+      if (shared && head) {
+        const suffix = duration?.quantity ? realizeDurationArgument({
+          frame: owner, locale, duration: translatedQuantity(duration.quantity, locale)
+        }) : undefined;
+        const verb = (text: string) => text.slice(head.length, suffix ? -suffix.length : undefined).trim();
+        const verbs = [verb(node.text)];
+        let last = node, end = nodeIndex;
+        while (end + 1 < nodes.length) {
+          const next = nodes[end + 1];
+          if (next.actionIndex !== last.actionIndex! + 1) break;
+          const action = graph.actions[next.actionIndex];
+          if (action.polarity !== AdvicePolarity.Negate || action.polaritySource !== "shared" ||
+              action.modality !== owner.modality || next.conditionRelation || next.emittedGuard ||
+              (duration ? !suffix || !node.text.endsWith(suffix) || !next.text.endsWith(suffix) ||
+                !equalStructuredValues(duration, action.args.find(arg => arg.role === AdviceArgumentRole.Duration)) ||
+                action.args.some(arg => arg.role !== AdviceArgumentRole.Duration && arg.role !== AdviceArgumentRole.Substance)
+                : action.args.length > 0) ||
+              !next.text.toLowerCase().startsWith(head.toLowerCase()) ||
+              !/^\s*,?\s*$/u.test(graph.sourceText.slice(last.end, next.start)) &&
+              coordinationConnectorKind(normalizedInstructionSurface(graph.sourceText.slice(last.end, next.start).replace(/^\s*,/u, ""))) !== "disjunction") break;
+          verbs.push(verb(next.text));
+          last = nodes[++end];
+        }
+        // Do not turn the first part of a qualified list into a separate choice.
+        if (verbs.length > 1 && graph.actions[last.actionIndex! + 1]?.polaritySource !== "shared") {
+          nodeIndex = end;
+          node = { ...node, end: last.end,
+            text: joinLocalizedTokens(locale, [head + shared.list(verbs), suffix]) };
+        }
+      }
+    }
     if (node.conditionTargetActionIndex !== undefined && owner && node.end <= owner.span.start &&
         nodes[nodeIndex + 1]?.conditionTargetActionIndex === ownerIndex &&
         nodes[nodeIndex + 1].end <= owner.span.start) {
@@ -6142,9 +7020,9 @@ function composeInstructionNodes(
         ? selectedCoordinationBetween(graph, left.span.end, right.span.start) ??
           coordinationConnectorKind(graph.sourceText.slice(left.span.end, right.span.start)) : undefined;
       const coordinated = connector === "disjunction" ||
-        // Positive cautions can share a lead. Separate prohibitions
-        // retain their own condition on each negative action.
-        connector === "conjunction" && left.force === AdviceForce.Caution && right.force === AdviceForce.Caution &&
+        // Positive actions joined by "and" share one lead. Separate
+        // prohibitions retain their own condition on each negative action.
+        connector === "conjunction" &&
           left.polarity !== AdvicePolarity.Negate && right.polarity !== AdvicePolarity.Negate;
       if ((!edge || edge.kind === AdviceRelation.Then) &&
           sameInstructionConditionScope(previous.emittedGuard, node.conditionRelation, coordinated)) {
@@ -6156,6 +7034,9 @@ function composeInstructionNodes(
     }
     const presentSentence = node.actionIndex !== undefined && node.rowIndex === undefined
       ? preview?.presentGraphAction : undefined;
+    // An English "but" joins nothing at the start of its own sentence.
+    if (!previous && !node.understood && nodeIndex + 1 < nodes.length && baseLanguageTag(locale) === "en" &&
+        normalizedInstructionSurface(graph.sourceText.slice(node.start, node.end)) === "but") continue;
     if (!previous) output = firstInstructionNodeText(node, preview);
     else {
       const conditional = !previous.understood && node.understood && node.actionIndex !== undefined &&
@@ -6164,7 +7045,7 @@ function composeInstructionNodes(
         (previous.understood ? node.conditionTargetActionIndex === previous.actionIndex
           : previous.postposedCondition && node.conditionTargetActionIndex === previous.conditionTargetActionIndex);
       const discourseConnector = !previous.understood && node.understood &&
-        ACTION_DISCOURSE_CONNECTORS.has(normalizedInstructionSurface(previous.text)) &&
+        ACTION_DISCOURSE_CONNECTORS.has(normalizedInstructionSurface(graph.sourceText.slice(previous.start, previous.end))) &&
         !graph.sourceText.slice(previous.end, node.start).trim();
       if (conditional) {
         node.emittedGuard = previous.conditionRelation;
@@ -6176,7 +7057,7 @@ function composeInstructionNodes(
       } else if (postposedConditional) {
         output += localeAdapter.postposedCondition(node.text, previous.text);
         node.postposedCondition = true;
-      } else if (discourseConnector) output += " " + localeAdapter.continuationText(node.text, true);
+      } else if (discourseConnector) output += (baseLanguageTag(locale) === "th" ? "" : " ") + localeAdapter.continuationText(node.text, true);
       else {
         // A preposed condition is emitted with its target action; an explicit
         // sequence edge still joins the preceding action to that target.
@@ -6194,7 +7075,7 @@ function composeInstructionNodes(
             coordinationConnectorKind(normalizedInstructionSurface(explicitRelation.text)) === "conjunction" &&
             !lexInput(explicitRelation.text).some(part => ACTION_SEQUENCE_MARKERS.has(key(part))));
         let actionConnector: string | undefined;
-        let completeSharedNegativeRow = false;
+        let completeSharedNegativeRow = false, repeatedLead = "";
         if (!explicitRelation && previous.understood && node.understood &&
             previous.actionIndex !== undefined && ownerIndex !== undefined) {
           const left = graph.actions[previous.actionIndex], right = graph.actions[ownerIndex];
@@ -6216,9 +7097,18 @@ function composeInstructionNodes(
               left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate &&
               right.polaritySource === "shared" && previous.completeAction === true && node.completeAction === true &&
               node.rowIndex !== undefined;
+            // "Do not chew or crush" states its one prohibition once.
+            if (kind === "disjunction" && !completeSharedNegativeRow &&
+                left.polarity === AdvicePolarity.Negate && right.polarity === AdvicePolarity.Negate)
+              for (const words of PROHIBITION_LEADS) {
+                const lead = words.lead.exec(node.text)?.[0];
+                if (lead && previous.text.toLowerCase().startsWith(lead.toLowerCase())) repeatedLead = lead;
+              }
           }
         }
-        if (actionConnector) {
+        if (repeatedLead && actionConnector) {
+          output = joinLocalizedTokens(locale, [output, actionConnector, node.text.slice(repeatedLead.length)]);
+        } else if (actionConnector) {
           // Keep ordinary choices and shared counted antecedents on their
           // explicit connective. Complete prohibitions use a clause boundary;
           // the existing continuation provider still owns its whole return.
@@ -6229,11 +7119,14 @@ function composeInstructionNodes(
           const moreSiblings = sameInstructionConditionScope(node.emittedGuard, nodes[nodeIndex + 1]?.conditionRelation);
           output += localeAdapter.coordinatedAdviceSeparator?.(moreSiblings) ?? "; ";
           output += localeAdapter.continuationText(node.text, true);
-        } else if (previous.understood && node.understood && node.warning &&
+        } else if (previous.understood && node.understood &&
+            (node.warning || previous.warning && owner?.polarity !== AdvicePolarity.Negate && ownerIndex !== undefined &&
+              coordinationConnectorKind(normalizedInstructionSurface(graph.sourceText.slice(previous.end, node.start))) === "conjunction") &&
             (!explicitRelation || previous.warning && coordinated)) {
           const text = presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "") : node.text;
-          output += `. ${text}`;
+          // A warning read from the source can start in lower case.
+          output += `. ${text.charAt(0).toUpperCase()}${text.slice(1)}`;
         }
         else {
           const sequence = relationHasSemanticClass(explicitRelation?.kind, "sequence") && !coordinated;
@@ -6244,10 +7137,12 @@ function composeInstructionNodes(
           output += sequence ? localeAdapter.sequenceSeparator(node.sharedGuardContinuation) : sentence ? ". " : "; ";
           const text = sentence && presentSentence
             ? (presentSentence(node.text) ?? node.text).trim().replace(/[.!?]+$/u, "")
-            : sentence && node.actionIndex === undefined && node.conditionTargetActionIndex === undefined &&
+            : sentence && node.actionIndex === undefined &&
                 node.rowIndex === undefined
               ? getDefaultAdviceLocaleAdapter(locale).finalize(node.text) : node.text;
-          output += localeAdapter.continuationText(text, sentence ? false : node.understood);
+          const continuation = localeAdapter.continuationText(text, sentence ? false : node.understood);
+          output = sequence
+            ? joinLocalizedTokens(locale, [output, continuation]) : output + continuation;
         }
       }
     }
@@ -6279,7 +7174,7 @@ function composeInstructionNodes(
         preview.result.postFlowsFromAdministration = Boolean(firstPost?.completeAction && firstPostAction &&
           firstPostAction.polarity !== AdvicePolarity.Negate && !/[.!?;]/u.test(graph.sourceText.slice(primary.end, firstPost.start)) &&
           (!(firstPostAction.predicate.semanticClass === "prepare" || firstPostAction.modality ||
-            isInstructionGraphDisplayWarning(firstPostAction) || firstPostAction.force === AdviceForce.Caution) ||
+            isInstructionGraphDisplayWarning(firstPostAction) || statesCaution(firstPostAction)) ||
             administrationConnectors(graph, primary.end, firstPost.start).some(connector =>
               relationHasSemanticClass(relationFromSourceText(connector.text), "sequence")) ||
             relationHasSemanticClass(relationFromSourceText(graph.sourceText.slice(primary.end, firstPost.start)), "sequence")));

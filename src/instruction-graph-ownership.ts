@@ -13,6 +13,7 @@ import {
 } from "./advice";
 import { EVENT_TIMING_TOKENS } from "./maps";
 import { resolveEventTimingExpression } from "./event-timing-expression";
+import { baseLanguageTag } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import {
   getInstructionActionLocaleAdapter,
@@ -49,6 +50,7 @@ import {
 } from "./types";
 import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite, suppliedClockWindows } from "./instruction-action-parser";
 import { resolveBodySitePhrase } from "./body-site-grammar";
+import { getBodySiteAdministrationTargetCount } from "./body-site-target";
 import { instructionConceptDefinitionForWording, localizedInstructionConceptText } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(
@@ -168,6 +170,12 @@ export function defaultActionArguments(frame: AdviceFrame) {
         (additionalObjects ??= []).push(arg);
       else relationTargetArg ??= arg;
     }
+  }
+  // A governed nominal after a measured object belongs to its preposition.
+  if (amountArg && !relationTargetArg && objectArg?.role === AdviceArgumentRole.Object &&
+      relationHasSemanticClass(objectArg.relation, "locative")) {
+    relationTargetArg = objectArg;
+    objectArg = undefined;
   }
   return { objectArg, additionalObjects, relationTargetArg, amountArg, additionalAccompaniments, frameRelationOwner };
 }
@@ -559,11 +567,12 @@ function scheduleCoversTimeLead(arg: AdviceArgument, schedule: CanonicalSigClaus
 
 const KNOWN_EVENT_TIMINGS = new Set<string>(objectValues(EventTiming));
 
-/** Counted or qualified sites use the canonical site's complete dose scope. */
+/** Counted or qualified sites use the canonical site's complete dose scope.
+ * A registered pair states its count even when a native course omits it. */
 export function canonicalSiteOwnsPrimaryPhrase(clause: CanonicalSigClause): boolean {
   const site = clause.site;
-  return Boolean(site?.spatialRelation || site?.restrictions?.length ||
-    site?.administrationTargetCount !== undefined && site.administrationTargetCount > 1);
+  return Boolean(site && (site.spatialRelation || site.restrictions?.length ||
+    (site.administrationTargetCount ?? getBodySiteAdministrationTargetCount(site) ?? 1) > 1));
 }
 
 /** The canonical course owns only the complete matching duration quantity. */
@@ -588,6 +597,54 @@ function sameRegisteredActivity(arg: AdviceArgument, activity: { text: string; c
   for (const locale in definition.coding?.i18n)
     if (localizedInstructionConceptText(arg, locale) !== localizedInstructionConceptText(activity, locale)) return false;
   return true;
+}
+
+type TimedActivity = NonNullable<NonNullable<CanonicalSigClause["schedule"]>["activityTiming"]>[number];
+
+/** One coded activity under one relation is one event, whatever names were
+ * supplied for it. An opaque or differently coded activity stays separate. */
+function activityNamesTimedEvent(arg: AdviceArgument, frame: AdviceFrame, timing: TimedActivity, sourceLocale?: string): boolean {
+  const coding = timing.activity.coding;
+  // Without a code only the very same words name the same event.
+  if (!arg.coding?.code && !coding?.code && arg.text.trim().toLowerCase() !== timing.activity.text.trim().toLowerCase()) return false;
+  return arg.role === AdviceArgumentRole.Activity && !arg.quantity &&
+    timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
+    timing.relation === (arg.relation ?? frame.relation) &&
+    coding?.code === arg.coding?.code && coding?.system === arg.coding?.system && coding?.version === arg.coding?.version &&
+    (timing.activity.text.trim() === arg.text.trim() ||
+      sourceLocale !== undefined &&
+        localizedInstructionConceptText(timing.activity, sourceLocale)?.trim() === arg.text.trim() ||
+      sameRegisteredActivity(arg, timing.activity));
+}
+
+/** The fuller of two names for one event, or nothing when the supplied name is
+ * already complete or simply different. Thai may nominalize only one of them. */
+function completedName(supplied: string, own: string): string | undefined {
+  const head = supplied.replace(/^การ/u, ""), at = own.indexOf(head);
+  return at < 0 || head.length === own.length ? undefined
+    : at ? own : supplied + own.slice(head.length);
+}
+
+/** Schedule activities with the name to show. The instruction's own words name
+ * its event in its language, and complete a supplied name that omits part of it. */
+export function activityTimingForDisplay(clause: CanonicalSigClause, locale: string): TimedActivity[] {
+  const graph = clause.instructionGraph, schedule = clause.schedule ?? clause.provisionalSchedule;
+  const timings = schedule?.activityTiming ?? [];
+  if (!graph?.actions.length) return timings;
+  return timings.map(timing => {
+    for (const frame of graph.actions) for (const arg of frame.args) {
+      if (!activityNamesTimedEvent(arg, frame, timing, graph.sourceLocale)) continue;
+      const supplied = localizedInstructionConceptText(timing.activity, locale);
+      const own = localizedInstructionConceptText(arg, locale);
+      // "The morning dialysis session" already says more than the instruction's "dialysis".
+      if (!own || own === supplied || supplied && completedName(own, supplied)) return timing;
+      const written = graph.sourceLocale !== undefined && baseLanguageTag(locale) === baseLanguageTag(graph.sourceLocale);
+      const name = written || !supplied ? own : completedName(supplied, own);
+      if (name === undefined) return timing;
+      return { ...timing, activity: { ...timing.activity, i18n: { ...timing.activity.i18n, [locale]: name } } };
+    }
+    return timing;
+  });
 }
 
 /** Apply the selected primary's live schedule/site in one display-only pass.
@@ -618,22 +675,12 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   for (const arg of frame.args) {
     // Preserve the first explicitly governed daughter selected by defaultActionArguments.
     if (!frameRelationOwner && arg.relation && arg.relation === frame.relation) frameRelationOwner = arg;
-    // The current schedule can own the identical registered activity phrase.
-    // Require complete text, relation, coding and selected locale wording;
-    // an independent or opaque activity keeps its original graph realization.
-    if (arg.role === AdviceArgumentRole.Activity && arg.coding?.code && !arg.quantity &&
+    // The current schedule can own the same registered activity event; an
+    // independent or opaque activity keeps its original graph realization.
+    if (arg.role === AdviceArgumentRole.Activity &&
         !activityDurations.some(duration => durationIsActivityOffset(duration, arg.relation ?? frame.relation)) &&
         schedule?.activityTiming?.some(timing =>
-          timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
-          timing.relation === (arg.relation ?? frame.relation) &&
-          (timing.activity.text.trim() === arg.text.trim() ||
-            clause.instructionGraph?.sourceLocale !== undefined &&
-              localizedInstructionConceptText(timing.activity, clause.instructionGraph.sourceLocale)?.trim() === arg.text.trim() ||
-            sameRegisteredActivity(arg, timing.activity)) &&
-          timing.activity.coding?.code === arg.coding?.code &&
-          timing.activity.coding?.system === arg.coding?.system && timing.activity.coding?.version === arg.coding?.version &&
-          Object.keys({ ...arg.coding?.i18n, ...arg.i18n }).every(locale =>
-            localizedInstructionConceptText(arg, locale) === localizedInstructionConceptText(timing.activity, locale)))) {
+          activityNamesTimedEvent(arg, frame, timing, clause.instructionGraph?.sourceLocale))) {
       changed = true;
       if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;
       if (arg === frameRelationOwner) removedFrameRelationOwner = true;

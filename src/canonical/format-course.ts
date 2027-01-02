@@ -1,3 +1,4 @@
+import { RouteCode } from "../types";
 /** Native clinical course realization. This module reads canonical facts
  * and the existing grammar renderer, never FHIR rows or persistence markers.
  * Display stays separate from executable interpretation: unknown expressions
@@ -18,16 +19,18 @@ import type {
 } from "./course";
 import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 import { findAdditionalInstructionDefinitionByCoding } from "../advice";
-import { codingSystemWithSnomedDefault } from "../snomed";
+import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
 import { clauseForAdministration, compactDoseRange, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
-import { AdviceForce, EventTiming } from "../types";
+import { AdviceForce, EventTiming, type SNOMEDCTRouteCodes } from "../types";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
-import { instructionGraphAdviceAssociation } from "../instruction-graph";
+import { AdviceArgumentRole } from "../types";
+import { canonicalWithholdingOccurrence, instructionGraphAdviceAssociation, realizeInstructionAction, realizeInstructionGraph } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
-import { getDoseQuantityUnit, genericTreatmentStartLabel, wordingIncludesLabel } from "../maps";
+import { ADMINISTRATION_WINDOW_INSTRUCTIONS } from "../hpsg/lexical-classes";
+import { WORD_FREQUENCIES, getDoseQuantityUnit, genericTreatmentStartLabel, wordingIncludesLabel, ROUTE_BY_SNOMED, stockRouteLabel } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
 import { getMedicationLexerLocalePack } from "../lexer/locale";
@@ -253,6 +256,49 @@ function qualifiedRelativeTimePoint(quantity: CanonicalMeasure, words: CourseLan
 }
 /** Clinical validity is determined here. The language realizes either a
  * known repetition or an uninterpreted source-qualified interval. */
+/** Explicit stage bounds can merely repeat what "for 7 days, then ..." already
+ * says: the first stage opens at treatment start, each stated end is the sum
+ * of its members' own lengths, and each later stage opens at that end. */
+function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
+  let elapsed: number | undefined = 0;
+  // Opening on day one adds no delay. A later calendar boundary still needs
+  // its heading because midnight and elapsed treatment days can differ.
+  const origin = "treatment-start";
+  const plain = (boundary: CanonicalBoundary): boolean => !boundary.displacementRange &&
+    !boundary.description && !boundary.contextCode &&
+    !boundary.contextReference && !boundary.contextDefinition && !boundary.contextPath;
+  return course.stages.every((stage, index) => {
+    if (!stage.administrations.length || stage.count !== undefined || stage.countUnresolved) return false;
+    const { start, end } = stage;
+    if (start) {
+      if (!plain(start)) return false;
+      if (start.anchor === "previous-phase-end") {
+        if (index === 0 || start.displacement !== undefined) return false;
+      } else {
+        const firstDay = index === 0 && start.anchor === "treatment-day-start";
+        if ((!firstDay && start.anchor !== origin) || elapsed === undefined ||
+            exactCourseDays(start.displacement) !== elapsed) return false;
+      }
+    }
+    let length: number | undefined;
+    for (const [position, member] of stage.administrations.entries()) {
+      if (member.phaseStart || member.phaseEnd || member.phasePredecessors?.length || member.choice ||
+          member.phaseOrigin?.value || member.delayMinutes !== undefined) return false;
+      const repeat = (member.schedule ?? member.provisionalSchedule)?.recurrence;
+      // A dated visit does not open with its stage, so its length cannot restate the stage.
+      if (repeat?.calendarWindow || member.schedule?.explicitEvents?.length) return false;
+      // A dose count can end before the stage does.
+      if (repeat?.count !== undefined || repeat?.countMax !== undefined || repeat?.sharedCount) return false;
+      const own = repeat?.courseLengthRange ? undefined : exactCourseDays(repeat?.courseLength);
+      if (position === 0) length = own;
+      else if (own !== length) return false;
+    }
+    elapsed = elapsed === undefined || length === undefined ? undefined : elapsed + length;
+    if (elapsed === undefined && (end || index + 1 < course.stages.length)) return false;
+    return !end || plain(end) && end.anchor === origin && exactCourseDays(end.displacement) === elapsed;
+  });
+}
+
 function hasMemberPhaseBoundary(
   member: CanonicalAdministration,
   includeOrigin = Boolean(member.phaseOrigin?.value)
@@ -1202,6 +1248,10 @@ export function soleAdviceWording(a: CanonicalAdministration, localization?: Sig
   if (a.additionalInstructions?.length !== 1 || a.patientInstruction || a.provenance?.data._text ||
       a.limits?.length || a.safety || a.choice) return undefined;
   const row = a.additionalInstructions[0];
+  const translations = a.syntax?.additionalInstructions?.[0]?.i18n;
+  if (row.text && translations && a.text && !hasClauseFormatOverride(localization, "short") &&
+      !hasClauseFormatOverride(localization, "long") && Object.keys(translations).some(locale =>
+        translations[locale] === a.text || translations[locale] + "." === a.text)) return a.text;
   if (!row.text || row.coding?.length !== 1 || (a.text !== row.text && a.text !== row.text + ".")) return undefined;
   if (hasClauseFormatOverride(localization, "short") || hasClauseFormatOverride(localization, "long")) return undefined;
   const coding = row.coding[0], system = codingSystemWithSnomedDefault(coding);
@@ -1215,13 +1265,18 @@ function memberDirectionTranslation(member: CanonicalAdministration, locale?: st
   return source && getPrimitiveTranslation(source, locale);
 }
 
+function graphSaysExactly(graph: CanonicalSigClause["instructionGraph"], text: string): boolean {
+  const bare = (value: string) => value.trim().replace(/[.!?。]+$/u, "");
+  return !!graph?.actions.length && bare(realizeInstructionGraph(graph, "en") ?? "") === bare(text);
+}
+
 /** Unverified narrative remains visible unless it already belongs to the
  * complete selected graph or an agreed source projection. */
 function retainsUnverifiedMemberText(
   source: CanonicalAdministration, graph: CanonicalSigClause["instructionGraph"], text: string | undefined
 ): boolean {
   return source.provenance?.sourceTextVerified === false && source.provenance.sourceTextAgreed !== true &&
-    !(graph?.coverage?.complete && graph.sourceText === text);
+    !(graph?.coverage?.complete && graph.sourceText === text) && !textRestatesRate(source, text);
 }
 
 /** The audit uses the same source-agreement evidence as the preview. */
@@ -1260,6 +1315,28 @@ function administrationRetainsOpaqueAdvice(
   return graph.opaqueSpans.every(span => span.start >= primaryEnd &&
     administration.additionalInstructions?.some(instruction => instruction.text === span.text));
 }
+/** A bare "5 mg/kg/week IV" says only what its typed rate and route already say.
+ * This reads the current facts, so an edited rate still keeps its original words.
+ * A leading method is covered only when it agrees with the selected administration. */
+function textRestatesRate(administration: CanonicalAdministration, text: string | undefined): boolean {
+  const amount = administration.amounts?.length === 1 ? administration.amounts[0] : undefined, rate = amount?.rate;
+  if (!text || !rate?.unit || rate.value === undefined || getQuantityComparator(rate) || amount!.quantity || amount!.range ||
+      amount!.expression) return false;
+  const method = administration.method?.text?.trim();
+  const body = method && text.slice(0, method.length).toLowerCase() === method.toLowerCase() &&
+    /^\s/u.test(text.slice(method.length)) ? text.slice(method.length).trim() : text.trim();
+  const stated = /^(\d+(?:\.\d+)?)\s*([^\s\d/]+(?:\s*(?:\/|\bper\b)\s*[a-z]+)+)(?:\s+(\S.*?))?\.?$/iu.exec(body);
+  if (!stated || Number(stated[1]) !== rate.value) return false;
+  const unit = (value: string) => value.toLowerCase().replace(/[\u00b5\u03bc]/gu, "u").split(/\s*(?:\/|\bper\b)\s*/u)
+    .map(term => getQuantityDurationUnit({ unit: term }) ?? (normalizeUnit(term) ?? term).toLowerCase())
+    .map(term => term === "ug" ? "mcg" : /^(?:\[iu\]|iu|u|units?)$/u.test(term) ? "unit" : term).join("/");
+  if (unit(stated[2]) !== unit(rate.unit)) return false;
+  return !stated[3] || Boolean(administration.route?.coding?.some(coding => {
+    const route = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
+      ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
+    return route !== undefined && stockRouteLabel(route, stated[3]);
+  }));
+}
 /** Current amount owners and a graph with retained source content can own their
  * wording; a head or ancillary advice cannot supply a missing dose. */
 export function administrationOwnsSourceDirections(
@@ -1279,8 +1356,9 @@ export function administrationOwnsSourceDirections(
     recurrence?.occurrenceDurationRange?.low?.value !== undefined ||
     recurrence?.occurrenceDurationRange?.high?.value !== undefined;
   if (administrationHasAmountFacts(administration, rateHasDuration)) return true;
+  if (textRestatesRate(administration, sourceText)) return true;
   // A just-compiled doseless member can own its source without a graph.
-  // An undurationed rate still requires its authored infusion directions.
+  // A rate with additional qualifiers still requires its authored directions.
   if (sourceText !== undefined && sourceText === administration.text &&
       administration.provenance?.sourceTextAgreed === true &&
       (!graph || graph.coverage?.complete === true || administrationRetainsOpaqueAdvice(administration, graph)) &&
@@ -1417,6 +1495,36 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   return text ? words.amountRoleLabel(kind, undefined, text) : ordinary;
 }
 
+/** A carrier can contain a trailing warning that belongs to an earlier
+ * dose. Share its display only when the one action is completely accounted
+ * for. Keep standalone rows, independent advice and edited qualifiers intact. */
+function warningAlreadyShown(clause: CanonicalSigClause, members: readonly CanonicalAdministration[],
+  carrier: CanonicalAdministration, source: string): boolean {
+  const graph = clause.instructionGraph;
+  if (graph?.actions.length !== 1 || !graph.coverage?.complete || graph.opaqueSpans?.length ||
+      graph.primaryOwnership?.administrationActionIndex !== undefined || graph.primaryOwnership?.dose) return false;
+  const action = graph.actions[0];
+  if (graph.relations?.some(edge => edge.targetBindingComplete)) {
+    if (clause.additionalInstructions?.length || clause.patientInstructionI18n ||
+        clause.patientInstruction && !graph.sourceText?.includes(clause.patientInstruction)) return false;
+    return members.some(member => member !== carrier && member.predicate &&
+      canonicalWithholdingOccurrence(graph, 0, { ...clause, clinicalAdjuncts: { condition: member.predicate } }));
+  }
+  if (graph.relations?.length || action.force !== AdviceForce.Warning || !action.sourceText || clause.patientInstruction ||
+      clause.additionalInstructions?.some(row => row.text !== action.sourceText || row.i18n || row.coding)) return false;
+  const start = source.indexOf(action.sourceText);
+  if (start < 0 || source.lastIndexOf(action.sourceText) !== start || !graph.sourceText ||
+      !source.endsWith(graph.sourceText) || start !== source.length - graph.sourceText.length + action.span.start) return false;
+  for (const previous of members) {
+    if (previous === carrier) break;
+    const prior = previous.syntax?.instructionGraph;
+    if (prior?.sourceText !== source || prior.relations?.length) continue;
+    if (prior.actions.some(frame => frame.span.start === start && equalStructuredValues(frame,
+        { ...action, span: frame.span, sequenceIndex: frame.sequenceIndex }))) return true;
+  }
+  return false;
+}
+
 /** Compare a selected warning occurrence in the full course's source coordinates.
  * The detached view uses the same span rebasing as inherited regimen instructions.
  * Only exact typed/wording equality can share display; clinical ownership stays intact. */
@@ -1506,9 +1614,22 @@ export function hasTimingDisplayEvidence(
 
 /** Wording beside a timing code is independent of the executable cadence.
  * Retain an otherwise untranslated qualification even on a stock scalar. */
+function retainedTimingDisplay(text: string, locale: string, repeat?: CanonicalRecurrence) {
+  // The repeat already supplies cadence. Translate only a complete known
+  // frequency + waking window, keeping any other qualification verbatim.
+  if (/^th(?:-|$)/iu.test(locale)) for (const window of ADMINISTRATION_WINDOW_INSTRUCTIONS) {
+    if (!window.eventWindow || !window.i18n?.th || !text.toLowerCase().endsWith(" " + window.text)) continue;
+    const cadence = WORD_FREQUENCIES[text.slice(0, -window.text.length - 1).toLowerCase()];
+    if (cadence && repeat?.frequency === cadence.frequency && repeat.period === 1 &&
+        repeat.periodUnit === cadence.periodUnit) return { text: window.i18n.th };
+  }
+  return { text, retained: true };
+}
+
 export function independentTimingDisplay(
   coding: FhirCoding | undefined, locale: string,
-  concept: { text?: string; _text?: FhirR6PrimitiveElement; coding?: readonly FhirCoding[] }
+  concept: { text?: string; _text?: FhirR6PrimitiveElement; coding?: readonly FhirCoding[] },
+  repeat?: CanonicalRecurrence
 ): { text: string; retained?: boolean; scalarDisplay?: FhirCoding; scalarText?: boolean } | undefined {
   // Whole-concept translations do not require a Coding. A repeat still
   // supplies cadence, the literal wording can restrict it independently.
@@ -1520,7 +1641,7 @@ export function independentTimingDisplay(
       if (selected) return { text: selected };
       if (coding?.display?.trim() || concept.coding?.some(item => item.display?.trim())) return undefined;
       const retained = !shorthand && firstTranslationContent(concept._text);
-      return retained ? { text: retained, retained: true } : undefined;
+      return retained ? retainedTimingDisplay(retained, locale, repeat) : undefined;
     }
   }
   if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text || (concept.coding?.length ?? 0) > 1))
@@ -1560,7 +1681,50 @@ export function independentTimingDisplay(
     source ??= firstTranslationContent(other._display, independent);
   }
   if (scalar?.display) return { text: scalar.display.trim(), scalarDisplay: scalar };
-  return source ? { text: source, retained: true } : undefined;
+  // Independent Coding displays can be clinic-specific, even next to a
+  // stock code. Only the whole-concept wording can qualify this repeat.
+  return source ? concept._text && firstTranslationContent(concept._text, independent) === source
+    ? retainedTimingDisplay(source, locale, repeat) : { text: source, retained: true } : undefined;
+}
+
+interface DelayedMember { delayMinutes?: number; choice?: CanonicalAdministration["choice"]; predicate?: unknown; asNeeded?: unknown; calendarPredicate?: unknown;
+  excludedWeekdays?: unknown; excludedDates?: unknown; phaseOrigin?: unknown; phaseStart?: unknown; phaseEnd?: unknown; phasePredecessors?: unknown; asNeededFor?: unknown; cycleDays?: unknown; syntax?: { prn?: unknown }; provenance?: { data: Record<string, unknown> }; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
+
+const SKIPPED_BY = ["predicate", "asNeeded", "cycleDays", "calendarPredicate", "excludedWeekdays", "excludedDates"] as const;
+
+/** Why an as-needed member is given, wherever its source keeps the reason. */
+const neededFor = (member: DelayedMember) => member.asNeededFor ?? member.syntax?.prn ?? member.provenance?.data.asNeededFor;
+
+/** Whether every selection that gives this member also gives the other one. */
+function givenTogether(other: CanonicalAdministration["choice"], member: CanonicalAdministration["choice"]): boolean {
+  for (; other; other = other.nested, member = member.nested)
+    if (!member || other.groupId !== member.groupId || other.branchId !== member.branchId) return false;
+  return true;
+}
+
+/** "Right eye at 08:00, wait 5 minutes, then left eye" gives both members one
+ * standing time. The wait separates them; it does not move the clock each day. */
+export function memberDelayOptions<T extends FormatOptions | undefined>(
+  members: readonly DelayedMember[], member: DelayedMember, options: T
+): T {
+  const delay = member.delayMinutes, recurrence = member.schedule?.recurrence;
+  if (!delay || delay < 0 || !recurrence) return options;
+  let previous: number | undefined;
+  for (const other of members) {
+    if (other === member) break;
+    const elapsed = other.delayMinutes ?? 0;
+    // A dose that can be skipped on its own is not the one this dose follows.
+    if (!givenTogether(other.choice, member.choice) || SKIPPED_BY.some(fact => other[fact] && !equalStructuredValues(other[fact], member[fact])) ||
+        other.asNeeded && !equalStructuredValues(neededFor(other), neededFor(member))) continue;
+    // A coded "QD" and a plain daily row can use different clinic times.
+    if (elapsed >= 0 && elapsed < delay && equalStructuredValues(other.schedule?.recurrence, recurrence) &&
+        equalStructuredValues(other.schedule?.code, member.schedule?.code) &&
+        equalStructuredValues(other.schedule?.explicitEvents, member.schedule?.explicitEvents) &&
+        equalStructuredValues(other.phaseOrigin, member.phaseOrigin) && equalStructuredValues(other.phaseStart, member.phaseStart) &&
+        equalStructuredValues(other.phaseEnd, member.phaseEnd) && equalStructuredValues(other.phasePredecessors, member.phasePredecessors))
+      previous = Math.max(previous ?? 0, elapsed);
+  }
+  return previous === undefined ? options : { ...options, delayAfterDose: delay - previous } as T;
 }
 
 /** Common clause preview; whole-course composition adds rich rates/expressions
@@ -1578,7 +1742,7 @@ function formatCanonicalBase(
   const env = environment ?? courseEnvironment(options);
   if (!hasClauseFormatOverride(env.localization, style))
     return formatCanonicalBaseNative(a, style, options, compiled, env, source, authored, deferredDirections);
-  const clause = patientClause(a, compiled ?? clauseForAdministration(a, options), env.locale);
+  const clause = infusionClause(a, patientClause(a, compiled ?? clauseForAdministration(a, options), env.locale));
   return formatCanonicalClause(clause, style, env.localization, options, target =>
     formatCanonicalBaseNative(a, target, options, clause, env, source, authored, deferredDirections));
 }
@@ -1722,7 +1886,7 @@ function formatCanonicalBaseNative(
   }
   // This one compiled view carries native and imported source-agreement proof.
   const base = compiled ?? clauseForAdministration(a, options);
-  const clause = patientClause(a, base, env.locale, patient);
+  const clause = infusionClause(a, patientClause(a, base, env.locale, patient));
   if (authoredDirectionsOnly) {
     // When advice is the only content, keep it visible even in the compact
     // preview. Independent directions and custom clause providers stay intact.
@@ -1731,7 +1895,16 @@ function formatCanonicalBaseNative(
       ? formatNativeCanonicalClause(clause, covered ? "long" : style, env.localization, options) : "";
     if (covered && advice.trim())
       return appendDoseLimits(advice, limits, style, env, undefined, response);
-    return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), limits, style, env, undefined, response);
+    // Saved unparsed wording can return as its own advice; show it once.
+    const wording = (text: string) => text.trim().replace(/[.!?;]+$/u, "").toLowerCase();
+    const graph = clause.instructionGraph;
+    // Advice built only from that same wording is its translation.
+    const sole = !graph?.actions.length && graph?.opaqueSpans?.length === 1 &&
+      (clause.additionalInstructions?.length ?? 0) <= 1 ? graph.opaqueSpans[0].text : undefined;
+    if (advice.trim() && sole !== undefined && wording(sole) === wording(authoredText!))
+      return appendDoseLimits(advice, limits, style, env, undefined, response);
+    return appendDoseLimits(wording(advice) === wording(authoredText!) ? authoredText!
+      : joinGeneratedClauses([authoredText!, advice].filter(Boolean)), limits, style, env, undefined, response);
   }
   if (source.provenance?.format !== "r6" && clause.sourceProjectionVerified !== false &&
       canReplaySource(options) && !a.predicate && !ifExceeded && a.text?.trim()) {
@@ -1761,7 +1934,9 @@ function formatCanonicalBaseNative(
     hasPrimaryQualifiers && selectedText?.trim() && !administrationHasAmountFacts(a) &&
     !canonicalClauseHasAdministrationSemantics(clause) && !clause.instructionGraph?.actions.length;
   const sourceOwnsPrimary = !headerOwnsDirections && !authoredQualifiers && selectedText?.trim() &&
-    !administrationOwnsSourceDirections(source, clause.instructionGraph, a.text);
+    !administrationOwnsSourceDirections(source, clause.instructionGraph, a.text) &&
+    // Saved wording that is just the graph said aloud is printed by the graph.
+    !graphSaysExactly(clause.instructionGraph, selectedText);
   const partialAuthoredDirections = !headerOwnsDirections && !authoredQualifiers && selectedText?.trim() &&
     (sourceOwnsPrimary || retainsUnverifiedMemberText(source, clause.instructionGraph, a.text));
   if ((authoredQualifiers || partialAuthoredDirections) && authored && authored.text === a.text) authored.rendered = true;
@@ -1781,7 +1956,7 @@ function formatCanonicalBaseNative(
     const coding = supplied || displayTiming.timingTextIsLiteral
       ? preferredTimingCoding(sourceTiming) as FhirCoding | undefined : undefined;
     const label = supplied
-      ? independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", sourceTiming.code) : undefined;
+      ? independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", sourceTiming.code, sourceTiming.recurrence) : undefined;
     if (label)
       displayClause = { ...displayClause, [displayTimingKey]: { ...displayTiming, timingText: label.text, timingTextIsLiteral: true } };
     else if (style === "long" && coding?.code === EventTiming["Before Sleep"] &&
@@ -1809,7 +1984,7 @@ function formatCanonicalBaseNative(
     } };
   }
   if (sharedInstructions?.alreadyRendered)
-    displayClause = { ...displayClause, instructionGraph: undefined, additionalInstructions: undefined };
+    displayClause = { ...displayClause, instructionGraph: undefined, additionalInstructions: undefined, patientInstruction: undefined };
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? selectedText : undefined;
   let ranges: string[] | undefined;
@@ -1897,6 +2072,15 @@ function formatCanonicalBaseNative(
   }
   if (style !== "long" && !authoredQualifiers)
     rendered = composeNativePrimaryDirections(rendered, authoredPrimary, a.predicate, words, primaryDirections, clause, env.locale);
+  // A compact course must not close up an authored, timed stop between its parts.
+  const graph = style === "short" ? displayClause.instructionGraph : undefined;
+  if (graph && !graph.relations?.length) {
+    const stops = graph.actions.filter(action => action.predicate.semanticClass === "stop" &&
+      action.args.some(argument => argument.role === AdviceArgumentRole.Duration));
+    if (stops.length) rendered = [rendered,
+      ...stops.map(action => realizeInstructionAction(action, env.locale, graph)
+        .replace(/^[A-Z](?=[a-z])/u, initial => initial.toLowerCase()))].join("; ");
+  }
   // The clause's calendar view needs a complete civil date. Partial FHIR
   // dateTimes (for example YYYY-MM) remain useful authored information; show
   // their original values instead of inventing a missing month/day or hiding
@@ -2113,7 +2297,12 @@ function formatStageScope(
       courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart, boundaryLocale) ??
       boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale);
     if (point) {
-      timing = timingRequiresReview ? words.reviewTiming(point) : point;
+      // The first phase opening at treatment start is no offset: say "From
+      // treatment start", or nothing when the next phase states where it begins.
+      const atOrigin = index === 0 && point === (cycleStart ?? words.treatmentStart);
+      timing = timingRequiresReview ? words.reviewTiming(point)
+        : !atOrigin ? point
+        : oneOrCourse.stages[index + 1].start ? "" : words.from?.(point) ?? point;
       if (openingPoint) openingPoint = point;
     }
   }
@@ -2265,7 +2454,9 @@ export function formatCanonicalCourse(
       if (oneOrCourse.safety)
         rendered = appendDoseLimits(rendered, oneOrCourse.safety.limits, style, environment, "course", courseAction, customFormatter);
       if (headerDirections && authored && authored.text === (oneOrCourse.instruction ?? "")) authored.rendered = true;
-      return headerDirections ? words.withAuthoredDirections(rendered, headerDirections) : rendered;
+      // A header that the member already says word for word is not repeated.
+      return headerDirections && headerDirections !== rendered
+        ? words.withAuthoredDirections(rendered, headerDirections) : rendered;
     }
   }
   return formatCourseStages(oneOrCourse, style, options, compiled, authored, courseAction,
@@ -2349,7 +2540,18 @@ function courseChoiceLabels(
 
 function rateUnit(measure: (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined,
     locale?: string, fallback = measure?.code): string | undefined {
-  return measureUnitTranslation(measure, locale) ?? measure?.unit ?? firstTranslationContent(measure?._unit) ?? fallback;
+  const unit = measureUnitTranslation(measure, locale) ?? measure?.unit ?? firstTranslationContent(measure?._unit) ?? fallback;
+  // Compound UCUM codes are not reading text: "ug" is easily misread as "mg".
+  // A lone unit symbol is kept as the clinician wrote it.
+  return unit && unit === measure?.code && unit.indexOf("/") >= 0
+    ? unit.replace(/(^|\/)ug(?=\/|$)/u, "$1mcg").replace("[iU]", "units").replace(/\/d$/u, "/day").replace(/\/wk$/u, "/week") : unit;
+}
+
+/** A running rate into a vein is an infusion, not an injection. */
+function infusionClause(a: CanonicalAdministration, clause: CanonicalSigClause): CanonicalSigClause {
+  if (clause.method || clause.route?.code !== RouteCode["Intravenous route"] ||
+      !a.amounts?.some(amount => amount.rate || amount.rateRange || amount.rateRatio)) return clause;
+  return { ...clause, method: { text: "Infuse" } };
 }
 
 /** Add only the separate terms that this amount supplies. The primary
@@ -2649,7 +2851,10 @@ function formatCourseStages(
     (oneOrCourse.stages.length > 1 || oneOrCourse.stages.some(stage => stage.administrations.length > 1)) &&
     !groups.size
     ? [] as Array<NonNullable<ReturnType<typeof sharedInstructionDisplayView>>> : undefined;
-  const { windows, activeWindows, hasTimedStages, gapAnchor, mixedGapOrigins } = previewCourseWindows(oneOrCourse, groups);
+  const previewed = previewCourseWindows(oneOrCourse, groups);
+  const { windows, activeWindows, gapAnchor, mixedGapOrigins } = previewed;
+  const hasTimedStages = previewed.hasTimedStages &&
+    (customFormatter || options?.separator !== undefined || !stageBoundsRestateSequence(oneOrCourse));
   // Keep a finite appointment sequence in one sentence. An open "from ...
   // onward" heading loses both the preceding count and the day boundary
   // when a generated label is read as a new instruction.
@@ -2699,12 +2904,12 @@ function formatCourseStages(
           const hasOffsets = repeat?.startOffset !== undefined || repeat?.endOffset !== undefined;
           let display = component;
           const origin = component.phaseOrigin, length = repeat?.courseLength;
-          if (origin && length && !component.phaseStart && !component.delayMinutes &&
+          if (!contextualSequence && origin && length && !component.phaseStart && !component.delayMinutes &&
               !repeat?.calendarWindow && !repeat?.courseLengthRange &&
-              step.end?.anchor === "treatment-start" &&
+              displayEnd?.anchor === "treatment-start" &&
               (!step.start || step.start.anchor === "treatment-start") &&
               !getQuantityComparator(origin) && !getQuantityComparator(length)) {
-            const end = treatmentStepOffsetQuantity(step.end);
+            const end = treatmentStepOffsetQuantity(displayEnd);
             const from = treatmentPosition(origin), duration = treatmentPosition(length);
             const until = end && !getQuantityComparator(end) ? treatmentPosition(end) : undefined;
             // Reuse the same conservative position arithmetic as parallel stages.
@@ -2786,8 +2991,11 @@ function formatCourseStages(
           }
           const instructionView = sharedInstructions && administrationHasAmountFacts(component)
             ? sharedInstructionDisplayView(clause, oneOrCourse.instruction!) : undefined;
-          const instructionDisplay = instructionView ? {
-            alreadyRendered: sharedInstructions!.some(previous => equalStructuredValues(previous, instructionView)),
+          const covered = style === "long" && !customFormatter && !groups.size && step.administrations.length > 1 &&
+            options?.realizationMode !== "roundtrip" && warningAlreadyShown(clause, step.administrations, component,
+              oneOrCourse.instruction ?? step.administrations[0].syntax?.instructionGraph?.sourceText ?? "");
+          const instructionDisplay = instructionView || covered ? {
+            alreadyRendered: !!covered || sharedInstructions!.some(previous => equalStructuredValues(previous, instructionView)),
             rendered: false
           } : undefined;
           if (sourceAllowance && sharedLabel !== undefined && !customFormatter && display.schedule?.recurrence) {
@@ -2800,7 +3008,8 @@ function formatCourseStages(
           const recognized = formatCanonicalBaseNative(
             display,
             style,
-            hasOffsets ? { ...options, includeTimesPerDaySummary: false } : options,
+            memberDelayOptions(step.administrations, component,
+              hasOffsets ? { ...options, includeTimesPerDaySummary: false } : options),
             display === component ? clause : undefined,
             environment,
             component,

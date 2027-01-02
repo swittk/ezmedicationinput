@@ -19,12 +19,13 @@ import { getMedicationInstructionAction, resolveMedicationInstructionAction, res
 import { flattenLocaleAliases, localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept, instructionConceptDefinitionForWording, normalizeConceptSurface, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { appendCycleDays, medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "./medication-condition";
-import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
+import { canonicalSiteOwnsPrimaryPhrase, realizeInstructionAction, type InstructionGraphPrimaryCondition } from "./instruction-graph";
 import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-graph-ownership";
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
-import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
+import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, AdviceRelation, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
 import { intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, wholeWeekPeriod, type TimingSummaryOptions } from "./timing-summary";
+import { ADMINISTRATION_WINDOW_INSTRUCTIONS } from "./hpsg/lexical-classes";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { usesExplicitPairedSiteWording } from "./body-site-target";
@@ -224,7 +225,7 @@ type FrequencyDisplayMode =
   | "daily" | "daily-count" | "daily-range" | "daily-maximum"
   | "period" | "period-maximum" | "alternate-days" | "treatment-day-count"
   | "calendar-count" | "calendar-range" | "calendar-maximum"
-  | "code" | "code-period" | "count" | "count-bounds";
+  | "calendar-daily" | "code" | "code-period" | "count" | "count-bounds";
 
 interface FrequencyDisplay {
   mode: FrequencyDisplayMode;
@@ -328,6 +329,15 @@ export function frequencyDisplay(
   let rangeEnd: number | undefined;
   let codePeriod: FrequencyDisplay["codePeriod"];
 
+  // A clinic may assign different clocks to a shorthand and a numeric
+  // frequency. Keep that identity on an otherwise untimed weekday list.
+  if (schedule?.dayOfWeek?.length && !schedule.timeOfDay?.length && !schedule.when?.length &&
+      frequency === 1 && (frequencyMax ?? 1) === 1 && period === 1 && !rangedPeriod &&
+      periodUnit === FhirPeriodUnit.Day && !schedule.frequencyWithinDay) {
+    if (!timingCode || timingCode.toUpperCase() === "QD")
+      return { mode: "calendar-daily", countPrefix: "none",
+        timingCode: schedule.timingCodeTextOnly ? undefined : timingCode?.toUpperCase() };
+  }
   // Treatment-day wording has the same exact civil-day scope as execution.
   // Other supplied bounds and units retain their ordinary display meaning.
   if (schedule?.frequencyWithinDay && isExactTreatmentDayCadence(schedule)) {
@@ -600,7 +610,9 @@ type TimingPreviewRecurrence = Pick<CanonicalScheduleExpr,
 export function frequencyBesideTimingLabel(
   schedule: CanonicalScheduleExpr, frequency: string | undefined, label: string | undefined, joinsWords = false
 ): string | undefined {
-  if (!frequency || !schedule.timingTextIsLiteral || !label) return frequency;
+  if (!frequency || !label || !schedule.timingTextIsLiteral &&
+      !(schedule.periodUnit === undefined && schedule.frequency !== undefined && schedule.frequencyMax === undefined))
+    return frequency;
   // A qualified label can already start with the complete generated cadence.
   // Never elide a differing frequency, range or unrelated instruction.
   const prefix = label.slice(0, frequency.length);
@@ -699,6 +711,8 @@ export function timingEventPreviewSchedule(
 export interface LongAdministrationTimingParts {
   frequency?: string;
   event?: string;
+  /** Liquid taken with the dose, also part of `event`, for an action that already names the event. */
+  material?: string;
   eventWindow?: string;
   clockWindow?: string;
   activities: string[];
@@ -742,6 +756,7 @@ export function appendLongAdministrationTiming(
   // A joined frequency already includes the event, qualifier and clock.
   // Restore the latter two only when the action displaced that event.
   else if (richTiming?.coversSingleEvent) {
+    if (timing.material) parts.push(timing.material);
     if (richTiming.independentTiming) parts.push(richTiming.independentTiming);
     if (richTiming.clock) parts.push(richTiming.clock);
   }
@@ -811,6 +826,13 @@ export function instructionGraphCanStandAlone(
       clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length ||
       primaryConditions?.length) return false;
   const schedule = scheduleOf(clause);
+  // A standalone course instruction already words its own matching bound.
+  const action = clause.instructionGraph.actions.length === 1 && clause.instructionGraph.actions[0];
+  const bound = action && action.predicate.semanticClass === "course" && !action.modality &&
+    action.polarity !== AdvicePolarity.Negate && !clause.instructionGraph.relations?.length
+    ? action.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity : undefined;
+  const stated = bound && bound.value !== undefined && bound.value === schedule.duration &&
+    bound.unit === schedule.durationUnit && !schedule.durationComparator && !schedule.durationIsRange;
   const hasAdministrationTiming = Boolean(
     timingText || schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||
     schedule.period !== undefined || schedule.periodMax !== undefined ||
@@ -818,8 +840,8 @@ export function instructionGraphCanStandAlone(
     schedule.timeOfDay?.length || schedule.calendarEvents?.length ||
     schedule.boundsStart !== undefined || schedule.boundsEnd !== undefined ||
     schedule.count !== undefined || schedule.countMax !== undefined || schedule.timingCode ||
-    schedule.duration !== undefined || schedule.durationMax !== undefined ||
-    schedule.durationUnit !== undefined || schedule.administrationDuration !== undefined ||
+    !stated && (schedule.duration !== undefined || schedule.durationUnit !== undefined) ||
+    schedule.durationMax !== undefined || schedule.administrationDuration !== undefined ||
     schedule.administrationDurationMax !== undefined || schedule.administrationDurationUnit !== undefined ||
     schedule.administrationDurationRange !== undefined || schedule.offset !== undefined ||
     schedule.offsetMin !== undefined || schedule.offsetMax !== undefined ||
@@ -834,7 +856,8 @@ export function appendClinicalCalendarText(
   text: string, dates: readonly string[] | undefined,
   weekdays: readonly FhirDayOfWeek[] | undefined, words: CourseLanguage
 ): string {
-  if (dates?.length) {
+  // One "except" covers weekdays and dates together.
+  if (dates?.length && !weekdays?.length) {
     const trimmed = text.trim().replace(/[.!?]+$/u, "");
     text = (trimmed ? trimmed + " " : "") + words.exceptDates + " " + dates.join(words.allSeparator) + ".";
   }
@@ -845,6 +868,7 @@ export function appendClinicalCalendarText(
       labels.push(words.weekdayName(day));
     }
     const trimmed = text.trim().replace(/[.!?]+$/u, "");
+    if (dates?.length) labels.push(...dates);
     text = (trimmed ? trimmed + " " : "") + words.exceptWeekdays + words.joinList(labels) + ".";
   }
   return text;
@@ -1064,6 +1088,19 @@ function uncoveredNamedCycleSource(
   return undefined;
 }
 
+function simpleCycleOrdinal(cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>): boolean {
+  if (cycle.cycleConcept || cycle.dayOneEvent || !cycle.days.length || cycle.anchor) return false;
+  const lexicon = medicationConditionLexicalFeatures("en").calendar.cycle;
+  const source = cycle.sourceText.trim();
+  const match = new RegExp("^(?:" + lexicon.frame + ")", "iu").exec(source);
+  if (!match || match[3] || cycle.periodDays) return false;
+  const tail = source.slice(match[0].length), count = lexicon.repeatCount.exec(tail);
+  const days: number[] = [];
+  return (!tail || count?.[0] === tail && Number(count[1]) === cycle.cycles) &&
+    !appendCycleDays(days, match[2], lexicon.dayPart && new RegExp(lexicon.dayPart, "giu")) &&
+    days.length === cycle.days.length && days.every((day, i) => day === cycle.days[i]);
+}
+
 /** Keep the complete source qualifier separate from the translated day-one
  * definition; the audit uses precisely the qualifier selected for rendering. */
 export function selectedCycleQualifierWording(
@@ -1072,7 +1109,8 @@ export function selectedCycleQualifierWording(
   named?: ReturnType<typeof getMedicationInstructionConcept>
 ): { text: string; retainedText?: string } {
   const namedTiming = named && words.namedCycleTiming;
-  const sourceQualifier = sourceProjectionVerified === false ? "" : cycle.sourceText.trim();
+  const sourceQualifier = sourceProjectionVerified === false || locale.startsWith("th") && simpleCycleOrdinal(cycle)
+    ? "" : cycle.sourceText.trim();
   let qualifier = "";
   if (namedTiming || !sourceQualifier) {
     let days = "";
@@ -1160,8 +1198,10 @@ function formatElapsedOffsetClause(
   const schedule = { ...scheduleOf(clause), administrationOffsetMinutes: undefined };
   // Elapsed displacement is relative to each resolved instant. A preview
   // has no execution date or zone with which to substitute a wall clock.
+  const wording = offset > 0 && options?.delayAfterDose && native.timing.delayAfterDose
+    ? native.timing.delayAfterDose(options.delayAfterDose) : native.timing.offset(offset);
   const baseNote = offset === 0 ? administrationTimingNote : administrationTimingNote
-    ? administrationTimingNote + "; " + native.timing.offset(offset) : native.timing.offset(offset);
+    ? administrationTimingNote + "; " + wording : wording;
   return formatNativeCanonicalClause({ ...clause,
     [clause.schedule ? "schedule" : "provisionalSchedule"]: schedule }, style, localization, options,
     authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, baseNote);
@@ -1189,7 +1229,7 @@ function formatCycleConstraint(
   const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
   // Current typed cycle fields own display after a source disagreement.
   // An instruction removed below cannot already realize the retained qualifier.
-  const dropCycle = (namedTiming || clause.sourceProjectionVerified === false) && retainedQualifier;
+  const dropCycle = (namedTiming || clause.sourceProjectionVerified === false || wordingLocale.startsWith("th") && simpleCycleOrdinal(cycle)) && retainedQualifier;
   const dropDefinition = dayOneText && dayOneSource;
   const alreadyRealized = style === "long" && sourceQualifier &&
     clause.additionalInstructions?.some(instruction => {
@@ -1211,6 +1251,46 @@ function formatCycleConstraint(
   }
 }
 
+
+/** "While awake" names the whole daily window. Say it there, once, instead of
+ * printing the window's two events and then the phrase again. */
+function authoredEventWindow(
+  clause: CanonicalSigClause, window: NonNullable<CanonicalScheduleExpr["eventWindow"]>, locale: string | undefined
+): { label: string; instructions: CanonicalSigClause["additionalInstructions"] } | undefined {
+  const rows = clause.additionalInstructions;
+  if (!rows?.length) return undefined;
+  for (let index = 0; index < rows.length; index++) {
+    const text = rows[index].text?.trim().toLowerCase();
+    const definition = text && ADMINISTRATION_WINDOW_INSTRUCTIONS.find(item => item.text === text &&
+      item.eventWindow?.start === window.start && item.eventWindow.end === window.end);
+    if (!definition) continue;
+    const label = localizedValue(rows[index].i18n ?? definition.i18n, locale) ??
+      localizedValue(definition.i18n, locale) ?? definition.text;
+    const rest = rows.filter((_, other) => other !== index);
+    return { label, instructions: rest.length ? rest : undefined };
+  }
+  return undefined;
+}
+
+/** "Take 2 tablets, then 1 tablet a week later": a compact label names the
+ * first dose only, so a later administration with its own amount follows it. */
+function laterStatedDoses(
+  clause: CanonicalSigClause, locale: string, options?: Parameters<typeof primaryDoseAmountOwner>[2]
+): string | undefined {
+  const graph = clause.instructionGraph, primary = graph?.primaryAdministrationSpan;
+  if (!graph || !primary || !clause.dose ||
+      graph.relations?.some(relation => relation.fromActionIndex === undefined)) return undefined;
+  const owner = primaryDoseAmountOwner(graph, clause, options)?.action;
+  const later = graph.actions.filter(action => action !== owner && action.span.start >= primary.end &&
+    action.predicate.semanticClass === "administration" && action.polarity !== AdvicePolarity.Negate && !action.modality &&
+    action.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity) &&
+    // "Swish after taking 1 tablet": the tablet dates the swish and does not follow it.
+    !graph.relations?.some(relation => relation.kind === AdviceRelation.After && graph.actions[relation.toActionIndex] === action));
+  return later.length ? later.map(action => {
+    const text = realizeInstructionAction(action, locale, graph);
+    return text.charAt(0).toLowerCase() + text.slice(1);
+  }).join("; ") : undefined;
+}
 
 export function formatNativeCanonicalClause(
   clause: CanonicalSigClause,
@@ -1249,7 +1329,12 @@ export function formatNativeCanonicalClause(
     return formatElapsedOffsetClause(offset, native, clause, style, localization, options, authoredPrimary,
       deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote);
   }
-  const words = resolveCourseLanguage(localization?.locale, undefined, localization);
+  let words = resolveCourseLanguage(localization?.locale, undefined, localization);
+  const window = schedule.eventWindow && authoredEventWindow(clause, schedule.eventWindow, localization?.locale ?? options?.locale);
+  if (window) {
+    clause = { ...clause, additionalInstructions: window.instructions };
+    words = { ...words, eventWindow: () => window.label };
+  }
   const longOptions = options?.realizationMode === "roundtrip" && options.sitePlacement === undefined
     ? { ...options, sitePlacement: resolvedSitePlacement(options) } : options;
   const provisionalCue = !clause.schedule && clause.provisionalSchedule ? native.timing.provisional : undefined;
@@ -1262,6 +1347,9 @@ export function formatNativeCanonicalClause(
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections,
       // An action adapter can be registered without a matching clause pack.
       localization?.locale ?? options?.locale, timingNote);
+  const laterDoses = style === "short" ? laterStatedDoses(clause, localization?.locale ?? options?.locale ?? "en",
+    options?.instructionActionMap ? { instructionActionMap: options.instructionActionMap } : undefined) : undefined;
+  if (laterDoses) return rendered.replace(/\.\s*$/u, "") + "; " + laterDoses;
   const authoredTiming = !schedule?.timingTextIsLiteral &&
     authoredCountTimingText(schedule?.timingText ?? schedule?.timingCode, schedule);
   return authoredTiming
@@ -1347,7 +1435,11 @@ export function formatInternal(
 }
 
 export function stripTrailingZero(value: number): string {
-  const text = value.toString();
+  let text = value.toString();
+  // A label never prints a binary fraction: 10 mg/kg/day in 3 doses reads 3.3333.
+  // Only a floating-point artifact has this many decimals; authored precision stays.
+  if (/\.\d{12,}/u.test(text))
+    text = Number(Math.abs(value) >= 1 ? value.toFixed(3) : value.toPrecision(4)).toString();
   if (text.includes(".")) {
     return text.replace(/\.0+$/, "").replace(/0+$/, "");
   }

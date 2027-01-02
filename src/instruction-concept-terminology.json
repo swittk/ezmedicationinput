@@ -111,11 +111,11 @@
     },
     {
       "code": "medication-dose",
-      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "medication-dose", "display": "medication dose", "i18n": {"th": "ขนาดยาที่ให้"}},
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "medication-dose", "display": "medication dose", "i18n": {"th": "ขนาดยา"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C25488", "display": "Dose"}],
       "role": "object",
       "display": "medication dose",
-      "i18n": { "th": "ขนาดยาที่ให้" },
+      "i18n": { "th": "ขนาดยา" },
       "aliases": [
         "dose", "doses", "dosage", "drug dose", "medication dose",
         "ขนาดยา", "ยามื้อนี้"
@@ -246,7 +246,7 @@
       "components": [{"role": "head", "text": "water", "coding": {"system": "http://snomed.info/sct", "code": "11713004", "display": "Water"}}, {"role": "amount", "text": "plenty"}],
       "role": "substance",
       "display": "plenty of water",
-      "i18n": { "th": "น้ำดื่มจำนวนมาก" },
+      "i18n": { "th": "น้ำมาก ๆ" },
       "aliases": [
         "plenty of water", "lots of water", "ample water",
         "น้ำมากๆ", "น้ำมาก ๆ", "น้ำเยอะๆ", "น้ำเยอะ ๆ",
@@ -319,6 +319,12 @@
       "i18n": { "th": "เข็มฉีดยา" },
       "aliases": ["needle", "needles", "injection needle", "เข็มฉีดยา"]
     },
+    { "code": "blood-pressure", "role": "object", "authoredWording": true, "display": "blood pressure", "i18n": { "th": "ความดันโลหิต" }, "aliases": ["blood pressure", "bp", "ความดันโลหิต", "ความดัน"] },
+    { "code": "blood-glucose", "role": "object", "authoredWording": true, "display": "blood sugar", "i18n": { "th": "ระดับน้ำตาลในเลือด" }, "aliases": ["blood sugar", "blood glucose", "น้ำตาลในเลือด", "ระดับน้ำตาลในเลือด", "ระดับน้ำตาล"] },
+    { "code": "pulse-rate", "role": "object", "authoredWording": true, "display": "pulse", "i18n": { "th": "ชีพจร" }, "aliases": ["pulse", "heart rate", "ชีพจร"] },
+    { "code": "body-weight", "role": "object", "authoredWording": true, "display": "weight", "i18n": { "th": "น้ำหนักตัว" }, "aliases": ["weight", "body weight", "น้ำหนัก", "น้ำหนักตัว"] },
+    { "code": "body-temperature", "role": "object", "authoredWording": true, "display": "temperature", "i18n": { "th": "อุณหภูมิร่างกาย" }, "aliases": ["temperature", "body temperature", "อุณหภูมิร่างกาย"] },
+    { "code": "pharmacist", "role": "object", "display": "pharmacist", "i18n": { "th": "เภสัชกร" }, "aliases": ["pharmacist", "your pharmacist", "เภสัชกร"] },
     {
       "code": "clinic",
       "role": "object",
@@ -339,7 +345,15 @@
       "role": "time",
       "display": "each dose",
       "i18n": { "th": "การให้ยาแต่ละครั้ง" },
-      "aliases": ["each dose", "every dose", "การให้ยาแต่ละครั้ง", "การใช้ยาแต่ละครั้ง"]
+      "aliases": ["each dose", "every dose", "การให้ยาแต่ละครั้ง", "การใช้ยาแต่ละครั้ง", "ใช้ยาแต่ละครั้ง", "ใช้ยาทุกครั้ง"]
+    },
+    {
+      "code": "dose-given",
+      "coding": {"system": "http://snomed.info/sct", "code": "18629005", "display": "Administration of medication", "i18n": {"th": "การให้ยา"}},
+      "role": "time",
+      "display": "administration of the dose",
+      "i18n": { "en": "the dose", "th": "การใช้ยา" },
+      "aliases": []
     },
     {
       "code": "each-injection",
@@ -463,6 +477,38 @@
       "aliases": ["transdermal patch"]
     },
     {
+      "code": "breakfast-meal",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "breakfast-meal", "display": "breakfast meal", "i18n": {"th": "อาหารเช้า"}},
+      "role": "object",
+      "display": "breakfast meal",
+      "i18n": { "th": "อาหารเช้า" },
+      "aliases": ["breakfast meal"]
+    },
+    {
+      "code": "lunch-meal",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "lunch-meal", "display": "lunch meal", "i18n": {"th": "อาหารกลางวัน"}},
+      "role": "object",
+      "display": "lunch meal",
+      "i18n": { "th": "อาหารกลางวัน" },
+      "aliases": ["lunch meal"]
+    },
+    {
+      "code": "dinner-meal",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "dinner-meal", "display": "dinner meal", "i18n": {"th": "อาหารเย็น"}},
+      "role": "object",
+      "display": "dinner meal",
+      "i18n": { "th": "อาหารเย็น" },
+      "aliases": ["dinner meal"]
+    },
+    {
+      "code": "salt",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "salt", "display": "salt", "i18n": {"th": "เกลือ"}},
+      "role": "object",
+      "display": "salt",
+      "i18n": { "th": "เกลือ" },
+      "aliases": ["salt", "เกลือ"]
+    },
+    {
       "code": "breath",
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "breath", "display": "breath", "i18n": {"th": "หายใจ"}},
       "externalCodings": [{"system": "http://snomed.info/sct", "code": "11891009", "display": "Breath"}],
@@ -508,6 +554,27 @@
         "น้ำสะอาด",
         "clean-water"
       ]
+    },
+    {
+      "code": "tissue",
+      "role": "material",
+      "display": "tissue",
+      "i18n": { "th": "กระดาษทิชชู" },
+      "aliases": ["tissue", "กระดาษทิชชู"]
+    },
+    {
+      "code": "spoon",
+      "role": "object",
+      "display": "spoon",
+      "i18n": { "th": "ช้อน" },
+      "aliases": ["spoon", "ช้อน"]
+    },
+    {
+      "code": "gauze",
+      "role": "material",
+      "display": "gauze",
+      "i18n": { "th": "ผ้าก๊อซ" },
+      "aliases": ["gauze", "ผ้าก๊อซ"]
     },
     {
       "code": "cream",
@@ -897,7 +964,8 @@
         "evening",
         "the evening",
         "เย็น",
-        "ตอนเย็น"
+        "ตอนเย็น",
+        "ตอนค่ำ"
       ]
     },
     {
@@ -1036,6 +1104,24 @@
         "th": [
           "เบาๆ",
           "เบา ๆ"
+        ]
+      }
+    },
+    {
+      "code": "vigorously",
+      "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "vigorously", "display": "Vigorously", "i18n": {"th": "แรงๆ"}},
+      "role": "manner",
+      "display": "vigorously",
+      "i18n": {
+        "th": "แรงๆ"
+      },
+      "aliases": [
+        "vigorously"
+      ],
+      "localeAliases": {
+        "th": [
+          "แรงๆ",
+          "แรง ๆ"
         ]
       }
     },
@@ -1183,6 +1269,13 @@
         "ละลายหมด",
         "ละลายจนหมด"
       ]
+    },
+    {
+      "code": "fasting",
+      "role": "condition",
+      "display": "fasting",
+      "i18n": { "th": "อดอาหาร" },
+      "aliases": ["fasting", "อดอาหาร"]
     },
     {
       "code": "dialysis-procedure",

@@ -26,7 +26,7 @@ import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
 import { selectPreferredSiteCoding } from "../body-site-spatial";
 import { timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
 import type { RouteCode } from "../types";
-import { getQuantityDurationUnit } from "../unit-lexicon";
+import { getQuantityDurationUnit, normalizeUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
 import { siteReferenceWording, firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
@@ -102,6 +102,7 @@ function amounts(clause: CanonicalSigClause): CanonicalAmount[] | undefined {
     : dose?.value !== undefined
     ? { quantity: quantity(dose.value, dose.unit, dose.comparator) }
     : undefined;
+  if (dose?.supplemental && result) result.supplemental = true;
   const q = clause.clinicalQuantity;
   if (!q) return result ? [result] : undefined;
   if (q.status !== "resolved") {
@@ -333,7 +334,7 @@ export function administrationFromClause(
     administration.provenance = {
       format: "syntax", data: {},
       sourceTextAgreed: nativeDefaultText || unresolvedLimits !== undefined ||
-        clause.instructionGraph?.coverage?.complete === true
+        clause.instructionGraph?.coverage?.complete === true && text === clause.instructionGraph.sourceText
     };
   const carrier = clause.clinicalQuantity?.carrierVolume;
   if (carrier) {
@@ -685,6 +686,8 @@ function doseRangeLabelsDiffer(range: CanonicalRange, locale?: string): boolean 
   const highUnit = high.unit || getDoseQuantityUnit(high);
   const lowTranslation = getPrimitiveTranslation((low as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, locale);
   const highTranslation = getPrimitiveTranslation((high as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, locale);
+  if (!lowTranslation?.trim() && !highTranslation?.trim())
+    return lowUnit !== highUnit && (normalizeUnit(lowUnit ?? "") ?? lowUnit) !== (normalizeUnit(highUnit ?? "") ?? highUnit);
   return (lowTranslation?.trim() ? lowTranslation : lowUnit) !==
     (highTranslation?.trim() ? highTranslation : highUnit);
 }
@@ -727,6 +730,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       result.dose.defaulted = true;
       result.dose.defaultedUnit = base.dose.defaultedUnit;
     }
+    if (value.supplemental) result.dose.supplemental = true;
     if(quantity.comparator)result.dose.comparator=quantity.comparator;
   }else if(value?.range && compactDoseRange(value.range)){
     const endpoint = value.range.low?.value !== undefined ? value.range.low : value.range.high;
@@ -878,6 +882,9 @@ function scheduleForAdministration(
   } else if (source) {
     schedule = Object.assign({}, source, fields);
   }
+  // Execution gives uncoded text the numeric clinic clock, not the code's.
+  if (!coding && schedule.timingCode) schedule.timingCodeTextOnly = true;
+  else if (schedule.timingCodeTextOnly) delete schedule.timingCodeTextOnly;
   if (source) {
     if (!r.sharedCount && schedule.sharedCount) delete schedule.sharedCount;
     if (!r.frequencyWithinDay && schedule.frequencyWithinDay) delete schedule.frequencyWithinDay;

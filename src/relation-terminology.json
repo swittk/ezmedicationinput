@@ -228,7 +228,10 @@
         "th": "ระหว่าง"
       },
       "semanticClass": "interval",
-      "grammar": {}
+      "grammar": {
+        "timeComplement": true,
+        "negatedRelationTarget": true
+      }
     },
     {
       "relation": "then",
@@ -300,6 +303,12 @@
       "realization": {
         "en": "until",
         "th": "จนกว่า"
+      },
+      "realizationProfiles": {
+        "event": {
+          "en": "until",
+          "th": "จนถึง"
+        }
       },
       "semanticClass": "temporal",
       "grammar": {
@@ -629,6 +638,19 @@
         "conditionalTail": true,
         "detectInActionGap": true,
         "roundtripRichRelation": true,
+        "conditionalInstructionExclusive": true
+      }
+    },
+    {
+      "relation": "only-if",
+      "actionSurfaces": ["only if", "only when", "only-if", "เฉพาะเมื่อ", "เฉพาะถ้า"],
+      "adviceSurfaces": [],
+      "realization": { "en": "only if", "th": "เฉพาะเมื่อ" },
+      "semanticClass": "conditional",
+      "grammar": {
+        "conditionScope": true,
+        "conditionalTail": true,
+        "detectInActionGap": true,
         "conditionalInstructionExclusive": true
       }
     },

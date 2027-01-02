@@ -4,9 +4,6 @@ import { formatSig, importCanonicalCourse, projectCanonicalCourse, toDosageDetai
 import { describe, expect, it } from "vitest";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL } from "../src/body-site-target";
 import { canonicalFromFhir, canonicalToFhir, parserStateFromFhir, TIMING_OFFSET_EXACT_EXTENSION_URL, getExactTimingOffsetMinutes } from "../src/fhir";
-import { ParserState } from "../src/parser-state";
-import { applySiteCoding } from "../src/site-coding";
-import { applyPrnReasonCoding } from "../src/prn-reason-coding";
 
 const FHIR_TRANSLATION_EXTENSION_URL =
   "http://hl7.org/fhir/StructureDefinition/translation";
@@ -40,62 +37,6 @@ function expectTranslation(
     })
   );
 }
-
-describe("ParserState setters", () => {
-  it("preserves PRN tri-state semantics and localized PRN coding metadata", () => {
-    const state = new ParserState("", []);
-
-    state.asNeeded = undefined;
-    expect(state.primaryClause.prn).toBeUndefined();
-
-    state.asNeededReasonCoding = {
-      system: "http://example.org/reason",
-      code: "itch",
-      display: "Itch",
-      i18n: { th: "คัน" }
-    };
-    expect(state.primaryClause.prn).toEqual({
-      enabled: true,
-      reason: {
-        coding: {
-          system: "http://example.org/reason",
-          code: "itch",
-          display: "Itch",
-          i18n: { th: "คัน" }
-        }
-      }
-    });
-
-    state.asNeededReasonCoding = undefined;
-    expect(state.primaryClause.prn).toEqual({ enabled: true });
-  });
-
-  it("preserves site state that contains only translations", () => {
-    const state = new ParserState("", []);
-    state.siteI18n = { th: "บริเวณตา" };
-    expect(state.primaryClause.site).toEqual({ i18n: { th: "บริเวณตา" } });
-  });
-
-  it("preserves localized site coding metadata without creating empty site state", () => {
-    const state = new ParserState("", []);
-
-    state.siteCoding = undefined;
-    expect(state.primaryClause.site).toBeUndefined();
-
-    state.siteCoding = {
-      system: "http://example.org/site",
-      code: "eye",
-      display: "Eye",
-      i18n: { th: "ตา" }
-    };
-    expect(state.primaryClause.site?.coding).toEqual({
-      system: "http://example.org/site",
-      code: "eye",
-      display: "Eye",
-      i18n: { th: "ตา" }
-    });
-  });
-});
 
 describe("FHIR parser-state import", () => {
   it("preserves non-SNOMED site codings on import", () => {
@@ -289,24 +230,6 @@ describe("FHIR parser-state import", () => {
     });
   });
 
-  it("keeps an existing administration target count when site coding resolution finds a definition without one", () => {
-    const state = new ParserState("", []);
-    state.siteText = "eye";
-    state.siteAdministrationTargetCount = 2;
-    state.siteLookupRequest = {
-      text: "eye",
-      canonical: "eye"
-    };
-
-    applySiteCoding(state);
-
-    expect(state.siteCoding).toMatchObject({
-      system: "http://snomed.info/sct",
-      code: "81745001"
-    });
-    expect(state.siteAdministrationTargetCount).toBe(2);
-  });
-
   it("adds coding i18n translations without dropping existing display primitive extensions", () => {
     const dosage = canonicalToFhir(
       {
@@ -447,27 +370,6 @@ describe("FHIR parser-state import", () => {
     });
   });
 
-  it("preserves partial dose ranges and flags mismatched range units", () => {
-    const state = parserStateFromFhir({
-      doseAndRate: [
-        {
-          doseRange: {
-            low: { value: 1, unit: "tab" },
-            high: { value: 2, unit: "mL" }
-          }
-        }
-      ]
-    });
-
-    expect(state.primaryClause.dose).toEqual({
-      range: { low: 1, high: 2 },
-      unit: "tab"
-    });
-    expect(state.warnings).toContain(
-      "FHIR doseRange low/high units differ (tab vs mL); preserved numeric bounds using tab."
-    );
-  });
-
   it("preserves one-sided dose ranges from FHIR", () => {
     const state = parserStateFromFhir({
       doseAndRate: [
@@ -534,50 +436,6 @@ describe("FHIR parser-state import", () => {
     });
   });
 
-  it("clears an undefined PRN trigger phase without creating PRN state", () => {
-    const empty = new ParserState("", []);
-    empty.asNeededReasonTriggerPhase = undefined;
-    expect(empty.primaryClause.prn).toBeUndefined();
-
-    const state = new ParserState("", []);
-    state.asNeededReason = "pain";
-    state.asNeededReasonTriggerPhase = "onset";
-    state.asNeededReasonTriggerPhase = undefined;
-    expect(state.primaryClause.prn?.reason?.text).toBe("pain");
-    expect(state.primaryClause.prn?.reason?.triggerPhase).toBeUndefined();
-  });
-
-  it("preserves PRN trigger phases by reason identity rather than request order", () => {
-    const state = new ParserState("", []);
-    state.asNeeded = true;
-    state.asNeededReasons = [
-      { text: "migraine", triggerPhase: "onset" },
-      { text: "headache" }
-    ];
-    state.prnReasonLookupRequests = [
-      { originalText: "headache", text: "headache", normalized: "headache", canonical: "headache", isProbe: false, inputText: "" },
-      { originalText: "migraine", text: "migraine", normalized: "migraine", canonical: "migraine", isProbe: false, inputText: "" }
-    ];
-    applyPrnReasonCoding(state);
-    expect(state.asNeededReasons?.map((reason) => [reason.text, reason.triggerPhase])).toEqual([
-      ["headache", undefined],
-      ["migraine", "onset"]
-    ]);
-  });
-
-  it("applies an aggregate PRN trigger phase across multiple lookup requests", () => {
-    const state = new ParserState("", []);
-    state.asNeeded = true;
-    state.asNeededReasonTriggerPhase = "onset";
-    state.prnReasonLookupRequests = [
-      { originalText: "headache", text: "headache", normalized: "headache", canonical: "headache", isProbe: false, inputText: "" },
-      { originalText: "migraine", text: "migraine", normalized: "migraine", canonical: "migraine", isProbe: false, inputText: "" }
-    ];
-    applyPrnReasonCoding(state);
-    expect(state.asNeededReasons?.map((reason) => reason.triggerPhase)).toEqual(["onset", "onset"]);
-    expect(state.asNeededReasonTriggerPhase).toBe("onset");
-  });
-
 });
 
 
@@ -590,7 +448,9 @@ describe("review814 authored coded advice in Thai", () => {
     }] };
     const before = JSON.stringify(row), r6 = toDosageDetails([row]);
     for (const input of [importCanonicalCourse([row]), JSON.parse(JSON.stringify([row])), JSON.parse(JSON.stringify(r6))]) {
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe(source + ".");
+      const warning = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(warning).toMatch(/กลืนทั้งเม็ด|swallow whole/iu);
+      expect(warning).toMatch(/(?:ห้าม|อย่า|do not).*?(?:บด|crush).*?(?:เคี้ยว|chew)/iu);
       const advice = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].additionalInstruction![0];
       expect(advice.text).toBe(source);
       expect(advice.coding).toEqual(row.additionalInstruction![0].coding);

@@ -1,5 +1,8 @@
 import type { CanonicalChoice, CanonicalTrackCycle } from "./canonical/course";
-import { buildConditionExtension, parseConditionExtension, isModeledConditionExtension, hasCodingMetadata, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import {
+  buildConditionExtension, parseConditionExtension, isModeledConditionExtension, hasCodingMetadata,
+  MEASUREMENT_FIELDS, isMeasurement, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL
+} from "./instruction-graph-fhir";
 import { appendClinicalConditionText, resolveCourseLanguage } from "./i18n";
 import { inferMedicationLocale } from "./locale-detection";
 import {courseFromR5} from "./adapters/r5-course";
@@ -524,12 +527,12 @@ function replacementExtensions(
   dosage.modifierExtension=result.length?result:undefined;
 }
 
-const CONDITION_FIELDS={
-  measurement:new Set(["kind","name","operation","value","unit","text"]),
-  state:new Set(["kind","name","text","expected","finding","wording"]),
-  text:new Set(["kind","text"]),
-  not:new Set(["kind","condition"]),
-  multiple:new Set(["kind","conditions"])
+const CONDITION_FIELDS = {
+  measurement: new Set(["kind", ...Object.keys(MEASUREMENT_FIELDS)]),
+  state: new Set(["kind", "name", "text", "expected", "finding", "wording"]),
+  text: new Set(["kind", "text"]),
+  not: new Set(["kind", "condition"]),
+  multiple: new Set(["kind", "conditions"])
 };
 function hasOnlyKeys(candidate:Record<string,unknown>,allowed:ReadonlySet<string>):boolean {
   for(const key in candidate)if(!allowed.has(key)&&Object.prototype.hasOwnProperty.call(candidate,key))return false;
@@ -541,13 +544,8 @@ function isMedicationCondition(value: unknown, depth = 0): value is MedicationCo
   const candidate = value as Record<string, unknown>;
   switch (candidate.kind) {
     case "measurement":
-      return hasOnlyKeys(candidate, CONDITION_FIELDS.measurement) &&
-        typeof candidate.name === "string" && candidate.name.length > 0 &&
-        (candidate.operation==="gt"||candidate.operation==="ge"||candidate.operation==="lt"||
-          candidate.operation==="le"||candidate.operation==="eq"||candidate.operation==="ne") &&
-        typeof candidate.value === "number" && Number.isFinite(candidate.value) &&
-        (candidate.unit === undefined || typeof candidate.unit === "string") &&
-        typeof candidate.text === "string" && candidate.text.length > 0;
+      if (!isMeasurement(candidate) || !candidate.name || !candidate.text) return false;
+      return Number.isFinite(candidate.value) && hasOnlyKeys(candidate, CONDITION_FIELDS.measurement);
     case "state": {
       const finding = candidate.finding as { system?: unknown; code?: unknown } | null | undefined;
       const wording = candidate.wording as { role?: unknown; text?: unknown; aspect?: unknown } | null | undefined;
@@ -579,48 +577,11 @@ function valueKeys(extension: FhirExtension): string[] {
     (extension as unknown as Record<string, unknown>)[key] !== undefined);
 }
 
-/** Fast decoder for the ordinary typed leaf predicates emitted by this
- * codec. It reads each named field once, preserving last-defined-value
- * semantics. Composite or foreign field shapes use the existing complete
- * codec below; no input text is interpreted here and no information is lost. */
-function ordinaryConditionLeaf(node:FhirR6Extension):MedicationCondition|undefined {
-  if(!node.extension||node.valueString!==undefined)return undefined;
-  let kind:string|undefined,name:string|undefined,operation:string|undefined,
-    value:number|undefined,unit:string|undefined,text:string|undefined,expected:boolean|undefined;
-  let supplied=0;
-  for(const field of node.extension)switch(field.url){
-    case "kind":if(field.valueCode!==undefined)kind=field.valueCode;break;
-    case "name":if(field.valueString!==undefined){name=field.valueString;supplied|=1;}break;
-    case "operation":if(field.valueCode!==undefined){operation=field.valueCode;supplied|=2;}break;
-    case "value":if(field.valueDecimal!==undefined){value=field.valueDecimal;supplied|=4;}break;
-    case "unit":if(field.valueString!==undefined){unit=field.valueString;supplied|=8;}break;
-    case "text":if(field.valueString!==undefined)text=field.valueString;break;
-    case "expected":if(field.valueBoolean!==undefined){expected=field.valueBoolean;supplied|=16;}break;
-    case "empty":break;
-    default:return undefined;
-  }
-  if(typeof text!=="string"||!text.length)return undefined;
-  if(kind==="text"&&!supplied)return {kind,text};
-  if(typeof name!=="string"||!name.length)return undefined;
-  if(kind==="state"&&!(supplied&14)&&typeof expected==="boolean")return {kind,name,text,expected};
-  if(kind==="measurement"&&!(supplied&16)&&typeof value==="number"&&Number.isFinite(value)&&
-    (unit===undefined||typeof unit==="string")&&
-    (operation==="gt"||operation==="ge"||operation==="lt"||operation==="le"||operation==="eq"||operation==="ne")){
-    const result:Extract<MedicationCondition,{kind:"measurement"}>={kind,name,operation,value,text};
-    // Avoid ES6 spread-descriptor helpers for one optional scalar field.
-    if(unit!==undefined)result.unit=unit;
-    return result;
-  }
-  return undefined;
-}
-
 function parseConditionModifier(extension: FhirR6Extension): MedicationCondition | undefined {
   // Read/edit paths are intentionally tolerant. The complete extension stays
   // on the dosage, while the first usable predicate supplies a suggestion.
   for (const predicate of extension.extension ?? []) {
     if (predicate.url !== "predicate") continue;
-    const leaf=ordinaryConditionLeaf(predicate);
-    if(leaf)return leaf;
     const value = decodeConditionPredicate(predicate);
     if (isMedicationCondition(value)) return value;
   }
@@ -858,7 +819,11 @@ export function conditionToR6(condition: MedicationCondition, context?: {
         value: condition.value,
         ...(condition.unit ? { unit: condition.unit } : {})
       },
-      text: condition.text
+      text: condition.text,
+      // Native fields own the measurement. The logic only adds the marker
+      // that they cannot hold.
+      ...(condition.registeredMeasurement ? { extension: [{ url: DOSAGE_CONDITION_R6_LOGIC_URL,
+        extension: [encodeConditionPredicate(condition)] }] } : {})
     };
   }
   if (condition.kind === "state") {
@@ -878,7 +843,10 @@ export function conditionToR6(condition: MedicationCondition, context?: {
   if (text === undefined) {
     const sourceLocale = context?.extension?.find(value => value.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)
       ?.extension?.find(value => value.url === "sourceLocale")?.valueCode;
-    const locale = context?.locale ?? sourceLocale ?? inferMedicationLocale(context?.text || conditionSourceText(condition));
+    // The label may be a translation; the retained directions show what was authored.
+    const authored = context?.extension?.find(value => value.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL)
+      ?.extension?.find(value => value.url === "instruction")?.valueString;
+    const locale = context?.locale ?? sourceLocale ?? inferMedicationLocale(authored || context?.text || conditionSourceText(condition));
     text = appendClinicalConditionText("", condition, resolveCourseLanguage(locale), locale);
   }
   return {
@@ -895,11 +863,14 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
     extension.url === DOSAGE_CONDITION_R6_LOGIC_URL)?.extension
     ?.find(child => child.url === "predicate");
   let state: Extract<MedicationCondition, { kind: "state" }> | undefined;
+  let marked: Extract<MedicationCondition, { kind: "measurement" }> | undefined;
   if (logic) {
     const parsed = decodeConditionPredicate(logic);
     if (isMedicationCondition(parsed)) {
-      if (parsed.kind !== "state" || parsed.finding || !value.details?.coding?.length) return parsed;
-      state = parsed;
+      if (parsed.kind === "measurement" && parsed.registeredMeasurement &&
+          value.valueQuantity?.value !== undefined && value.operation) marked = parsed;
+      else if (parsed.kind !== "state" || parsed.finding || !value.details?.coding?.length) return parsed;
+      else state = parsed;
     }
     // The original extension remains attached when its meaning is unfamiliar.
   }
@@ -928,6 +899,9 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
     if (name !== undefined) break;
   }
   name ??= label;
+  // The kind code alone names no observation, so the logic's name still applies.
+  if (name === undefined && marked && !value.code?.coding?.some(coding =>
+    coding.system !== INTERNAL_CONDITION_CODE_SYSTEM || coding.code !== "measurement")) name = marked.name;
   if (value.valueBoolean !== undefined &&
       (value.operation === undefined && value._operation === undefined ||
         value.operation === "eq" || value.operation === "ne")) {
@@ -975,7 +949,8 @@ function conditionFromR6(value: FhirR6DosageCondition): MedicationCondition {
   if (value.valueQuantity?.value !== undefined && value.operation && name &&
     ["gt", "ge", "lt", "le", "eq", "ne"].indexOf(value.operation) >= 0) {
     return {
-      kind: "measurement", name, operation: value.operation as "gt" | "ge" | "lt" | "le" | "eq" | "ne",
+      kind: "measurement", name, ...(marked?.name === name ? { registeredMeasurement: true as const } : {}),
+      operation: value.operation as "gt" | "ge" | "lt" | "le" | "eq" | "ne",
       value: value.valueQuantity.value,
       unit: value.valueQuantity.unit ?? (getDoseQuantityUnit(value.valueQuantity, false) || undefined),
       text: value.text ?? label ?? name
@@ -1318,8 +1293,9 @@ export function reconcileLiftedR5Safety(row: EzDosage): FhirR6DosageSafety | und
   return reconcileR5SafetyEdits(row.safety, projected, undefined, dose);
 }
 
-/** Lift real R6 concepts once into the familiar flat R5 dosage shape. */
-export function toEzDosages(dosages:readonly(FhirDosage|EzDosage)[]):EzDosage[] {
+/** Lift real R6 concepts once into the familiar flat R5 dosage shape.
+ * The authored directions choose the language of a generated condition label. */
+export function toEzDosages(dosages:readonly(FhirDosage|EzDosage)[],directions?:string):EzDosage[] {
   let result:EzDosage[]|undefined;
   for(let index=0;index<dosages.length;index++){
     const input=dosages[index] as EzDosage;
@@ -1338,7 +1314,7 @@ export function toEzDosages(dosages:readonly(FhirDosage|EzDosage)[]):EzDosage[] 
     const dates=needsDates?getDosageExcludedDates(input):undefined;
     if(!result)result=dosages.slice(0,index);
     const row:EzDosage=Object.assign({},input);
-    if(predicate)row.condition=[conditionToR6(predicate, input)];
+    if(predicate)row.condition=[conditionToR6(predicate, directions ? { text: directions, extension: input.extension } : input)];
     if(safety){
       // These two external editing owners and their saved baseline must not
       // share mutable quantities or Ratio annotations. Copy only lifted external
@@ -2799,9 +2775,7 @@ export function decodeR6SourceMetadata(
 }
 
 const PREDICATE: Record<string, BridgeField> = {
-  kind: { value: "valueCode" }, name: { value: "valueString" },
-  operation: { value: "valueCode" }, value: { value: "valueDecimal" },
-  unit: { value: "valueString" }, text: { value: "valueString" },
+  kind: { value: "valueCode" }, ...MEASUREMENT_FIELDS,
   expected: { value: "valueBoolean" }, finding: { value: "valueCoding" },
   wording: { instructionCondition: true }
 };
@@ -2917,6 +2891,13 @@ function decodeFields(
       const extensions = (result.extension ??= []) as FhirR6Extension[];
       extensions.push({ url: "urn:ezmedicationinput:StructureDefinition:medication-unrecognized-bridge-field",
         extension: [cloneStructuredValue(child)] });
+      continue;
+    }
+    // Predicates read scalar values once, including nested and registered
+    // measurements. Annotations stay on the source extension for round trips.
+    if (shape === PREDICATE && field.value && field.value !== "valueCoding") {
+      const value = child[field.value];
+      if (value !== undefined) result[child.url] = value;
       continue;
     }
     let value: unknown;

@@ -25,6 +25,7 @@
           "predicateLemmas": [
             "shake"
           ],
+          "relations": null,
           "polarity": "negate"
         }
       }
@@ -456,7 +457,7 @@
         "code": "419303009",
         "display": "With plenty of water",
         "text": "Take with plenty of water",
-        "thai": "รับประทานพร้อมน้ำดื่มจำนวนมาก"
+        "thai": "รับประทานพร้อมน้ำมาก ๆ"
       },
       "frames": [
         {

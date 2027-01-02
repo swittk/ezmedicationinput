@@ -379,6 +379,8 @@ export const COUNT_CONNECTOR_WORDS_DATA = setOf(source.countConnectorWords);
 export const SUPPLEMENTAL_DOSE_MODIFIERS = new Set(
   source.supplementalDoseModifiers.filter(word => COUNT_CONNECTOR_WORDS_DATA.has(word))
 );
+/** A determiner such as "another" supplies a single count before a discrete unit. */
+export const SUPPLEMENTAL_DOSE_DETERMINERS = setOf(source.supplementalDoseDeterminers);
 // MORE follows a count. Before a number it can introduce a comparison
 // such as "more than 30 minutes", which has its own typed boundary.
 export const POST_QUANTITY_MODIFIERS = new Set([...SUPPLEMENTAL_DOSE_MODIFIERS, ...source.postQuantityOnlyModifiers]);
@@ -407,6 +409,8 @@ export const OPEN_ENDED_COURSE_END_CONDITIONS = source.openEndedCourseEndConditi
 export const OPEN_ENDED_COURSE_END_LEADS = setOf(source.openEndedCourseEndLeads);
 /** Nominal quantifiers and event membership for typed medication-dose references. */
 export const DOSE_TARGET_NOMINAL_MODIFIERS = setOf(source.doseTargetNominalModifiers);
+/** Words of a dose-time reference that select nothing by themselves. */
+export const DOSE_TARGET_FILLERS = setOf(source.doseTargetFillers);
 export const DOSE_TARGET_SLOT_HEADS = setOf(source.doseTargetSlotHeads);
 export const DOSE_TARGET_QUANTIFIERS = new Map<string, "all" | "both">(
   Object.keys(source.doseTargetQuantifiers).map(key => [key,
@@ -540,6 +544,8 @@ export const TIMING_ANAPHORA_PHRASES =
 
 export const CLOCK_LEAD_TOKENS = setOf(source.clockLeadTokens);
 export const EVENT_PREPOSITIONS = setOf(source.eventPrepositions);
+/** "after each meal": the relation selects every occurrence of the event. */
+export const EVENT_DISTRIBUTIVE_DETERMINERS = setOf(source.eventDistributiveDeterminers);
 export const EVENT_ARTICLE_TOKENS = setOf(source.eventArticleTokens);
 export const MEASUREMENT_INSTRUMENT_LEADS = setOf(source.measurementInstrumentLeads);
 export const INSTRUCTION_NOMINAL_ARTICLES = setOf(source.instructionNominalArticles);
@@ -741,6 +747,7 @@ export const ACTION_COORDINATION_CONNECTORS = setOf([
 ]);
 /** Closed-class contrast that connects two instructions, not a new action. */
 export const ACTION_DISCOURSE_CONNECTORS = setOf(source.actionDiscourseConnectors);
+export const ACTION_DISCOURSE_CONNECTOR_I18N: Readonly<Record<string, Record<string, string>>> = source.actionDiscourseConnectorI18n;
 /** Compositional phrasal sequencers; single-token THEN remains the relation lexicon's authority. */
 export const TRAILING_PHASE_RELATION_ADVERBS = setOf(source.trailingPhaseRelationAdverbs);
 export const REGIMEN_SEQUENCE_CONNECTOR_PHRASES: readonly (readonly string[])[] =

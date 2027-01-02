@@ -1,3 +1,5 @@
+import { registeredNominalLabel } from "./locale-realization";
+import { treatmentRelativePeriodStartAt } from "./hpsg/rules/timing-rules";
 import type { CanonicalSourceSpan } from "./types";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "./medication-condition";
@@ -18,8 +20,8 @@ import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning
 import { normalizeUnit } from "./unit-lexicon";
 import { measuredClockShiftSeconds } from "./timing-summary";
 import { productRouteHint } from "./hpsg/rules/product-route";
-import { explicitDoseLexicalEnd, actionRouteEnd } from "./hpsg/rules/core-rules";
-import { type QuantityLexicalContext, quantityTokenAvailable, hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
+import { explicitDoseLexicalEnd, actionRouteEnd, impliedSingleDoseAt } from "./hpsg/rules/core-rules";
+import { type QuantityLexicalContext, doseDivisionAt, quantityTokenAvailable, hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import {
   additionalOccurrenceAt, markedOccurrenceAt, cadenceNominalEnd, courseStartNominalAt,
   courseEndNominalAt, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt,
@@ -43,11 +45,11 @@ import {
   isPunctuation,
   plainClinicalNumberAt
 } from "./hpsg/rule-context";
-import { resolveSymptomDefinition } from "./symptom-terminology";
+import { isPatientStatePhrase, resolveSymptomDefinition } from "./symptom-terminology";
 import { isMedicationAdministrationMethod, resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
-import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
-import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
+import { inferMedicationLocale, medicationSourceLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
+import { pluralizeBodySiteText, getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument } from "./instruction-action-locale-adapter";
 import { joinLocalizedTokens, medicationDoseSlotNominalLabels } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
@@ -55,6 +57,7 @@ import {
   relationHasGrammarFeature,
   getAdviceRelationCanonicalSetByGrammarFeature,
   relationHasSemanticClass,
+  restrictedConditionRelation,
   resolveActionRelationSurface,
   resolveAdviceRelationSurface,
   resolveActionRelationSurfaceByGrammarFeature
@@ -85,9 +88,9 @@ import {
   DOSE_TARGET_NOMINAL_MODIFIERS,
   DOSE_TARGET_EVENT_MEMBERS,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
-  POST_QUANTITY_MODIFIERS,
+  DOSE_DIVISION_HEADS, INSTRUCTION_QUANTITY_UNIT_LABELS, POST_QUANTITY_MODIFIERS,
   compactDurationParts,
-  EVENT_ARTICLE_TOKENS,
+  EVENT_ARTICLE_TOKENS, EVENT_DISTRIBUTIVE_DETERMINERS,
   EVENT_PREPOSITIONS,
   NEXT_DAY_START_LEADS,
   EVENT_OFFSET_ARTICLES,
@@ -97,11 +100,12 @@ import {
   INSTRUCTION_NOMINAL_ARTICLES,
   MEASUREMENT_INSTRUMENT_LEADS,
   MEDICATION_OBJECT_FILLERS,
-  MEDICATION_OBJECT_MODIFIERS, OBSERVATION_LEADS, OBSERVATION_HEADS, OBSERVATION_MODIFIERS,
+  MEDICATION_OBJECT_MODIFIERS, SUPPLEMENTAL_DOSE_MODIFIERS, OBSERVATION_LEADS, OBSERVATION_HEADS, OBSERVATION_MODIFIERS,
   INSTRUCTION_DURATION_UNITS,
   OCCURRENCE_COUNT_MODIFIERS,
   PRN_LEADS,
   PRN_STANDALONE_REASON_LEADS,
+  PRN_CONTEXTUAL_REASON_LEADS,
   MEAL_RELATION_BY_TOKEN,
   RANGE_CONNECTORS,
   doseRangeNumberAt,
@@ -127,7 +131,7 @@ import {
   getMedicationInstructionConcept
 } from "./instruction-concept-terminology";
 import {
-  isMedicationInstructionActivityOnlyAlias,
+  directObjectWording, isMedicationInstructionActivityOnlyAlias,
   isMedicationWithholdingHeadCandidate,
   medicationInstructionActionTypedWithholdingTarget,
   refineMedicationInstructionWithholdingSense,
@@ -286,6 +290,13 @@ function actionCandidateIsPerPeriodGrammar(parts: Lexeme[], index: number): bool
 export function isInstructionConditionActivity(
   parts: Lexeme[], index: number, definition: ActionDefinition, surface: string
 ): boolean {
+  // "if not eating", "if able to swallow": the verb ends a named condition.
+  for (let first = index, text = parts[index].original; first > 0 && first > index - 5; ) {
+    if (relationHasGrammarFeature(resolveActionRelationSurface(key(parts[first - 1])), "conditionalTail") &&
+        isPatientStatePhrase(text)) return true;
+    first--;
+    text = parts[first].original + (parts[first].sourceEnd === parts[first + 1].sourceStart ? "" : " ") + text;
+  }
   if (!isMedicationInstructionActivityOnlyAlias(definition, surface) ||
       actionDirectiveLicenseAt(parts, index)) return false;
   for (let cursor = index - 1; cursor >= 0; cursor--) {
@@ -370,7 +381,12 @@ export function actionMatchAt(
           : resolveMedicationInstructionAction(candidate);
       const joined = length === 1 && lexical?.supportVerb && current
         ? resolveCompoundMedicationMethod(current, next, options, productComplement) : undefined;
-      const definition = joined ?? lexical;
+      // Add selects preparation when a measured ingredient has a second measured medium.
+      const ingredientEnd = lexical?.code === "add" && !selected
+        ? explicitDoseLexicalEnd(parts, index + length, options, endExclusive) : undefined;
+      const prepared = ingredientEnd !== undefined && key(parts[ingredientEnd]) === "to" &&
+        explicitDoseLexicalEnd(parts, ingredientEnd + 1, options, endExclusive) !== undefined;
+      const definition = joined ?? (prepared ? resolveMedicationInstructionAction("mix", options) : lexical);
       const headLength = joined ? 2 : length;
       if (definition) {
         // The final word of a configured meal can also be an action.
@@ -413,6 +429,14 @@ export function actionMatchAt(
               nominal?.role === AdviceArgumentRole.Site ||
               resolveSymptomDefinition(phrase, options?.prnReasonMap, options?.symptomMap)) continue;
         }
+        // "after every dressing change", "with a cotton swab": the noun's own head is not a direction.
+        if (!joined && previous && !definition.primaryAdministrationHead && index > 1 &&
+            /^(?:activity|material|object)$/u.test(
+              resolveMedicationInstructionConcept(`${key(previous)} ${key(current)}`, options)?.role ?? "") &&
+            (/^(?:each|every|the|an?|clean|new|sterile)$/u.test(key(parts[index - 2])) ||
+              resolveActionRelationSurface(key(parts[index - 2])))) continue;
+        // "with clean hands": the word describes the hands.
+        if (governingRelation === AdviceRelation.With && !joined) continue;
         if (governingRelation && !(includeGovernedProcedure && definition.procedural &&
             relationHasGrammarFeature(governingRelation, "activityFallback"))) {
           const argument = parts[index + headLength];
@@ -496,6 +520,14 @@ export function codingFromSite(text: string, options?: ParseOptions): AdviceArgu
   return argumentFromResolvedSite(resolved, text);
 }
 
+/** "Avoid eyes" stays plural; the registered label names one eye. */
+function authoredPluralSite(label: string, text: string): string | undefined {
+  const head = label.replace(/^the\s+/iu, "").toLowerCase(), authored = text.trim().toLowerCase();
+  const noun = authored.replace(/^the\s+/u, "");
+  return noun !== head && pluralizeBodySiteText(head).toLowerCase() === noun
+    ? (/^the\s/iu.test(label) ? "the " : "") + noun : undefined;
+}
+
 function argumentFromResolvedSite(
   resolved: ReturnType<typeof resolveBodySitePhrase>, text: string
 ): AdviceArgument | undefined {
@@ -510,7 +542,7 @@ function argumentFromResolvedSite(
     ...(resolved.definition?.administrationTargetCount !== undefined
       ? { administrationTargetCount: resolved.definition.administrationTargetCount } : {}),
     i18n: withMedicationSourceI18n(text, {
-      en: resolved.englishObjectText,
+      en: authoredPluralSite(resolved.englishObjectText, text) ?? resolved.englishObjectText,
       ...(resolved.definition?.i18n ?? {}),
       ...(resolved.siteI18n ?? {})
     })
@@ -593,6 +625,7 @@ function timeArgumentFromParts(
   // single-complement path retains its existing event search.
   let first = 0;
   while (EVENT_ARTICLE_TOKENS.has(canonicalParts[first])) first++;
+  if (start + first < endExclusive && distributiveEventAt(parts, start + first)) first++;
   // Exact caller nominals keep the same precedence as registered stock
   // compounds; a contained generic event cannot replace their selected role.
   const declared = options?.instructionConceptMap &&
@@ -604,7 +637,7 @@ function timeArgumentFromParts(
   if (relative && (governingRelation === undefined || governingRelation === relative.relation)) {
     const { duration } = relative, range = duration.range;
     const text = trimSemanticText(sourceFor(parts, start, endExclusive, input));
-    const sourceLocale = baseLanguageTag(options?.locale) ?? inferMedicationLocale(text, "en");
+    const sourceLocale = medicationSourceLocale(text, options?.locale);
     // The complete constituent still owns Time when its endpoint units cannot
     // fit one advice quantity. Keep that wording without a partial scalar/event.
     if (range && range.low?.unit !== range.high?.unit)
@@ -815,6 +848,19 @@ function argumentFromParts(
     // constructional fallback. The fallback is only for opaque/free text.
     return direct;
   }
+  // "after each bowel movement": the determiner counts a registered event.
+  if (/^(?:each|every)$/u.test(key(parts[nominalStart])) && nominalStart + 1 < endExclusive) {
+    const event = argumentFromParts(parts, nominalStart + 1, endExclusive, input, undefined, options, AdviceArgumentRole.Activity);
+    if (event?.role === AdviceArgumentRole.Activity && event.coding?.code)
+      return { ...event, text, i18n: { en: text, ...composeLocalizedRecords([event.i18n],
+        ([name], locale) => locale === "th" ? `${name}ทุกครั้ง` : undefined) } };
+  }
+  if (parts[endExclusive - 1].original === "ทุกครั้ง" && start + 1 < endExclusive) {
+    const event = argumentFromParts(parts, start, endExclusive - 1, input, undefined, options, AdviceArgumentRole.Activity);
+    if (event?.role === AdviceArgumentRole.Activity && event.coding?.code)
+      return { ...event, text, i18n: { ...composeLocalizedRecords([event.i18n ?? event.coding.i18n],
+        ([name], locale) => baseLanguageTag(locale) === "en" ? `each ${name}` : undefined), th: text } };
+  }
   let resolvedSite = codingFromSite(text, options);
   if (!resolvedSite && isBodySiteNominalModifier(key(parts[start]))) {
     const nominal = bodySiteModifierNominalAt(parts, start, options?.siteCodeMap, {
@@ -950,11 +996,34 @@ function knownMealState(
     trimSemanticText(sourceFor(parts, start, end, input)));
 }
 
+/** An article with a bare dose noun: "a dose", "the dose". A count stays an amount. */
+function givenDoseEnd(parts: Lexeme[], start: number, options?: ParseOptions): number | undefined {
+  let head = start;
+  while (parts[head] && (EVENT_ARTICLE_TOKENS.has(key(parts[head])) || INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[head])))) head++;
+  return head > start && parts[head] &&
+    resolveMedicationInstructionConcept(key(parts[head]), options)?.code === "medication-dose" ? head + 1 : undefined;
+}
+
+/** "After a dose" names when the medicine was given, never an amount to take. */
+function givenDoseArgument(
+  parts: Lexeme[], start: number, endExclusive: number, input: string, offset: number,
+  relation: AdviceRelation | undefined, options?: ParseOptions
+): AdviceArgument | undefined {
+  if (relation !== AdviceRelation.After && relation !== AdviceRelation.Before) return undefined;
+  const bounds = semanticArgumentBounds(parts, start, endExclusive);
+  if (bounds.start >= bounds.endExclusive || givenDoseEnd(parts, bounds.start, options) !== bounds.endExclusive) return undefined;
+  const given = internalArgument("administration of the dose",
+    trimSemanticText(sourceFor(parts, bounds.start, bounds.endExclusive, input)), options);
+  return given && { ...given, relation, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
+}
+
 function timeArgumentsFromParts(
   parts: Lexeme[], start: number, endExclusive: number, input: string,
   offset: number, relation: AdviceRelation | undefined, singleEnd = endExclusive, options?: ParseOptions,
   nominalComplement = false, complete = false
 ): AdviceArgument[] | undefined {
+  const given = givenDoseArgument(parts, start, endExclusive, input, offset, relation, options);
+  if (given) return [given];
   // Two coordinated governors can share one complete registered event.
   if (relationHasGrammarFeature(relation, "activityFallback") &&
       coordinationConnectorKind(key(parts[start])) === "conjunction") {
@@ -970,6 +1039,8 @@ function timeArgumentsFromParts(
     }
   }
   const members = argumentCoordinationMembers(parts, start, endExclusive);
+  // "Between breakfast and lunch" is one interval, not two dosing times.
+  if (members.length > 1 && relationHasSemanticClass(relation, "interval")) return undefined;
   // Adjacent Thai event nominals share the same selected schedule list.
   // Require complete registered daughters and contiguous source characters;
   // an unknown tail or a complete configured nominal keeps its own meaning.
@@ -1237,6 +1308,14 @@ function actionArgumentRelation(
   return relationHasSemanticClass(advice, "accompaniment") ? advice : undefined;
 }
 
+/** The relation introduced at this token, with "only" belonging to the condition after it. */
+function actionRelationAt(
+  parts: Lexeme[], index: number, preferredSemanticClasses?: readonly string[]
+): AdviceRelation | undefined {
+  return actionArgumentRelation(key(parts[index]), preferredSemanticClasses) ??
+    restrictedConditionRelation(key(parts[index]), key(parts[index + 1]));
+}
+
 /** A participle introducing a tool immediately after a measured amount
  * fills the same material slot as With. Other uses stay activities. */
 function measuredInstrumentAt(
@@ -1282,7 +1361,7 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
     const quantity = DOSE_COMPARATOR_PREFIXES.has(lower)
       ? doseComparatorNumberAt(parts, index, endExclusive, lower) : undefined;
     if (quantity) { index = quantity.numericIndex; continue; }
-    const relation = actionArgumentRelation(lower) ?? (definition && index + 1 < endExclusive
+    const relation = actionRelationAt(parts, index) ?? (definition && index + 1 < endExclusive
       ? measuredInstrumentAt(parts, index, definition, options, start) : undefined);
     // A bounded temporal relation requires its selected duration. Its
     // unquantified spatial homograph remains with the anatomical nominal.
@@ -2296,6 +2375,21 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       }
     }
   }
+  if (object && !object.conceptId && !c.amount && !object.i18n && objectEnd > argumentStart + 1 &&
+      definitionCanRepresentPrimaryAdministration(c.definition)) {
+    const single = impliedSingleDoseAt(parts, argumentStart, options, objectEnd);
+    const labels = single?.end === objectEnd && INSTRUCTION_QUANTITY_UNIT_LABELS.get(single.unit)?.locales;
+    if (labels) {
+      const source = medicationSourceLocale(object.text, options?.locale);
+      const i18n: Record<string, string> = { [source]: object.text };
+      for (const target of Object.keys(labels)) {
+        if (target === source) continue;
+        const wording = getInstructionActionLocaleAdapter(target).realizeObjectDeterminer?.("1 " + labels[target].one, "additional");
+        if (wording) i18n[target] = wording;
+      }
+      object = { ...object, i18n, span: rangeFor(parts, argumentStart, objectEnd, offset) };
+    }
+  }
   const args = parsedArgs(amountOnly ? undefined : object, finalManner);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
   const durationSpan = duration?.span;
@@ -2391,12 +2485,33 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   }
   return { args, semanticEnd };
 };
+/** "Swish vigorously for 1 minute": an adverb ends the head, before any relation or measure. */
+function mannerBeforeComplements(c: ActionArgumentParseContext): { start: number; argument: AdviceArgument } | undefined {
+  const measured = c.duration?.span
+    ? partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset) ?? c.segmentEnd : c.segmentEnd;
+  const end = Math.min(measured, c.relIndex >= 0 ? c.relIndex : c.segmentEnd);
+  return end > c.argumentStart
+    ? terminalMannerArgument(c.parts, c.argumentStart, end, c.input, c.offset, c.options) : undefined;
+}
 const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
-  const { parts, argumentStart, segmentEnd, input, options, relIndex } = c;
-  const args = parsedArgs(argumentFromParts(parts, argumentStart,
-    relIndex >= 0 ? relIndex : segmentEnd, input, AdviceArgumentRole.Container, options));
+  const { parts, argumentStart, segmentEnd, input, options, relIndex, duration } = c;
+  const measured = duration?.span && duration.quantity
+    ? partIndexForAbsoluteSourceStart(parts, duration.span.start, c.offset) : undefined;
+  // "For 10 seconds" measures the action itself; it is no activity of its own.
+  const ordered = c.relation === AdviceRelation.After || c.relation === AdviceRelation.Before;
+  const measuredComplement = measured === relIndex + 1 && ordered;
+  // "10 seconds before use" places the action; it does not time it.
+  const offsetMeasure = ordered && measured !== undefined && measured < relIndex;
+  const elapsed = !measuredComplement && !offsetMeasure && measured !== undefined && (relIndex < 0 ||
+    (relationHasGrammarFeature(c.relation, "durationComplement") ||
+      relationHasGrammarFeature(c.relation, "includeDuration")) && measured <= relIndex + 1);
+  const manner = mannerBeforeComplements(c);
+  const headEnd = manner?.start ?? Math.min(relIndex >= 0 ? relIndex : segmentEnd, elapsed ? measured! : segmentEnd);
+  const args = parsedArgs(headEnd > argumentStart
+    ? argumentFromParts(parts, argumentStart, headEnd, input, AdviceArgumentRole.Container, options) : undefined,
+  manner?.argument, elapsed ? duration : undefined);
   let semanticEnd: number | undefined;
-  if (relIndex >= 0) {
+  if (relIndex >= 0 && !elapsed) {
     let activityEnd = c.relationTargetEnd;
     for (let index = relIndex + 1; index < activityEnd; index += 1) {
       const current = key(parts[index]);
@@ -2404,11 +2519,25 @@ const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         activityEnd = index; semanticEnd = index; break;
       }
     }
+    if (duration?.quantity && duration.span && measuredComplement) {
+      const after = partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, c.offset);
+      if (after !== undefined && after + 1 < activityEnd && key(parts[after]) === "of") {
+        const activity = argumentFromParts(parts, after + 1, activityEnd, input, AdviceArgumentRole.Activity, options);
+        if (activity) {
+          args.push({ ...activity, role: AdviceArgumentRole.Activity, measuredActivity: true,
+            quantity: duration.quantity, relation: c.relation,
+            span: rangeFor(parts, relIndex + 1, activityEnd, c.offset) });
+          return { args, semanticEnd };
+        }
+      }
+    }
     const target = argumentFromParts(parts, relIndex + 1, activityEnd, input,
       c.relation === AdviceRelation.Until ? AdviceArgumentRole.Result : AdviceArgumentRole.Activity, options);
     if (target && relationHasSemanticClass(c.relation, "temporal")) {
       target.relation = c.relation;
       target.span = rangeFor(parts, relIndex + 1, activityEnd, c.offset);
+      // "Gently 10 seconds before use": the manner ends the object, so the event keeps its offset.
+      if (offsetMeasure && manner) target.quantity = duration!.quantity;
     }
     pushArgument(args, target);
   }
@@ -2697,7 +2826,8 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     temporalTarget.relation = c.relation;
     temporalTarget.span = rangeFor(c.parts, c.relIndex + 1, c.relationTargetEnd, c.offset);
   }
-  return { args: parsedArgs(c.amount, c.duration, c.accompaniment, temporalTarget, ...(c.relationTimes ?? [])) };
+  const manner = mannerBeforeComplements(c);
+  return { args: parsedArgs(c.amount, manner?.argument, c.duration, c.accompaniment, temporalTarget, ...(c.relationTimes ?? [])) };
 };
 const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, duration } = c;
@@ -2769,17 +2899,21 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       }
     }
   }
-  // Communication measures immediately preceding a temporal governor
-  // describe the offset of the call, not its duration.
-  if (c.definition.semanticClass === "communicate" && duration?.quantity && !duration.relation &&
+  // Communication, check and pressure measures immediately preceding a temporal
+  // governor describe the offset of that action, not its duration.
+  if ((c.definition.semanticClass === "communicate" || c.definition.semanticClass === "follow-up" ||
+      c.definition.semanticClass === "apply_pressure") && duration?.quantity && !duration.relation &&
       duration.span && durationIndex !== undefined && !c.conditionalTail &&
       (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
       partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === relIndex &&
       relIndex + 1 < segmentEnd && c.relationTargetEnd === segmentEnd) {
-    const object = durationIndex > argumentStart
+    let object = durationIndex > argumentStart
       ? argumentFromParts(parts, argumentStart, durationIndex, input, AdviceArgumentRole.Object, options) : undefined;
+    if (object?.role === AdviceArgumentRole.Object)
+      object = selectDeterminedAdviceObject(c, object, argumentStart, durationIndex);
+    const anchor = timeArgumentFromParts(parts, relIndex + 1, segmentEnd, input, true, options, true, c.relation);
     return { ownsFrameRelation: true, tailRelationIndex: -1, args: parsedArgs(object, {
-      role: AdviceArgumentRole.Time, relation: c.relation, quantity: duration.quantity,
+      ...anchor, role: AdviceArgumentRole.Time, relation: c.relation, quantity: duration.quantity,
       text: sourceFor(parts, durationIndex, segmentEnd, input), span: rangeFor(parts, durationIndex, segmentEnd, offset)
     }) };
   }
@@ -2798,7 +2932,20 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // Temporal relation daughters belong to the same action. When an opaque
   // day/calendar qualifier is not executable, keep it as an editable Time
   // argument rather than rendering an unconditional withholding directive.
-  let localTime = eventFirstTime ? { ...eventFirstTime,
+  // As with Stop, an adjacent bare measure can qualify a withheld medicine's event.
+  const holdEvent = c.definition.argumentParserConfig?.medicationConditionEffect === "withhold" &&
+    duration?.quantity && !duration.relation && duration.span && !c.conditionalTail &&
+    (c.relation === AdviceRelation.Before || c.relation === AdviceRelation.After) &&
+    partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === relIndex &&
+    relIndex + 1 < c.relationTargetEnd &&
+    !timeArgumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, true, options, true)
+      ? argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Activity, options)
+      : undefined;
+  if (holdEvent && duration) {
+    duration.relation = c.relation;
+    holdEvent.span = rangeFor(parts, relIndex + 1, c.relationTargetEnd, offset);
+  }
+  let localTime = holdEvent ?? (eventFirstTime ? { ...eventFirstTime,
     text: sourceFor(parts, relIndex, c.relationTargetEnd, input),
     quantity: duration?.quantity, span: rangeFor(parts, relIndex, c.relationTargetEnd, offset) }
     : relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
@@ -2813,7 +2960,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
             relationHasGrammarFeature(c.relation, "activityFallback")
           ? knownTemporalActivity(parts, relIndex + 1, c.relationTargetEnd, input, options)
           : undefined
-      : undefined;
+      : undefined);
   if (localTime?.role === AdviceArgumentRole.Time &&
       weekdayNominalAt({ tokens: parts, options, limit: c.relationTargetEnd }, relIndex + 1)?.end === c.relationTargetEnd) {
     localTime.span = rangeFor(parts, relIndex + 1, c.relationTargetEnd, offset);
@@ -2845,6 +2992,12 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     ? argumentFromParts(parts, argumentStart, objectEnd, input,
       c.definition.argumentParser === "bare-duration" ? undefined : AdviceArgumentRole.Object, options)
     : undefined;
+  if (!selectedDoseSlot && object && unresolvedObjectArgument(object) &&
+      c.definition.argumentParserConfig?.medicationConditionEffect) {
+    // A governed Time ("on dialysis days") already closed this same dose nominal.
+    const words = parts.slice(argumentStart, objectEnd).map(key), slot: MedicationDoseSlotEventSelection = {};
+    if (medicationDoseSlotNominalEnd(words, options, true, slot) === words.length) selectedDoseSlot = slot;
+  }
   if (object && unresolvedObjectArgument(object) && selectedDoseSlot?.timing) {
     // The existing nominal walk proved the whole single slot. Preserve its
     // registered labels here; exact configured objects and opaque qualifiers
@@ -3155,6 +3308,14 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         time = { start: bounds.start, argument: { ...c.duration, role: AdviceArgumentRole.Time, relation: c.relation } };
     }
   }
+  // "Rotate sites every 3 days": the closing recurrence is when, not what.
+  if (!c.definition.administrationMethod && c.relIndex < c.argumentStart)
+    for (let start = c.argumentStart + 1; start < c.segmentEnd; start++)
+      if ((!time || start < time.start) && cadenceNominalEnd({ tokens: c.parts, options: c.options }, start) === c.segmentEnd) {
+        const span = rangeFor(c.parts, start, c.segmentEnd, c.offset);
+        time = { start, argument: { role: AdviceArgumentRole.Time, span, text: c.input.slice(span.start - c.offset, span.end - c.offset) } };
+        break;
+      }
   // The Duration parser has already attached the governor. Split only a
   // complete terminal span, never a relative Time or part of a longer Object.
   const terminalDuration = !time && c.relIndex >= c.argumentStart && c.relation === AdviceRelation.For &&
@@ -3761,6 +3922,10 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       break;
     }
   }
+  if (!activity && activityStart !== undefined && activityStart === c.relIndex + 1) {
+    activity = givenDoseArgument(c.parts, activityStart, c.segmentEnd, c.input, c.offset, c.relation, c.options);
+    if (activity) activity = { ...activity, relation: undefined };
+  }
   if (!activity && activityStart !== undefined && activityStart < c.segmentEnd) {
     if (activityStart === c.relIndex + 1 && c.relationTargetEnd < c.segmentEnd &&
         relationHasGrammarFeature(actionArgumentRelation(key(c.parts[c.relationTargetEnd])), "activityFallback")) {
@@ -3804,7 +3969,30 @@ const DURATION_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     activity = { ...activity, quantity: duration.quantity,
       span: { start: activity.span!.start, end: duration.span!.end } };
   }
-  const args = parsedArgs(measuredActivity ? undefined : duration, localTime, activity);
+  // "Stop after two weeks": the measure says when to stop. It is not also an
+  // event of that name, nor the length of the stop.
+  if (c.definition.semanticClass === "stop" && c.relation === AdviceRelation.After && duration?.span &&
+      activity?.span?.start === duration.span.start && activity.span.end === duration.span.end) {
+    duration.relation = c.relation;
+    activity = undefined;
+  }
+  // "Stop aspirin 7 days before surgery" names what is stopped before it says when.
+  let stopped: AdviceArgument | undefined;
+  if (c.definition.semanticClass === "stop" && !localTime && !c.conditionalTail) {
+    const durationIndex = duration?.span ? partIndexForAbsoluteSourceStart(c.parts, duration.span.start, c.offset) : undefined;
+    const end = Math.min(durationIndex ?? c.segmentEnd, c.relIndex >= c.argumentStart ? c.relIndex : c.segmentEnd);
+    const verb = actionMatchAt(c.parts, c.argumentStart, c.options);
+    const afterVerb = c.argumentStart + (verb?.length ?? 0);
+    // "Stop taking aspirin" stops the medicine; "stop dialysis" or "stop drinking" stops that activity.
+    const start = verb?.definition.semanticClass === "administration" &&
+      (afterVerb < end || verb.definition.primaryAdministrationHead) ? afterVerb : c.argumentStart;
+    if (start < end && end < c.segmentEnd && !(activityStart !== undefined && activityStart < end))
+      stopped = argumentFromParts(c.parts, start, end, c.input, AdviceArgumentRole.Object, c.options);
+    // Stop already means the medicine in hand.
+    if (stopped?.conceptId === "product" && !stopped.quantity) stopped = undefined;
+    if (stopped) stopped = { ...stopped, role: stopped.role === AdviceArgumentRole.Activity ? AdviceArgumentRole.Object : stopped.role, span: rangeFor(c.parts, start, end, c.offset) };
+  }
+  const args = parsedArgs(stopped, measuredActivity ? undefined : duration, localTime, activity);
   return relationInDuration ? { args, ownsFrameRelation: true, tailRelationIndex } : { args };
 };
 const PREPOSED_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
@@ -3903,7 +4091,7 @@ function buildActionFrame(
   const relIndex = relationIndex(parts, argumentStart, argumentLimit, options, false,
     definition, selectedDoseSlot);
   const rawRelation = relIndex >= 0
-    ? actionArgumentRelation(key(parts[relIndex]), definition.preferredRelationSemanticClasses) ??
+    ? actionRelationAt(parts, relIndex, definition.preferredRelationSemanticClasses) ??
       measuredInstrumentAt(parts, relIndex, definition, options, argumentStart)
     : undefined;
   const conditionalTail = relationHasGrammarFeature(rawRelation, "conditionalTail");
@@ -3927,10 +4115,7 @@ function buildActionFrame(
     }
   }
   const nextRelation = nextRelationIndex >= 0
-    ? actionArgumentRelation(
-        key(parts[nextRelationIndex]),
-        definition.preferredRelationSemanticClasses
-      )
+    ? actionRelationAt(parts, nextRelationIndex, definition.preferredRelationSemanticClasses)
     : undefined;
   const relationTargetEnd = nextRelationIndex >= 0 ? nextRelationIndex : argumentLimit;
   // A condition starts its own daughter after any number of complements.
@@ -3939,7 +4124,7 @@ function buildActionFrame(
   for (let index = relIndex; index >= 0;
       index = index === relIndex ? nextRelationIndex : relationIndex(parts, index + 1, argumentLimit, options)) {
     const candidate = index === relIndex ? rawRelation : index === nextRelationIndex ? nextRelation
-      : actionArgumentRelation(key(parts[index]), definition.preferredRelationSemanticClasses);
+      : actionRelationAt(parts, index, definition.preferredRelationSemanticClasses);
     if (relationHasGrammarFeature(candidate, "conditionalTail")) {
       semanticEnd = index;
       break;
@@ -4045,6 +4230,21 @@ function buildActionFrame(
     separableParticleIndex: actionMatch.separableParticleIndex
   });
   const args = parsed.args;
+  // The administration schedule owns the offset of a dose. A warning or
+  // separate procedure owns its own measured event, including any comparator.
+  if (duration?.quantity && duration.span && !duration.relation &&
+      (polarity === AdvicePolarity.Negate || !definitionCanRepresentPrimaryAdministration(definition)) &&
+      args.indexOf(duration) < 0 &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === relIndex) {
+    const index = args.findIndex(arg => arg.role === AdviceArgumentRole.Time && arg.relation === relation &&
+      !arg.quantity && arg.span?.start === offset + parts[relIndex + 1]?.sourceStart);
+    const time = args[index];
+    if (time?.span) {
+      const span = { start: duration.span.start, end: time.span.end };
+      args[index] = { ...time, quantity: duration.quantity, span, text: input.slice(span.start - offset, span.end - offset) };
+    }
+  }
   const modifier = prefixed?.preposedModifier;
   if (modifier) pushArgument(args, {
     ...modifier.argument, span: rangeFor(parts, modifier.index, modifier.index + 1, offset)
@@ -4197,6 +4397,24 @@ function buildActionFrame(
       pushArgument(args, time);
     }
   }
+  // The meal itself is what a bare "skip breakfast" withholds, not a time.
+  if (definition.argumentParserConfig?.medicationConditionEffect === "withhold" &&
+      args[0]?.role === AdviceArgumentRole.Time && !args[0].relation &&
+      BARE_MEAL_NOMINALS.has(args[0].normalized as EventTiming) && args[0].span) {
+    const { start, end } = args[0].span;
+    const meal = argumentFromParts(parts, parts.findIndex(part => offset + part.sourceStart === start),
+      parts.findIndex(part => offset + part.sourceEnd === end) + 1, input, AdviceArgumentRole.Object, options);
+    // The meal concept is named here only: its words elsewhere are event timing.
+    if (meal) args[0] = { ...meal, span: args[0].span,
+      conceptId: BARE_MEAL_CONCEPTS.get(args[0].normalized as EventTiming) ?? meal.conceptId };
+  }
+  // Likewise "skip meals" withholds the meals, not a dose taken with food.
+  if ((definition.semanticClass === "withhold-administration" || definition.semanticClass === "miss") && !args[0]?.relation &&
+      (args[0]?.conceptId === "food" || args[0]?.conceptId === "meal")) args[0].role = AdviceArgumentRole.Object;
+  if (definition.semanticClass === "miss" && args[0]?.role === AdviceArgumentRole.Object && !args[0].conceptId) {
+    const meal = BARE_MEAL_CONCEPTS.get(EVENT_TIMING_TOKENS[args[0].text.trim().toLowerCase()] as EventTiming);
+    if (meal) args[0].conceptId = meal;
+  }
   const coordinatedActivities = relationTimes && relationTimes.length > 1 &&
     relationTimes.every(arg => arg.role === AdviceArgumentRole.Activity && arg.relation) &&
     relationTimes.some(arg => arg.relation !== relationTimes[0].relation);
@@ -4239,6 +4457,17 @@ function buildActionFrame(
       if (tail.start !== temporalIndex || !(completeTimes || completeCompanion)) return undefined;
     }
   }
+  // In a limit such as "until 48 hours after surgery" the measure
+  // displaces the event. It isn't a separate result of the action.
+  if (relation === AdviceRelation.Until && duration?.quantity && duration.span &&
+      (nextTemporal === AdviceRelation.Before || nextTemporal === AdviceRelation.After) &&
+      partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === temporalIndex &&
+      args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation === nextTemporal)) {
+    const result = args.findIndex(arg => (arg.role === AdviceArgumentRole.Result ||
+      arg.role === AdviceArgumentRole.Duration && !arg.relation) &&
+      arg.span?.start === duration.span!.start && arg.span?.end === duration.span!.end);
+    if (result >= 0) args[result] = { ...duration, relation: nextTemporal };
+  }
   // A measured medium used on a separate object belongs to that
   // cleansing procedure. A Site or a direct amount still licenses a dose.
   const cleaningMedium = amount?.span && definition.semanticClass === "cleanse" &&
@@ -4279,6 +4508,50 @@ function buildActionFrame(
     });
   }
 
+  // "After 8 hours" is when the action happens, never how long it lasts. The
+  // measure keeps that governor, and its untyped copy is not a second time.
+  if (definition.semanticClass === "medical_advice" && !args.some(arg => arg.role === AdviceArgumentRole.Duration)) {
+    // "See your doctor in 2 weeks": this head has no duration valence of its own.
+    for (let index = argumentStart; index + 1 < semanticEnd; index++) {
+      const visit = actionArgumentRelation(key(parts[index])) === AdviceRelation.In
+        ? durationArgumentAt(parts, index + 1, parts.length, input, offset) : undefined;
+      if (!visit?.span) continue;
+      const lead = offset + parts[index].sourceStart;
+      for (let at = args.length - 1; at >= 0; at--)
+        if (args[at].span && args[at].span!.end > lead && args[at].span!.start < visit.span.end || visit.text.indexOf(args[at].text) >= 0) args.splice(at, 1);
+      args.push(visit);
+      break;
+    }
+  }
+  const waitIndex = args.findIndex(arg => arg.role === AdviceArgumentRole.Duration && arg.span && !arg.relation);
+  if (waitIndex >= 0) {
+    const wait = args[waitIndex];
+    const start = partIndexForAbsoluteSourceStart(parts, wait.span!.start, offset);
+    const end = partIndexAfterAbsoluteSourceEnd(parts, wait.span!.end, offset);
+    const governor = start !== undefined && start > argumentStart - 1 && parts[start - 1]
+      ? actionArgumentRelation(key(parts[start - 1])) : undefined;
+    // A visit or a test is one occasion: "follow up 2 weeks" says when it is due.
+    const occasion = definition.semanticClass === "follow-up" && governor !== AdviceRelation.For ||
+      governor === AdviceRelation.In && (definition.semanticClass === "medical_advice" || definition.semanticClass === "communicate");
+    const visitDelay = governor === AdviceRelation.After && (definition.semanticClass === "follow-up" ||
+      definition.semanticClass === "medical_advice" || definition.semanticClass === "communicate");
+    if (start !== undefined && end !== undefined && (governor === AdviceRelation.After || occasion) &&
+        (visitDelay || occasion && governor === AdviceRelation.In || end >= semanticEnd || elapsedArgumentEndsAt(parts, end, options))) {
+      args[waitIndex] = { ...wait, relation: governor === AdviceRelation.After ? governor : AdviceRelation.In };
+      // "อีก 2 สัปดาห์" is "in another 2 weeks"; its modifier is not an object.
+      if (occasion && SUPPLEMENTAL_DOSE_MODIFIERS.has(key(parts[start - 1]))) {
+        const modifier = parts[start - 1].original.trim();
+        for (let index = args.length - 1; index >= 0; index--)
+          if (index !== waitIndex && args[index].text.trim() === modifier) args.splice(index, 1);
+      }
+      for (let index = args.length - 1; index >= 0; index--) {
+        const copy = args[index];
+        if (index !== waitIndex && !copy.conceptId && !copy.quantity && copy.text && wait.text.indexOf(copy.text) === 0 &&
+            (copy.role === AdviceArgumentRole.Time || copy.role === AdviceArgumentRole.Activity)) args.splice(index, 1);
+      }
+    }
+  }
+
   const codings = [
     ...medicationInstructionActionCodings(definition),
     ...medicationInstructionActionContextualCodings(definition, args)
@@ -4295,6 +4568,21 @@ function buildActionFrame(
   if (span.end < lexicalSpan.end &&
       args.some(arg => arg.quantity && arg.span?.end === lexicalSpan.end)) {
     span.end = lexicalSpan.end;
+  }
+  // A comma-separated continuation of a warning remains a coordinated
+  // complement. The registered compound action still owns its coded meaning.
+  if (polarity === AdvicePolarity.Negate && args[0]?.role === AdviceArgumentRole.Object &&
+      parts[argumentStart]?.original === "," && !args[0].conceptId && !args[0].relation &&
+      actionArgumentRelation(key(parts[argumentStart + 1])) === undefined &&
+      coordinationConnectorKind(key(parts[argumentStart + 1])) === "unknown" &&
+      args[0].text && registeredNominalLabel("or " + args[0].text, "en")) {
+    const object = args[0];
+    args[0] = { ...object, text: "or " + object.text };
+  }
+  if (!frameRelation && args[0]?.conceptId && !args[0].relation && !args[0].quantity &&
+      definition === getMedicationInstructionAction(definition.code)) {
+    const wording = directObjectWording(definition.code, args[0].text.toLowerCase());
+    if (wording) args[0] = { role: AdviceArgumentRole.Object, text: args[0].text, span: args[0].span, i18n: { ...wording } };
   }
   // Optional procedural actions retain their lexical warning force. A
   // licensed affirmative administration takes the action's own force instead.
@@ -4326,7 +4614,11 @@ function buildActionFrame(
     sourceText: input.slice(span.start - offset, span.end - offset),
     sequenceIndex
   };
-  if (medicationInstructionActionTypedWithholdingTarget(definition, args) === true)
+  const before = definition.code === "hold" && !args.length ? input.slice(0, span.start - offset).trim() : "";
+  const alternative = before && medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input))
+    .boundaries.alternative.exec(" " + before);
+  if (medicationInstructionActionTypedWithholdingTarget(definition, args) === true ||
+      alternative && alternative.index + alternative[0].length === before.length + 1)
     refineMedicationInstructionWithholdingSense(frame, definition);
   if (prefixed?.preposedTheme) {
     const bounds = prefixed.preposedTheme;
@@ -4645,7 +4937,10 @@ function actionCandidateBelongsToCurrentFrame(
       }
     }
     const complement = parts.slice(cursor + 1, index + 1).map(key).join(" ");
-    if (resolveMedicationInstructionConcept(complement, options)?.role === AdviceArgumentRole.Time) {
+    const complementRole = resolveMedicationInstructionConcept(complement, options)?.role;
+    // "Peritoneal dialysis" is one activity; its last word does not begin an action.
+    if (complementRole === AdviceArgumentRole.Time ||
+        complementRole === AdviceArgumentRole.Activity && cursor + 1 < index && !directiveLicense) {
       return true;
     }
     break;
@@ -4906,6 +5201,47 @@ function actionHasResolvedSiteBefore(
   return false;
 }
 
+const BARE_MEAL_CONCEPTS: ReadonlyMap<EventTiming, string> = new Map([
+  [EventTiming.Breakfast, "breakfast-meal"], [EventTiming.Lunch, "lunch-meal"], [EventTiming.Dinner, "dinner-meal"]
+]);
+
+const BARE_MEAL_NOMINALS: ReadonlySet<EventTiming | undefined> = new Set([
+  EventTiming.Breakfast, EventTiming.Lunch, EventTiming.Dinner, EventTiming.Meal
+]);
+
+/** "before each meal": the determiner belongs to the governed event. */
+function distributiveEventAt(parts: readonly Lexeme[], index: number): boolean {
+  return EVENT_DISTRIBUTIVE_DETERMINERS.has(key(parts[index])) && index > 0 &&
+    MEAL_RELATION_BY_TOKEN.has(key(parts[index - 1])) && eventTimingExpressionAt(parts, index) !== undefined;
+}
+
+/** "skip lunch if …" ends at the meal; "breakfast and dinner doses" does not. */
+function bareMealEndsClause(parts: Lexeme[], index: number): boolean {
+  let end = index;
+  while (BARE_MEAL_NOMINALS.has(EVENT_TIMING_TOKENS[key(parts[end])])) end++;
+  const next = key(parts[end]);
+  return !next || isPunctuation(next) || next === "if" || next === "when" || next === "unless";
+}
+
+/** "1 tablet for pain" names why the dose is taken. The symptom is not
+ * something the patient takes, so it cannot become the action's object. */
+function administrationReasonAt(parts: Lexeme[], index: number, options?: ParseOptions): boolean {
+  let reasonStart = key(parts[index]) === AdviceRelation.For ? index + 1 : undefined;
+  for (const lead of PRN_CONTEXTUAL_REASON_LEADS)
+    if (lead.requiresKnownReason && lead.parts.every((part, offset) =>
+      parts[index + offset]?.original.trim().toLowerCase() === part)) {
+      reasonStart = index + lead.parts.length;
+      break;
+    }
+  if (reasonStart === undefined) return false;
+  let reason = "";
+  for (let end = reasonStart; end < parts.length && end < reasonStart + 5; end++) {
+    reason += (reason ? " " : "") + parts[end].original;
+    if (resolveSymptomDefinition(reason, options?.prnReasonMap)) return true;
+  }
+  return false;
+}
+
 function actionTailIsRegimenModifier(
   parts: Lexeme[],
   actionStart: number,
@@ -4920,7 +5256,8 @@ function actionTailIsRegimenModifier(
   firstAdministrationTime?: AdviceArgument
 ): boolean {
   const token = key(parts[index]);
-  if (!token) return false;
+  if (!token || distributiveEventAt(parts, index)) return false;
+  if (definition?.semanticClass === "retain" && index > argumentStart && key(parts[index - 1]) === "your") return false;
   // A registered course opening belongs to the regimen, outside any
   // preceding event complement of the administration or adjustment.
   if (index > argumentStart && NEXT_DAY_START_LEADS.has(token) && !negatedAction && !governedComplement &&
@@ -4936,6 +5273,13 @@ function actionTailIsRegimenModifier(
        DOSE_TARGET_MERIDIEM_CLOCK_RANGES.has(token) ||
        (EVENT_TIMING_TOKENS[token] &&
         (medicationDoseSlotNominalEnd(parts.slice(argumentStart).map(key), options) ?? 0) > index - argumentStart))) return false;
+  // A meal named directly by a withholding head is its object ("skip
+  // breakfast"). Dosing "with breakfast" needs its own governor.
+  if (definition?.argumentParserConfig?.medicationConditionEffect === "withhold" &&
+      BARE_MEAL_NOMINALS.has(EVENT_TIMING_TOKENS[token]) &&
+      parts.slice(argumentStart, index).every(part => INSTRUCTION_NOMINAL_ARTICLES.has(key(part)) ||
+        BARE_MEAL_NOMINALS.has(EVENT_TIMING_TOKENS[key(part)])) &&
+      (bareMealEndsClause(parts, index) || !medicationDoseSlotNominalEnd(parts.slice(argumentStart).map(key), options))) return false;
   // A quantified ocular target belongs to its withholding nominal only
   // beside an already explicit ocular dose and independent cadence. Retain
   // the complete source for the Site grammar; standalone OD stays ambiguous.
@@ -5006,8 +5350,11 @@ function actionTailIsRegimenModifier(
   // maximum constituents for the independently authored regimen tail.
   if (regimenTail && (DURATION_LEAD_TOKENS.has(token) && durationNominalAt(parts, index) ||
       maximumDosePerPeriodAt({ tokens: parts, options }, index))) return true;
+  if (negatedAction && index === argumentStart && isExplicitPrnClauseLead(parts, index)) return false;
   if (PRN_LEADS.has(token) || governedComplement && isExplicitPrnClauseLead(parts, index) ||
       regimenTail && PRN_STANDALONE_REASON_LEADS.has(token) ||
+      !regimenTail && !negatedAction && definitionCanRepresentPrimaryAdministration(definition) &&
+        administrationReasonAt(parts, index, options) ||
       actionTailStartsPhrase(parts, index, AS_NEEDED_LEAD_PHRASES)) {
     return true;
   }
@@ -5205,6 +5552,10 @@ function actionTailIsRegimenModifier(
           argument.role === AdviceArgumentRole.MealState)) return true;
     }
     if (!relationHasGrammarFeature(relation, "accompanimentComplement")) continue;
+    // "with 15 mL warm water BID": the authored material also ends before a
+    // complete cadence, whether or not its own words are registered.
+    if (!negatedAction && (timingAbbreviationAt(parts[index], token) ||
+        cadenceNominalEnd({ tokens: parts, options }, index) !== undefined)) return true;
     const complement = definition?.argumentParser === "site-relation"
       ? nominalAccompanimentArgument(parts, cursor + 1, index, input, 0, relation, options)
       : argumentFromParts(parts, cursor + 1, index, input, undefined, options);
@@ -5918,7 +6269,7 @@ function attachProcedureCadence(
   if (cadenceStart === undefined) return end;
   const stop = cadenceNominalEnd({ tokens: parts, options }, cadenceStart);
   if (stop === undefined) return end;
-  const communication = frame.predicate.semanticClass === "communicate";
+  const communication = frame.predicate.semanticClass === "communicate" || frame.predicate.semanticClass === "follow-up";
   if (frame.polarity !== AdvicePolarity.Negate && !communication) {
     const object = frame.args[0];
     if (object.relation || object.quantity ||
@@ -5935,8 +6286,11 @@ function attachProcedureCadence(
   }
   if (before) pushArgument(frame.args, { ...before, relation: AdviceRelation.For });
   const span = rangeFor(parts, cadenceStart, stop, baseOffset);
-  pushArgument(frame.args, { role: AdviceArgumentRole.Time, span,
-    text: sourceText.slice(span.start - baseOffset, span.end - baseOffset) });
+  const cadence = { role: AdviceArgumentRole.Time, span, text: sourceText.slice(span.start - baseOffset, span.end - baseOffset) };
+  // "At 8 am daily" states the same facts as "daily at 8 am"; the clock keeps its own relation.
+  const clock = frame.args.length === 2 && frame.args[1].role === AdviceArgumentRole.Time ? frame.args.pop() : undefined;
+  pushArgument(frame.args, cadence);
+  if (clock) { pushArgument(frame.args, clock); frame.relation = undefined; }
   end = stop;
   // A local recurrence can have its own exact clocks or governed limits.
   // Keep these daughters together so they cannot schedule a separate dose.
@@ -6030,7 +6384,11 @@ export function parseInstructionActionProgram(
         negative = prefixed.polarity === AdvicePolarity.Negate;
         break;
       }
+      // A division can end an earlier action, but its count belongs to the
+      // quantity grammar. It cannot start a second manipulation instruction.
       const match = actionMatchAt(parts, index, options, true);
+      if (match && match.length === 1 && DOSE_DIVISION_HEADS.has(key(parts[index])) &&
+          doseDivisionAt({ tokens: parts, options }, index)) continue;
       if (match && !actionCandidateIsDoseUnit(parts, index, options) &&
           !actionCandidateIsAnchoredSiteModifier(parts, index, options)) {
         start = index;
@@ -6226,6 +6584,13 @@ export function parseInstructionActionProgram(
         break;
       }
       const currentKey = key(parts.slice(index, index + 1)[0]);
+      if (index === argumentStart && currentKey === AdviceRelation.For &&
+          startingMatch?.definition.argumentParserConfig?.medicationConditionEffect === "withhold" &&
+          (administrationReasonAt(parts, index, options) ||
+            parts.slice(index + 1, index + 5).some(p => /^(?:[<>≤≥=]|below|above|under|over)/iu.test(key(p))))) {
+        end = index;
+        break;
+      }
       if (index > argumentStart && isMedicationWithholdingHeadCandidate(startingMatch?.definition, negative) &&
           actionArgumentRelation(currentKey) === AdviceRelation.For) {
         const context = { tokens: parts, options, limit: end };
@@ -6410,7 +6775,7 @@ export function parseInstructionActionProgram(
       if (index > argumentStart && !scopedWithout && !activeWithout &&
           (startingMatch?.definition.semanticClass === "repeat" ||
            startingMatch?.definition.semanticClass === "measure" ||
-           startingMatch?.definition.semanticClass === "observe") &&
+           startingMatch?.definition.semanticClass === "observe" || startingMatch?.definition.semanticClass === "follow-up") &&
           DURATION_LEAD_TOKENS.has(key(parts[index])) && (!negative || frames.some(hasPositiveAmount))) {
         const duration = durationNominalAt(parts, index);
         if (duration && cadenceNominalEnd({ tokens: parts, options }, index + duration.tokens.length) !== undefined) {
@@ -6735,9 +7100,12 @@ export function parseInstructionActionProgram(
             frame.predicate.semanticClass === "administration" && frame.args.some(arg => arg.role === AdviceArgumentRole.Site) ||
             startingMatch && definitionCanRepresentPrimaryAdministration(startingMatch.definition) &&
             medicationInstructionActionTypedWithholdingTarget(startingMatch.definition, frame.args, true) === true
-          : frame.predicate.semanticClass === "communicate" && !hasMeasuredAmount(frame) &&
+          : frame.predicate.semanticClass === "follow-up" && (frame.args.length < 2 ||
+              frame.args.length === 2 && frame.args[1].role === AdviceArgumentRole.Time && !!frame.args[1].relation) ||
+            frame.predicate.semanticClass === "communicate" && !hasMeasuredAmount(frame) &&
             !definitionCanRepresentPrimaryAdministration(startingMatch?.definition) ||
             frame.args.length === 1 && (frame.predicate.semanticClass === "repeat" ||
+
             frame.predicate.semanticClass === "measure" || frame.predicate.semanticClass === "observe"))) {
         end = attachProcedureCadence(frame, parts, argumentStart, end, sourceText, baseOffset, options);
       }
@@ -6999,6 +7367,32 @@ export function parseInstructionActionProgram(
     }
     const args = boundAdviceMaterialReferenceArguments(frame, frames, options?.locale);
     if (args) frame.args = args;
+    // "at 22:00 only from the second week": the schedule owns the phase onset,
+    // so the clock argument ends at the clock and the onset is not repeated.
+    if (frame.args.some(arg => arg.role === AdviceArgumentRole.Time))
+      for (let index = 1; index < parts.length; index++) {
+        const onset = treatmentRelativePeriodStartAt(parts, index);
+        if (!onset) continue;
+        const tail = sourceText.slice(parts[index].sourceStart, parts[onset.tokenEnd - 1].sourceEnd).toLowerCase();
+        frame.args = frame.args.map(arg => {
+          if (arg.role !== AdviceArgumentRole.Time || !arg.text?.toLowerCase().endsWith(tail)) return arg;
+          const text = trimSemanticText(arg.text.slice(0, arg.text.length - tail.length));
+          return text ? { ...arg, text, ...(arg.normalized !== undefined ? { normalized: text.toLowerCase() } : {}),
+            ...(arg.span ? { span: { start: arg.span.start, end: arg.span.start + text.length } } : {}) } : arg;
+        });
+        break;
+      }
+    // "may repeat in 2 hours, max 2 in 24 hours": the repeat object keeps the
+    // limit's window, so no label prints the count without its period.
+    const object = frame.predicate.semanticClass === "repeat"
+      ? frame.args.find(arg => arg.role === AdviceArgumentRole.Object) : undefined;
+    // Only an unowned tail: a later amount or delay argument already keeps it.
+    if (object?.span && !frame.args.some(arg => arg.span && arg.span.end > object.span!.end) && /\d/u.test(sourceText.slice(object.span.end - baseOffset, frame.span.end - baseOffset))) {
+      const text = trimSemanticText(sourceText.slice(object.span.start - baseOffset, frame.span.end - baseOffset));
+      frame.args = frame.args.map(arg => arg !== object ? arg : { ...arg, text,
+        ...(arg.normalized !== undefined ? { normalized: text.toLowerCase() } : {}),
+        span: { start: object.span!.start, end: frame.span.end } });
+    }
   }
   return { frames, opaqueSpans, interleavedCadences, relativeClocks };
 }

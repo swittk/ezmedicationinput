@@ -1,3 +1,5 @@
+import { registeredBilateralBodySiteDefinition } from "../body-site-target";
+import { resolveBodySiteLexeme } from "../body-site-grammar";
 import { equalStructuredValues } from "../stable-structure";
 import { sameInstructionSourceOccurrence } from "./unification";
 import { NEXT_DAY_SCHEDULE_RULE, NEXT_DAY_ONSET_RULE } from "./lexical-classes";
@@ -658,6 +660,7 @@ export function projectHpsgSignToState(
 
   if (dose && dose.attachmentClass !== "procedure") {
     const clinical = dose.clinicalQuantity;
+    if (dose.supplemental) (state.primaryClause.dose ??= {}).supplemental = true;
     if (clinical) {
       state.primaryClause.clinicalQuantity = cloneClinicalQuantity(clinical);
       if (clinical.status === "resolved" && clinical.projectedDose) {
@@ -687,12 +690,34 @@ export function projectHpsgSignToState(
       if (dose.unit !== undefined) {
         state.unit = dose.unit;
       }
+      if (dose.allocation && state.primaryClause.dose) state.primaryClause.dose.allocation = dose.allocation;
       if (dose.comparator !== undefined) {
         (state.primaryClause.dose ??= {}).comparator = dose.comparator;
       }
     }
   }
 
+  // A distributive on the selected anatomy overrides the default for metric quantities.
+  const amount = state.primaryClause.dose;
+  if (site?.range && site.attachmentClass !== "procedure" && amount && !amount.allocation && tokens.some((token, index) => {
+    if (!site.range) return false;
+    if (token.siteMarker?.kind === "distributive" || token.original.endsWith("ข้างละ"))
+      return token.sourceStart >= site.range.start && (token.sourceEnd <= site.range.end ||
+        index > 0 && tokens[index - 1].sourceEnd === site.range.end ||
+        // "เข่าทั้งสองข้าง ข้างละ" read as one phrase still ends with the qualifier.
+        token.siteMarker?.kind !== "distributive" && token.sourceStart < site.range.end);
+    const next = tokens[index + 1];
+    if (token.lower === "each")
+      return token.sourceStart >= site.range.start && token.sourceEnd <= site.range.end ||
+        next?.lower === "to" && tokens[index + 2]?.sourceStart === site.range.start;
+    if (token.lower !== "per" || !next || !site.coding?.code || token.sourceStart >= site.range.start ||
+        sign.tokens.indexOf(token) < 0) return false;
+    // Only a distributive on the dose itself divides it; "no more than 2 g per knee" is another constituent.
+    if (!sign.evidence.some(item => item.lexicalCategory === "dose" &&
+        item.tokenIndices[item.tokenIndices.length - 1] === token.index - 1)) return false;
+    const anatomy = resolveBodySiteLexeme(next.original)?.definition;
+    return registeredBilateralBodySiteDefinition(anatomy?.coding)?.coding?.code === site.coding.code;
+  })) amount.allocation = "per-target";
   const schedule = sign.synsem.head.schedule;
   if (schedule && schedule.attachmentClass !== "procedure") {
     applySchedule(state, schedule, deps);

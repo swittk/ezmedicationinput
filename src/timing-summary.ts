@@ -9,6 +9,21 @@ import { getMedicationInstructionConcept } from "./instruction-concept-terminolo
 import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA, positionQualifiesClock } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
+/** An exact dose with a position selector can be checked at each visit.
+ * A partial target or a shared amount still needs an allocation decision. */
+export function measuredPositionDose(target: CanonicalAdministration["conditionTarget"]) {
+  const dose = target?.dose;
+  if (!target || !dose || dose.value === undefined) return;
+  if (!dose.unit && !dose.unitIdentity) return;
+  if (dose.range || dose.defaulted || dose.allocation || dose.comparator) return;
+  // Exact positions only. A site, a group or a range needs a separate allocation.
+  if (target.site || target.members || target.quantifier) return;
+  if (target.durationBounded || target.hasUnconsumedSource || target.incompleteClockWindow) return;
+  if (target.clockRanges || target.offsetUnresolved || target.offsetMinExclusive || target.offsetMaxExclusive) return;
+  if (!target.clockLimit && !target.timeOfDay?.length && !target.when?.length) return;
+  return dose;
+}
+
 type DailyEventClock = (anchor: EventTiming) => string | undefined;
 
 function civilClockPosition(time: string): number {
@@ -175,7 +190,8 @@ export const TIMING_CODE_HOURLY_PERIODS: Readonly<Record<string, number>> = {
   Q1H: 1, Q2H: 2, Q3H: 3, Q4H: 4, Q6H: 6, Q8H: 8
 };
 
-export { FIXED_TIMING_PERIOD_SECONDS } from "./hpsg/lexical-classes";
+/** Shared scheduling facts for labels, condition targets and execution. */
+export { FIXED_TIMING_PERIOD_SECONDS, DOSE_TARGET_DAYPART_CLOCK_RANGES, clockHourInRange } from "./hpsg/lexical-classes";
 
 /** Signed seconds from a clock to the position a measured limit selects.
  * Parsing and execution order windows by the same position. A range is one
@@ -333,6 +349,8 @@ export interface TimingSummaryOptions extends Pick<ParseOptions, "locale" | "i18
   includeTimesPerDaySummary?: boolean;
   sitePlacement?: "natural" | "trailing";
   pairedSiteWording?: FormatOptions["pairedSiteWording"];
+  /** Minutes since an earlier dose that shares this member's standing time. */
+  delayAfterDose?: number;
   /** Collects the unparsed source text a label prints without a translation. */
   sourceOpaque?: CanonicalSourceSpan[];
 }

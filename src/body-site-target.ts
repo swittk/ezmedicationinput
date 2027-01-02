@@ -1,3 +1,4 @@
+import type { CanonicalSigClause } from "./types";
 import { getDoseUnitKind } from "./unit-lexicon";
 import { coordinationConnectorKind, BODY_SITE_ATTRIBUTIVE_LATERALITY, BODY_SITE_PARTITIVE_CONNECTORS, BODY_SITE_SINGULAR_SELECTORS, DOSE_NUMBER_WORDS, directivesStartingWith } from "./hpsg/lexical-classes";
 import { AdvicePolarity } from "./types";
@@ -41,10 +42,10 @@ interface BodySiteTargetCountOptions {
   bodySiteContext?: string;
 }
 
-export function normalizeAdministrationTargetCount(value: number | undefined): number | undefined {
-  // Counts 0/1 do not require a multiplicity marker. Avoid a conversion for
-  // the overwhelmingly common absent/single-target values.
-  return value !== undefined && value >= 2 && Number.isFinite(value)
+/** Anatomical comparisons need multiplicity. A declared count on the
+ * wire also distinguishes one known site from an unknown allocation. */
+export function normalizeAdministrationTargetCount(value: number | undefined, minimum: 1 | 2 = 2): number | undefined {
+  return value !== undefined && value >= minimum && Number.isFinite(value)
     ? Math.trunc(value) : undefined;
 }
 
@@ -143,9 +144,15 @@ export function registeredTargetCount(definition: BodySiteDefinition | undefined
 export function doseUnitUsesTargetScope(
   unit: string | undefined, allocation?: CanonicalDoseExpr["allocation"]
 ): boolean {
-  if (allocation === "total") return false;
+  if (allocation !== undefined) return allocation === "per-target";
   const kind = getDoseUnitKind(unit);
   return kind !== undefined && kind !== "metric" && kind !== "biologic_unit";
+}
+
+/** Mark totals that would otherwise read as a separate amount for every site. */
+export function needsTotalQualifier(clause: CanonicalSigClause): boolean {
+  return clause.dose?.allocation === "total" && doseUnitUsesTargetScope(clause.dose.unitIdentity ?? clause.dose.unit) &&
+    (getBodySiteAdministrationTargetCount(clause.site) ?? 1) > 1;
 }
 
 /** Resolve the existing discrete/metric policy only for a typed dose/site
@@ -857,7 +864,7 @@ export function resolveBodySiteSpatialTargetText(
 export function buildBodySiteAdministrationTargetCountExtension(
   targetCount: number | undefined
 ): FhirExtension | undefined {
-  const normalized = normalizeAdministrationTargetCount(targetCount);
+  const normalized = normalizeAdministrationTargetCount(targetCount, 1);
   if (normalized === undefined) {
     return undefined;
   }
@@ -875,11 +882,11 @@ export function parseBodySiteAdministrationTargetCountExtension(
   // Most sites have at most one extension. Inspect it directly without an
   // iterator/allocation; preserve first-match semantics for longer lists.
   if (extensions[0].url === BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL)
-    return normalizeAdministrationTargetCount(extensions[0].valueInteger);
+    return normalizeAdministrationTargetCount(extensions[0].valueInteger, 1);
   for (let index = 1; index < extensions.length; index++) {
     const extension = extensions[index];
     if (extension.url === BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL)
-      return normalizeAdministrationTargetCount(extension.valueInteger);
+      return normalizeAdministrationTargetCount(extension.valueInteger, 1);
   }
   return undefined;
 }
@@ -900,34 +907,18 @@ export function getBodySiteAdministrationTargetCount(
   if (!site) {
     return undefined;
   }
-  if(typeof site!=="string") {
-    const fact=site as {administrationTargetCount?:number;extension?:FhirExtension[]};
-    const explicitCount=fact.administrationTargetCount;
-    // Ordinary FHIR concepts carry only the extension. Do not normalize an
-    // absent internal count before reading that known final field.
-    if(explicitCount!==undefined){
-      const direct=normalizeAdministrationTargetCount(explicitCount);
-      if(direct!==undefined)return direct;
+  if (typeof site !== "string") {
+    const fact = site as { administrationTargetCount?: number; extension?: FhirExtension[] };
+    if (fact.administrationTargetCount !== undefined) {
+      const direct = normalizeAdministrationTargetCount(fact.administrationTargetCount, 1);
+      if (direct !== undefined) return direct;
     }
-    const markers = fact.extension;
-    if (markers?.length) {
-      const first = markers[0];
-      if (first.url === BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL) {
-        // The single-extension path dominates ordinary clinical lookups.
-        // Skip a helper call and iteration on that already-known final field.
-        const value = first.valueInteger;
-        if (value !== undefined && value >= 2 && Number.isFinite(value))
-          return Math.trunc(value);
-      } else for (let index = 1; index < markers.length; index++) {
-        const marker = markers[index];
-        if (marker.url !== BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL) continue;
-        const count = normalizeAdministrationTargetCount(marker.valueInteger);
-        if (count !== undefined) return count;
-        break;
-      }
+    if (fact.extension?.length) {
+      const count = parseBodySiteAdministrationTargetCountExtension(fact);
+      if (count !== undefined) return count;
     }
   }
-  return inferredBodySiteTargetCount(site,options);
+  return inferredBodySiteTargetCount(site, options);
 }
 
 /** Only uncoded/unmarked inputs need text lookup and the bounded vocabulary

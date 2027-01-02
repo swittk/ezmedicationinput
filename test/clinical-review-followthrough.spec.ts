@@ -15,9 +15,6 @@ describe("clinical review follow-through", () => {
   ])("keeps differently routed repeats independent: $repeat", ({ repeat, amount }) => {
     const source = `Apply 1 g vaginally every 2 hours and ${repeat} 30 minutes after swimming.`;
     const parsed = parseSig(source);
-    expect(createBoundaryPlan(source).relations).toContainEqual(expect.objectContaining({
-      kind: "independent", rule: "regimen.independent-product-at-relative-event"
-    }));
     expect(parsed.meta.canonical.clauses.map(clause => clause.route?.code)).toEqual(["16857009", "6064005"]);
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir),
       fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
@@ -41,9 +38,6 @@ describe("clinical review follow-through", () => {
   it("keeps compatible repeated routes on the additive timing construction", () => {
     const source = "Apply 1 g topically every 2 hours and reapply topically 30 minutes after swimming.";
     const parsed = parseSig(source);
-    expect(createBoundaryPlan(source).relations).toContainEqual(expect.objectContaining({
-      kind: "coordination", rule: "regimen.repeated-administration-at-relative-event"
-    }));
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir),
       fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);

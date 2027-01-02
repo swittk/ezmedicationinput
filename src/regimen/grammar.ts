@@ -685,6 +685,36 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets)),
     constraint('right.complete', f => f.right.complete)
   ] },
+  // "1 drop right eye at 08:00, then 1 drop left eye": an untimed dose for
+  // another target belongs to the same occasion as the open-ended timed one.
+  { id: 'regimen.same-occasion-target-administration', priority: 789, relation: 'coordination',
+    semanticLicense: 'delayed-target', constraints: [
+    constraint('connector.sequence', f => f.site.kind === 'sequence'),
+    // "For up to 7 days" left unread still bounds the first dose.
+    constraint('left.complete', f => f.left.complete),
+    // "Until surgery" ends the first course at an event no schedule field holds.
+    constraint('left.no-event-end', f => !f.left.clause.clinicalAdjuncts?.courseEnd &&
+      !f.left.clause.instructionGraph?.actions.some(action => action.args.some(arg => arg.relation === AdviceRelation.Until))),
+    constraint('left.open-ended-timed-dose', f => {
+      const schedule = f.left.clause.schedule;
+      return f.left.hasDose && f.left.hasTargets && hasSameDayAnchor(f.left.clause) &&
+        f.left.clause.dose?.unit === f.right.clause.dose?.unit && !f.left.prn && !!schedule &&
+        schedule.duration === undefined && schedule.durationMax === undefined &&
+        schedule.count === undefined && schedule.countMax === undefined && schedule.boundsEnd === undefined;
+    }),
+    // "Wait 5-10 minutes" names no single delay, so the second dose has no exact time.
+    // Nor does "wait 5 minutes, wipe away excess" once another step follows the wait.
+    constraint('left.no-unresolved-wait', f => terminalAdministrationDelay(f.left.clause) !== undefined ||
+      !localTerminalPostAdministrationAction(f.left.clause) ||
+      !f.left.clause.instructionGraph?.actions.some(action => (action.predicate.semanticClass === "wait" ||
+        // "Close eyes for 5 minutes" takes time too.
+        action.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.quantity)) &&
+        action.span.start >= (f.left.clause.instructionGraph?.primaryAdministrationSpan?.end ?? 0))),
+    constraint('right.untimed-target-dose', f => f.right.hasDose && f.right.hasTargets &&
+      !f.right.hasSchedule && !f.right.clause.schedule?.clockWindow && !f.right.prn && !f.rightAfterFirstAdministration),
+    constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets)),
+    constraint('right.complete', f => f.right.complete)
+  ] },
   { id: 'regimen.prn-phase-dose-ellipsis', priority: 775, relation: 'sequence',
     semanticLicense: 'dose-continuation', constraints: [
     constraint('connector.sequence', f => f.site.kind === 'sequence'),

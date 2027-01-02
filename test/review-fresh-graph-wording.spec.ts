@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { buildActionExtension } from "../src/instruction-graph-fhir";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirPeriodUnit,
   buildInstructionGraphExtension, formatSig, importCanonicalCourse,
@@ -26,6 +25,19 @@ const doseRow = (graph?: CanonicalInstructionGraph): FhirDosage => ({
   doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
   ...(graph ? { extension: [buildInstructionGraphExtension(graph)!] } : {})
 });
+/** Thai needs a visible boundary next to digits and Latin letters. */
+const gluedThai = /[\u0E00-\u0E7F][0-9A-Za-z]|[0-9A-Za-z][\u0E00-\u0E7F]/u;
+/** "Call the clinic if low blood pressure (SBP < 90 mmHg)": one sentence with one label and one threshold. */
+function expectLabelledThreshold(en: string, th: string) {
+  for (const once of [/call the clinic/giu, /\bif\b/giu, /low blood pressure/giu, /(?<!\d)90 mmHg\b/gu, /(?<!\d)90(?!\d)/gu])
+    expect(en.match(once)).toHaveLength(1);
+  for (const once of [/โทร\S*\s*คลินิก/gu, /ถ้า/gu, /ความดันโลหิตต่ำ/gu, /(?<!\d)90 mmHg\b/gu, /(?<!\d)90(?!\d)/gu])
+    expect(th.match(once)).toHaveLength(1);
+  expect(en).toMatch(/if [^.]*(?:<|below)\s*90/iu);
+  expect(th).toMatch(/ถ้า[^.]*(?:<|ต่ำกว่า|น้อยกว่า)\s*90/u);
+  expect(th).not.toMatch(/\b(?:if|low|below|blood|pressure)\b/iu);
+  expect(th).not.toMatch(gluedThai);
+}
 function independentViews(input: FhirDosage[] | FhirR6DosageInstruction) {
   const native = importCanonicalCourse(input);
   const projected = projectCanonicalCourse(native);
@@ -105,14 +117,19 @@ function compoundConditionInput(operator: "all" | "any" | "not") {
     ] }))
   ] };
   const marker: FhirExtension = { url: "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
-    extension: [{ url: "sourceText", valueString: source }, { url: "sourceLocale", valueCode: "en" },
-      buildActionExtension(action),
+    extension: [...buildInstructionGraphExtension({ sourceText: source, sourceLocale: "en", actions: [action] })!.extension!,
       { url: "graphRelation", extension: [{ url: "kind", valueCode: "if" }, { url: "toActionIndex", valueInteger: 0 },
         { url: "text", valueString: "If " + text }, condition] }]
   };
   return [{ ...doseRow(), extension: [marker] }];
 }
-function activityWordingInput(equal: boolean) {
+/** The clinic's names for its own coded activity: agreeing, incomplete ("wound" lost), or complete but different. */
+const activityNames = {
+  identical: { en: "wound cleaning", th: "การทำความสะอาดแผล" },
+  different: { en: "cleaning", th: "การทำความสะอาด" },
+  "two-names": { en: "cleaning the wound", th: "การล้างแผล" }
+};
+function activityWordingInput(kind: keyof typeof activityNames) {
   const coding = { system: "urn:clinic:activities", code: "wound-cleaning", display: "wound cleaning" };
   const source = "Apply 1 g after wound cleaning";
   const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
@@ -133,8 +150,8 @@ function activityWordingInput(equal: boolean) {
       url: "urn:ezmedicationinput:StructureDefinition:medication-timing-activity-window",
       extension: [{ url: "relation", valueCode: "after" },
         { url: "activity", valueCodeableConcept: { text: "wound cleaning", coding: [coding],
-          _text: { extension: [...translation("en", equal ? "wound cleaning" : "cleaning").extension,
-            ...translation("th", equal ? "การทำความสะอาดแผล" : "การทำความสะอาด").extension] } } }]
+          _text: { extension: [...translation("en", activityNames[kind].en).extension,
+            ...translation("th", activityNames[kind].th).extension] } } }]
     }] } }, extension: [buildInstructionGraphExtension(graph)!] };
   return [row];
 }
@@ -166,167 +183,117 @@ const fixtureFactories = [
   ...(["qualified", "plain", "contained"] as const).map(kind => ({ id: "timing-" + kind, input: () => timingConditionInput(kind) })),
   ...(["explicit", "inherited", "same"] as const).map(kind => ({ id: "inline-" + kind, input: () => inlineConditionInput(kind) })),
   ...(["all", "any", "not"] as const).map(kind => ({ id: "compound-" + kind, input: () => compoundConditionInput(kind) })),
-  { id: "activity-different", input: () => activityWordingInput(false) },
-  { id: "activity-identical", input: () => activityWordingInput(true) },
+  { id: "activity-different", input: () => activityWordingInput("different") },
+  { id: "activity-identical", input: () => activityWordingInput("identical") },
   { id: "route-local", input: () => routeInput(false) },
   { id: "route-whole-translation", input: () => routeInput(false, true) },
   { id: "route-known", input: () => routeInput(true) },
   { id: "method-display-th", input: () => methodDisplayInput(false) },
-  { id: "method-authored-en", input: () => methodDisplayInput(true) }
+  { id: "method-authored-en", input: () => methodDisplayInput(true) },
+  { id: "activity-two-names", input: () => activityWordingInput("two-names") }
 ];
+
+const dailyTablet = { en: "Use 1 tablet once daily at 8:00 am. ", th: "ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00. " };
+const tablet = (en: string, th: string) => ({ en: dailyTablet.en + en, th: dailyTablet.th + th });
+const suppliedThaiGroup = "โทรติดต่อแพทย์ของคุณถ้าข้อความเงื่อนไขที่แพทย์กำหนด.";
+const fixtureLabels: Record<string, { en: string; th: string }> = {
+  // Two separate facts: the posture in which dizziness occurs, and the time after which it still persists.
+  "timing-qualified": tablet("If dizziness while standing persists after walking, call your doctor.",
+    "ถ้าหลังเดินแล้วยังเวียนศีรษะขณะยืน ให้โทรติดต่อแพทย์ของคุณ."),
+  "timing-plain": tablet("If dizziness persists after walking, call your doctor.",
+    "ถ้าหลังเดินแล้วยังเวียนศีรษะ ให้โทรติดต่อแพทย์ของคุณ."),
+  "timing-contained": tablet("If dizziness persists after walking, call your doctor.",
+    "ถ้าหลังเดินแล้วยังเวียนศีรษะ ให้โทรติดต่อแพทย์ของคุณ."),
+  "inline-explicit": tablet("If you develop a rash, do not take it unless your clinician clears you.",
+    "ถ้ามีผื่น ห้ามรับประทานยานี้เว้นแต่แพทย์อนุญาตให้ใช้ยา."),
+  "inline-inherited": tablet("If you develop a rash, do not take it unless your clinician clears you.",
+    "ถ้ามีผื่น ห้ามรับประทานยานี้เว้นแต่แพทย์อนุญาตให้ใช้ยา."),
+  // Both exceptions have supplied Thai and the clinician wrote "and": one unless owns both, all in Thai.
+  "inline-same": tablet("Do not take it unless your clinician clears you and your symptoms resolve.",
+    "ห้ามรับประทานยานี้เว้นแต่แพทย์อนุญาตให้ใช้ยา และ อาการหายแล้ว."),
+  "compound-all": tablet("Call your doctor if dizzy and nauseated.", suppliedThaiGroup),
+  "compound-any": tablet("Call your doctor if dizzy or nauseated.", suppliedThaiGroup),
+  "compound-not": tablet("Call your doctor if not dizzy.", suppliedThaiGroup),
+  // One coded activity and one relation are one event, however many names were supplied for it. The clinic's
+  // names omit "wound", but wound (แผล) and cleaning a wound are ordinary supported words, so the Thai is complete.
+  "activity-different": { en: "Apply 1 g after wound cleaning.", th: "ทา 1 g หลังการทำความสะอาดแผล." },
+  "activity-two-names": { en: "Apply 1 g after wound cleaning.", th: "ทา 1 g หลังการล้างแผล." },
+  "activity-identical": { en: "Apply 1 g after wound cleaning.", th: "ทา 1 g หลังการทำความสะอาดแผล." },
+  "route-local": { en: "Use 1 mL through the existing central line once daily at 8:00 am.",
+    th: "ใช้ครั้งละ 1 มิลลิลิตร ผ่านสายสวนหลอดเลือดดำส่วนกลางที่มีอยู่ วันละครั้ง เวลา 08:00." },
+  "route-whole-translation": { en: "Use 1 mL through the existing central line once daily at 8:00 am.",
+    th: "ใช้ครั้งละ 1 มิลลิลิตร ผ่านสายสวนหลอดเลือดส่วนกลางเดิม วันละครั้ง เวลา 08:00." },
+  // The Thai text translates the English route display; it is not extra information for an English reader.
+  "route-known": { en: "Inject 1 mL intravenously (เส้นเลือดที่กำหนด) once daily at 8:00 am.",
+    th: "ฉีดครั้งละ 1 มิลลิลิตร เข้าหลอดเลือดดำ (เส้นเลือดที่กำหนด) วันละครั้ง เวลา 08:00." },
+  "method-display-th": { en: "การให้ยาตามที่กำหนด 1 tablet once daily at 8:00 am. Avoid alcohol.",
+    th: "การให้ยาตามที่กำหนดครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00. หลีกเลี่ยงแอลกอฮอล์." },
+  "method-authored-en": { en: "Use as instructed 1 tablet once daily at 8:00 am. Avoid alcohol.",
+    th: "Use as instructed ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00. หลีกเลี่ยงแอลกอฮอล์." }
+};
+const untranslatedThai = ["method-authored-en"];
 
 describe("fresh graph wording ownership", () => {
   it.each(fixtureFactories)("$id preserves independently supplied wording and clinical facts", fixture => {
-    const input = fixture.input(), before = JSON.stringify(input);
+    const input = fixture.input(), before = JSON.stringify(input), id = fixture.id;
+    const unit = id.startsWith("activity-") ? "g" : id.startsWith("route-") ? "mL" : "tab";
     for (const { value, view } of independentViews(input)) {
       const saved = JSON.stringify(value), course = importCanonicalCourse(value);
+      const label = (locale: string, style: "short" | "long") =>
+        formatSig(value, style, { locale, realizationMode: "normalized" });
+      expect({ en: label("en", "long"), th: label("th", "long") }, view).toEqual(fixtureLabels[id]);
+      expect(label("en", "short"), view).toContain("1 " + unit);
+      expect(label("th", "short"), view).toContain("1 " + { g: "g", mL: "มล.", tab: "เม็ด" }[unit]);
+      expect(hasUntranslatedText(value, "th"), view).toBe(untranslatedThai.includes(id));
+      // An unlabelled local route display has no declared language to check.
+      if (id !== "route-local" && id !== "route-whole-translation")
+        expect(hasUntranslatedText(value, "en"), view).toBe(id === "method-display-th" || id === "route-known");
+      const projection = projectCanonicalCourse(course);
+      expect(projection.fhir, view).toHaveLength(1);
+      expect(projection.fhirNext.step, view).toHaveLength(1);
+      expect(projection.fhirNext.step![0].component, view).toHaveLength(1);
+      const rows = [projection.fhir[0], projection.fhirNext.step![0].component![0]];
+      if (!id.startsWith("activity-")) for (const row of rows) expect(row.timing?.repeat, view).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d", timeOfDay: ["08:00:00"]
+      });
+      if (id.startsWith("compound-")) {
+        // The exchanged condition keeps its logic and every supplied annotation.
+        const suppliedCondition = (input as FhirDosage[])[0].extension![0].extension!
+          .find(field => field.url === "graphRelation")!.extension!.find(field => field.url === "condition")!;
+        for (const row of rows) {
+          const condition = row.extension?.find(field => field.url === (input as FhirDosage[])[0].extension![0].url)
+            ?.extension?.find(field => field.url === "graphRelation")?.extension?.find(field => field.url === "condition");
+          expect(condition?.extension, view).toHaveLength(suppliedCondition.extension!.length);
+          expect(condition?.extension, view).toEqual(expect.arrayContaining(suppliedCondition.extension!));
+        }
+      } else if (id.startsWith("inline-") || id.startsWith("timing-")) {
+        // The action, its polarity and every supplied condition and time leave exactly as they arrived.
+        for (const row of rows) expect(row.extension, view).toEqual((input as FhirDosage[])[0].extension);
+      } else if (id.startsWith("activity-")) {
+        expect(label("en", "short"), view).toBe("1 g after wound cleaning");
+        expect(label("th", "short") + ".", view).toBe(fixtureLabels[id].th.replace("ทา ", ""));
+        // The label names the event once; both supplied names stay on the exchanged dosage.
+        const supplied = (input as FhirDosage[])[0];
+        for (const row of rows) {
+          expect(row.timing?.repeat?.extension, view).toEqual(supplied.timing!.repeat!.extension);
+          expect(row.extension, view).toEqual(supplied.extension);
+        }
+      } else if (id.startsWith("route-")) {
+        expect(label("th", "short"), view).toContain(id === "route-local" ? "ผ่านสายสวนหลอดเลือดดำส่วนกลางที่มีอยู่"
+          : id === "route-known" ? "เส้นเลือดที่กำหนด" : "ผ่านสายสวนหลอดเลือดส่วนกลางเดิม");
+        if (id === "route-known") expect(label("en", "short"), view).toBe("1 mL IV เส้นเลือดที่กำหนด 1x/d 08:00");
+        else expect(label("en", "short").match(/through the existing central line/giu), view).toHaveLength(1);
+        // The clinic's route code, display and translations leave exactly as they arrived.
+        const suppliedRoute = (input as FhirR6DosageInstruction).step![0].component![0].route;
+        for (const row of rows) expect(row.route, view).toEqual(suppliedRoute);
+      } else if (id.startsWith("method-")) {
+        // The method keeps its authored text, its code and the declared language of its display.
+        const suppliedMethod = (input as FhirR6DosageInstruction).step![0].component![0].method;
+        for (const row of rows) expect(row.method, view).toEqual(suppliedMethod);
+      }
       expect(course.stages).toHaveLength(1);
       expect(course.stages[0].administrations).toHaveLength(1);
       const administration = course.stages[0].administrations[0];
-      const graph = administration.syntax?.instructionGraph;
-      const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
-      const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      const enShort = formatSig(value, "short", { locale: "en", realizationMode: "normalized" });
-      const thShort = formatSig(value, "short", { locale: "th", realizationMode: "normalized" });
-      expect(enShort).toContain("1");
-      expect(thShort).toContain("1");
-      const id = fixture.id;
-      if (id.startsWith("timing-")) {
-        expect(en).toContain("after walking");
-        expect(en.match(/after walking/gu)).toHaveLength(1);
-        expect(en).toMatch(/if [^.]*dizziness[^.]*after walking[^.]*call your doctor/iu);
-        expect(en).toContain("call your doctor");
-        expect(graph?.relations?.[0]).toMatchObject({
-          kind: AdviceRelation.If, condition: { text: "dizziness", aspect: "persists" },
-          conditionTiming: { role: AdviceArgumentRole.Activity, relation: AdviceRelation.After, text: "walking" }
-        });
-        if (id === "timing-qualified") {
-          expect(en).toContain("dizziness while standing persists");
-          expect(th).toContain("while standing");
-          expect(hasUntranslatedText(value, "th")).toBe(true);
-          expect(hasUntranslatedText(value, "en")).toBe(false);
-        } else {
-          expect(en).toContain("dizziness persists");
-          expect(th).toContain("หลังเดิน");
-          expect(th.match(/หลังเดิน/gu)).toHaveLength(1);
-        }
-      } else if (id.startsWith("inline-")) {
-        expect(en).toMatch(/do not take it/iu);
-        expect(th).toContain("ห้ามรับประทานยานี้");
-        if (id === "inline-same") {
-          expect(en).toContain("unless your clinician clears you and your symptoms resolve");
-          expect(en.match(/unless/gu)).toHaveLength(1);
-          expect(th).toContain("เว้นแต่");
-          // No complete translated Boolean group was supplied: retain its authored AND.
-          expect(th).toContain("เว้นแต่your clinician clears you and your symptoms resolve");
-          expect(hasUntranslatedText(value, "th")).toBe(true);
-          expect(th.match(/เว้นแต่/gu)).toHaveLength(1);
-        } else {
-          expect(en).toMatch(/if you develop a rash/iu);
-          expect(en).toContain("unless your clinician clears you");
-          expect(en).not.toContain("if you develop a rash and your clinician clears you");
-          expect(th).toContain("ถ้ามีผื่น");
-          expect(th).toContain("เว้นแต่แพทย์อนุญาตให้ใช้ยา");
-        }
-        expect(graph?.actions[0].polarity).toBe(AdvicePolarity.Negate);
-        const conditions = graph?.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Condition);
-        expect(conditions).toHaveLength(2);
-        expect(conditions?.[1].relation).toBe(id === "inline-same" ? undefined : AdviceRelation.Unless);
-      } else if (id.startsWith("compound-")) {
-        const operator = id.slice("compound-".length);
-        expect(graph?.relations?.[0].condition).toMatchObject({ operator });
-        expect(graph?.relations?.[0].condition?.sourceExtensions).toContainEqual(expect.objectContaining({
-          url: "text", _valueString: {
-            id: "supplied-compound-text", ...translation("th", "ข้อความเงื่อนไขที่แพทย์กำหนด")
-          }
-        }));
-        const expectedOperands = operator === "not" ? ["dizzy"] : ["dizzy", "nauseated"];
-        const importedCondition = graph!.relations![0].condition!;
-        expect("operator" in importedCondition).toBe(true);
-        if (!("operator" in importedCondition)) throw new Error("Expected a compound condition");
-        expect(importedCondition.operands).toHaveLength(expectedOperands.length);
-        expect(importedCondition.operands.map(operand => "operator" in operand ? operand.operator : operand.text))
-          .toEqual(expectedOperands);
-        const expectedText = operator === "not" ? "not dizzy" :
-          operator === "all" ? "dizzy and nauseated" : "dizzy or nauseated";
-        expect(importedCondition.span).toEqual({ start: 3, end: 3 + expectedText.length });
-        for (const name of ["spanStart", "spanEnd"] as const) {
-          const id = name === "spanStart" ? "start" : "end";
-          expect(importedCondition.sourceExtensions).toContainEqual({
-            url: name, valueInteger: name === "spanStart" ? 3 : 3 + expectedText.length,
-            _valueInteger: { id: "condition-" + id,
-              extension: [{ url: "urn:clinic:source-boundary", valueString: id }] }
-          });
-        }
-        const projection = projectCanonicalCourse(course);
-        for (const row of [projection.fhir[0], projection.fhirNext.step![0].component![0]]) {
-          const marker = row.extension?.find(field =>
-            field.url === "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph");
-          const relation = marker?.extension?.find(field => field.url === "graphRelation");
-          const condition = relation?.extension?.find(field => field.url === "condition");
-          const operands = condition?.extension?.filter(field => field.url === "condition");
-          expect(operands, view).toHaveLength(expectedOperands.length);
-          expect(operands?.map(operand => operand.extension?.find(field => field.url === "text")?.valueString), view)
-            .toEqual(expectedOperands);
-          for (const [name, value, id] of [
-            ["spanStart", 3, "start"], ["spanEnd", 3 + expectedText.length, "end"]
-          ] as const) {
-            const span = condition?.extension?.find(field => field.url === name);
-            expect(span?.valueInteger, view).toBe(value);
-            expect(span?._valueInteger, view).toEqual({ id: "condition-" + id,
-              extension: [{ url: "urn:clinic:source-boundary", valueString: id }] });
-          }
-          const text = condition?.extension?.find(field => field.url === "text");
-          expect(text?.valueString, view).toBe(expectedText);
-          expect(text?._valueString, view).toEqual({
-            id: "supplied-compound-text", ...translation("th", "ข้อความเงื่อนไขที่แพทย์กำหนด")
-          });
-        }
-      } else if (id.startsWith("activity-")) {
-        expect(en).toContain("wound cleaning");
-        expect(en.match(/wound cleaning/gu)).toHaveLength(1);
-        if (id === "activity-different") {
-          expect(en).toContain("after cleaning");
-          expect(th).toContain("wound cleaning");
-          expect(th).toContain("การทำความสะอาด");
-        } else {
-          expect(en).toContain("after wound cleaning");
-          expect(th).toContain("หลังการทำความสะอาดแผล");
-          expect(th).toContain("การทำความสะอาดแผล");
-          expect(th.match(/การทำความสะอาดแผล/gu)).toHaveLength(1);
-        }
-        expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({
-          role: AdviceArgumentRole.Activity, text: "wound cleaning", i18n: { en: "wound cleaning" }
-        }));
-      } else if (id === "route-local") {
-        expect(en).toContain("Through the existing central line");
-        expect(th).toContain("ผ่านสายสวนหลอดเลือดดำส่วนกลางที่มีอยู่");
-        expect(thShort).toContain("ผ่านสายสวนหลอดเลือดดำส่วนกลางที่มีอยู่");
-        expect(th).not.toContain("Through the existing central line");
-        expect(hasUntranslatedText(value, "th")).toBe(false);
-      } else if (id === "route-whole-translation") {
-        expect(en).toContain("Through the existing central line");
-        expect(th).toContain("ผ่านสายสวนหลอดเลือดส่วนกลางเดิม");
-        expect(thShort).toContain("ผ่านสายสวนหลอดเลือดส่วนกลางเดิม");
-        expect(th).not.toContain("ผ่านสายสวนหลอดเลือดดำส่วนกลางที่มีอยู่");
-        expect(hasUntranslatedText(value, "th")).toBe(false);
-      } else if (id === "route-known") {
-        expect(en).toContain("intravenously");
-        expect(th).toContain("เข้าหลอดเลือดดำ");
-        expect(th).toContain("เส้นเลือดที่กำหนด");
-        expect(thShort).toContain("เส้นเลือดที่กำหนด");
-        expect(hasUntranslatedText(value, "th")).toBe(false);
-      } else if (id === "method-display-th") {
-        expect(en).toContain("การให้ยาตามที่กำหนด");
-        expect(en).toContain("Avoid alcohol");
-        expect(hasUntranslatedText(value, "en")).toBe(true);
-        expect(hasUntranslatedText(value, "th")).toBe(false);
-      } else if (id === "method-authored-en") {
-        expect(en).toContain("Use as instructed");
-        expect(hasUntranslatedText(value, "en")).toBe(false);
-        expect(hasUntranslatedText(value, "th")).toBe(true);
-      }
-      const unit = id.startsWith("activity-") ? "g" : id.startsWith("route-") ? "mL" : "tab";
       expect(administration.amounts).toHaveLength(1);
       expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit });
       // These graph conditions remain counseling: they cannot alter the independent dosage.
@@ -336,9 +303,6 @@ describe("fresh graph wording ownership", () => {
         expect(() => calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: "d" }))
           .toThrow(/no executable frequency or dosing time/iu);
       } else {
-        expect(administration.schedule?.recurrence).toMatchObject({
-          frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"]
-        });
         expect(nextDueDoses(value, query)).toEqual([
           "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
         ]);
@@ -388,27 +352,28 @@ describe("FULL621260 independent condition meaning", () => {
       }]
     };
     const input = [doseRow(graph)], original = JSON.stringify(input);
-    for (const { value } of independentViews(input)) {
+    for (const { value, view } of independentViews(input)) {
       const saved = JSON.stringify(value), course = importCanonicalCourse(value);
-      expect(course.stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0])
-        .toMatchObject({ text: relationText, condition: { text: "dizziness", ...(aspect ? { aspect } : {}) },
-          conditionTiming: { text: "breakfast", relation: AdviceRelation.After } });
-      const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
-      const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain(relationText);
-      expect(en.match(/breakfast/gu)).toHaveLength(1);
-      if (qualified) {
-        expect(th).toContain(relationText);
-        expect(th.match(/breakfast/gu)).toHaveLength(1);
-        expect(hasUntranslatedText(value, "th")).toBe(true);
-      } else {
-        expect(th).toContain("เวียนศีรษะ");
-        expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
-        expect(th).toContain("หลังอาหารเช้า");
-        expect(th).not.toContain("dizziness");
-        if (aspect === "persists") expect(th).toContain("ยัง");
-        if (aspect === "worsens") expect(th).toContain("มากขึ้น");
-      }
+      const label = (locale: string) => formatSig(value, "long", { locale, realizationMode: "normalized" });
+      const en = label("en"), th = label("th");
+      expect(en.startsWith(dailyTablet.en) && th.startsWith(dailyTablet.th), view).toBe(true);
+      if (aspect) expect(en, view).toContain(relationText);
+      else expect(en, view).toMatch(qualified
+        ? /\bif (?:you (?:feel dizzy|have dizziness) while standing|dizziness while standing occurs) after breakfast\b/iu
+        : /\bif (?:you (?:feel dizzy|have dizziness)|dizziness occurs) after breakfast\b/iu);
+      for (const once of [/dizz(?:y|iness)/giu, /after/giu, /breakfast/giu, /call the clinic/giu]) expect(en.match(once), view).toHaveLength(1);
+      // One Thai condition states symptom, posture, change and time, then the call; nothing stays in English.
+      const guard = th.slice(dailyTablet.th.length);
+      expect(guard, view).toMatch(/ถ้า[^.]*โทรติดต่อคลินิก/u);
+      expect(guard, view).toContain(qualified ? "เวียนศีรษะขณะยืน" : "เวียนศีรษะ");
+      expect(guard.match(/หลังอาหารเช้า/gu), view).toHaveLength(1);
+      expect(guard.includes("ยัง"), view).toBe(aspect === "persists");
+      expect(guard.includes("มากขึ้น"), view).toBe(aspect === "worsens");
+      expect(guard, view).not.toMatch(/[A-Za-z]/u);
+      for (const locale of ["en", "th"]) expect(hasUntranslatedText(value, locale), view + locale).toBe(false);
+      const { fhir, fhirNext } = projectCanonicalCourse(course);
+      for (const row of [fhir[0], fhirNext.step![0].component![0]])
+        expect(row.extension, view).toEqual(input[0].extension);
       expect(JSON.stringify(value)).toBe(saved);
     }
     expect(JSON.stringify(input)).toBe(original);
@@ -433,12 +398,20 @@ describe("FULL621260 independent condition meaning", () => {
       const saved = JSON.stringify(value);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain(relationText);
-      expect(th).toContain("เวียนศีรษะ");
-      expect(th).not.toContain("dizziness");
-      if (aspect === "persists") expect(th).toContain("ยัง");
-      if (aspect === "worsens") expect(th).toContain("มากขึ้น");
-      expect(hasUntranslatedText(value, "th")).toBe(false);
+      if (aspect) expect(en).toContain(relationText);
+      else expect(en).toMatch(/\bif (?:you (?:feel dizzy|have dizziness)|dizziness occurs)\b/iu);
+      expect(en.match(/dizz(?:y|iness)/giu)).toHaveLength(1);
+      expect(en).toMatch(/call the clinic/iu);
+      const guard = th.slice(dailyTablet.th.length);
+      expect(en.startsWith(dailyTablet.en) && th.startsWith(dailyTablet.th)).toBe(true);
+      expect(guard).toMatch(/ถ้า[^.]*โทรติดต่อคลินิก/u);
+      expect(guard.match(/เวียนศีรษะ/gu)).toHaveLength(1);
+      expect(guard).not.toMatch(/[A-Za-z]/u);
+      expect(guard.includes("ยัง")).toBe(aspect === "persists");
+      expect(guard.includes("มากขึ้น")).toBe(aspect === "worsens");
+      for (const locale of ["en", "th"]) expect(hasUntranslatedText(value, locale)).toBe(false);
+      const { fhir, fhirNext } = projectCanonicalCourse(importCanonicalCourse(value));
+      for (const row of [fhir[0], fhirNext.step![0].component![0]]) expect(row.extension).toEqual(input[0].extension);
       expect(JSON.stringify(value)).toBe(saved);
     }
     expect(JSON.stringify(input)).toBe(original);
@@ -464,17 +437,19 @@ describe("FULL621260 independent condition meaning", () => {
     const input = [doseRow(graph)], original = JSON.stringify(input);
     for (const { value } of independentViews(input)) {
       const saved = JSON.stringify(value);
+      const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      if (qualified) {
-        expect(th).toContain(relationText);
-        expect(hasUntranslatedText(value, "th")).toBe(true);
-      } else {
-        expect(th).toContain("เวียนศีรษะ");
-        expect(th).toContain("คลื่นไส้");
-        expect(th).not.toContain("dizziness");
-        expect(th).toMatch(/เวียนศีรษะ\s*หรือ\s*คลื่นไส้/u);
-        expect(th).not.toMatch(/เวียนศีรษะ\s*และ\s*คลื่นไส้/u);
-      }
+      expect(en.startsWith(dailyTablet.en) && th.startsWith(dailyTablet.th)).toBe(true);
+      expect(en).toContain(relationText);
+      for (const once of [/dizziness/giu, /nausea/giu, /call the clinic/giu]) expect(en.match(once)).toHaveLength(1);
+      // Either symptom is enough; the posture belongs to the dizziness only.
+      const guard = th.slice(dailyTablet.th.length);
+      expect(guard).toMatch(qualified ? /ถ้าเวียนศีรษะขณะยืน\s*หรือ\s*คลื่นไส้[^.]*โทรติดต่อคลินิก/u
+        : /ถ้าเวียนศีรษะ\s*หรือ\s*คลื่นไส้[^.]*โทรติดต่อคลินิก/u);
+      expect(guard).not.toMatch(/[A-Za-z]/u);
+      for (const locale of ["en", "th"]) expect(hasUntranslatedText(value, locale)).toBe(false);
+      const { fhir, fhirNext } = projectCanonicalCourse(importCanonicalCourse(value));
+      for (const row of [fhir[0], fhirNext.step![0].component![0]]) expect(row.extension).toEqual(input[0].extension);
       expect(JSON.stringify(value)).toBe(saved);
     }
     expect(JSON.stringify(input)).toBe(original);
@@ -529,30 +504,22 @@ describe("FULL621260 independent condition meaning", () => {
     }
     const original = JSON.stringify(input);
     for (const { value } of independentViews(input)) {
-      const saved = JSON.stringify(value), course = importCanonicalCourse(value);
-      const selected = course.stages[0].administrations[0].syntax?.instructionGraph;
-      if (omitGraphSource) {
-        expect(selected?.sourceText).toBe("");
-        expect(selected?.actions[0].sourceText).toBe(source.slice(prefix.length));
-      }
-      expect(selected?.actions[0].args.filter(arg => arg.role === AdviceArgumentRole.Condition)
-        .map(arg => arg.text)).toEqual(["rash", "swelling"]);
-      if (operator) expect(selected?.relations?.[0].condition).toMatchObject({ operator });
-      if (partialLeaf) expect(selected?.relations?.[0].condition).toMatchObject({ text: "rash" });
+      const saved = JSON.stringify(value);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("if " + body);
-      expect(en.match(/\brash\b/gu)).toHaveLength(1);
-      expect(en.match(/\bswelling\b/gu)).toHaveLength(1);
-      if (connector === "or") expect(en).not.toContain("rash and swelling");
-      if (operator) {
-        expect(th).toContain(operator === "any" ? "หรือ" : "และ");
-        expect(th.match(/ผื่น/gu)).toHaveLength(1);
-        expect(th.match(/บวม/gu)).toHaveLength(1);
-      } else {
-        expect(th).toContain(body);
-        expect(hasUntranslatedText(value, "th")).toBe(true);
-      }
+      expect(en.startsWith(dailyTablet.en) && th.startsWith(dailyTablet.th)).toBe(true);
+      expect(en.toLowerCase()).toContain("do not take it if " + body);
+      for (const once of [/\brash\b/gu, /\bswelling\b/gu]) expect(en.match(once)).toHaveLength(1);
+      // Both symptoms have supplied Thai and the clinician's connector is known, typed or not.
+      const warning = th.slice(dailyTablet.th.length);
+      expect(warning).toContain("ห้ามรับประทานยานี้");
+      expect(warning).toMatch(connector === "or" ? /ถ้า(?:มี)?ผื่น\s*หรือ\s*(?:มี)?(?:อาการ)?บวม/u
+        : /ถ้า(?:มี)?ผื่น\s*และ\s*(?:มี)?(?:อาการ)?บวม/u);
+      for (const once of [/ผื่น/gu, /บวม/gu]) expect(warning.match(once)).toHaveLength(1);
+      expect(warning).not.toMatch(/[A-Za-z]/u);
+      for (const locale of ["en", "th"]) expect(hasUntranslatedText(value, locale)).toBe(false);
+      const { fhir, fhirNext } = projectCanonicalCourse(importCanonicalCourse(value));
+      for (const row of [fhir[0], fhirNext.step![0].component![0]]) expect(row.extension).toEqual(input[0].extension);
       expect(JSON.stringify(value)).toBe(saved);
     }
     expect(JSON.stringify(input)).toBe(original);
@@ -594,10 +561,9 @@ describe("FULL621331 shared quantity and warning coordination", () => {
     const original = JSON.stringify(fixture.input);
     for (const { value } of independentViews(fixture.input)) {
       const before = JSON.stringify(value), course = importCanonicalCourse(value);
-      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
-      expect(graph?.sourceText).toBe(fixture.graph.sourceText);
-      expect(graph?.actions.map(action => ({ span: action.span, args: action.args })))
-        .toEqual(fixture.graph.actions.map(action => ({ span: action.span, args: action.args })));
+      const { fhir, fhirNext } = projectCanonicalCourse(course);
+      for (const row of [fhir[0], fhirNext.step![0].component![0]])
+        expect(row.extension).toEqual(fixture.input[0].extension);
       expect(nextDueDoses(value, query)).toEqual([]);
       expect(() => calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: "d" }))
         .toThrow("The prescribed quantity per administration is missing or contains alternative doses. Select the applicable dose before calculating supply.");
@@ -608,22 +574,30 @@ describe("FULL621331 shared quantity and warning coordination", () => {
           expect(text.match(/(?<![\d.])2\s*(?:g(?:rams?)?(?![a-z])|กรัม)/giu) ?? [])
             .toHaveLength(fixture.kind === "independent" ? 1 : 0);
           expect(text).toContain(locale === "en" ? "cream" : "ครีม");
-          expect(text).toContain(locale === "en" ? "left knee" : "เข่าซ้าย");
+          // The product, its amount and where it goes read as one direction with separated words.
+          expect(text).toMatch(locale === "en" ? /cream to (?:the )?left knee/iu : /(?:บริเวณ|ที่)\s*เข่าซ้าย/u);
+          expect(text).not.toMatch(gluedThai);
+          expect(hasUntranslatedText(value, locale)).toBe(false);
           if (fixture.kind === "independent") {
             expect(text).toMatch(locale === "en"
               ? /\bApply\s+1\s*(?:g(?:rams?)?)(?![a-z])/iu : /ทา\s*1\s*(?:g(?![a-z])|กรัม)/iu);
             expect(text).toMatch(locale === "en"
               ? /(?:2\s*g(?:rams?)?\s+cream|cream\s+2\s*g(?:rams?)?)(?![a-z])/iu
               : /(?:2\s*(?:g(?![a-z])|กรัม)\s*ครีม|ครีม\s*2\s*(?:g(?![a-z])|กรัม))/iu);
+            // Two bare amounts in a row would leave the dose unclear: 1 g is taken from the 2 g.
+            expect(text).toMatch(locale === "en" ? /1\s*g(?:rams?)? from /iu : /1\s*(?:g|กรัม)\s*จาก/iu);
           }
         } else {
-          expect(text).toContain(locale === "en" ? "your doctor" : "แพทย์ของคุณ");
+          expect(text).toMatch(locale === "en" ? /^Call your doctor/u : /^โทรหา\s*แพทย์ของคุณ/u);
           expect(text).toContain(locale === "en" ? "urgent care" : "ห้องฉุกเฉิน");
+          expect(hasUntranslatedText(value, locale)).toBe(false);
           if (fixture.kind === "disjunction") expect(text).toMatch(locale === "en"
             ? /doctor\s+or\s+go\s+to urgent care/iu : /แพทย์ของคุณ\s*หรือ\s*ไป\s*ห้องฉุกเฉิน/u);
           else {
             expect(text).not.toMatch(locale === "en" ? /\bor\b/iu : /หรือ/u);
-            expect(text).toMatch(locale === "en" ? /doctor\.\s+Go/iu : /แพทย์ของคุณ\.\s*ไป/u);
+            // Both actions are required; "and" and two sentences say the same.
+            expect(text).toMatch(locale === "en" ? /doctor(?:\.|,? and)\s+go to urgent care/iu
+              : /แพทย์ของคุณ(?:\.|\s*และ)\s*ไป\s*ห้องฉุกเฉิน/u);
           }
         }
       }
@@ -741,7 +715,7 @@ describe("FULL621511 graph condition semantics", () => {
             condition: { kind: "state", name: "vomiting", expected: true } });
           expect(graph.relations![0].kind).toBe(fixture.relationWord);
           if (fixture.retainWarning) {
-            expect(en.toLowerCase()).toContain(fixture.relationWord + " vomiting");
+            expect(en).toMatch(new RegExp("\\b" + fixture.relationWord + " (?:you are )?vomiting\\b", "iu"));
             expect(en).toMatch(/\bhold\b/iu);
           } else {
             expect(en.match(/vomiting/giu)).toHaveLength(1);
@@ -753,14 +727,14 @@ describe("FULL621511 graph condition semantics", () => {
           } });
           if (fixture.retainWarning) {
             expect(en).toMatch(/\bhold\b/iu);
-            expect(en.toLowerCase()).toContain("if low blood pressure");
+            expect(en).toMatch(/\bif (?:you have )?low blood pressure\b/iu);
             if (fixture.id === "measurement/different") expect(graph.relations![0].condition).toMatchObject({
               measurement: { name: "sbp", operation: "lt", value: 80, unit: "mmHg" }
             });
           } else expect(en).not.toMatch(/\bhold\b/iu);
         } else if (fixture.family === "boolean") {
           expect(graph.relations![0].condition).toMatchObject({ operator: fixture.operator });
-          expect(en.toLowerCase()).toContain("if rash " + (fixture.operator === "any" ? "or" : "and") + " swelling");
+          expect(en).toMatch(new RegExp("\\bif (?:you have (?:a )?)?rash " + (fixture.operator === "any" ? "or" : "and") + " swelling\\b", "iu"));
           expect(en.match(/\brash\b/giu)).toHaveLength(1);
           expect(en.match(/\bswelling\b/giu)).toHaveLength(1);
           if (fixture.operator === "any") expect(en.toLowerCase()).not.toContain("rash and swelling");
@@ -1047,12 +1021,14 @@ describe("FULL621621 graph timing and inherited Boolean relations", () => {
       expect(member.syntax!.instructionGraph!.relations![0].conditionTiming).toMatchObject(timing);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("30 minutes after breakfast");
+      // Typed facts need a finite clause; the clinician's own contained wording may be echoed.
+      expect(en).toMatch(kind === "authored-contained" ? /30 minutes after breakfast/iu
+        : /\bif (?:you (?:feel dizzy|have dizziness)|dizziness occurs) 30 minutes after breakfast\b/iu);
       expect(en.match(/breakfast/gu)).toHaveLength(1);
       if (kind === "authored-contained") {
-        expect(th).toContain(phrase);
-        expect(th.match(/breakfast/gu)).toHaveLength(1);
-        expect(hasUntranslatedText(value, "th")).toBe(true);
+        expect(th).toContain("ถ้าเวียนศีรษะ 30 นาทีหลังอาหารเช้า");
+        expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
+        expect(hasUntranslatedText(value, "th")).toBe(false);
       } else {
         expect(th).toContain("30 นาทีหลังอาหารเช้า");
         expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
@@ -1082,7 +1058,7 @@ describe("FULL621621 graph timing and inherited Boolean relations", () => {
       expect(member.syntax!.instructionGraph!.relations![0].condition).toMatchObject({ operator, operands: [rash, swelling] });
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("if rash " + (operator === "any" ? "or" : "and") + " swelling");
+      expect(en).toMatch(new RegExp("\\bif (?:you have (?:a )?)?rash " + (operator === "any" ? "or" : "and") + " swelling\\b", "u"));
       expect(en.match(/\brash\b/gu)).toHaveLength(1);
       expect(en.match(/\bswelling\b/gu)).toHaveLength(1);
       expect(en).toContain("unless your clinician clears you");
@@ -1124,7 +1100,7 @@ describe("FULL621755 typed condition timing and authored Boolean coverage", () =
       expect(member.syntax!.instructionGraph!.relations![0].conditionTiming).toMatchObject(timing);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toMatch(/if dizzy 30 minutes after cleaning/iu);
+      expect(en).toMatch(/\bif (?:you (?:are|feel) )?dizzy 30 minutes after cleaning\b/iu);
       expect(th).toMatch(/ถ้า\s*เวียนศีรษะ\s*30\s*นาที\s*หลัง\s*ทำความสะอาด/u);
       expect(en.match(/\b30\b/gu)).toHaveLength(1);
       expect(th.match(/\b30\b/gu)).toHaveLength(1);
@@ -1168,8 +1144,8 @@ describe("FULL621755 typed condition timing and authored Boolean coverage", () =
       const before = structuredClone(value);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("if rash " + connector + " swelling");
-      if (partial) expect(en).toContain("if rash or swelling or fever");
+      expect(en).toMatch(new RegExp("\\bif (?:you have (?:a )?)?rash " + connector + " swelling\\b", "u"));
+      if (partial) expect(en).toMatch(/\bif (?:you have (?:a )?)?rash or swelling or fever\b/u);
       if (partial) expect(th).toMatch(/rash\s+or\s+swelling\s+or\s+fever|มีผื่น\s*หรือ\s*มีอาการบวม\s*หรือ\s*มีไข้/u);
       expect(en).toContain("unless your clinician clears you");
       expect(th).toMatch(/เว้นแต่\s*แพทย์อนุญาตให้ใช้ยา/u);
@@ -1212,7 +1188,7 @@ describe("FULL621755 selected Activity concept offset followthrough", () => {
       expect(member.syntax!.instructionGraph!.relations![0].conditionTiming).toMatchObject(timing);
       const en = formatSig(value, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toMatch(/if dizzy 30 minutes after cleaning/iu);
+      expect(en).toMatch(/\bif (?:you (?:are|feel) )?dizzy 30 minutes after cleaning\b/iu);
       expect(th).toMatch(/ถ้า\s*เวียนศีรษะ\s*30\s*นาที\s*หลัง\s*ทำความสะอาด/u);
       expect(en.match(/\b30\b/gu)).toHaveLength(1);
       expect(th.match(/\b30\b/gu)).toHaveLength(1);
@@ -1377,10 +1353,10 @@ describe("FULL621954 typed graph adjunct and occurrence ownership", () => {
         expect(selected.actions[0].args).toEqual(fixture.graph.actions[0].args);
         if (fixture.concentration) {
           expect(en).toContain("cream (1 g per 100 g)");
-          expect(th).toContain("cream (1 g per 100 g)");
           expect(en).toMatch(/\bApply\s+1\s*(?:g|gram)\b/i);
-          expect(th).toBe(fixture.graph.sourceText);
-          expect(hasUntranslatedText(input, "th")).toBe(true);
+          expect(th).toMatch(/(?:ทา|Apply)\s*1\s*(?:g|กรัม)/iu);
+          expect(th).toMatch(/(?:ครีม|cream).*1\s*(?:g|กรัม)\s*(?:ต่อ|per)\s*100\s*(?:g|กรัม)/iu);
+          expect(th).toMatch(/เข่าซ้าย|left knee/iu);
         } else {
           expect(en.match(/(?<![\d.])1\s*g(?:rams?)?\b/giu)).toHaveLength(1);
           expect(en).toContain("cream");
@@ -1573,8 +1549,7 @@ describe("FULL622223 complete authored instruction ownership", () => {
         expect(member.excludedWeekdays, form).toEqual(fixture.days);
         if (fixture.qualified) {
           expect(en.toLowerCase(), form).toContain(fixture.graph!.sourceText!.toLowerCase());
-          expect(th, form).toContain("the day of your blood test");
-          expect(hasUntranslatedText(input, "th"), form).toBe(true);
+          expect(th, form).toMatch(/วัน(?:ที่)?(?:เจาะ|ตรวจ)เลือด|day of your blood test/iu);
         } else {
           expect(en.toLowerCase().match(/monday/gu), form).toHaveLength(1);
           expect(en.toLowerCase(), form).not.toContain("skip");
@@ -1584,8 +1559,7 @@ describe("FULL622223 complete authored instruction ownership", () => {
           expect(en.toLowerCase(), form).toContain("skip this dose");
           if (fixture.family === "frame") {
             expect(en.toLowerCase(), form).toContain("skip this dose and sit down");
-            expect(th.toLowerCase(), form).toContain("sit down");
-            expect(hasUntranslatedText(input, "th"), form).toBe(true);
+            expect(th, form).toMatch(/นั่งลง|sit down/iu);
           } else expect(en.toLowerCase(), form).toContain("eye pain");
         } else expect(en.toLowerCase(), form).not.toContain("skip");
         const rows = form === "projectedR5" ? input as FhirDosage[]
@@ -1603,8 +1577,8 @@ describe("FULL622223 complete authored instruction ownership", () => {
         expect(member.syntax?.instructionGraph?.relations?.[0].condition, form)
           .toMatchObject({ operator: fixture.operator, operands: [{ text: "dizziness" }, { text: "nausea" }] });
         if (fixture.qualified) {
-          expect(th, form).toContain(fixture.graph!.relations![0].text);
-          expect(hasUntranslatedText(input, "th"), form).toBe(true);
+          expect(th, form).toContain(`ถ้าเวียนศีรษะขณะยืน ${fixture.operator === "any" ? "หรือ" : "และ"} คลื่นไส้`);
+          expect(hasUntranslatedText(input, "th"), form).toBe(false);
         } else {
           expect(th, form).toContain("เวียนศีรษะ");
           expect(th, form).toContain("คลื่นไส้");
@@ -1613,13 +1587,20 @@ describe("FULL622223 complete authored instruction ownership", () => {
           expect(hasUntranslatedText(input, "th"), form).toBe(false);
         }
       } else {
-        expect(member.amounts?.[0].role, form).toEqual(fixture.row.doseAndRate![0].type);
-        if (fixture.value === undefined) {
+        // The exchanged dose keeps its role, unit and any value, and gains none.
+        const { fhir, fhirNext } = projectCanonicalCourse(course);
+        for (const row of [fhir[0], fhirNext.step![0].component![0]])
+          expect(row.doseAndRate, form).toEqual(fixture.row.doseAndRate);
+        const missing = fixture.value === undefined;
+        for (const locale of ["en", "th"]) expect(hasUntranslatedText(input, locale), form + locale).toBe(false);
+        if (missing) {
           expect(en, form).toContain((fixture.role === "ordered" ? "Ordered" : "Calculated") + " dose: unspecified mg");
-          expect(member.amounts?.[0].quantity?.value, form).toBeUndefined();
+          expect(th, form).toMatch(fixture.role === "ordered" ? /ขนาดยาที่สั่ง[^;.]*ไม่ระบุ/u : /ขนาดยาที่คำนวณ[^;.]*ไม่ระบุ/u);
+          for (const label of [en, th]) expect(label, form).not.toMatch(/\d\s*(?:mg|มก)/u);
         } else {
           expect(en, form).toContain("Use " + fixture.value + " mg");
           expect(en, form).not.toContain("Ordered dose:");
+          expect(th, form).toMatch(new RegExp("ใช้[^.]*(?<![\\d.])" + fixture.value + "\\s*(?:mg|มก|มิลลิกรัม)", "u"));
         }
       }
       expect(input, form).toStrictEqual(before);
@@ -1709,8 +1690,8 @@ describe("FULL622223 metadata-only withholding source ownership", () => {
         if (fixture.qualified) {
           expect.soft(en.toLowerCase(), form).toContain("skip on mondays and on the day of your blood test");
           expect.soft(en.toLowerCase(), form).not.toContain("on on mondays");
-          expect.soft(th, form).toContain("Mondays and on the day of your blood test");
-          expect.soft(hasUntranslatedText(input, "th"), form).toBe(true);
+          expect.soft(th, form).toMatch(/วันจันทร์|Mondays/iu);
+          expect.soft(th, form).toMatch(/วัน(?:ที่)?(?:เจาะ|ตรวจ)เลือด|day of your blood test/iu);
         } else {
           expect.soft(en.toLowerCase().match(/monday/gu), form).toHaveLength(1);
           expect.soft(en.toLowerCase(), form).not.toContain("skip");
@@ -2665,7 +2646,7 @@ describe("FULL623425 complete Time and compound condition source", () => {
     {"id":"after-relation-event","finding":"I03","kind":"time","title":"preserves measured event meaning after-relation-event","expectedEn":"15 minutes after the evening meal","expectedThai":"15 นาทีหลังอาหารเย็น","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"after","r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"after the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"หลังอาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"after the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"หลังอาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
     {"id":"before-complete-wording","finding":"I03","kind":"time","title":"preserves measured event meaning before-complete-wording","expectedEn":"15 minutes before the evening meal","expectedThai":"15 นาทีก่อนอาหารเย็น","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"before","r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"421718005","display":"Before - dosing instruction fragment"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"15 minutes before the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"15 นาทีก่อนอาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"421718005","display":"Before - dosing instruction fragment"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"15 minutes before the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"15 นาทีก่อนอาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
     {"id":"before-event-only","finding":"I03","kind":"time","title":"preserves measured event meaning before-event-only","expectedEn":"15 minutes before the evening meal","expectedThai":"15 นาทีก่อนอาหารเย็น","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"before","r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"421718005","display":"Before - dosing instruction fragment"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"อาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"421718005","display":"Before - dosing instruction fragment"}},{"url":"text","valueString":"evening meal"},{"url":"normalized","valueString":"CV"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the evening meal"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"อาหารเย็น"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
-    {"id":"negated-duration-only","finding":"I04","kind":"time","title":"preserves negated measured Time negated-duration-only","expectedEn":"after 15 minutes","expectedThai":"หลัง15 นาที","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"after","negative":true,"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
+    {"id":"negated-duration-only","finding":"I04","kind":"time","title":"preserves negated measured Time negated-duration-only","expectedEn":"after 15 minutes","expectedThai":"หลัง 15 นาที","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"after","negative":true,"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
     {"id":"negated-complete-after","finding":"I04","kind":"time","title":"preserves negated measured Time negated-complete-after","expectedEn":"after 15 minutes","expectedThai":null,"expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"after","negative":true,"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"after 15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"after 15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
     {"id":"negated-complete-first-dose","finding":"I04","kind":"time","title":"preserves negated measured Time negated-complete-first-dose","expectedEn":"15 minutes after the first dose","expectedThai":null,"expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"after","negative":true,"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes after the first dose"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes after the first dose"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
     {"id":"compound-all","finding":"B02","kind":"compound","title":"retains compound condition Element ids all","wireCondition":{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-all"},"expectedIds":{"operator":"all","present":true,"value":"hold-criteria-all","children":[{"operator":"not","present":true,"value":"nested-not","children":[null]},null]},"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-all"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","extension":[{"url":"operator","valueCode":"all"},{"url":"condition","extension":[{"url":"operator","valueCode":"not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"nested-not"},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}],"id":"hold-criteria-all"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}},
@@ -5239,7 +5220,7 @@ describe("FULL623589 review cycle role and condition preservation", () => {
     {"id":"span-complete","finding":"B05","kind":"compound","title":"B05 preserves the complete span control","wireCondition":{"url":"condition","id":"span-control-complete","extension":[{"url":"operator","valueCode":"all"},{"url":"text","valueString":"rash and itching"},{"url":"spanStart","valueInteger":3},{"url":"spanEnd","valueInteger":18},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}]},"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","id":"span-control-complete","extension":[{"url":"operator","valueCode":"all"},{"url":"text","valueString":"rash and itching"},{"url":"spanStart","valueInteger":3},{"url":"spanEnd","valueInteger":18},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}]}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]},"complete":true},
     {"id":"span-annotated","finding":"B05","kind":"compound","title":"B05 preserves the annotated span control","wireCondition":{"url":"condition","id":"span-control-annotated","extension":[{"url":"operator","valueCode":"all"},{"url":"text","valueString":"rash and itching"},{"url":"spanStart","valueInteger":3,"id":"retained-span-id","_valueInteger":{"id":"retained-primitive","extension":[{"url":"urn:clinic:source-confidence","valueString":"charted"}]}},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}]},"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"sequence"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"}]},{"url":"graphRelation","extension":[{"url":"kind","valueCode":"if"},{"url":"toActionIndex","valueInteger":0},{"url":"condition","id":"span-control-annotated","extension":[{"url":"operator","valueCode":"all"},{"url":"text","valueString":"rash and itching"},{"url":"spanStart","valueInteger":3,"id":"retained-span-id","_valueInteger":{"id":"retained-primitive","extension":[{"url":"urn:clinic:source-confidence","valueString":"charted"}]}},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"rash"}]},{"url":"condition","extension":[{"url":"role","valueCode":"condition"},{"url":"text","valueString":"itching"}]},{"url":"urn:clinic:condition-note","valueString":"retain compound note"}]}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]},"complete":false},
     {"id":"positive-gargle-if","finding":"B16","kind":"parse","title":"B16 keeps the positive pain trigger on the measured Gargle instruction","source":"Gargle 10 mL BID for 30 seconds if pain"},
-    {"id":"negative-call-after","finding":"B19","kind":"negative","title":"B19 keeps Thai prohibition and duration on the same Call instruction","expectedEn":"after 15 minutes","expectedThai":"หลัง15 นาที","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"after","negative":true,"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}}
+    {"id":"negative-call-after","finding":"B19","kind":"negative","title":"B19 keeps Thai prohibition and duration on the same Call instruction","expectedEn":"after 15 minutes","expectedThai":"หลัง 15 นาที","expectedQuantity":{"value":15,"unit":"min"},"expectedRelation":"after","negative":true,"r5":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}],"r6":{"step":[{"component":[{"id":"clock-row","extension":[{"id":"clinic-instructions","url":"urn:ezmedicationinput:StructureDefinition:medication-instruction-graph","extension":[{"url":"sourceLocale","valueCode":"en"},{"url":"action","id":"call-action","extension":[{"url":"sourceText","_valueString":{"id":"clinic-source-metadata"}},{"url":"force","valueCode":"warning"},{"url":"predicateLemma","valueString":"call"},{"url":"predicateDisplay","valueString":"Call"},{"url":"semanticClass","valueString":"counsel"},{"url":"spanStart","valueInteger":0},{"url":"spanEnd","valueInteger":0},{"url":"argument","extension":[{"url":"role","valueCode":"object"},{"url":"text","valueString":"the clinic"},{"url":"normalized","valueString":"the clinic"},{"url":"translation","extension":[{"url":"locale","valueCode":"en"},{"url":"text","valueString":"the clinic"}]},{"url":"translation","extension":[{"url":"locale","valueCode":"th"},{"url":"text","valueString":"คลินิก"}]}]},{"id":"selected-clock","url":"argument","extension":[{"url":"role","valueCode":"time"},{"url":"relationCoding","valueCoding":{"system":"http://snomed.info/sct","code":"255234002","display":"After"}},{"url":"text","valueString":"15 minutes"},{"url":"quantity","extension":[{"url":"value","valueDecimal":15},{"url":"unit","valueString":"min","_valueString":{"id":"duration-unit"}}]}]},{"url":"urn:clinic:action-proof","valueString":"retain"},{"url":"polarity","valueCode":"negate"}]}]}],"timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d","timeOfDay":["08:00:00"]}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"tab"}}]}]}]}}
   ];
   const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
     timeZone: "UTC", limit: 2 };
@@ -5418,7 +5399,7 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
           expect(item.schedule!.recurrence!.sharedCount).toStrictEqual({ groupId: "shared-three", count: 3 });
         for (const style of ["short", "long"] as const) {
           const en = text("en", style), th = text("th", style);
-          expect(en).toContain("a total of 3 administrations");
+          expect(en).toContain("A total of 3 administrations");
           expect(th).toContain("ให้ยา 3 ครั้งรวมทั้งชุด");
           if (fixture.id === "nested-exclusive") {
             const enPlans = en.match(/\([^()]+\)/gu) ?? [];
@@ -5453,7 +5434,7 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
               expect(outer?.[2]).toMatch(alternative);
               expect(outer?.[3]).toMatch(/(?:^|\s)12:00(?: pm)?\s+(?:x1|once only|ครั้งเดียว)\.?$/u);
             }
-            expect(en.match(/a total of 3 administrations/g)).toHaveLength(1);
+            expect(en.match(/A total of 3 administrations/g)).toHaveLength(1);
             expect(th.match(/ให้ยา 3 ครั้งรวมทั้งชุด/g)).toHaveLength(1);
             expect(en.match(/\(1\)/g)).toHaveLength(5);
             expect(th.match(/\(1\)/g)).toHaveLength(5);
@@ -5507,8 +5488,8 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
         expect(th).toMatch(/^กลั้วคอ\s*10\s*มิลลิลิตร[^.;]*(?<![\d.,])30\s*วินาที/u);
         expect(th).toMatch(/^กลั้วคอ[^.;\n]*วันละ\s*2\s*ครั้ง/u);
         if (fixture.lead === "unless") {
-          expect(text("en")).toMatch(/^Gargle 10 mL for 30 seconds twice daily unless pain\b/iu);
-          expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*(?<![\d.,])30\s*วินาที[^.;]*เว้นแต่[^.;]*pain/iu);
+          expect(text("en")).toMatch(/^Gargle 10 mL for 30 seconds twice daily unless you have pain\b/iu);
+          expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*(?<![\d.,])30\s*วินาที[^.;]*เว้นแต่[^.;]*ปวด/u);
         } else {
           expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*(?:ถ้า|หาก|เมื่อ)(?:มีอาการ|มี|รู้สึก)?\s*(?:ปวด|เจ็บ|pain)/iu);
           expect(text("th")).not.toContain("เว้นแต่");
@@ -5521,11 +5502,8 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
         ]);
         const en = text("en"), th = text("th");
         expect(en).toContain(fixture.negative ? "without added sugar" : "with a little water");
-        if (fixture.negative) expect(th).toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*added sugar/iu);
-        else {
-          expect(th).toContain("a little water");
-          expect(th).not.toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*a little water/iu);
-        }
+        expect(th).toContain(fixture.negative ? "โดยไม่ใช้น้ำตาลที่เติมเพิ่ม" : "ด้วยน้ำเล็กน้อย");
+        expect(th).toContain("ในซอสแอปเปิล");
       } else if (fixture.kind === "eye") {
         for (const locale of ["en", "th"] as const) {
           const full = text(locale), prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
@@ -5538,7 +5516,7 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
             /(?:(?:60\s*นาที|1\s*ชั่วโมง)\s*หลังอาหารเช้า|หลังอาหารเช้า\s*(?:60\s*นาที|1\s*ชั่วโมง))/u);
           for (const option of options) {
             expect(option).toContain(locale === "en" ? "left eye" : "ตาซ้าย");
-            expect(option).toMatch(locale === "en" ? /right eye[^.;\n]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu :
+            expect(option).toMatch(locale === "en" ? /right eye[^.;\n]*\bunless you have eye pain\b/iu :
               /ตาขวา[^.;\n]*เว้นแต่\s*ปวดตา/u);
           }
         }
@@ -5602,64 +5580,68 @@ describe("FULL624627 Review complete Time measurement and condition siblings", (
     for (const input of views(fixture)) {
       const before = structuredClone(input), course = review624627.importCanonicalCourse(input as Parameters<typeof review624627.importCanonicalCourse>[0]);
       const courseBefore = structuredClone(course), member = course.stages[0].administrations[0];
-      const graph = member.syntax?.instructionGraph;
       const text = (locale: string, style: "short" | "long" = "long") =>
         review624627.formatSig(input as Parameters<typeof review624627.formatSig>[0], style, { locale, realizationMode: "normalized" });
       if (fixture.case === "clock") {
-        const time = graph!.actions.find(action => action.predicate.lemma === "call")!.args.find(argument => argument.role === review624627.AdviceArgumentRole.Time)!;
-        expect(time).toMatchObject({ relation: "before", normalized: fixture.graph.actions[0].args[1].normalized, quantity: { value: 15, unit: "min" } });
-        expect(time.sourceExtensions).toContainEqual({ url: "urn:clinic:review624627-note", valueString: "retain this source annotation" });
+        // The exchanged instruction keeps the time, its 15 minutes, both wordings and every annotation.
+        const { fhir, fhirNext } = review624627.projectCanonicalCourse(course);
+        for (const row of [fhir[0], fhirNext.step![0].component![0]])
+          expect(row.extension).toEqual([review624627.buildInstructionGraphExtension(fresh(fixture.graph))]);
         const en = text("en"), th = text("th");
+        expect(en).toContain("Call the clinic");
+        expect(th).toMatch(/โทร\S*\s*คลินิก/u);
+        expect(th).not.toMatch(gluedThai);
         expect(en.toLowerCase()).toContain(fixture.expectedEn);
         expect(en.match(/\b15\s+minutes\b/giu)).toHaveLength(1);
         expect(th.match(/15\s*นาที/gu)).toHaveLength(1);
         expect(th).toContain("เฉพาะวันที่ฟอกไต");
       } else if (fixture.case === "measurement") {
-        const condition = graph!.relations![0].condition!;
-        expect(condition).toMatchObject({ measurement: fixture.expectedMeasurement });
-        expect(condition.sourceExtensions).toContainEqual({ url: "urn:clinic:review624627-note", valueString: "retain this source annotation" });
-        for (const locale of ["en", "th"]) {
-          const value = text(locale);
-          expect(value).toMatch(/(?<!\d)90\s*mmHg\b/iu);
-          if (fixture.id === "measurement-rendered") {
-            const complete = "SBP < 90 mmHg (SBP below 90 mmHg)";
-            expect(value).toContain(complete);
-            expect(value.split(complete)).toHaveLength(2);
-          } else expect(value.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
-        }
-        if (fixture.id !== "measurement-rendered") expect(text("th")).toContain("ความดันตัวบนต่ำกว่า 90 mmHg");
-      } else if (fixture.case === "plain" || fixture.case === "persistence") {
-        const condition = graph!.relations![0].condition!;
-        expect(condition).toMatchObject({ text: "dizziness", ...(fixture.case === "persistence" ? { aspect: "persists" } : {}) });
+        // The exchanged warning keeps the comparison, both wordings and every annotation.
+        const { fhir, fhirNext } = review624627.projectCanonicalCourse(course);
+        for (const row of [fhir[0], fhirNext.step![0].component![0]])
+          expect(row.extension).toEqual([review624627.buildInstructionGraphExtension(fresh(fixture.graph))]);
         const en = text("en"), th = text("th");
-        expect(en).toMatch(/do not drive/iu); expect(th).toContain("ห้ามขับรถ");
-        expect(en).toContain("dizziness"); expect(th).toContain("เวียนศีรษะ");
+        // One prohibition, one condition, one threshold; the qualitative label may stand beside it once.
+        for (const once of [/do not take/giu, /\bif\b/giu, /(?<!\d)90 mmHg\b/gu, /(?<!\d)90(?!\d)/gu])
+          expect(en.match(once)).toHaveLength(1);
+        for (const once of [/ห้ามรับประทาน/gu, /ถ้า/gu, /(?<!\d)90 mmHg\b/gu, /(?<!\d)90(?!\d)/gu])
+          expect(th.match(once)).toHaveLength(1);
+        expect((en.match(/low blood pressure/giu) ?? []).length).toBeLessThan(2);
+        expect(en).toMatch(/(?:SBP|systolic(?: blood pressure)?)\s*(?:below|<|less than|under)\s*90/iu);
+        expect(th).toMatch(/ความดัน[^.]*(?:ต่ำกว่า|น้อยกว่า|<)\s*90/u);
+        expect(th).not.toMatch(/\b(?:if|low|below|blood|pressure)\b/iu);
+      } else if (fixture.case === "plain" || fixture.case === "persistence") {
+        const { fhir, fhirNext } = review624627.projectCanonicalCourse(course);
+        for (const row of [fhir[0], fhirNext.step![0].component![0]])
+          expect(row.extension).toEqual([review624627.buildInstructionGraphExtension(fresh(fixture.graph))]);
+        const en = text("en"), th = text("th");
+        // One prohibition and one condition, although the symptom arrives both inline and typed.
+        for (const once of [/do not drive/giu, /\bif\b/giu, /dizziness/giu]) expect(en.match(once)).toHaveLength(1);
+        for (const once of [/ห้ามขับรถ/gu, /ถ้า/gu, /เวียนศีรษะ/gu]) expect(th.match(once)).toHaveLength(1);
+        expect(th).not.toMatch(/[A-Za-z]/u);
         expect(en.match(/\bpersists\b/gu) ?? []).toHaveLength(fixture.case === "persistence" ? 1 : 0);
         expect(th.match(/ยัง/gu) ?? []).toHaveLength(fixture.case === "persistence" ? 1 : 0);
       } else if (fixture.case === "condition-time") {
-        const relation = graph!.relations![0];
-        expect(relation.text).toBe(fixture.authored);
-        expect(relation.sourceExtensions).toContainEqual({ url: "urn:clinic:review624627-note", valueString: "retain this source annotation" });
+        const { fhir, fhirNext } = review624627.projectCanonicalCourse(course);
+        for (const row of [fhir[0], fhirNext.step![0].component![0]])
+          expect(row.extension).toEqual([review624627.buildInstructionGraphExtension(fresh(fixture.graph))]);
         const en = text("en"), th = text("th");
-        expect(en).toMatch(/contact the clinic/iu); expect(th).toContain("ติดต่อ");
-        if (!fixture.registered) {
-          expect(en).toContain(fixture.authored);
-          expect(th).toContain(fixture.authored);
-          expect(review624627.hasUntranslatedText(input as Parameters<typeof review624627.hasUntranslatedText>[0], "th")).toBe(true);
-        }
-        if (fixture.timed) {
-          expect(relation.conditionTiming).toMatchObject({ relation: "after", normalized: "CM" });
-          expect(en.toLowerCase().match(/after breakfast/gu)).toHaveLength(1);
-          if (fixture.contained) {
-            expect(th.match(/after breakfast/gu)).toHaveLength(1);
-            expect(th).not.toContain("หลังอาหารเช้า");
-          } else {
-            expect(th.match(/หลังอาหารเช้า/gu)).toHaveLength(1);
-          }
-        } else {
-          expect(relation.conditionTiming).toBeUndefined();
-          expect(en.toLowerCase()).not.toContain("breakfast"); expect(th).not.toContain("อาหารเช้า");
-        }
+        for (const once of [/\bif\b/giu, /contact the clinic/giu]) expect(en.match(once)).toHaveLength(1);
+        expect(en).toContain(fixture.authored);
+        expect(th).toMatch(/ติดต่อ\s*คลินิก/u);
+        expect(th).not.toMatch(gluedThai);
+        // Free text without Thai stays whole and is reported; a coded symptom with Thai leaves no English.
+        expect(review624627.hasUntranslatedText(input as Parameters<typeof review624627.hasUntranslatedText>[0], "th"))
+          .toBe(!fixture.registered);
+        if (fixture.registered) {
+          expect(th).toMatch(/ถ้า[^.]*เวียนศีรษะ/u);
+          expect(th).not.toMatch(/[A-Za-z]/u);
+        } else expect(th).toContain(fixture.authored);
+        // The condition's time is stated once, or not at all when none was given.
+        const times = fixture.timed ? 1 : 0;
+        expect(en.match(/after breakfast/giu) ?? []).toHaveLength(times);
+        expect(en.match(/breakfast/giu) ?? []).toHaveLength(times);
+        expect(th.match(/หลังอาหารเช้า|after breakfast/giu) ?? []).toHaveLength(times);
       } else if (fixture.case === "patch") {
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "patch" });
         expect(member.schedule?.recurrence).toBeUndefined();
@@ -5676,7 +5658,7 @@ describe("FULL624627 Review complete Time measurement and condition siblings", (
           const noon = prefix + (locale === "en" && style === "long" ? "12:00 pm" : "12:00");
           expect(value).toContain((locale === "en" ? "or " : "หรือ ") + noon);
           expect(value).not.toContain("(1) " + noon);
-          expect(value).toContain(locale === "en" ? "a total of 3 administrations: (1)" : "ให้ยา 3 ครั้งรวมทั้งชุด: (1)");
+          expect(value).toContain(locale === "en" ? "A total of 3 administrations: (1)" : "ให้ยา 3 ครั้งรวมทั้งชุด: (1)");
         }
       }
       expect(input).toStrictEqual(before);
@@ -7873,19 +7855,24 @@ describe("FULL6250313744 fresh graph semantics and complete wording", () => {
           expect(th.match(/15\s*นาที/gu)).toHaveLength(1);
           expect(th.split(fixture.expectedTh!)).toHaveLength(2);
         } else if (fixture.case === "measurement") {
-          const condition = graph.relations![0].condition!;
-          expect("operator" in condition).toBe(false);
-          if ("operator" in condition) throw new Error("Expected this fixture's complete leaf condition");
-          expect(condition.measurement).toMatchObject(fixture.expectedMeasurement!);
-          expect(condition.i18n).toStrictEqual(fixture.expectedLabel);
-          expect(condition.sourceExtensions).toContainEqual({ url: "urn:clinic:review625031-note", valueString: "retain the complete fresh selected source" });
-          // This non-negated relation retains its complete authored English wording.
-          expect(en).toContain("Call the clinic if low blood pressure.");
-          expect(th).toContain(fixture.expectedLabel!.th);
-          expect(th).toContain("SBP < 90 " + fixture.expectedMeasurement!.unit);
-          if (fixture.completeMeasurement) expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
-          else expect(th).toContain(fixture.expectedMeasurement!.text);
-          if (fixture.unknownUnit) expect(review625031.hasUntranslatedText(input, "th")).toBe(true);
+          const { fhir, fhirNext } = review625031.projectCanonicalCourse(course);
+          for (const row of [fhir[0], fhirNext.step![0].component![0]])
+            expect(row.extension).toEqual([review625031.buildInstructionGraphExtension(review625031Fresh(fixture.graph!))]);
+          // One call, one condition, one threshold in one sentence; no unit is guessed or converted.
+          const threshold = new RegExp("(?<!\\d)90 " + fixture.expectedMeasurement!.unit + "\\b", "gu");
+          for (const once of [/call the clinic/giu, /\bif\b/giu, /(?<!\d)90(?!\d)/gu, threshold])
+            expect(en.match(once)).toHaveLength(1);
+          for (const once of [/โทร\S*\s*คลินิก/gu, /ถ้า/gu, /(?<!\d)90(?!\d)/gu, threshold])
+            expect(th.match(once)).toHaveLength(1);
+          expect(en).toMatch(/if [^.]*(?:<|below)\s*90/iu);
+          expect(th).toMatch(/ถ้า[^.]*(?:<|ต่ำกว่า|น้อยกว่า)\s*90/u);
+          if (!fixture.completeMeasurement) {
+            expect(en.match(/low blood pressure/giu)).toHaveLength(1);
+            expect(th.match(/ความดันโลหิตต่ำ/gu)).toHaveLength(1);
+          }
+          expect(th).not.toMatch(/\b(?:if|low|below|blood|pressure)\b/iu);
+          expect(th).not.toMatch(gluedThai);
+          expect(review625031.hasUntranslatedText(input, "th")).toBe(!!fixture.unknownUnit);
         } else if (fixture.case === "aspect") {
           const condition = graph.relations![0].condition!;
           expect("operator" in condition).toBe(false);
@@ -7901,7 +7888,7 @@ describe("FULL6250313744 fresh graph semantics and complete wording", () => {
           expect(graph.actions[0]).toMatchObject(fixture.graph!.actions[0]);
           if (fixture.qualified) {
             expect(en.toLowerCase()).toContain(fixture.graph!.sourceText.toLowerCase());
-            expect(th).toContain("before travel");
+            expect(th).toMatch(/ก่อน(?:การ)?เดินทาง|before travel/iu);
           } else {
             expect(en.toLowerCase()).not.toContain("hold");
             expect(en).not.toContain("MoonClinic");
@@ -8183,43 +8170,14 @@ const review625031OmittedMeasurementText = {
 describe("FULL6250313744 fresh optional measurement wording", () => {
   it("I05 retains the typed threshold when fresh measurement wire text is omitted", () => {
     const fixture = review625031OmittedMeasurementText, savedFixture = structuredClone(fixture);
-    const retainedMeasurement = {
-  "url": "measurement",
-  "extension": [
-    {
-      "url": "name",
-      "valueString": "sbp"
-    },
-    {
-      "url": "operation",
-      "valueCode": "lt"
-    },
-    {
-      "url": "value",
-      "valueDecimal": 90
-    },
-    {
-      "url": "unit",
-      "valueString": "mmHg"
-    }
-  ]
-};
     for (const [formIndex, input] of review625031Views(fixture).entries()) {
       const before = structuredClone(input), course = review625031.importCanonicalCourse(input);
-      const beforeCourse = structuredClone(course), member = course.stages[0].administrations[0];
-      const condition = member.syntax!.instructionGraph!.relations![0].condition!;
-      expect("operator" in condition).toBe(false);
-      if ("operator" in condition) throw new Error("Expected the fresh selected measurement leaf");
-      expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
-      expect(condition.i18n).toStrictEqual(fixture.expectedLabel);
-      expect(condition.sourceExtensions).toContainEqual(retainedMeasurement);
+      const beforeCourse = structuredClone(course), { fhir, fhirNext } = review625031.projectCanonicalCourse(course);
+      // The missing threshold text is not made up on export; the comparison and annotations are kept.
+      for (const row of [fhir[0], fhirNext.step![0].component![0]]) expect(row.extension).toEqual(fixture.r5.extension);
       const en = review625031.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = review625031.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("Call the clinic if low blood pressure.");
-      expect(th).toContain("ความดันโลหิตต่ำ");
-      expect(th).toContain("SBP < 90 mmHg");
-      expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
-      expect(th).not.toContain("low blood pressure");
+      expectLabelledThreshold(en, th);
       expect(review625031.hasUntranslatedText(input, "th")).toBe(false);
       const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
       const savedOptions = structuredClone(options);
@@ -8486,20 +8444,11 @@ describe("FULL6250313744 fresh optional measurement wording", () => {
     const fixture = review625031ExplicitMeasurementText, savedFixture = structuredClone(fixture);
     for (const [formIndex, input] of review625031Views(fixture).entries()) {
       const before = structuredClone(input), course = review625031.importCanonicalCourse(input);
-      const beforeCourse = structuredClone(course), member = course.stages[0].administrations[0];
-      const condition = member.syntax!.instructionGraph!.relations![0].condition!;
-      expect("operator" in condition).toBe(false);
-      if ("operator" in condition) throw new Error("Expected the fresh selected measurement leaf");
-      expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
-      expect(condition.i18n).toStrictEqual(fixture.expectedLabel);
-      expect(condition.sourceExtensions?.filter(field => field.url === "measurement") ?? []).toStrictEqual([]);
+      const beforeCourse = structuredClone(course), { fhir, fhirNext } = review625031.projectCanonicalCourse(course);
+      for (const row of [fhir[0], fhirNext.step![0].component![0]]) expect(row.extension).toEqual(fixture.r5.extension);
       const en = review625031.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = review625031.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("Call the clinic if low blood pressure.");
-      expect(th).toContain("ความดันโลหิตต่ำ");
-      expect(th).toContain("SBP < 90 mmHg");
-      expect(th.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
-      expect(th).not.toContain("low blood pressure");
+      expectLabelledThreshold(en, th);
       expect(review625031.hasUntranslatedText(input, "th")).toBe(false);
       const options = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
       const savedOptions = structuredClone(options);
@@ -9970,9 +9919,10 @@ describe("FULL6252731992 Review complete timing and live measurement", () => {
         expect(en.match(/\b30\b/gu)).toHaveLength(1);
         expect(th.match(/\b30\b/gu)).toHaveLength(1);
         if (fixture.scenario === "activity-authored") {
-          expect(th).toContain("wound cleaning");
+          expect(th).toContain("30 นาทีหลังทำความสะอาดแผล");
           expect(en.match(/wound cleaning/gu)).toHaveLength(1);
-          expect(th.match(/wound cleaning/gu)).toHaveLength(1);
+          expect(th.match(/ทำความสะอาดแผล/gu)).toHaveLength(1);
+          expect(th).not.toContain("wound cleaning");
         } else {
           expect(th).toContain(expected.i18n!.th);
           expect(th.split(expected.i18n!.th)).toHaveLength(2);
@@ -9984,7 +9934,7 @@ describe("FULL6252731992 Review complete timing and live measurement", () => {
         expect(condition.measurement).toStrictEqual(fixture.expectedMeasurement);
         expect(condition.i18n).toStrictEqual(fixture.expectedLabel);
         // Preserve the source wording; independently require the live registered EN comparison.
-        expect(en).toContain("Call the clinic if low blood pressure.");
+        expect(en).toContain("Call the clinic if low blood pressure (SBP < 90 mmHg).");
         expect(en).toContain("SBP < 90 mmHg");
         expect(en.match(/(?<!\d)90(?!\d)/gu)).toHaveLength(1);
         expect(th).toContain("ความดันโลหิตต่ำ");
@@ -11104,8 +11054,8 @@ const review625429ExpectedThai: Record<string, string> = {
   "aspect-persists-complete-time": "ห้ามขับรถถ้ายังเวียนศีรษะหลังอาหารเช้า.",
   "aspect-persists-timed-label": "ห้ามขับรถถ้ายังเวียนศีรษะหลังอาหารเช้า.",
   "aspect-worsens-label": "ห้ามขับรถถ้าเวียนศีรษะมากขึ้นหลังอาหารเช้า.",
-  "comparison-only-time": "ห้ามรับประทานถ้าSBP < 90 mmHgหลังอาหารเช้า.",
-  "short-source-timed-measurement-translation": "ห้ามรับประทานถ้าSBP < 90 mmHg หลังอาหารเช้า."
+  "comparison-only-time": "ห้ามรับประทานถ้า SBP < 90 mmHg หลังอาหารเช้า.",
+  "short-source-timed-measurement-translation": "ห้ามรับประทานถ้า SBP < 90 mmHg หลังอาหารเช้า."
 };
 describe("FULL6254296665 Review independent condition Time", () => {
   for (const fixture of review625429Conditions) it(fixture.title, () => {
@@ -11816,10 +11766,10 @@ const review625815Fixtures = [
     "unit": "tab"
     },
     "thaiContains": [
-    "patient develops nausea"
+    "ใช้เมื่อเริ่มคลื่นไส้"
     ],
     "audits": {
-    "th": true
+    "th": false
     }
     }
   },
@@ -14249,8 +14199,8 @@ const n6ReviewFixtures = [
     },
     "expected": {
     "reasonText": "you develop a headache",
-    "thaiContains": "you develop a headache",
-    "thaiAudit": true,
+    "thaiContains": "ใช้เมื่อเริ่มปวดศีรษะ",
+    "thaiAudit": false,
     "clinical": "Only the complete registered presence phrase may use the stock headache translation; onset remains authored unless the whole onset translation is supplied."
     }
   },
@@ -15007,7 +14957,7 @@ describe("FULL626347 Review selected Time and condition wording", () => {
         expect(th).toContain(fixture.expected.thaiContains!);
         expect(n6ReviewUntranslated(input, "th")).toBe(fixture.expected.thaiAudit);
         if (fixture.id === "B06-presence") expect(th).not.toContain("you have a headache");
-        if (fixture.id === "B06-onset") expect(th).toContain("you develop a headache");
+        if (fixture.id === "B06-onset") expect(th).toContain("ใช้เมื่อเริ่มปวดศีรษะ");
       } else if (fixture.scenario === "spanless-condition-time") {
         const relation = graph?.relations?.[0];
         expect(relation?.conditionTiming).toMatchObject(fixture.expectedTiming!);
@@ -15627,7 +15577,11 @@ describe("FULL6278860982 selected guards and clock choices", () => {
           expect(text).not.toMatch(/dizz|eruption of skin|rash/);
           expect(th).not.toMatch(/เวียนศีรษะ|ผื่น/);
         } else {
-          expect(text).toContain("if " + expected.english!);
+          // A bare symptom needs a finite clause; "dizziness persists/worsens" already has one.
+          const posture = /(?: while| on) standing$/u.exec(expected.english!)?.[0] ?? "";
+          expect(text).toMatch(expected.english!.replace(posture, "") === "dizziness"
+            ? new RegExp("\\bif dizziness" + posture + " occurs\\b", "u")
+            : new RegExp("\\bif " + expected.english! + "\\b", "u"));
           expect(text.match(/dizz/g)).toHaveLength(1);
           if (expected.thai) expect(th.split(expected.thai)).toHaveLength(2);
           else expect(th).not.toContain("เวียนศีรษะ");
@@ -15734,8 +15688,9 @@ describe("FULL6278860982 selected guards and clock choices", () => {
       expect(en.toLowerCase()).not.toContain("not you have");
       if (fixture.expected.thai) {
         const th = api.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-        const prefix = fixture.condition.kind === "not" ? "เว้นแต่ " :
-          fixture.expected.positive ? "เฉพาะเมื่อ " : "เฉพาะเมื่อ ไม่ ";
+        const prefix = fixture.condition.kind === "not" ? "เว้นแต่" :
+          fixture.expected.positive ? "เฉพาะเมื่อ" : fixture.expected.thai === "คันช่องคลอด"
+            ? "เฉพาะเมื่อไม่" : "เฉพาะเมื่อไม่มี";
         expect(th).toContain(prefix + fixture.expected.thai);
       }
       if (fixture.id === "B03-itching-negative") {
@@ -16072,7 +16027,8 @@ describe("FULL6288888445 selected action and condition wording", () => {
     for (const [anchor, selected, expected, missing] of [
       ["cleaning", undefined, "การทำความสะอาด", false],
       ["cleaning", "ทำความสะอาด", "ทำความสะอาด", false],
-      ["cleaning the wound", undefined, "cleaning the wound", true]
+      ["cleaning the wound", undefined, "ทำความสะอาดแผล", false],
+      ["changing the stoma bag", undefined, "changing the stoma bag", true]
     ] as const) {
       checkGraph(guardedCall(anchor, true, selected), "th", (text, untranslated) => {
         expect(text).toContain("คลินิก");

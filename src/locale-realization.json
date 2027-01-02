@@ -1,4 +1,5 @@
 {
+  "withholdingAlternative": { "th": "มิฉะนั้น งดยา" },
   "default": {
     "tokenSeparator": " ",
     "quantitySeparator": " ",
@@ -22,7 +23,10 @@
       "durationPrefix": "",
       "resultFormationPrefix": "ให้เกิด",
       "materialPrefix": "",
+      "mealStatePrefix": "ขณะ",
       "amountMaterialDestinationTemplate": "{label}{material} {amount}{destination}",
+      "vehiclePrefix": "ด้วย",
+      "finalVolumePrefix": "ให้ได้",
       "negatedModalityDefault": "ห้าม",
       "negatedModalityPrefixes": {
         "may": "อาจไม่",
@@ -36,15 +40,147 @@
     }
   },
   "medicationDoseSlotNominals": {
+    "CM": {
+      "en": "the breakfast dose",
+      "th": "ยามื้อเช้า"
+    },
+    "CD": {
+      "en": "the lunch dose",
+      "th": "ยามื้อกลางวัน"
+    },
+    "CV": {
+      "en": "the dinner dose",
+      "th": "ยามื้อเย็น"
+    },
     "MORN": {
       "en": "the morning dose",
       "th": "ยามื้อเช้า"
+    },
+    "AFT": {
+      "en": "the afternoon dose",
+      "th": "ยามื้อบ่าย"
+    },
+    "EVE": {
+      "en": "the evening dose",
+      "th": "ยามื้อเย็น"
     },
     "HS": {
       "en": "the bedtime dose",
       "th": "ยามื้อก่อนนอน"
     }
   },
+  "dayNominals": [
+    { "en": ["dialysis days", "dialysis day"], "th": ["วันที่ฟอกไต", "วันฟอกไต"] },
+    { "en": ["hemodialysis days", "hemodialysis day"], "th": ["วันที่ฟอกเลือด", "วันฟอกเลือด"] },
+    { "en": ["fasting days", "fasting day"], "th": ["วันที่อดอาหาร", "วันอดอาหาร"] }
+  ],
+  "nominalLabels": [
+    { "en": ["ring", "rings"], "th": ["วงแหวน"] },
+    { "en": ["yogurt", "yoghurt"], "th": ["โยเกิร์ต"] },
+    { "en": ["spoon"], "th": ["ช้อน"] },
+    { "en": ["applesauce", "apple sauce"], "th": ["ซอสแอปเปิล"] },
+    { "en": ["thickener"], "th": ["สารเพิ่มความข้น"] },
+    { "en": ["added sugar"], "th": ["น้ำตาลที่เติมเพิ่ม"] },
+    { "en": ["sterile water"], "th": ["น้ำปราศจากเชื้อ"] },
+    { "en": ["morning meal"], "th": ["อาหารเช้า"] },
+    { "en": ["evening meal"], "th": ["อาหารเย็น"] },
+    { "en": ["light meal"], "th": ["อาหารมื้อเบา"] },
+    { "en": ["heavy meal"], "th": ["อาหารมื้อหนัก"] },
+    { "en": ["snacks", "snack"], "th": ["อาหารว่าง"] },
+    { "en": ["both doses"], "th": ["ยาทั้งสองมื้อ"] },
+    { "en": ["these tablets"], "th": ["ยาเม็ดเหล่านี้"] },
+    { "en": ["extended-release tablets"], "th": ["ยาเม็ดชนิดออกฤทธิ์นาน"] },
+    { "en": ["new patch"], "th": ["แผ่นแปะใหม่"] },
+    { "en": ["syrup"], "th": ["ยาน้ำเชื่อม"] },
+    { "en": ["brushing teeth"], "th": ["แปรงฟัน"] },
+    { "en": ["granules"], "th": ["ยาแกรนูล"] },
+    { "en": ["cup"], "th": ["ถ้วย"] },
+    { "en": ["empty stomach"], "th": ["ท้องว่าง"] },
+    { "en": ["taking this medicine", "taking this medication"], "th": ["รับประทานยานี้"] },
+    { "en": ["as one rate", "as a single rate"], "th": ["เป็นอัตราเดียว"] },
+    { "en": ["powder", "the powder"], "th": ["ผงยา"] },
+    { "en": ["Store in the refrigerator", "Store in refrigerator"], "th": ["เก็บในตู้เย็น"] },
+    { "en": ["your eyes"], "th": ["ตา"] },
+    { "en": ["spacer", "spacer device", "aerochamber"], "th": ["กระบอกช่วยพ่นยา"] },
+    { "en": ["via spacer", "via a spacer", "through a spacer"], "th": ["ผ่านกระบอกช่วยพ่นยา"] },
+    { "en": ["gloves"], "th": ["ถุงมือ"] },
+    { "en": ["disposable gloves"], "th": ["ถุงมือแบบใช้แล้วทิ้ง"] },
+    { "en": ["clean gloves"], "th": ["ถุงมือที่สะอาด"] },
+    { "en": ["clean hands"], "th": ["มือที่สะอาด"] },
+    { "en": ["clean dry hands", "clean, dry hands"], "th": ["มือที่สะอาดและแห้ง"] },
+    { "en": ["expiry date", "the expiry date", "expiration date", "the expiration date"], "th": ["วันหมดอายุ"] },
+    { "en": ["new needle", "fresh needle"], "th": ["เข็มใหม่"] },
+    { "en": ["water afterwards"], "th": ["น้ำตาม"] },
+    { "en": ["grapefruit"], "th": ["เกรปฟรุต"] },
+    { "en": ["grapefruit juice"], "th": ["น้ำเกรปฟรุต"] },
+    { "en": ["dairy", "dairy products", "dairy product", "milk products"], "th": ["ผลิตภัณฑ์นม"] },
+    { "en": ["antacid", "antacids"], "th": ["ยาลดกรด"] },
+    { "en": ["iron"], "th": ["ธาตุเหล็ก"] },
+    { "en": ["iron supplement", "iron supplements", "iron tablets"], "th": ["ยาเสริมธาตุเหล็ก"] },
+    { "en": ["calcium"], "th": ["แคลเซียม"] },
+    { "en": ["magnesium"], "th": ["แมกนีเซียม"] },
+    { "en": ["zinc"], "th": ["สังกะสี"] },
+    { "en": ["aluminum", "aluminium"], "th": ["อะลูมิเนียม"] },
+    { "en": ["vitamin", "vitamins"], "th": ["วิตามิน"] },
+    { "en": ["multivitamin", "multivitamins"], "th": ["วิตามินรวม"] },
+    { "en": ["caffeine"], "th": ["คาเฟอีน"] },
+    { "en": ["spicy food", "spicy foods"], "th": ["อาหารรสเผ็ด"] },
+    { "en": ["fatty food", "fatty foods", "high-fat food", "high-fat foods", "high fat food"], "th": ["อาหารไขมันสูง"] },
+    { "en": ["sunlight"], "th": ["แสงแดด"] },
+    { "en": ["direct sunlight"], "th": ["แสงแดดโดยตรง"] },
+    { "en": ["sun exposure", "exposure to sunlight"], "th": ["การตากแดด"] },
+    { "en": ["prolonged sun exposure"], "th": ["การตากแดดเป็นเวลานาน"] },
+    { "en": ["nsaid", "nsaids"], "th": ["ยาต้านการอักเสบที่ไม่ใช่สเตียรอยด์ (NSAIDs)"] },
+    { "en": ["heavy machinery", "machinery"], "th": ["เครื่องจักร"] },
+    { "en": ["as directed", "as instructed", "as prescribed", "as directed by your doctor", "as directed by doctor", "as directed by physician", "as directed by your physician", "as directed by prescriber", "as directed by your prescriber", "as instructed by your doctor", "as prescribed by your doctor"], "th": ["ตามแพทย์สั่ง"] },
+    { "en": ["until finished", "until gone", "until all taken", "until all gone", "until complete", "until completed"], "th": ["จนกว่ายาจะหมด"] },
+    { "en": ["after each bowel movement", "after every bowel movement"], "th": ["หลังถ่ายอุจจาระทุกครั้ง"] },
+    { "en": ["after each loose stool", "after every loose stool"], "th": ["หลังถ่ายเหลวทุกครั้ง"] },
+    { "en": ["clean tissue", "a clean tissue", "clean tissues"], "th": ["กระดาษทิชชูสะอาด"] },
+    { "en": ["dosing syringe", "a dosing syringe", "oral dosing syringe", "an oral dosing syringe", "oral syringe", "an oral syringe"], "th": ["กระบอกตวงยา"] },
+    { "en": ["dropper tip", "the dropper tip", "tip of the dropper"], "th": ["ปลายหลอดหยด"] },
+    { "en": ["tip", "the tip"], "th": ["ปลายหลอดยา"] },
+    { "en": ["excess", "the excess", "excess medication", "excess medicine"], "th": ["ยาส่วนเกิน"] },
+    { "en": ["instillation"], "th": ["การหยอดยา"] },
+    { "en": ["wound cleaning", "cleaning the wound"], "th": ["ทำความสะอาดแผล"] },
+    { "en": ["next dose", "the next dose", "your next dose"], "th": ["ขนาดยาครั้งถัดไป"] },
+    { "en": ["number of drops", "the number of drops"], "th": ["จำนวนหยด"] },
+    { "en": ["warm water", "lukewarm water"], "th": ["น้ำอุ่น"] },
+    { "en": ["a glass of water", "one glass of water", "1 glass of water"], "th": ["น้ำ 1 แก้ว"] },
+    { "en": ["a full glass of water", "full glass of water"], "th": ["น้ำเต็มแก้ว"] },
+    { "en": ["face only"], "th": ["เฉพาะหน้า"] },
+    { "en": ["first dose tonight", "the first dose tonight"], "th": ["ยาครั้งแรกคืนนี้"] },
+    { "en": ["soap"], "th": ["สบู่"] },
+    { "en": ["mucous membranes"], "th": ["เยื่อบุ"] },
+    { "en": ["broken or irritated skin"], "th": ["ผิวหนังที่มีแผลหรือระคายเคือง"] },
+    { "en": ["away from eyes"], "th": ["ให้ห่างจากดวงตา"] },
+    { "en": ["breakfast"], "th": ["อาหารเช้า"] },
+    { "en": ["blood test", "the blood test"], "th": ["การตรวจเลือด"] },
+    { "en": ["fasting"], "th": ["อดอาหาร"] },
+    { "en": ["soap and water"], "th": ["สบู่และน้ำ"] },
+    { "en": ["insulin"], "th": ["อินซูลิน"] },
+    { "en": ["caution"], "th": ["ความระมัดระวัง"] },
+    { "en": ["orange juice"], "th": ["น้ำส้ม"] },
+    { "en": ["apple juice"], "th": ["น้ำแอปเปิล"] },
+    { "en": ["juice", "fruit juice"], "th": ["น้ำผลไม้"] },
+    { "en": ["slowly"], "th": ["ช้าๆ"] },
+    { "en": ["surgery", "the surgery"], "th": ["ผ่าตัด"] },
+    { "en": ["the procedure", "a procedure", "procedure"], "th": ["ทำหัตถการ"] },
+    { "en": ["a cotton swab", "cotton swab"], "th": ["ก้านสำลี"] },
+    { "en": ["saline", "normal saline", "saline solution"], "th": ["น้ำเกลือ"] },
+    { "en": ["mouthwash", "mouth wash", "mouthrinse"], "th": ["น้ำยาบ้วนปาก"] },
+    { "en": ["rinse solution"], "th": ["น้ำยาสำหรับล้าง"] },
+    { "en": ["gargle solution"], "th": ["น้ำยากลั้วคอ"] },
+    { "en": ["operate machinery", "use machinery"], "th": ["ทำงานกับเครื่องจักร"] },
+    { "en": ["avoid direct sunlight"], "th": ["หลีกเลี่ยงแสงแดดโดยตรง"] },
+    { "en": ["which site"], "th": ["ตำแหน่ง"] },
+    { "en": ["not both"], "th": ["อย่างใดอย่างหนึ่งเท่านั้น"] },
+    { "en": ["or operate machinery", "or use machinery"], "th": ["หรือทำงานกับเครื่องจักร"] }
+  ],
+  "verbLabels": [
+    { "en": ["break"], "th": ["หัก"] },
+    { "en": ["split"], "th": ["แบ่ง"] }
+  ],
   "timeArguments": {
     "CM": {
       "en": "breakfast",
@@ -93,6 +229,10 @@
     "C": {
       "en": "food",
       "th": "อาหาร"
+    },
+    "between C": {
+      "en": "meals",
+      "th": "มื้ออาหาร"
     }
   }
 }

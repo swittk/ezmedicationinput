@@ -672,7 +672,7 @@ export interface EzDoseAndRate extends FhirDoseAndRate {
  * Free-text predicates remain representable but need a caller evaluator.
  */
 export type MedicationCondition =
-  | { kind: "measurement"; name: string; operation: "gt" | "ge" | "lt" | "le" | "eq" | "ne"; value: number; unit?: string; text: string }
+  | { kind: "measurement"; name: string; registeredMeasurement?: true; operation: "gt" | "ge" | "lt" | "le" | "eq" | "ne"; value: number; unit?: string; text: string }
   | { kind: "state"; name: string; text: string; expected: boolean;
       finding?: { system: string; code: string; version?: string; display?: string };
       /** Selected wording of this complete state; the observation key stays unchanged. */
@@ -1119,7 +1119,7 @@ export interface BodySiteDefinition {
   perTargetText?: string;
   /** Locale-specific per-target surface, e.g. Thai `รูจมูกข้างละ`. */
   perTargetI18n?: Record<string, string>;
-  /** Localized qualifier in the explicit-pair form, e.g. `per eye` or `ทั้งสองข้าง`. */
+  /** Localized qualifier in the explicit-pair form, e.g. `each` or `ข้างละ`. */
   pairedDoseScopeI18n?: Record<string, string>;
   /** Optional translations for different locales (e.g., { "th": "ตา" }) */
   i18n?: Record<string, string>;
@@ -1192,6 +1192,8 @@ export enum AdviceRelation {
   To = "to",
   If = "if",
   EvenIf = "even-if",
+  /** The action applies under this condition and no other: "stop only if ...". */
+  OnlyIf = "only-if",
   Unless = "unless",
   When = "when",
   While = "while"
@@ -1260,6 +1262,8 @@ export interface AdviceArgument {
   sourceRelationCoding?: FhirCoding;
   normalized?: string;
   conceptId?: string;
+  /** The caller's concept says that this activity's quantity is how long it lasts. */
+  measuredActivity?: true;
   coding?: FhirCoding;
   codings?: FhirCoding[];
   /** Resolved anatomical multiplicity of this Site argument. */
@@ -1981,6 +1985,7 @@ export interface CanonicalDoseRange {
 }
 
 export interface CanonicalDoseExpr {
+  supplemental?: true;
   /** Counted dose allocation, distinct from the number of anatomical targets. */
   allocation?: "total" | "per-target";
   /** Explicitly assumed one discrete dose from caller policy, not source
@@ -2155,6 +2160,8 @@ export interface CanonicalScheduleExpr {
   /** Elapsed delay from each opportunity in this explicitly retained base schedule. */
   administrationOffsetMinutes?: number;
   timingCode?: string;
+  /** The code is display text without a Coding, so it selects no clinic clock. */
+  timingCodeTextOnly?: true;
   /** Independent authored Timing.code.text, separate from the cadence code. */
   timingText?: string;
   /** Label selected from an explicit nonstandard Coding, never a cadence abbreviation. */
@@ -2229,7 +2236,7 @@ export interface CanonicalScheduleExpr {
 }
 
 /** Schedule fields explicitly contributed by typed grammar evidence. */
-export type CanonicalScheduleSemanticField = Exclude<keyof CanonicalScheduleExpr, "evidence" | "timingTextIsLiteral" | "openEndedStart">;
+export type CanonicalScheduleSemanticField = Exclude<keyof CanonicalScheduleExpr, "evidence" | "timingCodeTextOnly" | "timingTextIsLiteral" | "openEndedStart">;
 
 export interface CanonicalPrnReasonExpr {
   text?: string;
@@ -2408,6 +2415,9 @@ export interface CanonicalClinicalAdjuncts {
     /** Parse-only selected event quantity whose comparator or unit has no
      * executable offset target. The complete quantity remains on the action. */
     offsetUnresolved?: true;
+    /** A measured clock refers to one existing position, never a new occurrence. */
+    clockLimit?: AdviceClockLimit;
+    incompleteClockWindow?: true;
     /** Explicit existing clock slots selected by the nominal dose object. */
     timeOfDay?: string[];
     /** Lexical daypart membership over already stated clocks; creates no times. */
