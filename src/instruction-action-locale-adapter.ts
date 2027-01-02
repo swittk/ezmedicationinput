@@ -490,6 +490,10 @@ function stockObjectHead(input: InstructionActionRealizationInput, heads: Readon
   if (definition.code === "eat-food") {
     // A food object already supplies the noun in the stock intransitive label.
     if (!input.substance && !input.theme) return undefined;
+    // "Do not eat 2 hours before surgery" names a time, not what is eaten.
+    const object = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Object)?.text;
+    const measure = object && suppliedTimeContext(object, inferMedicationLocale(object, "en"));
+    if (measure && clinicalDurationAt(measure, 0)?.end === measure.limit) return undefined;
   } else if (!input.selectedObject || !input.theme) return undefined;
   const head = heads[definition.code];
   return head && input.label === (localizedValue(definition.i18n, input.locale) ?? definition.display) ? head : undefined;

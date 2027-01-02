@@ -81,7 +81,9 @@ export const ENGLISH_COURSE: CourseLanguage = {
     if (perfect) return perfect[1] + " not " + perfect[2] + " " + perfect[3];
     if (name === "awake") return "the patient is not awake";
     const copula = /^(.+?) (are|is) (.+)$/iu.exec(name);
-    if (copula) return copula[1] + " " + copula[2] + " not " + copula[3];
+    // "Pain that is severe" or "pain when skin is broken" negates as a whole, not inside its own clause.
+    if (copula && !/^(?:no|not)\s/iu.test(copula[3]) &&
+        !/\b(?:there|that|which|who|where|when|while|if|after|before|because|and|or)\b/iu.test(copula[1])) return copula[1] + " " + copula[2] + " not " + copula[3];
     const finite = /^(you|the patient|patient) (have|has|feel|feels|get|gets) (.+)$/iu.exec(name);
     if (!finite) return undefined;
     const verb = finite[2].toLowerCase();
