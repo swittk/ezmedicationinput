@@ -983,6 +983,10 @@ function impliedSingleDoseAt(
       DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(tokens[unitStart]))) return undefined;
   const unit = directDoseUnitAfter({ tokens, options, limit }, unitStart);
   if (!unit || !isDiscreteUnit(unit.unit) && unit.unit !== "dose" && unit.unit !== "drop") return undefined;
+  // "Another tablet or two" leaves the amount to be chosen.
+  const alternative = tokens[unit.end + 1];
+  if (alternative && unit.end + 1 < limit && coordinationConnectorKind(normalizeTokenLower(tokens[unit.end])) === "disjunction" &&
+      doseNumeratorValue(alternative, normalizeTokenLower(alternative)) !== undefined) return undefined;
   return unit;
 }
 

@@ -367,10 +367,10 @@
     {
       "names": [
         "nausea",
-        "nauseated",
         "queasiness",
         "queasy"
       ],
+      "conditionAliases": ["nauseated"],
       "definition": {
         "coding": {
           "system": "http://snomed.info/sct",

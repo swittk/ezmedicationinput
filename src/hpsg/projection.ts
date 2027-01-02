@@ -702,7 +702,9 @@ export function projectHpsgSignToState(
     if (!site.range) return false;
     if (token.siteMarker?.kind === "distributive" || token.original.endsWith("ข้างละ"))
       return token.sourceStart >= site.range.start && (token.sourceEnd <= site.range.end ||
-        index > 0 && tokens[index - 1].sourceEnd === site.range.end);
+        index > 0 && tokens[index - 1].sourceEnd === site.range.end ||
+        // "เข่าทั้งสองข้าง ข้างละ" read as one phrase still ends with the qualifier.
+        token.siteMarker?.kind !== "distributive" && token.sourceStart < site.range.end);
     const next = tokens[index + 1];
     if (token.lower === "each")
       return token.sourceStart >= site.range.start && token.sourceEnd <= site.range.end ||

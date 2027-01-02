@@ -175,10 +175,14 @@ export function translateFindingPredicate(body: string, sourceLocale: string, ta
   };
   const subject = own(untimed), shared = subject !== untimed && tail.startsWith(subject) ? tail.slice(subject.length) : "";
   if (subject !== untimed && !shared) return undefined;
+  // "You develop nausea or dizziness": the opening predicate also belongs to each bare finding after it.
+  const opening = text.slice(terms[0].start, terms[0].end), begun = adapter.parseConditionCourse?.(opening);
+  const onset = begun?.change === "begins" && opening.endsWith(begun.body) ? opening.slice(0, -begun.body.length) : "";
   for (let index = 0; index < terms.length; index++) {
     if (index % 2) { if (terms[index].operator !== operator) return undefined; continue; }
-    const term = text.slice(terms[index].start, terms[index].end);
-    const predicate = index < terms.length - 1 && own(term) === term ? shared : "";
+    const stated = text.slice(terms[index].start, terms[index].end);
+    const term = index && own(stated) === stated ? onset + stated : stated;
+    const predicate = index < terms.length - 1 && own(stated) === stated ? shared : "";
     const part = terms[index].operator ? undefined
       : translateOnePredicate(term + predicate, sourceLocale, targetLocale, selected) ??
         (head && index < terms.length - 1 ? translateOnePredicate(term + " " + head + predicate, sourceLocale, targetLocale, selected) : undefined);

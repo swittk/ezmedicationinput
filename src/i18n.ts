@@ -12,7 +12,7 @@ import type { CourseLanguage } from "./localization";
 import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "./locales/course/en";
 import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES } from "./locales/course/th";
 export type { CourseLanguage } from "./localization";
-import { localizedValue, quantityComparatorText } from "./localization";
+import { baseLanguageTag, localizedValue, quantityComparatorText } from "./localization";
 import {
   timingCodeMatchesRecurrence, timingPreviewCadenceCode,
   timingEventPreviewSchedule, frequencyBesideTimingLabel, independentTimingText, doseUnitUsesTargetScope,
@@ -125,6 +125,15 @@ import {
   isMeasurementName, measurementUnitIdentity, medicationConditionAtomLexeme, medicationConditionLexicalFeatures
 } from "./medication-condition";
 
+const OPENING_NEGATION = /^(?:(?:you|(?:the\s+)?patient)\s+)?(?:(?:do|does)(?:\s+not|n['’]t)|(?:have|has)\s+no|(?:are|is)\s+not|no|not|without)\s|^ไม่/iu;
+
+/** The finding alone, without saying that the patient has it. */
+function bareFindingName(name: string, locale: string): string {
+  if (baseLanguageTag(inferMedicationLocale(name, "en")) === baseLanguageTag(locale)) return name;
+  const definition = readDefaultSymptomDefinition(name);
+  return localizedValue(definition?.i18n, locale) ?? (baseLanguageTag(locale) === "en" ? definition?.text?.toLowerCase() : undefined) ?? name;
+}
+
 function medicationConditionBody(condition: MedicationCondition, words: CourseLanguage, locale: string,
   original?: { text?: string }): string {
   switch (condition.kind) {
@@ -205,8 +214,14 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
     case "any": {
       let result = "";
       const separator = condition.kind === "all" ? words.allSeparator : words.anySeparator;
+      // "No pain or fever": the opening negation may govern every finding, so none is reworded as present.
+      const [first, ...rest] = condition.conditions;
+      const opened = rest.length > 0 && rest.every(value => value.kind === "state" && !value.wording && !value.finding && value.expected);
+      const retained = opened && first.kind === "state" && !first.wording && OPENING_NEGATION.test(first.name);
+      const negated = opened && first.kind === "not" && first.condition.kind === "state" && !first.condition.finding;
       for (const value of condition.conditions) {
-        const body = medicationConditionBody(value, words, locale);
+        const body = value.kind !== "state" || !retained && !negated ? medicationConditionBody(value, words, locale)
+          : retained ? value.text ?? value.name : bareFindingName(value.text ?? value.name, locale);
         // Preserve Boolean grouping. Only the outer NOT licenses 'unless'.
         const grouped = (value.kind === "all" || value.kind === "any") && value.kind !== condition.kind;
         if (result) result += separator;

@@ -404,7 +404,8 @@ function untranslatedArgument(
   // Selected concept translations cover a whole registered nominal, not arbitrary qualified wording.
   if (definition && resolveMedicationInstructionConcept(argument.text)?.code === definition.code &&
       registeredTranslation(locale, definition.i18n)) return false;
-  if (argument.role !== "site" && (registeredSubstanceWording(argument.text, locale) ??
+  // The label words an unregistered Material only through its own nominal.
+  if (argument.role !== "site" && (argument.role === "material" && !argument.normalized ? registeredNominalLabel(argument.text, locale) : registeredSubstanceWording(argument.text, locale) ??
       coordinatedVerbLabel(argument.text, locale))) return false;
   return untranslatedWording({ text: argument.text, coding: argument.coding ? [argument.coding] : argument.codings },
     locale, argument.role === "site" ? "site" : "concept", undefined, sourceLocale);

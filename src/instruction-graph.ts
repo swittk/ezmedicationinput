@@ -3238,16 +3238,17 @@ function realizeAction(
         ? realizeSeparateOffset(adjunct, translatedQuantity(displacement!.quantity!, locale) || argumentText(displacement!), locale)
         : isActivityOffset(adjunct) && !hasKnownAmount(adjunct.quantity!)
           ? realizeActivityOffset(adjunct, undefined, locale) : argumentText(effectiveAdjunct);
-      const temporalPhrase = adjunct === displacedAdjunct || isActivityOffset(adjunct) ? value : (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
+      // "Until after dialysis" keeps the limit that the frame holds beside the event's own relation.
+      const limit = (adjunct.role === AdviceArgumentRole.Time || adjunct.role === AdviceArgumentRole.Activity && realizerKey === "object-duration") &&
+        frame.relation === AdviceRelation.Until && adjunct.relation && adjunct.relation !== AdviceRelation.Until
+        ? localizeAdviceRelation(AdviceRelation.Until, locale, "event") : undefined;
+      const placed = adjunct === displacedAdjunct || isActivityOffset(adjunct) ? value : (effectiveAdjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
         locale, time: value, selectedTime: effectiveAdjunct, timeRelation: effectiveAdjunct.relation, frame
       })) || joinLocalizedTokens(locale, [
-        // "Until after dialysis" keeps the limit that the frame holds beside the event's own relation.
-        adjunct.role === AdviceArgumentRole.Activity && realizerKey === "object-duration" &&
-          frame.relation === AdviceRelation.Until && adjunct.relation !== AdviceRelation.Until
-          ? localizeAdviceRelation(AdviceRelation.Until, locale, "event") : undefined,
         localizeAdviceRelation(adjunct.relation!, locale,
           adjunct.role === AdviceArgumentRole.Activity && realizerKey === "object-duration" ? "event" : undefined) ?? adjunct.relation, value
       ]);
+      const temporalPhrase = limit && placed ? joinLocalizedTokens(locale, [limit, placed]) : placed;
       if (!temporalPhrase) continue;
       // A primary administration's regimen and site must precede a separate
       // preparation, so its cadence cannot appear to modify that preparation.

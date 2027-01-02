@@ -859,7 +859,7 @@ function argumentFromParts(
     const event = argumentFromParts(parts, start, endExclusive - 1, input, undefined, options, AdviceArgumentRole.Activity);
     if (event?.role === AdviceArgumentRole.Activity && event.coding?.code)
       return { ...event, text, i18n: { ...composeLocalizedRecords([event.i18n ?? event.coding.i18n],
-        ([name], locale) => locale === "th" ? undefined : `each ${name}`), th: text } };
+        ([name], locale) => baseLanguageTag(locale) === "en" ? `each ${name}` : undefined), th: text } };
   }
   let resolvedSite = codingFromSite(text, options);
   if (!resolvedSite && isBodySiteNominalModifier(key(parts[start]))) {
@@ -2521,6 +2521,8 @@ const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (target && relationHasSemanticClass(c.relation, "temporal")) {
       target.relation = c.relation;
       target.span = rangeFor(parts, relIndex + 1, activityEnd, c.offset);
+      // "Gently 10 seconds before use": the manner ends the object, so the event keeps its offset.
+      if (offsetMeasure && manner) target.quantity = duration!.quantity;
     }
     pushArgument(args, target);
   }

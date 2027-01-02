@@ -320,7 +320,7 @@
       "aliases": ["needle", "needles", "injection needle", "เข็มฉีดยา"]
     },
     { "code": "blood-pressure", "role": "object", "authoredWording": true, "display": "blood pressure", "i18n": { "th": "ความดันโลหิต" }, "aliases": ["blood pressure", "bp", "ความดันโลหิต", "ความดัน"] },
-    { "code": "blood-glucose", "role": "object", "authoredWording": true, "display": "blood sugar", "i18n": { "th": "ระดับน้ำตาลในเลือด" }, "aliases": ["blood sugar", "blood glucose", "glucose", "น้ำตาลในเลือด", "ระดับน้ำตาลในเลือด", "ระดับน้ำตาล", "น้ำตาล"] },
+    { "code": "blood-glucose", "role": "object", "authoredWording": true, "display": "blood sugar", "i18n": { "th": "ระดับน้ำตาลในเลือด" }, "aliases": ["blood sugar", "blood glucose", "น้ำตาลในเลือด", "ระดับน้ำตาลในเลือด", "ระดับน้ำตาล"] },
     { "code": "pulse-rate", "role": "object", "authoredWording": true, "display": "pulse", "i18n": { "th": "ชีพจร" }, "aliases": ["pulse", "heart rate", "ชีพจร"] },
     { "code": "body-weight", "role": "object", "authoredWording": true, "display": "weight", "i18n": { "th": "น้ำหนักตัว" }, "aliases": ["weight", "body weight", "น้ำหนัก", "น้ำหนักตัว"] },
     { "code": "body-temperature", "role": "object", "authoredWording": true, "display": "temperature", "i18n": { "th": "อุณหภูมิร่างกาย" }, "aliases": ["temperature", "body temperature", "อุณหภูมิร่างกาย"] },

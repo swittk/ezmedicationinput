@@ -11,7 +11,7 @@ import type { FhirDosage, FhirR6DosageInstructionInput, ParseBatchResult,
 import type { CanonicalAdministration, CanonicalCourse, CanonicalScheduleInput, CanonicalSupplyOptions } from "./canonical/course";
 import { inputToCanonical } from "./adapters/canonical-course";
 import { courseFromCanonicalRows, nextDueDoses as executeDue, nextDueDosesDetailed as executeDetailed,
-  calculateTotalUnits as executeSupply,
+  calculateTotalUnits as executeSupply, resolveRepeatBoundsStart,
   MedicationQuantityCalculationError } from "./execution/engine";
 import { addCalendarDaysAtClock, getTimeParts } from "./execution/calendar";
 import { boundedHold, holdEvaluator, standingHolds, uncertainHoldOutcomes, withholdUncertainDoses } from "./regimen/uncertain-hold";
@@ -45,8 +45,11 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
       origins.set(copy, member);
       return copy;
     }) };
-    const order = new Date(options.orderedAt ?? options.from);
     const zone = options.timeZone ?? options.config?.timeZone ?? "UTC";
+    // A later query does not restart the hold; the authored start still places it.
+    const starts = stage.administrations.map(member => resolveRepeatBoundsStart(member.schedule?.recurrence, zone));
+    const order = new Date(options.orderedAt ?? (starts.length && starts.every(start => start)
+      ? Math.min(...starts.map(start => +start!)) : options.from));
     const next = holds.some(h => !h.days) ? executeDetailed({ ...course, stages: [stage] },
       { ...options, from: order, limit: 1 })[0] : undefined;
     const ranges = holds.map(({ guard, days }) => {
@@ -74,9 +77,10 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
 
 /** Doses that might be the withheld one are left out of the confirmed schedule. */
 function confirmedDoses(input: CanonicalScheduleInput, options: NextDueDoseOptions) {
-  const held = withholdUncertainDoses(executionCourse(input));
+  const zone = options.timeZone ?? options.config?.timeZone;
+  const held = withholdUncertainDoses(executionCourse(input), zone);
   return { held, ...boundedVisits(held?.course ?? input, held && options.evaluateCondition
-    ? { ...options, evaluateCondition: holdEvaluator(held.guards, options.evaluateCondition, options.timeZone ?? options.config?.timeZone) } : options) };
+    ? { ...options, evaluateCondition: holdEvaluator(held.guards, options.evaluateCondition, zone) } : options) };
 }
 
 export function nextDueDoses(
@@ -99,7 +103,8 @@ export function nextDueDosesDetailed(input: ScheduleInput, options: NextDueDoseO
     const original = confirmed.origins?.get(dose.administration as CanonicalAdministration);
     const origin = held?.origins.get(original ?? dose.administration as CanonicalAdministration);
     if (origin) return { ...dose, administration: origin.administration as DueDose["administration"],
-      source: dose.source && { ...dose.source, administrationIndex: origin.administrationIndex } };
+      source: dose.source && { ...dose.source, administrationIndex: origin.administrationIndex,
+        ...(dose.source.sourceMember !== undefined ? { sourceMember: origin.administration.sourceMember } : {}) } };
     return original ? { ...dose, administration: original as DueDose["administration"] } : dose;
   }) : doses;
 }
@@ -122,7 +127,7 @@ export function calculateTotalUnits(options: TotalUnitsOptions | CanonicalSupply
   const guarded = boundedVisits(dosage, supplyAnswers(dosage, options), true);
   const total = executeSupply({ ...guarded.options, dosage: guarded.input });
   // One of the named doses is withheld. Supply the most any of those outcomes needs.
-  const outcomes = options.timeZone ? uncertainHoldOutcomes(executionCourse(guarded.input)) : undefined;
+  const outcomes = options.timeZone ? uncertainHoldOutcomes(executionCourse(guarded.input), options.timeZone) : undefined;
   if (!outcomes) return total;
   const evaluate = guarded.options.evaluateCondition;
   const totals = outcomes.map(outcome => executeSupply({ ...guarded.options, dosage: outcome.course,

@@ -197,7 +197,8 @@ function withholdsNamedMedicine(frame: AdviceFrame): boolean {
     const unit = argument.quantity && !argument.relation ? getQuantityDurationUnit(argument.quantity) : undefined;
     if (unit === "s" || unit === "min") return false;
     if (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Activity ||
-        argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Condition) continue;
+        argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Condition ||
+        argument.role === AdviceArgumentRole.Result && argument.relation === AdviceRelation.Until) continue;
     if (argument.role !== AdviceArgumentRole.Object || argument.conceptId || argument.quantity) return false;
     medicine = true;
   }

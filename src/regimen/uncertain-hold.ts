@@ -1,4 +1,4 @@
-import { getLocalWeekday, parseClockParts } from "../execution/calendar";
+import { getLocalWeekday, getTimeParts, parseClockParts } from "../execution/calendar";
 import { isNextDoseReference } from "../locale-realization";
 /** "Hold 08:00 or 20:00", "skip the 8 PM dose or call the clinic": the order
  * does not say which dose is withheld. A dose that might be the held one is
@@ -182,7 +182,7 @@ type HoldGuards = Map<MedicationCondition, { base?: MedicationCondition; conditi
 
 /** Apply one named option to one administration. Undefined means it cannot be applied faithfully. */
 function holdMember(
-  member: CanonicalAdministration, target: HoldTarget, condition: MedicationCondition | undefined, guards: HoldGuards
+  member: CanonicalAdministration, target: HoldTarget, condition: MedicationCondition | undefined, guards: HoldGuards, timeZone: string
 ): CanonicalAdministration[] | undefined {
   const recurrence = member.schedule?.recurrence;
   if (!recurrence || !target.days.length && !condition) return undefined;
@@ -201,17 +201,26 @@ function holdMember(
   // A shared dose count or authored maximum cannot be divided between the two parts.
   if (member.limits?.length || recurrence.count !== undefined || recurrence.countMax !== undefined || recurrence.sharedCount || recurrence.occurrenceCap ||
       recurrence.frequency !== undefined && (recurrence.frequency !== all.length || recurrence.frequencyMax !== undefined)) return undefined;
+  // A complete timestamp is one visit, so it stays with the part that owns its clock.
+  const named = (event: string): boolean => {
+    const at = getTimeParts(new Date(event), timeZone);
+    return clocks.some(clock => { const own = parseClockParts(clock); return own.hour === at.hour && own.minute === at.minute; });
+  };
+  const visits = (keep: boolean) => member.schedule?.explicitEvents?.filter(event => event.length <= 10 || named(event) === keep);
   const part = (source: CanonicalAdministration, keep: boolean): CanonicalAdministration => {
     const times = recurrence.clocks?.filter(clock => arrayIncludes(clocks, clock) === keep);
     const anchors = recurrence.anchors?.filter(anchor => arrayIncludes(events, anchor as EventTiming) === keep);
     const schedule = { ...member.schedule!, recurrence: { ...recurrence,
       clocks: times?.length ? times : undefined, anchors: anchors?.length ? anchors : undefined,
-      ...(recurrence.frequency !== undefined ? { frequency: (times?.length ?? 0) + (anchors?.length ?? 0) } : {}) } };
+      ...(recurrence.frequency !== undefined ? { frequency: (times?.length ?? 0) + (anchors?.length ?? 0) } : {}) },
+      ...(member.schedule?.explicitEvents ? { explicitEvents: visits(keep) } : {}) };
     // "BID" names the original pair, not either part.
     if (recurrence.frequency !== undefined) delete schedule.code;
     return { ...source, schedule };
   };
-  return [part(member, false), part(held, true)];
+  const parts = [part(member, false), part(held, true)];
+  // Without its own timestamps a part would repeat by clock instead.
+  return member.schedule?.explicitEvents?.length ? parts.filter(value => value.schedule!.explicitEvents!.length) : parts;
 }
 
 /** A saved row keeps its graph undecoded. Only a hold beside an "or" is worth decoding. */
@@ -288,8 +297,29 @@ interface AppliedHolds {
   guards: HoldGuards;
 }
 
+/** A dose that follows a divided one waits for every part, so each part completes under its own number. */
+function separateCompletions(members: CanonicalAdministration[], origins: AppliedHolds["origins"]): CanonicalAdministration[] {
+  if (!members.some(member => member.phasePredecessors?.length)) return members;
+  let last = Math.max(0, ...members.map(member => member.sourceMember ?? 0));
+  const seen = new Set<number>(), added = new Map<number, number[]>();
+  const copy = (member: CanonicalAdministration, change: Partial<CanonicalAdministration>) => {
+    const next = { ...member, ...change }, origin = origins.get(member);
+    if (origin) origins.set(next, origin);
+    return next;
+  };
+  const numbered = members.map(member => {
+    const id = member.sourceMember;
+    if (id === undefined || !seen.has(id)) { if (id !== undefined) seen.add(id); return member; }
+    added.set(id, [...(added.get(id) ?? []), ++last]);
+    return copy(member, { sourceMember: last });
+  });
+  return added.size ? numbered.map(member => member.phasePredecessors?.some(id => added.has(id))
+    ? copy(member, { phasePredecessors: member.phasePredecessors.reduce<number[]>(
+        (ids, id) => ids.concat(id, added.get(id) ?? []), []) }) : member) : members;
+}
+
 /** Apply the chosen options of every uncertain hold, or nothing when a named dose is missing. */
-function applyHolds(course: CanonicalCourse, choose: (hold: UncertainHold) => readonly HoldTarget[]): AppliedHolds | undefined {
+function applyHolds(course: CanonicalCourse, timeZone: string, choose: (hold: UncertainHold) => readonly HoldTarget[]): AppliedHolds | undefined {
   const origins: AppliedHolds["origins"] = new Map(), guards: HoldGuards = new Map();
   let changed = false;
   const stages = course.stages.map(stage => {
@@ -306,7 +336,7 @@ function applyHolds(course: CanonicalCourse, choose: (hold: UncertainHold) => re
         const result: CanonicalAdministration[] = [];
         for (const member of next!) {
           const source = origins.get(member)?.administration ?? member;
-          const parts = named(target) || source === hold.owner ? holdMember(member, target, hold.condition, guards) : [member];
+          const parts = named(target) || source === hold.owner ? holdMember(member, target, hold.condition, guards, timeZone) : [member];
           if (!parts) { next = undefined; break; }
           for (const part of parts) {
             if (part !== member) origins.set(part, { administration: source,
@@ -323,7 +353,7 @@ function applyHolds(course: CanonicalCourse, choose: (hold: UncertainHold) => re
     // Dividing one row moves the rows after it; each keeps its supplied position.
     for (const member of members) if (!origins.has(member))
       origins.set(member, { administration: member, administrationIndex: stage.administrations.indexOf(member) });
-    return { ...stage, administrations: members };
+    return { ...stage, administrations: separateCompletions(members, origins) };
   });
   return changed ? { course: { ...course, stages }, origins, guards } : undefined;
 }
@@ -344,12 +374,12 @@ export function holdEvaluator(
 }
 
 /** Withhold every dose that might be the held one. */
-export function withholdUncertainDoses(course: CanonicalCourse): AppliedHolds | undefined {
-  return applyHolds(course, hold => hold.options);
+export function withholdUncertainDoses(course: CanonicalCourse, timeZone = "UTC"): AppliedHolds | undefined {
+  return applyHolds(course, timeZone, hold => hold.options);
 }
 
 /** Each way the order can be followed, one option at a time. */
-export function uncertainHoldOutcomes(course: CanonicalCourse): AppliedHolds[] | undefined {
+export function uncertainHoldOutcomes(course: CanonicalCourse, timeZone = "UTC"): AppliedHolds[] | undefined {
   const holds: UncertainHold[] = [];
   for (const stage of course.stages) holds.push(...stageHolds(stage));
   // Another action can replace the hold, so every dose may still be needed.
@@ -357,7 +387,7 @@ export function uncertainHoldOutcomes(course: CanonicalCourse): AppliedHolds[] |
   if (holds.length !== 1 || holds[0].optional) return undefined;
   const outcomes: AppliedHolds[] = [];
   for (let option = 0; option < holds[0].options.length; option++) {
-    const applied = applyHolds(course, hold => [hold.options[option]]);
+    const applied = applyHolds(course, timeZone, hold => [hold.options[option]]);
     if (!applied) return undefined;
     outcomes.push(applied);
   }

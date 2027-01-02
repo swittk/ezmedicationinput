@@ -526,7 +526,7 @@ function parseBoundsDurationUnit(quantity: CanonicalMeasure | undefined): Durati
 }
 
 const CALENDAR_DATE_BOUND = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/u;
-function resolveRepeatBoundsStart(
+export function resolveRepeatBoundsStart(
   repeat: Pick<CanonicalRecurrence, "calendarWindow"> | undefined,
   timeZone: string
 ): Date | null {
