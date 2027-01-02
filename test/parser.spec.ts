@@ -6200,7 +6200,7 @@ describe("round77 independent advice and selected Time ownership", () => {
       for (const locale of ["en", "th"] as const) {
         const text = current(formatSig(input, "long", { locale, realizationMode: "normalized" }), locale);
         expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.anchors ?? []).toEqual([]);
-        expect(text).toContain((locale === "en" ? "after " : "หลัง ") + "breakfast or dinner");
+        expect(text).toContain(locale === "en" ? "after breakfast or dinner" : "หลังอาหารเช้า หรืออาหารเย็น");
         expect(text).toContain(locale === "en" ? "15 mL" : "15 มิลลิลิตร");
       }
       expect(importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.sourceText).toBe(source);

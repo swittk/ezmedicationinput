@@ -10,6 +10,7 @@ export interface LocaleRealizationProfile {
   durationPrefix: string;
   resultFormationPrefix: string;
   materialPrefix: string;
+  mealStatePrefix?: string;
   amountMaterialDestinationTemplate: string;
   /** Leads of a dilution vehicle and of the volume it is made up to. */
   vehiclePrefix?: string;
@@ -99,8 +100,12 @@ export function registeredVerbLabel(text: string, locale: string): string | unde
  * only: no concept, code or parse is selected from this table. */
 export function registeredNominalLabel(text: string | undefined, locale: string): string | undefined {
   const key = text?.trim().toLowerCase() ?? "";
-  return localizedValue(DAY_NOMINALS.get(key) ?? NOMINAL_LABELS.get(key) ??
-    NOMINAL_LABELS.get(key.replace(/^(?:an?|the) /u, "")), locale);
+  const exact = DAY_NOMINALS.get(key) ?? NOMINAL_LABELS.get(key);
+  if (exact) return localizedValue(exact, locale);
+  const head = key.replace(/^(?:an?|the) /u, "");
+  if (head === key) return undefined;
+  const label = localizedValue(NOMINAL_LABELS.get(head), locale);
+  return label === head ? text?.trim() : label;
 }
 
 /** All registered translations of this nominal select one opportunity. */

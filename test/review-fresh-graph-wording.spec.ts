@@ -5502,11 +5502,8 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
         ]);
         const en = text("en"), th = text("th");
         expect(en).toContain(fixture.negative ? "without added sugar" : "with a little water");
-        if (fixture.negative) expect(th).toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*added sugar/iu);
-        else {
-          expect(th).toMatch(/น้ำ(?:ปริมาณ)?เล็กน้อย|a little water/iu);
-          expect(th).not.toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*a little water/iu);
-        }
+        expect(th).toContain(fixture.negative ? "โดยไม่ใช้น้ำตาลที่เติมเพิ่ม" : "ด้วยน้ำเล็กน้อย");
+        expect(th).toContain("ในซอสแอปเปิล");
       } else if (fixture.kind === "eye") {
         for (const locale of ["en", "th"] as const) {
           const full = text(locale), prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";

@@ -5419,7 +5419,7 @@ describe("current FHIR R6 DosageInstruction boundary (2026-11-13 Snapshot 1)", (
     const thai = fromFhirDosage(source, { locale: "th" });
     expect(thai.shortText).toContain("ประมาณ 5 หยด");
     expect(thai.longText).toContain("ประมาณ 5 หยด");
-    expect(thai.longText).toContain("สูงสุด ประมาณ 15 มิลลิกรัมต่อ >=1 วัน");
+    expect(thai.longText).toContain("สูงสุด ประมาณ 15 มิลลิกรัมต่อ>=1 วัน");
     const perNostril = fromFhirDosage({
       modifierExtension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-dose-allocation", valueCode: "per-target" }],
       doseAndRate: [{ doseQuantity: {

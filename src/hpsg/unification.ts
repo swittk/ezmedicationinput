@@ -618,6 +618,7 @@ function mergeDose(
     range,
     unit,
     allocation: left.allocation ?? right.allocation,
+    supplemental: left.supplemental ?? right.supplemental,
     comparator: mergeOptionalScalar(left.comparator, right.comparator),
     clinicalQuantity,
     divisionCount,

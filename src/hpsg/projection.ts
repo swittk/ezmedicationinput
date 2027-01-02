@@ -660,6 +660,7 @@ export function projectHpsgSignToState(
 
   if (dose && dose.attachmentClass !== "procedure") {
     const clinical = dose.clinicalQuantity;
+    if (dose.supplemental) (state.primaryClause.dose ??= {}).supplemental = true;
     if (clinical) {
       state.primaryClause.clinicalQuantity = cloneClinicalQuantity(clinical);
       if (clinical.status === "resolved" && clinical.projectedDose) {

@@ -1276,7 +1276,10 @@ function qualifiedMeasuredSource(
 ): string | undefined {
   if (!selected.quantity || !selected.normalized || !supplied || !selected.text || selected.text === supplied ||
       (relation !== AdviceRelation.Before && relation !== AdviceRelation.After)) return undefined;
-  const suppliedPoint = suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation);
+  // A registered event label already identifies the anchor. Only the
+  // authored side can have extra qualifiers in that case.
+  const suppliedPoint = supplied === localizedTimeArgument(selected.normalized, locale) ? supplied
+    : suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation);
   const partialAnchor = suppliedPoint !== undefined;
   if (suppliedPoint && extendsInstructionWording(suppliedPoint, selected.text.trim())) return undefined;
   if (!partialAnchor) {

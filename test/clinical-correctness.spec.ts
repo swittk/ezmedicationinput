@@ -3076,7 +3076,7 @@ describe("device noun complements do not erase an alternative administration", (
 });
 
 describe("mixing complement ownership survives unknown terminology and FHIR", () => {
-  it.each(["applesauce", "yogurt"])("keeps the source-backed mixing medium %s visible without inventing a dose", medium => {
+  it.each([["applesauce", "ซอสแอปเปิล"], ["yogurt", "โยเกิร์ต"], ["frozzlebloop", "frozzlebloop"]])("keeps the source-backed mixing medium %s visible without inventing a dose", (medium, thai) => {
     const source = `crush tablet and mix with ${medium}, swallow immediately, do not chew`;
     const parsed = parseSig(source);
     const actions = parsed.meta.canonical.clauses.flatMap(c => c.instructionGraph?.actions ?? []);
@@ -3090,7 +3090,7 @@ describe("mixing complement ownership survives unknown terminology and FHIR", ()
     expect(parsed.longText.toLowerCase()).toContain("swallow");
     const r5 = toFhirR5Dosages(toDosageDetails([parsed.fhir]));
     expect(formatSig(r5, "long", { locale: "en" }).toLowerCase()).toContain(medium);
-    expect(formatSig(r5, "long", { locale: "th" }).toLowerCase()).toContain(medium);
+    expect(formatSig(r5, "long", { locale: "th" }).toLowerCase()).toContain(thai);
     if (medium === "frozzlebloop") {
       expect(mix?.args.find(a => a.text === medium)?.coding).toBeUndefined();
     }
@@ -9400,6 +9400,7 @@ describe("prepared dose temporal ownership", () => {
     "Dissolve 1 tablet in water. Drink immediately BID",
     "Dissolve 1 tablet in water; drink immediately BID",
     "Dissolve 1 tablet in water BID. Drink immediately.",
+    "Dissolve 1 tablet in water twice daily. Drink immediately.",
     "Dissolve 1 tablet in water BID; drink immediately",
     "Dissolve 1 tablet in water, stir well, and drink immediately BID",
     "ละลาย 1 เม็ดในน้ำ แล้วดื่มทันที วันละ 2 ครั้ง",
@@ -9425,6 +9426,7 @@ describe("prepared dose temporal ownership", () => {
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en.match(/\bimmediately\b/giu) ?? []).toHaveLength(1);
+      expect(th).not.toMatch(/\b(?:BID|twice daily)\b/iu);
       expect(th.match(/ทันที/gu) ?? []).toHaveLength(1);
       expect(en).not.toContain("ทันที");
       expect(th.toLowerCase()).not.toContain("immediately");

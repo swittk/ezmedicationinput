@@ -506,7 +506,7 @@ function formatDoseShort(dose: CanonicalDoseExpr | undefined): string | undefine
     }
   }
   if (dose.value !== undefined) {
-    const amount = `${dose.comparator ?? ""}${stripTrailingZero(dose.value)}`;
+    const amount = `${dose.comparator ?? ""}${stripTrailingZero(dose.value)}${dose.supplemental ? " extra" : ""}`;
     if (dose.unit) {
       return `${amount} ${dose.unit}`;
     }
@@ -545,7 +545,7 @@ function formatDoseLong(dose: CanonicalDoseExpr | undefined): string | undefined
   }
   if (dose.value !== undefined) {
     const english = quantityComparatorText(dose.comparator, "en");
-    const amount = `${english}${stripTrailingZero(dose.value)}`;
+    const amount = `${english}${stripTrailingZero(dose.value)}${dose.supplemental ? " extra" : ""}`;
     if (dose.unit) {
       return `${amount} ${pluralize(dose.unit, dose.value)}`;
     }
@@ -1497,7 +1497,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const richPrimaryGraphText = richPrimaryGraphAction
       ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options,
           richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases,
-          totalDosePart ?? (renderedSite?.pairedScope && `${explicitDosePart} ${renderedSite.pairedScope}`))
+          totalDosePart ?? (renderedSite?.pairedScope && `${explicitDosePart} ${renderedSite.pairedScope}`) ??
+          (clause.dose?.supplemental ? amount : undefined))
       : undefined;
     const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
     const retainedRoute = routeDisplay?.kind ? routeDisplay : undefined;

@@ -3072,7 +3072,7 @@ describe("review family contract: active native comparator owns imported quantit
           : { "<": "น้อยกว่า ", "<=": "ไม่เกิน ", ">": "มากกว่า ", ">=": "อย่างน้อย ", ad: "ปริมาณเพียงพอสำหรับ " })[comparator];
         expect(rendered.longText).toContain(locale === "en"
           ? "maximum: " + prefix + "5 mg per >=1 day"
-          : "สูงสุด " + prefix + "5 มิลลิกรัมต่อ >=1 วัน");
+          : "สูงสุด " + prefix + "5 มิลลิกรัมต่อ>=1 วัน");
       }
       const course = toDosageDetails([row]);
       expect(course.step[0].component[0].safety?.doseLimit?.[0].valueQuantity?.comparator).toBe(comparator);

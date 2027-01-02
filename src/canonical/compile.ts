@@ -102,6 +102,7 @@ function amounts(clause: CanonicalSigClause): CanonicalAmount[] | undefined {
     : dose?.value !== undefined
     ? { quantity: quantity(dose.value, dose.unit, dose.comparator) }
     : undefined;
+  if (dose?.supplemental && result) result.supplemental = true;
   const q = clause.clinicalQuantity;
   if (!q) return result ? [result] : undefined;
   if (q.status !== "resolved") {
@@ -729,6 +730,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       result.dose.defaulted = true;
       result.dose.defaultedUnit = base.dose.defaultedUnit;
     }
+    if (value.supplemental) result.dose.supplemental = true;
     if(quantity.comparator)result.dose.comparator=quantity.comparator;
   }else if(value?.range && compactDoseRange(value.range)){
     const endpoint = value.range.low?.value !== undefined ? value.range.low : value.range.high;

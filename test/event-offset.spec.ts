@@ -1083,9 +1083,9 @@ describe("complete qualified MealState timing ownership", () => {
     { source: "Swallow 1 tablet after a clinic meal with water" + (timed ? " BID" : ""),
       options, meal: "clinic meal", thMeal: "อาหารของคลินิก", frequency: timed ? 2 : undefined },
     { source: "Swallow 1 tablet after a light meal with water" + (timed ? " BID" : ""),
-      meal: "light meal", thMeal: "light meal", frequency: timed ? 2 : undefined },
+      meal: "light meal", thMeal: "อาหารมื้อเบา", frequency: timed ? 2 : undefined },
     { source: "Swallow 1 tablet before a light meal with water" + (timed ? " daily" : ""),
-      meal: "light meal", thMeal: "light meal", frequency: timed ? 1 : undefined }
+      meal: "light meal", thMeal: "อาหารมื้อเบา", frequency: timed ? 1 : undefined }
   ]);
   it.each(fixtures)("keeps the selected meal and water once without a generic meal anchor: $source", fixture => {
     const parsed = parsePublicSig(fixture.source, fixture.options), original = JSON.stringify(parsed);

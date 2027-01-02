@@ -1028,7 +1028,7 @@ function supplementalDoseAfter(
     rule: "hpsg.lex.dose.supplementalQuantity",
     tokens,
     synsem: {
-      head: { dose: { value, unit: unit.unit } },
+      head: { dose: { supplemental: true, value, unit: unit.unit } },
       valence: {},
       cont: { clauseKind: "administration" }
     },
@@ -1465,7 +1465,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const impliedTokens = implied && tokensAvailable(context, start, implied.end - start);
     if (implied && impliedTokens) return [lexicalSign({
       type: "dose-sign", rule: "hpsg.lex.dose.supplementalQuantity", tokens: impliedTokens,
-      synsem: { head: { dose: { value: 1, unit: implied.unit } }, valence: {}, cont: { clauseKind: "administration" } },
+      synsem: { head: { dose: { supplemental: true, value: 1, unit: implied.unit } }, valence: {}, cont: { clauseKind: "administration" } },
       score: 14 + impliedTokens.length
     })];
     const percentBodyAreaDose = percentBodyAreaDoseAfter(context, start, lower);
@@ -1823,6 +1823,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           head: {
             dose: {
               value: token.value,
+              ...(supplemental ? { supplemental: true as const } : {}),
               unit: unit?.unit
             }
           },

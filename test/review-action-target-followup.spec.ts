@@ -207,8 +207,8 @@ describe("FULL6203456970 selected advice owners", () => {
           : "Sprinkle the granules in applesauce with breakfast.");
         for (const locale of ["en", "th"]) {
           const text = realizeInstructionGraph(graph, locale) ?? "";
-          expect(text).toContain("applesauce");
-          if (multiple) expect(text).toContain("a little water");
+          expect(text).toContain(locale === "th" ? "ซอสแอปเปิล" : "applesauce");
+          if (multiple) expect(text).toContain(locale === "th" ? "น้ำเล็กน้อย" : "a little water");
         }
         expect(graph.sourceText).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
@@ -386,11 +386,8 @@ describe("registered progressive state and preparation restrictions", () => {
         expect(en).toContain("in applesauce " + tail);
         expect(en).toContain("with breakfast");
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-        expect(th).toContain(material);
-        if (relation === AdviceRelation.Without) {
-          expect(th).toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*added sugar\b/iu);
-          expect(th).not.toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*applesauce\b/iu);
-        } else expect(th).not.toMatch(/(?:without|โดยไม่(?:ใช้|มี|เติม)?)\s*a little water\b/iu);
+        expect(th).toContain("ในซอสแอปเปิล");
+        expect(th).toContain(relation === AdviceRelation.Without ? "โดยไม่ใช้น้ำตาลที่เติมเพิ่ม" : "ด้วยน้ำเล็กน้อย");
         expect(graph.sourceText).toBe(source);
         expect(JSON.stringify(input)).toBe(before);
       }
@@ -442,7 +439,7 @@ describe("preparation vehicles and modified conditional directives", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(
         "Sprinkle the granules in applesauce" + (timed ? " with breakfast" : "") + "."
       );
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("applesauce");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ซอสแอปเปิล");
       expect(nextDueDoses(input, {
         from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2
       })).toEqual([]);

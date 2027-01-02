@@ -43,7 +43,7 @@ import {
 } from "./fhir-translations";
 import { formatCanonicalClause } from "./format";
 import {
-  getQuantityComparator, simpleQuantityForR5, quantityPrimitiveForR5, quantityForR5, quantityFromR5
+  SUPPLEMENTAL_DOSE_URL, isSupplementalDose, getQuantityComparator, simpleQuantityForR5, quantityPrimitiveForR5, quantityForR5, quantityFromR5
 } from "./fhir-quantity-operator";
 import { fhirClock, clockTargetExtension, readClockTarget, buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
@@ -2368,11 +2368,9 @@ export function canonicalToFhir(
       ];
     }
   } else if (clause.dose?.value !== undefined) {
-    dosage.doseAndRate = [
-      {
-        doseQuantity: buildFhirDoseQuantity(clause.dose.value, clause.dose.unit, clause.dose.comparator, clause.dose.unitIdentity)
-      }
-    ];
+    const doseQuantity = buildFhirDoseQuantity(clause.dose.value, clause.dose.unit, clause.dose.comparator, clause.dose.unitIdentity);
+    if (clause.dose.supplemental) (doseQuantity.extension ??= []).push({ url: SUPPLEMENTAL_DOSE_URL, valueBoolean: true });
+    dosage.doseAndRate = [{ doseQuantity }];
   }
 
   // HPSG produces the dimensional meaning; FHIR simply lowers that typed
@@ -2805,6 +2803,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
         firstTranslationContent(doseAndRate.doseQuantity._unit),
       unitIdentity
     };
+    if (isSupplementalDose(doseAndRate.doseQuantity)) clause.dose.supplemental = true;
     if (comparator) clause.dose.comparator = comparator;
   }
 

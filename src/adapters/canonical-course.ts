@@ -148,7 +148,7 @@ import {
   CYCLE_DAY_ELIGIBILITY_EXTENSION_URL, PROVISIONAL_TIMING_EXTENSION_URL, isolateProvisionalTiming, readProvisionalTiming,
 } from "../fhir";
 import {
-  getQuantityComparator,
+  SUPPLEMENTAL_DOSE_URL, isSupplementalDose, getQuantityComparator,
   simpleQuantityForR5, simpleQuantityForR6, readRetainedTimingOffsets, withRetainedTimingOffsets, canUseCoreTimingOffsets,
   quantityForR5 as generalQuantityForR5,
   quantityFromR5,
@@ -639,6 +639,7 @@ export function amountFromWire(
   r5 = false
 ): CanonicalAmount {
   return {
+    ...(isSupplementalDose(a.doseQuantity) ? { supplemental: true as const } : {}),
     quantity: r5 ? measureFromR5(a.doseQuantity as FhirQuantity) : measureFromWire(a.doseQuantity),
     range: a.doseRange ? rangeFromWire(a.doseRange, r5) : undefined,
     expression: a.doseExpression,
@@ -2079,11 +2080,10 @@ function administrationToWire(
               ...(q.code ? { code: q.code } : {}),
             }
           : q;
-      assign(
-        rate,
-        "doseQuantity",
-        (target === "r5" ? simpleQuantityForR5 : simpleQuantityForR6)(code(value.quantity))
-      );
+      const doseQuantity = (target === "r5" ? simpleQuantityForR5 : simpleQuantityForR6)(code(value.quantity));
+      assign(rate, "doseQuantity", value.supplemental && doseQuantity && !isSupplementalDose(doseQuantity)
+        ? { ...doseQuantity, extension: [...doseQuantity.extension ?? [], { url: SUPPLEMENTAL_DOSE_URL, valueBoolean: true }] }
+        : doseQuantity);
       assign(
         rate,
         "doseRange",

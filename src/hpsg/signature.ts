@@ -281,6 +281,7 @@ export interface HpsgScopedAdministrationFeature {
 }
 
 export interface HpsgDoseFeature {
+  supplemental?: true;
   allocation?: "total" | "per-target";
   attachmentClass?: "administration" | "procedure";
   value?: number;

@@ -120,10 +120,10 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
       if (nominal === "cup") {
         expect(th).toMatch(/(?:เข้าไปใน|ลงใน|ใน)ถ้วย/u);
         expect(th.match(/ถ้วย/gu)).toHaveLength(1);
-      } else { expect(th).toContain("applesauce"); expect(th.match(/applesauce/g)).toHaveLength(1); }
+      } else { expect(th).toContain("ซอสแอปเปิล"); expect(th.match(/ซอสแอปเปิล/g)).toHaveLength(1); }
       if (source.includes("granules")) {
         expect(en).toContain("granules");
-        expect(th).toMatch(nominal === "cup" ? /ยาแกรนูล[^.;]*(?:เข้าไปใน|ลงใน|ใน)ถ้วย/u : /ยาแกรนูล[^.;]*applesauce/u);
+        expect(th).toMatch(nominal === "cup" ? /ยาแกรนูล[^.;]*(?:เข้าไปใน|ลงใน|ใน)ถ้วย/u : /ยาแกรนูล[^.;]*ซอสแอปเปิล/u);
         expect(action.args.some(argument => argument.role === AdviceArgumentRole.Theme)).toBe(true);
       }
       expect(nextDueDoses(input, query)).toEqual([]);
@@ -2005,8 +2005,9 @@ describe("FULL626347 complete continuation and fractional reference", () => {
         expect(member.schedule?.recurrence?.anchors).toBeUndefined();
         expect(member.schedule?.recurrence?.clocks).toBeUndefined();
         expect(member.amounts).toBeUndefined();
-        for (const locale of ["en", "th"] as const)
-          expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toBe(row.source + ".");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(row.source + ".");
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(thai).toContain("วงแหวน");
         expect(nextDueDoses(input, { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z",
           timeZone: "UTC", limit: 4 })).toStrictEqual([]);
         expect(course.instruction).toBe(row.source);

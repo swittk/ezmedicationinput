@@ -159,6 +159,7 @@ export interface CanonicalSafety {
   requiresReview?: boolean;
 }
 export interface CanonicalAmount {
+  supplemental?: true;
   quantity?: CanonicalMeasure;
   range?: CanonicalRange;
   expression?: CanonicalExpression;

@@ -2210,7 +2210,7 @@ describe("condition and successor timing ownership", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Take 1 tablet orally once daily at 8:00 am for 2 days only if it is a dialysis day. Call the clinic.");
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
-        .toMatch(/รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 เป็นเวลา 2 วัน เฉพาะเมื่อ.*(?:ฟอกไต|ฟอกเลือด|dialysis).*โทรติดต่อคลินิก/u);
+        .toMatch(/รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00 เป็นเวลา 2 วัน เฉพาะในวันที่ฟอกไต.*โทรติดต่อคลินิก/u);
     }
     expect(parsed.fhirNext.renderedInstruction).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
@@ -4870,7 +4870,7 @@ describe("qualified meal-state adjunct ownership", () => {
       });
       for (const locale of ["en", "th"] as const) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text.toLowerCase().split("light meal")).toHaveLength(2);
+        expect(text.toLowerCase().split(locale === "th" ? "อาหารมื้อเบา" : "light meal")).toHaveLength(2);
         if (locale === "en") {
           expect(text.toLowerCase()).toContain(`${relation} ${article ? "a " : ""}light meal`);
           expect(text).not.toContain("with meals");
@@ -4911,7 +4911,7 @@ describe("qualified meal-state adjunct ownership", () => {
         expect(en).toContain(`without ${nominal}`);
         expect(en).not.toContain("with meals");
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-        expect(th).toContain(nominal);
+        expect(th).toContain(conceptId === "light_meal" ? "อาหารมื้อเบา" : conceptId === "morning" ? "อาหารเช้า" : "อาหารเย็น");
         expect(th).toContain("โดยไม่");
         expect(course.instruction).toBe(source);
         expect(JSON.stringify(input)).toBe(before);

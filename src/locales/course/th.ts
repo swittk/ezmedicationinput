@@ -28,6 +28,8 @@ const SINGLE_PERIODS = new Map<string, string>();
 for (const code of Object.keys(UNITS)) SINGLE_PERIODS.set("1 " + UNITS[code], UNITS[code]);
 const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
+  "peak flow": "ค่าอัตราการไหลสูงสุดขณะหายใจออก", pef: "PEF",
+  weight: "น้ำหนัก", "body weight": "น้ำหนักตัว", "heart rate": "อัตราการเต้นของหัวใจ", inr: "INR",
   pulse: "ชีพจร", ชีพจร: "ชีพจร", temperature: "อุณหภูมิ",
   "blood pressure": "ความดันโลหิต", ความดัน: "ความดัน", ความดันโลหิต: "ความดันโลหิต", glucose: "ระดับน้ำตาล",
   "blood glucose": "ระดับน้ำตาลในเลือด", "blood sugar": "ระดับน้ำตาลในเลือด", bg: "ระดับน้ำตาลในเลือด",

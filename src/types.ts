@@ -1985,6 +1985,7 @@ export interface CanonicalDoseRange {
 }
 
 export interface CanonicalDoseExpr {
+  supplemental?: true;
   /** Counted dose allocation, distinct from the number of anatomical targets. */
   allocation?: "total" | "per-target";
   /** Explicitly assumed one discrete dose from caller policy, not source

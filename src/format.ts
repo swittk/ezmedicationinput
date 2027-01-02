@@ -826,6 +826,13 @@ export function instructionGraphCanStandAlone(
       clause.clinicalAdjuncts?.excludedDates?.length || clause.clinicalAdjuncts?.excludedWeekdays?.length ||
       primaryConditions?.length) return false;
   const schedule = scheduleOf(clause);
+  // A standalone course instruction already words its own matching bound.
+  const action = clause.instructionGraph.actions.length === 1 && clause.instructionGraph.actions[0];
+  const bound = action && action.predicate.semanticClass === "course" && !action.modality &&
+    action.polarity !== AdvicePolarity.Negate && !clause.instructionGraph.relations?.length
+    ? action.args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity : undefined;
+  const stated = bound && bound.value !== undefined && bound.value === schedule.duration &&
+    bound.unit === schedule.durationUnit && !schedule.durationComparator && !schedule.durationIsRange;
   const hasAdministrationTiming = Boolean(
     timingText || schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||
     schedule.period !== undefined || schedule.periodMax !== undefined ||
@@ -833,8 +840,8 @@ export function instructionGraphCanStandAlone(
     schedule.timeOfDay?.length || schedule.calendarEvents?.length ||
     schedule.boundsStart !== undefined || schedule.boundsEnd !== undefined ||
     schedule.count !== undefined || schedule.countMax !== undefined || schedule.timingCode ||
-    schedule.duration !== undefined || schedule.durationMax !== undefined ||
-    schedule.durationUnit !== undefined || schedule.administrationDuration !== undefined ||
+    !stated && (schedule.duration !== undefined || schedule.durationUnit !== undefined) ||
+    schedule.durationMax !== undefined || schedule.administrationDuration !== undefined ||
     schedule.administrationDurationMax !== undefined || schedule.administrationDurationUnit !== undefined ||
     schedule.administrationDurationRange !== undefined || schedule.offset !== undefined ||
     schedule.offsetMin !== undefined || schedule.offsetMax !== undefined ||

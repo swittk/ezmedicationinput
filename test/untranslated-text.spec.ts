@@ -5607,3 +5607,52 @@ describe("C39 declared temporal audit labels", () => {
     expect(C39Api.hasUntranslatedText(registered, "th")).toBe(false);
   });
 });
+
+describe("meaning preserved across bilingual dose and action labels", () => {
+  it.each([
+    ["Take 1 extra tablet", 1], ["Take 2 additional tablets", 2],
+    ["Take another 2 tablets if pain persists", 2], ["Take an extra tablet at bedtime", 1],
+    ["Take 2 extra capsules with water", 2]
+  ] as const)("keeps the supplemental dose and its live count in %s", (source, count) => {
+    const parsed = parseSig(source);
+    expect(hasUntranslatedText(parsed, "th")).toBe(false);
+    for (const input of [fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const dose = (Array.isArray(input) ? input[0] : input.step[0].component[0]).doseAndRate![0].doseQuantity!;
+      expect(dose.value).toBe(count);
+      for (const value of [count, 4]) {
+        const copy = structuredClone(input);
+        (Array.isArray(copy) ? copy[0] : copy.step[0].component[0]).doseAndRate![0].doseQuantity!.value = value;
+        const th = formatSig(copy, "long", { locale: "th", realizationMode: "normalized" });
+        expect(th).toContain("เพิ่มอีก " + value);
+        if (source.includes("pain")) expect(th).toContain("ยังปวด");
+        if (source.includes("water")) expect(th).toContain("น้ำ");
+        if (source.includes("bedtime")) expect(th).toContain("ก่อนนอน");
+        expect(formatSig(copy, "long", { locale: "en", realizationMode: "normalized" })).toContain(value + " extra");
+        expect(hasUntranslatedText(copy, "th")).toBe(false);
+      }
+    }
+  });
+
+  it.each([
+    ["Hold on dialysis days", "งดยาในวันที่ฟอกไต"],
+    ["Reinsert the ring 15 minutes before bedtime", "วงแหวน 15 นาทีก่อนนอน"],
+    ["Sprinkle the granules with milk or with water", "แกรนูลด้วยนมหรือน้ำ"],
+    ["Mix with a small amount of water in a cup at 8 am", "น้ำเล็กน้อยในถ้วย เวลา 08:00"],
+    ["Continue for 5 days on an empty stomach", "5 วันขณะท้องว่าง"],
+    ["Rinse with a little warm water", "น้ำอุ่นเล็กน้อย"],
+    ["Take 1 tablet if it is a dialysis day", "เฉพาะในวันที่ฟอกไต"],
+    ["Take 1 tablet before taking this medicine", "ก่อนรับประทานยานี้"],
+    ["Take one tablet slowly before bed", "ช้าๆ"],
+    ["Take 1 tablet if heart rate below 60", "อัตราการเต้นของหัวใจ < 60"],
+    ["Take 1 tablet if peak flow below 300", "อัตราการไหลสูงสุดขณะหายใจออก < 300"]
+  ])("reports the translated wording of %s", (source, wording) => {
+    const parsed = parseSig(source);
+    expect(hasUntranslatedText(parsed, "th")).toBe(false);
+    for (const input of [importCanonicalCourse(parsed), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const label = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(label).toContain(wording);
+      expect(label).not.toMatch(/[a-z]/i);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
+  });
+});

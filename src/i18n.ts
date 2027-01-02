@@ -80,7 +80,7 @@ import { realizeCodedCondition,
   realizeRichPrimaryWithCanonicalDose,
   instructionGraphSourceConflictsWithDose,
   opaqueSpansKeepSourceWording,
-  translatedProhibitionList,
+  translatedActivityWindow, translatedProhibitionList,
   instructionGraphPreparationOwnsDose,
   instructionGraphRoundTripPrimaryAction,
   parseInstructionActions,
@@ -1367,7 +1367,7 @@ function formatDoseThaiShort(dose: CanonicalDoseExpr | undefined): string | unde
     }
   }
   if (dose.value !== undefined) {
-    const quantity = quantityComparatorText(dose.comparator, "th") + stripTrailingZero(dose.value);
+    const quantity = (dose.supplemental ? "เพิ่มอีก " : "") + quantityComparatorText(dose.comparator, "th") + stripTrailingZero(dose.value);
     if (dose.unit) {
       return `${quantity} ${formatUnitThai(dose.unit, dose.value, "short")}`;
     }
@@ -1413,11 +1413,11 @@ function formatDoseThaiLong(dose: CanonicalDoseExpr | undefined): string | undef
     }
   }
   if (dose.value !== undefined) {
-    const quantity = quantityComparatorText(dose.comparator, "th") + stripTrailingZero(dose.value);
+    const quantity = (dose.supplemental ? "เพิ่มอีก " : "") + quantityComparatorText(dose.comparator, "th") + stripTrailingZero(dose.value);
     if (dose.unit) {
-      return `ครั้งละ ${quantity} ${formatUnitThai(dose.unit, dose.value, "long")}`;
+      return `${dose.supplemental ? "" : "ครั้งละ "}${quantity} ${formatUnitThai(dose.unit, dose.value, "long")}`;
     }
-    return `ครั้งละ ${quantity}`;
+    return `${dose.supplemental ? "" : "ครั้งละ "}${quantity}`;
   }
   return undefined;
 }
@@ -1439,7 +1439,7 @@ function formatDoseThaiQuantity(dose: CanonicalDoseExpr | undefined, perTarget =
     }
   }
   if (dose.value !== undefined) {
-    const quantity = quantityComparatorText(dose.comparator, "th") + stripTrailingZero(dose.value);
+    const quantity = (dose.supplemental ? "เพิ่มอีก " : "") + quantityComparatorText(dose.comparator, "th") + stripTrailingZero(dose.value);
     return dose.unit
       ? `${quantity} ${perTarget && dose.unit.toLowerCase() === "spray" ? "ครั้ง" : formatUnitThai(dose.unit, dose.value, "long")}`
       : quantity;
@@ -2939,7 +2939,7 @@ function formatLongThai(
   const richPrimaryGraphText = richPrimaryGraphAction
     ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, "th", options,
         richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases,
-        totalDosePart ?? (pairedSiteAndDose && ""))
+        totalDosePart ?? (pairedSiteAndDose && "") ?? (clause.dose?.supplemental ? amount : undefined))
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   const prnCanAttachToVerb = segments.length === 0;
@@ -3197,6 +3197,7 @@ function formatAdditionalInstructionThai(
   let text = translation ?? (authoredWording ? instruction.text : undefined) ??
     (instruction.frames?.length ? realizeAdviceFramesThai(instruction.frames) : undefined) ??
     (instruction.text ? THAI_ADMINISTRATION_WINDOW_TRANSLATIONS.get(instruction.text.toLowerCase().trim()) : undefined) ??
+    (instruction.text ? translatedActivityWindow(instruction.text, locale) : undefined) ??
     (instruction.text ? translateCoordinatedActivityWindowThai(instruction.text) : undefined) ??
     (instruction.text ? timedInstructionThai(instruction.text) : undefined) ??
     (instruction.text ? reconstructAdditionalInstructionThai(instruction.text) : undefined) ??

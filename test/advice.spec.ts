@@ -305,7 +305,7 @@ describe("review cbb complete relation and directive ownership", () => {
     for (const view of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
       const before = JSON.stringify(view), current = projectCanonicalCourse(importCanonicalCourse(view));
       expect(current.fhir[0].additionalInstruction?.[0]).toMatchObject(row.additionalInstruction[0]);
-      for (const locale of ["en", "th"]) expect(formatSig(view, "long", { locale })).toContain("a light meal");
+      for (const locale of ["en", "th"]) expect(formatSig(view, "long", { locale })).toContain(locale === "en" ? "a light meal" : "อาหารมื้อเบา");
       expect(JSON.stringify(view)).toBe(before);
     }
     expect(JSON.stringify(row)).toBe(submitted);
@@ -2793,8 +2793,8 @@ describe("FULL f2 complete adjunct ownership", () => {
       })).toEqual([]);
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain("breakfast or with dinner");
-        if (vehicle) expect(text).toContain("applesauce");
+        expect(text).toContain(locale === "en" ? "breakfast or with dinner" : "อาหารเช้า หรือพร้อมอาหารเย็น");
+        if (vehicle) expect(text).toContain(locale === "en" ? "applesauce" : "ซอสแอปเปิล");
       }
       expect(course.instruction).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
@@ -2813,7 +2813,7 @@ describe("FULL f2 complete adjunct ownership", () => {
       ]) });
       for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(text).toContain("applesauce");
+        expect(text).toContain(locale === "en" ? "applesauce" : "ซอสแอปเปิล");
         if (locale === "en") { expect(text).toContain("with breakfast"); expect(text).toContain("in applesauce"); }
       }
       expect(course.instruction).toBe(source); expect(JSON.stringify(input)).toBe(before);

@@ -4988,11 +4988,11 @@ describe("round62 review: instruction argument ownership", () => {
   });
 
   it.each([
-    ["after a light meal with water", "with water after a light meal", "ร่วมกับน้ำหลัง a light meal"],
-    ["after a light meal", "after a light meal", "หลัง a light meal"],
-    ["before a light meal with water", "with water before a light meal", "ร่วมกับน้ำก่อน a light meal"],
-    ["with water after a light meal", "with water after a light meal", "ร่วมกับน้ำหลัง a light meal"],
-    ["with water before a light meal", "with water before a light meal", "ร่วมกับน้ำก่อน a light meal"],
+    ["after a light meal with water", "with water after a light meal", "ร่วมกับน้ำหลังอาหารมื้อเบา"],
+    ["after a light meal", "after a light meal", "หลังอาหารมื้อเบา"],
+    ["before a light meal with water", "with water before a light meal", "ร่วมกับน้ำก่อนอาหารมื้อเบา"],
+    ["with water after a light meal", "with water after a light meal", "ร่วมกับน้ำหลังอาหารมื้อเบา"],
+    ["with water before a light meal", "with water before a light meal", "ร่วมกับน้ำก่อนอาหารมื้อเบา"],
     ["with water", "with water", "ร่วมกับน้ำ"]
   ])("keeps each independently governed meal and water complement once: %s", (tail, enTail, thTail) => {
     const source = "Swallow 1 tablet " + tail;
@@ -6787,6 +6787,7 @@ describe("independent primary graph rendering owners", () => {
           expect(text).toContain(locale === "en" ? "Dilute 1 mL" : "เจือจาง 1 มิลลิลิตร");
           expect(text).toContain(complement === "breakfast and lunch"
             ? locale === "en" ? "before breakfast before lunch" : "ก่อนอาหารเช้าก่อนอาหารกลางวัน"
+            : complement === "breakfast or lunch" && locale === "th" ? "ก่อนอาหารเช้า หรืออาหารกลางวัน"
             : (locale === "en" ? "before " : "ก่อน ") + complement);
           expect(JSON.stringify(input)).toBe(before);
         }
@@ -7070,7 +7071,7 @@ describe("complete typed action participants", () => {
         const text = formatSig(value, "long", { locale, realizationMode: "normalized" });
         expect(text).toBe(locale === "en"
           ? `Dilute 1 mL at ${choice}.`
-          : `เจือจาง 1 มิลลิลิตร เวลา ${choice}.`);
+          : `เจือจาง 1 มิลลิลิตร เวลา ${choice.replace(/ or (?:at )?/u, " หรือ ")}.`);
       }
     }
     expect(parseInstructionGraphExtension(parsed.fhir[0].extension)?.sourceText).toBe(source);
@@ -8738,7 +8739,8 @@ describe("complete preparation nominals beside fractional amounts", () => {
     const before = JSON.stringify(parsed);
     for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       for (const locale of ["en", "th"]) {
-        const wording = locale === "th" && qualifier === "warm water" ? "น้ำอุ่น" : qualifier;
+        const wording = locale === "en" ? qualifier : qualifier === "warm water" ? "น้ำอุ่น"
+          : qualifier === "sterile water" ? "น้ำปราศจากเชื้อ" : qualifier;
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text).toContain(wording);
         expect(text.split(wording)).toHaveLength(2);
@@ -9445,7 +9447,7 @@ describe("registered qualitative material continuations", () => {
       const before = structuredClone(input);
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(preview).toContain(material);
+        expect(preview).toContain(locale === "th" ? "น้ำอุ่นเล็กน้อย" : material);
         expect(preview).not.toMatch(/then warm|จากนั้นอุ่น/u);
       }
       expect(input).toEqual(before);
@@ -9471,7 +9473,7 @@ describe("registered qualitative material continuations", () => {
       const before = structuredClone(input);
       for (const locale of ["en", "th"]) {
         const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
-        expect(preview).toContain(locale === "th" && material === "warm water" ? "น้ำอุ่น" : material);
+        expect(preview).toContain(locale === "en" ? material : material === "warm water" ? "น้ำอุ่น" : "น้ำอุ่นเล็กน้อย");
         expect(preview).toContain("08:00");
         expect(preview).toContain("30");
         expect(preview).not.toMatch(/then warm|in the morning|จากนั้นอุ่น/u);

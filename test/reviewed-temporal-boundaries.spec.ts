@@ -3030,7 +3030,7 @@ describe("Authored terminology and clinical display qualifications", () => {
       const course = importCanonicalCourse(wire);
       for (const input of [wire, course, fresh(projectCanonicalCourse(course).fhir)]) {
         expect(hasUntranslatedText(input, "th")).toBe(label !== "day");
-        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("1 " + label);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(label === "day" ? "per day" : "per 1 " + label);
       }
     }
   });
@@ -3195,7 +3195,7 @@ describe("Local monitoring and repeated administrations", () => {
       for (const input of views(parseSig("Take 1 tablet now, then repeat " + amount + " every 6 hours"))) {
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(31);
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-        expect(en).toContain("2 tablets");
+        expect(en).toContain(amount === "2 more" ? "2 extra tablets" : "2 tablets");
         if (amount.includes("water")) expect(en).toContain("with water");
         if (amount.includes("exercise")) expect(en).toContain("after exercise");
       }
