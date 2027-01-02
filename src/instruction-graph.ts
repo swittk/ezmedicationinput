@@ -2569,8 +2569,14 @@ function argumentReadsInLocale(argument: AdviceArgument, locale: string, relatio
  * represented. Source eligibility and grammatical force stay with the caller. */
 function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
   // A check has no length, so "2 hours" without its "after meals" keeps the authored sentence.
-  if (frame.predicate.semanticClass === "follow-up" && frame.sourceText &&
-      frame.args.some(arg => arg.role === AdviceArgumentRole.Duration && !arg.relation)) return true;
+  // "At home" is a place, so it is not worded as "on home".
+  const source = frame.sourceText;
+  if (source && (frame.predicate.semanticClass === "follow-up" &&
+        frame.args.some(arg => arg.role === AdviceArgumentRole.Duration && !arg.relation) ||
+      (frame.predicate.semanticClass === "follow-up" || frame.predicate.semanticClass === "observe") &&
+        /\sat\s/iu.test(source) && !/\son\s/iu.test(source) &&
+        frame.args.some(arg => arg.relation === AdviceRelation.On && !arg.quantity && !/\d/u.test(arg.text) &&
+          (arg.role !== AdviceArgumentRole.Time || translatedArgument(arg, locale) === arg.text)))) return true;
   const preferred = getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument);
   // A complete Time label may live outside an authored action's own span.
   return !!preferred && (!frame.args.some(arg => arg.clockAlternatives?.length || missingClockOptions(arg)) ||
