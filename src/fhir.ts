@@ -422,8 +422,7 @@ export function conditionAllocationTargetFromExtension(
       if (!target.clockLimit) target.incompleteClockWindow = true;
     } else if (field.url === "offset" || field.url === "offsetMin" || field.url === "offsetMax") {
       // An event offset can be negative, as in 30 minutes before a named meal.
-      // "More than 30 minutes" is not an exact offset.
-      const minutes = getQuantityComparator(field.valueQuantity) ? undefined : signedTimingMinutes(field);
+      const minutes = signedTimingMinutes(field);
       if (minutes !== undefined) target[field.url] = minutes;
       else target.incompleteClockWindow = true;
     } else if (field.url !== "allocationUnresolved" && field.url !== "targetSite" &&

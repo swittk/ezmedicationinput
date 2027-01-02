@@ -2578,9 +2578,8 @@ export function durationQualifiesUnreadTime(frame: AdviceFrame): boolean {
   const observes = frame.predicate.semanticClass === "follow-up" || frame.predicate.semanticClass === "observe";
   if (!observes && instructionActionDefinitionForRealization(frame)?.realizer !== "object-duration") return false;
   if (observes && duration.relation === AdviceRelation.After && !argumentsReachSourceEnd(frame)) return true;
-  // A short measure closes the activity it follows; "after meals for 3 days" is the course.
-  const unit = duration.quantity?.unit;
-  return duration.relation === AdviceRelation.For && (unit === "s" || unit === "min" || unit === "h") &&
+  // "Before exercising for 30 minutes": the length can belong to the event it follows.
+  return duration.relation === AdviceRelation.For &&
     frame.args.some(arg => (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
       (arg.relation === AdviceRelation.After || arg.relation === AdviceRelation.Before) &&
       !arg.quantity && !(arg.span && arg.span.start > duration.span!.start));
@@ -2602,9 +2601,14 @@ function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
     sourceTextCoversFrameMeaning(frame, locale));
 }
 
-/** A prohibition that states its own negation keeps its sentence when the frame misses part of its time. */
-export function prefersAuthoredProhibition(frame: AdviceFrame): boolean {
-  return frame.polarity === AdvicePolarity.Negate && !timeQualifiersRead(frame) && !!negatedInstructionHead(frame.sourceText);
+/** A prohibition that states its own negation keeps its sentence when the frame misses part of its time,
+ * or places an object it cannot name around an event: "do not eat 2 hours before surgery". */
+export function prefersAuthoredProhibition(frame: AdviceFrame, locale: string): boolean {
+  return frame.polarity === AdvicePolarity.Negate && (!timeQualifiersRead(frame) ||
+    frame.predicate.semanticClass !== "administration" && !frame.args.some(arg => arg.role === AdviceArgumentRole.Duration) &&
+    frame.args.some(arg => arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) &&
+    !!getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument)) &&
+    !!negatedInstructionHead(frame.sourceText);
 }
 
 /** "Shake well" is an alias of Shake that says more than the plain verb. */
@@ -2940,7 +2944,7 @@ function realizeAction(
   // Never discard inherited prohibition or modality: its governing words may
   // occur outside this frame's exact source span.
   if (frame.sourceText && !frame.modality && frame.polaritySource !== "shared" &&
-      (frame.polarity !== AdvicePolarity.Negate ? prefersAuthoredAction(frame, locale) : prefersAuthoredProhibition(frame))) {
+      (frame.polarity !== AdvicePolarity.Negate ? prefersAuthoredAction(frame, locale) : prefersAuthoredProhibition(frame, locale))) {
     return trimSemanticText(frame.sourceText);
   }
   // A trailing cadence is independent of the Site preposition. Resolve

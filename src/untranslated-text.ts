@@ -512,7 +512,7 @@ function untranslatedFrame(
   graph?: CanonicalInstructionGraph, actionIndex?: number
 ): boolean {
   if (compatibleLocale(sourceLocale, locale)) return false;
-  if (frame.polaritySource !== "shared" && prefersAuthoredProhibition(frame) || durationQualifiesUnreadTime(frame)) return true;
+  if (frame.polaritySource !== "shared" && prefersAuthoredProhibition(frame, locale) || durationQualifiesUnreadTime(frame)) return true;
   if (instructionFrameRetainsAuthoredCondition(frame, graph?.relations, actionIndex, graph?.sourceText, graph?.sourceLocale, locale)) return true;
   const predicate = frame.predicate;
   const definition = getMedicationInstructionAction(predicate.lemma);

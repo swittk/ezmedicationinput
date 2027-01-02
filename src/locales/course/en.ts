@@ -3,6 +3,7 @@
 import { RouteCode } from "../../types";
 import { DEFAULT_ROUTE_SYNONYMS, ROUTE_TEXT } from "../../maps";
 import type { CourseLanguage } from "../../localization";
+import { isConditionState } from "../../condition-predicate";
 import { joinLocalizedList } from "../../utils/text";
 
 export const ENGLISH_DAY_NAMES: Record<string, string> = {
@@ -80,10 +81,9 @@ export const ENGLISH_COURSE: CourseLanguage = {
     const perfect = /^(you have|the patient has|patient has) (lost|been|had) (.+)$/iu.exec(name);
     if (perfect) return perfect[1] + " not " + perfect[2] + " " + perfect[3];
     if (name === "awake") return "the patient is not awake";
-    const copula = /^(.+?) (are|is) (.+)$/iu.exec(name);
-    // "Pain that is severe" or "pain when skin is broken" negates as a whole, not inside its own clause.
-    if (copula && !/^(?:no|not)\s/iu.test(copula[3]) &&
-        !/\b(?:there|that|which|who|where|when|while|if|after|before|because|and|or)\b/iu.test(copula[1])) return copula[1] + " " + copula[2] + " not " + copula[3];
+    // A registered state or a stated patient is known to be one clause; other findings are negated as a whole.
+    const copula = isConditionState(name) ? /^(.+?) (are|is) (.+)$/iu.exec(name) : /^(you|the patient|patient) (are|is) (?!not )(.+)$/iu.exec(name);
+    if (copula) return copula[1] + " " + copula[2] + " not " + copula[3];
     const finite = /^(you|the patient|patient) (have|has|feel|feels|get|gets) (.+)$/iu.exec(name);
     if (!finite) return undefined;
     const verb = finite[2].toLowerCase();

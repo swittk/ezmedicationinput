@@ -711,11 +711,9 @@ export function projectHpsgSignToState(
         next?.lower === "to" && tokens[index + 2]?.sourceStart === site.range.start;
     if (token.lower !== "per" || !next || !site.coding?.code || token.sourceStart >= site.range.start ||
         sign.tokens.indexOf(token) < 0) return false;
-    // "No more than 2 g per knee" is its own direction; its "per knee" does not divide the dose.
-    if (sign.synsem.valence.instructions?.some(({ text }) => {
-      const start = text ? state.input.indexOf(text) : -1;
-      return start >= 0 && start <= token.sourceStart && next.sourceEnd <= start + text!.length;
-    })) return false;
+    // Only a distributive on the dose itself divides it; "no more than 2 g per knee" is another constituent.
+    if (!sign.evidence.some(item => item.lexicalCategory === "dose" &&
+        item.tokenIndices[item.tokenIndices.length - 1] === token.index - 1)) return false;
     const anatomy = resolveBodySiteLexeme(next.original)?.definition;
     return registeredBilateralBodySiteDefinition(anatomy?.coding)?.coding?.code === site.coding.code;
   })) amount.allocation = "per-target";

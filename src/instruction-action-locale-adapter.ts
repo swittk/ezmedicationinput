@@ -186,11 +186,9 @@ function stopsOrWithholds(lemma: string): boolean {
 
 /** "Hold warfarin 3 days before surgery" with no surgery argument still needs its authored words. */
 export function argumentsReachSourceEnd(frame: AdviceFrame): boolean {
-  const ends = frame.args.map(argument => {
-    if (argument.span || !frame.sourceText || !argument.text) return argument.span?.end ?? -1;
-    const at = frame.sourceText.toLowerCase().lastIndexOf(argument.text.toLowerCase());
-    return at < 0 ? -1 : frame.span.start + at + argument.text.length;
-  });
+  // An argument without a span, other than the direct object beside its verb, could be the last one.
+  if (frame.args.some(argument => !argument.span && argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme)) return true;
+  const ends = frame.args.map(argument => argument.span?.end ?? -1);
   return !frame.sourceText || Math.max(...ends) < 0 || frame.span.end - Math.max(...ends) <= 1;
 }
 
@@ -219,7 +217,9 @@ export function timeQualifiersRead(frame: AdviceFrame): boolean {
   return true;
 }
 
-/** Registered objects such as the breath or a bottle retain their physical hold verb. */
+/** Registered objects such as the breath or a bottle retain their physical hold verb.
+ * An unknown name is withheld only when the hold is placed around an event;
+ * "for 1 hour" can also keep gauze or pressure in place. */
 function withholdsNamedMedicine(frame: AdviceFrame): boolean {
   let medicine = false;
   for (const argument of frame.args) {
@@ -229,7 +229,8 @@ function withholdsNamedMedicine(frame: AdviceFrame): boolean {
     if (argument.role !== AdviceArgumentRole.Object || argument.conceptId || argument.quantity) return false;
     medicine = true;
   }
-  return medicine;
+  return medicine && !frame.args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.relation === AdviceRelation.For) &&
+    frame.args.some(argument => argument.relation === AdviceRelation.Before || argument.relation === AdviceRelation.After);
 }
 
 /** Rendering and audit share the registered measurement-name lookup. */
@@ -490,10 +491,6 @@ function stockObjectHead(input: InstructionActionRealizationInput, heads: Readon
   if (definition.code === "eat-food") {
     // A food object already supplies the noun in the stock intransitive label.
     if (!input.substance && !input.theme) return undefined;
-    // "Do not eat 2 hours before surgery" names a time, not what is eaten.
-    const object = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Object)?.text;
-    const measure = object && suppliedTimeContext(object, inferMedicationLocale(object, "en"));
-    if (measure && clinicalDurationAt(measure, 0)?.end === measure.limit) return undefined;
   } else if (!input.selectedObject || !input.theme) return undefined;
   const head = heads[definition.code];
   return head && input.label === (localizedValue(definition.i18n, input.locale) ?? definition.display) ? head : undefined;
@@ -2800,11 +2797,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return localized ? `${relation}${lead}${localized}` : undefined;
   },
   prefersAuthoredAction(frame, locale, translateArgument) {
-    // Thai has separate verbs for holding an object in place and for withholding a medicine.
-    const physicalHold = frame.predicate.lemma === "hold" && frame.args.some(argument => argument.relation === AdviceRelation.In ||
-      argument.role === AdviceArgumentRole.Duration && argument.relation === AdviceRelation.For &&
-        (argument.quantity?.unit === "s" || argument.quantity?.unit === "min"));
-    if (physicalHold && frame.sourceText && frame.args.some(argument => argument.role === AdviceArgumentRole.Material && !argument.relation)) return true;
+    // Thai holds the breath (กลั้น) or withholds a medicine (งด). Any other hold keeps its source.
+    if (frame.predicate.lemma === "hold" && frame.predicate.semanticClass === "retain" && frame.sourceText &&
+        !withholdsNamedMedicine(frame) && frame.args.some(argument => !argument.relation &&
+          (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Object && !argument.conceptId))) return true;
     return frame.args.some(argument => {
       if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return false;
       if (argument.quantity || localizedValue(argument.i18n, locale)) return false;
@@ -2813,7 +2809,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       // "Hold insulin 1 hour before dialysis" keeps its event when the frame does not hold it.
       if (stopsOrWithholds(frame.predicate.lemma) && !argumentsReachSourceEnd(frame)) return true;
       // Thai directions name a medicine in its own script: "หยุดใช้ aspirin".
-      if (/^[A-Za-z][\w-]*$/u.test(source) && frame.args.length > 1 && !physicalHold && stopsOrWithholds(frame.predicate.lemma) &&
+      if (/^[A-Za-z][\w-]*$/u.test(source) && frame.args.length > 1 && stopsOrWithholds(frame.predicate.lemma) &&
           argumentsReachSourceEnd(frame)) return false;
       // A direct object can be retained by name without assuming it is medication.
       if (frame.predicate.semanticClass === "withhold-administration" && !argument.relation &&
