@@ -415,7 +415,7 @@ function applyHolds(course: CanonicalCourse, timeZone: string, config: EventConf
 
 /** A held position asks the caller about the stated condition itself. */
 export function holdEvaluator(
-  guards: HoldGuards, evaluate: NonNullable<NextDueDoseOptions["evaluateCondition"]>, timeZone = "UTC", supplied?: () => void
+  guards: HoldGuards, evaluate: NonNullable<NextDueDoseOptions["evaluateCondition"]>, timeZone = "UTC", supplied?: (at: string) => boolean
 ): NonNullable<NextDueDoseOptions["evaluateCondition"]> {
   return function allowed(condition, at): boolean | undefined {
     const guard = guards.get(condition);
@@ -425,8 +425,7 @@ export function holdEvaluator(
     // An unknown answer does not confirm the dose, but the dose may still be needed.
     const held = evaluate(guard.condition, at);
     if (held !== undefined) return !held;
-    supplied?.();
-    return supplied ? true : undefined;
+    return supplied?.(at);
   };
 }
 

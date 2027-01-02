@@ -387,7 +387,7 @@ function untranslatedArgument(
         (!nominalUnit || nominalUnit !== normalizeUnit(argument.quantity.unit ?? "")) &&
         // The label words a measured Object or ranged Theme by its own text, not by the registered noun.
         (!registeredNominalLabel(nominal, locale) ||
-          (argument.role === "object" || argument.role === "theme" || argument.role === "destination") && translatedArgumentConcept(argument, locale) === nominal))
+          (argument.role === "object" || argument.role === "theme" || argument.role === "destination" || argument.role === "container") && translatedArgumentConcept(argument, locale) === nominal))
       return untranslatedWording({ text: nominal, coding: argument.coding ? [argument.coding] : argument.codings },
         locale, "concept", argument.i18n, sourceLocale);
     return false;

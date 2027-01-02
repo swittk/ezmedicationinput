@@ -711,7 +711,7 @@ export const CONSTRUCTIONS: readonly Construction[] = [
         action.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.quantity)) &&
         action.span.start >= (f.left.clause.instructionGraph?.primaryAdministrationSpan?.end ?? 0))),
     constraint('right.untimed-target-dose', f => f.right.hasDose && f.right.hasTargets &&
-      !f.right.hasSchedule && !f.right.prn && !f.rightAfterFirstAdministration),
+      !f.right.hasSchedule && !f.right.clause.schedule?.clockWindow && !f.right.prn && !f.rightAfterFirstAdministration),
     constraint('targets.distinct', f => targetSetsDiffer(f.left.targets, f.right.targets)),
     constraint('right.complete', f => f.right.complete)
   ] },

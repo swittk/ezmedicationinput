@@ -97,6 +97,7 @@ import {
   isPunctuation,
   joinTokenText,
   lexicalRule,
+  maximumCountLeadAt,
   maximumDosePerPeriodAt,
   medicationAmountAt, directDoseUnitAfter, attributiveStrengthAfter, doseUnitIndexAfter,
   compoundDoseUnitAt,
@@ -1448,11 +1449,15 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     // "May take another tablet" and "do not take another dose" keep that noun
     // in their own instruction; neither one directs an administration here.
-    const implied = getProceduralFrames(context).some(frame =>
-      (frame.modality !== undefined || frame.polarity === AdvicePolarity.Negate) &&
-      frame.span.start <= token.sourceStart && (token.sourceEnd <= frame.span.end ||
-        actionRouteEnd(context.tokens, context.tokens.findIndex(next => next.sourceStart >= frame.span.end), context.options) === start)) ? undefined
-      : impliedSingleDoseAt(context.tokens, start, context.options, context.limit);
+    // "Up to an extra tablet" states a limit, not one exact tablet.
+    const single = impliedSingleDoseAt(context.tokens, start, context.options, context.limit);
+    const implied = single && ![1, 2, 3].some(length => start >= length &&
+      maximumCountLeadAt(context, start - length)?.tokens.slice(-1)[0] === context.tokens[start - 1]) &&
+      !getProceduralFrames(context).some(frame =>
+        (frame.modality !== undefined || frame.polarity === AdvicePolarity.Negate) &&
+        frame.span.start <= token.sourceStart && (token.sourceEnd <= frame.span.end ||
+          actionRouteEnd(context.tokens, context.tokens.findIndex(next => next.sourceStart >= frame.span.end), context.options) === start))
+      ? single : undefined;
     const impliedTokens = implied && tokensAvailable(context, start, implied.end - start);
     if (implied && impliedTokens) return [lexicalSign({
       type: "dose-sign", rule: "hpsg.lex.dose.supplementalQuantity", tokens: impliedTokens,

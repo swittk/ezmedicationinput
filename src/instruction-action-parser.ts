@@ -4878,6 +4878,10 @@ function actionCandidateBelongsToCurrentFrame(
   const previousKind = parts[index - 1]?.kind;
   const next = key(parts[index + 1]);
 
+  // "Take 2 tablets split into 2 doses daily" divides the administered dose.
+  if (current && definitionCanRepresentPrimaryAdministration(current) && !/^[;.!?]$/u.test(previous) &&
+      doseDivisionAt({ tokens: parts, options }, index)) return true;
+
   // A relation keeps its complete typed nominal complement even when a word
   // inside it can also head a command (e.g. "each use" or measured material).
   const directiveLicense = actionDirectiveLicenseAt(parts, index);

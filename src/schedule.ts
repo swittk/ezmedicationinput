@@ -29,7 +29,7 @@ function executionCourse(input: CanonicalScheduleInput): CanonicalCourse {
 }
 /** Resolve "next" against the ordered course, before applying the guard.
  * Supply, due visits and detailed visits all use the same admission rule. */
-function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInput, options: T, supplied?: () => void) {
+function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInput, options: T, supplied?: (at: string) => boolean) {
   const evaluate = options.evaluateCondition;
   const course = executionCourse(input);
   const tests = new Map<NonNullable<CanonicalAdministration["predicate"]>, (at: string) => boolean>();
@@ -81,8 +81,7 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
             if (answer === undefined) unknown = true;
             return supplied ? answer !== false : answer === true;
           });
-        if (allowed && unknown) supplied?.();
-        return allowed;
+        return allowed && (!unknown || supplied!(at));
       });
       const copy = { ...member, predicate };
       origins.set(copy, member);
@@ -134,7 +133,7 @@ export function nextDueDosesDetailed(input: ScheduleInput, options: NextDueDoseO
   }) : doses;
 }
 /** A hold whose condition is unknown may not apply, so its doses are still supplied. */
-function supplyAnswers<T extends NextDueDoseOptions>(input: CanonicalScheduleInput, options: T, supplied: () => void): T {
+function supplyAnswers<T extends NextDueDoseOptions>(input: CanonicalScheduleInput, options: T, supplied: (at: string) => boolean): T {
   const evaluate = options.evaluateCondition;
   if (!evaluate) return options;
   const holds = standingHolds(executionCourse(input));
@@ -149,8 +148,7 @@ function supplyAnswers<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
       if (value === undefined && holds.has(part)) unknown = true;
       return holds.has(part) ? value !== false : value === true;
     });
-    if (allowed && unknown) supplied();
-    return allowed;
+    return allowed && (!unknown || supplied(at));
   };
   return { ...options, evaluateCondition: answer };
 }
@@ -160,26 +158,41 @@ export function calculateTotalUnits(options: TotalUnitsOptions | CanonicalSupply
       "A medication dosage or complete treatment course is required for supply calculation.");
   const dosage = inputToCanonical(options.dosage, options.alternativeChoices);
   // Doses kept for an unanswered hold may not be needed, so their total is a maximum.
-  let unanswered = false;
-  const supplied = () => { unanswered = true; };
+  let unanswered = false, unansweredHistory = false, historyGiven = true;
+  const from = options.from === undefined ? undefined : +new Date(options.from);
+  const supplied = (at: string) => {
+    unanswered = true;
+    if (from === undefined || Date.parse(at) >= from) return true;
+    unansweredHistory = true;
+    return historyGiven;
+  };
   const kept = (result: TotalUnitsResult): TotalUnitsResult =>
     unanswered && !result.incomplete ? { ...result, quantityKind: "maximum" } : result;
   const guarded = boundedVisits(dosage, supplyAnswers(dosage, options, supplied), supplied);
-  const total = executeSupply({ ...guarded.options, dosage: guarded.input });
   // One of the named doses is withheld. Supply the most any of those outcomes needs.
   const outcomes = options.timeZone ? uncertainHoldOutcomes(executionCourse(guarded.input), options.timeZone,
     eventConfig(options), options.alternativeChoices) : undefined;
-  if (!outcomes) return kept(total);
   const evaluate = guarded.options.evaluateCondition;
-  const totals = outcomes.map(outcome => executeSupply({ ...guarded.options, dosage: outcome.course,
-    ...(evaluate ? { evaluateCondition: holdEvaluator(outcome.guards, evaluate, options.timeZone, supplied) } : {}) }));
-  // "500 mg or 1 g": compare both in one unit. Amounts that cannot be compared keep the whole order.
+  const needed = (): TotalUnitsResult => {
+    const total = executeSupply({ ...guarded.options, dosage: guarded.input });
+    return outcomes ? mostSupply(outcomes.map(outcome => executeSupply({ ...guarded.options, dosage: outcome.course,
+      ...(evaluate ? { evaluateCondition: holdEvaluator(outcome.guards, evaluate, options.timeZone, supplied) } : {}) }))) ?? total : total;
+  };
+  const total = needed();
+  if (!unansweredHistory) return kept(total);
+  // An earlier dose with no answer may not have been given, so its counted phase may still be running.
+  historyGiven = false;
+  return kept(mostSupply([total, needed()]) ?? total);
+}
+
+/** "500 mg or 1 g": compare both in one unit. Amounts that cannot be compared have no largest. */
+function mostSupply(totals: readonly TotalUnitsResult[]): TotalUnitsResult | undefined {
   let most = totals[0];
   for (const next of totals.slice(1)) {
     const amount = next.unit === most.unit ? next.totalUnits
       : next.totalUnits === 0 ? 0 : convertQuantityValue(next.totalUnits, { unit: next.unit }, { unit: most.unit });
-    if (amount === null && most.totalUnits) return kept(total);
+    if (amount === null && most.totalUnits) return undefined;
     if (amount === null || amount > most.totalUnits) most = next;
   }
-  return kept(most);
+  return most;
 }

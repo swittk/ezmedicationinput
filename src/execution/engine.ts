@@ -6840,7 +6840,8 @@ function executionChoice(dosage: CanonicalAdministration) {
 function guardDecidedChoices(
   members: readonly CanonicalAdministration[],
   options: NextDueDoseOptions,
-  followed?: ReadonlySet<CanonicalAdministration>
+  followed?: ReadonlySet<CanonicalAdministration>,
+  stageOf?: ReadonlyMap<CanonicalAdministration, number>
 ): Set<string> | undefined {
   const evaluate = options.evaluateCondition;
   if (!evaluate) return undefined;
@@ -6866,7 +6867,9 @@ function guardDecidedChoices(
     const ends = (member: CanonicalAdministration) => {
       const repeat = member.schedule?.recurrence;
       return [repeat?.courseLength, repeat?.courseLengthRange, repeat?.calendarWindow, member.phaseStart, member.phaseEnd, member.phaseOrigin,
-        member.phasePredecessors, member.delayMinutes, member.anchoredLength];
+        member.phasePredecessors, member.delayMinutes, member.anchoredLength,
+        // A branch in its own phase still takes that phase's time when it is not given.
+        stageOf?.get(member)];
     };
     if (followed?.has(first) && !equalStructuredValues(ends(first), ends(second))) continue;
     const a = first.predicate, b = second.predicate;
@@ -6887,14 +6890,15 @@ function guardDecidedChoices(
 function selectedAlternativeMembers<T extends CanonicalAdministration>(
   members: readonly T[],
   options: NextDueDoseOptions,
-  followed?: ReadonlySet<CanonicalAdministration>
+  followed?: ReadonlySet<CanonicalAdministration>,
+  stageOf?: ReadonlyMap<CanonicalAdministration, number>
 ): T[] {
   if (!members.some(hasAlternativeChoice)) return [...members];
   // A group can appear both on its own and under another selected plan.
   // Index each reachable membership, stopping at the first inactive parent.
   const groups = new Map<string, Set<string>>();
   const active: T[] = [];
-  const decided = guardDecidedChoices(members, options, followed);
+  const decided = guardDecidedChoices(members, options, followed, stageOf);
   for (const member of members) {
     let choice = executionChoice(member);
     if (choice && decided?.has(choice.groupId)) choice = undefined;
@@ -7006,12 +7010,19 @@ function selectedAlternativeCourse(
   const members: CanonicalCourse["stages"][number]["administrations"] = [];
   for (const step of course.stages) members.push(...step.administrations);
   // Validate each active group across the whole course before filtering.
-  const followed = new Set<CanonicalAdministration>();
-  for (const step of course.stages.slice(0, -1)) for (const member of step.administrations) followed.add(member);
+  // A repeated phase is followed by its own next repetition.
+  const followed = new Set<CanonicalAdministration>(), stageOf = new Map<CanonicalAdministration, number>();
+  course.stages.forEach((step, stage) => {
+    const continues = stage < course.stages.length - 1 || (step.count ?? 1) > 1 || step.countUnresolved;
+    for (const member of step.administrations) {
+      stageOf.set(member, stage);
+      if (continues) followed.add(member);
+    }
+  });
   const predecessors = new Set<number>();
   for (const member of members) for (const id of member.phasePredecessors ?? []) predecessors.add(id);
   for (const member of members) if (member.sourceMember !== undefined && predecessors.has(member.sourceMember)) followed.add(member);
-  const selected = new Set(selectedAlternativeMembers(members, options, followed));
+  const selected = new Set(selectedAlternativeMembers(members, options, followed, stageOf));
   const retainedSourceMembers = new Set<number>();
   for (const member of selected) if (member.sourceMember !== undefined)
     retainedSourceMembers.add(member.sourceMember);

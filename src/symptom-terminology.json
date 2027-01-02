@@ -24,8 +24,10 @@
       { "names": ["taken with alcohol", "used with alcohol"], "text": "taken with alcohol", "i18n": { "th": "ใช้ร่วมกับแอลกอฮอล์" }, "conditionI18n": { "en": "taken with alcohol" } }
     ],
     "circumstances": [
-      { "en": ["standing", "standing up"], "th": ["ยืน", "ลุกยืน"] },
-      { "en": ["sitting", "sitting up"], "th": ["นั่ง"] },
+      { "en": ["standing"], "th": ["ยืน"] },
+      { "en": ["standing up"], "th": ["ลุกขึ้นยืน", "ลุกยืน"] },
+      { "en": ["sitting"], "th": ["นั่ง"] },
+      { "en": ["sitting up"], "th": ["ลุกขึ้นนั่ง"] },
       { "en": ["lying down", "lying flat"], "th": ["นอนราบ"] },
       { "en": ["walking"], "th": ["เดิน"] },
       { "en": ["resting", "at rest"], "th": ["พัก"] },

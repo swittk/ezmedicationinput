@@ -1,4 +1,4 @@
-import { clinicalDurationAt, DOSE_NUMBER_WORDS, SUPPLEMENTAL_DOSE_DETERMINERS } from "./hpsg/lexical-classes";
+import { clinicalDurationAt, DOSE_NUMBER_WORDS, EVENT_DISTRIBUTIVE_DETERMINERS, SUPPLEMENTAL_DOSE_DETERMINERS } from "./hpsg/lexical-classes";
 import type { FhirCoding } from "./types";
 import { closingEventTime, occurringFinding, translateFindingPredicate, translatedNeed, type SelectedFindingWording } from "./condition-predicate";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
@@ -3403,11 +3403,15 @@ export function realizeRichPrimaryWithCanonicalDose(
   const sourceFrame = frame;
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
   frame = frameWithCanonicalPrimaryContext(frame, clause);
-  // "Another tablet" is the dose itself; the label states that dose.
+  // "Another tablet" is the dose itself. Its own words also say that it is additional;
+  // an edited dose replaces them.
   const supplemental = clause.dose?.value !== undefined && frame.args.find(arg => {
     const words = arg.role === AdviceArgumentRole.Object && !arg.quantity ? arg.text.trim().toLowerCase().split(/\s+/u) : [];
     return words.length === 2 && SUPPLEMENTAL_DOSE_DETERMINERS.has(words[0]) && normalizeUnit(words[1]) === clause.dose!.unit;
   });
+  if (supplemental && clause.dose!.value === 1 && !clause.dose!.comparator && pairedDose === undefined)
+    return realizeAction({ ...frame, sourceText: "" }, locale, clause.instructionGraph?.sourceLocale, false,
+      coverage, clause, true, trailingPreparations, stopPhrases);
   if (supplemental) frame = { ...frame, sourceText: "", args: frame.args.filter(arg => arg !== supplemental) };
   const conflictingAmount = primaryAmountConflicts(sourceAmount, clause.dose,
     !clause.dose && clause.sourceProjectionVerified === false);
@@ -6447,8 +6451,11 @@ function realizeInstructionGraphInternal(
             argument.normalized !== undefined &&
             localizedWeekdayArgument(argument.normalized, graph.sourceLocale, day => day) === argument.normalized))) &&
       !withholdingFrameWordingCovered(graph, frame);
+    // "Before each dialysis session": a determiner alone names no activity, so its words cannot be recomposed.
+    const unnamedActivity = frame.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
+      EVENT_DISTRIBUTIVE_DETERMINERS.has(argument.text.trim().toLowerCase()));
     const sourceFaithful = !registeredAdviceWording && !editedPrimary && frame.modality === undefined && (
-      options?.preferSourceText || secondarySource || authoredWithholding ||
+      options?.preferSourceText || secondarySource || authoredWithholding || unnamedActivity ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
       !(frame.polarity === AdvicePolarity.Negate && !frame.args.length &&
@@ -6458,7 +6465,7 @@ function realizeInstructionGraphInternal(
       !(targetLanguage === "th" && !frame.args.length && frame.predicate.i18n?.th &&
         !graph.relations?.some(relation => relation.toActionIndex === actionIndex) &&
         inferMedicationLocale(frame.sourceText, "en") === "en") &&
-      (targetLanguage === sourceLanguage || actionLocale === sourceLocale ||
+      (targetLanguage === sourceLanguage || actionLocale === sourceLocale || unnamedActivity ||
         authoredWithholding && !withholdingFrameWordingCovered(graph, frame, true) &&
           !frame.args.every(argument => argumentReadsInLocale(argument, locale, frame.relation))) && sourceCoversAction(frame, sourceLocale)
       ? trimSemanticText(frame.sourceText)
