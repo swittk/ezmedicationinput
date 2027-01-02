@@ -586,6 +586,12 @@ function measuredSource(input: InstructionActionRealizationInput): string | unde
   return language === "th" ? "จาก" : language === "en" ? "from" : undefined;
 }
 
+/** "Press gauze on the wound": a material without a preposition is the object itself. */
+function heldMaterial(c: InstructionActionRealizationInput): string | undefined {
+  const material = c.frame.args.find(arg => arg.role === AdviceArgumentRole.Material && !arg.relation && !arg.quantity);
+  return material && !c.theme ? c.translateArgumentConcept(material) : undefined;
+}
+
 function siteRelationObject(input: InstructionActionRealizationInput): string | undefined {
   // The producer selects the first daughter of each role; a later companion
   // must not erase an earlier target with the same role. Theme is preselected.
@@ -2088,7 +2094,7 @@ function renderEnglish(
       return time ? `${body} ${time}` : body;
     }
     case "object-duration": {
-      const object = c.site ? siteRelationObject(c) : c.theme;
+      const object = joinLocalizedTokens(c.locale, [heldMaterial(c), c.site ? siteRelationObject(c) : c.theme]);
       const time = realizeTimeArgument(c);
       const duration = c.duration ? ` ${realizeDurationArgument(c, "for ")}` : "";
       return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${renderEnglishAccompaniment(c)}${
@@ -2290,7 +2296,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return time ? thaiText`${body}${time}` : body;
     }
     case "object-duration": {
-      const object = c.site ? siteRelationObject(c) : c.theme;
+      const object = joinLocalizedTokens(c.locale, [heldMaterial(c), c.site ? siteRelationObject(c) : c.theme]);
       const time = realizeTimeArgument(c);
       // "For 30 minutes after dialysis" lasts that long; "30 minutes after" only starts there.
       const lasting = cadencePrecedesDuration(c) || c.frame.args.some(arg =>
@@ -2794,6 +2800,11 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return localized ? `${relation}${lead}${localized}` : undefined;
   },
   prefersAuthoredAction(frame, locale, translateArgument) {
+    // Thai has separate verbs for holding an object in place and for withholding a medicine.
+    const physicalHold = frame.predicate.lemma === "hold" && frame.args.some(argument => argument.relation === AdviceRelation.In ||
+      argument.role === AdviceArgumentRole.Duration && argument.relation === AdviceRelation.For &&
+        (argument.quantity?.unit === "s" || argument.quantity?.unit === "min"));
+    if (physicalHold && frame.sourceText && frame.args.some(argument => argument.role === AdviceArgumentRole.Material && !argument.relation)) return true;
     return frame.args.some(argument => {
       if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return false;
       if (argument.quantity || localizedValue(argument.i18n, locale)) return false;
@@ -2802,7 +2813,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       // "Hold insulin 1 hour before dialysis" keeps its event when the frame does not hold it.
       if (stopsOrWithholds(frame.predicate.lemma) && !argumentsReachSourceEnd(frame)) return true;
       // Thai directions name a medicine in its own script: "หยุดใช้ aspirin".
-      if (/^[A-Za-z][\w-]*$/u.test(source) && frame.args.length > 1 && stopsOrWithholds(frame.predicate.lemma) &&
+      if (/^[A-Za-z][\w-]*$/u.test(source) && frame.args.length > 1 && !physicalHold && stopsOrWithholds(frame.predicate.lemma) &&
           argumentsReachSourceEnd(frame)) return false;
       // A direct object can be retained by name without assuming it is medication.
       if (frame.predicate.semanticClass === "withhold-administration" && !argument.relation &&

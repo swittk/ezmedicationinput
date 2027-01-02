@@ -9,7 +9,8 @@ import {
 } from "../medication-condition";
 import { lexInput } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
-import { persistenceQualifierText, resolveSymptomDefinition } from "../symptom-terminology";
+import { persistenceQualifierText, readDefaultSymptomDefinition, resolveSymptomDefinition } from "../symptom-terminology";
+import { isConditionState } from "../condition-predicate";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
@@ -1286,7 +1287,9 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
   if (definition?.role === AdviceArgumentRole.Condition || definition?.conditionEvent) {
     leaf = { ...argumentFromConceptDefinition(definition, body), role: AdviceArgumentRole.Condition };
   } else {
-    const symptom = completeSymptom ?? articleSymptom ??
+    // "Sleeping" is a PRN alias of insomnia, but as a condition it is the state itself.
+    const symptom = isConditionState(surface) && completeSymptom?.coding?.code !== undefined &&
+        completeSymptom.coding.code === readDefaultSymptomDefinition(surface)?.coding?.code ? undefined : completeSymptom ?? articleSymptom ??
       (surface !== body ? resolveSymptomDefinition(surface, options?.symptomMap) : undefined) ??
       (!persistence.persists && !worsening && normalized && normalized !== surface && normalized !== body
         ? resolveSymptomDefinition(normalized, options?.symptomMap) : undefined);

@@ -49,7 +49,12 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
     }) };
     const zone = options.timeZone ?? options.config?.timeZone ?? "UTC";
     // A later query does not restart the hold; the authored start still places it.
-    const starts = chosen.map(member => resolveRepeatBoundsStart(member.schedule?.recurrence, zone));
+    // A later stage without its own start follows from the start of the course.
+    const startsOf = (members: readonly CanonicalAdministration[]) =>
+      members.map(member => resolveRepeatBoundsStart(member.schedule?.recurrence, zone));
+    let starts = startsOf(chosen);
+    if (stage !== course.stages[0] && holds.every(h => h.days) && !starts.every(start => start))
+      starts = startsOf(chosenMembers(course.stages[0], options.alternativeChoices));
     const order = new Date(options.orderedAt ?? (starts.length && starts.every(start => start)
       ? Math.min(...starts.map(start => +start!)) : options.from));
     const next = holds.some(h => !h.days) ? executeDetailed({ ...course, stages: [stage] },
@@ -86,10 +91,14 @@ function boundedVisits<T extends NextDueDoseOptions>(input: CanonicalScheduleInp
     evaluateCondition: (condition, at) => tests.get(condition)?.(at) ?? evaluate(condition, at) } as T };
 }
 
+const eventConfig = (options: Pick<NextDueDoseOptions, "config" | "eventClock" | "mealOffsets">) => ({
+  eventClock: { ...options.config?.eventClock, ...options.eventClock },
+  mealOffsets: { ...options.config?.mealOffsets, ...options.mealOffsets } });
+
 /** Doses that might be the withheld one are left out of the confirmed schedule. */
 function confirmedDoses(input: CanonicalScheduleInput, options: NextDueDoseOptions) {
   const zone = options.timeZone ?? options.config?.timeZone;
-  const held = withholdUncertainDoses(executionCourse(input), zone, { ...options.config?.eventClock, ...options.eventClock },
+  const held = withholdUncertainDoses(executionCourse(input), zone, eventConfig(options),
     options.alternativeChoices);
   return { held, ...boundedVisits(held?.course ?? input, held && options.evaluateCondition
     ? { ...options, evaluateCondition: holdEvaluator(held.guards, options.evaluateCondition, zone) } : options) };
@@ -155,7 +164,7 @@ export function calculateTotalUnits(options: TotalUnitsOptions | CanonicalSupply
   const total = executeSupply({ ...guarded.options, dosage: guarded.input });
   // One of the named doses is withheld. Supply the most any of those outcomes needs.
   const outcomes = options.timeZone ? uncertainHoldOutcomes(executionCourse(guarded.input), options.timeZone,
-    { ...options.config?.eventClock, ...options.eventClock }, options.alternativeChoices) : undefined;
+    eventConfig(options), options.alternativeChoices) : undefined;
   if (!outcomes) return kept(total);
   const evaluate = guarded.options.evaluateCondition;
   const totals = outcomes.map(outcome => executeSupply({ ...guarded.options, dosage: outcome.course,

@@ -1075,7 +1075,7 @@ function describeCalendarEventsEnglish(
   events: NonNullable<CanonicalScheduleExpr["calendarEvents"]>
 ): string | undefined {
   const cycle = calendarCycleSummary(events);
-  if (cycle) return "on days " + cycle.range + " of each " + cycle.period + "-day cycle, starting " +
+  if (cycle) return (cycle.range.indexOf("-") < 0 ? "on day " : "on days ") + cycle.range + " of each " + cycle.period + "-day cycle, starting " +
     cycle.anchor + " for " + cycle.count + (cycle.count === 1 ? " cycle" : " cycles");
   const parts: string[] = [];
   for (const event of events) {

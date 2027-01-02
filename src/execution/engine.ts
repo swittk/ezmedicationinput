@@ -1095,6 +1095,11 @@ function expandTiming(
   }
   return normalized;
 }
+/** The one clock this event gives on its own day, or undefined when it has several or none. */
+export function eventVisitClock(code: string, repeat: CanonicalRecurrence, config: Omit<NextDueDoseConfig, "timeZone">): string | undefined {
+  const times = expandTiming(code, config as NextDueDoseConfig, repeat);
+  return times.length === 1 && !times[0].dayShift ? times[0].time : undefined;
+}
 /** Relative meal positions also identify their underlying meal, even
  * when a written clock directly supplies the administration time. */
 function timingAnchorOrigin(code: TimingEvent): DueDoseOrigin {
@@ -6862,7 +6867,7 @@ function guardDecidedChoices(
     const ends = (member: CanonicalAdministration) => {
       const repeat = member.schedule?.recurrence;
       return [repeat?.courseLength, repeat?.courseLengthRange, repeat?.calendarWindow, member.phaseStart, member.phaseEnd, member.phaseOrigin,
-        member.delayMinutes];
+        member.delayMinutes, member.anchoredLength];
     };
     if (followed?.has(first) && !equalStructuredValues(ends(first), ends(second))) continue;
     const a = first.predicate, b = second.predicate;

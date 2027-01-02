@@ -2575,13 +2575,15 @@ export function durationQualifiesUnreadTime(frame: AdviceFrame): boolean {
   const event = duration.span.end + (next?.[0].length ?? 0);
   if (!duration.relation && (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
       !frame.args.some(arg => arg.relation === relation || arg.span && arg.span.start <= event && event < arg.span.end)) return true;
-  if (frame.predicate.semanticClass !== "follow-up" && frame.predicate.semanticClass !== "observe") return false;
-  if (duration.relation === AdviceRelation.After && !argumentsReachSourceEnd(frame)) return true;
+  const observes = frame.predicate.semanticClass === "follow-up" || frame.predicate.semanticClass === "observe";
+  if (!observes && instructionActionDefinitionForRealization(frame)?.realizer !== "object-duration") return false;
+  if (observes && duration.relation === AdviceRelation.After && !argumentsReachSourceEnd(frame)) return true;
   // A short measure closes the activity it follows; "after meals for 3 days" is the course.
   const unit = duration.quantity?.unit;
   return duration.relation === AdviceRelation.For && (unit === "s" || unit === "min" || unit === "h") &&
     frame.args.some(arg => (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
-      arg.relation === AdviceRelation.After && !arg.quantity && !(arg.span && arg.span.start > duration.span!.start));
+      (arg.relation === AdviceRelation.After || arg.relation === AdviceRelation.Before) &&
+      !arg.quantity && !(arg.span && arg.span.start > duration.span!.start));
 }
 
 /** Ask the selected provider whether this nominal complement is completely

@@ -1,5 +1,5 @@
-import { getLocalWeekday, getTimeParts, namedEventClock, parseClockParts } from "../execution/calendar";
-import { signedTimingEventOffset } from "../timing-summary";
+import { getLocalWeekday, getTimeParts, parseClockParts } from "../execution/calendar";
+import { eventVisitClock } from "../execution/engine";
 import { isNextDoseReference } from "../locale-realization";
 /** "Hold 08:00 or 20:00", "skip the 8 PM dose or call the clinic": the order
  * does not say which dose is withheld. A dose that might be the held one is
@@ -183,12 +183,12 @@ function selectPositions(recurrence: CanonicalRecurrence, target: HoldTarget, de
   return { clocks, events };
 }
 
-type EventClock = NextDueDoseOptions["eventClock"];
+type EventConfig = Pick<NextDueDoseOptions, "eventClock" | "mealOffsets">;
 type HoldGuards = Map<MedicationCondition, { base?: MedicationCondition; condition: MedicationCondition; days: FhirDayOfWeek[] }>;
 
 /** Apply one named option to one administration. Undefined means it cannot be applied faithfully. */
 function holdMember(
-  member: CanonicalAdministration, target: HoldTarget, condition: MedicationCondition | undefined, guards: HoldGuards, timeZone: string, eventClock?: EventClock
+  member: CanonicalAdministration, target: HoldTarget, condition: MedicationCondition | undefined, guards: HoldGuards, timeZone: string, config?: EventConfig
 ): CanonicalAdministration[] | undefined {
   const recurrence = member.schedule?.recurrence;
   if (!recurrence || !target.days.length && !condition) return undefined;
@@ -203,15 +203,9 @@ function holdMember(
   const { clocks, events } = selectPositions(recurrence, target, member.delayMinutes);
   // Breakfast at 08:00 and the 08:00 clock are one visit, so they stay together.
   // "30 minutes before breakfast" is the 07:30 visit when breakfast is at 08:00.
-  const offset = recurrence.offset ?? (recurrence.offsetMin === recurrence.offsetMax ? recurrence.offsetMin : undefined);
-  const uncertain = offset === undefined && (recurrence.offsetMin !== undefined || recurrence.offsetMax !== undefined);
   const resolved = (anchor: string) => {
-    const clock = namedEventClock(anchor, eventClock);
-    if (!clock || uncertain) return undefined;
-    const at = parseClockParts(clock);
-    if (!offset) return at;
-    const minutes = at.hour * 60 + at.minute + signedTimingEventOffset(anchor, offset);
-    return minutes < 0 || minutes >= 1440 ? undefined : { ...at, hour: Math.floor(minutes / 60), minute: minutes % 60 };
+    const clock = eventVisitClock(anchor, recurrence, config ?? {});
+    return clock ? parseClockParts(clock) : undefined;
   };
   const visits = [...clocks.map(clock => parseClockParts(clock)), ...events.map(resolved)];
   const coincides = (at: ReturnType<typeof resolved>) => Boolean(at) && visits.some(visit => equalStructuredValues(visit, at));
@@ -360,7 +354,7 @@ function separateCompletions(members: CanonicalAdministration[], origins: Applie
 }
 
 /** Apply the chosen options of every uncertain hold, or nothing when a named dose is missing. */
-function applyHolds(course: CanonicalCourse, timeZone: string, eventClock: EventClock | undefined, choices: Choices,
+function applyHolds(course: CanonicalCourse, timeZone: string, config: EventConfig | undefined, choices: Choices,
   choose: (hold: UncertainHold) => readonly HoldTarget[]): AppliedHolds | undefined {
   const origins: AppliedHolds["origins"] = new Map(), guards: HoldGuards = new Map();
   let changed = false;
@@ -379,7 +373,7 @@ function applyHolds(course: CanonicalCourse, timeZone: string, eventClock: Event
         const result: CanonicalAdministration[] = [];
         for (const member of next!) {
           const source = origins.get(member)?.administration ?? member;
-          const parts = arrayIncludes(chosen, source) && (named(target) || source === hold.owner) ? holdMember(member, target, hold.condition, guards, timeZone, eventClock) : [member];
+          const parts = arrayIncludes(chosen, source) && (named(target) || source === hold.owner) ? holdMember(member, target, hold.condition, guards, timeZone, config) : [member];
           if (!parts) { next = undefined; break; }
           for (const part of parts) {
             if (part !== member) origins.set(part, { administration: source,
@@ -419,12 +413,12 @@ export function holdEvaluator(
 }
 
 /** Withhold every dose that might be the held one. */
-export function withholdUncertainDoses(course: CanonicalCourse, timeZone = "UTC", eventClock?: EventClock, choices?: Choices): AppliedHolds | undefined {
-  return applyHolds(course, timeZone, eventClock, choices, hold => hold.options);
+export function withholdUncertainDoses(course: CanonicalCourse, timeZone = "UTC", config?: EventConfig, choices?: Choices): AppliedHolds | undefined {
+  return applyHolds(course, timeZone, config, choices, hold => hold.options);
 }
 
 /** Each way the order can be followed, one option at a time. */
-export function uncertainHoldOutcomes(course: CanonicalCourse, timeZone = "UTC", eventClock?: EventClock, choices?: Choices): AppliedHolds[] | undefined {
+export function uncertainHoldOutcomes(course: CanonicalCourse, timeZone = "UTC", config?: EventConfig, choices?: Choices): AppliedHolds[] | undefined {
   const holds: UncertainHold[] = [];
   for (const stage of course.stages) holds.push(...stageHolds(stage, choices));
   // Another action can replace the hold, so every dose may still be needed.
@@ -432,7 +426,7 @@ export function uncertainHoldOutcomes(course: CanonicalCourse, timeZone = "UTC",
   if (holds.length !== 1 || holds[0].optional) return undefined;
   const outcomes: AppliedHolds[] = [];
   for (let option = 0; option < holds[0].options.length; option++) {
-    const applied = applyHolds(course, timeZone, eventClock, choices, hold => [hold.options[option]]);
+    const applied = applyHolds(course, timeZone, config, choices, hold => [hold.options[option]]);
     if (!applied) return undefined;
     outcomes.push(applied);
   }

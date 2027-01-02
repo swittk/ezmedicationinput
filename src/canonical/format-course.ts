@@ -284,7 +284,7 @@ function stageBoundsRestateSequence(course: CanonicalCourse): boolean {
       // A dated visit does not open with its stage, so its length cannot restate the stage.
       if (repeat?.calendarWindow || member.schedule?.explicitEvents?.length) return false;
       // A dose count can end before the stage does.
-      if (repeat?.count !== undefined || repeat?.countMax !== undefined) return false;
+      if (repeat?.count !== undefined || repeat?.countMax !== undefined || repeat?.sharedCount) return false;
       const own = repeat?.courseLengthRange ? undefined : exactCourseDays(repeat?.courseLength);
       if (position === 0) length = own;
       else if (own !== length) return false;
@@ -1684,7 +1684,7 @@ export function independentTimingDisplay(
 }
 
 interface DelayedMember { delayMinutes?: number; predicate?: unknown; asNeeded?: unknown; calendarPredicate?: unknown;
-  excludedWeekdays?: unknown; excludedDates?: unknown; phaseOrigin?: unknown; phaseStart?: unknown; phaseEnd?: unknown; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
+  excludedWeekdays?: unknown; excludedDates?: unknown; phaseOrigin?: unknown; phaseStart?: unknown; phaseEnd?: unknown; phasePredecessors?: unknown; schedule?: { recurrence?: unknown; code?: unknown; explicitEvents?: unknown } }
 
 const SKIPPED_BY = ["predicate", "asNeeded", "calendarPredicate", "excludedWeekdays", "excludedDates"] as const;
 
@@ -1706,7 +1706,7 @@ export function memberDelayOptions<T extends FormatOptions | undefined>(
         equalStructuredValues(other.schedule?.code, member.schedule?.code) &&
         equalStructuredValues(other.schedule?.explicitEvents, member.schedule?.explicitEvents) &&
         equalStructuredValues(other.phaseOrigin, member.phaseOrigin) && equalStructuredValues(other.phaseStart, member.phaseStart) &&
-        equalStructuredValues(other.phaseEnd, member.phaseEnd))
+        equalStructuredValues(other.phaseEnd, member.phaseEnd) && equalStructuredValues(other.phasePredecessors, member.phasePredecessors))
       previous = Math.max(previous ?? 0, elapsed);
   }
   return previous === undefined ? options : { ...options, delayAfterDose: delay - previous } as T;
