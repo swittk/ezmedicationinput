@@ -6861,7 +6861,7 @@ function guardDecidedChoices(
     // A later phase starts when the given side ends, so sides with different ends need a chosen branch too.
     const ends = (member: CanonicalAdministration) => {
       const repeat = member.schedule?.recurrence;
-      return [repeat?.courseLength, repeat?.courseLengthRange, repeat?.calendarWindow?.end];
+      return [repeat?.courseLength, repeat?.courseLengthRange, repeat?.calendarWindow?.end, member.phaseEnd, member.phaseOrigin];
     };
     if (followed?.has(first) && !equalStructuredValues(ends(first), ends(second))) continue;
     const a = first.predicate, b = second.predicate;

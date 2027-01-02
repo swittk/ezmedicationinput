@@ -2763,6 +2763,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       if (!source || !/[A-Za-z]/u.test(source) || inferMedicationLocale(source, "en") === "th") return false;
       // "Hold insulin 1 hour before dialysis" keeps its event when the frame does not hold it.
       if (stopsOrWithholds(frame.predicate.lemma) && !argumentsReachSourceEnd(frame)) return true;
+      // "Hold insulin 30 minutes" reads like a physical hold in Thai, so a medicine keeps its authored words.
+      if (frame.predicate.lemma === "hold" && !argument.conceptId && frame.args.some(({ quantity, relation }) =>
+          quantity && !relation && /^(?:s|min)$/u.test(getQuantityDurationUnit(quantity) ?? ""))) return true;
       // The Thai verb attaches a patch. Nobody attaches gloves.
       if (frame.predicate.lemma === "wear" && /\bgloves?$/iu.test(source)) return true;
       // Thai directions name a medicine in its own script: "หยุดใช้ aspirin".

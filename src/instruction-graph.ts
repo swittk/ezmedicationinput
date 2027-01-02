@@ -2568,6 +2568,9 @@ function argumentReadsInLocale(argument: AdviceArgument, locale: string, relatio
 /** Ask the selected provider whether this nominal complement is completely
  * represented. Source eligibility and grammatical force stay with the caller. */
 function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
+  // A check has no length, so "2 hours" without its "after meals" keeps the authored sentence.
+  if (frame.predicate.semanticClass === "follow-up" && frame.sourceText &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Duration && !arg.relation)) return true;
   const preferred = getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument);
   // A complete Time label may live outside an authored action's own span.
   return !!preferred && (!frame.args.some(arg => arg.clockAlternatives?.length || missingClockOptions(arg)) ||
@@ -2587,6 +2590,9 @@ function authoredAliasLabel(
   for (const alias of definition.aliases ?? [])
     if (alias.length > head.length && source.indexOf(alias) === 0 &&
         (source.length === alias.length || source[alias.length] === " " || /[\u0E00-\u0E7F]$/u.test(alias))) head = alias;
+  // "Let it dissolve" already has its object, so "let dissolve the tablet" keeps the plain verb.
+  if (/\bit\b/u.test(labels[head]?.en ?? "") && frame.args.some(arg => arg.role === AdviceArgumentRole.Object ||
+      arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Amount)) return undefined;
   return head && labels[head] ? localizedValue(labels[head], locale) : undefined;
 }
 
@@ -4653,6 +4659,15 @@ function localizeConditionRelationText(
     }
     return retained;
   }
+  // "Pain and fever are absent": a closing predicate that stays untranslated may govern every finding before it.
+  const closing = relation.condition && "operator" in relation.condition && relation.condition.operator !== "not" &&
+    selectedInlineBody === undefined && text && sourceLanguage !== targetLanguage
+    ? relation.condition.operands[relation.condition.operands.length - 1] : undefined;
+  if (closing && !("operator" in closing) && /\s(?:is|are)\s/iu.test(closing.text) &&
+      realizeCodedCondition(closing, targetLocale) === closing.text) {
+    const sourceText = localizeConditionRelationText(relation, sourceLocale, sourceLocale);
+    if (sourceText) return sourceText;
+  }
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale, undefined,
     sourceLanguage === targetLanguage);
   if (predicate) {
@@ -5846,7 +5861,8 @@ function statedByAction(instruction: CanonicalAdditionalInstructionExpr, action:
   if (translated && wording(translated) !== wording(realizeInstructionAction({ ...frame, sourceText: "" }, locale))) return false;
   const [named] = frame.args;
   return Boolean(named.conceptId) && action.args.some(argument => argument.conceptId === named.conceptId &&
-    argument.relation === frame.relation && argument.text === named.text);
+    argument.relation === frame.relation && argument.text === named.text &&
+    (!named.quantity || equalStructuredValues(argument.quantity, named.quantity)));
 }
 
 export function realizeClauseInstructions(

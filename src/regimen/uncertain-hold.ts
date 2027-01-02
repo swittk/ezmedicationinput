@@ -199,13 +199,11 @@ function holdMember(
   const { clocks, events } = selectPositions(recurrence, target, member.delayMinutes);
   // Breakfast at 08:00 and the 08:00 clock are one visit, so they stay together.
   const resolved = (anchor: string) => { const clock = eventClock?.[anchor as EventTiming]; return clock && parseClockParts(clock); };
-  for (const anchor of (recurrence.anchors ?? []) as EventTiming[]) {
-    const at = resolved(anchor);
-    if (!at) continue;
-    const same = (recurrence.clocks ?? []).filter(clock => equalStructuredValues(parseClockParts(clock), at));
-    if (!arrayIncludes(events, anchor) && same.some(clock => arrayIncludes(clocks, clock))) events.push(anchor);
-    else if (arrayIncludes(events, anchor)) for (const clock of same) if (!arrayIncludes(clocks, clock)) clocks.push(clock);
-  }
+  const visits = [...clocks.map(clock => parseClockParts(clock)), ...events.map(resolved)];
+  const coincides = (at: ReturnType<typeof resolved>) => Boolean(at) && visits.some(visit => equalStructuredValues(visit, at));
+  for (const clock of recurrence.clocks ?? []) if (!arrayIncludes(clocks, clock) && coincides(parseClockParts(clock))) clocks.push(clock);
+  for (const anchor of (recurrence.anchors ?? []) as EventTiming[])
+    if (!arrayIncludes(events, anchor) && coincides(resolved(anchor))) events.push(anchor);
   const all = [...(recurrence.clocks ?? []), ...(recurrence.anchors ?? [])], chosen = clocks.length + events.length;
   if (!chosen) return [member];
   if (chosen === all.length) return [held];
@@ -221,14 +219,14 @@ function holdMember(
       return clock ? states(clock) : range && clockHourInRange(at.hour, range);
     });
   };
-  const visits = (keep: boolean) => member.schedule?.explicitEvents?.filter(event => event.length <= 10 || named(event) === keep);
+  const timestamps = (keep: boolean) => member.schedule?.explicitEvents?.filter(event => event.length <= 10 || named(event) === keep);
   const part = (source: CanonicalAdministration, keep: boolean): CanonicalAdministration => {
     const times = recurrence.clocks?.filter(clock => arrayIncludes(clocks, clock) === keep);
     const anchors = recurrence.anchors?.filter(anchor => arrayIncludes(events, anchor as EventTiming) === keep);
     const schedule = { ...member.schedule!, recurrence: { ...recurrence,
       clocks: times?.length ? times : undefined, anchors: anchors?.length ? anchors : undefined,
       ...(recurrence.frequency !== undefined ? { frequency: (times?.length ?? 0) + (anchors?.length ?? 0) } : {}) },
-      ...(member.schedule?.explicitEvents ? { explicitEvents: visits(keep) } : {}) };
+      ...(member.schedule?.explicitEvents ? { explicitEvents: timestamps(keep) } : {}) };
     // "BID" names the original pair, not either part.
     if (recurrence.frequency !== undefined) delete schedule.code;
     return { ...source, schedule };

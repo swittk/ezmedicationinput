@@ -706,7 +706,9 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     // Nor does "wait 5 minutes, wipe away excess" once another step follows the wait.
     constraint('left.no-unresolved-wait', f => terminalAdministrationDelay(f.left.clause) !== undefined ||
       !localTerminalPostAdministrationAction(f.left.clause) ||
-      !f.left.clause.instructionGraph?.actions.some(action => action.predicate.semanticClass === "wait" &&
+      !f.left.clause.instructionGraph?.actions.some(action => (action.predicate.semanticClass === "wait" ||
+        // "Close eyes for 5 minutes" takes time too.
+        action.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.quantity)) &&
         action.span.start >= (f.left.clause.instructionGraph?.primaryAdministrationSpan?.end ?? 0))),
     constraint('right.untimed-target-dose', f => f.right.hasDose && f.right.hasTargets &&
       !f.right.hasSchedule && !f.right.prn && !f.rightAfterFirstAdministration),
