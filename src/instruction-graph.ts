@@ -1,4 +1,4 @@
-import { clinicalDurationAt, DOSE_NUMBER_WORDS, EVENT_DISTRIBUTIVE_DETERMINERS, SUPPLEMENTAL_DOSE_DETERMINERS } from "./hpsg/lexical-classes";
+import { clinicalDurationAt, DOSE_NUMBER_WORDS, EVENT_DISTRIBUTIVE_DETERMINERS } from "./hpsg/lexical-classes";
 import type { FhirCoding } from "./types";
 import { closingEventTime, occurringFinding, translateFindingPredicate, translatedNeed, type SelectedFindingWording } from "./condition-predicate";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
@@ -3385,6 +3385,13 @@ export function realizeInstructionAction(
     realizeAction(frame, actionLocale, sourceLocale, false, undefined, undefined, useAdviceWording), conditions, actionLocale);
 }
 
+/** A counted noun can state both the dose unit and that it is an additional dose. */
+function additionalDoseUnit(arg: AdviceArgument): string | undefined {
+  if (arg.role !== AdviceArgumentRole.Object || arg.quantity || arg.conceptId || !arg.text) return undefined;
+  const noun = getInstructionActionLocaleAdapter(inferMedicationLocale(arg.text)).countedObjectNominal?.(arg.text);
+  return noun?.determiner === "additional" ? normalizeUnit(noun.head) : undefined;
+}
+
 /** A rich source action can carry its own Manner/Time but no Amount because a
  * preceding preparatory verb supplied the original quantity. When the
  * clinician edits the canonical dose, never let that amountless rich action
@@ -3403,13 +3410,10 @@ export function realizeRichPrimaryWithCanonicalDose(
   const sourceFrame = frame;
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
   frame = frameWithCanonicalPrimaryContext(frame, clause);
-  // "Another tablet" is the dose itself. Its own words also say that it is additional;
-  // an edited dose replaces them.
-  const supplemental = clause.dose?.value !== undefined && frame.args.find(arg => {
-    const words = arg.role === AdviceArgumentRole.Object && !arg.quantity ? arg.text.trim().toLowerCase().split(/\s+/u) : [];
-    return words.length === 2 && SUPPLEMENTAL_DOSE_DETERMINERS.has(words[0]) && normalizeUnit(words[1]) === clause.dose!.unit;
-  });
-  if (supplemental && clause.dose!.value === 1 && !clause.dose!.comparator && pairedDose === undefined)
+  // The additional dose owns its noun only while the current quantity still agrees.
+  const supplemental = clause.dose && frame.args.find(arg => additionalDoseUnit(arg));
+  if (supplemental && clause.dose?.value === 1 && !clause.dose.comparator && !clause.dose.range &&
+      additionalDoseUnit(supplemental) === clause.dose.unit && pairedDose === undefined)
     return realizeAction({ ...frame, sourceText: "" }, locale, clause.instructionGraph?.sourceLocale, false,
       coverage, clause, true, trailingPreparations, stopPhrases);
   if (supplemental) frame = { ...frame, sourceText: "", args: frame.args.filter(arg => arg !== supplemental) };

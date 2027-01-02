@@ -186,16 +186,11 @@ function stopsOrWithholds(lemma: string): boolean {
 
 /** "Hold warfarin 3 days before surgery" with no surgery argument still needs its authored words. */
 export function argumentsReachSourceEnd(frame: AdviceFrame): boolean {
-  const source = frame.sourceText?.toLowerCase();
-  if (!source) return true;
-  const ends: number[] = [];
-  for (const argument of frame.args) {
-    // The frame copies its argument text from the source, so an argument saved without a span is still there.
-    const at = argument.span ? 0 : source.lastIndexOf(argument.text.toLowerCase());
-    if (at < 0 && argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return true;
-    ends.push(argument.span?.end ?? (at < 0 ? -1 : frame.span.start + at + argument.text.length));
-  }
-  return Math.max(...ends) < 0 || frame.span.end - Math.max(...ends) <= 1;
+  if (!frame.sourceText || !frame.args.length) return true;
+  // Imported arguments may lack spans. Only the actual suffix can cover the end.
+  return frame.args.some(arg => arg.span
+    ? frame.span.end - arg.span.end <= 1
+    : !!arg.text && frame.sourceText.endsWith(arg.text));
 }
 
 /** A saved warning can contain a bare event even though the source qualifies it.
@@ -2459,7 +2454,9 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   },
   collectiveDose: /\btotal\b|\bcombined\b/iu,
   removeAmountLinker: text => text.replace(/^\s*of\s+/i, ""),
-  hasContrastiveNominal: text => /\b(?:new|replacement|another|fresh)\b/i.test(text),
+  hasContrastiveNominal(text) {
+    return /\b(?:new|replacement|fresh)\b/i.test(text) || this.countedObjectNominal?.(text)?.determiner === "additional";
+  },
   composeAttributiveSite: (_head, _qualifiers, source) => source,
   bodySiteObject: renderBodySiteObject,
   matchedSiteObject(text, object) {
@@ -2852,7 +2849,7 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
   realizeObjectDeterminer(head, determiner) {
     if (determiner === "restrictive") return `เฉพาะ${head}`;
     // A numbered or extra dose is a time the medicine is given, not its strength.
-    if (determiner === "additional") return `${head === "ขนาดยา" ? "ยา" : head}เพิ่มอีก`;
+    if (determiner === "additional") return `เพิ่มอีก ${head}`;
     const ordinal = THAI_OBJECT_ORDINALS[determiner as InstructionObjectOrdinal];
     if (ordinal) return `${head === "ขนาดยา" ? "ยาครั้ง" : head}${ordinal}`;
     return determiner === "distal" ? `${head}นั้น` : determiner === "addressee" ? `${head}ของคุณ` : head;

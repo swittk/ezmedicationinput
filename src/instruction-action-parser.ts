@@ -1,4 +1,3 @@
-import { doseDivisionAt } from "./hpsg/rules/clinical-quantity-rules";
 import { registeredNominalLabel } from "./locale-realization";
 import { treatmentRelativePeriodStartAt } from "./hpsg/rules/timing-rules";
 import type { CanonicalSourceSpan } from "./types";
@@ -21,8 +20,8 @@ import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning
 import { normalizeUnit } from "./unit-lexicon";
 import { measuredClockShiftSeconds } from "./timing-summary";
 import { productRouteHint } from "./hpsg/rules/product-route";
-import { explicitDoseLexicalEnd, actionRouteEnd } from "./hpsg/rules/core-rules";
-import { type QuantityLexicalContext, quantityTokenAvailable, hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
+import { explicitDoseLexicalEnd, actionRouteEnd, impliedSingleDoseAt } from "./hpsg/rules/core-rules";
+import { type QuantityLexicalContext, doseDivisionAt, quantityTokenAvailable, hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import {
   additionalOccurrenceAt, markedOccurrenceAt, cadenceNominalEnd, courseStartNominalAt,
   courseEndNominalAt, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt,
@@ -89,7 +88,7 @@ import {
   DOSE_TARGET_NOMINAL_MODIFIERS,
   DOSE_TARGET_EVENT_MEMBERS,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
-  POST_QUANTITY_MODIFIERS,
+  DOSE_DIVISION_HEADS, INSTRUCTION_QUANTITY_UNIT_LABELS, POST_QUANTITY_MODIFIERS,
   compactDurationParts,
   EVENT_ARTICLE_TOKENS, EVENT_DISTRIBUTIVE_DETERMINERS,
   EVENT_PREPOSITIONS,
@@ -2374,6 +2373,21 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         if (target?.role === AdviceArgumentRole.Object)
           object = { ...target, span: rangeFor(parts, bounds.start, split, offset) };
       }
+    }
+  }
+  if (object && !object.conceptId && !c.amount && !object.i18n && objectEnd > argumentStart + 1 &&
+      definitionCanRepresentPrimaryAdministration(c.definition)) {
+    const single = impliedSingleDoseAt(parts, argumentStart, options, objectEnd);
+    const labels = single?.end === objectEnd && INSTRUCTION_QUANTITY_UNIT_LABELS.get(single.unit)?.locales;
+    if (labels) {
+      const source = medicationSourceLocale(object.text, options?.locale);
+      const i18n: Record<string, string> = { [source]: object.text };
+      for (const target of Object.keys(labels)) {
+        if (target === source) continue;
+        const wording = getInstructionActionLocaleAdapter(target).realizeObjectDeterminer?.("1 " + labels[target].one, "additional");
+        if (wording) i18n[target] = wording;
+      }
+      object = { ...object, i18n, span: rangeFor(parts, argumentStart, objectEnd, offset) };
     }
   }
   const args = parsedArgs(amountOnly ? undefined : object, finalManner);
@@ -4878,10 +4892,6 @@ function actionCandidateBelongsToCurrentFrame(
   const previousKind = parts[index - 1]?.kind;
   const next = key(parts[index + 1]);
 
-  // "Take 2 tablets split into 2 doses daily" divides the administered dose.
-  if (current && definitionCanRepresentPrimaryAdministration(current) && !/^[;.!?]$/u.test(previous) &&
-      doseDivisionAt({ tokens: parts, options }, index)) return true;
-
   // A relation keeps its complete typed nominal complement even when a word
   // inside it can also head a command (e.g. "each use" or measured material).
   const directiveLicense = actionDirectiveLicenseAt(parts, index);
@@ -6374,9 +6384,11 @@ export function parseInstructionActionProgram(
         negative = prefixed.polarity === AdvicePolarity.Negate;
         break;
       }
-      // "2 tablets daily split into 2 doses" divides the stated dose; it is not a second step.
-      const match = index > cursor && !/^[;.!?]$/u.test(key(parts[index - 1])) && doseDivisionAt({ tokens: parts, options }, index)
-        ? undefined : actionMatchAt(parts, index, options, true);
+      // A division can end an earlier action, but its count belongs to the
+      // quantity grammar. It cannot start a second manipulation instruction.
+      const match = actionMatchAt(parts, index, options, true);
+      if (match && match.length === 1 && DOSE_DIVISION_HEADS.has(key(parts[index])) &&
+          doseDivisionAt({ tokens: parts, options }, index)) continue;
       if (match && !actionCandidateIsDoseUnit(parts, index, options) &&
           !actionCandidateIsAnchoredSiteModifier(parts, index, options)) {
         start = index;

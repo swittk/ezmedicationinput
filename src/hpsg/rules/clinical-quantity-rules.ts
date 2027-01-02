@@ -1,4 +1,4 @@
-import { clinicalMassTerm as massTerm, type QuantityLexicalContext } from "../quantity-lexicon";
+import { clinicalMassTerm as massTerm, doseDivisionAt } from "../quantity-lexicon";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveActionRelationSurface } from "../../relation-terminology";
 import { routeLexicalRule } from "./core-rules";
@@ -11,7 +11,7 @@ import {
   quantityTokenAvailable as available, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
   directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount, clinicalDurationNumber, clinicalDurationAt, infusionDurationAt, selectedMethodDurationAt, precedingMedicationInstructionAction
 } from "../rule-context";
-import { EVERY_INTERVAL_TOKENS, FREQUENCY_NUMBER_WORDS, mapFrequencyAdverb, mapIntervalUnit } from "../timing-lexicon";
+import { EVERY_INTERVAL_TOKENS, mapFrequencyAdverb, mapIntervalUnit } from "../timing-lexicon";
 import {
   doseComparatorNumberAt,
   doseRangeNumberAt,
@@ -19,8 +19,7 @@ import {
   additiveDoseNumberAt,
   attachedNumberUnitAt,
   DOSE_ADDITIVE_QUANTITY_CONNECTORS,
-  DOSE_DIVISION_HEADS, DOSE_DIVISION_CONNECTORS, DOSE_DIVISION_MODIFIERS,
-  DOSE_DIVISION_PARTICIPLES, DOSE_DIVISION_NOUNS, FREQUENCY_ALTERNATIVE_CONNECTORS,
+  DOSE_DIVISION_HEADS, DOSE_DIVISION_CONNECTORS,
   DOSE_FRACTION_DENOMINATOR_WORDS,
   DOSE_UNIT_CONNECTORS,
   DAYPART_INTERVAL_TOKENS,
@@ -760,41 +759,6 @@ export function hasDoseDivision(context: HpsgClauseContext, start: number): bool
     if (cached ? cached.some(sign => sign.synsem.head.dose?.divisionCount) : dividedDoseCountSign(context, i)) return true;
   }
   return false;
-}
-
-/** "Into 2 equal doses": the connector, cardinality and dose noun of one division complement. */
-export function doseDivisionAt(context: QuantityLexicalContext, start: number) {
-  if (!context.tokens[start]) return undefined;
-  const first = normalizeTokenLower(context.tokens[start]);
-  let cursor = start;
-  if (DOSE_DIVISION_HEADS.has(first)) {
-    cursor += 1;
-    const connector = context.tokens[cursor];
-    if (!connector || !DOSE_DIVISION_CONNECTORS.has(normalizeTokenLower(connector))) return undefined;
-  } else if (!DOSE_DIVISION_CONNECTORS.has(first)) return undefined;
-  cursor += 1;
-  const ranged = doseRangeNumberAt(context.tokens, cursor, context.limit ?? context.tokens.length, false,
-    token => FREQUENCY_NUMBER_WORDS[normalizeTokenLower(token)]);
-  const countToken = context.tokens[cursor];
-  if (!countToken || !available(context, cursor)) return undefined;
-  const count = ranged?.range.low ?? (countToken.kind === LexKind.Number
-    ? countToken.value : FREQUENCY_NUMBER_WORDS[normalizeTokenLower(countToken)]);
-  if (count === undefined || !Number.isInteger(count) || count <= 0 ||
-      ranged && (!Number.isInteger(ranged.range.high) || ranged.range.high <= 0)) return undefined;
-  cursor = (ranged?.numericIndex ?? cursor) + 1;
-  const connector = context.tokens[cursor];
-  const alternative = !ranged && connector && FREQUENCY_ALTERNATIVE_CONNECTORS.has(normalizeTokenLower(connector));
-  if (alternative) {
-    const upper = context.tokens[cursor + 1];
-    const upperCount = upper?.kind === LexKind.Number ? upper.value : upper && FREQUENCY_NUMBER_WORDS[normalizeTokenLower(upper)];
-    if (!available(context, cursor + 1) || upperCount === undefined || !Number.isInteger(upperCount) || upperCount <= 0) return undefined;
-    cursor += 2;
-  }
-  if (context.tokens[cursor] && DOSE_DIVISION_MODIFIERS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
-  if (context.tokens[cursor] && DOSE_DIVISION_PARTICIPLES.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
-  const doses = context.tokens[cursor];
-  if (!doses || !available(context, cursor) || !DOSE_DIVISION_NOUNS.has(normalizeTokenLower(doses))) return undefined;
-  return { cursor, doses, count, ranged, alternative };
 }
 
 /** A division complement supplies cardinality, never an administered dose. */

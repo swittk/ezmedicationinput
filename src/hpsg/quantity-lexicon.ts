@@ -10,6 +10,8 @@ import {
   quantityTokenAvailable, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
   DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, type COMPOUND_DOSE_UNITS,
+  DOSE_DIVISION_HEADS, DOSE_DIVISION_CONNECTORS, DOSE_DIVISION_MODIFIERS,
+  DOSE_DIVISION_PARTICIPLES, DOSE_DIVISION_NOUNS, FREQUENCY_ALTERNATIVE_CONNECTORS, FREQUENCY_NUMBER_WORDS_DATA,
   ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS
 } from "./lexical-classes";
 
@@ -24,6 +26,41 @@ export interface QuantityLexicalContext {
 }
 
 export { quantityTokenAvailable } from "./lexical-classes";
+
+/** "Into 2 equal doses": the connector, cardinality and dose noun of one division complement. */
+export function doseDivisionAt(context: QuantityLexicalContext, start: number) {
+  if (!context.tokens[start]) return undefined;
+  const first = normalizeTokenLower(context.tokens[start]);
+  let cursor = start;
+  if (DOSE_DIVISION_HEADS.has(first)) {
+    cursor += 1;
+    const connector = context.tokens[cursor];
+    if (!connector || !DOSE_DIVISION_CONNECTORS.has(normalizeTokenLower(connector))) return undefined;
+  } else if (!DOSE_DIVISION_CONNECTORS.has(first)) return undefined;
+  cursor += 1;
+  const ranged = doseRangeNumberAt(context.tokens, cursor, context.limit ?? context.tokens.length, false,
+    token => FREQUENCY_NUMBER_WORDS_DATA[normalizeTokenLower(token)]);
+  const countToken = context.tokens[cursor];
+  if (!countToken || !quantityTokenAvailable(context, cursor)) return undefined;
+  const count = ranged?.range.low ?? (countToken.kind === LexKind.Number
+    ? countToken.value : FREQUENCY_NUMBER_WORDS_DATA[normalizeTokenLower(countToken)]);
+  if (count === undefined || !Number.isInteger(count) || count <= 0 ||
+      ranged && (!Number.isInteger(ranged.range.high) || ranged.range.high <= 0)) return undefined;
+  cursor = (ranged?.numericIndex ?? cursor) + 1;
+  const connector = context.tokens[cursor];
+  const alternative = !ranged && connector && FREQUENCY_ALTERNATIVE_CONNECTORS.has(normalizeTokenLower(connector));
+  if (alternative) {
+    const upper = context.tokens[cursor + 1];
+    const upperCount = upper?.kind === LexKind.Number ? upper.value : upper && FREQUENCY_NUMBER_WORDS_DATA[normalizeTokenLower(upper)];
+    if (!quantityTokenAvailable(context, cursor + 1) || upperCount === undefined || !Number.isInteger(upperCount) || upperCount <= 0) return undefined;
+    cursor += 2;
+  }
+  if (context.tokens[cursor] && DOSE_DIVISION_MODIFIERS.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
+  if (context.tokens[cursor] && DOSE_DIVISION_PARTICIPLES.has(normalizeTokenLower(context.tokens[cursor]))) cursor++;
+  const doses = context.tokens[cursor];
+  if (!doses || !quantityTokenAvailable(context, cursor) || !DOSE_DIVISION_NOUNS.has(normalizeTokenLower(doses))) return undefined;
+  return { cursor, doses, count, ranged, alternative };
+}
 
 export function doseNumberValue(token: Token | undefined): number | undefined {
   if (!token) return undefined;

@@ -28,7 +28,7 @@ import {
   weekdayComplementNominalEnd
 } from "../timing-lexicon";
 import {
-  ACTION_COORDINATION_CONNECTORS,
+  ACTION_COORDINATION_CONNECTORS, ACTION_SEQUENCE_MARKERS,
   ACTION_DIRECTIVE_PREFIXES,
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
   BODY_SITE_PARTITIVE_CONNECTORS,
@@ -79,7 +79,7 @@ import {
   ROUTE_GOVERNORS,
   SCHEDULE_UNIT_SEPARATOR_TOKENS, SITE_ANCHORS,
   SITE_FILLERS,
-  EVENT_OFFSET_ARTICLES, MAXIMUM_COUNT_LEAD_TOKENS
+  EVENT_OFFSET_ARTICLES, MAXIMUM_COUNT_LEAD_SEQUENCES
 } from "../lexical-classes";
 import { countedSiteUnitBefore, ellipticalSideAt } from "./site-rules";
 import {
@@ -97,7 +97,6 @@ import {
   isPunctuation,
   joinTokenText,
   lexicalRule,
-  maximumCountLeadAt,
   maximumDosePerPeriodAt,
   medicationAmountAt, directDoseUnitAfter, attributiveStrengthAfter, doseUnitIndexAfter,
   compoundDoseUnitAt,
@@ -971,7 +970,7 @@ function quantityHasSupplementalPrefix(tokens: readonly Token[], start: number):
 }
 
 /** A supplemental article immediately followed by a discrete unit denotes one. */
-function impliedSingleDoseAt(
+export function impliedSingleDoseAt(
   tokens: readonly Token[], start: number, options: ParseOptions | undefined, limit: number
 ): { unit: string; end: number } | undefined {
   const first = tokens[start];
@@ -1171,7 +1170,7 @@ export function explicitDoseLexicalEnd(
     for (let index = start - 1; index >= Math.max(0, start - 6); index--) {
       const word = normalizeTokenLower(tokens[index]);
       if (resolveMedicationInstructionAction(word, options)) return undefined;
-      if (isPunctuation(word) || word === "then" || coordinationConnectorKind(word) !== "unknown" || tokens[index].kind === LexKind.Number ||
+      if (isPunctuation(word) || ACTION_SEQUENCE_MARKERS.has(word) || coordinationConnectorKind(word) !== "unknown" || tokens[index].kind === LexKind.Number ||
           explicitScalarDoseLexicalEnd(tokens, index, options, start) !== undefined) break;
     }
     return implied.end;
@@ -1347,6 +1346,12 @@ function comparativeDoseAt(
   });
 }
 
+/** The declared maximum governs either an explicit total or an implied dose. */
+function followsMaximum(context: HpsgClauseContext, start: number): boolean {
+  return MAXIMUM_COUNT_LEAD_SEQUENCES.some(words => start >= words.length &&
+    words.every((word, index) => normalizeTokenLower(context.tokens[start - words.length + index]) === word));
+}
+
 const dosePrefixes: Record<string, string[]> = lexicalClasses.totalDosePrefixes;
 const totalDosePrefixes = new Map(Object.keys(dosePrefixes).map(locale => {
   const [lead, complement] = dosePrefixes[locale];
@@ -1371,9 +1376,9 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const prefix = tokensAvailable(context, start, 2);
       const amount = context.tokens[start + 2];
       // "Maximum a total of 2 tablets" limits the dose; it does not state one.
-      const lead = context.tokens[EVENT_OFFSET_ARTICLES.has(context.tokens[start - 1]?.lower ?? "") ? start - 2 : start - 1];
+      const lead = EVENT_OFFSET_ARTICLES.has(context.tokens[start - 1]?.lower ?? "") ? start - 1 : start;
       // A divided regimen total is owned by the period-quantity construction.
-      if (prefix && !MAXIMUM_COUNT_LEAD_TOKENS.has(lead?.lower ?? "") && (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) &&
+      if (prefix && !followsMaximum(context, lead) && (amount?.kind === LexKind.Number || amount?.kind === LexKind.NumberRange) &&
           !context.clinicalCache.quantityTokenIndices?.has(amount.index) && !hasDoseDivision(context, start + 3))
         return doseLexicalRule().match(context, start + 2).filter(sign => sign.synsem.head.dose?.unit).map(sign => {
           const dose = sign.synsem.head.dose;
@@ -1451,8 +1456,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // in their own instruction; neither one directs an administration here.
     // "Up to an extra tablet" states a limit, not one exact tablet.
     const single = impliedSingleDoseAt(context.tokens, start, context.options, context.limit);
-    const implied = single && ![1, 2, 3].some(length => start >= length &&
-      maximumCountLeadAt(context, start - length)?.tokens.slice(-1)[0] === context.tokens[start - 1]) &&
+    const implied = single && !followsMaximum(context, start) &&
       !getProceduralFrames(context).some(frame =>
         (frame.modality !== undefined || frame.polarity === AdvicePolarity.Negate) &&
         frame.span.start <= token.sourceStart && (token.sourceEnd <= frame.span.end ||
