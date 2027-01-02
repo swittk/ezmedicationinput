@@ -34,10 +34,9 @@ export function describesPatientState(text: string): boolean {
   return state ? state.conditionI18n?.en === state.text : /ing(?: |$)/u.test(key) && CIRCUMSTANCES.has(key);
 }
 
-/** As a reason, "sleeping" asks for help to sleep. As a state it means asleep,
- * so it never borrows the wording of insomnia. */
-export function namesSleepingState(text: string): boolean {
-  return /^sleep(?:ing)?$/u.test(normalizeSymptomKey(text));
+/** Registered patient states take precedence over aliases for a PRN indication. */
+export function isConditionState(text: string): boolean {
+  return STATES.has(normalizeSymptomKey(text));
 }
 
 const POSTURE = /^\s+(?:on|upon|while|when|during)\s+([a-z]+(?:\s+down)?)(?=$|\s)/iu;
@@ -74,7 +73,6 @@ export interface SelectedFindingWording { text: string; label: string | undefine
 
 function findingForms(text: string, sourceLocale: string, targetLocale: string, selected: readonly SelectedFindingWording[]) {
   const key = normalizeSymptomKey(text);
-  if (namesSleepingState(text)) return undefined;
   for (const finding of selected) if (finding.label && normalizeSymptomKey(finding.text) === key) return { base: finding.label };
   let definition: Pick<SymptomDefinition, "i18n" | "conditionI18n" | "text" | "coding"> | undefined =
     STATES.get(key) ?? resolveSymptomDefinition(text);

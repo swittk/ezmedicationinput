@@ -44,6 +44,7 @@ export interface MedicationConditionLexicalFeatures {
   measurementCopula: RegExp;
   stateNoise: RegExp;
   approvalPredicate: RegExp;
+  /** Capture 1 identifies a determiner that can govern coordinated bare findings. */
   negationPrefix: RegExp;
   unlessLead: RegExp;
   disjunction: RegExp;

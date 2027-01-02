@@ -562,6 +562,7 @@
         "ละลาย",
         "let dissolve"
       ],
+      "implicitObjectAliases": ["let dissolve"],
       "aliasI18n": { "let dissolve": { "en": "Let it dissolve", "th": "ปล่อยให้ละลาย" } },
       "procedural": true,
       "acceptsAmount": true,

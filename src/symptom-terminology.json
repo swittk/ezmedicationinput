@@ -17,7 +17,7 @@
       { "names": ["skin is infected", "the skin is infected"], "text": "skin is infected", "i18n": { "th": "ผิวหนังติดเชื้อ" }, "conditionI18n": { "en": "skin is infected" } },
       { "names": ["not eating"], "text": "not eating", "i18n": { "th": "ไม่ได้รับประทานอาหาร" }, "conditionI18n": { "en": "not eating" } },
       { "names": ["unable to eat", "not able to eat", "you cannot eat"], "text": "unable to eat", "i18n": { "th": "รับประทานอาหารไม่ได้" }, "conditionI18n": { "en": "unable to eat" } },
-      { "names": ["asleep"], "text": "asleep", "i18n": { "th": "หลับอยู่" }, "conditionI18n": { "en": "asleep" } },
+      { "names": ["asleep", "sleep", "sleeping"], "text": "asleep", "i18n": { "th": "หลับอยู่" }, "conditionI18n": { "en": "asleep" } },
       { "names": ["affected", "you are affected"], "text": "affected", "i18n": { "th": "มีอาการ" }, "conditionI18n": { "en": "affected" } },
       { "names": ["instructed", "directed", "you are instructed", "instructed by your doctor"], "text": "instructed", "i18n": { "th": "แพทย์สั่ง" }, "conditionI18n": { "en": "instructed" } },
       { "names": ["instructed otherwise", "otherwise instructed", "directed otherwise", "otherwise directed", "told otherwise", "advised otherwise"], "text": "instructed otherwise", "i18n": { "th": "แพทย์สั่งเป็นอย่างอื่น" }, "conditionI18n": { "en": "instructed otherwise" } },

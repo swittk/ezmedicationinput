@@ -64,7 +64,7 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT, EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS
 } from "./maps";
-import { describesPatientState, namesSleepingState, translateFindingPredicate, composedReasonWording, composedStateWording, stateWordingIsRetained, translatedConditionTime } from "./condition-predicate";
+import { describesPatientState, isConditionState, translateFindingPredicate, composedReasonWording, composedStateWording, stateWordingIsRetained, translatedConditionTime } from "./condition-predicate";
 import { getPrnReasonTextFallbackI18n, selectedPrnReasonTranslation, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
 import { findSymptomDefinitionByCoding, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import {
@@ -160,7 +160,7 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       const retainedFinding = stateWordingIsRetained(wording);
       // A literal finding can supply grammar without inventing a coding.
       // A separate authored qualifier or a custom coding keeps its own wording.
-      const literal = !finding && !wording && !namesSleepingState(condition.name) && (!condition.text ||
+      const literal = !finding && !wording && !isConditionState(condition.name) && (!condition.text ||
         condition.text.trim().toLowerCase() === condition.name.trim().toLowerCase())
         ? readDefaultSymptomDefinition(condition.name) : undefined;
       const definition = literal || (!wording || retainedFinding) && finding && words.conditionFindingName &&

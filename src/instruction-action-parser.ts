@@ -4214,6 +4214,18 @@ function buildActionFrame(
     separableParticleIndex: actionMatch.separableParticleIndex
   });
   const args = parsed.args;
+  // Bind the already parsed measure to its adjacent event, including any comparator.
+  if (duration?.quantity && duration.span && !duration.relation && args.indexOf(duration) < 0 &&
+      (relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+      partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === relIndex) {
+    const index = args.findIndex(arg => arg.role === AdviceArgumentRole.Time && arg.relation === relation &&
+      !arg.quantity && arg.span?.start === offset + parts[relIndex + 1]?.sourceStart);
+    const time = args[index];
+    if (time?.span) {
+      const span = { start: duration.span.start, end: time.span.end };
+      args[index] = { ...time, quantity: duration.quantity, span, text: input.slice(span.start - offset, span.end - offset) };
+    }
+  }
   const modifier = prefixed?.preposedModifier;
   if (modifier) pushArgument(args, {
     ...modifier.argument, span: rangeFor(parts, modifier.index, modifier.index + 1, offset)
@@ -4425,6 +4437,16 @@ function buildActionFrame(
         arg.span?.start === offset + companionStart.sourceStart && arg.span?.end === offset + last.sourceEnd);
       if (tail.start !== temporalIndex || !(completeTimes || completeCompanion)) return undefined;
     }
+  }
+  // In a limit such as "until 48 hours after surgery" the measure
+  // displaces the event. It isn't a separate result of the action.
+  if (relation === AdviceRelation.Until && duration?.quantity && duration.span &&
+      (nextTemporal === AdviceRelation.Before || nextTemporal === AdviceRelation.After) &&
+      partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === temporalIndex &&
+      args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation === nextTemporal)) {
+    const result = args.findIndex(arg => arg.role === AdviceArgumentRole.Result &&
+      arg.span?.start === duration.span!.start && arg.span?.end === duration.span!.end);
+    if (result >= 0) args[result] = { ...duration, relation: nextTemporal };
   }
   // A measured medium used on a separate object belongs to that
   // cleansing procedure. A Site or a direct amount still licenses a dose.

@@ -190,27 +190,35 @@ export function argumentsReachSourceEnd(frame: AdviceFrame): boolean {
   return !frame.sourceText || Math.max(...ends) < 0 || frame.span.end - Math.max(...ends) <= 1;
 }
 
-/** "At bedtime on dialysis days" and "less than 2 hours after meals" say more than a frame holding only the bedtime or the meal. */
+/** A saved warning can contain a bare event even though the source qualifies it.
+ * Preserve that wording if no argument owns the event's written offset. */
 export function timeQualifiersRead(frame: AdviceFrame): boolean {
-  const source = frame.sourceText ?? "", spans: Array<[number, number]> = [];
-  for (const { span, text } of frame.args) {
-    // An argument without a span is found by its own words: "cover the area" ends at its site.
-    const start = span ? span.start - frame.span.start : text ? source.lastIndexOf(text) : -1;
-    if (start >= 0) spans.push([start, span ? span.end - frame.span.start : start + text.length]);
+  if (!frame.sourceText) return true;
+  if (frame.args.some(arg => arg.role === AdviceArgumentRole.Time) && !argumentsReachSourceEnd(frame)) return false;
+  const duration = frame.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+  for (const arg of frame.args) {
+    if ((arg.role !== AdviceArgumentRole.Time && arg.role !== AdviceArgumentRole.Activity) ||
+        !arg.span || arg.quantity || (arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After) ||
+        duration?.relation === arg.relation) continue;
+    // Only the gap after a separately represented duration can contain an
+    // unclaimed measure. Its own governor can differ from the event's.
+    const start = duration?.span && duration.span.end <= arg.span.start ? duration.span.end : frame.span.start;
+    const lead = frame.sourceText.slice(start - frame.span.start, arg.span.start - frame.span.start);
+    const context = suppliedTimeContext(lead, inferMedicationLocale(lead, "en"));
+    const end = context.limit - 1;
+    if (end < 1 || resolveActionRelationSurface(normalizeTokenLower(context.tokens[end])) !== arg.relation) continue;
+    // Inspect only the measure adjacent to the governor. Numbers in a
+    // medication name or dose earlier in the sentence are unrelated.
+    if (mapIntervalUnit(normalizeTokenLower(context.tokens[end - 1])) ||
+        clinicalDurationAt(context, end - 1)?.end === end) return false;
   }
-  spans.sort((a, b) => b[0] - a[0]);
-  if (source && spans.length && source.length - Math.max(...spans.map(([, end]) => end)) > 1) return false;
-  let unread = source;
-  for (const [start, end] of spans) unread = unread.slice(0, start) + " " + unread.slice(end);
-  return !unread.split(/\s+/u).some(word => /\d/u.test(word) || word && mapIntervalUnit(word.toLowerCase()));
+  return true;
 }
 
-/** A physical hold lasts seconds or minutes, or names a registered object such as the breath or a bottle. */
+/** Registered objects such as the breath or a bottle retain their physical hold verb. */
 function withholdsNamedMedicine(frame: AdviceFrame): boolean {
   let medicine = false;
   for (const argument of frame.args) {
-    const unit = argument.quantity && !argument.relation ? getQuantityDurationUnit(argument.quantity) : undefined;
-    if (unit === "s" || unit === "min") return false;
     if (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Activity ||
         argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Condition ||
         argument.role === AdviceArgumentRole.Result && argument.relation === AdviceRelation.Until) continue;
@@ -2663,6 +2671,12 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
   continuationText(text, understood) { return understood ? lowerInitial(text) : text; }
 };
 
+function isPatch(unit: string | undefined, args?: readonly AdviceArgument[]): boolean {
+  return unit === "patch" || !!args?.some(arg =>
+    (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
+      (arg.conceptId === "patch" || arg.conceptId === "transdermal-patch"));
+}
+
 // Thai selects the stock Apply verb from the already resolved dosage form.
 // Explicit labels remain with the caller that selected them.
 export function selectThaiApplyLabel(
@@ -2672,9 +2686,7 @@ export function selectThaiApplyLabel(
   args?: readonly AdviceArgument[]
 ): string | undefined {
   if (actionCode !== "apply" || label !== getMedicationInstructionAction("apply")?.i18n?.th) return undefined;
-  const patch = unit === "patch" || args?.some(arg =>
-    (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) &&
-      (arg.conceptId === "patch" || arg.conceptId === "transdermal-patch"));
+  const patch = isPatch(unit, args);
   const action = patch ? "apply_patch" : unit === "drop" ? "instill" : undefined;
   return action && getMedicationInstructionAction(action)?.i18n?.th;
 }
@@ -2778,11 +2790,6 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       if (!source || !/[A-Za-z]/u.test(source) || inferMedicationLocale(source, "en") === "th") return false;
       // "Hold insulin 1 hour before dialysis" keeps its event when the frame does not hold it.
       if (stopsOrWithholds(frame.predicate.lemma) && !argumentsReachSourceEnd(frame)) return true;
-      // "Hold insulin 30 minutes" reads like a physical hold in Thai, so a medicine keeps its authored words.
-      if (frame.predicate.lemma === "hold" && !argument.conceptId && frame.args.some(({ quantity, relation }) =>
-          quantity && !relation && /^(?:s|min)$/u.test(getQuantityDurationUnit(quantity) ?? ""))) return true;
-      // The Thai verb attaches a patch. Nobody attaches gloves.
-      if (frame.predicate.lemma === "wear" && /\bgloves?$/iu.test(source)) return true;
       // Thai directions name a medicine in its own script: "หยุดใช้ aspirin".
       if (/^[A-Za-z][\w-]*$/u.test(source) && frame.args.length > 1 && stopsOrWithholds(frame.predicate.lemma) &&
           argumentsReachSourceEnd(frame)) return false;
@@ -2873,6 +2880,9 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     if (action === "hold" && realized.label === "กลั้น" && !realized.frame.args.some(argument =>
       argument.role !== AdviceArgumentRole.Time && argument.role !== AdviceArgumentRole.Condition &&
       argument.role !== AdviceArgumentRole.Activity)) return { ...realized, label: "งดยา" };
+    if (action === "wear" && realized.theme && realized.label === getMedicationInstructionAction(action)?.i18n?.th &&
+        !isPatch(unit, input.frame.args))
+      return { ...realized, label: "สวม" };
     // Withholding a named medicine is งด. กลั้น belongs to the breath.
     if (action === "hold" && realized.label === "กลั้น" && withholdsNamedMedicine(realized.frame))
       return { ...realized, label: "งด" };

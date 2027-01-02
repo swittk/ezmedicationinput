@@ -949,7 +949,11 @@ function mergePhrase(
     input,
     phrase.canonical
   );
-  if (phrase.unitDenominator) token.unitDenominator = true;
+  if (phrase.unitDenominator) {
+    token.unitDenominator = true;
+    if (phrase.parts[0] === "ต่อ") token.countBinding = "count-before";
+    else if (phrase.parts[phrase.parts.length - 1] === "ละ") token.countBinding = "count-after";
+  }
   if (phrase.explicitFrequency) token.explicitFrequency = true;
   return token;
 }
@@ -1417,6 +1421,7 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       if (DEFAULT_BODY_SITE_SNOMED[phrase]?.pairedDoseScopeI18n?.th === distributive) {
         normalized[end - 1] = mergeSourceSpan([previous, token], 0, 1, input);
         normalized[end - 1].index = end - 1;
+        normalized[end - 1].countBinding = "per-target";
         continue;
       }
     }
@@ -1443,6 +1448,8 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       }
     }
     if (token.canonical && UNIT_DENOMINATOR_LEXEMES.has(token.lower)) token.unitDenominator = true;
+    if (token.lower.endsWith(distributive) && DEFAULT_BODY_SITE_SNOMED[token.lower]?.pairedDoseScopeI18n?.th === distributive)
+      token.countBinding = "per-target";
     if (/[\u0E00-\u0E7F]/u.test(token.original)) token.compactEventCoordination = true;
     if (dot?.original === "." && token.sourceEnd === dot.sourceStart) {
       const dotted = canonicalLocaleLexeme(token.lower + ".");

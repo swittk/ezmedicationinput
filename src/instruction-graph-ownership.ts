@@ -171,6 +171,12 @@ export function defaultActionArguments(frame: AdviceFrame) {
       else relationTargetArg ??= arg;
     }
   }
+  // A governed nominal after a measured object belongs to its preposition.
+  if (amountArg && !relationTargetArg && objectArg?.role === AdviceArgumentRole.Object &&
+      relationHasSemanticClass(objectArg.relation, "locative")) {
+    relationTargetArg = objectArg;
+    objectArg = undefined;
+  }
   return { objectArg, additionalObjects, relationTargetArg, amountArg, additionalAccompaniments, frameRelationOwner };
 }
 

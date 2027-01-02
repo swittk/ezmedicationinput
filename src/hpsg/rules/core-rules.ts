@@ -77,7 +77,7 @@ import {
   ROUTE_BLOCKED_BY_FOLLOWING_PARTITIVE_HEADS,
   abbreviatedRouteDoseUnit, ROUTE_SITE_PREPOSITIONS,
   ROUTE_GOVERNORS,
-  SITE_ANCHORS,
+  SCHEDULE_UNIT_SEPARATOR_TOKENS, SITE_ANCHORS,
   SITE_FILLERS
 } from "../lexical-classes";
 import { countedSiteUnitBefore, ellipticalSideAt } from "./site-rules";
@@ -1261,10 +1261,12 @@ export function perTargetCountDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
       !countToken || context.state.consumed.has(valueToken.index) || context.state.consumed.has(countToken.index) ||
       normalizeTokenLower(countToken) !== "times"
     ) return [];
-    // "Both nostrils only 2 times daily" counts administrations, not sprays per side.
-    // A per-side marker or a separate "วันละ ..." cadence leaves this count to the dose.
-    const cadence = context.tokens[start + 2]?.original, side = context.tokens[start - 1]?.original;
-    if ((!side?.endsWith("ข้างละ") || cadence?.startsWith("ต่อ") || cadence === "/") && !cadence?.startsWith("วันละ") &&
+    // A denominator completes a rate. A separate frequency or a distributive
+    // site leaves the count available as the dose for each target.
+    const site = context.tokens[start - 1], period = context.tokens[start + 2];
+    if (period && !period.explicitFrequency && period.countBinding !== "count-after" &&
+        (period.countBinding === "count-before" || SCHEDULE_UNIT_SEPARATOR_TOKENS.has(normalizeTokenLower(period)) ||
+          site?.siteMarker?.kind !== "distributive" && site?.countBinding !== "per-target") &&
         countFrequencyNominalAt(context, start)?.schedule?.period !== undefined) return [];
     const unit = countedSiteUnitBefore(context, start);
     if (!unit) return [];

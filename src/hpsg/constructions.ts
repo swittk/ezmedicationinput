@@ -1207,7 +1207,7 @@ function guardPredicateConstituent(
   let expression = shareGuardClosingAspect(guard.expression, context.lexicon);
   // "No A or B" excludes both bare findings. Independently qualified clauses keep their own polarity.
   if (expression.kind === "coordination" && expression.operator === "any" &&
-      expression.parts[0]?.kind === "negation" && /^(?:no\s+|ไม่มี)/iu.test(surface)) {
+      expression.parts[0]?.kind === "negation" && context.lexicon.negationPrefix.exec(surface)?.[1]) {
     const parts = [expression.parts[0].operand, ...expression.parts.slice(1)];
     if (parts.every(part => part.kind === "predicate" && part.instruction?.bareNominal))
       expression = { kind: "coordination", operator: "all", parts: parts.map(operand => ({ kind: "negation", operand })) };

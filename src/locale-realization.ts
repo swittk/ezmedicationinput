@@ -86,6 +86,12 @@ function nominalLabels(rows: ReadonlyArray<Record<string, string[]>>): NominalLa
 
 const DAY_NOMINALS = nominalLabels(source.dayNominals);
 const NOMINAL_LABELS = nominalLabels(source.nominalLabels);
+const VERB_LABELS = nominalLabels(source.verbLabels);
+
+/** Uncoded verb wording is only valid in verb position. */
+export function registeredVerbLabel(text: string, locale: string): string | undefined {
+  return localizedValue(VERB_LABELS.get(text.trim().toLowerCase()), locale);
+}
 
 /** Words for a noun phrase the parser keeps whole. They translate its display
  * only: no concept, code or parse is selected from this table. */

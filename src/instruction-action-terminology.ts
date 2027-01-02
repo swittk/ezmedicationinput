@@ -101,9 +101,12 @@ export interface MedicationInstructionActionCodeSystem {
   }>;
 }
 
-type ActionSource = MedicationInstructionActionDefinition & { aliasI18n?: Record<string, Record<string, string>> };
+type ActionSource = MedicationInstructionActionDefinition & {
+  aliasI18n?: Record<string, Record<string, string>>;
+  implicitObjectAliases?: string[];
+};
 
-const ALIAS_LABELS = new Map((source.actions as ActionSource[]).filter(row => row.aliasI18n).map(row => [row.code, row.aliasI18n!] as const));
+const ALIAS_LABELS = new Map((source.actions as ActionSource[]).filter(row => row.aliasI18n).map(row => [row.code, row] as const));
 
 export function stockAliasLabels(definition: MedicationInstructionActionDefinition) {
   return DEFAULT_BY_CODE.get(definition.code) === definition ? ALIAS_LABELS.get(definition.code) : undefined;

@@ -1,4 +1,4 @@
-import { clinicalDurationAt, DOSE_NUMBER_WORDS, mapIntervalUnit, SUPPLEMENTAL_DOSE_DETERMINERS } from "./hpsg/lexical-classes";
+import { clinicalDurationAt, DOSE_NUMBER_WORDS, SUPPLEMENTAL_DOSE_DETERMINERS } from "./hpsg/lexical-classes";
 import type { FhirCoding } from "./types";
 import { closingEventTime, occurringFinding, translateFindingPredicate, translatedNeed, type SelectedFindingWording } from "./condition-predicate";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
@@ -54,7 +54,7 @@ import {
   InstructionActionRealizationInput,
   type InstructionActionLocaleAdapter
 } from "./instruction-action-locale-adapter";
-import { registeredNominalLabel, joinMeasuredNominal, joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
+import { registeredVerbLabel, registeredNominalLabel, joinMeasuredNominal, joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
 import {
   getUniqueAdviceRelationByGrammarFeature,
   getAdviceRelationSurfaceForms,
@@ -2568,18 +2568,12 @@ function argumentReadsInLocale(argument: AdviceArgument, locale: string, relatio
 /** Ask the selected provider whether this nominal complement is completely
  * represented. Source eligibility and grammatical force stay with the caller. */
 function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
-  // A check has no length, so "2 hours" without its "after meals" keeps the authored sentence.
-  // "At home" is a place, so it is not worded as "on home".
-  const source = frame.sourceText;
-  if (source && (frame.predicate.semanticClass === "follow-up" &&
-        frame.args.some(arg => arg.role === AdviceArgumentRole.Duration && !arg.relation) ||
-      (frame.predicate.semanticClass === "follow-up" || frame.predicate.semanticClass === "observe") &&
-        /\sat\s/iu.test(source) && !/\son\s/iu.test(source) &&
-        frame.args.some(arg => arg.relation === AdviceRelation.On && !arg.quantity && !/\d/u.test(arg.text) &&
-          (arg.role !== AdviceArgumentRole.Time || translatedArgument(arg, locale) === arg.text)))) return true;
-  // "Split 1 tablet in half" splits the tablet, not a "half".
-  if (source && frame.predicate.lemma === "split" && frame.args.some(arg => arg.role === AdviceArgumentRole.Amount) &&
-      frame.args.some(arg => arg.role === AdviceArgumentRole.Object && arg.relation)) return true;
+  // Unresolved place names do not license the default On translation.
+  if (frame.sourceText && (frame.predicate.semanticClass === "follow-up" || frame.predicate.semanticClass === "observe") &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Duration && !arg.relation ||
+        arg.relation === AdviceRelation.On && !arg.quantity &&
+          (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Time &&
+            !arg.conceptId && !arg.i18n && translatedArgument(arg, locale) === arg.text))) return true;
   const preferred = getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument);
   // A complete Time label may live outside an authored action's own span.
   return !!preferred && (!frame.args.some(arg => arg.clockAlternatives?.length || missingClockOptions(arg)) ||
@@ -2588,11 +2582,7 @@ function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
 
 /** A prohibition that states its own negation keeps its sentence when the frame misses part of its time. */
 export function prefersAuthoredProhibition(frame: AdviceFrame): boolean {
-  return frame.polarity === AdvicePolarity.Negate && Boolean(frame.sourceText) && explicitlyNegatedInstruction(frame.sourceText) &&
-    (frame.args.some(arg => arg.role === AdviceArgumentRole.Time && !arg.quantity) && !timeQualifiersRead(frame) ||
-      // "Until 48 hours after surgery" is one limit, held here as a length and an event.
-      frame.args.some(arg => arg.role === AdviceArgumentRole.Result && arg.relation === AdviceRelation.Until && /\d/u.test(arg.text)) &&
-      frame.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation !== AdviceRelation.Until));
+  return frame.polarity === AdvicePolarity.Negate && !timeQualifiersRead(frame) && explicitlyNegatedInstruction(frame.sourceText);
 }
 
 /** "Shake well" is an alias of Shake that says more than the plain verb. */
@@ -2600,7 +2590,8 @@ function authoredAliasLabel(
   frame: AdviceFrame, locale: string, definition: ActionDefinition | undefined
 ): string | undefined {
   if (!definition || frame.polarity === AdvicePolarity.Negate) return undefined;
-  const labels = stockAliasLabels(definition);
+  const stock = stockAliasLabels(definition);
+  const labels = stock?.aliasI18n;
   if (!labels) return undefined;
   const source = frame.sourceText.trim().toLowerCase();
   // The longest authored alias is the head. Thai writes its complement without a space.
@@ -2608,8 +2599,8 @@ function authoredAliasLabel(
   for (const alias of definition.aliases ?? [])
     if (alias.length > head.length && source.indexOf(alias) === 0 &&
         (source.length === alias.length || source[alias.length] === " " || /[\u0E00-\u0E7F]$/u.test(alias))) head = alias;
-  // "Let it dissolve" already has its object, so "let dissolve the tablet" keeps the plain verb.
-  if (/\bit\b/u.test(labels[head]?.en ?? "") && frame.args.some(arg => arg.role === AdviceArgumentRole.Object ||
+  // An alias with an implicit object cannot take another direct object.
+  if (stock?.implicitObjectAliases && stock.implicitObjectAliases.indexOf(head) >= 0 && frame.args.some(arg => arg.role === AdviceArgumentRole.Object ||
       arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Amount)) return undefined;
   return head && labels[head] ? localizedValue(labels[head], locale) : undefined;
 }
@@ -4171,7 +4162,7 @@ export function opaqueWording(graph: CanonicalInstructionGraph, span: CanonicalS
 function verbLabel(verb: string, locale: string): string | undefined {
   const definition = resolveMedicationInstructionAction(verb);
   return (baseLanguageTag(locale) === "en" ? definition?.display.toLowerCase() : localizedValue(definition?.i18n, locale)) ??
-    registeredNominalLabel(verb, locale);
+    registeredVerbLabel(verb, locale) ?? registeredNominalLabel(verb, locale);
 }
 
 const VERB_COORDINATOR = /\s*,\s*(?:n?or\s+|and\s+|หรือ|และ)?|\s+(?:n?or|and)\s+|\s*(?:หรือ|และ)\s*/iu;
@@ -4313,9 +4304,7 @@ function opaqueWordingTranslation(span: CanonicalSourceSpan, fragment: Canonical
     primitiveWordingFor(fragment === span ? wording : { value: fragment.text, locale: wording.locale }, locale)?.trim();
   if (supplied) return supplied;
   if (baseLanguageTag(wording.locale ?? inferMedicationLocale(fragment.text, "en")) === baseLanguageTag(locale)) return undefined;
-  // A "7 day break" is a pause. Only a warning such as "do not break" concerns the tablet.
-  const nominal = /^break$/iu.test(fragment.text.trim()) ? undefined : registeredNominalLabel(fragment.text, locale);
-  return nominal ?? translatedVehicleDuration(fragment.text, locale) ?? translatedProhibitionList(fragment.text, locale) ??
+  return registeredNominalLabel(fragment.text, locale) ?? translatedVehicleDuration(fragment.text, locale) ?? translatedProhibitionList(fragment.text, locale) ??
     translatedSiteContactWarning(fragment.text, locale);
 }
 
@@ -4475,12 +4464,13 @@ export function statedConditionTiming(timing: AdviceArgument): string {
   const activity = hasDirectedActivityDuration(timing) ? realizeConditionTiming(timing, "en") : undefined;
   if (activity) return activity;
   const { quantity } = timing, amount = quantity && hasKnownAmount(quantity) ? translatedQuantity(quantity, "en") : "";
-  // A Time's own text can already state its relation and its offset, in digits or in words.
-  const language = inferMedicationLocale(timing.text, "en"), relation = localizeAdviceRelation(timing.relation, language);
-  const [lead, anchor] = !timing.relation ? [timing.text] : language !== "en" && relation && timing.text.includes(relation)
-    ? timing.text.split(relation) : timing.text.split(new RegExp("\\b" + timing.relation + "\\b(.*)", "isu"));
-  const offset = anchor !== undefined && lead.split(/\s+/u).some(word => /\d/u.test(word) || word && mapIntervalUnit(word.toLowerCase()));
-  return [offset ? "" : amount, anchor === undefined ? timing.relation : "", timing.text].filter(Boolean).join(" ");
+  if (!timing.relation) return [amount, timing.text].filter(Boolean).join(" ");
+  const tokens = lexInput(timing.text);
+  const measure = quantity && clinicalDurationAt({ tokens }, 0, true);
+  const marker = tokens[measure?.end ?? 0];
+  if (marker && resolveActionRelationSurface(key(marker)) === timing.relation)
+    return measure ? timing.text : [amount, timing.text].filter(Boolean).join(" ");
+  return [amount, timing.relation, timing.text].filter(Boolean).join(" ");
 }
 
 /** A whole predicate label cannot cover an independently qualified edge. */
@@ -4681,10 +4671,11 @@ function localizeConditionRelationText(
     return retained;
   }
   // "Pain and fever are absent": a closing predicate that stays untranslated may govern every finding before it.
-  const closing = relation.condition && "operator" in relation.condition && relation.condition.operator !== "not" &&
-    selectedInlineBody === undefined && text && sourceLanguage !== targetLanguage
-    ? relation.condition.operands[relation.condition.operands.length - 1] : undefined;
-  if (closing && !("operator" in closing) && /\s(?:is|are)\s/iu.test(closing.text) &&
+  const findings = relation.condition && "operator" in relation.condition && relation.condition.operator !== "not" &&
+    selectedInlineBody === undefined && text && sourceLanguage !== targetLanguage ? relation.condition.operands : undefined;
+  const closing = findings?.[findings.length - 1];
+  if (closing && !("operator" in closing) && !closing.coding && !closing.i18n &&
+      findings?.some(item => !("operator" in item) && localizedValue(item.i18n, targetLocale)) &&
       realizeCodedCondition(closing, targetLocale) === closing.text) {
     const sourceText = localizeConditionRelationText(relation, sourceLocale, sourceLocale);
     if (sourceText) return sourceText;
